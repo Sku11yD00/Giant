@@ -19,6 +19,8 @@
 #include "giant/world/scene.h"
 
 #include <optional>
+#include <string_view>
+#include <unordered_map>
 
 namespace giant::editor {
 
@@ -62,6 +64,21 @@ AssetDrop drop_target(const world::Scene& scene, const MeshLibrary* meshes, cons
 AssetUse plan_asset_drop(const world::Scene& scene, const MeshLibrary* meshes, const AssetType& type, const std::string& path,
                          const Ray& ray, AssetDrop* where = nullptr);
 
+// The place on (or in) an entity nearest to `point`: on its cube, ball, flat plane, its mesh's box, or the
+// nearest of its kit's pieces. None: farther off than `within`, or nothing to touch (a decal, a cloth, a rope,
+// a kit with no pieces). `kits`: kept from one entity to the next, for looking at many.
+struct NearestOn {
+    Vec3 at;          // in the entity's own space (before its scale)
+    float off = 0.0f; // metres from `point`
+    float size = 0.0f; // of what it is on, corner to corner (a kit's: that piece's)
+};
+struct KitReach {
+    const world::Kit* kit = nullptr;
+    float reach = 0.0f; // of its pieces from its origin, before the entity's scale
+};
+using KitReaches = std::unordered_map<std::string_view, KitReach>;
+std::optional<NearestOn> nearest_on(const world::Scene& scene, const MeshLibrary* meshes, const world::Entity& e, const DVec3& point,
+                                    float within, KitReaches& kits);
 // A ball holding all of an entity as the scene puts it (focus_entity frames it).
 struct Reach {
     DVec3 centre;

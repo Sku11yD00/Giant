@@ -9,6 +9,7 @@
 #include <array>
 #include <cmath>
 #include <limits>
+#include <map>
 #include <string_view>
 #include <unordered_map>
 
@@ -135,12 +136,61 @@ float shape_reach(world::Shape shape, const std::string& mesh, const world::Clot
     return 0.0f;
 }
 
-// A rope as it hangs at rest, in its entity's space (as it is made: rope.cpp), for clicks and for framing it.
+// What a pick looks up once, not once an entity.
+struct Looked {
+    KitReaches kits;
+    // The entities of prefab instances, by instance and part: for ropes tied to a part of theirs.
+    std::optional<std::map<std::pair<world::EntityId, u64>, const world::Entity*>> parts;
+};
+
+// A rope as it hangs at rest, for clicks and for framing it: as it is made (rope.cpp), or between the things
+// its ends are tied to, where the scene has them. In a space of its own.
 constexpr usize k_rope_pick_points = 13;
-std::array<Vec3, k_rope_pick_points> rope_curve(const world::Entity& e) {
+struct HungRope {
+    DVec3 position;
+    Quat rotation;
     std::array<Vec3, k_rope_pick_points> curve;
-    sim::rope_at_rest(e.rope, rotate(conjugate(normalize(e.transform.rotation)), Vec3{0.0f, -1.0f, 0.0f}), curve);
-    return curve;
+};
+HungRope hung_rope(const world::Scene& scene, const world::Entity& e, Looked& looked) {
+    HungRope out{e.transform.position, normalize(e.transform.rotation), {}};
+    std::optional<DVec3> held[2];
+    for (u32 k = 0; k < 2; ++k) {
+        const world::RopeTie& tie = k == 0 ? e.rope.tie_start : e.rope.tie_end;
+        const world::Entity* thing = tie.to != 0 ? scene.find(tie.to) : nullptr;
+        if (tie.part != 0 && !e.prefab.name.empty()) {
+            if (!looked.parts) {
+                looked.parts.emplace();
+                for (const world::Entity& o : scene.entities()) {
+                    if (!o.prefab.name.empty() && o.person == 0) looked.parts->try_emplace({o.prefab.instance, o.prefab.part}, &o);
+                }
+            }
+            const auto it = looked.parts->find({e.prefab.instance, tie.part});
+            if (it != looked.parts->end() && it->second->prefab.name == e.prefab.name) thing = it->second;
+        }
+        if (thing == nullptr || thing == &e || world::hangs(thing->shape)) continue;
+        const world::Transform& t = thing->transform;
+        const Vec3 off = rotate(t.rotation, Vec3{tie.at.x * t.scale.x, tie.at.y * t.scale.y, tie.at.z * t.scale.z});
+        held[k] = t.position + DVec3{static_cast<double>(off.x), static_cast<double>(off.y), static_cast<double>(off.z)};
+    }
+    if (!held[0] && !held[1]) {
+        sim::rope_at_rest(e.rope, rotate(conjugate(out.rotation), Vec3{0.0f, -1.0f, 0.0f}), out.curve);
+        return out;
+    }
+    const world::RopeSettings settings = sim::clean(e.rope);
+    const Vec3 end = rotate(out.rotation, settings.end);
+    const DVec3 far_end = held[1] ? *held[1] : out.position + DVec3{static_cast<double>(end.x), static_cast<double>(end.y), static_cast<double>(end.z)};
+    out.rotation = {};
+    if (held[0]) out.position = *held[0];
+    const DVec3 d = far_end - out.position;
+    const float metres = sim::rope_length(settings);
+    const bool both = settings.hold_end || held[1].has_value();
+    const Vec3 span = both ? Vec3{static_cast<float>(d.x), static_cast<float>(d.y), static_cast<float>(d.z)} : Vec3{0.0f, -metres, 0.0f};
+    const float sag = both ? 0.45f * std::sqrt(std::max(metres * metres - dot(span, span), 0.0f)) : 0.0f;
+    for (usize i = 0; i < out.curve.size(); ++i) {
+        const float t = static_cast<float>(i) / static_cast<float>(out.curve.size() - 1);
+        out.curve[i] = span * t + Vec3{0.0f, -4.0f * sag * t * (1.0f - t), 0.0f};
+    }
+    return out;
 }
 
 // Where the ray passes within `radius` of the piece a to b (its own space; the ray's direction a unit there): how far along the ray.
@@ -171,19 +221,12 @@ world::Transform placed(const world::Transform& kit, const world::Transform& pie
     return out;
 }
 
-// The kits by name, each with how far its pieces reach (before the entity's
-// scale): built once a pick, not once an entity.
-struct KitInfo {
-    const world::Kit* kit = nullptr;
-    float reach = 0.0f;
-};
-
-KitInfo kit_info(const world::Scene& scene, const MeshLibrary* meshes, const world::Entity& e,
-                 std::unordered_map<std::string_view, KitInfo>& cache) {
+// The kits by name, each with how far its pieces reach: built once a pick, not once an entity.
+KitReach kit_info(const world::Scene& scene, const MeshLibrary* meshes, const world::Entity& e, KitReaches& cache) {
     const world::Kit* const kit = scene.kit_of(e);
     const std::string_view name = kit != nullptr ? std::string_view{kit->name} : std::string_view{e.kit};
     if (const auto found = cache.find(name); found != cache.end()) return found->second;
-    KitInfo info;
+    KitReach info;
     info.kit = kit;
     if (info.kit != nullptr) {
         for (const world::KitPiece& p : info.kit->pieces) {
@@ -207,16 +250,18 @@ bool may_hit(const Ray& ray, const DVec3& centre, double reach, double limit) {
 }
 
 std::optional<float> hit_entity(const world::Scene& scene, const world::Entity& e, const MeshLibrary* meshes, const Ray& ray,
-                                double limit, std::unordered_map<std::string_view, KitInfo>& kits) {
+                                double limit, Looked& looked) {
     const float lim = static_cast<float>(std::min(limit, 1e30));
     if (e.shape == world::Shape::rope) {
         // Along the curve it hangs in at rest, a little wider than it is (a thin line is hard to click).
-        const float reach = sim::rope_length(e.rope);
-        if (!may_hit(ray, e.transform.position, static_cast<double>(reach), limit)) return std::nullopt;
-        const std::optional<LocalRay> r = to_local(ray, e.transform.position, e.transform.rotation, Vec3{1.0f, 1.0f, 1.0f});
+        const bool tied = e.rope.tie_start.tied() || e.rope.tie_end.tied();
+        if (!tied && !may_hit(ray, e.transform.position, static_cast<double>(sim::rope_length(e.rope)), limit)) return std::nullopt;
+        const HungRope hung = hung_rope(scene, e, looked);
+        const std::optional<LocalRay> r = to_local(ray, hung.position, hung.rotation, Vec3{1.0f, 1.0f, 1.0f});
         if (!r) return std::nullopt;
-        const std::array<Vec3, k_rope_pick_points> curve = rope_curve(e);
-        const float radius = std::max(sim::clean(e.rope).thickness, 0.06f);
+        const std::array<Vec3, k_rope_pick_points>& curve = hung.curve;
+        // (Between things its ends are only about where physics leaves them: a little wider yet.)
+        const float radius = std::max(sim::clean(e.rope).thickness, tied ? std::clamp(0.04f * sim::rope_length(e.rope), 0.08f, 0.4f) : 0.06f);
         std::optional<float> best;
         for (usize i = 0; i + 1 < curve.size(); ++i) {
             const std::optional<float> h = ray_near_piece(r->origin, r->direction, curve[i], curve[i + 1], radius);
@@ -232,7 +277,7 @@ std::optional<float> hit_entity(const world::Scene& scene, const world::Entity& 
         const std::optional<LocalRay> r = to_local(ray, e.transform.position, e.transform.rotation, scale);
         return r ? hit_shape(e.shape, e.mesh, e.cloth, meshes, *r, lim) : std::nullopt;
     }
-    const KitInfo info = kit_info(scene, meshes, e, kits);
+    const KitReach info = kit_info(scene, meshes, e, looked.kits);
     if (info.kit == nullptr ||
         !may_hit(ray, e.transform.position, static_cast<double>(info.reach * largest(e.transform.scale)), limit)) {
         return std::nullopt;
@@ -315,15 +360,69 @@ std::optional<WindowPoint> project_to_window(const EditorCamera& camera, const D
     return WindowPoint{(nx + 1.0f) * 0.5f * width, (1.0f - ny) * 0.5f * height};
 }
 
+std::optional<NearestOn> nearest_on(const world::Scene& scene, const MeshLibrary* meshes, const world::Entity& e, const DVec3& point,
+                                    float within, KitReaches& kits) {
+    if (world::hangs(e.shape) || e.shape == world::Shape::decal) return std::nullopt;
+    const auto apart = [](const DVec3& a, const DVec3& b) {
+        return Vec3{static_cast<float>(a.x - b.x), static_cast<float>(a.y - b.y), static_cast<float>(a.z - b.z)};
+    };
+    const Vec3 from = apart(point, e.transform.position);
+    // On one shape, placed at `t`, in its own space.
+    const auto on_shape = [&](world::Shape shape, const std::string& mesh, const world::Transform& t) -> std::optional<NearestOn> {
+        Vec3 lo = -k_half, hi = k_half;
+        if (shape == world::Shape::plane) lo.y = hi.y = 0.0f;
+        if (shape == world::Shape::mesh) {
+            if (const MeshLibrary::Mesh* m = imported(mesh, meshes)) {
+                lo = m->box_min;
+                hi = m->box_max;
+            }
+        }
+        const Vec3 v = rotate(conjugate(normalize(t.rotation)), apart(point, t.position));
+        const auto unscaled = [](float x, float scale) { return std::abs(scale) > 1e-9f ? x / scale : 0.0f; };
+        const Vec3 own{unscaled(v.x, t.scale.x), unscaled(v.y, t.scale.y), unscaled(v.z, t.scale.z)};
+        NearestOn out;
+        if (shape == world::Shape::sphere) {
+            const float r = length(own);
+            out.at = r > 0.5f ? own * (0.5f / r) : own;
+        } else {
+            out.at = {std::clamp(own.x, lo.x, hi.x), std::clamp(own.y, lo.y, hi.y), std::clamp(own.z, lo.z, hi.z)};
+        }
+        out.off = length(v - Vec3{out.at.x * t.scale.x, out.at.y * t.scale.y, out.at.z * t.scale.z});
+        const Vec3 across = hi - lo;
+        out.size = length(Vec3{across.x * t.scale.x, across.y * t.scale.y, across.z * t.scale.z});
+        return out.off <= within ? std::optional<NearestOn>(out) : std::nullopt;
+    };
+    if (e.shape != world::Shape::kit) return on_shape(e.shape, e.mesh, e.transform);
+    const KitReach info = kit_info(scene, meshes, e, kits);
+    if (info.kit == nullptr || length(from) > info.reach * largest(e.transform.scale) + within) return std::nullopt;
+    std::optional<NearestOn> best;
+    for (const world::KitPiece& piece : info.kit->pieces) {
+        // (A piece cut from another is not there while that stands.)
+        if (piece.parent != world::k_no_parent || piece.shape == world::Shape::decal || world::hangs(piece.shape)) continue;
+        const world::Transform t = placed(e.transform, piece.transform);
+        const std::optional<NearestOn> on = on_shape(piece.shape, piece.mesh, t);
+        if (!on || (best && on->off >= best->off)) continue;
+        // (From the piece's own space to the kit's: turned and sized as the piece is, before the kit's own.)
+        const Vec3 off = rotate(t.rotation, Vec3{on->at.x * t.scale.x, on->at.y * t.scale.y, on->at.z * t.scale.z});
+        const DVec3 there = t.position + DVec3{static_cast<double>(off.x), static_cast<double>(off.y), static_cast<double>(off.z)};
+        const Vec3 v = rotate(conjugate(normalize(e.transform.rotation)), apart(there, e.transform.position));
+        const Vec3& scale = e.transform.scale;
+        if (std::abs(scale.x) < 1e-9f || std::abs(scale.y) < 1e-9f || std::abs(scale.z) < 1e-9f) continue;
+        best = NearestOn{{v.x / scale.x, v.y / scale.y, v.z / scale.z}, on->off, on->size};
+    }
+    return best;
+}
+
 Reach entity_reach(const world::Scene& scene, const MeshLibrary* meshes, const world::Entity& e) {
     const world::Transform& t = e.transform;
+    Looked looked;
     if (e.shape == world::Shape::kit) {
-        std::unordered_map<std::string_view, KitInfo> kits;
-        const KitInfo info = kit_info(scene, meshes, e, kits);
-        return {t.position, static_cast<double>(std::max(info.reach, 0.5f) * largest(t.scale))};
+        const float reach = std::max(kit_info(scene, meshes, e, looked.kits).reach, 0.5f);
+        return {t.position, static_cast<double>(reach * largest(t.scale))};
     }
-    Vec3 lo = -k_half, hi = k_half;
-    Vec3 scale = t.scale;
+    DVec3 position = t.position;
+    Quat rotation = t.rotation;
+    Vec3 lo = -k_half, hi = k_half, scale = t.scale;
     if (e.shape == world::Shape::mesh) {
         if (const MeshLibrary::Mesh* m = imported(e.mesh, meshes)) {
             lo = m->box_min;
@@ -333,18 +432,19 @@ Reach entity_reach(const world::Scene& scene, const MeshLibrary* meshes, const w
         cloth_box(e.cloth, lo, hi);
         scale = {1.0f, 1.0f, 1.0f};
     } else if (e.shape == world::Shape::rope) {
-        const std::array<Vec3, k_rope_pick_points> curve = rope_curve(e);
-        lo = hi = curve[0];
-        for (const Vec3& c : curve) {
+        const HungRope hung = hung_rope(scene, e, looked);
+        position = hung.position;
+        rotation = hung.rotation;
+        lo = hi = hung.curve[0];
+        for (const Vec3& c : hung.curve) {
             lo = {std::min(lo.x, c.x), std::min(lo.y, c.y), std::min(lo.z, c.z)};
             hi = {std::max(hi.x, c.x), std::max(hi.y, c.y), std::max(hi.z, c.z)};
         }
         scale = {1.0f, 1.0f, 1.0f};
     }
     const Vec3 mid = (lo + hi) * 0.5f;
-    const Vec3 offset = rotate(t.rotation, Vec3{mid.x * scale.x, mid.y * scale.y, mid.z * scale.z});
-    const Vec3 half = (hi - lo) * 0.5f;
-    return {t.position + DVec3{offset.x, offset.y, offset.z}, static_cast<double>(length(half) * largest(scale))};
+    const Vec3 offset = rotate(rotation, Vec3{mid.x * scale.x, mid.y * scale.y, mid.z * scale.z});
+    return {position + DVec3{offset.x, offset.y, offset.z}, static_cast<double>(length((hi - lo) * 0.5f) * largest(scale))};
 }
 
 std::optional<float> ray_box(const Vec3& o, const Vec3& v, const Vec3& lo, const Vec3& hi) {
@@ -390,11 +490,11 @@ std::optional<float> ray_triangle(const Vec3& o, const Vec3& v, const Vec3& a, c
 
 std::optional<PickHit> pick(const world::Scene& scene, const MeshLibrary* meshes, const Ray& ray, double max_distance) {
     std::optional<PickHit> best;
-    std::unordered_map<std::string_view, KitInfo> kits;
+    Looked looked;
     for (const world::Entity& e : scene.entities()) {
         if (!e.visible) continue;
         const double limit = best ? best->distance : max_distance;
-        const std::optional<float> t = hit_entity(scene, e, meshes, ray, limit, kits);
+        const std::optional<float> t = hit_entity(scene, e, meshes, ray, limit, looked);
         if (!t || static_cast<double>(*t) > limit || (best && static_cast<double>(*t) >= limit)) continue; // (a tie: the first)
         const double d = static_cast<double>(*t);
         best = PickHit{e.id, d, ray.origin + DVec3{ray.direction.x * d, ray.direction.y * d, ray.direction.z * d}};

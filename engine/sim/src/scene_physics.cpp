@@ -2304,6 +2304,12 @@ BodyId ScenePhysics::body_of(world::EntityId entity) const {
     return it == m_entities.end() ? k_no_body : it->second.body;
 }
 
+BodyId ScenePhysics::body_of_piece(world::EntityId entity, u32 piece) const {
+    const auto it = m_entities.find(entity);
+    if (it == m_entities.end() || it->second.broken == nullptr || piece >= it->second.broken->pieces.size()) return k_no_body;
+    return it->second.broken->pieces[piece].body;
+}
+
 ScenePhysicsStats ScenePhysics::stats() const {
     ScenePhysicsStats s;
     for (const auto& [id, t] : m_entities) {

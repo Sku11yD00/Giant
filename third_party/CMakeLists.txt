@@ -301,6 +301,10 @@ set_target_properties(Jolt PROPERTIES POSITION_INDEPENDENT_CODE ON)
 # Under the sanitizers Jolt is instrumented too: its threads hand bodies to
 # ours through its own atomics, which a sanitizer must see.
 giant_apply_sanitizers(Jolt)
+# (Optimized there: every check stays, and the physics stress tests take minutes, not half an hour.)
+if((GIANT_SANITIZE OR GIANT_SANITIZE_THREAD) AND NOT MSVC)
+  target_compile_options(Jolt PRIVATE -O2)
+endif()
 if(GIANT_SANITIZE_THREAD AND NOT MSVC)
   # Jolt swaps its fences for acq_rel atomics under TSan, which it detects
   # with __has_feature or __SANITIZE_THREAD__. GCC's sanitizer headers

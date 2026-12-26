@@ -58,12 +58,14 @@ gpu::Decal to_gpu(const Decal& d, const DVec3& camera, const DecalTexture& textu
 
 void bin_decals(std::span<const Decal> decals, const DVec3& camera, const Mat4& view_proj,
                 const geometry::Frustum& frustum, u32 width, u32 height, DecalBins& out,
-                const DecalTexture& texture, std::span<const Decal> over) {
+                const DecalTexture& texture, u32 halvings, std::span<const Decal> over) {
     out.decals.clear();
     out.entries.clear();
     out.overflow = false;
-    out.columns = (width + k_decal_tile - 1) / k_decal_tile;
-    out.rows = (height + k_decal_tile - 1) / k_decal_tile;
+    const u32 side = k_decal_tile << halvings; // a tile's, pixels
+    out.halvings = halvings;
+    out.columns = (width + side - 1) / side;
+    out.rows = (height + side - 1) / side;
     out.tiles.assign(usize{out.columns} * out.rows * 2, 0);
     if ((decals.empty() && over.empty()) || out.columns == 0 || out.rows == 0) {
         return;
@@ -107,10 +109,10 @@ void bin_decals(std::span<const Decal> decals, const DVec3& camera, const Mat4& 
                 const float clamped = std::clamp(v, 0.0f, static_cast<float>(limit));
                 return std::min(static_cast<u32>(clamped), limit);
             };
-            r.x0 = tile(std::floor(x0) / k_decal_tile, out.columns);
-            r.y0 = tile(std::floor(y0) / k_decal_tile, out.rows);
-            r.x1 = tile(std::floor(x1) / k_decal_tile + 1.0f, out.columns);
-            r.y1 = tile(std::floor(y1) / k_decal_tile + 1.0f, out.rows);
+            r.x0 = tile(std::floor(x0) / static_cast<float>(side), out.columns);
+            r.y0 = tile(std::floor(y0) / static_cast<float>(side), out.rows);
+            r.x1 = tile(std::floor(x1) / static_cast<float>(side) + 1.0f, out.columns);
+            r.y1 = tile(std::floor(y1) / static_cast<float>(side) + 1.0f, out.rows);
             if (r.x0 >= r.x1 || r.y0 >= r.y1) {
                 return; // off screen
             }

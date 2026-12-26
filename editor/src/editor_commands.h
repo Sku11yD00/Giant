@@ -176,6 +176,8 @@ class Translations;
 class CameraRigs;
 class PhotoMode;
 class PhotoWriter;
+class LargePhoto;
+struct LargePhotoJob;
 class TriggerState;
 class UseState;
 class CheckpointState;
@@ -385,6 +387,17 @@ struct ViewportTool {
 };
 const char* tool_name(ViewportTool::Kind kind);
 
+// Nav links drawn in the editor's viewport (set_nav_view; nav_link_view.h). View state.
+struct NavLinkView {
+    bool links = true;        // drawn while editing (never while playing)
+    float distance = 150.0f;  // metres from the camera a link is drawn within (1 to k_max_distance)
+    u32 max_links = 512;      // drawn at most (to k_max_links)
+    u32 drawn = 0;            // links drawn last frame
+    u32 lines = 0;            // and the lines that took
+    static constexpr float k_max_distance = 5000.0f;
+    static constexpr u32 k_max_links = 4096;
+};
+
 // The toolbar's Pause and Step (pause_game; F7 and F8): play and simulating stand still while paused,
 // and a step lets `steps` frames of 1/60 s through. Forgotten once neither plays nor simulates. View state.
 struct GamePause {
@@ -484,6 +497,8 @@ struct EditorState {
     bool asset_drawer = false;
     // The viewport's tool and its steps (set_viewport_tool). View state.
     ViewportTool tool;
+    // Nav links drawn in the viewport (set_nav_view). View state.
+    NavLinkView nav_view;
     // Play and simulating paused (pause_game). View state.
     GamePause pause;
     // Material textures cooked from image files (get_textures); set by main
@@ -595,6 +610,7 @@ struct EditorState {
     bool picture_ui = true;
     // Where take_photo writes (a game: beside the person's settings; else `photos` in the working folder).
     std::filesystem::path photo_folder = "photos";
+    LargePhoto* large_photo = nullptr; // a picture larger than the window being taken (large_photo.h); set by main (none: not taken)
     PhotoWriter* photo_writer = nullptr; // pictures encoded and written off the main thread; set by main (none: at once)
     CameraRigs* camera_rigs = nullptr; // camera rigs and shake while playing (camera_rigs.h); set by main
     TriggerState* triggers = nullptr; // trigger zones while playing (trigger_state.h); set by main
@@ -844,6 +860,12 @@ void register_photo_commands(ai::CommandRegistry& registry, EditorState& state);
 // player is told on beginning. Empty: begun; else why not (not playing, a menu open, a cutscene has
 // the view).
 std::string begin_photo_mode(EditorState& state, float reach);
+// What a larger picture is of, noted as it is asked for; and why it is no longer that (a string that
+// lives for ever; null: it still is): another scene, play begun or stopped, a menu, a cutscene, a loaded game.
+void note_photo_subject(const EditorState& state, LargePhotoJob& job);
+const char* photo_subject_gone(const EditorState& state, const LargePhotoJob& job);
+// The picture size chosen in photo mode, said on the game's UI in pixels (what the card has room for).
+void say_photo_size(EditorState& state);
 // Encodes and writes pictures on a thread of its own, one at a time; the program's end waits for
 // the last. What could not be written is logged.
 class PhotoWriter {

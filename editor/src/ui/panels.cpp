@@ -5,6 +5,7 @@
 #include "../terrain_brush_tool.h"
 #include "../viewport_pick.h"
 #include "../physics_state.h"
+#include "../rope_state.h"
 #include "../play_state.h"
 #include "../people_routines.h"
 #include "../people_senses.h"
@@ -15,6 +16,7 @@
 
 #include "giant/core/log.h"
 #include "giant/sim/swing.h"
+#include "giant/world/prefab.h"
 #include "giant/world/ground_recipe.h"
 #include "giant/world/people.h"
 #include "giant/world/scatter_graph.h"
@@ -2485,6 +2487,31 @@ void EditorPanels::draw_properties() {
             float rope_weight = e->rope.weight;
             if (ImGui::SliderFloat("Weight", &rope_weight, 0.01f, 50.0f, "%.2f kg/m", ImGuiSliderFlags_Logarithmic)) {
                 set("rope", {{"weight", std::clamp(rope_weight, 0.01f, 50.0f)}});
+            }
+            for (const bool start : {true, false}) {
+                const world::RopeTie& tie = start ? e->rope.tie_start : e->rope.tie_end;
+                const char* const key = start ? "tie_start" : "tie_end";
+                ImGui::PushID(key);
+                const char* const which = start ? "First end" : "Other end";
+                if (!tie.tied()) {
+                    if (ImGui::Button("Tie to what it is at")) set("rope", {{key, ai::Json::object()}});
+                    ImGui::SameLine();
+                    ImGui::TextDisabled("%s: not tied", which);
+                } else {
+                    // (Hidden, or not followed yet: looked for in the scene.)
+                    world::EntityId to = m_state.ropes != nullptr ? m_state.ropes->tied_to(e->id)[start ? 0 : 1] : 0;
+                    if (to == 0) to = world::tied_to(m_state.scene, *e, tie);
+                    const world::Entity* thing = m_state.scene.find(to);
+                    if (ImGui::Button("Untie")) set("rope", {{key, nullptr}});
+                    ImGui::SameLine();
+                    if (thing == nullptr) ImGui::TextDisabled("%s: tied to a thing that is gone", which);
+                    else ImGui::Text("%s: tied to %s (%llu)", which, thing->name.c_str(), static_cast<unsigned long long>(to));
+                    float at[3] = {tie.at.x, tie.at.y, tie.at.z};
+                    if (thing != nullptr && ImGui::DragFloat3("Where on it", at, 0.01f, -world::k_max_rope_tie_at, world::k_max_rope_tie_at, "%.2f")) {
+                        set("rope", {{key, {{"at", {at[0], at[1], at[2]}}}}});
+                    }
+                }
+                ImGui::PopID();
             }
         }
         if (e->shape == world::Shape::mesh || !e->mesh.empty()) {

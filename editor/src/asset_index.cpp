@@ -167,6 +167,10 @@ AssetTypes default_asset_types() {
     types.add({"hdr", "HDR image", "HDR", {".hdr", ".exr"}, 0xff2f9fd8,
                "A high dynamic range picture (Radiance HDR or OpenEXR), as a sky's or a light's is.", "", "", "", nullptr, nullptr});
     types.add({"sound", "Sound", "SND", {".wav"}, 0xff3cb8e0, "A sound (WAV).", "", "", "", nullptr, nullptr});
+    AssetType font{"font", "Font", "Aa", {".ttf", ".otf", ".ttc"}, 0xff8fb0d8, "A font: double-click to write the game's text in it (set_ui_font; by another name, a screen's titles).",
+                   "", "set_ui_font", "Use for the game's text", nullptr, nullptr};
+    font.args = [](const std::string& path, const DVec3&) { return ai::Json{{"path", path}}; };
+    types.add(std::move(font));
     types.add({"script", "Script", "C#", {".cs"}, 0xffb05fa8, "A C# script.", "", "", "", nullptr, nullptr});
     AssetType world{"world", "World", "WLD", {}, 0xff3c6ee0, "A world (a folder holding world.json): double-click to open it.",
                     "world.json", "open_world", "Open this world", nullptr, nullptr};
