@@ -7947,6 +7947,14 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         cmd.barrier(m_bounce_light, rhi::ResourceState::shader_write);
         gpu::ResolvePush bounce = push;
         bounce.behind = m_device.write_descriptor(m_bounce_light);
+        // (And the land's heights, for what lies under it: cs_bounce's `land`, in fields it does not read otherwise.)
+        const rhi::TransientMemory land = land_heights(cmd, frame);
+        const bool land_on = land.data != nullptr;
+        bounce.background[0] = bounce.background[1] = bounce.background[3] = 0.0f;
+        if (land_on) m_land_map->corner(frame.view.position, bounce.background[0], bounce.background[1]);
+        bounce.background[2] = land_on ? 1.0f : 0.0f;
+        bounce.depth = land_on ? land.descriptor : 0u;
+        bounce.specular_aa = land_on ? land.offset : 0u;
         cmd.set_pipeline(m_bounce_pass);
         cmd.push(bounce);
         cmd.dispatch((m_width + 7) / 8, (m_height + 7) / 8);

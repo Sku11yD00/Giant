@@ -14,7 +14,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from gate_common import Editor  # noqa: E402
+from gate_common import Editor, decode_png  # noqa: E402
 
 GROUND, DEEP, LONG = 30.0, 15.0, 360.0
 FLOOR = GROUND - DEEP
@@ -24,6 +24,7 @@ ed = Editor(os.path.abspath(sys.argv[1]), sys.argv[2:], "tunnel_light", timeout=
             cwd=os.path.dirname(os.path.abspath(__file__)))
 t = ed.tool
 failures = []
+begun_at = time.time()
 
 
 def light(wait=4.0):
@@ -49,6 +50,20 @@ def look(x, y, at_x, at_y, z=0.0):
 
 def shot(name):
     t("capture_screenshot", {"max_width": 1600, "file_name": "tunnel_" + name})
+
+
+def bright_spots(name):
+    """Pixels of the viewport brighter than a dull grey (40 of 255) in a picture shot() made."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "screenshots", "tunnel_" + name + ".png")
+    for _ in range(50):
+        if os.path.isfile(path) and os.path.getmtime(path) >= begun_at:
+            break
+        time.sleep(0.2)
+    time.sleep(0.5)
+    with open(path, "rb") as f:
+        w, h, px = decode_png(f.read())
+    return sum(1 for y in range(int(0.095 * h), int(0.63 * h)) for x in range(int(0.265 * w), int(0.755 * w))
+               if max(px[(y * w + x) * 4:(y * w + x) * 4 + 3]) > 40)
 
 
 def weather(preset, hours, day=172):
@@ -85,6 +100,10 @@ try:
     shot("sealed")
     say("sealed at noon", dark, "eye", eye)
     check(f"sealed: {dark} stops, {outside} outside (8 stops under wanted)", dark < outside - 8.0)
+    # (Its far part too: the average says nothing of a few lit bars there.)
+    spots = bright_spots("sealed")
+    say("sealed: bright spots", spots, "pixels")
+    check(f"sealed: {spots} pixels of it are lit (20 at most)", spots <= 20)
     check(f"sealed: the eye lifts it {eye} times by day (13 at most)", eye < 13.0)
     begun = time.perf_counter()
     most = -99.0
