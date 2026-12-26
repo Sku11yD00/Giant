@@ -46,6 +46,7 @@ struct WeatherLight {
     // set a stop or two over its meter in snow, or the meter brings the snow
     // down to mid grey.
     float gloom = 0.0f;
+    float aurora = 0.0f; // 0 to 1: the northern lights' share of sky_light
 };
 // The sun's colour above the air for a scene whose `sun_color` is the
 // sun's on the ground on a clear day (60 degrees up, clean air): what the
@@ -74,9 +75,11 @@ inline constexpr float k_twilight_ends = -6.0f; // degrees: none of it from here
 inline constexpr float k_snow_lift_clear = 1.4f;
 inline constexpr float k_snow_lift = 1.8f;
 // (`snow_cover`: the ground's, 0 to 1, as weather_ground keeps it. `height`: metres over the weather's
-// ground level: up there the dust is below.)
+// ground level: up there the dust is below. `stars_out`: clock.h's, 0 without a clock: how far the
+// northern lights are, whose light on the land comes with them.)
 WeatherLight weather_light(const Lighting& lighting, const Weather& weather,
-                           std::optional<float> daylight = std::nullopt, float snow_cover = 0.0f, float height = 0.0f);
+                           std::optional<float> daylight = std::nullopt, float snow_cover = 0.0f, float height = 0.0f,
+                           float stars_out = 0.0f);
 
 // What falls: rain and snow, each 0 to 1 (together the precipitation),
 // split by temperature (all snow at -1 degrees and below, all rain at 2

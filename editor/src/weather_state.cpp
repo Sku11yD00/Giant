@@ -434,14 +434,15 @@ float snow_in_view(float snow_cover, float shelter, bool drawn) {
 }
 
 render::Lighting weather_lighting(const world::Lighting& lighting, const std::optional<world::Weather>& weather,
-                                  std::optional<float> daylight, float snow_cover, float height) {
+                                  std::optional<float> daylight, float snow_cover, float height, float stars_out) {
     render::Lighting out = scene_lighting(lighting, daylight);
     if (weather) {
-        const world::WeatherLight w = world::weather_light(lighting, *weather, daylight, snow_cover, height);
+        const world::WeatherLight w = world::weather_light(lighting, *weather, daylight, snow_cover, height, stars_out);
         out.sun_light = w.sun_light;
         out.sky_light = w.sky_light;
         out.ground_light = w.ground_light;
         out.gloom = w.gloom;
+        out.aurora = w.aurora;
     }
     return out;
 }

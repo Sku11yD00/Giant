@@ -163,6 +163,8 @@ struct Sky {
     float rainbow;        // 0 to 1: how plain the rainbow is where rain falls in the sun
     float aurora;         // 0 to 1: the northern lights' strength (0: none)
     float aurora_soft;    // 0 to 1: the share of its soft map in what is seen (src/aurora_map.h)
+    float aurora_seen_at; // how bright they are drawn (1 on a moonless night, up to 2.5 under a moon, where the stars are 5)
+    float aurora_land;    // 0 to 1: the share of sky_light that is theirs
     uint aurora_map;      // read descriptor: them by direction (cs_aurora; only with aurora > 0)
     float flash;          // lightning's light on the land now (the fog's share: fog_color)
     float night;          // night vision's amount (common.slang night_seen), for the sky's own
@@ -341,9 +343,11 @@ Sky load_sky(uint descriptor, uint offset) {
     s.bolt_light = r27.x;
     s.bolt_near = r27.y;
     s.high_at = r27.zw;
-    const float2 high_cloud = load4(b, offset + k_high_cloud_at).xy;
+    const float4 high_cloud = load4(b, offset + k_high_cloud_at);
     s.high_clouds = high_cloud.x;
     s.high_cloud_map = uint(high_cloud.y);
+    s.aurora_seen_at = high_cloud.z;
+    s.aurora_land = high_cloud.w;
     s.bolt_buffer = descriptor;
     s.bolt_offset = offset + k_bolt_at + 16u;
     const float4 cold = load4(b, offset + k_cold_at);
@@ -696,7 +700,8 @@ float3 sky_radiance(Sky s, float3 dir, float alt, bool multi, bool sky_table) {
         const float clouded = (s.flags & 1u) != 0u ? saturate(s.cloud_cover) : 0.0;
         const float low = 1.0 - saturate(dir.y);
         const float clear = lerp(k_night_glow_overhead, k_night_glow, low * low * low);
-        air = max(air, s.sky_light * (sky_night(s) * lerp(clear, k_night_glow_clouded, clouded)));
+        // (Without the northern lights' share of it: they are drawn themselves.)
+        air = max(air, s.sky_light * ((1.0 - s.aurora_land) * sky_night(s) * lerp(clear, k_night_glow_clouded, clouded)));
     }
     return air + land;
 }
@@ -994,7 +999,7 @@ float3 aurora_seen(Sky s, float3 dir) {
         const float2 at = clamp(uv * k_aurora_soft_size, 0.5, k_aurora_soft_size - 0.5) + float2(0.0, k_aurora_map_size);
         light += read_texture(s.aurora_map).SampleLevel(get_sampler(k_sampler_linear_clamp), at / whole, 0.0).rgb * s.aurora_soft;
     }
-    return light * (k_aurora_light * s.stars);
+    return light * (k_aurora_light * s.aurora_seen_at);
 }
 
 // What the sky shows along `dir`: the air, the sun's disc (or the moon's,

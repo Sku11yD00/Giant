@@ -1,5 +1,7 @@
 #include "giant/world/weather.h"
 
+#include "giant/world/clock.h"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -14,6 +16,7 @@ constexpr std::array<std::string_view, 12> k_presets = {"clear", "fair",     "cl
 bool in(float v, float lo, float hi) { return std::isfinite(v) && v >= lo && v <= hi; }
 
 float lerp(float a, float b, float t) { return a + (b - a) * t; }
+constexpr Vec3 k_aurora_colour{0.45f, 1.2f, 0.65f}; // of its light on the land (as bright as white of 1)
 
 float luminance(const Vec3& c) { return 0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z; }
 
@@ -358,7 +361,7 @@ float dust_sun_share(const Weather& w, float sun_elevation_degrees, float height
     return std::exp(-0.25f * density * (k_dust_half / std::log(2.0f)) / std::max(up, 0.2f));
 }
 
-WeatherLight weather_light(const Lighting& l, const Weather& w, std::optional<float> daylight, float snow_cover, float height) {
+WeatherLight weather_light(const Lighting& l, const Weather& w, std::optional<float> daylight, float snow_cover, float height, float stars_out) {
     WeatherLight out;
     // Below the horizon the sun stops lighting (night); the sky dims with it.
     const float sun = l.sun_intensity * sun_share(l.sun_elevation_degrees);
@@ -378,6 +381,16 @@ WeatherLight weather_light(const Lighting& l, const Weather& w, std::optional<fl
     const float sky_grey = luminance(out.sky_light);
     out.sky_light = out.sky_light * (1.0f - hazed) + Vec3{sky_grey, sky_grey, sky_grey} * hazed;
     out.ground_light = l.ground_color * (l.ambient_intensity * day) * (1.0f - 0.5f * covered);
+    // The northern lights' own light on the land: green, twice the stars' in a full display, by the
+    // strength's square as they are drawn, coming out with them.
+    const float strength = std::isfinite(w.aurora) ? std::clamp(w.aurora, 0.0f, 1.0f) : 0.0f;
+    const float out_by = std::isfinite(stars_out) ? std::clamp(stars_out, 0.0f, 1.0f) : 0.0f;
+    const float lights = 2.0f * k_star_light * luminance(l.sky_color) * l.ambient_intensity * strength * strength * out_by * (1.0f - 0.9f * covered);
+    if (lights > 0.0f) {
+        out.sky_light = out.sky_light + k_aurora_colour * lights;
+        out.ground_light = out.ground_light + k_aurora_colour * (0.3f * lights);
+        out.aurora = std::min(lights / luminance(out.sky_light), 1.0f);
+    }
     // Dust: the sun redder and dimmer straight through it (grains take the blue), a good part of what it
     // loses coming from all round instead, all of it the dust's colour.
     if (const float sun_through = dust_sun_share(w, l.sun_elevation_degrees, height); sun_through < 1.0f) {

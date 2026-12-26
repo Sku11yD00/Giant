@@ -94,7 +94,8 @@ Vec3 hdr10_encode(const Vec3& c, float paper_nits) {
 // Night vision's amount (common.slang night_seen): by the night_vision
 // setting and how dim the light from above is (full moonlight's 0.06
 // against a low sun's 0.4 and more; and the sky's light as dim as a
-// night's: an overcast day's 0.1 and more is day).
+// night's: an overcast day's 0.1 and more is day). Under strong northern
+// lights less: their green shows on the land, as in photographs of it.
 float night_vision_amount(const RenderSettings& settings, const Lighting& light) {
     const float amount = std::isfinite(settings.night_vision) ? std::clamp(settings.night_vision, 0.0f, 1.0f) : 0.0f;
     const Vec3 above = light.sun_light;
@@ -103,7 +104,8 @@ float night_vision_amount(const RenderSettings& settings, const Lighting& light)
     const Vec3 sky = light.sky_light;
     const float sky_lum = 0.2126f * sky.x + 0.7152f * sky.y + 0.0722f * sky.z;
     const float dim_sky = std::isfinite(sky_lum) ? 1.0f - std::clamp((sky_lum - 0.03f) / (0.1f - 0.03f), 0.0f, 1.0f) : 0.0f;
-    return amount * k_night_most * dark * dark * (3.0f - 2.0f * dark) * dim_sky * dim_sky * (3.0f - 2.0f * dim_sky);
+    const float aurora = std::isfinite(light.aurora) ? std::clamp(light.aurora, 0.0f, 1.0f) : 0.0f;
+    return amount * (1.0f - 0.7f * aurora) * k_night_most * dark * dark * (3.0f - 2.0f * dark) * dim_sky * dim_sky * (3.0f - 2.0f * dim_sky);
 }
 constexpr u32 k_queue_capacity = 1u << 19;    // (instance, node) items per tree level, at least
 constexpr u32 k_most_queue = 1u << 23;        // and at most (64 MiB a queue)
@@ -10423,6 +10425,8 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
         p.rainbow[1] = unit(sky.aurora);
         p.rainbow[2] = static_cast<float>(m_device.read_descriptor(m_aurora_map)); // (an index: exact in a float)
         p.rainbow[3] = aurora_next.soft;
+        p.high_cloud[2] = p.stars * unit(sky.aurora_share);
+        p.high_cloud[3] = unit(light.aurora);
     }
     // (Snow blown off the ground: 8 bits in atmosphere's 8 to 15.)
     p.atmosphere = (p.atmosphere & ~0xff00u) | (static_cast<u32>(unit(sky.blown) * 255.0f + 0.5f) << 8u);

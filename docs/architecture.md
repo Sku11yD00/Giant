@@ -3428,7 +3428,14 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   there: green from the foot, a violet hem in a strong display, red far
   above, brighter where the ray runs along the curtain, in fine rays with
   ragged feet, fading out just over the horizon. Flat mirrors show it as they
-  show the stars; no light on the ground from it yet, and none in water.
+  show the stars, and water as it does the sky (`aurora_seen` along the mirror
+  direction, hidden by the clouds' cover). It lights the land green by the
+  strength's square, up to twice the stars' light (world's `weather_light`,
+  less through cloud, coming out with the stars; `Lighting::aurora` is its share
+  of the sky's light: left out of the night sky's own glow, and night vision
+  leaves more colour by it), and pales under a moon (`Sky::aurora_share`): the
+  stars are drawn up to five times brighter then, to stand out of the sky the
+  moon lights, the aurora two and a half.
   Each line is three waves running along it both ways; the time is in the
   waves at the cuts and a curtain's own phase a constant turn of them, the
   cuts' waves turned on from the first by a fixed step. A curtain is 2 km
