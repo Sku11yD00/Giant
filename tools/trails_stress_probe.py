@@ -1482,6 +1482,28 @@ def main() -> int:
             shot(f"{tag}_trail_walk", [cart[16]["x"], 1.7, cart[16]["z"]], [c["x"], 0, c["z"]])
             shot(f"{tag}_trail_above", [c["x"], 7, c["z"]], [c["x"] + 0.5, 0, c["z"] + 0.2])
         dry = {"precipitation": 0, "wetness": 0, "snow_cover": 0, "ice": 0, "temperature": 15, "cloud_cover": 0.3}
+        if os.environ.get("TRAILS_T") == "snow":
+            # (Only tyre tracks in snow, from its first dusting to deep, in a low winter sun and under cloud,
+            # to lay beside photographs; and what the tracks cost.)
+            tool("set_time", {"on": True, "hours": 11, "day": 20, "latitude": 48, "speed": 0.0})
+            near = main_path[12]
+            for sky, cloud in (("sun", 0.0), ("dull", 1.0)):
+                for cover in (0.1, 0.3, 0.6, 1.0):
+                    tool("set_weather", {**dry, "snow_cover": cover, "temperature": -5, "cloud_cover": cloud})
+                    time.sleep(4.0)
+                    tag = f"tracks_{sky}_{int(cover * 100):03d}"
+                    shot(f"{tag}_walk", [main_path[10]["x"], 1.7, main_path[10]["z"]], [b["x"], 0, b["z"]])
+                    shot(f"{tag}_feet", [near["x"], 1.6, near["z"]], [near["x"] + 2.0, 0, near["z"] + 0.3], 0.0)
+                    shot(f"{tag}_side", [b["x"], 1.7, b["z"] + 16], [b["x"], 0, b["z"]])
+                    shot(f"{tag}_above", [b["x"], 9, b["z"]], [b["x"] + 0.5, 0, b["z"] + 0.2])
+                    shot(f"{tag}_cross", [-6, 3, -62], [5, 0, -49])
+                    shot(f"{tag}_far", [b["x"] - 60, 30, b["z"] - 150], [b["x"] + 40, 0, b["z"]])
+            for tracks in (1.0, 0.0, 1.0, 0.0):
+                steps[0]["road"] = {"snow_tracks": tracks}
+                tool("set_ground_recipe", {"steps": steps})
+                time.sleep(3.0)
+                shot(f"tracks_cost_{int(tracks)}", [near["x"], 1.6, near["z"]], [near["x"] + 2.0, 0, near["z"] + 0.3], 0.0)
+            return
         for tag, weather in (("dry", {}), ("light", {"precipitation": 0.3, "wetness": 0.4, "cloud_cover": 0.8}),
                              ("downpour", {"precipitation": 1.0, "wetness": 1.0, "cloud_cover": 1.0}),
                              ("snow", {"precipitation": 0.6, "snow_cover": 0.6, "temperature": -5, "cloud_cover": 1.0}),

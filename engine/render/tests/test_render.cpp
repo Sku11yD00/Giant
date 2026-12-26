@@ -5158,7 +5158,7 @@ GIANT_TEST("render: d3d12 on a road rain gathers in its tracks, sides and holes,
     // (How much a track changes a third of a metre further along it, beside what sets it off from the snow.)
     const double broken = over(1.1, 1.3, [&](u32 x, u32 y) { return std::abs(level(light, x, y) - level(light, x, y + 6 < k_h ? y + 6 : y - 6)); });
     std::printf("road snow: a track changes by %.1f along it\n", broken);
-    GIANT_CHECK(broken < 0.35 * (between_of(light) - in_tracks_of(light)));
+    GIANT_CHECK(broken < 0.1 * (between_of(light) - in_tracks_of(light))); // (round blots: about 0.2)
     // Rain, just before level ground has any puddle (the same road with no section to gather it): water
     // stands along its sides and in its tracks, none on its crown.
     const auto gathered = draw(0.34f, 0.0f, 0.0f, 2.0f, 1.0f);
