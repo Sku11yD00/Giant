@@ -395,7 +395,7 @@ GIANT_TEST("world streaming: a world keeps its ground recipe; ground a step reac
         }
     };
     const usize were = state.scene.recipe.steps.size();
-    ai::Json with_road = recipe_steps_json(state.scene.recipe);
+    ai::Json with_road = ai::Json::parse(world::save_ground_recipe(state.scene.recipe));
     with_road.push_back({{"kind", "path"}, {"name", "far road"}, {"surface", "road"}, {"path", {{{"x", 1285}, {"z", 8}, {"width", 6}}, {{"x", 1335}, {"z", 8}, {"width", 6}}}}});
     GIANT_CHECK(state.scene.terrain.find({20, 0}) == nullptr);
     ai::CommandResult r = wait.run(state, commands, "set_ground_recipe", {{"steps", with_road}});
@@ -416,7 +416,7 @@ GIANT_TEST("world streaming: a world keeps its ground recipe; ground a step reac
     frames(50);
     GIANT_CHECK(state.scene.terrain.find({20, 0}) == nullptr);
     GIANT_CHECK(wait.run(state, commands, "set_ground_recipe", {{"steps", with_road}}).ok && wait.waiting());
-    ai::Json renamed = recipe_steps_json(state.scene.recipe);
+    ai::Json renamed = ai::Json::parse(world::save_ground_recipe(state.scene.recipe));
     renamed[0]["name"] = "renamed meanwhile";
     GIANT_CHECK(commands.execute("set_ground_recipe", {{"steps", renamed}}).ok);
     let(60);

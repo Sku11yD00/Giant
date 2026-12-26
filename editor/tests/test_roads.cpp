@@ -1905,7 +1905,7 @@ GIANT_TEST("roads under the pointer: the road, the nearer of two, a prop beside 
     GIANT_CHECK(!picker.pick(f.state.scene, down_at(120.0, 70.0)));
     GIANT_CHECK(!picker.pick(f.state.scene, {{120.0, 60.0, 62.0}, {0.0f, 1.0f, 0.0f}}));
     // A trail beside it, wide enough to lie under its edge: the one whose middle is nearer.
-    Json steps = recipe_steps_json(f.state.scene.recipe);
+    Json steps = Json::parse(world::save_ground_recipe(f.state.scene.recipe));
     steps.push_back({{"kind", "path"}, {"surface", "trail"}, {"path", {{{"x", 10}, {"z", 65}, {"width", 5}}, {{"x", 480}, {"z", 65}, {"width", 5}}}}});
     GIANT_CHECK(f.run("set_ground_recipe", {{"steps", steps}}).ok);
     GIANT_CHECK(picker.pick(f.state.scene, down_at(120.0, 63.2))->step == 1 && picker.pick(f.state.scene, down_at(120.0, 61.0))->step == 0);

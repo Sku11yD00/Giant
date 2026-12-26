@@ -28,9 +28,9 @@ namespace giant::editor {
 
 class RoadProps;
 
-// The recipe's steps as set_ground_recipe takes them, each baked path's stretches named by its
-// index (`baked_from`) instead of given as text.
-ai::Json recipe_steps_json(const world::GroundRecipe& recipe);
+// The recipe's steps as they are, for set_ground_recipe, each named by its index (`same_as`): to change,
+// add or take out some of them. To be given at once: the indices are the recipe's now.
+ai::Json kept_steps_json(const world::GroundRecipe& recipe);
 
 // Each path step's name, no two alike (an empty string for the other steps): its own, or, where it has none or an
 // earlier path has it too, one made from it ("Road 2"). What commands and the editor call it by.

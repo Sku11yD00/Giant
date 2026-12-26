@@ -694,6 +694,22 @@ GIANT_TEST("ground recipe commands: a county of 500 roads and trails; one point 
         for (double x = 0.0; x < 4096.0; x += 16.0) worst = std::max(worst, std::fabs(f.at(x, z) - fresh.at(x, z)));
     }
     GIANT_CHECK(worst < 1e-3);
+    // The same by set_path's way: the other 499 named, not sent; and wrong names refused.
+    Json kept = Json::array();
+    for (usize k = 0; k < list.size(); ++k) kept.push_back({{"same_as", k}});
+    const world::GroundRecipe before = f.state.scene.recipe;
+    GIANT_CHECK(timed("nothing changed, all steps named", kept).value["tiles_changed"].get<int>() == 0 && f.state.scene.recipe == before);
+    list[77]["path"][3]["z"] = list[77]["path"][3]["z"].get<double>() + 6.0;
+    kept[77] = list[77];
+    GIANT_CHECK(timed("one point moved, the other steps named", kept).ok);
+    Fixture other;
+    GIANT_CHECK(other.run("create_terrain", ground).ok && other.run("set_ground_recipe", {{"steps", list}}).ok);
+    GIANT_CHECK(other.state.scene.recipe == f.state.scene.recipe);
+    GIANT_CHECK(std::fabs(other.at(list[77]["path"][3]["x"], list[77]["path"][3]["z"]) - f.at(list[77]["path"][3]["x"], list[77]["path"][3]["z"])) < 1e-3);
+    kept[5] = {{"same_as", 500}};
+    GIANT_CHECK(!f.run("set_ground_recipe", {{"steps", kept}}).ok);
+    kept[5] = {{"same_as", 5}, {"enabled", false}};
+    GIANT_CHECK(!f.run("set_ground_recipe", {{"steps", kept}}).ok);
     // What six systems ask each frame: whether the roads are still those they hold.
     const std::vector<world::SurfacedPath> paths = world::surfaced_paths(f.state.scene.recipe);
     const auto start = std::chrono::steady_clock::now();

@@ -34,11 +34,9 @@ std::vector<world::RoadPropPlace> unchanged_places(const world::RecipeStep& step
 
 } // namespace
 
-Json recipe_steps_json(const world::GroundRecipe& recipe) {
-    Json list = Json::parse(world::save_ground_recipe(recipe, false));
-    for (usize k = 0; k < recipe.steps.size() && k < list.size(); ++k) {
-        if (!recipe.steps[k].baked.empty()) list[k]["baked_from"] = k;
-    }
+Json kept_steps_json(const world::GroundRecipe& recipe) {
+    Json list = Json::array();
+    for (usize k = 0; k < recipe.steps.size(); ++k) list.push_back({{"same_as", k}});
     return list;
 }
 
@@ -269,7 +267,7 @@ CommandResult give_step(ai::CommandRegistry& registry, EditorState& state, usize
         put_path_step(state, context, k, std::move(now));
         return CommandResult::success();
     }
-    Json steps = recipe_steps_json(state.scene.recipe);
+    Json steps = kept_steps_json(state.scene.recipe);
     steps[k] = step_json(now);
     if (!now.baked.empty()) steps[k]["baked_from"] = k;
     return give(registry, std::move(steps), context);
@@ -485,7 +483,7 @@ void register_road_edit_commands(ai::CommandRegistry& registry, EditorState& sta
              std::string error;
              const std::optional<usize> k = named_path_step(state, args, error);
              if (!k) return CommandResult::failure(error);
-             Json steps = recipe_steps_json(state.scene.recipe);
+             Json steps = kept_steps_json(state.scene.recipe);
              steps.erase(*k);
              return give(registry, std::move(steps), context);
          }});

@@ -1290,7 +1290,8 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
                   {"maxItems", world::k_max_recipe_steps},
                   {"items", {{"type", "object"}}},
                   {"description", "The steps, first to last. [] for no recipe (the ground stays as it is "
-                                  "but for what the steps had added)."}}}}}},
+                                  "but for what the steps had added). {same_as: k} alone stands for step k of the recipe now, "
+                                  "unchanged."}}}}}},
          false,
          [&state, files = std::make_shared<RecipeFiles>()](const Json& args, CommandContext& context) {
              // Ground asked for by an earlier call is let go unless this one asks again ("loading
@@ -1310,9 +1311,22 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
              // baked road is not written and read again each tick.
              Json steps = args["steps"];
              std::vector<std::pair<usize, usize>> baked_from; // (new step, old step)
+             std::vector<std::pair<usize, usize>> same_as; // (the same)
              if (steps.is_array()) {
                  for (usize i = 0; i < steps.size(); ++i) {
                      Json& step = steps[i];
+                     // `same_as`: a step of the recipe now, all of it: neither written nor read as text, so
+                     // one road of hundreds is changed at one road's cost.
+                     if (step.is_object() && step.contains("same_as")) {
+                         const Json& from = step["same_as"];
+                         if (step.size() != 1 || !from.is_number_unsigned() || from.get<u64>() >= state.scene.recipe.steps.size()) {
+                             return CommandResult::failure("steps[" + std::to_string(i) +
+                                                           "].same_as must be the index of a step of the recipe now, and the step's only setting");
+                         }
+                         same_as.emplace_back(i, static_cast<usize>(from.get<u64>()));
+                         step = {{"kind", "raise"}, {"amount", 0.0}}; // (stands in for it while the rest is read)
+                         continue;
+                     }
                      if (!step.is_object() || !step.contains("baked_from")) continue;
                      const Json& from = step["baked_from"];
                      if (!from.is_number_unsigned() || from.get<u64>() >= state.scene.recipe.steps.size() || step.contains("baked")) {
@@ -1326,6 +1340,7 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
              if (const auto bad = world::load_ground_recipe(steps.dump(), recipe)) {
                  return CommandResult::failure(bad->message);
              }
+             for (const auto& [i, k] : same_as) recipe.steps[i] = state.scene.recipe.steps[k];
              for (const auto& [i, k] : baked_from) {
                  const world::RecipeStep& was = state.scene.recipe.steps[k];
                  if (recipe.steps[i].kind != world::RecipeStepKind::path || was.kind != world::RecipeStepKind::path) {
@@ -1386,9 +1401,8 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
                  old_maps[i] = found->second.get();
              }
              // Which ground each step can change: a river's or path's is the cells along it.
-             std::vector<world::RecipeFootprint> old_prints, new_prints;
-             for (const world::RecipeStep& s : old.steps) old_prints.push_back(world::recipe_footprint(s));
-             for (const world::RecipeStep& s : recipe.steps) new_prints.push_back(world::recipe_footprint(s));
+             const world::RecipeChange change = world::recipe_change(old, recipe);
+             const world::RecipeFootprints old_prints(old), new_prints(recipe, old_prints, change);
              // Where the ground can differ: the steps that differ, and those whose file does.
              std::vector<const world::RecipeFootprint*> touched;
              usize first = 0; // the steps before it are alike, maps and all
@@ -1398,7 +1412,6 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
                         same_map(old_maps[first], new_maps[first])) {
                      ++first;
                  }
-                 const world::RecipeChange change = world::recipe_change(old, recipe);
                  std::vector<u8> in(recipe.steps.size(), 0);
                  for (usize i = change.first; i + change.last < old.steps.size(); ++i) touched.push_back(&old_prints[i]);
                  for (usize i = change.first; i + change.last < recipe.steps.size(); ++i) in[i] = 1;
@@ -1412,15 +1425,21 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
                  }
                  // A river, path or erode step reads the ground all over it: where the change reaches
                  // it, all of it may move (and so on for those after it).
+                 world::RecipeArea box{false, 0.0, 0.0, -1.0, -1.0};
+                 for (const world::RecipeFootprint* m : touched) box.add(m->area);
                  for (usize i = first; i < recipe.steps.size() && !touched.empty(); ++i) {
                      const world::RecipeStepKind k = recipe.steps[i].kind;
                      if (in[i] != 0 || (k != world::RecipeStepKind::river && k != world::RecipeStepKind::path &&
                                         k != world::RecipeStepKind::erode)) {
                          continue;
                      }
+                     // (Most of hundreds are ruled out by their boxes.)
+                     const world::RecipeArea from = k == world::RecipeStepKind::erode ? world::recipe_step_reads(recipe.steps[i]) : new_prints.area(i);
+                     if (from.nowhere() || (!from.everywhere && !box.touches(from.x0, from.z0, from.x1, from.z1))) continue;
                      const world::RecipeFootprint reads = world::recipe_reads_footprint(recipe.steps[i], new_prints[i]);
                      if (std::any_of(touched.begin(), touched.end(), [&](const world::RecipeFootprint* m) { return m->meets(reads); })) {
                          touched.push_back(&new_prints[i]);
+                         box.add(new_prints.area(i));
                      }
                  }
              }
@@ -1477,15 +1496,14 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
                  // The work the change will be (as k_max_recipe_work counts it, from the steps both
                  // lists start with alike): too much, and loading would be for nothing.
                  if (missing > 0) {
-                     const world::RecipeChange alike = world::recipe_change(old, recipe);
                      usize work = 0;
-                     const auto count = [&](const std::vector<world::RecipeFootprint>& prints, usize from) {
+                     const auto count = [&](const world::RecipeFootprints& prints, usize from) {
                          for (usize k = from; k < prints.size(); ++k) {
-                             for (const CellCoord c : reach) work += prints[k].on(c, spacing_here) ? side * side : usize{0};
+                             for (const CellCoord c : reach) work += prints.on(k, c, spacing_here) ? side * side : usize{0};
                          }
                      };
                      count(new_prints, 0);
-                     count(old_prints, alike.first);
+                     count(old_prints, change.first);
                      if (work > k_max_recipe_work) {
                          return CommandResult::failure(
                              "the change is " + std::to_string(work) + " heights through steps over the ground it "
@@ -1554,27 +1572,34 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
                  same_steps = old.steps[i].name == recipe.steps[i].name && old.steps[i].water == recipe.steps[i].water &&
                               world::recipe_steps_alike(old.steps[i], recipe.steps[i]);
              }
-             for (const world::RecipeFootprint& p : old_prints) old_areas.push_back(p.area);
-             for (const world::RecipeFootprint& p : new_prints) new_areas.push_back(p.area);
+             for (usize i = 0; i < old_prints.size(); ++i) old_areas.push_back(old_prints.area(i));
+             for (usize i = 0; i < new_prints.size(); ++i) new_areas.push_back(new_prints.area(i));
              {
-                 const auto reaching = [&cells, spacing](const world::RecipeFootprint& p) {
-                     return static_cast<usize>(std::count_if(cells.begin(), cells.end(), [&](CellCoord c) { return p.on(c, spacing); }));
+                 const auto reaching = [&cells, spacing](const world::RecipeFootprints& prints, usize i) {
+                     return static_cast<usize>(std::count_if(cells.begin(), cells.end(), [&](CellCoord c) { return prints.on(i, c, spacing); }));
                  };
                  // The rivers, paths and erode steps worked out: those whose area reaches the tiles
                  // made again (in the old list, of the steps that differ: the rest are taken from the
                  // new), those a later one worked out reads, and in the new list every river (its
                  // water and warnings are made from it).
-                 const auto needed = [&](const world::GroundRecipe& r, const std::vector<world::RecipeFootprint>& prints, bool rivers,
+                 const auto needed = [&](const world::GroundRecipe& r, const world::RecipeFootprints& prints, bool rivers,
                                          usize from) {
                      std::vector<u8> need(r.steps.size(), 0);
-                     std::vector<world::RecipeFootprint> reads;
-                     for (usize i = 0; i < r.steps.size(); ++i) reads.push_back(world::recipe_reads_footprint(r.steps[i], prints[i]));
+                     // (The boxes the steps read first; the cells along a line only where those meet.)
+                     std::vector<world::RecipeArea> reads;
+                     for (usize i = 0; i < r.steps.size(); ++i) {
+                         const world::RecipeStepKind k = r.steps[i].kind;
+                         reads.push_back(k == world::RecipeStepKind::river || k == world::RecipeStepKind::path ? prints.area(i)
+                                                                                                               : world::recipe_step_reads(r.steps[i]));
+                     }
                      for (usize i = r.steps.size(); i-- > 0;) {
-                         if (reads[i].area.nowhere()) continue;
+                         if (reads[i].nowhere()) continue;
                          bool on = (rivers && r.steps[i].kind == world::RecipeStepKind::river && r.steps[i].water) ||
-                                   (i >= from && reaching(prints[i]) > 0);
+                                   (i >= from && reaching(prints, i) > 0);
                          for (usize j = i + 1; !on && j < r.steps.size(); ++j) {
-                             on = need[j] != 0 && reads[j].meets(prints[i]);
+                             const world::RecipeArea& a = prints.area(i);
+                             on = need[j] != 0 && (a.everywhere || reads[j].touches(a.x0, a.z0, a.x1, a.z1)) &&
+                                  world::recipe_reads_footprint(r.steps[j], prints[j]).meets(prints[i]);
                          }
                          need[i] = on ? 1 : 0;
                      }
@@ -1584,12 +1609,12 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
                  // (The rivers' water is made again when the steps differ or the ground may change.)
                  need_new = needed(recipe, new_prints, !same_steps || !cells.empty(), 0);
                  usize work = 0;
-                 for (usize i = 0; i < recipe.steps.size(); ++i) work += reaching(new_prints[i]) * n * n;
-                 const auto before = [](const std::vector<world::RecipeFootprint>& prints, usize i) { // the steps before that share its box
-                     const world::RecipeArea& a = prints[i].area;
-                     return static_cast<usize>(std::count_if(prints.begin(), prints.begin() + static_cast<std::ptrdiff_t>(i), [&a](const world::RecipeFootprint& p) {
-                         return a.everywhere || p.area.touches(a.x0, a.z0, a.x1, a.z1);
-                     }));
+                 for (usize i = 0; i < recipe.steps.size(); ++i) work += reaching(new_prints, i) * n * n;
+                 const auto before = [](const world::RecipeFootprints& prints, usize i) { // the steps before that share its box
+                     const world::RecipeArea& a = prints.area(i);
+                     usize n_before = 0;
+                     for (usize k = 0; k < i; ++k) n_before += a.everywhere || prints.area(k).touches(a.x0, a.z0, a.x1, a.z1) ? usize{1} : usize{0};
+                     return n_before;
                  };
                  // A river or path reads the steps before it all along its spline, an erode step over
                  // its grid, and its drops run: those worked out, in both lists.
@@ -1603,7 +1628,7 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
                          work += world::recipe_step_samples(old.steps[i]) * before(old_prints, i) + world::recipe_step_rain(old.steps[i]);
                      }
                  }
-                 for (usize i = first; i < old.steps.size(); ++i) work += reaching(old_prints[i]) * n * n;
+                 for (usize i = first; i < old.steps.size(); ++i) work += reaching(old_prints, i) * n * n;
                  if (work > k_max_recipe_work) {
                      return CommandResult::failure(
                          "the change is " + std::to_string(work) + " heights through steps; at most " +

@@ -20,9 +20,11 @@ bool RecipeFootprint::meets(const RecipeFootprint& other) const {
     return std::any_of(cells.begin(), cells.end(), [&other](CellCoord c) { return other.on(c, 0.0); });
 }
 
-RecipeFootprint recipe_footprint(const RecipeStep& step) {
+RecipeFootprint recipe_footprint(const RecipeStep& step) { return recipe_footprint(step, recipe_step_area(step)); }
+
+RecipeFootprint recipe_footprint(const RecipeStep& step, const RecipeArea& area) {
     RecipeFootprint out;
-    out.area = recipe_step_area(step);
+    out.area = area;
     if ((step.kind != RecipeStepKind::river && step.kind != RecipeStepKind::path) || out.area.nowhere()) return out;
     float widest = 0.0f;
     for (const RecipePathPoint& p : step.path) widest = std::max(widest, p.width);
@@ -53,6 +55,37 @@ RecipeFootprint recipe_reads_footprint(const RecipeStep& step, const RecipeFootp
     RecipeFootprint out;
     out.area = recipe_step_reads(step);
     return out;
+}
+
+RecipeFootprints::RecipeFootprints(const GroundRecipe& recipe) {
+    m_steps.reserve(recipe.steps.size());
+    for (const RecipeStep& s : recipe.steps) m_steps.push_back(std::make_shared<Step>(Step{&s, recipe_step_area(s), {}}));
+}
+
+RecipeFootprints::RecipeFootprints(const GroundRecipe& recipe, const RecipeFootprints& old, const RecipeChange& change) {
+    const usize n = recipe.steps.size();
+    m_steps.reserve(n);
+    for (usize i = 0; i < n; ++i) {
+        const RecipeStep& s = recipe.steps[i];
+        if (i < change.first) {
+            m_steps.push_back(old.m_steps[i]);
+        } else if (n - i <= change.last) {
+            m_steps.push_back(old.m_steps[old.size() - (n - i)]);
+        } else {
+            m_steps.push_back(std::make_shared<Step>(Step{&s, recipe_step_area(s), {}}));
+        }
+    }
+}
+
+const RecipeFootprint& RecipeFootprints::operator[](usize i) const {
+    Step& s = *m_steps[i];
+    if (!s.print) s.print = recipe_footprint(*s.step, s.area);
+    return *s.print;
+}
+
+bool RecipeFootprints::on(usize i, CellCoord cell, double spacing) const {
+    const double x = cell.x * k_cell_size, z = cell.z * k_cell_size;
+    return m_steps[i]->area.touches(x, z, x + k_cell_size, z + k_cell_size) && (*this)[i].on(cell, spacing);
 }
 
 } // namespace giant::world
