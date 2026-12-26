@@ -2028,6 +2028,37 @@ static bool g_bounce_pass = false;
 // no shadows: the sun's shadows read from cs_sun's, no soft lookup in the shader at all (a constant
 // once inlined).
 static bool g_lean = false;
+// Set by ps_mirror, a mirrored view's shading (Renderer::shade_mirror): what it leaves out is left
+// out of the shader too, not only skipped (constants once inlined).
+static bool g_mirror = false;
+
+// The extras and the sky a mirrored view is shaded with: what goes by the frame's own pixels is off.
+// (Off in what shade_mirror hands over as well: turn one on again in both.)
+Extras of_view(Extras e) {
+    if (!g_mirror) return e;
+    e.far_on = 0u;
+    e.reflect_on = 0u;
+    e.ao_on = 0u;
+    e.contact_on = 0u;
+    e.grass_on = 0u;
+    e.occlusion_on = 0u;
+    e.terrain_on = 0u;
+    e.hair_casters = 0u;
+    e.dust_count = 0u;
+    e.sample_groups = k_no_texture;
+    e.edge_on = 0u;
+    e.planar_on = 0u;
+    return e;
+}
+Sky of_view(Sky s) {
+    if (!g_mirror) return s;
+    s.flags &= ~1u;
+    s.atmosphere &= ~2u;
+    s.fog_light_far = 0.0;
+    s.weather_flags &= ~1u;
+    s.bolt_light = 0.0;
+    return s;
+}
 
 // What cs_sun found for a pixel's own surface: the sun's share on the side towards it, and through
 // from behind. No pass, for want of shadows: all of it.
@@ -2066,7 +2097,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     const bool lit_path = f.debug_view == 0 || lighting_view || far_woods_view || parts_view || shadow_view_on;
     const bool sky_on = lit_path && extras.sky_on != 0u;
     // (Off, the descriptor is the frame's: read, never used.)
-    const Sky sky = load_sky(extras.sky_params, extras.sky_params_offset);
+    const Sky sky = of_view(load_sky(extras.sky_params, extras.sky_params_offset));
     const float2 pixel_ndc = float2((position.x / f.width) * 2.0 - 1.0, 1.0 - (position.y / f.height) * 2.0);
     const float3 view_dir = normalize(f.ray_x.xyz * pixel_ndc.x + f.ray_y.xyz * pixel_ndc.y + f.ray_z.xyz);
     VoxelWorld w;
@@ -2372,8 +2403,8 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     const float pixel_size = eye_distance * 2.0 / max(f.p11 * f.height, 1e-6);
     float decal_wet;
     float decal_sun; // the sun a hole decal's own walls let in
-    apply_decals(push.decals, push.decal_offset, push.tile_offset, push.entry_offset, push.tile_columns,
-                 push.tile_rows, pixel, world, from_eye, n, pixel_size, base, rough, metal, emissive,
+    apply_decals(push.decals, push.decal_offset, push.tile_offset, push.entry_offset, g_mirror ? 0u : push.tile_columns,
+                 g_mirror ? 0u : push.tile_rows, pixel, world, from_eye, n, pixel_size, base, rough, metal, emissive,
                  f.sun_direction.xyz, decal_wet, decal_sun);
     // The water beside it: the ground under it and in a band over its edge wet (shore_wet; by what the
     // ground is, as any wet: porous earth and sand darken, rock and what is smooth gloss).
@@ -2793,7 +2824,7 @@ Shaded shade_pixel(float4 position, bool spread) {
     const uint2 pixel = uint2(position.xy);
     const uint2 vis = read_texture_uint2(push.vis).Load(int3(int2(pixel), 0));
     const Frame f = load_frame(push.frame, push.frame_offset);
-    const Extras extras = load_extras(push.extras, push.extras_offset);
+    const Extras extras = of_view(load_extras(push.extras, push.extras_offset));
     Hit s = no_hit();
     if (vis.x != 0u) {
         s = surface_at(f, extras, position, vis);
@@ -3005,6 +3036,13 @@ Output ps_main_lean(float4 position : SV_Position) {
 [shader("pixel")]
 float4 ps_direct_lean(float4 position : SV_Position) : SV_Target {
     g_lean = true;
+    return shade_pixel(position, false).radiance;
+}
+
+// A mirrored view's (Renderer::shade_mirror): it has no sun pass of its own, so its shadows are looked up here.
+[shader("pixel")]
+float4 ps_mirror(float4 position : SV_Position) : SV_Target {
+    g_mirror = true;
     return shade_pixel(position, false).radiance;
 }
 
