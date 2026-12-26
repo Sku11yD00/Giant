@@ -16,6 +16,7 @@
 #include <fstream>
 #include <limits>
 #include <memory>
+#include <mutex>
 #include <string_view>
 #include <unordered_map>
 
@@ -516,17 +517,21 @@ private:
             double weight;
         };
         std::vector<Target> targets;
+        const std::vector<std::string> shape_names = mesh_shape_names(mesh);
+        usize shape_at = 0;
         for (usize d = 0; d < mesh.blend_deformers.count; ++d) {
             const ufbx_blend_deformer& deformer = *mesh.blend_deformers.data[d];
             for (usize c = 0; c < deformer.channels.count; ++c) {
                 const ufbx_blend_channel& channel = *deformer.channels.data[c];
                 if (channel.target_shape == nullptr) continue;
                 if (channel.keyframes.count > 1) warn("blend shapes with in-between shapes: only their last shape is read");
+                const std::string& name = shape_names[shape_at++];
+                if (name.empty()) continue; // (an exact copy of an earlier shape of its name)
                 if (targets.size() >= usize{k_max_morph_targets} * 4) {
                     warn("a mesh has over " + std::to_string(k_max_morph_targets * 4) + " blend shapes: the rest were left out");
                     break;
                 }
-                targets.push_back({shape_name(channel, targets.size()), channel.target_shape, static_cast<double>(channel.weight)});
+                targets.push_back({name, channel.target_shape, static_cast<double>(channel.weight)});
             }
         }
         // (Each part lists every target: a file of very many parts and shapes is not a character.)
@@ -949,8 +954,9 @@ private:
             double glow[3] = {0.0, 0.0, 0.0};
             if (colour.has_value || glow_image >= 0) {
                 const double f = std::isfinite(factor) ? std::clamp(factor, 0.0, 1000.0) : 1.0;
-                // (A map with no colour given glows as painted.)
-                const bool painted = glow_image >= 0 && !colour.has_value;
+                // (With a map, the map is the colour, as the colour map is: exporters leave the
+                // colour's own value at its default, black, under a map.)
+                const bool painted = glow_image >= 0;
                 glow[0] = (painted ? 1.0 : std::clamp(static_cast<double>(colour.value_vec4.x), 0.0, 1000.0)) * f;
                 glow[1] = (painted ? 1.0 : std::clamp(static_cast<double>(colour.value_vec4.y), 0.0, 1000.0)) * f;
                 glow[2] = (painted ? 1.0 : std::clamp(static_cast<double>(colour.value_vec4.z), 0.0, 1000.0)) * f;
@@ -1097,6 +1103,7 @@ private:
                     const ufbx_mesh& mesh = *m_scene.meshes.data[m];
                     if (m_mesh_of[mesh.typed_id] < 0) continue;
                     usize index = 0; // among the mesh's shapes, as convert() counts them
+                    const std::vector<std::string> names = mesh_shape_names(mesh);
                     for (usize d = 0; d < mesh.blend_deformers.count; ++d) {
                         const ufbx_blend_deformer& deformer = *mesh.blend_deformers.data[d];
                         for (usize c = 0; c < deformer.channels.count; ++c) {
@@ -1113,8 +1120,8 @@ private:
                             }
                             FbxMorphCurve curve;
                             curve.clip = clips.size();
-                            curve.name = shape_name(channel, at);
-                            if (!seen.emplace(curve.name, true).second) continue;
+                            curve.name = at < names.size() ? names[at] : std::string();
+                            if (curve.name.empty() || !seen.emplace(curve.name, true).second) continue;
                             for (usize k = 0; k < prop.keys.count; ++k) {
                                 const double value = static_cast<double>(prop.keys.data[k].value.x) / 100.0;
                                 if (!std::isfinite(value)) continue;
@@ -1158,6 +1165,51 @@ private:
         std::string name = channel.target_shape != nullptr ? text(channel.target_shape->name) : std::string();
         if (name.empty()) name = text(channel.name);
         return name.empty() ? "shape " + std::to_string(index + 1) : name;
+    }
+
+    // Two shapes that move the same vertices by the same offsets. (Their own normals are not
+    // read: the import makes a shape's normals from how it moves.)
+    static bool same_shape(const ufbx_blend_shape& a, const ufbx_blend_shape& b) {
+        if (&a == &b) return true;
+        if (a.num_offsets != b.num_offsets) return false;
+        for (usize i = 0; i < a.num_offsets; ++i) {
+            const ufbx_vec3 &p = a.position_offsets.data[i], &q = b.position_offsets.data[i];
+            if (a.offset_vertices.data[i] != b.offset_vertices.data[i] || p.x != q.x || p.y != q.y || p.z != q.z) return false;
+        }
+        return true;
+    }
+
+    // The names a mesh's shapes are kept by, one per channel with a shape in the order convert()
+    // reads them: a name repeated in the mesh is "name (2)" (then 3, ...) when the shape moves
+    // otherwise than every earlier one of that name, and "" (passed over: it adds nothing, as
+    // Character Creator's hair shapes come twice) when it is an exact copy of one.
+    std::vector<std::string> mesh_shape_names(const ufbx_mesh& mesh) {
+        std::vector<std::string> names;
+        std::unordered_map<std::string, std::vector<const ufbx_blend_shape*>> of_name;
+        bool copies = false, renamed = false;
+        for (usize d = 0; d < mesh.blend_deformers.count; ++d) {
+            const ufbx_blend_deformer& deformer = *mesh.blend_deformers.data[d];
+            for (usize c = 0; c < deformer.channels.count; ++c) {
+                const ufbx_blend_channel& channel = *deformer.channels.data[c];
+                if (channel.target_shape == nullptr) continue;
+                std::string name = shape_name(channel, names.size());
+                std::vector<const ufbx_blend_shape*>& had = of_name[name];
+                if (std::any_of(had.begin(), had.end(), [&](const ufbx_blend_shape* s) { return same_shape(*s, *channel.target_shape); })) {
+                    copies = true;
+                    names.emplace_back();
+                    continue;
+                }
+                had.push_back(channel.target_shape);
+                if (had.size() > 1) {
+                    renamed = true;
+                    name += " (" + std::to_string(had.size()) + ")";
+                }
+                names.push_back(std::move(name));
+            }
+        }
+        if (copies) warn("blend shapes repeating another of the same name in their mesh exactly were passed over (no change)");
+        if (renamed) warn("blend shapes repeating a name in their mesh but moving otherwise were kept as \"name (2)\"");
+        return names;
     }
 
 public:
@@ -1306,7 +1358,7 @@ ImportResult import(std::span<const u8> bytes, const std::string& path_utf8, boo
         opts.generate_missing_normals = true;
         opts.normalize_normals = true;
         opts.clean_skin_weights = true;
-        opts.ignore_embedded = false;     // (images inside the file: their maps are read from it)
+        opts.ignore_embedded = animations_only; // (images inside the file: their maps are read from it)
         opts.load_external_files = false; // (nothing the file names is opened by ufbx)
         opts.temp_allocator.memory_limit = k_max_fbx_memory;
         opts.result_allocator.memory_limit = k_max_fbx_memory;
@@ -1435,20 +1487,75 @@ bool fbx_image_names(const std::filesystem::path& path, std::vector<std::string>
     return true;
 }
 
+namespace {
+
+// The images kept inside the last .fbx read for one (the file by its path, size and time), so a
+// cook's several maps and its workers share one reading of the file; let go once each has been
+// read, or when another file is.
+struct KeptImages {
+    std::mutex lock;
+    std::filesystem::path path;
+    std::uintmax_t size = 0;
+    std::filesystem::file_time_type time{};
+    std::vector<std::vector<u8>> images; // by texture file index (empty: none kept)
+    std::vector<u8> read;                // per image: handed out
+    usize unread = 0;
+};
+
+KeptImages& kept_images() {
+    static KeptImages kept;
+    return kept;
+}
+
+} // namespace
+
 bool read_fbx_image(const std::filesystem::path& path, u32 index, std::vector<u8>& out, std::string& error) {
     out.clear();
-    const std::unique_ptr<ufbx_scene, SceneDeleter> scene = load_materials(path, true);
-    if (!scene) {
+    std::error_code ec;
+    const std::uintmax_t size = std::filesystem::file_size(path, ec);
+    const std::filesystem::file_time_type time = ec ? std::filesystem::file_time_type{} : std::filesystem::last_write_time(path, ec);
+    if (ec) {
         error = "the FBX could not be read again for an image kept inside it";
         return false;
     }
-    if (index >= scene->texture_files.count || scene->texture_files.data[index].content.size == 0) {
+    KeptImages& kept = kept_images();
+    const std::lock_guard<std::mutex> hold(kept.lock); // (a second reader of the file waits for the first's reading)
+    if (kept.path != path || kept.size != size || kept.time != time || kept.images.empty()) {
+        kept.images.clear();
+        kept.read.clear();
+        kept.unread = 0;
+        kept.path.clear();
+        const std::unique_ptr<ufbx_scene, SceneDeleter> scene = load_materials(path, true);
+        if (!scene) {
+            error = "the FBX could not be read again for an image kept inside it";
+            return false;
+        }
+        kept.images.resize(scene->texture_files.count);
+        kept.read.assign(scene->texture_files.count, 0);
+        for (usize i = 0; i < scene->texture_files.count; ++i) {
+            const ufbx_blob& content = scene->texture_files.data[i].content;
+            if (content.size == 0) continue;
+            const u8* data = static_cast<const u8*>(content.data);
+            kept.images[i].assign(data, data + content.size);
+            ++kept.unread;
+        }
+        kept.path = path;
+        kept.size = size;
+        kept.time = time;
+    }
+    if (index >= kept.images.size() || kept.images[index].empty()) {
         error = "the FBX keeps no image " + std::to_string(index) + " inside it";
         return false;
     }
-    const ufbx_blob& content = scene->texture_files.data[index].content;
-    const u8* data = static_cast<const u8*>(content.data);
-    out.assign(data, data + content.size);
+    out = kept.images[index];
+    if (kept.read[index] == 0) {
+        kept.read[index] = 1;
+        if (--kept.unread == 0) { // (every image read once: let them go)
+            std::vector<std::vector<u8>>().swap(kept.images);
+            kept.read.clear();
+            kept.path.clear();
+        }
+    }
     return true;
 }
 

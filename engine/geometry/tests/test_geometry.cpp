@@ -304,9 +304,13 @@ GIANT_TEST("geometry: a material's alpha mode, cutoff and sides are read") {
     GIANT_CHECK(blend.cut_out && blend.blended && blend.alpha_cutoff == 0.5f);
     const ImportedMaterial wild = paint(R"({"name":"p","alphaMode":"MASK","alphaCutoff":7})");
     GIANT_CHECK(wild.cut_out && wild.alpha_cutoff == 1.0f);
-    // Whether a glow has a map to place it is told (the map itself is not read).
+    // A glow's map is told and handed on.
     const ImportedMaterial glow = paint(R"({"name":"p","emissiveFactor":[1,1,1],"emissiveTexture":{"index":0}})");
     GIANT_CHECK(glow.names_emissive && glow.emissive.x == 1.0f && !mask.names_emissive);
+    GIANT_CHECK(!glow.emissive_image.empty() && mask.emissive_image.empty());
+    // An FBX's maps of one thing each, by image index in the extras (out of range: none).
+    const ImportedMaterial own = paint(R"({"name":"p","extras":{"giant_roughness_image":0,"giant_opacity_image":9}})");
+    GIANT_CHECK(!own.roughness_image.empty() && own.metallic_image.empty() && own.opacity_image.empty());
     // Leaves said by the file (the Unreal export's extras), and how much light comes through them.
     GIANT_CHECK(!mask.leaves && mask.through == 0.0f);
     const ImportedMaterial leaf = paint(R"({"name":"p","extras":{"giant_leaves":true,"giant_through":0.25}})");

@@ -235,15 +235,20 @@ public:
     // (generate_tangents makes the others).
     std::span<const u8> tangents_given() const { return m_given; }
 
-    // Targets `a` and `b` of a mesh move every primitive alike: each attribute of one is the
-    // other's, the same accessor or the same values.
-    bool same_target(const cgltf_mesh& gm, cgltf_size a, cgltf_size b) {
+    // Targets `a` and `b` of a mesh move every primitive alike (1): each attribute of one is the
+    // other's, the same accessor or the same values (read only as far as the primitive's
+    // vertices, charged to the import's morph budget: -1 past it); 0 when not.
+    int same_target(const cgltf_mesh& gm, cgltf_size a, cgltf_size b) {
         for (cgltf_size p = 0; p < gm.primitives_count; ++p) {
             const cgltf_primitive& prim = gm.primitives[p];
-            if (a >= prim.targets_count || b >= prim.targets_count) return false;
+            if (a >= prim.targets_count || b >= prim.targets_count) return 0;
             const cgltf_morph_target& ta = prim.targets[a];
             const cgltf_morph_target& tb = prim.targets[b];
-            if (ta.attributes_count != tb.attributes_count) return false;
+            if (ta.attributes_count != tb.attributes_count) return 0;
+            const cgltf_accessor* positions = nullptr;
+            for (cgltf_size i = 0; i < prim.attributes_count; ++i) {
+                if (prim.attributes[i].type == cgltf_attribute_type_position) positions = prim.attributes[i].data;
+            }
             for (cgltf_size i = 0; i < tb.attributes_count; ++i) {
                 const cgltf_attribute& attribute = tb.attributes[i];
                 const cgltf_accessor* other = nullptr;
@@ -252,18 +257,23 @@ public:
                 }
                 const cgltf_accessor* mine = attribute.data;
                 if (other == mine) continue;
-                if (other == nullptr || mine == nullptr || other->count != mine->count || other->type != mine->type) return false;
+                if (other == nullptr || mine == nullptr || positions == nullptr || other->count != mine->count ||
+                    mine->count != positions->count || other->type != mine->type) {
+                    return 0;
+                }
+                m_morph_values_read += mine->count;
+                if (m_morph_values_read > m_morph_values) return -1;
                 const cgltf_size floats = cgltf_accessor_unpack_floats(mine, nullptr, 0);
-                if (floats != cgltf_accessor_unpack_floats(other, nullptr, 0)) return false;
+                if (floats != cgltf_accessor_unpack_floats(other, nullptr, 0)) return 0;
                 m_compare_a.resize(floats);
                 m_compare_b.resize(floats);
                 if (cgltf_accessor_unpack_floats(mine, m_compare_a.data(), floats) != floats ||
                     cgltf_accessor_unpack_floats(other, m_compare_b.data(), floats) != floats || m_compare_a != m_compare_b) {
-                    return false;
+                    return 0;
                 }
             }
         }
-        return true;
+        return 1;
     }
 
     // Its mesh's primitives into `target`, placed by `transform`.
@@ -312,13 +322,20 @@ public:
                 // shapes come) adds nothing and is passed over; one that moves otherwise is kept as
                 // "name (2)" (then 3, ...), so what it moves is not lost.
                 const std::string first = name;
-                if (const auto [had, added] = m_first_of_name.try_emplace(first, k); !added) {
-                    if (same_target(gm, had->second, k)) {
-                        warn_once(m_warned_morph_copies, "a mesh's morph targets repeating another of the same name exactly were passed over (no change)");
-                        m_morph_slot.push_back(-1);
-                        continue;
-                    }
+                std::vector<cgltf_size>& had = m_first_of_name[first];
+                bool exact = false;
+                for (const cgltf_size earlier : had) {
+                    const int same = same_target(gm, earlier, k);
+                    if (same < 0) return fail("the file's morph targets move more than " + std::to_string(m_morph_values / 1000000) + " million vertices");
+                    exact = same > 0;
+                    if (exact) break;
                 }
+                if (exact) {
+                    warn_once(m_warned_morph_copies, "a mesh's morph targets repeating another of the same name exactly were passed over (no change)");
+                    m_morph_slot.push_back(-1);
+                    continue;
+                }
+                had.push_back(k);
                 for (u32 copy = 2;; ++copy) {
                     const auto it = m_morph_slots.find(name);
                     if (it == m_morph_slots.end() || m_claimed[static_cast<usize>(it->second)] == 0) break;
@@ -1052,7 +1069,7 @@ private:
     const std::vector<MorphTarget>* m_morph_owner = nullptr; // what m_morph_slots indexes
     std::unordered_map<std::string, i32> m_morph_slots;
     std::vector<u8> m_claimed; // per morph: this mesh has one of that name
-    std::unordered_map<std::string, cgltf_size> m_first_of_name; // this mesh's first target of each name
+    std::unordered_map<std::string, std::vector<cgltf_size>> m_first_of_name; // this mesh's targets kept, by name
     std::vector<float> m_compare_a, m_compare_b; // (same_target's)
     std::unordered_map<const cgltf_mesh*, std::vector<i32>> m_mesh_slots;
     bool m_warned_morph_values = false;

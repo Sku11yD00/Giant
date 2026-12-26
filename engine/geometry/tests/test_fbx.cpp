@@ -383,14 +383,104 @@ GIANT_TEST("fbx: an image kept inside the file is its map, read back from the fi
         GIANT_CHECK(std::string(bytes.begin(), bytes.end()) == "PNGDATA");
         GIANT_CHECK(!read_gltf_image(dir / "hero.fbx", 99, bytes, error) && bytes.empty());
         GIANT_CHECK(!warned(r, "skin colour.png")); // (only the normal map, which is nowhere, is left out)
-        // Its glow: colour times factor, and its map.
-        GIANT_CHECK(close3(m.emissive, {2.0f, 1.0f, 0.0f}));
+        // Its glow: with a map, the map is the colour (times the factor), and the map is kept.
+        GIANT_CHECK(close3(m.emissive, {2.0f, 2.0f, 2.0f}));
         GIANT_CHECK(m.names_emissive && m.emissive_image.path == "glow.png");
+    }
+    // The colour left black under the map (as exporters leave it): the map still glows.
+    {
+        const std::string black = fbx_with(text, "\t\t\tP: \"EmissiveColor\", \"Color\", \"\", \"A\",1,0.5,0\n",
+                                           "\t\t\tP: \"EmissiveColor\", \"Color\", \"\", \"A\",0,0,0\n");
+        { std::ofstream(dir / "black.fbx", std::ios::binary) << black; }
+        const ImportResult b = import_fbx_file(dir / "black.fbx");
+        GIANT_CHECK(b.ok() && b.materials.size() == 1 && close3(b.materials[0].emissive, {2.0f, 2.0f, 2.0f}) &&
+                    b.materials[0].emissive_image.path == "glow.png");
+    }
+    // Read again and again (a cook's maps, a thumbnail later): the same bytes each time.
+    for (int i = 0; i < 3; ++i) {
+        std::vector<u8> again;
+        std::string error;
+        GIANT_CHECK(r.materials.size() == 1 && read_gltf_image(dir / "hero.fbx", static_cast<u32>(std::max(r.materials[0].base_color_image.embedded, 0)), again, error) &&
+                    std::string(again.begin(), again.end()) == "PNGDATA");
     }
     // The plain file (no emission said): no glow.
     const ImportResult plain = import_fbx_memory(bytes_of(skinned_strip_fbx()));
     GIANT_CHECK(plain.ok() && plain.materials.size() == 1 && close3(plain.materials[0].emissive, {0, 0, 0}) && !plain.materials[0].names_emissive);
     std::filesystem::remove_all(dir, ec);
+}
+
+GIANT_TEST("fbx: a physically based material's own maps (occlusion, roughness, metalness) are kept, also when two materials share its name") {
+    // As 3ds Max's PBR (metal/rough) material: its maps by its own property names. The strip's two
+    // quads each get one of two such materials of one name, each with maps of its own.
+    const auto material = [](const char* id, const char* name) {
+        return std::string("\tMaterial: ") + id + ", \"Material::" + name + "\", \"\" {\n\t\tVersion: 102\n\t\tShadingModel: \"unknown\"\n"
+               "\t\tProperties70:  {\n\t\t\tP: \"3dsMax|ClassIDa\", \"int\", \"Integer\", \"\",-804315648\n"
+               "\t\t\tP: \"3dsMax|ClassIDb\", \"int\", \"Integer\", \"\",-1099438848\n\t\t}\n\t}\n";
+    };
+    const auto texture = [](const char* id, const char* file) {
+        return std::string("\tTexture: ") + id + ", \"Texture::" + file + "\", \"\" {\n\t\tType: \"TextureVideoClip\"\n\t\tVersion: 202\n"
+               "\t\tFileName: \"" + file + "\"\n\t\tRelativeFilename: \"" + file + "\"\n\t}\n";
+    };
+    std::string text = fbx_with(skinned_strip_fbx(), "\tAnimationStack: 600,",
+                                material("410", "Metal") + material("411", "Metal") + texture("510", "ao_a.png") + texture("511", "rough_a.png") +
+                                    texture("512", "metal_a.png") + texture("513", "rough_b.png") + "\tAnimationStack: 600,");
+    text = fbx_with(text, "\t\t\tMappingInformationType: \"AllSame\"\n\t\t\tReferenceInformationType: \"IndexToDirect\"\n\t\t\tMaterials: *1 {\n\t\t\t\ta: 0\n",
+                    "\t\t\tMappingInformationType: \"ByPolygon\"\n\t\t\tReferenceInformationType: \"IndexToDirect\"\n\t\t\tMaterials: *2 {\n\t\t\t\ta: 0,1\n");
+    text = fbx_with(text, "\tC: \"OO\",400,200\n\tC: \"OP\",500,400, \"DiffuseColor\"\n\tC: \"OP\",501,400, \"NormalMap\"\n",
+                    "\tC: \"OO\",410,200\n\tC: \"OO\",411,200\n\tC: \"OP\",510,410, \"3dsMax|main|ao_map\"\n"
+                    "\tC: \"OP\",511,410, \"3dsMax|main|roughness_map\"\n\tC: \"OP\",512,410, \"3dsMax|main|metalness_map\"\n"
+                    "\tC: \"OP\",513,411, \"3dsMax|main|roughness_map\"\n");
+    const ImportResult r = import_fbx_memory(bytes_of(text));
+    if (!r.ok()) std::fprintf(stderr, "    %s\n", r.error.c_str());
+    GIANT_CHECK(r.ok() && r.materials.size() == 2);
+    if (!r.ok() || r.materials.size() != 2) return;
+    const ImportedMaterial* a = nullptr;
+    const ImportedMaterial* b = nullptr;
+    for (const ImportedMaterial& m : r.materials) (m.occlusion_image.empty() ? b : a) = &m;
+    GIANT_CHECK(a != nullptr && b != nullptr);
+    if (a == nullptr || b == nullptr) return;
+    GIANT_CHECK(a->name == "Metal" && b->name == "Metal");
+    GIANT_CHECK(a->occlusion_image.path == "ao_a.png" && a->roughness_image.path == "rough_a.png" && a->metallic_image.path == "metal_a.png");
+    GIANT_CHECK(b->roughness_image.path == "rough_b.png" && b->metallic_image.empty() && b->occlusion_image.empty());
+    GIANT_CHECK(!warned(r, "sharing a name"));
+}
+
+GIANT_TEST("fbx: a blend shape repeating a name is kept as \"name (2)\" with its own animation; an exact copy is passed over") {
+    // Two more Smile shapes on the strip's face: one moving vertex 4 (animated 0 to 0.5), one an
+    // exact copy of the first.
+    std::string text = fbx_with(skinned_strip_fbx(), "\tModel: 200,",
+                                "\tGeometry: 102, \"Geometry::Smile\", \"Shape\" {\n\t\tVersion: 100\n\t\tIndexes: *1 {\n\t\t\ta: 4\n\t\t}\n"
+                                "\t\tVertices: *3 {\n\t\t\ta: 0,-10,0\n\t\t}\n\t}\n"
+                                "\tGeometry: 103, \"Geometry::Smile\", \"Shape\" {\n\t\tVersion: 100\n\t\tIndexes: *1 {\n\t\t\ta: 5\n\t\t}\n"
+                                "\t\tVertices: *3 {\n\t\t\ta: 0,-20,0\n\t\t}\n\t}\n\tModel: 200,");
+    text = fbx_with(text, "\tAnimationStack: 600,",
+                    "\tDeformer: 312, \"SubDeformer::Face.Smile2\", \"BlendShapeChannel\" {\n\t\tVersion: 100\n\t\tDeformPercent: 0\n"
+                    "\t\tFullWeights: *1 {\n\t\t\ta: 100\n\t\t}\n\t}\n"
+                    "\tDeformer: 313, \"SubDeformer::Face.Smile3\", \"BlendShapeChannel\" {\n\t\tVersion: 100\n\t\tDeformPercent: 0\n"
+                    "\t\tFullWeights: *1 {\n\t\t\ta: 100\n\t\t}\n\t}\n"
+                    "\tAnimationCurveNode: 614, \"AnimCurveNode::DeformPercent\", \"\" {\n\t\tProperties70:  {\n"
+                    "\t\t\tP: \"d|DeformPercent\", \"Number\", \"\", \"A\",0\n\t\t}\n\t}\n"
+                    "\tAnimationCurve: 615, \"AnimCurve::\", \"\" {\n\t\tDefault: 0\n\t\tKeyVer: 4008\n\t\tKeyTime: *2 {\n\t\t\ta: 0,46186158000\n\t\t}\n"
+                    "\t\tKeyValueFloat: *2 {\n\t\t\ta: 0,50\n\t\t}\n\t\tKeyAttrFlags: *1 {\n\t\t\ta: 4\n\t\t}\n"
+                    "\t\tKeyAttrDataFloat: *4 {\n\t\t\ta: 0,0,0,0\n\t\t}\n\t\tKeyAttrRefCount: *1 {\n\t\t\ta: 2\n\t\t}\n\t}\n\tAnimationStack: 600,");
+    text = fbx_with(text, "\tC: \"OO\",101,311\n",
+                    "\tC: \"OO\",101,311\n\tC: \"OO\",312,310\n\tC: \"OO\",102,312\n\tC: \"OO\",313,310\n\tC: \"OO\",103,313\n"
+                    "\tC: \"OO\",614,611\n\tC: \"OP\",614,312, \"DeformPercent\"\n\tC: \"OP\",615,614, \"d|DeformPercent\"\n");
+    const ImportResult r = import_fbx_memory(bytes_of(text));
+    if (!r.ok()) std::fprintf(stderr, "    %s\n", r.error.c_str());
+    GIANT_CHECK(r.ok() && r.skinned.has_value());
+    if (!r.ok() || !r.skinned) return;
+    const std::vector<MorphTarget>& morphs = r.skinned->mesh.morphs;
+    GIANT_CHECK(morphs.size() == 2 && morphs[0].name == "Smile" && morphs[1].name == "Smile (2)");
+    GIANT_CHECK(warned(r, "exactly were passed over") && warned(r, "kept as \"name (2)\""));
+    if (morphs.size() != 2) return;
+    // Its own curve drives it: half way at the clip's end.
+    const auto grin = std::find_if(r.skinned->clips.begin(), r.skinned->clips.end(), [](const anim::Clip& c) { return c.name == "Grin"; });
+    GIANT_CHECK(grin != r.skinned->clips.end() && grin->channels.size() == 2);
+    if (grin == r.skinned->clips.end()) return;
+    std::vector<float> w(morphs.size(), 0.0f);
+    anim::sample_morphs(*grin, 1.0f, w);
+    GIANT_CHECK(std::fabs(w[0] - 1.0f) < 1e-3f && std::fabs(w[1] - 0.5f) < 1e-3f);
 }
 
 GIANT_TEST("fbx: the image files a file names are listed for packing, and a file that cannot be read says so") {
