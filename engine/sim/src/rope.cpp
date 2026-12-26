@@ -470,20 +470,21 @@ float Ropes::Line::advance(float dt, const Vec3& gravity, const Vec3& wind, cons
         return (i > 0 && length_squared(m_points[i] - m_points[i - 1]) > most_long * most_long) || (i + 1 < n && length_squared(m_points[i] - m_points[i + 1]) > most_long * most_long);
     };
     const bool loose = !m_holds_end;
+    // How long a piece may be this step: as made, or what is left it on its way round a box. (Its ends may have
+    // been pulled apart since that was set, and all its pieces made longer than it.)
+    const auto made_long = [&](u32 i) { return !loose && m_round[i + 1] != 0 ? std::max(m_spacing, m_ways[i + 1].goal) : m_spacing; };
     // A line held at both ends with a piece through a box: how much too long that piece is the way it has to go,
     // up the one side, over and down the other, and its two ends brought together that way (as over a pulley),
     // each as far as its share or to the edge.
     const auto over_edge = [&](u32 i, float share_a, float share_b) {
         const Round& by = m_ways[i + 1];
         const Vec3 to_a = by.edge_a - m_points[i], to_b = by.edge_b - m_points[i + 1];
-        const float a = length(to_a), b = length(to_b), over = a + b + by.across - by.goal;
+        const float a = length(to_a), b = length(to_b), over = a + b + by.across - made_long(i);
         if (over <= 0.0f || share_a + share_b <= 0.0f) return false;
         if (a > 1.0e-6f) m_points[i] = m_points[i] + to_a * (std::min(over * share_a / (share_a + share_b), a) / a);
         if (b > 1.0e-6f) m_points[i + 1] = m_points[i + 1] + to_b * (std::min(over * share_b / (share_a + share_b), b) / b);
         return true;
     };
-    // How long a piece may be this step: as made, or what is left it on its way round a box.
-    const auto made_long = [&](u32 i) { return !loose && m_round[i + 1] != 0 ? m_ways[i + 1].goal : m_spacing; };
     bool mover_met = false; // a solid that moves put a point out this step
     const auto on_solids = [&](bool grips) {
         u32 against = 0;
