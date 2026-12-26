@@ -3,6 +3,7 @@
 #include "viewport_camera.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 
 namespace giant::editor {
@@ -29,6 +30,7 @@ PhotoShot PhotoMode::clamped(PhotoShot shot) const {
     shot.fov = kept(shot.fov, was.fov, k_min_fov, k_max_fov);
     if (shot.focus != 0.0f) shot.focus = kept(shot.focus, was.focus, k_min_focus, k_max_focus);
     shot.focus_blur = kept(shot.focus_blur, was.focus_blur, 0.0f, 1.0f);
+    shot.size = std::clamp(shot.size, 1u, k_most_size);
     return shot;
 }
 
@@ -38,9 +40,11 @@ void PhotoMode::begin(const EditorCamera& camera, float reach) {
     m_anchor = camera.position;
     m_reach = k_default_reach;
     set_reach(reach);
+    const u32 size = m_shot.size;
     m_shot = PhotoShot{};
     m_shot.position = camera.position;
     PhotoShot from;
+    from.size = size;
     from.position = camera.position;
     from.yaw = camera.yaw_degrees;
     from.pitch = camera.pitch_degrees;
@@ -126,6 +130,11 @@ PhotoMode::Asked PhotoMode::handle_input(const std::vector<platform::InputEvent>
             case Key::x: m_shot.tilt = 0.0f; break;
             case Key::pad_x:
             case Key::h: m_shot.hide_ui = !m_shot.hide_ui; break;
+            case Key::pad_left_stick:
+            case Key::p:
+                m_shot.size = m_shot.size >= k_most_size ? 1 : std::bit_ceil(m_shot.size + 1);
+                asked.sized = true;
+                break;
             case Key::pad_right_stick:
             case Key::f:
                 if (m_shot.focus > 0.0f) {

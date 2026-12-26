@@ -1211,8 +1211,14 @@ an offline cooker can use it without a device.
   error, hair's strands, the sun's shadow level for the scene, water and
   particles, the caps on ambient occlusion's, contact shadows' and
   skin light's reach, and how thin rain and snow are drawn. A shadow's own LOD is by its texels as before.
-  Texture detail and growing follow the larger frame, and bloom's six
-  halvings start from it, so its glow is narrower on screen (left open).
+  Texture detail and growing follow the larger frame. Bloom, blurry
+  reflections and depth of field halve it down to the target's pixels
+  first (`m_bloom_first` more halvings), so they are as wide on screen as
+  without; depth of field still tells what is in front by the larger
+  frame's own depth. A target that is itself finer than the screen (a
+  large photo) says by how much (`FrameInput::picture_scale`, 1 to 8), and
+  all of these go by the screen's pixels in it, grain too, while the LOD
+  error and hair's strands go by its own.
   The view keeps the target's shape (the two sides round apart). A
   side that would pass 16384 holds both sides to the most that fits.
   Where the larger frame cannot be made (no memory) the frame is drawn at
@@ -12983,6 +12989,19 @@ and load, settings), which also route the real mouse and keys to screens.
   and hands the pixels to `PhotoWriter`, which encodes and writes the PNG
   on a thread of its own; a picture asked for by key is taken between
   frames. Flying allocates nothing a frame.
+- **Large photos.** `take_photo`'s `scale` (photo mode's P: 1, 2, 4 or 8
+  times the window's pixels each way, no side past 16384) is not drawn in
+  the call: `LargePhoto` (`editor/src/large_photo.h`) makes an image of
+  that size and the main loop draws its frames into it, from a copy of the
+  view asked for, the game standing still and the window showing it
+  averaged down (`Renderer::show_picture`), until the finer clusters,
+  textures, light and ground it asks for are in (`ViewSettle`: nothing
+  coming for four frames; what stops coming is not waited for). That frame
+  is copied to a readback buffer, read once the GPU is done, and encoded
+  and written by `PhotoWriter`. The card's room is asked first
+  (`photo_scale_that_fits`: what the window's frame takes,
+  `Renderer::target_bytes`, by the pixels): the largest scale that fits is
+  taken and said.
 - **Camera rigs.** A scene or world may hold camera rigs
   (`world::CameraRig`, `Scene::camera_rigs`; Cinemachine's virtual
   cameras, s&box's camera components): `follow` (an offset turned with

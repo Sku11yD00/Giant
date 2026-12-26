@@ -171,6 +171,7 @@ class Translations;
 class CameraRigs;
 class PhotoMode;
 class PhotoWriter;
+class LargePhoto;
 class TriggerState;
 class UseState;
 class CheckpointState;
@@ -573,6 +574,7 @@ struct EditorState {
     bool picture_ui = true;
     // Where take_photo writes (a game: beside the person's settings; else `photos` in the working folder).
     std::filesystem::path photo_folder = "photos";
+    LargePhoto* large_photo = nullptr; // a picture larger than the window being taken (large_photo.h); set by main (none: not taken)
     PhotoWriter* photo_writer = nullptr; // pictures encoded and written off the main thread; set by main (none: at once)
     CameraRigs* camera_rigs = nullptr; // camera rigs and shake while playing (camera_rigs.h); set by main
     TriggerState* triggers = nullptr; // trigger zones while playing (trigger_state.h); set by main
@@ -822,6 +824,8 @@ void register_photo_commands(ai::CommandRegistry& registry, EditorState& state);
 // player is told on beginning. Empty: begun; else why not (not playing, a menu open, a cutscene has
 // the view).
 std::string begin_photo_mode(EditorState& state, float reach);
+// The picture size chosen in photo mode, said on the game's UI in pixels (what the card has room for).
+void say_photo_size(EditorState& state);
 // Encodes and writes pictures on a thread of its own, one at a time; the program's end waits for
 // the last. What could not be written is logged.
 class PhotoWriter {

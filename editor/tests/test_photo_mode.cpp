@@ -2,6 +2,7 @@
 // flown by keys and mouse within its reach, zoomed, tilted, focused, handed
 // back as it was; bad numbers held; a frame's work small.
 #include "../src/editor_commands.h"
+#include "../src/large_photo.h"
 #include "../src/photo_mode.h"
 #include "../src/viewport_camera.h"
 
@@ -11,6 +12,7 @@
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 #include <limits>
 #include <vector>
 
@@ -336,5 +338,156 @@ GIANT_TEST("photo writer: pictures are encoded and written on its thread, all th
         std::printf("photo writer: a 4K picture handed over in %.3f ms, on disk after %.0f ms\n", handed_ms, all_ms);
         GIANT_CHECK(std::filesystem::exists(folder / "big.png") && handed_ms < 50.0);
     }
+    std::filesystem::remove_all(folder, error);
+}
+
+GIANT_TEST("large photo: the size chosen by P, kept from one time to the next; the scale that fits the card") {
+    PhotoMode photo;
+    EditorCamera camera = eyes();
+    photo.begin(camera);
+    GIANT_CHECK(photo.shot().size == 1);
+    for (const u32 next : {2u, 4u, 8u, 1u, 2u}) {
+        const PhotoMode::Asked asked = photo.handle_input({key(Key::p, true), key(Key::p, true, true), key(Key::p, false)});
+        GIANT_CHECK(asked.sized && !asked.take && photo.shot().size == next);
+    }
+    photo.end();
+    photo.begin(camera);
+    GIANT_CHECK(photo.shot().size == 2);
+    PhotoShot odd = photo.shot();
+    odd.size = 0;
+    photo.set_shot(odd);
+    GIANT_CHECK(photo.shot().size == 1);
+    odd.size = 99;
+    photo.set_shot(odd);
+    GIANT_CHECK(photo.shot().size == PhotoMode::k_most_size);
+    // Not known how much there is: all but a texture's most side.
+    GIANT_CHECK(photo_scale_that_fits(8, 1920, 1080, 0, {}) == 8 && photo_scale_that_fits(8, 2560, 1440, 0, {}) == 6);
+    GIANT_CHECK(photo_scale_that_fits(8, 3840, 2160, 0, {}) == 4 && photo_scale_that_fits(8, 20000, 100, 0, {}) == 1);
+    GIANT_CHECK(photo_scale_that_fits(0, 1920, 1080, 0, {}) == 1 && photo_scale_that_fits(4, 0, 0, 0, {}) == 4);
+    // An RTX 3060 (12 GB) with 4 in use, the frame 400 MB of them: 4 times (8K) fits, 8 does not. Full: none.
+    const u64 gb = u64{1} << 30, frame = u64{400} << 20;
+    GIANT_CHECK(photo_scale_that_fits(4, 1920, 1080, frame, {4 * gb, 12 * gb}) == 4);
+    const u32 most = photo_scale_that_fits(8, 1920, 1080, frame, {4 * gb, 12 * gb});
+    GIANT_CHECK(most >= 4 && most < 8);
+    GIANT_CHECK(photo_scale_that_fits(8, 1920, 1080, frame, {13 * gb, 12 * gb}) == 1);
+    // More room never fits less; what fits is within the room.
+    for (u64 used = 0; used < 12; ++used) {
+        const u32 fits = photo_scale_that_fits(8, 1920, 1080, frame, {used * gb, 12 * gb});
+        GIANT_CHECK(fits >= photo_scale_that_fits(8, 1920, 1080, frame, {(used + 1) * gb, 12 * gb}));
+        GIANT_CHECK(fits == 1 || frame * fits * fits <= (12 - used) * gb + frame);
+    }
+}
+
+GIANT_TEST("large photo: settled once nothing came in for some frames; what never comes is not waited for") {
+    ViewSettle s;
+    // All in from the start: a few looks all the same (the first look's count is the view before's).
+    u32 frames = 0;
+    while (!s.settled(0)) ++frames;
+    GIANT_CHECK(frames == ViewSettle::k_quiet && !s.gave_up());
+    // Coming in slowly, with quiet frames between: only a run of them counts.
+    s.begin();
+    for (u32 left = 100; left > 0; --left) GIANT_CHECK(!s.settled(left) && !s.settled(left % 3 == 0 ? 0 : left));
+    for (u32 i = 1; i < ViewSettle::k_quiet; ++i) GIANT_CHECK(!s.settled(0));
+    GIANT_CHECK(s.settled(0) && !s.gave_up());
+    // Stuck: given up after a while. Coming and going for ever: too.
+    s.begin();
+    for (frames = 1; !s.settled(7); ++frames) {}
+    GIANT_CHECK(s.gave_up() && frames <= ViewSettle::k_stall + 3);
+    s.begin();
+    u64 left = 1000000;
+    for (frames = 1; !s.settled(--left); ++frames) {}
+    GIANT_CHECK(s.gave_up() && frames == ViewSettle::k_most);
+}
+
+GIANT_TEST("large photo stress: taken, cancelled at every stage, refused twice at once; no file left empty, no memory kept (null device)") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::null;
+    auto device = rhi::create_device(desc);
+    GIANT_CHECK(device != nullptr);
+    if (device == nullptr) return;
+    const std::filesystem::path folder = std::filesystem::temp_directory_path() / "giant_large_photo_test";
+    std::error_code error;
+    std::filesystem::remove_all(folder, error);
+    std::filesystem::create_directories(folder, error);
+    const auto held = [&] {
+        u64 bytes = 0;
+        for (const rhi::LiveResourceGroup& g : device->live_resources()) bytes += g.bytes;
+        return bytes;
+    };
+    const auto frame = [&](LargePhoto& large, u64 busy) {
+        large.settle(busy);
+        rhi::CommandList* cmd = device->begin_frame(nullptr);
+        GIANT_CHECK(cmd != nullptr);
+        if (cmd != nullptr && large.taking()) {
+            rhi::RenderPassDesc clear;
+            clear.colors[0] = {large.target(), rhi::LoadOp::clear, {1.0f, 1.0f, 1.0f, 1.0f}};
+            cmd->begin_render_pass(clear);
+            cmd->end_render_pass();
+        }
+        if (cmd != nullptr) large.drawn(*cmd);
+        device->end_frame();
+    };
+    const auto job = [&](const std::string& name) {
+        LargePhotoJob j;
+        j.path = folder / (name + ".png");
+        j.width = 1280;
+        j.height = 720;
+        j.scale = 4;
+        std::ofstream(j.path, std::ios::binary).flush();
+        return j;
+    };
+    PhotoWriter writer;
+    const u64 before = held();
+    {
+        LargePhoto large(*device);
+        GIANT_CHECK(!large.poll(writer) && !large.taking());
+        large.cancel("nothing"); // (none under way)
+        GIANT_CHECK(large.last_error().empty());
+        GIANT_CHECK(large.start(job("a")).empty() && large.taking() && held() > before);
+        GIANT_CHECK(!large.start(job("b")).empty()); // (one at a time)
+        int frames = 0;
+        for (; large.running() && frames < 100; ++frames) {
+            frame(large, frames < 10 ? 5 : 0);
+            (void)large.poll(writer);
+        }
+        writer.wait();
+        GIANT_CHECK(frames > 10 && frames < 30 && large.last_error().empty() && std::filesystem::file_size(folder / "a.png") > 100);
+        // Cancelled after any number of frames, waiting for the GPU's copy too.
+        for (int after = 0; after < 12; ++after) {
+            const std::string name = "c" + std::to_string(after);
+            GIANT_CHECK(large.start(job(name)).empty());
+            for (int i = 0; i < after; ++i) frame(large, 0);
+            large.cancel("changed their mind");
+            GIANT_CHECK(!large.running() && large.last_error() == "changed their mind" && !std::filesystem::exists(folder / (name + ".png")));
+        }
+        // No such size: nothing begun.
+        LargePhotoJob none = job("n");
+        none.width = 0;
+        GIANT_CHECK(!large.start(none).empty() && !large.running());
+        none.width = k_photo_most_side + 1;
+        GIANT_CHECK(!large.start(none).empty() && !large.running());
+        // Ended with one under way: its memory is given back.
+        GIANT_CHECK(large.start(job("z")).empty());
+        frame(large, 3);
+    }
+    for (int i = 0; i < 4; ++i) {
+        (void)device->begin_frame(nullptr);
+        device->end_frame();
+    }
+    device->wait_idle();
+    GIANT_CHECK(held() == before);
+    // The game's UI as large in the picture: places and clips by the scale, all else as it was.
+    const rhi::UiVertex vertices[] = {{1, 2, 0.5f, 0.25f, 7}, {3, 4, 0, 1, 8}, {5, 6, 1, 0, 9}};
+    const u32 indices[] = {0, 1, 2};
+    rhi::UiDrawCommand command;
+    command.index_count = 3;
+    command.clip_max_x = 10.0f;
+    command.clip_max_y = 20.0f;
+    std::vector<rhi::UiVertex> v;
+    std::vector<rhi::UiDrawCommand> c;
+    const rhi::UiDrawList list{vertices, indices, {&command, 1}};
+    const rhi::UiDrawList large = scaled_ui(list, 4.0f, v, c);
+    GIANT_CHECK(large.vertices.size() == 3 && large.vertices[1].x == 12.0f && large.vertices[1].y == 16.0f && large.vertices[0].u == 0.5f &&
+                large.vertices[2].color == 9 && large.indices.size() == 3 && large.commands[0].clip_max_y == 80.0f && large.commands[0].index_count == 3);
     std::filesystem::remove_all(folder, error);
 }

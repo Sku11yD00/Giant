@@ -6,11 +6,12 @@
 // with the mouse, zoomed with the wheel (its field of view), tilted (Z and
 // V; X level again), given depth of field (F on and off; [ and ] focus
 // nearer and farther, - and = blur less and more), the game's UI hidden or
-// shown (H), a picture taken (Enter) and left again (Esc, or the key the
+// shown (H), the picture's size chosen (P: as the window, 2, 4 or 8 times
+// its pixels each way: large_photo.h), a picture taken (Enter) and left again (Esc, or the key the
 // world binds to set_photo_mode). A gamepad: the sticks fly and turn, the
 // triggers sink and rise, the shoulders tilt, the d-pad zooms (up, down)
 // and pulls the focus (left, right), the right stick pressed turns depth
-// of field on and off, Back levels, X hides the UI, Y takes a picture and
+// of field on and off, the left stick pressed goes through the sizes, Back levels, X hides the UI, Y takes a picture and
 // Start leaves. A key the player has put a move on is
 // that move's, not one of these. The view stays within `reach` metres of
 // where it was when the mode began (a game says how far a player may look
@@ -43,11 +44,13 @@ struct PhotoShot {
     float focus = 0.0f; // metres to what is sharp; 0: no depth of field of its own (the view's settings')
     float focus_blur = 0.5f; // 0 to 1
     bool hide_ui = false;    // the game's UI not drawn (the picture alone)
+    u32 size = 1;            // a picture's pixels, times the window's each way: 1 to k_most_size (kept from one time to the next)
     bool operator==(const PhotoShot&) const = default;
 };
 
 class PhotoMode {
 public:
+    static constexpr u32 k_most_size = 8;
     static constexpr float k_min_fov = 5.0f;
     static constexpr float k_max_fov = 120.0f;
     static constexpr float k_max_tilt = 90.0f;
@@ -79,6 +82,7 @@ public:
     struct Asked {
         bool leave = false;
         bool take = false;
+        bool sized = false; // another picture size chosen (shot().size)
     };
     // `keys`: the player's (their moves fly it); `binds`: the world's (the one that runs
     // set_photo_mode leaves it).
@@ -124,8 +128,10 @@ private:
 // The game's camera as photo mode sees it while a frame is drawn, and as it was after.
 class PhotoView {
 public:
-    PhotoView(const PhotoMode& photo, EditorCamera& camera) : m_camera(camera), m_kept(camera), m_on(photo.on()) {
-        if (m_on) camera = photo.view(camera);
+    // `from`: another camera to begin from (null: `camera` as it is).
+    PhotoView(const PhotoMode& photo, EditorCamera& camera, const EditorCamera* from = nullptr)
+        : m_camera(camera), m_kept(camera), m_on(photo.on() || from != nullptr) {
+        if (m_on) camera = photo.view(from != nullptr ? *from : camera);
     }
     ~PhotoView() {
         if (m_on) m_camera = m_kept;

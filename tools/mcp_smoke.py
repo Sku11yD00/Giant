@@ -974,6 +974,22 @@ def player_gate(tool, call, check):
     check(os.path.getsize(taken["saved_to"]) > 8 and taken["width"] > 0 and tool("get_photo_mode")["pictures"] == 1,
           f"take_photo saves a picture, got {taken}")
     os.remove(taken["saved_to"])
+    # One twice as large each way: drawn over the next frames, one at a time.
+    large = tool("take_photo", {"scale": 2})
+    wait = call("tools/call", {"name": "take_photo", "arguments": {}})
+    check(large["taking"] is True and large["width"] == 2 * taken["width"] and wait.get("isError") is True,
+          f"a larger picture is begun, one at a time, got {large}, {wait}")
+    for _ in range(2000):
+        now = tool("get_photo_mode")
+        if "taking" not in now and now["writing"] == 0:
+            break
+        time.sleep(0.05)
+    with open(large["saved_to"], "rb") as f:
+        head = f.read(24)
+    check(now["pictures"] == 2 and "last_error" not in now and head[:4] == b"\x89PNG" and
+          struct.unpack(">II", head[16:24]) == (large["width"], large["height"]),
+          f"the larger picture is saved, got {now}, {head}")
+    os.remove(large["saved_to"])
     left = tool("set_photo_mode", {"toggle": True})
     call("ping")
     check(not left["on"], f"photo mode left, got {left}")
