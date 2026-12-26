@@ -368,16 +368,16 @@ struct FreeInShares {
     }
 };
 
-// The viewport's tool (the toolbar's Pick, Move, Turn and Size; Q, W, E, R) and its steps
+// The viewport's tool (the toolbar's Pick, Position, Rotation and Scale; Q, W, E, R) and its steps
 // (set_viewport_tool). View state, not undoable.
 struct ViewportTool {
-    enum class Kind : u8 { pick, move, turn, size };
-    Kind kind = Kind::move;  // pick: a click picks, no handles shown
+    enum class Kind : u8 { pick, position, rotation, scale };
+    Kind kind = Kind::position;  // pick: a click picks, no handles shown
     bool local = false;      // the handles along the thing's own axes (else the world's)
     bool snap = false;       // moves in steps (Ctrl held while dragging does the other)
-    float snap_move = 0.5f;  // metres
-    float snap_turn = 15.0f; // degrees
-    float snap_size = 0.1f;  // of the size
+    float snap_position = 0.5f;  // metres
+    float snap_rotation = 15.0f; // degrees
+    float snap_scale = 0.1f;  // a part of the scale
 };
 const char* tool_name(ViewportTool::Kind kind);
 
