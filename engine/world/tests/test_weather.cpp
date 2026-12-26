@@ -366,7 +366,7 @@ GIANT_TEST("weather: rain rinses what stands out, its drops dry to spots, frost 
     warm.temperature = 10.0f;
     GIANT_CHECK(weather_ground(frosted, warm, 120.0).frost < 0.2f * frosted.frost);
     // Kept in range from bad starts.
-    const Ground bad = weather_ground({0.0f, 0.0f, 0.0f, 7.0f, -2.0f, std::nanf("")}, rain, 10.0);
+    const Ground bad = weather_ground({0.0f, 0.0f, 0.0f, 0.0f, 7.0f, -2.0f, std::nanf("")}, rain, 10.0);
     GIANT_CHECK(bad.rinsed <= 1.0f && bad.spotted >= 0.0f && bad.frost == 0.0f);
     const Ground nan_wet = weather_ground({std::nanf(""), std::nanf(""), std::nanf("")}, sun, 600.0);
     GIANT_CHECK(std::isfinite(nan_wet.wetness) && std::isfinite(nan_wet.spotted) && std::isfinite(nan_wet.ice));

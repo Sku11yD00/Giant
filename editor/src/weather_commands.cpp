@@ -233,8 +233,8 @@ void register_weather_commands(ai::CommandRegistry& registry, EditorState& state
                  }
                  if (args.contains("advance_seconds")) {
                      // (From no ground yet: the weather's start values, then run on under it, held as it is.)
-                     const world::Ground from = state.weather->ground_on() ? state.weather->ground()
-                                                                           : world::Ground{w.wetness, w.snow_cover, w.ice};
+                     const world::Ground from = state.weather->ground_on() ? state.weather->scene_ground()
+                                                                           : world::Ground{w.wetness, w.snow_cover, w.ice, w.sea_ice};
                      state.weather->set_ground(world::weather_ground(from, w, args["advance_seconds"].get<double>()));
                  }
              }
