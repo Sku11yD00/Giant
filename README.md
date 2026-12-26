@@ -368,7 +368,8 @@ Open-world systems:
   as chain links: it sags, swings in the same wind, is thrown by blasts
   and lies on the ground under it and on the fixed cubes and balls it
   meets (a table, a roof's edge, a wall), keeping its length. It is for
-  looks (it carries no load). The nearest 64 within 80 m move; calm ones sleep
+  looks (tie an end to
+  something dynamic and it hangs from it or is towed). The nearest 64 within 80 m move; calm ones sleep
   (`get_ropes`, `push_ropes`).
 - E1c: swinging things. Any shape or kit with `swing` on (a lantern, a
   sign on two hooks, a bell) hangs from a pivot above it and swings as a
