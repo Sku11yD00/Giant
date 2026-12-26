@@ -68,23 +68,23 @@ GIANT_TEST("editor bars: the status bar's numbers leave out what the device does
 
 GIANT_TEST("editor bars: set_viewport_tool sets any part, checks all first, and pick shows no handles") {
     Fixture f;
-    GIANT_CHECK(f.state.tool.kind == ViewportTool::Kind::move);
-    ai::CommandResult r = f.run("set_viewport_tool", {{"tool", "pick"}, {"snap", true}, {"snap_turn", 45.0}});
+    GIANT_CHECK(f.state.tool.kind == ViewportTool::Kind::position);
+    ai::CommandResult r = f.run("set_viewport_tool", {{"tool", "pick"}, {"snap", true}, {"snap_rotation", 45.0}});
     GIANT_CHECK(r.ok);
     GIANT_CHECK(f.state.tool.kind == ViewportTool::Kind::pick);
     GIANT_CHECK(f.state.tool.snap);
-    GIANT_CHECK(f.state.tool.snap_turn == 45.0f);
+    GIANT_CHECK(f.state.tool.snap_rotation == 45.0f);
     GIANT_CHECK(r.value["tool"] == "pick");
     // A bad part changes nothing.
-    r = f.run("set_viewport_tool", {{"tool", "size"}, {"snap_move", 0.0}});
+    r = f.run("set_viewport_tool", {{"tool", "scale"}, {"snap_position", 0.0}});
     GIANT_CHECK(!r.ok);
     GIANT_CHECK(f.state.tool.kind == ViewportTool::Kind::pick);
-    GIANT_CHECK(!f.run("set_viewport_tool", {{"tool", "scale"}}).ok);
-    GIANT_CHECK(f.run("set_viewport_tool", {{"tool", "size"}, {"local", true}}).ok);
-    GIANT_CHECK(f.state.tool.kind == ViewportTool::Kind::size && f.state.tool.local);
+    GIANT_CHECK(!f.run("set_viewport_tool", {{"tool", "size"}}).ok); // (old names gone: one name each)
+    GIANT_CHECK(f.run("set_viewport_tool", {{"tool", "scale"}, {"local", true}}).ok);
+    GIANT_CHECK(f.state.tool.kind == ViewportTool::Kind::scale && f.state.tool.local);
     // The toolbar's smallest step, a float (0.0099999998 as a double), is taken.
-    GIANT_CHECK(f.run("set_viewport_tool", {{"snap_move", 0.01f}, {"snap_size", 0.01f}}).ok);
-    for (const char* name : {"pick", "move", "turn", "size"}) {
+    GIANT_CHECK(f.run("set_viewport_tool", {{"snap_position", 0.01f}, {"snap_scale", 0.01f}}).ok);
+    for (const char* name : {"pick", "position", "rotation", "scale"}) {
         GIANT_CHECK(f.run("set_viewport_tool", {{"tool", name}}).ok);
         GIANT_CHECK(std::string(tool_name(f.state.tool.kind)) == name);
     }

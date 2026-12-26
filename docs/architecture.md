@@ -1712,7 +1712,20 @@ cell's work, not the world's:
   it too (the ground ahead). Worked out only on the frames unloading
   runs (`unloads_next`, every `unload_every`). Stopping play drops the
   poses and the hold. Known limit: no cap, so a whole town knocked over
-  and walked away from stays loaded until play stops. An
+  and walked away from stays loaded until play stops. Ground dented in
+  play (footprints, craters, a loaded game's ground: `GroundDamage`)
+  streams out with its cell too: a far cell whose tile differs from its
+  file by those alone (`PhysicsState::ground_can_go`, the version chain
+  dents -> game's ground -> file) has the tile put back as its file has
+  it, the dented heights kept aside (`send_away`; `get_physics`
+  `ground.away`), and pressed in again when the cell loads
+  (`bring_back`; an undo's other tile there forgets them). Such a tile
+  no longer keeps its far-ground chunk's other cells in either. Game
+  saves keep the dents that are out; stopping drops them (the files never
+  had them); `keep_damage` cannot keep those out (`tiles_out_not_kept`).
+  Known limits: out there the far ground, drawn from the chunk's file,
+  shows the ground undented (a crater pops at the load radius); the
+  dented heights of a tile out are kept whole (16-64 KB a tile). An
   entity moved (or put back by an undo) into a cell still on disk makes
   that cell load at once, and an entity id already in the scene is
   skipped when its cell loads (the scene's copy is newer). Saving writes
@@ -13002,8 +13015,8 @@ case), a kind filter, sub-folders on or off. What it shows is
 "show the rocks folder"). Kinds of asset are one list (`AssetTypes`,
 asset_index.h): a name, file endings, a colour, a badge, a marker file that
 makes a folder one asset (a world: world.json), and the command
-double-clicking one runs with its arguments (a model: `create_entity` ahead
-of the camera; a world: `open_world`). A new kind is one `add` (data, no
+double-clicking one runs with its arguments (a model, or a tree in parts
+(.assembly): `place_asset` ahead of the camera; a world: `open_world`). A new kind is one `add` (data, no
 switch to extend); `AssetScanner::add_type` takes more until the first look.
 Build trees, caches, saves, dot folders, links and junctions are not looked
 into; at most 200,000 assets and 50,000 folders.
@@ -13070,7 +13083,7 @@ The menu bar carries the menus, a Find anything box in its middle (a
 click runs `show_find_anything`, as Ctrl+P does) and, at its right, the
 open world's folder name with an amber dot while it has changes not
 saved. The toolbar under it has three groups: on the left how the
-viewport's mouse works (Pick, Move, Turn and Size, keys Q, W, E and R;
+viewport's mouse works (Pick, Position, Rotation and Scale, keys Q, W, E and R;
 World or Local axes; Snap and its step) and Add; in the middle Play,
 Simulate, Pause (F7) and Step (F8); on the right Undo, Redo, Mute, Save
 and the layout. Buttons are icons with a tooltip card each; the middle
@@ -13194,6 +13207,28 @@ new picture is a new thumbnail. Kinds with no picture yet show a Lucide icon
 for their kind; Ctrl and the mouse wheel over the tiles size them; the list
 view shows each one's small picture before its name.
 
+## The editor UI under load (editor redesign, piece 6)
+
+The editor's own drawing is held to half a millisecond a frame on a
+mainstream card's computer with 100,000 things in the scene and 50,000
+assets, at 4K with the UI at 200% and at 720p. Each panel's drawing is timed
+(`EditorLayout::note_ui_ms`, smoothed over about 20 frames) and listed by
+list_panels as `ui_ms`, per panel and for the bars ("(menu bar)",
+"(toolbar)", "(status bar)", "(side rail)"), the viewport with its play
+ring ("(viewport)"), its tools ("(viewport tools)") and Find anything with
+the asset drawer ("(find anything)"), so a new panel that grows slow shows
+by name. The long lists are drawn through ImGui's list clipper, so only rows
+in sight cost anything: the Outliner, the Assets folders, tiles and list,
+the Log, and the Commands panel's history and list of every command (one
+line each, the whole description in its hover tip). Work behind a list is
+redone only when its input changes: the Log copies and filters its 2,000
+lines when a line arrives or the filter, level or Clear changes, and the
+Assets panel counts its tags when the asset notes change. Find anything
+splits its query into lower-case words once per search, refuses a name at
+once unless each word's letters are in it in order, and looks through names
+for at most 0.4 ms a frame (about a fifth of a second for 150,000 names, the
+best hits so far shown as it goes).
+
 ## Asset thumbnails (editor UI plan, piece 4)
 
 Tiles show a 128-texel picture of the asset where its kind has a maker
@@ -13242,8 +13277,18 @@ always on the frame it is let go.
 
 Letting go runs the kind's drop command (`AssetType::drop`, data like its
 double-click command: one more kind is one function), one undo step, and
-selects what it made. A model is `create_entity` with `stand`: lifted so
-its lowest point (its file's box, turned and sized) rests where it lands. A
+selects what it made. A model is `place_asset` with `stand`: lifted so
+its lowest point (its file's box, turned and sized) rests where it lands. An
+.assembly (a tree exported from Unreal) is a kit of its materials, made by
+the first drop and used by the next ones. A file not read yet is read in the
+background (`MeshLibrary::load_later`; `EditorState::placing` keeps what
+waits) and `place_loaded` puts it there on the frame it is in the library,
+between frames and at most 16 a frame. The undo step is the drop's own:
+undone before the file is there, it never comes, and what lands clears no
+redo. Kits are kept in undo steps by name (`KitChange`), so a step made
+while one was on its way does not take its kit with it. What lands is
+selected only when nothing else is: never out of the hand of a drag. A scene
+opened meanwhile gets nothing of it. A
 texture is `set_entity` on the thing it lands on, as the map its file name
 says (`texture_map_for`: the last word, sizes and variants like _4k, _1001,
 _gl skipped; _albedo/_diff colour, _nrm/_nor normal with DirectX ones
@@ -13257,8 +13302,8 @@ not painted; a mesh drawn in parts gets it on its main part (said so).
 `plan_asset_drop` gives an AI agent the same: what a drop at a point of the
 view (or along a ray) would do and the command to run, changing nothing.
 Known limit: picking walks every entity (a ball test each), so on very
-large scenes a moving pointer costs a little each frame; the first drop of
-a model not yet imported reads it on the main thread, as a double-click does.
+large scenes a moving pointer costs a little each frame; nothing shows where a
+thing will stand while its file is read (the status bar says it is on its way).
 
 `show_panel` and `show_assets` bring the panel's tab to the front of its
 place (`EditorLayout::show`), over a fresh layout's own choice there. The

@@ -21,12 +21,17 @@ GIANT_TEST("log history: keeps the newest records, oldest first") {
     }
     const auto last = history.recent(1);
     GIANT_CHECK(last.size() == 1 && last[0].text == "four");
+    // The newest one's number, still there after the oldest were let go (a panel copies again only when it moves).
+    GIANT_CHECK(history.newest() == last[0].sequence);
+    log_info("a", "five");
+    GIANT_CHECK(history.newest() == last[0].sequence + 1);
     set_console_logging(true);
 }
 
 GIANT_TEST("log history: filters by level") {
     set_console_logging(false);
     LogHistory history(10);
+    GIANT_CHECK(history.newest() == 0); // none yet
     log_info("a", "fine");
     log_warning("a", "hmm");
     log_error("a", "bad");
