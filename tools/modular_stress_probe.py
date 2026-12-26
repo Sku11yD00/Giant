@@ -338,11 +338,11 @@ def main() -> int:
             high = look(at)
             if max(high) < 2 * STOREY:
                 continue
-            # Rays through the ground storey, low, every half metre, both ways: something must carry it, more
+            # Rays through the ground storey, low, every 30 cm (a post is 40), both ways: something must carry it, more
             # than one brick met by one ray.
             met = 0
-            for u in range(-9, 10):
-                for origin, way in (([at[0] - 7, 1.2, at[2] + u * 0.5], [1, 0, 0]), ([at[0] + u * 0.5, 1.2, at[2] - 7], [0, 0, 1])):
+            for u in range(-15, 16):
+                for origin, way in (([at[0] - 7, 1.2, at[2] + u * 0.3], [1, 0, 0]), ([at[0] + u * 0.3, 1.2, at[2] - 7], [0, 0, 1])):
                     met += tool("raycast", {"origin": origin, "direction": way, "max_distance": 14})["hit"]
             if met < 3:
                 out.append((k, round(max(high), 1)))
