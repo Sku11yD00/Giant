@@ -37,6 +37,7 @@
 
 #include <array>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -68,6 +69,7 @@ struct SkyParams;
 class GeometryStreamer; // src/streaming.h
 class VoxelScene;       // src/voxel_scene.h
 class InstanceStore;    // src/instance_store.h
+class PipelineList;     // src/pipeline_list.h
 class GroundTileStore; // src/terrain_paint.h
 class ShadowPages;      // src/shadow_pages.h
 class VoxelLight;       // src/voxel_light.h
@@ -2348,6 +2350,12 @@ struct RendererDesc {
     // 4096 to 2^20: 12 bytes each, made at init. Past what the view's skin
     // takes at full detail, every edge is cut coarser alike.
     u32 relief_triangles = 1u << 18;
+    // The renderer's pipelines, made at init (Device::create_pipelines): the threads (0: by the
+    // processor) and what is told how far they are. A PC's first start has the graphics driver
+    // compile them all, which can take a minute: draw a bar. Returning false stops it: create()
+    // then returns null, with no error logged.
+    u32 pipeline_threads = 0;
+    std::function<bool(const rhi::PipelineProgress&)> progress;
 };
 
 // Where render()'s CPU time goes (Renderer::last_cpu_ms), for finding what
@@ -2891,7 +2899,8 @@ private:
     // Skin relief's lists for a raster pass of the main view (relief_build.slang).
     void build_relief(rhi::CommandList& cmd, const FrameData& data, u32 pass);
     void draw_relief(rhi::CommandList& cmd, const FrameData& data);
-    void init_relief(const rhi::GraphicsPipelineDesc& raster);
+    void init_relief(PipelineList& pipelines, const rhi::GraphicsPipelineDesc& raster);
+    void check_relief(); // once they are made
     bool relief_ready() const; // its lists, and its draw at this many samples
     // GPU culling's steps, into `c` (the view's lists, or the shadow pages').
     gpu::CullPush cull_push(const CullBuffers& c, const FrameData& data, const rhi::TransientMemory& frame,

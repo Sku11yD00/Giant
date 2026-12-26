@@ -308,7 +308,6 @@ public:
     }
 
     PipelineHandle create_pipeline(const GraphicsPipelineDesc& desc) override {
-        between_pipelines();
         GIANT_ASSERT(desc.color_count <= k_max_color_targets, "too many colour targets");
         GIANT_ASSERT(desc.depth == DepthMode::none || is_depth(desc.depth_format),
                      "depth testing needs a depth format");
@@ -328,7 +327,6 @@ public:
     }
 
     PipelineHandle create_pipeline(const ComputePipelineDesc&) override {
-        between_pipelines();
         NullPipeline pipeline;
         pipeline.compute = true;
         return m_pipelines.add(pipeline);

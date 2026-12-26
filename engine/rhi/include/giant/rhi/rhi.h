@@ -25,7 +25,7 @@
 #include <memory>
 #include <span>
 #include <string>
-#include <utility>
+#include <variant>
 #include <vector>
 
 namespace giant::rhi {
@@ -297,6 +297,29 @@ struct GraphicsPipelineDesc {
 struct ComputePipelineDesc {
     ShaderCode compute;
     const char* name = "compute pipeline";
+};
+
+// One of a batch (Device::create_pipelines).
+using PipelineDesc = std::variant<GraphicsPipelineDesc, ComputePipelineDesc>;
+
+// How far a batch is, for a progress bar.
+struct PipelineProgress {
+    u32 done = 0;
+    u32 total = 0;
+    u32 threads = 0;       // it is made on
+    float fraction = 0.0f; // 0 to 1, by how much code is made (with a guess for what is under way); never falls
+    double seconds = 0.0;  // since it began
+    bool stopping = false; // `progress` returned false: only what was under way is still waited for
+};
+
+struct PipelineBatchOptions {
+    // Threads to make them on; 0: by the processor (all but one, 8 at the most).
+    u32 threads = 0;
+    // Called on the thread that asked: at once, then some sixty times a second, and when all are
+    // done. It may draw frames with this device (a progress bar; nothing
+    // that uses the batch's pipelines). Returning false stops the batch as soon as the ones
+    // under way are done, which can take a driver many seconds.
+    std::function<bool(const PipelineProgress&)> progress;
 };
 
 // Push constants: up to this many bytes per draw or dispatch, read in
@@ -646,12 +669,15 @@ public:
     // and size (a texture's smaller levels into a texture made at one of
     // them, or back).
     virtual bool copy_texture_levels(TextureHandle dst, u32 dst_mip, TextureHandle src, u32 src_mip, u32 count) = 0;
-    // `between` runs before each pipeline is made, on the thread that makes it (none: empty). Start-up makes some
-    // hundreds, and with the driver's cache empty (a first run, a new driver) that takes many seconds: a program
-    // looks at its window's events there, or Windows calls the window dead and offers to close it.
-    void set_between_pipelines(std::function<void()> between) { m_between_pipelines = std::move(between); }
     virtual PipelineHandle create_pipeline(const GraphicsPipelineDesc& desc) = 0;
     virtual PipelineHandle create_pipeline(const ComputePipelineDesc& desc) = 0;
+    // Many at once, in the order given: each as create_pipeline makes it, but D3D12 has the graphics
+    // driver compile them side by side on several threads (one by one the renderer's took a fast PC
+    // over two minutes the first time; the driver keeps them for the next start). One that fails is
+    // logged and gives an invalid handle, as does one never begun (`progress` stopped it). The
+    // shader code and names the descriptions point at must last until it returns. Not inside a frame.
+    virtual std::vector<PipelineHandle> create_pipelines(std::span<const PipelineDesc> descs,
+                                                         const PipelineBatchOptions& options = {});
     virtual void destroy(BufferHandle buffer) = 0;
     virtual void destroy(TextureHandle texture) = 0;
     virtual void destroy(PipelineHandle pipeline) = 0;
@@ -744,15 +770,6 @@ public:
     virtual u32 validation_errors() const = 0;
     // Whether the validation layer is really running.
     virtual bool validation_enabled() const = 0;
-
-protected:
-    // (Each backend's create_pipeline, first.)
-    void between_pipelines() const {
-        if (m_between_pipelines) m_between_pipelines();
-    }
-
-private:
-    std::function<void()> m_between_pipelines;
 };
 
 // A texture read back without the CPU waiting for the GPU (a video
