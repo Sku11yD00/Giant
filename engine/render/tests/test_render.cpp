@@ -2317,8 +2317,9 @@ GIANT_TEST("render: d3d12 a soft shadow crosses the seam of two ground pieces wi
     // A step of 10 cm at the seam (five pixels and more from the upper piece's plane): two faces,
     // the lower of which may lie in the upper's shadow, so its share keeps its own lookup.
     const auto step = draw(DebugView::shadow_search, 0.1);
-    GIANT_CHECK(lit.size() == k_w * k_h * 4 && search.size() == lit.size() && step.size() == lit.size());
-    if (lit.size() == k_w * k_h * 4 && search.size() == lit.size() && step.size() == lit.size()) {
+    const auto filter = draw(DebugView::shadow_filter, 0.0);
+    GIANT_CHECK(lit.size() == k_w * k_h * 4 && search.size() == lit.size() && step.size() == lit.size() && filter.size() == lit.size());
+    if (lit.size() == k_w * k_h * 4 && search.size() == lit.size() && step.size() == lit.size() && filter.size() == lit.size()) {
         const auto at = [](const std::vector<u8>& p, u32 x, u32 y, u32 channel) {
             return int{p[(static_cast<usize>(y) * k_w + x) * 4 + channel]};
         };
@@ -2352,6 +2353,17 @@ GIANT_TEST("render: d3d12 a soft shadow crosses the seam of two ground pieces wi
         }
         std::printf("ground seam: with a step the seam's row is up to %d under the row above it in the search view\n", stepped);
         GIANT_CHECK(stepped >= 6);
+        // What the views say under the plate and in the open sun: the search finds the plate (red the
+        // edge's width, green its weight) or nothing, and the filter view's blue is the hard shadow.
+        const u32 shade_x = 2, sun_x = k_w / 2 + 16, row = seam_row - 2;
+        std::printf("ground seam: views under the plate: search %d %d %d, filter %d %d %d; in the sun: search %d %d %d, filter %d %d %d\n",
+                    at(search, shade_x, row, 0), at(search, shade_x, row, 1), at(search, shade_x, row, 2),
+                    at(filter, shade_x, row, 0), at(filter, shade_x, row, 1), at(filter, shade_x, row, 2),
+                    at(search, sun_x, row, 0), at(search, sun_x, row, 1), at(search, sun_x, row, 2),
+                    at(filter, sun_x, row, 0), at(filter, sun_x, row, 1), at(filter, sun_x, row, 2));
+        GIANT_CHECK(at(search, shade_x, row, 0) > 200 && at(search, shade_x, row, 1) > 200);
+        GIANT_CHECK(at(search, sun_x, row, 1) < 40);
+        GIANT_CHECK(at(filter, shade_x, row, 2) < 40 && at(filter, sun_x, row, 2) > 200);
     }
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);
