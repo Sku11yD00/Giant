@@ -3318,6 +3318,7 @@ private:
     rhi::BufferHandle m_grass_shade;      // its grid (float4 a texel)
     float m_grass_base_x = 0.0f;          // where it lay this frame: texel (0, 0)'s corner, camera-relative
     float m_grass_base_z = 0.0f;
+    float m_grass_texel = 0.5f; // metres: grows with the reach (foliage.h's foliage_shade_texel)
     float m_grass_reach = 0.0f;           // and how far from the camera it shades
     bool m_grass_shaded = false;          // written this frame
     rhi::BufferHandle m_far_grass;        // the kinds for the ground's far grass (terrain.slang's far_grass)
