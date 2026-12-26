@@ -532,6 +532,7 @@ Renderer::~Renderer() {
     }
     for (const rhi::BufferHandle b : {m_relief_patches, m_relief_triangles, m_relief_candidates}) m_device.destroy(b);
     for (const rhi::TextureHandle t : m_subsurface) m_device.destroy(t);
+    m_device.destroy(m_skin_color);
     m_device.destroy(m_water_light);
     m_device.destroy(m_water_depth);
     for (const rhi::TextureHandle t : {m_glass_vis, m_glass_depth, m_glass_light}) m_device.destroy(t);
@@ -940,7 +941,8 @@ bool Renderer::init() {
     // With skin's light set aside for subsurface.slang (a target more).
     resolve.pixel = shaders::resolve_direct_spread_ps();
     resolve.color_formats[1] = rhi::Format::rgba16_float;
-    resolve.color_count = 2;
+    resolve.color_formats[2] = rhi::Format::rgba8_unorm;
+    resolve.color_count = 3;
     resolve.name = "shade visibility, skin set aside (no screen reflections)";
     pipelines.add(m_resolve_direct_spread, resolve);
     resolve.pixel = shaders::resolve_direct_spread_lean_ps();
@@ -951,7 +953,8 @@ bool Renderer::init() {
     resolve.color_formats[1] = rhi::Format::rg32_uint;
     resolve.color_formats[2] = rhi::Format::rgba16_float;
     resolve.color_formats[3] = rhi::Format::rgba16_float;
-    resolve.color_count = 4;
+    resolve.color_formats[4] = rhi::Format::rgba8_unorm;
+    resolve.color_count = 5;
     resolve.name = "shade visibility, skin set aside";
     pipelines.add(m_resolve_spread, resolve);
     resolve.pixel = shaders::resolve_spread_lean_ps();
@@ -2494,6 +2497,8 @@ bool Renderer::ensure_targets(u32 width, u32 height, bool super, bool hdr) {
         m_device.destroy(t); // the frame's size: made again when next used
         t = {};
     }
+    m_device.destroy(m_skin_color);
+    m_skin_color = {};
     m_device.destroy(m_terrain_surface); // the frame's size: made again below
     m_device.destroy(m_terrain_normal);
     m_terrain_surface = {};
@@ -7482,6 +7487,8 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
             m_device.destroy(t);
             t = {};
         }
+        m_device.destroy(m_skin_color);
+        m_skin_color = {};
     }
     // Hair posed, and its shadow tiles (the lit view): shading reads them
     // for hair's shade on the world, draw_hair for its shade on itself.
@@ -7502,6 +7509,8 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     }
     if (spread) {
         pass.colors[pass.color_count] = {m_subsurface[0], rhi::LoadOp::clear, {0.0f, 0.0f, 0.0f, 0.0f}};
+        ++pass.color_count;
+        pass.colors[pass.color_count] = {m_skin_color, rhi::LoadOp::clear, {1.0f, 1.0f, 1.0f, 1.0f}};
         ++pass.color_count;
     }
     // Texture streaming's feedback, cleared for this frame's pixels (lit views).
@@ -9835,7 +9844,7 @@ bool Renderer::ensure_voxel_light() {
 }
 
 bool Renderer::ensure_subsurface() {
-    if (m_subsurface[0].valid() && m_subsurface[1].valid()) return true;
+    if (m_subsurface[0].valid() && m_subsurface[1].valid() && m_skin_color.valid()) return true;
     for (u32 i = 0; i < 2; ++i) {
         if (m_subsurface[i].valid()) continue;
         rhi::TextureDesc desc;
@@ -9847,7 +9856,16 @@ bool Renderer::ensure_subsurface() {
         desc.name = i == 0 ? "skin: light to spread, then all the light" : "skin: light spread across";
         m_subsurface[i] = m_device.create_texture(desc);
     }
-    if (m_subsurface[0].valid() && m_subsurface[1].valid()) return true;
+    if (!m_skin_color.valid()) {
+        rhi::TextureDesc desc;
+        desc.width = m_width;
+        desc.height = m_height;
+        desc.format = rhi::Format::rgba8_unorm;
+        desc.usage = rhi::TextureUsage::sampled | rhi::TextureUsage::render_target;
+        desc.name = "skin: its colour laid on after the spread";
+        m_skin_color = m_device.create_texture(desc);
+    }
+    if (m_subsurface[0].valid() && m_subsurface[1].valid() && m_skin_color.valid()) return true;
     if (!m_subsurface_logged) {
         m_subsurface_logged = true; // (tried again each frame, logged once)
         log_error("render", "could not create the skin's subsurface scattering textures (out of GPU memory?)");
@@ -9880,7 +9898,9 @@ void Renderer::spread_skin(rhi::CommandList& cmd, const FrameData& data, const r
     // Down, added to the rest of the light: [1] and the radiance into [0].
     cmd.barrier(m_subsurface[1], rhi::ResourceState::shader_read);
     cmd.barrier(m_radiance, rhi::ResourceState::shader_read);
+    cmd.barrier(m_skin_color, rhi::ResourceState::shader_read);
     cmd.barrier(m_subsurface[0], rhi::ResourceState::shader_write);
+    p.color = m_device.read_descriptor(m_skin_color);
     p.source = m_device.read_descriptor(m_subsurface[1]);
     p.radiance = m_device.read_descriptor(m_radiance);
     p.target = m_device.write_descriptor(m_subsurface[0]);
