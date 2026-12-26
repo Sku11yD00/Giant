@@ -26,7 +26,7 @@ struct PostPush {
     uint target; // write: the level made, or the histogram's bins
     uint width;  // of what is made (the histogram: the image)
     uint height;
-    uint flags;  // bit 0: the first level down; bit 2: bloom; bit 3: the first level uncapped; bit 4: the picture's look; bit 5: depth of field (target: its blur, read); bits 6-7: a colour-blind filter's kind, bits 8-15: how much of it in 255ths
+    uint flags;  // (cs_dof: a read descriptor, the light its taps gather: `source`, or it halved) bit 0: the first level down; bit 2: bloom; bit 3: the first level uncapped; bit 4: the picture's look; bit 5: depth of field (target: its blur, read); bits 6-7: a colour-blind filter's kind, bits 8-15: how much of it in 255ths
     float strength; // bloom
     float levels;   // bloom: how many levels make its top
     // ps_main, with flags bit 4 (RenderSettings' grade_*, vignette, film_grain; all neutral: the bit is clear).
@@ -210,6 +210,7 @@ void cs_dof(uint3 id : SV_DispatchThreadID) {
     light.GetDimensions(full_w, full_h);
     const int2 most = int2(int(full_w) - 1, int(full_h) - 1);
     const SamplerState clamped = get_sampler(k_sampler_linear_clamp);
+    Texture2D<float4> around = read_texture(push.flags);
     const float2 texel = 1.0 / float2(full_w, full_h);
     const float2 centre = (float2(id.xy) * 2.0 + 1.0); // (the middle of its four pixels, in the frame's)
     const int2 at = min(int2(id.xy) * 2, most);
@@ -244,10 +245,12 @@ void cs_dof(uint3 id : SV_DispatchThreadID) {
         float w = saturate(disc - r + 1.0) * saturate(disc);
         float3 c = here;
         if (w > 0.0) {
-            const float4 lit = light.SampleLevel(clamped, p * texel, 0.0);
+            const float4 lit = around.SampleLevel(clamped, p * texel, 0.0);
             // (What is not lit light, a flat background shown as it is, is not gathered.)
             w *= saturate(lit.a);
-            c = min(max(lit.rgb, float3(0.0, 0.0, 0.0)), k_bloom_most);
+            // (Halved light is kept times the share of it lit.)
+            const float3 light_there = push.flags == push.source ? lit.rgb : lit.rgb / max(lit.a, 1e-4);
+            c = min(max(light_there, float3(0.0, 0.0, 0.0)), k_bloom_most);
         }
         sum += c * w + here * (1.0 - w);
         if (nearer) {

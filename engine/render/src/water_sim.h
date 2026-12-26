@@ -24,6 +24,7 @@
 #include "giant/core/types.h"
 #include "giant/rhi/rhi.h"
 #include "gpu_layout.h"
+#include "pipeline_list.h"
 
 #include <span>
 #include <vector>
@@ -42,13 +43,16 @@ struct WaterSimSurface; // giant/render/renderer.h
 
 class WaterSim {
   public:
-    explicit WaterSim(rhi::Device& device);
+    // With `list` its pipelines are left there to be made with the renderer's (then check_made says
+    // if any failed); without, it makes them now.
+    explicit WaterSim(rhi::Device& device, PipelineList* list = nullptr);
     ~WaterSim();
     WaterSim(const WaterSim&) = delete;
     WaterSim& operator=(const WaterSim&) = delete;
 
     // The pipelines and buffer were made.
     bool usable() const;
+    void check_made() const; // logs it when they were not
 
     // Starts a window as `grid` is now: its size, settings, edges, ground,
     // lift, held cells, water, speeds and last step's flows (so the GPU goes on exactly

@@ -37,6 +37,7 @@
 
 #include <array>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -68,6 +69,7 @@ struct SkyParams;
 class GeometryStreamer; // src/streaming.h
 class VoxelScene;       // src/voxel_scene.h
 class InstanceStore;    // src/instance_store.h
+class PipelineList;     // src/pipeline_list.h
 class GroundTileStore; // src/terrain_paint.h
 class ShadowPages;      // src/shadow_pages.h
 class VoxelLight;       // src/voxel_light.h
@@ -1976,6 +1978,9 @@ struct CellRange {
     u32 changed_count = 0;
 };
 
+// FrameInput::picture_scale at most.
+inline constexpr float k_max_picture_scale = 8.0f;
+
 struct FrameInput {
     View view;
     Lighting lighting;
@@ -2015,6 +2020,14 @@ struct FrameInput {
     std::span<const HairDraw> hair;
     // What swaying materials move in (WindClock::state).
     WindState wind;
+    // How many of the target's pixels stand for one on the screen, each way (1 to
+    // k_max_picture_scale; 1: the target is what is seen): a picture taken larger than the
+    // screen. What goes by pixels on screen (glow's and blurs' widths, grain, how far
+    // ambient occlusion and contact shadows look, how thick rain is drawn) then stays as it
+    // is seen on the screen, while detail (LOD, hair, textures) is by the target's own pixels.
+    // Shadows (the sun's level, lamps' tiles) are the screen's too: their pages and atlas are of
+    // one size, and a picture that asked for finer would find no room for some.
+    float picture_scale = 1.0f;
     // Seconds since the last frame, for auto exposure's easing (0: held;
     // at most 1 counts).
     float delta_seconds = 1.0f / 60.0f;
@@ -2344,6 +2357,12 @@ struct RendererDesc {
     // 4096 to 2^20: 12 bytes each, made at init. Past what the view's skin
     // takes at full detail, every edge is cut coarser alike.
     u32 relief_triangles = 1u << 18;
+    // The renderer's pipelines, made at init (Device::create_pipelines): the threads (0: by the
+    // processor) and what is told how far they are. A PC's first start has the graphics driver
+    // compile them all, which can take a minute: draw a bar. Returning false stops it: create()
+    // then returns null, with no error logged.
+    u32 pipeline_threads = 0;
+    std::function<bool(const rhi::PipelineProgress&)> progress;
 };
 
 // Where render()'s CPU time goes (Renderer::last_cpu_ms), for finding what
@@ -2673,7 +2692,15 @@ public:
     // background first. Instances with an unknown mesh are skipped.
     void render(rhi::CommandList& cmd, rhi::TextureHandle target, const FrameInput& frame);
 
+    // Inside a frame: `picture` (rgba8_srgb, sampled, already drawn: one larger than the screen, being
+    // taken) averaged down over all of `target`, on an HDR10 one its white at `paper_white_nits`.
+    void show_picture(rhi::CommandList& cmd, rhi::TextureHandle picture, rhi::TextureHandle target, float paper_white_nits);
     const RenderStats& last_stats() const { return m_stats; }
+    // Bytes of GPU memory in what is sized by the frame last drawn (its images and depth pyramid,
+    // supersampling's and multisampling's in them): a frame of four times the pixels takes four times as much.
+    u64 target_bytes() const;
+    // And as much for a target of `width` x `height`, everything else as last drawn (0: nothing drawn yet).
+    u64 target_bytes(u32 width, u32 height) const;
     // What it holds now, for finding leaks (the editor's take_snapshot):
     // meshes added and not removed (their geometry is in the shared cluster
     // pool, which no GPU buffer row shows), skinned meshes (copies too), textures.
@@ -2832,6 +2859,9 @@ private:
 
     bool init();
     bool ensure_targets(u32 width, u32 height, bool super, bool hdr);
+    // Bloom's levels begin after `halvings` of the frame (m_bloom_first): made again when that changed.
+    // (`same_size`: the frame's own size stays, so they are made here, not by ensure_targets).
+    void bloom_first(u32 halvings, bool same_size);
     void shrink(rhi::CommandList& cmd, rhi::TextureHandle target, const Vec3& background);
     // Multisampling: its targets made (or dropped) for the frame's size and
     // the setting; whether this frame is multisampled. And the pass that
@@ -2876,7 +2906,8 @@ private:
     // Skin relief's lists for a raster pass of the main view (relief_build.slang).
     void build_relief(rhi::CommandList& cmd, const FrameData& data, u32 pass);
     void draw_relief(rhi::CommandList& cmd, const FrameData& data);
-    void init_relief(const rhi::GraphicsPipelineDesc& raster);
+    void init_relief(PipelineList& pipelines, const rhi::GraphicsPipelineDesc& raster);
+    void check_relief(); // once they are made
     bool relief_ready() const; // its lists, and its draw at this many samples
     // GPU culling's steps, into `c` (the view's lists, or the shadow pages').
     gpu::CullPush cull_push(const CullBuffers& c, const FrameData& data, const rhi::TransientMemory& frame,
@@ -3245,6 +3276,7 @@ private:
     rhi::TextureHandle m_color;   // shaded image before anti-aliasing (rgba8_srgb)
     rhi::TextureHandle m_super;   // supersampling: the finished frame before it is averaged down (rgba8_srgb; else invalid)
     float m_super_scale = 1.0f;   // this frame: its pixels down one of the target's (1: not supersampled)
+    float m_shown_scale = 1.0f;   // and down one of the screen's (times FrameInput::picture_scale)
     u32 m_frame_height = 1;       // this frame: lines drawn (supersampling's too)
     float m_aspect = 1.0f;        // this frame: the target's width over its height (the view's shape)
     u64 m_super_failed = ~u64{0}; // pixels of the smallest larger frame that could not be made (none as big is tried until the setting changes)
@@ -3302,13 +3334,18 @@ private:
     // Bloom: the light halved k_bloom_levels times (down), and back up
     // (up[i]: down[i] plus up[i + 1] spread; the last level is down's own).
     static constexpr u32 k_bloom_levels = 6;
-    rhi::TextureHandle m_bloom_downs[k_bloom_levels];
-    rhi::TextureHandle m_bloom_ups[k_bloom_levels - 1];
+    // (A frame of several pixels for one on the screen is first halved to the screen's,
+    // m_bloom_first times: the levels from there on are as wide on screen as in any other.)
+    static constexpr u32 k_most_bloom_first = 4; // (supersampling 2 times a picture's 8)
+    static constexpr u32 k_bloom_halvings = k_bloom_levels + k_most_bloom_first;
+    u32 m_bloom_first = 0;
+    rhi::TextureHandle m_bloom_downs[k_bloom_halvings];
+    rhi::TextureHandle m_bloom_ups[k_bloom_halvings - 1]; // (from m_bloom_first on)
     // Depth of field's blurred light at half size (a: how blurred, 0 to 1); made with the frame's
     // targets whether it is on or not, so turning it on makes nothing.
     rhi::TextureHandle m_dof;
-    u32 m_bloom_width[k_bloom_levels] = {};
-    u32 m_bloom_height[k_bloom_levels] = {};
+    u32 m_bloom_width[k_bloom_halvings] = {};
+    u32 m_bloom_height[k_bloom_halvings] = {};
     // (Blurry reflections make their levels in m_bloom_downs too, before
     // the screen reflections read them: bloom fills them again after.)
     // Auto exposure: the histogram, read back once the GPU is done with it.

@@ -223,9 +223,11 @@ void apply_decals(uint buffer, uint decal_offset, uint tile_offset, uint entry_o
     if (columns == 0) {
         return;
     }
-    const uint2 tile = min(pixel / k_decal_tile, uint2(columns - 1, rows - 1));
+    // (How many times a tile's side is doubled, in the columns' top byte: a frame finer than the screen.)
+    const uint across = columns & 0xffffffu;
+    const uint2 tile = min(pixel / (k_decal_tile << (columns >> 24)), uint2(across - 1, rows - 1));
     ByteAddressBuffer b = read_buffer(buffer);
-    const uint2 list = b.Load2(tile_offset + (tile.y * columns + tile.x) * 8);
+    const uint2 list = b.Load2(tile_offset + (tile.y * across + tile.x) * 8);
     for (uint i = 0; i < list.y; ++i) {
         const uint index = b.Load(entry_offset + (list.x + i) * 4);
         const Decal d = load_decal(b, decal_offset + index * k_decal_bytes);

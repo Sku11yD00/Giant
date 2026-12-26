@@ -5,6 +5,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#if defined(_MSC_VER)
+#include <crtdbg.h>
+#endif
 
 namespace giant::test {
 
@@ -43,6 +46,25 @@ extern "C" const char* __tsan_default_suppressions() {
 
 int main(int argc, char** argv) {
     using namespace giant::test;
+#if defined(_MSC_VER)
+    // The debug runtime's failed checks (and abort) end the test at once, saying why on stderr: by
+    // default they open a message box, which on a machine nobody sits at waits out the time limit.
+    _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+#if defined(_DEBUG)
+    for (const int kind : {_CRT_WARN, _CRT_ERROR, _CRT_ASSERT}) {
+        _CrtSetReportMode(kind, _CRTDBG_MODE_FILE);
+        _CrtSetReportFile(kind, _CRTDBG_FILE_STDERR);
+    }
+    _CrtSetReportHook([](int kind, char* message, int* answer) -> int {
+        if (kind == _CRT_WARN) return 0;
+        std::fprintf(stderr, "%s\n", message);
+        std::fflush(stderr);
+        std::fflush(stdout);
+        *answer = 0;
+        std::_Exit(3);
+    });
+#endif
+#endif
     // Arguments: a filter (tests whose name holds it), and --shard=K/N, the Kth (from 1) of N
     // shares of the tests, dealt out in turn as registered: a long suite run as N ctest tests,
     // each under its own time limit, together running every test once.
