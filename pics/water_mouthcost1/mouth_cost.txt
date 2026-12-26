@@ -1,0 +1,89 @@
+fullscreen: False
+window 3840 x 2160
+sea: mouth at {'level': 0.0, 'width': 15.559432566014237, 'x': 848.9874635083607, 'z': -19.538925195621555}, end {'level': 0.0, 'width': 15.559432566014237, 'x': 848.9874635083607, 'z': -19.538925195621555}, way 0.86 -0.51, points [(840.6, -14.6, 0.66, 15.5), (842.3, -15.6, 0.53, 15.5), (844.0, -16.6, 0.4, 15.5), (845.7, -17.6, 0.27, 15.5), (847.4, -18.6, 0.13, 15.6), (849.0, -19.5, 0.0, 15.6)], flow 3.0699806213378906
+lake: mouth at {'level': 27.936250686645508, 'width': 19.03461456298828, 'x': -241.2778923164259, 'z': -93.9339805041888}, end {'level': 27.936250686645508, 'width': 19.161537170410156, 'x': -209.51625206815746, 'z': -85.14954331793527}, way 0.98 0.21, points [(-242.2, -94.1, 28.0, 11.1), (-241.3, -93.9, 27.94, 19.0), (-230.6, -91.4, 27.94, 19.1), (-220.1, -88.5, 27.94, 19.1), (-210.5, -85.5, 27.94, 19.2), (-209.5, -85.1, 27.94, 19.2)], flow 3.487323045730591
+place6: frame 13.97, water 3.08; shading 4.06, water 3.08, mirror 1.75, gi 1.31, bounce light 0.67, screen reflections 0.65, sun shadows 0.53, post 0.24, clouds 0.23, HZB 0.19, ambient occlusion 0.18, raster 0.14, shadows 0.14, edge surfaces 0.14, air light 0.13, culling 0.10, multisampling 0.10, contact shadows 0.10, anti-aliasing 0.09, sky 0.07, particles 0.06
+place6: no river: water 2.19 (of 3.08)
+place6: no lake: water 3.23 (of 3.08)
+place6: no sea: water 0.78 (of 3.08)
+place6: obstacles off: water 2.88 (saves +0.37), all passes save +0.05
+place6: made_up_waves off: water 3.09 (saves +0.10), all passes save +0.25
+place6: chop_slopes off: water 3.09 (saves -0.04), all passes save -0.32
+place6: shadows off: water 2.79 (saves +0.36), all passes save +0.51
+place6: caustics off: water 3.29 (saves -0.16), all passes save -0.31
+place6: own_colour off: water 3.26 (saves +0.07), all passes save +0.37
+place6: froth off: water 3.00 (saves -0.07), all passes save -0.55
+place6: whitecaps off: water 3.06 (saves +0.33), all passes save +0.40
+place6: sky_mirror off: water 3.30 (saves -0.06), all passes save -0.39
+place6: lamps off: water 3.09 (saves +0.04), all passes save +0.02
+place6: air off: water 2.82 (saves +0.30), all passes save -0.17
+place6: all_parts off: water 1.98 (saves +1.24), all passes save +0.82
+place6: screen_ray off: water 2.49 (saves +0.61), all passes save +0.94
+place6: voxel_cone off: water 2.19 (saves +0.87), all passes save +1.45
+place6: glossy off: water 3.14 (saves +0.04), all passes save +0.55
+place6: planar_water off: water 4.59 (saves -1.45), all passes save -0.32
+place6: planar_all off: water 4.23 (saves -1.12), all passes save +0.71
+place6: chop off: water 2.88 (saves +0.32), all passes save +0.10
+place6: ripples off: water 2.93 (saves +0.43), all passes save +0.51
+place6: breakers off: water 3.06 (saves +0.06), all passes save -0.41
+place6: shoaling off: water 3.25 (saves -0.10), all passes save -0.13
+place6: wet_shores off: water 3.33 (saves +0.04), all passes save +0.01
+place6: particles off: water 3.08 (saves +0.33), all passes save +0.49
+place6: clouds off: water 3.09 (saves -0.11), all passes save +0.29
+sea_down: frame 21.97, water 10.59; water 10.59, shading 4.37, mirror 1.61, gi 1.24, bounce light 0.86, sun shadows 0.65, screen reflections 0.45, clouds 0.28, post 0.24, ambient occlusion 0.20, HZB 0.17, shadows 0.16, edge surfaces 0.16, raster 0.15, sky 0.13, air light 0.13, anti-aliasing 0.11, contact shadows 0.11, multisampling 0.10, culling 0.10, particles 0.08
+sea_down: no river: water 3.93 (of 10.59)
+sea_down: no lake: water 10.95 (of 10.59)
+sea_down: no sea: water 5.73 (of 10.59)
+sea_down: obstacles off: water 9.70 (saves +0.79), all passes save +0.59
+sea_down: made_up_waves off: water 10.07 (saves -0.48), all passes save -0.63
+sea_down: chop_slopes off: water 10.52 (saves -0.01), all passes save -0.29
+sea_down: shadows off: water 10.13 (saves +0.27), all passes save +0.38
+sea_down: caustics off: water 9.77 (saves +0.09), all passes save -0.80
+sea_down: own_colour off: water 10.62 (saves -0.06), all passes save -0.17
+sea_down: froth off: water 10.49 (saves -0.37), all passes save -0.17
+sea_down: whitecaps off: water 9.71 (saves +0.44), all passes save +0.27
+sea_down: sky_mirror off: water 11.13 (saves -0.61), all passes save -0.73
+sea_down: lamps off: water 10.68 (saves -0.89), all passes save -1.07
+sea_down: air off: water 9.01 (saves +1.27), all passes save +1.01
+sea_down: all_parts off: water 6.67 (saves +4.47), all passes save +5.18
+sea_down: screen_ray off: water 9.04 (saves +0.83), all passes save +1.33
+sea_down: voxel_cone off: water 6.92 (saves +3.89), all passes save +4.60
+sea_down: glossy off: water 10.61 (saves +0.22), all passes save +0.68
+sea_down: planar_water off: water 11.88 (saves -2.08), all passes save -0.21
+sea_down: planar_all off: water 12.71 (saves -1.67), all passes save +0.09
+sea_down: chop off: water 10.03 (saves +0.75), all passes save +1.06
+sea_down: ripples off: water 8.93 (saves +1.35), all passes save +1.41
+sea_down: breakers off: water 8.87 (saves +2.13), all passes save +2.04
+sea_down: shoaling off: water 10.74 (saves -0.60), all passes save -0.35
+sea_down: wet_shores off: water 9.66 (saves +0.98), all passes save +1.10
+sea_down: particles off: water 10.63 (saves +0.49), all passes save +0.84
+sea_down: clouds off: water 10.17 (saves +0.08), all passes save +0.71
+sea_above: frame 22.71, water 10.99; water 10.99, shading 5.26, gi 1.22, mirror 0.98, sun shadows 0.87, bounce light 0.83, screen reflections 0.54, ambient occlusion 0.29, post 0.24, shadows 0.20, HZB 0.17, contact shadows 0.14, raster 0.12, multisampling 0.11, culling 0.10, anti-aliasing 0.09, sky 0.09, particles 0.08, air light 0.06, clouds 0.06
+sea_above: no river: water 6.79 (of 10.99)
+sea_above: no lake: water 10.59 (of 10.99)
+sea_above: no sea: water 2.42 (of 10.99)
+sea_above: obstacles off: water 9.72 (saves +1.02), all passes save +0.96
+sea_above: made_up_waves off: water 10.78 (saves -0.44), all passes save -0.49
+sea_above: chop_slopes off: water 11.34 (saves -0.46), all passes save -0.55
+sea_above: shadows off: water 10.17 (saves +0.32), all passes save -0.06
+sea_above: caustics off: water 10.63 (saves +0.01), all passes save -0.08
+sea_above: own_colour off: water 11.45 (saves -0.67), all passes save -1.16
+sea_above: froth off: water 11.01 (saves -0.66), all passes save -0.78
+sea_above: whitecaps off: water 10.74 (saves +0.03), all passes save -0.35
+sea_above: sky_mirror off: water 11.78 (saves -1.16), all passes save -1.60
+sea_above: lamps off: water 11.03 (saves -0.81), all passes save -0.86
+sea_above: air off: water 9.77 (saves +0.94), all passes save +0.47
+sea_above: all_parts off: water 4.34 (saves +6.21), all passes save +6.06
+sea_above: screen_ray off: water 11.27 (saves -0.79), all passes save -0.03
+sea_above: voxel_cone off: water 11.97 (saves -0.84), all passes save -0.29
+sea_above: glossy off: water 11.30 (saves -1.04), all passes save -1.25
+sea_above: planar_water off: water 11.53 (saves -0.75), all passes save -0.05
+sea_above: planar_all off: water 11.81 (saves -1.08), all passes save -0.30
+sea_above: chop off: water 9.87 (saves +0.64), all passes save +0.46
+sea_above: ripples off: water 10.79 (saves +0.51), all passes save +0.40
+sea_above: breakers off: water 11.13 (saves -0.45), all passes save -0.95
+sea_above: shoaling off: water 11.06 (saves -0.41), all passes save -0.54
+sea_above: wet_shores off: water 12.04 (saves -1.27), all passes save -1.40
+sea_above: particles off: water 11.23 (saves -0.57), all passes save -0.26
+sea_above: clouds off: water 10.83 (saves -0.03), all passes save -0.05
+DONE
