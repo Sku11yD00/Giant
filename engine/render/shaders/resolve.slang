@@ -2070,7 +2070,7 @@ float2 sun_from_pass(Extras extras, uint2 pixel) {
 }
 
 // The shadow views (DebugView::shadow_search, shadow_filter): how the last sun_visibility went, and how
-// cs_sun's for the pixel's own surface did, which in these views it writes in the sun's place.
+// cs_sun_view's for the pixel's own surface did, which it writes in the sun's place.
 float3 shadow_seen_now(Frame f) {
     return f.debug_view == k_view_shadow_filter ? g_shadow_filter : g_shadow_search;
 }

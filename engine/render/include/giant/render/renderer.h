@@ -3130,7 +3130,7 @@ private:
     bool m_bounce_ready = false;
     // The sun's shadows in a pass of their own (resolve.slang's cs_sun).
     rhi::PipelineHandle m_sun_pass;
-    rhi::PipelineHandle m_sun_view_pass; // (for the shadow views: made when one is first wanted)
+    rhi::PipelineHandle m_sun_view_pass; // (the shadow views')
     rhi::TextureHandle m_sun_shadow;
     // The edge pass (RenderSettings::edge_pass): resolve.slang's cs_edge_* and cs_edges, their
     // buffer (gpu::ResolveExtras::edges; made when first wanted, by the frame's size) and the
