@@ -371,6 +371,18 @@ GIANT_TEST("weather: the wind near the ground follows it, gusting harder in a st
     GIANT_CHECK(read["grime_drawn"]["seam"].get<float>() == 0.1f && read["grime"]["seam"].is_null());
     GIANT_CHECK(f.run("set_entity", {{"id", id}, {"grime", {{"seam", 0}}}}).ok && f.state.scene.find(id)->material.grime.seam == 0.0f);
     GIANT_CHECK(!f.run("set_entity", {{"id", id}, {"grime", {{"seam", 0.6}}}}).ok);
+    // Glass's wear: none on the brick; on glass automatic, given, read back and checked.
+    GIANT_CHECK(read["grime_drawn"]["prints"].get<float>() == 0.0f);
+    GIANT_CHECK(f.run("set_entity", {{"id", id}, {"glass", true}}).ok);
+    read = f.run("get_entity", {{"id", id}}).value;
+    GIANT_CHECK(read["grime_drawn"]["prints"].get<float>() == world::k_glass_prints &&
+                read["grime_drawn"]["spots"].get<float>() == world::k_glass_spots && read["grime"]["prints"].is_null() &&
+                read["grime_drawn"]["noise"].get<float>() == 0.0f);
+    GIANT_CHECK(f.run("set_entity", {{"id", id}, {"grime", {{"prints", 0.9}, {"dust", 0}}}}).ok);
+    GIANT_CHECK(f.state.scene.find(id)->material.grime.prints == 0.9f && f.state.scene.find(id)->material.grime.dust == 0.0f);
+    GIANT_CHECK(f.run("get_entity", {{"id", id}}).value["grime_drawn"]["dust"].get<float>() == 0.0f);
+    GIANT_CHECK(!f.run("set_entity", {{"id", id}, {"grime", {{"smudges", 1.2}}}}).ok);
+    GIANT_CHECK(f.run("set_entity", {{"id", id}, {"glass", false}}).ok);
     // How far out things sway, and the shadow pages kept up for them.
     GIANT_CHECK(f.run("set_render_settings", {{"wind_distance", 80}, {"wind_shadow_pages_per_frame", 0}}).ok);
     GIANT_CHECK(f.state.render_settings.wind_distance == 80.0f && f.state.render_settings.wind_shadow_pages_per_frame == 0);

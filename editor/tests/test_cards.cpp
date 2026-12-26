@@ -299,7 +299,24 @@ GIANT_TEST("editor cards: the Grime card shows a surface's own values, a drag ch
     };
     imgui_frame(ImVec2(-100, -100), false, draw_cloth);
     GIANT_CHECK(card->shows(cloth) && rows() == 1);
+    // Glass: its own wear alone, four rows at glass's automatic values, each chosen by a drag.
     set({{"glass", true}});
-    GIANT_CHECK(!card->shows(*state.scene.find(id)));
+    GIANT_CHECK(card->shows(*state.scene.find(id)) && rows() == 4);
+    const Row glass_rows[] = {{&world::Grime::smudges, world::k_glass_smudges, 1.0f},
+                              {&world::Grime::prints, world::k_glass_prints, 1.0f},
+                              {&world::Grime::dust, world::k_glass_dust, 1.0f},
+                              {&world::Grime::spots, world::k_glass_spots, 1.0f}};
+    for (int k = 0; k < 4; ++k) {
+        const Row& row = glass_rows[k];
+        const ImVec2 at(left + 20.0f, top + next * static_cast<float>(k));
+        imgui_frame(at, false, draw);
+        imgui_frame(at, true, draw);
+        for (int i = 1; i <= 6; ++i) imgui_frame(ImVec2(at.x + 5.0f * static_cast<float>(i), at.y), true, draw);
+        imgui_frame(ImVec2(at.x + 30.0f, at.y), false, draw);
+        const std::optional<float> chosen = state.scene.find(id)->material.grime.*row.field;
+        GIANT_CHECK(chosen.has_value());
+        if (chosen) GIANT_CHECK(*chosen > row.automatic && *chosen < row.automatic + row.range * 0.12f);
+        imgui_frame(ImVec2(-100, -100), false, draw);
+    }
     ImGui::DestroyContext(ctx);
 }

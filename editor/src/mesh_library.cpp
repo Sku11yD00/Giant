@@ -364,6 +364,20 @@ world::Material file_material(const geometry::ImportedMaterial& m, const std::st
         warnings.push_back("\"" + m.name + "\"'s emissive map is not drawn, so it gives off no light: give the "
                            "entity or its part an emissive for an even glow");
     }
+    // Glass by the file's own word (KHR_materials_transmission, as Blender writes glass, whatever its
+    // alpha mode or name): tinted by its colour (and map), bending what is behind as a solid one does
+    // (KHR_materials_volume) or as a pane.
+    if (maps && m.transmission >= 0.5f) {
+        out.glass = true;
+        out.two_sided = true;
+        out.metallic = 0.0f;
+        out.emissive = {};
+        // Bent by how thick it is: a 2.5 mm tumbler wall barely (0.05), a 2.5 cm glass block or
+        // a solid paperweight fully (0.5). A cup's walls are thin, so it must not lens like a ball.
+        out.refraction = std::clamp(m.thickness * 20.0f, 0.05f, 0.5f);
+        out.surface = world::Surface::glass;
+        return out; // (its colour map, if any, tints what shows through: stained glass)
+    }
     if (maps && clear_shell(m) && named_as_glass(m.name)) {
         const float tint = std::clamp(m.alpha * 2.5f, 0.0f, 1.0f);
         out.glass = true;

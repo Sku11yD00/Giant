@@ -1646,6 +1646,49 @@ GIANT_TEST("world: grime's blotches are automatic by surface, kept in range, and
     GIANT_CHECK(error.has_value() && contains(error->message, "noise"));
 }
 
+GIANT_TEST("world: glass's wear is automatic on glass alone, kept in range, and saved only when given") {
+    Material glass;
+    glass.glass = true;
+    const GrimeValues automatic = grime_of(glass);
+    GIANT_CHECK(automatic.smudges == k_glass_smudges && automatic.prints == k_glass_prints &&
+                automatic.dust == k_glass_dust && automatic.spots == k_glass_spots);
+    // None of the rest on glass, and none of glass's on anything else (a window's surface without glass is drawn solid).
+    GIANT_CHECK(automatic.copy_tone == 0.0f && automatic.noise == 0.0f && automatic.ground == 0.0f && automatic.seam == 0.0f);
+    Material pane;
+    pane.surface = Surface::glass;
+    GIANT_CHECK(grime_of(pane).smudges == 0.0f && grime_of(pane).prints == 0.0f);
+    Material skin;
+    skin.skin = SkinLook{};
+    GIANT_CHECK(grime_of(skin).dust == 0.0f);
+    // Given: kept, 0 turns it off, never past 1, not a number is automatic.
+    glass.grime.prints = 0.0f;
+    glass.grime.dust = 3.0f;
+    glass.grime.spots = std::numeric_limits<float>::quiet_NaN();
+    GIANT_CHECK(grime_of(glass).prints == 0.0f && grime_of(glass).dust == 1.0f && grime_of(glass).spots == k_glass_spots);
+
+    Scene scene;
+    Entity cup = named("Cup");
+    cup.material.glass = true;
+    cup.material.grime.prints = 0.75f;
+    cup.material.grime.smudges = 0.0f;
+    scene.add(cup);
+    Entity window = named("Window");
+    window.material.glass = true;
+    scene.add(window); // automatic: nothing saved
+    const std::string text = save_scene(scene);
+    GIANT_CHECK(contains(text, "\"prints\": 0.75") && contains(text, "\"smudges\": 0") && !contains(text, "\"dust\""));
+    Scene loaded;
+    GIANT_CHECK(!load_scene(text, loaded).has_value());
+    GIANT_CHECK(loaded.find(1) && loaded.find(1)->material.grime.prints == 0.75f && loaded.find(1)->material.grime.smudges == 0.0f &&
+                !loaded.find(1)->material.grime.dust.has_value());
+    GIANT_CHECK(loaded.find(2) && loaded.find(2)->material.grime == Grime{});
+    GIANT_CHECK(save_scene(loaded) == text);
+    Scene bad;
+    const auto error = load_scene(
+        R"({"format": "giant-scene", "version": 1, "entities": [{"id": 1, "material": {"grime": {"spots": 1.5}}}]})", bad);
+    GIANT_CHECK(error.has_value() && contains(error->message, "spots"));
+}
+
 GIANT_TEST("world: skin saves and loads, only when set, and is checked") {
     Scene scene;
     Entity face = named("Face");

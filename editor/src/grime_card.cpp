@@ -36,17 +36,31 @@ void add_grime_card(EditorState& state) {
     card.title = "Grime";
     card.icon = icons::layers;
     card.about = "Dirt and wear laid over its look, worked out from its surface (brick, wood, metal...).";
-    card.settings = {"Brightness spread", "Blotches", "Blotch size", "Ground dirt", "Ground dirt height", "Ground creep"};
-    // (A kit's pieces and a decal have materials of their own; glass, skin, eyes and hair take no grime: grime_of.)
+    card.settings = {"Brightness spread", "Blotches", "Blotch size", "Ground dirt", "Ground dirt height", "Ground creep",
+                     "Smudges", "Fingerprints", "Dust", "Water spots"};
+    // (A kit's pieces and a decal have materials of their own; skin, eyes and hair take no grime, glass its
+    // own wear alone: grime_of.)
     card.shows = [](const world::Entity& e) {
         const world::Material& m = e.material;
-        return e.shape != world::Shape::kit && e.shape != world::Shape::decal && !m.glass && !m.skin && !m.eye && !m.hair_cards;
+        return e.shape != world::Shape::kit && e.shape != world::Shape::decal && !m.skin && !m.eye && !m.hair_cards;
     };
     card.draw = [&state](const world::Entity& e, DetailsEdit& edit) {
         const world::Grime& given = e.material.grime;
         world::Material plain = e.material;
         plain.grime = {};
         const world::GrimeValues automatic = world::grime_of(plain);
+        if (e.material.glass) {
+            value(edit, "Smudges", "smudges", automatic.smudges, given.smudges, 0.0f, 1.0f, "%.2f",
+                  "Greasy wipes and smears that haze its reflections and a little of what shows through.");
+            value(edit, "Fingerprints", "prints", automatic.prints, given.prints, 0.0f, 1.0f, "%.2f",
+                  "Fingerprints: ridged up close, a faint haze further off. Many more on what is held (cups, bottles) "
+                  "than on windows.");
+            value(edit, "Dust", "dust", automatic.dust, given.dust, 0.0f, 1.0f, "%.2f",
+                  "A pale dry film, heaviest on faces turned up, dimming what shows through.");
+            value(edit, "Water spots", "spots", automatic.spots, given.spots, 0.0f, 1.0f, "%.2f",
+                  "Dried water drops: chalky rings a few millimetres across.");
+            return;
+        }
         value(edit, "Brightness spread", "copy_tone", automatic.copy_tone, given.copy_tone, 0.0f, 1.0f, "%.2f",
               "How much copies of the same thing differ in brightness.");
         if (bends(state, e)) return;

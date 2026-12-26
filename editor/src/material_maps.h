@@ -771,6 +771,9 @@ inline ai::Json maps_json(const world::MaterialMaps& maps) {
 // share. Each value is automatic (its surface's, world::grime_of) until given; null makes it
 // automatic again.
 inline ai::Json grime_schema() {
+    const auto glass_wear = [](const char* about) {
+        return ai::Json{{"type", {"number", "null"}}, {"minimum", 0}, {"maximum", 1}, {"description", about}};
+    };
     return {{"type", "object"},
             {"additionalProperties", false},
             {"properties",
@@ -829,10 +832,20 @@ inline ai::Json grime_schema() {
                                 "ragged edge, so nothing meets the ground in a hard line; a rock's shoulders too, "
                                 "not flat tops, nor what stands on a road; 0 on inside walls whose floor lies flush with "
                                 "the terrain keeps them clean. Automatic by surface (dirt 0.15, brick, concrete, "
-                                "stone and plaster 0.1, wood and standard 0.08, metal 0.05, foliage, drywall and flesh 0); 0 turns it off; null: automatic again."}}}}},
+                                "stone and plaster 0.1, wood and standard 0.08, metal 0.05, foliage, drywall and flesh 0); 0 turns it off; null: automatic again."}}},
+              {"smudges", glass_wear("Glass only: greasy wipes and smears that haze its reflections and a little of "
+                                     "what shows through. Automatic 0.3; 0 turns it off; null: automatic again.")},
+              {"prints", glass_wear("Glass only: fingerprints, ridged up close, a faint oval haze further off; many "
+                                    "more on what is held (under a metre across: cups, bottles) than on windows. "
+                                    "Automatic 0.25; 0 turns it off; null: automatic again.")},
+              {"dust", glass_wear("Glass only: a pale dry film, heaviest on faces turned up, dimming what shows "
+                                  "through. Automatic 0.15; 0 turns it off; null: automatic again.")},
+              {"spots", glass_wear("Glass only: dried water drops, chalky rings a few millimetres across. Automatic "
+                                   "0.15; 0 turns it off; null: automatic again.")}}},
             {"description", "Grime laid over the material where it is drawn, automatic by its surface "
                             "until a value is given. Under decals; not on the ground (its layers have "
-                            "their own drift), skin, eyes, hair cards or glass."}};
+                            "their own drift), skin, eyes or hair cards. Glass takes its own wear alone "
+                            "(smudges, prints, dust, spots), the rest none."}};
 }
 
 // Applies `json` (grime_schema) to `grime`.
@@ -849,6 +862,10 @@ inline void apply_grime(const ai::Json& json, world::Grime& grime) {
     apply("ground", grime.ground);
     apply("seam", grime.seam);
     apply("ground_height", grime.ground_height);
+    apply("smudges", grime.smudges);
+    apply("prints", grime.prints);
+    apply("dust", grime.dust);
+    apply("spots", grime.spots);
 }
 
 // How it reads back (grime_schema's shape, so it can be given back as it is): the values given, null
@@ -856,14 +873,17 @@ inline void apply_grime(const ai::Json& json, world::Grime& grime) {
 inline ai::Json grime_json(const world::Grime& grime) {
     const auto value = [](const std::optional<float>& v) { return v ? ai::Json(*v) : ai::Json(nullptr); };
     return {{"copy_tone", value(grime.copy_tone)}, {"noise", value(grime.noise)}, {"noise_size", value(grime.noise_size)},
-            {"ground", value(grime.ground)}, {"ground_height", value(grime.ground_height)}, {"seam", value(grime.seam)}};
+            {"ground", value(grime.ground)}, {"ground_height", value(grime.ground_height)}, {"seam", value(grime.seam)},
+            {"smudges", value(grime.smudges)}, {"prints", value(grime.prints)}, {"dust", value(grime.dust)},
+            {"spots", value(grime.spots)}};
 }
 
 // What is drawn, automatic values and all (get_entity's `grime_drawn`).
 inline ai::Json grime_drawn_json(const world::Material& m) {
     const world::GrimeValues drawn = world::grime_of(m);
     return {{"copy_tone", drawn.copy_tone}, {"noise", drawn.noise}, {"noise_size", drawn.noise_size},
-            {"ground", drawn.ground}, {"ground_height", drawn.ground_height}, {"seam", drawn.seam}};
+            {"ground", drawn.ground}, {"ground_height", drawn.ground_height}, {"seam", drawn.seam},
+            {"smudges", drawn.smudges}, {"prints", drawn.prints}, {"dust", drawn.dust}, {"spots", drawn.spots}};
 }
 
 } // namespace giant::editor

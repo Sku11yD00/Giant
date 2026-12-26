@@ -14217,6 +14217,33 @@ GIANT_TEST("render: d3d12 glass: what is behind shows through it, tinted and fro
     const int frosted = spill();
     std::printf("    past the slab's edge: smooth glass %d, frosted %d\n", sharp, frosted);
     GIANT_CHECK(frosted > sharp + 20);
+
+    // Wear on the pane (Material::glass_smudges and on), in the sun before the dark wall: its film
+    // catches the light, so the pane reads paler than clean glass over the dark; none with grime off.
+    instances.resize(2);
+    materials[0].roughness = 0.05f;
+    frame.lighting.sun_light = {3.0f, 3.0f, 3.0f};
+    frame.lighting.sky_light = {0.3f, 0.3f, 0.3f};
+    frame.lighting.ground_light = {0.1f, 0.1f, 0.1f};
+    const auto mean = [&] {
+        const auto image = draw();
+        int sum = 0;
+        for (u32 y = cy - 8; y < cy + 8; ++y) {
+            for (u32 x = cx - 8; x < cx + 8; ++x) sum += pixel(image, x, y)[1];
+        }
+        return sum / 256;
+    };
+    const int clean = mean();
+    materials[0].glass_smudges = 1.0f;
+    materials[0].glass_prints = 1.0f;
+    materials[0].glass_dust = 1.0f;
+    materials[0].glass_spots = 1.0f;
+    const int worn = mean();
+    frame.settings.grime = false;
+    const int worn_off = mean();
+    frame.settings.grime = true;
+    std::printf("    pane before the dark wall: clean %d, worn %d, worn with grime off %d\n", clean, worn, worn_off);
+    GIANT_CHECK(worn > clean + 10 && std::abs(worn_off - clean) <= 2);
     GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
     device->destroy(target);
 }

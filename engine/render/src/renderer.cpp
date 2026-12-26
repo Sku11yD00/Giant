@@ -303,11 +303,21 @@ gpu::MaterialWind wind_of(const Material& m) { return {wind_value(m.sway), wind_
 constexpr u32 k_grime_own_look = gpu::k_material_terrain | gpu::k_material_skin | gpu::k_material_eye |
                                  gpu::k_material_hair_cards | gpu::k_material_glass;
 
+// Glass's wear as gpu::MaterialGrime::glass_wear keeps it: 8 bits each, smudges lowest.
+u32 glass_wear_bits(const Material& m) {
+    const auto byte = [](float v) { return std::isfinite(v) ? static_cast<u32>(std::clamp(v, 0.0f, 1.0f) * 255.0f + 0.5f) : 0u; };
+    return byte(m.glass_smudges) | byte(m.glass_prints) << 8u | byte(m.glass_dust) << 16u | byte(m.glass_spots) << 24u;
+}
+
 // What a material lays over its colour (gpu::MaterialGrime): none on what shades by its own look
-// (the ground, skin, an eye, hair cards, glass), nor anything not a number.
+// (the ground, skin, an eye, hair cards), nor anything not a number; glass its own wear alone.
 // (`flags`: its gpu::Material's, which say what it is drawn as this frame.)
 gpu::MaterialGrime grime_of(const Material& m, u32 flags) {
     gpu::MaterialGrime g{};
+    if ((flags & gpu::k_material_glass) != 0u) { // (drawn as glass: its own wear alone)
+        g.glass_wear = glass_wear_bits(m);
+        return g;
+    }
     if ((flags & k_grime_own_look) != 0u) return g;
     g.copy_tone = std::isfinite(m.copy_tone) ? std::clamp(m.copy_tone, 0.0f, 1.0f) : 0.0f;
     g.noise = std::isfinite(m.grime_noise) ? std::clamp(m.grime_noise, 0.0f, 1.0f) : 0.0f;
@@ -6680,7 +6690,8 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
             data.grime_seam = true;
         }
         m_gpu_grime.push_back(grime_of(frame.materials[i], m_gpu_materials[i].flags));
-        any_grime = any_grime || m_gpu_grime.back().copy_tone > 0.0f || m_gpu_grime.back().noise > 0.0f || m_gpu_grime.back().ground > 0.0f;
+        any_grime = any_grime || m_gpu_grime.back().copy_tone > 0.0f || m_gpu_grime.back().noise > 0.0f ||
+                    m_gpu_grime.back().ground > 0.0f || m_gpu_grime.back().glass_wear != 0u;
         data.grime_ground = data.grime_ground || m_gpu_grime.back().ground > 0.0f;
     }
     m_gpu_grime.push_back(gpu::MaterialGrime{});

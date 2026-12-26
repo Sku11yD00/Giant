@@ -2157,6 +2157,10 @@ Sky of_view(Sky s) {
     s.bolt_light = 0.0;
     return s;
 }
+// Set by ps_glass (a constant false everywhere else, so no other shader holds the code it guards):
+// the wear's film over the glass at this pixel (glass_wear), rgb its colour, a the roughness it takes.
+static bool g_glass_pass = false;
+static float4 g_glass_film = float4(0.0, 0.0, 0.0, 0.0);
 
 // What cs_sun found for a pixel's own surface: the sun's share on the side towards it, and through
 // from behind. No pass, for want of shadows: all of it.
@@ -2575,8 +2579,10 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         wet_surface(decal_wet, base, rough, metal);
     }
     if (glass) {
-        // (Wet or snowed on, still its gloss alone, and what is stamped on it.)
-        base = on_glass;
+        // (Wet or snowed on, still its gloss alone, and what is stamped on it; where nothing is, ps_glass's
+        // wear lays its film here: its lit colour, the roughness it hazes the reflections to.)
+        base = on_glass + (g_glass_pass ? g_glass_film.rgb * (1.0 - g_glass_covered) : float3(0.0, 0.0, 0.0));
+        rough = g_glass_pass ? max(rough, g_glass_film.a) : rough;
         metal = 0.0;
     }
     if (lighting_view) {
@@ -2635,7 +2641,9 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                 const bool behind = side == 1u;
                 const float seen = sun_visibility(extras.shadows, s.shadow_world, behind ? -surface_n : sun_side,
                                                   f.sun_direction.xyz, pixel_size * shown_pixels(f),
-                                                  (behind || !leaf || blade) && own, own || (lobes.hair && !behind), steepest);
+                                                  (behind || !leaf || blade) && own && !g_glass_pass,
+                                                  (own || (lobes.hair && !behind)) && !g_glass_pass, steepest);
+                // (Glass, g_glass_pass: its glints and film need no soft edge: the 4 taps.)
                 if (behind) {
                     from_behind_sun = seen;
                 } else {
@@ -2748,7 +2756,9 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         sun = 0.0;
     }
     float4 bounce = float4(0.0, 0.0, 0.0, 0.0);
-    if (extras.gi_on != 0) {
+    // (Glass, g_glass_pass: no colour to light but its wear's faint film, and its reflections the
+    // voxel cone's, which knows the sky hidden as well as the bounce light would: none looked up.)
+    if (extras.gi_on != 0 && !(g_glass_pass && (extras.reflect_on & 1u) != 0u)) {
         // (One leaf's bounce light does for the others in its pixel: it changes over metres,
         // and the leaves of a crown are lit as one rounded mass.)
         // (Nor the own surface's for an edge pixel's others, a share of a pixel each: bounce light
@@ -2880,10 +2890,14 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         color = k_lighting_albedo * bounce.rgb * bounce.w;
     }
     float through = 1.0; // of the reflection, which reflect.slang adds over the fog and clouds
-    if (sky_on) {
+    // (Glass, g_glass_pass: its light as it leaves it; ps_glass lays the air before it over that and
+    // what shows through at once.)
+    if (sky_on && !g_glass_pass) {
         color = under_sky_lit(sky, extras, f, color, view_dir, eye_distance, pixel, through);
     }
-    color = apply_dust(extras, f, color, view_dir, eye_distance, through);
+    if (!g_glass_pass) {
+        color = apply_dust(extras, f, color, view_dir, eye_distance, through);
+    }
     Shaded o = lit_output(color);
     if (shadow_view_on) {
         o.radiance = float4(shadow_seen, 0.0); // (as written: no exposure, bloom or tone curve)
@@ -3156,6 +3170,133 @@ DirectSpread ps_direct_spread(float4 position : SV_Position) {
     return o;
 }
 
+// --- Glass's wear (gpu::MaterialGrime::glass_wear; ps_glass alone) ---------
+
+// Prints and spots each lie in a cell of their own (one at most a cell), their middles kept to the
+// cell's middle 40 % so they never cross into the next: no neighbour is read.
+static const float k_print_cell = 0.07;  // metres
+static const float k_spot_cell = 0.012;
+static const float k_ridge = 0.00045;    // metres between a print's ridges
+static const float k_held = 0.6;         // metres: under this bounding radius it is held (a cup), prints many
+
+struct GlassWear {
+    float3 film; // its lit colour (shade_surface's base where it is)
+    float rough; // the roughness its reflections take there at the least
+    float dim;   // the share of what shows through it that it takes
+    float blur;  // the roughness what shows through takes there at the least
+};
+
+// Four numbers (0 to 1) for a cell.
+float4 wear_hash(int3 c, uint salt) {
+    const uint k = (asuint(c.x) * 0x9E3779B1u) ^ (asuint(c.y) * 0x85EBCA77u) ^ (asuint(c.z) * 0xC2B2AE3Du) ^ (salt * 0x27D4EB2Fu);
+    return float4(grime_mix(uint4(k, k + 0x68E31DA4u, k + 0xB5297A4Du, k + 0x1B56C4E9u)) >> 8u) * (1.0 / 16777216.0);
+}
+
+// `d` laid flat on the surface (its part along the normal `nl` taken out).
+float3 across_surface(float3 d, float3 nl) { return d - dot(d, nl) * nl; }
+
+// The wear on glass at `s` (its material's amounts; none where it has none or grime is off), laid in
+// its instance's own space: metres along its own axes from its origin, worked out as a camera-relative
+// difference so near glass keeps every hundredth of a millimetre, and moved by its copy's tone so copies
+// of one thing differ. `footprint`: metres a pixel spans here; what is finer than that fades to its
+// mean, so far off nothing sparkles.
+GlassWear glass_wear(Extras e, Hit s, float footprint) {
+    GlassWear w;
+    w.film = float3(0.0, 0.0, 0.0);
+    w.rough = 0.0;
+    w.dim = 0.0;
+    w.blur = 0.0;
+    if (e.grime_on == 0u) {
+        return w;
+    }
+    const uint bits = read_buffer(e.grime).Load(e.grime_offset + min(s.material, e.grime_count) * 32u + 24u);
+    if (bits == 0u) {
+        return w;
+    }
+    const float4 amount = float4(uint4(bits, bits >> 8u, bits >> 16u, bits >> 24u) & 255u) * (1.0 / 255.0);
+    const Instance inst = load_instance(read_buffer(push.instances), push.instance_offset + s.instance * k_instance_bytes);
+    const float3 d = s.world - float3(inst.model[0].w, inst.model[1].w, inst.model[2].w);
+    float3 q;
+    float3 nl;
+    [unroll] for (uint k = 0u; k < 3u; ++k) {
+        const float3 axis = float3(inst.model[0][k], inst.model[1][k], inst.model[2][k]);
+        const float length_of = max(length(axis), 1e-6);
+        q[k] = dot(d, axis) / length_of;
+        nl[k] = dot(s.n, axis) / length_of;
+    }
+    nl = normalize(nl);
+    q += float3(0.731, 0.377, 0.913) * (0.37 * float(s.copy_tone));
+    const float3 wrap = float3(4096.0, 4096.0, 4096.0);
+    // Smudges: soft patches wiped sideways (streaks longer across than up), the streaks fading far off.
+    float smudge = 0.0;
+    if (amount.x > 0.0) {
+        const float fine = saturate(0.03 / max(footprint, 1e-6) - 0.5);
+        const float big = grime_noise(q * 6.0, wrap, 11u);
+        const float streak = grime_noise(q * float3(9.0, 40.0, 9.0), wrap, 12u);
+        smudge = saturate((big * 0.6 + lerp(0.5, streak, fine) * 0.4 - (0.78 - 0.4 * amount.x)) * 5.0);
+    }
+    // Prints: an oval 1.7 to 2.3 cm long, ridged, pressed unevenly; past a few millimetres a pixel, a
+    // faint even haze; past a centimetre, the share of the glass they cover.
+    float print = 0.0;
+    if (amount.y > 0.0) {
+        const float chance = amount.y * (s.radius < k_held ? 0.9 : 0.2);
+        const float spread = saturate(footprint / 0.006 - 0.5);
+        if (spread < 1.0) {
+            const int3 c = int3(floor(q / k_print_cell));
+            const float4 h = wear_hash(c, 21u);
+            if (h.w < chance) {
+                const float4 g = wear_hash(c, 22u);
+                const float3 off = across_surface(q - (float3(c) + 0.3 + 0.4 * h.xyz) * k_print_cell, nl);
+                const float3 lean = normalize(cross(nl, g.xyz - 0.5) + float3(1e-4, 2e-4, 3e-4));
+                const float a = 0.0085 + 0.003 * g.w;
+                const float b = 0.72 * a;
+                const float along = dot(off, lean);
+                const float r = sqrt((along / a) * (along / a) + dot(off - along * lean, off - along * lean) / (b * b));
+                if (r < 1.0) {
+                    const float wobble = (grime_noise(q * 900.0, wrap, 23u) - 0.5) * 2.0 * k_ridge;
+                    const float ridge = 0.5 + 0.5 * cos((r * b + wobble) * (6.2831853 / k_ridge));
+                    const float ridges = lerp(ridge, 0.5, saturate(footprint / k_ridge - 0.5));
+                    const float pressed = smoothstep(0.25, 0.65, grime_noise(q * 220.0 + g.xyz * 50.0, wrap, 24u));
+                    print = (1.0 - smoothstep(0.55, 1.0, r)) * (0.25 + 0.75 * pressed) * (0.3 + 0.7 * ridges);
+                }
+            }
+        }
+        print = lerp(print, chance * 0.03, spread);
+    }
+    // Dust: a dry film, grains of a millimetre or two up close, heaviest on faces turned up, patchy.
+    float dust = 0.0;
+    if (amount.z > 0.0) {
+        const float grains = lerp(0.6, smoothstep(0.35, 0.75, grime_noise(q * 700.0, wrap, 31u)) * 1.2,
+                                  saturate(0.0015 / max(footprint, 1e-6) - 0.5));
+        dust = amount.z * (0.3 + 0.7 * saturate(s.n.y)) * (0.4 + grime_noise(q * 3.0, wrap, 32u)) * grains;
+    }
+    // Spots: dried drops, a chalky rim and a faint middle, 2.4 to 6.8 mm across.
+    float spot = 0.0;
+    if (amount.w > 0.0) {
+        const float chance = amount.w * 0.45;
+        const float spread = saturate(footprint / 0.004 - 0.5);
+        if (spread < 1.0) {
+            const int3 c = int3(floor(q / k_spot_cell));
+            const float4 h = wear_hash(c, 41u);
+            if (h.w < chance) {
+                const float radius = 0.0012 + 0.0022 * wear_hash(c, 42u).x;
+                const float at = length(across_surface(q - (float3(c) + 0.3 + 0.4 * h.xyz) * k_spot_cell, nl));
+                const float rim = 0.0004;
+                const float sharp = max(smoothstep(radius - rim, radius - 0.3 * rim, at) * (1.0 - smoothstep(radius - 0.3 * rim, radius, at)),
+                                        0.25 * (1.0 - smoothstep(0.9 * radius, radius, at)));
+                spot = lerp(sharp, at < radius ? 0.35 : 0.0, saturate(footprint / rim - 0.5));
+            }
+        }
+        spot = lerp(spot, chance * 0.04, spread);
+    }
+    w.film = smudge * float3(0.012, 0.0118, 0.0114) + print * float3(0.02, 0.0196, 0.019) +
+             dust * float3(0.19, 0.175, 0.155) + spot * float3(0.32, 0.32, 0.31);
+    w.rough = max(max(smudge * 0.32, print * 0.42), max(dust * 0.65, spot * 0.5));
+    w.dim = saturate(smudge * 0.04 + print * 0.06 + dust * 0.35 + spot * 0.25);
+    w.blur = max(max(smudge * 0.18, print * 0.2), max(dust * 0.25, spot * 0.1));
+    return w;
+}
+
 // Glass (Material::glass) over the light: where the glass's own visibility
 // buffer has some in front of the solid world, what lies behind shows
 // through it, bent by its normals (looked up to the side on the screen),
@@ -3257,6 +3398,11 @@ float4 ps_glass(float4 position : SV_Position) : SV_Target {
     }
     const float n_dot_v = saturate(-dot(n, v));
     const float fresnel = 0.04 + 0.96 * pow(1.0 - n_dot_v, 5.0);
+    // Its wear (glass_wear): a film shade_surface lights (g_glass_film), the view through it dimmed and blurred.
+    const GlassWear wear = glass_wear(extras, s, distance * 2.0 / max(f.p11 * f.height * max(n_dot_v, 0.2), 1e-6));
+    g_glass_pass = true;
+    g_glass_film = float4(wear.film, wear.rough);
+    rough = max(rough, wear.blur);
     // What is behind: looked up to the side the glass bends the view (against its normal's lean), over a
     // disc as wide as it is rough; a pixel showing something before the glass is left out.
     const float per_metre = 0.5 * f.p11 * f.height / max(glass_z, 0.1); // pixels a metre spans there
@@ -3285,22 +3431,21 @@ float4 ps_glass(float4 position : SV_Position) : SV_Target {
     if (weight > 0.0) {
         through = sum / weight;
     }
-    // The air before the glass, which what is behind already carries.
+    // The air before the glass, which what is behind already carries: once, its light and how much
+    // of the glass's own comes through it (shade_surface leaves it out in this pass).
     float3 air = float3(0.0, 0.0, 0.0);
+    float clear = 1.0;
     if (extras.sky_on != 0u) {
         const Sky sky = load_sky(extras.sky_params, extras.sky_params_offset);
-        float unused;
-        air = under_sky_lit(sky, extras, f, air, v, distance, uint2(pixel), unused); // (as `through` has it)
+        air = under_sky_lit(sky, extras, f, air, v, distance, uint2(pixel), clear); // (as `through` has it)
     }
-    {
-        float unused = 1.0;
-        air = apply_dust(extras, f, air, v, distance, unused);
-    }
+    air = apply_dust(extras, f, air, v, distance, clear);
     float4 lent = float4(0.0, 0.0, 0.0, 0.0);
     bool lendable = false;
     SunLent sun_lent = no_sun_lent();
     const Shaded own = shade_surface(f, extras, position, vis, s, 0.0, false, true, false, lent, lendable, sun_lent);
-    const float3 shown = own.radiance.rgb + max(through - air, float3(0.0, 0.0, 0.0)) * tint * ((1.0 - fresnel) * (1.0 - g_glass_covered));
+    const float3 shown = own.radiance.rgb * clear + air +
+                         max(through - air, float3(0.0, 0.0, 0.0)) * tint * ((1.0 - fresnel) * (1.0 - g_glass_covered) * (1.0 - wear.dim));
     return float4(min(shown, float3(60000.0, 60000.0, 60000.0)), 1.0);
 }
 

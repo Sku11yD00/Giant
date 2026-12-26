@@ -1517,6 +1517,14 @@ GIANT_TEST("textures: a character file's hair comes in as hair cards: a cut-out 
     // (a clear shell named as glass: see-through glass, tinted as far as it is not clear)
     const std::string pane = write("pane.glb", R"({"name":"Window_Glass","alphaMode":"BLEND",)"
         R"("pbrMetallicRoughness":{"baseColorFactor":[0.2,0.8,0.2,0.2],"roughnessFactor":0.1,"metallicFactor":0.5}})");
+    // (glass by the file's own word, opaque and not named so, as Blender writes it: 1 cm thick (bends 0.2), a sheet)
+    const std::string tumbler = write("tumbler.glb", R"({"name":"Material.003","pbrMetallicRoughness":{"baseColorFactor":[0.9,1,0.9,1],)"
+        R"("roughnessFactor":0.05,"metallicFactor":0},"extensions":{"KHR_materials_transmission":{"transmissionFactor":1},)"
+        R"("KHR_materials_volume":{"thicknessFactor":0.01}}})");
+    const std::string sheet = write("sheet.glb", R"({"name":"Material.004","pbrMetallicRoughness":{"roughnessFactor":0.2},)"
+        R"("extensions":{"KHR_materials_transmission":{"transmissionFactor":0.95}}})");
+    const std::string murky = write("murky.glb", R"({"name":"Material.005","pbrMetallicRoughness":{},)"
+        R"("extensions":{"KHR_materials_transmission":{"transmissionFactor":0.2}}})");
     const std::string glow = write("glow.glb", R"({"name":"glow","emissiveFactor":[1,1,1],"emissiveTexture":{"index":0},)"
                                                R"("pbrMetallicRoughness":{}})");
     const std::string solid = write("solid.glb", R"({"name":"hair","pbrMetallicRoughness":{"baseColorTexture":{"index":0}}})");
@@ -1591,6 +1599,32 @@ GIANT_TEST("textures: a character file's hair comes in as hair cards: a cut-out 
         const world::Material* tint = part_of(tinted);
         const MeshLibrary::Mesh* t = meshes.find(tinted);
         GIANT_CHECK(tint != nullptr && t != nullptr && !t->parts[1].hidden && warned(tinted));
+    }
+    // Glass by KHR_materials_transmission, whatever its name or alpha mode: a solid one bends what is behind
+    // as a bottle, a thin one as a pane; a little light through is not glass. On the renderer with glass's wear.
+    {
+        const world::Material* cup = part_of(tumbler);
+        GIANT_CHECK(cup != nullptr && cup->glass && cup->two_sided && std::abs(cup->refraction - 0.2f) < 1e-6f && cup->roughness == 0.05f &&
+                    cup->surface == world::Surface::glass && cup->metallic == 0.0f);
+        if (cup != nullptr) GIANT_CHECK(std::abs(cup->base_color.x - 0.9f) < 1e-5f && cup->base_color.y == 1.0f);
+        const world::Material* thin = part_of(sheet);
+        GIANT_CHECK(thin != nullptr && thin->glass && thin->refraction == 0.05f && thin->roughness == 0.2f);
+        const world::Material* not_glass = part_of(murky);
+        GIANT_CHECK(not_glass != nullptr && !not_glass->glass);
+        const MeshLibrary::Mesh* m = meshes.find(tumbler);
+        const auto placed = run("create_entity", {{"mesh", tumbler}});
+        GIANT_CHECK(placed.ok && m != nullptr);
+        if (placed.ok && m != nullptr) {
+            SceneFrame glazed;
+            scene_frame(state.scene, *renderer, meshes, glazed);
+            const render::Material* drawn = nullptr;
+            for (const render::Instance& i : glazed.instances) {
+                if (i.mesh == m->parts[1].id) drawn = &glazed.materials[i.material];
+            }
+            GIANT_CHECK(drawn != nullptr && drawn->glass && std::abs(drawn->refraction - 0.2f) < 1e-6f && drawn->glass_prints == world::k_glass_prints &&
+                        drawn->glass_spots == world::k_glass_spots && drawn->copy_tone == 0.0f);
+            GIANT_CHECK(run("delete_entities", {{"ids", {placed.value["id"]}}}).ok);
+        }
     }
     // A clear shell named as glass is glass: drawn, seen through, tinted half as far as a fifth clear says.
     {
