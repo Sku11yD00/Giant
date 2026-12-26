@@ -270,9 +270,7 @@ void cs_sky_ambient(uint tid : SV_GroupIndex) {
     const float deck_value = dot(clear + sun_on_ground * (0.5 * (1.0 - shade)), lum) / k_pi_sky;
     const float3 deck = float3(deck_value, deck_value, deck_value);
     const float3 from_above = lerp(clear, deck * k_pi_sky, clouded);
-    // (White under snow: it lights a deck, and all that faces down, from below.)
-    const float albedo = lerp(k_ground_albedo, 0.8, saturate(s.snow_cover));
-    const float3 ground = lerp(s.ground_light, (sun_on_ground * shade + from_above) * (albedo / k_pi_sky), day);
+    const float3 ground = lerp(s.ground_light, (sun_on_ground * shade + from_above) * (k_ground_albedo / k_pi_sky), day);
     // Projected.
     float3 c0 = float3(0.0, 0.0, 0.0);
     float3 c1 = c0;
