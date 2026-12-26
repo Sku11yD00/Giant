@@ -282,6 +282,11 @@ void lay_graphics_quality(RenderSettings& s, GraphicsQuality quality) {
     };
     // A limit whose 0 is none (the dearest): capped.
     const auto limit = [](float& value, float most) { value = value == 0.0f ? most : std::min(value, most); };
+    // Edges from the finished image alone (a world with only multisampling gets that instead: never raw edges).
+    const auto no_multisampling = [&s] {
+        if (s.multisampling) s.antialiasing = true;
+        s.multisampling = false;
+    };
     switch (quality) {
     case GraphicsQuality::high: return; // the world's own, as authored
     case GraphicsQuality::ultra:
@@ -308,11 +313,15 @@ void lay_graphics_quality(RenderSettings& s, GraphicsQuality quality) {
         at_most(s.planar_water_scale, 0.4f);
         at_most(s.planar_water_distance, 100.0f);
         at_most(s.planar_water_foliage, 30.0f);
-        at_most(s.gi_ms_per_frame, 1.0f);
+        limit(s.gi_ms_per_frame, 1.0f);
         at_most(s.gi_bricks_per_frame, 192u);
         s.foliage_distance = std::max(std::min(s.foliage_distance, 0.25f), s.foliage_distance * 0.8f); // (not under its 0.25 floor)
         at_most(s.assembly_reach, 300.0f);
         at_most(s.hair_detail, 2.0f);
+        // (What pays: 6 to 16% of a frame on the owner's RTX 5090, tools/graphics_cost_probe.py,
+        // 2026-12-25, and the multisampled targets' memory.)
+        no_multisampling();
+        s.glossy_reflections = false; // (screen reflections stay, mirror sharp)
         at_most(s.multisampling_surfaces, 2u);
         at_most(s.local_shadow_faces_per_frame, 16u);
         at_least(s.local_shadow_small_texels, 1.5f);
@@ -325,16 +334,26 @@ void lay_graphics_quality(RenderSettings& s, GraphicsQuality quality) {
         at_most(s.planar_reflection_scale, 0.5f);
         at_most(s.planar_reflection_distance, 30.0f);
         limit(s.planar_reflection_far, 120.0f);
-        s.planar_water = false; // (the water's screen and voxel reflections stay)
+        s.planar_water = false; // (the voxels' reflections stay)
         at_most(s.planar_water_scale, 0.4f);
         at_most(s.planar_water_distance, 100.0f);
         at_most(s.planar_water_foliage, 30.0f);
         s.skin_relief = false;
-        at_most(s.gi_ms_per_frame, 0.75f);
+        // What pays, as Medium's: bounce light and rough reflections from the nearest voxels (with
+        // their squares), no reflections of the screen where the voxels have them, the sun's edges
+        // hard and without the contact shadows.
+        no_multisampling();
+        s.gi_smooth_cones = false;
+        s.smooth_reflections = false;
+        if (s.gi && s.voxel_world) s.screen_space_reflections = false; // (else water and wet ground would mirror nothing)
+        s.glossy_reflections = false;
+        s.contact_shadows = false;
+        s.shadow_softness = 0.0f;
+        limit(s.gi_ms_per_frame, 0.75f);
         at_most(s.gi_bricks_per_frame, 128u);
         at_most(s.shadow_pages_per_frame, 48u);
         at_most(s.wind_shadow_pages_per_frame, 16u);
-        s.foliage_distance = std::max(std::min(s.foliage_distance, 0.25f), s.foliage_distance * 0.6f);
+        s.foliage_distance = std::max(std::min(s.foliage_distance, 0.25f), s.foliage_distance * 0.4f);
         at_most(s.assembly_reach, 200.0f);
         at_most(s.hair_detail, 1.5f);
         at_most(s.multisampling_surfaces, 2u);

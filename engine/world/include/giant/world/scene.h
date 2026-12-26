@@ -288,7 +288,8 @@ std::optional<Surface> surface_from_string(std::string_view name);
 // sun or a shadow-casting lamp passes through its thin parts (ears,
 // fingers); `transmission_map` (an image file, as MaterialMaps' paths;
 // empty: none) says where it is thin (Character Creator's Transmission
-// Map: white the ears, nostrils and fingers, black where nothing passes):
+// Map: white the ears' rims and nostrils, black where nothing passes; it
+// shows from 0.75, whole from 0.9):
 // with one, that light is the map's share of it, reddened, whatever the
 // character's size, wherever nothing thicker than such a part (at her size)
 // stands between it and the light; without, the light's way through her by
@@ -941,7 +942,9 @@ struct ScatterLayer {
     float draw_distance = 0.0f;
     // Dense only: none grows on ground under water (lakes, rivers, the sea).
     bool keep_out_of_water = true;
-    // Dense only: none grows on the ground recipe's trails and roads (world/roads.h).
+    // None on the ground recipe's trails and roads (world/roads.h), and none placed right by them or
+    // by what stands along them, under its wires too (scatter_graph.h's k_road_clear). A layer
+    // whose graph looks at paths itself (distance_to, along) says where it goes: held by neither.
     bool keep_off_paths = true;
     u32 seed = 1;
     bool visible = true;
@@ -1267,6 +1270,10 @@ struct Weather {
     float wetness = 0.0f;
     float snow_cover = 0.0f;
     float ice = 0.0f; // still water frozen over (0 open, 1 all of it)
+    float sea_ice = 0.0f; // the sea's (0 open water, floes between, 1 closed from shore to shore)
+    // 0 to 1: a deep freeze over whatever weather it is (a switch: 1 on; between, blending in): the air at
+    // k_extreme_cold or below, so what falls is snow, and water freezing over in minutes, not hours.
+    float extreme_cold = 0.0f;
     // Metres above 0 the weather stands on, -10000 to 10000: its clouds,
     // thunderstorms, fog and snow in the air are measured up from here, not
     // from 0 (a mountain pass at 2000 m: 2000, or its fog, drifts and

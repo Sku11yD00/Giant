@@ -126,6 +126,8 @@ bool Window::request_fullscreen(bool on) {
 
 bool Window::fullscreen() const { return (SDL_GetWindowFlags(m_impl->window) & SDL_WINDOW_FULLSCREEN) != 0; }
 
+bool on_battery() { return SDL_GetPowerInfo(nullptr, nullptr) == SDL_POWERSTATE_ON_BATTERY; }
+
 Window::ScreenMode Window::screen_mode() const {
     ScreenMode out;
     const SDL_DisplayID display = SDL_GetDisplayForWindow(m_impl->window);
@@ -142,6 +144,8 @@ Window::ScreenMode Window::screen_mode() const {
 bool Window::maximized() const { return (SDL_GetWindowFlags(m_impl->window) & SDL_WINDOW_MAXIMIZED) != 0; }
 
 bool Window::focusable() const { return (SDL_GetWindowFlags(m_impl->window) & SDL_WINDOW_NOT_FOCUSABLE) == 0; }
+
+bool Window::focused() const { return (SDL_GetWindowFlags(m_impl->window) & SDL_WINDOW_INPUT_FOCUS) != 0; }
 
 void Window::request_size(u32 width, u32 height) {
     SDL_SetWindowSize(m_impl->window, static_cast<int>(width), static_cast<int>(height));
