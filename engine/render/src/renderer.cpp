@@ -147,7 +147,8 @@ gpu::Material to_gpu(const Material& m, Descriptor&& descriptor, usize skin_look
     out.textures[1] = descriptor(m.normal_texture, false);
     out.textures[2] = descriptor(m.roughness_metal_texture, false);
     out.textures[3] = descriptor(m.occlusion_texture, false);
-    out.flags = (m.terrain ? gpu::k_material_terrain : 0u) | (m.two_sided ? gpu::k_material_two_sided : 0u);
+    out.flags = (m.terrain ? gpu::k_material_terrain : 0u) | (m.two_sided ? gpu::k_material_two_sided : 0u) |
+                (m.terrain || m.ground ? gpu::k_material_ground : 0u);
     out.translucency = std::isfinite(m.translucency) ? std::clamp(m.translucency, 0.0f, 1.0f) : 0.0f;
     if (m.terrain) {
         // The layers map their own textures by world position.

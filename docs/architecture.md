@@ -6168,10 +6168,12 @@ frame (prints waiting for theirs, 64 at most), and sent to the GPU
 inside the frame (`make_pictures`, in main's frame recording: staged
 with the frame's uploads, never waited for). On another scene a picture
 whose file nothing else holds goes with it. Every animated character
-with foot joints and a sole within `reach` (40 m, at most 150) of the
+with foot joints and a sole within `reach` (30 m, at most 150) of the
 camera puts its feet down as the footfalls find them (`put_down`),
 unless it is grown and the footfalls press that foot into the terrain
-(to `least_size` and two spacings wide); the player within reach leaves
+(to `least_size` and two spacings wide), where it is drawn (its
+walker's, body's or ragdoll's pose while simulating: the scene keeps
+where it started); the player within reach leaves
 a shoe's print every 0.7 m when their figure does not walk on its own
 soles. A print is made only where its sole's lowest point is within
 half its length of the terrain, at least 2 mm deep (a person's 1.5 cm
@@ -6180,7 +6182,12 @@ and snow included; painted roads, whose layer reads as rock, take
 none), its box laid on the ground's slope and tall enough for the
 ground as drawn (40 cm and half its length), drawn to `reach` fading;
 `most` (512, to 4096) are kept, the oldest go first, and those left
-past reach are dropped every 30 frames. Cost: a landing poses its sole
+past reach are dropped every 30 frames. Played at Medium graphics, half
+as many within three quarters of reach; at Low, a quarter within half
+(each print over a pixel is shaded there: the cost goes with how many
+overlap in view). The GPU's cost at 4K on an RTX 5090 was 0.9 ms with
+2,900 prints in view (4096 kept, 60 m), all on screen at once; the
+shader passes a pixel outside a print's stamp before its march. Cost: a landing poses its sole
 and looks its picture up (a few microseconds); a new picture is one
 `press_sole` (at most 96 by 96) on the main thread, once a frame at
 most, and some 48 KB with its levels; a frame copies the prints into its

@@ -27,6 +27,7 @@ if os.environ.get("PROBE_SOUND") != "1":
 GROUND = 10.0
 WALKERS = int(os.environ.get("PROBE_WALKERS", "24"))
 SECONDS = float(os.environ.get("PROBE_SECONDS", "60"))
+MOST = int(os.environ.get("PROBE_MOST", "512"))
 VIEWS = {
     "eye": ((0.0, GROUND + 1.7, -4.0), (0.0, GROUND, 8.0)),
     "low": ((1.5, GROUND + 0.6, 2.0), (0.0, GROUND, 6.0)),
@@ -74,7 +75,7 @@ def main():
                 ids.append(e["id"])
                 tool("set_animation", {"id": e["id"], "clip": "idle", "matched": ["*"]})
                 lanes.append((x, z))
-            tool("set_footprints", {"on": True, "most": 4096, "reach": 60})
+            tool("set_footprints", {"on": True, "most": MOST})
             tool("simulate", {"on": True})
             editor.hover(120)
 

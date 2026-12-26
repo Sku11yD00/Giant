@@ -166,7 +166,7 @@ float skin_scatter(const world::SkinLook& s) { return std::clamp(s.scatter, 0.00
 // keep the look's own.)
 u32 material_index(const world::Material& m, SceneFrame& out, bool textured = false, bool terrain = false,
                    const world::Material* wind = nullptr, const world::Material* surface = nullptr,
-                   u32 face = k_no_face, bool skin_sized = false, u32 glow = k_no_face) {
+                   u32 face = k_no_face, bool skin_sized = false, u32 glow = k_no_face, bool ground = false) {
     const world::Material& bends = wind != nullptr ? *wind : m;
     const world::Material& w = surface != nullptr ? *surface : m;
     SceneFrame::MaterialKey key{};
@@ -175,7 +175,7 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
     std::memcpy(key.bits, values, sizeof(values));
     const std::array<u32, 4> refs = texture_refs(m, textured, out);
     std::copy(refs.begin(), refs.end(), key.bits + 10);
-    key.bits[14] = terrain ? 1u : 0u;
+    key.bits[14] = (terrain ? 1u : 0u) | (ground ? 8u : 0u);
     key.bits[15] = (w.two_sided ? 1u : 0u) | (w.casts_shadow ? 0u : 2u);
     std::memcpy(&key.bits[16], &w.translucency, 4);
     std::memcpy(&key.bits[17], &w.alpha_cutoff, 4);
@@ -284,6 +284,7 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
         r.sway = bends.sway;
         r.flutter = bends.flutter;
         r.terrain = terrain;
+        r.ground = ground;
         r.skin_sized = (key.bits[14] & 4u) != 0u;
         r.two_sided = w.two_sided;
         r.casts_shadow = w.casts_shadow;
@@ -1036,7 +1037,7 @@ void emit_ground(const world::Scene& scene, const TerrainMeshes* terrain, const 
         render::Instance i;
         i.position = {x, 0.0, z};
         i.mesh = mesh;
-        i.material = material_index(m, out, false, ground_layered(scene));
+        i.material = material_index(m, out, false, ground_layered(scene), nullptr, nullptr, k_no_face, false, k_no_face, true);
         i.always_mesh = true;
         i.ground = true;
         cell.instances.push_back(i);

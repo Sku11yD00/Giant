@@ -2223,6 +2223,8 @@ int run(const Options& options) {
         {
             std::optional<editor::FootprintTrail::Player> walking;
             if (playing) walking = editor::FootprintTrail::Player{play.figure(), play.feet()};
+            footprints.set_level(menus.graphics_now(play.playing(), cutscene_export.taking_frames()).value_or(render::GraphicsQuality::high));
+            footprints.drawn = {&growth.poses(), &cutscenes.poses(), &physics.poses(), &ragdolls.poses(), &walkers.poses(), &swing.poses()};
             footprints.update(state.scene, &animation, &growth, &footfalls, walking, state.camera.position, footfalls.weather,
                               physics.simulating(), physics.runs(), game_delta); // a person's prints, near the camera
         }

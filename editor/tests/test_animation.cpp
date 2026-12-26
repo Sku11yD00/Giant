@@ -3132,4 +3132,15 @@ GIANT_TEST("animation: footprints follow the characters with soles near the came
     // Far off: followed no more.
     frames({200.0, 2.0, 200.0}, 2);
     GIANT_CHECK(trail.tracked() == 0);
+    // Walked off while simulating (its walker's pose; the scene keeps where it started): followed
+    // where it is drawn, not where the scene has it.
+    DrawnPoseMaps::Map walked;
+    world::Transform there = f.state.scene.find(id)->transform;
+    there.position = {200.0, 0.0, 200.0};
+    walked[id] = there;
+    trail.drawn.walkers = &walked;
+    frames({200.0, 2.0, 200.0}, 2);
+    GIANT_CHECK(trail.tracked() == 1);
+    frames({0.0, 2.0, 5.0}, 2);
+    GIANT_CHECK(trail.tracked() == 0);
 }

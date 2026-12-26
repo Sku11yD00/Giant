@@ -278,6 +278,10 @@ void apply_decals(uint buffer, uint decal_offset, uint tile_offset, uint entry_o
             if (fade <= 0.0) {
                 continue;
             }
+            // (A print outside its stamp: the ground there is at its surface, so nothing of it shows.)
+            if (press && max(abs(at.x), abs(at.y)) >= 1.0) {
+                continue;
+            }
             if (hole > 0.0 && d.maps[3] != k_decal_no_map && sink > 0.0) {
                 // Sunk by its height map: where the view ray first meets the map's surface
                 // (as a hole's march, the profile read from the picture).
@@ -308,7 +312,8 @@ void apply_decals(uint buffer, uint decal_offset, uint tile_offset, uint entry_o
                 }
                 deep = image_profile(d.maps[3], d.height_surface, at, walls, mip);
                 if (deep > 0.0) {
-                    open = hole_sun(true, d, shape, 0.0, walls, hole, at, deep, sun, up, aa, mip);
+                    // (A print's walls are too low to shade its floor from the sun: not looked up.)
+                    open = press ? 1.0 : hole_sun(true, d, shape, 0.0, walls, hole, at, deep, sun, up, aa, mip);
                     if (d.maps[1] == k_decal_no_map) {
                         // No normal map of its own: its walls are lit by the height map's slope.
                         const float e = max(aa, 0.015);
@@ -356,7 +361,7 @@ void apply_decals(uint buffer, uint decal_offset, uint tile_offset, uint entry_o
                 sun_open = min(sun_open, lerp(1.0, open, pressed));
                 if (pressed * (0.5 + deep) > pressed_most) {
                     pressed_most = pressed * (0.5 + deep);
-                    press_tint = lerp(float3(1.0, 1.0, 1.0), d.color_opacity.rgb * lerp(1.0, 0.75, deep), pressed);
+                    press_tint = lerp(float3(1.0, 1.0, 1.0), d.color_opacity.rgb * lerp(1.0, 0.85, deep), pressed);
                     press_rough = lerp(1.0, d.emissive_roughness.a, pressed);
                 }
                 continue;

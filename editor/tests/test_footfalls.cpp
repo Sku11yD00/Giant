@@ -940,4 +940,17 @@ GIANT_TEST("footprint trail: set_footprints and get_footprints") {
     GIANT_CHECK(std::fabs(got.value["depth"].get<double>() - 0.03) < 1e-6);
     GIANT_CHECK(!commands.execute("set_footprints", {{"most", 5000}}, {}).ok);
     GIANT_CHECK(!commands.execute("set_footprints", {{"reach", 200}}, {}).ok);
+    GIANT_CHECK(got.value["newest"].size() == 1 && got.value["most_now"].get<int>() == 100);
+    // Played at a lower graphics level: fewer prints, nearer; the settings stay.
+    t.trail.set_level(render::GraphicsQuality::low);
+    GIANT_CHECK(t.trail.most_now() == 25 && t.trail.reach_now() == 40.0f && t.trail.settings().most == 100);
+    GIANT_CHECK(t.drawn().at(0).reach == 40.0f);
+    t.trail.set_level(render::GraphicsQuality::medium);
+    GIANT_CHECK(t.trail.most_now() == 50 && t.trail.reach_now() == 60.0f);
+    t.trail.set_level(render::GraphicsQuality::ultra);
+    GIANT_CHECK(t.trail.most_now() == 100 && t.trail.reach_now() == 80.0f);
+    // Kept to the level's most as more are made.
+    t.trail.set_level(render::GraphicsQuality::low);
+    for (int k = 0; k < 60; ++k) t.land(30.0 + 0.5 * k, 30.0);
+    GIANT_CHECK(t.trail.prints().size() <= 25);
 }

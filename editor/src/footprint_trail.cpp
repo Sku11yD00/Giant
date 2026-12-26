@@ -42,7 +42,7 @@ Vec3 ground_up(const world::Terrain& terrain, double x, double z, double step) {
 void FootprintTrail::set_settings(const Settings& settings) {
     Settings s = settings;
     s.depth = in_range(s.depth, 0.0f, 0.5f, 0.015f);
-    s.reach = in_range(s.reach, 5.0f, 150.0f, 40.0f);
+    s.reach = in_range(s.reach, 5.0f, 150.0f, 30.0f);
     s.most = std::min<u32>(s.most, 4096);
     m_settings = s;
     if (!m_settings.on) {
@@ -102,8 +102,25 @@ void FootprintTrail::drop_unheld_looks() {
     });
 }
 
+usize FootprintTrail::most_now() const {
+    if (!m_settings.on) return 0;
+    switch (m_level) {
+    case render::GraphicsQuality::low: return m_settings.most / 4;
+    case render::GraphicsQuality::medium: return m_settings.most / 2;
+    default: return m_settings.most;
+    }
+}
+
+float FootprintTrail::reach_now() const {
+    switch (m_level) {
+    case render::GraphicsQuality::low: return std::max(5.0f, m_settings.reach * 0.5f);
+    case render::GraphicsQuality::medium: return std::max(5.0f, m_settings.reach * 0.75f);
+    default: return m_settings.reach;
+    }
+}
+
 void FootprintTrail::trim() {
-    const usize most = m_settings.on ? m_settings.most : 0;
+    const usize most = most_now();
     while (m_prints.size() > most) {
         Look& l = m_looks[m_print_look.front()];
         if (l.users > 0) --l.users;
@@ -113,7 +130,7 @@ void FootprintTrail::trim() {
 }
 
 void FootprintTrail::cull(const DVec3& eye) {
-    const double reach = static_cast<double>(m_settings.reach);
+    const double reach = static_cast<double>(reach_now());
     usize kept = 0;
     for (usize k = 0; k < m_prints.size(); ++k) {
         const DVec3 d = m_prints[k].position - eye;
@@ -154,7 +171,7 @@ void FootprintTrail::decals(std::vector<render::Decal>& out) const {
         if (l.texture == render::k_no_texture) continue;
         render::Decal d = m_prints[k];
         d.height_map = l.texture;
-        d.reach = m_settings.reach;
+        d.reach = reach_now();
         out.push_back(d);
     }
 }
@@ -188,7 +205,8 @@ FootprintTrail::Look* FootprintTrail::look_for(const PosedSole& posed, const Key
     ++m_pictures_this_frame;
     // Pressed at its step's depth, no rim (a picture only sinks), its edge slumped as the ground's.
     const float step_sink = posed.cell * static_cast<float>(std::exp2(0.5 * key.sink_step));
-    const world::GroundGive flat{1.0f, 0.0f, soften};
+    // (Its edge slumped a little at least: a coarse mesh's sole is ragged cell to cell.)
+    const world::GroundGive flat{1.0f, 0.0f, std::max(soften, k_least_soften)};
     const std::optional<world::Dent> dent = press_sole(posed, step_sink, flat, 0.0);
     if (!dent || dent->stamp == nullptr || !(dent->depth > 0.0f)) return nullptr;
     const world::DentStamp& stamp = *dent->stamp;
@@ -243,7 +261,7 @@ FootprintTrail::Look* FootprintTrail::look_for(const PosedSole& posed, const Key
 
 FootprintTrail::Made FootprintTrail::print(const world::Scene& scene, const PosedSole& posed, const anim::FootSole* sole,
                                            const std::shared_ptr<const void>& file, const world::Ground& weather, bool left) {
-    if (!m_settings.on || m_settings.most == 0 || posed.points.size() < 4 || !(posed.cell > 0.0f) || !std::isfinite(posed.cell)) {
+    if (most_now() == 0 || posed.points.size() < 4 || !(posed.cell > 0.0f) || !std::isfinite(posed.cell)) {
         return Made::none;
     }
     double fx = 1.0, fz = 0.0;
@@ -286,6 +304,15 @@ FootprintTrail::Made FootprintTrail::print(const world::Scene& scene, const Pose
         ++m_dropped;
         return Made::none;
     }
+    // Not where one of the last k_near_prints already lies (a foot set down again where it stood:
+    // turning on the spot, shuffling, a stamp in place) does not print over itself.
+    const double near = 0.25 * length_m;
+    const usize from = m_prints.size() > k_near_prints ? m_prints.size() - k_near_prints : 0;
+    for (usize k = from; k < m_prints.size(); ++k) {
+        const DVec3& at = m_prints[k].position;
+        const double dx = at.x - middle.x, dz = at.z - middle.z;
+        if (dx * dx + dz * dz < near * near && std::fabs(at.y - middle.y) < length_m) return Made::none;
+    }
     // Its box: the picture's grid (each texel a sample) at this sole's cell, centred where the grid is.
     const double cell = look->cell * static_cast<double>(posed.cell);
     const double uc = (look->u0 + 0.5 * static_cast<double>(look->along - 1) * look->cell) * static_cast<double>(posed.cell);
@@ -315,7 +342,7 @@ FootprintTrail::Made FootprintTrail::print(const world::Scene& scene, const Pose
     const float wet = std::clamp(weather.wetness, 0.0f, 1.0f);
     const float snow = std::clamp(std::max(weather.snow_cover, g >= 2.0f ? 1.0f : 0.0f), 0.0f, 1.0f);
     const float dark = 0.9f - 0.15f * wet - (g > 1.4f ? 0.05f : 0.0f);
-    d.base_color = Vec3{dark, dark, dark} * (1.0f - snow) + Vec3{0.86f, 0.92f, 1.0f} * snow;
+    d.base_color = Vec3{dark, dark, dark} * (1.0f - snow) + Vec3{0.9f, 0.94f, 1.0f} * snow;
     d.roughness = (1.0f - 0.4f * wet) * (1.0f - 0.2f * snow);
     d.opacity = 1.0f;
     push(d, static_cast<usize>(look - m_looks.data()));
@@ -352,7 +379,7 @@ void FootprintTrail::update(const world::Scene& scene, const AnimationState* ani
         m_waiting.pop_front();
         print(scene, w.posed, w.sole, w.file, w.weather, w.left);
     }
-    const double reach = static_cast<double>(m_settings.reach);
+    const double reach = static_cast<double>(reach_now());
     const double reach2 = reach * reach;
     for (auto& [id, t] : m_tracked) t.seen = false;
     // The player's figure puts its own feet down (posed, with its soles), near or far.
@@ -365,7 +392,10 @@ void FootprintTrail::update(const world::Scene& scene, const AnimationState* ani
         for (const auto& [id, owned] : animation->all()) {
             const AnimationState::Animated& a = *owned;
             if (a.skinned == nullptr || !a.posed || a.held_pose || a.skinned->soles.empty()) continue;
-            const DVec3 d = a.at.position - eye;
+            // (Where it is drawn: a walker's or a body's pose, not where the scene still has it.)
+            const world::Transform* moved = drawn_pose(drawn, id);
+            const world::Transform& at = moved != nullptr ? *moved : a.at;
+            const DVec3 d = at.position - eye;
             if (!(d.x * d.x + d.y * d.y + d.z * d.z <= reach2)) continue;
             Tracked& t = m_tracked[id];
             t.seen = true;
@@ -386,14 +416,14 @@ void FootprintTrail::update(const world::Scene& scene, const AnimationState* ani
             if (!t.joints || t.left_joint >= a.model.size() || t.right_joint >= a.model.size()) continue;
             // Its feet's heights at the scene's size (its growth taken out), in its clips' own time.
             const float size = growth != nullptr ? std::max(growth->size(id), 1e-3f) : 1.0f;
-            const float tall = std::fabs(a.at.scale.y) / size;
+            const float tall = std::fabs(at.scale.y) / size;
             const float tempo = animation->tempo_of ? animation->tempo_of(id) : 1.0f;
             for (const bool left : {true, false}) {
                 const Mat4& m = a.model[left ? t.left_joint : t.right_joint];
                 if (!FootfallState::put_down(left ? t.left : t.right, m.at(1, 3) * tall, static_cast<float>(seconds), tempo)) continue;
                 const anim::FootSole* sole = left ? t.left_sole : t.right_sole;
                 if (sole == nullptr) continue;
-                const std::optional<PosedSole> posed = pose_sole(*sole, a.model, a.at);
+                const std::optional<PosedSole> posed = pose_sole(*sole, a.model, at);
                 if (!posed) continue;
                 // The footfalls press this one into the terrain itself (grown, and wide enough to show).
                 if (footfalls != nullptr && footfalls->settings().on && growth != nullptr && growth->find(id) != nullptr &&

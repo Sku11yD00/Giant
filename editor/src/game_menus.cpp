@@ -1059,6 +1059,11 @@ void GameMenus::lay_graphics_now(render::RenderSettings& onto, bool playing, boo
     if ((m_state.game_mode || playing) && !exporting) lay_graphics(onto, m_settings, m_state.game_mode);
 }
 
+std::optional<render::GraphicsQuality> GameMenus::graphics_now(bool playing, bool exporting) const {
+    if (!(m_state.game_mode || playing) || exporting || !(m_state.game_mode || !m_settings.graphics_auto)) return std::nullopt;
+    return m_settings.graphics;
+}
+
 void GameMenus::detect_graphics(const render::Hardware& hardware, bool again) {
     m_hardware = hardware;
     m_pick = render::pick_graphics(hardware);

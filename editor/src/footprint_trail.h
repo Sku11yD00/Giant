@@ -33,9 +33,11 @@
 // unless nothing else holds their file any more).
 #pragma once
 
+#include "drawn_pose.h"
 #include "footfall_state.h"
 #include "footprint.h"
 
+#include "giant/render/graphics_quality.h"
 #include "giant/render/renderer.h"
 #include "giant/world/scene.h"
 #include "giant/world/weather.h"
@@ -58,10 +60,15 @@ public:
     struct Settings {
         bool on = true;
         float depth = 0.015f; // metres a person's foot sinks into dirt (times its size and the ground's give; 0 to 0.5)
-        float reach = 40.0f;  // metres from the camera they are made and drawn (5 to 150)
+        float reach = 30.0f;  // metres from the camera they are made and drawn (5 to 150)
         u32 most = 512;       // prints kept, the oldest go first (0: none; to 4096)
     };
     const Settings& settings() const { return m_settings; }
+    // The player's graphics level (Low and Medium keep fewer, nearer prints: what a print costs is
+    // the pixels it covers and the prints over each pixel); High and Ultra keep the settings' own.
+    void set_level(render::GraphicsQuality level) { m_level = level; }
+    usize most_now() const;  // prints kept at this level
+    float reach_now() const; // metres from the camera they are made and drawn at this level
     // Numbers that are none, or out of range, are put within it; fewer `most` drops the oldest.
     void set_settings(const Settings& settings);
 
@@ -70,6 +77,8 @@ public:
     static constexpr usize k_max_looks = 48;       // pictures kept
     static constexpr usize k_max_waiting = 64;     // prints waiting for their picture
     static constexpr u64 k_cull_frames = 30;       // how often prints left past reach are dropped
+    static constexpr usize k_near_prints = 64;     // none where one of the last so many lies (a quarter of its length)
+    static constexpr float k_least_soften = 0.35f; // a picture's edge slumped this much at least (GroundGive::soften)
     static constexpr double k_player_stride = 0.7; // metres between the player's prints
     static constexpr double k_player_aside = 0.09; // metres each foot is off the middle of the way
 
@@ -77,6 +86,10 @@ public:
     // Without them no picture is made and no print is drawn.
     std::function<render::TextureId(const rhi::TextureDesc&, std::span<const u8>)> make_texture;
     std::function<void(render::TextureId)> drop_texture;
+    // Where things are drawn while simulating (walkers, physics, ragdolls, ...: the scene keeps
+    // where they started): a character's prints are laid where it is drawn. None set: where the
+    // animation has it (grown) or the scene does.
+    DrawnPoseMaps drawn;
 
     // The player this frame (playing): where their feet are; `figure` (0: none) is the entity
     // drawn as their body (its own soles when it is posed).
@@ -162,6 +175,7 @@ private:
     void cull(const DVec3& eye);
     void drop_unheld_looks();
 
+    render::GraphicsQuality m_level = render::GraphicsQuality::high;
     Settings m_settings;
     std::deque<render::Decal> m_prints;
     std::deque<usize> m_print_look; // each print's picture (an index in m_looks)

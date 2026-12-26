@@ -406,6 +406,8 @@ struct Material {
     // theirs by world position). The voxel world (GI's bounce, the far
     // field) still takes base_color: set it near the layers' average.
     bool terrain = false;
+    // The ground itself (terrain tiles, layered or not): what a print (Decal::press) is laid on.
+    bool ground = false;
     // Leaves, grass, cloth: seen from both sides (no back-face culling; the
     // back's normal is turned to the viewer). Each kind of material
     // in a frame (one- or two-sided, solid or cut out) is a visibility pass.
