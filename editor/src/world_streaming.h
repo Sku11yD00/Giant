@@ -100,7 +100,8 @@ public:
     // (changing nothing) if world.json is missing or invalid.
     std::optional<std::string> open(const std::filesystem::path& folder, world::Scene& scene, u64 generation);
     // Makes a new world in `folder` (which must not hold one) from `scene`,
-    // writes every cell, and opens it.
+    // writes every cell, and opens it. `replace`: a world still open is closed
+    // for it once the folder is found fit (else: refused while one is open).
     struct Saved {
         std::string error; // empty on success
         u32 cells_written = 0;
@@ -121,7 +122,7 @@ public:
         std::vector<std::string> mods_not_kept = {};
     };
     Saved create(const std::filesystem::path& folder, const world::Scene& scene, u64 generation,
-                 std::vector<std::string> meshes);
+                 std::vector<std::string> meshes, bool replace = false);
     // Writes the open world: the index and every cell whose contents differ
     // from its file. `meshes` are the files the scene uses (kept with the
     // ones the index already lists). Waits for reads in flight.
@@ -140,6 +141,8 @@ public:
     const world::WorldIndex& index() const { return m_index; }
     // What the world's mods changed as it was opened (mods.h); none when no world is open.
     const ModsLaid& mods_laid() const { return m_mods; }
+    // A mod's kit cut again as its file is now: still the mod's, not a change of the person's.
+    void mods_kit_cut_again(const world::Kit& was, const world::Kit& now);
 
     // The samples a side of the terrain tiles in the world's files, while
     // any file holds one (the scene's terrain must use the same).

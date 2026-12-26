@@ -214,6 +214,32 @@ follow without touching the renderer.
   are made at start-up (cmake/embed_file.cmake; a line on stderr for each says so; the build
   option `GIANT_SHADER_OVERRIDE`, on by default, off for a shipping build,
   leaves the code out).
+- **The first start.** DXIL is still the graphics driver's to compile for
+  its GPU, once: it keeps the result, and compiles again after a driver
+  update or for a shader that changed. One after another the renderer's
+  pipelines took 135 s that way on the owner's RTX 5090 (2026-12-25; 1 s on
+  the next start), nearly all of it the ten resolve shaders at 10 to 20 s
+  each, on one of 32 threads. So `Renderer::init` puts them on a
+  `PipelineList` and has them made together:
+  `Device::create_pipelines` compiles on threads of its own
+  (`src/pipeline_batch.h`: all of the processor's but one, 8 at the most: 31 s; more do
+  not help, the largest few take that long each,
+  the largest shaders first) and returns the handles in the order asked;
+  the device's pool, its messages and a lost GPU are looked at only on the
+  calling thread. That thread meanwhile calls `progress`
+  (`RendererDesc::progress`): the
+  editor's `StartScreen` (`editor/src/ui/start_screen.h`) shows a bar once
+  the making has taken 0.4 s, in the editor and in an exported game, and
+  keeps the window answering. The processor draws it (`soft_ui.h`) and the
+  system puts it in the window (`Window::show_pixels`): frames drawn through
+  the device waited for the busy driver, 2 s and more at a time. Closing the window meanwhile ends the program
+  at once (`platform::end_process_now`): the driver cannot be stopped, and
+  finishing what it had under way took 50 s. The log says how long it took,
+  on how many threads, and the three longest. `--pipeline-threads N` sets
+  the threads, to see a smaller processor's first start on a large one. A
+  new pipeline goes on the list in `init`; its handle is none until the
+  list is made, so what depends on whether one was made comes after that.
+  Not yet: the start screen's words in the game's other languages.
 
 The renderer (`render`) sits on top: plain per-frame data in (camera,
 lighting, instances), an image out. Since N1 part 3 it draws clusters
@@ -906,7 +932,14 @@ an offline cooker can use it without a device.
   the steps can miss a splat rim lobe thinner than a step. Its cost is up
   to 20 shape lookups a pixel (the stamp's own edge, 12 steps, 4
   halvings, the landing and 2 for the slope), only on pixels inside a hole stamp seen from
-  above; a splat's rim phase is taken once per decal.
+  above; a splat's rim phase is taken once per decal. A `dent` is such a
+  hole that keeps the surface's own colour and finish (metal pushed in); a
+  `web` is glass cracked round where it was struck: 17 kinked spokes and
+  straight pieces of three broken rings, all from its seed. A `fracture` is
+  what a blow leaves in brick, concrete and plaster: seven cracks that wander
+  and taper outward, each forking once. On see-through glass a decal covers
+  what is behind it by as much as it shows (`g_glass_covered`): a crack is seen
+  against the sky as against a wall.
 - **Local lights (lights part L2a, `src/lights.h`, `shaders/lights.slang`).**
   `FrameInput::lights` takes lamps: points, and spots shining down a cone
   (inner and outer half angles, a smooth edge between). Light at distance
@@ -1222,8 +1255,14 @@ an offline cooker can use it without a device.
   error, hair's strands, the sun's shadow level for the scene, water and
   particles, the caps on ambient occlusion's, contact shadows' and
   skin light's reach, and how thin rain and snow are drawn. A shadow's own LOD is by its texels as before.
-  Texture detail and growing follow the larger frame, and bloom's six
-  halvings start from it, so its glow is narrower on screen (left open).
+  Texture detail and growing follow the larger frame. Bloom, blurry
+  reflections and depth of field halve it down to the target's pixels
+  first (`m_bloom_first` more halvings), so they are as wide on screen as
+  without; depth of field still tells what is in front by the larger
+  frame's own depth. A target that is itself finer than the screen (a
+  large photo) says by how much (`FrameInput::picture_scale`, 1 to 8), and
+  all of these go by the screen's pixels in it, grain too, while the LOD
+  error and hair's strands go by its own.
   The view keeps the target's shape (the two sides round apart). A
   side that would pass 16384 holds both sides to the most that fits.
   Where the larger frame cannot be made (no memory) the frame is drawn at
@@ -1722,7 +1761,9 @@ cell's work, not the world's:
   camera goes (deep in a dungeon: the outside goes on), where it is now
   and where its entity is kept; for walkers and ragdolls the cells round
   it too (the ground ahead). Worked out only on the frames unloading
-  runs (`unloads_next`, every `unload_every`). Stopping play drops the
+  runs (`unloads_next`, every `unload_every`). Charges planted and what
+  is alight hold theirs too (`hold_places`); a kit lying just as its save
+  has it holds none (`ScenePhysics::as_kept`). Stopping play drops the
   poses and the hold. Known limit: no cap, so a whole town knocked over
   and walked away from stays loaded until play stops. Ground dented in
   play (footprints, craters, a loaded game's ground: `GroundDamage`)
@@ -3384,13 +3425,16 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   this cost 0.35 ms at 1600x900 and 1.6 ms at 4K on an RTX 5090, so no pixel
   does: the lights stand so far off that they depend only on the direction,
   and `cs_aurora` keeps them in a sky map (1536 square, an octahedron's upper
-  half, 0.04 to 0.16 degrees a texel, 18 MB) that
-  the sky reads once a pixel. An eighth of it is drawn a frame
+  half, 0.04 to 0.16 degrees a texel, 28 MB with the soft one below) that
+  the sky reads once a pixel. A texel unlike one beside it is the mean of four
+  looks (one drew a curtain's hard edge in steps, teeth on a 4K screen). An eighth of it is drawn a frame
   (`src/aurora_map.h`: no row over about half a second of sky time old, in
   which nothing drifts by a texel's width to speak of), all of it when the
   pole or the clock jumps, none of it in a pause. While its strength changes
-  every texel moves: the map is then kept at half the side, whole each frame
-  (a quarter of the work), and made sharp again the frame the change ends.
+  every texel moves: a soft map of half the side, whole each frame (a quarter
+  of the work), then stands in. As a change starts the sharp map fades out as
+  it last was; as it ends it is filled strip by strip unseen and blended back
+  in (0.3 s each), so neither the sharpness nor the work a frame jumps.
   The rainbow
   (`Weather::rainbow`, 1 by default; `rainbow` in sky_common.slang, after the
   clouds and fog in `under_sky`) is light added round the point opposite the
@@ -4234,6 +4278,65 @@ dynamic platform it rides moves with the view.
 Like simulating it is view state: stopping removes the character and puts
 the camera and simulating back as they were.
 
+### Bodies that go too fast, or fall out of the world
+
+A fixed step finds what a body touches where it is, not what it passes on
+the way: a brick at 10 m/s went through a 20 cm floor in 30 of 200 tries.
+After each step `stop_gone_through` casts one ray for every awake dynamic
+body that moved a tenth of a millimetre or more, from its centre of mass before the
+step to after it, against fixed bodies. One whose middle went through
+something is put back to where it met it, at its speed, so the next step
+strikes, bounces and reports it as any contact. One that was half in already is not put
+back at speed (what it touches there did not hold it, and it would repeat
+that step for ever, faster and faster): it loses its speed into the surface
+and is brought out by at most 5 cm a step. (Stress: 5,145 bricks,
+planks, crates, balls and paired plates flung about a room with 20 cm walls
+at up to 150 m/s: about half got out before, 0 to 4 now; 5 to 7% of the
+step when 2,000 fall at once.) Jolt's own sweep (`LinearCast`) was tried for
+all bodies and dropped: small things went through thin lifts and hands under
+them, and a big collapse cost 1.7 times as much. It is kept for ragdoll
+bones, which a put-back would tear off, and for bodies of up to 64 parts
+whose middle is in the air (a hoop, a table).
+
+What moves as it is told (`move_kinematic`: a giant's hand or foot, a lift)
+is not stopped by what it meets: `take_along`, before that, looks at each
+that moved over 3 cm in the step, and at the bodies in the box it swept. One
+whose middle the mover's surface went past, by the way it made as the mover
+sees it, is brought out in front, asleep before or not, goes no slower than
+the surface there, and is reported as a hit; the look at walls and ground
+comes after, so nothing is pressed through one. It is brought straight out of
+the surface (what it slid along since stays) and not through another mover (a
+palm under the hand that comes down); movers are looked at in the order of
+their ids, so two that go past the same thing do so the same on every run. A
+ragdoll goes whole, always: all of it is set where it lay before the step,
+moved on by the longest way any bone needs (a contact that threw some bones a
+step ahead of the rest is undone: its joints were 1.5 m apart). Its bones are
+swept by Jolt against where the mover has come to already, which would stop
+one lying in a fast hand short of it at each step and make it stiff:
+`let_ride`, before the step, takes the sweep off bones that go with a mover,
+`end_ride` puts it back. `stop_dolls`, last, brings a ragdoll with a bone
+through something fixed (touching it already, a sweep does not see it) out
+whole; one with nowhere to go (squeezed between a hand and a wall, wedged in a
+steep gully) is left as its contacts have it, since put back where it lay it
+would hang there and gain speed. What goes fast (over its inner radius in a
+step) is stopped at a still or slow mover as at a wall, so bricks clapped
+between two palms stay between them. (Stress: a foot at 20 m/s left 40 of 100 bricks behind, at 80 m/s 90,
+now 0 and 0; of 20 ragdolls kicked, swatted or lifted at 40 m/s it went
+through all, now 0 to 3; one in a hand at a steady 20 m/s was thrown out, now
+moves in it as at rest; 120 limbs swinging through each other give the same
+outcome on 1 to 4 threads.) A body a step wakes is known from where it lay by
+Jolt's activation listener.
+
+`fall_floor()` is 200 m under the lowest there ever was to come down on:
+fixed and kinematic bodies, a lake's or the sea's level. Every 30 steps
+dynamic bodies under it, going down, are put to sleep where they are
+(`PhysicsStats::fallen`); under it they pass through each other, so they do
+not heap up and wake one another. If something lower turns up they fall on.
+A walker under it is put back where it last stood on fixed ground with room
+to stand, else where the scene has it, else held there until there is ground
+(`WalkerState::mind_fall`; `fell`, `lost`); one that falls seven times on one
+way gives that way up. The player has `fall_limit` instead (below).
+
 ### Drawing bodies between steps
 
 Every loose thing is drawn the way the camera and characters are: between
@@ -4376,6 +4479,97 @@ centimetre); the part index assumes every piece built a shape; damage is not
 saved (N4 part 8); a hand-made kit's pieces break whole (a pre-cut file's
 come apart by level, below).
 
+### Buildings snapped together from several placements (joined)
+
+Most buildings are many placements: walls, floors, roofs. The first blow that
+breaks one (or a giant leaning on one) joins it with every breakable
+placement its pieces touch or nearly (`k_loose_fit`, 30 cm), and what those touch, nearest first and
+`joined_pieces` (4,096) standing pieces at most, four times that with what they are cut into (`ScenePhysics::join`). They become one kit,
+made for it and not in the scene, placed as one `Tracked` under an id of its
+own (from `k_joined_id` on), so everything above works across it: what holds
+what, the weighing, chunks that topple whole, cracks, bends. Nothing is joined
+before a blow, so a town at rest costs what it did.
+
+- Outside, a piece is still its placement's: `inside` and `outside` map
+  (placement, piece) to the building's piece and back, `show` puts each
+  placement's own `piece_poses` together, and `damage` keeps each placement's
+  own `KeptKit`, so saves know nothing of joining.
+- A placement whose body is made after that first blow (streamed in, placed, a
+  kit told to join) goes into the broken building it touches (`adopt`; the
+  first by id, when it touches two: two that broke apart from each other stay
+  two): the pieces that had keep their numbers (`append`), so what is falling,
+  bent or burning is not begun again. One that is moved stands by itself while
+  it is, and joins once let be for `k_let_be` steps or struck, in the place it
+  had before: dragged about for minutes it is one placement still.
+- What stands on the ground (`find_footing`): a placement's lowest pieces do
+  where the ground under that placement is (`foot_of`: houses up a hill each
+  stand on their own), where the piece is marked an anchor, or where a ray under
+  them meets something fixed that is not the building (a terrace, a rock) and
+  does not itself stand on it (a cupboard upstairs holds nothing up). What touches nothing held (within 2 cm, by the pieces'
+  boxes as turned) rests on what is held within 30 cm, a roof set a little over
+  its walls by eye; with nothing there either (built hanging in the air) it
+  stands on its own lowest pieces as it did alone.
+- Moved, edited, deleted or streamed out, a placement leaves
+  (`leave`; `Piece::away`): what it carried goes on standing, as when a
+  one-piece building is edited, also once it is part of it again elsewhere. Streamed back as it was, it is put back
+  (`come_back`).
+- Whoever leaned on one of its placements leans on the new body
+  (`PhysicsWorld::retouch`): that is no first touch, so no whole blow.
+- `world::Kit::joins` false: a kit's placements stand by themselves.
+- What else asks which entity a body is must ask by the part met
+  (`owner_of(body, part)`): `entity_of` of a joined body is 0.
+- Plain meshes and cubes break this way once `make_breakable` (editor) has made
+  them placements of kits cut from them. A tint of their own goes on the pieces
+  of the file's main look (`Kit::own_look`: kept as the file is cut again).
+- Placements side by side do not break alike: what is cut automatically
+  (`make_breakable`, `create_kit` from a file) is cut in several ways
+  (`Kit::other_cuts`: four, down to two for a kit of hundreds of pieces; `Kit::cuts`
+  and the commands' `cut_ways` say otherwise, 1 for all alike), the same file
+  with other seeds, a cube into blocks of uneven sizes. A placement breaks by
+  one of them, picked by its id (`world::cut_for`): the same one after saving
+  and loading, a copy of it perhaps another. Uncut they are the same, so
+  nothing shows until it breaks. Whoever goes by a placement's piece indices
+  asks `Scene::kit_of(entity)`, never `find_kit(entity.kit)`; the simulation
+  names the cut its bodies are made of ("wall\x1f3", `name_of_kit` gives
+  "wall"), which no list or file shows. Scatter and roadside props use the
+  first cut only. A file pre-cut by hand has the one way it was cut.
+- A cube of glass, and a mirror (`Mirror` on; glass unless its surface says
+  otherwise), is cut into shards, not blocks: from a box of its real size
+  (`MeshLibrary::k_box_prefix`, "@box/<mm>x<mm>x<mm>", no file), about 24 a
+  square metre (24 to 96 asked for; fewer where they would be under 12 cm
+  across), all of its one look. A breakable placement keeps the
+  entity's mirror: its image shows until something comes loose, then each
+  shard reflects by its own material (screen and voxel reflections).
+  `tools/glass_shatter_stress_probe.py`.
+
+### Limbs that strike, and the marks blows leave (destruction PR 2)
+
+A kinematic body can be a striker (`PhysicsWorld::set_striker`: a giant's
+limbs, made by `LimbState`). After each fixed step every striker moving at
+`k_least_strike_speed` or more is met against the fixed bodies it overlaps
+(not height fields), and each part it moves into is a `ContactHit` with
+`striker`: the first touch a whole blow (its mass times the closing speed),
+pushing on that much each `k_press_seconds`. The cost is held: at most
+`k_most_met` contacts a striker and `k_most_met_step` a step are looked at,
+`k_most_strikes` reported, shared evenly (each striker's hardest first), and
+the next step begins with the first striker this one did not reach.
+`ScenePhysics::break_from_hits` wears breakable kits down with them.
+`set_part_of` keeps a giant's own limbs from holding the character she walks as.
+
+A walker too wide for a character strides (`WalkerState::stride`). It keeps
+its radius from what is fixed, but walks up to a breakable kit with only its
+body's depth (`k_core_share`), so its limbs reach it; held there it pushes
+with its weight, by how fast it goes into the wall (`PhysicsState::shove`).
+
+What a blow leaves on what it did not break is a mark (`DamageMarks`,
+editor): cracks, a dent, a web in glass or a gouge along wood's grain, by the
+surface, sized by the cube root of the blow. A mark is kept in the frame of
+its entity or kit piece, so it moves with a loose piece or a driven thing,
+and when a piece splits it goes to the child that had its place. Marks are
+decals (`FrameInput::decals_over`, after the scene's own, which are not
+copied for them), 2,048 kept by default (`set_damage_marks`), 64 made a step
+at most, the oldest let go. They go when the simulation stops.
+
 ### Pre-cut breakable files (destruction PR 1)
 
 A glTF file cut in Blender as `docs/breakable-files.md` says (a root empty
@@ -4430,8 +4624,238 @@ The mesh library reads a pre-cut file's pieces at once
 `create_kit`, and when a scene's kit asks for the first of them, rather than
 reading and parsing the file once a piece.
 
-Known limits: a loose piece does not break again when it lands
-(destruction PR 4); its weight is from its bounds, not its hull's volume.
+Known limit: a loose piece's weight is from its bounds, not its hull's volume.
+
+### Weighing what is left, and falling in chunks (destruction PR 3)
+
+A breakable kit with pieces gone is weighed (`engine/sim/stress.h`): its
+pieces are rigid blocks, their contacts bonds that stretch, shear, bend and
+twist, and the weights are balanced to the ground by conjugate gradients
+(preconditioned by each block's own 6x6 and a coarse solve over at most about
+64 lumps; 720 blocks take 18 to 25 iterations). Nobody sets strengths: a bond
+takes its material's safety, times the kit's `hold`, times what it carries in
+the whole building, or what nine in ten of its joints stay under if that is
+more (a wall that bears little still takes its share when its neighbour goes).
+
+`ScenePhysics` asks on the builder thread and takes the answer
+`k_strain_steps` fixed steps later (one more for every 100 pieces being weighed),
+neither sooner nor later whatever the frame rate or the workers, so a collapse is
+the same every run; the most overloaded bonds give, what loses its hold falls
+and the rest is weighed again, so a collapse runs through a building. A
+giant's limb pushing on a piece is a load on it. An answer that did
+not settle gives nothing.
+
+Two strikers over against each other on one body (`PhysicsWorld::squeezes`:
+finger and thumb, two hands) crush the pieces they press on once the weaker
+one's grip (`k_grip` times its weight) is over `k_crush` for each N s of the
+piece's strength and metre between them: a hand holds a pole, a giantess's
+snaps it. The same for something loose (a broken-off length in her hand):
+it comes apart where she presses, one piece a step from each side; one with
+no smaller pieces in it is only held.
+
+What shatters (`shatter_reach`: glass most, plaster and drywall a little)
+does not keep to the piece struck: the cracks run on through joined pieces of
+the same material, farther for a harder blow, so a shot leaves a hole and a
+kick takes the pane.
+
+A joint never takes less than a share of what its material stands
+(`MaterialStrength::bears`): brickwork bears a thousandth, and must not run apart for
+one brick out.
+
+What breaks tells of itself (`sim::BreakEvents`, `ScenePhysics::breaks_told`):
+seams torn open, joints given way, things landed, each with its place, the way
+through it, its area, material and size; near ones of a kind (a 2 m cell) are one,
+256 a frame at most. `BreakEffects` (editor) takes them each frame: dust and
+chips out of the seam both ways by the material (`break_look`; their own share
+of the births, `EffectsState::Share::breaks`), 48 a frame, the most seen first;
+3 sounds a frame, the loudest at the listener first and none of a kind within
+about 0.08 s unless twice as loud, slower for something bigger; a shake for a
+player near a heavy landing. `Kit::break_effects` scales one building's,
+`set_break_effects` all of them. 24 breaking sounds play at once (8 more for the loudest),
+of the mixer's 64 voices.
+
+Smoke and dust fill rooms (`sim::Smoke`): each cloud a sparse grid of cells
+(0.4 to 16 m, by its size), ten steps a second, a sixth of the clouds each 60th.
+Smoke goes from fuller cells to emptier ones where a ray from one's middle to the
+other's meets nothing, and up when it is hot; pressed thicker than full (a blast's)
+it goes on up to 8 times a step, so a room fills in a moment. What was found solid
+is looked at again in turn, and at once where something broke (`changed`), so it
+pours out of a new hole. With no roof over it the wind takes it. Bounds: 32 clouds,
+16,384 cells (4,096 one), 1,024 rays a tick. `SmokeState` (editor) makes it from
+blasts, fires and what breaks, and draws puffs from the cells, fewer and bigger the
+farther (`EffectsState::Share::smoke`). `Smoke::between` says how much lies between
+two points (for whoever must see).
+
+Fire (`FireState`, editor) burns entities and kits' pieces by their material: heat
+goes to what touches (a table of neighbours made once a kit and size), up soonest,
+down the wind outside, and by one ray a second across gaps. After 60% of its time a
+piece is burnt through and crumbles (`ScenePhysics::give_way`: rubble with no body, so
+nothing can go on resting on it), and what it held up is weighed again and falls. 1,024 burn at once at most (times the
+destruction level's effects); each is looked at every quarter second.
+
+Something loose and heavy (a car, a thrown truck) that breaks what it meets
+goes on through it: when every standing piece it met came loose, it has its
+speed from before the contact back, less what breaking or carrying them along
+took (`break_from_hits`; `ContactHit::velocity_a`, `turning_a` and `_b`). One
+piece that holds stops it. The rubble it pushes ahead strikes the next wall with
+its weight, not each brick's (`PhysicsWorld::pressed_ahead`: 64 loose bodies looked
+through). There is no driven vehicle yet: any body that
+moves by itself does it.
+
+What a player breaks things with (editor): `PhysicsState::swing` is a
+hand tool's blow, on the one piece in reach (`ScenePhysics::knock`: blows wear
+it through, three of a sledgehammer's for a square metre of brick).
+`Explosives` are charges on a piece or a thing, which they go with, or lying;
+a blast's radius goes with the cube root of its kilograms (3 m for one) and
+its impulse with the square of that root (12,000 N s for one), it goes through
+`PhysicsState::impact` as every blow does, sets off charges near it, digs a
+crater, and 4 go off a frame at most. What lies loose near is thrown
+(`ScenePhysics::throw_loose`: by the area it shows, 1,024 bodies, 25 m/s at most).
+A charge whose piece came apart stays on the bit under it, or falls to what is below. A wall in the way does not stop a blast
+yet, and it does not hurt or push the player.
+
+What falls still joined is one body of at most `k_most_chunk` pieces (more are
+parted level between storeys, then across, along the plane the fewest pieces
+reach over: a tower of small pieces comes down storey on storey); a
+hard landing breaks off the pieces nearest the blow (a quarter at most at
+once, `breaks_per_step` bodies a step), and goes on breaking from its foot
+up until the blow is spent (`Chunk::unspent`), what comes off thrown out from
+under it: a tower dropped a storey crumbles, it does not stand on. One held up
+only by loose pieces under it (`Chunk::pinned`) gives way the same.
+A heap sleeps once nearly all its pieces lie still (`rest_heaps`, by three
+points of each body as Jolt does), unless something else awake touches it.
+Every hull's shape is made ahead on the builder (`HullShapes`): bodies made
+as a building comes down are put together from them. Settings `stress` and `chunks` of
+`ScenePhysicsSettings` turn either off.
+
+### What bends before it breaks off
+
+What comes loose may still hang on where the material does (`sim::bending_of`:
+steel, the steel in concrete, the fibres of wood, the paper on plasterboard;
+brick, stone, plaster and glass come clean off). `ScenePhysics::bend` looks at the
+seams between the bodies that came apart just now and joins the two with a
+hinge (`PhysicsWorld::add_hinge`, a Jolt hinge with friction and no spring: a
+bend stays bent):
+
+- One hinge for each two bodies, along the edge of the seam it folds toward, about the way
+  its weight and the blow bend it hardest for how thick it is. Never a ring of
+  them: a slab held at both ends tears at the weaker.
+- Its stiffness is a share of what the weight on it bends it with, so the same
+  numbers do for a gutter and a bridge: a slab swings down a radian and stays
+  there, a post kicked over stays leaning. No two are quite alike (by the seam's number).
+- It tears when pulled harder than the seam's share of steel stands, bent too
+  far, or worn by bending back and forth. What would be too heavy, or is thrown
+  too hard for it, is not joined at all.
+- Of a big piece tearing off a building, two in three of the slabs and girders held at their ends by what
+  stands stay there, bent (`hangs_out`; 24 at most): a hole is left ragged.
+- What would hang straight down where it was falls, and nothing hangs as a door does: a panel struck out leaves a hole.
+- Nothing hangs up above its hinge but what is slender (a post), and what a blow
+  knocked out from between others is joined only to what stands: no building
+  is left standing on bent bits of its columns.
+- A steel post struck in three places at most and not thrown away comes loose with what it carries
+  (up to 12 times its weight), as one length, no faster than the blow could send all of it: a kicked lamp post bends at its foot. A length of steel that lands
+  hard crumples: what breaks off it hangs on.
+
+A hinge goes with its bodies, and every blow makes the standing body again, so
+a `Bend` keeps its place and wear by piece and is hung again on the bodies its pieces are of now
+(`mind_bends`, each update after all that breaks). A hanging piece is never held firm
+or let go for room; it sleeps where it hangs, and wakes when what holds it goes.
+A seam bends as well as the worse of its two sides (glass set in concrete does not).
+A save keeps where a piece hangs, not its hinge: loaded, it stays there until something it touched goes, then falls.
+At most `max_bends` (512) at once and 32 a blow. `Kit::bend` scales how stiff and how strong its seams are for one building (not how far they bend or
+how soon they wear), 0 turns it off.
+
+What is struck goes the way that is open: the part of the push toward a neighbour that stands is
+left out and the rest is as fast, else a panel rubs against the wall round it and sticks in its hole.
+
+### Destruction levels, Low to Ultra
+
+`DestructionQuality` (editor/src/destruction_quality.h) says how much there is at once: High is
+`ScenePhysicsSettings` as built, Low a quarter of its pieces, Medium half, Ultra twice, with the reach
+pieces fall as bodies in, the rays, the breaks a step, the dust and chips drawn a frame and the cracks
+kept going along. `PhysicsState::set_destruction` puts it in force, simulating or not: what is there
+stays, and makes way as new pieces come. What gives is worked out from the building alone (stress.h),
+so the same blow brings down the same building at every level; only how many of its pieces tumble as
+bodies differs. A number set by hand (`set_destruction_quality`) holds over the level's.
+`automatic` is the level when none is chosen: the graphics level's in a game (`GameMenus::graphics_in_force`),
+so a strong PC gets Ultra by itself.
+
+### Cutting any mesh to break, and guessing what it is made of (destruction PR 1b)
+
+What a material is made of is guessed when a mesh is imported
+(`world::guess_surface`): the surest word in its name (split at what is
+not a letter and at capitals: "M_RedBrick_01" is brick, "environment"
+holds no iron; what a thing is built of beats what lies on it:
+"Mossy_Rock" is stone), else its images' file names (not their folders),
+else its look (glass; metal when the file itself gives an unmapped
+metallic factor of 0.5 or more). `take_file_look` gives an entity
+or piece the file's guess unless the command gives a `surface`; what a
+pre-cut file's `giant_material` says wins over the guess. Bullets,
+footsteps and breaking all read it.
+
+`geometry::cut_mesh` (`giant/geometry/fracture.h`) cuts a mesh into closed
+pieces the way its material breaks: Voronoi cells of seeds on its surface,
+in a space scaled per style (`courses` cells wider than tall for brick,
+`grain` long along the longest side for wood, a pole, beam or plank in
+strands whose ends lie at different heights (`strands_for`), so that it
+splinters wherever it breaks, `shards` seeded densest at
+the middle for glass, `crumbs` many for plaster and drywall, `few` for
+metal, `chunks` for the rest), and each first-level piece cut again into a
+second level. Every cut is closed with faces of an "inside" material, from
+the loops its plane leaves (holes bridged, then ear clipping), so a hollow
+room's wall cuts into rings. Every cut edge runs from where an outline
+leaves the kept side to where it comes back, so loops chain head to tail
+and close whatever overlaps; a loop running the other way is a hole.
+What a cell holds in separate bodies becomes separate pieces. To keep each cut seeing the whole surface
+round its cell (a left-out triangle leaves a loop open), a cell's planes and
+reach are found first on a box, and the mesh is cut down by boxes round
+halves of the cells before each cell's own planes (`Cutter`). Each cut also
+crosses the triangles of every earlier cut face, putting corners along
+the straight edge where two cuts meet; `tidy()` lays faces again without
+corners that every face holding them runs straight through and the
+surface does not have, or faces grow without end (2,000-corner loops
+before). Slivers finer than a millimetre may not meet to the last bit.
+At most 300,000 triangles.
+
+Concrete, stone, brick, plaster and drywall do not part along straight lines
+(`breaks_ragged`): `geometry::Roughen` gives the rims of a cut piece, where
+its cut faces meet its outside, teeth 10 to 35 cm apart and up to 11 cm deep
+by how long the line is. Two pieces that meet work out the same teeth each by
+itself: a straight run of rim, corner to corner, is moved by a noise read
+where it is, within the outside's plane and never past the source's sharp
+edges, so a standing wall shows no line. Triangles a tooth turns over are
+parted along their other diagonal. It is done in `make_cut` after the
+hulls are made, so neighbours' hulls do not reach into each other (a large
+loose chunk's teeth may sink a little into what it lies on). A second-level
+piece's teeth are its own, not its parent's. About three times the triangles
+at 200 pieces, 0.03 s. Hand-cut files keep the edges they were cut with.
+
+A piece's collision is up to 12 convex hulls (`geometry::convex_parts`,
+`KitPiece::hull` with `hull_parts`, the points of each): the piece is cut
+along its own hollows' faces until each part fills its hull, so a wall
+round a doorway leaves the doorway open.
+
+The mesh library makes a cut piece from its name alone,
+"<file>#cut/<style>/<pieces>/<under>/<seed>/<stamp>/<piece>"
+(`MeshLibrary::cut` keeps the last few cuts until `forget_cuts`, so a
+kit's pieces cut the file once): its triangles about its own middle, the
+cut faces a part of their own named "Inside <material>" (a copy of the look
+most of the piece's outside has). The stamp hashes the file's triangles
+and the cutter's version (`k_cut_version`: raise it when cuts come out
+otherwise), so pieces of two different cuts never mix; a scene or world
+loading a kit whose file has another stamp now cuts it again the same way
+(`recut_kits`). A kept damage record says which cut it was made of
+(`KeptKit::cut`, `kit_cut`): one of another cut no longer applies, and its
+building stands whole. Finished cuts, ready to draw, are kept on disk
+beside the built clusters (`pack_cut`, checksummed), so a building is cut
+once: a 15,000-triangle house's 130 pieces load in about 0.2 s. `create_kit` with `from_file` naming an
+ordinary mesh file and `breakable: true` cuts it so by its guessed surface
+(`break_style_for`), a `whole` piece (the file uncut) first; `surface`,
+`cut: false`, `break_style`, `cut_pieces`, `cut_under` and `cut_seed`
+override, and the result says `cut`. Cut only by default, a file that
+cannot be is made in one piece, with a line in `problems`. Pieces keep
+their middles as positions, so they stand, split and fall as a pre-cut
+file's do.
 
 ### Falling trees (N4 part 5)
 
@@ -4496,15 +4920,57 @@ What breaks costs by distance from the camera, in rings:
 - Near (within `ScenePhysicsSettings::simulate_radius`, 600 m, and at most
   `max_loose`, 4096, loose pieces as bodies at once): a loose piece falls
   as its own body (part 4), a felled tree as a dynamic trunk (part 5).
-- Mid (past that, or past the cap): a loose piece comes down at once as
-  rubble with no body (`ScenePhysics::rubble_at`): thrown along its push as
-  far as half a second carries it (10 m at most), laid with its thinnest
-  side down, turned about the up axis by a hash of its placement and index,
-  on the first fixed body a ray down finds that is not its own building
-  (what is falling, or may yet fall, would leave it in the air); at most
-  `rubble_rays` (4096) rays a blow, past them, or when nothing is found,
-  at its building's foot. A piece the physics world refuses a body comes
-  down as rubble too. A tree whose
+- Near, past the cap, or small in a crowd: a loose piece flies with no
+  body (`ScenePhysics::Flight`). Where it will lie is worked out as it
+  comes loose (`come_down`); until then it is drawn along its throw,
+  turning, with one small hop at the end, and the steps know nothing of
+  it. Big pieces take the bodies first; a piece flies once a share of
+  `max_awake` (1536) bodies are awake by its size (the cube root of its
+  volume): an eighth for a chip, all of it at 0.5 m, twice it from 1 m
+  up. 200 wooden poles
+  blown over at once (32,000 strands) were 4,096 bodies and steps of 25 ms
+  on average, 97 ms at worst; now 630 bodies, 4 ms and 11 ms.
+- Rubble (what has flown, and at once what comes loose past
+  `simulate_radius`): thrown along its push (10 m at most, stopped by a
+  fixed body in its way when it flies), its thinnest side down, turned by
+  a hash of its placement and index, on the first fixed body a ray down
+  finds that is not its own building (what is falling, or may yet fall,
+  would leave it in the air; one flying does stop on its building's floors).
+  What comes to lie on any building, its own or next door's, is kept count
+  of by the body it is on (`m_perched`); when that body is gone, broken,
+  moved or streamed out, a ray looks what is there now and it flies on if
+  nothing is (`fly_on`, 1,024 rays an update). At most `rubble_rays` (4096)
+  rays a blow to come down on; past them about one for every 4 m square of
+  ground, buildings that may go left out (`m_ground_seen`). Nothing found:
+  at its building's foot. Bigger pieces lie as fixed bodies; what is left
+  of those with nothing under it by any way not told (what they lay on
+  rolled off) is found by going over all that lies, a little an update,
+  every two seconds while things move (`look_at_lying`). Rubble heaps:
+  how high rubble lies is kept by square metre (`m_heaps`), a piece lies on
+  what is there, tipped, and rolls to a lower square while the side is
+  steeper than 0.7 m a metre. At most `max_flying` (32,768) fly at once,
+  more lie there at once. Kept damage keeps a flying piece where it
+  will lie.
+- A heap sets (`ScenePhysics::rest_heaps`, every 30 steps, and
+  `look_at_held` half way between). A loose piece on end with something on
+  it, or on other loose ones, is tipped over once and then gives way as
+  flying rubble (`tip`), so storeys of loose walls do not stand on; a
+  loose pillar alone on the ground may. Pieces that have gone nowhere are
+  held as fixed bodies (`PhysicsWorld::hold`), but for those lying on
+  something still going (a lift, a hand, what falls), so the bottom sets
+  while the rest lands. What is held and has nothing under it any more
+  falls again; a heap touching nothing awake is let go, asleep; a blow
+  within reach or a giant's limb lets go what it strikes. (Until then a
+  bullet or a car meets a held piece as a fixed one.) A piece that shakes
+  in one place for 8 s is held too. A piece the weight pushed through the
+  ground is laid back on it; one gone 500 m under its building's foot, over
+  no ground, is let go for good. A 10 by 10 bay, 6 storey building with its
+  ground floor knocked out: down in 3.5 s (over 20 before), all at rest in
+  9 s built of boxes, 20 s of cut pieces (never before).
+- A blow that brings down more than `blow_pieces` (8192) goes on over the
+  next steps, nearest first, a quarter of that a step
+  (`get_physics` `struck_waiting`).
+- Trees: a tree whose
   trunk has no body (beyond about 450 m, or still waiting for it) struck
   by `impact` is laid down at once (`Forest::lay`): tipped about its foot
   away from the blow until its top meets the first fixed body a ray down
@@ -5206,18 +5672,25 @@ Skin (C4a). A material with a skin look (`Material::skin_look` into
 `FrameInput::skin_looks`, packed in `gpu::Material::flags` as
 `k_material_skin` and the look's index + 1 in bits 8 to 15) is shaded with
 a two-lobe highlight (GGX at the roughness times 0.75 and 1.3, the second
-15 %) and its diffuse light spreads under the surface. With
+15 %) and its diffuse light spreads under the surface. It mirrors 0.028 of
+the light met face on (plastic's is 0.04) and rises to half along its edges,
+not to all, unless it is wet (roughness 0.12 and less: to all, 0.3 and up:
+half): an even bright glaze round every edge is what makes skin look like
+wax. With
 `RenderSettings::subsurface_scattering` on, resolve's `ps_spread` /
 `ps_direct_spread` leave the skin's diffuse light (sun, sky, bounce, lamps;
-times the look's strength, past the fog) out of the radiance and write it
-to a target of its own; `subsurface.slang` then blurs it across and down
+times the look's strength, past the fog) out of the radiance and write it,
+over the square root of the skin's colour, to a target of its own and that
+square root to another (rgba8); `subsurface.slang` then blurs it across and down
 the screen (17 taps of the separable kernel from d'Eon's six-Gaussian skin
 profile, `src/subsurface.h`, scaled by the look's scatter in metres at the
 pixel's distance, at most 0.18 of the view's height, its main taps
 taken as two past 64 pixels; a tap off the skin or further in depth
-than the scatter takes the middle's light) and adds it to the radiance into
+than the scatter takes the middle's light), lays the square root of the
+pixel's own colour on it (all of the colour before the blur melts freckles,
+pores and lip lines into wax; d'Eon and Luebke 2007 split it so) and adds it to the radiance into
 that target, which stands for the radiance from there (screen reflections,
-water, post). Its two full-size rgba16f targets are made on the first frame
+water, post). Its two full-size rgba16f targets and the rgba8 one are made on the first frame
 whose skin spreads (the setting on, a lit view) and freed after 600 frames
 without. Timed as
 "subsurface scattering"; it runs only on frames with a skin material whose
@@ -5274,6 +5747,18 @@ in the tangent frame turned to it, over the material's own normal map
 (skin pixels rebuild uvs and tangents even without material textures);
 streaming's feedback asks for it the tiling's levels finer than the
 material's maps.
+
+How skin's shine varies (`world::SkinShine`, a look's `shine`). One even
+gloss over nose, cheeks, lips and pores alike is much of what looks like
+wax, so a Character Creator import takes what the export's JSON says of it:
+the Specular Mask, the Cavity Map by its Cavity Strength, and the masks of
+the face's (or body's) areas with a roughness scale each, as a share of the
+unmasked skin's. All of it is cooked into the material's roughness texture
+(`TextureLibrary::pack_shine`): the areas' gloss in the roughness itself, how
+much of its highlights and reflections the skin keeps in the second channel,
+where other materials have metal (`render::SkinLook::shine` says so to the
+shader; skin is no metal). So it takes no texture, no memory and no sample
+more. Where it is wet the film fills the pores and the mask gives way.
 
 Skin at giant sizes. A giant's skin is a person's drawn hundreds of times
 larger: her pores grow with her, and a camera near her shin sees the
@@ -6957,9 +7442,77 @@ far sheet holds still rather than waving.
 distance, 1 to 3; `thickness`; `look` rope or chain; `weight` kg a
 metre). Saved with the entity (`rope`, only when set), a prefab field of
 its own; kit pieces and scatter items cannot be ropes, and the entity's
-scale is unused. What it looks like, not what it holds: it carries no
-load and pushes nothing (`world::hangs` is true of cloth and
-ropes: neither is a body, a walker's floor, a follower or grown).
+scale is unused. `world::hangs` is true of cloth and ropes: neither is a
+body, a walker's floor, a follower or grown.
+
+An end may be tied to an entity (`tie_start`, `tie_end`: a `RopeTie`, the
+entity's id and where on it, `at`, in its own space scaled and turned with
+it). Inside a prefab instance the thing is named by its part's key, not
+its id, so every instance's rope is tied to its own instance's things and
+none of it is an override; `create_prefab`, `apply_prefab` (`add`),
+`unpack_prefab` and `delete_prefab` turn one into the other, and
+`duplicate_entities` ties a copied rope to the copies made with it.
+`tie_end: {}` ties to what the end is at (within 2 m; of two as near, the
+smaller), `null` lets go. A thing that is not there (deleted, in a cell
+not loaded) is as none. Each frame `RopeState::follow_ties` works out where
+the ends are drawn (growth, cutscenes, physics, ragdolls, walkers, swings,
+else the scene) and gives them to `Ropes::tie`: the line is the same one,
+its held ends walked there, hung anew where one leaps more than 5 m, and
+kept out no more by the thing it is tied to. Past `distance` it does not
+swing but is hung anew once it is off by a five hundredth of how far away
+it is.
+
+What falls is held back: `RopeState::tethers` gives the physics one
+`sim::Tether` for each such rope with a dynamic body at an end
+(`PhysicsWorld::set_tethers`, each frame; the same as before costs a
+look): two places, each on a body or in the world, no farther apart than
+the rope is long. It pulls and never pushes, goes straight (not round
+corners) and knows nothing of the line that is drawn. `TetherConstraint`
+(physics.cpp) is solved among Jolt's own constraints and contacts, 20
+rounds, from last step's pull. What makes it hold:
+
+- A light thing with something heavy on it swings to and fro and round
+  faster than a step can follow, and passes on too little of a pull.
+  `Impl::steady` gives a tethered body, for the solver, mass and inertia by
+  its tethers' pull in the last step (a fiftieth of the load on it at
+  least: a hundred tons hang from a 100 kg hook 1.5 cm past their rope; one
+  hanging by itself: nothing), keeping its momentum as that grows and its
+  speed as it shrinks (soon, once nothing pulls at it). What is added weighs nothing (its gravity is taken
+  off) and does not count in water. All that is tied together
+  (`group_steadied`) is given no more than ten times what it weighs: a jerk
+  or a conflict would run away otherwise.
+- Past its length it brings its ends in at a pace (5 m/s far off, 2 m/s
+  near), pulling no harder than that takes.
+- What can't be had (one crate, two short ropes, far apart; a crate jammed
+  behind a wall) gives way: hauled at for 0.3 s and no nearer than it ever
+  was, a tether lets go to a crawl (0.2 m/s, less and less), all its body's
+  movement damped, and what is between two comes to rest. It pulls in
+  earnest again four times at most, after longer each time, then once it comes on
+  freely at that crawl with no other pulling, when something wakes its
+  body, and when another rope of its body is let go.
+- A place in the world, or a fixed end put elsewhere each frame, goes there
+  evenly over the call's steps and tows as fast as it goes (30 m/s: 13 cm
+  past); one that is all at once 3 m/s faster than in the last call (and
+  over twice as fast) was put there, by an edit: what hangs on it follows
+  at the pace of what is past its length and is not flung. One moved so
+  a third time within half a second (every few frames, or after hitches)
+  tows as fast as it goes on the whole.
+- `Tether::key` says whose it is: a rope untied leaves the others' lines
+  as they are.
+- A swing dies away (a quarter of its speed a second across the rope, all
+  of its spin; shared by the ropes on a body), against how fast that goes
+  which it hangs from, by however many others (`Steadied::links`), or, hung from nothing (a lamp on a cart), as
+  much taken from the one end as given to the other. And nothing sleeps until it has been slower than 5 cm/s for a
+  second and a half: asleep at the end of a swing, it hung askew. What has
+  only wobbled (under 0.5 m/s) for 20 s is damped as what gives way is.
+- The step's set-up reads no speeds: Jolt adds gravity to them at the same
+  time on another thread (what it read differed from run to run).
+
+A rope tied to a breakable kit is tied to the piece it is on and goes with
+it once that is loose (`RopeState::loose_piece`). A click and "frame" find a
+tied rope where it hangs (`viewport_pick`'s `hung_rope`).
+
+People, walkers and the player are followed but not held back.
 
 `giant/sim/rope.h` moves it: points about 0.15 m apart (3 to 64; a longer
 rope has longer pieces, not more), simulated in the entity's space as
@@ -7156,7 +7709,79 @@ point in a solid at any step or ends under a roof, and all rest within
 four minutes, most within one.) That is only for one being made: one
 judged anew where it lies (moved far, what it ran through renumbered)
 is not folded. One made in a solid or less than about 0.4 m over it (a
-lamp's chain out of a ceiling) hangs through as before. Else a
+lamp's chain out of a ceiling) hangs through as before.
+
+Only a rope's points are kept out of solids, so a piece between two
+points that are both out of a box can run through the box's corner, or
+right through a slab. Drawn that way the pull on its ends is into the
+box's faces and nothing slides them round its edge: a rope hanging off
+an eave and drawn up the roof stayed against the slab's lower end, one
+drawn across a ridge against the end of the slab that stands over the
+other, the piece between several times its length for good. So after
+the points, each pass looks at the pieces left long (over 1.25 of their
+length) that run through a box that stands with both ends out of it.
+In by one face and out by the one across (through a slab): both ends
+go the same way, toward the nearest of the faces between, until the
+whole way through is clear of it. In by one face and out by the one
+beside it (across a corner): the middle of its way through is pushed
+out by the nearest face, and each end also goes along the face it is
+on toward the edge between the two. Half a piece a pass at most, no
+speed gained, and an end that would come into a solid by it, or through
+one, stays. With that go three smaller rules: a point lying on a solid
+beside a piece drawn long has no grip on it; one lying on a face, drawn
+on, and a centimetre or less under the face beside it leaves by that
+one; and a point whose way is refused goes back to where the step's
+last pass left it clear, not to where the step began. (Before: of 180 ropes dragged a centimetre a
+frame across ridges of 15 to 50 degrees and back, slabs 10 to 40 cm
+thick, 30 to 39 rested with a piece over 1.5 of its length, up to 42
+times. After, with the way round measured as below: none of 2,400 over
+40 seeds, 1.24 at most.) A loose line's point left the
+other side of a box from the one before it (its way round over the
+nearest edge more than 1.25 of a piece, or the piece drawn long over a
+corner) is drawn after that one the way it has to go, up its side, over
+and down, its tail behind it, and until it is round the piece between
+the two does not pull (`m_round`): the straight pull is into the wall,
+and brought it level with the other each step. The climb is a piece and
+a half a step at most; once round, its length brings it up to the other
+at once, as fast as a rope's length ever does. An edge that another
+solid stands against (the next panel of the wall) or that is under the
+ground is no way round. Where there is none, or a point is pinned on a
+box's very edge, a second (`k_cut_steps`) after it was left there the
+far side is laid back along the near one and falls from there: the rope
+slips through the wall once, rather than hang stretched through it for
+good. (Of 3,000 loose ropes blasted at walls 10 to 60 cm thick 903
+rested with a piece over 1.25 of its length, 12.6 times at most. Now, of
+9,800 at walls, tilted ones, panels, corners, posts, rooms and stacks,
+three, 1.49 at most, and no piece is over 1.5 for more than a second.
+About 7% more a step for a loose rope by a wall. A rope whose hold
+stands in a solid still rests stretched at the hold.) A piece
+of a line held at both ends that runs through a box, across a corner or
+right through, has its length measured the way it has to go instead of
+straight: from the one point to the box's edge, over, and down to the
+other (`Line::Round`, found as a step ends, for the next one's length
+passes). The two are drawn together that way, as over a pulley, and the
+line's weight on either side holds the other up. (Of 480 lines laid
+slack over walls 2 to 50 cm thick, 361 were cut into, up to 1.9 m deep;
+now none, and none rests with a piece over 1.25 of its length.) An edge
+another solid stands against, or one the line is too short to go round
+by, is no way. A piece with a long way to go (a wall set down across a
+line at rest) is brought in by half a piece a step, `Round::goal`, and
+so is one that has come round with metres of the line still in it; what
+it is over its length is let to the passes that bound the line by its
+ends. (All at once, the line was thrown at up to 118 m/s.) A line moved
+while it stays where it lies takes its edges with it. Left with a piece
+over 1.5 of its length for a second all the same, a line too short to
+go round is left to the pushes alone until no piece of it is long.
+(Over 6,750 random lines held over 15 kinds of walls, crates, roofs
+and rooms, left alone, dragged, blown about or with the solids set
+down on them, against before: 1,070 rested with a piece over 1.25 of
+its length, now 180; 25 never slept, now 7; 220 had a point over
+40 m/s, now 181, most of them spun with their holds.) A point's own way is
+never let round a box's edge by any of this: a rule that did took a
+taut line pulled down onto a ridge into the attic, in by each slab's
+end and out by its underside, and the test of hollow houses is there
+for that. Pieces are not kept out of balls, nor out of solids that
+move. A
 stretch of it found inside a box with free rope
 on both sides that shares no face to be beyond runs through that box (a
 rope through a wall, a chain through a crate): it stays threaded and
@@ -8201,7 +8826,13 @@ what falls, dust) as over a surface there. A soft ball is lit on the side
 the camera sees and a quarter on its far side. Dead, out of the frustum or
 of a bad style, it is not drawn. Then a quad for each (a puff facing the
 camera with a lumpy edge its seed picks; a streak stretched along its
-motion as seen, a sixtieth of a second long) is drawn at half resolution
+motion as seen, a sixtieth of a second long; a flame a tongue twice as tall
+as wide standing on where it is, eaten into by noise it leaves behind as it
+rises; a ball of fire a thick billow glowing out of its folds, dark over its
+rims, smoke once it cools. Both glow by `fire_glow`: deep orange at the rim,
+orange, then a yellow core going white, their own light, not the air's before
+it, held to 1.9 as exposed so that a fire at night does not turn white, the
+hottest of what overlaps counting the most) is drawn at half resolution
 into weighted blended transparency's two sums (McGuire and Bavoil 2013;
 no sorting, so nothing pops as the order changes), each pixel testing the
 scene's depth itself (no depth target), fading over its style's `soft`
@@ -8318,7 +8949,8 @@ cone round a direction, at a speed, stopping on the ground or not. A spawned
 effect runs its rates for its `duration` after its bursts; an entity's
 `EntityEffect` (on, effect name, rate scale) runs it while on, turned with
 the entity. A built-in library (smoke, fire, sparks, dust_kick, spray, surf_spray, mist, splash,
-embers, debris_chips, splinters, leaves, rain_splash, grit: a look and an effect of each name, made once per
+embers, debris_chips, splinters, brick_chips, plaster_chips, glass_shards, break_dust, brick_dust,
+plaster_dust, explosion, blast_smoke, leaves, rain_splash, grit: a look and an effect of each name, made once per
 process) is always there; the scene's own of a name stands in for the
 built-in one (`find_particle_look`, `find_effect`), so a world can retune
 smoke without naming a new look. Looks are bounded as styles are (and at
@@ -8366,8 +8998,8 @@ goes into water throws spray by its size and speed (a person jumping in as
 built, up to four times); every new dust puff (`sim::Dust` keeps up to 256
 as `DustEvent`s between takings, with what threw it up, rubble, ground or a
 tree, and where from: the ground under the puff; emits swelling a young
-puff, as a trunk bouncing, are none) throws chips off a collapse, leaves off
-a felled tree, dust and chips off a crater or an uprooting, by its radius;
+puff, as a trunk bouncing, are none) throws leaves off
+a felled tree (a collapse's chips fly out of its seams: `BreakEffects`), dust and chips off a crater or an uprooting, by its radius;
 and the player running (3 m/s or more) on dry bare ground (dirt: the
 terrain, or what is made of it; not wet past 0.3, snow past 0.2, nor in
 water, nor carried) kicks a little dust every 1.6 m. Spawning allocates
@@ -9749,6 +10381,36 @@ crossing plays cannot be told from it and ends with the crossing; not
 tried: a ledge climbed back up, people with activities at links, a save
 loaded in mid-air.)
 
+While editing, the viewport draws the links (`nav_link_view.h`,
+`set_nav_view`, `get_nav_view`; `ViewportTools::draw` returns before them
+while playing): each the way a walker crosses it from `from` (a jump's arc
+and a drop's fall as `WalkerState::crossing_point` has them, a climb's
+straight line), an arrow head where it lands (both ends of one taken both
+ways), a tick at each end and, within 40 m, its name; yellow jumps, orange
+drops, blue climbs, grey when switched off, fading over the last third of
+`distance` (150 m, to a link's nearest end or its middle; 512 links at most
+by default). `nav_link_lines` turns the scene's list into lines in window
+points (as `project_to_window` puts points), cut 5 cm ahead of the camera
+and clipped to the window and 16 points round it along the line itself
+(Liang and Barsky), so a link running past the camera is drawn where it
+is; a head is drawn only at an end that is itself in view.
+`ViewportTools::draw_links` hands the lines to ImGui's background list. It
+draws nothing itself, so it is tested without a window; the lists are the
+viewport's own, kept between frames. View state: not saved. (Stress: 4,096
+links of every kind seen 1,200 times, from inside links, from 1,000 km up,
+50,000 km from the origin, with fields of view of 1 to 170 degrees and
+windows a point wide: every line finite and within the window's margin,
+and every link wholly in view has each piece of its way where
+`project_to_window` puts it. Seven changes that break a rule each, made by
+hand, each failed a test. 0.16 ms a frame by default in the middle of
+4,096 links, 236 of them drawn. The smoke run checks the editor itself
+draws one and stops when turned off.) Limits: a link is drawn at the
+heights it was given, not at the ground's own there (which walkers use);
+the lines are not hidden behind what stands in front of them; with more
+links in reach than `max_links`, the first of the list are drawn, not the
+nearest; a drop taken both ways is drawn as it falls, not as it is climbed
+back.
+
 A long way (`SearchLimits::long_trip`, 128 m, or more between its ends) is
 searched in two layers. Every tile carries a coarse map of itself
 (`build_coarse`, made by `build_tile` on the worker, about 0.1 ms): its
@@ -9858,8 +10520,13 @@ Others near (the nearest 8 within 1.5 m past touching) push it away, the
 closer the harder, and one ahead coming at it makes it step to its right,
 so two meeting pass left side to left side. A corner is passed once it
 is near or walked beyond (along the way to it), so a hairpin is walked
-round. At the end, one standing there (or crowding it too) lets it stop as
-near as it can come. Pure: the caller moves it.
+round. Its end taken by others, it gathers round them (below). Given what it
+walks on (`nav::Ground`) it is not pushed off a ledge or a bank: it keeps its
+own width from a drop to one side, steps in from one nearer, and stops on
+none's lip. Its way cutting a corner over a drop (the map's ground reaches a
+little past a real edge), it goes along the edge until past it, and a corner
+is not left behind while the way on from it leads over one. Pure: the caller
+moves it.
 
 The editor's `WalkerState` (editor/src/walker_state.h) makes an entity
 sent walking (`walk_to`, body `none`, while simulating) a physics
@@ -9879,10 +10546,48 @@ it (it is hit as its capsule: no hit zones yet). Others it keeps clear of
 are the walkers in the 2 m squares round it (its own first) and the
 player. Stopping the simulation (even started again before the next
 frame) or another scene lets every walker go; `step_physics` steers them
-before each fixed step. Walker poses go to the drawing in a map of their
+before each fixed step.
+
+Many sent to one spot gather round it (`nav::PathFollower::steer`). Once
+others of its crowd (sent within 1 m of the same spot and come to rest)
+stand on its end or in its way there, a walker makes for a place beside
+one of them instead: six round each, 10 cm clear, the nearest the spot of
+those it can walk straight to and that nobody still walking has the better
+claim to (nearer it, or all but on it and nearer the spot). A place counts
+only as far out as a full disc of as many would reach
+(`nav::gather_radius`, from the room each takes up); with none in sight it
+goes on round the crowd to its open side, and is let stand farther out bit
+by bit after a lap (a wall takes up a side). Held off for 3 s it goes the
+other way round, then looks for its way again (shoved past a doorway),
+then stops there (never on the lip of a ledge). With some come to rest at its
+spot, those at another as near as twice their crowd's reach count as its
+crowd: two crowds side by side are walked round as one. Those a body's height
+or more above or below are on another floor and count for nothing. One held up against others on their way too (a jam at a
+door) is not given up for a minute, and keeps less room to the others each
+time, until it is 3 m on. One at rest shoved up to a drop steps
+back in. One at rest that stands in the way of another held up steps to the
+nearer side of that one's way at its own pace (`WalkerState::step_aside`; a
+row standing a metre apart let nobody by), keeps to that side until clear,
+never more than two bodies' widths from its place, and goes back once nobody
+held up is near: held off for 4 s it waits and tries again, five times, then
+stays (on a raft or a lift it stays at once: its place has gone on). One whose
+own spot is the walker's too does not step aside. Known limit: one pressed
+against a wall by several, another standing behind it, has nowhere to go
+(crossing both ways through rows a metre apart, 9 of 140 still give up; 53 of
+60 did). One striding has the same four tries with others
+by it; alone it is stuck at once (its way would be the same again). A walk pushed about by others walking keeps 0.3 of its pace along
+its way, or a line of them along a wall would shove one another into it
+for good. The ground is what physics has under its next stride (`Underfoot`:
+short rays, so any floor will do, one that moves or floats too), looked for only near a drop: once each
+0.75 m the nav map is asked whether there is ground without one 1.75 m each
+way. Cost, release: 500 walkers 1.2 to 2.5 ms a step (the most while half of
+them stand in one crowd and half circle it), 300 0.8 to 1.8 ms; one circling
+looks for a place every fourth step. Walker poses go to the drawing in a map of their
 own (`scene_frame`'s `walkers`). Known limits: a
 walker is drawn in the cell the scene puts it in (one walking far may be
-culled with that cell); no animation is chosen for its pace yet; a stuck
+culled with that cell); in a crush on a ledge one may be squeezed over it;
+one given its way over a deck with a floor under it loses that way when held
+up (the map has the lower floor); no animation is chosen for its pace yet; a stuck
 walker's new search waits for frames (not step_physics).
 
 ## People (living-world plan LW1a)
@@ -11735,6 +12440,62 @@ board it would go through, or a glance off, are not followed; a resolved
 shot is); the far ground past the terrain's tiles is not met; there is no
 Doppler, and wind does not carry sound.
 
+Weather zones (`world/weather_zone.h`, editor `weather_zone_commands.cpp`):
+a circle on the ground with a weather of its own in the scene's, whatever
+the height, coming in over `edge` metres in from its rim; at most 64, kept
+with the scene or the world's index, the later laid over the earlier. A
+zone holds only what belongs to a place (`LocalWeather`: the clouds' cover
+and density, wind near the ground, fog, haze, what falls, temperature and
+its ground); the layer's height, size and drift, the storms, high clouds,
+rainbow and aurora stay the scene's, so walking into one never moves the
+sky. `WeatherState` lays those the camera is in over the scene's weather
+(`shown`; `outside` is without them), after the wander and before a storm's
+rain, and keeps a ground for each, stepped under the zone's own weather
+wherever the camera is (`ground` where the camera is, `ground_at` anywhere,
+`scene_ground` outside them; a game save keeps them all). `transition_zone`
+brings a change in over seconds: weather, strength, place and size.
+`Scene::weather_everywhere` (`use_weather_zones`, the weather panel's
+switch) has the scene's weather the same everywhere: the zones are kept and
+their ground goes on, but `zones_share` takes all of their strength, so the
+renderer is given none; a game save keeps the switch. Both that and a zone
+made or taken away over seconds rise as a cube of the time, and what falls
+and lies as fog as its fifth power (`Zone::seen`): evenly, a rain curtain
+kilometres off stayed whole until the last moment and popped.
+Drawing: `weather_sky_zones` gives the renderer the eight nearest
+(`Sky::zones`, `Sky::outside`), packed after the rainbow in SkyParams
+(`src/sky_zones.h`). What the camera is in (light, sound, what falls round
+it, the sky's own air) still goes by the blended values; what stands
+somewhere goes by its place: `cloud_here` (the march, its light and the
+cloud shadow map; a zone's clouds reach 1.8 km past its rim, as they hang
+kilometres up), `ground_here` (wet, snowy and icy surfaces, water) and the
+fog, whose depth along a ray is taken in the pieces the zones' rims cut it
+into, each in closed form, the edge cut by three rims one in another and
+each piece as much in the zone as its middle is; a ray well inside one zone
+takes that zone's fog in one piece. That walk (`FogWalk`) is long, so it is done once a frame, in a pass of
+its own that only runs with zones that have fog (`cs_zone_fog`): 256 x 144 rays over the view, 48 marks along
+each at distances growing by a fixed ratio to 30 km, holding the fog's depth, the share of its light that is a
+bank's and how fast the fog thins with height there. Shading and the clouds look it up (`zone_fog_at`), one
+fog between two marks being exact; a mirror's view has a table of its own. (Written out in the shading
+shaders it cost 1 to 3 ms at 4K on an RTX 5090 with no zone in the scene, and made them so big that the
+software renderer's first frame lost the device on CI.) The cloud march leaves out the zones its ray does not come by (`zones_along`).
+Falling rain and snow are in that fog (`world::snow_haze`) for the first
+150 m from a camera in the zone (`fall_near`: none from outside, growing
+over the edge as it comes in); further off the cloud march draws them
+(`march_fall`): curtains from the clouds' base to the ground, torn by the
+billows' noise and leaning with the wind, lit by the sky under the clouds'
+edge and the sun they let by, so a snowfall is seen from afar and stops at
+its clouds (as fog it was a smooth tube in the sky's own colour). Where the
+fog before them hides clouds and curtains, neither is marched. Only the
+rest is fog there (`SkyPlace::rest_density`), and seen from outside that is
+a bank (`SkyZone::bank`): billowed, its rim uneven, lit as the cloud it is
+(`bank_light`), which goes over to the fog's colour from within as the
+camera comes in. The clouds' and the ground's rims bend off the circle
+(`zone_bends`). With clouds off all of it is fog. With
+no zones each of these is the one test and the values as before. Not yet:
+rainbows in a zone's rain, thunderstorms in one zone alone, and the light on
+what lies in a zone the camera is not in is the camera's (only its cloud
+shadows are its own).
+
 Look zones (Unity's local Volumes; `world/look_zone.h`, editor
 `look_zone_commands.cpp`): a box or sphere with a picture look of its own
 (`ZoneLook`: white balance, lift, gamma, gain, vignette, grain, exposure
@@ -12122,21 +12883,71 @@ and load, settings), which also route the real mouse and keys to screens.
 
 - **Fonts** (`ui::Font`): TrueType bytes (stb_truetype, the copy Dear
   ImGui ships, compiled static in `font.cpp`) made into signed distance
-  glyphs, packed (stb_rect_pack) into one RGBA8 atlas: white, the alpha a
+  glyphs, packed (stb_rect_pack) into one R8 atlas: a
   distance, 0.5 on the outline, `spread` pixels (8 at the 40 px it is made
   at) to 0 or 1. Basic Latin, Latin-1, Latin Extended-A and a few symbols
   (dashes, quotes, bullet, ellipsis, euro, arrows, minus, times): 330
-  glyphs of the default font, 1024 x 512, about 150 ms, once, when it is
-  loaded (never mid-frame). A character it lacks draws as '?'. Kerning:
+  glyphs of the default font in a corner of a page of 2048 x 2048 (4 MB),
+  about 150 ms, once, when it is loaded (never mid-frame). Kerning:
   the font's kern table between the glyphs held, plus GPOS between Basic
   Latin's. A 4 x 4 solid block in the atlas lets rectangles share the
   text's draw call. The default font is Roboto Medium (Apache 2.0, from
   ImGui's misc/fonts), built into the engine (`embed_file.cmake`). Only
-  fonts the project ships are loaded: stb_truetype trusts its input.
+  fonts the project ships and the system's own are loaded: stb_truetype
+  trusts its input.
+- **Every alphabet** (`ui::GlyphMaker`): a font that grows notes each
+  other character text asks it for (Cyrillic, Greek, Chinese, Japanese,
+  Korean, symbols); the maker makes them on the job system, those shown
+  now first, from the font's own outlines (Roboto has Greek, Cyrillic,
+  Vietnamese; kerned with their own alphabet), else from the first of a
+  list of font files that has it, each file read there when a character
+  first gets that far. The outline is filled in four times finer and the
+  distance to its edge taken by a transform of the squares (Felzenszwalb),
+  half a millisecond to two a glyph however many strokes it has, CFF
+  outlines too; within 4 of 255 of stb's by the edge. Wide characters are
+  made 1.35 times finer. A frame copies the finished ones in (32 at most,
+  under 0.1 ms) and uploads the rows written to; up to 8 pages (32 MB,
+  and as much on the GPU, about 5,500 Chinese characters), the next made
+  on a job while the last is half empty. Until made a character takes
+  about its room and shows nothing, and a screen laid out with it is laid
+  out again once it is there; one in no font draws as '?'; one that has
+  no width (a joiner, a mark of direction) draws nothing. A text's glyphs
+  are drawn page by page: a command a page. The editor gives it the
+  system's fonts (`system_fonts.h`: on Windows Segoe UI, then YaHei, Yu
+  Gothic, JhengHei, Malgun, the language's own first, then Segoe UI
+  Symbol; Leelawadee UI for Thai, Lao and Khmer), so a game ships none,
+  and asks for all of a language's text (64 KB of it a frame),
+  the languages' names, a screen's text as it is loaded and all a voice
+  line's subtitles beforehand. Which of Japan's, China's, Taiwan's or
+  Korea's comes first is the language's code (`ja`, `zh`, `zh_tw`, `ko`):
+  a game written in one of them names its language. Another language with other fonts first
+  forgets what was made: Japan and China draw the same character
+  differently. Not done: right to left scripts and those whose letters
+  join (Arabic, Hebrew, Hindi).
+- **A game's own typefaces** (`set_ui_font`, `remove_ui_font`, undoable;
+  `world::Scene::ui_fonts`, at most 8, kept with the world and packaged
+  with the game as any file it names): .ttf, .otf (its cubic outlines
+  measured as the glyphs made later are) or .ttc, each by a name. The one
+  named "text" is what everything is written in; a widget asks for another
+  with `"font": "title"` (`Font::named`: one not there is the text's).
+  Read and made into their first page on a job, put on together once all
+  are, the ones before shown till then (a game that has just begun draws
+  no text until they are, two seconds at most); a page is 4 MB on each
+  side. Setting one again reads its file again. An icon font's own
+  characters (U+E000 on) are drawn from it alone; a font with no space or
+  '?' has a blank and a box; one whose line height is not its letters' is
+  sized by its em. A
+  letter one has not, Latin too, comes from the text's, the others as they
+  are listed, the engine's, then the system's. One gone or broken is said
+  in the log and in `get_game_ui` `typefaces`, and what asked for it is
+  written in the text's or the engine's.
 - **Text** (`ui::measure`, `Canvas::text`): UTF-8 read strictly (bad
   bytes, overlongs and surrogates as U+FFFD), kerned, line breaks, wrap at
-  the last space within a width (a word wider than it broken where it
-  stops fitting), align left, centre or right, line spacing, outline and
+  the last space within a width, or between two Chinese or Japanese
+  characters, but not before a mark that closes or after one that opens,
+  nor beside a no-break space or a joiner; a space of no width (U+200B) is
+  a place to break in any script (Thai's words)
+  (a word wider than it broken where it stops fitting), align left, centre or right, line spacing, outline and
   drop shadow. The baseline is snapped to a pixel.
 - **Canvas** (`ui::Canvas`): rectangles, frames, lines, images and text
   in pixels into one `rhi::UiDrawList`; consecutive draws with the same
@@ -12836,6 +13647,22 @@ and load, settings), which also route the real mouse and keys to screens.
   and hands the pixels to `PhotoWriter`, which encodes and writes the PNG
   on a thread of its own; a picture asked for by key is taken between
   frames. Flying allocates nothing a frame.
+- **Large photos.** `take_photo`'s `scale` (photo mode's P: 1, 2, 4 or 8
+  times the window's pixels each way, no side past 16384) is not drawn in
+  the call: `LargePhoto` (`editor/src/large_photo.h`) makes an image of
+  that size and the main loop draws its frames into it, from a copy of the
+  view asked for, the game standing still and the window showing it
+  averaged down (`Renderer::show_picture`), until the finer clusters,
+  textures, light and ground it asks for are in (`ViewSettle`: nothing
+  coming for four frames; what stops coming is not waited for). That frame
+  is copied to a readback buffer, read once the GPU is done, and encoded
+  and written by `PhotoWriter`. Fifteen seconds of it at most are drawn;
+  play stopped, a menu, a loaded game, another scene or `cancel` give it
+  up. Its shadows are planned as the screen's (the pages and the lamps'
+  atlas are of one size), its decal tiles are as many as the screen's. The card's room is asked first
+  (`photo_scale_that_fits`: what the window's frame takes,
+  `Renderer::target_bytes`, by the pixels): the largest scale that fits is
+  taken and said.
 - **Camera rigs.** A scene or world may hold camera rigs
   (`world::CameraRig`, `Scene::camera_rigs`; Cinemachine's virtual
   cameras, s&box's camera components): `follow` (an offset turned with
@@ -13073,10 +13900,9 @@ and load, settings), which also route the real mouse and keys to screens.
   there nothing settles, so the pond's bakes are checked on a real GPU
   only.
 
-Known limits: one font, no scripts beyond Latin (no CJK, Arabic or
-Cyrillic yet: the atlas would grow, or glyphs be made on demand on a
-job); no colour emoji; text shaping is per character (no ligatures or
-GPOS beyond Basic Latin's kerning).
+Known limits: no colour emoji; text shaping is per character (no ligatures,
+no joined or right to left letters, no GPOS beyond the kerning of Basic
+Latin, Greek and Cyrillic).
 
 ## The editor's window (editor UI plan, piece 1)
 
@@ -13246,6 +14072,36 @@ keys in main, as in play the panels get none; a world that binds either
 in play (`bind_key`) keeps it, and a cutscene export's frames drop the
 pause.
 
+**Grid snapping** (`grid_snap.h`, `viewport_pick.h`). With Snap on (Ctrl
+held while dragging does the other), moving along the world's axes lands
+on one world grid `snap_position` apart, not steps from where the drag began
+(ImGuizmo's own snap counts from the start, so a piece that began off the
+grid stayed off it): the handles get their own unsnapped matrix back each
+frame (`ViewportTools::m_raw`), and the place sent to `set_entity` is
+snapped on the axes the drag moved (`moved_axes`, a 0.1 mm tolerance, as
+the handles' float maths leaves ~1e-6 m on the others). `grid_anchor`
+says which point lands on the grid: automatic takes the thing's origin
+where it lies on a face of its box (a modular piece made with its origin on
+a corner or edge), else the box's low face. With `snap_pieces` the moved
+box then clicks flush with the faces of boxes within `snap_reach`
+(per axis, `snap_to_pieces`), so walls, floors and roofs meet with no gap;
+nothing records the join (destruction finds touching pieces itself).
+Upright things turned about the up axis land on whole `snap_rotation` steps
+(`snapped_yaw`); pitched ones keep their turn. Model drops land on the
+grid at the height under the grid point. `snap_to_grid` does the same to
+placed things as one undo step. Steps are cleaned to the decimal typed
+(`grid_step`) so the grid stays on round numbers far out. The grid is
+drawn on the background draw list under what is moved or dropped, coarser
+by 4s when too fine to see.
+
+*Frame budget.* A drag gathers the boxes within 16 m once at its start
+and again only when it leaves them (`snap_neighbours`: one walk of the
+scene with each kit's own box worked out once; ~60 ms under the debug and
+sanitizer build for 22,000 entities with 2,000 kits, an editor-only
+one-off), kept in 8 m cells so each frame tries only those near it
+(0.006 ms a frame in that build). The picked thing's box for the grid is
+found again only when it or the scene changes.
+
 While playing or simulating the viewport's edge is lit (amber in play,
 the accent simulating) with a banner at its top saying which and how to
 stop or pause, over the scene and under the panels, so play is never
@@ -13296,6 +14152,43 @@ dimmed with "Auto" beside it (a choice reads "Auto (High)") until it is
 changed; a changed one gets the reset dot, which puts it back to automatic.
 The hover tip says the automatic value either way. The command's field
 takes the value, or null for automatic.
+
+## Placed things, the Game panel and command forms (the whole editor in reach)
+
+Where each system goes in the editor is in docs/editor-map.md. Three
+registries carry it, so a system never edits the panels:
+
+- **Placed things** (`placed_things.h`): what has a place but is no entity
+  (triggers, use points, sounds, echo and look zones, camera rigs, walking
+  links, people's places; roads, water and weather zones are still on their
+  panels, and move here with their own systems' next changes).
+  A `PlacedKind` says how many there are, their names and places, their
+  settings (the fields of its `set` command) and the commands that make,
+  change and take one away. From that come the Outliner's rows (only those
+  in sight are asked for), + Add, quick find, markers and outlines in the
+  viewport (the nearest 256 within 400 m), the handles, F, Delete and
+  Ctrl+D, and Details: a card made from the command's schema unless the
+  system adds its own (`add_card`, naming the fields it `covers`). One kind
+  may have points (`parts`; `closed` for a shore, whose last leads on to its
+  first), a click test on its own surface (`hit`), things that cannot be moved
+  (`movable`), a change only when the handle is let go (`on_release`), or be
+  too many to list (`listed` false). The pick is view state (`select_placed`), never
+  together with a picked entity.
+- **Sections** (`panel_sections.h`): the Game panel is made of them, and any
+  panel shows those added to it under its own content; `add_command_section` makes one from a settings command and the
+  command that reads it. **Test actions** fill the toolbar's Test menu and
+  say what each needs first (playing, simulating, a pick).
+- **Command forms** (`ui/command_form.h`): each argument's control follows
+  from its schema and its words from the command's description, so every
+  command has a form in the Commands panel, with a Run button and its
+  answer. A list of points or of objects is rows with + Add; a new point
+  stands where the camera looks. Nothing works only by chat.
+
+Every control has a hover tip: its line in `ui/setting_tips.cpp`, found by
+its panel and label without the panel's code asking (a panel's file includes
+`ui/setting_tips.h`), or its own `item_help`, which wins. The File menu
+(`ui/file_menu.h`) opens worlds and brings files in; closing the editor with
+work not saved asks first.
 
 ## The Outliner's kinds (editor redesign, piece 4)
 
@@ -14976,7 +15869,8 @@ window is such a one, as Windows may give it less time than one in front). Where
   mainstream card; fewer slices or froxels is the lever if it is over
   0.5 ms there.
 - Done: no shader compiles at run time (shaders are built ahead) and every
-  pipeline is created at load (`Renderer::init`, the device's UI pipeline).
+  pipeline is created at load (`Renderer::init`, the device's UI pipeline),
+  side by side on several threads ("The first start", Graphics layer).
   The C# GC runs in background, sustained low latency mode, and the script
   host does not allocate per frame.
 - Done in N2 part 1: resources created with initial data inside a frame

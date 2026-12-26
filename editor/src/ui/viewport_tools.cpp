@@ -9,12 +9,16 @@
 
 #include "look.h"
 
+#include "../viewport_camera.h"
+
 #include <imgui.h>
 #include <ImGuizmo.h>
 
 #include <cmath>
 #include <cstring>
+#include <array>
 #include <optional>
+#include <span>
 
 namespace giant::editor {
 
@@ -54,10 +58,19 @@ void ViewportTools::draw(float view_min_x, float view_min_y, float view_max_x, f
     if (playing(m_state) || m_state.game_mode) {
         m_dragging = false;
         m_drop.valid = false;
+        m_state.nav_view.drawn = 0;
+        m_state.nav_view.lines = 0;
         return;
     }
     keys();
+    draw_links();
     draw_handles();
+    {
+        const ImVec2 at = ImGui::GetIO().MousePos;
+        m_placed.draw_viewport(ImVec2(view_min_x, view_min_y), ImVec2(view_max_x, view_max_y),
+                               at.x >= view_min_x && at.y >= view_min_y && at.x < view_max_x && at.y < view_max_y && over_viewport() &&
+                                   !m_dragging && !m_state.mouse_tool_active() && !ImGui::IsMouseDown(ImGuiMouseButton_Right));
+    }
 
     // A click in the viewport (pressed and let go there, not moved, not on the handles) picks what is under it.
     const ImGuiIO& io = ImGui::GetIO();
@@ -71,7 +84,14 @@ void ViewportTools::draw(float view_min_x, float view_min_y, float view_max_x, f
     }
     if (ImGui::IsMouseReleased(ImGuiMouseButton_Left) && m_pressed_in_view && !m_pressed_on_handles) {
         const float moved = std::abs(mouse.x - m_press_x) + std::abs(mouse.y - m_press_y);
-        if (in_view && moved < 4.0f) run("pick_entity", {{"x", mouse.x}, {"y", mouse.y}});
+        if (in_view && moved < 4.0f) {
+            // (A marker under the pointer first, unless something stands well before it.)
+            const ai::CommandResult hit = m_commands.execute("pick_entity", {{"x", mouse.x}, {"y", mouse.y}, {"select", false}}, {});
+            const double entity = hit.ok && hit.value.value("hit", false) ? hit.value.value("distance", 0.0) : 1e12;
+            if (!m_placed.pick_marker(entity + 0.75) && !m_placed.pick_surface(mouse, entity)) {
+                run("pick_entity", {{"x", mouse.x}, {"y", mouse.y}});
+            }
+        }
         m_pressed_in_view = false;
     }
     draw_drop(view_min_x, view_min_y, view_max_x, view_max_y);
@@ -117,9 +137,11 @@ void ViewportTools::draw_drop(float view_min_x, float view_min_y, float view_max
     key.scene = m_state.scene_generation;
     key.meshes = m_state.meshes != nullptr ? m_state.meshes->version() : 0;
     key.path = asset.path;
+    const ViewportTool& tool = m_state.tool;
+    key.grid = tool.snap != io.KeyCtrl ? static_cast<double>(tool.snap_position) : 0.0; // (Ctrl held: the other way, as dragging)
     if (letting_go || !m_drop.valid || !m_drop.same_place(key)) {
         const Ray ray{camera.position, camera_ray(camera, mouse.x, mouse.y, width, height)};
-        key.use = plan_asset_drop(m_state.scene, m_state.meshes, *type, key.path, ray, &key.where);
+        key.use = plan_asset_drop(m_state.scene, m_state.meshes, *type, key.path, ray, &key.where, key.grid);
         key.valid = true;
         m_drop = std::move(key);
     }
@@ -132,6 +154,7 @@ void ViewportTools::draw_drop(float view_min_x, float view_min_y, float view_max
     ImDrawList* draw = ImGui::GetBackgroundDrawList();
     const ImU32 colour = !can ? IM_COL32(235, 110, 90, 235) : m_drop.use.caution ? IM_COL32(240, 190, 80, 235) : IM_COL32(110, 220, 140, 235);
     const DVec3& at = m_drop.where.point;
+    if (m_drop.grid > 0.0 && tool.show_grid) draw_grid(at, m_drop.grid);
     const DVec3 rel = at - camera.position;
     const double distance = std::sqrt(rel.x * rel.x + rel.y * rel.y + rel.z * rel.z);
     const double pixels_per_metre =
@@ -186,14 +209,50 @@ void ViewportTools::keys() {
     if (viewport_key(ImGuiKey_W)) run("set_viewport_tool", {{"tool", "position"}});
     if (viewport_key(ImGuiKey_E)) run("set_viewport_tool", {{"tool", "rotation"}});
     if (viewport_key(ImGuiKey_R)) run("set_viewport_tool", {{"tool", "scale"}});
-    const world::Entity* e = movable_selection(m_state);
-    if (e == nullptr) return;
-    const world::EntityId id = e->id;
-    if (viewport_key(ImGuiKey_F)) run("focus_entity", {{"id", id}});
+    if (viewport_key(ImGuiKey_F)) do_to_picked(Do::look_at);
     if (viewport_key(ImGuiKey_Delete)) {
-        run("delete_entities", {{"ids", {id}}});
+        do_to_picked(Do::remove);
     } else if (viewport_key(ImGuiMod_Ctrl | ImGuiKey_D)) {
-        run("duplicate_entities", {{"ids", {id}}, {"offset", {1.0, 0.0, 0.0}}});
+        do_to_picked(Do::copy);
+    }
+}
+
+bool ViewportTools::can_do() const {
+    if (m_dragging || m_placed.dragging()) return false;
+    return picked_placed(m_state).has_value() || movable_selection(m_state) != nullptr;
+}
+
+void ViewportTools::do_to_picked(Do what) {
+    if (!can_do()) return;
+    if (picked_placed(m_state)) {
+        switch (what) {
+        case Do::look_at: m_placed.frame_picked(); break;
+        case Do::copy: m_placed.copy_picked(); break;
+        case Do::remove: m_placed.delete_picked(); break;
+        }
+        return;
+    }
+    const world::EntityId id = movable_selection(m_state)->id;
+    switch (what) {
+    case Do::look_at: run("focus_entity", {{"id", id}}); break;
+    case Do::copy: run("duplicate_entities", {{"ids", {id}}, {"offset", {1.0, 0.0, 0.0}}}); break;
+    case Do::remove: run("delete_entities", {{"ids", {id}}}); break;
+    }
+}
+
+void ViewportTools::draw_links() {
+    const ImGuiIO& io = ImGui::GetIO();
+    // Over the scene, under the panels; the whole window, as the scene is drawn.
+    nav_link_lines(m_state.scene, m_state.camera, io.DisplaySize.x, io.DisplaySize.y, m_state.nav_view, m_link_lines,
+                   m_link_labels, m_link_scratch);
+    if (m_link_lines.empty()) return;
+    ImDrawList* list = ImGui::GetBackgroundDrawList();
+    for (const NavLinkLine& l : m_link_lines) list->AddLine({l.x0, l.y0}, {l.x1, l.y1}, l.colour, 2.0f);
+    for (const NavLinkLabel& l : m_link_labels) {
+        if (l.link >= m_state.scene.nav_links.size()) continue;
+        const std::string& name = m_state.scene.nav_links[l.link].name;
+        list->AddText({l.x + 7.0f, l.y - 7.0f}, 0xC0000000u, name.c_str(), name.c_str() + name.size()); // (a shadow: read over sky and grass)
+        list->AddText({l.x + 6.0f, l.y - 8.0f}, l.colour | 0xFF000000u, name.c_str(), name.c_str() + name.size());
     }
 }
 
@@ -218,7 +277,6 @@ void ViewportTools::draw_handles() {
 
     const Mat4 view = handle_view(m_state.camera);
     const Mat4 projection = handle_projection(m_state.camera, width / height);
-    Mat4 model = handle_matrix(e->transform, m_state.camera.position);
     using Kind = ViewportTool::Kind;
     const ImGuizmo::OPERATION operation = tool.kind == Kind::position   ? ImGuizmo::TRANSLATE
                                           : tool.kind == Kind::rotation ? ImGuizmo::ROTATE
@@ -228,23 +286,140 @@ void ViewportTools::draw_handles() {
     const bool snapping = tool.snap != io.KeyCtrl; // Ctrl turns snapping the other way for the drag
     const float step = tool.kind == Kind::position ? tool.snap_position : tool.kind == Kind::rotation ? tool.snap_rotation : tool.snap_scale;
     const float snap[3] = {step, step, step};
-    const bool changed = ImGuizmo::Manipulate(view.m, projection.m, operation, mode, model.m, nullptr, snapping ? snap : nullptr);
+    // Moving along the world's axes lands on the world grid (and flush with pieces near it), put there below:
+    // the handles' own steps count from where the drag began, which keeps a piece that began off the grid off it.
+    const bool on_grid = snapping && tool.kind == Kind::position && mode == ImGuizmo::WORLD;
+    const bool raw = on_grid && m_dragging && m_raw_drag == m_drag;
+    Mat4 model = raw ? m_raw : handle_matrix(e->transform, m_state.camera.position);
+    if (!m_dragging) m_drag_from = e->transform.position;
+    if (on_grid && tool.show_grid) {
+        // The grid on the level of the thing's bottom (its box moved with it while dragged).
+        std::optional<WorldBox> box;
+        if (m_dragging && m_raw_drag == m_drag) {
+            box = m_box_from ? std::optional<WorldBox>(moved(*m_box_from, e->transform.position - m_drag_from)) : std::nullopt;
+        } else {
+            const u64 changes = m_commands.changes();
+            const u64 meshes = m_state.meshes != nullptr ? m_state.meshes->version() : 0;
+            GridLook& g = m_grid_look;
+            if (!g.valid || g.id != e->id || !(g.transform == e->transform) || g.changes != changes || g.meshes != meshes) {
+                g = {e->id, e->transform, changes, meshes, entity_box(m_state.scene, m_state.meshes, *e), true};
+            }
+            box = g.box;
+        }
+        draw_grid(box ? DVec3{e->transform.position.x, box->lo.y, e->transform.position.z} : e->transform.position,
+                  grid_step(tool.snap_position));
+    }
+    const bool changed =
+        ImGuizmo::Manipulate(view.m, projection.m, operation, mode, model.m, nullptr, snapping && !on_grid ? snap : nullptr);
 
     const bool using_now = ImGuizmo::IsUsing();
-    if (using_now && !m_dragging) ++m_drag; // a new drag: a new undo step
+    if (using_now && !m_dragging) { // a new drag: a new undo step
+        ++m_drag;
+        if (on_grid) m_box_from = entity_box(m_state.scene, m_state.meshes, *e);
+    }
     m_dragging = using_now;
+    if (on_grid && using_now) {
+        if (m_raw_drag != m_drag) { // (snapping turned on mid-drag: from here)
+            m_box_from = entity_box(m_state.scene, m_state.meshes, *e);
+            m_drag_from = e->transform.position;
+        }
+        m_raw = model;
+        m_raw_drag = m_drag;
+    } else if (!on_grid) {
+        m_raw_drag = 0; // (Ctrl let go mid-drag: what was kept is stale)
+    }
     if (!changed) return;
-    const world::Transform t = transform_from_handle(model, m_state.camera.position);
+    world::Transform t = transform_from_handle(model, m_state.camera.position);
     ai::Json args = {{"id", e->id}};
     if (tool.kind == Kind::position) {
+        if (on_grid) {
+            // The axes this drag moves (an arrow moves one, a square two): the others stay where they were.
+            const std::array<bool, 3> axes = moved_axes(m_drag_from, t.position);
+            const SnapNeighbours* near = nullptr;
+            if (tool.snap_pieces && m_box_from) {
+                const WorldBox there = moved(*m_box_from, t.position - m_drag_from);
+                if (m_neighbours_drag != m_drag || !m_neighbours.covers(there)) {
+                    const world::EntityId skip[1] = {e->id};
+                    m_neighbours = snap_neighbours(m_state.scene, m_state.meshes, there, k_snap_gather_radius, skip);
+                    m_neighbours_drag = m_drag;
+                }
+                near = &m_neighbours;
+            }
+            t.position = snapped_position(tool, m_box_from, m_drag_from, t.position, axes, near);
+        }
         args["position"] = ai::Json::array({t.position.x, t.position.y, t.position.z});
     } else if (tool.kind == Kind::rotation) {
+        // An upright thing turned about the world's up axis lands on whole steps, not steps from where it began.
+        if (snapping && mode == ImGuizmo::WORLD) t.rotation = snapped_yaw(t.rotation, tool.snap_rotation);
         const EulerDegrees r = euler_from_quat(t.rotation);
         args["rotation"] = {{"pitch", r.pitch}, {"yaw", r.yaw}, {"roll", r.roll}};
     } else {
         args["scale"] = ai::Json::array({t.scale.x, t.scale.y, t.scale.z});
     }
     run("set_entity", args, k_drag_groups | m_drag);
+}
+
+void ViewportTools::draw_grid(const DVec3& centre, double step) const {
+    if (!(step > 0.0)) return;
+    const ImGuiIO& io = ImGui::GetIO();
+    const float width = io.DisplaySize.x;
+    const float height = io.DisplaySize.y;
+    if (width <= 0.0f || height <= 0.0f) return;
+    const EditorCamera& camera = m_state.camera;
+    const render::View view = to_view(camera);
+    const Quat back = conjugate(view.orientation);
+    const float t = std::tan(view.vertical_fov_degrees * 0.5f * 3.14159265358979f / 180.0f);
+    // Lines k_cells each way from the grid point nearest the centre; every 4th brighter. Too fine to see from here
+    // (a cell under 6 points across): drawn 4 times coarser, and again, so the lines still show where the steps go.
+    constexpr int k_cells = 16;
+    constexpr int k_points = 2 * k_cells + 1;
+    const DVec3 rel = centre - camera.position;
+    const double distance = std::max(std::sqrt(rel.x * rel.x + rel.y * rel.y + rel.z * rel.z), 0.01);
+    const double pixels_per_metre = static_cast<double>(height) / (2.0 * static_cast<double>(t) * distance);
+    double shown = step;
+    while (shown * pixels_per_metre < 6.0 && shown < 1e5) shown *= 4.0;
+    const double ox = to_step(centre.x, shown);
+    const double oz = to_step(centre.z, shown);
+    const double y = centre.y + 0.002; // (just over a floor at that height, so it is not hidden in it)
+    const double extent = shown * k_cells;
+    // Each grid point once, in the view's own space (camera-relative floats, rule 3).
+    std::array<Vec3, static_cast<usize>(k_points * k_points)> at{};
+    for (int i = 0; i < k_points; ++i) {
+        for (int j = 0; j < k_points; ++j) {
+            const DVec3 p{ox + (i - k_cells) * shown, y, oz + (j - k_cells) * shown};
+            at[static_cast<usize>(i * k_points + j)] = rotate(back, to_camera_relative(p, camera.position));
+        }
+    }
+    constexpr float k_near = 0.05f; // metres before the camera: a segment reaching behind is cut there
+    const auto window = [&](const Vec3& v) {
+        return ImVec2((v.x / -v.z / (t * (width / height)) + 1.0f) * 0.5f * width, (1.0f - v.y / -v.z / t) * 0.5f * height);
+    };
+    const float ui = ImGui::GetFontSize() / 13.0f;
+    ImDrawList* draw = ImGui::GetBackgroundDrawList();
+    const auto line = [&](int ai, int aj, int bi, int bj, bool major) {
+        const double mi = (ai + bi) * 0.5 - k_cells;
+        const double mj = (aj + bj) * 0.5 - k_cells;
+        const double fade = 1.0 - std::sqrt(mi * mi + mj * mj) * shown / extent;
+        if (fade <= 0.0) return;
+        Vec3 a = at[static_cast<usize>(ai * k_points + aj)];
+        Vec3 b = at[static_cast<usize>(bi * k_points + bj)];
+        if (a.z > -k_near && b.z > -k_near) return;
+        if (a.z > -k_near) a = a + (b - a) * ((-k_near - a.z) / (b.z - a.z));
+        if (b.z > -k_near) b = b + (a - b) * ((-k_near - b.z) / (a.z - b.z));
+        const int alpha = static_cast<int>((major ? 150.0 : 80.0) * fade);
+        draw->AddLine(window(a), window(b), IM_COL32(200, 215, 230, alpha), (major ? 1.5f : 1.0f) * ui);
+    };
+    const long long first_x = std::llround(ox / shown) - k_cells;
+    const long long first_z = std::llround(oz / shown) - k_cells;
+    for (int i = 0; i < k_points; ++i) {
+        // (Every 4th line of the world's grid, wherever the centre is.)
+        const bool major_x = (first_x + i) % 4 == 0;
+        const bool major_z = (first_z + i) % 4 == 0;
+        for (int j = 0; j + 1 < k_points; ++j) {
+            line(i, j, i, j + 1, major_x); // along z, at x line i
+            line(j, i, j + 1, i, major_z); // along x, at z line i
+        }
+    }
 }
 
 } // namespace giant::editor

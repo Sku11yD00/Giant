@@ -1,0 +1,48 @@
+# Where everything goes in the editor
+
+Adding something people see in the editor? Find its place here first. The
+goal: nothing works only by chat or command, each setting is in one place,
+and that place is where a person would look for it. If nothing here fits,
+add a line to this file in the same pull request.
+
+## The rules
+
+| What it is | Where it goes | How |
+|---|---|---|
+| Something with a place in the world (a zone, a sound, a road) | A row in the Outliner, an entry in + Add, a marker and handles in the viewport, cards in Details. Never a list on a panel | An entity, or `state.placed.add(PlacedKind)` (`editor/src/placed_things.h`) |
+| One thing's settings | A card in Details; automatic values with a reset dot | `state.details_cards.add` (`details_cards.h`); for a placed kind `state.placed.add_card` |
+| The whole world's settings | A section of the World panel it belongs to | The panel's own file, `ui/<name>_panel.cpp` |
+| The game's and the player's rules | A section of the Game panel | `state.sections.add("Game", ...)` (`panel_sections.h`), or `add_command_section` for a command's own settings (`ui/command_section.h`) |
+| Something done with the mouse in the viewport | A tool on the toolbar, its options from an arrow beside it | `EditorState::tool` |
+| Something to try while playing | The toolbar's Test menu | `state.tests.add` (`panel_sections.h`) |
+| Something done to files | The File menu, and the Assets panel's right-click menu | `ui/file_menu.h` |
+| Everything else a command can do | Its form in the Commands panel, by itself | Its schema and description |
+
+Every control has a label in plain words, a hover tip (a line in
+`ui/setting_tips.cpp`, or its own `item_help`), a command behind it, and room
+in a panel 300 points wide (`beside()`, `room_for_numbers()` in `ui/look.h`).
+
+## Panels
+
+| Group | Panel | Holds |
+|---|---|---|
+| Scene | Outliner | Every thing, and by group the placed things that are not entities |
+| Scene | Details | The picked thing's cards |
+| Scene | Assets | Files |
+| Scene | Timeline | Cutscenes |
+| World | Lighting | Sun, sky light, time of day, weather (its zones still to move to the Outliner) |
+| World | Picture | Tone, HDR, colour, depth of field |
+| World | Terrain | Brush, ground layers, the ground recipe (its roads and trails still to move to the Outliner) |
+| World | Scatter, Scatter graph | Plants and stones by rule |
+| World | Water | Live water; lakes, rivers and the sea (these still to move to the Outliner) |
+| World | Effects, People | Particle looks; people and what they do |
+| World | Game | The game's and the player's rules |
+| Tools | Chat, Commands | Claude; history and a form for every command |
+| Debug | Log, Engine, Profiler | Messages; graphics budgets and scripts; frame times |
+
+## Details cards, in order
+
+Transform, Shape, Look, Light, Physics, Effect and Hair are built in. Added
+cards follow by `order`: skin 100, eyes and hair cards 110, face and body
+shapes 120, animation 130, body 135, jiggle and growth 140, foliage 200,
+grime 300, building piece 400, breaking 500.

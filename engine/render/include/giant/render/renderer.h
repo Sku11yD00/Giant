@@ -37,6 +37,7 @@
 
 #include <array>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -68,6 +69,7 @@ struct SkyParams;
 class GeometryStreamer; // src/streaming.h
 class VoxelScene;       // src/voxel_scene.h
 class InstanceStore;    // src/instance_store.h
+class PipelineList;     // src/pipeline_list.h
 class GroundTileStore; // src/terrain_paint.h
 class ShadowPages;      // src/shadow_pages.h
 class VoxelLight;       // src/voxel_light.h
@@ -290,6 +292,9 @@ struct SkinLook {
     float detail_tiling = 16.0f; // 1 to 256
     float detail_strength = 1.0f; // 0 to 1: how deep its bumps are, of the map's
     float gloss = 1.0f; // 0 to 1: roughness 1 - gloss * (1 - the material's) (world::SkinLook::gloss)
+    // The roughness texture's second channel is not metal but how much of its highlights and
+    // reflections the skin keeps there (world::SkinShine).
+    bool shine = false;
     TextureId displacement = k_no_texture;
     float displacement_depth = 0.0f; // mesh units (0 to 1)
     u32 relief_levels = 5;           // 0 to 6
@@ -658,6 +663,11 @@ enum class DecalShape : u32 {
     // down where the map is black, level with the surface where it is `height_surface` or
     // brighter. Any map may be missing (no colour map: base_color alone).
     image,
+    // Dented (metal): the surface looks pushed in, `depth` deep at the middle, its own colour and
+    // finish kept (the decal's are left out).
+    dent,
+    web, // glass cracked round where it was struck (seeded): spokes and broken rings
+    fracture, // stone, brick, plaster cracked by a blow (seeded): cracks wandering out from it, forking and thinning
 };
 
 // A box that stamps a material onto whatever surfaces lie inside it, seen
@@ -676,7 +686,7 @@ struct Decal {
     float softness = 0.1f; // edge fade, as a fraction of the stamp
     u32 seed = 0;          // varies splat and cracks
     // A hole this many metres deep seen in it (0: flat): disc, rectangle and splat stamps look
-    // sunk into the surface (a pothole, a crater) by parallax, their walls and floor shaded
+    // sunk into the surface (a pothole, a crater; a dent, always) by parallax, their walls and floor shaded
     // with the bent normal and darker deeper; the surface itself stays where it is (its
     // outline, shadows and what stands on it do not change). The walls slope over `softness`
     // of the stamp (small: a pothole's steep sides; large: a crater's bowl). Up to
@@ -740,6 +750,42 @@ struct StormCloud {
 };
 inline constexpr u32 k_max_storms = 12;
 
+// The most weather zones a frame draws (the nearest are the ones to give it).
+inline constexpr u32 k_max_sky_zones = 8;
+// The part of a sky that may differ from place to place.
+struct SkyPlace {
+    float cloud_cover = 0.0f;
+    float cloud_density = 0.5f;
+    float fog_density = 0.0f; // as Sky's
+    float fog_falloff = 0.01f;
+    float wetness = 0.0f;
+    float snow_cover = 0.0f;
+    float ice = 0.0f;
+    // A zone's alone: the part of its fog that is falling snow and rain (optical depth a metre), and
+    // the rest (fog, haze, snow off the ground) as a fog of its own. What falls, further off than
+    // the first 150 m, is then drawn as curtains under its clouds, and only the rest as fog. Both 0:
+    // all of it is fog.
+    float falling_snow = 0.0f;
+    float falling_rain = 0.0f;
+    float rest_density = 0.0f;
+    float rest_falloff = 0.01f;
+};
+// A place with a weather of its own (world::WeatherZone): a circle on the ground,
+// whatever the height, coming in over `edge` metres in from its rim.
+struct SkyZone {
+    double x = 0.0; // world metres: its middle
+    double z = 0.0;
+    float radius = 600.0f;
+    float edge = 200.0f;
+    float strength = 1.0f; // 0 to 1
+    SkyPlace here;
+    // 0 to 1: how much its fog, seen from outside, is a bank: billowed, its rim uneven, and lit by
+    // the sun and the sky as the cloud it is (0: level, a true circle, in the colour of the scene's fog).
+    float bank = 0.0f;
+    // 0 to 1: its clouds' own (below 0: as `strength`). A deck closes in the last of its cover: one
+    // coming up at the pace of thick fog was there in a blink.
+    float cloud_strength = -1.0f;
+};
 // The sky over the scene: an atmosphere the sun shines through, a layer of
 // clouds that shades the ground, and height fog (src/sky shaders). Off:
 // Lighting::background, flat, and no fog. Lit views only.
@@ -761,6 +807,14 @@ struct Sky {
     float high_clouds = 0.0f;    // 0 to 1: thin ice cloud at 9 km, long wisps (one flat layer behind the rest)
     float rainbow = 0.0f;        // 0 to 1: how plain the rainbow is where rain falls in the sun's light
     float aurora = 0.0f;         // 0 to 1: the northern lights' strength (seen by night, where the stars are)
+    // Weather zones (zone_count 0: none, the sky is the same everywhere). With
+    // them the values below and above are the camera's place's; `outside` is
+    // every other place's, with the zones over it in their order (the later
+    // over the earlier): the clouds, their shadows, the fog and the ground by
+    // where they are, so a zone is seen from outside and out of.
+    u32 zone_count = 0;
+    SkyPlace outside;
+    std::array<SkyZone, k_max_sky_zones> zones{};
     float cloud_base = 1500.0f;
     float cloud_top = 3000.0f;
     float cloud_tile = 32000.0f; // metres the clouds' pattern repeats (their size: about a tenth)
@@ -888,9 +942,11 @@ inline constexpr u32 k_cover_bodies = 64;
 // is always the same place, so nothing flickers without history), drawn
 // as soft quads. A style is how one looks and moves over its life.
 enum class ParticleShape : u32 {
-    puff,   // a soft round blot (smoke, dust, spray, fire)
+    puff,   // a soft round blot (smoke, dust, spray)
     streak, // stretched along its motion (sparks, rain splashes, chips)
     wisp,   // a puff torn to shreds, each its own way (a veil of spray)
+    flame,  // a licking tongue, tall along its motion, never shown so bright that it turns white
+    fireball, // a thick billow of burning gas: glowing out of its folds, darker as it cools until it is smoke
 };
 
 // What a particle does where it meets the world (FrameInput::particle_world): goes through
@@ -1283,12 +1339,7 @@ struct RenderSettings {
     // nearest match works its own out. The same light (it changes over metres), a quarter of the
     // lookups, and out of the shading pass. Off: shading works each pixel's out itself.
     bool half_size_bounce = true;
-    // The sun's shadows for each pixel's own surface looked up in a pass of their own before
-    // shading ("sun shadows" in the GPU's timings), read by shading: the same answer, cheaper,
-    // as the lookup's reads one after another stall the shading pass's few waves less there.
-    // False: shading looks them up itself. (The shadow views always do.)
-    bool sun_pass = true;
-    // With multisampling (and the sun pass, and bounce light at half size when on): an edge
+    // With multisampling (and shadows, and bounce light at half size when on): an edge
     // pixel's other surfaces listed and shaded in a pass of their own ("edge surfaces" in the
     // GPU's timings), one to a lane, and mixed in by shading: the same picture (but the normal's
     // change for a highlight's anti-aliasing, measured within the pixel), cheaper where edges
@@ -1976,6 +2027,9 @@ struct CellRange {
     u32 changed_count = 0;
 };
 
+// FrameInput::picture_scale at most.
+inline constexpr float k_max_picture_scale = 8.0f;
+
 struct FrameInput {
     View view;
     Lighting lighting;
@@ -1994,6 +2048,7 @@ struct FrameInput {
     // k_max_terrain_layers).
     std::span<const TerrainLayer> terrain_layers;
     std::span<const Decal> decals;
+    std::span<const Decal> decals_over; // more, drawn over those (what comes and goes: the scene's need no copy)
     // Dust in the air, nearest first (lit views; past k_max_dust_puffs left out).
     std::span<const DustPuff> dust;
     // Characters' bodies in the light (lit views; see Occluder).
@@ -2015,6 +2070,14 @@ struct FrameInput {
     std::span<const HairDraw> hair;
     // What swaying materials move in (WindClock::state).
     WindState wind;
+    // How many of the target's pixels stand for one on the screen, each way (1 to
+    // k_max_picture_scale; 1: the target is what is seen): a picture taken larger than the
+    // screen. What goes by pixels on screen (glow's and blurs' widths, grain, how far
+    // ambient occlusion and contact shadows look, how thick rain is drawn) then stays as it
+    // is seen on the screen, while detail (LOD, hair, textures) is by the target's own pixels.
+    // Shadows (the sun's level, lamps' tiles) are the screen's too: their pages and atlas are of
+    // one size, and a picture that asked for finer would find no room for some.
+    float picture_scale = 1.0f;
     // Seconds since the last frame, for auto exposure's easing (0: held;
     // at most 1 counts).
     float delta_seconds = 1.0f / 60.0f;
@@ -2177,8 +2240,7 @@ struct RenderStats {
     bool air_light = false;          // the light in the air (light shafts, lamps in fog) worked out
     bool ambient_occlusion = false;  // GTAO on
     bool half_size_bounce = false;   // bounce light worked out at half size (RenderSettings::half_size_bounce)
-    bool sun_pass = false;           // sun shadows looked up in their own pass (RenderSettings::sun_pass)
-    bool lean_shading = false;       // shaded without soft sun lookups (sun_pass, or no shadows)
+    bool sun_pass = false;           // sun shadows looked up, in their own pass before shading (lit views with shadows)
     bool edge_pass = false;          // edge pixels' other surfaces shaded in their own pass (RenderSettings::edge_pass)
     u32 edge_room = 0;               // the surfaces it has room to list (more are shaded by shading itself)
     bool contact_shadows = false;    // the sun's contact shadows marched
@@ -2344,6 +2406,12 @@ struct RendererDesc {
     // 4096 to 2^20: 12 bytes each, made at init. Past what the view's skin
     // takes at full detail, every edge is cut coarser alike.
     u32 relief_triangles = 1u << 18;
+    // The renderer's pipelines, made at init (Device::create_pipelines): the threads (0: by the
+    // processor) and what is told how far they are. A PC's first start has the graphics driver
+    // compile them all, which can take a minute: draw a bar. Returning false stops it: create()
+    // then returns null, with no error logged.
+    u32 pipeline_threads = 0;
+    std::function<bool(const rhi::PipelineProgress&)> progress;
 };
 
 // Where render()'s CPU time goes (Renderer::last_cpu_ms), for finding what
@@ -2673,7 +2741,15 @@ public:
     // background first. Instances with an unknown mesh are skipped.
     void render(rhi::CommandList& cmd, rhi::TextureHandle target, const FrameInput& frame);
 
+    // Inside a frame: `picture` (rgba8_srgb, sampled, already drawn: one larger than the screen, being
+    // taken) averaged down over all of `target`, on an HDR10 one its white at `paper_white_nits`.
+    void show_picture(rhi::CommandList& cmd, rhi::TextureHandle picture, rhi::TextureHandle target, float paper_white_nits);
     const RenderStats& last_stats() const { return m_stats; }
+    // Bytes of GPU memory in what is sized by the frame last drawn (its images and depth pyramid,
+    // supersampling's and multisampling's in them): a frame of four times the pixels takes four times as much.
+    u64 target_bytes() const;
+    // And as much for a target of `width` x `height`, everything else as last drawn (0: nothing drawn yet).
+    u64 target_bytes(u32 width, u32 height) const;
     // What it holds now, for finding leaks (the editor's take_snapshot):
     // meshes added and not removed (their geometry is in the shared cluster
     // pool, which no GPU buffer row shows), skinned meshes (copies too), textures.
@@ -2832,6 +2908,9 @@ private:
 
     bool init();
     bool ensure_targets(u32 width, u32 height, bool super, bool hdr);
+    // Bloom's levels begin after `halvings` of the frame (m_bloom_first): made again when that changed.
+    // (`same_size`: the frame's own size stays, so they are made here, not by ensure_targets).
+    void bloom_first(u32 halvings, bool same_size);
     void shrink(rhi::CommandList& cmd, rhi::TextureHandle target, const Vec3& background);
     // Multisampling: its targets made (or dropped) for the frame's size and
     // the setting; whether this frame is multisampled. And the pass that
@@ -2876,7 +2955,8 @@ private:
     // Skin relief's lists for a raster pass of the main view (relief_build.slang).
     void build_relief(rhi::CommandList& cmd, const FrameData& data, u32 pass);
     void draw_relief(rhi::CommandList& cmd, const FrameData& data);
-    void init_relief(const rhi::GraphicsPipelineDesc& raster);
+    void init_relief(PipelineList& pipelines, const rhi::GraphicsPipelineDesc& raster);
+    void check_relief(); // once they are made
     bool relief_ready() const; // its lists, and its draw at this many samples
     // GPU culling's steps, into `c` (the view's lists, or the shadow pages').
     gpu::CullPush cull_push(const CullBuffers& c, const FrameData& data, const rhi::TransientMemory& frame,
@@ -3141,7 +3221,7 @@ private:
     rhi::PipelineHandle m_bounce_pass;
     rhi::TextureHandle m_bounce_light;
     bool m_bounce_ready = false;
-    // The sun's shadows in a pass of their own (RenderSettings::sun_pass; resolve.slang's cs_sun).
+    // The sun's shadows in a pass of their own (resolve.slang's cs_sun).
     rhi::PipelineHandle m_sun_pass;
     rhi::TextureHandle m_sun_shadow;
     // The edge pass (RenderSettings::edge_pass): resolve.slang's cs_edge_* and cs_edges, their
@@ -3155,7 +3235,6 @@ private:
     u32 m_edge_room = 0;
     bool m_edges_failed = false; // could not be made at this size: shading shades them itself
     bool m_edges_new = false;    // made since its count was last set to none
-    bool m_sun_ready = false;
     rhi::PipelineHandle m_contact_pass; // contact shadows (ao.slang's cs_contact)
     rhi::TextureHandle m_contact;       // the sun let through, full size
     bool m_contact_ready = false;
@@ -3168,13 +3247,9 @@ private:
     // freed after a while without skin) and the kernel.
     rhi::PipelineHandle m_resolve_spread;
     rhi::PipelineHandle m_resolve_direct_spread;
-    // The same four with the sun's shadows from cs_sun, or none (resolve.slang's g_lean: no soft lookup).
-    rhi::PipelineHandle m_resolve_lean;
-    rhi::PipelineHandle m_resolve_direct_lean;
-    rhi::PipelineHandle m_resolve_spread_lean;
-    rhi::PipelineHandle m_resolve_direct_spread_lean;
     rhi::PipelineHandle m_subsurface_pass;
     std::array<rhi::TextureHandle, 2> m_subsurface{};
+    rhi::TextureHandle m_skin_color; // the share of the skin's colour laid on after the spread
     bool m_subsurface_logged = false;
     u32 m_subsurface_idle = 0;
     std::array<float, 4 * 17> m_subsurface_kernel{}; // SubsurfaceTap each (src/subsurface.h)
@@ -3245,6 +3320,7 @@ private:
     rhi::TextureHandle m_color;   // shaded image before anti-aliasing (rgba8_srgb)
     rhi::TextureHandle m_super;   // supersampling: the finished frame before it is averaged down (rgba8_srgb; else invalid)
     float m_super_scale = 1.0f;   // this frame: its pixels down one of the target's (1: not supersampled)
+    float m_shown_scale = 1.0f;   // and down one of the screen's (times FrameInput::picture_scale)
     u32 m_frame_height = 1;       // this frame: lines drawn (supersampling's too)
     float m_aspect = 1.0f;        // this frame: the target's width over its height (the view's shape)
     u64 m_super_failed = ~u64{0}; // pixels of the smallest larger frame that could not be made (none as big is tried until the setting changes)
@@ -3302,13 +3378,18 @@ private:
     // Bloom: the light halved k_bloom_levels times (down), and back up
     // (up[i]: down[i] plus up[i + 1] spread; the last level is down's own).
     static constexpr u32 k_bloom_levels = 6;
-    rhi::TextureHandle m_bloom_downs[k_bloom_levels];
-    rhi::TextureHandle m_bloom_ups[k_bloom_levels - 1];
+    // (A frame of several pixels for one on the screen is first halved to the screen's,
+    // m_bloom_first times: the levels from there on are as wide on screen as in any other.)
+    static constexpr u32 k_most_bloom_first = 4; // (supersampling 2 times a picture's 8)
+    static constexpr u32 k_bloom_halvings = k_bloom_levels + k_most_bloom_first;
+    u32 m_bloom_first = 0;
+    rhi::TextureHandle m_bloom_downs[k_bloom_halvings];
+    rhi::TextureHandle m_bloom_ups[k_bloom_halvings - 1]; // (from m_bloom_first on)
     // Depth of field's blurred light at half size (a: how blurred, 0 to 1); made with the frame's
     // targets whether it is on or not, so turning it on makes nothing.
     rhi::TextureHandle m_dof;
-    u32 m_bloom_width[k_bloom_levels] = {};
-    u32 m_bloom_height[k_bloom_levels] = {};
+    u32 m_bloom_width[k_bloom_halvings] = {};
+    u32 m_bloom_height[k_bloom_halvings] = {};
     // (Blurry reflections make their levels in m_bloom_downs too, before
     // the screen reflections read them: bloom fills them again after.)
     // Auto exposure: the histogram, read back once the GPU is done with it.
@@ -3482,6 +3563,8 @@ private:
     rhi::TextureHandle m_sky_aerial;   // rgba16_float, the air over the view's light (32 slices of 32 square, side by side)
     rhi::TextureHandle m_sky_aerial_through; // rgba16_float, and what comes through it, by colour
     rhi::PipelineHandle m_air_light_pass;
+    rhi::PipelineHandle m_zone_fog_pass;
+    rhi::TextureHandle m_zone_fog[2]; // rgba16_float, the weather zones' fog over the view and over a mirror's (sky.slang cs_zone_fog)
     rhi::TextureHandle m_air_light; // rgba16_float, the light in the air (fog_light.slang: 64 slices of 160 x 90, side by side)
     bool m_air_light_on = false;    // this frame's sky reads it: filled before shading
     rhi::TextureHandle m_sky_ambient;  // rgba16_float, 9 by 1: the sky's light from all round (spherical harmonics)

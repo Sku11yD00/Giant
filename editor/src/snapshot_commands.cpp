@@ -99,6 +99,7 @@ LiveSnapshot gather(EditorState& state, const ai::CommandRegistry& registry, std
         scene.container("sound emitters", state.scene.sound_emitters);
         scene.container("reverb zones", state.scene.reverb_zones);
         scene.container("look zones", state.scene.look_zones);
+        scene.container("weather zones", state.scene.weather_zones);
         scene.container("scatter layers", state.scene.scatter);
         scene.container("places", state.scene.places);
         scene.container("kits", state.scene.kits);
@@ -250,7 +251,7 @@ void register_snapshot_commands(ai::CommandRegistry& registry, EditorState& stat
          "cluster pool) are never marked. Then the largest changes in bytes, then in count. With C# running, "
          "`managed_allocated_bytes_per_frame` between the first and last (scripts should allocate none each frame).",
          Json::parse(R"({"type": "object", "additionalProperties": false, "properties": {
-             "ids": {"type": "array", "minItems": 2, "maxItems": 32, "items": {"type": "integer", "minimum": 1, "maximum": 4294967295},
+             "ids": {"type": "array", "x-ref": "snapshot", "minItems": 2, "maxItems": 32, "items": {"type": "integer", "minimum": 1, "maximum": 4294967295},
                      "description": "The snapshots (taken in id order, oldest first, each once; default: the newest `last`)."},
              "last": {"type": "integer", "minimum": 2, "maximum": 32, "description": "Without ids: the newest this many (default: all kept)."},
              "min_bytes": {"type": "integer", "minimum": 0, "description": "Leave out changes smaller in bytes than this and in count than min_count; default 65536."},

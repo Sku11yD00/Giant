@@ -7,6 +7,7 @@
 //                [--scripts path/to/Scripts.dll] [--allow-mods-scripts-by-command]
 //                [--allow-scripts-by-command] [--chat-asks] [--muted]
 //                [--game path/to/world [--player-settings file]] [--foliage-instances N]
+//                [--pipeline-threads N]
 //
 // With game.json beside it (a folder made by package_game) the program is
 // that game without being told: see take_packaged_game.
@@ -29,10 +30,16 @@
 // --foliage-instances N: room for N instances of GPU foliage a frame (RendererDesc::
 // foliage_instances; 4096 to 4194304, 64 bytes each; default 524288): dense grass grown past
 // it is thinned alike. Set at start-up, never mid-game (stress tests of denser fields).
+// --pipeline-threads N: the graphics pipelines are made on N threads as it starts (1 to 64; default
+// all of the processor's but one, 8 at the most): how a first start goes on a smaller processor.
 // --muted starts the run with every sound muted (the gates and probes, beside someone's own
 // work): the toolbar's speaker button, Ctrl+M or mute_sounds lets them be heard again. Not kept.
 #include "chat_bridge.h"
 #include "unseen_frames.h"
+#include "break_effects.h"
+#include "explosives.h"
+#include "fire_state.h"
+#include "smoke_state.h"
 #include "editor_commands.h"
 #include "lakes_filling.h"
 #include "live_cells.h"
@@ -54,6 +61,7 @@
 #include "water_rocks.h"
 #include "weather_effects.h"
 #include "ui/imgui_layer.h"
+#include "ui/start_screen.h"
 #include "viewport_camera.h"
 #include "far_ground.h"
 #include "far_scatter.h"
@@ -85,6 +93,7 @@
 #include "translations.h"
 #include "camera_rigs.h"
 #include "photo_mode.h"
+#include "large_photo.h"
 #include "trigger_state.h"
 #include "use_state.h"
 #include "checkpoint_state.h"
@@ -124,6 +133,7 @@
 #include "giant/platform/crash_report.h"
 #include "giant/platform/line_reader.h"
 #include "giant/platform/process_memory.h"
+#include "giant/platform/process.h"
 #include "giant/platform/window.h"
 #include "giant/render/renderer.h"
 #include "giant/rhi/rhi.h"
@@ -186,6 +196,7 @@ struct Options {
     std::string player_settings; // a game: the file its settings are kept in (empty: in the person's settings folder)
     std::string game; // a world folder to run as a game (its menus lead, no editor panels); empty: the editor
     u32 foliage_instances = render::RendererDesc{}.foliage_instances; // --foliage-instances
+    u32 pipeline_threads = 0; // --pipeline-threads (0: by the processor)
 };
 
 // The command line as UTF-8. On Windows, main's argv is in the ANSI code
@@ -263,6 +274,13 @@ bool parse_options(const std::vector<std::string>& argv, Options& out) {
                 return false;
             }
             out.foliage_instances = static_cast<u32>(n);
+        } else if (arg == "--pipeline-threads" && i + 1 < argc) {
+            const u64 n = std::strtoull(argv[++i].c_str(), nullptr, 10);
+            if (n < 1 || n > 64) {
+                log_error("editor", "--pipeline-threads needs 1 to 64");
+                return false;
+            }
+            out.pipeline_threads = static_cast<u32>(n);
         } else if (arg == "--scripts" && i + 1 < argc) {
             out.scripts = argv[++i];
         } else if (arg == "--player-settings" && i + 1 < argc) {
@@ -636,11 +654,30 @@ int run(const Options& options) {
 
     render::RendererDesc renderer_desc;
     renderer_desc.foliage_instances = options.foliage_instances;
-    // (A first run makes the driver compile every pipeline, many seconds of it: the window's events are looked at
-    // between them, or Windows shows it as not responding and offers to close it.)
-    device->set_between_pipelines([&window] { (void)window->poll_events(); });
-    auto renderer = render::Renderer::create(*device, renderer_desc);
-    device->set_between_pipelines({});
+    renderer_desc.pipeline_threads = options.pipeline_threads;
+    std::unique_ptr<render::Renderer> renderer;
+    std::vector<platform::InputEvent> start_input; // what came in meanwhile and still counts
+    {
+        // (Its first start on a PC, the driver compiles the shaders: a bar meanwhile, and the window
+        // answers. For the editor and an exported game alike.)
+        editor::StartScreen start(*window, window_desc.title, !options.game.empty(), !options.hidden);
+        renderer_desc.progress = [&start](const rhi::PipelineProgress& p) {
+            if (!start.show(p) && p.done < p.total) {
+                // Closed meanwhile. What the driver has under way cannot be stopped and takes it up to
+                // a minute; nothing is open yet that needs putting away, so the program ends here.
+                log_info("editor", "the window was closed as it started");
+                flush_console_log();
+                platform::end_process_now(0);
+            }
+            return !start.closed();
+        };
+        renderer = render::Renderer::create(*device, renderer_desc);
+        if (start.closed()) {
+            log_info("editor", "the window was closed as it started");
+            return 0;
+        }
+        start_input = start.take_kept_input();
+    }
     if (renderer == nullptr) {
         return 1;
     }
@@ -773,6 +810,14 @@ int run(const Options& options) {
     state.export_frames = &export_image;
     editor::WeatherEffects weather_effects; // rain splashing, a storm's leaves and grit, near the camera
     state.weather_effects = &weather_effects;
+    editor::BreakEffects break_effects; // dust, chips and sound of what breaks
+    state.break_effects = &break_effects;
+    editor::Explosives explosives; // charges planted
+    state.explosives = &explosives;
+    editor::SmokeState smoke; // what fills rooms after a blast, and dust off what comes down
+    state.smoke = &smoke;
+    editor::FireState fire;
+    state.fire = &fire;
     editor::WaterFalls water_falls; // mist and spray at the foot of every waterfall
     editor::WaterShore water_shore; // the water's level near each place: the banks and beaches wet by it
     double swash_kept = 0.0;        // the sea's swash as the shore map was last asked for it
@@ -836,6 +881,9 @@ int run(const Options& options) {
     double shake_felt_in = 0.0; // seconds until a shaken view is next sent to the pad
     editor::PhotoMode photo; // the view flown round a stopped game (set_photo_mode)
     state.photo = &photo;
+    editor::LargePhoto large_photo(*device); // a picture larger than the window, while it is taken
+    state.large_photo = &large_photo;
+    bool large_photo_said = false; // one was under way last frame (its end is said)
     editor::PhotoWriter photo_writer; // its pictures encoded and written off this thread
     state.photo_writer = &photo_writer;
     // (A game: beside the person's settings, a folder theirs to write; the editor: its working folder's.)
@@ -863,7 +911,17 @@ int run(const Options& options) {
         filter.accept = [p, own](sim::BodyId id, u64) {
             return !p->world().is_character_body(id) && (*own == 0 || p->entity_of(id) != *own);
         };
-        return physics.world().raycast(from, way, reach, filter).has_value();
+        // (Of a broken building of several placements, by the piece met: the cupboard's own hide it as little
+        // as when it stood by itself, the wall it is behind does.)
+        double gone = 0.0;
+        for (int through = 0; through < 8 && gone < reach; ++through) {
+            const DVec3 at{from.x + d.x / length * gone, from.y + d.y / length * gone, from.z + d.z / length * gone};
+            const auto hit = physics.world().raycast(at, way, reach - gone, filter);
+            if (!hit) return false;
+            if (entity == 0 || physics.bodies().owner_of(hit->body, hit->part).entity != entity) return true;
+            gone += static_cast<double>(hit->distance) + 0.05;
+        }
+        return false;
     };
     animation.grown = &growth.poses();
     // One grown walks at its size, and moves as slowly as its size asks.
@@ -896,6 +954,7 @@ int run(const Options& options) {
     state.ragdolls = &ragdolls;
     // The cells something live is in now (live_cells.h; kept to reuse its storage).
     std::unordered_set<world::CellCoord, world::CellCoordHash> live_cells_now;
+    std::vector<editor::LivePlace> live_places;
     people.ragdolls = &ragdolls;
     editor::connect_ragdolls(state);
     editor::connect_growth(state);
@@ -970,11 +1029,12 @@ int run(const Options& options) {
     if (ui == nullptr) {
         return 1;
     }
-    editor::GameUi game_ui(device.get()); // the game's own UI: its font made and uploaded now, once
+    JobSystem glyph_jobs{2, JobSystem::Pace::deferred}; // (the game UI's letters beyond Latin)
+    editor::GameUi game_ui(device.get(), &glyph_jobs); // the game's own UI: its font made and uploaded now, once
     state.game_ui = &game_ui;
     editor::GameMenus menus(state); // the pause, saves and settings menus, on the game UI
     // (Made once: asked before each bound key's command, see key_binds.handle_input below.)
-    const std::function<bool()> keys_may_run = [&play, &menus, &photo, &state] { return play.playing() && !menus.paused() && !photo.on() && !state.pause.holds(); };
+    const std::function<bool()> keys_may_run = [&play, &menus, &photo, &large_photo, &state] { return play.playing() && !menus.paused() && !photo.on() && !large_photo.taking() && !state.pause.holds(); };
     state.menus = &menus;
     if (!options.game.empty()) {
         menus.set_settings(kept);
@@ -1072,8 +1132,7 @@ int run(const Options& options) {
     std::vector<sim::DustPuff> dust_near;
     std::vector<render::DustPuff> dust_frame;
     std::vector<render::Occluder> occluder_frame;
-    std::vector<render::Decal> wet_decals;   // what went in the water, wet a while
-    std::vector<render::Decal> frame_decals; // the scene's and those
+    std::vector<render::Decal> wet_decals; // the marks blows left, and what went in the water, wet a while
     std::vector<render::LocalLight> frame_lights; // the scene's lamps and the effects' lights
     std::vector<render::Reflector> frame_reflectors; // the scene's mirrors and the lakes' surfaces
     std::vector<render::WaterObstacle> frame_obstacles; // what stands in the water, near the camera
@@ -1095,14 +1154,26 @@ int run(const Options& options) {
     // `scene_target`: where the scene is drawn (none: not drawn this frame, an export's frame that
     // waits); `ui_target`: where the panels are (the window). Another than the scene's (an export's
     // frame) is cleared first: the panels over nothing, the scene in the export's image alone.
+    std::vector<rhi::UiVertex> large_ui_vertices; // (scaled_ui's)
+    std::vector<rhi::UiDrawCommand> large_ui_commands;
+    // A picture larger than the window is of one moment: given up when what it shows is another's.
+    const auto still_of_it = [&] {
+        if (!large_photo.taking()) return;
+        if (const char* gone = editor::photo_subject_gone(state, large_photo.job())) large_photo.cancel(gone);
+    };
     const auto record_frame = [&](rhi::CommandList& cmd, rhi::TextureHandle scene_target, rhi::TextureHandle ui_target) {
         mark(editor::FramePhase::other);
+        // (A picture larger than the window being taken: from where it was asked for, all that comes in
+        // round the view too, whatever moves the camera since.)
+        const bool for_large = large_photo.taking() && scene_target == large_photo.target();
+        const editor::CameraHeld camera_held(state.camera, for_large ? &large_photo.job().camera : nullptr);
         // The people's trips moved on by the time simulated (stopped: everyone back where the scene has them).
         const editor::PeopleTravel::Clock travel_clock = editor::PeopleTravel::clock_of(physics);
         travel.update(state.scene, travel_clock.run, travel_clock.seconds);
         mark(editor::FramePhase::travel);
         // The one followed keeps the camera by it, where it is this frame (follow_person; play ends it).
-        editor::follow_person_camera(state);
+        // (Not in a larger picture: it keeps the view it was asked from.)
+        if (!for_large) editor::follow_person_camera(state);
         // What the people hear of the noises made (a share of the people a frame while any spreads),
         // and who sees the player (at the camera: its eyes while playing).
         // (A screenshot's frame does not look or listen again.)
@@ -1136,7 +1207,7 @@ int run(const Options& options) {
         // game's loading screen (nothing is played), round a view that jumped (view_jump.h), and
         // while an export's frame waits for the world or settles (no one watches those frames).
         const bool loading =
-            (state.menus != nullptr && state.menus->loading().on) || view_jump.on() || cutscene_export.settled_last_frame();
+            (state.menus != nullptr && state.menus->loading().on) || view_jump.on() || cutscene_export.settled_last_frame() || large_photo.taking();
         {
             const u32 most = loading ? editor::TerrainMeshes::k_loading_per_frame : editor::TerrainMeshes::k_per_frame;
             terrain_meshes.set_budgets(loading, most);
@@ -1249,10 +1320,11 @@ int run(const Options& options) {
         // very frame, the exported one too.
         if (cutscenes.drives_camera()) {
             cutscenes.aim(state.scene);
-            cutscenes.apply_camera(state.camera);
+            if (!for_large) cutscenes.apply_camera(state.camera);
         }
         // Photo mode: this frame is drawn from its view; the game's camera is the player's again after.
-        const editor::PhotoView photo_view(photo, state.camera);
+        const editor::PhotoMode& shown_photo = for_large ? large_photo.job().mode : photo;
+        const editor::PhotoView photo_view(shown_photo, state.camera);
         const std::vector<world::EntityId> grown_ids = growth.take_moved();
         moved.insert(moved.end(), grown_ids.begin(), grown_ids.end());
         const std::vector<world::CellCoord> tree_redraw = physics.take_tree_redraw();
@@ -1266,13 +1338,14 @@ int run(const Options& options) {
         mark(editor::FramePhase::scene);
         render::FrameInput input;
         input.view = editor::to_view(state.camera);
-        input.view.orientation = photo.tilted(input.view.orientation); // (photo mode's tilt: the picture's alone)
+        input.view.orientation = shown_photo.tilted(input.view.orientation); // (photo mode's tilt: the picture's alone)
         // The sun (or at night the moon) where the clock puts it.
         const editor::ClockLight lit = editor::clock_light(state.scene.lighting, time_of_day.shown());
         input.lighting = editor::weather_lighting(lit.lighting, weather.shown(), lit.daylight,
             editor::snow_in_view(weather.ground().snow_cover, weather_cover, state.render_settings.wet_surfaces));
         input.sky = editor::weather_sky(lit.lighting, weather.shown(), weather.cloud_offset(), weather.ground(),
                                         weather.time());
+        editor::weather_sky_zones(input.sky, weather, input.view.position);
         const float lightning = editor::weather_storms(
             input.sky, weather.shown(), weather.storm_offset(), input.view.position, weather.time(),
             [&state](double x, double z) {
@@ -1307,16 +1380,16 @@ int run(const Options& options) {
         state.shot_focus = cutscenes.drives_camera() ? cutscenes.camera_pose().focus : 0.0f;
         if (state.shot_focus > 0.0f) editor::lay_shot_focus(input.settings, cutscenes.camera_pose());
         // Photo mode's own depth of field, as a shot's.
-        if (photo.on() && photo.shot().focus > 0.0f) {
+        if (shown_photo.on() && shown_photo.shot().focus > 0.0f) {
             world::CameraPose focused;
-            focused.focus = photo.shot().focus;
-            focused.focus_blur = photo.shot().focus_blur;
+            focused.focus = shown_photo.shot().focus;
+            focused.focus_blur = shown_photo.shot().focus_blur;
             editor::lay_shot_focus(input.settings, focused);
         }
         if (cutscene_export.taking_frames()) input.settings.supersampling = cutscene_export.job().supersampling; // (export_cutscene's)
         // The player's colour-blind filter: over the game as it is played, not over the editor's own
         // view, a photo taken or a cutscene's exported frames (pictures others will look at).
-        if ((state.game_mode || play.playing()) && !state.picture_only && !cutscene_export.taking_frames())
+        if ((state.game_mode || play.playing()) && !state.picture_only && !for_large && !cutscene_export.taking_frames())
             editor::GameMenus::lay_colour_filter(input.settings, menus.settings());
         // The player's graphics level (Auto: picked for this PC as the program started): a game's frames
         // and its photos; in the editor's play only a level picked by hand; never an exported cutscene's.
@@ -1376,12 +1449,13 @@ int run(const Options& options) {
         }
         input.decals = scene_frame.decals;
         wet_decals.clear();
-        physics.wet().decals(physics.world(), wet_decals);
-        if (!wet_decals.empty()) { // (after the scene's: wet over a stain)
-            frame_decals.assign(scene_frame.decals.begin(), scene_frame.decals.end());
-            frame_decals.insert(frame_decals.end(), wet_decals.begin(), wet_decals.end());
-            input.decals = frame_decals;
+        if (physics.marks().size() > 0) {
+            const float pixel = 2.0f * std::tan(0.5f * degrees_to_radians(state.camera.vertical_fov_degrees)) / static_cast<float>(std::max(view_height, 1u));
+            physics.marks().decals(state.scene, physics.bodies(), state.camera.position, pixel, wet_decals);
         }
+        fire.decals(state, 2.0f * std::tan(0.5f * degrees_to_radians(state.camera.vertical_fov_degrees)) / static_cast<float>(std::max(view_height, 1u)), wet_decals);
+        physics.wet().decals(physics.world(), wet_decals);
+        input.decals_over = wet_decals; // (after the scene's: wet over a stain)
         input.lights = scene_frame.lights;
         input.reflectors = scene_frame.reflectors;
         if (!effects.lights().empty() || !pulses.pulsing().empty()) { // (a fire's glow: last update's, as its particles)
@@ -1569,8 +1643,12 @@ int run(const Options& options) {
         input.delta_seconds = in_screenshot ? 0.0f : render_seconds; // (a screenshot's frame does not ease it again)
         // (An export's frame eases the exposure over one frame of its own: the same whatever the real frames.)
         if (cutscene_export.capturing() && !in_screenshot) input.delta_seconds = cutscene_export.frame_seconds();
+        if (for_large) input.picture_scale = static_cast<float>(large_photo.job().scale);
         if (drawn) renderer->render(cmd, scene_target, input);
-        if (scene_target != ui_target) {
+        if (for_large && drawn) {
+            // (The window shows it meanwhile, averaged down.)
+            renderer->show_picture(cmd, scene_target, ui_target, state.render_settings.hdr_paper_white_nits);
+        } else if (scene_target != ui_target) {
             rhi::RenderPassDesc clear;
             clear.colors[0] = {ui_target, rhi::LoadOp::clear, rhi::Color{0.02f, 0.02f, 0.025f, 1.0f}};
             cmd.begin_render_pass(clear);
@@ -1582,10 +1660,12 @@ int run(const Options& options) {
                 phase_ms[static_cast<usize>(editor::FramePhase::count) + i] += renderer->last_cpu_ms()[i];
             }
         }
-        state.scene_stats = renderer->last_stats();
+        // (A screenshot in the middle of a larger picture says nothing of what that still waits for.)
+        if (!in_screenshot || !large_photo.taking()) state.scene_stats = renderer->last_stats();
         cmd.begin_timing("UI");
         thumbnails.upload();   // pictures finished on its worker, a few a frame
         ui->upload_textures(); // the font's new glyphs, before they are drawn
+        game_ui.upload();      // and the game's
         ui_lists.clear();
         // (Photo mode may hide the game's UI; a picture being taken leaves the editor's panels out.)
         if (game_ui.shown() && !(photo.on() && photo.shot().hide_ui) && !(state.picture_only && !state.picture_ui)) {
@@ -1597,8 +1677,14 @@ int run(const Options& options) {
         if (!state.picture_only) {
             for (const rhi::UiDrawList& l : ui->frame().lists) ui_lists.push_back(l);
         }
+        if (for_large && drawn && large_photo.keeps() && large_photo.job().ui && game_ui.shown()) {
+            // (The game's UI in the picture, asked for: as large in it as on the screen.)
+            const rhi::UiDrawList hud = editor::scaled_ui(game_ui.list(), static_cast<float>(large_photo.job().scale), large_ui_vertices, large_ui_commands);
+            cmd.draw_ui(scene_target, rhi::UiFrame{{&hud, 1}, state.render_settings.hdr_paper_white_nits});
+        }
         cmd.draw_ui(ui_target, rhi::UiFrame{ui_lists, state.render_settings.hdr_paper_white_nits});
         ui->after_draw(cmd);
+        game_ui.after_draw(cmd);
         thumbnails.after_draw(cmd);
         cmd.end_timing();
         mark(editor::FramePhase::ui_draw);
@@ -1673,7 +1759,15 @@ int run(const Options& options) {
     double cpu_mark = thread_cpu_ms(); // (on Windows its first call calibrates: 5 ms)
     phase_mark = clock::now();         // setup is no frame's
     last_frame = phase_mark;
-    while (window->poll_events() && !state.quit_requested) {
+    // The window's X with work not saved: the panels ask first (never where nobody could answer).
+    const auto going_on = [&] {
+        if (window->poll_events()) return true;
+        if (nobody_to_ask || state.game_mode || !panels.ask_to_close()) return false;
+        window->forget_close_request();
+        if (window->minimized()) window->request_restore();
+        return true;
+    };
+    while (going_on() && !state.quit_requested) {
         mark(editor::FramePhase::events);
         const bool window_handled = window->take_handled();
         if (mcp_reader != nullptr) {
@@ -1691,6 +1785,10 @@ int run(const Options& options) {
         }
         mark(editor::FramePhase::mcp);
         auto input = window->take_input_events();
+        if (!start_input.empty()) {
+            input.insert(input.begin(), start_input.begin(), start_input.end());
+            start_input.clear();
+        }
         // The gamepad's buttons among them, as keys (in a menu its left stick is the d-pad too, but
         // not while the Controls page waits for a key to bind).
         // The editor's own panels and tools are not the pad's: its buttons count in play and in a game.
@@ -1732,8 +1830,20 @@ int run(const Options& options) {
                 (void)commands.execute("show_assets", ai::Json::object(), {});
             }
         }
+        // A picture larger than the window: its pixels to the writer once the GPU is done with them; given
+        // up when another scene is opened under it.
+        still_of_it();
+        if (large_photo.poll(photo_writer)) {
+            photo.taken();
+            game_ui.toast("{#photo.saved}", 2.0);
+            large_photo_said = false;
+        } else if (large_photo.running()) {
+            large_photo_said = true;
+        } else if (std::exchange(large_photo_said, false)) {
+            game_ui.toast("{#photo.failed}", 4.0);
+        }
         // A picture asked for by key in photo mode last frame: taken here, between frames.
-        if (photo.take_waiting()) {
+        if (photo.take_waiting() && !large_photo.running()) {
             const ai::CommandResult took = commands.execute("take_photo", {{"preview", false}}, {});
             if (!took.ok) {
                 log_warning("editor", "take_photo: " + took.error);
@@ -1749,7 +1859,7 @@ int run(const Options& options) {
             minimised && editor::unseen_frames_wanted(
                              {window->pixel_width() != 0 && window->pixel_height() != 0, mcp_reader != nullptr,
                               std::chrono::duration<double>(clock::now() - mcp_spoke).count(), chat.busy(),
-                              cutscene_export.running(), options.max_frames != 0});
+                              cutscene_export.running() || large_photo.running(), options.max_frames != 0});
         if (minimised && !unseen_wanted) {
             window->wait_events(100);
             chat.update(); // (Claude's work goes on behind a minimised window)
@@ -1823,7 +1933,7 @@ int run(const Options& options) {
             }
         }
         const float script_delta = !state.pause.on ? delta : state.pause.holds() ? 0.0f : editor::GamePause::k_step_seconds;
-        scripts.update(menus.paused() || photo.on() ? 0.0f : script_delta); // (a menu over play, photo mode: scripts stand still too)
+        scripts.update(menus.paused() || photo.on() || large_photo.taking() ? 0.0f : script_delta); // (a menu over play, photo mode: scripts stand still too)
         chat.update(); // (a command Claude asked for, if one waits)
         state.chat_stamp = chat.stamp();
         state.chat_busy = chat.busy();
@@ -1895,10 +2005,21 @@ int run(const Options& options) {
                 photo.end();
             } else {
                 photo_took = true;
+                const editor::PhotoShot was = photo.shot();
                 const editor::PhotoMode::Asked asked = photo.handle_input(*play_input, menus.settings().keys, state.scene.key_binds);
-                photo.update(delta, menus.settings().look_sensitivity);
-                photo.fly_by_sticks(pad_now.left_x, pad_now.left_y, pad_now.right_x, menus.settings().invert_stick_y ? -pad_now.right_y : pad_now.right_y,
-                                    pad_now.right_trigger - pad_now.left_trigger, delta, menus.settings().stick_sensitivity);
+                if (large_photo.taking()) {
+                    // (Held where it is while a large picture is taken; leaving gives that up.)
+                    photo.update(0.0f, menus.settings().look_sensitivity);
+                    photo.set_shot(was);
+                    photo.forget_take();
+                    if (asked.leave) large_photo.cancel("left before it was done");
+                } else {
+                    photo.update(delta, menus.settings().look_sensitivity);
+                    photo.fly_by_sticks(pad_now.left_x, pad_now.left_y, pad_now.right_x,
+                                        menus.settings().invert_stick_y ? -pad_now.right_y : pad_now.right_y,
+                                        pad_now.right_trigger - pad_now.left_trigger, delta, menus.settings().stick_sensitivity);
+                    if (asked.sized) editor::say_photo_size(state);
+                }
                 if (asked.leave) photo.end();
             }
         }
@@ -1906,8 +2027,8 @@ int run(const Options& options) {
         const bool menu_took =
             menus.update(photo_took ? no_input : (panels_free ? menu_input : *play_input), pixels_per_point) || photo_took;
         // While a menu is open over play, or photo mode is on, the game stands still.
-        float game_delta = photo.on() ? 0.0f : static_cast<float>(menus.game_seconds(delta));
-        if (!menus.paused() && !photo.on()) game_delta = state.pause.take(game_delta); // paused from the toolbar: still, or a step's 1/60 s
+        float game_delta = photo.on() || large_photo.taking() ? 0.0f : static_cast<float>(menus.game_seconds(delta));
+        if (!menus.paused() && !photo.on() && !large_photo.taking()) game_delta = state.pause.take(game_delta); // paused from the toolbar: still, or a step's 1/60 s
         if (photo_took) play.release_keys(); // (nothing the player held moves them when it ends)
         if (!play.playing()) key_binds.drop_waiting();
         if (play.playing() && export_step) {
@@ -1975,9 +2096,9 @@ int run(const Options& options) {
         saves.update(state, game_delta); // a save or load's result, a load's cells a share a frame (before play)
         // (A game loaded behind the loading screen that was saved in play plays from here: held still
         // from this, its first frame, as it is by a menu over play.)
-        if (menus.paused() || photo.on()) game_delta = 0.0f;
+        if (menus.paused() || photo.on() || large_photo.taking()) game_delta = 0.0f;
         // The game stopped (a menu, photo mode, play ended): what shook the pad stops with it.
-        if (const bool held = menus.paused() || photo.on() || !play.playing(); held != game_held_before) {
+        if (const bool held = menus.paused() || photo.on() || large_photo.taking() || !play.playing(); held != game_held_before) {
             game_held_before = held;
             if (held) (void)gamepad->rumble(0.0f, 0.0f, 0.0f);
         }
@@ -2013,7 +2134,7 @@ int run(const Options& options) {
             // voxel world's bricks, cells read), and farther (the far ground's levels, the far
             // canopy): worked out once a frame, only when wanted (a walk over the tiles).
             const bool jumped = view_jump.on();
-            const bool settling = cutscene_export.settling();
+            const bool settling = cutscene_export.settling() || large_photo.taking();
             u64 near_coming = 0, far_coming = 0;
             if (jumped || settling) {
                 const editor::TerrainMeshStats ground = terrain_meshes.stats();
@@ -2035,6 +2156,10 @@ int run(const Options& options) {
                 u64 busy = near_coming + state.scene_stats.textures_changing;
                 if (state.scene_stats.gi) busy += state.scene_stats.gi_waiting;
                 cutscene_export.settle(busy);
+                // (A larger picture waits for the finer clusters it asks for too, and shadows' pages.)
+                large_photo.settle(busy + state.scene_stats.waiting + state.scene_stats.streamed_in + state.scene_stats.shadow_waiting +
+                                       (large_photo.job().ui ? game_ui.letters_to_come() : 0),
+                                   static_cast<double>(delta));
             }
             // (A player that travelled is held where it was put until the world there is in.)
             play.world_coming = screen || view_jump.on();
@@ -2043,7 +2168,7 @@ int run(const Options& options) {
         const bool playing = play.before_step(state.scene, state.camera, state.scene_generation, game_delta);
         window->set_relative_mouse(playing && !menus.paused() && !(state.pause.on && !photo.on())); // mouse look (a menu, paused: the pointer is free)
         weather.update(saves.weather() != nullptr ? *saves.weather() : state.scene.weather, game_delta, state.camera.position,
-                       state.scene_generation); // after the panels' changes (a loaded game's shown over the scene's)
+                       state.scene_generation, state.scene.weather_zones, saves.weather_zones_on(state.scene)); // after the panels' changes (a loaded game's shown over the scene's)
         // Play moves the time on, and simulating when asked to (`simulate` with `clock`).
         time_of_day.update(state.scene.clock, game_delta, state.clock_runs(playing, physics.simulating()),
                            state.scene_generation);
@@ -2108,7 +2233,16 @@ int run(const Options& options) {
         }
         cutscenes.follow(state.scene); // (a key or menu swapped the scene this frame: old events dropped)
         physics.drive_posed(state.scene, cutscenes.poses(), game_delta);
+        // (How much destruction there is goes with the graphics level, unless set by itself.)
+        if (const editor::DestructionLevel level = editor::destruction_level_for(menus.graphics_in_force(playing)); level != physics.destruction().automatic) {
+            editor::DestructionQuality q = physics.destruction();
+            q.automatic = level;
+            physics.set_destruction(q);
+        }
+        // (What hangs from ropes tied to it, held back in this frame's steps: their other ends as last drawn.)
+        physics.world().set_tethers(ropes.tethers(state.scene, physics.bodies()));
         physics.update(state.scene, scene_frame.take_for_followers(), game_delta);
+        explosives.update(state, game_delta); // fuses, and what goes off
         walkers.after_step(); // drawn where they walked
         ragdolls.after_step(); // posed by their bones (handed to the animation below)
         if (playing) play.after_step(state.camera, game_delta); // the camera at its eyes
@@ -2138,8 +2272,8 @@ int run(const Options& options) {
         cutscenes.aim(state.scene);
         cutscenes.apply_camera(state.camera);
         // Photo mode: the player's figure shown (the picture's view has left its eyes).
-        if (photo.on()) play.seen_from_outside = true;
-        if (!(menus.paused() || photo.on()) || export_frames) (void)cutscenes.run_fired(commands); // (a menu over play: events wait)
+        if (photo.on() || (large_photo.taking() && large_photo.job().mode.on())) play.seen_from_outside = true;
+        if (!(menus.paused() || photo.on() || large_photo.taking()) || export_frames) (void)cutscenes.run_fired(commands); // (a menu over play: events wait)
         // Trigger zones: what each watches found in it or not, and the commands of those that went in or
         // came out run (a menu over play: they wait; play stopped: forgotten, no exits).
         if (!play.playing()) {
@@ -2200,7 +2334,9 @@ int run(const Options& options) {
         }
         mark(editor::FramePhase::physics);
         // Animation LOD by screen size: the export's image's while it takes frames.
-        animation.set_view(editor::to_view(state.camera), export_frames ? cutscene_export.job().height : window->pixel_height());
+        animation.set_view(editor::to_view(large_photo.taking() ? large_photo.job().camera : state.camera), export_frames          ? cutscene_export.job().height
+                                                                : large_photo.taking() ? large_photo.job().height
+                                                                                       : window->pixel_height());
         // (Those posed for skin relief alone only while it runs: it needs GPU culling.)
         // (The player's graphics level as the frame lays it: Low draws no skin relief, so poses none for it.)
         {
@@ -2226,7 +2362,7 @@ int run(const Options& options) {
         {
             const auto played = play.player();
             limbs.update({state.scene, physics, animation, meshes, &growth, &walkers, &hands,
-                          played ? played->position : state.camera.position});
+                          played ? played->position : state.camera.position, game_delta});
         }
         // Those riding what hands, rides and limbs just sent (this pose's): drawn on it now, not a
         // frame behind (the player's camera too, unless a cutscene has it).
@@ -2343,6 +2479,8 @@ int run(const Options& options) {
             ropes.set_bodies(hit_targets.shapes(), state.camera.position, play.playing() ? &walker : nullptr);
         }
         {
+            const editor::RopeState::Poses* const drawn[] = {&growth.poses(), &cutscenes.poses(), &physics.poses(), &ragdolls.poses(), &walkers.poses(), &swing.poses()};
+            ropes.follow_ties(state.scene, drawn);
             const editor::RopeState::Poses* const moved[] = {&physics.poses(), &swing.poses()};
             ropes.set_movers(state.scene, moved, state.camera.position);
         }
@@ -2364,6 +2502,9 @@ int run(const Options& options) {
                 },
                 [&pw](const DVec3& p) { return editor::WeatherEffects::sheltered_in(pw, p); });
         }
+        fire.update(state, game_delta, weather.wind().velocity, weather.shown() ? editor::WeatherEffects::rain(*weather.shown()) : 0.0f);
+        smoke.update(state, game_delta, weather.wind().velocity); // (before what broke is taken)
+        break_effects.update(state, game_delta); // dust, chips and sound out of the seams that opened
         // Waterfalls' mist and spray (their own share of the births).
         water_falls.update(effects, water_meshes.met(), water_meshes.version(), state.camera.position, game_delta,
                            {river_below.running() ? std::string_view(river_below.river()) : std::string_view(),
@@ -2392,12 +2533,13 @@ int run(const Options& options) {
         mark(editor::FramePhase::effects);
         nav.update(state.scene); // tiles taken and started, searches moved on (bounded)
         mark(editor::FramePhase::nav);
+        float outside_shut = 0.0f; // how far the listener is shut in from what sounds outside
         {
             // How sheltered the listener is (editor::WeatherShelter: cover overhead, how near it
             // is, how open the sides are), by the physics' rays against what stands still; the
             // weather heard by it, and the thunder of each new strike.
             const sim::PhysicsWorld& pw = physics.world();
-            if (weather.shown()) {
+            if (weather.shown() || fire.heard().gain > 0.0f) {
                 sim::PhysicsWorld::RayFilter still;
                 still.fixed_only = true;
                 const editor::WeatherShelter::Found found = weather_shelter.update(
@@ -2407,21 +2549,26 @@ int run(const Options& options) {
                         return hit->distance;
                     },
                     state.camera.position, static_cast<double>(delta));
-                weather_cover = found.cover;
-                audio.set_weather(&*weather.shown(), weather.ground(), weather.wind().velocity, found.cover,
-                                  found.roof_near, found.open);
-                // (Asked for each frame, with no storms too: those on their way still arrive.)
-                std::array<world::StormCell, world::k_storm_cells> cells{};
-                const std::size_t n = weather.shown()->storms > 0.0f
-                                          ? world::storm_cells(*weather.shown(), state.camera.position.x,
-                                                               state.camera.position.z, weather.storm_offset(),
-                                                               weather.time(), cells)
-                                          : 0;
-                audio.thunder(std::span<const world::StormCell>(cells.data(), n), static_cast<double>(delta),
-                              found.cover, found.open);
+                outside_shut = found.cover * (1.0f - found.open);
+                weather_cover = weather.shown() ? found.cover : 0.0f;
+                if (weather.shown()) {
+                    audio.set_weather(&*weather.shown(), weather.ground(), weather.wind().velocity, found.cover,
+                                      found.roof_near, found.open);
+                    // (Asked for each frame, with no storms too: those on their way still arrive.)
+                    std::array<world::StormCell, world::k_storm_cells> cells{};
+                    const std::size_t n = weather.shown()->storms > 0.0f
+                                              ? world::storm_cells(*weather.shown(), state.camera.position.x,
+                                                                   state.camera.position.z, weather.storm_offset(),
+                                                                   weather.time(), cells)
+                                              : 0;
+                    audio.thunder(std::span<const world::StormCell>(cells.data(), n), static_cast<double>(delta),
+                                  found.cover, found.open);
+                }
             } else {
                 weather_shelter.reset();
                 weather_cover = 0.0f;
+            }
+            if (!weather.shown()) {
                 audio.set_weather(nullptr, weather.ground());
                 audio.thunder({}, static_cast<double>(delta)); // (those already on their way still arrive)
             }
@@ -2441,6 +2588,7 @@ int run(const Options& options) {
                 editor::hear_rush(heard, state.camera.position, water_wake.rush().at, water_wake.rush().loud);
             }
             audio.set_water(heard);
+            audio.set_fire(fire.heard().gain * (1.0f - 0.9f * outside_shut * fire.heard().outside), fire.heard().direction, fire.heard().spread);
         }
         // The scene's sound emitters (heard through walls) and the reverb zone the camera is in.
         if (!play.playing()) audio.clear_emitter_overrides(); // (a game's play_sound_emitter lasts its play)
@@ -2453,6 +2601,8 @@ int run(const Options& options) {
         mark(editor::FramePhase::audio);
         // The game's text in the player's language (made again only when the languages or the pick change).
         translations.update(state.scene, state.scene_generation, menus.settings().language, game_ui.values);
+        game_ui.follow_fonts(state.scene, state.scene_generation);
+        game_ui.follow_language(translations, state.scene);
         // The game's UI from this frame's camera (the player's eyes, in play): markers meet the scene drawn.
         game_ui.update(state, delta, static_cast<float>(window->pixel_width()),
                        static_cast<float>(window->pixel_height())); // (counted with the panels)
@@ -2543,9 +2693,16 @@ int run(const Options& options) {
         // A pre-roll or settle frame is drawn there too, not captured (what the renderer streams and
         // steps goes on).
         const bool export_frame = cutscene_export.capturing();
+        still_of_it(); // (what this very frame's keys, panels and commands did too)
         const bool export_drawn = export_frame || cutscene_export.drawn_not_captured();
         const rhi::TextureHandle window_image = unseen ? unseen_image : swap_chain->current_texture();
-        record_frame(*cmd, export_drawn ? export_image.target() : export_step ? rhi::TextureHandle{} : window_image, window_image);
+        record_frame(*cmd,
+                     export_drawn             ? export_image.target()
+                     : export_step            ? rhi::TextureHandle{}
+                     : large_photo.taking() ? large_photo.target()
+                                              : window_image,
+                     window_image);
+        large_photo.drawn(*cmd);
         if (export_frame) {
             // (Its copy into a readback buffer recorded in this frame; read on a later one, handed to a worker.)
             export_image.list = cmd;
@@ -2567,7 +2724,7 @@ int run(const Options& options) {
             const u32 a_frame = world_streaming.settings.entities_per_frame;
             const u32 at_once = world_streaming.settings.reads_in_flight;
             const u32 readers = world_streaming.settings.more_readers;
-            if ((state.menus != nullptr && state.menus->loading().on) || view_jump.on() || cutscene_export.settled_last_frame()) {
+            if ((state.menus != nullptr && state.menus->loading().on) || view_jump.on() || cutscene_export.settled_last_frame() || large_photo.taking()) {
                 world_streaming.settings.entities_per_frame = std::max(a_frame, editor::k_loading_entities_per_frame);
                 world_streaming.settings.reads_in_flight = std::max(at_once, editor::k_loading_reads_in_flight);
                 world_streaming.settings.more_readers = std::max(readers, editor::MoreWorkers::for_loading());
@@ -2575,13 +2732,21 @@ int run(const Options& options) {
             // (What play moved stays, wherever the camera goes: the outside goes on while you are deep in a dungeon.)
             if (world_streaming.unloads_next()) {
                 const editor::LiveSource live[] = {{&physics.poses(), false}, {&walkers.poses(), true}, {&ragdolls.poses(), true}};
-                editor::live_cells(state.scene, live, &physics.piece_poses(), live_cells_now);
+                editor::live_cells(state.scene, live, &physics.piece_poses(), live_cells_now,
+                                   [&physics](world::EntityId id) { return physics.as_kept(id); });
+                live_places.clear();
+                for (const editor::Explosives::Charge& c : explosives.charges()) live_places.push_back({c.on, c.at});
+                for (const editor::FireState::Spot& s : fire.spots()) {
+                    if (s.lit) live_places.push_back({s.entity, s.at});
+                }
+                editor::hold_places(state.scene, live_places, live_cells_now);
                 world_streaming.set_held(live_cells_now);
             }
             // (What has grown is seen from as far as its size now takes it.)
             world_streaming.set_seen_more(
                 growth.seen_more(state.scene, world_streaming.seen_from, editor::k_seen_far_least, world::k_max_seen_far));
-            world_streaming.update(state.scene, state.scene_generation, state.camera.position, scene_frame);
+            world_streaming.update(state.scene, state.scene_generation,
+                                   large_photo.taking() ? large_photo.job().camera.position : state.camera.position, scene_frame);
             world_streaming.settings.entities_per_frame = a_frame;
             world_streaming.settings.reads_in_flight = at_once;
             world_streaming.settings.more_readers = readers;
@@ -2615,7 +2780,11 @@ int run(const Options& options) {
     }
 
     menus.store(); // (a game: its settings as they are now, the window's size with them)
+    // Gone from the screen as it is closed. (A driver that has just compiled every shader, as on a
+    // first start, held the device's end up for 23 s, the window standing there answering nothing.)
+    window->hide();
     device->wait_idle();
+    large_photo.finish(photo_writer); // (one drawn already is kept)
     if (unseen_image.valid()) device->destroy(unseen_image);
     log_info("editor", "rendered " + std::to_string(device->frames_completed()) + " frames");
     const u32 validation_errors = device->validation_errors();

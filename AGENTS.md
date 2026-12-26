@@ -33,6 +33,8 @@ speed in open worlds, take speed.
 7. **Everything the editor can do is a command** (from N0 part 3): a named,
    typed, undoable action that people and the AI both use. Never add an editor
    feature that only works by clicking.
+   The reverse too: whatever people may want to change is in the editor, at
+   the place docs/editor-map.md gives it.
 8. **Data is text.** Scenes, cells, materials, scatter graphs and settings are
    saved as readable, diffable text with stable IDs. Only cooked binary data
    (meshes, textures) is binary.

@@ -802,6 +802,10 @@ SnowHaze snow_haze(const Weather& w, float snow_cover) {
     SnowHaze h;
     h.density = falling_snow + rain_haze + blown;
     h.blown = lifted;
+    h.snow = falling_snow;
+    h.rain = rain_haze;
+    h.drift = blown;
+    h.drift_falloff = blown_falloff;
     // (Keeping the depth straight up: harmonic, not a density-weighted rate.)
     h.falloff = h.density > 0.0f
                     ? h.density / (falling_snow / fall_falloff + rain_haze / rain_falloff + blown / blown_falloff)

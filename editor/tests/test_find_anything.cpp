@@ -27,6 +27,9 @@ struct Editor {
         register_viewport_commands(commands, state);
         register_asset_commands(commands, state);
         register_find_commands(commands, state);
+        register_trigger_commands(commands, state);
+        register_checkpoint_commands(commands, state);
+        register_placed_commands(commands, state);
     }
     ai::CommandResult run(const std::string& name, const Json& args = Json::object()) { return commands.execute(name, args, {}); }
     // As the box does when one is chosen: the best hit's steps run.
@@ -200,10 +203,21 @@ GIANT_TEST("find anything commands: things, assets, panels, the Add menu and com
         GIANT_CHECK(e.choose("add cube") == "Add Cube" && e.state.scene.entities().size() == before + 1);
         GIANT_CHECK(e.state.selected == e.state.scene.entities().back().id);
 
-        // A command needing nothing runs; one needing arguments opens the Commands panel.
+        // Zones, sounds and places too: made there, then picked.
+        GIANT_CHECK(e.choose("add checkpoint") == "Add Checkpoint" && e.state.scene.triggers.size() == 1);
+        GIANT_CHECK(e.state.placed_pick && e.state.placed_pick->name == "Checkpoint 1");
+        GIANT_CHECK(e.choose("checkpoint 1") == "Checkpoint 1");
+        TestAction test;
+        test.name = "Drop it all";
+        test.command = "list_panels";
+        test.needs_run = true;
+        GIANT_CHECK(e.state.tests.add(test) && e.choose("test drop it all").starts_with("refused")); // (not running: said)
+
+        // A command needing nothing runs; one needing arguments opens its form in the Commands panel.
         r = e.run("find_anything", {{"text", "command select_entity"}});
         GIANT_CHECK(r.ok && r.value["hits"][0]["kind"] == "Command" && r.value["hits"][0]["label"] == "select_entity" &&
-                    r.value["hits"][0]["steps"][0]["command"] == "show_panel");
+                    r.value["hits"][0]["steps"][0]["command"] == "show_command" &&
+                    r.value["hits"][0]["steps"][0]["args"]["name"] == "select_entity");
         r = e.run("find_anything", {{"text", "list_panels"}});
         GIANT_CHECK(r.ok && r.value["hits"][0]["label"] == "list_panels" && r.value["hits"][0]["steps"][0]["command"] == "list_panels");
         r = e.run("find_anything", {{"text", "qqqqzzzz"}});

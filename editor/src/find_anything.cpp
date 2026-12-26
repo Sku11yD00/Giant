@@ -202,7 +202,76 @@ void add_default_find_sources(std::vector<FindSource>& sources, ai::CommandRegis
                                         args["position"] = "{ahead}";
                                         return FindHit{"", "Add " + p.name, p.group, {{"create_entity", args}, {"select_entity", {{"id", "{id}"}}}}, 0};
                                     }});
-    // Commands: run when they need nothing; else the Commands panel, where they are listed.
+    // Zones, sounds, places and the like (placed_things.h): those there, picked and looked at.
+    const auto placed_at = [&state](usize i) -> std::pair<const PlacedKind*, usize> {
+        for (const PlacedKind& k : state.placed.kinds()) {
+            const usize n = k.listed ? k.count() : 0;
+            if (i < n) return {&k, i};
+            i -= n;
+        }
+        return {nullptr, 0};
+    };
+    (void)add_find_source(sources, {"Placed", 28, [&state, &registry] { return (state.scene.identity() * 0x9E3779B97F4A7C15ull) ^ registry.changes(); },
+                                    [&state] { return state.placed.total(); },
+                                    [placed_at](usize i) {
+                                        const auto [k, at] = placed_at(i);
+                                        return k != nullptr ? k->row(at).name : std::string_view();
+                                    },
+                                    [placed_at](usize i) {
+                                        const auto [k, at] = placed_at(i);
+                                        if (k == nullptr) return FindHit{};
+                                        const PlacedRow row = k->row(at);
+                                        const ai::Json which{{"kind", k->kind}, {"name", row.name}};
+                                        FindHit h{"", std::string(row.name), k->title + " in the scene", {{"select_placed", which}}, 0};
+                                        if (row.at) h.steps.push_back({"focus_placed", which});
+                                        return h;
+                                    }});
+    // New ones, on the ground ahead of the camera, then picked (a kind that starts a tool of its own is in + Add only).
+    using New = std::pair<const PlacedKind*, const PlacedKind::Ready*>;
+    const auto new_at = [&state](usize i) -> New {
+        for (const PlacedKind& k : state.placed.kinds()) {
+            if (!k.listed || !k.fresh || k.start) continue;
+            if (i == 0) return {&k, nullptr};
+            if (--i < k.ready.size()) return {&k, &k.ready[i]};
+            i -= k.ready.size();
+        }
+        return {nullptr, nullptr};
+    };
+    const auto new_count = [&state] {
+        usize n = 0;
+        for (const PlacedKind& k : state.placed.kinds()) n += k.listed && k.fresh && !k.start ? 1 + k.ready.size() : 0;
+        return n;
+    };
+    (void)add_find_source(sources, {"Add thing", 49, [new_count] { return static_cast<u64>(new_count()); }, new_count,
+                                    [new_at](usize i) {
+                                        const auto [k, ready] = new_at(i);
+                                        return k == nullptr ? std::string_view() : std::string_view(ready != nullptr ? ready->title : k->title);
+                                    },
+                                    [&state, new_at](usize i) {
+                                        const auto [k, ready] = new_at(i);
+                                        if (k == nullptr) return FindHit{};
+                                        DVec3 at = ahead_of_camera(state.camera, 6.0);
+                                        if (const auto ground = state.scene.terrain.height_at(at.x, at.z); ground && std::abs(*ground - at.y) < 30.0) at.y = *ground;
+                                        const std::optional<PlacedCommand> make = PlacedThings::make_new(*k, at, ready);
+                                        const std::string no = k->refuses ? k->refuses() : std::string();
+                                        FindHit h{"", "Add " + (ready != nullptr ? ready->title : k->title), no.empty() ? k->group : no, {}, 0};
+                                        if (make && no.empty()) {
+                                            h.steps = {{make->command, make->args}, {"select_placed", {{"kind", k->kind}, {"name", make->args.value(k->name_field, std::string())}}}};
+                                        }
+                                        return h;
+                                    }});
+    // What the toolbar's Test menu tries.
+    (void)add_find_source(sources, {"Test", 58, [&state] { return static_cast<u64>(state.tests.actions().size()); },
+                                    [&state] { return state.tests.actions().size(); },
+                                    [&state](usize i) { return std::string_view(state.tests.actions()[i].name); },
+                                    [&state](usize i) {
+                                        const TestAction& a = state.tests.actions()[i];
+                                        const std::string why = TestActions::refusal(a, state);
+                                        FindHit h{"", a.name, why.empty() ? a.about : why, {}, 0};
+                                        if (why.empty()) h.steps = {{a.command, TestActions::args_for(a, state)}};
+                                        return h;
+                                    }});
+    // Commands: run when they need nothing; else their form in the Commands panel.
     (void)add_find_source(sources, {"Command", 20, [&registry] { return static_cast<u64>(registry.commands().size()); },
                                     [&registry] { return registry.commands().size(); },
                                     [&registry](usize i) { return std::string_view(registry.commands()[i].name); },
@@ -212,8 +281,8 @@ void add_default_find_sources(std::vector<FindSource>& sources, ai::CommandRegis
                                         h.label = c.name;
                                         h.detail = first_sentence(c.description);
                                         if (needs_arguments(c)) {
-                                            h.detail = "(needs arguments: opens the Commands panel) " + h.detail;
-                                            h.steps = {{"show_panel", {{"name", "Commands"}}}};
+                                            h.detail = "(opens its form) " + h.detail;
+                                            h.steps = {{"show_command", {{"name", c.name}}}};
                                         } else {
                                             h.steps = {{c.name, ai::Json::object()}};
                                         }
@@ -230,6 +299,10 @@ bool run_find_hit(const FindHit& hit, ai::CommandRegistry& registry, EditorState
     const DVec3 at = ahead_of_camera(state.camera, 5.0);
     const ai::Json ahead = {at.x, at.y, at.z};
     ai::Json id;
+    if (hit.steps.empty()) { // (it cannot be done now: its line says why)
+        if (why != nullptr) *why = hit.detail;
+        return false;
+    }
     for (const FindStep& step : hit.steps) {
         const ai::CommandResult r = registry.execute(step.command, fill_in(step.args, ahead, id), {});
         if (!r.ok) {
@@ -291,7 +364,7 @@ void FindAnything::begin(const std::vector<FindSource>& sources) {
         m_versions.push_back(sources[s].version());
         counts.push_back(sources[s].count());
         m_order.push_back(s);
-        // A word naming a source's kind ("add cube", "panel log") is that source's: its items need not match it,
+        // A word naming a source's kind, or the first word of it ("add cube", "panel log"), is that source's: its items need not match it,
         // and they come first.
         std::string rest;
         bool named = false;
@@ -299,7 +372,7 @@ void FindAnything::begin(const std::vector<FindSource>& sources) {
         while (at < m_query.size()) {
             const usize end = std::min(m_query.find(' ', at), m_query.size());
             const std::string word = m_query.substr(at, end - at);
-            if (!word.empty() && ascii_lower(word) == ascii_lower(sources[s].kind)) {
+            if (!word.empty() && ascii_lower(word) == ascii_lower(sources[s].kind.substr(0, sources[s].kind.find(' ')))) {
                 named = true;
             } else if (!word.empty()) {
                 rest += (rest.empty() ? "" : " ") + word;
