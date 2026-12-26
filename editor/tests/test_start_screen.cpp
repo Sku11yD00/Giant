@@ -24,6 +24,7 @@ struct Screen {
     std::unique_ptr<rhi::Device> device;
 
     Screen() {
+        SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy"); // (a build machine has no screen)
         platform::WindowDesc desc;
         desc.hidden = true;
         desc.width = 800;
