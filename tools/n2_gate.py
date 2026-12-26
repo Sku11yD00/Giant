@@ -182,7 +182,8 @@ def light_cost(editor, at, rounds=3):
             return None, None, settled
         parts = {name: on[name] for name in LIGHT_PASSES}
         parts["reflections in shading"] = on["shading"] - no_reflections["shading"]
-        parts["gi, AO and contact in shading"] = no_reflections["shading"] - off["shading"]
+        parts["gi, AO and contact in shading"] = (no_reflections["shading"] - off["shading"] +
+                                                  on.get("far field", 0.0) - off.get("far field", 0.0))
         totals.append((sum(parts.values()), parts))
     totals.sort(key=lambda t: t[0])
     total, parts = totals[len(totals) // 2]

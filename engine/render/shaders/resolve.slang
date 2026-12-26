@@ -12,7 +12,8 @@
 //
 // The far field: pixels past RenderSettings::far_field_distance (with
 // nothing drawn, or a mesh drawn farther) march the voxel world from there
-// and light the voxel they meet the same way.
+// and light the voxel they meet the same way, in a pass of their own
+// before this one (cs_far), which gives its light where it stands in front.
 //
 // Sun shadows: virtual shadow pages (shadow_pages.slang), for meshes and
 // far voxels alike.
@@ -2087,8 +2088,6 @@ float3 shadow_seen_from_pass(Extras extras, uint2 pixel) {
     return float3(f16tof32(got.x), f16tof32(got.x >> 16u), f16tof32(got.y));
 }
 
-// `spread`: skin's diffuse light goes to Shaded::subsurface (for
-// subsurface.slang to spread) instead of radiance.
 // The far field: past far_start the meshes are left out (the CPU drops instances wholly beyond it) and
 // the voxel world stands in, in front of whatever mesh is drawn there (lit views only). In a pass of its
 // own (cs_far): with it in shading, which shades a surface already, that was a fifth larger.
@@ -2220,9 +2219,8 @@ static bool g_glass_pass = false;
 // Whether the far field's voxels (cs_far's `far`) stand in front of a surface of this pixel: always when
 // it is the one marched to (a below 0: the pixel's own was); with multisampling the march went to the
 // pixel's furthest.
-bool far_covers(Extras extras, float4 far, bool hit, Hit s, float3 dir, bool own) {
-    const float mesh_t = hit ? length(s.world) : 3.0e38;
-    if (far.a == 0.0 || !(mesh_t > extras.far_start)) {
+bool far_covers(Extras extras, float4 far, bool hit, Hit s, float mesh_t, float3 dir, bool own) {
+    if (far.a == 0.0) {
         return false;
     }
     if (!hit || (far.a < 0.0 && own && !g_glass_pass)) {
@@ -2230,10 +2228,31 @@ bool far_covers(Extras extras, float4 far, bool hit, Hit s, float3 dir, bool own
     }
     // (Kept as a half, a two thousandth off: a little room for it.)
     const float t = abs(far.a);
+    if (t * (1.0 - 1.0 / 1024.0) > mesh_t) {
+        return false;
+    }
     const float4 skip = far_skip(extras, s);
-    return t * (1.0 - 1.0 / 1024.0) <= mesh_t && !(skip.w > 0.0 && length(dir * t - skip.xyz) < skip.w - t / 1024.0);
+    if (!(skip.w >= 0.0)) {
+        return true;
+    }
+    // (Its own voxels reach over its sphere, as the march has it: 2 of them from where the ray comes into
+    // one, up to another 2 to where it meets what is in it. Theirs: the finest level's that holds the place.)
+    const float3 at = dir * t;
+    float voxel = 0.0;
+    ByteAddressBuffer levels = read_buffer(extras.voxel_levels);
+    [loop] for (uint i = 0u; i < min(extras.voxel_level_count, k_max_levels); ++i) {
+        const Level l = load_level(levels, extras.voxel_levels_offset, i);
+        const float3 b = (at - l.origin) / l.brick_size;
+        voxel = l.brick_size / 8.0;
+        if (all(b >= 0.0) && all(b < float(extras.voxel_bricks_per_axis))) {
+            break;
+        }
+    }
+    return length(at - skip.xyz) >= skip.w + 4.0 * voxel;
 }
 
+// `spread`: skin's diffuse light goes to Shaded::subsurface (for
+// subsurface.slang to spread) instead of radiance.
 // What one surface in a pixel shows: `vis` its triangle (x 0: nothing
 // drawn) and `s` what surface_at made of it, seen along `position` (the
 // pixel's middle, or one of its samples). `own`: the pixel's own surface
@@ -2272,9 +2291,12 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     w.lamps_on = extras.gi_on != 0u ? extras.gi_lamps_on : 0u;
     // (The far field's voxels, where they stand in front: far_light.)
     if (lit_path && extras.far_on != 0) {
-        const float4 far = read_texture(extras.far_light).Load(int3(int2(pixel), 0));
-        if (far_covers(extras, far, hit, s, view_dir, own)) {
-            return lit_output(far.rgb);
+        const float mesh_t = hit ? length(s.world) : 3.0e38;
+        if (mesh_t > extras.far_start) {
+            const float4 far = read_texture(extras.far_light).Load(int3(int2(pixel), 0));
+            if (far_covers(extras, far, hit, s, mesh_t, view_dir, own)) {
+                return lit_output(far.rgb);
+            }
         }
     }
     if (!hit) {

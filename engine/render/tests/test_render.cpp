@@ -3598,7 +3598,12 @@ GIANT_TEST("render: d3d12 a far wood, met from above, through its side or from i
     // A post close by, before the wood (multisampled: at its edges the pixel's own surface or another of
     // its is the far field's, whose light comes from one march a pixel): nowhere lighter or darker than
     // the picture without multisampling is right around, so no hole and no ring along the post.
-    std::vector<Instance> post(1);
+    // (With it a bar across where the far field begins, so drawn, and in the voxels too: they do not cover it.)
+    std::vector<Instance> post(2);
+    post[1].mesh = renderer->builtin(BuiltinMesh::cube);
+    post[1].position = DVec3{32.6, 6.2, 7.7};
+    post[1].rotation = quat_from_axis_angle({0.0f, 0.0f, 1.0f}, 0.4f);
+    post[1].scale = {1.0f, 0.3f, 0.1f};
     post[0].mesh = renderer->builtin(BuiltinMesh::cube);
     post[0].position = DVec3{32.05, 6.4, 14.0};
     post[0].rotation = quat_from_axis_angle({0.0f, 0.0f, 1.0f}, 0.3f);
@@ -3607,7 +3612,10 @@ GIANT_TEST("render: d3d12 a far wood, met from above, through its side or from i
     materials[0].base_color = {0.7f, 0.1f, 0.1f};
     frame.instances = post;
     frame.materials = materials;
+    draw(2);
+    for (int i = 0; i < 40 && renderer->last_stats().voxel_pending > 0; ++i) draw(2);
     const auto single = draw(4);
+    GIANT_CHECK(renderer->last_stats().far_culled == 0);
     frame.settings.multisampling = true;
     for (const bool edges : {true, false}) { // (the others shaded in the edge pass, then in shading itself)
         frame.settings.edge_pass = edges;
@@ -3631,8 +3639,38 @@ GIANT_TEST("render: d3d12 a far wood, met from above, through its side or from i
         }
         std::printf("far wood behind a post, edge pass %s: %d mixed pixels, at most %d outside what is around them\n",
                     edges ? "on" : "off", mixed, worst);
+        GIANT_CHECK(renderer->last_stats().edge_pass == edges);
         GIANT_CHECK(renderer->last_stats().far_field && mixed > 10 && worst <= 8);
     }
+    // A pane of glass on a wall that is left to the voxels: the wall's voxels, half a metre and more,
+    // reach out over the pane, but do not hide it.
+    std::vector<Instance> house(2);
+    house[0].mesh = renderer->builtin(BuiltinMesh::cube);
+    house[0].position = DVec3{32.0, 6.2, 4.0};
+    house[0].scale = {1.2f, 1.2f, 1.2f};
+    house[1] = house[0];
+    house[1].position = DVec3{32.0, 6.2, 4.65};
+    house[1].scale = {0.8f, 0.8f, 0.02f};
+    house[1].material = 1;
+    materials.push_back({});
+    materials[1].base_color = {0.05f, 0.05f, 0.9f};
+    materials[1].glass = true;
+    frame.materials = materials;
+    const auto at_the_wall = [&](usize things) {
+        frame.instances = std::span<const Instance>{house.data(), things};
+        draw(4);
+        for (int i = 0; i < 40 && renderer->last_stats().voxel_pending > 0; ++i) draw(2);
+        const auto image = draw(4);
+        GIANT_CHECK(renderer->last_stats().far_culled == 1);
+        long red = 0;
+        for (u32 y = 28; y < 40 && image.size() == size; ++y) {
+            for (u32 x = 42; x < 54; ++x) red += image[(usize{y} * k_w + x) * 4];
+        }
+        return red;
+    };
+    const long bare = at_the_wall(1), paned = at_the_wall(2);
+    std::printf("far wood: a wall left to the voxels, red %ld, behind blue glass %ld\n", bare, paned);
+    GIANT_CHECK(bare > 1000 && paned * 10 < bare * 7);
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);
     device->destroy(target);
