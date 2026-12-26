@@ -306,3 +306,25 @@ GIANT_TEST("platform: the screen a window is on tells its desktop size and refre
     GIANT_CHECK(mode.width <= 32768 && mode.height <= 32768 && mode.refresh_hz <= 1000);
     if (mode.width != 0) GIANT_CHECK(mode.width >= desc.width / 4 && mode.height >= 1);
 }
+
+GIANT_TEST("platform: a picture drawn by the processor is shown, one of another size is refused, and the window goes on") {
+    auto window = hidden_window(320, 200);
+    GIANT_CHECK(window != nullptr);
+    if (window == nullptr) {
+        return;
+    }
+    const u32 w = window->pixel_width(), h = window->pixel_height();
+    const std::vector<u32> picture(static_cast<usize>(w) * h, 0x00336699u);
+    for (int i = 0; i < 3; ++i) {
+        GIANT_CHECK(window->show_pixels(picture, w, h));
+        GIANT_CHECK(window->poll_events());
+    }
+    GIANT_CHECK(!window->show_pixels(picture, w, h + 1) && !window->show_pixels(picture, w / 2, h) && !window->show_pixels({}, 0, 0));
+    window->end_pixels();
+    window->end_pixels(); // (none left: nothing)
+    GIANT_CHECK(window->show_pixels(picture, w, h));
+    GIANT_CHECK(window->poll_events());
+    window->hide();
+    window->hide();
+    GIANT_CHECK(window->poll_events());
+}

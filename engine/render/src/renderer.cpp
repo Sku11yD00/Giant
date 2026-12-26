@@ -24,6 +24,7 @@
 #include "terrain_paint.h"
 #include "hair.h"
 #include "particles.h"
+#include "pipeline_list.h"
 #include "water_sim.h"
 #include "foliage.h"
 #include "gpu_layout.h"
@@ -46,6 +47,7 @@
 #include <cstring>
 #include <future>
 #include <limits>
+#include <span>
 #include <utility>
 
 namespace giant::render {
@@ -619,20 +621,14 @@ Renderer::~Renderer() {
     }
 }
 
-void Renderer::init_relief(const rhi::GraphicsPipelineDesc& raster) {
+void Renderer::init_relief(PipelineList& pipelines, const rhi::GraphicsPipelineDesc& raster) {
     // Skin relief: its passes, its draw at one, four and eight samples (the plain clusters'
     // target, depth and pixel shader) and its lists, all made here (rule 9). Any of it
     // refused: no relief, the rest as before.
-    const auto compute = [this](rhi::ShaderCode code, const char* name) {
-        rhi::ComputePipelineDesc desc;
-        desc.compute = code;
-        desc.name = name;
-        return m_device.create_pipeline(desc);
-    };
-    m_relief_step = compute(shaders::relief_step_cs(), "skin relief: steps");
-    m_relief_pick = compute(shaders::relief_pick_cs(), "skin relief: candidates");
-    m_relief_need = compute(shaders::relief_need_cs(), "skin relief: need");
-    m_relief_emit = compute(shaders::relief_emit_cs(), "skin relief: list");
+    pipelines.compute(m_relief_step, shaders::relief_step_cs(), "skin relief: steps");
+    pipelines.compute(m_relief_pick, shaders::relief_pick_cs(), "skin relief: candidates");
+    pipelines.compute(m_relief_need, shaders::relief_need_cs(), "skin relief: need");
+    pipelines.compute(m_relief_emit, shaders::relief_emit_cs(), "skin relief: list");
     static constexpr std::array<u32, 3> k_samples{1u, 4u, 8u};
     static constexpr std::array<const char*, 3> k_names{"skin relief to visibility", "skin relief to visibility, four samples",
                                                        "skin relief to visibility, eight samples"};
@@ -643,7 +639,7 @@ void Renderer::init_relief(const rhi::GraphicsPipelineDesc& raster) {
         d.cull = rhi::CullMode::back;
         d.samples = k_samples[i];
         d.name = k_names[i];
-        m_raster_relief[i] = m_device.create_pipeline(d);
+        pipelines.add(m_raster_relief[i], d);
     }
     m_relief_capacity = std::clamp(m_desc.relief_triangles, 4096u, k_relief_most_patches);
     const auto make = [this](u64 size, const char* name) {
@@ -665,6 +661,9 @@ void Renderer::init_relief(const rhi::GraphicsPipelineDesc& raster) {
         desc.name = "skin relief: candidates";
         m_relief_candidates = m_device.create_buffer(desc, zeros);
     }
+}
+
+void Renderer::check_relief() {
     const bool ready = m_relief_step.valid() && m_relief_pick.valid() && m_relief_need.valid() &&
                        m_relief_emit.valid() && m_raster_relief[0].valid() && m_relief_patches.valid() &&
                        m_relief_triangles.valid() && m_relief_candidates.valid();
@@ -685,6 +684,9 @@ u32 voxel_bricks_for(u64 video_memory) {
 }
 
 bool Renderer::init() {
+    // Every pipeline is put on this list and made at one point below, side by side: no handle is
+    // there before it.
+    PipelineList pipelines;
     m_streamer = std::make_unique<GeometryStreamer>(m_device, m_desc.geometry_pool_bytes);
     if (!m_streamer->init()) {
         return false;
@@ -692,7 +694,7 @@ bool Renderer::init() {
     const u32 bricks =
         m_desc.voxel_bricks != 0 ? m_desc.voxel_bricks : voxel_bricks_for(m_device.adapter().dedicated_video_memory);
     m_voxels = std::make_unique<VoxelScene>(m_device, m_desc.voxel_clipmap, bricks);
-    m_store = std::make_unique<InstanceStore>(m_device);
+    m_store = std::make_unique<InstanceStore>(m_device, &pipelines);
     m_paint = std::make_unique<GroundTileStore>(m_device);
     m_foliage_heights = std::make_unique<GroundTileStore>(m_device, u64{1} << 28, 4, "foliage heights");
     m_foliage_crush = std::make_unique<GroundTileStore>(m_device, u64{1} << 28, 4, "foliage crush");
@@ -712,7 +714,7 @@ bool Renderer::init() {
         m_far_grass = m_device.create_buffer(far);
     }
     m_particles = std::make_unique<ParticleRing>();
-    m_water_sim = std::make_unique<WaterSim>(m_device); // its pipelines and window at load, never mid-game
+    m_water_sim = std::make_unique<WaterSim>(m_device, &pipelines); // its pipelines and window at load, never mid-game
     m_grooms = std::make_unique<Grooms>();
     m_hair_plan = std::make_unique<HairPlan>();
     {
@@ -736,63 +738,57 @@ bool Renderer::init() {
     GeometryStreamer::Budget budget;
     budget.bytes_per_frame = std::max<u64>(m_desc.stream_bytes_per_frame, 1);
     m_streamer->set_budget(budget);
-    const auto compute = [this](rhi::ShaderCode code, const char* name) {
-        rhi::ComputePipelineDesc desc;
-        desc.compute = code;
-        desc.name = name;
-        return m_device.create_pipeline(desc);
-    };
-    m_cull_reset = compute(shaders::cull_reset_cs(), "cull: reset");
-    m_cull_prepare = compute(shaders::cull_prepare_cs(), "cull: prepare arguments");
-    m_cull_instances = compute(shaders::cull_instances_cs(), "cull: instances");
-    m_cull_traverse = compute(shaders::cull_traverse_cs(), "cull: LOD trees");
-    m_cull_retest = compute(shaders::cull_retest_cs(), "cull: retest hidden clusters");
-    m_hzb_first = compute(shaders::hzb_first_cs(), "HZB: from depth");
-    m_hzb_down = compute(shaders::hzb_down_cs(), "HZB: down");
-    m_shadow_clear_pages = compute(shaders::shadow_clear_pages_cs(), "shadows: clear pages");
-    m_shadow_clear_words = compute(shaders::shadow_clear_words_cs(), "shadows: clear requests");
-    m_lamp_bounds_faces = compute(shaders::lamp_bounds_faces_cs(), "lamp shadows: lit boxes");
-    m_light_clear = compute(shaders::light_clear_cs(), "GI: clear new bricks");
-    m_light_voxels = compute(shaders::light_voxels_cs(), "GI: light voxels");
-    m_sky_view_pass = compute(shaders::sky_view_cs(), "sky: view table");
-    m_cloud_map_pass = compute(shaders::cloud_map_cs(), "sky: cloud pattern");
-    m_cloud_shadow_pass = compute(shaders::cloud_shadow_cs(), "sky: cloud shadows");
-    m_cloud_stir_pass = compute(shaders::cloud_stir_cs(), "sky: cloud stir");
-    m_clouds_pass = compute(shaders::clouds_cs(), "sky: clouds");
-    m_cloud_filter_pass = compute(shaders::cloud_filter_cs(), "sky: clouds filtered");
-    m_cover_pass = compute(shaders::weather_cover_cs(), "weather: cover from above");
-    m_sky_multi_pass = compute(shaders::sky_multi_cs(), "sky: light scattered many times");
-    m_sky_aerial_pass = compute(shaders::sky_aerial_cs(), "sky: the air over the view");
-    m_zone_fog_pass = compute(shaders::zone_fog_cs(), "sky: the weather zones' fog over the view");
-    m_air_light_pass = compute(shaders::fog_light_cs(), "sky: the light in the air");
-    m_sky_ambient_pass = compute(shaders::sky_ambient_cs(), "sky: its light from all round");
-    m_aurora_pass = compute(shaders::aurora_cs(), "sky: aurora map");
-    m_skin = compute(shaders::skin_cs(), "skin: pose meshes");
-    m_histogram_clear = compute(shaders::histogram_clear_cs(), "exposure: clear the histogram");
-    m_histogram = compute(shaders::histogram_cs(), "exposure: histogram");
-    m_bloom_down = compute(shaders::bloom_down_cs(), "bloom: down");
-    m_dof_pass = compute(shaders::dof_cs(), "depth of field");
-    m_ao_gtao = compute(shaders::ao_gtao_cs(), "ambient occlusion");
-    m_bounce_pass = compute(shaders::resolve_bounce_cs(), "bounce light at half size");
-    m_sun_pass = compute(shaders::resolve_sun_cs(), "sun shadows in a pass of their own");
-    m_edge_reset = compute(shaders::resolve_edge_reset_cs(), "edge surfaces: list emptied");
-    m_edge_args = compute(shaders::resolve_edge_args_cs(), "edge surfaces: counted");
-    m_edge_shade = compute(shaders::resolve_edges_cs(), "edge surfaces: shaded");
-    m_ao_denoise = compute(shaders::ao_denoise_cs(), "ambient occlusion: denoise");
-    m_contact_pass = compute(shaders::ao_contact_cs(), "contact shadows");
-    m_occlusion_pass = compute(shaders::occlusion_cs(), "character occlusion");
-    m_particle_prepare = compute(shaders::particles_prepare_cs(), "particles: light each");
-    m_terrain_pass = compute(shaders::terrain_cs(), "terrain layers");
-    m_foliage_grow = compute(shaders::foliage_grow_cs(), "foliage: grow");
-    m_assembly_emit = compute(shaders::assembly_emit_cs(), "assemblies: parts written"); // (none: plants draw as their far meshes)
-    m_foliage_shade = compute(shaders::foliage_shade_cs(), "foliage: the grass's shade");
-    m_subsurface_pass = compute(shaders::subsurface_cs(), "subsurface scattering");
+    pipelines.compute(m_cull_reset, shaders::cull_reset_cs(), "cull: reset");
+    pipelines.compute(m_cull_prepare, shaders::cull_prepare_cs(), "cull: prepare arguments");
+    pipelines.compute(m_cull_instances, shaders::cull_instances_cs(), "cull: instances");
+    pipelines.compute(m_cull_traverse, shaders::cull_traverse_cs(), "cull: LOD trees");
+    pipelines.compute(m_cull_retest, shaders::cull_retest_cs(), "cull: retest hidden clusters");
+    pipelines.compute(m_hzb_first, shaders::hzb_first_cs(), "HZB: from depth");
+    pipelines.compute(m_hzb_down, shaders::hzb_down_cs(), "HZB: down");
+    pipelines.compute(m_shadow_clear_pages, shaders::shadow_clear_pages_cs(), "shadows: clear pages");
+    pipelines.compute(m_shadow_clear_words, shaders::shadow_clear_words_cs(), "shadows: clear requests");
+    pipelines.compute(m_lamp_bounds_faces, shaders::lamp_bounds_faces_cs(), "lamp shadows: lit boxes");
+    pipelines.compute(m_light_clear, shaders::light_clear_cs(), "GI: clear new bricks");
+    pipelines.compute(m_light_voxels, shaders::light_voxels_cs(), "GI: light voxels");
+    pipelines.compute(m_sky_view_pass, shaders::sky_view_cs(), "sky: view table");
+    pipelines.compute(m_cloud_map_pass, shaders::cloud_map_cs(), "sky: cloud pattern");
+    pipelines.compute(m_cloud_shadow_pass, shaders::cloud_shadow_cs(), "sky: cloud shadows");
+    pipelines.compute(m_cloud_stir_pass, shaders::cloud_stir_cs(), "sky: cloud stir");
+    pipelines.compute(m_clouds_pass, shaders::clouds_cs(), "sky: clouds");
+    pipelines.compute(m_cloud_filter_pass, shaders::cloud_filter_cs(), "sky: clouds filtered");
+    pipelines.compute(m_cover_pass, shaders::weather_cover_cs(), "weather: cover from above");
+    pipelines.compute(m_sky_multi_pass, shaders::sky_multi_cs(), "sky: light scattered many times");
+    pipelines.compute(m_sky_aerial_pass, shaders::sky_aerial_cs(), "sky: the air over the view");
+    pipelines.compute(m_zone_fog_pass, shaders::zone_fog_cs(), "sky: the weather zones' fog over the view");
+    pipelines.compute(m_air_light_pass, shaders::fog_light_cs(), "sky: the light in the air");
+    pipelines.compute(m_sky_ambient_pass, shaders::sky_ambient_cs(), "sky: its light from all round");
+    pipelines.compute(m_aurora_pass, shaders::aurora_cs(), "sky: aurora map");
+    pipelines.compute(m_skin, shaders::skin_cs(), "skin: pose meshes");
+    pipelines.compute(m_histogram_clear, shaders::histogram_clear_cs(), "exposure: clear the histogram");
+    pipelines.compute(m_histogram, shaders::histogram_cs(), "exposure: histogram");
+    pipelines.compute(m_bloom_down, shaders::bloom_down_cs(), "bloom: down");
+    pipelines.compute(m_dof_pass, shaders::dof_cs(), "depth of field");
+    pipelines.compute(m_ao_gtao, shaders::ao_gtao_cs(), "ambient occlusion");
+    pipelines.compute(m_bounce_pass, shaders::resolve_bounce_cs(), "bounce light at half size");
+    pipelines.compute(m_sun_pass, shaders::resolve_sun_cs(), "sun shadows in a pass of their own");
+    pipelines.compute(m_edge_reset, shaders::resolve_edge_reset_cs(), "edge surfaces: list emptied");
+    pipelines.compute(m_edge_args, shaders::resolve_edge_args_cs(), "edge surfaces: counted");
+    pipelines.compute(m_edge_shade, shaders::resolve_edges_cs(), "edge surfaces: shaded");
+    pipelines.compute(m_ao_denoise, shaders::ao_denoise_cs(), "ambient occlusion: denoise");
+    pipelines.compute(m_contact_pass, shaders::ao_contact_cs(), "contact shadows");
+    pipelines.compute(m_occlusion_pass, shaders::occlusion_cs(), "character occlusion");
+    pipelines.compute(m_particle_prepare, shaders::particles_prepare_cs(), "particles: light each");
+    pipelines.compute(m_terrain_pass, shaders::terrain_cs(), "terrain layers");
+    pipelines.compute(m_foliage_grow, shaders::foliage_grow_cs(), "foliage: grow");
+    pipelines.compute(m_assembly_emit, shaders::assembly_emit_cs(), "assemblies: parts written"); // (none: plants draw as their far meshes)
+    pipelines.compute(m_foliage_shade, shaders::foliage_shade_cs(), "foliage: the grass's shade");
+    pipelines.compute(m_subsurface_pass, shaders::subsurface_cs(), "subsurface scattering");
     {
         const SubsurfaceKernel kernel = subsurface_kernel();
         static_assert(sizeof(kernel) == sizeof(m_subsurface_kernel));
         std::memcpy(m_subsurface_kernel.data(), kernel.data(), sizeof(kernel));
     }
-    m_bloom_up = compute(shaders::bloom_up_cs(), "bloom: up");
+    pipelines.compute(m_bloom_up, shaders::bloom_up_cs(), "bloom: up");
     m_light_plan = std::make_unique<VoxelLight>(m_voxels->capacity());
     m_gi_budget = std::make_unique<VoxelLightBudget>();
     m_voxel_lamp_lists = std::make_unique<VoxelLamps>();
@@ -829,33 +825,22 @@ bool Renderer::init() {
         d.vertex = cut ? shaders::raster_cut_vs() : shaders::raster_vs();
         d.pixel = cut ? shaders::raster_cut_ps() : shaders::raster_ps();
         d.name = k_kind_names[kind];
-        m_raster_vertex[kind] = m_device.create_pipeline(d);
+        pipelines.add(m_raster_vertex[kind], d);
         if (m_device.adapter().mesh_shaders) {
             d.geometry = rhi::GeometryStage::mesh;
             d.mesh = cut ? shaders::raster_cut_ms() : shaders::raster_ms();
             d.name = k_kind_names[gpu::k_material_kinds + kind];
-            m_raster_mesh[kind] = m_device.create_pipeline(d);
-        }
-    }
-    if (m_device.adapter().mesh_shaders &&
-        !std::all_of(m_raster_mesh.begin(), m_raster_mesh.end(), [](rhi::PipelineHandle p) { return p.valid(); })) {
-        log_warning("render", "mesh shader pipeline failed; drawing with vertex shaders");
-        for (rhi::PipelineHandle& p : m_raster_mesh) {
-            if (p.valid()) m_device.destroy(p);
-            p = {};
+            pipelines.add(m_raster_mesh[kind], d);
         }
     }
     // Multisampling: the same into four or eight samples a pixel; cut-out
     // materials keep a share of them (ps_cut_samples). With its sorting
     // pass and the depth pyramid's start from the samples. All made here (rule 9); a
     // GPU that refuses any draws without multisampling.
-    m_samples_ready = true;
-    m_samples8_ready = true;
     for (u32 kind = 0; kind < gpu::k_material_kinds; ++kind) {
         const bool cut = (kind & 2u) != 0u;
         for (const u32 samples : {4u, 8u}) {
             const bool eight = samples == 8;
-            bool& ready = eight ? m_samples8_ready : m_samples_ready;
             rhi::GraphicsPipelineDesc d = raster;
             d.samples = samples;
             d.cull = (kind & 1u) != 0u ? rhi::CullMode::none : rhi::CullMode::back;
@@ -864,16 +849,14 @@ bool Renderer::init() {
             d.name = eight ? "clusters to visibility, eight samples (vertex)"
                            : "clusters to visibility, four samples (vertex)";
             rhi::PipelineHandle& vertex = eight ? m_raster_vertex_samples8[kind] : m_raster_vertex_samples[kind];
-            vertex = m_device.create_pipeline(d);
-            ready = ready && vertex.valid();
-            if (m_raster_mesh[0].valid()) {
+            pipelines.add(vertex, d);
+            if (m_device.adapter().mesh_shaders) {
                 d.geometry = rhi::GeometryStage::mesh;
                 d.mesh = cut ? shaders::raster_cut_ms() : shaders::raster_ms();
                 d.name = eight ? "clusters to visibility, eight samples (mesh)"
                                : "clusters to visibility, four samples (mesh)";
                 rhi::PipelineHandle& mesh = eight ? m_raster_mesh_samples8[kind] : m_raster_mesh_samples[kind];
-                mesh = m_device.create_pipeline(d);
-                ready = ready && mesh.valid();
+                pipelines.add(mesh, d);
             }
         }
     }
@@ -888,23 +871,16 @@ bool Renderer::init() {
         sort.depth_format = rhi::Format::depth32_float;
         sort.depth = rhi::DepthMode::write;
         sort.name = "multisampling: sort samples";
-        m_sort_samples = m_device.create_pipeline(sort);
+        pipelines.add(m_sort_samples, sort);
         sort.pixel = shaders::samples8_ps();
         sort.name = "multisampling: sort eight samples";
-        m_sort_samples8 = m_device.create_pipeline(sort);
-        m_samples8_ready = m_samples8_ready && m_sort_samples8.valid();
+        pipelines.add(m_sort_samples8, sort);
         rhi::ComputePipelineDesc first;
         first.compute = shaders::hzb_first_samples_cs();
         first.name = "HZB: from multisampled depth";
-        m_hzb_first_samples = m_device.create_pipeline(first);
-        m_samples_ready = m_samples_ready && m_sort_samples.valid() && m_hzb_first_samples.valid();
+        pipelines.add(m_hzb_first_samples, first);
     }
-    init_relief(raster);
-    if (!m_samples_ready) {
-        log_warning("render", "multisampling's pipelines failed; drawing without it");
-    } else if (!m_samples8_ready) {
-        log_warning("render", "multisampling's eight-sample pipelines failed; four samples at the most");
-    }
+    init_relief(pipelines, raster);
     // Shadow pages: the same geometry stages, no targets (the pixel shader
     // writes the atlas), both faces (thin and open meshes cast too).
     rhi::GraphicsPipelineDesc shadow;
@@ -913,27 +889,21 @@ bool Renderer::init() {
     shadow.color_count = 0;
     shadow.cull = rhi::CullMode::none;
     shadow.name = "clusters to shadow pages (vertex)";
-    m_shadow_vertex = m_device.create_pipeline(shadow);
+    pipelines.add(m_shadow_vertex, shadow);
     rhi::GraphicsPipelineDesc shadow_cut = shadow;
     shadow_cut.vertex = shaders::raster_cut_vs();
     shadow_cut.pixel = shaders::raster_shadow_cut_ps();
     shadow_cut.name = "cut-out clusters to shadow pages (vertex)";
-    m_shadow_vertex_cut = m_device.create_pipeline(shadow_cut);
-    if (m_raster_mesh[0].valid()) {
+    pipelines.add(m_shadow_vertex_cut, shadow_cut);
+    if (m_device.adapter().mesh_shaders) {
         shadow.geometry = rhi::GeometryStage::mesh;
         shadow.mesh = shaders::raster_ms();
         shadow.name = "clusters to shadow pages (mesh)";
-        m_shadow_mesh = m_device.create_pipeline(shadow);
+        pipelines.add(m_shadow_mesh, shadow);
         shadow_cut.geometry = rhi::GeometryStage::mesh;
         shadow_cut.mesh = shaders::raster_cut_ms();
         shadow_cut.name = "cut-out clusters to shadow pages (mesh)";
-        m_shadow_mesh_cut = m_device.create_pipeline(shadow_cut);
-        if (!m_shadow_mesh.valid() || !m_shadow_mesh_cut.valid()) {
-            if (m_shadow_mesh.valid()) m_device.destroy(m_shadow_mesh);
-            if (m_shadow_mesh_cut.valid()) m_device.destroy(m_shadow_mesh_cut);
-            m_shadow_mesh = {};
-            m_shadow_mesh_cut = {};
-        }
+        pipelines.add(m_shadow_mesh_cut, shadow_cut);
     }
     rhi::GraphicsPipelineDesc resolve;
     resolve.vertex = shaders::resolve_vs();
@@ -944,35 +914,35 @@ bool Renderer::init() {
     resolve.color_count = 3;
     resolve.cull = rhi::CullMode::none;
     resolve.name = "shade visibility";
-    m_resolve = m_device.create_pipeline(resolve);
+    pipelines.add(m_resolve, resolve);
     resolve.pixel = shaders::resolve_lean_ps(); // the same, the sun from cs_sun (RenderSettings::sun_pass), or no shadows
     resolve.name = "shade visibility (lean: no sun lookup)";
-    m_resolve_lean = m_device.create_pipeline(resolve);
+    pipelines.add(m_resolve_lean, resolve);
     resolve.pixel = shaders::resolve_direct_ps(); // without screen reflections: the radiance alone
     resolve.color_formats = {};
     resolve.color_formats[0] = rhi::Format::rgba16_float;
     resolve.color_count = 1;
     resolve.name = "shade visibility (no screen reflections)";
-    m_resolve_direct = m_device.create_pipeline(resolve);
+    pipelines.add(m_resolve_direct, resolve);
     resolve.pixel = shaders::resolve_direct_lean_ps();
     resolve.name = "shade visibility (no screen reflections; lean: no sun lookup)";
-    m_resolve_direct_lean = m_device.create_pipeline(resolve);
+    pipelines.add(m_resolve_direct_lean, resolve);
     resolve.pixel = shaders::resolve_mirror_ps(); // a mirrored view (shade_mirror): without what it never shows
     resolve.name = "shade a mirrored view";
-    m_mirror_pass = m_device.create_pipeline(resolve);
+    pipelines.add(m_mirror_pass, resolve);
     // Glass over the light (ps_glass): the same vertex shader and push constants.
     resolve.pixel = shaders::resolve_glass_ps();
     resolve.name = "glass";
-    m_glass = m_device.create_pipeline(resolve);
+    pipelines.add(m_glass, resolve);
     // With skin's light set aside for subsurface.slang (a target more).
     resolve.pixel = shaders::resolve_direct_spread_ps();
     resolve.color_formats[1] = rhi::Format::rgba16_float;
     resolve.color_count = 2;
     resolve.name = "shade visibility, skin set aside (no screen reflections)";
-    m_resolve_direct_spread = m_device.create_pipeline(resolve);
+    pipelines.add(m_resolve_direct_spread, resolve);
     resolve.pixel = shaders::resolve_direct_spread_lean_ps();
     resolve.name = "shade visibility, skin set aside (no screen reflections; lean: no sun lookup)";
-    m_resolve_direct_spread_lean = m_device.create_pipeline(resolve);
+    pipelines.add(m_resolve_direct_spread_lean, resolve);
     resolve.pixel = shaders::resolve_spread_ps();
     resolve.color_formats[0] = rhi::Format::rgba16_float;
     resolve.color_formats[1] = rhi::Format::rg32_uint;
@@ -980,17 +950,17 @@ bool Renderer::init() {
     resolve.color_formats[3] = rhi::Format::rgba16_float;
     resolve.color_count = 4;
     resolve.name = "shade visibility, skin set aside";
-    m_resolve_spread = m_device.create_pipeline(resolve);
+    pipelines.add(m_resolve_spread, resolve);
     resolve.pixel = shaders::resolve_spread_lean_ps();
     resolve.name = "shade visibility, skin set aside (lean: no sun lookup)";
-    m_resolve_spread_lean = m_device.create_pipeline(resolve);
+    pipelines.add(m_resolve_spread_lean, resolve);
     rhi::GraphicsPipelineDesc reflect;
     reflect.vertex = shaders::reflect_vs();
     reflect.pixel = shaders::reflect_ps();
     reflect.color_formats[0] = rhi::Format::rgba16_float;
     reflect.cull = rhi::CullMode::none;
     reflect.name = "screen reflections";
-    m_reflect = m_device.create_pipeline(reflect);
+    pipelines.add(m_reflect, reflect);
     rhi::GraphicsPipelineDesc water;
     water.vertex = shaders::water_copy_vs();
     water.pixel = shaders::water_copy_ps();
@@ -998,14 +968,14 @@ bool Renderer::init() {
     water.depth_format = rhi::Format::depth32_float; // (the pass's own depth, for the seas: m_water_sea)
     water.cull = rhi::CullMode::none;
     water.name = "water: the light under it";
-    m_water_copy = m_device.create_pipeline(water);
+    pipelines.add(m_water_copy, water);
     water.vertex = shaders::water_vs();
     water.pixel = shaders::water_ps();
     water.name = "water";
     // (A fall's sheet covers part of its pixels, water.slang's veil: blended over what is drawn behind it;
     // all other water writes its pixels whole, as without.)
     water.blend = rhi::BlendMode::alpha;
-    m_water = m_device.create_pipeline(water);
+    pipelines.add(m_water, water);
     // A sea's own surface hides itself: a breaker's crest is pushed over its own face and its lip thrown
     // over that, a mesh folded on itself, and drawn in the mesh's order the farther triangles showed
     // through the nearer in a saw-tooth along the surf's front (PC water_ocean20). Tested against the
@@ -1013,12 +983,12 @@ bool Renderer::init() {
     // water drawn after over them, as they did.
     water.depth = rhi::DepthMode::test_write;
     water.name = "water: a sea";
-    m_water_sea = m_device.create_pipeline(water);
+    pipelines.add(m_water_sea, water);
     // (Its breakers' lips are tested against it and write nothing: a lip fades out to nothing at its torn
     // edge, and what is nearly clear must not hide the lip or the sea behind it.)
     water.depth = rhi::DepthMode::test_only;
     water.name = "water: a sea's lips";
-    m_water_lip = m_device.create_pipeline(water);
+    pipelines.add(m_water_lip, water);
     rhi::GraphicsPipelineDesc particles;
     particles.vertex = shaders::particles_vs();
     particles.pixel = shaders::particles_ps();
@@ -1028,7 +998,7 @@ bool Renderer::init() {
     particles.cull = rhi::CullMode::none;
     particles.blend = rhi::BlendMode::weighted_transparency;
     particles.name = "particles";
-    m_particle_draw = m_device.create_pipeline(particles);
+    pipelines.add(m_particle_draw, particles);
     particles.vertex = shaders::particles_full_vs();
     particles.pixel = shaders::particles_composite_ps();
     particles.color_formats[0] = rhi::Format::rgba16_float;
@@ -1036,10 +1006,10 @@ bool Renderer::init() {
     particles.color_count = 1;
     particles.blend = rhi::BlendMode::opaque;
     particles.name = "particles: over the light";
-    m_particle_composite = m_device.create_pipeline(particles);
+    pipelines.add(m_particle_composite, particles);
     // Hair (shaders/hair.slang).
-    m_hair_pose = compute(shaders::hair_pose_cs(), "hair: strands posed");
-    m_hair_light_pass = compute(shaders::hair_light_cs(), "hair: strands lit");
+    pipelines.compute(m_hair_pose, shaders::hair_pose_cs(), "hair: strands posed");
+    pipelines.compute(m_hair_light_pass, shaders::hair_light_cs(), "hair: strands lit");
     rhi::GraphicsPipelineDesc hair;
     hair.vertex = shaders::hair_shadow_vs();
     hair.pixel = shaders::hair_shadow_front_ps();
@@ -1048,7 +1018,7 @@ bool Renderer::init() {
     hair.depth = rhi::DepthMode::test_write;
     hair.cull = rhi::CullMode::none;
     hair.name = "hair shadows: nearest the sun";
-    m_hair_shadow_front = m_device.create_pipeline(hair);
+    pipelines.add(m_hair_shadow_front, hair);
     hair.pixel = shaders::hair_shadow_sums_ps();
     hair.color_formats[0] = rhi::Format::rgba16_float;
     hair.color_count = 1;
@@ -1056,7 +1026,7 @@ bool Renderer::init() {
     hair.depth = rhi::DepthMode::none;
     hair.blend = rhi::BlendMode::weighted_transparency; // (its first target: added up)
     hair.name = "hair shadows: hair by depth";
-    m_hair_shadow_sums = m_device.create_pipeline(hair);
+    pipelines.add(m_hair_shadow_sums, hair);
     hair.color_formats[0] = rhi::Format::unknown;
     hair.blend = rhi::BlendMode::opaque;
     hair.vertex = shaders::hair_ribbon_vs();
@@ -1066,7 +1036,7 @@ bool Renderer::init() {
     hair.depth = rhi::DepthMode::test_write;
     hair.cull = rhi::CullMode::none;
     hair.name = "hair: nearest depth";
-    m_hair_front = m_device.create_pipeline(hair);
+    pipelines.add(m_hair_front, hair);
     hair.pixel = shaders::hair_ps();
     hair.color_formats[0] = rhi::Format::rgba16_float;
     hair.color_formats[1] = rhi::Format::rgba16_float;
@@ -1075,68 +1045,119 @@ bool Renderer::init() {
     hair.depth = rhi::DepthMode::none;
     hair.blend = rhi::BlendMode::weighted_transparency;
     hair.name = "hair";
-    m_hair_draw = m_device.create_pipeline(hair);
+    pipelines.add(m_hair_draw, hair);
     hair.vertex = shaders::hair_full_vs();
     hair.pixel = shaders::hair_composite_ps();
     hair.color_formats[1] = rhi::Format::unknown;
     hair.color_count = 1;
     hair.blend = rhi::BlendMode::opaque;
     hair.name = "hair: over the light";
-    m_hair_composite = m_device.create_pipeline(hair);
+    pipelines.add(m_hair_composite, hair);
     hair.pixel = shaders::hair_depth_ps();
     hair.color_formats[0] = rhi::Format::unknown;
     hair.color_count = 0;
     hair.depth_format = rhi::Format::depth32_float;
     hair.depth = rhi::DepthMode::test_write;
     hair.name = "hair: its depth into the scene's";
-    m_hair_depth_pass = m_device.create_pipeline(hair);
+    pipelines.add(m_hair_depth_pass, hair);
     rhi::GraphicsPipelineDesc post;
     post.vertex = shaders::post_vs();
     post.pixel = shaders::post_ps();
     post.color_formats[0] = rhi::Format::rgba8_srgb;
     post.cull = rhi::CullMode::none;
     post.name = "bloom, exposure and tone mapping";
-    m_post = m_device.create_pipeline(post);
+    pipelines.add(m_post, post);
     post.color_formats[0] = rhi::Format::rgb10a2_unorm;
     post.name = "bloom, exposure and tone mapping (HDR10)";
-    m_post_hdr = m_device.create_pipeline(post);
+    pipelines.add(m_post_hdr, post);
     rhi::GraphicsPipelineDesc smaa;
     smaa.vertex = shaders::smaa_vs();
     smaa.cull = rhi::CullMode::none;
     smaa.pixel = shaders::smaa_edges_ps();
     smaa.color_formats[0] = rhi::Format::rgba8_unorm;
     smaa.name = "SMAA: edges";
-    m_smaa_edges = m_device.create_pipeline(smaa);
+    pipelines.add(m_smaa_edges, smaa);
     smaa.pixel = shaders::smaa_weights_ps();
     smaa.name = "SMAA: blend weights";
-    m_smaa_weights = m_device.create_pipeline(smaa);
+    pipelines.add(m_smaa_weights, smaa);
     smaa.pixel = shaders::smaa_blend_ps();
     smaa.color_formats[0] = rhi::Format::rgba8_srgb;
     smaa.name = "SMAA: blend";
-    m_smaa_blend = m_device.create_pipeline(smaa);
+    pipelines.add(m_smaa_blend, smaa);
     smaa.color_formats[0] = rhi::Format::rgb10a2_unorm;
     smaa.name = "SMAA: blend (HDR10)";
-    m_smaa_blend_hdr = m_device.create_pipeline(smaa);
+    pipelines.add(m_smaa_blend_hdr, smaa);
     rhi::GraphicsPipelineDesc shrink;
     shrink.vertex = shaders::shrink_vs();
     shrink.pixel = shaders::shrink_ps();
     shrink.cull = rhi::CullMode::none;
     shrink.color_formats[0] = rhi::Format::rgba8_srgb;
     shrink.name = "supersampling: shrink";
-    m_shrink = m_device.create_pipeline(shrink);
+    pipelines.add(m_shrink, shrink);
     shrink.color_formats[0] = rhi::Format::rgb10a2_unorm;
     shrink.name = "supersampling: shrink (HDR10)";
-    m_shrink_hdr = m_device.create_pipeline(shrink);
+    pipelines.add(m_shrink_hdr, shrink);
     rhi::GraphicsPipelineDesc voxels;
     voxels.vertex = shaders::voxels_vs();
     voxels.pixel = shaders::voxels_ps();
     voxels.color_formats[0] = rhi::Format::rgba8_srgb;
     voxels.cull = rhi::CullMode::none;
     voxels.name = "voxel view";
-    m_voxel_view = m_device.create_pipeline(voxels);
+    pipelines.add(m_voxel_view, voxels);
     voxels.color_formats[0] = rhi::Format::rgb10a2_unorm;
     voxels.name = "voxel view (HDR10)";
-    m_voxel_view_hdr = m_device.create_pipeline(voxels);
+    pipelines.add(m_voxel_view_hdr, voxels);
+    // The driver compiles them all here, on several threads.
+    bool stopped = false;
+    rhi::PipelineBatchOptions how;
+    how.threads = m_desc.pipeline_threads;
+    if (m_desc.progress) {
+        how.progress = [&](const rhi::PipelineProgress& p) {
+            const bool go_on = m_desc.progress(p);
+            stopped = stopped || (!go_on && p.done < p.total);
+            return go_on;
+        };
+    }
+    pipelines.make(m_device, how);
+    m_desc.progress = nullptr; // (what it draws with may be gone from here on)
+    if (stopped) {
+        log_info("render", "stopped while its pipelines were made");
+        return false;
+    }
+    m_water_sim->check_made();
+    // Mesh shaders draw everything or nothing: one of their pipelines refused, vertex shaders draw.
+    const auto drop = [this](std::span<rhi::PipelineHandle> handles) {
+        for (rhi::PipelineHandle& p : handles) {
+            m_device.destroy(p);
+            p = {};
+        }
+    };
+    const auto all = [](std::span<const rhi::PipelineHandle> handles) {
+        return std::all_of(handles.begin(), handles.end(), [](rhi::PipelineHandle p) { return p.valid(); });
+    };
+    const bool mesh = all(m_raster_mesh);
+    if (!mesh) {
+        if (m_device.adapter().mesh_shaders) {
+            log_warning("render", "mesh shader pipeline failed; drawing with vertex shaders");
+        }
+        drop(m_raster_mesh);
+        drop(m_raster_mesh_samples);
+        drop(m_raster_mesh_samples8);
+    }
+    if (!mesh || !m_shadow_mesh.valid() || !m_shadow_mesh_cut.valid()) {
+        drop({&m_shadow_mesh, 1});
+        drop({&m_shadow_mesh_cut, 1});
+    }
+    m_samples_ready = all(m_raster_vertex_samples) && (!mesh || all(m_raster_mesh_samples)) &&
+                      m_sort_samples.valid() && m_hzb_first_samples.valid();
+    m_samples8_ready = all(m_raster_vertex_samples8) && (!mesh || all(m_raster_mesh_samples8)) &&
+                       m_sort_samples8.valid();
+    if (!m_samples_ready) {
+        log_warning("render", "multisampling's pipelines failed; drawing without it");
+    } else if (!m_samples8_ready) {
+        log_warning("render", "multisampling's eight-sample pipelines failed; four samples at the most");
+    }
+    check_relief();
     for (const rhi::PipelineHandle p :
          {m_cull_reset, m_cull_prepare, m_cull_instances, m_cull_traverse, m_cull_retest, m_hzb_first,
           m_hzb_down, m_raster_vertex[0], m_raster_vertex[1], m_raster_vertex[2], m_raster_vertex[3],
