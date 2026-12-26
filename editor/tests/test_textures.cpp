@@ -2179,6 +2179,23 @@ GIANT_TEST("mesh parts: waiting for textures asks for every part's maps; a scatt
     early.finish(scene, scene.terrain.take_changes());
     const u64 points = early.stats().points;
     GIANT_CHECK(points > 0 && early.stats().instances == points);
+    {
+        // Until then a point draws what it was counted as: the file whole (nothing of the cell left
+        // out), without the first part's maps, which would lie over the other's triangles.
+        SceneFrame before;
+        before.textures = &textures;
+        scene_frame(scene, *renderer, meshes, before, nullptr, nullptr, &early);
+        usize whole = 0;
+        for (const render::Instance& i : before.instances) {
+            if (i.mesh == render::k_no_mesh) continue;
+            GIANT_CHECK(i.mesh == mesh->id && before.material_textures[i.material][0] == TextureLibrary::k_no_ref);
+            ++whole;
+        }
+        GIANT_CHECK(whole == points && !mesh->whole_maps);
+    }
+    // The parts bend in the wind as the whole does: by the same height.
+    GIANT_CHECK(renderer->mesh_top(mesh->id) > 0.0f && renderer->mesh_top(mesh->parts[0].id) == renderer->mesh_top(mesh->id) &&
+                renderer->mesh_top(mesh->parts[1].id) == renderer->mesh_top(mesh->id));
     early.meshes = &meshes;
     early.finish(scene, scene.terrain.take_changes());
     GIANT_CHECK(early.stats().points == points && early.stats().instances == points * 2);
@@ -2192,8 +2209,8 @@ GIANT_TEST("mesh parts: waiting for textures asks for every part's maps; a scatt
         }
         GIANT_CHECK(drawn[0] == points && drawn[1] == points);
 
-        // Dense: a kind a part, alike but for mesh and look (so they grow in the same places), the
-        // parts past the first after every item's first, and never over the kinds drawn.
+        // Dense: a kind a part, alike but for mesh and look (so they grow in the same places), one of
+        // them counted for shade; with no room for all of a file's parts it is drawn whole.
         scene.scatter[0].dense = true;
         scene.scatter[0].spacing = 0.5f;
         scene_frame(scene, *renderer, meshes, item_frame, nullptr, nullptr, &early);
@@ -2203,13 +2220,59 @@ GIANT_TEST("mesh parts: waiting for textures asks for every part's maps; a scatt
             const render::FoliageKind& b = item_frame.foliage[1];
             GIANT_CHECK(a.mesh == mesh->parts[0].id && b.mesh == mesh->parts[1].id && a.material != b.material);
             GIANT_CHECK(a.seed == b.seed && a.density == b.density && a.spacing == b.spacing && a.jitter == b.jitter);
+            GIANT_CHECK(a.counts != b.counts);
         }
         const world::ScatterItem again = scene.scatter[0].items[0];
         scene.scatter[0].items.assign(12, again);
         scene_frame(scene, *renderer, meshes, item_frame, nullptr, nullptr, &early);
-        usize firsts = 0;
-        for (const render::FoliageKind& f : item_frame.foliage) firsts += f.mesh == mesh->parts[0].id ? 1u : 0u;
-        GIANT_CHECK(item_frame.foliage.size() == render::k_max_foliage_kinds && firsts == 12);
+        std::array<usize, 3> kinds{};
+        usize counted = 0;
+        for (const render::FoliageKind& f : item_frame.foliage) {
+            kinds[0] += f.mesh == mesh->parts[0].id ? 1u : 0u;
+            kinds[1] += f.mesh == mesh->parts[1].id ? 1u : 0u;
+            kinds[2] += f.mesh == mesh->id ? 1u : 0u;
+            counted += f.counts ? 1u : 0u;
+        }
+        GIANT_CHECK(item_frame.foliage.size() == render::k_max_foliage_kinds && kinds[0] == 4 && kinds[1] == 4 && kinds[2] == 8 &&
+                    counted == 12);
+    }
+    {
+        // A cell of trees, each a kit of six pieces of two parts, all knocked down at once: every one
+        // is drawn where it lies, however many things it is made of.
+        world::Kit big = scene.kits[0];
+        big.name = "tree";
+        big.pieces.resize(1);
+        big.pieces.resize(6, big.pieces[0]);
+        scene.kits.push_back(big);
+        world::ScatterItem tree;
+        tree.shape = world::Shape::kit;
+        tree.kit = "tree";
+        scene.scatter[0].dense = false;
+        scene.scatter[0].spacing = 8.0f;
+        scene.scatter[0].items = {tree};
+        ScatterPlacer wood;
+        wood.meshes = &meshes;
+        wood.finish(scene, scene.terrain.take_changes());
+        const ScatterPlacer::Cell* cell = wood.find({0, 0});
+        GIANT_CHECK(cell != nullptr && cell->points.size() > 10 && cell->instances == cell->points.size() * 12);
+        if (cell == nullptr) return;
+        sim::FallenTrees fallen;
+        fallen[{0, 0}].serial = cell->serial;
+        for (u32 k = 0; k < cell->points.size(); ++k) {
+            sim::FallenTree t;
+            t.point = k;
+            t.at = cell->points[k].transform;
+            t.at.rotation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, 1.57f);
+            fallen[{0, 0}].trees.push_back(t);
+        }
+        SceneFrame wood_frame;
+        wood_frame.textures = &textures;
+        scene_frame(scene, *renderer, meshes, wood_frame, nullptr, nullptr, &wood, nullptr, {}, nullptr, &fallen);
+        usize lying = 0;
+        for (const render::Instance& i : wood_frame.instances) {
+            lying += i.mesh != render::k_no_mesh && std::fabs(i.rotation.x) > 0.5f ? 1u : 0u;
+        }
+        GIANT_CHECK(lying == cell->points.size() * 12);
     }
     textures.finish();
 }

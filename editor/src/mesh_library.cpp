@@ -2340,6 +2340,9 @@ std::unique_ptr<MeshLibrary::Prepared> MeshLibrary::prepare(const std::string& p
         if (seen <= k_max_scattered_parts) {
             mesh->scattered_parts = static_cast<u32>(seen);
             mesh->whole_material = mesh->material;
+            u64 triangles = 0;
+            for (const Part& part : mesh->parts) triangles += part.triangles;
+            mesh->whole_maps = u64{mesh->parts.front().triangles} * 4 >= triangles * 3;
         } else if (sources.front().material != geometry::k_default_material) {
             const geometry::ImportedMaterial& busiest = imported.materials[sources.front().material];
             u64 total = imported.default_material_triangles;
@@ -2411,8 +2414,12 @@ std::unique_ptr<MeshLibrary::Prepared> MeshLibrary::prepare(const std::string& p
     if (m_renderer != nullptr) {
         out->whole = render::Renderer::prepare_mesh(std::move(clusters));
         if (!out->whole) return fail(path + ": could not upload the mesh to the GPU");
+        float top = 0.0f; // (the whole's: its parts bend in the wind as one)
+        for (const geometry::Vertex& v : imported.mesh.vertices) {
+            if (std::isfinite(v.position.y)) top = std::max(top, v.position.y);
+        }
         for (geometry::ClusterMesh& part : part_clusters) {
-            out->parts.push_back(render::Renderer::prepare_mesh(std::move(part)));
+            out->parts.push_back(render::Renderer::prepare_mesh(std::move(part), top));
             if (!out->parts.back()) return fail(path + ": could not upload the mesh's parts to the GPU");
         }
         step("tables");

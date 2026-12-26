@@ -709,7 +709,7 @@ inline std::string apply_skin_and_eye(const ai::Json& args, world::Material& mat
 // `args` give over it (base colour, roughness, metallic, emissive, maps:
 // already applied to `material`, kept). The default look if the file has
 // none (so a look taken from another file does not stay). `whole`: for
-// what draws the file as one mesh with one look (scatter), not in parts.
+// what is scattered (Mesh::whole_material).
 inline void take_file_look(const MeshLibrary::Mesh& mesh, world::Material& material, const ai::Json& args,
                            bool whole = false) {
     const world::Material given = material;

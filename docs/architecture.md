@@ -861,7 +861,12 @@ an offline cooker can use it without a device.
   (`Mesh::scattered_parts`, which `ScatterPlacer` counts against its
   budgets as it counts a kit's pieces; a dense layer's item is a foliage
   kind a part, alike but for mesh and look, so they grow in the same
-  places). A file with more than eight parts to draw is scattered as the
+  places, one of them counted for the shade blades throw and the far
+  ground's colour; without room for all its parts in the sixteen kinds it
+  is drawn whole, as is a file that came after its cell was placed until
+  the cell is placed again). Every part bends in the wind by the whole
+  file's height (`prepare_mesh`'s `top`), so stem, leaves and flowers
+  stay together. A file with more than eight parts to draw is scattered as the
   whole mesh with one look (a scattered piece that took the
   first part's maps from the file draws them only where the whole look
   keeps them), as is a file with more than

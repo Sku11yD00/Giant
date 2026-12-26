@@ -103,20 +103,24 @@ u64 ScatterPlacer::thin_to(std::vector<world::ScatterPoint>& points, const std::
     return kept;
 }
 
-// Whether a placement draws just what the cell draws now: the same points, kits of the same pieces,
+// Whether a placement draws just what the cell draws now: the same points, each drawing as many things,
 // and every layer they name with the same name and items (all that is drawn of a layer, its trees and
 // what blocks the way included; another layer may differ, and so may their rules and graphs).
 bool ScatterPlacer::same_drawn(const Placed& now, const Result& r) {
-    if (now.kits != r.kits || now.cell.instances != r.placed.instances || !(now.cell.points == r.placed.points)) return false;
-    if (now.cell.layers == r.placed.layers) return true;
+    if (now.cell.instances != r.placed.instances || !(now.cell.points == r.placed.points)) return false;
     if (now.cell.layers == nullptr || r.placed.layers == nullptr) return false;
     const Layers& a = *now.cell.layers;
     const Layers& b = *r.placed.layers;
     std::vector<u8> named(std::max(a.size(), b.size()), 0);
+    std::vector<usize> first_a(a.size() + 1, 0), first_b(b.size() + 1, 0);
+    for (usize k = 0; k < a.size(); ++k) first_a[k + 1] = first_a[k] + a[k].items.size();
+    for (usize k = 0; k < b.size(); ++k) first_b[k + 1] = first_b[k] + b[k].items.size();
     for (const world::ScatterPoint& p : r.placed.points) {
-        if (p.layer >= a.size() || p.layer >= b.size()) return false;
+        if (p.layer >= a.size() || p.layer >= b.size() || p.item >= a[p.layer].items.size() || p.item >= b[p.layer].items.size()) return false;
+        if (now.cell.weights[first_a[p.layer] + p.item] != r.placed.weights[first_b[p.layer] + p.item]) return false;
         if (named[p.layer] != 0) continue;
         named[p.layer] = 1;
+        if (now.cell.layers == r.placed.layers) continue;
         if (a[p.layer].name != b[p.layer].name || !(a[p.layer].items == b[p.layer].items)) return false;
     }
     return true;
@@ -285,6 +289,7 @@ void ScatterPlacer::update(const world::Scene& scene, const world::TerrainChange
     for (const world::ScatterLayer& l : scene.scatter) {
         for (const world::ScatterItem& i : l.items) {
             ++at;
+            if (l.dense) continue; // (grown by the GPU: nothing is placed)
             const u32 draws = draws_of(scene, i);
             if (draws != 1) kits = mix(mix(kits, at), draws);
         }
@@ -444,7 +449,7 @@ void ScatterPlacer::update(const world::Scene& scene, const world::TerrainChange
                 usize n = 0;
                 for (; n < r.placed.points.size(); ++n) {
                     const world::ScatterPoint& p = r.placed.points[n];
-                    const u64 w8 = r.weights[r.first[p.layer] + p.item];
+                    const u64 w8 = r.placed.weights[r.first[p.layer] + p.item];
                     if (kept + w8 > room) break;
                     kept += w8;
                 }
@@ -470,7 +475,7 @@ void ScatterPlacer::update(const world::Scene& scene, const world::TerrainChange
                 m_freed = m_freed || r.placed.instances < was;
                 m_instances = m_instances - was + r.placed.instances;
                 r.placed.serial = r.serial;
-                m_cells[r.cell] = {std::move(r.placed), r.key, r.kits};
+                m_cells[r.cell] = {std::move(r.placed), r.key};
                 m_changed.push_back(r.cell);
             }
             // An eviction may free more than this cell took: the rest is room.
@@ -570,18 +575,16 @@ void ScatterPlacer::update(const world::Scene& scene, const world::TerrainChange
         }
         const u64 serial = ++m_serial;
         m_wanted[cell] = {serial, key};
-        const u64 kits_now = m_kits;
         ++m_in_flight;
         JobSystem* const more = m_more.next(more_workers, m_jobs.worker_count());
         JobSystem& jobs = more != nullptr ? *more : m_jobs;
         jobs.submit(more != nullptr ? m_more.group() : m_jobs_done,
-                    [this, cell, serial, key, kits_now, too_far = std::move(too_far), layers = m_layers, features = m_world.features(), ground = std::move(ground),
+                    [this, cell, serial, key, too_far = std::move(too_far), layers = m_layers, features = m_world.features(), ground = std::move(ground),
                      weights = std::move(weights), first_item = std::move(first_item), crushers = crushing, deep = crush_depth]() mutable {
             Result r;
             r.cell = cell;
             r.serial = serial;
             r.key = key;
-            r.kits = kits_now;
             r.placed.layers = layers;
             // A cell over its cap thinned alike over all its layers (not the first layers kept whole, in
             // row order, and the rest left out).
@@ -596,7 +599,7 @@ void ScatterPlacer::update(const world::Scene& scene, const world::TerrainChange
                 r.placed.instances = thin_to(r.placed.points, weights, first_item, k_max_instances_per_cell, below);
             }
             r.capped = below != std::numeric_limits<u64>::max();
-            r.weights = std::move(weights);
+            r.placed.weights = std::move(weights);
             r.first = std::move(first_item);
             const std::lock_guard lock(m_mutex);
             m_done.push_back(std::move(r));

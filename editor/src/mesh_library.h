@@ -223,6 +223,10 @@ public:
         // first and those not hidden, while they are at most k_max_scattered_parts. 0: drawn whole
         // as one mesh with one look (no parts, or too many: each is an instance a copy).
         u32 scattered_parts = 0;
+        // Scattered in parts, but drawn whole where there is no room for them (a cell placed before
+        // the file came, dense kinds run out): whether the first part's maps go on the whole (it
+        // covers three quarters of the triangles).
+        bool whole_maps = true;
         // The look of a scattered copy's first part (`scattered_parts`), or of the whole drawn as
         // one: as `material` without parts or with them scattered in parts; else the first part's,
         // its maps only when it covers three quarters of the triangles (else they would land on

@@ -2267,7 +2267,11 @@ void request_scene_textures(EditorState& state) {
         });
     }
     for (const world::ScatterLayer& l : state.scene.scatter) {
-        for (const world::ScatterItem& i : l.items) ask(i.shape, i.mesh, i.material);
+        for (const world::ScatterItem& i : l.items) {
+            ask(i.shape, i.mesh, i.material);
+            const MeshLibrary::Mesh* file = i.shape == world::Shape::mesh && state.meshes != nullptr ? state.meshes->find_normalized(i.mesh) : nullptr;
+            if (file != nullptr && file->scattered_parts > 0) ask_parts(i.shape, i.mesh, nullptr);
+        }
     }
 }
 
@@ -3802,7 +3806,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "true) unless the entity gives the part a look, which draws it solid; scatter items and kit pieces cannot. "
          "A glow only an emissive map places is no glow (emissive "
          "maps are not drawn): give emissive on the entity or part. Cut-out materials with no map, a character's first part, and hair alone in its file "
-         "draw solid and are warned of. (More than 16: drawn whole with "
+         "draw solid and are warned of. (More than 32, or more than 8 scattered: drawn whole with "
          "the busiest material, its maps only if it covers three quarters of the triangles.) `reload` of a character "
          "reads its animation files (add_animations) again too, and `reload` of an animation file alone reads it again "
          "and gives its characters their clips anew (returning `animation_file` true and its `characters`). Not "

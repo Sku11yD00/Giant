@@ -48,6 +48,7 @@ public:
     struct Cell {
         std::shared_ptr<const Layers> layers;
         std::vector<world::ScatterPoint> points;
+        std::vector<u32> weights; // instances a point of each item was counted as, the layers' items in a row
         u64 instances = 0; // what they draw
         u64 serial = 0;    // another for each placement swapped in (never 0)
     };
@@ -147,16 +148,13 @@ private:
     struct Placed {
         Cell cell;
         u64 key = 0; // layers and ground it was made from
-        u64 kits = 0; // what its items' points draw as it was made (ScatterPlacer::m_kits)
     };
     struct Result {
         world::CellCoord cell;
         u64 serial = 0;
         u64 key = 0;
-        u64 kits = 0;
         Cell placed;
-        std::vector<u32> weights; // instances a point of each item draws (by first[layer] + item)
-        std::vector<u32> first;
+        std::vector<u32> first; // (Cell::weights')
         bool cut_short = false; // by the budget (max_instances)
         bool capped = false;    // by k_max_instances_per_cell
     };
