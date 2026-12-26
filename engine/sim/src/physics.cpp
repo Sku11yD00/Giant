@@ -1667,6 +1667,27 @@ struct PhysicsWorld::Impl {
         wake_ends(t);
     }
 
+    // Whether a body of this shape rolls: some of it a ball, a drum or a pebble of many faces.
+    static bool rolls(const JPH::Shape& shape) {
+        switch (shape.GetSubType()) {
+        case JPH::EShapeSubType::Sphere:
+        case JPH::EShapeSubType::Capsule:
+        case JPH::EShapeSubType::TaperedCapsule:
+        case JPH::EShapeSubType::Cylinder:
+        case JPH::EShapeSubType::TaperedCylinder: return true;
+        case JPH::EShapeSubType::ConvexHull: return static_cast<const JPH::ConvexHullShape&>(shape).GetNumFaces() >= 16;
+        case JPH::EShapeSubType::Scaled:
+        case JPH::EShapeSubType::RotatedTranslated:
+        case JPH::EShapeSubType::OffsetCenterOfMass: return rolls(*static_cast<const JPH::DecoratedShape&>(shape).GetInnerShape());
+        case JPH::EShapeSubType::StaticCompound:
+        case JPH::EShapeSubType::MutableCompound: {
+            const auto& parts = static_cast<const JPH::CompoundShape&>(shape).GetSubShapes();
+            return parts.size() <= 16 && std::any_of(parts.begin(), parts.end(), [](const auto& part) { return rolls(*part.mShape); });
+        }
+        default: return false;
+        }
+    }
+
     // Room for a body made (grown as bodies are made, by doubling: never in a step).
     void room_for(JPH::BodyID b) {
         const usize i = b.GetIndex();
@@ -2845,9 +2866,10 @@ struct PhysicsWorld::Impl {
         s.mAngularVelocity = to_jolt(d.angular_velocity);
         s.mUserData = d.user;
         s.mUseManifoldReduction = !d.report_parts; // merged manifolds keep one part's id
-        // Ground and cliffs: what rolls or slides over them must not catch on the seams between their triangles
-        // (a ball hopped half its height on level ground, and lost a third of its speed).
-        s.mEnhancedInternalEdgeRemoval = shape->MustBeStatic();
+        // What rolls must not catch on the seams between the ground's triangles (a ball hopped half its height on
+        // level ground, and lost a third of its speed). Not for all: rubble with edges of its own keeps
+        // rocking on them then (up to 8 of 1,000 bits still awake after 15 s; else 2).
+        s.mEnhancedInternalEdgeRemoval = d.motion == Motion::dynamic && rolls(*shape);
         if (group != nullptr) {
             s.mCollisionGroup = *group;
         }

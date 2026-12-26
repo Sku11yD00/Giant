@@ -268,6 +268,26 @@ GIANT_TEST("mesh shapes: a ball rolls over many triangles, or the ground's, as o
             GIANT_CHECK(highest < 0.255f && side < 0.02f);
             physics.remove(balls[0]);
         }
+        // Crates slide over them too: none thrown up at a seam.
+        float highest = 0.0f, shortest = 100.0f;
+        for (int k = 0; k < 40; ++k) {
+            const float a = std::uniform_real_distribution<float>(0.2f, 1.3f)(rng);
+            BodyDesc d;
+            d.motion = Motion::dynamic;
+            d.friction = 0.2f;
+            d.parts.push_back({BoxShape{{0.3f, 0.25f, 0.2f}}, {}, {}, {}});
+            d.position = {2.0 + 0.1 * k, 0.25, 2.0};
+            d.linear_velocity = {6.0f * std::cos(a), 0.0f, 6.0f * std::sin(a)};
+            const BodyId id = physics.add(d);
+            for (int s = 0; s < 90; ++s) {
+                physics.step(1.0 / 60.0);
+                highest = std::max(highest, static_cast<float>(physics.state(id)->position.y));
+            }
+            const DVec3 to = physics.state(id)->position - d.position;
+            shortest = std::min(shortest, static_cast<float>(std::hypot(to.x, to.z)));
+            physics.remove(id);
+        }
+        GIANT_CHECK(highest < 0.255f && shortest > 4.5f);
     }
 }
 
