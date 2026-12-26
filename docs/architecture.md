@@ -7447,7 +7447,14 @@ water past a river's first or last point, and past a point inside it the
 stretch beyond has the water at its own width, the stretch before only
 in the wedge outside a bend; where a river's end points lie
 in a lake at its level, within 0.25 m (or, at its last end only, at a
-sea's level within as much), the river's mouth (W4c,
+sea's level within as much; whatever levels it was given,
+`WaterMeshes::meet_still` first brings a river's last end to the still
+water it lies in, in what is drawn and never in the scene: trimmed where it
+comes down to a sea's level, at a lake's level from there on, brought down
+over its last two widths from up to 1 m over (over a sea only where the
+ground is under it, and never where it ends in another river), nothing drawn
+of one all under it; physics keeps the river's own levels, at most that metre
+off), the river's mouth (W4c,
 `WaterMeshes::river_plume`): from its last point that runs (below a fall
 into the water, the fall's foot: the fall is drawn as one) its current is
 carried out into the still water as a plume, fastest down its middle and
@@ -7933,9 +7940,11 @@ thinning out behind, patches left lying in the shallows; past the bed's
 reach the surf is the bands of foam by the pixel's own bed depth, as
 before. Physics knows none of it: a swimmer is not carried by a breaker.
 No wave breaks where it could not have come in (`breaker_room`): with the
-bed as high again within 66 m out to sea, or rising quite another way than
-the shore as a whole does (24 and 48 m either way, by the ground under the
-water's level only: `breaker_turn`), as down the sides of a river's channel.
+bed as high again within 66 m out to sea, or rising across the way to the
+shore as a whole (the ground 48 m up its own rise, down it and to either
+side, between the water's level and where waves start to rise) 1.5 to 3
+times as steeply as that ground does (`breaker_turn`),
+as down the sides of a river's channel.
 The bed's slope under a breaker is taken over a 6 m span (`bed_shelf`), so
 a crest does not kink at each terrain cell. A lip's left-out corners clip
 their triangles (`SV_ClipDistance`), the lip rides the swell with the wave,
@@ -13026,7 +13035,7 @@ and load, settings), which also route the real mouse and keys to screens.
   another working folder.
 - **The water sandbox.** `tools/water_sandbox.py` builds the valley
   gate's recipe on its own floor (a 16 m fall, an 11 m fall, the basin's
-  lake, the river cut at the sea's level where it meets it, the land
+  lake, its river running on under the sea, which the engine trims, the land
   falling under a sea), six boulders in a gentle stretch, and a pond dug
   by `sculpt_terrain` (live water leaves the recipe's own water alone).
   Its keys are bound to `show_toast` only; the script sees each press in
