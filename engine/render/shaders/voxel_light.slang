@@ -259,6 +259,7 @@ float surface_mate(RWByteAddressBuffer light, ByteAddressBuffer pool, ByteAddres
 // face (surface_covered) takes only its neighbours', the darker ones more: between a room's floor and
 // the street's under the wall, the light must not come in.
 static const int k_mates = 2;
+static const float k_beyond = 3.0;
 float3 surface_average(RWByteAddressBuffer light, ByteAddressBuffer pool, ByteAddressBuffer table, SurfaceBrick from, int3 v,
                        float3 n, uint own) {
     const float3 size = abs(n);
@@ -272,6 +273,17 @@ float3 surface_average(RWByteAddressBuffer light, ByteAddressBuffer pool, ByteAd
     const bool covered = surface_covered(pool, table, from, v, out_step, n);
     float weight = covered ? 0.0 : float((k_mates + 1) * (k_mates + 1));
     float3 sum = unpack_light(own) * weight;
+    // Those next door hold what they had a round ago, averaged with this brick's of the round before: old
+    // light (a wood grown over a sunny field) died away in the bricks and lingered along their edges, round
+    // after round, as a grid of lines on the ground. So together they count for no more than k_beyond times
+    // the most of this brick's own gathers here, nor less than that part of the least (nearer to them, steady
+    // light changed at the edges too, as a few of the cones hit a window). A covered face only for no more:
+    // the dark room past a wall is what it is to take.
+    float3 beyond = float3(0.0, 0.0, 0.0);
+    float beyond_weight = 0.0;
+    float3 low = covered ? float3(0.0, 0.0, 0.0) : unpack_light(own);
+    float3 high = covered ? float3(0.0, 0.0, 0.0) : unpack_light(own);
+    uint fresh = covered ? 0u : 1u;
     uint near = 0u; // the eight beside it: which are of the surface
     // The eight beside it first, then those past them, each only over one that is.
     for (uint ring = 0; ring < 2; ++ring) {
@@ -300,11 +312,27 @@ float3 surface_average(RWByteAddressBuffer light, ByteAddressBuffer pool, ByteAd
                     if (covered) {
                         share /= dot(lit, float3(0.2126, 0.7152, 0.0722)) + 1e-3;
                     }
-                    sum += share * lit;
-                    weight += share;
+                    if (any((at >> 3) != int3(0, 0, 0))) {
+                        beyond += share * lit;
+                        beyond_weight += share;
+                    } else {
+                        sum += share * lit;
+                        weight += share;
+                        low = min(low, lit);
+                        high = max(high, lit);
+                        ++fresh;
+                    }
                 }
             }
         }
+    }
+    if (beyond_weight > 0.0) {
+        float3 mean = beyond / beyond_weight;
+        if (fresh >= 4u) { // (fewer tell too little)
+            mean = clamp(mean, low / k_beyond, high * k_beyond);
+        }
+        sum += mean * beyond_weight;
+        weight += beyond_weight;
     }
     return weight > 0.0 ? sum / weight : unpack_light(own);
 }

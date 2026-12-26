@@ -125,6 +125,9 @@ public:
     // As each frame lays it (and what poses for it): over a game's frames or the editor's play, never an
     // exported cutscene's (pictures as the world is authored).
     void lay_graphics_now(render::RenderSettings& onto, bool playing, bool exporting) const;
+    // The level in force by the same rules (none: the world as authored), for what else goes by the PC
+    // (DestructionQuality::automatic). An exported cutscene's too: what breaks is the game's.
+    std::optional<render::GraphicsQuality> graphics_in_force(bool playing) const;
     // The PC as found as the program started (main: the device's card, the screen, memory, threads),
     // and the level picked for it. On Auto, a level not yet picked for this hardware is picked now
     // (and kept); `again` picks anew whatever was (the Graphics page's Detect again: Auto on).

@@ -10,10 +10,13 @@
 #include "far_ground.h"
 #include "game_saves.h"
 #include "world_streaming.h"
+#include "viewport_pick.h"
 
 #include "giant/geometry/breakable.h"
+#include "giant/geometry/fracture.h"
 #include "giant/core/assert.h"
 #include "giant/core/text.h"
+#include "giant/world/prefab.h"
 #include "giant/core/thread_time.h"
 
 #include <array>
@@ -26,9 +29,16 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
+#include <limits>
+#include <map>
 #include <optional>
+#include <set>
+#include <span>
 #include <sstream>
+#include <tuple>
+#include <unordered_map>
 
 namespace giant::editor {
 
@@ -41,6 +51,7 @@ using world::Entity;
 using world::EntityId;
 
 constexpr usize k_max_batch = 10'000;
+constexpr float k_rope_tie_reach = 2.0f; // metres an end looks about it for what to be tied to
 constexpr usize k_max_placing = 256;       // place_asset: things waiting for their files at once
 constexpr u32 k_placed_a_frame = 16;       // ... and put in the scene in one frame
 constexpr float k_placed_tree_sway = 0.1f; // a tree placed by place_asset, in the wind
@@ -171,6 +182,12 @@ Json entity_json(const Entity& e) {
         const world::RopeSettings& p = e.rope; // kept when the shape changes, as cloth is
         j["rope"] = {{"end", {p.end.x, p.end.y, p.end.z}}, {"hold_end", p.hold_end}, {"slack", p.slack},
                      {"thickness", p.thickness},           {"look", world::to_string(p.look)}, {"weight", p.weight}};
+        for (const auto& [key, tie] : {std::pair{"tie_start", &p.tie_start}, std::pair{"tie_end", &p.tie_end}}) {
+            if (!tie->tied()) continue;
+            j["rope"][key] = {{"at", {tie->at.x, tie->at.y, tie->at.z}}};
+            if (tie->to != 0) j["rope"][key]["to"] = tie->to;
+            else j["rope"][key]["part"] = tie->part; // (of its own prefab instance)
+        }
     }
     if (!(e.swing == world::SwingSettings{})) {
         const world::SwingSettings& w = e.swing;
@@ -282,6 +299,7 @@ Json mesh_json(const MeshLibrary::Mesh& m) {
                          {"metallic", f.metallic},
                          {"emissive", vec3_json(f.emissive)},
                          {"maps", maps_json(f.maps)}};
+        if (f.surface != world::Surface::standard) j["material"]["surface"] = world::to_string(f.surface); // as its names say
     }
     return j;
 }
@@ -301,6 +319,22 @@ Json triple(double minimum, double maximum, const char* description) {
             {"minItems", 3},
             {"maxItems", 3},
             {"description", description}};
+}
+
+Json tie_schema(const char* which) {
+    return {{"type", {"object", "null"}},
+            {"additionalProperties", false},
+            {"properties",
+             {{"to", {{"type", "integer"}, {"minimum", 0}, {"maximum", 9007199254740991.0},
+                      {"description", "The entity's id (0: tied to nothing). Left out: what it is tied to now, else what that end is at or nearest to, within 2 m."}}},
+              {"part", {{"type", "integer"}, {"minimum", 1}, {"maximum", world::k_max_prefab_part_key},
+                        {"description", "Instead of `to`: a part of the prefab instance the rope is in, by its key (as get_entity gives it)."}}},
+              {"at", triple(-1000, 1000, "Where on it, in its own space, scaled and turned with it: [0, 0.5, 0] is a cube's top. "
+                                         "Left out: the place on it nearest to where that end is.")}}},
+            {"description", std::string("What ") + which + " is tied to: {} for what it is at (tied already, it stays on that: give `to` for another), null to let it go. It follows the entity as it falls, swings, "
+                            "walks or is edited; a dynamic one (a crate) hangs from the rope or is towed by it (a hidden rope holds nothing); tied to a breakable kit, "
+                            "it goes with the piece it is on. Copied together, and in "
+                            "a prefab, a rope is tied to its own copy's things."}};
 }
 
 // Every field an entity has; all optional (defaults on create, unchanged
@@ -383,10 +417,13 @@ Json entity_properties() {
             {"slack", number(1, 3, "How many times longer it is than its ends are apart: 1 taut, 1.1 the default, 1.5 hangs deep.")},
             {"thickness", number(0.005, 0.5, "Metres across (a chain: how wide its links are). Default 0.03.")},
             {"look", {{"enum", {"rope", "chain"}}, {"description", "A three-strand rope (the default) or chain links."}}},
+            {"tie_start", tie_schema("the end at its origin")},
+            {"tie_end", tie_schema("the other end (`end`); tied, it is held whatever hold_end says")},
             {"weight", number(0.01, 50, "Kilograms a metre: 0.01 string, 0.3 a rope (the default), 3 a chain, 50 a ship's chain. Lighter swings more in the wind.")}}},
           {"description", "Rope settings (shape rope): a washing line, a chain across a gate, a bell pull, a hanging chain. It sags under its weight, "
                           "swings in the weather's wind, is thrown by blasts (impact, push_ropes) and lies on the terrain under it, within 80 m of the "
-                          "camera; farther off it holds still. Scale is unused. It carries no load and nothing collides with it (it is seen, not climbed). "
+                          "camera; farther off it holds still. Scale is unused. Tie an end to an entity (tie_start, tie_end) and it goes with it, and holds back what falls "
+                          "(body dynamic): that hangs, swings or is towed on it. Nothing collides with it (it is seen, not climbed). "
                           "Uses base_color, roughness and metallic."}}},
         {"swing",
          {{"type", "object"},
@@ -437,14 +474,18 @@ Json entity_properties() {
             {"height", number(0.01, 100, "Rect: metres along the entity's own z (scaled with it, at most 100 m; "
                                          "plain metres for cloth). Default 1.")},
             {"shadows", {{"type", "boolean"},
-                         {"description", "It casts shadows (the nearest 128 lamps in view that cast do; a "
-                                         "point or rect lamp costs six times a spot). Default off."}}},
+                         {"description", "It casts shadows (the nearest lamps in view that cast do: 128, or about "
+                                         "100 where all are points; a point or rect lamp costs six times a spot). "
+                                         "Default on; off, nothing in its room shades it."}}},
             {"shadow_near", number(0.01, 10, "Metres from the light within which nothing casts (so its own "
-                                             "lantern glass or shade does not darken everything). Default 0.1.")}}},
+                                             "lantern glass or shade does not darken everything). The cube or "
+                                             "sphere carrying it, and any lantern up to about 1 m across "
+                                             "it is inside of, never cast: a larger mesh round the bulb "
+                                             "needs this. Default 0.1.")}}},
           {"description", "A light it carries (a lamp, a lantern, a street light, a window's glow), drawn in the "
                           "lit view out to 4 km, following it as it moves or swings. Any shape; a hidden entity "
-                          "gives none. Pair it with emissive for the bulb itself to glow. Without shadows it "
-                          "lights through walls. Kept while off. A kit piece's lamp lights every placement (not scatter's); for cloth the offset is in metres (its scale is unused)."}}},
+                          "gives none. Pair it with emissive for the bulb itself to glow. "
+                          "Kept while off. A kit piece's lamp lights every placement (not scatter's); for cloth the offset is in metres (its scale is unused)."}}},
         {"mirror",
          {{"type", "object"},
           {"additionalProperties", false},
@@ -467,7 +508,7 @@ Json entity_properties() {
                           "reflections cannot. This says where the mirror is; the entity's own surface there "
                           "shows the image where it is smooth: give it metallic 1 and roughness 0.03 for mirror "
                           "glass (the image fades out between roughness 0.1 and 0.2; base_color tints it). Cube, "
-                          "plane and mesh entities; a hidden one carries none. One mirror is drawn a "
+                          "plane and mesh entities, and a breakable kit until something of it comes loose; a hidden one carries none. One mirror is drawn a "
                           "frame: the one facing the camera, in view and within "
                           "render_settings.planar_reflection_distance that covers most of the screen (the others "
                           "fall back on the screen's and the voxels' reflections), and it costs about what its "
@@ -732,6 +773,72 @@ std::string apply_parts(const Json& parts, Entity& e, EditorState& state) {
 }
 
 // Returns what is wrong (and may have changed `e` partly), or "".
+// An end of the rope `e` tied as asked: to `to` (0: let go; none: what it is tied to now, or else what
+// its end is nearest to), at `at` (none: where that end is now, brought onto the thing's box).
+std::string tie_rope(const Json& ask, Entity& e, bool start, EditorState& state) {
+    world::RopeTie& tie = start ? e.rope.tie_start : e.rope.tie_end;
+    if (ask.is_null()) {
+        tie = {};
+        return {};
+    }
+    const Vec3 out = start ? Vec3{} : rotate(e.transform.rotation, e.rope.end);
+    const DVec3 end = e.transform.position + DVec3{static_cast<double>(out.x), static_cast<double>(out.y), static_cast<double>(out.z)};
+    KitReaches kits;
+    std::optional<NearestOn> on;
+    const Entity* thing = nullptr;
+    world::RopeTie now = tie;
+    if (ask.contains("to") || ask.contains("part")) {
+        if (ask.contains("to") && ask.contains("part")) return "give `to` or `part`, not both";
+        EntityId to = 0;
+        if (ask.contains("part")) {
+            const u64 part = ask["part"].get<u64>();
+            to = world::tied_to(state.scene, e, {0, part, {}});
+            if (to == 0) return "no part " + std::to_string(part) + " in the rope's own prefab instance: give `to`, an entity's id";
+        } else {
+            to = ask["to"].get<EntityId>();
+        }
+        if (to == 0) {
+            tie = {};
+            return {};
+        }
+        if (to == e.id) return "a rope cannot be tied to itself";
+        thing = state.scene.find(to);
+        if (thing == nullptr) return "no entity with id " + std::to_string(to);
+        if (world::hangs(thing->shape)) return "entity " + std::to_string(to) + " is a rope or cloth: tie it to a solid thing";
+        now = {to, 0, {}};
+        if (!ask.contains("at")) {
+            on = nearest_on(state.scene, state.meshes, *thing, end, std::numeric_limits<float>::max(), kits);
+            if (!on) return "entity " + std::to_string(to) + " has nothing to tie to: give `at`";
+        }
+    } else if (world::tied_to(state.scene, e, tie) == 0 || state.scene.find(world::tied_to(state.scene, e, tie)) == nullptr) {
+        // What the end touches, or is nearest to within k_rope_tie_reach (of two as near, the smaller:
+        // a crate on a floor, not the floor).
+        float best = k_rope_tie_reach, best_size = 0.0f;
+        for (const Entity& other : state.scene.entities()) {
+            if (other.id == e.id || !other.visible) continue;
+            const std::optional<NearestOn> there = nearest_on(state.scene, state.meshes, other, end, std::min(best + 0.01f, k_rope_tie_reach), kits);
+            if (!there || !(there->off < best - 0.01f || thing == nullptr || there->size < best_size)) continue;
+            best = std::min(best, there->off);
+            best_size = there->size;
+            thing = &other;
+            on = there;
+        }
+        if (thing == nullptr) return "nothing within " + std::to_string(static_cast<int>(k_rope_tie_reach)) + " m of that end: give `to`, the entity's id";
+        now = {thing->id, 0, {}};
+    }
+    if (ask.contains("at")) {
+        now.at = {ask["at"][0].get<float>(), ask["at"][1].get<float>(), ask["at"][2].get<float>()};
+    } else if (on) {
+        now.at = on->at;
+    }
+    // (One of its own prefab instance: by its part, so that every instance's rope goes with its own.)
+    if (thing != nullptr && !e.prefab.name.empty() && thing->prefab.name == e.prefab.name && thing->prefab.instance == e.prefab.instance) {
+        now = {0, thing->prefab.part, now.at};
+    }
+    tie = now;
+    return world::rope_problem(e.rope);
+}
+
 std::string apply_fields(const Json& args, Entity& e, EditorState& state) {
     const std::string mesh_before = e.mesh;
     if (args.contains("name")) e.name = args["name"].get<std::string>();
@@ -934,7 +1041,25 @@ std::string apply_fields(const Json& args, Entity& e, EditorState& state) {
         }
         // A new file brings its look, under what the arguments give (giving
         // the same file again keeps the look the entity has).
-        if (e.mesh != mesh_before) take_file_look(*loaded.mesh, e.material, args);
+        if (e.mesh != mesh_before) {
+            // (What the old file said it was made of goes for what the new one says; one that says
+            // nothing leaves it, as it leaves what a person said: they may have said the same.)
+            const MeshLibrary::Mesh* old = mesh_before.empty() ? nullptr : state.meshes->find(mesh_before);
+            const bool says = loaded.mesh->material && loaded.mesh->material->surface != world::Surface::standard;
+            if (!args.contains("surface") && says && old != nullptr && old->material && old->material->surface == e.material.surface) {
+                e.material.surface = world::Surface::standard;
+            }
+            take_file_look(*loaded.mesh, e.material, args);
+        }
+    }
+    if (args.contains("rope")) {
+        const Json& p = args["rope"];
+        // (Its ends are tied last: where they are is asked of its place and `end` as given.)
+        for (const bool start : {true, false}) {
+            const char* const key = start ? "tie_start" : "tie_end";
+            if (!p.contains(key)) continue;
+            if (std::string why = tie_rope(p[key], e, start, state); !why.empty()) return "rope " + std::string(key) + ": " + why;
+        }
     }
     if (args.contains("parts")) {
         if (std::string bad = apply_parts(args["parts"], e, state); !bad.empty()) return bad;
@@ -1068,7 +1193,6 @@ Json render_settings_json(const EditorState& state) {
             {"ambient_occlusion", state.render_settings.ambient_occlusion},
             {"ambient_occlusion_radius", state.render_settings.ambient_occlusion_radius},
             {"half_size_bounce", state.render_settings.half_size_bounce},
-            {"sun_pass", state.render_settings.sun_pass},
             {"edge_pass", state.render_settings.edge_pass},
             {"contact_shadows", state.render_settings.contact_shadows},
             {"contact_shadow_length", state.render_settings.contact_shadow_length},
@@ -1327,9 +1451,9 @@ void normalize_meshes(world::Scene& scene) {
         e->mesh = MeshLibrary::normalize(e->mesh);
     }
     for (world::Kit& kit : scene.kits) {
-        for (world::KitPiece& p : kit.pieces) {
+        world::each_piece(kit, [](world::KitPiece& p) {
             if (!p.mesh.empty()) p.mesh = MeshLibrary::normalize(p.mesh);
-        }
+        });
     }
     for (world::Prefab& prefab : scene.prefabs) {
         for (world::Entity& part : prefab.parts) {
@@ -1359,9 +1483,9 @@ std::vector<std::string> meshes_used(const world::Scene& scene, bool looks_and_k
     }
     if (looks_and_kits) {
         for (const world::Kit& kit : scene.kits) {
-            for (const world::KitPiece& p : kit.pieces) {
+            world::each_piece(kit, [&out](const world::KitPiece& p) {
                 if (p.shape == world::Shape::mesh) out.push_back(MeshLibrary::normalize(p.mesh));
-            }
+            });
         }
     }
     for (const world::Prefab& prefab : scene.prefabs) { // (placed later, imported on open all the same)
@@ -1542,6 +1666,523 @@ std::optional<std::vector<world::KitPiece>> breakable_pieces(const std::string& 
     return out;
 }
 
+// How a thing made of `surface` breaks (a cut kit's default): wood along its length, brick in
+// courses, glass in shards, plaster and drywall to crumbs, metal in few pieces (it bends), the rest
+// in chunks.
+geometry::BreakStyle break_style_for(world::Surface surface) {
+    switch (surface) {
+    case world::Surface::wood:
+    case world::Surface::foliage: return geometry::BreakStyle::grain;
+    case world::Surface::brick: return geometry::BreakStyle::courses;
+    case world::Surface::glass: return geometry::BreakStyle::shards;
+    case world::Surface::plaster:
+    case world::Surface::drywall: return geometry::BreakStyle::crumbs;
+    case world::Surface::metal: return geometry::BreakStyle::few;
+    default: return geometry::BreakStyle::chunks;
+    }
+}
+
+// How a kit was cut from its file, if it was (its pieces' paths say).
+std::optional<MeshLibrary::CutAsk> cut_of(const world::Kit& kit) {
+    for (const world::KitPiece& p : kit.pieces)
+        if (p.shape == world::Shape::mesh && !p.whole) return MeshLibrary::cut_ask(p.mesh);
+    return std::nullopt;
+}
+
+// A mesh file cut as asked, as a kit's pieces: the file uncut first (drawn while nothing has come
+// loose), then each piece by its hulls and what it is made of (`surface` if given, else as its own
+// material's name says). None with why; what is off with it goes into `problems`.
+std::optional<std::vector<world::KitPiece>> cut_kit_pieces(MeshLibrary& meshes, const MeshLibrary::CutAsk& ask,
+                                                           std::optional<world::Surface> surface, bool fresh, Json& problems,
+                                                           std::string& why, bool stretched_cube = false, bool looks_anew = false) {
+    const std::string most = "more than a kit's " + std::to_string(world::k_max_kit_pieces) + " pieces";
+    // (Asked for more than a kit holds: said before the cut, not after it.)
+    if (static_cast<u64>(ask.pieces) * (1 + ask.under) + 1 > world::k_max_kit_pieces) {
+        why = std::to_string(ask.pieces) + " pieces with " + std::to_string(ask.under) + " under each could be " + most;
+        return std::nullopt;
+    }
+    const std::shared_ptr<const MeshLibrary::CutMade> made = meshes.cut(ask, fresh, why);
+    if (made == nullptr) return std::nullopt;
+    if (made->pieces.size() + 1 > world::k_max_kit_pieces) {
+        why = "cut into " + std::to_string(made->pieces.size()) + " pieces, " + most;
+        return std::nullopt;
+    }
+    std::vector<world::KitPiece> out;
+    out.reserve(made->pieces.size() + 1);
+    // `stretched_cube`: the box stands for a cube entity scaled to its size, so its pieces are of a cube of 1 m.
+    const Vec3 box = stretched_cube ? MeshLibrary::box_size(made->ask.file).value_or(Vec3{1.0f, 1.0f, 1.0f}) : Vec3{1.0f, 1.0f, 1.0f};
+    MeshLibrary::Loaded whole = meshes.load(made->ask.file);
+    // (Read before the file was exported anew: it would change its shape as it breaks.)
+    if (whole.mesh != nullptr && whole.mesh->stamp != made->ask.stamp) whole = meshes.reload(made->ask.file);
+    if (whole.mesh == nullptr) {
+        why = whole.error;
+        return std::nullopt;
+    }
+    world::KitPiece uncut;
+    uncut.name = "whole";
+    uncut.shape = stretched_cube ? world::Shape::cube : world::Shape::mesh;
+    uncut.mesh = stretched_cube ? std::string() : made->ask.file;
+    uncut.whole = true;
+    take_file_look(*whole.mesh, uncut.material, Json::object());
+    if (surface) uncut.material.surface = *surface;
+    const world::Surface of_all = uncut.material.surface;
+    out.push_back(std::move(uncut));
+    std::array<u32, 3> counted{};
+    for (u32 i = 0; i < made->pieces.size(); ++i) {
+        const MeshLibrary::CutMade::Piece& c = made->pieces[i];
+        world::KitPiece p;
+        const u32 level = std::min<u32>(c.level, 2);
+        p.name = "L" + std::to_string(level) + "_" + std::to_string(counted[level]++);
+        p.shape = world::Shape::mesh;
+        p.mesh = MeshLibrary::cut_path(made->ask, i);
+        if (p.mesh.size() > world::k_max_mesh_path_bytes) {
+            why = "the file's path is too long for its pieces' names";
+            return std::nullopt;
+        }
+        p.transform.position = {static_cast<double>(c.middle.x), static_cast<double>(c.middle.y), static_cast<double>(c.middle.z)};
+        if (stretched_cube) {
+            p.transform.position = {p.transform.position.x / box.x, p.transform.position.y / box.y, p.transform.position.z / box.z};
+            p.transform.scale = {1.0f / box.x, 1.0f / box.y, 1.0f / box.z};
+        }
+        // (Pieces follow the uncut one: a parent's index moves up by one.)
+        p.parent = c.parent == geometry::k_cut_no_parent ? world::k_no_parent : c.parent + 1;
+        p.level = c.level;
+        p.hull = c.hull;
+        p.hull_parts = c.hull_parts;
+        const MeshLibrary::Loaded m = fresh || looks_anew ? meshes.reload(p.mesh) : meshes.load(p.mesh); // (its look may be another now)
+        if (m.mesh == nullptr) {
+            why = m.error;
+            return std::nullopt;
+        }
+        take_file_look(*m.mesh, p.material, Json::object());
+        // (Named for its outside, the inside's look says the same.)
+        p.material.surface = surface ? *surface : m.mesh->material && m.mesh->material->surface != world::Surface::standard ? m.mesh->material->surface : of_all;
+        if (p.hull.empty()) problems.push_back(p.name + ": too few corners for a collision hull (it will not be solid)");
+        out.push_back(std::move(p));
+    }
+    if (made->open_pieces > 0) {
+        problems.push_back(std::to_string(made->open_pieces) + " of " + std::to_string(made->pieces.size()) +
+                           " pieces could not be closed (the mesh has holes): they show into them");
+    }
+    return out;
+}
+
+// A kit just cut (or whose pieces were just made by `make`, given a seed over 0) in as many other ways as it is to
+// have, so placements side by side do not break alike: `make` gives the pieces of another, none where it cannot.
+void cut_other_ways(world::Kit& kit, const std::function<std::optional<std::vector<world::KitPiece>>(u32 seed)>& make) {
+    const u32 ways = kit.cuts != 0 ? std::min(kit.cuts, world::k_most_kit_cuts) : world::default_kit_cuts(kit.pieces.size());
+    std::vector<world::Kit> others;
+    for (u32 n = 1; n < ways; ++n) {
+        std::optional<std::vector<world::KitPiece>> pieces = make(n);
+        if (!pieces) break; // (the kit breaks all the same, less varied)
+        others.emplace_back().pieces = std::move(*pieces);
+    }
+    kit.other_cuts.set(std::move(others));
+    world::match_cuts(kit);
+}
+
+// The seed of another way to cut what was asked.
+MeshLibrary::CutAsk another_way(MeshLibrary::CutAsk ask, u32 n) {
+    ask.seed += n * 7919u;
+    return ask;
+}
+
+// The kits of a scene about to load whose files were exported anew since they were cut, cut again
+// the same way (what they are made of kept where someone said it).
+struct Recut {
+    Json kits = Json::array();   // cut again, by name
+    Json failed = Json::array(); // could not be: their pieces are missing ("name: why")
+    std::set<std::string> gone;  // the old cuts' pieces, which no file gives any more
+    void add_to(Json& result) const {
+        if (!kits.empty()) result["kits_cut_again"] = kits;
+        if (!failed.empty()) result["kits_not_cut_again"] = failed;
+    }
+};
+// Gives a kit's pieces a look (not what they are made of) where theirs is `of`: what is of another (a window's
+// glass in a wall) keeps its own. False: `look` is that already.
+bool give_look(std::vector<world::KitPiece>& pieces, world::Material of, const world::Material& look) {
+    const auto bare = [](world::Material m) {
+        m.surface = world::Surface::standard;
+        m.sway = 0.0f;
+        return m;
+    };
+    of = bare(of);
+    if (of == bare(look)) return false;
+    for (world::KitPiece& p : pieces) {
+        if (!(bare(p.material) == of)) continue;
+        const world::Surface made_of = p.material.surface;
+        p.material = look;
+        p.material.surface = made_of;
+    }
+    return true;
+}
+
+Recut recut_kits(MeshLibrary& meshes, std::vector<world::Kit>& kits,
+                 const std::function<void(const world::Kit& was, const world::Kit& now)>& changed = {}) {
+    Recut out;
+    MeshLibrary::forget_cuts(); // (the files as they are now)
+    for (world::Kit& kit : kits) {
+        std::optional<MeshLibrary::CutAsk> ask = cut_of(kit);
+        if (!ask) continue;
+        const u64 now = meshes.cut_stamp(ask->file);
+        if (now == 0 || now == ask->stamp) continue; // (a file gone: said as its meshes are imported)
+        ask->stamp = 0;
+        Json problems = Json::array();
+        std::string why;
+        // (Every piece of one surface: it may be a person's choice. Mixed: each as its material says.)
+        const world::Surface first = kit.pieces.front().material.surface;
+        const bool one = std::all_of(kit.pieces.begin(), kit.pieces.end(), [&](const world::KitPiece& p) { return p.material.surface == first; });
+        const bool cube = kit.pieces.front().whole && kit.pieces.front().shape == world::Shape::cube;
+        const float sway = kit.pieces.front().material.sway;
+        const world::Material look = kit.pieces.front().material;
+        const auto cut = [&](const MeshLibrary::CutAsk& how) {
+            std::optional<std::vector<world::KitPiece>> made = cut_kit_pieces(meshes, how, one ? std::optional(first) : std::nullopt, false, problems, why, cube);
+            if (!made) return made;
+            for (world::KitPiece& p : *made) p.material.sway = sway;
+            if (kit.own_look) {
+                const world::Material of = made->front().material;
+                (void)give_look(*made, of, look);
+            }
+            return made;
+        };
+        std::optional<std::vector<world::KitPiece>> pieces = cut(*ask);
+        if (!pieces) {
+            log_warning("editor", "kit \"" + kit.name + "\": its file has changed and could not be cut again: " + why);
+            out.failed.push_back(kit.name + ": " + why);
+            continue;
+        }
+        const world::Kit was = kit;
+        kit.pieces = std::move(*pieces);
+        if (!was.other_cuts.empty()) cut_other_ways(kit, [&](u32 n) { return cut(another_way(*ask, n)); });
+        world::each_piece(was, [&out](const world::KitPiece& p) {
+            if (MeshLibrary::cut_ask(p.mesh)) out.gone.insert(p.mesh);
+        });
+        if (changed) changed(was, kit);
+        log_info("editor", "kit \"" + kit.name + "\": its file has changed since it was cut: cut again");
+        out.kits.push_back(kit.name);
+    }
+    return out;
+}
+
+// Lets the files and cuts kept for a kit's pieces go when a command is done, however it ends.
+struct ForgetCuts {
+    ForgetCuts() { MeshLibrary::forget_cuts(); }
+    ~ForgetCuts() { MeshLibrary::forget_cuts(); }
+    ForgetCuts(const ForgetCuts&) = delete;
+    ForgetCuts& operator=(const ForgetCuts&) = delete;
+};
+
+constexpr u64 k_most_blocks = 512;
+
+// A cube entity's pieces: blocks of about a metre each way, as many as a kit holds at most.
+// `seed` over 0: of uneven sizes, another way for each.
+std::vector<world::KitPiece> cube_blocks(const Entity& e, std::optional<world::Surface> surface, u32 seed = 0) {
+    const Vec3 size{std::abs(e.transform.scale.x), std::abs(e.transform.scale.y), std::abs(e.transform.scale.z)};
+    std::array<u32, 3> n{};
+    for (float block = 1.0f;; block *= 1.25f) {
+        n = {static_cast<u32>(std::clamp(std::round(size.x / block), 1.0f, 4096.0f)), static_cast<u32>(std::clamp(std::round(size.y / block), 1.0f, 4096.0f)),
+             static_cast<u32>(std::clamp(std::round(size.z / block), 1.0f, 4096.0f))};
+        if (u64{n[0]} * n[1] * n[2] <= k_most_blocks) break;
+    }
+    if (n[0] * n[1] * n[2] == 1) n[size.x >= size.y && size.x >= size.z ? 0 : size.y >= size.z ? 1 : 2] = 2; // (it breaks at least in two)
+    std::vector<world::KitPiece> out;
+    // (Drawn as the one cube it is till something comes loose.)
+    world::KitPiece& uncut = out.emplace_back();
+    uncut.name = "whole";
+    uncut.shape = world::Shape::cube;
+    uncut.whole = true;
+    uncut.material = e.material;
+    if (surface) uncut.material.surface = *surface;
+    // Where the blocks meet along each side, 0 to 1.
+    std::array<std::vector<float>, 3> at;
+    u64 r = seed;
+    for (usize side = 0; side < 3; ++side) {
+        for (u32 i = 0; i <= n[side]; ++i) {
+            r = (r + 0x9E3779B97F4A7C15ull) * 0xBF58476D1CE4E5B9ull;
+            r ^= r >> 31;
+            const float off = seed == 0 || i == 0 || i == n[side] ? 0.0f : 0.5f * (static_cast<float>(r & 0xFFFFu) / 65535.0f - 0.5f);
+            at[side].push_back((static_cast<float>(i) + off) / static_cast<float>(n[side]));
+        }
+    }
+    for (u32 y = 0; y < n[1]; ++y) {
+        for (u32 z = 0; z < n[2]; ++z) {
+            for (u32 x = 0; x < n[0]; ++x) {
+                world::KitPiece p;
+                p.shape = world::Shape::cube;
+                p.transform.scale = {at[0][x + 1] - at[0][x], at[1][y + 1] - at[1][y], at[2][z + 1] - at[2][z]};
+                const auto middle = [](const std::vector<float>& of, u32 i) { return 0.5 * (static_cast<double>(of[i]) + static_cast<double>(of[i + 1])) - 0.5; };
+                p.transform.position = {middle(at[0], x), middle(at[1], y), middle(at[2], z)};
+                p.material = e.material;
+                if (surface) p.material.surface = *surface;
+                out.push_back(std::move(p));
+            }
+        }
+    }
+    return out;
+}
+
+// make_breakable (see its registration).
+CommandResult make_breakable(const Json& args, EditorState& state, CommandContext& context) {
+    if (args.contains("ids") == args.value("all", false)) return CommandResult::failure("give ids, or all: true");
+    if (state.play != nullptr && state.play->playing()) return CommandResult::failure("playing: things are cut while editing (play off first)");
+    if (state.meshes == nullptr) return CommandResult::failure("meshes cannot be imported in this editor");
+    std::optional<world::Surface> surface;
+    if (args.contains("surface")) surface = world::surface_from_string(args["surface"].get<std::string>());
+    const bool all = args.value("all", false);
+    std::vector<EntityId> ids;
+    if (all) {
+        const std::span<const Entity> own(state.scene.entities().data(), state.scene.authored());
+        for (const Entity& e : own) ids.push_back(e.id);
+    } else {
+        for (const Json& id : args["ids"]) ids.push_back(id.get<EntityId>());
+        std::sort(ids.begin(), ids.end());
+        ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+    }
+    const usize most = args.value("most_kits", usize{32});
+    std::map<std::string, u32> skipped;
+    Json problems = Json::array(), kits_json = Json::array();
+    std::vector<world::Kit> kits = state.scene.kits;
+    // What becomes one kit: the same file (or cube of the same size) with the same look.
+    struct Kind {
+        const Entity* first = nullptr;
+        std::string kit; // empty: it could not be made
+        std::string why;
+        usize placed = 0;
+    };
+    std::vector<Kind> kinds;
+    std::unordered_map<std::string, std::vector<usize>> by_mesh;
+    std::vector<std::pair<EntityId, std::string>> places;
+    std::set<std::string> made_breakable;
+    usize left = 0, tried = 0;
+    const ForgetCuts forget;
+    std::set<world::EntityId> driven; // (a door a cutscene opens)
+    for (const world::Cutscene& c : state.scene.cutscenes) {
+        for (const world::EntityTrack& t : c.tracks) driven.insert(t.entity);
+    }
+    std::unordered_map<std::string, const MeshLibrary::Mesh*> looked; // (each file once, one that cannot be read too)
+    const auto free_name = [&kits](std::string name) {
+        usize keep = std::min(name.size(), world::k_max_name_bytes - 8);
+        while (keep > 0 && keep < name.size() && (static_cast<unsigned char>(name[keep]) & 0xC0) == 0x80) --keep;
+        name.resize(keep);
+        const auto taken = [&kits](const std::string& n) { return std::any_of(kits.begin(), kits.end(), [&n](const world::Kit& k) { return k.name == n; }); };
+        std::string out = name;
+        for (u32 n = 2; taken(out); ++n) out = name + " " + std::to_string(n);
+        return out;
+    };
+    const auto make = [&](const Entity& e, Kind& kind) {
+        world::Kit kit;
+        kit.breakable = true;
+        // (What carries a mirror or is drawn as glass is of glass unless it says otherwise.)
+        std::optional<world::Surface> said = surface;
+        std::function<std::optional<std::vector<world::KitPiece>>(u32)> other_ways;
+        if (!said && (e.mirror.on || e.material.glass) && e.material.surface == world::Surface::standard) said = world::Surface::glass;
+        if (e.shape == world::Shape::cube && said.value_or(e.material.surface) == world::Surface::glass) {
+            // Glass shatters: shards of the size it stands at, not blocks.
+            const Vec3 size{std::abs(e.transform.scale.x), std::abs(e.transform.scale.y), std::abs(e.transform.scale.z)};
+            MeshLibrary::CutAsk ask;
+            ask.file = MeshLibrary::box_path(size);
+            ask.style = break_style_for(world::Surface::glass);
+            // (All pane, no wall: slivers among the big ones, about 24 a square metre; a facade of small panes stays cheap.)
+            const float face = std::max({size.x * size.y, size.y * size.z, size.z * size.x});
+            ask.pieces = static_cast<u32>(std::clamp(face * 24.0f, 24.0f, 96.0f));
+            ask.seed = 1;
+            const auto cut = [&](const MeshLibrary::CutAsk& how) {
+                Json notes = Json::array();
+                std::optional<std::vector<world::KitPiece>> made = cut_kit_pieces(*state.meshes, how, world::Surface::glass, false, notes, kind.why, true);
+                if (!made) return made;
+                const world::Material plain = made->front().material;
+                kit.own_look = give_look(*made, plain, e.material);
+                return made;
+            };
+            std::optional<std::vector<world::KitPiece>> pieces = cut(ask);
+            if (!pieces) return;
+            kit.pieces = std::move(*pieces);
+            other_ways = [cut, ask](u32 n) { return cut(another_way(ask, n)); };
+            kit.name = free_name(e.mirror.on ? "Mirror" : "Glass");
+        } else if (e.shape == world::Shape::cube) {
+            kit.pieces = cube_blocks(e, said);
+            other_ways = [&e, said](u32 n) { return std::optional(cube_blocks(e, said, n)); };
+            kit.name = free_name("Blocks");
+        } else {
+            const std::string file = MeshLibrary::normalize(e.mesh);
+            Json notes = Json::array();
+            std::optional<std::vector<world::KitPiece>> pieces;
+            std::optional<world::Surface> of;
+            MeshLibrary::CutAsk ask;
+            const bool precut = geometry::is_breakable_gltf(utf8_path(file));
+            const MeshLibrary::Loaded m = precut ? MeshLibrary::Loaded{} : state.meshes->load(file);
+            if (precut) {
+                pieces = breakable_pieces(file, *state.meshes, false, notes, kind.why);
+            } else if (m.mesh == nullptr) {
+                kind.why = m.error;
+            } else {
+                // (What the entity says it is made of, else what its file's names say.)
+                of = surface;
+                // (Said by a person: a mesh placed has its file's already, and its glass is not its brick.)
+                if (!of && e.material.surface != world::Surface::standard && !(m.mesh->material && m.mesh->material->surface == e.material.surface)) of = e.material.surface;
+                // (A mirror or glass of one look whose file does not say: glass. One in a frame goes by its files' names.)
+                if (!of && (e.mirror.on || e.material.glass) && m.mesh->parts.empty() && (!m.mesh->material || m.mesh->material->surface == world::Surface::standard)) of = world::Surface::glass;
+                ask.file = file;
+                ask.style = break_style_for(of ? *of : m.mesh->material ? m.mesh->material->surface : world::Surface::standard);
+                geometry::default_cut_counts(ask.style, m.mesh->box_max - m.mesh->box_min, ask.pieces, ask.under);
+                ask.seed = 1;
+                pieces = cut_kit_pieces(*state.meshes, ask, of, false, notes, kind.why);
+                if (!pieces && ask.under > 0) {
+                    ask.under = 0; // (many loose things in one file: the first level alone)
+                    pieces = cut_kit_pieces(*state.meshes, ask, of, false, notes, kind.why);
+                }
+            }
+            if (!pieces) return;
+            if (precut && surface) {
+                for (world::KitPiece& p : *pieces) p.material.surface = *surface;
+            }
+            for (const Json& n : notes) problems.push_back(file + ": " + n.get<std::string>());
+            // A look of its own, not the file's: on every piece of what the file's look is of (the rest, a
+            // window in a wall, as the file has it), each still made of what it is.
+            const MeshLibrary::Mesh* drawn = precut ? looked[file] : m.mesh;
+            world::Material as_file;
+            if (drawn != nullptr) {
+                take_file_look(*drawn, as_file, Json::object());
+                kit.own_look = give_look(*pieces, as_file, e.material);
+            }
+            if (!precut) {
+                other_ways = [&state, &kind, &e, ask, of, as_file, looks = drawn != nullptr](u32 n) {
+                    Json notes_of_it = Json::array(); // (as the first's)
+                    std::optional<std::vector<world::KitPiece>> made = cut_kit_pieces(*state.meshes, another_way(ask, n), of, false, notes_of_it, kind.why);
+                    if (made && looks) (void)give_look(*made, as_file, e.material);
+                    return made;
+                };
+            }
+            if (!e.parts.empty()) problems.push_back(file + ": its parts' own looks are not kept (its pieces show the file's)");
+            kit.pieces = std::move(*pieces);
+            const usize slash = file.find_last_of("/\\"), start = slash == std::string::npos ? 0 : slash + 1;
+            const usize bar = file.find('|', start), dot = file.find_last_of('.', bar);
+            std::string name = bar != std::string::npos ? file.substr(bar + 1) : file.substr(start, dot == std::string::npos || dot <= start ? std::string::npos : dot - start);
+            kit.name = free_name(name.empty() ? "Breakable" : name);
+        }
+        // (Made in another call: the same one.)
+        const auto same = std::find_if(kits.begin(), kits.end(), [&](const world::Kit& k) {
+            return k.breakable && k.pieces == kit.pieces && (!args.contains("cut_ways") || !other_ways || k.other_cuts.size() + 1 == args["cut_ways"].get<usize>());
+        });
+        if (same != kits.end()) {
+            kind.kit = same->name;
+            kits_json.push_back({{"name", same->name}, {"pieces", same->pieces.size()}, {"cuts", same->other_cuts.size() + 1}});
+            return;
+        }
+        kit.cuts = args.value("cut_ways", 0u);
+        if (other_ways) cut_other_ways(kit, other_ways);
+        kind.kit = kit.name;
+        kits_json.push_back({{"name", kit.name}, {"pieces", kit.pieces.size()}, {"cuts", kit.other_cuts.size() + 1}});
+        kits.push_back(std::move(kit));
+    };
+    for (const EntityId id : ids) {
+        const Entity* e = state.scene.find(id);
+        if (e == nullptr) return CommandResult::failure("no entity with id " + std::to_string(id));
+        const auto skip = [&skipped](const char* why) { ++skipped[why]; };
+        if (e->shape == world::Shape::kit) {
+            const auto k = std::find_if(kits.begin(), kits.end(), [e](const world::Kit& kit) { return kit.name == e->kit; });
+            // (With `all`, a kit someone made stays as it is: a lamp post, a tree.)
+            if (k == kits.end() || k->breakable) skip("breaks already");
+            else if (all) skip("a kit (set_kit_breakable, or its id here)");
+            else k->breakable = true, world::match_cuts(*k), made_breakable.insert(k->name);
+            continue;
+        }
+        if (e->shape != world::Shape::mesh && e->shape != world::Shape::cube) { skip("not a mesh or a cube"); continue; }
+        if (e->person != 0) { skip("a person"); continue; }
+        if (e->body == world::BodyKind::dynamic || e->swing.on || driven.contains(id)) { skip("moves"); continue; }
+        if (e->hair.on) { skip("wears hair"); continue; }
+        if (e->body == world::BodyKind::none) { skip("does not collide"); continue; }
+        if (e->material.sway > 0.0f || e->material.surface == world::Surface::foliage) { skip("a plant"); continue; }
+        if (e->material.surface == world::Surface::flesh) { skip("flesh"); continue; }
+        const std::string mesh = e->shape == world::Shape::mesh ? MeshLibrary::normalize(e->mesh) : std::string();
+        Vec3 size{1.0f, 1.0f, 1.0f};
+        if (e->shape == world::Shape::mesh) {
+            const auto seen = looked.find(mesh);
+            const MeshLibrary::Mesh* m = seen != looked.end() ? seen->second : looked.emplace(mesh, state.meshes->load(e->mesh).mesh).first->second;
+            if (m != nullptr && m->skinned != nullptr) { skip("moves"); continue; }
+            if (m != nullptr && m->material && m->material->surface == world::Surface::foliage) { skip("a plant"); continue; }
+            size = m != nullptr ? m->box_max - m->box_min : Vec3{};
+        }
+        size = {size.x * std::abs(e->transform.scale.x), size.y * std::abs(e->transform.scale.y), size.z * std::abs(e->transform.scale.z)};
+        if (all && std::max({size.x, size.y, size.z}) > 60.0f) { skip("over 60 m"); continue; }
+        // (A floor every house of a street stands on would make them one building.)
+        if (all && std::min(size.x, size.z) > 20.0f && size.y < 0.25f * std::min(size.x, size.z)) { skip("the ground"); continue; }
+        std::vector<usize>& like = by_mesh[mesh];
+        const auto same = std::find_if(like.begin(), like.end(), [&](usize k) {
+            const Entity& first = *kinds[k].first;
+            return first.shape == e->shape && first.material == e->material && first.mirror.on == e->mirror.on && first.parts == e->parts && (e->shape == world::Shape::mesh || first.transform.scale == e->transform.scale);
+        });
+        usize at = 0;
+        if (same != like.end()) {
+            at = *same;
+        } else {
+            if (tried >= most) {
+                ++left;
+                continue;
+            }
+            at = kinds.size();
+            like.push_back(at);
+            ++tried;
+            kinds.push_back({e, {}, {}, 0});
+            make(*e, kinds[at]);
+        }
+        Kind& kind = kinds[at];
+        if (kind.kit.empty()) {
+            if (kind.placed++ == 0) problems.push_back((mesh.empty() ? std::string("a cube") : mesh) + ": " + kind.why);
+            skip("could not be cut");
+            continue;
+        }
+        ++kind.placed;
+        places.push_back({id, kind.kit});
+    }
+    for (Json& k : kits_json) {
+        for (const Kind& kind : kinds) {
+            if (kind.kit == k["name"].get<std::string>()) k["placed"] = kind.placed;
+        }
+    }
+    Json result = {{"made", places.size()}, {"kits", kits_json}, {"skipped", skipped}, {"left", left}, {"problems", problems}};
+    if (!made_breakable.empty()) result["breakable_now"] = made_breakable;
+    if (places.empty() && made_breakable.empty()) return CommandResult::success(result);
+    // (Their shape and kit alone change: what else they are, and are changed to since, stays.)
+    auto before = std::make_shared<std::vector<std::tuple<EntityId, world::Shape, std::string>>>();
+    for (const auto& [id, kit] : places) {
+        const Entity* e = state.scene.find(id);
+        before->push_back({id, e->shape, e->kit});
+    }
+    auto kits_before = std::make_shared<std::vector<world::Kit>>(state.scene.kits);
+    auto kits_after = std::make_shared<std::vector<world::Kit>>(std::move(kits));
+    auto after = std::make_shared<std::vector<std::pair<EntityId, std::string>>>(std::move(places));
+    const auto apply = [&state, kits_after, after] {
+        state.scene.kits = *kits_after;
+        for (const auto& [id, kit] : *after) {
+            if (Entity* e = state.scene.modify(id)) {
+                e->shape = world::Shape::kit;
+                e->kit = kit;
+            }
+        }
+    };
+    apply();
+    context.record(scene_change(
+        state,
+        [&state, kits_before, kits_after, before, after] {
+            state.scene.kits = *kits_before;
+            // (Where the camera has gone from, a cell saved with them is not here to change: their kits stay.)
+            for (const auto& [id, kit] : *after) {
+                if (state.scene.find(id) != nullptr || state.scene.find_kit(kit) != nullptr) continue;
+                const auto k = std::find_if(kits_after->begin(), kits_after->end(), [&name = kit](const world::Kit& one) { return one.name == name; });
+                if (k != kits_after->end()) state.scene.kits.push_back(*k);
+            }
+            for (const auto& [id, shape, kit] : *before) {
+                if (Entity* e = state.scene.modify(id)) {
+                    e->shape = shape;
+                    e->kit = kit;
+                }
+            }
+        },
+        apply));
+    return CommandResult::success(result);
+}
+
 world::KitPiece piece_from(const Entity& e) {
     world::KitPiece p;
     p.name = e.name;
@@ -1589,7 +2230,7 @@ void request_scene_textures(EditorState& state) {
             uvs = found != nullptr && found->has_uvs;
         }
         if (!uvs) return;
-        if (!m.maps.empty()) state.textures->request(m.maps);
+        if (!m.maps.empty()) state.textures->request(m.maps, m.eye || !m.skin ? nullptr : &*m.skin);
         if (detail) ask_skin(*m.skin);
         if (hair) state.textures->request(*m.hair_cards, m.maps);
     };
@@ -1608,7 +2249,7 @@ void request_scene_textures(EditorState& state) {
             }
             if (look == nullptr) continue;
             if (found->parts[p].hidden && look == &*found->parts[p].material) continue; // not drawn
-            if (!look->maps.empty()) state.textures->request(look->maps);
+            if (!look->maps.empty()) state.textures->request(look->maps, look->eye || !look->skin ? nullptr : &*look->skin);
             if (skin_maps(*look)) ask_skin(*look->skin);
             if (hair_maps(*look)) state.textures->request(*look->hair_cards, look->maps);
         }
@@ -1619,10 +2260,10 @@ void request_scene_textures(EditorState& state) {
         ask_parts(e.shape, e.mesh, &e.parts);
     }
     for (const world::Kit& k : state.scene.kits) {
-        for (const world::KitPiece& p : k.pieces) {
+        world::each_piece(k, [&](const world::KitPiece& p) {
             ask(p.shape, p.mesh, p.material);
             ask_parts(p.shape, p.mesh, nullptr);
-        }
+        });
     }
     for (const world::ScatterLayer& l : state.scene.scatter) {
         for (const world::ScatterItem& i : l.items) ask(i.shape, i.mesh, i.material);
@@ -1711,6 +2352,43 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
                   {"description", "With from_file: read the file in the background while the editor goes on (a tree of "
                                   "millions of triangles takes seconds). Until its meshes are there the answer is "
                                   "loading: true with how far they are, and no kit is made: ask again, the same way."}}},
+                {"cut",
+                 {{"type", "boolean"},
+                  {"description", "With from_file (an ordinary mesh file): cut it into pieces that break the way "
+                                  "what it is made of breaks (its material's surface, guessed from its names: wood "
+                                  "splinters along its length, brick in courses, glass in shards from the middle, "
+                                  "plaster and drywall crumble, metal in few pieces, the rest in chunks), each piece "
+                                  "cut again a level below, drawn uncut until something comes loose. Default: when "
+                                  "the kit is breakable. The result says `cut` (how) and `levels`."}}},
+                {"surface",
+                 {{"type", "string"},
+                  {"enum", {"standard", "flesh", "wood", "glass", "dirt", "foliage", "brick", "concrete", "metal", "stone", "plaster", "drywall"}},
+                  {"description", "With from_file: what it is made of (its weight, sound, how it breaks), over what "
+                                  "the file's names say (import_mesh's material.surface is the guess)."}}},
+                {"break_style",
+                 {{"type", "string"},
+                  {"enum", {"chunks", "courses", "grain", "shards", "crumbs", "few"}},
+                  {"description", "With cut: how it breaks, over what it is made of."}}},
+                {"cut_pieces",
+                 {{"type", "integer"},
+                  {"minimum", 2},
+                  {"maximum", geometry::k_most_cut_pieces},
+                  {"description", "With cut: first-level pieces (default by break_style and size: 24 for a brick wall, 200 for a block of flats; fewer for a small mesh)."}}},
+                {"cut_under",
+                 {{"type", "integer"},
+                  {"minimum", 0},
+                  {"maximum", geometry::k_most_cut_under},
+                  {"description", "With cut: pieces each first-level piece is cut into again (0: none; not 1)."}}},
+                {"cut_seed",
+                 {{"type", "integer"},
+                  {"minimum", 0},
+                  {"maximum", 4294967295.0},
+                  {"description", "With cut: another seed cuts it differently (default 1)."}}},
+                {"cut_ways",
+                 {{"type", "integer"},
+                  {"minimum", 1},
+                  {"maximum", world::k_most_kit_cuts},
+                  {"description", "With cut: how many ways it is cut (default 4, down to 2 for a kit of hundreds of pieces). Each placement breaks by one of them, always the same one, so copies side by side do not break alike; 1: all alike."}}},
                 {"origin", triple(-1e8, 1e8, "With from_entities: the kit's origin in the world.")},
                 {"replace_entities",
                  {{"type", "boolean"},
@@ -1730,6 +2408,7 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
          [&state](const Json& args, CommandContext& context) {
              const std::string name = args["name"].get<std::string>();
              const bool replace = args.value("replace", false);
+             if (!world::kit_name_ok(name)) return CommandResult::failure("a kit's name has no control characters");
              if (state.scene.find_kit(name) != nullptr && !replace) {
                  return CommandResult::failure("a kit named \"" + name +
                                                "\" exists; give replace: true to change it");
@@ -1750,6 +2429,18 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
                  return CommandResult::failure("origin and replace_entities go with from_entities");
              }
              Json file_pieces = Json::array();
+             Json cut_result;
+             std::optional<MeshLibrary::CutAsk> cut_how; // (an ordinary file cut here, and of what)
+             std::optional<world::Surface> cut_surface;
+             const bool cut_settings = args.contains("break_style") || args.contains("cut_pieces") ||
+                                       args.contains("cut_under") || args.contains("cut_seed") || args.contains("cut_ways");
+             if ((args.contains("cut") || cut_settings) && !args.contains("from_file")) {
+                 return CommandResult::failure("cut and its settings go with from_file");
+             }
+             if (args.contains("surface") && !args.contains("from_file")) {
+                 return CommandResult::failure("surface goes with from_file (a piece has its own)");
+             }
+             if (cut_settings && !args.value("cut", true)) return CommandResult::failure("cut: false takes no cut settings");
              std::chrono::steady_clock::time_point file_started;
              ClusterCache::Stats file_kept;
              float file_seconds = 0.0f; // (read in the background: what it took there)
@@ -1765,6 +2456,9 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
                  std::string why;
                  precut = breakable_pieces(file, *state.meshes, replace, precut_problems, why);
                  if (!precut) return CommandResult::failure(file + ": " + why);
+                 if (args.contains("surface")) {
+                     for (world::KitPiece& p : *precut) p.material.surface = world::surface_from_string(args["surface"].get<std::string>()).value_or(p.material.surface);
+                 }
                  file_started = std::chrono::steady_clock::now();
                  file_kept = state.meshes->cluster_cache().stats();
              }
@@ -1785,6 +2479,11 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
                  }
                  file_started = std::chrono::steady_clock::now();
                  file_kept = state.meshes->cluster_cache().stats();
+                 const ForgetCuts forget;
+                 // What the file as it was says it is made of, before it is read again.
+                 const MeshLibrary::Mesh* read_before = state.meshes->find(paths[0]);
+                 const world::Surface guessed_before =
+                     read_before != nullptr && read_before->material ? read_before->material->surface : world::Surface::standard;
                  const bool background = args.value("background", false);
                  if (background) {
                      Json on_the_way = Json::array();
@@ -1809,6 +2508,76 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
                      if (m.mesh == nullptr) return CommandResult::failure(m.error);
                  }
                  file_pieces = pieces_of_file(paths, args.value("sway", 0.0f));
+                 if (args.contains("surface")) {
+                     for (Json& of_file : file_pieces) of_file["surface"] = args["surface"];
+                 }
+                 // A breakable kit of an ordinary mesh file is cut to break by what it is made of
+                 // (geometry/fracture.h), the cut asked for kept apart: cut: false keeps it whole. Made
+                 // again (replace), a kit stays cut as it was, or uncut, unless told otherwise.
+                 const world::Kit* existing = state.scene.find_kit(name);
+                 const std::optional<MeshLibrary::CutAsk> was = existing != nullptr ? cut_of(*existing) : std::nullopt;
+                 const bool asked = args.value("cut", cut_settings);
+                 // (This file whole, breaking in one piece: someone wanted it so.)
+                 const bool left_whole = existing != nullptr && existing->breakable && !was && existing->pieces.size() == 1 &&
+                                         MeshLibrary::normalize(existing->pieces[0].mesh) == MeshLibrary::normalize(paths[0]);
+                 const bool breaks = was ? args.value("breakable", true) || !existing->breakable
+                                         : !left_whole && args.value("breakable", existing != nullptr && existing->breakable);
+                 if (left_whole && !asked && args.value("breakable", false) && !args.contains("cut")) {
+                     precut_problems.push_back("kept in one piece, as the kit was (cut: true cuts it to break)");
+                 }
+                 if (args.value("cut", breaks || asked)) {
+                     const MeshLibrary::Mesh* whole = state.meshes->find(paths[0]);
+                     std::optional<world::Surface> surface;
+                     if (args.contains("surface")) surface = world::surface_from_string(args["surface"].get<std::string>());
+                     // (Made again: what a person said it is made of stays, over what its names say.
+                     // Every piece of one surface that the file as it was did not say.)
+                     if (was && !surface && was->file == MeshLibrary::normalize(paths[0])) {
+                         const world::Surface first = existing->pieces.front().material.surface;
+                         if (first != guessed_before && std::all_of(existing->pieces.begin(), existing->pieces.end(),
+                                                                    [&](const world::KitPiece& p) { return p.material.surface == first; })) {
+                             surface = first;
+                         }
+                     }
+                     const world::Surface made_of = surface ? *surface
+                                                    : whole != nullptr && whole->material ? whole->material->surface
+                                                                                          : world::Surface::standard;
+                     const bool as_before = was && was->file == MeshLibrary::normalize(paths[0]) && !args.contains("surface");
+                     MeshLibrary::CutAsk ask;
+                     ask.file = paths[0];
+                     ask.style = as_before ? was->style : break_style_for(made_of);
+                     const geometry::BreakStyle style_before = ask.style;
+                     if (args.contains("break_style")) geometry::break_style_from_string(args["break_style"].get<std::string>(), ask.style);
+                     geometry::default_cut_counts(ask.style, whole != nullptr ? whole->box_max - whole->box_min : Vec3{}, ask.pieces, ask.under);
+                     if (as_before && ask.style == style_before) ask.pieces = was->pieces, ask.under = was->under;
+                     ask.pieces = args.value("cut_pieces", ask.pieces);
+                     ask.under = args.value("cut_under", ask.under);
+                     ask.seed = args.value("cut_seed", as_before ? was->seed : 1u);
+                     std::string not_cut;
+                     if (paths.size() != 1) {
+                         not_cut = "a file of several materials' parts (an assembly) is not cut";
+                     } else {
+                         precut = cut_kit_pieces(*state.meshes, ask, surface, replace, precut_problems, not_cut);
+                         // (Many loose things in one file, each cut again: too many by default, so the
+                         // first level alone.)
+                         if (!precut && !asked && ask.under > 0) {
+                             ask.under = 0;
+                             std::string again;
+                             precut = cut_kit_pieces(*state.meshes, ask, surface, replace, precut_problems, again);
+                         }
+                     }
+                     if (precut) {
+                         cut_how = ask;
+                         cut_surface = surface;
+                         cut_result = {{"break_style", geometry::to_string(ask.style)}, {"pieces", ask.pieces},
+                                       {"under", ask.under}, {"seed", ask.seed}, {"made_of", world::to_string(made_of)}};
+                         file_pieces = Json::array();
+                     } else if (asked) {
+                         return CommandResult::failure(MeshLibrary::normalize(file) + ": " + not_cut + " (cut: false makes the kit without cutting it)");
+                     } else {
+                         // (Only the default: the kit is made all the same, in one piece, and says so.)
+                         precut_problems.push_back("not cut, breaks whole: " + not_cut);
+                     }
+                 }
              }
              const bool given = args.contains("pieces") || (args.contains("from_file") && !precut);
              const Json& pieces_given = args.contains("pieces") ? args["pieces"] : file_pieces;
@@ -1818,16 +2587,36 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
              if (const world::Kit* existing = state.scene.find_kit(name)) {
                  kit.breakable = existing->breakable;
                  kit.strength = existing->strength;
+                 kit.hold = existing->hold;
+                 kit.break_effects = existing->break_effects;
+                 kit.bend = existing->bend;
+                 kit.burns = existing->burns;
+                 kit.joins = existing->joins;
              }
-             if (precut) kit.breakable = true; // (a pre-cut file is made to break; breakable: false says otherwise)
+             const world::Kit* cut_before = state.scene.find_kit(name);
+             if (precut && (cut_before == nullptr || !cut_of(*cut_before))) kit.breakable = true; // (a pre-cut file is made to break; breakable: false says otherwise)
              kit.breakable = args.value("breakable", kit.breakable);
              kit.strength = args.value("strength", kit.strength);
+             if (cut_before != nullptr) kit.cuts = cut_before->cuts;
+             kit.cuts = args.value("cut_ways", kit.cuts);
              std::vector<EntityId> sources;
              DVec3 origin{};
              if (precut) {
                  kit.pieces = std::move(*precut);
-                 if (args.contains("sway")) {
-                     for (world::KitPiece& p : kit.pieces) p.material.sway = args["sway"].get<float>();
+                 const auto sway = [&args](std::vector<world::KitPiece>& pieces) {
+                     if (!args.contains("sway")) return;
+                     for (world::KitPiece& p : pieces) p.material.sway = args["sway"].get<float>();
+                 };
+                 sway(kit.pieces);
+                 if (cut_how) {
+                     cut_other_ways(kit, [&](u32 n) {
+                         Json notes = Json::array(); // (as the first's)
+                         std::string why;
+                         std::optional<std::vector<world::KitPiece>> made = cut_kit_pieces(*state.meshes, another_way(*cut_how, n), cut_surface, false, notes, why, false, replace);
+                         if (made) sway(*made);
+                         return made;
+                     });
+                     cut_result["ways"] = kit.other_cuts.size() + 1;
                  }
              } else if (given) {
                  usize index = 0;
@@ -1932,7 +2721,9 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
                      result["levels"] = Json::array({levels[1], levels[2], levels[3], levels[4]});
                      result["whole"] = world::has_whole(kit);
                      result["problems"] = precut_problems;
+                     if (!cut_result.is_null()) result["cut"] = cut_result;
                  }
+                 if (!file_pieces.empty() && !precut_problems.empty()) result["problems"] = precut_problems;
                  // How long its meshes took, and how many big ones were made now (kept on disk for
                  // the next time) or read back from an earlier time.
                  const ClusterCache::Stats now = state.meshes->cluster_cache().stats();
@@ -2011,7 +2802,7 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
          }});
 
     add(registry,
-        {"get_kit", "Returns a kit's pieces, every field (positions relative to the kit's origin).",
+        {"get_kit", "Returns a kit's pieces, every field (positions relative to the kit's origin). `cut_ways`: how many ways it is cut to break (these pieces are the first's).",
          Json::parse(R"({"type": "object", "additionalProperties": false, "required": ["name"],
              "properties": {"name": {"type": "string", "minLength": 1, "maxLength": 128}}})"),
          true,
@@ -2026,7 +2817,13 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
              return CommandResult::success({{"name", k->name}, {"pieces", std::move(pieces)},
                                             {"placements", placements(state.scene, k->name)},
                                             {"breakable", k->breakable},
-                                            {"strength", k->strength > 0.0f ? k->strength : world::k_default_kit_strength}});
+                                            {"strength", k->strength > 0.0f ? k->strength : world::k_default_kit_strength},
+                                            {"hold", k->hold},
+                                            {"break_effects", k->break_effects},
+                                            {"bend", k->bend},
+                                            {"burns", k->burns},
+                                            {"joins", k->joins},
+                                            {"cut_ways", k->other_cuts.size() + 1}});
          }});
 
     add(registry,
@@ -2034,7 +2831,18 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
          "Makes a kit a building that breaks, or not: while simulating, a piece struck hard enough (a "
          "falling or thrown dynamic entity, or `impact`) comes loose and falls, and so does whatever no "
          "longer stands on the ground through touching pieces (those at the kit's bottom stand on it). "
-         "`strength`: the blow (N s, about mass times speed) a piece takes, 0 for 1500. Stopping the "
+         "`strength`: the blow (N s, about mass times speed) a piece takes, 0 for 1500 (a glass piece 2% of "
+         "it: a pane goes at a touch). With pieces gone, what is left is weighed: joints left carrying far more than they do in the whole building give one after "
+         "another and what they held comes down, so a wall out is borne and most of a storey gone is not. "
+         "`hold`: how much more they take, by 1 as a rule (by its material: brick least, steel most), under 1 "
+         "shoddy, over 1 a fort, 0 never weighed (it stands while its pieces touch). `break_effects`: how much dust and chips it throws "
+         "up as it breaks and how loud it is, times what its materials make by themselves (default 1, 0 none, 4 at most). `bend`: how well what breaks off hangs on "
+         "where its material does by itself (steel bends and stays bent, concrete hangs from the steel in it, wood sags on its fibres and "
+         "snaps, plasterboard on its paper; brick, stone, plaster and glass come clean off), times that (default 1, 0 it all comes clean off, "
+         "10 at most). `burns`: how readily it takes light where its material does (wood, foliage; see ignite), times that (default 1, 0 never, "
+         "10 at most). `joins` (default true): placements that touch or nearly (within 30 cm), of this kit and others that break, are one building once "
+         "something breaks: a house snapped together from walls, floors and roofs carries itself and comes down as one; false: each "
+         "placement stands on its own lowest pieces, whatever is under it. Stopping the "
          "simulation puts every piece back. Undoable.",
          Json{{"type", "object"},
               {"additionalProperties", false},
@@ -2042,7 +2850,12 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
               {"properties",
                {{"name", {{"type", "string"}, {"minLength", 1}, {"maxLength", world::k_max_name_bytes}}},
                 {"breakable", {{"type", "boolean"}}},
-                {"strength", {{"type", "number"}, {"minimum", 0}, {"maximum", world::k_max_kit_strength}}}}}},
+                {"strength", {{"type", "number"}, {"minimum", 0}, {"maximum", world::k_max_kit_strength}}},
+                {"hold", {{"type", "number"}, {"minimum", 0}, {"maximum", world::k_max_kit_hold}}},
+                {"break_effects", {{"type", "number"}, {"minimum", 0}, {"maximum", world::k_max_kit_break_effects}}},
+                {"bend", {{"type", "number"}, {"minimum", 0}, {"maximum", world::k_max_kit_bend}}},
+                {"burns", {{"type", "number"}, {"minimum", 0}, {"maximum", world::k_max_kit_burns}}},
+                {"joins", {{"type", "boolean"}}}}}},
          false,
          [&state](const Json& args, CommandContext& context) {
              const std::string name = args["name"].get<std::string>();
@@ -2054,13 +2867,58 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
              change->at = static_cast<usize>(kit - state.scene.kits.data());
              kit->breakable = args["breakable"].get<bool>();
              kit->strength = args.value("strength", kit->strength);
+             kit->hold = args.value("hold", kit->hold);
+             kit->break_effects = args.value("break_effects", kit->break_effects);
+             kit->bend = args.value("bend", kit->bend);
+             kit->burns = args.value("burns", kit->burns);
+             kit->joins = args.value("joins", kit->joins);
+             world::match_cuts(*kit);
              change->after = *kit;
              context.record(scene_change(
                  state, [&state, change] { change->apply(state.scene, false); },
                  [&state, change] { change->apply(state.scene, true); }));
              return CommandResult::success({{"name", name}, {"breakable", kit->breakable},
-                                            {"strength", kit->strength > 0.0f ? kit->strength : world::k_default_kit_strength}});
+                                            {"strength", kit->strength > 0.0f ? kit->strength : world::k_default_kit_strength},
+                                            {"hold", kit->hold},
+                                            {"break_effects", kit->break_effects},
+                                            {"bend", kit->bend},
+                                            {"burns", kit->burns},
+                                            {"joins", kit->joins}});
          }});
+
+    add(registry,
+        {"make_breakable",
+         "Makes placed things break: each mesh entity (a wall, a floor, a roof of a modular set) and each cube becomes "
+         "a placement of a breakable kit cut from it, where it stands, with its look, name and id. Things of the same "
+         "file and look share one kit, so a street of a thousand walls is cut a few times. A mesh is cut by what it is "
+         "made of (create_kit's from_file and `cut`), a cube into blocks of about a metre, one of glass into shards. "
+         "A `mirror` is glass unless its material's surface says otherwise: it shows its image till it breaks, then its "
+         "shards reflect by themselves. What touches breaks as one "
+         "building (set_kit_breakable's `joins`). `ids`: these; `all`: true, everything in the scene that a building "
+         "is made of (that is loaded, in an open world). Left as they are, and counted by why: what moves (dynamic bodies, "
+         "animated or skinned files, what swings or a cutscene moves), what does not collide, plants (what sways or is of "
+         "foliage), flesh, what wears hair, and, with `all`, what is over 60 m and slabs over 20 m each way (the "
+         "ground, cliffs). A placement of a kit given by id has its kit set breakable, for all its placements "
+         "(`breakable_now`). `surface`: what they are made of, over what the "
+         "files' names say. Each kit is cut in several ways and each thing breaks by one of them, always the same, so "
+         "neighbours do not break alike: `cut_ways` (default 4, down to 2 for a kit of hundreds of pieces; 1: all alike). `most_kits` new kits a call (default 32; a file takes up to seconds): `left` says how many "
+         "things wait for the next. Undoable.",
+         Json{{"type", "object"},
+              {"additionalProperties", false},
+              {"properties",
+               {{"ids",
+                 {{"type", "array"},
+                  {"minItems", 1},
+                  {"maxItems", 100000},
+                  {"items", {{"type", "integer"}, {"minimum", 1}, {"maximum", 9007199254740991.0}}}}},
+                {"all", {{"type", "boolean"}}},
+                {"surface",
+                 {{"type", "string"},
+                  {"enum", {"standard", "flesh", "wood", "glass", "dirt", "foliage", "brick", "concrete", "metal", "stone", "plaster", "drywall"}}}},
+                {"cut_ways", {{"type", "integer"}, {"minimum", 1}, {"maximum", world::k_most_kit_cuts}}},
+                {"most_kits", {{"type", "integer"}, {"minimum", 1}, {"maximum", 1000}}}}}},
+         false,
+         [&state](const Json& args, CommandContext& context) { return make_breakable(args, state, context); }});
 }
 
 } // namespace
@@ -2641,10 +3499,13 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              // Meshes it uses are imported now, with their characters' animation files; one that
              // fails leaves its entities invisible until it is fixed, but the scene loads.
              if (state.meshes != nullptr) state.meshes->follow_animations(loaded);
+             const ForgetCuts forget;
+             const Recut recut = state.meshes != nullptr ? recut_kits(*state.meshes, loaded.kits) : Recut{};
              Json mesh_errors = import_meshes(state, meshes_used(loaded));
              const usize count = loaded.size();
              swap_scene(state, std::move(loaded), context);
              Json result = {{"entities", count}};
+             recut.add_to(result);
              if (!mesh_errors.empty()) result["mesh_errors"] = std::move(mesh_errors);
              return CommandResult::success(std::move(result));
          }});
@@ -2695,6 +3556,11 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              if (const auto error = w.open(folder, next, generation)) {
                  return CommandResult::failure(*error);
              }
+             // Kits whose files were exported anew are cut again before the scene is shown.
+             const ForgetCuts forget;
+             const Recut recut = state.meshes != nullptr
+                                     ? recut_kits(*state.meshes, next.kits, [&w](const world::Kit& was, const world::Kit& now) { w.mods_kit_cut_again(was, now); })
+                                     : Recut{};
              // swap_scene takes the next generation: the one open() was given.
              auto memo = w.memo(next);
              swap_scene(state, std::move(next), context, std::move(memo));
@@ -2704,11 +3570,17 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                  meshes.push_back(look.mesh);
              }
              for (const world::Kit& kit : state.world->mods_laid().kits) {
-                 for (const world::KitPiece& piece : kit.pieces) {
+                 world::each_piece(kit, [&meshes](const world::KitPiece& piece) {
                      if (piece.shape == world::Shape::mesh) meshes.push_back(piece.mesh);
-                 }
+                 });
              }
              if (state.meshes != nullptr) state.meshes->follow_animations(state.scene);
+             // (The world's list still names the old cuts' pieces: the new ones instead.)
+             if (!recut.gone.empty()) {
+                 std::erase_if(meshes, [&](const std::string& path) { return recut.gone.contains(path); });
+                 for (const std::string& path : meshes_used(state.scene))
+                     if (MeshLibrary::cut_ask(path)) meshes.push_back(path);
+             }
              Json mesh_errors = import_meshes(state, meshes);
              // The mods' scripts that run with this opening (the main loop loads them after this frame).
              state.mods_scripts = mods_scripts(folder, state.world->mods_laid(),
@@ -2718,6 +3590,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              std::error_code error;
              Json result = {{"folder", path_to_utf8(std::filesystem::absolute(folder, error))},
                             {"cells", state.world->index().cells.size()}};
+             recut.add_to(result);
              if (!mesh_errors.empty()) result["mesh_errors"] = std::move(mesh_errors);
              return CommandResult::success(std::move(result));
          }});
@@ -2988,7 +3861,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              if (state.meshes != nullptr) {
                  for (const auto& m : state.meshes->meshes()) {
                      // (A choppable tree's own cut meshes are part of it: not listed.)
-                     if (m->path.find(MeshLibrary::k_chop_marker) == std::string::npos) list.push_back(mesh_json(*m));
+                     if (m->path.find(MeshLibrary::k_chop_marker) == std::string::npos && m->path.find(MeshLibrary::k_cut_marker) == std::string::npos && !m->path.starts_with(MeshLibrary::k_box_prefix)) list.push_back(mesh_json(*m));
                  }
              }
              Json on_the_way = Json::array();
@@ -3161,12 +4034,9 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "half_size_bounce: the bounce light (gi) worked out in a pass of its own, once for each 2 x 2 pixels, and "
          "taken up by the pixels round it that show the same surface; any other works its own out (default on; "
          "lit views with gi; last_frame.half_size_bounce). "
-         "sun_pass: the sun's shadows for what each pixel shows looked up in a pass of their own before shading, "
-         "the same answer, cheaper (default on; lit views with shadows, but the shadow views; GPU timing \"sun shadows\"; "
-         "last_frame.sun_pass). "
          "edge_pass: with multisampling, an edge pixel's other surfaces listed and shaded in a pass of their own, "
          "every GPU lane busy, then mixed in by shading: the same picture, cheaper where edges crowd, under trees "
-         "(default on; with the sun pass, and bounce light at half size when gi is on; GPU timing \"edge surfaces\"; "
+         "(default on; with shadows, and bounce light at half size when gi is on; GPU timing \"edge surfaces\"; "
          "last_frame.edge_pass, edge_room: the surfaces it has room for, the rest shaded by shading itself). "
          "contact_shadows: the small shadows the sun's shadow maps are too coarse for (a cup on a table, "
          "the crease under a rock), from this frame's depth marched towards the sun for "
@@ -3335,7 +4205,6 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"ambient_occlusion", {{"type", "boolean"}}},
                 {"ambient_occlusion_radius", number(0.1, 4, "Metres creases and contact are looked for out to. Default 1.")},
                 {"half_size_bounce", {{"type", "boolean"}}},
-                {"sun_pass", {{"type", "boolean"}}},
                 {"edge_pass", {{"type", "boolean"}}},
                 {"contact_shadows", {{"type", "boolean"}}},
                 {"contact_shadow_length", number(0.05, 2, "Metres contact shadows are looked for towards the sun. Default 0.3.")},
@@ -3373,7 +4242,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"exposure_speed_down", number(0, 100, "Stops a second darkening. Default 1.5.")},
                 {"bloom", {{"type", "boolean"}}},
                 {"bloom_strength", number(0, 1, "Share of each pixel's light spread round. Default 0.04.")},
-                {"grime", {{"type", "boolean"}, {"description", "Materials' grime (copies' brightness, blotches) as each asks. Default true; false to compare or measure."}}},
+                {"grime", {{"type", "boolean"}, {"description", "Materials' grime (copies' brightness, blotches, dirt from the ground) as each asks. Default true; false to compare or measure."}}},
                 {"night_vision", number(0, 1, "How much light too dim for colour (moon, stars) goes a cool grey, as eyes see in the dark. Default 1; 0 off.")},
                 {"tone_mapper", {{"enum", std::vector<std::string>(std::begin(render::k_tone_mapper_names),
                                                                   std::end(render::k_tone_mapper_names))}}},
@@ -3516,7 +4385,6 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.ambient_occlusion = args.value("ambient_occlusion", r.ambient_occlusion);
              r.ambient_occlusion_radius = args.value("ambient_occlusion_radius", r.ambient_occlusion_radius);
              r.half_size_bounce = args.value("half_size_bounce", r.half_size_bounce);
-             r.sun_pass = args.value("sun_pass", r.sun_pass);
              r.edge_pass = args.value("edge_pass", r.edge_pass);
              r.contact_shadows = args.value("contact_shadows", r.contact_shadows);
              r.contact_shadow_length = args.value("contact_shadow_length", r.contact_shadow_length);

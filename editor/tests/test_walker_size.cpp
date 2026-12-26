@@ -234,6 +234,82 @@ GIANT_TEST("walker size: past a width it strides, straight there over what is un
     GIANT_CHECK(f.walkers.size() == 0 && f.walkers.poses().empty());
 }
 
+GIANT_TEST("walker size: a striding giant walks right up to what is breakable, held there while it stands, through once it is down") {
+    Fixture f;
+    f.floor();
+    Json blocks = Json::array();
+    for (int y = 0; y < 5; ++y) {
+        for (int z = -2; z < 2; ++z) blocks.push_back({{"shape", "cube"}, {"position", {0.0, 2.0 + 4 * y, 2.0 + 4 * z}}, {"scale", {1.0, 4.0, 4.0}}});
+    }
+    // One no giant wears through in the time she pushes at it, and one she does.
+    GIANT_CHECK(f.run("create_kit", {{"name", "wall"}, {"pieces", blocks}, {"breakable", true}}).ok);
+    GIANT_CHECK(f.run("set_kit_breakable", {{"name", "wall"}, {"breakable", true}, {"strength", 1e9}}).ok);
+    f.create({{"kit", "wall"}, {"position", {60.0, 0.0, 64.0}}});
+    const world::EntityId p = f.person(30.0, 64.0, 16.0f); // 4 m round, stopped 4 m short of a wall that never breaks
+    GIANT_CHECK(f.run("simulate", {{"on", true}}).ok && f.run("walk_to", {{"id", p}, {"to", {100.0, 0.0, 64.0}}}).ok);
+    double furthest = 0.0;
+    int pushing = 0;
+    for (int k = 0; k < 400 && f.walker(p)["phase"] == "walking"; ++k) {
+        GIANT_CHECK(f.run("step_physics", {{"seconds", 0.1}}).ok);
+        pushing += f.walkers.find(p)->shoving ? 1 : 0;
+        furthest = std::max(furthest, f.walker(p)["feet"][0].get<double>());
+    }
+    GIANT_CHECK(furthest > 59.5 - 1.8 && furthest < 59.5 - 1.0); // (her body's depth: k_core_share of it)
+    // She pushes for a good while, then gives up; nothing broke.
+    GIANT_CHECK(pushing > 50 && f.walker(p)["phase"] == "failed" && f.physics.bodies().stats().broken_kits == 0);
+    GIANT_CHECK(f.physics.blow_count(PhysicsState::BlowKind::limb) > 0);
+    GIANT_CHECK(f.run("set_kit_breakable", {{"name", "wall"}, {"breakable", true}, {"strength", 20000}}).ok);
+    GIANT_CHECK(f.run("walk_to", {{"id", p}, {"to", {100.0, 0.0, 64.0}}}).ok);
+    for (int k = 0; k < 300 && f.walker(p)["phase"] == "walking"; ++k) GIANT_CHECK(f.run("step_physics", {{"seconds", 0.1}}).ok);
+    GIANT_CHECK(f.walker(p)["phase"] == "arrived" && f.physics.bodies().stats().broken_kits == 1);
+}
+
+GIANT_TEST("walker size: what is breakable holds a striding giant across her whole width; brushed along it is hardly pushed") {
+    // A tower that never breaks, off her line: she is stopped by it as by one that is not breakable.
+    for (const bool breakable : {false, true}) {
+        Fixture f;
+        f.floor();
+        GIANT_CHECK(f.run("create_kit", {{"name", "tower"}, {"pieces", {{{"shape", "cube"}, {"position", {0.0, 15.0, 0.0}}, {"scale", {4.0, 30.0, 4.0}}}}}}).ok);
+        GIANT_CHECK(f.run("set_kit_breakable", {{"name", "tower"}, {"breakable", breakable}, {"strength", 1e9}}).ok);
+        f.create({{"kit", "tower"}, {"position", {60.0, 0.0, 68.0}}}); // (her side at 0.7 of 4 m)
+        const world::EntityId p = f.person(30.0, 64.0, 16.0f);
+        GIANT_CHECK(f.run("simulate", {{"on", true}}).ok && f.run("walk_to", {{"id", p}, {"to", {110.0, 0.0, 64.0}}}).ok);
+        for (int k = 0; k < 400 && f.walker(p)["phase"] == "walking"; ++k) GIANT_CHECK(f.run("step_physics", {{"seconds", 0.1}}).ok);
+        GIANT_CHECK(f.walker(p)["phase"] == "failed" && f.walker(p)["feet"][0].get<double>() < 58.0);
+    }
+    // Along a long wall, a few degrees into it: a small share of what she pushes with head on.
+    float felt[2] = {};
+    for (const int way : {0, 1}) {
+        Fixture f;
+        f.floor();
+        Json blocks = Json::array();
+        for (int i = 0; i < 12; ++i) blocks.push_back({{"shape", "cube"}, {"position", {8.0 * i, 10.0, 0.0}}, {"scale", {8.0, 20.0, 1.0}}});
+        GIANT_CHECK(f.run("create_kit", {{"name", "wall"}, {"pieces", blocks}}).ok);
+        GIANT_CHECK(f.run("set_kit_breakable", {{"name", "wall"}, {"breakable", true}, {"strength", 1e9}}).ok);
+        f.create({{"kit", "wall"}, {"position", {15.0, 0.0, 70.0}}});
+        const world::EntityId p = f.person(30.0, 67.5, 16.0f);
+        GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
+        GIANT_CHECK(f.run("walk_to", {{"id", p}, {"to", way == 0 ? Json{100.0, 0.0, 71.0} : Json{30.0, 0.0, 110.0}}}).ok);
+        double total = 0.0;
+        for (int k = 0; k < 30; ++k) {
+            GIANT_CHECK(f.run("step_physics", {{"seconds", 0.1}}).ok);
+            for (const PhysicsState::Blow& b : f.physics.take_blows()) {
+                total += static_cast<double>(b.impulse);
+                GIANT_CHECK(b.direction.z > 0.99f); // into the wall, not along it
+            }
+        }
+        felt[way] = static_cast<float>(total);
+        if (way == 1) {
+            // Shrunk while she pushes: a person again, not pushing any more.
+            GIANT_CHECK(f.walkers.find(p)->shoving);
+            f.sizes[p] = 1.0f;
+            GIANT_CHECK(f.run("step_physics", {{"seconds", 0.1}}).ok);
+            GIANT_CHECK(!f.walkers.find(p)->striding && !f.walkers.find(p)->shoving);
+        }
+    }
+    GIANT_CHECK(felt[1] > 0.0f && felt[0] < 0.1f * felt[1]);
+}
+
 GIANT_TEST("walker size: one striding off an edge falls and lands; along a wall it slides") {
     Fixture f;
     f.floor();

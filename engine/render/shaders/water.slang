@@ -53,6 +53,7 @@
 #include "common.slang"
 #include "screen_trace.slang"
 #include "shading_extras.slang"
+#include "ground_heights.slang"
 #include "voxel_gi.slang"
 
 struct WaterPush {
@@ -311,7 +312,6 @@ float4 to_clip(Frame f, float3 p) {
 // Over shallows the swell dies away (`shoaling`): real swell slows, shortens and breaks as the bed comes up,
 // and a swell that keeps its height there rises through the beach and stands in the land.
 static const uint k_bed_bytes = 48u;       // gpu::WaterBed
-static const uint k_bed_empty = 0xFFFFFFFFu;
 static const float k_bed_reach = 192.0;    // renderer.h's k_water_bed_reach; faded out over its last third
 static const float k_shoal_depth = 2.5;    // metres of water, times the sea's waves, under which the swell dies away
 static const float k_shoal_rise = 0.3;     // how much higher the swell stands as it starts to feel the bed
@@ -492,104 +492,7 @@ float2 ripple_slope(WaterChop c, float2 xz, float2 world, float2 flow, float foo
     return lerp(still, carried, running);
 }
 
-struct WaterBed {
-    uint table;
-    uint table_offset;
-    uint mask;
-    uint pool;
-    uint samples;
-    float spacing;
-    int tile_x;
-    int tile_z;
-    float2 corner;
-    float eye_y;
-    uint on;
-};
-WaterBed load_bed() {
-    ByteAddressBuffer b = read_buffer(push.data);
-    const uint at = push.swell_offset - k_bed_bytes;
-    WaterBed w;
-    const uint4 a = b.Load4(at);
-    w.table = a.x;
-    w.table_offset = a.y;
-    w.mask = a.z;
-    w.pool = a.w;
-    w.samples = b.Load(at + 16u);
-    w.spacing = asfloat(b.Load(at + 20u));
-    w.tile_x = int(b.Load(at + 24u));
-    w.tile_z = int(b.Load(at + 28u));
-    w.corner = asfloat(b.Load2(at + 32u));
-    w.eye_y = asfloat(b.Load(at + 40u));
-    w.on = b.Load(at + 44u);
-    return w;
-}
-int bed_floor_div(int v, int n) { return v >= 0 ? v / n : -((-v + n - 1) / n); }
-// (GroundTileStore's hash, as foliage.slang's tile_block.)
-uint bed_block(WaterBed w, int x, int z) {
-    uint h = (uint(x) * 0x9E3779B1u) ^ (uint(z) * 0x85EBCA77u);
-    h ^= h >> 15;
-    h *= 0x2C1B3C6Du;
-    h ^= h >> 12;
-    ByteAddressBuffer t = read_buffer(w.table);
-    uint at = h & w.mask;
-    for (uint k = 0; k <= w.mask; ++k) {
-        const uint4 e = t.Load4(w.table_offset + 16 + at * 16);
-        if (e.z == k_bed_empty) {
-            return k_bed_empty;
-        }
-        if (int(e.x) == x && int(e.y) == z) {
-            return e.z;
-        }
-        at = (at + 1) & w.mask;
-    }
-    return k_bed_empty;
-}
-bool bed_sample(WaterBed w, int2 l, out float h) {
-    const int n = int(w.samples);
-    const int2 t = int2(bed_floor_div(l.x, n), bed_floor_div(l.y, n));
-    const uint block = bed_block(w, w.tile_x + t.x, w.tile_z + t.y);
-    h = 0.0;
-    if (block == k_bed_empty) {
-        return false;
-    }
-    const int2 i = l - t * n;
-    h = asfloat(read_buffer(w.pool).Load(block + uint(i.y * n + i.x) * 4u));
-    return true;
-}
-// The ground's height (camera-relative) under camera-relative `xz` with its rise a metre along x and z (from
-// the cell's four corners), or false where no tile is held. (One look in the table where the four lie in
-// one tile, as most do.)
-bool bed_ground(WaterBed w, float2 xz, out float height, out float2 rise) {
-    const float2 g = (xz - w.corner) / w.spacing;
-    const int2 l = int2(int(floor(g.x)), int(floor(g.y)));
-    const float2 f = g - floor(g);
-    float a, b, c, d;
-    height = 0.0;
-    rise = float2(0.0, 0.0);
-    const int n = int(w.samples);
-    const int2 t = int2(bed_floor_div(l.x, n), bed_floor_div(l.y, n));
-    const int2 i = l - t * n;
-    if (i.x + 1 < n && i.y + 1 < n) {
-        const uint block = bed_block(w, w.tile_x + t.x, w.tile_z + t.y);
-        if (block == k_bed_empty) {
-            return false;
-        }
-        ByteAddressBuffer pool = read_buffer(w.pool);
-        const uint at = block + uint(i.y * n + i.x) * 4u;
-        const float2 near = asfloat(pool.Load2(at));
-        const float2 far = asfloat(pool.Load2(at + uint(n) * 4u));
-        a = near.x;
-        b = near.y;
-        c = far.x;
-        d = far.y;
-    } else if (!bed_sample(w, l, a) || !bed_sample(w, l + int2(1, 0), b) || !bed_sample(w, l + int2(0, 1), c) ||
-               !bed_sample(w, l + int2(1, 1), d)) {
-        return false;
-    }
-    height = lerp(lerp(a, b, f.x), lerp(c, d, f.x), f.y) - w.eye_y;
-    rise = float2(lerp(b - a, d - c, f.y), lerp(c - a, d - b, f.x)) / w.spacing;
-    return true;
-}
+WaterBed load_bed() { return load_ground_heights(read_buffer(push.data), push.swell_offset - k_bed_bytes); }
 // The ground's rise a metre over a wider span (k_bed_span samples either way, between the samples as the
 // height is): the way to the shore and how the bed shelves, for the breakers. One cell's own rise jumps from
 // cell to cell with every bump of the ground, and the waves' crests with it. False where a tile is not held.
@@ -2330,13 +2233,14 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     // waves, no rain rings), snow lies in drifts on it as on the ground.
     float frozen = 0.0;
     float snowed = 0.0;
-    if (sky_on && sky.ice > 0.0 && push.sea_on == 0u) {
+    const float3 lying = sky_on ? ground_here(sky, p.xz) : float3(0.0, 0.0, 0.0); // (wetness, snow cover, ice)
+    if (lying.z > 0.0 && push.sea_on == 0u) {
         const float view_z = max(-dot(f.view_rows[2].xyz, p), 1e-6);
         const float bed_z = scene_scale(f, depth, pixel);
         const float bed_down = bed_z >= 1.0e37 ? 1.0e6 : max(bed_z - view_z, 0.0) * (distance / view_z) * max(-v.y, 0.0);
         // How deep the ice has reached (k_ice_reach at half, everywhere at 1),
         // its edge ragged over a metre or so.
-        const float reach = sky.ice >= 0.99999 ? 1.0e7 : k_ice_reach * sky.ice / (1.0 - sky.ice);
+        const float reach = lying.z >= 0.99999 ? 1.0e7 : k_ice_reach * lying.z / (1.0 - lying.z);
         const float ragged = weather_noise(at, 4.0, 51u) * 0.7 + weather_noise(at, 1.0, 52u) * 0.3;
         const float edge = (reach - bed_down) / (0.3 * reach + 0.2) + (ragged - 0.5) * 1.5;
         frozen = saturate(edge * 4.0) * saturate(1.0 - speed / k_ice_still) * saturate(1.0 - rapids * 4.0);
@@ -2344,9 +2248,9 @@ float4 ps_main(WaterVaryings i) : SV_Target {
             const float3 flat = normalize(float3(-lie.x, 1.0, -lie.y));
             n = normalize(lerp(n, flat, frozen));
             // (As on the ground: none with snowy surfaces off, none under shelter.)
-            if ((sky.weather_flags & 2u) != 0u && sky.snow_cover > 0.0) {
+            if ((sky.weather_flags & 2u) != 0u && lying.y > 0.0) {
                 const float drifts = weather_noise(at, 3.2, 53u);
-                snowed = saturate(sky.snow_cover * 1.4 - drifts * 0.4) * frozen * open_sky(sky, p, float3(0.0, 1.0, 0.0));
+                snowed = saturate(lying.y * 1.4 - drifts * 0.4) * frozen * open_sky(sky, p, float3(0.0, 1.0, 0.0));
             }
         }
     }
@@ -3141,7 +3045,7 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         // ice2 (0.72, 0.09) 65/82/90: still short, so more of both.)
         // (Under a cloud's shadow the banks lie in it too.)
         const float3 banks = k_ice_snow * f.sun_light.rgb *
-                             (saturate(f.sun_direction.y) * ((sky.weather_flags & 2u) != 0u ? saturate(sky.snow_cover) : 0.0) * cloud_shadow(sky, p) * k_ice_banks * 0.31830989);
+                             (saturate(f.sun_direction.y) * ((sky.weather_flags & 2u) != 0u ? saturate(lying.y) : 0.0) * cloud_shadow(sky, p) * k_ice_banks * 0.31830989);
         float3 ice_light = albedo * (sky_up * k_ice_sky + banks + f.sun_light.rgb * (saturate(dot(n, l)) * sun * 0.31830989));
         if (have) {
             ice_light += albedo * lamp_diffuse(e, f, i.position.xy, p, own_view_z, n);
