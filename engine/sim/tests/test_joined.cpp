@@ -894,11 +894,12 @@ GIANT_TEST("joined: what comes to touch only a wall that was away and is back, o
 }
 
 GIANT_TEST("joined: a tower cut small comes down storey by storey, not as a cloud") {
-    // Three towers, the blasts at their feet a hand's breadth apart. (How a heap settles hangs on the last digit: one
-    // storey in ten of them slides off it whole, a sixth of its pieces and more, so what lies where at the end
-    // is asked of the middle one of the three, not of each.)
+    // Three towers, the blasts at their feet a hand's breadth apart. (How a tower falls hangs on the last digit: over
+    // 292 falls the pieces of its upper storeys astray were 0% to 1% in most, and past these limits in 1 of 100 at
+    // two seconds and in 4 of 100 at ten, where a storey slid off the heap whole. So that is asked of the middle one
+    // of the three, not of each.)
     constexpr usize storeys = 5;
-    std::vector<double> astray, top;
+    std::vector<double> falling, astray, top;
     for (const double aside : {0.0, 0.05, 0.1}) {
         Town town;
         cut_fine(town.scene.kits);
@@ -936,14 +937,16 @@ GIANT_TEST("joined: a tower cut small comes down storey by storey, not as a clou
         for (usize s = 1; s < storeys; ++s) GIANT_CHECK(storey(s).first > storey(s - 1).first + 1.0); // each still over the last
         town.run(60);
         print(2.0);
-        for (usize s = 2; s < storeys; ++s) GIANT_CHECK(storey(s).second < 0.05); // and over where it stood
+        falling.push_back((storey(2).second + storey(3).second + storey(4).second) / 3.0);
         town.run(480);
         print(10.0);
         astray.push_back(0.5 * (storey(2).second + storey(3).second));
         top.push_back(storey(storeys - 1).first);
     }
+    std::sort(falling.begin(), falling.end());
     std::sort(astray.begin(), astray.end());
     std::sort(top.begin(), top.end());
+    GIANT_CHECK(falling[1] < 0.05); // coming down over where it stood
     // (In bodies of 256 pieces and grown any way round, a fifth of these two were thrown out.)
     GIANT_CHECK(astray[1] < 0.1);
     GIANT_CHECK(top[1] < 6.0); // (it stood at 14 m)
