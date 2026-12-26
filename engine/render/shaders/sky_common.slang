@@ -2100,6 +2100,23 @@ struct SnowTracks {
     float bare;    // how much of it is worn away to the road (0 to 1)
     float2 tipped; // what its grooves and tread add to the normal (x and z)
 };
+// How high the snow stands in a tyre's print (0 to 1: where its grooves were), at metres across the road
+// and along it: tyres 20 cm wide, side by side, each its own way round. Two grooves run all along it; from
+// them slanted cuts to its middle and shoulder blocks out to its sides, a pitch of some 6 cm that varies.
+float tyre_groove(float off, float half_wide) { return 1.0 - smoothstep(half_wide * 0.45, half_wide * 1.25, abs(off)); }
+float tyre_print(float2 at) {
+    const float tyre = floor(at.x / 0.23);
+    const float u = at.x - (tyre + 0.5) * 0.23;
+    const float turn = frac(tyre * 0.381966 + 0.21);
+    const float y = (turn > 0.5 ? at.y : -at.y) + turn * 3.0;
+    const float v = y + 0.012 * sin(y * 8.8495);
+    const float a = abs(u);
+    const float pitch = 0.062;
+    const float middle = tyre_groove((frac((v + a * 0.9) / pitch) - 0.5) * pitch, 0.006) * smoothstep(0.006, 0.012, a);
+    const float shoulder = tyre_groove((frac((v + a * 0.25) / pitch + (u > 0.0 ? 0.5 : 0.0)) - 0.5) * pitch, 0.008);
+    return max(tyre_groove(a - 0.036, 0.0065), a < 0.036 ? middle : shoulder) * (1.0 - smoothstep(0.088, 0.1, a));
+}
+
 SnowTracks snow_tracks(GroundShape shape, float cover) {
     const float2 span = max(shape.span, 1e-4);
     const float wide = saturate(2.0 - span.x / 0.07) * saturate(2.0 - span.y / 2.5);
@@ -2126,18 +2143,20 @@ SnowTracks snow_tracks(GroundShape shape, float cover) {
     o.bare = lerp(saturate(shape.mean * 0.57), smoothstep(0.5, 0.95, t), shape.seen) * shape.driven *
              (1.0 - 0.95 * smoothstep(0.0, 0.9, cover));
     o.tipped = shape.lean * (0.05 * cover * shape.driven);
-    // The tread, where the last wheel left it whole: blocks 7.5 cm apart along ribs 5.5 cm wide, each
-    // rib's out of step with the next, while a pixel resolves them. (Whole bars across the track read
-    // as a digger's, and drawn stronger as a zebra's; the owner's PC, 2026-12-25.)
-    const float tread = saturate(2.0 - span.y / 0.02) * saturate(2.0 - span.x / 0.02) * o.packed * cover *
-                        smoothstep(0.35, 0.8, shape.track);
+    // The tread, where the last wheel left it whole, while a pixel resolves its grooves. (An even
+    // pattern of blocks over the whole track read as a checkerboard; the owner's PC, 2026-12-26.)
+    const float tread = saturate(2.0 - max(span.x, span.y) / 0.008) * o.packed * cover * smoothstep(0.35, 0.8, shape.track);
     if (tread > 0.0) {
-        const float ribs = shape.lane.x / 0.055;
-        const float rib = floor(ribs);
-        const float kept = smoothstep(0.45, 0.75, weather_noise(float2(shape.lane.x / 0.4, shape.lane.y / 2.3), 1.0, 83u) + streak * 0.8);
-        const float block = sin(6.2831853 * (frac(shape.lane.y / 0.075) + abs(shape.lane.x) * 2.0 + frac(rib * 0.381966))) *
-                            smoothstep(0.0, 0.12, 0.5 - abs(ribs - rib - 0.5));
-        o.tipped += shape.along * (block * 0.08 * tread * kept);
+        const float kept = smoothstep(0.42, 0.75, weather_noise(float2(shape.lane.x / 0.3, shape.lane.y / 1.1), 1.0, 83u) * 0.7 +
+                                                      weather_noise(float2(shape.lane.x / 0.09, shape.lane.y / 0.25), 1.0, 84u) * 0.3);
+        if (kept > 0.0) {
+            const float2 at = float2(across, shape.lane.y);
+            const float2 a = float2(max(0.003, 0.5 * span.x), max(0.003, 0.5 * span.y));
+            const float h = tyre_print(at);
+            const float2 slope = float2(tyre_print(at + float2(a.x, 0.0)) - h, tyre_print(at + float2(0.0, a.y)) - h) / a;
+            const float2 right = float2(shape.along.y, -shape.along.x);
+            o.tipped -= (right * slope.x + shape.along * slope.y) * (0.0035 * tread * kept); // (3.5 mm)
+        }
     }
     return o;
 }
