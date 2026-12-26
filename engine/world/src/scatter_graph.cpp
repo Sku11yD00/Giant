@@ -1,5 +1,7 @@
 #include "giant/world/scatter_graph.h"
 
+#include "giant/world/road_props.h"
+#include "giant/world/roads.h"
 #include "scatter_internal.h"
 
 #include <algorithm>
@@ -8,6 +10,7 @@
 #include <chrono>
 #include <cmath>
 #include <limits>
+#include <optional>
 #include <unordered_map>
 
 namespace giant::world {
@@ -690,6 +693,7 @@ u64 name_hash(std::string_view name) {
 struct Wanted {
     bool water = false, rivers = false, paths = false, places = false;
     bool steps = false; // where rivers' water steps down (along's `sides` steps)
+    bool clear = false; // the ground trails and roads keep clear
 };
 bool world_node(const ScatterNode& n) {
     return n.op == ScatterOp::distance_to || n.op == ScatterOp::along || n.op == ScatterOp::around;
@@ -697,6 +701,7 @@ bool world_node(const ScatterNode& n) {
 Wanted wanted_by(std::span<const ScatterLayer> layers) {
     Wanted w;
     for (const ScatterLayer& l : layers) {
+        w.clear = w.clear || scatter_keeps_off_paths(l);
         if (!l.graph) continue;
         for (const ScatterNode& n : l.graph->nodes) {
             if (!world_node(n)) continue;
@@ -718,7 +723,8 @@ bool takes(const Wanted& w, const RecipeStep& step) {
         return std::any_of(step.baked.begin(), step.baked.end(), [](const BakedStretch& b) { return !b.items.empty(); });
     };
     return step.enabled && ((w.rivers && step.kind == RecipeStepKind::river) ||
-                            (step.kind == RecipeStepKind::path && (w.paths || frozen())));
+                            (step.kind == RecipeStepKind::path &&
+                             (w.paths || (w.clear && step.surface != PathSurface::plain) || frozen())));
 }
 
 // A river's steps down its path in order (ScatterLine::steps): runs of it falling steeply. Next()
@@ -787,8 +793,25 @@ bool same_bake(const RecipeStep& a, const RecipeStep& b) {
     }
     return true;
 }
+// (Where what stands beside them stands, and its wires; not what it is or how it is turned.)
+bool same_beside(const RecipeStep& a, const RecipeStep& b) {
+    if (a.props.size() != b.props.size() || a.prop_changes.size() != b.prop_changes.size()) return false;
+    for (usize k = 0; k < a.props.size(); ++k) {
+        const RoadPropRule &p = a.props[k], &q = b.props[k];
+        if (p.kit.empty() != q.kit.empty() || p.placing != q.placing || p.side != q.side || p.spacing != q.spacing ||
+            p.offset != q.offset || p.start != q.start || p.jitter != q.jitter || p.seed != q.seed || p.speed != q.speed ||
+            p.lead != q.lead || p.wires != q.wires || p.wire_count != q.wire_count || p.wire_spread != q.wire_spread) {
+            return false;
+        }
+    }
+    for (usize k = 0; k < a.prop_changes.size(); ++k) {
+        const RoadPropChange &p = a.prop_changes[k], &q = b.prop_changes[k];
+        if (p.rule != q.rule || p.slot != q.slot || p.removed != q.removed || p.dx != q.dx || p.dz != q.dz) return false;
+    }
+    return true;
+}
 bool same_shape(const RecipeStep& a, const RecipeStep& b) {
-    return a.name == b.name && a.kind == b.kind && a.path == b.path && same_bake(a, b);
+    return a.name == b.name && a.kind == b.kind && a.path == b.path && a.surface == b.surface && same_beside(a, b) && same_bake(a, b);
 }
 bool same_shape(const Place& a, const Place& b) {
     return a.name == b.name && a.position.x == b.position.x && a.position.z == b.position.z && a.radius == b.radius &&
@@ -809,8 +832,11 @@ ScatterArea box_of(const Water& w) {
 }
 ScatterArea box_of(const RecipeStep& s) {
     ScatterArea a{1e300, 1e300, -1e300, -1e300};
+    double beside = 0.0, moved = 0.0; // how far past the edge what stands along it reaches, and by hand
+    for (const RoadPropRule& r : s.props) beside = std::max(beside, static_cast<double>(std::fabs(r.offset) + 0.5f * r.wire_spread));
+    for (const RoadPropChange& c : s.prop_changes) moved = std::max(moved, static_cast<double>(std::max(std::fabs(c.dx), std::fabs(c.dz))));
     for (const RecipePathPoint& p : s.path) {
-        const double h = p.width * 0.5 + 16.0;
+        const double h = p.width * 0.5 + 16.0 + beside + moved;
         a.from_x = std::min(a.from_x, p.x - h), a.to_x = std::max(a.to_x, p.x + h);
         a.from_z = std::min(a.from_z, p.z - h), a.to_z = std::max(a.to_z, p.z + h);
     }
@@ -886,6 +912,8 @@ ScatterFeatureInputs scatter_feature_inputs(const std::vector<Water>& water, con
     }
     if (w.places) out.places = places;
     out.steps = w.steps;
+    out.clear = w.clear;
+    out.looks = w.rivers || w.paths;
     return out;
 }
 
@@ -895,7 +923,7 @@ ScatterFeatureInputs scatter_feature_inputs(const Scene& scene, std::span<const 
 
 bool scatter_world_changed(const ScatterFeatureInputs& seen, const Scene& scene, std::span<const ScatterLayer> layers) {
     const Wanted w = wanted_by(layers);
-    if (w.steps != seen.steps) return true;
+    if (w.steps != seen.steps || w.clear != seen.clear || (w.rivers || w.paths) != seen.looks) return true;
     usize k = 0;
     for (const Water& body : scene.water) {
         if (!takes(w, body)) continue;
@@ -932,8 +960,31 @@ std::vector<ScatterArea> scatter_world_changes(const ScatterFeatureInputs& befor
     const bool steps = before.steps || after.steps;
     const auto same = [](const auto& a, const auto& b) { return same_shape(a, b); };
     changes_of(before.water, after.water, out, [steps](const Water& a, const Water& b) { return same_shape(a, b, steps); });
+    const usize first_line = out.size();
     changes_of(before.lines, after.lines, out, same);
+    // (A road laid over another's pole, or gone from under it, takes or gives back the wires to the
+    // poles next to it too.)
+    if (after.clear && out.size() != first_line) {
+        double span = 0.0;
+        for (const std::vector<RecipeStep>* lines : {&before.lines, &after.lines}) {
+            for (const RecipeStep& step : *lines) {
+                for (const RoadPropRule& r : step.props) {
+                    if (r.wires) span = std::max(span, static_cast<double>(r.spacing * (1.95f + 2.0f * r.jitter) + r.wire_spread)); // (as road_prop_wires)
+                }
+            }
+        }
+        for (usize k = first_line; k < out.size(); ++k) {
+            out[k].from_x -= span, out[k].to_x += span;
+            out[k].from_z -= span, out[k].to_z += span;
+        }
+    }
     changes_of(before.places, after.places, out, same);
+    // A layer that keeps off paths came or went: by every one of them, alike or not.
+    if (before.clear != after.clear) {
+        for (const RecipeStep& step : after.lines) {
+            if (step.kind == RecipeStepKind::path && step.surface != PathSurface::plain) out.push_back(box_of(step));
+        }
+    }
     return out;
 }
 
@@ -951,9 +1002,78 @@ double scatter_world_reach(std::span<const ScatterLayer> layers) {
     return reach + past + k_max_scatter_graph_reach;
 }
 
+bool scatter_keeps_off_paths(const ScatterLayer& layer) {
+    if (!layer.keep_off_paths || layer.dense || layer.items.empty()) return false;
+    return !layer.graph || std::none_of(layer.graph->nodes.begin(), layer.graph->nodes.end(), [](const ScatterNode& n) {
+        return world_node(n) && n.to == ScatterFeature::paths;
+    });
+}
+
+namespace {
+
+// The ground a trail or road (`path`: its line) keeps clear: itself with a margin, and what its
+// rules stand along it (where they stand it, changed by hand or moved off another road too), with
+// the wires between, straight from one to the next as they hang. (Rails along a drop are the
+// ground's to say, unknown here: the margin holds those at the usual half metre or so.)
+void clear_beside(const RecipeStep& step, const ScatterLine& path, const RoadPropRoads& roads, std::vector<ScatterLine>& out) {
+    const auto clear_line = [&out]() -> ScatterLine& {
+        ScatterLine& line = out.emplace_back();
+        line.kind = ScatterFeature::paths;
+        line.recipe = line.clear = true;
+        return line;
+    };
+    ScatterLine& own = clear_line();
+    own.samples = path.samples;
+    for (ScatterLine::Sample& p : own.samples) p.half += step.surface == PathSurface::road ? k_road_clear : k_trail_clear;
+    if (step.props.empty()) return;
+    const std::vector<RecipePathSample> spline = recipe_path_spline(step.path);
+    const std::vector<RoadPropPlace> places = road_prop_places(
+        spline, step.props, step.prop_changes, {},
+        [&](double x, double z, double along) { return roads.taken(step.path, x, z, along); });
+    if (places.empty()) return;
+    ScatterLine& beside = clear_line();
+    beside.pairs = true;
+    const auto piece = [&](double ax, double az, double bx, double bz, float half) {
+        beside.samples.push_back({ax, az, 0.0, half});
+        beside.samples.push_back({bx, bz, 0.0, half});
+    };
+    for (const RoadPropPlace& p : places) piece(p.x, p.z, p.x, p.z, k_prop_clear);
+    for (const RoadPropWire& w : road_prop_wires(places, step.props)) {
+        const RoadPropPlace &a = places[w.from], &b = places[w.to];
+        const RoadPropRule& r = step.props[w.rule];
+        const float half = k_wire_clear + (r.wire_count > 1 ? 0.5f * r.wire_spread : 0.0f);
+        // (In pieces no longer than a square: a long span's own box would fill many.)
+        const int n = std::max(1, static_cast<int>(std::ceil(std::hypot(b.x - a.x, b.z - a.z) / k_feature_bin)));
+        for (int k = 0; k < n; ++k) {
+            const double t0 = static_cast<double>(k) / n, t1 = static_cast<double>(k + 1) / n;
+            piece(a.x + (b.x - a.x) * t0, a.z + (b.z - a.z) * t0, a.x + (b.x - a.x) * t1, a.z + (b.z - a.z) * t1, half);
+        }
+    }
+}
+
+} // namespace
+
 ScatterFeatures make_scatter_features(const ScatterFeatureInputs& in) {
     ScatterFeatures out;
     std::unordered_map<u64, u64> named; // lines made so far of each name and kind
+    std::vector<ScatterLine> clear;     // (after the lines themselves, whose order the nodes' points follow)
+    std::vector<SurfacedPath> surfaced;  // (what stands beside a road keeps off the others)
+    std::optional<RoadPropRoads> roads;
+    if (in.clear) {
+        GroundRecipe recipe;
+        for (const RecipeStep& step : in.lines) {
+            if (step.kind != RecipeStepKind::path) continue;
+            RecipeStep bare; // (no baked things or pictures copied)
+            bare.name = step.name;
+            bare.kind = step.kind;
+            bare.surface = step.surface;
+            bare.layer = step.layer;
+            bare.path = step.path;
+            recipe.steps.push_back(std::move(bare));
+        }
+        surfaced = surfaced_paths(recipe);
+        roads.emplace(surfaced);
+    }
     const auto finish = [&](ScatterLine& line) {
         if (line.samples.size() < 2) return;
         line.x0 = line.x1 = line.samples[0].x;
@@ -966,6 +1086,10 @@ ScatterFeatures make_scatter_features(const ScatterFeatureInputs& in) {
         }
         // By name, kind and which of that name it is (not where it lies: a filling lake's shore moves,
         // its rows should not reshuffle).
+        if (line.clear) {
+            out.lines.push_back(std::move(line)); // (no node's: it sows nothing)
+            return;
+        }
         const u64 base = mix(name_hash(line.name) ^ mix(static_cast<u64>(line.kind) + (line.recipe ? 8u : 0u)));
         line.seed = mix(base ^ mix(named[base]++ + 0x9E37u));
         if (line.lake) {
@@ -1025,11 +1149,13 @@ ScatterFeatures make_scatter_features(const ScatterFeatureInputs& in) {
                 out.baked.push_back({names[it.layer], it.item, it.x, it.z, it.scale, it.yaw, it.align, it.sink});
             }
         }
+        if (in.clear && step.kind == RecipeStepKind::path && step.surface != PathSurface::plain) clear_beside(step, line, *roads, clear);
         finish(line);
     }
+    for (ScatterLine& line : clear) finish(line);
     for (u32 l = 0; l < out.lines.size(); ++l) {
         const ScatterLine& line = out.lines[l];
-        for (u32 k = 0; k + 1 < line.samples.size(); ++k) {
+        for (u32 k = 0; k + 1 < line.samples.size(); k += line.pairs ? 2 : 1) {
             const ScatterLine::Sample &a = line.samples[k], &b = line.samples[k + 1];
             const double h = std::max(a.half, b.half);
             const u32 id = static_cast<u32>(out.stretches.size());
@@ -1073,7 +1199,10 @@ bool in_lake(const ScatterLine& lake, double x, double z) {
 namespace {
 
 // Whether line `l` is one a node looking at `to` (named `match`, if any) sees.
-bool sees(const ScatterLine& l, ScatterFeature to, const std::string& match) {
+// (none: the ground kept clear, which no node sees)
+bool sees(const ScatterLine& l, std::optional<ScatterFeature> feature, const std::string& match) {
+    if (!feature || l.clear) return !feature && l.clear;
+    const ScatterFeature to = *feature;
     if (!match.empty() && l.name != match) return false;
     switch (to) {
     case ScatterFeature::water: return !l.recipe; // lakes and the water's rivers
@@ -1085,7 +1214,7 @@ bool sees(const ScatterLine& l, ScatterFeature to, const std::string& match) {
 
 // The stretches a node sees near a box, found by the features' squares, each once (by line, then
 // along it).
-std::vector<u32> stretches_near(const ScatterFeatures& f, ScatterFeature to, const std::string& match, const Box& b) {
+std::vector<u32> stretches_near(const ScatterFeatures& f, std::optional<ScatterFeature> to, const std::string& match, const Box& b) {
     std::vector<u32> ids;
     each_in(f.stretch_squares, b.x0, b.z0, b.x1, b.z1, [&](u32 id) {
         const auto [l, k] = f.stretches[id];
@@ -1107,7 +1236,7 @@ std::vector<u32> stretches_near(const ScatterFeatures& f, ScatterFeature to, con
 // looked at outward from the place until none nearer can be found.
 class NearLines {
 public:
-    NearLines(const ScatterFeatures& f, ScatterFeature to, const std::string& match, const Box& box, double reach)
+    NearLines(const ScatterFeatures& f, std::optional<ScatterFeature> to, const std::string& match, const Box& box, double reach)
         : m_f(f), m_box(box.grown(reach)), m_reach(reach) {
         const std::vector<u32> near = stretches_near(f, to, match, m_box);
         for (const u32 id : near) {
@@ -1157,6 +1286,21 @@ public:
         }
         return best <= m_reach ? best : std::numeric_limits<double>::infinity();
     }
+    bool none() const { return m_links.empty(); }
+    // Whether (x, z) is in a strip: one that holds it is in its own bin (strips are binned by
+    // their boxes, widths included), so no ring round it is looked at.
+    bool inside(double x, double z) const {
+        if (m_links.empty()) return false;
+        for (u32 k = m_head[static_cast<usize>(bin(z, m_box.z0, m_sz) * m_sx + bin(x, m_box.x0, m_sx))]; k != 0; k = m_links[k - 1].next) {
+            const auto [l, s] = m_f.stretches[m_links[k - 1].stretch];
+            const ScatterLine::Sample &a = m_f.lines[l].samples[s], &b = m_f.lines[l].samples[s + 1];
+            const double dx = b.x - a.x, dz = b.z - a.z, len2 = dx * dx + dz * dz;
+            const double t = len2 > 0.0 ? std::clamp(((x - a.x) * dx + (z - a.z) * dz) / len2, 0.0, 1.0) : 0.0;
+            const double ex = x - (a.x + dx * t), ez = z - (a.z + dz * t), half = a.half + (b.half - a.half) * t;
+            if (ex * ex + ez * ez <= half * half) return true;
+        }
+        return false;
+    }
     bool in_a_lake(double x, double z) const {
         for (const ScatterLine* l : m_lakes) {
             if (in_lake(*l, x, z)) return true;
@@ -1193,6 +1337,19 @@ private:
 };
 
 } // namespace
+
+struct scatter_detail::PathClearing::Lines {
+    NearLines near;
+};
+scatter_detail::PathClearing::PathClearing(const ScatterLayer& layer, const ScatterFeatures* features, const Box& box) {
+    if (features == nullptr || features->stretches.empty() || !scatter_keeps_off_paths(layer)) return;
+    NearLines near(*features, std::nullopt, {}, box, 0.0);
+    if (!near.none()) m_lines = std::make_unique<Lines>(Lines{std::move(near)});
+}
+scatter_detail::PathClearing::~PathClearing() = default;
+bool scatter_detail::PathClearing::holds(double x, double z) const {
+    return m_lines != nullptr && m_lines->near.inside(x, z);
+}
 
 namespace {
 
@@ -1752,7 +1909,7 @@ void scatter_detail::graph_placements(std::span<const ScatterLayer> layers, usiz
             p.x = b.x;
             p.z = b.z;
             if (!on_ground(p, terrain)) return;
-            out.push_back({p.x, p.z, p.ground, p.normal, b.item, b.scale, b.yaw, b.align, b.sink});
+            out.push_back({p.x, p.z, p.ground, p.normal, b.item, b.scale, b.yaw, b.align, b.sink, true});
         });
     }
 }
@@ -1765,7 +1922,9 @@ ScatterGraphInspection inspect_scatter_graph(std::span<const ScatterLayer> layer
     graph_placements(layers, index, terrain,
                      Box{cell.x * k_cell_size, cell.z * k_cell_size, (cell.x + 1) * k_cell_size, (cell.z + 1) * k_cell_size},
                      placed, features, &out.nodes);
-    for (const Placement& p : placed) out.placed += cell_of({p.x, 0.0, p.z}) == cell ? 1u : 0u;
+    const PathClearing clear(layers[index], features,
+                             Box{cell.x * k_cell_size, cell.z * k_cell_size, (cell.x + 1) * k_cell_size, (cell.z + 1) * k_cell_size});
+    for (const Placement& p : placed) out.placed += cell_of({p.x, 0.0, p.z}) == cell && (p.baked || !clear.holds(p.x, p.z)) ? 1u : 0u;
     return out;
 }
 
@@ -1786,6 +1945,12 @@ std::vector<ScatterNodePoint> scatter_node_points(std::span<const ScatterLayer> 
     graph_placements(layers, index, terrain,
                      Box{cell.x * k_cell_size, cell.z * k_cell_size, (cell.x + 1) * k_cell_size, (cell.z + 1) * k_cell_size},
                      unused, features, nullptr, &upto, &out);
+    // (The output's: what the layer places.)
+    if (const std::optional<usize> last = scatter_graph_output(g); last && g.nodes[*last].id == node) {
+        const PathClearing clear(layers[index], features,
+                                 Box{cell.x * k_cell_size, cell.z * k_cell_size, (cell.x + 1) * k_cell_size, (cell.z + 1) * k_cell_size});
+        std::erase_if(out, [&](const ScatterNodePoint& p) { return clear.holds(p.x, p.z); });
+    }
     return out;
 }
 

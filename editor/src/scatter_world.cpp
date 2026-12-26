@@ -81,11 +81,12 @@ void ScatterWorld::update(const world::Scene& scene, std::span<const world::Scat
         return;
     }
     world::ScatterFeatureInputs inputs = world::scatter_feature_inputs(scene, layers);
-    // Other kinds looked at (the layers changed): everything; else where the shapes differ.
+    // Other kinds looked at (the layers changed): everything; else where the shapes differ. (A
+    // layer keeping off paths, as any does by default, is no such kind: the paths' boxes say where.)
     const auto kinds = [](const world::ScatterFeatureInputs& i) {
         bool sea = false;
         for (const world::Water& w : i.water) sea = sea || w.kind == world::WaterKind::sea;
-        return std::tuple{!i.water.empty(), !i.lines.empty(), !i.places.empty(), sea};
+        return std::tuple{!i.water.empty(), i.looks && !i.lines.empty(), !i.places.empty(), sea};
     };
     m_pending_all = kinds(inputs) != kinds(m_seen);
     m_pending = world::scatter_world_changes(m_seen, inputs);

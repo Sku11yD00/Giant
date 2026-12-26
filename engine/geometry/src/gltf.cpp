@@ -1403,6 +1403,8 @@ bool import_skinned(const cgltf_data& data, const cgltf_skin& skin, const std::v
             if (foot == anim::k_no_reach_joint) continue;
             anim::BoneHull hull = anim::fit_hull(skeleton, bind, dominant, foot, joints.calf[side]);
             if (!hull.points.empty()) out.hulls.push_back(std::move(hull));
+            anim::FootSole sole = anim::fit_sole(skeleton, bind, dominant, foot, joints.calf[side]);
+            if (!sole.points.empty()) out.soles.push_back(std::move(sole));
         }
         // Every other bone with a capsule: the hull round the vertices it moves a quarter or more of (so
         // a bone's hull and its neighbour's overlap at the seam, no groove between them), the skin's own

@@ -17,6 +17,7 @@
 
 #include "giant/render/renderer.h"
 #include "giant/rhi/rhi.h"
+#include "pipeline_list.h"
 
 #include <span>
 #include <vector>
@@ -28,7 +29,8 @@ u32 copy_tone_of(u32 seed);
 
 class InstanceStore {
 public:
-    explicit InstanceStore(rhi::Device& device);
+    // With `list` its pipeline is left there to be made with the renderer's; without, made now.
+    explicit InstanceStore(rhi::Device& device, PipelineList* list = nullptr);
     ~InstanceStore();
     InstanceStore(const InstanceStore&) = delete;
     InstanceStore& operator=(const InstanceStore&) = delete;

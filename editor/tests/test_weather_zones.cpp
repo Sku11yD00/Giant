@@ -116,6 +116,20 @@ GIANT_TEST("weather zones: the view has the weather and the ground of where it s
     GIANT_CHECK(f.weather.ground().snow_cover == 0.25f);
 }
 
+GIANT_TEST("weather zones: the sea's ice is the scene's, in a zone as out of it") {
+    Fixture f;
+    GIANT_CHECK(f.run("set_weather", {{"preset", "fair"}, {"temperature", -20}, {"wind_speed", 0}, {"sea_ice", 0.5}}).ok);
+    GIANT_CHECK(f.run("set_weather_zone", {{"name", "warm"}, {"preset", "rain"}, {"temperature", 20}, {"x", 0}, {"z", 0}, {"radius", 500}, {"edge", 100}}).ok);
+    f.step(0.01);
+    GIANT_CHECK(f.weather.zones()[0].here == 1.0f && f.weather.shown()->temperature == 20.0f);
+    GIANT_CHECK(std::abs(f.weather.ground().sea_ice - 0.5f) < 0.01f);
+    // Two hours in the warm zone, by the scene's frost: it closes, seen from in there and from outside alike.
+    f.steps(7200, 1.0);
+    const float inside = f.weather.ground().sea_ice;
+    GIANT_CHECK(inside > 0.9f && f.weather.ground().ice == 0.0f && f.weather.scene_ground().ice > 0.9f);
+    GIANT_CHECK(f.weather.scene_ground().sea_ice == inside && f.weather.ground_at(9000.0, 0.0).sea_ice == inside);
+}
+
 GIANT_TEST("weather zones: a change comes in over its seconds, travels, and ends where it is going") {
     Fixture f;
     GIANT_CHECK(f.run("set_weather", {{"preset", "clear"}}).ok);

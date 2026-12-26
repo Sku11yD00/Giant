@@ -336,9 +336,11 @@ bool wave_there(const SwellWave& w) {
 
 } // namespace
 
-void SwellTrack::update(const Vec3& velocity, double seconds) {
+void SwellTrack::update(const Vec3& velocity, double seconds, float sea_ice) {
     const double t = std::isfinite(seconds) ? seconds : 0.0;
-    const Swell wanted = sea_swell(velocity);
+    Swell wanted = sea_swell(velocity);
+    const float left = 1.0f - 0.95f * (std::isfinite(sea_ice) ? std::clamp(sea_ice, 0.0f, 1.0f) : 0.0f);
+    for (SwellWave& w : wanted.waves) w.amplitude *= left;
     const auto wanted_set = [&] {
         std::array<SwellWave, k_swell_set> set{};
         for (u32 i = 0; i < k_swell_set; ++i) set[i] = wanted.waves[i];

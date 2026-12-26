@@ -96,6 +96,7 @@ public:
         std::vector<anim::BoneCapsule> capsules; // hit shapes round the bones (joint space)
         std::vector<geometry::SoftPart> soft_parts; // buttocks, belly, thighs: sprung by morphs (jiggle.h)
         std::vector<anim::BoneHull> hulls;       // the feet's (toes, heel in), then other bones' (joint space): limb bodies (LimbState)
+        std::vector<anim::FootSole> soles;       // the feet's undersides, shoes and all: what their footprints are pressed by
         float thickest_capsule = 0.0f;           // the widest of their radii
         std::vector<Mat4> rest_model;            // each joint's model matrix in the rest pose
         // The radius of a sphere round the character as drawn in its rest pose (model space,

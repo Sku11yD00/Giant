@@ -32,12 +32,13 @@ namespace {
 
 world::Ground held(const world::Ground& g) {
     const auto unit = [](float v) { return std::isfinite(v) ? std::clamp(v, 0.0f, 1.0f) : 0.0f; };
-    return {unit(g.wetness), unit(g.snow_cover), unit(g.ice)};
+    return {unit(g.wetness), unit(g.snow_cover), unit(g.ice), unit(g.sea_ice)};
 }
 
+// (The sea's ice is the scene's everywhere: a zone's is its land and ponds'.)
 world::Ground over(const world::Ground& a, const world::Ground& b, float share) {
     const auto mix = [share](float from, float to) { return from + (to - from) * share; };
-    return {mix(a.wetness, b.wetness), mix(a.snow_cover, b.snow_cover), mix(a.ice, b.ice)};
+    return {mix(a.wetness, b.wetness), mix(a.snow_cover, b.snow_cover), mix(a.ice, b.ice), a.sea_ice};
 }
 
 // A scene's zone as shown once there: one that is off has no strength.
@@ -347,10 +348,19 @@ void WeatherState::update(const std::optional<world::Weather>& target, double se
     // shows or the scene is replaced; after that it goes on under what is
     // shown (a new weather blends in over a dry or wet ground as it is).
     if (restart) {
-        m_ground = {m_target->wetness, m_target->snow_cover, m_target->ice};
+        m_ground = {m_target->wetness, m_target->snow_cover, m_target->ice, m_target->sea_ice};
+        m_ground_from = m_ground;
+        m_ground_since = 0.0;
         m_ground_on = true;
     } else {
-        m_ground = world::weather_ground(m_ground, outside, seconds);
+        // (Not a frame's worth added to the last: the sea freezes and thaws by less in a frame than a float
+        // near 1 can hold, and at a high frame rate never did. From where it stood, up to two seconds ago.)
+        m_ground_since += seconds;
+        m_ground = world::weather_ground(m_ground_from, outside, m_ground_since);
+        if (m_ground_since >= 2.0) {
+            m_ground_from = m_ground;
+            m_ground_since = 0.0;
+        }
         for (Zone& z : m_zones) {
             world::Weather there = world::with_local(outside, z.zone.weather);
             if (z.here > 0.0f) there.precipitation = std::max(there.precipitation, m_storm_rain);
@@ -371,6 +381,8 @@ void WeatherState::set_time(double seconds) {
 
 void WeatherState::set_ground(const world::Ground& ground) {
     m_ground = held(ground);
+    m_ground_from = m_ground;
+    m_ground_since = 0.0;
     m_ground_on = true;
     lay_ground();
 }
@@ -533,6 +545,8 @@ render::Sky weather_sky(const world::Lighting& lighting, const std::optional<wor
     sky.wetness = ground.wetness;
     sky.snow_cover = ground.snow_cover;
     sky.ice = ground.ice;
+    sky.sea_ice = ground.sea_ice;
+    sky.sea_smoke = world::sea_smoke(w);
     sky.time = time;
     return sky;
 }

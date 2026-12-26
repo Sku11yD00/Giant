@@ -138,6 +138,8 @@ private:
     double m_tile = 0.0; // the cloud tile m_offset was last used with (0: none)
     world::Ground m_ground;      // outside the zones
     world::Ground m_ground_here; // where the camera is
+    world::Ground m_ground_from; // where it stood m_ground_since seconds ago: worked out from there each frame
+    double m_ground_since = 0.0;
     bool m_ground_on = false; // m_ground follows a weather (else it starts at the next update)
     u64 m_scene = 0;          // the scene generation last seen
     double m_time = 0.0;

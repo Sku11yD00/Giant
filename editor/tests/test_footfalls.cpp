@@ -4,6 +4,7 @@
 #include "../src/editor_commands.h"
 #include "../src/play_state.h"
 #include "../src/footfall_state.h"
+#include "../src/footprint.h"
 #include "../src/growth_state.h"
 #include "../src/nav_state.h"
 #include "../src/physics_state.h"
@@ -450,4 +451,194 @@ GIANT_TEST("footfalls: each is heard, lower and louder by its size, and shakes t
     GIANT_CHECK(f.run("play_sound", {{"sound", "footfall"}, {"at", {30.0, 3.0, 30.0}}, {"rate", 0.5}}).ok);
     GIANT_CHECK(!f.run("play_sound", {{"at", {30.0, 3.0, 30.0}}, {"rate", 0.01}}).ok);
     play.stop(f.state.camera);
+}
+
+namespace {
+
+// A shoe's sole 26 cm long (toes along +x) and 8 cm wide, a point every centimetre, each `height(u, v)`
+// metres up (u from 0 at the heel to 0.26 at the toes, v from -0.04 to 0.04).
+template <typename Height>
+PosedSole test_sole(Height height, Vec3 forward = {1.0f, 0.0f, 0.0f}) {
+    PosedSole sole;
+    sole.forward = forward;
+    sole.cell = 0.01f;
+    const Vec3 side{-forward.z, 0.0f, forward.x};
+    for (int i = 0; i <= 26; ++i) {
+        for (int k = 0; k <= 8; ++k) {
+            const float u = 0.01f * static_cast<float>(i), v = -0.04f + 0.01f * static_cast<float>(k);
+            const float along = u - 0.13f;
+            sole.points.push_back(Vec3{forward.x * along + side.x * v, height(u, v), forward.z * along + side.z * v});
+        }
+    }
+    return sole;
+}
+
+float print_at(const world::Dent& dent, double along, double across) { return world::dent_offset(dent, along, across); }
+
+} // namespace
+
+GIANT_TEST("footprints: a flat sole presses its whole outline, as deep as the ground gives, with a rim round it") {
+    const PosedSole flat = test_sole([](float, float) { return 0.0f; });
+    const auto dirt = press_sole(flat, 0.03f, world::GroundGive{});
+    GIANT_CHECK(dirt.has_value() && dirt->stamp != nullptr);
+    if (!dirt) return;
+    GIANT_CHECK(std::fabs(dirt->yaw) < 1e-4f && std::fabs(dirt->radius - 0.04) < 1e-3 && std::fabs(dirt->stretch - 3.25f) < 0.05f);
+    GIANT_CHECK(std::fabs(dirt->depth - 0.03f) < 1e-3f);
+    // Its middle sunk the whole 3 cm, heel and toes too; past the rim nothing.
+    GIANT_CHECK(std::fabs(print_at(*dirt, 0.0, 0.0) + 0.03f) < 1e-3f);
+    GIANT_CHECK(print_at(*dirt, -0.1, 0.0) < -0.025f && print_at(*dirt, 0.1, 0.0) < -0.025f);
+    GIANT_CHECK(print_at(*dirt, 0.0, 0.3) == 0.0f && print_at(*dirt, 0.5, 0.0) == 0.0f);
+    // Beside it, the ground pushed up (dirt: some; mud more; snow, which packs down, hardly).
+    float dirt_rim = 0.0f;
+    for (double v = 0.04; v < 0.09; v += 0.005) dirt_rim = std::max(dirt_rim, print_at(*dirt, 0.0, v));
+    GIANT_CHECK(dirt_rim > 0.0f);
+    const auto mud = press_sole(flat, 0.03f, world::ground_give(world::GroundKind::mud));
+    const auto snow = press_sole(flat, 0.03f, world::ground_give(world::GroundKind::snow));
+    GIANT_CHECK(mud && snow);
+    if (!mud || !snow) return;
+    GIANT_CHECK(print_at(*mud, 0.0, 0.0) < -0.045f); // mud gives more
+    GIANT_CHECK(print_at(*snow, 0.0, 0.0) < -0.07f); // snow most
+    float mud_rim = 0.0f, snow_rim = 0.0f;
+    for (double v = 0.04; v < 0.09; v += 0.005) {
+        mud_rim = std::max(mud_rim, print_at(*mud, 0.0, v));
+        snow_rim = std::max(snow_rim, print_at(*snow, 0.0, v));
+    }
+    GIANT_CHECK(mud_rim > 2.0f * dirt_rim && mud_rim > 0.2f * 0.048f && snow_rim < 0.1f * 0.075f);
+    // Rock hardly gives at all.
+    const auto rock = press_sole(flat, 0.03f, world::ground_give(world::GroundKind::rock));
+    GIANT_CHECK(rock && print_at(*rock, 0.0, 0.0) > -0.002f);
+    // Nothing to press: none.
+    GIANT_CHECK(!press_sole(flat, 0.0f, world::GroundGive{}).has_value());
+    GIANT_CHECK(!press_sole(PosedSole{}, 0.03f, world::GroundGive{}).has_value());
+}
+
+GIANT_TEST("footprints: a high heel leaves its tip and ball, not its arch; a heel that lands first digs deeper; bare toes apart") {
+    const world::GroundGive crisp{1.0f, 0.0f, 0.0f};
+    // Heel tip (u under 2 cm) and ball and toes (u from 15 cm) on the ground; the arch 5 cm up.
+    const PosedSole heeled = test_sole([](float u, float) { return u < 0.025f || u > 0.145f ? 0.0f : 0.05f; });
+    const auto heel = press_sole(heeled, 0.03f, crisp);
+    GIANT_CHECK(heel.has_value());
+    if (!heel) return;
+    GIANT_CHECK(print_at(*heel, -0.12, 0.0) < -0.025f); // the tip
+    GIANT_CHECK(print_at(*heel, 0.08, 0.0) < -0.025f);  // the ball
+    GIANT_CHECK(print_at(*heel, -0.03, 0.0) == 0.0f);   // under the arch
+    // Deep snow: the arch presses too, less than the rest.
+    const auto snow = press_sole(heeled, 0.03f, world::GroundGive{2.5f, 0.0f, 0.0f});
+    GIANT_CHECK(snow && print_at(*snow, -0.03, 0.0) < -0.02f && print_at(*snow, -0.03, 0.0) > print_at(*snow, 0.08, 0.0) + 0.04f);
+    // Tilted, the heel 2 cm lower than the toes: deeper at the heel.
+    const PosedSole tilted = test_sole([](float u, float) { return 0.02f * u / 0.26f; });
+    const auto tilt = press_sole(tilted, 0.03f, crisp);
+    GIANT_CHECK(tilt && print_at(*tilt, -0.12, 0.0) < print_at(*tilt, 0.12, 0.0) - 0.015f);
+    // Bare toes (from 22 cm), apart: between them the skin is a centimetre up, so shallower.
+    const PosedSole bare = test_sole([](float u, float v) {
+        if (u < 0.215f) return 0.0f;
+        const float k = (v + 0.04f) / 0.02f; // a toe every 2 cm across
+        return std::fabs(k - std::round(k)) > 0.4f ? 0.01f : 0.0f;
+    });
+    const auto toes = press_sole(bare, 0.015f, crisp);
+    GIANT_CHECK(toes && print_at(*toes, 0.11, 0.0) < -0.012f && print_at(*toes, 0.11, 0.01) > -0.008f);
+    // The way its toes point is its length's: toes along +z, a dent turned a quarter.
+    const PosedSole turned = test_sole([](float, float) { return 0.0f; }, Vec3{0.0f, 0.0f, 1.0f});
+    const auto quarter = press_sole(turned, 0.03f, crisp);
+    GIANT_CHECK(quarter && std::fabs(quarter->yaw - 1.5707963f) < 1e-4f && std::fabs(quarter->stretch - 3.25f) < 0.05f);
+    // Sand slumps: its edge is softer than a crisp ground's.
+    const PosedSole flat = test_sole([](float, float) { return 0.0f; });
+    const auto sand = press_sole(flat, 0.03f, world::ground_give(world::GroundKind::sand));
+    const auto sharp = press_sole(flat, 0.03f * 1.3f, crisp);
+    GIANT_CHECK(sand && sharp && print_at(*sand, 0.0, 0.035) > print_at(*sharp, 0.0, 0.035) + 0.002f);
+}
+
+GIANT_TEST("footprints: a sole posed through its joints and its entity, and the middle of its outline") {
+    anim::FootSole sole;
+    sole.joint = 0;
+    sole.cell = 0.01f;
+    sole.forward = {1.0f, 0.0f, 0.0f};
+    for (int i = 0; i < 5; ++i) sole.points.push_back({0, Vec3{0.05f * static_cast<float>(i), -0.1f, 0.0f}});
+    sole.points.push_back({1, Vec3{0.0f, 0.0f, 0.02f}});
+    std::vector<Mat4> model = {mat4_from_transform({0.0f, 0.1f, 0.0f}, {}, {1.0f, 1.0f, 1.0f}),
+                               mat4_from_transform({0.2f, 0.0f, 0.0f}, {}, {1.0f, 1.0f, 1.0f})};
+    world::Transform at;
+    at.position = {100.0, 5.0, 200.0};
+    at.rotation = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, -1.5707963f); // +x turned to +z
+    at.scale = {10.0f, 10.0f, 10.0f};
+    const auto posed = pose_sole(sole, model, at);
+    GIANT_CHECK(posed.has_value());
+    if (!posed) return;
+    GIANT_CHECK(std::fabs(posed->cell - 0.1f) < 1e-5f);
+    GIANT_CHECK(std::fabs(posed->forward.z - 10.0f) < 1e-3f && std::fabs(posed->forward.x) < 1e-3f);
+    const DVec3 middle = sole_middle(*posed);
+    // Along +z from 0 to 2 m (and the toe's point at 2 m along, 0.2 m to the side), lowest at the ground.
+    GIANT_CHECK(std::fabs(middle.z - 201.0) < 1e-3 && std::fabs(middle.y - 5.0) < 1e-4);
+    // A joint past the matrices: none.
+    sole.points.push_back({5, Vec3{}});
+    GIANT_CHECK(!pose_sole(sole, model, at).has_value());
+}
+
+GIANT_TEST("footprints stress: broken soles, huge and tiny sizes, every ground, a thousand prints in budget") {
+    // Broken input never makes a print or a bad number.
+    PosedSole broken = test_sole([](float, float) { return 0.0f; });
+    broken.forward = {0.0f, 1.0f, 0.0f}; // straight up: no way along the ground
+    GIANT_CHECK(!press_sole(broken, 0.03f, world::GroundGive{}).has_value());
+    PosedSole nan_ground = test_sole([](float, float) { return 0.0f; });
+    GIANT_CHECK(!press_sole(nan_ground, NAN, world::GroundGive{}).has_value());
+    GIANT_CHECK(!press_sole(nan_ground, 0.03f, world::GroundGive{NAN, NAN, NAN}).has_value() ||
+                press_sole(nan_ground, 0.03f, world::GroundGive{NAN, NAN, NAN})->depth >= 0.0f);
+    PosedSole line; // all on one line: no width
+    line.forward = {1.0f, 0.0f, 0.0f};
+    line.cell = 0.01f;
+    for (int i = 0; i < 30; ++i) line.points.push_back({0.01f * static_cast<float>(i), 0.0f, 0.0f});
+    GIANT_CHECK(!press_sole(line, 0.03f, world::GroundGive{}).has_value());
+    // Every size from a person to a thousand times: the grid stays within its limit and the print as deep as asked.
+    const world::GroundKind kinds[] = {world::GroundKind::rock, world::GroundKind::gravel, world::GroundKind::dirt, world::GroundKind::grass,
+                                       world::GroundKind::sand, world::GroundKind::mud,    world::GroundKind::snow};
+    for (const float size : {1.0f, 3.0f, 10.0f, 100.0f, 1000.0f}) {
+        PosedSole big = test_sole([](float u, float) { return u < 0.025f || u > 0.145f ? 0.0f : 0.05f; });
+        for (Vec3& p : big.points) p = p * size;
+        big.cell *= size;
+        for (const world::GroundKind k : kinds) {
+            const world::GroundGive g = world::ground_give(k);
+            const auto dent = press_sole(big, 0.012f * size, g);
+            GIANT_CHECK(dent.has_value());
+            if (!dent) continue;
+            GIANT_CHECK(dent->stamp->along <= k_max_print_side && dent->stamp->across <= k_max_print_side);
+            GIANT_CHECK(std::fabs(dent->depth - 0.012f * size * g.give) < 1e-3f * size);
+            float lowest = 0.0f, highest = 0.0f;
+            for (const float o : dent->stamp->offsets) {
+                GIANT_CHECK(std::isfinite(o));
+                lowest = std::min(lowest, o);
+                highest = std::max(highest, o);
+            }
+            GIANT_CHECK(highest <= g.rim * 0.012f * size * g.give + 1e-5f && lowest >= -0.012f * size * g.give - 1e-5f);
+            GIANT_CHECK(world::dent_reach(*dent) > 0.0 && world::dent_reach(*dent) < 0.5 * size);
+        }
+    }
+    // A thousand prints of a sole of 1,600 points (a dense shoe), each pressed into the ground: in budget.
+    PosedSole dense;
+    dense.forward = {0.6f, 0.0f, 0.8f};
+    dense.cell = 0.0065f;
+    for (int i = 0; i < 40; ++i) {
+        for (int k = 0; k < 40; ++k) dense.points.push_back({0.0065f * static_cast<float>(i), 0.0f, 0.002f * static_cast<float>(k)});
+    }
+    for (Vec3& p : dense.points) p = p * 30.0f;
+    dense.cell *= 30.0f;
+    world::Terrain t;
+    t.set_samples(64);
+    for (i32 z = 0; z <= 1; ++z) {
+        for (i32 x = 0; x <= 1; ++x) t.set({x, z}, world::Terrain::Heights(64 * 64, 2.0f));
+    }
+    const auto start = std::chrono::steady_clock::now();
+    std::vector<world::CellCoord> changed;
+    for (int n = 0; n < 1000; ++n) {
+        const auto dent = press_sole(dense, 0.36f, world::ground_give(kinds[n % 7]));
+        if (dent) world::apply_dent(t, *dent, 20.0 + static_cast<double>(n % 80), 20.0 + static_cast<double>((n / 80) * 7), changed);
+    }
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    // (A footfall is worked at most once a frame. Measured with sanitizers on, which make it several times
+    // slower: under 3 ms each here is well under half a millisecond in a release build.)
+    GIANT_CHECK(ms < 1000.0 * 3.0);
+    for (i32 z = 0; z <= 1; ++z) {
+        for (i32 x = 0; x <= 1; ++x) {
+            for (const float h : *t.find({x, z})) GIANT_CHECK(std::isfinite(h));
+        }
+    }
 }

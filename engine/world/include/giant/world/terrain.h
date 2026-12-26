@@ -18,6 +18,8 @@
 #include <array>
 #include <optional>
 #include <span>
+#include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -38,6 +40,13 @@ constexpr float k_max_terrain_height = 10000.0f;
 // first layer everywhere, each later one over those before it where the
 // slope (degrees from level) and height (metres above y = 0) are within
 // its bands, fading over the blends at their edges.
+// What a layer's ground is to a foot pressed into it (footprints): how far it
+// gives, how much it is pushed up round the print and how soft the print's
+// edge is. `automatic`: worked out from the layer (ground_kind_of).
+enum class GroundKind : u8 { automatic, rock, gravel, dirt, grass, sand, mud, snow };
+const char* to_string(GroundKind kind);
+std::optional<GroundKind> ground_kind_from_string(std::string_view name);
+
 struct TerrainLayer {
     Vec3 base_color{0.23f, 0.2f, 0.15f}; // linear; multiplies maps.base_color
     float roughness = 0.92f;             // multiplies the roughness map (its green, as glTF)
@@ -65,8 +74,30 @@ struct TerrainLayer {
     // GroundRelief). 0 or no image: none.
     std::string relief_map;
     float relief = 0.0f;
+    GroundKind ground = GroundKind::automatic; // to a foot: see GroundKind
     bool operator==(const TerrainLayer&) const = default;
 };
+
+// A layer's ground as a foot finds it: `ground` when set; else from the words of
+// its images' file names (a word beginning snow, ice, frost: snow; concrete, paving,
+// brick, cobble: rock; mud, swamp, clay: mud; gravel, pebble, scree: gravel; sand,
+// beach, dune: sand; rock, stone, cliff: rock; grass, moss, forest, leaves: grass;
+// dirt, soil, earth, ground: dirt; the first found in that order, and a word with
+// stone or rock in it, "sandstone", is rock); else, a layer with no images whose
+// colour is pale and grey: snow; else dirt.
+GroundKind ground_kind_of(const TerrainLayer& layer);
+// How a ground takes a footprint (each a share of what dirt does, which is how the ground took
+// every print before grounds were told apart).
+struct GroundGive {
+    float give = 1.0f;   // how deep a print sinks, times dirt's (rock: a twentieth; snow: two and a half)
+    float rim = 0.15f;   // how high the ground is pushed up round it, as a share of its depth
+    float soften = 0.25f; // 0: an edge as sharp as the foot's; 1: slumped by a third of its width
+    bool operator==(const GroundGive&) const = default;
+};
+GroundGive ground_give(GroundKind kind);
+// The ground's give with the weather's (world::Ground, 0 to 1 each): `wetness` turns earth, grass
+// and sand to mud (deeper, a wetter rim, a crisp edge), `snow_cover` lays snow over everything.
+GroundGive ground_give(GroundGive dry, float wetness, float snow_cover);
 constexpr float k_max_terrain_relief = 2.0f; // metres
 
 // 1 inside [lo, hi], fading to 0 over `soft` centred on each edge (as the
@@ -315,6 +346,13 @@ private:
     u64 m_edits = 0;
     Identity m_identity;
 };
+
+// The ground's give at (x, z) (ground_give of each layer, shared out as the
+// layers show there: the stack the renderer draws, bands or paint, each
+// covering those under it), with the weather's on it. Dirt's where there is
+// no ground or no layers.
+GroundGive ground_give_at(const Terrain& terrain, const TerrainMaterial& material, double x, double z, float wetness = 0.0f,
+                          float snow_cover = 0.0f);
 
 // Rolling hills from fractal noise, for making ground quickly (the AI and
 // tests; sculpting and imported height maps come with the terrain editor).

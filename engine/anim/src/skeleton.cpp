@@ -475,10 +475,20 @@ std::vector<Vec3> hull_corners(const std::vector<Vec3>& local) {
 
 } // namespace
 
-BoneHull fit_hull(const Skeleton& skeleton, std::span<const Vec3> bind_positions, std::span<const u16> dominant, u32 joint,
-                  u32 leg, usize min_vertices) {
-    BoneHull out;
-    out.joint = joint;
+namespace {
+
+// A foot's skin (fit_hull's, fit_sole's): the vertices `joint` and the joints under it move most,
+// and the leg's own vertices past it (away from the leg's top: under the ankle, however the rig is
+// turned) within the part's own box and a fifth of its size round it, as a heel's underside is
+// often moved most by the shin's twist joints (not a long skirt's hem). Each with the joint that
+// moves it most. None when the skeleton or the spans do not agree.
+struct FootSkin {
+    std::vector<Vec3> bind;
+    std::vector<u32> joints;
+};
+FootSkin foot_skin(const Skeleton& skeleton, std::span<const Vec3> bind_positions, std::span<const u16> dominant, u32 joint,
+                   u32 leg) {
+    FootSkin out;
     const usize n = skeleton.size();
     if (joint >= n || skeleton.inverse_bind.size() != n || skeleton.parents.size() != n || dominant.size() != bind_positions.size()) {
         return out;
@@ -499,11 +509,12 @@ BoneHull fit_hull(const Skeleton& skeleton, std::span<const Vec3> bind_positions
     const Mat4& to_joint = skeleton.inverse_bind[joint];
     std::vector<Vec3> local;
     for (usize v = 0; v < bind_positions.size(); ++v) {
-        if (dominant[v] < n && under[dominant[v]] && finite(bind_positions[v])) local.push_back(transform_point(to_joint, bind_positions[v]));
+        if (dominant[v] < n && under[dominant[v]] && finite(bind_positions[v])) {
+            local.push_back(transform_point(to_joint, bind_positions[v]));
+            out.bind.push_back(bind_positions[v]);
+            out.joints.push_back(dominant[v]);
+        }
     }
-    // The leg's own vertices past the joint (away from the leg's top: under the ankle, however the
-    // rig is turned) and within the part's own box and a fifth of its size round it: a heel's
-    // underside is often moved most by the shin's twist joints. (Not a long skirt's hem.)
     if (leg < n && !under[leg] && local.size() >= 4) {
         Vec3 lo = local[0], hi = local[0];
         for (const Vec3& p : local) {
@@ -521,13 +532,103 @@ BoneHull fit_hull(const Skeleton& skeleton, std::span<const Vec3> bind_positions
                 const Vec3 p = transform_point(to_joint, bind_positions[v]);
                 if (p.x >= lo.x - margin && p.x <= hi.x + margin && p.y >= lo.y - margin && p.y <= hi.y + margin &&
                     p.z >= lo.z - margin && p.z <= hi.z + margin) {
-                    local.push_back(p);
+                    out.bind.push_back(bind_positions[v]);
+                    out.joints.push_back(dominant[v]);
                 }
             }
         }
     }
-    if (local.size() < std::max<usize>(min_vertices, 4)) return out;
+    return out;
+}
+
+} // namespace
+
+BoneHull fit_hull(const Skeleton& skeleton, std::span<const Vec3> bind_positions, std::span<const u16> dominant, u32 joint,
+                  u32 leg, usize min_vertices) {
+    BoneHull out;
+    out.joint = joint;
+    const FootSkin skin = foot_skin(skeleton, bind_positions, dominant, joint, leg);
+    if (skin.bind.size() < std::max<usize>(min_vertices, 4)) return out;
+    std::vector<Vec3> local;
+    local.reserve(skin.bind.size());
+    for (const Vec3& p : skin.bind) local.push_back(transform_point(skeleton.inverse_bind[joint], p));
     out.points = hull_corners(local);
+    return out;
+}
+
+FootSole fit_sole(const Skeleton& skeleton, std::span<const Vec3> bind_positions, std::span<const u16> dominant, u32 joint,
+                  u32 leg, u32 cells, usize min_vertices) {
+    FootSole out;
+    out.joint = joint;
+    const FootSkin skin = foot_skin(skeleton, bind_positions, dominant, joint, leg);
+    if (skin.bind.size() < std::max<usize>(min_vertices, 4) || cells < 2) return out;
+    // Level (bind space is the file's, +y up): the way along it the skin is longest, toward its farther end
+    // from the ankle (the toes reach farther before it than the heel behind).
+    const Mat4 ankle_m = affine_inverse(skeleton.inverse_bind[joint]);
+    const double ax = ankle_m.at(0, 3), az = ankle_m.at(2, 3);
+    double mx = 0.0, mz = 0.0;
+    for (const Vec3& p : skin.bind) {
+        mx += p.x;
+        mz += p.z;
+    }
+    mx /= static_cast<double>(skin.bind.size());
+    mz /= static_cast<double>(skin.bind.size());
+    double cxx = 0.0, cxz = 0.0, czz = 0.0;
+    for (const Vec3& p : skin.bind) {
+        const double dx = p.x - mx, dz = p.z - mz;
+        cxx += dx * dx;
+        cxz += dx * dz;
+        czz += dz * dz;
+    }
+    const double angle = 0.5 * std::atan2(2.0 * cxz, cxx - czz);
+    double fx = std::cos(angle), fz = std::sin(angle);
+    if (!std::isfinite(fx) || !std::isfinite(fz)) return out;
+    double ahead = -1e30, behind = 1e30;
+    for (const Vec3& p : skin.bind) {
+        const double along = (p.x - ax) * fx + (p.z - az) * fz;
+        ahead = std::max(ahead, along);
+        behind = std::min(behind, along);
+    }
+    if (ahead < -behind) {
+        fx = -fx;
+        fz = -fz;
+        std::swap(ahead, behind);
+        ahead = -ahead;
+        behind = -behind;
+    }
+    // The grid: `cells` along its length, as many across as its width takes.
+    double lo_v = 1e30, hi_v = -1e30;
+    for (const Vec3& p : skin.bind) {
+        const double across = -(p.x - ax) * fz + (p.z - az) * fx;
+        lo_v = std::min(lo_v, across);
+        hi_v = std::max(hi_v, across);
+    }
+    const double length_m = ahead - behind;
+    if (!(length_m > 0.0) || !(hi_v > lo_v)) return out;
+    const double cell = length_m / static_cast<double>(cells);
+    const u32 wide = std::clamp<u32>(static_cast<u32>(std::ceil((hi_v - lo_v) / cell)), 1, cells);
+    std::vector<i64> lowest(static_cast<usize>(cells) * wide, -1);
+    for (usize v = 0; v < skin.bind.size(); ++v) {
+        const Vec3& p = skin.bind[v];
+        const double along = (p.x - ax) * fx + (p.z - az) * fz;
+        const double across = -(p.x - ax) * fz + (p.z - az) * fx;
+        const u32 i = std::min<u32>(static_cast<u32>(std::max(0.0, (along - behind) / cell)), cells - 1);
+        const u32 j = std::min<u32>(static_cast<u32>(std::max(0.0, (across - lo_v) / cell)), wide - 1);
+        i64& best = lowest[static_cast<usize>(j) * cells + i];
+        if (best < 0 || p.y < skin.bind[static_cast<usize>(best)].y) best = static_cast<i64>(v);
+    }
+    for (const i64 v : lowest) {
+        if (v < 0) continue;
+        const u32 j = skin.joints[static_cast<usize>(v)];
+        out.points.push_back({j, transform_point(skeleton.inverse_bind[j], skin.bind[static_cast<usize>(v)])});
+    }
+    const Vec3 forward_bind{static_cast<float>(fx), 0.0f, static_cast<float>(fz)};
+    const Mat4& to_joint = skeleton.inverse_bind[joint];
+    out.forward = normalize_or_zero(Vec3{to_joint.at(0, 0) * forward_bind.x + to_joint.at(0, 1) * forward_bind.y + to_joint.at(0, 2) * forward_bind.z,
+                                         to_joint.at(1, 0) * forward_bind.x + to_joint.at(1, 1) * forward_bind.y + to_joint.at(1, 2) * forward_bind.z,
+                                         to_joint.at(2, 0) * forward_bind.x + to_joint.at(2, 1) * forward_bind.y + to_joint.at(2, 2) * forward_bind.z});
+    out.cell = static_cast<float>(cell);
+    if (out.points.size() < 4 || out.forward == Vec3{}) out.points.clear();
     return out;
 }
 

@@ -1153,6 +1153,37 @@ GIANT_TEST("geometry: a skinned glTF's bones get hulls; a twist joint's skin is 
     GIANT_CHECK(anim::stands_for(sk, foot, twist) && anim::stands_for(sk, foot, shin) && !anim::stands_for(sk, foot, head));
 }
 
+GIANT_TEST("geometry: a skinned glTF's feet get soles: their skin's underside, in the foot's space, toes forward") {
+    const ImportResult r = import_gltf_memory(skinned_reacher()); // (the person with feet)
+    GIANT_CHECK(r.ok() && r.skinned.has_value());
+    if (!r.ok() || !r.skinned) return;
+    const anim::Skeleton& sk = r.skinned->skeleton;
+    GIANT_CHECK(r.skinned->soles.size() == 2);
+    for (const anim::FootSole& sole : r.skinned->soles) {
+        const std::string_view name = sk.names[sole.joint];
+        GIANT_CHECK(name == "LeftFoot" || name == "RightFoot");
+        GIANT_CHECK(sole.points.size() >= 4 && sole.cell > 0.0f);
+        // Its box runs 15 cm along +z (it faces +z); the foot's joint is turned as its rest pose has it,
+        // so its toes' way is +z in the model: back through the joint's rest matrix.
+        const Mat4 rest = anim::affine_inverse(sk.inverse_bind[sole.joint]);
+        const Vec3 f{rest.at(0, 0) * sole.forward.x + rest.at(0, 1) * sole.forward.y + rest.at(0, 2) * sole.forward.z,
+                     rest.at(1, 0) * sole.forward.x + rest.at(1, 1) * sole.forward.y + rest.at(1, 2) * sole.forward.z,
+                     rest.at(2, 0) * sole.forward.x + rest.at(2, 1) * sole.forward.y + rest.at(2, 2) * sole.forward.z};
+        GIANT_CHECK(f.z > 0.99f * length(f));
+        // Each point at the foot box's underside, 4 cm under its line (5 cm up): 1 cm off the ground; or,
+        // behind the heel, the shin box's bottom at the ankle (5 cm up: the shin's skin under the ankle
+        // is taken as a heel's is).
+        usize under = 0;
+        for (const anim::FootSole::Point& p : sole.points) {
+            const Mat4 m = anim::affine_inverse(sk.inverse_bind[p.joint]);
+            const float y = m.at(1, 0) * p.at.x + m.at(1, 1) * p.at.y + m.at(1, 2) * p.at.z + m.at(1, 3);
+            GIANT_CHECK(std::fabs(y - 0.01f) < 1e-3f || (std::fabs(y - 0.05f) < 1e-3f && sk.names[p.joint].ends_with("Leg")));
+            if (std::fabs(y - 0.01f) < 1e-3f) ++under;
+        }
+        GIANT_CHECK(under >= 4);
+    }
+}
+
 GIANT_TEST("geometry: a skinned glTF's lines are hair curves where its joints hold them at rest") {
     SkinOptions o;
     o.hair_lines = true;

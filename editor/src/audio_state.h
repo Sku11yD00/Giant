@@ -74,7 +74,8 @@ inline constexpr double k_water_jump = 8.0; // moved further in a call: every wa
 class WaterHearing {
 public:
     WaterHeard update(const WaterLookup& water, const GroundLookup& ground, const DVec3& listener, float wind,
-                      const std::function<bool(double level)>& reached = {}, u32 ways = 2);
+                      const std::function<bool(double level)>& reached = {}, u32 ways = 2, float ice = 0.0f,
+                      float sea_ice = 0.0f);
 
 private:
     struct Found {

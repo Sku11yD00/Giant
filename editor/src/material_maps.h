@@ -118,9 +118,10 @@ inline ai::Json skin_schema() {
               {"transmission_map", {{"type", "string"},
                                     {"maxLength", world::k_max_mesh_path_bytes},
                                     {"description", "Where it is thin, over the uvs (Character Creator's "
-                                                    "Transmission Map: white ears, nostrils and fingers): "
-                                                    "light from behind glows through by it, the same at "
-                                                    "any size; \"\" for none (the default: how far the "
+                                                    "Transmission Map: white ear rims and nostrils): light "
+                                                    "from behind glows through by it (from 0.75, whole "
+                                                    "from 0.9), the same at any size; \"\" for none (the "
+                                                    "default: how far the "
                                                     "light goes through, by its shadow depths, decides)."}}},
               {"detail_normal", {{"type", "string"},
                                  {"maxLength", world::k_max_mesh_path_bytes},

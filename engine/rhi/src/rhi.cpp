@@ -5,6 +5,7 @@
 #include "giant/core/log.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 #include <string>
 
@@ -54,6 +55,29 @@ std::unique_ptr<Device> create_device(const DeviceDesc& desc) {
                            "model 6.6); later milestones will not run on it");
     }
     return device;
+}
+
+// (With nothing to compile, one after another: the null device's.)
+std::vector<PipelineHandle> Device::create_pipelines(std::span<const PipelineDesc> descs,
+                                                     const PipelineBatchOptions& options) {
+    const auto began = std::chrono::steady_clock::now();
+    std::vector<PipelineHandle> made(descs.size());
+    PipelineProgress p;
+    p.total = static_cast<u32>(descs.size());
+    p.threads = 1;
+    const auto tell = [&] {
+        if (!options.progress) return true;
+        p.fraction = p.total == 0 ? 1.0f : static_cast<float>(p.done) / static_cast<float>(p.total);
+        p.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+        return options.progress(p);
+    };
+    bool go_on = tell();
+    for (usize i = 0; i < descs.size() && go_on; ++i) {
+        made[i] = std::visit([this](const auto& desc) { return create_pipeline(desc); }, descs[i]);
+        ++p.done;
+        go_on = tell();
+    }
+    return made;
 }
 
 u32 bytes_per_pixel(Format format) {

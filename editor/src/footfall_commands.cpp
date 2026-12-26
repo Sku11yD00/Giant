@@ -32,6 +32,10 @@ Json footfalls_json(const FootfallState& f, const PlayState* play) {
                           {"foot", fall.left ? "left" : "right"},
                           {"serial", fall.serial},
                           {"printed", fall.printed},
+                          // (By its sole, shoes and all; else a person's oval times its size.)
+                          {"shaped", fall.shaped},
+                          {"sole", fall.sole != nullptr},
+                          {"ground", {{"give", fall.ground.give}, {"rim", fall.ground.rim}, {"soften", fall.ground.soften}}},
                           {"tiles", fall.tiles},
                           {"loosened", fall.loosened},
                           {"felled", fall.felled}});
@@ -117,7 +121,10 @@ void register_footfall_commands(ai::CommandRegistry& registry, EditorState& stat
          "`per_frame`, `print_seconds`, `most_tiles`, `sound`, `shake`), `shaking` (metres the player's view still rides by), how many feet were put down (`count`), `worked`, "
          "`printed` (footprints pressed), `waiting` their turn and `dropped`, "
          "and the last 16 worked (`recent`, oldest first): `id`, `at`, `yaw` (degrees, the way the foot "
-         "points), `size`, `foot` (left or right), `serial`, and what it did: `printed`, `tiles` dented, kit pieces "
+         "points), `size`, `foot` (left or right), `serial`, `sole` (its file's foot sole was posed for it: the "
+         "print takes the foot's or shoe's own shape), and what it did: `printed`, `shaped` (pressed by that sole; "
+         "else a person's oval times its size), `ground` (how the ground there gave: `give` times dirt's depth, "
+         "`rim` pushed up as a share of the depth, `soften` of its edge), `tiles` dented, kit pieces "
          "`loosened`, trees `felled`.",
          Json{{"type", "object"}, {"additionalProperties", false}},
          true,
