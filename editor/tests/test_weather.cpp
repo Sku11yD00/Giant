@@ -10,6 +10,7 @@
 #include "giant/world/weather.h"
 
 #include <algorithm>
+#include <utility>
 #include <vector>
 #include <array>
 #include <cmath>
@@ -238,6 +239,21 @@ GIANT_TEST("weather state: the ground wets in rain, snows over in the cold, and 
     GIANT_CHECK(std::fabs(f.weather.ground().ice - 0.25f) < 0.01f && f.weather.ground().snow_cover == 1.0f);
     GIANT_CHECK(std::fabs(f.run("get_weather").value["ground"]["ice"].get<float>() - 0.25f) < 0.01f);
     GIANT_CHECK(!f.run("set_weather", {{"ice", 2}}).ok);
+    // The sea's ice, its own; and the deep freeze: a switch a preset leaves on.
+    GIANT_CHECK(f.weather.ground().sea_ice < 0.01f && f.run("set_weather", {{"sea_ice", 0.5}}).ok);
+    f.weather.update(f.state.scene.weather, 0.1, {}, 99);
+    GIANT_CHECK(std::fabs(f.weather.ground().sea_ice - 0.5f) < 0.01f && std::fabs(f.weather.ground().ice - 0.25f) < 0.01f);
+    GIANT_CHECK(f.run("set_weather", {{"extreme_cold", 1}}).ok);
+    GIANT_CHECK(f.run("set_weather", {{"preset", "rain"}}).value["weather"]["extreme_cold"].get<float>() == 1.0f);
+    f.weather.update(f.state.scene.weather, 0.1, {}, 99);
+    const Json deep = f.run("get_weather").value;
+    GIANT_CHECK(deep["falling"]["rain"].get<float>() == 0.0f && deep["falling"]["snow"].get<float>() > 0.0f);
+    GIANT_CHECK(deep["air_temperature"].get<float>() == -35.0f && deep["sea_smoke"].get<float>() == 1.0f);
+    const render::Sky cold_sky = weather_sky(f.state.scene.lighting, f.weather.shown(), f.weather.cloud_offset(), f.weather.ground(), 0.0);
+    GIANT_CHECK(cold_sky.sea_ice > 0.49f && cold_sky.sea_smoke == 1.0f);
+    GIANT_CHECK(!f.run("set_weather", {{"extreme_cold", 2}}).ok && !f.run("set_weather", {{"sea_ice", -1}}).ok);
+    GIANT_CHECK(f.run("set_weather", {{"preset", "snow"}, {"extreme_cold", 0}, {"ice", 0.25}, {"sea_ice", 0}, {"snow_cover", 1}}).ok);
+    f.weather.update(f.state.scene.weather, 0.1, {}, 99);
     // One ground value given leaves the other where the weather took it.
     GIANT_CHECK(f.run("set_weather", {{"snow_cover", 0.3}}).ok);
     f.weather.update(f.state.scene.weather, 0.1, {}, 99);
@@ -610,4 +626,24 @@ GIANT_TEST("weather: a strike come down to the ground is the sky's bolt, from th
     Fixture f;
     GIANT_CHECK(f.run("set_render_settings", {{"lightning", false}}).ok && !f.state.render_settings.lightning);
     GIANT_CHECK(f.run("get_render_settings").value["lightning"] == false);
+}
+
+GIANT_TEST("weather: the ground goes on at the same pace at any frame rate, a sea near its freezing point too") {
+    const auto after = [](double step, float temperature, float start) {
+        WeatherState state;
+        world::Weather w;
+        w.wind_speed = 2.0f;
+        w.temperature = temperature;
+        w.sea_ice = start;
+        state.update(w, 0.0);
+        const int steps = static_cast<int>(1200.0 / step);
+        for (int i = 0; i < steps; ++i) state.update(w, step);
+        return state.ground().sea_ice;
+    };
+    // (A 240 Hz screen's frames move it by less than a float near 1 can hold: added one by one it stood still.)
+    for (const auto& [temperature, start] : {std::pair{-1.0f, 0.9f}, std::pair{-2.1f, 0.6f}, std::pair{-12.0f, 0.3f}}) {
+        const float slow = after(0.5, temperature, start);
+        const float fast = after(1.0 / 240.0, temperature, start);
+        GIANT_CHECK(slow != start && std::fabs(fast - slow) < 0.05f * std::fabs(slow - start) + 1e-6f);
+    }
 }

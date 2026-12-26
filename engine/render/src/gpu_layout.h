@@ -1109,8 +1109,10 @@ struct SkyParams {
     float bolt_balls[28][4];   // render::k_bolt_runs
     float bolt_bound[4];       // a ball round all of it (a ray past it tests nothing more)
     float rainbow[4];          // x: how plain the rainbow is, 0 to 1 (sky_common.slang k_rainbow_at); y: the aurora's strength; z: its map's read descriptor, as a number; w: its side in use, texels
+    float cold[4];             // x: how much of the seas is ice, 0 to 1; y: the sea smoke, 0 to 1 (sky_common.slang k_cold_at)
 };
-static_assert(sizeof(SkyParams) == 432 + 12 * sizeof(GpuStormCell) + 16 + 172 * 16 + 28 * 16 + 16 + 16);
+static_assert(sizeof(SkyParams) == 432 + 12 * sizeof(GpuStormCell) + 16 + 172 * 16 + 28 * 16 + 16 + 16 + 16);
+static_assert(offsetof(SkyParams, cold) == offsetof(SkyParams, rainbow) + 16);
 static_assert(offsetof(SkyParams, rainbow) == 432 + 12 * sizeof(GpuStormCell) + 16 + 172 * 16 + 28 * 16 + 16); // sky_common.slang k_rainbow_at
 static_assert(offsetof(SkyParams, bolt_light) == 432 + 12 * sizeof(GpuStormCell)); // sky_common.slang k_bolt_at
 static_assert(offsetof(SkyParams, storms) == 432); // sky_common.slang k_storms_at
@@ -1161,8 +1163,9 @@ struct ReflectPush {
     u32 depth;
     u32 on;       // 1: trace screen reflections
     u32 blur;     // how many of `levels` there are (0: every reflection sharp)
-    u32 levels[6]; // read descriptors: the radiance halved once, twice, ... (rgb times a: the lit share)
-    u32 pad[2];
+    u32 levels[6]; // read descriptors: the radiance halved `first` + 1, + 2, ... times (rgb times a: the lit share)
+    u32 first;     // the frame's halvings down to the screen's pixels
+    u32 pad;
 };
 static_assert(sizeof(ReflectPush) == 64);
 
@@ -1176,7 +1179,7 @@ struct PostPush {
     u32 target; // write descriptor: the level made, or the histogram's bins
     u32 width;  // of what is made (the histogram: the image)
     u32 height;
-    u32 flags;  // bit 0: the first level down; bit 2: bloom; bit 3: the first level uncapped; bit 4: the picture's look; bit 5: depth of field (target: its blur, read); bits 6-7: a colour-blind filter's kind, bits 8-15 its strength in 255ths
+    u32 flags;  // (depth of field's pass: a read descriptor, the light its taps gather) bit 0: the first level down; bit 2: bloom; bit 3: the first level uncapped; bit 4: the picture's look; bit 5: depth of field (target: its blur, read); bits 6-7: a colour-blind filter's kind, bits 8-15 its strength in 255ths
     float strength;
     float levels;
     float grain;       // the image, with flags bit 4: film grain's strength
@@ -1293,7 +1296,8 @@ struct ShrinkPush {
     float size[2];  // the source, texels
     u32 color;
     u32 hdr; // 1: HDR10 (PQ) source and target: decoded, averaged, encoded
-    u32 pad[2];
+    u32 looks;         // 1: a picture shown smaller (show_picture)
+    float paper_white; // and its white, nits, into an HDR10 target (0: an rgba8 one)
 };
 static_assert(sizeof(ShrinkPush) == 32);
 
@@ -1396,7 +1400,7 @@ inline constexpr u32 k_unbuilt = ~1u;   // a slot not built yet: use the next co
 struct WaterVertex {
     float position[3]; // camera-relative
     u32 look;          // its look (low nine bits); the top bit: rides the swell (k_water_swell_bit); a fall's sheet: water.h's k_water_fall_*
-    float flow[2];
+    float flow[2];     // m/s; the last eight bits of x: how far it has thinned out over the water under it (255: gone; riding the swell: `slope`)
     float rapids; // 0 to 1 (a fall's sheet: its width in metres)
     u32 slope;    // the surface's slope x, z: snorm16 each (low, high) of k_water_slope_most; riding the swell: how far it has thinned out (65535: gone)
 };
@@ -1475,14 +1479,14 @@ struct WaterChop {
     float tile[3]; // metres each repeats over
     float at_x[3]; // the camera's place in each, metres (0 to its tile)
     float at_z[3];
-    u32 on;             // bit 1: the chop's fields, bit 2: the ripples', bit 4: the foam's pattern
+    u32 on;             // bit 1: the chop's fields, bit 2: the ripples', bit 4: the foam's pattern, bit 8: the sea ice's
     u32 ripple[2];      // descriptors (rgba32_float): the ripples' slopes
     float ripple_tile[2];
     float ripple_at_x[2]; // the camera's place in each
     float ripple_at_z[2];
     u32 foam;        // descriptor (rgba32_float): the foam's pattern (renderer.cpp's foam_pattern), `on` bit 4
     float foam_tile; // metres it repeats over
-    u32 unused[2];   // (to 16 bytes: the blocks after it stay aligned)
+    u32 sea_ice[2];  // descriptors (rgba8_unorm): the sea ice's floes, its pancakes and drifts (src/sea_ice.h), `on` bit 8
 };
 static_assert(sizeof(WaterChop) == 112);
 inline constexpr u32 k_water_chop_bytes = 112;

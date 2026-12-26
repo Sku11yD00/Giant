@@ -1,17 +1,21 @@
 // Game UI commands: get_game_ui, set_game_ui, show_toast, and screens:
 // ui_load_screen, ui_remove_screen, ui_set_values, ui_click, ui_key,
-// get_ui_events, get_ui_screen; HUD pieces: ui_set_marker,
-// ui_remove_marker, get_ui_markers, ui_fade (game_ui.h). View state, not
+// get_ui_events, get_ui_screen; its typefaces: set_ui_font, remove_ui_font
+// (kept with the world, undoable); HUD pieces: ui_set_marker,
+// ui_remove_marker, get_ui_markers, ui_fade (game_ui.h): view state, not
 // undoable.
 #include "editor_commands.h"
 #include "game_menus.h"
 #include "play_state.h"
 #include "game_ui.h"
 #include "key_binds.h"
+#include "mesh_library.h"
 
 #include "giant/core/assert.h"
+#include "giant/core/text.h"
 #include "giant/platform/window.h"
 
+#include <algorithm>
 #include <cmath>
 #include <optional>
 #include <string>
@@ -38,7 +42,27 @@ Json status_json(const GameUi& g) {
         font = {{"glyphs", f->glyph_count()},
                 {"atlas", {f->atlas_width(), f->atlas_height()}},
                 {"pixel_size", f->pixel_size()},
-                {"on_gpu", f->texture != 0}};
+                {"on_gpu", f->texture != 0},
+                {"pages", f->pages().size()},
+                {"added", f->put_count()},
+                {"to_come", f->wanted() + (g.glyphs() != nullptr ? g.glyphs()->in_flight() : 0) + (g.asking() ? 1 : 0)},
+                {"missing", f->missing_count()},
+                {"no_room", f->no_room_count()}};
+        Json files = Json::array();
+        if (g.glyphs() != nullptr) {
+            for (const ui::FontFile& file : g.glyphs()->files()) files.push_back(path_to_utf8(path_from_utf8(file.path).filename()));
+        }
+        font["falls_back_on"] = std::move(files);
+    }
+    Json typefaces = Json::array();
+    for (const GameUi::FontStatus& f : g.fonts()) {
+        Json one{{"name", f.name}, {"path", f.path}, {"on", f.font != nullptr}, {"coming", f.font == nullptr && f.error.empty()}};
+        if (!f.error.empty()) one["error"] = f.error;
+        if (f.font != nullptr) {
+            one["glyphs"] = f.font->glyph_count() + f.font->put_count();
+            one["missing"] = f.font->missing_count();
+        }
+        typefaces.push_back(std::move(one));
     }
     Json screens = Json::array();
     for (const std::string& name : g.screen_names()) {
@@ -59,6 +83,7 @@ Json status_json(const GameUi& g) {
             {"draw_calls", g.commands()},
             {"build_ms", g.build_ms()},
             {"font", font},
+            {"typefaces", typefaces},
             {"error", g.error()}};
 }
 
@@ -94,7 +119,7 @@ constexpr const char* k_screen_help =
     "parent), \"pivot\": [x,y] (its own point there; default the anchor), \"offset\": [x,y] units, \"size\": [w,h] "
     "units (0: fit what it holds), \"stretch\": [bool,bool], \"layout\": none|column|row, \"gap\", \"padding\", "
     "\"clip\", \"visible\": \"name\" or \"!name\" (a value), \"background\"/\"border_color\"/\"color\"/\"hover\": "
-    "\"#rrggbb[aa]\", \"border\", \"text\": \"Ammo {ammo}\" ({name:2}: two decimals), \"font_size\", \"align\": "
+    "\"#rrggbb[aa]\", \"border\", \"text\": \"Ammo {ammo}\" ({name:2}: two decimals), \"font\": a typeface's name (set_ui_font), \"font_size\", \"align\": "
     "left|center|right, \"wrap\", \"outline\", \"outline_color\", \"shadow\", \"value\"/\"max\": a number or a "
     "value's name (a bar), \"direction\": right|left|up|down, \"image\": a name the game gave, \"span\": a compass's degrees "
     "(type compass: its value the heading, e.g. \"heading\"; markers on it), \"fade\": seconds it eases in and "
@@ -112,7 +137,9 @@ void register_game_ui_commands(ai::CommandRegistry& registry, EditorState& state
          "`name`, `layer`, `widgets`, `focused` button), how many `values`, `images` and queued `events`, last "
          "frame's `vertices`, "
          "`draw_calls` and `build_ms` (CPU), and its `font` (`glyphs`, `atlas` [width, height], `pixel_size` "
-         "the glyphs were made at, `on_gpu`) or `error`.",
+         "the glyphs were made at, `on_gpu`; every alphabet's letters are made as they are needed: `pages` of the "
+         "atlas, letters `added`, `to_come` (a screenshot right after a new text or language wants 0), `missing` "
+         "(in no font: drawn as '?'), `no_room`, `falls_back_on` the system's fonts, in order), the game's own `typefaces` (set_ui_font: `name`, `path`, `on`, `coming`, `glyphs`, `missing`, `error`) or `error`.",
          Json{{"type", "object"}, {"additionalProperties", false}, {"properties", Json::object()}},
          true,
          [&state](const Json&, CommandContext&) {
@@ -138,9 +165,80 @@ void register_game_ui_commands(ai::CommandRegistry& registry, EditorState& state
              return CommandResult::success(status_json(*state.game_ui));
          }});
 
+    // The game's typefaces put to `to`, undoably.
+    const auto put_fonts = [&state](CommandContext& context, std::vector<world::UiFont> to) {
+        const auto apply = [&state](const std::vector<world::UiFont>& fonts) { 
+            state.scene.ui_fonts = fonts;
+            ++state.scene.ui_fonts_revision;
+        };
+        std::vector<world::UiFont> before = state.scene.ui_fonts;
+        apply(to);
+        context.record(scene_change(
+            state, [apply, before = std::move(before)] { apply(before); }, [apply, to = std::move(to)] { apply(to); }));
+    };
+    const auto fonts_json = [&state] {
+        Json list = Json::array();
+        for (const world::UiFont& f : state.scene.ui_fonts) list.push_back({{"name", f.name}, {"path", f.path}});
+        return Json{{"ui_fonts", std::move(list)}, {"most", world::k_max_ui_fonts}};
+    };
+    add(registry,
+        {"set_ui_font",
+         "Gives the game's UI a typeface of its own, kept with the world and packaged with the game: `path` of a "
+         ".ttf, .otf or .ttc file (from the working folder, as a mesh's), `name` how a screen's widget asks for it "
+         "(\"font\": \"title\"; lower-case letters, digits and '_'). The one named \"text\" (the default) is what "
+         "everything with no \"font\" is written in: menus, subtitles, toasts, markers. Letters it has not come from "
+         "the game's others in the order given, then the engine's, then the system's. At most 8; the same name is "
+         "replaced, and its file read again. Refused when the file is not there or is no font (only for fonts you trust: one with bytes changed inside may crash). On within a second (get_game_ui `typefaces`). "
+         "Undoable. Returns `ui_fonts`.",
+         Json{{"type", "object"},
+              {"additionalProperties", false},
+              {"required", Json::array({"path"})},
+              {"properties",
+               {{"name", {{"type", "string"}, {"minLength", 1}, {"maxLength", world::k_max_ui_font_name}}},
+                {"path", {{"type", "string"}, {"minLength", 1}, {"maxLength", world::k_max_mesh_path_bytes}}}}}},
+         false,
+         [&state, put_fonts, fonts_json](const Json& args, CommandContext& context) {
+             world::UiFont font{args.value("name", std::string(world::k_text_font)), args["path"].get<std::string>()};
+             try {
+                 font.path = MeshLibrary::normalize(font.path);
+             } catch (const std::exception&) {
+                 return CommandResult::failure("not a path");
+             }
+             if (std::string p = world::ui_font_problem(font); !p.empty()) return CommandResult::failure(p);
+             std::vector<world::UiFont> fonts = state.scene.ui_fonts;
+             const auto at = std::find_if(fonts.begin(), fonts.end(), [&](const world::UiFont& f) { return f.name == font.name; });
+             if (at == fonts.end() && fonts.size() >= world::k_max_ui_fonts)
+                 return CommandResult::failure("at most " + std::to_string(world::k_max_ui_fonts) + " typefaces");
+             std::string error;
+             if (read_ui_font(font.path, error) == nullptr) return CommandResult::failure(error);
+             if (at == fonts.end()) fonts.push_back(std::move(font));
+             else *at = std::move(font);
+             if (fonts != state.scene.ui_fonts) put_fonts(context, std::move(fonts));
+             else ++state.scene.ui_fonts_revision; // (its file may be another: read again)
+             return CommandResult::success(fonts_json());
+         }});
+
+    add(registry,
+        {"remove_ui_font",
+         "Takes the typeface `name` (set_ui_font) from the game's UI: what asked for it is written in \"text\", or the "
+         "engine's own. Undoable. Returns `ui_fonts`.",
+         Json{{"type", "object"},
+              {"additionalProperties", false},
+              {"required", Json::array({"name"})},
+              {"properties", {{"name", {{"type", "string"}, {"minLength", 1}, {"maxLength", world::k_max_ui_font_name}}}}}},
+         false,
+         [&state, put_fonts, fonts_json](const Json& args, CommandContext& context) {
+             const std::string name = args["name"].get<std::string>();
+             std::vector<world::UiFont> fonts = state.scene.ui_fonts;
+             if (std::erase_if(fonts, [&](const world::UiFont& f) { return f.name == name; }) == 0)
+                 return CommandResult::failure("no typeface '" + name + "'");
+             put_fonts(context, std::move(fonts));
+             return CommandResult::success(fonts_json());
+         }});
+
     add(registry,
         {"show_toast",
-         "Shows `text` (UTF-8, at most 256 bytes; Latin letters and common symbols, others as '?') at the "
+         "Shows `text` (UTF-8, at most 256 bytes; any alphabet the system has a font for but those read right to left) at the "
          "bottom of the game's UI for `seconds` (default 3, 0.1 to 30; the last half second fading), newest "
          "lowest, at most 4 at once. Shown when the game UI is (set_game_ui). View state. Returns get_game_ui.",
          Json{{"type", "object"},
@@ -588,6 +686,8 @@ void register_game_ui_commands(ai::CommandRegistry& registry, EditorState& state
         out["level"] = render::to_string(s.graphics);
         out["auto"] = s.graphics_auto;
         out["picked_for"] = s.graphics_picked_for;
+        out["checked"] = s.graphics_checked != 0;
+        out["lowered"] = s.graphics_auto && s.graphics < m.graphics_pick().quality;
         out["applied"] = state.game_mode || (!s.graphics_auto && state.play != nullptr && state.play->playing());
         out["hardware"] = hardware_json(m.hardware());
         out["hardware_key"] = render::hardware_key(m.hardware());
@@ -734,10 +834,12 @@ void register_game_ui_commands(ai::CommandRegistry& registry, EditorState& state
          "picked for this PC as the program started, again whenever it starts on another; false: the player's own, kept), "
          "`applied` (laid over the frames now: a game always; the editor's play only a level picked by hand), `hardware` as found (`gpu`, `gpu_vendor`, "
          "`video_memory_gb`, `system_memory_gb`, `cpu_threads`, `screen` in pixels, `refresh_hz`, `mesh_shaders`), `recommended` for it, "
+         "`checked` (on Auto: the game was played 10 minutes at the level and the card kept up; until then it is watched, and goes "
+         "a level down where the card keeps the frames over their time for 20 s on end, at the next menu or loading screen or within 2 minutes: `lowered`), "
          "`by_gpu` (what the card alone holds at the screen's size), `gpu_score` (against an RTX 3060's 100, by the card's name: "
          "`gpu_known`, `gpu_matched`; else guessed from its memory), `integrated`, `laptop` and `why` (each reason, in words). "
          "High is the world's own render settings as authored (for an RTX 3060 at 1080p, 60 fps); Medium and Low only lower "
-         "what frames cost, Ultra only raises it; every level draws at the screen's own size (no upscaling) and blends no "
+         "what frames cost (Medium leaves out multisampling, Low also screen reflections, contact shadows, shadows' soft edges and water's mirror), Ultra only raises it; every level draws at the screen's own size (no upscaling) and blends no "
          "frames. Give `hardware` (as returned: gpu, video_memory_gb, system_memory_gb, cpu_threads, screen, gpu_vendor, "
          "software) to see what would be picked for another PC: nothing changes.",
          Json{{"type", "object"},

@@ -17,6 +17,7 @@
 #include "walker_state.h"
 #include "water_wake.h"
 #include "world_streaming.h"
+#include "rope_state.h"
 
 #include "giant/core/assert.h"
 
@@ -120,6 +121,8 @@ Json physics_json(const EditorState& state) {
             {"steps", w.steps},
             {"dropped_steps", w.dropped},
             {"last_step_ms", w.last_step_ms},
+            {"fallen", w.fallen},
+            {"fall_floor", p.world().fall_floor() ? Json(*p.world().fall_floor()) : Json(nullptr)},
             {"entity_bodies", s.entity_bodies},
             {"dynamic_bodies", s.dynamic_bodies},
             {"driven", p.driven()},
@@ -153,6 +156,16 @@ Json physics_json(const EditorState& state) {
                       {"events_dropped", d.events_dropped}}},
             {"moving_water", moving_water_json(state)},
             {"wet", wet_json(p)}};
+}
+
+// Steps a command runs between frames: what hangs from ropes is held back in them too (those tied since the
+// last frame as well), their other ends where they were last drawn.
+void hold_ropes(EditorState& state) {
+    if (state.ropes == nullptr) return;
+    state.ropes->catch_up(state.scene, state.scene.untaken_changes());
+    const RopeState::Poses* const poses[] = {&state.physics->poses()};
+    state.ropes->follow_ties(state.scene, poses, true);
+    state.physics->world().set_tethers(state.ropes->tethers(state.scene, state.physics->bodies()));
 }
 
 CommandResult no_physics() { return CommandResult::failure("physics is not available"); }
@@ -376,6 +389,7 @@ void register_physics_commands(ai::CommandRegistry& registry, EditorState& state
              const double seconds = args["seconds"].get<double>();
              const u32 steps = std::max(1u, static_cast<u32>(std::lround(seconds / sim::PhysicsWorld::k_step_seconds)));
              state.physics->flush(state.scene);
+             hold_ropes(state);
              state.physics->run_steps(steps);
              Json out = physics_json(state);
              out["stepped"] = steps;
@@ -388,7 +402,8 @@ void register_physics_commands(ai::CommandRegistry& registry, EditorState& state
          "entities that do not collide, such as meshes and decals for now, or the world refused), what is "
          "still `waiting` to be made (the bodies follow the scene a share each frame; ground tiles' shapes "
          "are made in the background), how many entities simulating has `moved`, steps run and the last "
-         "step's CPU milliseconds; `wet`: what went in the water and is wet a while after (drawn darker and "
+         "step's CPU milliseconds; `fallen`: bodies that fell out of the world, under `fall_floor` (200 m under "
+         "the lowest ground or water there was), and were let lie there asleep; `wet`: what went in the water and is wet a while after (drawn darker and "
          "glossier up to how far it went in: `line` 0 to 1 of its height, `amount` 1 in the water drying to "
          "0 over 90 s of play; `count`, `in_water`, and `things` the wettest first, 64 at most, each its "
          "`entity` (0: none, as for a loose piece of a kit or a tree's trunk, or the player), `body` (0: a "
@@ -1163,6 +1178,7 @@ void register_physics_commands(ai::CommandRegistry& registry, EditorState& state
              const double seconds = args["seconds"].get<double>();
              const u32 steps = std::max(1u, static_cast<u32>(std::lround(seconds / sim::PhysicsWorld::k_step_seconds)));
              state.physics->flush(state.scene);
+             hold_ropes(state);
              u32 stepped = 0;
              for (; stepped < steps; ++stepped) {
                  if (!state.play->before_step(state.scene, state.camera, state.scene_generation,
