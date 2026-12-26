@@ -5194,6 +5194,30 @@ GIANT_TEST("render: d3d12 on a road rain gathers in its tracks, sides and holes,
     std::printf("road hole: iced %d of %d, on the road %d\n", iced, hole_pixels, elsewhere);
     GIANT_CHECK(iced > hole_pixels / 2);
     GIANT_CHECK(elsewhere < 20);
+    // A hole with steep walls, seen shallowly towards the sun, where only its far wall shows, in its own
+    // shade: dark on the bare road, and buried in deep snow (it stayed a black speck there).
+    const View above = frame.view;
+    decals[0].depth = 0.18f;
+    decals[0].softness = 0.15f;
+    frame.view.position = {0.0, 1.5, -7.0};
+    frame.view.orientation = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, 3.1415927f) * quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -0.21f);
+    frame.view.vertical_fov_degrees = 25.0f;
+    const auto darker = [&](float snow) {
+        frame.decals = decals;
+        const auto holed = draw(0.0f, snow, 0.0f, 0.0f, 0.0f);
+        frame.decals = {};
+        const auto whole = draw(0.0f, snow, 0.0f, 0.0f, 0.0f);
+        int n = 0;
+        for (u32 y = 0; y < k_h; ++y) {
+            for (u32 x = 0; x < k_w; ++x) n += level(holed, x, y) * 10 < level(whole, x, y) * 7 ? 1 : 0;
+        }
+        return n;
+    };
+    const int bare_dark = darker(0.0f), buried_dark = darker(1.0f);
+    std::printf("road hole seen shallowly: dark on the bare road %d pixels, under deep snow %d\n", bare_dark, buried_dark);
+    GIANT_CHECK(bare_dark > 100);
+    GIANT_CHECK(buried_dark < 5);
+    frame.view = above;
     // A ground layer that turns to mud (seen in place of the road, level ground under 0.35 wet: no
     // puddles): darker than the same ground only wetted, not when dry or frozen, nor where a layer
     // muddy only where it is painted is not.

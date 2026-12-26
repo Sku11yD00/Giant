@@ -2489,6 +2489,8 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         }
         ground_shape.low += decal_low;
         ground_shape.soil = soil;
+        ground_shape.sheer = s.laid ? 1.0 - saturate(n.y) : max(-decal_relief.y, 0.0);
+        ground_shape.deep = decal_low;
         weather_surface(sky, world, decal_wet, ground_shape, base, rough, metal, n, surface_n, across_ground, puddle, covered);
         // (Snow fills potholes and cracks: their walls shade nothing any more, and what is left of their
         // relief after the snow took half goes too.)
