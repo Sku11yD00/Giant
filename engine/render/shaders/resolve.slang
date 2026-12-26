@@ -592,7 +592,8 @@ GroundShape road_shape(Extras e, Hit s, float ground) {
                          saturate(2.0 - footprint / 0.6);
     o.low = r.y * (0.008 * track + 0.014 * gutter - 0.006 * saturate(1.0 - x / side)) * own;
     o.driven = r.z * own;
-    o.track = track;
+    o.track = groove;
+    o.mean = mean;
     o.seen = seen;
     o.lane = s.uv * r.x;
     o.span = float2(footprint, length(float2(s.uv_dx.y, s.uv_dy.y)) * r.x);
@@ -600,7 +601,7 @@ GroundShape road_shape(Extras e, Hit s, float ground) {
     // its sides. (Its slope across the road, toward +u.)
     const float2 right = safe_normalize(float3(s.tangent.x, 0.0, s.tangent.z), float3(1.0, 0.0, 0.0)).xz;
     const float slope = off * groove * (2.586 - 0.832 * off * off) / 0.3 * (x < lane ? -1.0 : 1.0) * (s.uv.x < 0.0 ? -1.0 : 1.0);
-    o.lean = right * (-slope * seen);
+    o.lean = right * (-slope * saturate(2.0 - footprint / 0.15)); // (finer than the groove: it turns within it)
     o.along = float2(-right.y, right.x);
     return o;
 }
