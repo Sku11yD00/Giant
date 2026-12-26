@@ -155,9 +155,10 @@ try:
     mouth, _ = light(4.0)
     shot("mouth_floor")
     say("hillside: the floor 6 m inside its mouth", near, "12 m", mouth)
-    # (A path tracer's answer for such a mouth: 4.8 stops under outside on the floor 6 m in, 6.8 at 12 m, 8.4 at 18.)
-    check(f"hillside: the floor in its mouth {mouth} stops, {outside} outside", outside - 9.0 < mouth < outside - 5.0)
-    check(f"hillside: the floor 6 m in {near} stops, {outside} outside", outside - 7.0 < near < outside - 3.0)
+    # (A path tracer's answer for this very mouth, cutting and all: 5.5 stops under outside on the floor 6 m in,
+    # 7.4 at 12 m. A stop and three quarters either way: the ground's colour and the sky's share are its guesses.)
+    check(f"hillside: the floor 6 m in {near} stops, {outside} outside", outside - 7.25 < near < outside - 3.75)
+    check(f"hillside: the floor 12 m in {mouth} stops, {outside} outside", outside - 9.15 < mouth < outside - 5.65)
     look(LONG - 30.0, FLOOR + 1.7, LONG, FLOOR + 1.7)
     say("looking out", light(5.0))
     shot("looking_out")

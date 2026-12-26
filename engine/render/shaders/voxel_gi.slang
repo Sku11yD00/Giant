@@ -402,9 +402,17 @@ float4 voxels_around(VoxelWorld w, RWByteAddressBuffer light, Frame f, ByteAddre
 // a step through empty air may be.
 static const uint k_cones = 5;
 static const float k_cone_tan = 0.3;
+// ...from under the ground (g_under): narrower, and over the hemisphere to its rim. Down a tunnel its mouth
+// is all the light there is, and a cone wider than it is lost on the walls round it: 12 m in it was 1.8
+// stops darker than ray traced, now 0.6 (6 m: 0.7, now 0.2; a model on the CPU, 2026-12-26). A tunnel with
+// no way out is as dark as before. About twice the samples, and only down there. Past k_cone_under_reach metres
+// it widens as any: else its short steps ran out some 150 m on, and what they had not reached counted as sky.
+static const float k_cone_tan_under = 0.15;
+static const float k_cone_under_reach = 24.0;
 static const float k_cone_stopped = 0.95;
 static const float k_cone_near = 2.0;
 static const uint k_cone_steps = 64;
+static const uint k_cone_steps_under = 128;
 static const float k_cone_open_step = 1.5;
 // RenderSettings::gi_smooth_cones (set by the pass that lights voxels).
 static bool g_smooth_cones = true;
@@ -426,8 +434,10 @@ float3 trace_cone(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3 origi
     float3 color = float3(0.0, 0.0, 0.0);
     float a = 0.0;
     float before = 0.0; // the step that led to this sample
-    for (uint s = 0; s < k_cone_steps && a < k_cone_stopped; ++s) {
-        const float width = 2.0 * t * k_cone_tan;
+    const float near_tan = lerp(k_cone_tan, k_cone_tan_under, g_under);
+    const uint steps = g_under > 0.0 ? k_cone_steps_under : k_cone_steps;
+    for (uint s = 0; s < steps && a < k_cone_stopped; ++s) {
+        const float width = 2.0 * (near_tan * min(t, k_cone_under_reach) + k_cone_tan * max(t - k_cone_under_reach, 0.0));
         // About half the cone's width; nearer, up to a quarter (a room's far side in voxels a room does
         // not fill: at 2 m a voxel a whole room was solid, and light from its window or a hole blown in
         // it did not cross it).
@@ -512,7 +522,7 @@ float3 gather_cones(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3 ori
     const float3 ty = cross(n, tx);
     float3 sum = float3(0.0, 0.0, 0.0);
     for (uint k = 0; k < k_cones; ++k) {
-        const float out2 = (float(k) + 0.15 + 0.7 * turn.y) / float(k_cones);
+        const float out2 = (float(k) + lerp(0.15, 0.001, g_under) + lerp(0.7, 0.998, g_under) * turn.y) / float(k_cones);
         const float phi = float(k) * 2.39996323 + turn.x * 2.0 * k_gi_pi;
         const float3 dir = n * sqrt(1.0 - out2) + (tx * cos(phi) + ty * sin(phi)) * sqrt(out2);
         sum += trace_cone(w, light, f, origin, dir, ground, min_level, t);

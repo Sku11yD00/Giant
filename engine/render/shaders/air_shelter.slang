@@ -8,9 +8,11 @@
 // or an eave keeps its haze, and a room with a window does not. Trees are no roof (k_no_leaves):
 // a wood keeps its haze, its crowns shade it as they did.
 //
-// Only an eighth of the cells (k_shelter_turns, whole groups of threads) is asked again each frame, and
-// those come new into reach as the camera moves; the others keep their answer (a wide shed in a dense wood
-// took 7 ms asked whole, PC 2026-12-26). Nothing is blended: a door opened shows within 8 frames.
+// Only an eighth of the cells (k_shelter_turns: 8 of each group's 64) is asked again each frame, and
+// those come new into reach as the camera moves; the others keep their answer. Nothing is blended: a door
+// opened shows within 8 frames. The ways out of the cells under a roof are shared out among the group's
+// threads: asked by a cell's own thread one after the other, a wide shed in a dense wood held the frame up
+// 4 ms for a few thousand rays (the longest chain of steps, not their number; PC 2026-12-26).
 //
 // Out (two channels, weighted for the linear filter): r: open * known, g: known (0: a cell in the
 // ground, a wall or a slab, which says nothing of the air beside it).
@@ -36,6 +38,8 @@ ConstantBuffer<ShelterPush> push : register(b0);
 
 static const uint k_shelter_turns = 8; // (renderer.cpp's of the same name)
 static const float k_shelter_reach = 40.0; // metres a way out must be free
+static const float k_shelter_near = 8.0;   // ...from here on asked in voxels
+static const uint k_shelter_far_level = 1; // of this level (a wood is walked voxel by voxel; at 2, a metre, a low roof's edge stood in the way out)
 static const float k_shelter_roof = 400.0; // how high a roof is looked for
 static const float k_shelter_floor = 60.0; // and how deep what a room stands on
 // Ground and roof over a cell nearer together than this: it is in something solid, not in a room.
@@ -44,34 +48,39 @@ static const uint k_shelter_ways = 12;    // 8 low, then 4 half way up
 static const float k_shelter_shut = 1.0;  // ways out a closed room may still have (a window, a door)
 static const float k_shelter_wide = 2.5;  // and this many more: open air
 
-bool free_way(VoxelWorld w, float3 p, float3 dir, float reach, out float met, out bool back) {
+// Whether nothing is in the way from `start` to `reach` metres along `dir`, in voxels of `level` and up.
+bool free_way(VoxelWorld w, float3 p, float3 dir, uint level, float start, float reach, out float met, out bool back) {
     const float4 no_skip = float4(0.0, 0.0, 0.0, -1.0);
     const float4 no_ground = float4(0.0, 0.0, 0.0, 0.0);
     uint packed;
     uint hit_at;
     float hit_voxel;
     float4 woods;
-    const bool hit = march_voxels_carved(w, p, dir, 0u, 0.0, reach, no_skip, no_ground, false, false, met, packed, hit_at,
+    const bool hit = march_voxels_carved(w, p, dir, level, start, reach, no_skip, no_ground, false, false, met, packed, hit_at,
                                          hit_voxel, woods);
     // (Met from behind, a voxel facing the way the ray goes: the land from below.)
     back = hit && !thin_voxel(packed) && dot(unpack_normal(packed), dir) > 0.7;
     return !hit;
 }
 
+static const uint k_shelter_threads = 64;
+groupshared uint g_asked[k_shelter_threads]; // the cells under a roof (their texel: x, y << 16)
+groupshared uint g_asked_count;
+groupshared uint g_ways[k_shelter_threads]; // the ways out found free
+
+float3 shelter_point(uint2 texel) {
+    const uint3 cell = uint3(texel.x % k_shelter_cells, texel.x / k_shelter_cells, texel.y);
+    return float3(push.x, push.y, push.z) + float3(cell) + k_shelter_at;
+}
+
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void cs_air_shelter(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID) {
-    if (id.x >= k_shelter_cells * k_shelter_layers || id.y >= k_shelter_cells) {
-        return;
+void cs_air_shelter(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
+    g_ways[lane] = 0u;
+    if (lane == 0u) {
+        g_asked_count = 0u;
     }
-    const uint3 cell = uint3(id.x % k_shelter_cells, id.x / k_shelter_cells, id.y);
-    const int3 was = int3(cell) + int3(push.moved_x, push.moved_y, push.moved_z);
-    if (push.turn < k_shelter_turns && (group.x + 3u * group.y) % k_shelter_turns != push.turn && all(was >= int3(0, 0, 0)) &&
-        all(was < int3(k_shelter_cells, k_shelter_layers, k_shelter_cells))) {
-        write_texture(push.target)[id.xy] =
-            read_texture(push.before).Load(int3(was.y * int(k_shelter_cells) + was.x, was.z, 0));
-        return;
-    }
+    GroupMemoryBarrierWithGroupSync();
     const Sky s = load_sky(push.params, push.params_offset);
     VoxelWorld w;
     w.pool = s.voxel_pool;
@@ -83,34 +92,60 @@ void cs_air_shelter(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID) {
     w.stand_ins = k_no_leaves; // everything else shelters
     w.lamps = 0u;
     w.lamps_on = 0u;
-    const float3 p = float3(push.x, push.y, push.z) + float3(cell) + k_shelter_at;
-    float open = 1.0;
-    float known = 1.0;
-    float up;
-    bool under_land;
-    if (!free_way(w, p, float3(0.0, 1.0, 0.0), k_shelter_roof, up, under_land)) {
-        open = 0.0;
-        // In the ground (the land right over it, seen from below, or nothing under it: the land is a
-        // sheet), or its floor and its roof near together (in a wall or a slab): it says nothing.
-        float down;
-        bool back;
-        const bool nothing = free_way(w, p, float3(0.0, -1.0, 0.0), k_shelter_floor, down, back);
-        known = under_land || nothing || up + down < k_shelter_gap ? 0.0 : 1.0;
-        if (known > 0.0) {
-            float ways = 0.0;
-            [loop] for (uint i = 0; i < k_shelter_ways && ways < k_shelter_shut + k_shelter_wide; ++i) {
-                // (Opposite ways one after the other. The low ones 7 degrees up: a ceiling closes a long
-                // hall or a straight tunnel. The others over a street's far side from under its awnings.)
-                const bool low = i < 8u;
-                const float around = low ? float((i >> 1u) + (i & 1u) * 4u) + 0.25 : float((i & 1u) * 4u + (i & 2u)) + 0.75;
-                const float turn = around * (6.2831853 / 8.0);
-                const float3 dir = low ? float3(cos(turn) * 0.9925, 0.1219, sin(turn) * 0.9925)
-                                       : float3(cos(turn) * 0.7071, 0.7071, sin(turn) * 0.7071);
-                float met;
-                ways += free_way(w, p, dir, k_shelter_reach, met, back) ? 1.0 : 0.0;
+    if (id.x < k_shelter_cells * k_shelter_layers && id.y < k_shelter_cells) {
+        const uint3 cell = uint3(id.x % k_shelter_cells, id.x / k_shelter_cells, id.y);
+        const int3 was = int3(cell) + int3(push.moved_x, push.moved_y, push.moved_z);
+        if (push.turn < k_shelter_turns && (id.x + 3u * id.y) % k_shelter_turns != push.turn && all(was >= int3(0, 0, 0)) &&
+            all(was < int3(k_shelter_cells, k_shelter_layers, k_shelter_cells))) {
+            write_texture(push.target)[id.xy] =
+                read_texture(push.before).Load(int3(was.y * int(k_shelter_cells) + was.x, was.z, 0));
+        } else {
+            const float3 p = shelter_point(id.xy);
+            float up;
+            bool under_land;
+            float known = 1.0;
+            bool roof = false;
+            if (!free_way(w, p, float3(0.0, 1.0, 0.0), 0u, 0.0, k_shelter_roof, up, under_land)) {
+                // In the ground (the land right over it, seen from below, or nothing under it: the land is a
+                // sheet), or its floor and its roof near together (in a wall or a slab): it says nothing.
+                float down;
+                bool back;
+                const bool nothing = free_way(w, p, float3(0.0, -1.0, 0.0), 0u, 0.0, k_shelter_floor, down, back);
+                known = under_land || nothing || up + down < k_shelter_gap ? 0.0 : 1.0;
+                roof = known > 0.0;
             }
-            open = saturate((ways - k_shelter_shut) / k_shelter_wide);
+            if (roof) {
+                uint slot;
+                InterlockedAdd(g_asked_count, 1u, slot);
+                g_asked[slot] = id.x | (id.y << 16);
+            } else {
+                write_texture(push.target)[id.xy] = float4(known, known, 0.0, 0.0);
+            }
         }
     }
-    write_texture(push.target)[id.xy] = float4(open * known, known, 0.0, 0.0);
+    GroupMemoryBarrierWithGroupSync();
+    const uint count = g_asked_count;
+    for (uint j = lane; j < count * k_shelter_ways; j += k_shelter_threads) {
+        const uint which = j % count;
+        const uint i = j / count;
+        const float3 p = shelter_point(uint2(g_asked[which] & 0xFFFFu, g_asked[which] >> 16));
+        // (The low ones 7 degrees up: a ceiling closes a long hall or a straight tunnel. The others over a
+        // street's far side from under its awnings.)
+        const bool low = i < 8u;
+        const float around = low ? float(i) + 0.25 : float(i - 8u) * 2.0 + 0.75;
+        const float turn = around * (6.2831853 / 8.0);
+        const float3 dir = low ? float3(cos(turn) * 0.9925, 0.1219, sin(turn) * 0.9925)
+                               : float3(cos(turn) * 0.7071, 0.7071, sin(turn) * 0.7071);
+        float met;
+        bool back;
+        if (free_way(w, p, dir, 0u, 0.0, k_shelter_near, met, back) &&
+            free_way(w, p, dir, k_shelter_far_level, k_shelter_near, k_shelter_reach, met, back)) {
+            InterlockedAdd(g_ways[which], 1u);
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (lane < count) {
+        const float open = saturate((float(g_ways[lane]) - k_shelter_shut) / k_shelter_wide);
+        write_texture(push.target)[uint2(g_asked[lane] & 0xFFFFu, g_asked[lane] >> 16)] = float4(open, 1.0, 0.0, 0.0);
+    }
 }
