@@ -1496,7 +1496,7 @@ GIANT_TEST("textures: a file whose own look is a cut-out is drawn cut out with n
             .write(reinterpret_cast<const char*>(glb.data()), static_cast<std::streamsize>(glb.size()));
         return (dir / name).generic_string();
     };
-    const std::string leaf = R"({"name":"MI_Grass","alphaMode":"MASK","alphaCutoff":0.33,"doubleSided":true,)"
+    const std::string leaf = R"({"name":"MI_Lavender","alphaMode":"MASK","alphaCutoff":0.33,"doubleSided":true,)"
                              R"("extras":{"giant_leaves":true,"giant_through":0.25},)"
                              R"("pbrMetallicRoughness":{"baseColorTexture":{"index":0},"roughnessFactor":0.4,"metallicFactor":0}})";
     const std::string grass = write("grass.glb", leaf, true);
@@ -1529,7 +1529,8 @@ GIANT_TEST("textures: a file whose own look is a cut-out is drawn cut out with n
         return r.ok ? state.scene.find(r.value["id"].get<world::EntityId>()) : nullptr;
     };
     const auto leaves = [](const world::Material& m) {
-        return m.alpha_cutoff == 0.33f && m.two_sided && m.translucency == 0.25f && m.canopy == 0.05f && m.roughness == 0.6f;
+        return m.alpha_cutoff == 0.33f && m.two_sided && m.translucency == 0.25f && m.canopy == 0.05f && m.roughness == 0.6f &&
+               m.surface == world::Surface::foliage;
     };
     const auto solid = [](const world::Material& m) {
         return m.alpha_cutoff == 0.0f && !m.two_sided && m.translucency == 0.0f && m.canopy == 0.0f;
@@ -1547,13 +1548,15 @@ GIANT_TEST("textures: a file whose own look is a cut-out is drawn cut out with n
     e = put({{"name", "by hand"}, {"mesh", grass}, {"alpha_cutoff", 0}, {"two_sided", false}, {"translucency", 0.1}});
     GIANT_CHECK(e != nullptr && e->material.alpha_cutoff == 0.0f && !e->material.two_sided && e->material.translucency == 0.1f);
     // Another file in its place takes the leaves' surface off; a value set by hand stays.
-    GIANT_CHECK(run("set_entity", {{"id", id}, {"mesh", rock}}).ok && solid(state.scene.find(id)->material));
+    GIANT_CHECK(run("set_entity", {{"id", id}, {"mesh", rock}}).ok && solid(state.scene.find(id)->material) &&
+                state.scene.find(id)->material.surface != world::Surface::foliage);
     GIANT_CHECK(run("set_entity", {{"id", id}, {"translucency", 0.7}}).ok && run("set_entity", {{"id", id}, {"mesh", grass}}).ok &&
                 run("set_entity", {{"id", id}, {"translucency", 0.7}}).ok && run("set_entity", {{"id", id}, {"mesh", rock}}).ok);
     GIANT_CHECK(state.scene.find(id)->material.translucency == 0.7f && state.scene.find(id)->material.alpha_cutoff == 0.0f);
     // A fence is cut out from its one side, and is no leaf.
     e = put({{"name", "fence"}, {"mesh", fence}});
-    GIANT_CHECK(e != nullptr && e->material.alpha_cutoff == 0.5f && !e->material.two_sided && e->material.canopy == 0.0f);
+    GIANT_CHECK(e != nullptr && e->material.alpha_cutoff == 0.5f && !e->material.two_sided && e->material.canopy == 0.0f &&
+                e->material.surface != world::Surface::foliage);
     // Nearly all clear with a map (water, smoke): solid, not cut away whole.
     e = put({{"name", "water"}, {"mesh", water}});
     GIANT_CHECK(e != nullptr && solid(e->material));

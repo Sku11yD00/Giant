@@ -418,6 +418,7 @@ world::Material file_material(const geometry::ImportedMaterial& m, const std::st
         out.translucency = m.through > 0.0f ? m.through : 0.35f;
         out.canopy = 0.05f;
         out.roughness = std::max(out.roughness, 0.6f);
+        if (m.leaves) out.surface = world::Surface::foliage; // (whatever its name was taken for: "Maple" is no wood here)
     }
     return out;
 }

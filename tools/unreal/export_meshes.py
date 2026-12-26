@@ -912,15 +912,19 @@ def material_maps(material):
 # A map of the light's colour through a leaf, by its parameter or (named by none) its own name; and what
 # says it holds something else of it.
 THROUGH_WORDS = {"subsurface", "sss", "translucency", "translucent", "transmission", "scolor"}
-NOT_A_THROUGH_COLOR = {"mask", "amount", "power", "strength", "thickness", "roughness", "profile", "normal"}
+NOT_A_THROUGH_COLOR = {"mask", "amount", "power", "strength", "intensity", "weight", "scale", "opacity", "thickness", "roughness",
+                       "profile", "normal", "noise", "detail"}
 
 
 def through_map(material):
     """The texture a foliage material gives its subsurface colour, or None. A linear one is a strength, not a colour."""
     for parameter, texture in material.get("textures", {}).items():
-        said = set(words(parameter)) | ({"scolor"} if "scolor" in parameter.lower() else set())
+        spelled, name = words(parameter), MapName(texture)
+        said = set(spelled)
+        if any(pair in (("s", "color"), ("s", "colour")) for pair in zip(spelled, spelled[1:])):
+            said.add("scolor")  # (T_Plant_SColor; not a parameter LeavesColor)
         if (THROUGH_WORDS & said and not NOT_A_THROUGH_COLOR & said and material.get("srgb", {}).get(texture, True) and
-                not stand_in_texture(MapName(texture))):
+                name.holds in ("", "c", "-") and not stand_in_texture(name)):
             return texture
     return None
 

@@ -688,6 +688,9 @@ inline void leave_file_surface(const MeshLibrary::Mesh* had, world::Material& ma
     if (!args.contains("two_sided") && material.two_sided == file.two_sided) material.two_sided = none.two_sided;
     if (!args.contains("translucency") && material.translucency == file.translucency) material.translucency = none.translucency;
     if (!args.contains("canopy") && material.canopy == file.canopy) material.canopy = none.canopy;
+    if (!args.contains("surface") && file.canopy > 0.0f && file.surface == world::Surface::foliage && material.surface == file.surface) {
+        material.surface = none.surface;
+    }
 }
 
 inline ai::Json maps_json(const world::MaterialMaps& maps) {

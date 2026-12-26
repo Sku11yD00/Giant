@@ -425,6 +425,11 @@ def main():
     check("the colour map again", light({"Albedo": "a", "Translucency": "a"}, {"SSS Color Tint": [0.2, 0.4, 0.1, 1.0]}), (0.5, [0.2, 0.4, 0.1], "a"))
     check("a colour alone", light({"Albedo": "a"}, {"SSS Color Tint": [0.2, 0.4, 0.1, 1.0]}, {"SSS Color Intensity": 5.0}),
           (1.0, [0.5, 1.0, 0.25], "a"))
+    check("leaves' colour", light({"LeavesColor": "T_Oak_D"}), None)
+    check("another colour first", light({"Albedo": "a", "MossColor": "b", "SColor": "c"}), (0.5, [1.0, 1.0, 1.0], "c"))
+    for strength in ("Subsurface Intensity", "Subsurface Opacity", "Transmission Noise", "SSS Detail"):
+        check(strength, light({"Albedo": "a", strength: "b"}), None)
+    check("a packed map", light({"Albedo": "a", "TranslucencyMap": "T_x_ORM"}), None)
     check("nothing said", light({"Albedo": "a"}), None)
     check("no leaf", light(plant, model="MSM_DEFAULT_LIT"), None)
 
