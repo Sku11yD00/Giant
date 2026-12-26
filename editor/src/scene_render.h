@@ -94,6 +94,7 @@ struct SceneFrame {
     struct Face {
         world::EntityId entity = 0; // 0: a free slot
         std::shared_ptr<const FaceWrinkles> wrinkles;
+        std::vector<world::SkinShineArea> areas; // its skin's, cooked into the roughness maps
         std::array<u32, 9> maps{}; // TextureLibrary refs: the sets' normal, roughness and colour maps
         std::vector<float> shown;  // each rule's value in the grid
         std::vector<u32> grid;

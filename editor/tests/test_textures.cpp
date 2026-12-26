@@ -2124,6 +2124,107 @@ GIANT_TEST("textures: a cut-out material tells the voxel world how much of it it
     GIANT_CHECK(found);
 }
 
+GIANT_TEST("textures: skin's shine cooks into its roughness: areas glossier or duller, pores and masked parts mirroring less") {
+    const auto flat = [](u32 w, u32 h, std::array<u8, 4> c) {
+        texture::Image image;
+        image.width = w;
+        image.height = h;
+        for (u32 i = 0; i < w * h; ++i) image.rgba.insert(image.rgba.end(), c.begin(), c.end());
+        return image;
+    };
+    // Roughness 155 (smoothness 100 of 255) over 4 x 2; an area over the right half, another over the bottom row.
+    const texture::Image plain = flat(4, 2, {255, 155, 255, 255});
+    texture::Image right = flat(4, 2, {0, 0, 0, 0});
+    for (u32 y = 0; y < 2; ++y) {
+        for (u32 x = 2; x < 4; ++x) right.rgba[(y * 4 + x) * 4 + 3] = 255; // (its alpha)
+    }
+    texture::Image bottom = flat(4, 2, {0, 0, 0, 255});
+    for (u32 x = 0; x < 4; ++x) bottom.rgba[(4 + x) * 4 + 1] = 255; // (its green)
+    world::SkinShine shine;
+    shine.areas = {{"right", {1.0f, 1.0f, 1.0f, 1.5f}}, {"bottom", {1.0f, 0.5f, 1.0f, 1.0f}}};
+    shine.cavity = 0.5f;
+    const texture::Image mask = flat(2, 1, {204, 0, 0, 255});  // 0.8
+    const texture::Image cavity = flat(1, 1, {51, 0, 0, 255}); // 0.2: by half of it, 0.6
+    texture::Image out = plain;
+    const std::array<const texture::Image*, 2> areas{&right, &bottom};
+    TextureLibrary::pack_shine(out, shine, &mask, &cavity, areas);
+    const auto green = [&](u32 x, u32 y) { return static_cast<int>(out.rgba[(y * 4 + x) * 4 + 1]); };
+    GIANT_CHECK(green(0, 0) == 155 && green(3, 0) == 105 && green(0, 1) == 205 && green(3, 1) == 155);
+    for (usize i = 0; i < 8; ++i) GIANT_CHECK(std::abs(int{out.rgba[i * 4 + 2]} - 122) <= 1 && out.rgba[i * 4] == 255);
+    // None of its images to be had: whole shine (never the metal that was there), roughness as painted.
+    out = flat(4, 2, {255, 155, 0, 255});
+    const std::array<const texture::Image*, 2> lost{nullptr, nullptr};
+    TextureLibrary::pack_shine(out, shine, nullptr, nullptr, lost);
+    GIANT_CHECK(green(3, 0) == 155 && out.rgba[2] == 255);
+    // An area image with no alpha of its own (255 all over): its fourth number is of nothing.
+    out = plain;
+    const texture::Image opaque = flat(2, 2, {0, 0, 0, 255});
+    const std::array<const texture::Image*, 1> only{&opaque};
+    TextureLibrary::pack_shine(out, shine, nullptr, nullptr, only);
+    GIANT_CHECK(green(0, 0) == 155 && green(3, 1) == 155);
+    // Odd numbers, areas over each other and images cut short: in range, nothing read past an end.
+    shine.areas = {{"a", {2.0f, 2.0f, 2.0f, 2.0f}}, {"b", {std::nanf(""), -5.0f, 1e9f, 0.0f}}};
+    shine.cavity = std::nanf("");
+    const texture::Image all = flat(3, 5, {255, 255, 255, 255});
+    texture::Image cut = all;
+    cut.rgba.resize(7);
+    for (const texture::Image* first : {&all, static_cast<const texture::Image*>(&cut)}) {
+        out = plain;
+        const std::array<const texture::Image*, 3> odd{first, &all, &all}; // (more than the shine names)
+        TextureLibrary::pack_shine(out, shine, first, first, odd);
+        GIANT_CHECK(out.rgba.size() == plain.rgba.size());
+    }
+    texture::Image none;
+    TextureLibrary::pack_shine(none, shine, &all, &all, {});
+    GIANT_CHECK(none.rgba.empty());
+
+    // Through the library: a texture of its own by its skin, cooked again when a mask or number changes;
+    // the same maps without the skin as before.
+    const std::filesystem::path dir = fresh_dir("giant_texture_shine");
+    world::MaterialMaps maps;
+    maps.roughness = write_png(dir / "rough.png", 16, 16, 128, 128, 128);
+    world::SkinLook skin;
+    TextureLibrary textures(nullptr, dir / "cache");
+    const TextureLibrary::Ref bare = textures.request(maps)[2];
+    GIANT_CHECK(textures.request(maps, &skin)[2] == bare);
+    skin.shine.mask = write_png(dir / "mask.png", 8, 8, 100, 0, 0);
+    skin.shine.areas = {{write_png(dir / "areas.png", 8, 8, 255, 0, 0), {1.5f, 1.0f, 1.0f, 1.0f}}};
+    const TextureLibrary::Ref shiny = textures.request(maps, &skin)[2];
+    GIANT_CHECK(shiny != bare && textures.request(maps, &skin)[2] == shiny);
+    world::SkinLook other = skin;
+    other.shine.areas[0].gloss[0] = 0.5f;
+    GIANT_CHECK(textures.request(maps, &other)[2] != shiny);
+    textures.finish();
+    const TextureLibrary::Entry* entry = textures.entry(shiny);
+    GIANT_CHECK(entry != nullptr && entry->status == TextureLibrary::Status::ready && entry->warning.empty());
+    const std::filesystem::path before = textures.cache_file(entry->key);
+    GIANT_CHECK(before != textures.cache_file(textures.entry(bare)->key));
+    write_png(dir / "mask.png", 32, 32, 9, 0, 0);
+    GIANT_CHECK(textures.cache_file(textures.entry(shiny)->key) != before);
+    // A missing one is left out and said; with no roughness map there is nothing to cook it into.
+    other.shine.mask = (dir / "gone.png").generic_string();
+    const TextureLibrary::Ref lacking = textures.request(maps, &other)[2];
+    textures.finish();
+    GIANT_CHECK(textures.entry(lacking)->status == TextureLibrary::Status::ready &&
+                textures.entry(lacking)->warning.find("gone.png") != std::string::npos);
+    GIANT_CHECK(textures.request(world::MaterialMaps{}, &skin)[2] == TextureLibrary::k_no_ref);
+    // Set, read back and cleared as set_entity takes it.
+    std::optional<world::SkinLook> set;
+    Json given = Json::object();
+    given["shine"]["mask"] = skin.shine.mask;
+    given["shine"]["cavity"] = 0.25;
+    given["shine"]["areas"][0]["mask"] = skin.shine.areas[0].mask;
+    given["shine"]["areas"][0]["gloss"] = std::vector<float>{1.5f, 1.0f, 1.0f, 1.0f};
+    GIANT_CHECK(apply_skin(given, set).empty());
+    GIANT_CHECK(set && set->shine.areas == skin.shine.areas && set->shine.mask == skin.shine.mask && set->shine.cavity == 0.25f);
+    const Json shown = skin_json(*set);
+    std::optional<world::SkinLook> again;
+    GIANT_CHECK(shown.contains("shine") && apply_skin(Json{{"shine", shown["shine"]}}, again).empty() && again->shine == set->shine);
+    GIANT_CHECK(!apply_skin(Json{{"shine", {{"mask", (dir / "gone.png").generic_string()}}}}, again).empty() && again->shine == set->shine);
+    GIANT_CHECK(apply_skin(Json{{"shine", {{"mask", ""}, {"areas", Json::array()}}}}, again).empty() && again->shine == world::SkinShine{});
+    GIANT_CHECK(!skin_json(*again).contains("shine"));
+}
+
 GIANT_TEST("textures: grey roughness and metalness images cook as one; an opacity image becomes the colour's alpha") {
     // Packed by hand: roughness to green, metalness to blue (read where the texel lies when the sizes differ).
     texture::Image rough;
