@@ -621,8 +621,8 @@ inline std::string apply_skin_and_eye(const ai::Json& args, world::Material& mat
     return {};
 }
 
-// A mesh's file's own look (its material's values and maps) onto
-// `material`, keeping what files do not say (surface, wind), then what
+// A mesh's file's own look (its material's values and maps, what it is made of when its names
+// say) onto `material`, keeping what files do not say (wind), then what
 // `args` give over it (base colour, roughness, metallic, emissive, maps:
 // already applied to `material`, kept). The default look if the file has
 // none (so a look taken from another file does not stay). `whole`: for
@@ -635,6 +635,9 @@ inline void take_file_look(const MeshLibrary::Mesh& mesh, world::Material& mater
     material.roughness = args.contains("roughness") ? given.roughness : file.roughness;
     material.metallic = args.contains("metallic") ? given.metallic : file.metallic;
     material.emissive = args.contains("emissive") ? given.emissive : file.emissive;
+    // What it is made of, as the file's look says it (guessed from its names: world::guess_surface),
+    // where nothing has said yet.
+    if (!args.contains("surface") && material.surface == world::Surface::standard) material.surface = file.surface;
     // (Glass is the file's too: a file whose own look is glass makes it glass, another takes it off.)
     if (!args.contains("glass")) material.glass = file.glass;
     // (Skin and an eye too, where the file says so: a Character Creator character's own look is its

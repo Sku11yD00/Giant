@@ -31,7 +31,7 @@ bool same_field(PrefabField field, const Entity& a, const Entity& b) {
     case PrefabField::effect: return a.effect == b.effect;
     case PrefabField::hair: return a.hair == b.hair;
     case PrefabField::visible: return a.visible == b.visible;
-    case PrefabField::body: return a.body == b.body && a.mass == b.mass;
+    case PrefabField::body: return a.body == b.body && a.mass == b.mass && a.collision == b.collision;
     case PrefabField::animation: return a.animation == b.animation;
     }
     return true;
@@ -138,6 +138,7 @@ void copy_prefab_field(PrefabField field, const Entity& from, Entity& to) {
     case PrefabField::body:
         to.body = from.body;
         to.mass = from.mass;
+        to.collision = from.collision;
         break;
     case PrefabField::animation: to.animation = from.animation; break;
     }
@@ -167,6 +168,39 @@ Entity prefab_part(const Entity& entity, const Transform& origin, u64 key) {
     out.prefab = {};
     out.transform = relative_to(origin, entity.transform);
     return out;
+}
+
+void tie_to_parts(RopeSettings& rope, std::span<const PartOf> members) {
+    for (RopeTie* tie : {&rope.tie_start, &rope.tie_end}) {
+        if (tie->to == 0) continue;
+        for (const PartOf& m : members) {
+            if (m.id != tie->to) continue;
+            tie->to = 0;
+            tie->part = m.part;
+            break;
+        }
+    }
+}
+
+void tie_to_entities(RopeSettings& rope, std::span<const PartOf> members) {
+    for (RopeTie* tie : {&rope.tie_start, &rope.tie_end}) {
+        if (tie->part == 0) continue;
+        const auto it = std::find_if(members.begin(), members.end(), [&](const PartOf& m) { return m.part == tie->part; });
+        // (A part not there: tied to nothing, now for good.)
+        if (it == members.end()) *tie = {};
+        else *tie = {it->id, 0, tie->at};
+    }
+}
+
+EntityId tied_to(const Scene& scene, const Entity& rope, const RopeTie& tie) {
+    if (tie.part == 0) return tie.to;
+    if (rope.prefab.name.empty()) return 0;
+    for (const Entity& e : scene.entities()) {
+        if (e.prefab.part == tie.part && e.prefab.instance == rope.prefab.instance && e.person == 0 && e.prefab.name == rope.prefab.name) {
+            return e.id;
+        }
+    }
+    return 0;
 }
 
 u64 next_part_key(const Prefab& prefab) {

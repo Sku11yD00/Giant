@@ -17,6 +17,7 @@
 #include "giant/audio/lipsync.h"
 #include "giant/audio/sounds.h"
 #include "giant/core/assert.h"
+#include "giant/core/text.h"
 
 #include <algorithm>
 #include <array>
@@ -346,7 +347,7 @@ void register_audio_commands(ai::CommandRegistry& registry, EditorState& state) 
              {
                  // (Written beside it, then moved over it: a failed write leaves the old file whole.)
                  const std::string text = audio::save_lipsync(sync);
-                 const std::string temp = out_path + ".writing";
+                 const std::filesystem::path temp = path_from_utf8(out_path + ".writing");
                  bool written = false;
                  {
                      std::ofstream file(temp, std::ios::binary | std::ios::trunc);
@@ -358,7 +359,7 @@ void register_audio_commands(ai::CommandRegistry& registry, EditorState& state) 
                      return CommandResult::failure("could not write " + out_path);
                  }
                  std::error_code moved;
-                 std::filesystem::rename(temp, out_path, moved);
+                 std::filesystem::rename(temp, path_from_utf8(out_path), moved);
                  if (moved) {
                      std::filesystem::remove(temp, moved);
                      return CommandResult::failure("could not write " + out_path);
@@ -369,7 +370,8 @@ void register_audio_commands(ai::CommandRegistry& registry, EditorState& state) 
                  const auto same_file = [](const std::string& a, const std::string& b) {
                      std::error_code e1, e2;
                      if (a == b) return true;
-                     const auto ca = std::filesystem::weakly_canonical(a, e1), cb = std::filesystem::weakly_canonical(b, e2);
+                     const auto ca = std::filesystem::weakly_canonical(path_from_utf8(a), e1),
+                                cb = std::filesystem::weakly_canonical(path_from_utf8(b), e2);
                      return !e1 && !e2 && !ca.empty() && ca == cb;
                  };
                  for (const std::string& name : state.audio->names()) {
@@ -501,7 +503,7 @@ void register_audio_commands(ai::CommandRegistry& registry, EditorState& state) 
          Json{{"type", "object"}, {"additionalProperties", false}, {"properties", Json::object()}}, false,
          [&state](const Json&, CommandContext&) {
              if (state.audio == nullptr) return CommandResult::failure("audio is not available");
-             state.audio->mixer().stop_all();
+             state.audio->stop_all();
              if (state.animation != nullptr) state.animation->stop_speech(); // (their lines go with them)
              if (state.game_ui != nullptr) state.game_ui->stop_speech();
              return CommandResult::success({{"stopped", true}});

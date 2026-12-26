@@ -4,17 +4,22 @@
 #include "../path_draw_tool.h"
 #include "../terrain_brush_tool.h"
 #include "../viewport_pick.h"
+#include "../mesh_collision.h"
+#include "../photo_mode.h"
 #include "../physics_state.h"
+#include "../rope_state.h"
 #include "../play_state.h"
 #include "../people_routines.h"
 #include "../people_senses.h"
 #include "../people_travel.h"
 #include "../clock_state.h"
+#include "../game_saves.h"
 #include "../weather_state.h"
 #include "../world_streaming.h"
 
 #include "giant/core/log.h"
 #include "giant/sim/swing.h"
+#include "giant/world/prefab.h"
 #include "giant/world/ground_recipe.h"
 #include "giant/world/people.h"
 #include "giant/world/scatter_graph.h"
@@ -120,7 +125,7 @@ bool contains_ignoring_case(const std::string& text, const std::string& needle) 
 
 EditorPanels::EditorPanels(ai::CommandRegistry& commands, EditorState& state, const LogHistory& log)
     : m_commands(commands), m_state(state), m_log(log), m_viewport(commands, state), m_scatter_graph(commands, state), m_timeline(commands, state), m_assets(commands, state), m_quick(commands, state),
-      m_profiler(commands, state) {
+      m_leaks(commands), m_profiler(commands, state) {
     // Every panel, in one list (editor_layout.h): a new one is one more line here (or an add_panel from
     // its own file), and it is in the Window menu, the layouts and list_panels/show_panel by itself.
     EditorLayout& layout = m_state.layout;
@@ -168,6 +173,8 @@ EditorPanels::EditorPanels(ai::CommandRegistry& commands, EditorState& state, co
     add(ProfilerPanel::k_name, "Debug", DockSlot::bottom,
         "The last 600 frames as bars split by what each was spent on, hitches caught, a frame's phases and GPU passes.",
         [this] { m_profiler.draw(); }, false);
+    add(LeakPanel::k_name, "Debug", DockSlot::bottom, "Memory made and never let go: snapshots of what is held, and what grew between them.",
+        [this] { m_leaks.draw(); }, false);
     // (Not every frame: whenever it is next looked at, the chat's box takes the keys only when asked.)
     layout.find(k_chat)->hidden = [this] { m_chat_focus = false; };
     layout.find(ScatterGraphPanel::k_name)->hidden = [this] { m_scatter_graph.hidden(); };
@@ -675,6 +682,25 @@ void EditorPanels::draw_menu_bar() {
             save();
         }
         ImGui::Separator();
+        if (ImGui::BeginMenu("Snapshots")) {
+            // (Each shows its answer in the Leak finder panel.)
+            const auto show = [this] { run("show_panel", {{"name", LeakPanel::k_name}, {"open", true}}); };
+            if (ImGui::IsWindowAppearing()) m_leaks.refresh();
+            if (ImGui::MenuItem("Take a snapshot")) {
+                m_leaks.take();
+                show();
+            }
+            item_help("Take a snapshot", "Notes everything the editor holds in memory now. To find a leak, take one, do something, take another.");
+            if (ImGui::MenuItem("Compare", nullptr, false, m_leaks.kept() >= 2)) {
+                m_leaks.compare();
+                show();
+            }
+            item_help("Compare", m_leaks.kept() >= 2 ? "What grew from the first snapshot to the last." : "Take two snapshots first.");
+            if (ImGui::MenuItem("Forget all", nullptr, false, m_leaks.kept() > 0)) m_leaks.clear();
+            item_help("Forget all", "Empties the list, to start on something else.");
+            ImGui::EndMenu();
+        }
+        ImGui::Separator();
         if (ImGui::MenuItem("Quit")) {
             run("quit_editor");
         }
@@ -718,6 +744,21 @@ void EditorPanels::draw_menu_bar() {
         item_help("Room round every button and row: easy to hit.");
         if (ImGui::MenuItem("Compact", nullptr, theme.density == Density::compact)) run("set_editor_theme", {{"density", "compact"}});
         item_help("Less padding, more rows on screen. The text stays the same size.");
+        ImGui::SeparatorText("In the viewport");
+        {
+            const NavLinkView& nav = m_state.nav_view;
+            if (ImGui::MenuItem("Walking links", nullptr, nav.links)) run("set_nav_view", {{"links", !nav.links}});
+            item_help("Walking links", "The jumps, drops and climbs people may take, drawn as arrows: yellow jumps, orange drops, blue "
+                                       "climbs, grey ones switched off. Not drawn while playing.");
+            ImGui::BeginDisabled(!nav.links);
+            float distance = nav.distance;
+            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6.0f);
+            if (ImGui::DragFloat("Shown within", &distance, 2.0f, 1.0f, NavLinkView::k_max_distance, "%.0f m", ImGuiSliderFlags_AlwaysClamp)) {
+                run("set_nav_view", {{"distance", distance}});
+            }
+            ImGui::EndDisabled();
+            item_help("Shown within", "How far from the camera walking links are drawn. They fade over the last third.");
+        }
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Window")) {
@@ -1069,8 +1110,34 @@ void EditorPanels::draw_toolbar() {
         }
         ImGui::SameLine(0.0f, tight);
         if (bar_button(icons::magnet, nullptr, "snap", tool.snap, "Snap",
-                       "Drag in even steps (the step is beside it). Holding Ctrl while dragging does the opposite: free when snapping, in steps when not.")) {
+                       "Place things exactly: moves and drops land on one world grid (the step beside it), pieces click flush with "
+                       "the walls, floors and roofs near them, turns land on whole steps. Holding Ctrl while dragging does the "
+                       "opposite. Right-click for the grid's settings.")) {
             run("set_viewport_tool", {{"snap", !tool.snap}});
+        }
+        if (ImGui::BeginPopupContextItem("snap settings")) {
+            if (ImGui::MenuItem("Snap to pieces", nullptr, tool.snap_pieces)) run("set_viewport_tool", {{"snap_pieces", !tool.snap_pieces}});
+            item_help("Snap to pieces", "A moved thing clicks flush with the faces of things near it, so modular pieces meet edge to edge.");
+            if (ImGui::MenuItem("Show grid", nullptr, tool.show_grid)) run("set_viewport_tool", {{"show_grid", !tool.show_grid}});
+            item_help("Show grid", "Draw the grid under what is moved or dropped while snapping.");
+            float reach = tool.snap_reach;
+            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6.0f);
+            if (ImGui::DragFloat("Reach", &reach, 0.01f, 0.01f, 10.0f, "%.2f m", ImGuiSliderFlags_AlwaysClamp)) {
+                run("set_viewport_tool", {{"snap_reach", reach}});
+            }
+            item_help("Reach", "How close a piece must come to another before it clicks flush with it.");
+            ImGui::SeparatorText("Lands on the grid");
+            constexpr GridAnchor k_anchors[] = {GridAnchor::automatic, GridAnchor::pivot, GridAnchor::corner};
+            constexpr const char* k_anchor_labels[] = {"Automatic", "Origin", "Box corner"};
+            for (usize i = 0; i < std::size(k_anchors); ++i) {
+                if (ImGui::RadioButton(k_anchor_labels[i], tool.grid_anchor == k_anchors[i])) {
+                    run("set_viewport_tool", {{"grid_anchor", to_string(k_anchors[i])}});
+                }
+            }
+            item_help("Lands on the grid", "Automatic: a piece's origin where it sits on a corner or edge of the piece (as modular kits "
+                                           "are made), else the piece's lowest corner. Origin: always its origin. Box corner: always its "
+                                           "lowest corner.");
+            ImGui::EndPopup();
         }
         ImGui::SameLine(0.0f, tight);
         {
@@ -1100,9 +1167,12 @@ void EditorPanels::draw_toolbar() {
         const bool simulating = m_state.physics != nullptr && m_state.physics->simulating();
         const char* play_label = playing ? "Stop" : "Play";
         const char* sim_label = simulating ? "Stop" : "Simulate";
+        const bool words = m_bar_words; // (dropped in a narrow window or at a large UI size: the icons and tips stay)
         // (Play and Stop one width, so the group stays put as it changes.)
-        const float play_w = std::max(bar_button_width(icons::play, "Play"), bar_button_width(icons::square, "Stop"));
-        const float sim_w = std::max(bar_button_width(icons::atom, "Simulate"), bar_button_width(icons::square, "Stop"));
+        const float play_words = std::max(bar_button_width(icons::play, "Play"), bar_button_width(icons::square, "Stop"));
+        const float sim_words = std::max(bar_button_width(icons::atom, "Simulate"), bar_button_width(icons::square, "Stop"));
+        const float play_w = words ? play_words : bar_button_width(icons::play, nullptr);
+        const float sim_w = words ? sim_words : bar_button_width(icons::atom, nullptr);
         float middle = 0.0f;
         if (m_state.play != nullptr) middle += play_w + tight;
         if (m_state.physics != nullptr) middle += sim_w + tight;
@@ -1110,10 +1180,18 @@ void EditorPanels::draw_toolbar() {
         // The right group: undo, redo, sound, save, then the layout.
         EditorLayout& layout = m_state.layout;
         const float combo = ImGui::CalcTextSize("World building").x + ImGui::GetFrameHeight() + style.FramePadding.x * 2.0f;
-        // (Undo, Redo | Mute, Save | the layout: what is drawn below, in order.)
-        const float right = ImGui::GetFrameHeight() * 4.0f + tight * 2.0f + bar_divider_width() * 2.0f + combo;
+        // (Undo, Redo | Photo, Mute, Save | the layout: what is drawn below, in order.)
+        const float right = ImGui::GetFrameHeight() * 5.0f + tight * 3.0f + bar_divider_width() * 2.0f + combo;
         const BarPlaces places = place_bar_groups(ImGui::GetWindowWidth() * 0.5f, ImGui::GetWindowContentRegionMax().x, left_end, middle,
                                                   right, style.ItemSpacing.x * 3.0f);
+
+        {
+            // Whether the words fit, told from what the groups take with them (so it does not flicker between the two).
+            float full = middle;
+            if (!words && m_state.play != nullptr) full += play_words - play_w;
+            if (!words && m_state.physics != nullptr) full += sim_words - sim_w;
+            m_bar_words = left_end + full + right + style.ItemSpacing.x * 6.0f <= ImGui::GetWindowContentRegionMax().x;
+        }
 
         ImGui::SameLine(places.middle);
         bool first = true;
@@ -1123,7 +1201,7 @@ void EditorPanels::draw_toolbar() {
         };
         if (m_state.play != nullptr) {
             next();
-            if (bar_button(playing ? icons::square : icons::play, play_label, "play", playing, playing ? "Stop playing" : "Play",
+            if (bar_button(playing ? icons::square : icons::play, words ? play_label : nullptr, "play", playing, playing ? "Stop playing" : "Play",
                            playing ? "Back to editing: the player is taken away, the camera put back." :
                                      "Walk the scene as the player, from where the camera is. Changes made in play are not kept.",
                            playing ? "Esc" : "", playing ? nullptr : &k_ok, play_w)) {
@@ -1132,7 +1210,7 @@ void EditorPanels::draw_toolbar() {
         }
         if (m_state.physics != nullptr) {
             next();
-            if (bar_button(simulating ? icons::square : icons::atom, sim_label, "simulate", simulating, simulating ? "Stop simulating" : "Simulate",
+            if (bar_button(simulating ? icons::square : icons::atom, words ? sim_label : nullptr, "simulate", simulating, simulating ? "Stop simulating" : "Simulate",
                            simulating ? "Things go back to where they were." : "Things fall and move, without a player. Stopping puts them back.",
                            {}, nullptr, sim_w)) {
                 run("simulate", {{"on", !simulating}});
@@ -1164,6 +1242,21 @@ void EditorPanels::draw_toolbar() {
         if (bar_button(icons::redo_2, nullptr, "redo", false, "Redo", "Do again what Undo took back.", "Ctrl+Y")) run("redo");
         ImGui::EndDisabled();
         bar_divider();
+        {
+            const bool photo = m_state.photo != nullptr && m_state.photo->on();
+            const std::string refused = photo || !playing ? std::string() : photo_mode_refusal(m_state);
+            ImGui::BeginDisabled(!photo && (!playing || !refused.empty()));
+            if (bar_button(icons::camera, nullptr, "photo", photo, "Photo mode",
+                           photo              ? "On: fly round and take pictures. Enter takes one, Esc leaves."
+                           : !playing         ? "Fly round a moment of the game and take its picture. Press Play first, then F9."
+                           : !refused.empty() ? "Not now: " + refused + "."
+                                              : "Stops the game to fly round the moment and take its picture. Enter takes one, Esc leaves.",
+                           "F9")) {
+                run("set_photo_mode", {{"on", !photo}});
+            }
+            ImGui::EndDisabled();
+        }
+        ImGui::SameLine(0.0f, tight);
         {
             // Lit while every sound is muted, so a muted editor is seen at a glance.
             const bool muted = layout.muted();
@@ -2453,11 +2546,12 @@ void EditorPanels::draw_properties() {
             }
             if (const world::Kit* kit = m_state.scene.find_kit(e->kit)) {
                 ImGui::TextDisabled("%zu pieces (their own materials)", kit->pieces.size());
+                if (!kit->other_cuts.empty()) ImGui::TextDisabled("Breaks in one of %zu ways", kit->other_cuts.size() + 1);
             }
         }
         if (e->shape == world::Shape::decal) {
             int mask = static_cast<int>(e->decal.shape);
-            const char* const masks[] = {"disc", "rectangle", "ring", "splat", "cracks"};
+            const char* const masks[] = {"disc", "rectangle", "ring", "splat", "cracks", "image"};
             if (ImGui::Combo("Stamp", &mask, masks, IM_ARRAYSIZE(masks))) {
                 set("decal", {{"shape", masks[mask]}});
             }
@@ -2533,6 +2627,31 @@ void EditorPanels::draw_properties() {
             if (ImGui::SliderFloat("Weight", &rope_weight, 0.01f, 50.0f, "%.2f kg/m", ImGuiSliderFlags_Logarithmic)) {
                 set("rope", {{"weight", std::clamp(rope_weight, 0.01f, 50.0f)}});
             }
+            for (const bool start : {true, false}) {
+                const world::RopeTie& tie = start ? e->rope.tie_start : e->rope.tie_end;
+                const char* const key = start ? "tie_start" : "tie_end";
+                ImGui::PushID(key);
+                const char* const which = start ? "First end" : "Other end";
+                if (!tie.tied()) {
+                    if (ImGui::Button("Tie to what it is at")) set("rope", {{key, ai::Json::object()}});
+                    ImGui::SameLine();
+                    ImGui::TextDisabled("%s: not tied", which);
+                } else {
+                    // (Hidden, or not followed yet: looked for in the scene.)
+                    world::EntityId to = m_state.ropes != nullptr ? m_state.ropes->tied_to(e->id)[start ? 0 : 1] : 0;
+                    if (to == 0) to = world::tied_to(m_state.scene, *e, tie);
+                    const world::Entity* thing = m_state.scene.find(to);
+                    if (ImGui::Button("Untie")) set("rope", {{key, nullptr}});
+                    ImGui::SameLine();
+                    if (thing == nullptr) ImGui::TextDisabled("%s: tied to a thing that is gone", which);
+                    else ImGui::Text("%s: tied to %s (%llu)", which, thing->name.c_str(), static_cast<unsigned long long>(to));
+                    float at[3] = {tie.at.x, tie.at.y, tie.at.z};
+                    if (thing != nullptr && ImGui::DragFloat3("Where on it", at, 0.01f, -world::k_max_rope_tie_at, world::k_max_rope_tie_at, "%.2f")) {
+                        set("rope", {{key, {{"at", {at[0], at[1], at[2]}}}}});
+                    }
+                }
+                ImGui::PopID();
+            }
         }
         if (e->shape == world::Shape::mesh || !e->mesh.empty()) {
             ImGui::TextWrapped("Mesh: %s", e->mesh.empty() ? "(none)" : e->mesh.c_str());
@@ -2602,7 +2721,8 @@ void EditorPanels::draw_properties() {
         if (ImGui::Checkbox("Visible", &visible)) {
             set("visible", visible);
         }
-        if (e->shape == world::Shape::cube || e->shape == world::Shape::plane || e->shape == world::Shape::mesh) {
+        if (e->shape == world::Shape::cube || e->shape == world::Shape::plane || e->shape == world::Shape::mesh ||
+            (e->shape == world::Shape::kit && !(e->mirror == world::Mirror{}))) { // (one made breakable)
             const world::Mirror& mirror = e->mirror;
             bool on = mirror.on;
             if (ImGui::Checkbox("Mirror", &on)) {
@@ -2719,7 +2839,7 @@ void EditorPanels::draw_properties() {
         }
         cards.end();
     }
-    if (cards.begin("Physics", icons::atom, {"Body", "Swings", "Hangs below", "Hinge", "Swing weight", "Swing limit"})) {
+    if (cards.begin("Physics", icons::atom, {"Body", "Collision", "Swings", "Hangs below", "Hinge", "Swing weight", "Swing limit"})) {
         {
             // How it collides: fixed, falls (while simulating), or not at all.
             const char* bodies[] = {"fixed", "dynamic", "none"};
@@ -2727,6 +2847,12 @@ void EditorPanels::draw_properties() {
             if (Cards::reset_dot(e->body != world::BodyKind::fixed, "Body")) set("body", "fixed");
             if (ImGui::Combo("Body", &body, bodies, IM_ARRAYSIZE(bodies))) {
                 set("body", std::string(bodies[body]));
+            }
+            if (e->shape == world::Shape::mesh && e->body != world::BodyKind::none) {
+                const char* ways[] = {"automatic", "exact", "hulls", "hull", "box"};
+                int way = static_cast<int>(e->collision);
+                if (Cards::reset_dot(e->collision != world::Collision::automatic, "Collision")) set("collision", "automatic");
+                if (ImGui::Combo("Collision", &way, ways, IM_ARRAYSIZE(ways))) set("collision", std::string(ways[way]));
             }
         }
         if (sim::can_swing(e->shape)) {
@@ -2919,7 +3045,10 @@ void EditorPanels::draw_properties() {
             if (card.shows && !card.shows(*e)) continue;
             ImGui::PushID(card.title.c_str());
             if (cards.begin(card.title, card.icon, std::span<const std::string>(card.settings), card.about)) {
+                // (Its controls are this thing's: one typed in or dragged as another is picked is let go, not carried over.)
+                ImGui::PushID(reinterpret_cast<const void*>(static_cast<std::uintptr_t>(picked)));
                 card.draw(*e, edit);
+                ImGui::PopID();
                 cards.end();
             }
             ImGui::PopID();
@@ -3187,6 +3316,7 @@ void EditorPanels::draw_weather() {
     }
     if (!w) {
         ImGui::TextDisabled("No weather: the flat sky colours above.");
+        if (!m_state.scene.weather_zones.empty()) draw_weather_zones(); // (theirs to see and take away)
         return;
     }
     const auto set = [this](const char* field, float value) {
@@ -3234,6 +3364,87 @@ void EditorPanels::draw_weather() {
     if (ImGui::Button("Clear weather")) {
         run("clear_weather");
     }
+    draw_weather_zones();
+}
+
+// Places with a weather of their own, each folded away until opened.
+void EditorPanels::draw_weather_zones() {
+    ImGui::SeparatorText("Weather zones");
+    const std::vector<world::WeatherZone>& zones = m_state.scene.weather_zones;
+    const bool there = m_state.saves != nullptr ? m_state.saves->weather_zones_on(m_state.scene) : !m_state.scene.weather_everywhere;
+    if (ImGui::RadioButton("Zones", there) && !there) run("use_weather_zones", {{"on", true}, {"over_seconds", 3.0}});
+    ImGui::SetItemTooltip("Places can have a weather of their own, seen from afar and walked into.");
+    ImGui::SameLine();
+    if (ImGui::RadioButton("Same weather everywhere", !there) && there) run("use_weather_zones", {{"on", false}, {"over_seconds", 3.0}});
+    ImGui::SetItemTooltip("The weather above is round you wherever you go. The zones below are kept, but not shown.");
+    ImGui::BeginDisabled(!there || zones.size() >= world::k_max_weather_zones);
+    if (ImGui::BeginCombo("Add here", "choose...")) {
+        for (const std::string_view preset : world::weather_preset_names()) {
+            if (!ImGui::Selectable(std::string(preset).c_str())) continue;
+            // (Named after its weather, numbered from the second.)
+            std::string name(preset);
+            for (usize n = 2; std::any_of(zones.begin(), zones.end(), [&](const world::WeatherZone& z) { return z.name == name; }); ++n) {
+                name = std::string(preset) + " " + std::to_string(n);
+            }
+            run("set_weather_zone", {{"name", name}, {"preset", std::string(preset)}, {"over_seconds", 5.0}});
+        }
+        ImGui::EndCombo();
+    }
+    ImGui::EndDisabled();
+    ImGui::SetItemTooltip("A place round the view with this weather, inside the scene's own.");
+    std::string remove;
+    for (usize i = 0; i < zones.size(); ++i) {
+        const world::WeatherZone z = zones[i]; // (a copy: a command below may change the list)
+        float here = 0.0f;
+        if (m_state.weather != nullptr) {
+            for (const WeatherState::Zone& shown : m_state.weather->zones()) {
+                if (shown.zone.name == z.name) here = shown.here;
+            }
+        }
+        ImGui::PushID(static_cast<int>(i));
+        const std::string title = z.name + (here > 0.0f ? "  (you are in it)" : "") + "###zone";
+        if (ImGui::TreeNode(title.c_str())) {
+            const auto set = [&](const char* field, ai::Json value) {
+                ai::Json args{{"name", z.name}, {field, std::move(value)}};
+                // (A change under way goes on over what is left of it, as the scene's weather's does.)
+                if (const double left = m_state.weather != nullptr ? m_state.weather->zone_remaining(z.name) : 0.0; left > 0.0) {
+                    args["over_seconds"] = left;
+                }
+                run("set_weather_zone", args, edit_group());
+            };
+            const auto slider = [&](const char* label, const char* field, float value, float lo, float hi, const char* format = "%.2f",
+                                    ImGuiSliderFlags flags = 0) {
+                if (ImGui::SliderFloat(label, &value, lo, hi, format, flags)) set(field, std::clamp(value, lo, hi));
+            };
+            bool on = z.enabled;
+            if (ImGui::Checkbox("On", &on)) set("enabled", on);
+            ImGui::SameLine();
+            if (ImGui::Button("Move here")) {
+                run("set_weather_zone", {{"name", z.name}, {"x", m_state.camera.position.x}, {"z", m_state.camera.position.z}});
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Remove")) remove = z.name;
+            slider("Radius", "radius", z.radius, world::k_least_zone_radius, world::k_most_zone_radius, "%.0f m", ImGuiSliderFlags_Logarithmic);
+            slider("Edge", "edge", z.edge, 1.0f, z.radius, "%.0f m", ImGuiSliderFlags_Logarithmic);
+            slider("Strength", "strength", z.strength, 0.0f, 1.0f);
+            const world::LocalWeather& w = z.weather;
+            slider("Cloud cover", "cloud_cover", w.cloud_cover, 0.0f, 1.0f);
+            slider("Cloud density", "cloud_density", w.cloud_density, 0.0f, 1.0f);
+            slider("Wind direction", "wind_direction_degrees", w.wind_direction_degrees, -360.0f, 360.0f, "%.0f deg");
+            slider("Wind speed", "wind_speed", w.wind_speed, 0.0f, 200.0f, "%.1f m/s", ImGuiSliderFlags_Logarithmic);
+            slider("Fog", "fog_density", w.fog_density, 0.0f, 1.0f);
+            slider("Fog height", "fog_height", w.fog_height, 1.0f, 10000.0f, "%.0f m", ImGuiSliderFlags_Logarithmic);
+            slider("Haze", "haze", w.haze, 0.0f, 10.0f);
+            slider("Rain / snow", "precipitation", w.precipitation, 0.0f, 1.0f);
+            slider("Temperature", "temperature", w.temperature, -50.0f, 50.0f, "%.0f C");
+            slider("Ground wet", "wetness", w.wetness, 0.0f, 1.0f);
+            slider("Snow lying", "snow_cover", w.snow_cover, 0.0f, 1.0f);
+            slider("Ice", "ice", w.ice, 0.0f, 1.0f);
+            ImGui::TreePop();
+        }
+        ImGui::PopID();
+    }
+    if (!remove.empty()) run("remove_weather_zone", {{"name", remove}});
 }
 
 void EditorPanels::draw_clock() {
@@ -3797,6 +4008,22 @@ void EditorPanels::draw_engine(const FrameInfo& frame) {
         ImGui::Text("UI draw calls: %u", frame.ui_draw_calls);
         ImGui::Text("Window: %u x %u pixels", m_state.window->pixel_width(),
                     m_state.window->pixel_height());
+        if (const MeshCollision* shapes = m_state.physics != nullptr ? m_state.physics->mesh_shapes() : nullptr; shapes != nullptr) {
+            const MeshCollision::Stats s = shapes->stats();
+            ImGui::SeparatorText("Solid models");
+            ImGui::Text("Models: %u, solid shapes ready: %u", s.meshes, s.shapes);
+            item_help("Solid models", "Models people and things bump into, stand on and are hit by, in the shape they are drawn. "
+                                    "Each is worked out once, beside the game.");
+            if (s.waiting > 0) {
+                ImGui::TextColored(to_imvec(k_warn), "Still being made solid: %u", s.waiting);
+                item_help("Still being made solid", "Things on it wait until it is ready, so nothing falls through.");
+            }
+            if (s.failed > 0) {
+                ImGui::TextColored(to_imvec(k_warn), "Could not be made solid: %u", s.failed);
+                item_help("Could not be made solid", "Their triangles are all slivers with no surface.");
+            }
+            ImGui::Text("Triangles in them: %llu", static_cast<unsigned long long>(s.triangles));
+        }
         ImGui::SeparatorText("Geometry");
         const render::RenderSettings& r = m_state.render_settings;
         int view = static_cast<int>(r.debug_view);

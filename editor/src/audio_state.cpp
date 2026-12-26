@@ -86,13 +86,13 @@ LipFound find_or_bake_lips(const std::string& sound_path, const std::filesystem:
     std::vector<u8> bytes;
     {
         std::error_code ec;
-        const auto size = std::filesystem::file_size(std::filesystem::path(sound_path), ec);
+        const auto size = std::filesystem::file_size(path_from_utf8(sound_path), ec);
         if (ec) return {};
         if (size > k_most_wav_bytes) {
             log_warning("audio", "lip sync not worked out: over 256 MB (" + std::to_string(size / (1024u * 1024u)) + " MB)");
             return {};
         }
-        std::ifstream in(std::filesystem::path(sound_path), std::ios::binary);
+        std::ifstream in(path_from_utf8(sound_path), std::ios::binary);
         if (!in) return {};
         bytes.resize(static_cast<usize>(size));
         in.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
@@ -104,10 +104,10 @@ LipFound find_or_bake_lips(const std::string& sound_path, const std::filesystem:
     std::string prefix;
     if (!cache.empty()) {
         std::error_code ec;
-        std::filesystem::path whole = std::filesystem::weakly_canonical(std::filesystem::path(sound_path), ec);
+        std::filesystem::path whole = std::filesystem::weakly_canonical(path_from_utf8(sound_path), ec);
         if (ec || whole.empty()) {
             ec.clear();
-            whole = std::filesystem::absolute(std::filesystem::path(sound_path), ec);
+            whole = std::filesystem::absolute(path_from_utf8(sound_path), ec);
         }
         if (!ec) {
             // (UTF-8: a path the ANSI code page cannot hold does not throw on Windows.)
@@ -710,6 +710,7 @@ AudioState::AudioState(std::filesystem::path lip_cache)
     m_names["sea"] = m_mixer.add_sound(audio::synth_lapping(11));
     m_names["river"] = m_mixer.add_sound(audio::synth_river());
     m_names["underwater"] = m_mixer.add_sound(audio::synth_underwater());
+    m_names["fire"] = m_mixer.add_sound(audio::synth_fire()); // (set_fire)
     // The weather's, the same way (set_weather).
     m_names["rain"] = m_mixer.add_sound(audio::synth_rain());
     m_names["rain_roof"] = m_mixer.add_sound(audio::synth_rain_roof());
@@ -718,6 +719,14 @@ AudioState::AudioState(std::filesystem::path lip_cache)
     // Things going into it (splash).
     m_names["splash"] = m_mixer.add_sound(audio::synth_splash());
     m_names["plop"] = m_mixer.add_sound(audio::synth_plop());
+    // What breaks (breaking).
+    m_names["crumble"] = m_mixer.add_sound(audio::synth_crumble());
+    m_names["snap"] = m_mixer.add_sound(audio::synth_snap());
+    m_names["shatter"] = m_mixer.add_sound(audio::synth_shatter());
+    m_names["clang"] = m_mixer.add_sound(audio::synth_clang());
+    m_names["thud"] = m_mixer.add_sound(audio::synth_thud());
+    m_names["creak"] = m_mixer.add_sound(audio::synth_creak());
+    m_names["explosion"] = m_mixer.add_sound(audio::synth_explosion());
     m_scratch.resize(static_cast<usize>(audio::k_sample_rate / 4) * 2);
 }
 
@@ -761,7 +770,7 @@ std::string AudioState::load(const std::string& name, const std::string& path, b
     m_names[name] = id;
     m_paths[name] = path;
     // Its lip sync beside it, if any (a bad one is said, and the sound still loads).
-    if (auto sync = read_lipsync(audio::lipsync_path_for(path), true)) {
+    if (auto sync = read_lipsync(path_from_utf8(audio::lipsync_path_for(path)), true)) {
         m_lipsync[id] = std::move(sync);
     } else if (auto_lips && seconds <= k_auto_lips_seconds) {
         // Else its own, on the worker (the WAV read again there: nothing copied here).
@@ -866,6 +875,9 @@ void AudioState::update(const EditorCamera& camera, double seconds) {
     m_up = {0.0f, 1.0f, 0.0f};
     m_mixer.set_listener(m_right, m_up);
     if (seconds > 0.0) m_impacts_this_frame = m_shots_this_frame = m_splashes_this_frame = m_footfalls_this_frame = 0; // a frame on (commands pass 0)
+    if (seconds > 0.0) {
+        std::erase_if(m_breaking, [seconds](Breaking& b) { return !((b.left -= seconds) > 0.0); });
+    }
     if (m_output != nullptr) return;
     // No speakers: the mix moves on with the frames (and is dropped).
     const double s = std::isfinite(seconds) ? std::clamp(seconds, 0.0, 0.25) : 0.0;
@@ -991,6 +1003,42 @@ bool AudioState::footfall(const world::Scene& scene, const PhysicsState* physics
     m_last_footfall_rate = p.rate;
     m_last_footfall_heard = std::min(loudest, most);
     send(std::move(p));
+    return true;
+}
+
+bool AudioState::breaking(const world::Scene& scene, const PhysicsState* physics, audio::SoundId sound, const DVec3& at, float loudness,
+                          float rate, float most) {
+    if (!std::isfinite(loudness) || !(loudness > 0.0f) || !std::isfinite(rate) || !(most > 0.0f)) return false;
+    const DVec3 to = at - m_listener;
+    const double far_off = std::sqrt(dot(to, to));
+    if (!std::isfinite(far_off) || static_cast<double>(loudness) < static_cast<double>(k_unheard) * std::max(far_off, 1.0)) return false;
+    // A town coming down leaves voices for speech, steps and music: k_most_breaking at once, and a few
+    // more only of what drowns the quietest of them.
+    const audio::Sound* made = m_mixer.sound(sound);
+    if (made == nullptr) return false;
+    const float here = loudness / static_cast<float>(std::max(far_off, 1.0));
+    if (m_breaking.size() >= k_most_breaking) {
+        const auto quietest = std::min_element(m_breaking.begin(), m_breaking.end(), [](const Breaking& x, const Breaking& y) { return x.heard < y.heard; });
+        if (m_breaking.size() >= k_most_breaking + k_loud_breaking || here < 2.0f * quietest->heard) return false;
+    }
+    audio::EchoSettings s;
+    s.rays = 16; // as a knock: few echoes, near, no bending
+    s.max_distance = 300.0;
+    s.diffract = false;
+    audio::Play p = audio::to_play(sound, trace_only(scene, physics, at, s), loudness);
+    float loudest = 0.0f;
+    for (const audio::Tap& t : p.taps) loudest = std::max(loudest, t.gain);
+    if (loudest > most) {
+        const float scale = most / loudest;
+        for (audio::Tap& t : p.taps) t.gain *= scale;
+        p.reverb_send *= scale;
+    }
+    p.rate = std::clamp(rate, audio::k_min_rate, audio::k_max_rate);
+    double last = 0.0;
+    for (const audio::Tap& t : p.taps) last = std::max(last, t.delay);
+    m_breaking.push_back({last + made->seconds() / static_cast<double>(p.rate), here});
+    send(std::move(p));
+    ++m_breaks;
     return true;
 }
 
@@ -1263,6 +1311,19 @@ void AudioState::set_weather(const world::Weather* shown, const world::Ground& g
         slots[2].spread = 0.8f;
     }
     m_mixer.set_ambience(k_weather_slot, slots); // (one lock for the three)
+}
+
+void AudioState::set_fire(float gain, const Vec3& direction, float spread) {
+    if (gain <= 0.0f && !m_fire_heard) return;
+    m_fire_heard = gain > 0.0f;
+    audio::Ambience a;
+    const std::optional<audio::SoundId> id = find("fire");
+    a.sound = id ? *id : audio::k_no_sound;
+    a.gain = std::clamp(gain, 0.0f, 1.0f) * (m_water_heard.under ? 0.1f : 1.0f);
+    a.direction = direction;
+    a.spread = std::clamp(spread, 0.0f, 1.0f);
+    a.lowpass = 12000.0f / std::max(m_air, 1.0f);
+    m_mixer.set_ambience(k_fire_slot, std::span<const audio::Ambience>(&a, 1));
 }
 
 float AudioState::shot_loudness(float mass, float speed) {

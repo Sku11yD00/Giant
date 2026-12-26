@@ -5,7 +5,8 @@
 // runs one where it stands (EntityEffect), and the editor spawns them.
 //
 // A built-in library (smoke, fire (with its glow), sparks, dust_kick, spray, surf_spray, mist, splash, embers,
-// debris_chips, splinters, leaves, rain_splash, grit) is always there, a look and an effect of each name; a
+// debris_chips, splinters, brick_chips,
+// plaster_chips, glass_shards, break_dust, brick_dust, plaster_dust, explosion, blast_smoke, leaves, rain_splash, grit) is always there, a look and an effect of each name; a
 // scene's own of the same name stands in for the built-in one.
 #pragma once
 
@@ -20,11 +21,11 @@
 
 namespace giant::world {
 
-// Puffs are soft round blots (smoke, dust, spray, fire); streaks stretch
+// Puffs are soft round blots (smoke, dust, spray); streaks stretch
 // along their motion (sparks, chips); wisps are puffs torn to shreds, each
 // its own way (a veil of spray: a row of round blots reads as a row of
-// round blots).
-enum class ParticleForm : u8 { puff, streak, wisp };
+// round blots); flames are licking tongues, tall along their motion (fire).
+enum class ParticleForm : u8 { puff, streak, wisp, flame, fireball };
 const char* to_string(ParticleForm form);
 std::optional<ParticleForm> particle_form_from_string(std::string_view name);
 
