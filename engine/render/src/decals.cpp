@@ -35,7 +35,7 @@ gpu::Decal to_gpu(const Decal& d, const DVec3& camera, const DecalTexture& textu
     out.softness = std::clamp(d.softness, 0.0f, 1.0f);
     // (A shape past the last known: cracks, as before wet was added.)
     const u32 shape = static_cast<u32>(d.shape);
-    out.shape = shape <= static_cast<u32>(DecalShape::web) ? shape : static_cast<u32>(DecalShape::cracks);
+    out.shape = shape <= static_cast<u32>(DecalShape::fracture) ? shape : static_cast<u32>(DecalShape::cracks);
     // An image's maps (and with no height map, no hole).
     for (u32& m : out.maps) m = rhi::k_no_descriptor;
     out.height_surface = std::clamp(d.height_surface, 0.01f, 1.0f);

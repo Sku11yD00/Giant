@@ -61,5 +61,5 @@ GIANT_TEST("break events: bad numbers are left out, a flood is held to the most,
     std::printf("  100,000 seams in %.1f ms: %zu told, %.0f m2 of them, %llu lost\n", ms, told.events().size(), area,
                 static_cast<unsigned long long>(told.lost()));
     GIANT_CHECK(told.events().size() == BreakEvents::k_most);
-    GIANT_CHECK(area == 100000.0 && told.lost() == 0 && ms < 200.0);
+    GIANT_CHECK(area == 100000.0 && told.lost() == 0 && (!giant::test::k_timed || ms < 200.0));
 }

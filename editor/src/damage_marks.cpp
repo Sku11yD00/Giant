@@ -419,7 +419,8 @@ void DamageMarks::decals(const world::Scene& scene, const sim::ScenePhysics& bod
             d.metallic = 0.0f;
             switch (m.kind) {
             case Kind::cracks: {
-                d.shape = render::DecalShape::cracks;
+                d.shape = render::DecalShape::fracture;
+                d.softness = 0.08f;
                 d.size = {m.size, thick, m.size};
                 d.base_color = m.color * 0.12f;
                 d.opacity = 0.9f;
@@ -427,10 +428,10 @@ void DamageMarks::decals(const world::Scene& scene, const sim::ScenePhysics& bod
                 out.push_back(d);
                 // The hollow the blow chipped, in the middle of them.
                 d.shape = render::DecalShape::splat;
-                d.size = {0.4f * m.size, thick, 0.4f * m.size};
+                d.size = {0.28f * m.size, thick, 0.28f * m.size};
                 d.base_color = m.color;
                 d.opacity = 1.0f;
-                d.softness = 0.35f;
+                d.softness = 0.25f;
                 d.depth = std::max(m.depth, 0.01f);
                 break;
             }

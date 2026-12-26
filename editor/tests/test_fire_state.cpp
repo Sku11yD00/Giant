@@ -11,8 +11,11 @@
 #include "giant_test.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
+#include <utility>
+#include <vector>
 
 using namespace giant;
 using namespace giant::editor;
@@ -31,6 +34,8 @@ struct Fixture {
     FireState fire;
     EditorState state;
     double worst = 0.0; // ms of the fire's own, the longest frame
+    int frame = 0;
+    std::vector<std::pair<int, render::ParticleBurst>>* drawn = nullptr; // (every burst by its frame, if asked for)
     float rain = 0.0f;
     Vec3 wind{};
     Fixture() {
@@ -96,7 +101,10 @@ struct Fixture {
             worst = std::max(worst, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count());
             smoke.update(state, dt, wind);
             breaking.update(state, dt);
-            (void)effects.take();
+            for (const render::ParticleBurst& b : effects.take()) {
+                if (drawn != nullptr) drawn->push_back({frame, b});
+            }
+            ++frame;
         }
     }
     // Its pieces that came at least half a metre down from where they were built.
@@ -443,5 +451,52 @@ GIANT_TEST("fire: thirty houses alight at once keep to how many may burn, what i
     f.worst = 0.0;
     f.frames(300);
     std::printf("  %zu burning: the fire's own %.2f ms at worst\n", f.fire.burning(), f.worst);
-    GIANT_CHECK(f.fire.burning() <= FireState::k_most_burning && f.effects.stats().smoke_cut == 0 && f.effects.lights().size() <= FireState::k_most_lights && f.worst < 60.0);
+    GIANT_CHECK(f.fire.burning() <= FireState::k_most_burning && f.effects.stats().smoke_cut == 0 && f.effects.lights().size() <= FireState::k_most_lights && (!giant::test::k_timed || f.worst < 60.0));
+}
+
+GIANT_TEST("fire: a wall burns in tongues with dark between them that wander, and a crate alight beside a great fire is never dark") {
+    Fixture f;
+    const world::EntityId house = f.house(world::Surface::wood, 3);
+    for (int i = 0; i < 12; ++i) (void)f.house(world::Surface::wood, 3, {-50.0 + 20.0 * (i % 6), 0.0, -30.0 - 20.0 * (i / 6)});
+    world::Entity crate;
+    crate.shape = world::Shape::cube;
+    crate.transform.position = {9.0, 0.5, 8.0};
+    crate.material.surface = world::Surface::wood;
+    (void)f.state.scene.add(crate);
+    (void)f.ok("simulate", {{"on", true}});
+    f.frames(5);
+    (void)f.ok("ignite", {{"position", {0, 5, 0}}, {"radius", 100}});
+    f.frames(30);
+    std::vector<std::pair<int, render::ParticleBurst>> drawn;
+    f.drawn = &drawn;
+    const int from = f.frame;
+    f.frames(180);
+    // The crate's flames: how many frames at most without one born.
+    int last = from, longest = 0;
+    usize on_crate = 0;
+    // The front of the house (z = 3.1), 1 m by 1 m, in the first half second and the last.
+    std::array<std::array<int, 6 * 9>, 2> wall{};
+    for (const auto& [frame, b] : drawn) {
+        const DVec3 at = b.position;
+        if (std::fabs(at.x - 9.0) < 1.2 && std::fabs(at.z - 8.0) < 1.2) {
+            longest = std::max(longest, frame - last);
+            last = frame;
+            ++on_crate;
+        }
+        const int half = frame < from + 30 ? 0 : frame >= from + 150 ? 1 : 2;
+        if (half < 2 && at.z > 3.0 && at.z < 3.8 && std::fabs(at.x) < 3.0 && at.y > 0.0 && at.y < 9.0) {
+            ++wall[static_cast<usize>(half)][static_cast<usize>(at.y) * 6 + static_cast<usize>(at.x + 3.0)];
+        }
+    }
+    int moved = 0;
+    for (std::array<int, 54>& w : wall) {
+        std::array<int, 54> sorted = w;
+        std::sort(sorted.begin(), sorted.end());
+        std::printf("  a square metre of wall: %d flames in the darkest quarter's best, %d in the brightest's least\n", sorted[13], sorted[40]);
+        GIANT_CHECK(sorted[40] >= 2 && sorted[40] >= 2 * sorted[13]);
+    }
+    for (usize i = 0; i < 54; ++i) moved += std::abs(wall[0][i] - wall[1][i]) > std::max(wall[0][i], wall[1][i]) / 2 ? 1 : 0;
+    std::printf("  crate: %zu flames, %d frames at most without; %d of 54 changed\n", on_crate, longest, moved);
+    GIANT_CHECK(on_crate > 20 && longest < 45 && moved > 10);
+    GIANT_CHECK(f.fire.burning() > 300 && f.state.scene.find(house) != nullptr);
 }

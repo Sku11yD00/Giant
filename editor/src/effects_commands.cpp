@@ -76,11 +76,11 @@ Json look_properties() {
         {"friction", number(0, 1, "The share of its speed along a surface it loses as it bounces (default 0.3).")},
         {"bounces", {{"type", "integer"}, {"minimum", 1}, {"maximum", world::k_max_look_bounces},
                      {"description", "Times it bounces before it rests where it lands (1 to 4, default 2)."}}},
-        {"form", {{"enum", {"puff", "streak", "wisp", "flame"}},
+        {"form", {{"enum", {"puff", "streak", "wisp", "flame", "fireball"}},
                   {"description", "puff: a soft round blot (smoke, dust, spray; the default); streak: "
                                   "stretched along its motion (sparks, chips); wisp: a puff torn to shreds, each its "
                                   "own way (a veil of spray); flame: a licking tongue, tall along its motion, that keeps its "
-                                  "colour however bright it is (fire)."}}},
+                                  "colour however bright it is (fire); fireball: a thick billow of burning gas, dark smoke once it cools (an explosion)."}}},
         {"lit", {{"type", "boolean"}, {"description", "Lit by sun, sky and lamps (default true; false: its "
                                                       "emissive only, for fire and sparks)."}}},
         {"soft", number(0, size, "Metres over which it fades into what it meets (default 0.3).")},
@@ -404,7 +404,7 @@ void register_effects_commands(ai::CommandRegistry& registry, EditorState& state
     add(registry,
         {"set_particle_look",
          std::string("Makes or changes a particle look (by name): how particles of it look and move (life, size, "
-                     "colour, opacity, emissive glow; gravity, buoyancy, drag and the wind; puff, streak, wisp or flame). Only "
+                     "colour, opacity, emissive glow; gravity, buoyancy, drag and the wind; puff, streak, wisp, flame or fireball). Only "
                      "the fields given change; a new look starts from the built-in look of its name if there is "
                      "one (") + k_built_ins + "), else from the defaults, and stands in for the built-in one. "
                      "new_name renames it (effects naming the old name are renamed with it; a look not yet the scene's is "

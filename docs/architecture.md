@@ -909,7 +909,11 @@ an offline cooker can use it without a device.
   above; a splat's rim phase is taken once per decal. A `dent` is such a
   hole that keeps the surface's own colour and finish (metal pushed in); a
   `web` is glass cracked round where it was struck: 17 kinked spokes and
-  straight pieces of three broken rings, all from its seed.
+  straight pieces of three broken rings, all from its seed. A `fracture` is
+  what a blow leaves in brick, concrete and plaster: seven cracks that wander
+  and taper outward, each forking once. On see-through glass a decal covers
+  what is behind it by as much as it shows (`g_glass_covered`): a crack is seen
+  against the sky as against a wall.
 - **Local lights (lights part L2a, `src/lights.h`, `shaders/lights.slang`).**
   `FrameInput::lights` takes lamps: points, and spots shining down a cone
   (inner and outer half angles, a smooth edge between). Light at distance
@@ -4554,7 +4558,9 @@ crater, and 4 go off a frame at most. What lies loose near is thrown
 A charge whose piece came apart stays on the bit under it, or falls to what is below. A wall in the way does not stop a blast
 yet, and it does not hurt or push the player.
 
-What falls still joined is one body of at most `k_most_chunk` pieces; a
+What falls still joined is one body of at most `k_most_chunk` pieces (more are
+parted level between storeys, then across, along the plane the fewest pieces
+reach over: a tower of small pieces comes down storey on storey); a
 hard landing breaks off the pieces nearest the blow (a quarter at most at
 once, `breaks_per_step` bodies a step), and goes on breaking from its foot
 up until the blow is spent (`Chunk::unspent`), what comes off thrown out from
@@ -8424,9 +8430,11 @@ of a bad style, it is not drawn. Then a quad for each (a puff facing the
 camera with a lumpy edge its seed picks; a streak stretched along its
 motion as seen, a sixtieth of a second long; a flame a tongue twice as tall
 as wide standing on where it is, eaten into by noise it leaves behind as it
-rises, yellow where thick and deep orange at its rim, its own light, not the
-air's before it, held to 2.4 as exposed so that a fire at night does not turn
-white, the hottest of what overlaps counting the most) is drawn at half resolution
+rises; a ball of fire a thick billow glowing out of its folds, dark over its
+rims, smoke once it cools. Both glow by `fire_glow`: deep orange at the rim,
+orange, then a yellow core going white, their own light, not the air's before
+it, held to 1.9 as exposed so that a fire at night does not turn white, the
+hottest of what overlaps counting the most) is drawn at half resolution
 into weighted blended transparency's two sums (McGuire and Bavoil 2013;
 no sorting, so nothing pops as the order changes), each pixel testing the
 scene's depth itself (no depth target), fading over its style's `soft`

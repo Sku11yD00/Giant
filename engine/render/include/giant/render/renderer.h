@@ -662,6 +662,7 @@ enum class DecalShape : u32 {
     // finish kept (the decal's are left out).
     dent,
     web, // glass cracked round where it was struck (seeded): spokes and broken rings
+    fracture, // stone, brick, plaster cracked by a blow (seeded): cracks wandering out from it, forking and thinning
 };
 
 // A box that stamps a material onto whatever surfaces lie inside it, seen
@@ -894,6 +895,7 @@ enum class ParticleShape : u32 {
     streak, // stretched along its motion (sparks, rain splashes, chips)
     wisp,   // a puff torn to shreds, each its own way (a veil of spray)
     flame,  // a licking tongue, tall along its motion, never shown so bright that it turns white
+    fireball, // a thick billow of burning gas: glowing out of its folds, darker as it cools until it is smoke
 };
 
 // What a particle does where it meets the world (FrameInput::particle_world): goes through

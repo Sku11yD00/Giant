@@ -289,8 +289,11 @@ constexpr u64 k_push_again = 15;
 constexpr usize k_most_straining = 16;
 // Of the most overloaded bond, how near another gives with it.
 constexpr float k_give_together = 0.7f;
-// Pieces falling still joined as one body, at most.
-constexpr usize k_most_chunk = 256;
+// Pieces falling still joined as one body, at most: enough for storeys of a building of small pieces (at 256
+// a tower snapped together from finely cut walls burst apart in the air).
+constexpr usize k_most_chunk = 1024;
+// More are parted level while they stand taller than this (m: a storey and a bit).
+constexpr float k_storey = 4.5f;
 // How a chunk that lands harder than it can take goes on breaking: a share at a time, so many steps
 // between, what comes off thrown out from under it this fast (m/s: what stood on it falls on, and
 // lands again). So few still joined stay so: slabs lie in the heap, not only single pieces.
@@ -2494,7 +2497,7 @@ usize ScenePhysics::loosen(world::EntityId id, Tracked& t, const std::vector<std
                 std::vector<u32> with;
                 std::merge(fell.begin(), fell.end(), posts.begin(), posts.end(), std::back_inserter(with));
                 std::vector<u32> bent;
-                for (const std::vector<u32>& g : joined(b, with)) {
+                for (const std::vector<u32>& g : joined(b, with, down * -1.0f)) {
                     float all = 0.0f, own = 0.0f;
                     for (const u32 j : g) {
                         all += mass_of(*kit, b, j);
@@ -2522,7 +2525,7 @@ usize ScenePhysics::loosen(world::EntityId id, Tracked& t, const std::vector<std
             return false;
         };
         const bool tears = kit->bend > 0.0f && m_physics.hinges() < m_settings.max_bends;
-        for (std::vector<u32>& g : joined(b, fell)) {
+        for (std::vector<u32>& g : joined(b, fell, down * -1.0f)) {
             if (g.size() < 2) continue;
             if (!tears || g.size() < k_big_tear) {
                 chunks.push_back(std::move(g));
@@ -2536,7 +2539,7 @@ usize ScenePhysics::loosen(world::EntityId id, Tracked& t, const std::vector<std
                 chunks.push_back(std::move(g));
                 continue;
             }
-            for (std::vector<u32>& part : joined(b, rest)) {
+            for (std::vector<u32>& part : joined(b, rest, down * -1.0f)) {
                 if (part.size() > 1) chunks.push_back(std::move(part));
             }
         }
@@ -4063,11 +4066,11 @@ usize ScenePhysics::retire_still(usize want, BodyId but) {
                 p.rests = true;
                 ++m_rubble;
                 if (of->second.chunk == nullptr) return;
-                for (PiecePose& q : m_piece_poses[of->second.entity]) {
-                    if (q.piece != i) continue;
-                    q.still = PiecePose::k_still;
-                    q.creeping = 0;
-                }
+                std::vector<PiecePose>& poses = m_piece_poses[of->second.entity];
+                const auto q = std::lower_bound(poses.begin(), poses.end(), i, [](const PiecePose& x, u32 piece) { return x.piece < piece; });
+                if (q == poses.end() || q->piece != i) return;
+                q->still = PiecePose::k_still;
+                q->creeping = 0;
             };
             if (of->second.chunk != nullptr) {
                 for (const u32 i : of->second.chunk->pieces) lay(i);
@@ -5108,8 +5111,9 @@ void ScenePhysics::crumble() {
             }
         }
         foot.times = k_break_times * static_cast<float>(breaks);
+        const usize made_again = of->second.chunk->pieces.size() / 16; // (what stays joined is put together anew: that costs too)
         const usize made = break_loose(std::span<const Landing>(&foot, 1), true);
-        left -= std::min<u32>(left, static_cast<u32>(made));
+        left -= std::min<u32>(left, static_cast<u32>(made + (made > 0 ? made_again : 0)));
         if (made == 0) waiting.push_back(body); // (no room for its bodies yet)
     }
     m_crumbling.insert(m_crumbling.end(), waiting.begin(), waiting.end());
@@ -5465,24 +5469,84 @@ std::shared_ptr<ScenePhysics::Chunk> ScenePhysics::chunk_of(const world::Kit& ki
     return chunk;
 }
 
-std::vector<std::vector<u32>> ScenePhysics::joined(const Broken& b, std::span<const u32> pieces) const {
+std::vector<std::vector<u32>> ScenePhysics::joined(const Broken& b, std::span<const u32> pieces, const Vec3& up) const {
     std::vector<std::vector<u32>> out;
     std::vector<u8> in(b.pieces.size(), 0);
-    for (const u32 i : pieces) in[i] = 1;
-    for (const u32 seed : pieces) {
-        if (in[seed] != 1) continue;
-        std::vector<u32>& group = out.emplace_back();
-        group.push_back(seed);
-        in[seed] = 2;
-        for (usize at = 0; at < group.size() && group.size() < k_most_chunk; ++at) {
-            for (const auto& [j, bond] : b.pieces[group[at]].touching) {
-                if (in[j] != 1 || b.gave(bond) || group.size() >= k_most_chunk) continue;
-                in[j] = 2;
-                group.push_back(j);
+    // The pieces joined to one another out of `all`.
+    const auto part = [&](std::span<const u32> all, std::vector<std::vector<u32>>& to) {
+        for (const u32 i : all) in[i] = 1;
+        for (const u32 seed : all) {
+            if (in[seed] != 1) continue;
+            std::vector<u32>& group = to.emplace_back();
+            group.push_back(seed);
+            in[seed] = 0;
+            for (usize at = 0; at < group.size(); ++at) {
+                for (const auto& [j, bond] : b.pieces[group[at]].touching) {
+                    if (in[j] != 1 || b.gave(bond)) continue;
+                    in[j] = 0;
+                    group.push_back(j);
+                }
+            }
+            std::sort(group.begin(), group.end());
+        }
+    };
+    std::vector<std::vector<u32>> left;
+    part(pieces, left);
+    // Too many for one body: parted where a building parts, level between two storeys while it is taller than
+    // one, else across its longer side, along the plane near its middle that the fewest pieces reach over.
+    const Vec3 side = normalize_or_zero(std::fabs(up.x) < 0.9f ? cross(up, Vec3{1.0f, 0.0f, 0.0f}) : cross(up, Vec3{0.0f, 0.0f, 1.0f}));
+    const std::array<Vec3, 3> axes{up, side, cross(up, side)};
+    const auto span_of = [&](u32 i, const Vec3& axis) {
+        const Vec3 half = (b.pieces[i].hi - b.pieces[i].lo) * 0.5f;
+        const float middle = dot((b.pieces[i].lo + b.pieces[i].hi) * 0.5f, axis);
+        const float reach = std::fabs(axis.x) * half.x + std::fabs(axis.y) * half.y + std::fabs(axis.z) * half.z;
+        return std::pair{middle - reach, middle + reach};
+    };
+    std::vector<std::pair<float, float>> spans;
+    while (!left.empty()) {
+        std::vector<u32> group = std::move(left.back());
+        left.pop_back();
+        if (group.size() <= k_most_chunk) {
+            out.push_back(std::move(group));
+            continue;
+        }
+        std::array<std::pair<float, float>, 3> box;
+        for (usize a = 0; a < 3; ++a) {
+            box[a] = {std::numeric_limits<float>::max(), -std::numeric_limits<float>::max()};
+            for (const u32 i : group) {
+                const auto [lo, hi] = span_of(i, axes[a]);
+                box[a] = {std::min(box[a].first, lo), std::max(box[a].second, hi)};
             }
         }
-        std::sort(group.begin(), group.end());
+        const auto long_of = [&](usize a) { return box[a].second - box[a].first; };
+        const usize across = long_of(1) >= long_of(2) ? 1 : 2;
+        const usize axis = long_of(0) > k_storey ? 0 : across;
+        spans.clear();
+        for (const u32 i : group) spans.push_back(span_of(i, axes[axis]));
+        float cut = 0.5f * (box[axis].first + box[axis].second);
+        usize fewest = std::numeric_limits<usize>::max();
+        constexpr int k_tries = 24;
+        for (int t = 0; t < k_tries; ++t) {
+            // (The middle first, then further from it to either side, to a quarter of the way in.)
+            const float off = 0.25f * static_cast<float>((t + 1) / 2) / static_cast<float>(k_tries / 2) * (t % 2 == 0 ? 1.0f : -1.0f);
+            const float plane = box[axis].first + (0.5f + off) * long_of(axis);
+            const usize over = static_cast<usize>(std::count_if(spans.begin(), spans.end(), [&](const auto& s) { return s.first < plane - k_touching && s.second > plane + k_touching; }));
+            if (over < fewest) {
+                fewest = over;
+                cut = plane;
+            }
+        }
+        std::vector<u32> low, high;
+        for (usize k = 0; k < group.size(); ++k) (spans[k].first + spans[k].second < 2.0f * cut ? low : high).push_back(group[k]);
+        if (low.empty() || high.empty()) { // (all of them in one place: any half)
+            low.assign(group.begin(), group.begin() + static_cast<std::ptrdiff_t>(group.size() / 2));
+            high.assign(group.begin() + static_cast<std::ptrdiff_t>(group.size() / 2), group.end());
+        }
+        part(low, left);
+        part(high, left);
     }
+    // (In the order of their first pieces: the same every run.)
+    std::sort(out.begin(), out.end());
     return out;
 }
 
@@ -5562,7 +5626,7 @@ usize ScenePhysics::break_loose(std::span<const Landing> hits, bool crumbling) {
                 groups.push_back({i});
             }
         }
-        for (std::vector<u32>& g : joined(b, rest)) groups.push_back(std::move(g));
+        for (std::vector<u32>& g : joined(b, rest, rotate(conjugate(at.rotation), Vec3{0.0f, 1.0f, 0.0f}))) groups.push_back(std::move(g));
     } else {
         split.push_back(was.piece);
         for (const u32 c : b.pieces[was.piece].children) {
@@ -5681,11 +5745,13 @@ usize ScenePhysics::break_loose(std::span<const Landing> hits, bool crumbling) {
         e.area = e.size * e.size * static_cast<float>(groups.size());
         m_told.add(e);
     }
+    // (In order as they came: a chunk of a thousand is found in them at each piece it sheds.)
+    const std::ptrdiff_t had = static_cast<std::ptrdiff_t>(poses.size());
     std::vector<Flight>* flights = nullptr;
     for (usize g = 0; g < groups.size(); ++g) {
         for (const u32 i : groups[g]) {
-            const auto pose = std::find_if(poses.begin(), poses.end(), [i](const PiecePose& p) { return p.piece == i; });
-            if (pose == poses.end()) {
+            const auto pose = std::lower_bound(poses.begin(), poses.begin() + had, i, [](const PiecePose& p, u32 piece) { return p.piece < piece; });
+            if (pose == poses.begin() + had || pose->piece != i) {
                 poses.push_back({i, piece_place(at, kit->pieces[i].transform), 0, 0, false});
             } else {
                 pose->still = 0;

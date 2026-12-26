@@ -72,6 +72,7 @@ render::ParticleStyle to_style(const world::ParticleLook& l) {
     s.shape = l.form == world::ParticleForm::streak ? render::ParticleShape::streak
               : l.form == world::ParticleForm::wisp ? render::ParticleShape::wisp
               : l.form == world::ParticleForm::flame ? render::ParticleShape::flame
+              : l.form == world::ParticleForm::fireball ? render::ParticleShape::fireball
                                                     : render::ParticleShape::puff;
     s.lit = l.lit;
     s.soft = l.soft;

@@ -2017,6 +2017,8 @@ static bool g_bounce_pass = false;
 // no shadows: the sun's shadows read from cs_sun's, no soft lookup in the shader at all (a constant
 // once inlined).
 static bool g_lean = false;
+// How much of a glass surface decals cover (a crack, soot, paint): shade_surface's, for ps_glass.
+static float g_glass_covered = 0.0;
 
 // What cs_sun found for a pixel's own surface: the sun's share on the side towards it, and through
 // from behind. No pass, for want of shadows: all of it.
@@ -2361,9 +2363,12 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     const float pixel_size = eye_distance * 2.0 / max(f.p11 * f.height, 1e-6);
     float decal_wet;
     float decal_sun; // the sun a hole decal's own walls let in
+    float decal_covers;
     apply_decals(push.decals, push.decal_offset, push.tile_offset, push.entry_offset, push.tile_columns,
                  push.tile_rows, pixel, world, from_eye, n, pixel_size, base, rough, metal, emissive,
-                 f.sun_direction.xyz, decal_wet, decal_sun);
+                 f.sun_direction.xyz, decal_wet, decal_sun, decal_covers);
+    const float3 on_glass = base; // (what is stamped on it, by its share: glass has no colour of its own)
+    if (glass) g_glass_covered = decal_covers;
     // The water beside it: the ground under it and in a band over its edge wet (shore_wet; by what the
     // ground is, as any wet: porous earth and sand darken, rock and what is smooth gloss).
     // (Under the water it is soaked, not filmed: darker by its pores, its gloss left to the water over it.)
@@ -2394,8 +2399,8 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         wet_surface(decal_wet, base, rough, metal);
     }
     if (glass) {
-        // (Wet or snowed on, still its gloss alone: no colour of its own.)
-        base = float3(0.0, 0.0, 0.0);
+        // (Wet or snowed on, still its gloss alone, and what is stamped on it.)
+        base = on_glass;
         metal = 0.0;
     }
     if (lighting_view) {
@@ -3075,7 +3080,7 @@ float4 ps_glass(float4 position : SV_Position) : SV_Target {
     bool lendable = false;
     SunLent sun_lent = no_sun_lent();
     const Shaded own = shade_surface(f, extras, position, vis, s, 0.0, false, true, false, lent, lendable, sun_lent);
-    const float3 shown = own.radiance.rgb + max(through - air, float3(0.0, 0.0, 0.0)) * tint * (1.0 - fresnel);
+    const float3 shown = own.radiance.rgb + max(through - air, float3(0.0, 0.0, 0.0)) * tint * ((1.0 - fresnel) * (1.0 - g_glass_covered));
     return float4(min(shown, float3(60000.0, 60000.0, 60000.0)), 1.0);
 }
 

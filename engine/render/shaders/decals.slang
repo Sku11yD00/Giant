@@ -20,6 +20,7 @@ static const uint k_decal_bytes = 128;
 static const uint k_decal_image = 6;
 static const uint k_decal_dent = 7;
 static const uint k_decal_web = 8;
+static const uint k_decal_fracture = 9;
 static const uint k_decal_no_map = 0xFFFFFFFFu; // rhi::k_no_descriptor
 static const uint k_decal_tile = 16;
 
@@ -85,6 +86,26 @@ float hash01(uint x) { return float(hash_uint(x) >> 8) * (1.0 / 16777216.0); }
 float2 cell_point(int2 cell, uint seed) {
     const uint h = hash_uint(uint(cell.x) * 73856093u ^ uint(cell.y) * 19349663u ^ seed * 83492791u);
     return float2(cell) + float2(hash01(h), hash01(h ^ 0x9e3779b9u)) * 0.8 + 0.1;
+}
+
+// Smooth noise about 0, -0.5 to 0.5.
+float crack_noise(float2 p, uint seed) {
+    const int2 cell = int2(floor(p));
+    float2 t = p - float2(cell);
+    t = t * t * (3.0 - 2.0 * t);
+    float4 h;
+    for (uint i = 0; i < 4; ++i) {
+        const int2 at = cell + int2(int(i & 1u), int(i >> 1u));
+        h[i] = hash01(uint(at.x) * 73856093u ^ uint(at.y) * 19349663u ^ seed * 83492791u);
+    }
+    return lerp(lerp(h.x, h.y, t.x), lerp(h.z, h.w, t.x), t.y) - 0.5;
+}
+
+// A crack from `from` along `way`, thinning from `width` to nothing over `reach`: positive inside.
+float crack_line(float2 q, float2 from, float2 way, float reach, float width) {
+    const float2 p = q - from;
+    const float t = saturate(dot(p, way) / reach);
+    return width * (1.0 - t) - length(p - way * (t * reach));
 }
 
 // Positive inside, in units of the stamp's half width (q spans [-1, 1]). `phase` is the
@@ -153,6 +174,26 @@ float decal_distance_at(uint shape, float2 q, uint seed, float phase) {
         }
         const float crushed = 0.07 - r; // where it was struck: powder
         return max(min(0.015 - nearest, 1.0 - r), crushed);
+    }
+    if (shape == k_decal_fracture) { // fracture: seven cracks wandering out from the blow, each forking once
+        if (r > 1.0) return -1.0; // (none reaches so far; 1 - r is so near 0 there that a ring of it would show)
+        const float2 wander = float2(crack_noise(q * 3.1 + 9.0, seed), crack_noise(q * 3.1 + 9.0, seed ^ 77u)) * 0.16 +
+                              float2(crack_noise(q * 11.0 + 30.0, seed), crack_noise(q * 11.0 + 30.0, seed ^ 77u)) * 0.05;
+        const float2 w = q + wander * saturate(r * 4.0);
+        float inside = 0.045 * (1.0 + 0.8 * crack_noise(q * 25.0 + 50.0, seed)) - r; // (crushed where it was struck)
+        for (uint k = 0; k < 7; ++k) {
+            const uint h = hash_uint(k * 73856093u ^ seed);
+            const float angle = (float(k) + 0.5 + 0.9 * (hash01(h) - 0.5)) / 7.0 * 6.2831853;
+            const float reach = 0.35 + 0.6 * hash01(h ^ 0x9e3779b9u);
+            const float width = 0.02 * (0.45 + 0.55 * reach);
+            const float2 way = float2(cos(angle), sin(angle));
+            inside = max(inside, crack_line(w, float2(0.0, 0.0), way, reach, width));
+            const float at = reach * (0.25 + 0.35 * hash01(h ^ 0x51ed27u));
+            const float off = (hash01(h ^ 0x7f4a7c15u) > 0.5 ? 1.0 : -1.0) * (0.5 + 0.5 * hash01(h ^ 0x1234567u));
+            inside = max(inside, crack_line(w, way * at, float2(cos(angle + off), sin(angle + off)),
+                                            (reach - at) * (0.55 + 0.4 * hash01(h ^ 0x77777u)), width * (1.0 - at / reach) * 0.8));
+        }
+        return inside;
     }
     return 1.0 - r; // disc
 }
@@ -248,7 +289,8 @@ float3 sunk_normal(Decal d, float3 n, float hole, float2 grad) {
 void apply_decals(uint buffer, uint decal_offset, uint tile_offset, uint entry_offset, uint columns,
                   uint rows, uint2 pixel, float3 world, float3 from_eye, inout float3 n, float pixel_size, inout float3 base,
                   inout float roughness, inout float metallic, inout float3 emissive, float3 sun, out float wet,
-                  out float sun_open) {
+                  out float sun_open, out float covered) {
+    covered = 0.0; // the share of the surface under what is stamped on it
     wet = 0.0;
     sun_open = 1.0;
     if (columns == 0) {
@@ -379,12 +421,16 @@ void apply_decals(uint buffer, uint decal_offset, uint tile_offset, uint entry_o
             }
             roughness = lerp(roughness, rough, a);
             metallic = lerp(metallic, d.metallic, a);
+            covered = lerp(covered, 1.0, a);
             emissive = lerp(emissive, d.emissive_roughness.rgb, a);
+            continue;
+        }
+        if (d.color_opacity.a * facing * depth <= 0.0) {
             continue;
         }
         // Cracks are thin (their distance peaks near 0.03): soften them in
         // proportion, so the default softness still stamps them fully.
-        const float softness = shape == 4 || shape == k_decal_web ? d.softness * 0.1 : d.softness;
+        const float softness = shape == 4 || shape == k_decal_web || shape == k_decal_fracture ? d.softness * 0.1 : d.softness;
         const float w = max(softness, aa);
         const float2 q0 = p.xz * 2.0;
         const float phase = shape == 3 || shape == k_decal_dent ? splat_phase(d.seed) : 0.0;
@@ -441,6 +487,7 @@ void apply_decals(uint buffer, uint decal_offset, uint tile_offset, uint entry_o
                     base = lerp(base, d.color_opacity.rgb * shade, a);
                     roughness = lerp(roughness, d.emissive_roughness.a, a);
                     metallic = lerp(metallic, d.metallic, a);
+                    covered = lerp(covered, 1.0, a);
                     emissive = lerp(emissive, d.emissive_roughness.rgb, a);
                     continue;
                 }
@@ -452,6 +499,7 @@ void apply_decals(uint buffer, uint decal_offset, uint tile_offset, uint entry_o
         base = lerp(base, d.color_opacity.rgb, a);
         roughness = lerp(roughness, d.emissive_roughness.a, a);
         metallic = lerp(metallic, d.metallic, a);
+        covered = lerp(covered, 1.0, a);
         emissive = lerp(emissive, d.emissive_roughness.rgb, a);
     }
 }

@@ -527,8 +527,9 @@ private:
     };
     struct HullShapes; // (below)
     std::shared_ptr<Chunk> chunk_of(const world::Kit& kit, const Vec3& scale, std::span<const u32> pieces) const;
-    // `pieces` by which are joined to one another (each group in order, k_most_chunk at most).
-    std::vector<std::vector<u32>> joined(const Broken& b, std::span<const u32> pieces) const;
+    // `pieces` by which are joined to one another (each group in order; more than k_most_chunk parted
+    // between storeys, `up` in the placement's frame).
+    std::vector<std::vector<u32>> joined(const Broken& b, std::span<const u32> pieces, const Vec3& up) const;
     // One loose body of `pieces` of a placement standing (or falling) at `at`; `shape` its ready
     // shape, if there is one.
     BodyDesc loose_body(world::EntityId id, const world::Kit& kit, const Broken& b, std::span<const u32> pieces,

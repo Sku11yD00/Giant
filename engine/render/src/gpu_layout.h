@@ -1551,7 +1551,7 @@ struct ParticleStyle {
     float color_end[3];
     float soft;
     float emissive[3];
-    u32 flags; // bit 0: streak, bit 1: lit, bit 2: usable (a bad style draws nothing), bit 3: wisp, bit 4: flame
+    u32 flags; // bit 0: streak, bit 1: lit, bit 2: usable (a bad style draws nothing), bit 3: wisp, bit 4: flame, bit 5: ball of fire
     float wobble;
     float pad[3];
 };
@@ -1561,6 +1561,7 @@ inline constexpr u32 k_particle_style_lit = 2u;
 inline constexpr u32 k_particle_style_usable = 4u;
 inline constexpr u32 k_particle_style_wisp = 8u;
 inline constexpr u32 k_particle_style_flame = 16u;
+inline constexpr u32 k_particle_style_fireball = 32u;
 
 // One particle as this frame draws it (particles.slang's cs_prepare writes
 // it, vs_main reads it): where, how big, lit and fogged.
@@ -1573,8 +1574,8 @@ struct ParticleDrawn {
     float soft;      // metres it fades into what it meets
     u32 seed;
     float view_z;    // its centre's depth along the view
-    u32 streak;      // 1: drawn as a streak (a capsule), even when not moving; 2: a wisp; 3: a flame
-    float age;       // seconds
+    u32 streak;      // 1: drawn as a streak (a capsule), even when not moving; 2: a wisp; 3: a flame; 4: a ball of fire
+    float age;       // seconds (a ball of fire: the share of its life)
 };
 static_assert(sizeof(ParticleDrawn) == 64);
 
