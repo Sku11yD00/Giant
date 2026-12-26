@@ -9,6 +9,7 @@ giant_module(world
   src/terrain_brush.cpp
   src/height_map.cpp
   src/ground_recipe.cpp
+  src/recipe_footprint.cpp
   src/recipe_water.cpp
   src/road_props.cpp
   src/roads.cpp

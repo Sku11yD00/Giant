@@ -576,3 +576,84 @@ GIANT_TEST("ground recipe commands: a trail's point moved reworks the corridors 
     for (usize k = 0; k < lists.size(); ++k) GIANT_CHECK(f.run("undo").ok);
     GIANT_CHECK(apart(f, plain) < 1e-4);
 }
+
+GIANT_TEST("ground recipe commands: any run of edits to crossing roads leaves the ground the whole recipe makes, asked of every tile") {
+    // Eight roads, rivers and mounds thrown over 8 x 8 tiles, edited 40 times at random (a point moved, one added,
+    // taken out, swapped, turned off, widened). Checked against the same list made with a step lying everywhere
+    // before it, which goes through every tile whatever the steps' footprints say.
+    u32 seed = 7;
+    const auto pick = [&seed](double low, double high) {
+        seed = seed * 1664525u + 1013904223u;
+        return low + (high - low) * static_cast<double>(seed >> 8) / 16777216.0;
+    };
+    const auto point = [&] { return Json{{"x", pick(-250, 250)}, {"z", pick(-250, 250)}, {"width", pick(2, 12)}}; };
+    const auto step = [&]() -> Json {
+        const double kind = pick(0, 10);
+        if (kind < 1.5) {
+            const double x = pick(-200, 150), z = pick(-200, 150);
+            return {{"kind", "raise"}, {"amount", pick(-3, 3)}, {"falloff", 6}, {"outline", {{x, z}, {x + 60, z}, {x + 60, z + 40}, {x, z + 40}}}};
+        }
+        Json path = Json::array();
+        for (int i = 0; i < 2 + static_cast<int>(pick(0, 3)); ++i) path.push_back(point());
+        if (kind < 3.0) return {{"kind", "river"}, {"falloff", pick(2, 12)}, {"amount", 1.0}, {"water", false}, {"path", path}};
+        return {{"kind", "path"}, {"surface", kind < 7.0 ? "road" : "trail"}, {"falloff", pick(1, 30)}, {"amount", pick(0.02, 0.4)}, {"path", path}};
+    };
+    const Json hills = {{"base", 5}, {"amplitude", 8}, {"size", 70}, {"octaves", 3}, {"seed", 5}};
+    const Json ground = {{"from", {-256, -256}}, {"to", {255, 255}}, {"samples", 16}, {"hills", hills}};
+    Fixture f;
+    GIANT_CHECK(f.run("create_terrain", ground).ok);
+    Json list = Json::array();
+    for (int i = 0; i < 8; ++i) list.push_back(step());
+    GIANT_CHECK(f.run("set_ground_recipe", {{"steps", list}}).ok);
+    for (int edit = 0; edit < 40; ++edit) {
+        const usize k = static_cast<usize>(pick(0, static_cast<double>(list.size()) - 0.001));
+        const double what = pick(0, 6);
+        if (what < 3.0 && list[k].contains("path")) {
+            const usize p = static_cast<usize>(pick(0, static_cast<double>(list[k]["path"].size()) - 0.001));
+            list[k]["path"][p] = point();
+        } else if (what < 3.7) {
+            list.insert(list.begin() + static_cast<std::ptrdiff_t>(k), step());
+        } else if (what < 4.4 && list.size() > 4) {
+            list.erase(k);
+        } else if (what < 5.0) {
+            std::swap(list[k], list[(k + 1) % list.size()]);
+        } else if (what < 5.5) {
+            list[k]["enabled"] = !list[k].value("enabled", true);
+        } else {
+            list[k]["falloff"] = pick(1, 40);
+        }
+        const ai::CommandResult r = f.run("set_ground_recipe", {{"steps", list}});
+        if (!r.ok) log_warning("test", r.error);
+        GIANT_CHECK(r.ok);
+        if (edit % 4 != 3) continue;
+        Fixture whole;
+        Json wide = list;
+        wide.insert(wide.begin(), Json{{"kind", "raise"}, {"amount", 0.0}});
+        GIANT_CHECK(whole.run("create_terrain", ground).ok && whole.run("set_ground_recipe", {{"steps", wide}}).ok);
+        double worst = 0.0;
+        for (double z = -256.0; z < 256.0; z += 4.0) {
+            for (double x = -256.0; x < 256.0; x += 4.0) worst = std::max(worst, std::fabs(f.at(x, z) - whole.at(x, z)));
+        }
+        GIANT_CHECK(worst < 1e-3);
+    }
+}
+
+GIANT_TEST("ground recipe commands: a road corner to corner over a wide map is taken: its strip is worked, not the square round it") {
+    Fixture f;
+    // 72 x 72 tiles at 64 samples: more than a command may go through (4096), of which the road crosses a few hundred.
+    GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {4607, 2303}}, {"samples", 64}, {"height", 5}}).ok);
+    GIANT_CHECK(f.run("create_terrain", {{"from", {0, 2304}}, {"to", {4607, 4607}}, {"samples", 64}, {"height", 5}}).ok);
+    const auto road = [](double bend) {
+        return Json{{"kind", "path"}, {"surface", "trail"}, {"dip", 0.4}, {"falloff", 6},
+                    {"path", {{{"x", 40}, {"z", 40}, {"width", 7}}, {{"x", 2300}, {"z", 2300 + bend}, {"width", 7}}, {{"x", 4560}, {"z", 4560}, {"width", 7}}}}};
+    };
+    const auto start = std::chrono::steady_clock::now();
+    ai::CommandResult r = f.run("set_ground_recipe", {{"steps", {road(0.0)}}});
+    if (!r.ok) log_warning("test", r.error);
+    GIANT_CHECK(r.ok && r.value["tiles_changed"].get<int>() > 72 && r.value["tiles_changed"].get<int>() < 300);
+    GIANT_CHECK(f.at(2300.0, 2300.0) < 4.7);
+    r = f.run("set_ground_recipe", {{"steps", {road(60.0)}}});
+    log_info("test", "a 6.4 km road laid and bent: " +
+                         std::to_string(std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count()) + " s");
+    GIANT_CHECK(r.ok && f.at(2300.0, 2360.0) < 4.7 && f.at(2300.0, 2300.0) > 4.99);
+}
