@@ -93,6 +93,10 @@ GIANT_TEST("decals: a wet decal keeps its shape; unknown shapes are cracks") {
     Decal d;
     d.shape = DecalShape::wet;
     GIANT_CHECK(to_gpu(d, {}).shape == 5);
+    d.shape = DecalShape::web;
+    GIANT_CHECK(to_gpu(d, {}).shape == 8);
+    d.shape = DecalShape::fracture;
+    GIANT_CHECK(to_gpu(d, {}).shape == 9);
     d.shape = static_cast<DecalShape>(40);
     GIANT_CHECK(to_gpu(d, {}).shape == static_cast<u32>(DecalShape::cracks));
 }

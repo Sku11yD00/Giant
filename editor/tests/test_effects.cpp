@@ -55,6 +55,8 @@ GIANT_TEST("effects commands: looks made from built-ins or defaults, changed, re
     GIANT_CHECK(world::find_particle_look({}, "surf_spray")->form == world::ParticleForm::wisp);
     r = f.run("set_particle_look", {{"name", "steam"}, {"form", "wisp"}});
     GIANT_CHECK(r.ok && r.value["form"] == "wisp");
+    r = f.run("set_particle_look", {{"name", "steam"}, {"form", "flame"}});
+    GIANT_CHECK(r.ok && r.value["form"] == "flame");
     r = f.run("set_particle_look", {{"name", "steam"}, {"form", "streak"}});
     GIANT_CHECK(r.ok && r.value["form"] == "streak");
     // Changed: only what is given.

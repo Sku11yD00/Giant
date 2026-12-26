@@ -123,7 +123,7 @@ void cs_fog_light(uint3 id : SV_DispatchThreadID) {
             const float ds = to - from;
             const float t = from + 0.5 * ds;
             const float3 p = eye + dir * t;
-            const float fog = fog_density_at(s, p.y);
+            const float fog = fog_density_at(s, p);
             // The dust thins out as the haze does past 3 km over the weather's ground level (a scene
             // on high ground keeps its dust): from tens of km up the same dust as on the ground lit
             // the black of space a tan haze.

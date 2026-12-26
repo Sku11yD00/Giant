@@ -1,9 +1,11 @@
 // Skin's light spread under its surface (characters part C4a): the
 // separable blur of src/subsurface.h over the skin pixels resolve.slang
-// set aside (rgb their diffuse light, past the fog; a their scatter in
-// metres, 0 elsewhere). Across the screen first (into the second
+// set aside (rgb their diffuse light, past the fog, over the square root
+// of the skin's colour; a their scatter in metres, 0 elsewhere). Across the screen first (into the second
 // target), then down, adding the result to the rest of the pixels' light
-// (radiance) into the first target, which then stands for radiance.
+// (radiance) into the first target, which then stands for radiance. The
+// other half of the skin's colour is laid on after the blur, so that its
+// freckles and pores stay as sharp as they are.
 //
 // A tap's reach on screen is its offset times the scatter at the pixel's
 // distance (at most k_max_spread_share of the view's height, or
@@ -29,6 +31,7 @@ struct SubsurfacePush {
     uint height;
     uint direction; // 0 across, 1 down
     uint taps;
+    uint color; // read (direction 1): the share of the skin's colour laid on after (resolve.slang's skin_color_after)
 };
 ConstantBuffer<SubsurfacePush> push : register(b0);
 
@@ -97,7 +100,8 @@ void cs_spread(uint3 id : SV_DispatchThreadID) {
         // (On an edge the skin is a part of the pixel: resolve.slang's shade_pixel keeps the
         // part in the alpha, 0.5 to 1. The light set aside there is the whole skin's. 0: a colour
         // to be shown as it is, a shadow debug view's, with none of it.)
-        target[id.xy] = float4(rest.rgb + sum * saturate(2.0 * rest.a - 1.0), rest.a > 0.0 ? 1.0 : 0.0);
+        const float3 color = read_texture(push.color).Load(int3(px, 0)).rgb;
+        target[id.xy] = float4(rest.rgb + sum * color * saturate(2.0 * rest.a - 1.0), rest.a > 0.0 ? 1.0 : 0.0);
     } else {
         target[id.xy] = float4(sum, middle.a);
     }

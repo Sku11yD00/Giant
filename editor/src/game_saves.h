@@ -137,6 +137,9 @@ public:
     void drop_weather();
     // The weather a load put back, shown over the scene's own (null: the scene's shows).
     const std::optional<world::Weather>* weather() const { return m_weather_on ? &m_weather : nullptr; }
+    // The same for whether its weather zones are there (use_weather_zones), or its weather is the same everywhere.
+    void drop_zones_on() { m_zones_on.reset(); }
+    bool weather_zones_on(const world::Scene& scene) const { return m_zones_on.value_or(!scene.weather_everywhere); }
     // Seconds played since the game began (loaded: the save's, on from there).
     double play_seconds() const { return m_play_seconds; }
 
@@ -306,6 +309,8 @@ private:
     struct Sections;
     std::unique_ptr<Sections> m_sections;
 
+    std::optional<bool> m_zones_on;    // a load's, over the scene's
+    bool m_scene_everywhere = false;   // the scene's when that was put back
     bool m_weather_on = false;
     std::optional<world::Weather> m_weather;
     std::optional<world::Weather> m_scene_weather; // the scene's when the override was put back

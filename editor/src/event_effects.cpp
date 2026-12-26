@@ -108,7 +108,7 @@ void event_effects_frame(EditorState& state, double seconds) {
         for (const sim::DustEvent& d : state.physics->dust().events()) {
             ++state.effects->events.dust;
             switch (d.source) {
-            case sim::DustSource::rubble: spawn(state, "debris_chips", d.at, {}, std::clamp(d.radius / 4.0f, 0.5f, 4.0f)); break;
+            case sim::DustSource::rubble: break; // (its chips fly out of the seams: BreakEffects)
             case sim::DustSource::tree: spawn(state, "leaves", d.at, {}, std::clamp(d.radius / 4.0f, 0.5f, 2.0f)); break;
             case sim::DustSource::ground:
                 spawn(state, "dust_kick", d.at, {}, std::clamp(d.radius / 3.0f, 0.5f, 4.0f));
@@ -125,7 +125,7 @@ void event_effects_frame(EditorState& state, double seconds) {
         state.effects->walked = 0.0;
         return;
     }
-    const world::Ground ground = state.weather != nullptr ? state.weather->ground() : world::Ground{};
+    const world::Ground ground = state.weather != nullptr ? state.weather->ground_at(p->position.x, p->position.z) : world::Ground{};
     sim::RayHit stood;
     stood.body = p->ground; // (none: the ground's tiles)
     const world::Surface under = state.physics->surface_of(stood);

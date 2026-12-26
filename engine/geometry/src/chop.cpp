@@ -27,10 +27,13 @@ Vertex between(const Vertex& a, const Vertex& b, float t) {
 // The mesh where `inside` (of a place) is not negative: triangles crossing its zero end there,
 // their new corners shared along it and handed to `land` to be put exactly on it.
 // `edges`, when given, gets each kept triangle's new edge along the zero (two of the mesh
-// returned's vertices), in no order.
+// returned's vertices): where its outline leaves the kept side, then where it comes back.
+// `from`, when given, gets each triangle returned's triangle of `mesh` (its index / 3), and
+// `edge_from` each edge's.
 template <typename Inside, typename Land>
 TriangleMesh clip_by(const TriangleMesh& mesh, const Inside& inside, const Land& land,
-                     std::vector<std::array<u32, 2>>* edges = nullptr) {
+                     std::vector<std::array<u32, 2>>* edges = nullptr, std::vector<u32>* from = nullptr,
+                     std::vector<u32>* edge_from = nullptr) {
     TriangleMesh out;
     std::vector<u32> kept(mesh.vertices.size(), k_none);
     std::unordered_map<u64, u32> cuts; // by the edge cut (its two vertices, low first)
@@ -62,26 +65,32 @@ TriangleMesh clip_by(const TriangleMesh& mesh, const Inside& inside, const Land&
         if (count == 0) continue;
         if (count == 3) {
             for (const u32 v : tri) out.indices.push_back(keep(v));
+            if (from != nullptr) from->push_back(static_cast<u32>(t / 3));
             continue;
         }
         u32 polygon[4];
         u32 n = 0;
-        u32 made[2];
+        u32 made[2]; // where the outline leaves the kept side, and where it comes back
         u32 made_count = 0;
         for (u32 k = 0; k < 3; ++k) {
             const u32 a = tri[k], b = tri[(k + 1) % 3];
             if (in[k]) polygon[n++] = keep(a);
             if (in[k] != in[(k + 1) % 3]) {
                 polygon[n++] = in[k] ? cut(a, b) : cut(b, a);
-                if (made_count < 2) made[made_count++] = polygon[n - 1];
+                made[in[k] ? 0 : 1] = polygon[n - 1];
+                ++made_count;
             }
         }
-        if (edges != nullptr && made_count == 2 && made[0] != made[1]) edges->push_back({made[0], made[1]});
+        if (edges != nullptr && made_count == 2 && made[0] != made[1]) {
+            edges->push_back({made[0], made[1]});
+            if (edge_from != nullptr) edge_from->push_back(static_cast<u32>(t / 3));
+        }
         for (u32 k = 1; k + 1 < n; ++k) {
             if (polygon[0] == polygon[k] || polygon[k] == polygon[k + 1] || polygon[0] == polygon[k + 1]) continue;
             out.indices.push_back(polygon[0]);
             out.indices.push_back(polygon[k]);
             out.indices.push_back(polygon[k + 1]);
+            if (from != nullptr) from->push_back(static_cast<u32>(t / 3));
         }
     }
     return out;
@@ -115,6 +124,14 @@ bool usable(const TrunkSection& s) {
 }
 
 } // namespace
+
+TriangleMesh clip_by_plane(const TriangleMesh& mesh, const Vec3& point, const Vec3& normal,
+                           std::vector<std::array<u32, 2>>* edges, std::vector<u32>* from, std::vector<u32>* edge_from) {
+    return clip_by(
+        mesh, [&](const Vec3& p) { return dot(p - point, normal); },
+        [&](Vec3& p) { p = p - normal * (dot(p - point, normal) / std::max(dot(normal, normal), 1e-20f)); }, edges, from,
+        edge_from);
+}
 
 TriangleMesh slice_mesh(const TriangleMesh& mesh, float low, float high) {
     if (std::isnan(low) || std::isnan(high) || low > high) return {};

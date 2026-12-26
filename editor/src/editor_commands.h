@@ -18,6 +18,8 @@
 #include "find_anything.h"
 #include "grid_snap.h"
 #include "mods.h"
+#include "panel_sections.h"
+#include "placed_things.h"
 
 #include <algorithm>
 #include <array>
@@ -157,6 +159,10 @@ class EffectsState;
 class CutsceneState;
 class CutsceneExport;
 class ExportFrames;
+class BreakEffects;
+class SmokeState;
+class FireState;
+class Explosives;
 class WeatherEffects;
 class WaterFalls;
 class WaterSurf;
@@ -489,6 +495,16 @@ struct EditorState {
     EditorLayout layout;
     // Cards other parts of the editor add to the Details panel (details_cards.h).
     DetailsCards details_cards;
+    // Things with a place that are not entities, by kind (placed_things.h), and which is picked: none while
+    // an entity is (`selected`). Whether the viewport marks them (set_placed_markers) is view state too.
+    PlacedThings placed;
+    std::optional<PlacedPick> placed_pick;
+    bool placed_markers = true;
+    // A command whose form the Commands panel opens next (show_command).
+    std::string command_form;
+    // Sections added to panels, and the toolbar's Test menu (panel_sections.h).
+    PanelSections sections;
+    TestActions tests;
     // Imported meshes; set by main (and tests). Entities with shape mesh
     // name a file in it.
     MeshLibrary* meshes = nullptr;
@@ -586,6 +602,11 @@ struct EditorState {
     // The weather's particles (rain splashes, storm leaves and grit); set by
     // main (and tests). Null: none.
     WeatherEffects* weather_effects = nullptr;
+    // Dust, chips and sound of what breaks (destruction plan, step 6); set by main.
+    BreakEffects* break_effects = nullptr;
+    Explosives* explosives = nullptr; // charges planted; set by main
+    SmokeState* smoke = nullptr; // smoke and dust that fill rooms; set by main
+    FireState* fire = nullptr; // what burns; set by main
     // Waterfalls' mist and spray (water_falls.h); set by main (and tests). Null: none.
     WaterFalls* water_falls = nullptr;
     // A sea's breakers' spray (water_surf.h); set by main. Null: none.
@@ -952,6 +973,11 @@ void register_sound_commands(ai::CommandRegistry& registry, EditorState& state);
 void register_look_zone_commands(ai::CommandRegistry& registry, EditorState& state);
 // Building sets and placing their pieces by role (building_commands.cpp).
 void register_building_commands(ai::CommandRegistry& registry, EditorState& state);
+// set_weather_zone, remove_weather_zone, use_weather_zones, get_weather_zones (weather_zone_commands.cpp): places with a weather of their own.
+void register_weather_zone_commands(ai::CommandRegistry& registry, EditorState& state);
+// list_placed, select_placed, focus_placed, set_placed_markers; and the engine's kinds of placed things
+// (placed_things.h) put in state.placed.
+void register_placed_commands(ai::CommandRegistry& registry, EditorState& state);
 // The frame's render settings with the zones' look laid over them (added, multiplied and held to
 // the settings' own ranges; a default look changes nothing).
 void lay_zone_look(render::RenderSettings& settings, const world::ZoneLook& look);

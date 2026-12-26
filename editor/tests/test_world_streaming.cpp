@@ -198,6 +198,13 @@ GIANT_TEST("world streaming: cells play holds (something live in them) stay load
     pieces[crate].push_back(piece);
     live_cells(w.scene, lists, &pieces, live);
     GIANT_CHECK(live.size() == 2 && live.contains({40, 0}) && live.contains({42, 0}));
+    // One lying as the save has it holds nothing.
+    live_cells(w.scene, lists, &pieces, live, [&](world::EntityId id) { return id == crate; });
+    GIANT_CHECK(live.empty());
+    // A charge planted on something, and where something burns.
+    const LivePlace places[] = {{crate, {2700.0, 1.0, 20.0}}, {0, {-10.0, 0.0, 5.0}}, {0, {std::nan(""), 0.0, 0.0}}};
+    hold_places(w.scene, places, live);
+    GIANT_CHECK(live.size() == 3 && live.contains({40, 0}) && live.contains({42, 0}) && live.contains({-1, 0}));
 }
 
 GIANT_TEST("world streaming: cells with unsaved edits stay until saved") {
@@ -1532,9 +1539,24 @@ GIANT_TEST("world streaming: unsaved weather, lighting, kits or scatter keep ope
     GIANT_CHECK(!e.run("open_world", {{"folder", e.folder()}}));
     GIANT_CHECK(e.run("save_world"));
     GIANT_CHECK(!e.commands.execute("get_world").value["unsaved_settings"].get<bool>());
+    // Weather zones: the same, and there again when the world is opened.
+    e.state.scene.weather_zones.push_back({});
+    e.state.scene.weather_zones[0].name = "pass";
+    e.state.scene.weather_zones[0].weather.snow_cover = 1.0f;
+    const std::vector<world::WeatherZone> zones = e.state.scene.weather_zones;
+    GIANT_CHECK(e.commands.execute("get_world").value["unsaved_settings"].get<bool>());
+    GIANT_CHECK(e.run("save_world"));
+    GIANT_CHECK(!e.commands.execute("get_world").value["unsaved_settings"].get<bool>());
+    e.state.scene.weather_everywhere = true;
+    GIANT_CHECK(e.commands.execute("get_world").value["unsaved_settings"].get<bool>());
+    GIANT_CHECK(e.run("save_world"));
+    GIANT_CHECK(!e.commands.execute("get_world").value["unsaved_settings"].get<bool>());
+    e.state.scene.weather_everywhere = false;
+    e.state.scene.weather_zones.clear();
     e.state.scene.lighting.exposure = 2.0f;
     GIANT_CHECK(!e.run("open_world", {{"folder", e.folder()}}));
     GIANT_CHECK(e.run("open_world", {{"folder", e.folder()}, {"discard_unsaved", true}}));
+    GIANT_CHECK(e.state.scene.weather_zones == zones && e.state.scene.weather_everywhere);
     GIANT_CHECK(e.state.scene.weather.has_value() && e.state.scene.lighting.exposure == 1.0f);
 }
 
@@ -1836,4 +1858,24 @@ GIANT_TEST("world streaming: a cell holding something grown since loads, and sta
     // View state: saving writes none of it.
     GIANT_CHECK(w.streaming.save(w.scene, {}).error.empty());
     GIANT_CHECK(w.streaming.index().seen_far.empty() && !index_mentions(w.folder, "seen_far") && w.streaming.seen_far({78, 0}) == 0.0f);
+}
+
+GIANT_TEST("world streaming: a scene that replaced a world becomes one of its own; a folder that will not do leaves the first open") {
+    World w;
+    if (w.renderer == nullptr) return;
+    ai::CommandRegistry commands;
+    EditorState state;
+    state.world = &w.streaming;
+    register_scene_commands(commands, state);
+    const std::string first = w.folder.generic_string(), second = first + "_second";
+    std::filesystem::remove_all(second);
+    GIANT_CHECK(commands.execute("create_entity", {{"shape", "cube"}}).ok && commands.execute("save_world", {{"folder", first}}).ok);
+    GIANT_CHECK(commands.execute("new_scene").ok && !w.streaming.active(state.scene_generation));
+    GIANT_CHECK(!commands.execute("save_world", {{"folder", second}}).ok); // (one is open)
+    GIANT_CHECK(!commands.execute("save_world", {{"folder", first}, {"replace_open", true}}).ok); // (holds a world)
+    GIANT_CHECK(w.streaming.is_open() && commands.undo() && w.streaming.active(state.scene_generation)); // (still there to go back to)
+    GIANT_CHECK(commands.redo() && commands.execute("save_world", {{"folder", second}, {"replace_open", true}}).ok);
+    GIANT_CHECK(w.streaming.active(state.scene_generation) && std::filesystem::exists(std::filesystem::path(second) / "world.json"));
+    w.streaming.close();
+    std::filesystem::remove_all(second);
 }

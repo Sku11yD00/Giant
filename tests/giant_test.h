@@ -15,6 +15,28 @@
 
 namespace giant::test {
 
+// What a test takes is only held to a limit in a release build: a debug build with sanitizers on a shared
+// runner is ten times slower and more, by its mood. GIANT_CHECK(right && in_time(ms < 100.0)).
+// (A function, not a constant to test: MSVC warns of a condition that is always the same.)
+#ifdef NDEBUG
+inline bool in_time(bool within) { return within; }
+#else
+inline bool in_time(bool) { return true; }
+#endif
+
+// What work took on the thread that did it, from when this was made: its processor time, not the clock's,
+// so a machine busy with other things does not make it look slow (the clock's where that is less: Windows
+// counts a thread's time in steps of 16 ms). Work handed to other threads is not in it.
+class Work {
+public:
+    Work();
+    double ms() const;
+    double us() const { return ms() * 1000.0; }
+
+private:
+    double m_clock_ms, m_thread_ms;
+};
+
 using TestFn = void (*)();
 
 struct TestCase {

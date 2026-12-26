@@ -224,11 +224,12 @@ world::Transform placed(const world::Transform& kit, const world::Transform& pie
 }
 
 // The kits by name, each with how far its pieces reach: built once a pick, not once an entity.
-KitReach kit_info(const world::Scene& scene, const MeshLibrary* meshes, const std::string& name,
-                  KitReaches& cache) {
+KitReach kit_info(const world::Scene& scene, const MeshLibrary* meshes, const world::Entity& e, KitReaches& cache) {
+    const world::Kit* const kit = scene.kit_of(e);
+    const std::string_view name = kit != nullptr ? std::string_view{kit->name} : std::string_view{e.kit};
     if (const auto found = cache.find(name); found != cache.end()) return found->second;
     KitReach info;
-    info.kit = scene.find_kit(name);
+    info.kit = kit;
     if (info.kit != nullptr) {
         for (const world::KitPiece& p : info.kit->pieces) {
             const Vec3 at{static_cast<float>(p.transform.position.x), static_cast<float>(p.transform.position.y),
@@ -237,7 +238,7 @@ KitReach kit_info(const world::Scene& scene, const MeshLibrary* meshes, const st
             info.reach = std::max(info.reach, length(at) + r);
         }
     }
-    cache.emplace(info.kit != nullptr ? std::string_view{info.kit->name} : std::string_view{name}, info);
+    cache.emplace(name, info);
     return info;
 }
 
@@ -278,7 +279,7 @@ std::optional<float> hit_entity(const world::Scene& scene, const world::Entity& 
         const std::optional<LocalRay> r = to_local(ray, e.transform.position, e.transform.rotation, scale);
         return r ? hit_shape(e.shape, e.mesh, e.cloth, meshes, *r, lim) : std::nullopt;
     }
-    const KitReach info = kit_info(scene, meshes, e.kit, looked.kits);
+    const KitReach info = kit_info(scene, meshes, e, looked.kits);
     if (info.kit == nullptr ||
         !may_hit(ray, e.transform.position, static_cast<double>(info.reach * largest(e.transform.scale)), limit)) {
         return std::nullopt;
@@ -406,7 +407,7 @@ std::optional<NearestOn> nearest_on(const world::Scene& scene, const MeshLibrary
         return out.off <= within ? std::optional<NearestOn>(out) : std::nullopt;
     };
     if (e.shape != world::Shape::kit) return on_shape(e.shape, e.mesh, e.transform);
-    const KitReach info = kit_info(scene, meshes, e.kit, kits);
+    const KitReach info = kit_info(scene, meshes, e, kits);
     if (info.kit == nullptr || length(from) > info.reach * largest(e.transform.scale) + within) return std::nullopt;
     std::optional<NearestOn> best;
     for (const world::KitPiece& piece : info.kit->pieces) {
@@ -430,7 +431,7 @@ Reach entity_reach(const world::Scene& scene, const MeshLibrary* meshes, const w
     const world::Transform& t = e.transform;
     Looked looked;
     if (e.shape == world::Shape::kit) {
-        const float reach = std::max(kit_info(scene, meshes, e.kit, looked.kits).reach, 0.5f);
+        const float reach = std::max(kit_info(scene, meshes, e, looked.kits).reach, 0.5f);
         return {t.position, static_cast<double>(reach * largest(t.scale))};
     }
     DVec3 position = t.position;

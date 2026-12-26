@@ -122,6 +122,8 @@ void register_editor_commands(ai::CommandRegistry& registry, EditorState& state)
     register_sound_commands(registry, state);
     register_look_zone_commands(registry, state);
     register_building_commands(registry, state);
+    register_weather_zone_commands(registry, state);
+    register_placed_commands(registry, state);
     add(registry,
         {"get_engine_info",
          "Describes the running editor: version, graphics backend and adapter, whether the GPU "
