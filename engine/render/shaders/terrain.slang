@@ -454,9 +454,6 @@ static const float k_far_grass_roughness = 0.85;
 static const float k_far_ground_light = 0.2;
 // A kind with a mask fades out over this many metres past its reach (its tiles end a tile past it).
 static const float k_far_mask_fade = 48.0;
-// The grass's shade grid's reach each way (renderer.cpp's shade_grass: (k_foliage_shade_side / 2 - 1)
-// x k_foliage_shade_texel); it fades out over the last 8 m (foliage.slang's cs_shade).
-static const float k_far_shade_edge = 63.5;
 
 uint far_hash(uint x) {
     x ^= x >> 16;
@@ -546,7 +543,6 @@ float far_grass(float3 world, float3 geo, float height, inout float3 color, inou
     // (Looking along the ground, the blades between hide more of it.)
     const float view_cos = max(abs(dot(geo, world)) / max(length(world), 1e-3), 0.2);
     const float2 xz = world.xz + push.camera_xz;
-    const float grid = saturate((k_far_shade_edge - max(abs(world.x), abs(world.z))) / 8.0);
     bool mask_known = false;
     int mask_texel = -1;
     float bare = 1.0, weight = 0.0;
@@ -597,9 +593,10 @@ float far_grass(float3 world, float3 geo, float height, inout float3 color, inou
             continue;
         }
         // The blades' own shade of the ground (shading's grass_through) fades out over the reach's
-        // last twelfth: the far look's darkening takes over as it goes (bits 8 to 15: its strength).
+        // last twelfth (its grid holds every reach): the far look's darkening takes over as it goes
+        // (bits 8 to 15: its strength).
         const float shade_set = float((bits >> 8) & 0xFFu) * (1.0 / 255.0);
-        const float near_shade = saturate((1.0 - ramp) * 4.0) * grid * shade_set;
+        const float near_shade = saturate((1.0 - ramp) * 4.0) * shade_set;
         const float far_light = lerp(k_far_grass_light_unshaded, k_far_grass_light, shade_set);
         const float3 kc = asfloat(uint3(t.Load(at + 244u), t.Load(at + 248u), t.Load(at + 252u)));
         // (Its colour as lit: the shade and the light together; the light's share is taken back below.)

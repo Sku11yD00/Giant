@@ -274,6 +274,8 @@ if(GIANT_BUILD_TESTS)
     endif()
     # The gates' summaries of a flight (no editor).
     add_test(NAME gate_common COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/test_gate_common.py)
+    # The Unreal exporter against a stand-in for Unreal's Python (no Unreal, no editor).
+    add_test(NAME unreal_export COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/unreal/test_export_meshes.py)
     # The gates' person (a skinned glTF written from nothing): the file's own checks (no editor).
     add_test(NAME gate_person COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/test_gate_person.py)
     # The living-world gate's own arithmetic: the valley's plan and its checks of the people (no editor).
