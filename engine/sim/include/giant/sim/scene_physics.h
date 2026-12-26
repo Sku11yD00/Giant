@@ -347,7 +347,9 @@ public:
     // True while ground near `at` (its tile and those round it, or a mesh
     // that stands there) is still on its way: what walks or falls there
     // would go through.
-    bool ground_waiting(const world::Terrain& terrain, const DVec3& at) const;
+    // `falls`: for a new body that falls (one let go too soon is gone for good: round a mesh whose size
+    // nobody knows yet it waits further off than people do).
+    bool ground_waiting(const world::Terrain& terrain, const DVec3& at, bool falls = false) const;
     // True while entities are still waiting to be looked at (bodies to make).
     bool entities_waiting() const;
     // Lets every body go (the physics world is left empty of the scene's).
@@ -809,6 +811,7 @@ private:
     struct MeshWait {
         DVec3 at{};
         double reach = 0.0; // metres round it that it may stand in
+        bool guessed = false; // (a guess)
     };
     std::unordered_map<world::EntityId, MeshWait> m_mesh_waits; // whose mesh's shape is on its way, standing still
     std::vector<std::string> m_mesh_changed;                    // (follow_meshes' scratch)

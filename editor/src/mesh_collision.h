@@ -94,8 +94,8 @@ public:
     static constexpr u32 k_exact_triangles = 1u << 18;
     static constexpr float k_most_off = 3.0e-4f; // of its bounding radius (finer than it is drawn from any distance)
     static constexpr u32 k_hull_triangles = 6000; // hulls are made from its level of about as many
-    static constexpr usize k_hulls = 8;
-    static constexpr float k_guess = 12.0f; // metres round a file being read that may be its ground: how large it is, nobody knows
+    static constexpr usize k_hulls = 8; // (and as many again for its sheets: a table's top of one side)
+    static constexpr float k_guess = 12.0f; // metres round a file being read that may be its ground: how large it is, nobody knows (ScenePhysics has what falls keep further off)
 
     MeshCollision(const MeshLibrary& library, const render::Renderer& renderer, const sim::PhysicsWorld& physics);
     ~MeshCollision() override;

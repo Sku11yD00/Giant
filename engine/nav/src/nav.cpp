@@ -694,7 +694,7 @@ bool PathSearch::snap(const DVec3& p, i64& oi, i64& oj, bool& missing, u64& work
     const i64 r = static_cast<i64>(std::ceil(reach / k_nav_spacing));
     work += static_cast<u64>((2 * r + 1) * (2 * r + 1));
     double best = std::numeric_limits<double>::infinity(), best_dy = 0.0;
-    bool best_unsure = false;
+    bool best_unsure = false; // (where perhaps nobody gets: see advance())
     for (i64 dj = -r; dj <= r; ++dj) {
         for (i64 di = -r; di <= r; ++di) {
             const double x = (static_cast<double>(ci + di) + 0.5) * k_nav_spacing - p.x;
@@ -712,15 +712,8 @@ bool PathSearch::snap(const DVec3& p, i64& oi, i64& oj, bool& missing, u64& work
             if (!s.walkable) continue;
             // Nearest; among equals, the one nearest in height.
             const double dy = std::isfinite(p.y) ? std::fabs(s.height - p.y) : 0.0;
-            // (Where perhaps nobody gets, only if nothing else is as near the height asked for.)
             if (s.unsure && m_sure) continue;
-            const double step = static_cast<double>(m_map.settings().step_height);
-            if (std::isfinite(best) && s.unsure != best_unsure) {
-                if (s.unsure ? !(dy <= step && best_dy > step) : dy > step && best_dy <= step) continue;
-            } else if (!(d < best || (d == best && dy < best_dy))) {
-                continue;
-            }
-            {
+            if (d < best || (d == best && dy < best_dy)) {
                 best_unsure = s.unsure;
                 best = d;
                 best_dy = dy;
@@ -794,12 +787,13 @@ DVec3 PathSearch::point(i64 i, i64 j) const {
 
 SearchState PathSearch::advance(u32 nodes) {
     const SearchState out = advance_as_is(nodes);
-    if (out != SearchState::failed || !m_end_unsure || m_sure || !m_started) return out;
+    if (out != SearchState::failed || !m_end_unsure || m_sure || !m_started || m_nodes > m_limits.max_nodes) return out;
     // An end put where only the next tile could tell whether one gets there (a crate's top over the
     // tiles' edge), and one does not: put beside it, and searched again.
     restart();
+    --m_restarts; // (nothing changed)
     m_sure = true;
-    m_end_unsure = m_walled_in = false;
+    m_end_unsure = false; // (m_walled_in stays: where it was asked for, it is, whatever is found beside it)
     m_reason = "";
     m_state = SearchState::searching;
     return m_state;
@@ -816,6 +810,7 @@ SearchState PathSearch::advance_as_is(u32 nodes) {
     if (m_started && (!unchanged() || m_links_version != m_map.links_version())) {
         if (m_links_version != m_map.links_version()) ++m_link_restarts;
         restart();
+        m_sure = m_end_unsure = m_walled_in = false; // (as the map is now)
         if (m_restarts - m_link_restarts > k_max_restarts || m_link_restarts > 64 * k_max_restarts) {
             m_state = SearchState::failed;
             m_reason = "the ground kept changing under it";

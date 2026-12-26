@@ -475,6 +475,64 @@ GIANT_TEST("mesh entities: what waits for its shape is waited for where it is no
     GIANT_CHECK(follow.body_of(floor) != k_no_body && follow.body_of(crate) != k_no_body && follow.stats().meshes_waiting == 0);
 }
 
+GIANT_TEST("mesh entities: one that is to be another, larger or elsewhere is waited for; one that fell and is to stand stops") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    Made made(physics);
+    ScenePhysics follow(physics);
+    Scene scene;
+    TriangleShape block, floor;
+    add_box(block, {-1.0f, -1.0f, -1.0f}, {1.0f, 0.0f, 1.0f});
+    add_box(floor, {-10.0f, -1.0f, -10.0f}, {10.0f, 0.0f, 10.0f}); // (Made says 10 m of those awaited)
+    made.add("block.glb", block);
+    made.add("floor.glb", floor, false);
+    follow.set_mesh_shapes(&made);
+    const EntityId one = scene.add(mesh("block.glb", {0.0, 0.0, 0.0}));
+    step(physics, follow, scene, 2);
+    const BodyId was = follow.body_of(one);
+    Entity e = *scene.find(one);
+    e.mesh = "floor.glb";
+    e.transform.position.x = 200.0;
+    put(scene, e);
+    const EntityId crate = scene.add(mesh("block.glb", {206.0, 3.0, 0.0}, {0.5f, 0.5f, 0.5f}, world::BodyKind::dynamic));
+    step(physics, follow, scene, 60);
+    GIANT_CHECK(follow.body_of(one) == was && follow.body_of(crate) == k_no_body);
+    GIANT_CHECK(follow.ground_waiting(scene.terrain, {206.0, 0.0, 0.0}) && !follow.ground_waiting(scene.terrain, {0.0, 0.0, 0.0}));
+    made.arrive("floor.glb");
+    step(physics, follow, scene, 120);
+    GIANT_CHECK(!follow.ground_waiting(scene.terrain, {206.0, 0.0, 0.0}) && follow.poses().contains(crate));
+    if (!follow.poses().contains(crate)) return;
+    GIANT_CHECK_NEAR(follow.poses().at(crate).position.y, 0.5, 0.05);
+    // Two driven side by side, their shapes awaited: neither waits for the other.
+    made.all["block.glb"].there = false;
+    const EntityId a = scene.add(mesh("block.glb", {500.0, 3.0, 0.0}, {1.0f, 1.0f, 1.0f}, world::BodyKind::dynamic));
+    const EntityId b = scene.add(mesh("block.glb", {502.0, 3.0, 0.0}, {1.0f, 1.0f, 1.0f}, world::BodyKind::dynamic));
+    const EntityId both[] = {a, b};
+    follow.set_driven(scene, both);
+    step(physics, follow, scene, 5);
+    e = *scene.find(a);
+    e.material.roughness = 0.1f;
+    put(scene, e);
+    step(physics, follow, scene, 5);
+    GIANT_CHECK(follow.ground_waiting(scene.terrain, {500.0, 0.0, 0.0}));
+    made.arrive("block.glb");
+    step(physics, follow, scene, 3);
+    GIANT_CHECK(follow.body_of(a) != k_no_body && follow.body_of(b) != k_no_body);
+    // Falling, then to stand, its triangles not made yet.
+    follow.set_driven(scene, {});
+    step(physics, follow, scene, 10);
+    made.all["block.glb"].there = false;
+    e = *scene.find(a);
+    e.body = world::BodyKind::fixed;
+    put(scene, e);
+    step(physics, follow, scene, 30);
+    GIANT_CHECK(!follow.poses().contains(a) || follow.poses().at(a).position == scene.find(a)->transform.position);
+    made.arrive("block.glb");
+    step(physics, follow, scene, 3);
+    GIANT_CHECK(follow.body_of(a) != k_no_body);
+    GIANT_CHECK_NEAR(physics.state(follow.body_of(a))->position.y, 3.0, 1e-6);
+}
+
 GIANT_TEST("mesh entities: many come, go and are read again at random; each has its body in the end, and only that") {
     JobSystem jobs(2);
     PhysicsWorld physics(jobs);

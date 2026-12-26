@@ -383,3 +383,70 @@ GIANT_TEST("nav solids: a kerb is stepped over up to a step and no higher; a hig
         }
     }
 }
+
+GIANT_TEST("nav solids: one goes to where was asked in a room, not to the ground beside its wall; walled in is told of") {
+    const world::Terrain t = level(10.0f);
+    // A hall 16 x 6 m over the edge of two tiles, its door in the first; its roof one sheet, so that within the
+    // second tile nothing tells its floor from ground nobody gets to.
+    const auto hall = [](bool door) {
+        auto m = std::make_shared<Mesh>();
+        m->box({-8.2f, -0.5f, -3.2f}, {8.2f, 3.0f, -3.0f});
+        m->box({-8.2f, -0.5f, 3.0f}, {8.2f, 3.0f, 3.2f});
+        m->box({8.0f, -0.5f, -3.0f}, {8.2f, 3.0f, 3.0f});
+        if (door) {
+            m->box({-8.2f, -0.5f, -3.0f}, {-8.0f, 3.0f, -0.6f});
+            m->box({-8.2f, -0.5f, 0.6f}, {-8.0f, 3.0f, 3.0f});
+        } else {
+            m->box({-8.2f, -0.5f, -3.0f}, {-8.0f, 3.0f, 3.0f});
+        }
+        m->box({-8.2f, 3.0f, -3.2f}, {8.2f, 3.2f, 3.2f}, 8);
+        return m;
+    };
+    const Obstacle open = placed(hall(true), {64.0, 10.0, 30.0}), shut = placed(hall(false), {64.0, 10.0, 30.0});
+    NavMap map;
+    build(map, t, std::span<const Obstacle>(&open, 1));
+    int beside = 0, asked = 0;
+    for (double x = 65.0; x < 71.6; x += 0.5) {
+        for (double z = 27.5; z < 32.6; z += 0.5) {
+            for (const bool out : {false, true}) {
+                PathSearch s(map, out ? DVec3{x, 10.0, z} : DVec3{50.0, 10.0, 30.0}, out ? DVec3{50.0, 10.0, 30.0} : DVec3{x, 10.0, z});
+                ++asked;
+                if (run(s) != SearchState::found) {
+                    ++beside;
+                    continue;
+                }
+                const DVec3 e = out ? s.path().front() : s.path().back();
+                beside += std::hypot(e.x - x, e.z - z) < 0.8 ? 0 : 1;
+            }
+        }
+    }
+    std::printf("  %d of %d ends beside the hall\n", beside, asked);
+    GIANT_CHECK(beside == 0);
+    // The door's tile not built anew yet: who waits for it is told that the end is closed in.
+    NavMap half;
+    build(half, t, std::span<const Obstacle>(&shut, 1));
+    half.set_tile(build_tile({1, 0}, t, std::span<const Obstacle>(&open, 1), half.settings()));
+    PathSearch s(half, {90.0, 10.0, 30.0}, {69.9, 10.0, 30.0});
+    GIANT_CHECK(run(s) == SearchState::failed && s.walled_in());
+    half.set_tile(build_tile({0, 0}, t, std::span<const Obstacle>(&open, 1), half.settings()));
+    PathSearch again(half, {90.0, 10.0, 30.0}, {69.9, 10.0, 30.0});
+    GIANT_CHECK(run(again) == SearchState::found && !again.walled_in());
+}
+
+GIANT_TEST("nav solids: a room of single sheets drawn from both sides is a room whichever way its floor's sheet looks") {
+    const world::Terrain t = level(10.0f);
+    for (const u32 floor : {4u, 8u}) {
+        for (const double x : {32.0, 64.0}) {
+            auto m = house(1.0f, 0.0f, 0.2f, 0.0f);
+            m->corners.erase(m->corners.begin(), m->corners.begin() + 72); // (its floor and roof)
+            m->box({-3.2f, 0.1f, -2.7f}, {3.2f, 0.1f, 2.7f}, floor);
+            m->box({-3.2f, 3.0f, -2.7f}, {3.2f, 3.0f, 2.7f}, 8);
+            m->sheet = true;
+            const Obstacle o = placed(m, {x, 10.0, 30.0});
+            NavMap map;
+            build(map, t, std::span<const Obstacle>(&o, 1));
+            PathSearch s(map, at(o, {0.0f, 0.0f, -9.0f}), at(o, {1.0f, 0.1f, 1.0f}));
+            GIANT_CHECK(run(s) == SearchState::found && at(o, {}).z - 2.0 < s.path().back().z);
+        }
+    }
+}

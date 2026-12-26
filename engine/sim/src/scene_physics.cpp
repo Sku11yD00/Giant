@@ -29,6 +29,8 @@ bool same_body(const world::Entity& a, const world::Entity& b) {
 
 // How near a mesh whose shape is still being made nothing may fall or walk yet, past how far it goes itself.
 constexpr double k_mesh_near = 4.0;
+// ...and how far what falls keeps from one nobody knows the size of (its file is being read).
+constexpr double k_mesh_unknown = 150.0;
 
 // The kits whose pieces differ, or breakable (their bodies report contacts
 // by part), or that came or went, by name. Strength is read at each break.
@@ -805,6 +807,7 @@ void ScenePhysics::add_mesh(world::EntityId id, const std::string& mesh, world::
         MeshWait& w = m_mesh_waits[id];
         w.at = d.position;
         w.reach = std::max(w.reach, reach);
+        w.guessed = w.guessed || found.guessed;
         return;
     }
     PreparedShape shape = scale == Vec3{1.0f, 1.0f, 1.0f} ? found.shape : m_physics.scaled(found.shape, scale);
@@ -814,18 +817,35 @@ void ScenePhysics::add_mesh(world::EntityId id, const std::string& mesh, world::
 bool ScenePhysics::mesh_on_its_way(const world::Entity& e, const world::Kit* kit, bool moves) {
     if (m_mesh_shapes == nullptr || e.body == world::BodyKind::none) return false;
     bool waits = false;
-    const auto ask = [&](const std::string& mesh, world::Collision collision, bool falls) {
+    MeshWait wait{e.transform.position};
+    const auto ask = [&](const std::string& mesh, world::Collision collision, bool falls, double offset, const Vec3& scale) {
         if (mesh.empty()) return;
         m_mesh_users[mesh].insert(e.id);
-        waits = m_mesh_shapes->find(mesh, collision, falls).is == MeshShapes::Found::Is::waiting || waits;
+        const MeshShapes::Found found = m_mesh_shapes->find(mesh, collision, falls);
+        if (found.is != MeshShapes::Found::Is::waiting) return;
+        waits = true;
+        const auto largest = [](const Vec3& v) { return static_cast<double>(std::max({std::fabs(v.x), std::fabs(v.y), std::fabs(v.z)})); };
+        const double size = found.guessed ? 1.0 : largest(e.transform.scale) * largest(scale);
+        wait.reach = std::max(wait.reach, offset * largest(e.transform.scale) + static_cast<double>(found.reach) * size);
+        wait.guessed = wait.guessed || found.guessed;
     };
     if (e.shape == world::Shape::mesh) {
-        ask(e.mesh, e.collision, moves || e.body == world::BodyKind::dynamic);
+        ask(e.mesh, e.collision, moves || e.body == world::BodyKind::dynamic, 0.0, {1.0f, 1.0f, 1.0f});
     } else if (e.shape == world::Shape::kit && kit != nullptr && !kit->breakable) {
         for (const world::KitPiece& p : kit->pieces) {
-            if (p.shape == world::Shape::mesh && p.hull.empty() && stands_whole(p)) ask(p.mesh, world::Collision::automatic, false);
+            if (p.shape == world::Shape::mesh && p.hull.empty() && stands_whole(p)) {
+                const DVec3& at = p.transform.position;
+                ask(p.mesh, world::Collision::automatic, false, std::sqrt(at.x * at.x + at.y * at.y + at.z * at.z), p.transform.scale);
+            }
         }
     }
+    // What it will be may reach further than what it is: that ground is waited for. (Driven now, or its file
+    // read again: it stands where it stood.)
+    const auto it = m_entities.find(e.id);
+    const bool other = it == m_entities.end() || it->second.look.shape != e.shape || it->second.look.mesh != e.mesh || e.shape == world::Shape::kit ||
+                       !(it->second.look.transform.scale == e.transform.scale);
+    if (waits && other && (moves || e.body != world::BodyKind::dynamic)) m_mesh_waits[e.id] = wait;
+    else m_mesh_waits.erase(e.id);
     return waits;
 }
 
@@ -929,7 +949,7 @@ void ScenePhysics::enqueue(const world::Scene& scene, world::EntityId id) {
     const bool dynamic = (e != nullptr && e->body == world::BodyKind::dynamic && e->shape != world::Shape::kit) ||
                          (it != m_entities.end() && it->second.dynamic);
     if (dynamic) {
-        m_mesh_waits.erase(id); // (it stood there: it must not wait for itself)
+        if (!m_driven.contains(id)) m_mesh_waits.erase(id); // (it stood there: it must not wait for itself)
         if (m_dynamic_queued.insert(id).second) m_dynamic_queue.push_back(id);
     } else if (m_queued.insert(id).second) {
         m_queue.push_back(id);
@@ -1017,7 +1037,9 @@ u32 ScenePhysics::sync_entity(const world::Scene& scene, world::EntityId id, std
     const world::Kit* kit = e->shape == world::Shape::kit ? find_kit(e->kit) : nullptr;
     // Its mesh's shape on its way (it moves now, or collides in another way, or its file was read again):
     // it keeps the body it has till then, so what stands on it stands.
+    // (Not one that falls and is to stand: it would go on falling.)
     if (it != m_entities.end() && it->second.body != k_no_body && it->second.broken == nullptr && it->second.in == 0 && kept == nullptr &&
+        (!it->second.dynamic || e->body == world::BodyKind::dynamic) &&
         mesh_on_its_way(*e, kit, kit == nullptr && m_driven.contains(id))) {
         Tracked& t = it->second;
         t.remake = true;
@@ -1091,10 +1113,11 @@ bool ScenePhysics::entities_waiting() const {
     return !m_queue.empty() || !m_dynamic_queue.empty() || m_scan_at < m_scan.size();
 }
 
-bool ScenePhysics::ground_waiting(const world::Terrain& terrain, const DVec3& at) const {
+bool ScenePhysics::ground_waiting(const world::Terrain& terrain, const DVec3& at, bool falls) const {
     for (const auto& [id, w] : m_mesh_waits) {
         const double x = at.x - w.at.x, z = at.z - w.at.z;
-        if (x * x + z * z <= (w.reach + k_mesh_near) * (w.reach + k_mesh_near)) return true;
+        const double reach = (falls && w.guessed ? std::max(w.reach, k_mesh_unknown) : w.reach) + k_mesh_near;
+        if (x * x + z * z <= reach * reach) return true;
     }
     if (m_tile_queued.empty() && m_building.empty()) return false;
     const world::CellCoord c = terrain.tile_of(at.x, at.z);
@@ -1115,7 +1138,7 @@ void ScenePhysics::sync_entities(const world::Scene& scene, u32 budget) {
     // A new dynamic body waits for what it could land on: the fixed bodies
     // waiting, and the ground round it.
     const auto is_new_dynamic = [&](world::EntityId id, const world::Entity* e) {
-        if (e == nullptr || e->body != world::BodyKind::dynamic || e->shape == world::Shape::kit) return false;
+        if (e == nullptr || e->body != world::BodyKind::dynamic || e->shape == world::Shape::kit || m_driven.contains(id)) return false;
         const auto it = m_entities.find(id);
         return it == m_entities.end() || !it->second.dynamic;
     };
@@ -1160,7 +1183,7 @@ void ScenePhysics::sync_entities(const world::Scene& scene, u32 budget) {
         id = m_dynamic_queue.front();
         m_dynamic_queue.pop_front();
         const world::Entity* e = scene.find(id);
-        if (is_new_dynamic(id, e) && (fixed_waiting || ground_waiting(scene.terrain, e->transform.position))) {
+        if (is_new_dynamic(id, e) && (fixed_waiting || ground_waiting(scene.terrain, e->transform.position, true))) {
             m_dynamic_queue.push_back(id); // later
             --budget;
             continue;

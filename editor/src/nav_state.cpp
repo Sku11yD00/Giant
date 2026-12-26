@@ -675,11 +675,11 @@ void NavState::update(const world::Scene& scene) {
     }
     for (auto& [id, entry] : m_searches) {
         if (!entry.waits.empty()) continue;
-        if (entry.search->state() == nav::SearchState::failed && entry.search->walled_in() && !entry.checked &&
-            entry.redone < 4) {
+        const bool failed = entry.search->state() == nav::SearchState::failed;
+        if ((failed || entry.search->state() == nav::SearchState::found) && entry.search->walled_in() && !entry.checked && entry.redone < 4) {
             // Walled in as the map is: if a tile round the end is to be built
             // again (a wall there taken away), searched again once it is.
-            entry.checked = true;
+            entry.checked = failed; // (found beside it: what it crosses is looked at below too)
             if (std::fabs(entry.to.x) > nav::k_max_nav_coordinate || std::fabs(entry.to.z) > nav::k_max_nav_coordinate) continue;
             const world::CellCoord e = world::cell_of(entry.to);
             for (i32 dz = -1; dz <= 1; ++dz) {
@@ -692,7 +692,7 @@ void NavState::update(const world::Scene& scene) {
                     }
                 }
             }
-            continue;
+            if (failed) continue;
         }
         if (entry.search->state() != nav::SearchState::found) continue;
         // Found over a tile older than what it is built from (a wall put

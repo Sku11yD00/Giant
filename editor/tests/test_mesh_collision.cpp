@@ -240,6 +240,42 @@ GIANT_TEST("mesh collision: what falls keeps its parts that do not close up") {
     GIANT_CHECK_NEAR(f.down(10.0, 5.0, 0.0), 4.0, 0.06);
 }
 
+GIANT_TEST("mesh collision: what falls keeps its opening though a face is missing, and every one of many sheets") {
+    Fixture f;
+    // An arch, the undersides of its feet left out (as many files have it).
+    std::vector<Vec3> arch;
+    const Vec3 p[8] = {{-2.0f, 0.0f, 0.0f}, {-1.5f, 0.0f, 0.0f}, {-1.5f, 2.0f, 0.0f}, {1.5f, 2.0f, 0.0f},
+                       {1.5f, 0.0f, 0.0f},  {2.0f, 0.0f, 0.0f},  {2.0f, 2.5f, 0.0f},  {-2.0f, 2.5f, 0.0f}};
+    const Vec3 front{0.0f, 0.0f, 0.5f};
+    for (int k = 0; k < 8; ++k) {
+        if (k == 0 || k == 4) continue;
+        const Vec3 &a = p[k], &b = p[(k + 1) % 8];
+        for (const Vec3& v : {a + front, a - front, b - front, a + front, b - front, b + front}) arch.push_back(v);
+    }
+    constexpr int k_sides[6][3] = {{0, 1, 2}, {0, 2, 7}, {2, 3, 7}, {3, 6, 7}, {3, 4, 5}, {3, 5, 6}};
+    for (const auto& s : k_sides) {
+        for (const int k : {0, 1, 2}) arch.push_back(p[s[k]] + front);
+        for (const int k : {0, 2, 1}) arch.push_back(p[s[k]] - front);
+    }
+    // Twenty planks a sheet each.
+    std::vector<Vec3> planks;
+    for (int k = 0; k < 20; ++k) {
+        const float x = 0.5f * static_cast<float>(k);
+        for (const Vec3& v : {Vec3{x, 1.0f, -1.0f}, Vec3{x, 1.0f, 1.0f}, Vec3{x + 0.4f, 1.0f, 1.0f}, Vec3{x, 1.0f, -1.0f}, Vec3{x + 0.4f, 1.0f, 1.0f}, Vec3{x + 0.4f, 1.0f, -1.0f}})
+            planks.push_back(v);
+    }
+    const std::string gate = f.file("arch.glb"), raft = f.file("planks.glb");
+    write_file(gate, {{k_plain, arch}});
+    write_file(raft, {{k_plain, planks}});
+    GIANT_CHECK(f.meshes->load(gate).mesh != nullptr && f.meshes->load(raft).mesh != nullptr);
+    f.put(gate, {0.0, 0.0, 0.0}, world::BodyKind::dynamic);
+    f.put(raft, {20.0, 0.0, 0.0}, world::BodyKind::dynamic);
+    GIANT_CHECK_NEAR(f.down(0.0, 5.0, 0.0), 2.5, 0.05);
+    GIANT_CHECK(!f.physics.world().raycast({0.0, 1.0, -10.0}, {0.0f, 0.0f, 1.0f}, 20.0).has_value());
+    GIANT_CHECK(f.physics.world().raycast({1.75, 1.0, -10.0}, {0.0f, 0.0f, 1.0f}, 20.0).has_value());
+    for (int k = 0; k < 20; ++k) GIANT_CHECK_NEAR(f.down(20.2 + 0.5 * k, 5.0, 0.0), 4.0, 0.06);
+}
+
 GIANT_TEST("mesh collision: a cave of very many triangles is as it is drawn, made off the frame, and shared") {
     Fixture f;
     // A tunnel along x under a hill, its rough walls a grid: 700,000 triangles (fewer unoptimised).

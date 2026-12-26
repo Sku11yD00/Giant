@@ -60,60 +60,103 @@ bool bounds_of(const std::vector<Vec3>& points, Vec3& lo, Vec3& hi) {
     return true;
 }
 
-// Takes the pieces of `t` that do not close up (a table's top that is one sheet, a cart's side) out: a
-// hull each, of at most `most` of them, the largest first. What is left, closed, goes to `closed`.
+// Takes the pieces of `t` that are sheets (a table's top of one side, a cart's side) out: a hull each, at
+// most `most` of them, those past it with the nearest. The rest, closed but for a gap or a missing
+// underside, goes to `closed`.
 std::vector<std::vector<Vec3>> take_open(const sim::TriangleShape& t, geometry::TriangleMesh& closed, usize most) {
-    // Points at one place are one.
-    std::vector<u32> order(t.points.size()), one(t.points.size());
-    for (u32 k = 0; k < static_cast<u32>(order.size()); ++k) order[k] = k;
-    const auto key = [&](u32 k) { return std::make_tuple(t.points[k].x, t.points[k].y, t.points[k].z); };
-    std::sort(order.begin(), order.end(), [&](u32 a, u32 b) { return key(a) != key(b) ? key(a) < key(b) : a < b; });
-    for (usize k = 0; k < order.size(); ++k) one[order[k]] = k > 0 && key(order[k]) == key(order[k - 1]) ? one[order[k - 1]] : order[k];
+    // Points at one place are one (a lathe's seam closes to a rounding).
+    Vec3 all_lo, all_hi;
+    if (!bounds_of(t.points, all_lo, all_hi)) return {};
+    const float same = std::max(length(all_hi - all_lo) * 1e-5f, 1e-12f);
+    std::vector<u32> one(t.points.size());
+    std::unordered_map<u64, u32> grid; // the first in each cell, twice as wide as what is one
+    grid.reserve(t.points.size());
+    const auto cell = [&](float v, float lo) { return static_cast<i64>(std::floor((v - lo) / (2.0f * same))) + 1; };
+    const auto key = [](i64 x, i64 y, i64 z) { return static_cast<u64>(x) << 42 | static_cast<u64>(y) << 21 | static_cast<u64>(z); };
+    for (u32 k = 0; k < static_cast<u32>(t.points.size()); ++k) {
+        const Vec3& p = t.points[k];
+        const i64 x = cell(p.x, all_lo.x), y = cell(p.y, all_lo.y), z = cell(p.z, all_lo.z);
+        one[k] = k;
+        for (int n = 0; n < 27 && one[k] == k; ++n) {
+            const auto it = grid.find(key(x + n % 3 - 1, y + n / 3 % 3 - 1, z + n / 9 - 1));
+            if (it != grid.end() && length(t.points[it->second] - p) <= same) one[k] = it->second;
+        }
+        if (one[k] == k) grid.try_emplace(key(x, y, z), k);
+    }
     std::vector<u32> piece(t.points.size());
     for (u32 k = 0; k < static_cast<u32>(piece.size()); ++k) piece[k] = k;
     const auto root = [&](u32 k) {
         while (piece[k] != k) k = piece[k] = piece[piece[k]];
         return k;
     };
-    std::vector<std::pair<u64, u32>> edges; // each way once, with a corner of it
-    edges.reserve(t.corners.size());
     for (usize c = 0; c + 2 < t.corners.size(); c += 3) {
-        const u32 v[3] = {one[t.corners[c]], one[t.corners[c + 1]], one[t.corners[c + 2]]};
-        if (v[0] == v[1] || v[1] == v[2] || v[2] == v[0]) continue;
-        for (u32 k = 0; k < 3; ++k) {
-            edges.emplace_back(u64{v[k]} << 32 | v[(k + 1) % 3], v[k]);
-            const u32 a = root(v[k]), b = root(v[(k + 1) % 3]);
+        for (const usize k : {c + 1, c + 2}) {
+            const u32 a = root(one[t.corners[c]]), b = root(one[t.corners[k]]);
             if (a != b) piece[std::max(a, b)] = std::min(a, b);
         }
     }
-    std::sort(edges.begin(), edges.end());
-    std::vector<u8> open(t.points.size(), 0); // by its piece's root
-    for (const auto& [edge, v] : edges) {
-        const auto back = std::lower_bound(edges.begin(), edges.end(), std::pair<u64, u32>{edge << 32 | edge >> 32, 0});
-        if (back == edges.end() || back->first != (edge << 32 | edge >> 32)) open[root(v)] = 1;
+    // A sheet: its faces' areas, by the way they look, leave much over (a closed one's come to nothing), or
+    // it holds nothing (one of two sides, back to back).
+    struct Piece {
+        Vec3 left{};
+        float area = 0.0f;
+        double holds = 0.0;
+        Vec3 from{}, lo{}, hi{};
+        bool sheet = false;
+        std::vector<Vec3> corners;
+    };
+    std::unordered_map<u32, Piece> pieces;
+    for (usize c = 0; c + 2 < t.corners.size(); c += 3) {
+        const Vec3 &p = t.points[t.corners[c]], &q = t.points[t.corners[c + 1]], &r = t.points[t.corners[c + 2]];
+        const auto [it, first] = pieces.try_emplace(root(one[t.corners[c]]));
+        Piece& of = it->second;
+        if (first) of.from = of.lo = of.hi = p;
+        const Vec3 twice = cross(q - p, r - p);
+        of.left += twice;
+        of.area += length(twice);
+        of.holds += static_cast<double>(dot(p - of.from, twice)) / 6.0;
+        for (const Vec3* v : {&p, &q, &r}) {
+            of.lo = {std::min(of.lo.x, v->x), std::min(of.lo.y, v->y), std::min(of.lo.z, v->z)};
+            of.hi = {std::max(of.hi.x, v->x), std::max(of.hi.y, v->y), std::max(of.hi.z, v->z)};
+        }
     }
-    std::vector<std::pair<u32, Vec3>> loose; // their corners, by piece
+    for (auto& [k, of] : pieces) {
+        const double across = static_cast<double>(length(of.hi - of.lo));
+        of.sheet = length(of.left) > 0.3f * of.area || std::fabs(of.holds) < 1e-6 * across * across * across;
+    }
     closed.vertices.resize(t.points.size());
     for (usize k = 0; k < t.points.size(); ++k) closed.vertices[k].position = t.points[k];
     for (usize c = 0; c + 2 < t.corners.size(); c += 3) {
-        const u32 of = root(one[t.corners[c]]);
+        Piece& of = pieces.at(root(one[t.corners[c]]));
         for (usize k = 0; k < 3; ++k) {
-            if (open[of] != 0) loose.emplace_back(of, t.points[t.corners[c + k]]);
+            if (of.sheet) of.corners.push_back(t.points[t.corners[c + k]]);
             else closed.indices.push_back(t.corners[c + k]);
         }
     }
-    std::stable_sort(loose.begin(), loose.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
-    std::vector<std::vector<Vec3>> out;
-    for (usize k = 0; k < loose.size(); ++k) {
-        if (k == 0 || loose[k].first != loose[k - 1].first) out.emplace_back();
-        out.back().push_back(loose[k].second);
+    std::vector<const Piece*> sheets;
+    for (const auto& [k, of] : pieces) {
+        if (of.sheet) sheets.push_back(&of);
     }
-    const auto size = [](const std::vector<Vec3>& p) {
-        Vec3 lo, hi;
-        return bounds_of(p, lo, hi) ? length(hi - lo) : 0.0f;
-    };
-    std::stable_sort(out.begin(), out.end(), [&](const auto& a, const auto& b) { return size(a) > size(b); });
-    if (out.size() > most) out.resize(most);
+    // (The largest first; of equals by place, whatever order the map has them in.)
+    std::sort(sheets.begin(), sheets.end(), [](const Piece* a, const Piece* b) {
+        const float x = length(a->hi - a->lo), y = length(b->hi - b->lo);
+        return x != y ? x > y : std::tie(a->lo.x, a->lo.y, a->lo.z, a->hi.x, a->hi.y, a->hi.z) < std::tie(b->lo.x, b->lo.y, b->lo.z, b->hi.x, b->hi.y, b->hi.z);
+    });
+    std::vector<std::vector<Vec3>> out;
+    std::vector<Vec3> middles;
+    for (const Piece* p : sheets) {
+        const Vec3 middle = (p->lo + p->hi) * 0.5f;
+        if (out.size() < most) {
+            out.push_back(p->corners);
+            middles.push_back(middle);
+            continue;
+        }
+        usize best = 0;
+        for (usize k = 1; k < out.size(); ++k) {
+            if (length(middles[k] - middle) < length(middles[best] - middle)) best = k;
+        }
+        out[best].insert(out[best].end(), p->corners.begin(), p->corners.end());
+    }
     for (std::vector<Vec3>& p : out) {
         const std::vector<Vec3> hull = geometry::hull_points(p);
         if (hull.size() >= 4) {

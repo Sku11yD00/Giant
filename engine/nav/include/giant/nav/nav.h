@@ -299,6 +299,7 @@ public:
     const char* reason() const { return m_reason; }
     // Failed because the ground the end stands on is closed round it (as the
     // map is: a wall since taken away and not built out yet still counts).
+    // Also of one found: the end asked for was, and the way goes beside it.
     bool walled_in() const { return m_walled_in; }
     // The corners from the start to the end (found): heights where one
     // stands; the first the start, the last the end (each as snapped).

@@ -101,6 +101,7 @@ void TileSolids::add(const Obstacle& o, float bottom, float top) {
         return Vec3{static_cast<float>(from.x + r.x), static_cast<float>(from.y + r.y), static_cast<float>(from.z + r.z)};
     };
     const u32 solid = m_solids++;
+    m_both.push_back(o.solid->both_sides() ? 1 : 0);
     for (usize t = 0; t + 2 < found.size(); t += 3) {
         const Triangle tri{place(found[t]), place(found[t + 1]), place(found[t + 2]), 0.0f, 0.0f};
         const Vec3 &a = tri.a, &b = tri.b, &c = tri.c;
@@ -170,7 +171,7 @@ TileSolids::Within TileSolids::within(u32 k, float y) const {
             if (same) continue;
             const int way = f.faces_up ? 1 : -1;
             if (f.y > at) over_one += way;
-            else beneath -= way;
+            else if (f.faces_up || m_both[solid] == 0 || !(std::fabs(f.y - y) < 0.02f)) beneath -= way; // (a floor of one sheet, solid from both sides)
         }
         if (over_one <= 0) continue;
         if (beneath > 0) return Within::sure;

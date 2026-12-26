@@ -80,6 +80,7 @@ private:
     std::vector<Hit> m_hits;
     std::vector<u32> m_first; // per sample, into m_hits
     u32 m_solids = 0;
+    std::vector<u8> m_both; // of each: drawn, and so solid, from both sides
 };
 
 // Of the samples one may pass aside (`spots`: which of theirs are free; 0: not one), those that join ground
