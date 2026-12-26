@@ -1775,7 +1775,8 @@ WaterBreakers water_breakers(float waves, float surf, const Vec3& wind_velocity,
 // fields have changed (they are copied to the GPU that frame, k_water_chop_bytes_a_frame).
 // RenderSettings::water_parts_off's bits: what stands in the water parting it, the made-up waves, the chop's
 // slopes, the sun's and clouds' shadows on it, caustics, the water's own colour, lumps of froth, the chop's
-// whitecaps, the sky in the mirror, the lamps' highlights, the air in front of it.
+// whitecaps, the sky in the mirror, the lamps' highlights, the air in front of it; and `hiding`, of a sea what other
+// water covers, not left out of its drawing (the picture is the same with it or without).
 inline constexpr u32 k_water_part_obstacles = 1u << 0;
 inline constexpr u32 k_water_part_waves = 1u << 1;
 inline constexpr u32 k_water_part_chop = 1u << 2;
@@ -1787,7 +1788,8 @@ inline constexpr u32 k_water_part_whitecaps = 1u << 7;
 inline constexpr u32 k_water_part_sky = 1u << 8;
 inline constexpr u32 k_water_part_lamps = 1u << 9;
 inline constexpr u32 k_water_part_air = 1u << 10;
-inline constexpr u32 k_water_parts = (1u << 11) - 1u;
+inline constexpr u32 k_water_part_hiding = 1u << 11;
+inline constexpr u32 k_water_parts = (1u << 12) - 1u;
 inline constexpr u32 k_water_chop_cascades = 3;
 inline constexpr u32 k_water_chop_size = 128;
 inline constexpr u64 k_water_chop_bytes_a_frame =
@@ -3107,6 +3109,7 @@ private:
     rhi::PipelineHandle m_water;      // the surfaces, into m_water_light
     rhi::PipelineHandle m_water_sea;  // a sea's surface: tested against and written to m_water_depth
     rhi::PipelineHandle m_water_lip;  // its breakers' lips: tested against it, not written
+    rhi::PipelineHandle m_water_over; // where other water will cover the seas: only their depth
     rhi::PipelineHandle m_particle_prepare;   // particles (shaders/particles.slang): each lit once,
     rhi::PipelineHandle m_particle_draw;      // their quads into the half-size sums,
     rhi::PipelineHandle m_particle_composite; // and the sums over the light

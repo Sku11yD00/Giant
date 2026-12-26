@@ -517,7 +517,7 @@ Renderer::~Renderer() {
           m_shadow_clear_pages, m_shadow_clear_words, m_lamp_bounds_faces, m_light_clear, m_light_voxels, m_sky_view_pass,
           m_cloud_map_pass, m_cloud_shadow_pass, m_cloud_stir_pass, m_clouds_pass, m_cloud_filter_pass, m_cover_pass, m_sky_multi_pass, m_sky_aerial_pass,
           m_air_light_pass, m_sky_ambient_pass, m_aurora_pass, m_skin, m_histogram_clear, m_histogram, m_bloom_down, m_dof_pass, m_bloom_up, m_post,
-          m_ao_gtao, m_ao_denoise, m_bounce_pass, m_sun_pass, m_edge_reset, m_edge_args, m_edge_shade, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy, m_water, m_water_sea, m_water_lip, m_particle_prepare, m_particle_draw, m_particle_composite,
+          m_ao_gtao, m_ao_denoise, m_bounce_pass, m_sun_pass, m_edge_reset, m_edge_args, m_edge_shade, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy, m_water, m_water_sea, m_water_lip, m_water_over, m_particle_prepare, m_particle_draw, m_particle_composite,
           m_resolve_spread, m_resolve_direct_spread, m_resolve_lean, m_resolve_direct_lean, m_mirror_pass, m_resolve_spread_lean, m_resolve_direct_spread_lean, m_subsurface_pass, m_hair_pose, m_hair_shadow_front,
           m_hair_shadow_sums, m_hair_light_pass, m_hair_front, m_hair_draw, m_hair_composite, m_hair_depth_pass,
           m_relief_step, m_relief_pick, m_relief_need, m_relief_emit, m_raster_relief[0], m_raster_relief[1],
@@ -1017,6 +1017,11 @@ bool Renderer::init() {
     water.depth = rhi::DepthMode::test_only;
     water.name = "water: a sea's lips";
     m_water_lip = m_device.create_pipeline(water);
+    // (Where other water will cover the seas: nothing seen, only in their depth.)
+    water.pixel = shaders::water_over_ps();
+    water.depth = rhi::DepthMode::test_write;
+    water.name = "water: over the seas";
+    m_water_over = m_device.create_pipeline(water);
     rhi::GraphicsPipelineDesc particles;
     particles.vertex = shaders::particles_vs();
     particles.pixel = shaders::particles_ps();
@@ -1144,7 +1149,7 @@ bool Renderer::init() {
           m_light_voxels, m_sky_view_pass, m_cloud_map_pass, m_cloud_shadow_pass, m_cloud_stir_pass, m_clouds_pass, m_cloud_filter_pass, m_cover_pass,
           m_sky_multi_pass, m_sky_aerial_pass, m_air_light_pass, m_sky_ambient_pass, m_aurora_pass, m_skin, m_histogram_clear, m_histogram,
           m_bloom_down, m_dof_pass, m_bloom_up, m_post, m_ao_gtao, m_ao_denoise, m_bounce_pass, m_sun_pass, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy,
-          m_water, m_water_sea, m_water_lip, m_particle_prepare, m_particle_draw, m_particle_composite, m_resolve_spread,
+          m_water, m_water_sea, m_water_lip, m_water_over, m_particle_prepare, m_particle_draw, m_particle_composite, m_resolve_spread,
           m_resolve_direct_spread, m_resolve_lean, m_resolve_direct_lean, m_mirror_pass, m_resolve_spread_lean, m_resolve_direct_spread_lean, m_subsurface_pass, m_hair_pose, m_hair_shadow_front, m_hair_shadow_sums,
           m_hair_light_pass, m_hair_front, m_hair_draw, m_hair_composite, m_hair_depth_pass, m_glass}) {
         if (!p.valid()) {
@@ -8615,6 +8620,35 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
         m_stats.post_draws += 1;
     };
     draw_indices(0, under_seas);
+    // The water over the seas (`seen`; not: only where it covers them, below).
+    const auto draw_rest = [&](bool seen) {
+        const u32 before = triangles;
+        draw_indices(under_seas, static_cast<u32>(batch.indices.size()) - under_seas);
+        if (!seen) triangles = before; // (each counted once)
+        if (sim_mesh.index_count > 0) {
+            gpu::WaterPush sim = push;
+            sim.sea_on = 0u;
+            sim.data = m_device.read_descriptor(sim_mesh.buffer);
+            sim.vertices_offset = 0;
+            sim.indices_offset = sim_mesh.indices_offset;
+            const u32 shift = sim_mesh.extras_offset - static_cast<u32>(looks_at);
+            sim.looks_offset = static_cast<u32>(looks_at) + shift;
+            sim.waves_offset = static_cast<u32>(waves_at) + shift;
+            sim.swell_offset = static_cast<u32>(swell_at) + shift;
+            sim.sea_radii_offset = static_cast<u32>(radii_at) + shift;
+            cmd.push(sim);
+            cmd.draw(sim_mesh.index_count);
+            if (seen) triangles += sim_mesh.index_count / 3;
+            m_stats.post_draws += 1;
+        }
+    };
+    // (First, in the seas' depth, where that water will cover them: none of a sea is shaded there.)
+    const bool hiding = sea_count > 0 && (static_cast<u32>(batch.indices.size()) > under_seas || sim_mesh.index_count > 0) &&
+                        (frame.settings.water_parts_off & k_water_part_hiding) == 0u;
+    if (hiding) {
+        cmd.set_pipeline(m_water_over);
+        draw_rest(false);
+    }
     // (Of several seas the nearest shows at a pixel, whichever was given first; of two at one place, the
     // first.)
     if (sea_count > 0) cmd.set_pipeline(m_water_sea);
@@ -8653,23 +8687,7 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
     push.whitecaps = open_water.whitecaps;
     push.whitecap_z = open_water.whitecap_z;
     if (sea_count > 0) cmd.set_pipeline(m_water);
-    draw_indices(under_seas, static_cast<u32>(batch.indices.size()) - under_seas);
-    if (sim_mesh.index_count > 0) {
-        gpu::WaterPush sim = push;
-        sim.sea_on = 0u;
-        sim.data = m_device.read_descriptor(sim_mesh.buffer);
-        sim.vertices_offset = 0;
-        sim.indices_offset = sim_mesh.indices_offset;
-        const u32 shift = sim_mesh.extras_offset - static_cast<u32>(looks_at);
-        sim.looks_offset = static_cast<u32>(looks_at) + shift;
-        sim.waves_offset = static_cast<u32>(waves_at) + shift;
-        sim.swell_offset = static_cast<u32>(swell_at) + shift;
-        sim.sea_radii_offset = static_cast<u32>(radii_at) + shift;
-        cmd.push(sim);
-        cmd.draw(sim_mesh.index_count);
-        triangles += sim_mesh.index_count / 3;
-        m_stats.post_draws += 1;
-    }
+    draw_rest(true);
     m_stats.underwater = under_on;
     m_stats.water_triangles = triangles;
     cmd.end_render_pass();

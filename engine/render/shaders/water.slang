@@ -167,6 +167,7 @@ static const uint k_off_whitecaps = 128u; // the foam the chop laid
 static const uint k_off_sky = 256u;       // the sky in the mirror (the flat hemisphere's light in its place)
 static const uint k_off_lamps = 512u;     // the lamps' highlights
 static const uint k_off_air = 1024u;      // the air and dust in front of it
+                                          // (2048: ps_over's draw, which only costs less: the picture is the same)
 static const float k_mirror_margin = 0.005;    // mirror.h's: the mirrored view's plane that far under the water's
 static const float k_planar_ray_least = 1.0;  // metres: the nearest the mirrored view's image is looked up along the ray
 static const float k_planar_ray_sky = 400.0;  // and the farthest (the sky, or what is that far)
@@ -3165,14 +3166,13 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     float through = 1.0;
     float3 color = own;
     float3 air = float3(0.0, 0.0, 0.0);
-    // (Twice over, 0.4 ms of a screen of sea, PC water_cost2; but not from one: the air tints what is behind
-    // it by colour, and falling drops hide it, which `through` alone does not say. Only the once where nothing
-    // under the water shows, `air` being what is taken off that.)
+    // (Over both at once where what lies under the water shows, `air` being what is taken off that: the clouds and
+    // the fog looked up twice over were half a millisecond and more of a screen of water, PC water_cost2, water_mouthcost1.)
     if (sky_on && (parts_off & k_off_air) == 0u) {
-        float unused;
-        color = under_sky_lit(sky, e, f, color, v, distance, uint2(pixel), through);
         [branch] if (shows_through) {
-            air = under_sky_lit(sky, e, f, air, v, distance, uint2(pixel), unused);
+            under_sky_lit(sky, e, f, color, air, v, distance, uint2(pixel), through);
+        } else {
+            color = under_sky_lit(sky, e, f, color, v, distance, uint2(pixel), through);
         }
     }
     if (have && (parts_off & k_off_air) == 0u) {
@@ -3205,6 +3205,25 @@ float4 ps_main(WaterVaryings i) : SV_Target {
                 (1.0 - smoothstep(0.85, 1.0, i.lip.z));
     }
     return float4(color, veil);
+}
+
+// Where the water drawn after the seas will cover its pixel whole (a river over the sea it runs into: over its bed,
+// below the sea's level, the sea was all shaded for nothing, 2 to 3 ms of a 4K view down a river's mouth, PC
+// water_mouthcost1): as near as can be in the depth the seas are tested against, and no colour. The same corners and
+// the same first tests as ps_main.
+struct WaterOver {
+    float4 color : SV_Target;
+    float depth : SV_Depth;
+};
+[shader("pixel")]
+WaterOver ps_over(WaterVaryings i) {
+    WaterOver o;
+    o.color = float4(0.0, 0.0, 0.0, 0.0);
+    o.depth = 1.0; // (reverse-Z: nothing passes)
+    if (read_texture_float(push.depth).Load(int3(int2(i.position.xy), 0)) > i.position.z || i.shown < 0.9999 || i.fall.z > 0.0) {
+        discard;
+    }
+    return o;
 }
 
 [shader("pixel")]

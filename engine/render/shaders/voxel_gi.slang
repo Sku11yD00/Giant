@@ -868,6 +868,27 @@ static const float k_reflection_alpha = 0.85; // how opaque a filled voxel is to
 static const float k_rough_reach = 12.0; // metres, over the cone's tan
 static const float k_smooth_step = 1.25; // voxels a blended step
 
+// Metres from `q` along `dir` to where it leaves the brick of `level` it is in.
+float brick_left(Level level, float3 q, float3 dir) {
+    const float edge = level.brick_size;
+    const float3 lo = level.origin + floor((q - level.origin) / edge) * edge;
+    const float3 hi = lo + edge;
+    const float3 gone = float3(dir.x > 0.0 ? (hi.x - q.x) / dir.x : dir.x < 0.0 ? (lo.x - q.x) / dir.x : 1e30,
+                               dir.y > 0.0 ? (hi.y - q.y) / dir.y : dir.y < 0.0 ? (lo.y - q.y) / dir.y : 1e30,
+                               dir.z > 0.0 ? (hi.z - q.z) / dir.z : dir.z < 0.0 ? (lo.z - q.z) / dir.z : 1e30);
+    return min(min(gone.x, gone.y), gone.z);
+}
+
+// The highest layer (0 to 7) of a brick with a filled voxel in it, -1 with none. (Its 512 bits, x then y then z: a word
+// holds four layers of one z, the lower four and the upper by turns.)
+int brick_top(ByteAddressBuffer pool, uint index) {
+    const uint at = index * k_brick_bytes;
+    const uint4 all = pool.Load4(at) | pool.Load4(at + 16u) | pool.Load4(at + 32u) | pool.Load4(at + 48u);
+    const uint upper = all.y | all.w;
+    const uint lower = all.x | all.z;
+    return upper != 0u ? 4 + int(firstbithigh(upper) >> 3u) : lower != 0u ? int(firstbithigh(lower) >> 3u) : -1;
+}
+
 // The light reflected towards a glossy surface point (camera-relative,
 // normal `n`): a cone through the lit voxel world along the mirror
 // direction `dir`, as wide as the highlight (`cone_tan`, from roughness).
@@ -919,6 +940,8 @@ float4 trace_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3
     const bool capped = smooth;
     // (Never under 16 voxels of the surface's own level: a far surface's ray starts 1.5 out.)
     const float reach = max(k_rough_reach / cone_tan, 16.0 * own);
+    uint held = k_no_brick; // the last brick looked through for its highest voxel, and that
+    int held_top = 7;
     for (uint s = 0; s < k_reflection_steps && a < 0.95; ++s) {
         const float wanted_size = max(t * cone_tan, t / 6.0);
         const float wanted = ceil(log2(max(wanted_size / voxel0, 1.0)));
@@ -952,15 +975,21 @@ float4 trace_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3
             // voxel or less apart). Not a coarser one standing in for an
             // unbuilt finer slot: finer bricks in it may be built and hold
             // what it lost.
-            const float3 q = p + dir * t;
-            const float edge = at_level.brick_size;
-            const float3 lo = at_level.origin + floor((q - at_level.origin) / edge) * edge;
-            const float3 hi = lo + edge;
-            const float3 gone = float3(dir.x > 0.0 ? (hi.x - q.x) / dir.x : dir.x < 0.0 ? (lo.x - q.x) / dir.x : 1e30,
-                                       dir.y > 0.0 ? (hi.y - q.y) / dir.y : dir.y < 0.0 ? (lo.y - q.y) / dir.y : 1e30,
-                                       dir.z > 0.0 ? (hi.z - q.z) / dir.z : dir.z < 0.0 ? (lo.z - q.z) / dir.z : 1e30);
-            t += max(max(t * cone_tan, size * 0.75), min(min(gone.x, gone.y), gone.z) + 0.05 * size);
+            t += max(max(t * cone_tan, size * 0.75), brick_left(at_level, p + dir * t, dir) + 0.05 * size);
             continue;
+        }
+        // The water pass's rays rise from its surface through bricks that hold the bed and the water itself, never
+        // empty: each took a dozen steps over nothing, and was the costliest part of a river's pixels (4 ms of a 4K view
+        // down a river, PC water_mouthcost1). Over the highest voxel such a brick holds a rising ray has it behind it.
+        if ((w.stand_ins & k_no_water) != 0u && !filled && used == level && dir.y >= 0.0) {
+            if (index != held) {
+                held = index;
+                held_top = brick_top(pool, index);
+            }
+            if (int((voxel >> 3u) & 7u) > held_top) {
+                t += max(max(t * cone_tan, size * 0.75), brick_left(at_level, p + dir * t, dir) + 0.05 * size);
+                continue;
+            }
         }
         // Past the first level, the eight voxels round the sample (voxels_around_reflection); a
         // blended sample takes in a voxel either side, so its steps are longer. Not for the water

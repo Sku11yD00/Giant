@@ -434,17 +434,25 @@ float hair_shade(Extras e, float3 sun_direction, float3 world) {
     return exp(-before);
 }
 
+// What the clouds and the fog do to the light of whatever a pixel shows some way off: the same to any colour there
+// (the water has two to put them over, its own and what it takes off the scene behind it: worked out once).
+struct AirOver {
+    float3 tint;  // how much of it comes through, by colour
+    float3 light; // what is added to that (under 0 where a shaft's shade takes light off; the sum never is)
+    float3 after; // and over both: the fog's own light
+    float3 over(float3 color) { return max(color * tint + light, float3(0.0, 0.0, 0.0)) + after; }
+};
+
 // The clouds in front of what a pixel shows `distance` metres away, then
 // the fog over it all (as far as 30 km: the sky's own air does the rest).
 // `first`: metres to the first cloud, `cloud_end`: to where the last ends; `cloud_through`: how much shows through them (1: none there).
-float3 clouds_and_fog(Sky s, float3 color, float3 dir, float distance, uint2 pixel, out float through, out float first,
-                      out float cloud_end, out float cloud_through) {
+AirOver clouds_and_fog(Sky s, float3 dir, float distance, uint2 pixel, out float through, out float first, out float cloud_end,
+                       out float cloud_through) {
     // The scene fogged over its whole distance, then the clouds over it,
     // themselves fogged sample by sample in their march.
     // `through`: how much of the scene's own light comes through.
     // The clear air first (the physical sky's aerial perspective), then the fog.
     const Air air = aerial_at(s, pixel, distance < 1.0e30 ? distance : 0.0);
-    color = color * air.through + air.light;
     const float air_through = (air.through.r + air.through.g + air.through.b) * (1.0 / 3.0);
     const float t = fog_transmittance(s, dir, min(distance, 30000.0));
     const float3 fog = fog_color(s, dir);
@@ -457,35 +465,40 @@ float3 clouds_and_fog(Sky s, float3 color, float3 dir, float distance, uint2 pix
     const float reach_t = shaded ? fog_transmittance(s, dir, min(distance, s.fog_light_far)) : 1.0;
     float fog_lit; // (the share of the fog's light that is not in a storm's shade)
     const float4 cloud = clouds_at(s, pixel, distance, first, cloud_end, fog_lit);
-    color = color * t + fog * ((1.0 - t - shade * (1.0 - reach_t)) * fog_lit);
+    AirOver o;
+    o.tint = air.through * t;
+    o.light = air.light * t + fog * ((1.0 - t - shade * (1.0 - reach_t)) * fog_lit);
+    o.after = shaft.rgb;
     if (fog_lit < 0.9999 && t < 0.9999) {
-        color += fog_shade_color(s, dir) * ((1.0 - t) * (1.0 - fog_lit));
+        o.light += fog_shade_color(s, dir) * ((1.0 - t) * (1.0 - fog_lit));
     }
     through = air_through * t;
     cloud_through = cloud.a;
     if (cloud.a >= 0.9999) {
-        return color + shaft.rgb;
+        return o;
     }
     through = air_through * t * cloud.a;
     // The clouds as the march saw them through the air and the fog before them (cs_clouds,
     // each sample at its own distance: the scene's own air and fog already hold their part's
     // light, but only as much as the clouds let through).
     // (By night as the rods see it: the air's tint over the moonlit clouds goes grey with them.)
-    color = color * cloud.a + night_seen_by(s.night, cloud.rgb);
+    o.tint *= cloud.a;
+    o.light = o.light * cloud.a + night_seen_by(s.night, cloud.rgb);
     if (shaded) {
         // (The fog before the clouds darker by the share of it the sun does not reach, as the
         // fog over the scene beside them is: the light shafts.)
         const float near_reach_t = fog_transmittance(s, dir, min(first, s.fog_light_far));
-        color = max(color - fog * (shade * (1.0 - near_reach_t) * (1.0 - cloud.a) * fog_lit), float3(0.0, 0.0, 0.0));
+        o.light -= fog * (shade * (1.0 - near_reach_t) * (1.0 - cloud.a) * fog_lit);
     }
-    return color + shaft.rgb;
+    return o;
 }
 
+// Over one colour.
 float3 clouds_and_fog(Sky s, float3 color, float3 dir, float distance, uint2 pixel, out float through) {
     float first;
     float cloud_end;
     float cloud_through;
-    return clouds_and_fog(s, color, dir, distance, pixel, through, first, cloud_end, cloud_through);
+    return clouds_and_fog(s, dir, distance, pixel, through, first, cloud_end, cloud_through).over(color);
 }
 
 // The sky's part over what a pixel shows: clouds, fog, a lightning bolt, then what falls.
@@ -494,7 +507,7 @@ float3 under_sky(Sky s, float3 color, float3 dir, float distance, uint2 pixel, o
     float first;
     float cloud_end;
     float cloud_through;
-    color = clouds_and_fog(s, color, dir, distance, pixel, through, first, cloud_end, cloud_through);
+    color = clouds_and_fog(s, dir, distance, pixel, through, first, cloud_end, cloud_through).over(color);
     if (bolt) {
         color = rainbow(s, color, dir, min(distance, first));
         color += bolt_glow(s, dir, distance, first, cloud_end, cloud_through);
@@ -533,19 +546,8 @@ float3 lamps_on_ball(Extras e, Frame f, float2 position, float3 p, float view_z,
     return sum;
 }
 
-// The same, the drops in the sun's shadow (a flake under a roof's eave, in
-// a wood) and lit by the lamps (snow round a street light at night): both
-// taken once a pixel, where drops are seen.
-float3 under_sky_lit(Sky s, Extras e, Frame f, float3 color, float3 dir, float distance, uint2 pixel, out float through,
-                     bool bolt = true) {
-    float first;
-    float cloud_end;
-    float cloud_through;
-    color = clouds_and_fog(s, color, dir, distance, pixel, through, first, cloud_end, cloud_through);
-    if (bolt) {
-        color = rainbow(s, color, dir, min(distance, first));
-        color += bolt_glow(s, dir, distance, first, cloud_end, cloud_through);
-    }
+// What falls in front of `color`, the drops in the sun's shadow and lit by the lamps (under_sky_lit).
+float3 drops_lit(Sky s, Extras e, Frame f, float3 color, float3 dir, float distance, uint2 pixel) {
     const Falling drops = falling_drops(s, color, dir, distance);
     if (drops.seen <= 1.0 / 512.0) {
         return drops.color;
@@ -566,6 +568,35 @@ float3 under_sky_lit(Sky s, Extras e, Frame f, float3 color, float3 dir, float d
         lit += lamps_on_ball(e, f, float2(pixel) + 0.5, at, view_z, dir) * drops.lamp;
     }
     return lit;
+}
+
+// The same, the drops in the sun's shadow (a flake under a roof's eave, in
+// a wood) and lit by the lamps (snow round a street light at night): both
+// taken once a pixel, where drops are seen.
+float3 under_sky_lit(Sky s, Extras e, Frame f, float3 color, float3 dir, float distance, uint2 pixel, out float through,
+                     bool bolt = true) {
+    float first;
+    float cloud_end;
+    float cloud_through;
+    color = clouds_and_fog(s, dir, distance, pixel, through, first, cloud_end, cloud_through).over(color);
+    if (bolt) {
+        color = rainbow(s, color, dir, min(distance, first));
+        color += bolt_glow(s, dir, distance, first, cloud_end, cloud_through);
+    }
+    return drops_lit(s, e, f, color, dir, distance, pixel);
+}
+
+// Over two colours at once, what costs the most of it (the clouds, the fog and the air) looked up once.
+void under_sky_lit(Sky s, Extras e, Frame f, inout float3 color, inout float3 other, float3 dir, float distance, uint2 pixel, out float through) {
+    float first;
+    float cloud_end;
+    float cloud_through;
+    const AirOver air = clouds_and_fog(s, dir, distance, pixel, through, first, cloud_end, cloud_through);
+    const float3 glow = bolt_glow(s, dir, distance, first, cloud_end, cloud_through);
+    color = rainbow(s, air.over(color), dir, min(distance, first)) + glow;
+    other = rainbow(s, air.over(other), dir, min(distance, first)) + glow;
+    color = drops_lit(s, e, f, color, dir, distance, pixel);
+    other = drops_lit(s, e, f, other, dir, distance, pixel);
 }
 
 // Dust in the air: soft balls (gpu::GpuDustPuff, centres camera-relative)
