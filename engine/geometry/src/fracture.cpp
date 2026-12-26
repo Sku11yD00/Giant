@@ -1115,10 +1115,14 @@ bool cells_of(const TriangleMesh& mesh, std::span<const u16> materials, u16 insi
 // The triangles all the cuts of one mesh go through, at most: about ten seconds of one core.
 constexpr u64 k_most_gone_through = 150'000'000;
 
-// Fewer pieces for a small mesh: cells of about 12 cm across at the least.
-u32 fit_count(u32 wanted, const Vec3& size) {
-    const float across = std::max({size.x, size.y, size.z});
-    const u32 most = static_cast<u32>(std::clamp(across / 0.12f, 0.0f, 1e6f));
+// Fewer pieces for a small mesh: cells of about 12 cm across at the least (a pane's lie side by
+// side both ways across it, the others may run in a row).
+u32 fit_count(u32 wanted, const Vec3& size, BreakStyle style) {
+    constexpr float k_cell = 0.12f;
+    const float across = std::max({size.x, size.y, size.z}), thin = std::min({size.x, size.y, size.z});
+    const float between = size.x + size.y + size.z - across - thin;
+    const float cells = style == BreakStyle::shards ? across * std::max(between, k_cell) / (k_cell * k_cell) : across / k_cell;
+    const u32 most = static_cast<u32>(std::clamp(cells, 0.0f, 1e6f));
     return std::min(wanted, std::max<u32>(most, 2));
 }
 
@@ -1215,9 +1219,9 @@ CutResult cut_mesh(const TriangleMesh& mesh, std::span<const u16> materials, u16
 
     Random random(seed);
     Strands strands;
-    if (style == BreakStyle::grain) strands = strands_for(source, fit_count(pieces, size), random);
+    if (style == BreakStyle::grain) strands = strands_for(source, fit_count(pieces, size, style), random);
     const bool stranded = !strands.seeds.empty();
-    const std::vector<Vec3> seeds = stranded ? std::move(strands.seeds) : seeds_for(source, style, fit_count(pieces, size), random);
+    const std::vector<Vec3> seeds = stranded ? std::move(strands.seeds) : seeds_for(source, style, fit_count(pieces, size, style), random);
     if (seeds.size() < 2) {
         result.error = "the mesh has no surface to cut";
         return result;
@@ -1237,7 +1241,7 @@ CutResult cut_mesh(const TriangleMesh& mesh, std::span<const u16> materials, u16
         const auto cut_under = [&](usize begin, usize end) {
             for (usize i = begin; i < end; ++i) {
                 const Vec3 piece_size = bounds_of(first[i].mesh).size();
-                const u32 count = fit_count(under, piece_size);
+                const u32 count = fit_count(under, piece_size, style);
                 if (count < 2) continue;
                 Random own((static_cast<u64>(seed) << 32) ^ (i + 1));
                 Strands splinters;

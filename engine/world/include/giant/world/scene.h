@@ -201,7 +201,8 @@ struct Lamp {
 // cube's top with offset [0, 0.5, 0]). The entity's own smooth surface there
 // shows the mirrored world (give it a metallic material with roughness under
 // 0.1); this says only where the mirror is. Kept while off. Cube, plane and
-// mesh entities (a flat face to show it).
+// mesh entities (a flat face to show it), and a breakable kit placed (what
+// make_breakable made of one) until something comes loose.
 enum class MirrorFacing : u8 { front, up };
 const char* to_string(MirrorFacing facing);
 std::optional<MirrorFacing> mirror_facing_from_string(std::string_view name);

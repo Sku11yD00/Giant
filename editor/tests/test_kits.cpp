@@ -467,7 +467,7 @@ GIANT_TEST("kits: placed walls and cubes are made breakable where they stand, th
     const auto one = f.run("make_breakable", {{"ids", {id(0), id(1), id(4)}}, {"most_kits", 1}, {"surface", "wood"}});
     GIANT_CHECK(one.ok && one.value["made"] == 2 && one.value["left"] == 1 && f.state.scene.find_kit("SM_Wall")->pieces[2].material.surface == world::Surface::wood);
     // A window in its wall stays glass, whatever the entity says it is of itself; a tint is the wall's.
-    // Exported anew, the tint stays. A mirror and a door a cutscene opens are left alone.
+    // Exported anew, the tint stays. A door a cutscene opens is left alone; a mirror breaks too.
     std::string window(geometry::testing::k_breakable_house);
     window = window.substr(0, window.find("\"nodes\":[{")) +
              R"("nodes":[{"name":"Wall","mesh":0,"translation":[0,1.5,0],"scale":[4,3,0.3]},{"name":"Pane","mesh":1,"translation":[3,1.5,0],"scale":[2,3,0.02]}],"scenes":[{"nodes":[0,1]}],"scene":0})";
@@ -486,7 +486,7 @@ GIANT_TEST("kits: placed walls and cubes are made breakable where they stand, th
         opens.tracks.push_back({two.value["ids"][3].get<u64>(), false, false, {}});
         g.state.scene.cutscenes.push_back(opens);
         const auto cut = g.run("make_breakable", {{"all", true}});
-        GIANT_CHECK(cut.ok && cut.value["made"] == 2 && cut.value["skipped"]["a mirror"] == 1 && cut.value["skipped"]["moves"] == 1);
+        GIANT_CHECK(cut.ok && cut.value["made"] == 3 && !cut.value["skipped"].contains("a mirror") && cut.value["skipped"]["moves"] == 1);
         for (const char* name : {"SM_Window", "SM_Window 2"}) {
             const world::Kit* kit = g.state.scene.find_kit(name);
             GIANT_CHECK(kit != nullptr);

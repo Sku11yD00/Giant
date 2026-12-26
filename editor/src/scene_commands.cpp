@@ -468,7 +468,7 @@ Json entity_properties() {
                           "reflections cannot. This says where the mirror is; the entity's own surface there "
                           "shows the image where it is smooth: give it metallic 1 and roughness 0.03 for mirror "
                           "glass (the image fades out between roughness 0.1 and 0.2; base_color tints it). Cube, "
-                          "plane and mesh entities; a hidden one carries none. One mirror is drawn a "
+                          "plane and mesh entities, and a breakable kit until something of it comes loose; a hidden one carries none. One mirror is drawn a "
                           "frame: the one facing the camera, in view and within "
                           "render_settings.planar_reflection_distance that covers most of the screen (the others "
                           "fall back on the screen's and the voxels' reflections), and it costs about what its "
@@ -1538,7 +1538,7 @@ std::optional<MeshLibrary::CutAsk> cut_of(const world::Kit& kit) {
 // material's name says). None with why; what is off with it goes into `problems`.
 std::optional<std::vector<world::KitPiece>> cut_kit_pieces(MeshLibrary& meshes, const MeshLibrary::CutAsk& ask,
                                                            std::optional<world::Surface> surface, bool fresh, Json& problems,
-                                                           std::string& why) {
+                                                           std::string& why, bool stretched_cube = false) {
     const std::string most = "more than a kit's " + std::to_string(world::k_max_kit_pieces) + " pieces";
     // (Asked for more than a kit holds: said before the cut, not after it.)
     if (static_cast<u64>(ask.pieces) * (1 + ask.under) + 1 > world::k_max_kit_pieces) {
@@ -1553,6 +1553,8 @@ std::optional<std::vector<world::KitPiece>> cut_kit_pieces(MeshLibrary& meshes, 
     }
     std::vector<world::KitPiece> out;
     out.reserve(made->pieces.size() + 1);
+    // `stretched_cube`: the box stands for a cube entity scaled to its size, so its pieces are of a cube of 1 m.
+    const Vec3 box = stretched_cube ? MeshLibrary::box_size(made->ask.file).value_or(Vec3{1.0f, 1.0f, 1.0f}) : Vec3{1.0f, 1.0f, 1.0f};
     MeshLibrary::Loaded whole = meshes.load(made->ask.file);
     // (Read before the file was exported anew: it would change its shape as it breaks.)
     if (whole.mesh != nullptr && whole.mesh->stamp != made->ask.stamp) whole = meshes.reload(made->ask.file);
@@ -1562,8 +1564,8 @@ std::optional<std::vector<world::KitPiece>> cut_kit_pieces(MeshLibrary& meshes, 
     }
     world::KitPiece uncut;
     uncut.name = "whole";
-    uncut.shape = world::Shape::mesh;
-    uncut.mesh = made->ask.file;
+    uncut.shape = stretched_cube ? world::Shape::cube : world::Shape::mesh;
+    uncut.mesh = stretched_cube ? std::string() : made->ask.file;
     uncut.whole = true;
     take_file_look(*whole.mesh, uncut.material, Json::object());
     if (surface) uncut.material.surface = *surface;
@@ -1582,6 +1584,10 @@ std::optional<std::vector<world::KitPiece>> cut_kit_pieces(MeshLibrary& meshes, 
             return std::nullopt;
         }
         p.transform.position = {static_cast<double>(c.middle.x), static_cast<double>(c.middle.y), static_cast<double>(c.middle.z)};
+        if (stretched_cube) {
+            p.transform.position = {p.transform.position.x / box.x, p.transform.position.y / box.y, p.transform.position.z / box.z};
+            p.transform.scale = {1.0f / box.x, 1.0f / box.y, 1.0f / box.z};
+        }
         // (Pieces follow the uncut one: a parent's index moves up by one.)
         p.parent = c.parent == geometry::k_cut_no_parent ? world::k_no_parent : c.parent + 1;
         p.level = c.level;
@@ -1650,7 +1656,8 @@ Recut recut_kits(MeshLibrary& meshes, std::vector<world::Kit>& kits,
         // (Every piece of one surface: it may be a person's choice. Mixed: each as its material says.)
         const world::Surface first = kit.pieces.front().material.surface;
         const bool one = std::all_of(kit.pieces.begin(), kit.pieces.end(), [&](const world::KitPiece& p) { return p.material.surface == first; });
-        std::optional<std::vector<world::KitPiece>> pieces = cut_kit_pieces(meshes, *ask, one ? std::optional(first) : std::nullopt, false, problems, why);
+        std::optional<std::vector<world::KitPiece>> pieces = cut_kit_pieces(meshes, *ask, one ? std::optional(first) : std::nullopt, false, problems, why,
+                                                                                kit.pieces.front().whole && kit.pieces.front().shape == world::Shape::cube);
         if (!pieces) {
             log_warning("editor", "kit \"" + kit.name + "\": its file has changed and could not be cut again: " + why);
             out.failed.push_back(kit.name + ": " + why);
@@ -1768,8 +1775,28 @@ CommandResult make_breakable(const Json& args, EditorState& state, CommandContex
     const auto make = [&](const Entity& e, Kind& kind) {
         world::Kit kit;
         kit.breakable = true;
-        if (e.shape == world::Shape::cube) {
-            kit.pieces = cube_blocks(e, surface);
+        // (What carries a mirror or is drawn as glass is of glass unless it says otherwise.)
+        std::optional<world::Surface> said = surface;
+        if (!said && (e.mirror.on || e.material.glass) && e.material.surface == world::Surface::standard) said = world::Surface::glass;
+        if (e.shape == world::Shape::cube && said.value_or(e.material.surface) == world::Surface::glass) {
+            // Glass shatters: shards of the size it stands at, not blocks.
+            const Vec3 size{std::abs(e.transform.scale.x), std::abs(e.transform.scale.y), std::abs(e.transform.scale.z)};
+            MeshLibrary::CutAsk ask;
+            ask.file = MeshLibrary::box_path(size);
+            ask.style = break_style_for(world::Surface::glass);
+            // (All pane, no wall: slivers among the big ones, about 24 a square metre; a facade of small panes stays cheap.)
+            const float face = std::max({size.x * size.y, size.y * size.z, size.z * size.x});
+            ask.pieces = static_cast<u32>(std::clamp(face * 24.0f, 24.0f, 96.0f));
+            ask.seed = 1;
+            Json notes = Json::array();
+            std::optional<std::vector<world::KitPiece>> pieces = cut_kit_pieces(*state.meshes, ask, world::Surface::glass, false, notes, kind.why, true);
+            if (!pieces) return;
+            const world::Material plain = pieces->front().material;
+            kit.own_look = give_look(*pieces, plain, e.material);
+            kit.pieces = std::move(*pieces);
+            kit.name = free_name(e.mirror.on ? "Mirror" : "Glass");
+        } else if (e.shape == world::Shape::cube) {
+            kit.pieces = cube_blocks(e, said);
             kit.name = free_name("Blocks");
         } else {
             const std::string file = MeshLibrary::normalize(e.mesh);
@@ -1786,6 +1813,8 @@ CommandResult make_breakable(const Json& args, EditorState& state, CommandContex
                 std::optional<world::Surface> of = surface;
                 // (Said by a person: a mesh placed has its file's already, and its glass is not its brick.)
                 if (!of && e.material.surface != world::Surface::standard && !(m.mesh->material && m.mesh->material->surface == e.material.surface)) of = e.material.surface;
+                // (A mirror or glass of one look whose file does not say: glass. One in a frame goes by its files' names.)
+                if (!of && (e.mirror.on || e.material.glass) && m.mesh->parts.empty() && (!m.mesh->material || m.mesh->material->surface == world::Surface::standard)) of = world::Surface::glass;
                 MeshLibrary::CutAsk ask;
                 ask.file = file;
                 ask.style = break_style_for(of ? *of : m.mesh->material ? m.mesh->material->surface : world::Surface::standard);
@@ -1843,7 +1872,6 @@ CommandResult make_breakable(const Json& args, EditorState& state, CommandContex
         if (e->shape != world::Shape::mesh && e->shape != world::Shape::cube) { skip("not a mesh or a cube"); continue; }
         if (e->person != 0) { skip("a person"); continue; }
         if (e->body == world::BodyKind::dynamic || e->swing.on || driven.contains(id)) { skip("moves"); continue; }
-        if (e->mirror.on) { skip("a mirror"); continue; }
         if (e->hair.on) { skip("wears hair"); continue; }
         if (e->body == world::BodyKind::none) { skip("does not collide"); continue; }
         if (e->material.sway > 0.0f || e->material.surface == world::Surface::foliage) { skip("a plant"); continue; }
@@ -1864,7 +1892,7 @@ CommandResult make_breakable(const Json& args, EditorState& state, CommandContex
         std::vector<usize>& like = by_mesh[mesh];
         const auto same = std::find_if(like.begin(), like.end(), [&](usize k) {
             const Entity& first = *kinds[k].first;
-            return first.shape == e->shape && first.material == e->material && first.parts == e->parts && (e->shape == world::Shape::mesh || first.transform.scale == e->transform.scale);
+            return first.shape == e->shape && first.material == e->material && first.mirror.on == e->mirror.on && first.parts == e->parts && (e->shape == world::Shape::mesh || first.transform.scale == e->transform.scale);
         });
         usize at = 0;
         if (same != like.end()) {
@@ -2618,11 +2646,13 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
          "Makes placed things break: each mesh entity (a wall, a floor, a roof of a modular set) and each cube becomes "
          "a placement of a breakable kit cut from it, where it stands, with its look, name and id. Things of the same "
          "file and look share one kit, so a street of a thousand walls is cut a few times. A mesh is cut by what it is "
-         "made of (create_kit's from_file and `cut`), a cube into blocks of about a metre. What touches breaks as one "
+         "made of (create_kit's from_file and `cut`), a cube into blocks of about a metre, one of glass into shards. "
+         "A `mirror` is glass unless its material's surface says otherwise: it shows its image till it breaks, then its "
+         "shards reflect by themselves. What touches breaks as one "
          "building (set_kit_breakable's `joins`). `ids`: these; `all`: true, everything in the scene that a building "
          "is made of (that is loaded, in an open world). Left as they are, and counted by why: what moves (dynamic bodies, "
          "animated or skinned files, what swings or a cutscene moves), what does not collide, plants (what sways or is of "
-         "foliage), flesh, mirrors, what wears hair, and, with `all`, what is over 60 m and slabs over 20 m each way (the "
+         "foliage), flesh, what wears hair, and, with `all`, what is over 60 m and slabs over 20 m each way (the "
          "ground, cliffs). A placement of a kit given by id has its kit set breakable, for all its placements "
          "(`breakable_now`). `surface`: what they are made of, over what the "
          "files' names say. `most_kits` new kits a call (default 32; a file takes up to seconds): `left` says how many "
@@ -3372,7 +3402,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              if (state.meshes != nullptr) {
                  for (const auto& m : state.meshes->meshes()) {
                      // (A choppable tree's own cut meshes are part of it: not listed.)
-                     if (m->path.find(MeshLibrary::k_chop_marker) == std::string::npos && m->path.find(MeshLibrary::k_cut_marker) == std::string::npos) list.push_back(mesh_json(*m));
+                     if (m->path.find(MeshLibrary::k_chop_marker) == std::string::npos && m->path.find(MeshLibrary::k_cut_marker) == std::string::npos && !m->path.starts_with(MeshLibrary::k_box_prefix)) list.push_back(mesh_json(*m));
                  }
              }
              Json on_the_way = Json::array();

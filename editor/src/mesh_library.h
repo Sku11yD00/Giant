@@ -272,6 +272,12 @@ public:
     // the file names unless the path ends "|<material>" ("trees/oak.assembly|leaves"); each part
     // a mesh file beside it (drawn whole, one look: its file's busiest material's).
     static constexpr std::string_view k_assembly_extension = ".assembly";
+    // A box to be cut to break, no file behind it: "@box/<width>x<height>x<depth>" in whole
+    // millimetres, middle at its origin, a cube entity's uvs. What a cube of glass or a mirror
+    // shatters from (make_breakable), so its shards have its real thickness however it is stretched.
+    static constexpr std::string_view k_box_prefix = "@box/";
+    static std::string box_path(const Vec3& size); // (each side 1 mm to 10 km)
+    static std::optional<Vec3> box_size(std::string_view path); // metres
     // What draws a choppable assembly cut ("<assembly path>#chop/<open, top, stump, stump_face,
     // top_face, bark<stage> or wood<stage>>"): made with the assembly, never asked for by hand.
     static constexpr std::string_view k_chop_marker = "#chop/";

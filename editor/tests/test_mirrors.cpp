@@ -10,6 +10,7 @@
 #include "giant/rhi/rhi.h"
 #include "giant/world/scene.h"
 
+#include <algorithm>
 #include <cmath>
 #include <unordered_map>
 #include <vector>
@@ -190,4 +191,96 @@ GIANT_TEST("mirrors: a floor's mirror faces up; a mirror that is moved is where 
     GIANT_CHECK(f.run("set_entity", {{"id", floor}, {"shape", "decal"}}).ok);
     f.frame_step();
     GIANT_CHECK(f.frame.reflectors.empty());
+}
+
+GIANT_TEST("mirrors: made breakable, one shows its image till it breaks, and its shards keep its look") {
+    Fixture f;
+    const Json look{{"shape", "cube"}, {"position", {0.0, 1.5, 0.0}}, {"scale", {1.2, 1.8, 0.04}}, {"base_color", {0.9, 0.9, 0.9}}, {"metallic", 1.0}, {"roughness", 0.03}};
+    Json hung = look, chrome = look, pane = look;
+    hung["mirror"] = {{"on", true}, {"offset", {0.0, 0.0, 0.5}}};
+    chrome["position"] = {20.0, 1.5, 0.0};
+    pane["position"] = {30.0, 1.5, 0.0};
+    pane["surface"] = "glass";
+    const world::EntityId mirror = f.create(hung), metal = f.create(chrome), glass = f.create(pane);
+    const auto made = f.run("make_breakable", {{"all", true}});
+    GIANT_CHECK(made.ok && made.value["made"] == 3 && made.value["problems"].empty());
+    GIANT_CHECK(f.state.scene.find(mirror)->kit == "Mirror" && f.state.scene.find(metal)->kit == "Blocks" && f.state.scene.find(glass)->kit == "Mirror");
+    const world::Kit* kit = f.state.scene.find_kit("Mirror");
+    GIANT_CHECK(kit != nullptr);
+    if (kit == nullptr) return;
+    // (The pane of that look and size breaks as the mirror does.) Shards, not blocks: many, of the mirror's look, glass, and together the size it was.
+    GIANT_CHECK(kit->pieces.size() > 35 && kit->pieces[0].whole && kit->pieces[0].shape == world::Shape::cube);
+    Vec3 low{9, 9, 9}, high{-9, -9, -9};
+    for (const world::KitPiece& p : kit->pieces) {
+        GIANT_CHECK(p.material.surface == world::Surface::glass && p.material.metallic == 1.0f && p.material.roughness == 0.03f && p.material.base_color.x == 0.9f);
+        if (p.whole) continue;
+        const MeshLibrary::Loaded m = f.meshes->load(p.mesh);
+        GIANT_CHECK(m.mesh != nullptr && m.mesh->parts.empty()); // (one look all round)
+        for (const Vec3& q : p.hull) {
+            const Vec3 at{static_cast<float>(p.transform.position.x) + q.x * p.transform.scale.x, static_cast<float>(p.transform.position.y) + q.y * p.transform.scale.y,
+                          static_cast<float>(p.transform.position.z) + q.z * p.transform.scale.z};
+            low = {std::min(low.x, at.x), std::min(low.y, at.y), std::min(low.z, at.z)};
+            high = {std::max(high.x, at.x), std::max(high.y, at.y), std::max(high.z, at.z)};
+        }
+    }
+    GIANT_CHECK(about(low, {-0.5f, -0.5f, -0.5f}, 0.01f) && about(high, {0.5f, 0.5f, 0.5f}, 0.01f));
+    // Whole: its image, where it was. A shard loose: none any more; and none while they fall. Mended: again.
+    f.frame_step();
+    GIANT_CHECK(f.frame.reflectors.size() == 1 && about(f.frame.reflectors[0].center, {0.0, 1.5, 0.02}) && about(f.frame.reflectors[0].up, {0.0f, 0.9f, 0.0f}));
+    std::unordered_map<world::EntityId, std::vector<sim::PiecePose>> loose;
+    const std::vector<world::EntityId> changed{mirror};
+    const auto show = [&] {
+        scene_frame(f.state.scene, *f.renderer, *f.meshes, f.frame, nullptr, nullptr, nullptr, &f.poses, {}, &loose, nullptr, {}, nullptr, nullptr, changed);
+        return f.frame.reflectors.size();
+    };
+    sim::PiecePose fell;
+    fell.piece = 3;
+    fell.at = {{0.3, 0.02, 0.5}, {}, {1.0f, 1.0f, 1.0f}};
+    loose[mirror] = {fell};
+    GIANT_CHECK(show() == 0);
+    loose[mirror][0].at.position.y = 0.01;
+    GIANT_CHECK(show() == 0);
+    loose.clear();
+    GIANT_CHECK(show() == 1);
+    // A kit with no uncut look: its image goes too, and then its pieces move without the cell made again. One that
+    // does not break has no mirror.
+    world::Kit& hers = *std::find_if(f.state.scene.kits.begin(), f.state.scene.kits.end(), [](const world::Kit& k) { return k.name == "Mirror"; });
+    const world::Kit as_cut = hers;
+    hers.pieces.erase(hers.pieces.begin());
+    f.frame = SceneFrame{};
+    GIANT_CHECK(show() == 1);
+    loose[mirror] = {fell};
+    GIANT_CHECK(show() == 0);
+    loose[mirror][0].at.position.y = 0.03;
+    GIANT_CHECK(show() == 0 && std::any_of(f.frame.grid.begin(), f.frame.grid.end(), [](const auto& c) { return c.second.prev_version != 0; }));
+    loose.clear();
+    GIANT_CHECK(show() == 1);
+    hers.breakable = false;
+    f.frame = SceneFrame{};
+    GIANT_CHECK(show() == 0);
+    hers = as_cut;
+    f.frame = SceneFrame{};
+    // Kept on disk: read again, not cut again. A box used as a mesh keeps its size. Neither is listed.
+    MeshLibrary::forget_cuts();
+    std::string why;
+    MeshLibrary::CutAsk ask = *MeshLibrary::cut_ask(as_cut.pieces[1].mesh);
+    const auto again = f.meshes->cut(ask, false, why);
+    GIANT_CHECK(again != nullptr && again->pieces.size() + 1 == as_cut.pieces.size());
+    GIANT_CHECK(f.run("list_meshes").value["meshes"].empty());
+    const world::EntityId box = f.create({{"mesh", "@box/1200x1800x40"}, {"position", {40.0, 1.0, 0.0}}, {"surface", "glass"}});
+    GIANT_CHECK(f.run("make_breakable", {{"ids", {box}}}).ok);
+    const world::Kit* boxed = f.state.scene.find_kit(f.state.scene.find(box)->kit);
+    GIANT_CHECK(boxed != nullptr && boxed->pieces[0].shape == world::Shape::mesh && boxed->pieces[1].transform.scale.x == 1.0f);
+    // Drawn as glass, its surface not said: shards.
+    const world::EntityId seen_through = f.create({{"shape", "cube"}, {"position", {50.0, 1.0, 0.0}}, {"scale", {2.0, 2.0, 0.02}}, {"glass", true}});
+    GIANT_CHECK(f.run("make_breakable", {{"ids", {seen_through}}}).ok && f.state.scene.find(seen_through)->kit == "Glass");
+    GIANT_CHECK(f.commands.undo() && f.commands.undo() && f.commands.undo() && f.commands.undo());
+    // Undone: a cube with its mirror, as it was.
+    GIANT_CHECK(f.commands.undo() && f.state.scene.find(mirror)->shape == world::Shape::cube && f.state.scene.find(mirror)->mirror.on);
+    // Names of boxes.
+    GIANT_CHECK(MeshLibrary::box_path({1.2f, 1.8f, 0.04f}) == "@box/1200x1800x40" && MeshLibrary::box_path({0.0f, 1.0f, 1.0f}) == "@box/1x1000x1000");
+    GIANT_CHECK(MeshLibrary::box_size("@box/1200x1800x40").has_value() && MeshLibrary::normalize("@box/1200x1800x40") == "@box/1200x1800x40");
+    for (const char* bad : {"@box/", "@box/1x2", "@box/0x1x1", "@box/01x1x1", "@box/1x1x1x1", "@box/1x1x-1", "@box/99999999x1x1", "@box/1.5x1x1"}) {
+        GIANT_CHECK(!MeshLibrary::box_size(bad) && f.meshes->load(bad).mesh == nullptr);
+    }
 }

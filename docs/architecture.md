@@ -4373,6 +4373,14 @@ before a blow, so a town at rest costs what it did.
 - Plain meshes and cubes break this way once `make_breakable` (editor) has made
   them placements of kits cut from them. A tint of their own goes on the pieces
   of the file's main look (`Kit::own_look`: kept as the file is cut again).
+- A cube of glass, and a mirror (`Mirror` on; glass unless its surface says
+  otherwise), is cut into shards, not blocks: from a box of its real size
+  (`MeshLibrary::k_box_prefix`, "@box/<mm>x<mm>x<mm>", no file), about 24 a
+  square metre (24 to 96 asked for; fewer where they would be under 12 cm
+  across), all of its one look. A breakable placement keeps the
+  entity's mirror: its image shows until something comes loose, then each
+  shard reflects by its own material (screen and voxel reflections).
+  `tools/glass_shatter_stress_probe.py`.
 
 ### Limbs that strike, and the marks blows leave (destruction PR 2)
 

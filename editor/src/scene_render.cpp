@@ -1334,10 +1334,11 @@ bool rebuild(const world::Scene& scene, const render::Renderer& renderer, const 
         const u32 first = static_cast<u32>(cell.instances.size());
         const usize decals = cell.decals.size();
         const usize lights = cell.lights.size();
+        const usize reflectors = cell.reflectors.size();
         const auto slot = [&] {
             cell.slots.push_back({id, first, static_cast<u32>(cell.instances.size()) - first, static_cast<u32>(decals),
                                   static_cast<u32>(cell.decals.size() - decals), static_cast<u32>(lights),
-                                  static_cast<u32>(cell.lights.size() - lights)});
+                                  static_cast<u32>(cell.lights.size() - lights), cell.reflectors.size() > reflectors});
         };
         if (e->shape != world::Shape::kit) {
             render::MeshId own = render::k_no_mesh;
@@ -1378,6 +1379,7 @@ bool rebuild(const world::Scene& scene, const render::Renderer& renderer, const 
             if (l != out.piece_poses->end()) loose = &l->second;
         }
         if (loose == nullptr || loose->empty()) {
+            if (kit->breakable) emit_mirror(e->mirror, at, cell); // (one made breakable: it shows its image till it breaks)
             // Whole: as made once this rebuild, placed (a tower's floors are one kit many times over).
             const KitMade& made = kit_made(*kit, made_kits, renderer, meshes, out);
             for (u32 i = 0; i < kit->pieces.size(); ++i) {
@@ -1636,6 +1638,8 @@ bool rebuild_moved(const world::Scene& scene, const MeshLibrary& meshes, SceneFr
             // Which pieces are drawn now (as emit draws them: a pre-cut file's whole until it breaks).
             const bool whole_kit = world::has_whole(*kit);
             const bool broken = loose != nullptr && !loose->empty();
+            // (A mirror moves with it, goes as it breaks and is there again mended; one that lies broken shows none.)
+            if (slot->mirrors || (e->mirror.on && kit->breakable && !broken)) return false;
             std::vector<u8>& drawn = out.piece_drawn;
             drawn.assign(kit->pieces.size(), 1);
             if (whole_kit || broken) {
