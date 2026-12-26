@@ -249,6 +249,8 @@ std::optional<std::string> WorldStreaming::open(const std::filesystem::path& fol
     base.camera_rigs = index.camera_rigs;
     base.key_binds = index.key_binds;
     base.languages = index.languages;
+    base.ui_fonts = index.ui_fonts;
+    ++base.ui_fonts_revision;
     ++base.languages_revision;
     base.triggers = index.triggers;
     base.uses = index.uses;
@@ -269,6 +271,8 @@ std::optional<std::string> WorldStreaming::open(const std::filesystem::path& fol
     base.sound_emitters = index.sound_emitters;
     base.reverb_zones = index.reverb_zones;
     base.look_zones = index.look_zones;
+    base.weather_zones = index.weather_zones;
+    base.weather_everywhere = index.weather_everywhere;
     base.reserve_ids_below(index.next_id);
     base.terrain.set_samples(index.terrain_samples);
     base.terrain.material = index.terrain_material;
@@ -851,6 +855,7 @@ WorldStreaming::Saved WorldStreaming::create(const std::filesystem::path& folder
     m_index.camera_rigs = scene.camera_rigs;
     m_index.key_binds = scene.key_binds;
     m_index.languages = scene.languages;
+    m_index.ui_fonts = scene.ui_fonts;
     m_index.triggers = scene.triggers;
     m_index.uses = scene.uses;
     m_index.nav_links = scene.nav_links;
@@ -870,6 +875,8 @@ WorldStreaming::Saved WorldStreaming::create(const std::filesystem::path& folder
     m_index.sound_emitters = scene.sound_emitters;
     m_index.reverb_zones = scene.reverb_zones;
     m_index.look_zones = scene.look_zones;
+    m_index.weather_zones = scene.weather_zones;
+    m_index.weather_everywhere = scene.weather_everywhere;
     m_index.terrain_samples = scene.terrain.samples();
     m_index.terrain_material = scene.terrain.material;
     Saved saved = write(scene, std::move(meshes));
@@ -1244,6 +1251,7 @@ WorldStreaming::Saved WorldStreaming::write(const world::Scene& scene, std::vect
     m_index.camera_rigs = scene.camera_rigs;
     m_index.key_binds = scene.key_binds;
     m_index.languages = scene.languages;
+    m_index.ui_fonts = scene.ui_fonts;
     m_index.triggers = scene.triggers;
     m_index.uses = scene.uses;
     m_index.nav_links = scene.nav_links;
@@ -1263,6 +1271,8 @@ WorldStreaming::Saved WorldStreaming::write(const world::Scene& scene, std::vect
     m_index.sound_emitters = scene.sound_emitters;
     m_index.reverb_zones = scene.reverb_zones;
     m_index.look_zones = scene.look_zones;
+    m_index.weather_zones = scene.weather_zones;
+    m_index.weather_everywhere = scene.weather_everywhere;
     m_index.terrain_cells.assign(m_ground.begin(), m_ground.end());
     m_index.terrain_samples = samples;
     m_index.far_owed.assign(m_far_owed.begin(), m_far_owed.end()); // empty, unless chunks failed
@@ -1480,12 +1490,13 @@ bool WorldStreaming::unsaved_settings(const world::Scene& scene) const {
     }
     return !(scene.lighting == m_index.lighting) || !(scene.prefabs == m_index.prefabs) ||
            !(scene.scatter == m_index.scatter) || !(scene.scatter_graphs == m_index.scatter_graphs) || !(scene.recipe == m_index.recipe) || !(scene.weather == m_index.weather) ||
-           !(scene.clock == m_index.clock) || !(scene.player_start == m_index.player_start) || !(scene.fall_limit == m_index.fall_limit) || !(scene.camera_rigs == m_index.camera_rigs) || !(scene.key_binds == m_index.key_binds) || !(scene.languages == m_index.languages) || !(scene.triggers == m_index.triggers) || !(scene.uses == m_index.uses) || !(scene.nav_links == m_index.nav_links) || !(scene.character_animations() == m_index.character_animations) || !(scene.water == m_index.water) || !same_people_things ||
+           !(scene.clock == m_index.clock) || !(scene.player_start == m_index.player_start) || !(scene.fall_limit == m_index.fall_limit) || !(scene.camera_rigs == m_index.camera_rigs) || !(scene.key_binds == m_index.key_binds) || !(scene.languages == m_index.languages) || !(scene.ui_fonts == m_index.ui_fonts) || !(scene.triggers == m_index.triggers) || !(scene.uses == m_index.uses) || !(scene.nav_links == m_index.nav_links) || !(scene.character_animations() == m_index.character_animations) || !(scene.water == m_index.water) || !same_people_things ||
            scene.next_person_id != m_index.next_person_id ||
            !(scene.routes == m_index.routes) ||
            !(scene.particle_looks == m_index.particle_looks) || !(scene.effects == m_index.effects) ||
            !(scene.cutscenes == m_index.cutscenes) || !(scene.sound_emitters == m_index.sound_emitters) ||
-           !(scene.reverb_zones == m_index.reverb_zones) || !(scene.look_zones == m_index.look_zones);
+           !(scene.reverb_zones == m_index.reverb_zones) || !(scene.look_zones == m_index.look_zones) ||
+           !(scene.weather_zones == m_index.weather_zones) || scene.weather_everywhere != m_index.weather_everywhere;
 }
 
 StreamingStats WorldStreaming::stats() const {
