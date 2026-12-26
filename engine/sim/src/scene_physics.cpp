@@ -1488,7 +1488,8 @@ void ScenePhysics::rest_heaps() {
     constexpr u8 k_rattles = 3;             // looks
     constexpr u8 k_stays = 16;              // looks
     constexpr double k_near_anchor = 0.25;  // metres
-    constexpr double k_gone = 500.0;        // metres under its building's foot
+    constexpr double k_gone = 100.0;        // metres under its building's foot (before PhysicsWorld lets it lie: k_fall_under)
+    static_assert(2.0 * k_gone <= PhysicsWorld::k_fall_under);
     constexpr usize k_few = 16;             // one in so many
     const u64 now = m_physics.stats().steps;
     if (m_piece_bodies.empty()) {
