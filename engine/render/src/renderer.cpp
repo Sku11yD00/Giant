@@ -520,7 +520,7 @@ Renderer::~Renderer() {
           m_cloud_map_pass, m_cloud_shadow_pass, m_cloud_stir_pass, m_clouds_pass, m_cloud_filter_pass, m_cover_pass, m_sky_multi_pass, m_sky_aerial_pass,
           m_air_light_pass, m_sky_ambient_pass, m_aurora_pass, m_skin, m_histogram_clear, m_histogram, m_bloom_down, m_dof_pass, m_bloom_up, m_post,
           m_ao_gtao, m_ao_denoise, m_bounce_pass, m_sun_pass, m_edge_reset, m_edge_args, m_edge_shade, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy, m_water, m_water_sea, m_water_lip, m_particle_prepare, m_particle_draw, m_particle_composite,
-          m_resolve_spread, m_resolve_direct_spread, m_resolve_lean, m_resolve_direct_lean, m_resolve_spread_lean, m_resolve_direct_spread_lean, m_subsurface_pass, m_hair_pose, m_hair_shadow_front,
+          m_resolve_spread, m_resolve_direct_spread, m_resolve_lean, m_resolve_direct_lean, m_mirror_pass, m_resolve_spread_lean, m_resolve_direct_spread_lean, m_subsurface_pass, m_hair_pose, m_hair_shadow_front,
           m_hair_shadow_sums, m_hair_light_pass, m_hair_front, m_hair_draw, m_hair_composite, m_hair_depth_pass,
           m_relief_step, m_relief_pick, m_relief_need, m_relief_emit, m_raster_relief[0], m_raster_relief[1],
           m_raster_relief[2]}) {
@@ -925,6 +925,9 @@ bool Renderer::init() {
     resolve.pixel = shaders::resolve_direct_lean_ps();
     resolve.name = "shade visibility (no screen reflections; lean: no sun lookup)";
     pipelines.add(m_resolve_direct_lean, resolve);
+    resolve.pixel = shaders::resolve_mirror_ps(); // a mirrored view (shade_mirror): without what it never shows
+    resolve.name = "shade a mirrored view";
+    pipelines.add(m_mirror_pass, resolve);
     // Glass over the light (ps_glass): the same vertex shader and push constants.
     resolve.pixel = shaders::resolve_glass_ps();
     resolve.name = "glass";
@@ -1163,7 +1166,7 @@ bool Renderer::init() {
           m_sky_multi_pass, m_sky_aerial_pass, m_air_light_pass, m_sky_ambient_pass, m_aurora_pass, m_skin, m_histogram_clear, m_histogram,
           m_bloom_down, m_dof_pass, m_bloom_up, m_post, m_ao_gtao, m_ao_denoise, m_bounce_pass, m_sun_pass, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy,
           m_water, m_water_sea, m_water_lip, m_particle_prepare, m_particle_draw, m_particle_composite, m_resolve_spread,
-          m_resolve_direct_spread, m_resolve_lean, m_resolve_direct_lean, m_resolve_spread_lean, m_resolve_direct_spread_lean, m_subsurface_pass, m_hair_pose, m_hair_shadow_front, m_hair_shadow_sums,
+          m_resolve_direct_spread, m_resolve_lean, m_resolve_direct_lean, m_mirror_pass, m_resolve_spread_lean, m_resolve_direct_spread_lean, m_subsurface_pass, m_hair_pose, m_hair_shadow_front, m_hair_shadow_sums,
           m_hair_light_pass, m_hair_front, m_hair_draw, m_hair_composite, m_hair_depth_pass, m_glass}) {
         if (!p.valid()) {
             log_error("render", "could not create the renderer's pipelines");
@@ -5605,14 +5608,14 @@ bool Renderer::shade_mirror(rhi::CommandList& cmd, const FrameData& data, const 
         return false; // out of memory: no mirror this frame
     }
     cmd.begin_timing("mirror");
-    // Shaded as the frame is, by the pass without the screen's reflections. (Every pixel of
+    // Shaded as the frame is, by a pass of its own without what is left out above (under half the shader). (Every pixel of
     // its box is written, and the frame reads no other: nothing to clear.)
     rhi::RenderPassDesc shade;
     const Vec3& bg = frame.lighting.background;
     shade.colors[0] = {m_mirror_targets[m_mirror_set].radiance, rhi::LoadOp::discard, {bg.x, bg.y, bg.z, 0.0f}};
     cmd.begin_render_pass(shade);
     cmd.set_scissor(m_mirror_box[0], m_mirror_box[1], m_mirror_box[2], m_mirror_box[3]);
-    cmd.set_pipeline(m_resolve_direct);
+    cmd.set_pipeline(m_mirror_pass);
     gpu::ResolvePush p = push;
     p.relief_patches = rhi::k_no_descriptor; // (a mirror's view draws no relief)
     p.relief_triangles = rhi::k_no_descriptor;
