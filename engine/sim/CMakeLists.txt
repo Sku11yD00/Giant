@@ -28,6 +28,7 @@ giant_module_tests(sim
     tests/test_forest.cpp
     tests/test_hair.cpp
     tests/test_hit_shapes.cpp
+    tests/test_mesh_shapes.cpp
     tests/test_ballistics.cpp
     tests/test_physics.cpp
     tests/test_physics_drawn.cpp

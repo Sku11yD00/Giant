@@ -75,7 +75,17 @@ struct HeightShape {
     float spacing = 1.0f;
     std::vector<float> heights;
 };
-using Shape = std::variant<BoxShape, SphereShape, CapsuleShape, ConvexShape, HeightShape>;
+// Triangles as they are, in the body's frame: a cave, a cliff, a house with its doorways open.
+// Solid from the side their corners go round against the clock (see `both_sides`). Bodies that do not
+// move only, and costly to make from many (about a second a million): PhysicsWorld::prepare, on a worker.
+struct TriangleShape {
+    std::vector<Vec3> points;
+    std::vector<u32> corners; // three a triangle, each a point's index
+    // Solid from behind as well. Unset: where they do not close up all round (a sheet, a cave with a way in),
+    // as what is inside a closed one is let out.
+    std::optional<bool> both_sides;
+};
+using Shape = std::variant<BoxShape, SphereShape, CapsuleShape, ConvexShape, HeightShape, TriangleShape>;
 
 struct PreparedShapeData;
 

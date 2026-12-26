@@ -243,6 +243,17 @@ std::optional<LampKind> lamp_kind_from_string(std::string_view name) {
     return std::nullopt;
 }
 
+const char* to_string(Collision collision) {
+    switch (collision) {
+    case Collision::automatic: return "automatic";
+    case Collision::exact: return "exact";
+    case Collision::hulls: return "hulls";
+    case Collision::hull: return "hull";
+    case Collision::box: return "box";
+    }
+    return "automatic";
+}
+
 const char* to_string(BodyKind body) {
     switch (body) {
     case BodyKind::fixed: return "fixed";
@@ -429,6 +440,13 @@ Surface guess_surface(std::string_view material_name, std::span<const std::strin
     if (glass) return Surface::glass;
     if (metallic >= 0.5f) return Surface::metal;
     return Surface::standard;
+}
+
+std::optional<Collision> collision_from_string(std::string_view name) {
+    for (const Collision c : {Collision::automatic, Collision::exact, Collision::hulls, Collision::hull, Collision::box}) {
+        if (name == to_string(c)) return c;
+    }
+    return std::nullopt;
 }
 
 std::optional<BodyKind> body_from_string(std::string_view name) {
@@ -2268,6 +2286,7 @@ Json entity_json(const Entity& e) {
     // Only when not the default, so older scenes read and write the same.
     if (e.body != BodyKind::fixed) entity["body"] = to_string(e.body);
     if (e.mass != 0.0f) entity["mass"] = e.mass;
+    if (e.collision != Collision::automatic) entity["collision"] = to_string(e.collision);
     if (!(e.animation == EntityAnimation{})) {
         entity["animation"] = {{"clip", e.animation.clip}, {"speed", e.animation.speed}, {"loop", e.animation.loop}};
         if (!e.animation.matched.empty()) entity["animation"]["matched"] = e.animation.matched;
@@ -4271,6 +4290,14 @@ void read_entity(const Json& json, const std::string& path, Entity& e, std::stri
         }
     }
     r.number("mass", e.mass, 0, k_max_body_mass);
+    if (const Json* v = r.get("collision", false); v != nullptr && r.ok()) {
+        const std::optional<Collision> collision = v->is_string() ? collision_from_string(v->get<std::string>()) : std::nullopt;
+        if (collision) {
+            e.collision = *collision;
+        } else {
+            r.fail("collision", "must be automatic, exact, hulls, hull or box");
+        }
+    }
     if (const Json* a = r.get("animation", false); a != nullptr && r.ok()) {
         Reader ar(*a, path + ".animation", error);
         ar.string("clip", e.animation.clip, false, k_max_name_bytes);

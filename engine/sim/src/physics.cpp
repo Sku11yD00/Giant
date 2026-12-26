@@ -29,6 +29,7 @@
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
 #include <Jolt/Physics/Collision/Shape/HeightFieldShape.h>
+#include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
 #include <Jolt/Physics/Collision/Shape/ScaledShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
@@ -203,7 +204,72 @@ bool finite(const Quat& q) {
 // Smallest size a shape may have (metres): Jolt needs some volume.
 constexpr float k_min_size = 1e-3f;
 
+// Triangles as Jolt's mesh: points in one place are one (else every seam in how it is drawn would be an
+// edge to catch on), and those solid from both sides twice over, the second time turned round with points
+// of their own (an edge four triangles share would count as a sharp one). Null: none with any area.
+JPH::RefConst<JPH::Shape> make_triangles(const TriangleShape& shape) {
+    if (shape.corners.size() < 3 || shape.points.empty() || shape.points.size() > 0x3fffffffu) return nullptr;
+    // (Sorted, not hashed: the same body from the same triangles on every machine.)
+    std::vector<u32> order(shape.points.size());
+    for (u32 i = 0; i < static_cast<u32>(order.size()); ++i) order[i] = i;
+    const auto key = [&](u32 i) {
+        const Vec3& p = shape.points[i];
+        return std::make_tuple(p.x, p.y, p.z);
+    };
+    for (const Vec3& p : shape.points) {
+        if (!finite(p)) return nullptr;
+    }
+    std::sort(order.begin(), order.end(), [&](u32 a, u32 b) { return key(a) < key(b); });
+    std::vector<u32> one(order.size());
+    JPH::VertexList points;
+    points.reserve(shape.points.size());
+    for (usize k = 0; k < order.size(); ++k) {
+        const Vec3& p = shape.points[order[k]];
+        if (k == 0 || key(order[k]) != key(order[k - 1])) points.push_back(JPH::Float3(p.x, p.y, p.z));
+        one[order[k]] = static_cast<u32>(points.size() - 1);
+    }
+    JPH::IndexedTriangleList triangles;
+    triangles.reserve(shape.corners.size() / 3);
+    std::vector<u64> edges; // each way once: a closed mesh has every one both ways
+    if (!shape.both_sides) edges.reserve(shape.corners.size());
+    for (usize t = 0; t + 2 < shape.corners.size(); t += 3) {
+        u32 c[3];
+        for (u32 k = 0; k < 3; ++k) {
+            if (shape.corners[t + k] >= one.size()) return nullptr;
+            c[k] = one[shape.corners[t + k]];
+        }
+        if (c[0] == c[1] || c[1] == c[2] || c[2] == c[0]) continue;
+        triangles.push_back(JPH::IndexedTriangle(c[0], c[1], c[2]));
+        if (shape.both_sides) continue;
+        for (u32 k = 0; k < 3; ++k) edges.push_back(u64{c[k]} << 32 | c[(k + 1) % 3]);
+    }
+    if (triangles.empty()) return nullptr;
+    bool both = shape.both_sides.value_or(false);
+    if (!shape.both_sides) {
+        std::sort(edges.begin(), edges.end());
+        for (usize k = 0; k < edges.size() && !both; ++k) {
+            both = !std::binary_search(edges.begin(), edges.end(), edges[k] << 32 | edges[k] >> 32);
+        }
+    }
+    if (both) {
+        const u32 behind = static_cast<u32>(points.size());
+        const usize front = triangles.size();
+        points.reserve(usize{behind} * 2);
+        for (u32 k = 0; k < behind; ++k) points.push_back(JPH::Float3(points[k]));
+        triangles.reserve(front * 2);
+        for (usize k = 0; k < front; ++k) {
+            const JPH::IndexedTriangle t = triangles[k];
+            triangles.push_back(JPH::IndexedTriangle(t.mIdx[0] + behind, t.mIdx[2] + behind, t.mIdx[1] + behind));
+        }
+    }
+    // (The settings leave out what has no area and what is there twice.)
+    const JPH::MeshShapeSettings settings(std::move(points), std::move(triangles));
+    const JPH::ShapeSettings::ShapeResult made = settings.Create();
+    return made.HasError() ? nullptr : made.Get();
+}
+
 JPH::RefConst<JPH::Shape> make_shape(const Shape& shape, bool moving) {
+    if (const auto* triangles = std::get_if<TriangleShape>(&shape)) return moving ? nullptr : make_triangles(*triangles);
     JPH::ShapeSettings::ShapeResult result;
     if (const auto* box = std::get_if<BoxShape>(&shape)) {
         if (!finite(box->half_extents) || box->half_extents.x < 0.0f || box->half_extents.y < 0.0f ||
@@ -843,7 +909,7 @@ struct PhysicsWorld::Impl {
         some.most = std::min(PhysicsWorld::k_most_met, looks);
         struct Struck final : JPH::BodyFilter {
             bool ShouldCollideLocked(const JPH::Body& body) const override {
-                return body.IsStatic() && body.GetShape()->GetSubType() != JPH::EShapeSubType::HeightField;
+                return body.IsStatic() && !body.GetShape()->MustBeStatic(); // (not the ground, nor a cliff's triangles)
             }
         } filter;
         const JPH::RVec3 base = at.GetTranslation();
@@ -1648,7 +1714,7 @@ struct PhysicsWorld::Impl {
     JPH::Body* create(const BodyDesc& d, const JPH::RefConst<JPH::Shape>& shape,
                       const JPH::CollisionGroup* group = nullptr) {
         if (shape == nullptr || !valid_desc(d)) return nullptr;
-        if (d.motion != Motion::fixed && shape->GetSubType() == JPH::EShapeSubType::HeightField) return nullptr;
+        if (d.motion != Motion::fixed && shape->MustBeStatic()) return nullptr; // (a height field, triangles)
         const bool moving = d.motion != Motion::fixed;
         const JPH::EMotionType motion = d.motion == Motion::fixed       ? JPH::EMotionType::Static
                                         : d.motion == Motion::kinematic ? JPH::EMotionType::Kinematic
@@ -1662,6 +1728,9 @@ struct PhysicsWorld::Impl {
         s.mAngularVelocity = to_jolt(d.angular_velocity);
         s.mUserData = d.user;
         s.mUseManifoldReduction = !d.report_parts; // merged manifolds keep one part's id
+        // Ground and cliffs: what rolls or slides over them must not catch on the seams between their triangles
+        // (a ball hopped half its height on level ground, and lost a third of its speed).
+        s.mEnhancedInternalEdgeRemoval = shape->MustBeStatic();
         if (group != nullptr) s.mCollisionGroup = *group;
         if (d.motion == Motion::dynamic) {
             if (d.mass > 0.0f) {
@@ -2363,7 +2432,7 @@ bool valid_ragdoll(const RagdollDesc& d) {
             return false;
         }
         if (!(b.mass >= 1.0e-3f && b.mass <= 1.0e6f)) return false;
-        if (std::holds_alternative<HeightShape>(b.part.shape)) return false;
+        if (std::holds_alternative<HeightShape>(b.part.shape) || std::holds_alternative<TriangleShape>(b.part.shape)) return false;
         if (!(length(b.twist_axis) >= 1e-3f && length(b.twist_axis) <= 1e3f)) return false;
         if (!(b.swing_degrees >= 0.0f && b.swing_degrees <= 179.0f) ||
             !(b.twist_degrees >= 0.0f && b.twist_degrees <= 179.0f)) {
@@ -3469,7 +3538,7 @@ Ahead PhysicsWorld::pressed_ahead(BodyId body, float steps, usize& looks) const 
             bool fixed = false;
             bool ShouldCollideLocked(const JPH::Body& b) const override {
                 if (b.GetID() == self || b.IsSensor() || b.IsKinematic()) return false;
-                return b.IsDynamic() || (fixed && b.GetShape()->GetSubType() != JPH::EShapeSubType::HeightField);
+                return b.IsDynamic() || (fixed && !b.GetShape()->MustBeStatic());
             }
         } filter;
         filter.self = by->GetID();

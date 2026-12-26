@@ -545,10 +545,18 @@ GrimeValues grime_of(const Material& m);
 // How an entity takes part in physics (giant/sim): fixed collides and
 // never moves (the ground's rocks, a standing house: the default), dynamic
 // falls and is pushed (a crate, debris), none does not collide (decor).
-// Decals and meshes never collide yet.
+// Decals never collide.
 enum class BodyKind { fixed, dynamic, none };
 const char* to_string(BodyKind body);
 std::optional<BodyKind> body_from_string(std::string_view name);
+
+// The shape a mesh entity collides with. automatic: exact for what stands still (its triangles: ways in
+// stay open), hulls for what falls, swings or is driven (triangles do not move); leaves, grass and hair
+// do not collide. exact: that, leaves and all. hulls: up to eight rounded shapes that follow it. hull:
+// one, drawn tight round it. box: its box.
+enum class Collision : u8 { automatic, exact, hulls, hull, box };
+const char* to_string(Collision collision);
+std::optional<Collision> collision_from_string(std::string_view name);
 
 // Heaviest a dynamic body may be (kilograms): a city block's worth.
 constexpr float k_max_body_mass = 1.0e9f;
@@ -628,6 +636,7 @@ struct Entity {
     bool visible = true;
     BodyKind body = BodyKind::fixed;
     float mass = 0.0f; // kilograms, when dynamic; 0: from its size (as water)
+    Collision collision = Collision::automatic; // when shape is `mesh` (kept otherwise)
     EntityAnimation animation; // when shape is `mesh` and the file is skinned (kept otherwise)
     // Not 0: it stands for this person (people.h) while the person is near:
     // made and taken away by the editor as the camera moves, so never saved
