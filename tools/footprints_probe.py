@@ -6,7 +6,8 @@ near the camera. Not a gate: it fails nothing, but says what it saw.
 
 Flat ground (dirt, then snow), PROBE_WALKERS people (default 24) walking back and forth along a few
 lanes in front of the camera, so their prints pile into trodden paths. Pictures from eye height and
-from above, on dirt and on snow; then the most prints kept (4096, PROBE_SECONDS of walking, default 60)
+from above, on dirt and on snow; then the most prints kept (PROBE_MOST, default 512, within PROBE_REACH
+metres, default 30; 4096 and 60 for the worst case, thousands in view; PROBE_SECONDS of walking, default 60)
 and the GPU's passes timed with them and with prints off (set_footprints on false clears them).
 
 Pictures go to screenshots/footprints_<view>.png next to the editor; the window is sized to
@@ -28,6 +29,7 @@ GROUND = 10.0
 WALKERS = int(os.environ.get("PROBE_WALKERS", "24"))
 SECONDS = float(os.environ.get("PROBE_SECONDS", "60"))
 MOST = int(os.environ.get("PROBE_MOST", "512"))
+REACH = float(os.environ.get("PROBE_REACH", "30"))  # (60 with PROBE_MOST=4096: the worst case, thousands in view)
 VIEWS = {
     "eye": ((0.0, GROUND + 1.7, -4.0), (0.0, GROUND, 8.0)),
     "low": ((1.5, GROUND + 0.6, 2.0), (0.0, GROUND, 6.0)),
@@ -75,7 +77,7 @@ def main():
                 ids.append(e["id"])
                 tool("set_animation", {"id": e["id"], "clip": "idle", "matched": ["*"]})
                 lanes.append((x, z))
-            tool("set_footprints", {"on": True, "most": MOST})
+            tool("set_footprints", {"on": True, "most": MOST, "reach": REACH})
             tool("simulate", {"on": True})
             editor.hover(120)
 

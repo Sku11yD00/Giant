@@ -17,6 +17,40 @@ namespace {
 
 float in_range(float v, float lo, float hi, float fallback) { return std::isfinite(v) ? std::clamp(v, lo, hi) : fallback; }
 
+// The sole laid flat: its tilt as it came down (heel first, or on its toes) taken out, its own
+// relief (arch, toes, heel) kept. A person's print is a centimetre or two deep and the whole sole
+// rolls over it in a step; pressed as posed, only the few centimetres of its lowest edge within
+// that depth showed (a heel's or a toe's sliver).
+PosedSole level_sole(PosedSole sole) {
+    // Least squares: y = a + b x + c z through its points (about their mean).
+    const usize n = sole.points.size();
+    if (n < 4) return sole;
+    double mx = 0.0, my = 0.0, mz = 0.0;
+    for (const Vec3& p : sole.points) {
+        mx += p.x;
+        my += p.y;
+        mz += p.z;
+    }
+    mx /= static_cast<double>(n);
+    my /= static_cast<double>(n);
+    mz /= static_cast<double>(n);
+    double xx = 0.0, xz = 0.0, zz = 0.0, xy = 0.0, zy = 0.0;
+    for (const Vec3& p : sole.points) {
+        const double x = p.x - mx, y = p.y - my, z = p.z - mz;
+        xx += x * x;
+        xz += x * z;
+        zz += z * z;
+        xy += x * y;
+        zy += z * y;
+    }
+    const double det = xx * zz - xz * xz;
+    if (!(std::fabs(det) > 1e-12) || !std::isfinite(det)) return sole;
+    const double b = (xy * zz - zy * xz) / det, c = (zy * xx - xy * xz) / det;
+    if (!std::isfinite(b) || !std::isfinite(c)) return sole;
+    for (Vec3& p : sole.points) p.y = static_cast<float>(p.y - b * (p.x - mx) - c * (p.z - mz));
+    return sole;
+}
+
 // The level way `forward` points (unit fx, fz), or none when it points (nearly) straight up or down.
 bool level_way(const Vec3& forward, double& fx, double& fz) {
     const double x = forward.x, z = forward.z;
@@ -207,7 +241,7 @@ FootprintTrail::Look* FootprintTrail::look_for(const PosedSole& posed, const Key
     const float step_sink = posed.cell * static_cast<float>(std::exp2(0.5 * key.sink_step));
     // (Its edge slumped a little at least: a coarse mesh's sole is ragged cell to cell.)
     const world::GroundGive flat{1.0f, 0.0f, std::max(soften, k_least_soften)};
-    const std::optional<world::Dent> dent = press_sole(posed, step_sink, flat, 0.0);
+    const std::optional<world::Dent> dent = press_sole(level_sole(posed), step_sink, flat, 0.0);
     if (!dent || dent->stamp == nullptr || !(dent->depth > 0.0f)) return nullptr;
     const world::DentStamp& stamp = *dent->stamp;
     Look look;

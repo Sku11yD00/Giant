@@ -750,6 +750,21 @@ GIANT_TEST("footprint trail: a shoe on the ground leaves a pressed print, its sh
     GIANT_CHECK(drawn.back().base_color.x < d.base_color.x && drawn.back().roughness < d.roughness);
 }
 
+GIANT_TEST("footprint trail: a foot coming down heel first or on its toes still prints its whole sole") {
+    for (const float tilt : {0.35f, -0.35f}) { // (its toes 9 cm under its heel, or over it)
+        Trail t;
+        PosedSole sole = FootprintTrail::shoe({30.0, 2.0, 30.0}, {1.0f, 0.0f, 0.0f}, true);
+        for (Vec3& p : sole.points) p.y -= tilt * p.x; // (along +x from the middle)
+        GIANT_CHECK(t.trail.land(t.scene, sole, nullptr, nullptr, t.weather, true));
+        const std::vector<render::Decal> drawn = t.drawn();
+        GIANT_CHECK(drawn.size() == 1);
+        // Heel, waist's outer side and ball all pressed (0 deepest, 255 level), as a level foot's.
+        for (const float along : {-0.3f, 0.0f, 0.25f}) GIANT_CHECK(t.height(drawn.at(0), along, 0.0f) < 128);
+        // Beside the sole: the ground as it was.
+        GIANT_CHECK(t.height(drawn.at(0), 0.0f, 0.48f) > 200);
+    }
+}
+
 GIANT_TEST("footprint trail: none off the ground, off the terrain, too shallow, paused, out of reach, or with nothing to draw them") {
     Trail t;
     GIANT_CHECK(!t.land(30.0, 30.0, {1.0f, 0.0f, 0.0f}, 3.0));   // a metre up: in the air, or on a floor
