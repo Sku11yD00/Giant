@@ -9,8 +9,14 @@ include(FetchContent)
 # fetched here is tried again with a growing pause, and kept in .downloads/
 # at the top of the tree, shared by every build folder (CI caches it): a
 # file there that matches its pinned SHA-256 is not fetched again. The hash
-# is checked every time, kept file or fresh.
+# is checked every time, kept file or fresh. A file of a GitHub repository is
+# asked of jsDelivr's copy too each time GitHub refuses it (some runners are
+# refused for longer than any pause here).
 function(giant_download url path sha256)
+  set(mirror "")
+  if(url MATCHES "^https://raw\\.githubusercontent\\.com/([^/]+)/([^/]+)/([^/]+)/(.+)$")
+    set(mirror https://cdn.jsdelivr.net/gh/${CMAKE_MATCH_1}/${CMAKE_MATCH_2}@${CMAKE_MATCH_3}/${CMAKE_MATCH_4})
+  endif()
   get_filename_component(file ${path} NAME)
   set(have "")
   if(EXISTS ${path})
@@ -34,6 +40,12 @@ function(giant_download url path sha256)
         # (Fetched whole and still not the pinned file: another try would not change that.)
         file(REMOVE ${path})
         message(FATAL_ERROR "${url}: SHA-256 ${have}, expected ${sha256}")
+      endif()
+    elseif(mirror)
+      file(DOWNLOAD ${mirror} ${path} STATUS status TLS_VERIFY ON)
+      list(GET status 0 code)
+      if(code EQUAL 0)
+        file(SHA256 ${path} have) # (Not the pinned file: as if refused.)
       endif()
     endif()
   endforeach()
@@ -301,6 +313,10 @@ set_target_properties(Jolt PROPERTIES POSITION_INDEPENDENT_CODE ON)
 # Under the sanitizers Jolt is instrumented too: its threads hand bodies to
 # ours through its own atomics, which a sanitizer must see.
 giant_apply_sanitizers(Jolt)
+# (Optimized there: every check stays, and the physics stress tests take minutes, not half an hour.)
+if((GIANT_SANITIZE OR GIANT_SANITIZE_THREAD) AND NOT MSVC)
+  target_compile_options(Jolt PRIVATE -O2)
+endif()
 if(GIANT_SANITIZE_THREAD AND NOT MSVC)
   # Jolt swaps its fences for acq_rel atomics under TSan, which it detects
   # with __has_feature or __SANITIZE_THREAD__. GCC's sanitizer headers

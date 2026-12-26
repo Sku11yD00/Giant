@@ -1343,12 +1343,10 @@ GIANT_TEST("rhi: d3d12 draws signed distance UI: sharp edge where the distance i
     TextureDesc desc;
     desc.width = 8;
     desc.height = 1;
-    desc.format = Format::rgba8_unorm;
+    desc.format = Format::r8_unorm;
     desc.usage = TextureUsage::sampled;
     std::vector<u8> ramp;
-    for (u32 i = 0; i < 8; ++i) {
-        for (const u32 c : {255u, 255u, 255u, i * 255u / 7u}) ramp.push_back(static_cast<u8>(c));
-    }
+    for (u32 i = 0; i < 8; ++i) ramp.push_back(static_cast<u8>(i * 255u / 7u));
     const TextureHandle field = device->create_texture(desc, ramp);
     UiQuad quad(0, 0, 64, 8, rgba(255, 0, 0, 255), ui_texture_id(field));
     quad.commands[0].shade = UiShade::sdf;
@@ -1501,6 +1499,74 @@ GIANT_TEST("rhi: d3d12 compute writes a buffer read back through a copy") {
     device->destroy(fill);
     device->destroy(out);
     device->destroy(readback);
+    GIANT_CHECK(!device->device_lost());
+    GIANT_CHECK(device->validation_errors() == 0);
+}
+
+GIANT_TEST("rhi: d3d12 a batch of pipelines is in the order asked, drawn round while it is made") {
+    auto device = warp_device();
+    if (device == nullptr) {
+        return;
+    }
+    // Many of two kinds, one that must fail and one more that must work after it.
+    std::vector<PipelineDesc> descs;
+    for (u32 i = 0; i < 24; ++i) {
+        ComputePipelineDesc c;
+        c.compute = i % 2 == 0 ? shaders::test_fill_cs() : shaders::test_ramp_cs();
+        c.name = "batch: compute";
+        descs.emplace_back(c);
+    }
+    ComputePipelineDesc empty;
+    empty.name = "batch: no code (an error here is the test's)";
+    descs.emplace_back(empty);
+    GraphicsPipelineDesc draw;
+    draw.vertex = shaders::test_draw_vs();
+    draw.pixel = shaders::test_draw_ps();
+    draw.color_formats[0] = Format::rgba8_srgb;
+    draw.name = "batch: draw";
+    descs.emplace_back(draw);
+    const usize before = device->live_pipelines();
+    PipelineBatchOptions options;
+    options.threads = 4;
+    u32 frames = 0, last = 0;
+    options.progress = [&](const PipelineProgress& p) {
+        // (What the start screen does: frames of its own while the driver compiles.)
+        if (CommandList* cmd = device->begin_frame(nullptr); cmd != nullptr) {
+            device->end_frame();
+            ++frames;
+        }
+        last = p.done;
+        return true;
+    };
+    const std::vector<PipelineHandle> made = device->create_pipelines(descs, options);
+    GIANT_CHECK(made.size() == descs.size() && frames >= 2 && last == descs.size());
+    if (made.size() != descs.size()) return;
+    for (usize i = 0; i < made.size(); ++i) GIANT_CHECK(made[i].valid() == (i != 24));
+    GIANT_CHECK(device->live_pipelines() == before + 25);
+
+    // The one at an odd place is the ramp's, not its neighbour's.
+    TextureDesc tex_desc;
+    tex_desc.width = 16;
+    tex_desc.height = 4;
+    tex_desc.format = Format::rgba8_unorm;
+    tex_desc.usage = TextureUsage::shader_write | TextureUsage::sampled;
+    const TextureHandle texture = device->create_texture(tex_desc);
+    if (CommandList* cmd = device->begin_frame(nullptr); cmd != nullptr) {
+        cmd->barrier(texture, ResourceState::shader_write);
+        cmd->set_pipeline(made[13]);
+        cmd->push(std::array<u32, 4>{device->write_descriptor(texture), 16, 4, 0});
+        cmd->dispatch(2, 1);
+        cmd->barrier(texture, ResourceState::shader_read);
+        device->end_frame();
+    }
+    const auto pixels = device->read_texture(texture);
+    GIANT_CHECK(pixels.size() == 16 * 4 * 4);
+    if (pixels.size() == 16 * 4 * 4) {
+        GIANT_CHECK(near(pixel(pixels, 16, 0, 0), {0, 0, 255, 255}, 1));
+        GIANT_CHECK(near(pixel(pixels, 16, 15, 3), {255, 0, 255, 255}, 1));
+    }
+    for (const PipelineHandle p : made) device->destroy(p);
+    device->destroy(texture);
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);
 }

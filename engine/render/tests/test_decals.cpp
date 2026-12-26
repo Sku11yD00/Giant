@@ -93,6 +93,10 @@ GIANT_TEST("decals: a wet decal keeps its shape; unknown shapes are cracks") {
     Decal d;
     d.shape = DecalShape::wet;
     GIANT_CHECK(to_gpu(d, {}).shape == 5);
+    d.shape = DecalShape::web;
+    GIANT_CHECK(to_gpu(d, {}).shape == 8);
+    d.shape = DecalShape::fracture;
+    GIANT_CHECK(to_gpu(d, {}).shape == 9);
     d.shape = static_cast<DecalShape>(40);
     GIANT_CHECK(to_gpu(d, {}).shape == static_cast<u32>(DecalShape::cracks));
 }
@@ -254,6 +258,30 @@ GIANT_TEST("decals: limits drop decals, not the frame") {
     GIANT_CHECK(bins.overflow);
     GIANT_CHECK(bins.entries.size() <= k_max_decal_entries);
     GIANT_CHECK(!bins.decals.empty());
+}
+
+GIANT_TEST("decals: a picture larger than the screen has the screen's tiles and room for as many") {
+    std::vector<Decal> decals(100);
+    for (Decal& d : decals) d.size = {50.0f, 50.0f, 50.0f}; // each covers the screen
+    const Camera small(1920, 1080);
+    DecalBins screen, large;
+    bin_decals(decals, {}, small.view_proj, small.frustum, 1920, 1080, screen);
+    GIANT_CHECK(!screen.overflow && screen.decals.size() == 100);
+    for (const u32 halvings : {1u, 2u, 3u}) {
+        const Camera cam(1920u << halvings, 1080u << halvings);
+        bin_decals(decals, {}, cam.view_proj, cam.frustum, 1920u << halvings, 1080u << halvings, large, {}, halvings);
+        GIANT_CHECK(!large.overflow && large.halvings == halvings && large.columns == screen.columns && large.rows == screen.rows);
+        GIANT_CHECK(large.tiles == screen.tiles && large.entries == screen.entries);
+    }
+    // Small ones, each in the tiles of the pixels it covers, at whatever size.
+    for (usize i = 0; i < decals.size(); ++i) {
+        decals[i].size = {0.4f, 0.4f, 0.4f};
+        decals[i].position = {double(i % 10) - 4.5, double(i / 10) * 0.5 - 2.25, -10.0};
+    }
+    bin_decals(decals, {}, small.view_proj, small.frustum, 1920, 1080, screen);
+    const Camera cam(1920 * 4, 1080 * 4);
+    bin_decals(decals, {}, cam.view_proj, cam.frustum, 1920 * 4, 1080 * 4, large, {}, 2);
+    GIANT_CHECK(screen.decals.size() == 100 && large.tiles == screen.tiles && large.entries == screen.entries);
 }
 
 GIANT_TEST("decals: materials and decals reach the frame; draw calls stay the same") {

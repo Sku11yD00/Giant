@@ -18,7 +18,7 @@
 
 namespace giant::world {
 
-// clear, fair, cloudy, overcast, rain, storm, snow, blizzard, fog; none
+// clear, fair, cloudy, overcast, rain, storm, thunderheads, snow, blizzard, arctic, fog; none
 // for another name.
 std::optional<Weather> weather_preset(std::string_view name);
 std::span<const std::string_view> weather_preset_names();
@@ -77,6 +77,7 @@ WeatherLight weather_light(const Lighting& lighting, const Weather& weather,
 // What falls: rain and snow, each 0 to 1 (together the precipitation),
 // split by temperature (all snow at -1 degrees and below, all rain at 2
 // and above, sleet between).
+// (By the air as it is felt: air_temperature.)
 struct Falling {
     float rain = 0.0f;
     float snow = 0.0f;
@@ -93,6 +94,12 @@ struct SnowHaze {
     float density = 0.0f; // optical depth a metre at height 0
     float falloff = 0.0f; // per metre up (its height to halve: ln 2 / falloff)
     float blown = 0.0f;   // 0 to 1: how much lying snow the wind lifts (the renderer's drifting streaks)
+    // Its parts at height 0 (they add up to `density`): what falls from the clouds, and the drift off
+    // the ground with its own falloff.
+    float snow = 0.0f;
+    float rain = 0.0f;
+    float drift = 0.0f;
+    float drift_falloff = 0.0f;
 };
 SnowHaze snow_haze(const Weather& w, float snow_cover);
 
@@ -101,6 +108,7 @@ struct Ground {
     float wetness = 0.0f;
     float snow_cover = 0.0f;
     float ice = 0.0f; // still water frozen over: 0 open, 1 all of it
+    float sea_ice = 0.0f; // the sea's: 0 open, floes between, 1 closed
     bool operator==(const Ground&) const = default;
 };
 // `seconds` later (any step size gives about the same result): rain wets
@@ -111,7 +119,21 @@ struct Ground {
 // above 0 degrees (in about 10 minutes at 10), wetting it as it goes;
 // still water freezes over below 0 (in about an hour at -10, ten at -1)
 // and thaws above it (in about two hours at 10).
+// The sea freezes from -1.8 degrees, a third as fast (in about four hours at -10), and thaws three times
+// slower; wind keeps leads open in it (sea_ice_most).
 Ground weather_ground(Ground ground, const Weather& w, double seconds);
+// The most of the sea this wind lets close (0.6 to 1): it breaks up what is more.
+float sea_ice_most(const Weather& w);
+
+// The air's temperature with Weather::extreme_cold in it (degrees; a bad number: 10): the weather's own, or
+// k_extreme_cold where that is warmer and the deep freeze is wholly on.
+inline constexpr float k_extreme_cold = -35.0f;
+float air_temperature(const Weather& w);
+// Sea smoke, 0 to 1: the fog that stands off open water under air far colder than it (none above -8
+// degrees, all of it from -25; a gale tears it thin).
+float sea_smoke(const Weather& w);
+// The share of the wind (its speed) that gets to raise waves on a sea this much frozen: 1 open, 0 closed.
+float open_sea(float sea_ice);
 
 // The fraction of sunlight that crosses the clear air at this elevation
 // (degrees), per colour (red passes most), with `haze` 0 to 10.

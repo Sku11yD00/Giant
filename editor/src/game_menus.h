@@ -36,6 +36,7 @@
 // does.
 #pragma once
 
+#include "frame_check.h"
 #include "player_keys.h"
 
 #include "giant/core/jobs.h"
@@ -107,6 +108,9 @@ public:
         bool graphics_auto = true;
         render::GraphicsQuality graphics = render::GraphicsQuality::high;
         std::string graphics_picked_for;
+        // On Auto: the picture's pixels this PC held the level at through k_held_seconds of play
+        // (FrameCheck); it is watched no more unless the picture is made larger. 0: not yet.
+        u32 graphics_checked = 0;
         bool operator==(const Settings&) const = default;
     };
     const Settings& settings() const { return m_settings; }
@@ -121,12 +125,27 @@ public:
     // As each frame lays it (and what poses for it): over a game's frames or the editor's play, never an
     // exported cutscene's (pictures as the world is authored).
     void lay_graphics_now(render::RenderSettings& onto, bool playing, bool exporting) const;
-    // The graphics level lay_graphics_now lays now; none: the world's own (the editor's, or exporting).
-    std::optional<render::GraphicsQuality> graphics_now(bool playing, bool exporting) const;
+    // The level in force by the same rules (none: the world as authored), for what else goes by the PC
+    // (DestructionQuality::automatic). An exported cutscene's too: what breaks is the game's.
+    std::optional<render::GraphicsQuality> graphics_in_force(bool playing) const;
     // The PC as found as the program started (main: the device's card, the screen, memory, threads),
     // and the level picked for it. On Auto, a level not yet picked for this hardware is picked now
     // (and kept); `again` picks anew whatever was (the Graphics page's Detect again: Auto on).
     void detect_graphics(const render::Hardware& hardware, bool again = false);
+    // A frame of the program, timed: a game on Auto whose graphics card cannot hold the level's frame
+    // rate goes one level down (FrameCheck; kept, as the pick is, until another PC or Detect again),
+    // one that holds it is watched no more. The lower level comes with the next menu or loading
+    // screen, where making its images anew is not seen, or after k_lower_within seconds of play.
+    struct TimedFrame {
+        float frame_ms = 0.0f, gpu_ms = 0.0f;
+        u32 pixels = 0;     // of the picture drawn
+        u32 refresh_hz = 0; // of the screen the window is on now (0: not known)
+        // Play and nothing else: the window in front, no photo mode, pause, view jump or export, not
+        // on a battery (menus and loading screens are left out here).
+        bool watched = true;
+    };
+    static constexpr double k_lower_within = 120.0;
+    void check_frame(const TimedFrame& frame);
     static constexpr usize k_most_hardware_key = 512; // (longer, from a file: picked again)
     const render::Hardware& hardware() const { return m_hardware; }
     const render::GraphicsPick& graphics_pick() const { return m_pick; }
@@ -305,6 +324,10 @@ private:
     bool start_play();    // play itself, from where the camera is
     render::Hardware m_hardware;
     render::GraphicsPick m_pick;
+    FrameCheck m_frame_check;
+    u32 m_checked_pixels = 0;    // the picture's size what m_frame_check counted was drawn at
+    double m_lower_wait = -1.0;  // a level to go down, this many seconds of play from now at most (< 0: none)
+    void lower_graphics();
     std::string graphics_shown() const; // "Auto (High)", "Medium", in the game's language
     Settings m_written; // as the file has them (or will, once the job under way is done)
     std::string m_file;

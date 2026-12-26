@@ -62,6 +62,7 @@ private:
     void draw_lighting();
     void draw_look(); // the tone mapper and its look, changed live
     void draw_weather();
+    void draw_weather_zones();
     void draw_clock();
     void draw_terrain_brush(); // the viewport brush's settings (EditorState::brush)
     void draw_terrain_layers(); // the ground's layers (set_terrain_layers)

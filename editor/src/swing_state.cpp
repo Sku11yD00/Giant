@@ -44,7 +44,7 @@ Vec3 swing_size(const world::Scene& scene, const world::Entity& e, const render:
         Vec3 own{};
         return own_size(e.shape, e.mesh, renderer, meshes, own) ? scaled(own, scale) : scaled({1, 1, 1}, scale);
     }
-    const world::Kit* kit = scene.find_kit(e.kit);
+    const world::Kit* kit = scene.kit_of(e);
     if (kit == nullptr) return scaled({1, 1, 1}, scale);
     // Around its pieces' boxes, in the kit's space.
     Vec3 lo{1e30f, 1e30f, 1e30f}, hi{-1e30f, -1e30f, -1e30f};
