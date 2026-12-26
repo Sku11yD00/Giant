@@ -101,7 +101,7 @@ GIANT_TEST("thumbnails: a model is drawn filling the middle, lit, on nothing; a 
     std::vector<u8> bad = thumbnail_file(t);
     bad.pop_back();
     GIANT_CHECK(!read_thumbnail_file(bad));
-    AssetEntry a{"assets/oak.glb", 7, 0, 0, 10, 5};
+    AssetEntry a{"assets/oak.glb", 7, 0, 0, 10, 5, AssetPicture::none, 0};
     AssetEntry b = a;
     b.modified = 6;
     GIANT_CHECK(Thumbnails::key("/p", a) != Thumbnails::key("/p", b) && Thumbnails::key("/p", a) == Thumbnails::key("/p", a));
@@ -121,31 +121,31 @@ GIANT_TEST("thumbnails: a model is drawn filling the middle, lit, on nothing; a 
     (void)draw_mesh_thumbnail(bad_mesh, {}, 32);
 }
 
-GIANT_TEST("thumbnails: made on the worker for models and images, kept on disk and read back, none for other kinds") {
+GIANT_TEST("thumbnails: made on the worker for models and images, kept on disk and read back, none for kinds without a maker") {
     const std::filesystem::path dir = test_folder();
     write(dir / "quad.glb", geometry::testing::two_material_quad("normal.png"));
     write(dir / "flag.tga", tga(8, 4));
     write(dir / "broken.glb", {1, 2, 3});
     const std::filesystem::path cache = dir / "cache";
-    const AssetEntry quad{"quad.glb", 0, 0, 0, 100, 1};
-    const AssetEntry flag{"flag.tga", 0, 0, 1, 66, 1};
-    const AssetEntry broken{"broken.glb", 0, 0, 0, 3, 1};
-    const AssetEntry sound{"wind.wav", 0, 0, 2, 3, 1};
+    const AssetEntry quad{"quad.glb", 0, 0, 0, 100, 1, AssetPicture::none, 0};
+    const AssetEntry flag{"flag.tga", 0, 0, 1, 66, 1, AssetPicture::none, 0};
+    const AssetEntry broken{"broken.glb", 0, 0, 0, 3, 1, AssetPicture::none, 0};
+    const AssetEntry script{"door.cs", 0, 0, 2, 3, 1, AssetPicture::none, 0};
     {
         Thumbnails thumbs(nullptr, cache);
-        GIANT_CHECK(thumbs.has_maker("model") && thumbs.has_maker("texture") && !thumbs.has_maker("sound"));
+        GIANT_CHECK(thumbs.has_maker("model") && thumbs.has_maker("texture") && thumbs.has_maker("sound") && !thumbs.has_maker("script"));
         GIANT_CHECK(thumbs.get(dir, quad, "model").texture == 0); // not yet: asked for
         GIANT_CHECK(thumbs.get(dir, flag, "texture").texture == 0);
         GIANT_CHECK(thumbs.get(dir, broken, "model").texture == 0);
-        GIANT_CHECK(thumbs.get(dir, sound, "sound").texture == 0); // no maker: never asked
-        GIANT_CHECK(!thumbs.add_maker("sound", [](const std::filesystem::path&, std::string&) { return std::optional<Thumbnail>{}; }));
+        GIANT_CHECK(thumbs.get(dir, script, "script").texture == 0); // no maker: never asked
+        GIANT_CHECK(!thumbs.add_maker("script", [](const std::filesystem::path&, std::string&) { return std::optional<Thumbnail>{}; }));
         thumbs.finish();
         GIANT_CHECK(thumbs.made() == 2);
         const Thumbnail* q = thumbs.picture(dir, quad);
         GIANT_CHECK(q != nullptr && q->side == k_thumbnail_side && texel(*q, 64, 64)[3] == 255);
         const Thumbnail* f = thumbs.picture(dir, flag);
         GIANT_CHECK(f != nullptr && texel(*f, 10, 64)[0] > 200 && texel(*f, 118, 64)[2] > 200);
-        GIANT_CHECK(thumbs.picture(dir, broken) == nullptr && thumbs.picture(dir, sound) == nullptr);
+        GIANT_CHECK(thumbs.picture(dir, broken) == nullptr && thumbs.picture(dir, script) == nullptr);
         GIANT_CHECK(std::filesystem::exists(cache / thumbnail_file_name(Thumbnails::key(dir, quad))));
     }
     {
@@ -160,7 +160,7 @@ GIANT_TEST("thumbnails: made on the worker for models and images, kept on disk a
         // Many asked for at once: only the newest k_max_wanted are kept waiting; a forgotten one is asked again when seen.
         Thumbnails thumbs(nullptr, {});
         for (usize i = 0; i < Thumbnails::k_max_wanted + 40; ++i) {
-            AssetEntry e{"nothing" + std::to_string(i) + ".png", 0, 0, 1, 1, 1};
+            AssetEntry e{"nothing" + std::to_string(i) + ".png", 0, 0, 1, 1, 1, AssetPicture::none, 0};
             (void)thumbs.get(dir, e, "texture");
         }
         thumbs.finish(); // (none can be read: all fail, nothing hangs)
@@ -177,7 +177,7 @@ GIANT_TEST("thumbnails: written into the GPU sheet a few a frame, once a frame; 
     write(dir / "flag.tga", tga(8, 4));
     Thumbnails thumbs(device.get(), {});
     // Every picture is the one file under many names (as many versions of it): one picture each.
-    const auto entry = [](usize i) { return AssetEntry{"flag.tga", 0, 0, 1, 66, static_cast<i64>(i)}; };
+    const auto entry = [](usize i) { return AssetEntry{"flag.tga", 0, 0, 1, 66, static_cast<i64>(i), AssetPicture::none, 0}; };
     const auto frame = [&](usize first, usize count) {
         thumbs.new_frame();
         usize shown = 0;

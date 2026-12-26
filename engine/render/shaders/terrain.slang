@@ -621,6 +621,29 @@ float far_grass(float3 world, float3 geo, float height, inout float3 color, inou
     return hidden;
 }
 
+// How far (metres) a point of a laid mesh's upright wall lies under the wall's top:
+// the wall's quads have a bottom corner straight under a top one, two of any triangle's three.
+// 0 where none is (a wall simplified further).
+float wall_drop(float3 a, float3 b, float3 c, float3 at) {
+    float3 p = a, q = b;
+    float gap = dot(a.xz - b.xz, a.xz - b.xz);
+    const float bc = dot(b.xz - c.xz, b.xz - c.xz), ca = dot(c.xz - a.xz, c.xz - a.xz);
+    if (bc < gap) { p = b; q = c; gap = bc; }
+    if (ca < gap) { p = c; q = a; gap = ca; }
+    if (gap > 1e-4) {
+        return 0.0;
+    }
+    // The top edge runs in the wall's plane from the upper of the pair, as the triangle's third
+    // corner's edge does: along that edge from whichever of the pair it is level with.
+    const float3 r = all(p == a) ? (all(q == b) ? c : b) : (all(p == b) ? a : b);
+    const float high = max(p.y, q.y), low = min(p.y, q.y);
+    const float2 run = r.xz - p.xz;
+    const float along = saturate(dot(at.xz - p.xz, run) / max(dot(run, run), 1e-8));
+    const float from = abs(r.y - high) < abs(r.y - low) ? high : low;
+    const float edge = lerp(from, r.y, along) + (from == low ? high - low : 0.0);
+    return clamp(edge - at.y, 0.0, high - low);
+}
+
 // How much of the ground shows through a laid mesh at a pixel (common.slang's laid_ground_share
 // of its triangle's corners' softness there): 0 away from a soft edge.
 float laid_share(Frame f, uint2 vis, float2 position) {
@@ -710,10 +733,17 @@ void cs_terrain(uint3 id : SV_DispatchThreadID) {
                                  cluster_normal(pool, geometry, cluster, corners.y) * w3.y +
                                  cluster_normal(pool, geometry, cluster, corners.z) * w3.z;
     float3 geo = safe_normalize(to_world_normal(inst, object_normal), float3(0.0, 1.0, 0.0));
-    if (laid_ground > 0.0 && geo.y < 0.5) {
-        geo = float3(0.0, 1.0, 0.0); // (a road's wall: the ground beside it, not a cliff's layers)
+    float3 world = a * w3.x + b3 * w3.y + c3 * w3.z; // camera-relative
+    // A road's wall is the ground beside it, not a cliff's layers: shaded as level ground, the wall
+    // laid out flat from its top (else its layers, laid from above, run down it in streaks).
+    const bool wall = laid_ground > 0.0 && geo.y < 0.5;
+    float3 seen_n = geo; // the plane the footprint is taken on
+    float2 out_of_wall = float2(0.0, 0.0);
+    if (wall) {
+        seen_n = safe_normalize(cross(b3 - a, c3 - a), geo);
+        out_of_wall = safe_normalize(float3(geo.x, 0.0, geo.z), float3(1.0, 0.0, 0.0)).xz;
+        geo = float3(0.0, 1.0, 0.0);
     }
-    const float3 world = a * w3.x + b3 * w3.y + c3 * w3.z; // camera-relative
     // (A laid mesh's soft edge is shaded as the ground under it, and how much of the ground shows
     // goes, negative, where the ground's own pixels keep far grass's light: resolve.slang mixes
     // the road's look with it by that.)
@@ -725,9 +755,9 @@ void cs_terrain(uint3 id : SV_DispatchThreadID) {
     const float slope = degrees(acos(saturate(abs(geo.y))));
     const float height = world.y + push.camera_y;
     // The footprint: the neighbours' rays met with the surface's plane.
-    const float plane = dot(world, geo);
-    const float ddx_n = dot(dir_dx, geo);
-    const float ddy_n = dot(dir_dy, geo);
+    const float plane = dot(world, seen_n);
+    const float ddx_n = dot(dir_dx, seen_n);
+    const float ddy_n = dot(dir_dy, seen_n);
     float3 dpdx = abs(ddx_n) > 1e-6 ? dir_dx * (plane / ddx_n) - world : float3(pixel_size, 0.0, 0.0);
     float3 dpdy = abs(ddy_n) > 1e-6 ? dir_dy * (plane / ddy_n) - world : float3(0.0, 0.0, pixel_size);
     // (Grazing: no longer than a few hundred pixels' worth.)
@@ -739,6 +769,13 @@ void cs_terrain(uint3 id : SV_DispatchThreadID) {
     if (dot(dpdx, dpdx) > longest * longest) dpdx = normalize(dpdx) * longest;
     if (dot(dpdy, dpdy) > longest * longest) dpdy = normalize(dpdy) * longest;
     pick_size *= clamp(sqrt(max(length(dpdx), length(dpdy)) / max(pixel_size, 1e-6)), 1.0, k_far_graze);
+    if (wall) {
+        dpdx = float3(dpdx.x - out_of_wall.x * dpdx.y, 0.0, dpdx.z - out_of_wall.y * dpdx.y);
+        dpdy = float3(dpdy.x - out_of_wall.x * dpdy.y, 0.0, dpdy.z - out_of_wall.y * dpdy.y);
+        const float drop = wall_drop(a, b3, c3, world);
+        world.x += out_of_wall.x * drop;
+        world.z += out_of_wall.y * drop;
+    }
     // Painted weights here (layers 1 to 7).
     float4 paint_lo;
     float4 paint_hi;
