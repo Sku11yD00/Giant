@@ -1,0 +1,37 @@
+[info] editor: the main thread runs a step ahead of the worker threads
+[info] platform: window created (1600x900 pixels, video driver windows)
+[info] rhi: device: d3d12 on NVIDIA GeForce RTX 5090, mesh shaders yes, shader model 6.6 yes
+[info] rhi: d3d12: HDR10 output on
+[info] editor: the start screen is up while the graphics driver compiles the shaders (its null device only holds its fonts)
+[info] rhi: device: null on null device, mesh shaders yes, shader model 6.6 yes
+[info] rhi: d3d12: 127 pipelines in 17.8 s on 8 threads; longest 'shade visibility, skin set aside' 17.8 s, 'shade visibility, skin set aside (no screen reflections)' 17.6 s, 'shade visibility' 16.3 s
+[info] editor: the start screen drew 279 frames; the longest wait for one was 0.03 s
+[info] editor: renderer ready
+[info] audio: playing on dummy
+[info] editor: commands ready
+[info] editor: MCP server listening on stdin/stdout
+[info] graphics: this PC: NVIDIA GeForce RTX 5090, 31 GB; 62 GB RAM; 32 threads; 3840 x 2160 at 120 Hz. Picked ultra (the card (NVIDIA GeForce RTX 5090, rated 460 against an RTX 3060's 100) holds ultra at 3840 x 2160)
+[info] platform: gamepad: Xbox One Controller
+[info] editor: first frame drawn
+[info] editor: frame time 8.613248 ms
+[info] editor: frame time 8.390495 ms
+[info] editor: frame time 8.360692 ms
+[info] editor: frame time 8.333572 ms
+[info] editor: frame time 8.333809 ms
+[info] editor: frame time 8.333837 ms
+[info] editor: frame time 8.375013 ms
+[info] editor: frame time 8.334192 ms
+[info] editor: frame time 8.375582 ms
+[info] editor: frame time 8.375158 ms
+[info] editor: frame time 8.360084 ms
+[info] editor: frame time 8.332506 ms
+[info] editor: frame time 8.374243 ms
+[info] editor: frame time 8.361829 ms
+[info] editor: frame time 8.333830 ms
+[info] editor: frame time 8.431858 ms
+[info] editor: frame time 8.462748 ms
+[info] editor: frame time 8.331136 ms
+[info] editor: frame time 8.334460 ms
+[info] editor: frame time 8.361469 ms
+[info] editor: frame time 8.375491 ms
+[info] editor: rendered 12888 frames

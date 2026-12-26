@@ -1,0 +1,14 @@
+tunnel: ground outside at noon -2.57
+tunnel: sealed at noon -15.35 eye 12.13
+tunnel: walking it, at most -14.69
+tunnel: storm -15.26 eye 12.13
+tunnel: blizzard -15.27 eye 12.13
+tunnel: fog -15.35 eye 12.13
+tunnel: night -13.59 eye 392.05 the land -12.43 eye 175.73
+tunnel: shaft: the floor under it -7.84 100 m off, looking away -15.76
+tunnel: hillside: the floor 6 m inside its mouth -9.68 12 m -12.78
+tunnel: FAILED hillside: the floor in its mouth -12.78 stops, -2.57 outside
+tunnel: FAILED hillside: the floor 6 m in -9.68 stops, -2.57 outside
+tunnel: looking out (-15.04, 12.13)
+tunnel: looking out in fog (-15.04, 12.13)
+FAIL: hillside: the floor in its mouth -12.78 stops, -2.57 outside; hillside: the floor 6 m in -9.68 stops, -2.57 outside
