@@ -2072,6 +2072,9 @@ float wet_film(float wetness) { return saturate(wetness * 4.0); }
 struct GroundShape {
     float low;   // metres under what lies round it: water gathers there first (negative: it drains)
     float soil;  // 0 to 1: how much of it is bare soil (soaked, it turns to dark, slick mud)
+    // A wall snow drifts against and fills up to: a hole's side, a road's bank.
+    float sheer; // how much less it faces up (its normal's y) than what lies round it
+    float deep;  // metres of snow that bury it
     // Where wheels run, for the snow (road_shape):
     float driven; // 0 to 1: how much is driven there (0: no tracks at all, and none of the rest is read)
     float track;  // 0 to 1: how far in a track the point lies (1 along its middle)
@@ -2083,6 +2086,7 @@ struct GroundShape {
     float2 along; // the way along the road (x and z)
 };
 static const float k_low_level = 12.0; // the puddles' level (0 to 1) a metre lower is worth
+static const float k_snow_deep = 0.3;  // metres of snow lying where its cover is whole (what it buries)
 static const float k_low_dry = 0.9;    // how far the level falls as the ground dries (only what lies low holds water)
 
 // What wheels have done to the snow at a point of a road (GroundShape, with something driven there)
@@ -2243,8 +2247,12 @@ void weather_surface(Sky s, float3 p, float wet_already, GroundShape shape, inou
     }
     // Snow: on what faces up, thin first in lumps, then all over.
     const float lumps = weather_noise(at, 1.6, 23u); // cells that divide k_weather_wrap
-    const float facing = smoothstep(0.3, 0.7, up + (lumps - 0.5) * 0.2);
-    float snow = saturate(lying.y * 1.4 - lumps * 0.4) * facing * open;
+    const float laid = saturate(lying.y * 1.4 - lumps * 0.4);
+    // (A hole's walls are too steep for snow to lie on, but it fills the hole: left to their own slope
+    // they stayed black specks on a road under deep snow, seen shallowly, where only they show.)
+    const float level_up = up + shape.sheer * saturate(laid * k_snow_deep / max(shape.deep, 0.1));
+    const float facing = smoothstep(0.3, 0.7, level_up + (lumps - 0.5) * 0.2);
+    float snow = laid * facing * open;
     // (A little bluer than grey: under a low warm sun it read cream.)
     float3 white = float3(0.88, 0.91, 0.97);
     float white_rough = 0.7;
