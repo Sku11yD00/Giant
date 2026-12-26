@@ -941,7 +941,9 @@ struct ScatterLayer {
     float draw_distance = 0.0f;
     // Dense only: none grows on ground under water (lakes, rivers, the sea).
     bool keep_out_of_water = true;
-    // Dense only: none grows on the ground recipe's trails and roads (world/roads.h).
+    // None on the ground recipe's trails and roads (world/roads.h), and none placed right by them or
+    // by what stands along them, under its wires too (scatter_graph.h's k_road_clear). A layer
+    // whose graph looks at paths itself (distance_to, along) says where it goes: held by neither.
     bool keep_off_paths = true;
     u32 seed = 1;
     bool visible = true;

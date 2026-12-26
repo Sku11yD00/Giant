@@ -3557,7 +3557,15 @@ moved, turned off or given other numbers, and the ground follows.
   over it. Dense scatter layers keep off trails and roads (`keep_off_paths`,
   default on) through the grass mask, where the cover is over a half; the
   mask holds the paths as it holds water, and a moved path makes only its
-  old and new boxes' tiles again. The editor's path pen (Terrain panel,
+  old and new boxes' tiles again. Placed layers (trees, bushes, rocks) keep off
+  them as they are placed: the scatter's world features hold, for each trail
+  or road, its own strip with a margin, a spot round each prop where its rules
+  (and changes by hand) stand it, and a strip under each wire from pole to
+  pole; a point in one is not placed, in the near placements, the far canopy and for layers avoiding that one alike.
+  A layer whose graph looks at paths itself is left to it, and what `bake_path`
+  froze stands. Rails along a drop are not known there (they read the ground):
+  only the road's margin keeps clear of those. A cell with no such
+  path near pays one look-up. The editor's path pen (Terrain panel,
   "Draw trail" / "Draw road"; `editor/src/path_draw_tool.h`) lays points
   with clicks on the ground and adds the step with set_ground_recipe.
 - **Road meshes (roads piece 2).** A road step also lays a mesh along its
@@ -3739,8 +3747,7 @@ moved, turned off or given other numbers, and the ground follows.
   breakable, but a prop has no body yet: it joins the destruction system once
   that is in. Limits: a prop is known by its step, rule and slot (steps
   reordered, it is another; it needs an id of its own before it can break);
-  a prop cannot be picked in the viewport; trees and scatter do not keep off
-  poles and wires; props end where the loaded ground does; a dent draws its
+  a prop cannot be picked in the viewport; props end where the loaded ground does; a dent draws its
   whole cell's props again; wires do not sway; street lamps burn by day too.
 - **Baked stretches (roads piece 7).** `bake_path` freezes a stretch of a
   path step (`[from, to)` metres along its spline; `next` bakes on from
