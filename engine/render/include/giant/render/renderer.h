@@ -772,6 +772,9 @@ struct SkyZone {
     // 0 to 1: how much its fog, seen from outside, is a bank: billowed, its rim uneven, and lit by
     // the sun and the sky as the cloud it is (0: level, a true circle, in the colour of the scene's fog).
     float bank = 0.0f;
+    // 0 to 1: its clouds' own (below 0: as `strength`). A deck closes in the last of its cover: one
+    // coming up at the pace of thick fog was there in a blink.
+    float cloud_strength = -1.0f;
 };
 // The sky over the scene: an atmosphere the sun shines through, a layer of
 // clouds that shades the ground, and height fog (src/sky shaders). Off:

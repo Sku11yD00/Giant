@@ -67,6 +67,11 @@ GIANT_TEST("sky zones: what falls in one is the cloud pass's, or its fog's where
     sky.zone_count = 2;
     fill_sky_zones(p, sky, {}, true);
     GIANT_CHECK(p.zones[0].falling_snow == 0.02f && p.zones[0].rest_density == 0.01f && p.zones[0].rest_falloff == 0.05f && p.zones[0].bank == 1.0f);
+    // Its clouds are as strong as it is, unless they have a strength of their own.
+    GIANT_CHECK(p.zones[0].cloud_strength == p.zones[0].strength);
+    sky.zones[0].cloud_strength = 0.25f;
+    fill_sky_zones(p, sky, {}, true);
+    GIANT_CHECK(p.zones[0].cloud_strength == 0.25f && p.zones[0].strength == 1.0f);
     GIANT_CHECK(p.zones[0].fog_density == 0.03f); // (all of it, for the first metres)
     // Nothing falling: the rest is the whole fog, whatever it says.
     GIANT_CHECK(p.zones[1].falling_snow == 0.0f && p.zones[1].rest_density == 0.03f && p.zones[1].rest_falloff == p.zones[1].fog_falloff);

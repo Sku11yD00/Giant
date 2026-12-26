@@ -1016,7 +1016,8 @@ struct GpuSkyZone {
     float falling_snow; // optical depth a metre
     float falling_rain;
     float bank;
-    float pad[3];
+    float cloud_strength;
+    float pad[2];
 };
 static_assert(sizeof(GpuSkyZone) == 80);
 
