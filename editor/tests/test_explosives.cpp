@@ -10,7 +10,6 @@
 
 #include "giant_test.h"
 
-#include <chrono>
 #include <cmath>
 #include <limits>
 
@@ -267,9 +266,9 @@ GIANT_TEST("explosives: bad numbers are refused, no more than the most, and a hu
     (void)f.ok("detonate");
     double worst = 0.0;
     for (int i = 0; i < 120; ++i) {
-        const auto from = std::chrono::steady_clock::now();
+        const giant::test::Work work;
         f.explosives.update(f.state, 1.0 / 60.0);
-        worst = std::max(worst, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count());
+        worst = std::max(worst, work.ms());
         f.frames(1);
     }
     std::printf("  256 charges in a town of 16: worst frame of blasts %.1f ms, %llu went off\n", worst, static_cast<unsigned long long>(f.explosives.blasts()));
