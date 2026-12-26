@@ -91,6 +91,57 @@ inline std::string apply_maps(const ai::Json& json, world::MaterialMaps& maps) {
     return {};
 }
 
+// The "shine" of a skin (world::SkinShine). Built a level at a time: written as one nested list
+// inside skin_schema, MSVC ran out of memory trying every way its braces could be read (C1060).
+inline ai::Json skin_shine_schema() {
+    const auto image = [](const char* description) {
+        ai::Json j = ai::Json::object();
+        j["type"] = "string";
+        j["maxLength"] = world::k_max_mesh_path_bytes;
+        j["description"] = description;
+        return j;
+    };
+    ai::Json one = ai::Json::object();
+    one["type"] = "number";
+    one["minimum"] = 0;
+    one["maximum"] = 2;
+    ai::Json gloss = ai::Json::object();
+    gloss["type"] = "array";
+    gloss["items"] = std::move(one);
+    gloss["minItems"] = 4;
+    gloss["maxItems"] = 4;
+    gloss["description"] = "Each part's smoothness times this (over 1 shinier).";
+    ai::Json area = ai::Json::object();
+    area["type"] = "object";
+    area["additionalProperties"] = false;
+    area["required"] = std::vector<std::string>{"mask", "gloss"};
+    area["properties"]["mask"] = image("Image with a part of the skin in each of its four channels.");
+    area["properties"]["mask"]["minLength"] = 1;
+    area["properties"]["gloss"] = std::move(gloss);
+    ai::Json areas = ai::Json::object();
+    areas["type"] = "array";
+    areas["maxItems"] = world::k_max_skin_shine_areas;
+    areas["items"] = std::move(area);
+    areas["description"] = "Parts of the skin shinier or duller than the rest (nose, cheeks, lips); replaces the list.";
+    ai::Json cavity = ai::Json::object();
+    cavity["type"] = "number";
+    cavity["minimum"] = 0;
+    cavity["maximum"] = 1;
+    cavity["description"] = "How much the cavity map counts. Default 0.5.";
+    ai::Json shine = ai::Json::object();
+    shine["type"] = "object";
+    shine["additionalProperties"] = false;
+    shine["description"] = "How its shine varies over it, so it does not look like wax: cooked into the roughness "
+                           "texture (needs a roughness map), free to draw. Character Creator characters come with "
+                           "theirs.";
+    shine["properties"]["mask"] =
+        image("Image whose red says how much of its highlights and reflections the skin keeps; \"\" for none.");
+    shine["properties"]["cavity_map"] = image("Likewise, dark in the pores and creases; \"\" for none.");
+    shine["properties"]["cavity"] = std::move(cavity);
+    shine["properties"]["areas"] = std::move(areas);
+    return shine;
+}
+
 // A material's skin over MCP (world::SkinLook): the "skin" argument
 // entities and scatter items share, and how it reads back.
 inline ai::Json skin_schema() {
@@ -154,7 +205,8 @@ inline ai::Json skin_schema() {
                                  {"maximum", 6},
                                  {"description", "How finely skin relief may cut each triangle edge near "
                                                  "the camera: up to 2^levels pieces (0: no relief; render "
-                                                 "setting skin_relief turns it off for all). Default 5."}}}}},
+                                                 "setting skin_relief turns it off for all). Default 5."}}},
+              {"shine", skin_shine_schema()}}},
             {"description",
              "Skin (characters): its light spreads under the surface and passes through thin parts, "
              "with a two-lobe highlight (render setting subsurface_scattering spreads it). Fields "
@@ -218,6 +270,25 @@ inline std::string apply_skin(const ai::Json& json, std::optional<world::SkinLoo
             return bad;
         }
     }
+    if (const auto shine = json.find("shine"); shine != json.end()) {
+        if (const auto map = shine->find("mask"); map != shine->end()) {
+            if (std::string bad = look_image(map->get<std::string>(), "skin.shine.mask", s.shine.mask); !bad.empty()) return bad;
+        }
+        if (const auto map = shine->find("cavity_map"); map != shine->end()) {
+            if (std::string bad = look_image(map->get<std::string>(), "skin.shine.cavity_map", s.shine.cavity_map); !bad.empty()) return bad;
+        }
+        s.shine.cavity = shine->value("cavity", s.shine.cavity);
+        if (const auto areas = shine->find("areas"); areas != shine->end()) {
+            s.shine.areas.clear();
+            for (const ai::Json& given : *areas) {
+                world::SkinShineArea a;
+                if (std::string bad = look_image(given["mask"].get<std::string>(), "skin.shine.areas.mask", a.mask); !bad.empty()) return bad;
+                for (usize c = 0; c < 4; ++c) a.gloss[c] = given["gloss"][c].get<float>();
+                s.shine.areas.push_back(std::move(a));
+            }
+        }
+        if (s.shine.empty()) s.shine = {};
+    }
     skin = std::move(s);
     return {};
 }
@@ -237,6 +308,18 @@ inline ai::Json skin_json(const world::SkinLook& s) {
     if (!s.transmission_map.empty()) j["transmission_map"] = s.transmission_map;
     if (!s.detail_normal.empty()) j["detail_normal"] = s.detail_normal;
     if (s.detail_green_down) j["detail_green_down"] = true;
+    if (!s.shine.empty()) {
+        ai::Json shine = {{"cavity", s.shine.cavity}};
+        if (!s.shine.mask.empty()) shine["mask"] = s.shine.mask;
+        if (!s.shine.cavity_map.empty()) shine["cavity_map"] = s.shine.cavity_map;
+        if (!s.shine.areas.empty()) {
+            shine["areas"] = ai::Json::array();
+            for (const world::SkinShineArea& a : s.shine.areas) {
+                shine["areas"].push_back({{"mask", a.mask}, {"gloss", {a.gloss[0], a.gloss[1], a.gloss[2], a.gloss[3]}}});
+            }
+        }
+        j["shine"] = std::move(shine);
+    }
     return j;
 }
 

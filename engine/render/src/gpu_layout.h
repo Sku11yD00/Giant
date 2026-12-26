@@ -939,7 +939,7 @@ struct SkinLook {
     u32 wrinkles; // byte offset of its SkinWrinkles in the looks' buffer (0xFFFFFFFF: none)
     float detail_strength; // 0 to 1
     u32 glow; // byte offset of its SkinGlow in the looks' buffer (0xFFFFFFFF: none)
-    float gloss; // 0 to 1
+    float gloss; // 0 to 1; 2 more: the roughness texture's second channel is its shine (render::SkinLook::shine)
     // Skin relief (relief.slang): the displacement map (read descriptor;
     // rhi::k_no_descriptor: none), mesh units its whole range spans, and
     // the most levels an edge is cut (0: no relief).
@@ -996,8 +996,9 @@ struct SubsurfacePush {
     u32 height;
     u32 direction; // 0 across, 1 down (and adds to radiance)
     u32 taps;
+    u32 color; // the vertical pass: the skin's colour laid on after the spread
 };
-static_assert(sizeof(SubsurfacePush) == 48);
+static_assert(sizeof(SubsurfacePush) == 52);
 
 // resolve.slang's dust puff: centre camera-relative.
 struct GpuDustPuff {

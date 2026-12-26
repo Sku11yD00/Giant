@@ -270,7 +270,7 @@ enum class BlendMode {
     weighted_transparency,
 };
 
-constexpr u32 k_max_color_targets = 4;
+constexpr u32 k_max_color_targets = 5;
 
 // What feeds the rasterizer: a vertex shader (draw calls), or a mesh shader
 // (dispatch_mesh; needs AdapterInfo::mesh_shaders).

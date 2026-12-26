@@ -293,6 +293,9 @@ struct SkinLook {
     float detail_tiling = 16.0f; // 1 to 256
     float detail_strength = 1.0f; // 0 to 1: how deep its bumps are, of the map's
     float gloss = 1.0f; // 0 to 1: roughness 1 - gloss * (1 - the material's) (world::SkinLook::gloss)
+    // The roughness texture's second channel is not metal but how much of its highlights and
+    // reflections the skin keeps there (world::SkinShine).
+    bool shine = false;
     TextureId displacement = k_no_texture;
     float displacement_depth = 0.0f; // mesh units (0 to 1)
     u32 relief_levels = 5;           // 0 to 6
@@ -3267,6 +3270,7 @@ private:
     rhi::PipelineHandle m_resolve_direct_spread_lean;
     rhi::PipelineHandle m_subsurface_pass;
     std::array<rhi::TextureHandle, 2> m_subsurface{};
+    rhi::TextureHandle m_skin_color; // the share of the skin's colour laid on after the spread
     bool m_subsurface_logged = false;
     u32 m_subsurface_idle = 0;
     std::array<float, 4 * 17> m_subsurface_kernel{}; // SubsurfaceTap each (src/subsurface.h)
