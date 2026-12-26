@@ -73,6 +73,16 @@ float image_profile(uint height, float surface, float2 q, float walls, float mip
     return saturate((surface - h) / surface) * saturate(edge / walls);
 }
 
+// A print's height map's level: by the pixel's footprint across the view alone (seen low, a
+// pixel runs long along it, and the even blend of that length smeared the sole over its box: a
+// dark slab far off), and never so coarse that its sole's outline is gone (8 texels across).
+float press_mip(uint height, float2 dy) {
+    uint w, h;
+    read_texture_nonuniform(height).GetDimensions(w, h);
+    const float finest = max(log2(max(length(dy) * float(max(w, h)), 1e-12)), 0.0);
+    return min(finest, max(log2(float(min(w, h))) - 3.0, 0.0));
+}
+
 uint hash_uint(uint x) {
     x ^= x >> 16;
     x *= 0x7feb352du;
@@ -366,10 +376,11 @@ void apply_decals(uint buffer, uint decal_offset, uint tile_offset, uint entry_o
                 const float leave = (-bq + sqrt(max(bq * bq - run2 * (dot(at, at) - 2.0), 0.0))) / run2;
                 const float reach = min(hole / max(sink, 1e-4), leave);
                 const float across = reach * run / aa;
-                const float mip = height_mip(d.maps[3], dx, dy);
+                const float mip = press ? press_mip(d.maps[3], dy) : height_mip(d.maps[3], dx, dy);
                 if (across > 1.0) {
                     // Even steps until it is under the surface (or out of the stamp), then three halvings.
-                    const uint steps = uint(clamp(ceil(across), 2.0, 8.0));
+                    // (A print's walls, seen low: more steps, or they show in bands.)
+                    const uint steps = uint(clamp(ceil(across), 2.0, press ? 16.0 : 8.0));
                     float lo = 0.0;
                     float hi = reach;
                     uint halvings = 0;
