@@ -634,10 +634,13 @@ struct FoliageKind {
     // for a kind whose mask keeps it out of water alone (no area, outline or erased dabs), which
     // stands on to the horizon.
     bool far_without_mask = false;
-    // Whether its leaf counts: in the shade blades throw on the ground and in the far ground's
-    // colour. One kind only of a plant grown in parts (a kind each, in the same places), or the
-    // plant would be counted over and over.
+    // A plant grown in parts is a kind a part, in the same places. One of them alone counts in the
+    // shade blades throw on the ground (`counts`), or the plant would shade over and over; the far
+    // ground takes each part's colour by its share of the plant's surface (`share`, all of a plant's
+    // adding to 1), lit as blades where any part is (`among_blades`).
     bool counts = true;
+    float share = 1.0f;
+    bool among_blades = false;
     bool operator==(const FoliageKind&) const = default;
 };
 inline constexpr u32 k_max_foliage_kinds = 16;

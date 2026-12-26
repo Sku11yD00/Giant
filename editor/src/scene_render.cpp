@@ -778,6 +778,7 @@ void emit(world::Shape shape, const std::string& mesh_path, const world::Transfo
 struct ScatteredPart {
     render::MeshId mesh = render::k_no_mesh;
     u32 material = 0;
+    float area = 0.0f; // MeshLibrary::Part::area
 };
 void scattered_rest(const MeshLibrary::Mesh& file, const world::Material& m, SceneFrame& out, std::vector<ScatteredPart>& rest) {
     static const world::Material plain;
@@ -787,7 +788,7 @@ void scattered_rest(const MeshLibrary::Mesh& file, const world::Material& m, Sce
         world::Material surface;
         const bool items = part.surface_on(m, surface);
         rest.push_back({part.id, material_index(part.material ? *part.material : plain, out, file.has_uvs, false, &m,
-                                                items ? &surface : nullptr)});
+                                                items ? &surface : nullptr), part.area});
     }
 }
 // The mesh a scattered copy's own look goes on: the file's first part, or all of it (`in_parts` false:
@@ -2282,19 +2283,29 @@ bool dense_foliage(const world::Scene& scene, const render::Renderer& renderer, 
         if (!in_parts) continue;
         rest.clear();
         scattered_rest(*i.file, i.item->material, out, rest);
+        // (A solid part shows a quarter of its surface at once, what is drawn from both sides half.)
+        const auto shown = [&](float area, u32 material) { return area * (out.materials[material].two_sided ? 1.0f : 0.5f); };
+        const float own = shown(i.file->parts.front().area, f.material);
+        float all = own;
+        for (const ScatteredPart& r : rest) all += shown(r.area, r.material);
+        const float even = 1.0f / static_cast<float>(rest.size() + 1);
+        const auto share = [&](float part) { return all > 0.0f && std::isfinite(all) ? part / all : even; };
+        out.foliage.back().share = share(own);
         for (const ScatteredPart& r : rest) {
             f.mesh = r.mesh;
             f.material = r.material;
+            f.share = share(shown(r.area, r.material));
             f.counts = false;
             held.push_back(r.material);
             out.foliage.push_back(f);
         }
         room -= rest.size();
-        // Its leaf is counted once: by its first part drawn from both sides (blades), or its first.
+        // Its shade is counted once: by its first part drawn from both sides (blades), or its first.
         for (usize k = first; k < out.foliage.size(); ++k) {
             if (!out.materials[out.foliage[k].material].two_sided) continue;
             out.foliage[first].counts = false;
             out.foliage[k].counts = true;
+            for (usize each = first; each < out.foliage.size(); ++each) out.foliage[each].among_blades = true;
             break;
         }
     }
