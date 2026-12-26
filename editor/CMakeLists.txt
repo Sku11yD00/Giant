@@ -407,8 +407,9 @@ if(GIANT_BUILD_TESTS)
                  src/game_saves.cpp src/save_commands.cpp src/game_ui.cpp src/game_ui_commands.cpp src/game_menus.cpp src/game_package.cpp src/chat_commands.cpp src/script_commands.cpp src/mods.cpp src/mods_commands.cpp src/editor_layout.cpp src/layout_commands.cpp src/viewport_commands.cpp src/viewport_pick.cpp src/asset_index.cpp src/asset_commands.cpp src/asset_file_commands.cpp src/find_anything.cpp src/find_commands.cpp src/asset_files.cpp src/asset_notes.cpp src/details_cards.cpp src/asset_thumbnails.cpp src/growth_pulse.cpp
                  src/live_snapshot.cpp src/snapshot_commands.cpp
                  src/sound_commands.cpp
+                 src/ui/dock_layout.cpp
                  src/look_zone_commands.cpp
-                 src/profiler.cpp src/profiler_commands.cpp src/ui/theme.cpp src/ui/bars.cpp src/ui/setting_filter.cpp src/ui/cards.cpp src/ui/dock_layout.cpp src/ui/look.cpp src/ui/entity_kinds.cpp)
+                 src/profiler.cpp src/profiler_commands.cpp src/ui/theme.cpp src/ui/bars.cpp src/ui/setting_filter.cpp src/ui/cards.cpp src/ui/look.cpp src/ui/entity_kinds.cpp)
   target_link_libraries(giant_editor_tests PRIVATE giant_editor_fonts giant::core giant::platform giant::rhi giant::geometry giant::texture
                         giant::render giant::world giant::sim giant::nav giant::audio giant::save giant::ui giant::ai giant::test_main third_party::imgui)
   target_include_directories(giant_editor_tests PRIVATE ${PROJECT_SOURCE_DIR}/engine/geometry/tests) # gltf_test_files.h
