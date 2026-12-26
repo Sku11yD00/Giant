@@ -14,6 +14,7 @@
 #include "../steady_passes.h"
 #include "scatter_graph_panel.h"
 #include "timeline_panel.h"
+#include "leak_panel.h"
 #include "profiler_panel.h"
 #include "asset_browser.h"
 #include "quick_find.h"
@@ -100,6 +101,7 @@ private:
     TimelinePanel m_timeline;          // the Timeline panel: a cutscene's keys and events, its playhead
     AssetBrowser m_assets;    // the Assets panel
     QuickFind m_quick;        // Ctrl+P's find box and Ctrl+Space's asset drawer
+    LeakPanel m_leaks;        // the Leak finder panel, and File > Snapshots
     ProfilerPanel m_profiler; // the Profiler panel: frames as bars, hitches caught
     std::vector<std::string> m_front_tabs; // a fresh layout's front tab in each place, chosen once docked
     u64 m_front_tabs_until = 0;            // (given up after a few frames)

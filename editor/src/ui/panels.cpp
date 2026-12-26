@@ -4,6 +4,8 @@
 #include "../path_draw_tool.h"
 #include "../terrain_brush_tool.h"
 #include "../viewport_pick.h"
+#include "../mesh_collision.h"
+#include "../photo_mode.h"
 #include "../physics_state.h"
 #include "../rope_state.h"
 #include "../play_state.h"
@@ -123,7 +125,7 @@ bool contains_ignoring_case(const std::string& text, const std::string& needle) 
 
 EditorPanels::EditorPanels(ai::CommandRegistry& commands, EditorState& state, const LogHistory& log)
     : m_commands(commands), m_state(state), m_log(log), m_viewport(commands, state), m_scatter_graph(commands, state), m_timeline(commands, state), m_assets(commands, state), m_quick(commands, state),
-      m_profiler(commands, state) {
+      m_leaks(commands), m_profiler(commands, state) {
     // Every panel, in one list (editor_layout.h): a new one is one more line here (or an add_panel from
     // its own file), and it is in the Window menu, the layouts and list_panels/show_panel by itself.
     EditorLayout& layout = m_state.layout;
@@ -171,6 +173,8 @@ EditorPanels::EditorPanels(ai::CommandRegistry& commands, EditorState& state, co
     add(ProfilerPanel::k_name, "Debug", DockSlot::bottom,
         "The last 600 frames as bars split by what each was spent on, hitches caught, a frame's phases and GPU passes.",
         [this] { m_profiler.draw(); }, false);
+    add(LeakPanel::k_name, "Debug", DockSlot::bottom, "Memory made and never let go: snapshots of what is held, and what grew between them.",
+        [this] { m_leaks.draw(); }, false);
     // (Not every frame: whenever it is next looked at, the chat's box takes the keys only when asked.)
     layout.find(k_chat)->hidden = [this] { m_chat_focus = false; };
     layout.find(ScatterGraphPanel::k_name)->hidden = [this] { m_scatter_graph.hidden(); };
@@ -678,6 +682,25 @@ void EditorPanels::draw_menu_bar() {
             save();
         }
         ImGui::Separator();
+        if (ImGui::BeginMenu("Snapshots")) {
+            // (Each shows its answer in the Leak finder panel.)
+            const auto show = [this] { run("show_panel", {{"name", LeakPanel::k_name}, {"open", true}}); };
+            if (ImGui::IsWindowAppearing()) m_leaks.refresh();
+            if (ImGui::MenuItem("Take a snapshot")) {
+                m_leaks.take();
+                show();
+            }
+            item_help("Take a snapshot", "Notes everything the editor holds in memory now. To find a leak, take one, do something, take another.");
+            if (ImGui::MenuItem("Compare", nullptr, false, m_leaks.kept() >= 2)) {
+                m_leaks.compare();
+                show();
+            }
+            item_help("Compare", m_leaks.kept() >= 2 ? "What grew from the first snapshot to the last." : "Take two snapshots first.");
+            if (ImGui::MenuItem("Forget all", nullptr, false, m_leaks.kept() > 0)) m_leaks.clear();
+            item_help("Forget all", "Empties the list, to start on something else.");
+            ImGui::EndMenu();
+        }
+        ImGui::Separator();
         if (ImGui::MenuItem("Quit")) {
             run("quit_editor");
         }
@@ -721,6 +744,21 @@ void EditorPanels::draw_menu_bar() {
         item_help("Room round every button and row: easy to hit.");
         if (ImGui::MenuItem("Compact", nullptr, theme.density == Density::compact)) run("set_editor_theme", {{"density", "compact"}});
         item_help("Less padding, more rows on screen. The text stays the same size.");
+        ImGui::SeparatorText("In the viewport");
+        {
+            const NavLinkView& nav = m_state.nav_view;
+            if (ImGui::MenuItem("Walking links", nullptr, nav.links)) run("set_nav_view", {{"links", !nav.links}});
+            item_help("Walking links", "The jumps, drops and climbs people may take, drawn as arrows: yellow jumps, orange drops, blue "
+                                       "climbs, grey ones switched off.");
+            ImGui::BeginDisabled(!nav.links);
+            float distance = nav.distance;
+            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6.0f);
+            if (ImGui::DragFloat("Shown within", &distance, 2.0f, 1.0f, NavLinkView::k_max_distance, "%.0f m", ImGuiSliderFlags_AlwaysClamp)) {
+                run("set_nav_view", {{"distance", distance}});
+            }
+            ImGui::EndDisabled();
+            item_help("Shown within", "How far from the camera walking links are drawn. They fade over the last third.");
+        }
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Window")) {
@@ -1139,8 +1177,8 @@ void EditorPanels::draw_toolbar() {
         // The right group: undo, redo, sound, save, then the layout.
         EditorLayout& layout = m_state.layout;
         const float combo = ImGui::CalcTextSize("World building").x + ImGui::GetFrameHeight() + style.FramePadding.x * 2.0f;
-        // (Undo, Redo | Mute, Save | the layout: what is drawn below, in order.)
-        const float right = ImGui::GetFrameHeight() * 4.0f + tight * 2.0f + bar_divider_width() * 2.0f + combo;
+        // (Undo, Redo | Photo, Mute, Save | the layout: what is drawn below, in order.)
+        const float right = ImGui::GetFrameHeight() * 5.0f + tight * 3.0f + bar_divider_width() * 2.0f + combo;
         const BarPlaces places = place_bar_groups(ImGui::GetWindowWidth() * 0.5f, ImGui::GetWindowContentRegionMax().x, left_end, middle,
                                                   right, style.ItemSpacing.x * 3.0f);
 
@@ -1193,6 +1231,18 @@ void EditorPanels::draw_toolbar() {
         if (bar_button(icons::redo_2, nullptr, "redo", false, "Redo", "Do again what Undo took back.", "Ctrl+Y")) run("redo");
         ImGui::EndDisabled();
         bar_divider();
+        {
+            const bool photo = m_state.photo != nullptr && m_state.photo->on();
+            ImGui::BeginDisabled(!playing && !photo);
+            if (bar_button(icons::camera, nullptr, "photo", photo, photo ? "Leave photo mode" : "Photo mode",
+                           photo     ? "Back to playing, where it stopped."
+                           : playing ? "Stops the game and lets you fly round the moment and take its picture."
+                                     : "Stops the game to take its picture. Press Play first.")) {
+                run("set_photo_mode", {{"on", !photo}});
+            }
+            ImGui::EndDisabled();
+        }
+        ImGui::SameLine(0.0f, tight);
         {
             // Lit while every sound is muted, so a muted editor is seen at a glance.
             const bool muted = layout.muted();
@@ -3941,6 +3991,22 @@ void EditorPanels::draw_engine(const FrameInfo& frame) {
         ImGui::Text("UI draw calls: %u", frame.ui_draw_calls);
         ImGui::Text("Window: %u x %u pixels", m_state.window->pixel_width(),
                     m_state.window->pixel_height());
+        if (const MeshCollision* shapes = m_state.physics != nullptr ? m_state.physics->mesh_shapes() : nullptr; shapes != nullptr) {
+            const MeshCollision::Stats s = shapes->stats();
+            ImGui::SeparatorText("Solid models");
+            ImGui::Text("Models: %u, solid shapes ready: %u", s.meshes, s.shapes);
+            item_help("Solid models", "Models people and things bump into, stand on and are hit by, in the shape they are drawn. "
+                                    "Each is worked out once, beside the game.");
+            if (s.waiting > 0) {
+                ImGui::TextColored(to_imvec(k_warn), "Still being made solid: %u", s.waiting);
+                item_help("Still being made solid", "Things on it wait until it is ready, so nothing falls through.");
+            }
+            if (s.failed > 0) {
+                ImGui::TextColored(to_imvec(k_warn), "Could not be made solid: %u", s.failed);
+                item_help("Could not be made solid", "Their triangles are all slivers with no surface.");
+            }
+            ImGui::Text("Triangles in them: %llu", static_cast<unsigned long long>(s.triangles));
+        }
         ImGui::SeparatorText("Geometry");
         const render::RenderSettings& r = m_state.render_settings;
         int view = static_cast<int>(r.debug_view);

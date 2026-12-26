@@ -450,7 +450,7 @@ void register_animation_commands(ai::CommandRegistry& registry, EditorState& sta
          "(list_animations), looping or once, at a speed. An empty clip stands it in its rest pose (on an "
          "entity that cannot animate it clears the field). It starts playing at once, even when that is "
          "already what is saved (fading from what showed, if it was animated), replacing whatever "
-         "play_animation or blend_animations played. With `matched` it is motion matched instead: given "
+         "play_animation or blend_animations played (the same again only starts it over: nothing to undo). With `matched` it is motion matched instead: given "
          "clips of the file that move its hips through model space (an idle, walks, runs, turns, stops), "
          "the editor plays whichever fits the way the entity is being moved, frame by frame, with no clip "
          "named for each case (one sent walking by walk_to stands, walks and runs by itself; anything "
@@ -514,7 +514,10 @@ void register_animation_commands(ai::CommandRegistry& registry, EditorState& sta
                  if (world::Entity* target = state.scene.modify(id)) target->animation = value;
              };
              set(after);
-             context.record(scene_change(state, [set, before] { set(before); }, [set, after] { set(after); }));
+             // (The same again only starts it over: nothing to undo.)
+             if (before != after) {
+                 context.record(scene_change(state, [set, before] { set(before); }, [set, after] { set(after); }));
+             }
              if (state.animation != nullptr && state.meshes != nullptr) {
                  state.animation->follow_now(state.scene, *state.meshes, state.scene.untaken_changes());
                  state.animation->restart_saved(state.scene, id); // even when the value was already saved

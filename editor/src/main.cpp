@@ -123,6 +123,7 @@
 #include "game_package.h"
 #include "game_saves.h"
 #include "game_ui.h"
+#include "ui/character_cards.h"
 #include "ui/panels.h"
 
 #include "giant/ai/mcp_server.h"
@@ -1076,6 +1077,7 @@ int run(const Options& options) {
     scene_frame.road_props = &road_props;
     scene_frame.wire_mesh = renderer->builtin(render::BuiltinMesh::cube);
     physics.take_frame_changes = [&scene_frame] { return scene_frame.take_for_followers(); };
+    editor::register_character_cards(state);
     editor::EditorPanels panels(commands, state, log_history);
     // After the registry, so scripts' OnStop can still run commands.
     ScriptRunner scripts(commands, state);
