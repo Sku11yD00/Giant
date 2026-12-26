@@ -56,6 +56,8 @@ from gate_common import Editor  # noqa: E402
 import sandbox  # noqa: E402
 
 PRESETS = ("clear", "fair", "cloudy", "overcast", "rain", "storm", "thunderheads", "snow", "blizzard", "fog", "arctic", "sandstorm")
+RAINY = ("rain", "storm")                    # those whose name says that something falls
+SNOWY = ("snow", "blizzard", "arctic")
 PRESET_KEYS = ("1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "r", "apostrophe")  # one each, in that order
 BLEND_SECONDS = 6.0
 TIMES = (("f1", 3.67, "dawn twilight"), ("f2", 4.33, "sunrise"), ("f3", 8.0, "morning"), ("f4", 12.0, "noon"),
@@ -194,6 +196,14 @@ class Sandbox:
 
     def weather_line(self):
         extra = ", changing on its own" if self.changes > 0.0 else ""
+        # (What falls now where the preset's name does not say so: one that changes by itself, the last
+        # one still blending out, a storm drifting over. The line said "fair" in pouring rain.)
+        now = self.tool("get_weather")
+        falling = now.get("falling") or {}
+        if self.preset not in SNOWY and falling.get("snow", 0.0) > 0.05:
+            extra += ", snowing now"
+        elif self.preset not in RAINY and max(falling.get("rain", 0.0), now.get("storm_rain") or 0.0) > 0.05:
+            extra += ", raining now"
         if ZONES[self.zone]:
             extra += f"  (weather zone: {ZONES[self.zone]})" if self.zones_on else "  (the same weather everywhere)"
         return f"Weather: {self.preset}{extra}"
@@ -518,6 +528,11 @@ def check(editor, box, plan):
            "while it changes, its clock runs fast")
     press("p")
     expect(tool("get_weather")["weather"]["changes"] == 0.0, "P holds it")
+    tool("set_weather", {"preset": "rain"})
+    box.preset = "fair"
+    expect(box.weather_line().startswith("Weather: fair, raining now"), f"the line says that it rains: {box.weather_line()}")
+    tool("set_weather", {"preset": "fair"})
+    expect("now" not in box.weather_line(), f"and not under a fair sky: {box.weather_line()}")
     press("equals")
     press("3")  # a preset keeps the wind set by a key
     expect(abs(tool("get_weather")["weather"]["wind_speed"] - WIND["equals"]) < 1e-3, "a preset keeps the gale")
