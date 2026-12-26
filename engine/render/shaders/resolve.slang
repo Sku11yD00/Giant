@@ -2129,8 +2129,8 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                 const float3 world = dir * t;
                 const float3 vn = seen_normal(packed, dir);
                 const float far_pixel = t * 2.0 / max(f.p11 * f.height, 1e-6);
-                // (The lean shading's 4 taps: a far wood's shadows are coarse texels already.)
-                float sun = sun_visibility(extras.shadows, world, vn, f.sun_direction.xyz, far_pixel * shown_pixels(f), !g_lean, !g_lean);
+                // (4 taps: a far wood's shadows are coarse texels already.)
+                float sun = sun_visibility(extras.shadows, world, vn, f.sun_direction.xyz, far_pixel * shown_pixels(f), false, false);
                 if (sky_on) {
                     sun *= cloud_shadow(sky, world);
                 }
@@ -2493,7 +2493,8 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     const float steepest = (material_flags & k_material_skin) != 0u ? lerp(4.0, 16.0, skin_grows) : 4.0;
     float sun = sun_lent.sun;
     float3 shadow_seen = sun_lent.seen;
-    if (!same_face) {
+    float from_behind_sun = 1.0; // (the sun's share through a thin surface from behind; not where g_lean)
+    if (!same_face || !g_lean) {
         // (An edge pixel's other surfaces, a share of a pixel each: 4 taps, not 16. Under trees most
         // pixels are edges: the owner's PC at 4K, 2026-12-12, multisampling a third of the shading pass.)
         // (The own surface's from its pass, cs_sun, in the lean shading (g_lean), which holds no
@@ -2502,11 +2503,26 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
             sun = own ? sun_from_pass(extras, pixel).x
                       : sun_visibility(extras.shadows, s.shadow_world, sun_side, f.sun_direction.xyz,
                                        pixel_size * shown_pixels(f), false, false, steepest);
+            shadow_seen = f.debug_view == k_view_shadow_filter ? g_shadow_filter : g_shadow_search; // (this lookup's)
         } else {
-            sun = sun_visibility(extras.shadows, s.shadow_world, sun_side, f.sun_direction.xyz,
-                                 pixel_size * shown_pixels(f), (!leaf || blade) && own, own || lobes.hair, steepest);
+            // The side towards the sun, then through a thin surface from behind (where its light is
+            // used, below): one soft lookup in the shader, gone round twice. Each copy of it is about a
+            // tenth of the whole, and with three the software GPU the tests draw on lost its
+            // device (0x887A0005) over a mirror's shading.
+            const bool through_thin = translucency > 0.0 && !leaf && !lobes.hair && dot(n, f.sun_direction.xyz) < 0.0;
+            [loop] for (uint side = same_face ? 1u : 0u; side < (through_thin ? 2u : 1u); ++side) {
+                const bool behind = side == 1u;
+                const float seen = sun_visibility(extras.shadows, s.shadow_world, behind ? -surface_n : sun_side,
+                                                  f.sun_direction.xyz, pixel_size * shown_pixels(f),
+                                                  (behind || !leaf || blade) && own, own || (lobes.hair && !behind), steepest);
+                if (behind) {
+                    from_behind_sun = seen;
+                } else {
+                    sun = seen;
+                    shadow_seen = f.debug_view == k_view_shadow_filter ? g_shadow_filter : g_shadow_search; // (this lookup's)
+                }
+            }
         }
-        shadow_seen = f.debug_view == k_view_shadow_filter ? g_shadow_filter : g_shadow_search; // (this lookup's)
     }
     if (own) {
         sun_lent.n = surface_n;
@@ -2729,8 +2745,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                                 : g_lean ? (own ? sun_from_pass(extras, pixel).y
                                                 : sun_visibility(extras.shadows, s.shadow_world, -surface_n, f.sun_direction.xyz,
                                                                  pixel_size * shown_pixels(f), false, false, steepest)) * clouds
-                                : sun_visibility(extras.shadows, s.shadow_world, -surface_n, f.sun_direction.xyz, pixel_size * shown_pixels(f),
-                                                 true, true, steepest) * clouds;
+                                : from_behind_sun * clouds;
             color += base * ((1.0 - saturate(metal)) * translucency * back * shine / k_pi) * f.sun_light.rgb;
         }
     }
