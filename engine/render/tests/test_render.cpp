@@ -11349,6 +11349,19 @@ GIANT_TEST("render: d3d12 skin keeps its freckles under the spread light, and sh
     GIANT_CHECK(face_on > 0.6 && face_on < 0.8);
     GIANT_CHECK(along > 0.4 && along < 0.62);
     GIANT_CHECK(wet > 0.9 && wet < 1.05);
+    // Its shine in the roughness texture's second channel (0.4 here): that much of its highlight;
+    // the same texture is metal to anything else, and to skin that says nothing of a shine.
+    materials[0].roughness_metal_texture =
+        renderer->add_texture(material_desc(4, 4, rhi::Format::rgba8_unorm), [] {
+            std::vector<u8> texels(64, 255);
+            for (usize i = 0; i < 16; ++i) texels[i * 4 + 1] = 102;
+            return texels;
+        }());
+    looks[0].shine = true;
+    const double kept = shine(90.0, 0.6f, 10.0f);
+    looks[0].shine = false;
+    const double all_of_it = shine(90.0, 0.6f, 10.0f);
+    GIANT_CHECK(std::abs(kept / std::max(all_of_it, 1e-6) - 0.4) < 0.05);
     GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
     device->destroy(target);
 }

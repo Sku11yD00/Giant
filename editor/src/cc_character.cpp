@@ -87,6 +87,21 @@ CcShader shader_of(std::string_view name) {
     return CcShader::plain;
 }
 
+// The masks of a skin's areas with their channels' roughness scales: a head's three, a body's one.
+struct ShineAreaNames {
+    const char* image;
+    const char* scales[4]; // red to alpha; null: nothing there
+};
+constexpr std::array<ShineAreaNames, 4> k_shine_areas{{
+    {"Nose Mouth UpperInnerLid Mask",
+     {"Nose Roughness Scale", "Mouth Roughness Scale", "UpperLid Roughness Scale", "InnerLid Roughness Scale"}},
+    {"Cheek Fore UpperLip Chin Mask",
+     {"Cheek Roughness Scale", "Forehead Roughness Scale", "UpperLip Roughness Scale", "Chin Roughness Scale"}},
+    {"Ear Neck Mask", {"Neck Roughness Scale", "Ear Roughness Scale", nullptr, nullptr}},
+    {"RGBA Area Mask",
+     {"R Channel Roughness Scale", "G Channel Roughness Scale", "B Channel Roughness Scale", "A Channel Roughness Scale"}},
+}};
+
 CcMaterial read_material(const Json& m) {
     CcMaterial out;
     if (const Json* two = member(m, "Two Side"); two != nullptr && two->is_boolean()) out.two_sided = two->get<bool>();
@@ -118,6 +133,9 @@ CcMaterial read_material(const Json& m) {
         if (const Json* images = member(*custom, "Image")) {
             out.micro_normal = inside(member(*images, "MicroNormal"));
             out.transmission = inside(member(*images, "Transmission Map"));
+            out.specular_mask = inside(member(*images, "Specular Mask"));
+            out.cavity = inside(member(*images, "Cavity Map"));
+            for (usize i = 0; i < k_shine_areas.size(); ++i) out.areas[i] = inside(member(*images, k_shine_areas[i].image));
             out.hair_flow = inside(member(*images, "Hair Flow Map"));
             out.hair_root = inside(member(*images, "Hair Root Map"));
             out.hair_id = inside(member(*images, "Hair ID Map"));
@@ -403,6 +421,11 @@ std::vector<std::string> cc_image_names(const CcCharacter& character) {
                 if (!image->empty() && std::find(names.begin(), names.end(), *image) == names.end()) names.push_back(*image);
             }
         }
+        if (drawn_as(m.shader, name) == CcShader::skin) {
+            for (const std::string* image : {&m.specular_mask, &m.cavity, &m.areas[0], &m.areas[1], &m.areas[2], &m.areas[3]}) {
+                if (!image->empty() && std::find(names.begin(), names.end(), *image) == names.end()) names.push_back(*image);
+            }
+        }
         if (m.wrinkles) {
             for (u32 set = 0; set < 3; ++set) {
                 for (const std::string* image : {&m.wrinkles->normal[set], &m.wrinkles->roughness[set], &m.wrinkles->base_color[set]}) {
@@ -626,8 +649,8 @@ CcPart apply_cc_material(const CcMaterial& cc, std::string_view name, const std:
     // How glossy skin is, as Reallusion's own Unity importer makes it: its Specular as a ceiling
     // on the smoothness (Specular^0.157, at most 0.897, which Specular 0.5 reaches), times 1 less
     // its roughness scales (Micro Roughness Scale and Unmasked Roughness Scale; the importer's
-    // shader takes the unmasked one only outside the RGBA mask's areas and a head's areas' own
-    // scales too: here both over the whole skin, the areas' left out). Taken plainly, the
+    // shader takes the unmasked one only outside the areas its masks mark, which have scales of
+    // their own: here both over the whole skin, the areas' as a share of that, skin_shine). Taken plainly, the
     // roughness map left skin wet and oily (the owner's PC, 2026-12-14). A Specular of 0 (a head
     // exported with baked skin, which the importer gives the body's) or none: 0.5, the most.
     const auto skin_gloss = [&](std::string_view specular_name, bool scales) {
@@ -635,6 +658,31 @@ CcPart apply_cc_material(const CcMaterial& cc, std::string_view name, const std:
         const double ceiling = std::min(std::pow(specular > 0.0 ? specular : 0.5, k_cc_gloss_power), k_cc_gloss_most);
         const double by = scales ? 1.0 - cc.number("Micro Roughness Scale", 0.0) - cc.number("Unmasked Roughness Scale", 0.0) : 1.0;
         return unit(ceiling * by, 0.0, 1.0);
+    };
+    // How that shine varies over it: its areas' own roughness scales, its Specular Mask and its
+    // Cavity Map by Cavity Strength. (Left out, one even gloss over nose, cheeks, lips and pores
+    // alike: much of what makes skin look like wax.)
+    const auto skin_shine = [&] {
+        world::SkinShine shine;
+        shine.mask = file(cc.specular_mask);
+        shine.cavity_map = file(cc.cavity);
+        shine.cavity = unit(cc.number("Cavity Strength", 0.5), 0.0, 1.0);
+        const double micro = cc.number("Micro Roughness Scale", 0.0);
+        const double plain = 1.0 - micro - cc.number("Unmasked Roughness Scale", 0.0);
+        for (usize i = 0; plain > 0.01 && i < k_shine_areas.size() && shine.areas.size() < world::k_max_skin_shine_areas; ++i) {
+            world::SkinShineArea area;
+            bool differs = false;
+            for (usize c = 0; c < 4; ++c) {
+                const char* const scale = k_shine_areas[i].scales[c];
+                if (scale == nullptr || cc.numbers.find(scale) == cc.numbers.end()) continue;
+                area.gloss[c] = unit((1.0 - micro - cc.number(scale, 0.0)) / plain, 0.0, 2.0);
+                differs = differs || std::abs(area.gloss[c] - 1.0f) > 0.005f;
+            }
+            if (!differs || cc.areas[i].empty()) continue;
+            area.mask = file(cc.areas[i]);
+            if (!area.mask.empty()) shine.areas.push_back(std::move(area));
+        }
+        return shine.empty() ? world::SkinShine{} : shine;
     };
     const auto skin_of = [&](double tiling, float strength, float gloss) {
         world::SkinLook skin;
@@ -662,6 +710,7 @@ CcPart apply_cc_material(const CcMaterial& cc, std::string_view name, const std:
     case CcShader::skin:
         solid();
         skin_of(cc.number("MicroNormal Tiling", 20.0), 1.0f, skin_gloss("_Specular", true));
+        material.skin->shine = skin_shine();
         break;
     case CcShader::flesh:
         solid();

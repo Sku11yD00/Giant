@@ -290,6 +290,9 @@ struct SkinLook {
     float detail_tiling = 16.0f; // 1 to 256
     float detail_strength = 1.0f; // 0 to 1: how deep its bumps are, of the map's
     float gloss = 1.0f; // 0 to 1: roughness 1 - gloss * (1 - the material's) (world::SkinLook::gloss)
+    // The roughness texture's second channel is not metal but how much of its highlights and
+    // reflections the skin keeps there (world::SkinShine).
+    bool shine = false;
     TextureId displacement = k_no_texture;
     float displacement_depth = 0.0f; // mesh units (0 to 1)
     u32 relief_levels = 5;           // 0 to 6

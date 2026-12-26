@@ -5220,6 +5220,18 @@ in the tangent frame turned to it, over the material's own normal map
 streaming's feedback asks for it the tiling's levels finer than the
 material's maps.
 
+How skin's shine varies (`world::SkinShine`, a look's `shine`). One even
+gloss over nose, cheeks, lips and pores alike is much of what looks like
+wax, so a Character Creator import takes what the export's JSON says of it:
+the Specular Mask, the Cavity Map by its Cavity Strength, and the masks of
+the face's (or body's) areas with a roughness scale each, as a share of the
+unmasked skin's. All of it is cooked into the material's roughness texture
+(`TextureLibrary::pack_shine`): the areas' gloss in the roughness itself, how
+much of its highlights and reflections the skin keeps in the second channel,
+where other materials have metal (`render::SkinLook::shine` says so to the
+shader; skin is no metal). So it takes no texture, no memory and no sample
+more. Where it is wet the film fills the pores and the mask gives way.
+
 Skin at giant sizes. A giant's skin is a person's drawn hundreds of times
 larger: her pores grow with her, and a camera near her shin sees the
 detail map's texels (and her own normal map's) wider than a pixel, which

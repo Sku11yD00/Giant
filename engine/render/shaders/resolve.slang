@@ -660,7 +660,9 @@ float3 bent_normal(Hit s, bool edge) {
 
 // The material's other textures (base colour, roughness and metallic,
 // occlusion) over its plain values, as glTF combines them.
-void apply_textures(Hit s, inout float3 base, inout float rough, inout float metal, inout float occlusion) {
+// `second`: the roughness texture's second channel as it is (metal; or skin's shine; 1 without one).
+void apply_textures(Hit s, inout float3 base, inout float rough, inout float metal, inout float occlusion, out float second) {
+    second = 1.0;
     if (s.textures.x != k_no_texture) {
         base *= material_sample(s.textures.x, s).rgb; // an sRGB view: linear here
     }
@@ -668,6 +670,7 @@ void apply_textures(Hit s, inout float3 base, inout float rough, inout float met
         const float2 rm = material_sample(s.textures.z, s).rg;
         rough *= rm.x;
         metal *= rm.y;
+        second = rm.y;
     }
     if (s.textures.w != k_no_texture) {
         occlusion = material_sample(s.textures.w, s).r;
@@ -2259,7 +2262,8 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     Hit textured = s;
     const float3 from_eye = world - eye_of(f); // (the view's own eye: the origin but in a mirror's view)
     const Eye eye = eye_surface(extras, textured, safe_normalize(-from_eye, n), n);
-    apply_textures(textured, base, rough, metal, occlusion);
+    float skin_shine = 1.0; // how much of its highlights and reflections skin keeps here
+    apply_textures(textured, base, rough, metal, occlusion, skin_shine);
     skin_wrinkle_colors(extras, textured, base_roughness, base, rough);
     eye_colors(eye, base_roughness.rgb, base, rough, metal);
     variance += eye.variance;
@@ -2302,7 +2306,14 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         // (Its gloss: rougher by 1 - gloss of its smoothness, gpu::SkinLook::gloss. Then the
         // detail's bumps too fine to draw (skin_detail): rougher whatever specular AA's
         // setting, and so for its reflections too.)
-        rough = 1.0 - asfloat(looks.Load(skin_at + k_skin_gloss_look)) * (1.0 - saturate(rough));
+        // (2 more: its shine is in the roughness texture's second channel, where metal would be.)
+        const float gloss = asfloat(looks.Load(skin_at + k_skin_gloss_look));
+        if (gloss >= 2.0) {
+            metal = 0.0;
+        } else {
+            skin_shine = 1.0;
+        }
+        rough = 1.0 - (gloss >= 2.0 ? gloss - 2.0 : gloss) * (1.0 - saturate(rough));
         rough = sqrt(sqrt(rough * rough * rough * rough + 2.0 * k_specular_aa_variance * s.detail_variance));
         lobes.mix = b.x;
         // (A character's: over as much of her as of a person, whatever her size; within what
@@ -2672,8 +2683,8 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     if (lobes.on) {
         // Skin's highlight: weaker than plastic's face on, and no bright glaze along its edges
         // unless it is wet (rain's film leaves it rougher than k_skin_dry_rough) or as smooth.
-        lobes.f0 = k_skin_f0;
-        lobes.f90 = lerp(1.0, k_skin_f90, smoothstep(k_skin_wet_rough, k_skin_dry_rough, rough) * (1.0 - saturate(film)));
+        lobes.f0 = k_skin_f0 * lerp(skin_shine, 1.0, saturate(film)); // (less in its pores; water fills them)
+        lobes.f90 = lerp(1.0, k_skin_f90 * skin_shine, smoothstep(k_skin_wet_rough, k_skin_dry_rough, rough) * (1.0 - saturate(film)));
     }
     float3 diffuse_sun;
     float3 diffuse_lamps;
@@ -3085,7 +3096,8 @@ float4 ps_glass(float4 position : SV_Position) : SV_Target {
     float rough = base_roughness.a;
     float metal = 0.0;
     float occlusion = 1.0;
-    apply_textures(s, tint, rough, metal, occlusion);
+    float second;
+    apply_textures(s, tint, rough, metal, occlusion, second);
     const float refraction = saturate(asfloat(materials.Load(material_at + 52)));
     const float3 v = from_eye / max(distance, 1e-6);
     float3 n = s.shading_n;

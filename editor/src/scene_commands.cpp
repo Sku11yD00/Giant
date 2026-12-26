@@ -1540,7 +1540,7 @@ void request_scene_textures(EditorState& state) {
             uvs = found != nullptr && found->has_uvs;
         }
         if (!uvs) return;
-        if (!m.maps.empty()) state.textures->request(m.maps);
+        if (!m.maps.empty()) state.textures->request(m.maps, m.eye || !m.skin ? nullptr : &*m.skin);
         if (detail) ask_skin(*m.skin);
         if (hair) state.textures->request(*m.hair_cards, m.maps);
     };
@@ -1559,7 +1559,7 @@ void request_scene_textures(EditorState& state) {
             }
             if (look == nullptr) continue;
             if (found->parts[p].hidden && look == &*found->parts[p].material) continue; // not drawn
-            if (!look->maps.empty()) state.textures->request(look->maps);
+            if (!look->maps.empty()) state.textures->request(look->maps, look->eye || !look->skin ? nullptr : &*look->skin);
             if (skin_maps(*look)) ask_skin(*look->skin);
             if (hair_maps(*look)) state.textures->request(*look->hair_cards, look->maps);
         }

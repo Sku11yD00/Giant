@@ -911,7 +911,7 @@ struct SkinLook {
     u32 wrinkles; // byte offset of its SkinWrinkles in the looks' buffer (0xFFFFFFFF: none)
     float detail_strength; // 0 to 1
     u32 glow; // byte offset of its SkinGlow in the looks' buffer (0xFFFFFFFF: none)
-    float gloss; // 0 to 1
+    float gloss; // 0 to 1; 2 more: the roughness texture's second channel is its shine (render::SkinLook::shine)
     // Skin relief (relief.slang): the displacement map (read descriptor;
     // rhi::k_no_descriptor: none), mesh units its whole range spans, and
     // the most levels an edge is cut (0: no relief).

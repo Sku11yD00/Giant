@@ -73,6 +73,9 @@ public:
         // place in the texture ("" for none; the ground is not metal). grey 3: `path` is that
         // image itself and there is no roughness one.
         std::string occlusion;
+        // roughness_metal of skin: how its shine varies (its areas' gloss in the roughness, its
+        // mask and cavities in the metal's place; skin is no metal). Empty for none.
+        world::SkinShine shine;
         Key() = default;
         Key(std::string path_, Slot slot_, bool green_down_ = false, std::string normal_ = {})
             : path(std::move(path_)), slot(slot_), green_down(green_down_), normal(std::move(normal_)) {}
@@ -140,8 +143,9 @@ public:
     // loading it again if it was unloaded). An empty path is k_no_ref.
     Ref request(const Key& key);
     // A material's four maps, as a mesh drawing it asks for them: base
-    // colour, normal, roughness-metal (with the normal map), occlusion.
-    std::array<Ref, 4> request(const world::MaterialMaps& maps);
+    // colour, normal, roughness-metal (with the normal map), occlusion. `skin`: its skin
+    // look (null: none), whose shine is cooked into the third.
+    std::array<Ref, 4> request(const world::MaterialMaps& maps, const world::SkinLook* skin = nullptr);
     // A ground layer's: base colour, normal, and one texture of roughness (a packed
     // roughness_metal image's, or a grey `roughness` image) with `occlusion` beside it where
     // the metal would be, so the ground's shader reads both with one sample. The fourth is
@@ -239,6 +243,12 @@ public:
     // `occlusion`'s red goes beside it (null: open, 255); else `image` is the occlusion image
     // itself (its red) and roughness is full.
     static void pack_occlusion(texture::Image& image, const texture::Image* occlusion, bool beside = false);
+    // Skin's shine into what is cooked as roughness_metal: each area's smoothness times its gloss
+    // (areas over each other add up), and in the blue, metal's place, the mask's red times the
+    // cavity map's by `cavity`. Images any size; null for one there is none of (or that failed):
+    // it changes nothing.
+    static void pack_shine(texture::Image& image, const world::SkinShine& shine, const texture::Image* mask,
+                           const texture::Image* cavity, std::span<const texture::Image* const> areas);
     // A colour image's alpha made its own times a grey opacity image's (white: there; any size).
     static void take_opacity(texture::Image& image, const texture::Image& opacity, u32 max_side = 16384);
     // The same with another image's alpha (`of_alpha`) or red.

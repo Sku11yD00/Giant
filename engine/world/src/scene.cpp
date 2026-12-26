@@ -866,6 +866,22 @@ void write_wind(Json& material, const Material& m) {
         if (!s.displacement.empty()) skin["displacement"] = s.displacement;
         if (s.displacement_depth != 0.0f) skin["displacement_depth"] = s.displacement_depth;
         if (s.relief_levels != 5) skin["relief_levels"] = s.relief_levels;
+        if (!s.shine.empty()) {
+            Json shine = Json::object();
+            if (!s.shine.mask.empty()) shine["mask"] = s.shine.mask;
+            if (!s.shine.cavity_map.empty()) {
+                shine["cavity_map"] = s.shine.cavity_map;
+                shine["cavity"] = s.shine.cavity;
+            }
+            if (!s.shine.areas.empty()) {
+                Json areas = Json::array();
+                for (const SkinShineArea& a : s.shine.areas) {
+                    areas.push_back({{"mask", a.mask}, {"gloss", Json::array({a.gloss[0], a.gloss[1], a.gloss[2], a.gloss[3]})}});
+                }
+                shine["areas"] = std::move(areas);
+            }
+            skin["shine"] = std::move(shine);
+        }
         material["skin"] = std::move(skin);
     }
     if (m.eye) {
@@ -3714,6 +3730,35 @@ void read_skin(Reader& r, const std::string& path, std::optional<SkinLook>& out,
         i32 levels = static_cast<i32>(s.relief_levels);
         sr.integer("relief_levels", levels, 0, 6);
         s.relief_levels = static_cast<u32>(levels);
+        if (const Json* shine = sr.get("shine", false); shine != nullptr && sr.ok()) {
+            Reader hr(*shine, path + ".skin.shine", error);
+            hr.string("mask", s.shine.mask, false, k_max_mesh_path_bytes);
+            hr.string("cavity_map", s.shine.cavity_map, false, k_max_mesh_path_bytes);
+            hr.number("cavity", s.shine.cavity, 0, 1);
+            if (const Json* areas = hr.get("areas", false); areas != nullptr && hr.ok()) {
+                if (!areas->is_array() || areas->size() > k_max_skin_shine_areas) {
+                    hr.fail("areas", "must be a list of at most 3");
+                } else {
+                    for (usize i = 0; i < areas->size() && hr.ok(); ++i) {
+                        Reader ar((*areas)[i], path + ".skin.shine.areas[" + std::to_string(i) + "]", error);
+                        SkinShineArea a;
+                        ar.string("mask", a.mask, true, k_max_mesh_path_bytes);
+                        if (const Json* gloss = ar.get("gloss", true); gloss != nullptr && ar.ok()) {
+                            bool good = gloss->is_array() && gloss->size() == 4;
+                            for (usize c = 0; good && c < 4; ++c) {
+                                const double g = (*gloss)[c].is_number() ? (*gloss)[c].get<double>() : -1.0;
+                                good = g >= 0.0 && g <= 2.0;
+                                if (good) a.gloss[c] = static_cast<float>(g);
+                            }
+                            if (!good) ar.fail("gloss", "must be four numbers from 0 to 2");
+                        }
+                        ar.finish();
+                        if (ar.ok()) s.shine.areas.push_back(std::move(a));
+                    }
+                }
+            }
+            hr.finish();
+        }
         sr.finish();
         if (sr.ok()) out = std::move(s);
     }

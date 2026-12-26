@@ -154,7 +154,35 @@ inline ai::Json skin_schema() {
                                  {"maximum", 6},
                                  {"description", "How finely skin relief may cut each triangle edge near "
                                                  "the camera: up to 2^levels pieces (0: no relief; render "
-                                                 "setting skin_relief turns it off for all). Default 5."}}}}},
+                                                 "setting skin_relief turns it off for all). Default 5."}}},
+              {"shine",
+               {{"type", "object"},
+                {"additionalProperties", false},
+                {"properties",
+                 {{"mask", {{"type", "string"}, {"maxLength", world::k_max_mesh_path_bytes},
+                            {"description", "Image whose red says how much of its highlights and reflections the skin keeps; \"\" for none."}}},
+                  {"cavity_map", {{"type", "string"}, {"maxLength", world::k_max_mesh_path_bytes},
+                                  {"description", "Likewise, dark in the pores and creases; \"\" for none."}}},
+                  {"cavity", number(0, 1, "How much the cavity map counts. Default 0.5.")},
+                  {"areas",
+                   {{"type", "array"},
+                    {"maxItems", world::k_max_skin_shine_areas},
+                    {"items",
+                     {{"type", "object"},
+                      {"additionalProperties", false},
+                      {"required", {"mask", "gloss"}},
+                      {"properties",
+                       {{"mask", {{"type", "string"}, {"minLength", 1}, {"maxLength", world::k_max_mesh_path_bytes},
+                                  {"description", "Image with a part of the skin in each of its four channels."}}},
+                        {"gloss", {{"type", "array"},
+                                   {"items", {{"type", "number"}, {"minimum", 0}, {"maximum", 2}}},
+                                   {"minItems", 4},
+                                   {"maxItems", 4},
+                                   {"description", "Each part's smoothness times this (over 1 shinier)."}}}}}}},
+                    {"description", "Parts of the skin shinier or duller than the rest (nose, cheeks, lips); replaces the list."}}}}},
+                {"description", "How its shine varies over it, so it does not look like wax: cooked into the "
+                                "roughness texture (needs a roughness map), free to draw. Character Creator "
+                                "characters come with theirs."}}}}},
             {"description",
              "Skin (characters): its light spreads under the surface and passes through thin parts, "
              "with a two-lobe highlight (render setting subsurface_scattering spreads it). Fields "
@@ -218,6 +246,25 @@ inline std::string apply_skin(const ai::Json& json, std::optional<world::SkinLoo
             return bad;
         }
     }
+    if (const auto shine = json.find("shine"); shine != json.end()) {
+        if (const auto map = shine->find("mask"); map != shine->end()) {
+            if (std::string bad = look_image(map->get<std::string>(), "skin.shine.mask", s.shine.mask); !bad.empty()) return bad;
+        }
+        if (const auto map = shine->find("cavity_map"); map != shine->end()) {
+            if (std::string bad = look_image(map->get<std::string>(), "skin.shine.cavity_map", s.shine.cavity_map); !bad.empty()) return bad;
+        }
+        s.shine.cavity = shine->value("cavity", s.shine.cavity);
+        if (const auto areas = shine->find("areas"); areas != shine->end()) {
+            s.shine.areas.clear();
+            for (const ai::Json& given : *areas) {
+                world::SkinShineArea a;
+                if (std::string bad = look_image(given["mask"].get<std::string>(), "skin.shine.areas.mask", a.mask); !bad.empty()) return bad;
+                for (usize c = 0; c < 4; ++c) a.gloss[c] = given["gloss"][c].get<float>();
+                s.shine.areas.push_back(std::move(a));
+            }
+        }
+        if (s.shine.empty()) s.shine = {};
+    }
     skin = std::move(s);
     return {};
 }
@@ -237,6 +284,18 @@ inline ai::Json skin_json(const world::SkinLook& s) {
     if (!s.transmission_map.empty()) j["transmission_map"] = s.transmission_map;
     if (!s.detail_normal.empty()) j["detail_normal"] = s.detail_normal;
     if (s.detail_green_down) j["detail_green_down"] = true;
+    if (!s.shine.empty()) {
+        ai::Json shine = {{"cavity", s.shine.cavity}};
+        if (!s.shine.mask.empty()) shine["mask"] = s.shine.mask;
+        if (!s.shine.cavity_map.empty()) shine["cavity_map"] = s.shine.cavity_map;
+        if (!s.shine.areas.empty()) {
+            shine["areas"] = ai::Json::array();
+            for (const world::SkinShineArea& a : s.shine.areas) {
+                shine["areas"].push_back({{"mask", a.mask}, {"gloss", {a.gloss[0], a.gloss[1], a.gloss[2], a.gloss[3]}}});
+            }
+        }
+        j["shine"] = std::move(shine);
+    }
     return j;
 }
 

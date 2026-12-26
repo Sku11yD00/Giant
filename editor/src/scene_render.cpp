@@ -65,7 +65,7 @@ std::array<u32, 4> texture_refs(const world::Material& m, bool textured, SceneFr
                             TextureLibrary::k_no_ref};
     if (out.textures == nullptr || !textured || m.maps.empty()) return refs;
     const auto [it, added] = out.maps_seen.try_emplace(&m.maps);
-    if (added) it->second = out.textures->request(m.maps);
+    if (added) it->second = out.textures->request(m.maps, m.skin && !m.eye ? &*m.skin : nullptr);
     return it->second;
 }
 
@@ -103,7 +103,7 @@ void set_textures(render::Material& r, const std::array<u32, 4>& refs, const Tex
 constexpr u32 k_no_face = ~0u;
 
 // The slot of an entity's face (k_no_face when they are all taken), its maps asked for.
-u32 face_slot(SceneFrame& out, world::EntityId entity, const std::shared_ptr<const FaceWrinkles>& wrinkles) {
+u32 face_slot(SceneFrame& out, world::EntityId entity, const std::shared_ptr<const FaceWrinkles>& wrinkles, const world::SkinLook& skin) {
     u32 free_slot = k_no_face;
     for (usize i = 0; i < out.faces.size(); ++i) {
         if (out.faces[i].entity == entity && out.faces[i].wrinkles == wrinkles) return static_cast<u32>(i);
@@ -131,6 +131,7 @@ u32 face_slot(SceneFrame& out, world::EntityId entity, const std::shared_ptr<con
                 TextureLibrary::Key(wrinkles->normal[set], TextureLibrary::Slot::normal, wrinkles->normal_green_down));
             TextureLibrary::Key rough(wrinkles->roughness[set], TextureLibrary::Slot::roughness_metal);
             rough.grey = 1;
+            rough.shine.areas = skin.shine.areas; // (as glossy by area as the skin it lies over)
             rough.normal = wrinkles->normal[set]; // (rougher far off by its own creases, as a material's is by its normal map)
             face.maps[3 + set] = out.textures->request(rough);
             face.maps[6 + set] = out.textures->request(
@@ -222,7 +223,8 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
         key.bits[53] = displacement;
         std::memcpy(&key.bits[54], &s.displacement_depth, 4);
         key.bits[55] = s.relief_levels;
-        const float gloss = std::isfinite(s.gloss) ? std::clamp(s.gloss, 0.0f, 1.0f) + 0.0f : 1.0f; // (as the renderer takes it)
+        // (As the renderer takes it: 2 more with a shine of its own, whose maps are the roughness texture's.)
+        const float gloss = (std::isfinite(s.gloss) ? std::clamp(s.gloss, 0.0f, 1.0f) + 0.0f : 1.0f) + (s.shine.empty() ? 0.0f : 2.0f);
         std::memcpy(&key.bits[k_skin_gloss_word], &gloss, 4);
         key.bits[k_skin_through_word] = through;
         key.bits[14] |= skin_sized ? 4u : 0u;
@@ -328,6 +330,7 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
             look.detail_tiling = s.detail_tiling;
             look.detail_strength = s.detail_strength;
             look.gloss = s.gloss;
+            look.shine = !s.shine.empty();
             look.detail_normal = out.textures != nullptr ? out.textures->id(detail) : render::k_no_texture;
             look.displacement = out.textures != nullptr ? out.textures->id(displacement) : render::k_no_texture;
             look.transmission_map = out.textures != nullptr ? out.textures->id(through) : render::k_no_texture;
@@ -709,7 +712,7 @@ void emit(world::Shape shape, const std::string& mesh_path, const world::Transfo
             // (Its slot taken only for a look that will name it: skin, on a mesh with uvs.)
             const auto face_of = [&](const world::Material& used) {
                 return wrinkles != nullptr && part.name == wrinkles->part && file->has_uvs && used.skin.has_value()
-                           ? face_slot(out, entity, file->skinned->wrinkles)
+                           ? face_slot(out, entity, file->skinned->wrinkles, *used.skin)
                            : k_no_face;
             };
             // An animated character's skin can glow (a growth pulse): its skin looks are its own.
