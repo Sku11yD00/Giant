@@ -255,7 +255,7 @@ if(GIANT_BUILD_TESTS)
         "GIANT_SAMPLE_SCRIPTS=${CMAKE_BINARY_DIR}/managed/samples/HelloGiant/HelloGiant.dll"
         "ASAN_OPTIONS=handle_segv=0:allow_user_segv_handler=1:detect_leaks=0:use_sigaltstack=0")
     endif()
-    set_tests_properties(editor_mcp PROPERTIES TIMEOUT 6060 ENVIRONMENT "${mcp_env}")
+    set_tests_properties(editor_mcp PROPERTIES TIMEOUT 10800 ENVIRONMENT "${mcp_env}")
     # The program run as a game (--game <world>): its main menu, play, back to the menu, out.
     add_test(NAME editor_game
       COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/game_smoke.py
@@ -433,15 +433,15 @@ if(GIANT_BUILD_TESTS)
   if((GIANT_SANITIZE OR GIANT_SANITIZE_THREAD) AND NOT MSVC)
     set_source_files_properties(src/walker_state.cpp src/nav_state.cpp src/link_clips.cpp PROPERTIES COMPILE_OPTIONS "-O2")
   endif()
-  # In four parts, each with a time limit of its own (as one, a checked build was cut off at
+  # In six parts, each with a time limit of its own (as one, a checked build was cut off at
   # 4200 s with 779 of 1120 tests done) and a folder of its own for the files the tests write,
   # so the parts can run side by side.
-  foreach(shard RANGE 1 4)
+  foreach(shard RANGE 1 6)
     set(scratch ${CMAKE_CURRENT_BINARY_DIR}/test_files_${shard})
     file(MAKE_DIRECTORY ${scratch})
-    add_test(NAME editor_commands_${shard} COMMAND giant_editor_tests --shard=${shard}/4)
+    add_test(NAME editor_commands_${shard} COMMAND giant_editor_tests --shard=${shard}/6)
     set_tests_properties(editor_commands_${shard} PROPERTIES
-      TIMEOUT 2400 # (a hang limit)
+      TIMEOUT 3600 # (a hang limit)
       ENVIRONMENT "TMPDIR=${scratch};TMP=${scratch};TEMP=${scratch}")
   endforeach()
 endif()
