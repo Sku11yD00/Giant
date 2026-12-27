@@ -723,8 +723,9 @@ std::vector<RoadStrip> RoadMeshes::strips_of(const world::Terrain& terrain, worl
                 cuts[count++] = lo;
                 cuts[count++] = hi;
             }
-            for (usize sorted = 1; sorted < count; ++sorted) { // (std::sort of so few makes GCC's release build warn)
-                for (usize slot = sorted; slot > 0 && cuts[slot] < cuts[slot - 1]; --slot) std::swap(cuts[slot], cuts[slot - 1]);
+            // (In order, four at most. std::sort's code for longer lists is an error to GCC here.)
+            for (usize k = 1; k < count; ++k) {
+                for (usize j = k; j > 0 && cuts[j] < cuts[j - 1]; --j) std::swap(cuts[j], cuts[j - 1]);
             }
             // (They count as the sample outside the run, if one of the two is.)
             const u32 as = i > run.last + 1 ? i : i - 1;
