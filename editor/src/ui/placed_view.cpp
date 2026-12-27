@@ -421,7 +421,8 @@ void PlacedView::begin_frame() {
         return;
     }
     const usize parts = found->kind->parts(found->index).size();
-    if (m_parts_of && *m_parts_of == *m_state.placed_pick && m_parts != parts) m_state.placed_pick->part.reset();
+    // (Or past the last: picked and undone within one frame.)
+    if (*m_state.placed_pick->part >= parts || (m_parts_of && *m_parts_of == *m_state.placed_pick && m_parts != parts)) m_state.placed_pick->part.reset();
     m_parts_of = *m_state.placed_pick;
     m_parts = parts;
 }
