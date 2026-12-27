@@ -3342,7 +3342,17 @@ VoxelWorld bounce_world(Extras e) {
 static const float k_deep_from = 2.0;
 float under_land(LandMap land, float3 p) {
     float over;
-    return over_land(land, p, over) ? saturate(-over / k_deep_from - 1.0) : 0.0;
+    if (over_land(land, p, over)) {
+        return saturate(-over / k_deep_from - 1.0);
+    }
+    // Past the map, for an eye under the land itself (it sees the same tunnel go on): as at the map's edge.
+    float eye;
+    if (!over_land(land, float3(0.0, 0.0, 0.0), eye) || eye >= 0.0) {
+        return 0.0;
+    }
+    const float2 last = land.corner + (float(k_land_side) - 1.01) * k_land_cell;
+    const float2 edge = clamp(p.xz, land.corner + 0.01 * k_land_cell, last);
+    return over_land(land, float3(edge.x, p.y, edge.y), over) ? saturate(-over / k_deep_from - 1.0) * saturate(-eye / k_deep_from - 1.0) : 0.0;
 }
 
 // The bounce light a pixel is given, `deep` under the land (under_land). What trust it lacks, shading fills with
@@ -3409,8 +3419,29 @@ void cs_bounce(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint i
         // An even pixel is its own point: nothing to look up again.
         const uint i = home.y * 5u + home.x;
         if (asuint(gs_bounce_at[i].w) != 0u) {
-            const float4 own = gs_bounce_light[i];
-            target[pixel] = bounce_given(own, under_land(land, gs_bounce_at[i].xyz));
+            float4 own = gs_bounce_light[i];
+            const float deep = under_land(land, gs_bounce_at[i].xyz);
+            if (own.w <= 0.0 && deep > 0.0) {
+                // Nothing found here: what the points beside it on the same surface found (single pixels of a dark
+                // tunnel's roof shone in the sky's colours).
+                const float3 at = gs_bounce_at[i].xyz;
+                const float3 n = unpack_vertex_normal(asuint(gs_bounce_at[i].w));
+                float4 sum = float4(0.0, 0.0, 0.0, 0.0);
+                for (uint k = 0u; k < 4u; ++k) {
+                    const int2 by = int2(home) + int2(k == 0u ? 1 : (k == 1u ? -1 : 0), k == 2u ? 1 : (k == 3u ? -1 : 0));
+                    if (any(by < int2(0, 0)) || any(by > int2(4, 4))) {
+                        continue;
+                    }
+                    const uint o = uint(by.y * 5 + by.x);
+                    const float4 there = gs_bounce_at[o];
+                    if (asuint(there.w) != 0u && dot(n, unpack_vertex_normal(asuint(there.w))) > 0.9 &&
+                        abs(dot(there.xyz - at, n)) < 0.02 * length(at)) {
+                        sum += float4(gs_bounce_light[o].rgb, 1.0) * gs_bounce_light[o].w;
+                    }
+                }
+                own = sum.w > 0.0 ? float4(sum.rgb / sum.w, min(sum.w, 1.0)) : own;
+            }
+            target[pixel] = bounce_given(own, deep);
         }
     } else if (on_screen) {
         // First the points on its own triangle: one plane, its side, a pixel or two away; the
