@@ -342,6 +342,26 @@ float3 surface_average(RWByteAddressBuffer light, ByteAddressBuffer pool, ByteAd
     return weight > 0.0 ? sum / weight : unpack_light(own);
 }
 
+// Whether a coarse voxel (k_buried_from metres and more) lies under the land, all of it: 1 from half its size down, over
+// its middle and corners. Its cones start a voxel out, which for one that holds a tunnel's roof 10 m down is in the
+// land's own voxel: they met no land and took the open sky, and as the up-facing voxel nearest the floor under it, it
+// lit a strip of that floor from 115 m on (the owner's machine, 2026-12-26). So none: what comes down there comes by
+// the finer levels, and they are what is looked at first. (Holes in the land count as land: LandMap.)
+static const float k_buried_from = 7.0;
+float buried(float3 centre, float size) {
+    if (size < k_buried_from) {
+        return 0.0;
+    }
+    float all_under = 1.0;
+    for (uint k = 0u; k < 5u; ++k) {
+        const float2 to = k == 4u ? float2(0.0, 0.0) : float2((k & 1u) != 0u ? 0.4 : -0.4, (k & 2u) != 0u ? 0.4 : -0.4);
+        float over;
+        const bool known = over_land(g_land, centre + float3(to.x, 0.5, to.y) * size, over);
+        all_under = min(all_under, known ? saturate(-over / size * 4.0 - 1.0) : 0.0);
+    }
+    return all_under;
+}
+
 // One group per brick, 256 threads: its filled voxels' faces are listed first (in
 // order within each wave: neighbours' marches run alike; a thin voxel's two
 // faces as two), then lit one a thread, two at most (four for a brick full of
@@ -535,6 +555,7 @@ void cs_light(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
                          body_sunlit * f.sun_light.rgb * (once / k_gi_pi);
             }
         }
+        bounce *= 1.0 - buried(centre, size);
         g_gathered[g_filled[j]] = pack_light(bounce, sun);
         if (push.lamps_on != 0u) {
             float3 lamp = float3(0.0, 0.0, 0.0);

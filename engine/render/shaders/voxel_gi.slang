@@ -189,6 +189,7 @@ bool comes_out(float3 origin, float3 dir) {
 // it, wherever the sample falls: passed by, it let the whole sky down into a tunnel's roof. (Not a floor
 // or a stair below it: those are passed by as ever.)
 static const float k_passed_by = 4.0; // how fast it goes once the sample is in front of the centre (per voxel: all of it a quarter voxel on)
+static const float k_tops_from = 7.0; // metres a voxel: finer ones hold a floor or the land, not both
 float4 voxel_met(Frame f, uint packed, float3 n, uint light, float3 lamp, float3 dir, float3 origin, float3 p,
                  float3 centre, float size) {
     float4 met = voxel_opacity(packed) * float4(voxel_seen_lit_face(f, packed, n, light, lamp, dir), 1.0);
@@ -196,6 +197,11 @@ float4 voxel_met(Frame f, uint packed, float3 n, uint light, float3 lamp, float3
         const float away = 1.0 - saturate(k_facing_slope * (k_facing_back - dot(n, dir)));
         const float roof = n.y > 0.5 && centre.y > origin.y + 0.5 * size ? g_under : 0.0;
         met *= 1.0 - away * (1.0 - roof) * saturate(k_passed_by * dot(n, p - centre) / size);
+        // From under the ground the lit top of what reaches up over where the cone started is not seen: a level
+        // cone far down a tunnel met the land side on, in voxels that hold it and the tunnel both.
+        if (size > k_tops_from && n.y > 0.5 && centre.y + 0.5 * size > origin.y) {
+            met.rgb *= 1.0 - g_under;
+        }
     }
     return met;
 }
