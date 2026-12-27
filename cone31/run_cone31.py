@@ -29,7 +29,7 @@ if not os.path.isdir(SRC):
             rel = name.split("/", 1)[1] if "/" in name else ""
             if rel.startswith(("engine/render/shaders/", "engine/rhi/shaders/")) and not name.endswith("/"):
                 dst = os.path.join(SRC, *rel.split("/")); os.makedirs(os.path.dirname(dst), exist_ok=True); open(dst, "wb").write(z.read(name))
-for f in ("sealed_only.py", "tunnel_light_probe.py", "gate_common.py"): shutil.copy(os.path.join(HERE, f), NEW)
+for f in ("sealed_only.py", "places.py", "tunnel_light_probe.py", "gate_common.py"): shutil.copy(os.path.join(HERE, f), NEW)
 from variants import VARIANTS, SPECS
 say("begin", time.strftime("%H:%M:%S"))
 for v, (edits, probe) in VARIANTS.items():
@@ -39,7 +39,7 @@ for v, (edits, probe) in VARIANTS.items():
     for f, a, b in edits:
         p = os.path.join(root, "engine", "render", "shaders", f); s = open(p, encoding="utf-8").read()
         assert s.count(a) == 1, (v, f, a, s.count(a)); open(p, "w", encoding="utf-8", newline="\n").write(s.replace(a, b))
-    for f in ("voxel_gi.slang", "voxel_light.slang", "resolve.slang"): shutil.copy(os.path.join(HERE, f), os.path.join(root, "engine", "render", "shaders", f))
+    for f in () if v == "OLD" else ("voxel_gi.slang", "voxel_light.slang", "resolve.slang"): shutil.copy(os.path.join(HERE, f), os.path.join(root, "engine", "render", "shaders", f))
     out = os.path.join(HERE, "shaders_" + v); shutil.rmtree(out, ignore_errors=True); os.makedirs(out); bad = False
     for f, e, st, n in SPECS:
         r = subprocess.run([SLANGC, os.path.join(root, "engine", "render", "shaders", f), "-target", "dxil", "-profile", "sm_6_6", "-entry", e, "-stage", st, "-O3", "-I", os.path.join(root, "engine", "rhi", "shaders"), "-o", os.path.join(out, n + ".bin")], capture_output=True, text=True)
