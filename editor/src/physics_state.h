@@ -170,10 +170,23 @@ public:
     };
     static constexpr u32 k_most_kicked = 8; // walls one behind another, a frame
     static constexpr float k_least_kick_mark = 600.0f; // N s: a body or a foot marks what never breaks from this
-    Kick kick(world::EntityId from, const DVec3& origin, const Vec3& way, float reach, float impulse, float speed);
+    // What one kick has struck so far, over all its calls: each thing takes its blow once, however
+    // many looks (and frames) its foot takes to go by.
+    struct Kicked {
+        std::vector<sim::BodyId> loose;                              // sent off: gone through
+        std::vector<std::pair<world::EntityId, u32>> stood;          // struck and still standing
+        u32 blows = 0;                                               // given what stands
+        bool gave = false;                                           // something that stood gave way
+        bool told = false;
+    };
+    static constexpr float k_stops = 8.0f;    // times the weight behind a foot: heavier, a loose thing stops it
+    static constexpr usize k_most_sent = 256; // loose things a kick sends off
+    Kick kick(world::EntityId from, const DVec3& origin, const Vec3& way, float reach, float impulse, float speed, Kicked& kicked);
     // A limb's blow told round `point` to what has no body of its own to be met there (on_impact:
-    // people, who fall, ropes, cloth, what swings): it breaks and marks nothing.
+    // people, who fall, ropes, cloth, what swings): it breaks and marks nothing, and is no bang
+    // (stirring(), while it is told).
     void stir(world::EntityId from, const DVec3& point, float radius, float impulse);
+    bool stirring() const { return m_stirring; }
     world::EntityId blow_from() const { return m_blow_from; }
     // The blows struck while simulating, as they come: each impact() (a footfall's: `from` its
     // giant) and each hit of a giant's limb on something fixed (a kick, a shoulder pushing into a
@@ -479,6 +492,7 @@ private:
     sim::Dust m_dust; // before what emits into it
     std::vector<DentMark> m_dents;
     world::EntityId m_blow_from = 0;
+    bool m_stirring = false;
     std::vector<Blow> m_blows;
     u64 m_blow_counts[2] = {};
     void add_blow(const Blow& blow);

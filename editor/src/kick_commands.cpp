@@ -2,6 +2,7 @@
 // (kick_state.h). View state, not undoable.
 #include "editor_commands.h"
 #include "kick_state.h"
+#include "order_state.h"
 #include "physics_state.h"
 
 #include "giant/core/assert.h"
@@ -53,6 +54,7 @@ std::optional<KickState::Around> kicks_around(EditorState& state) {
 }
 
 void register_kick_commands(ai::CommandRegistry& registry, EditorState& state) {
+    if (state.kicks != nullptr) state.kicks->busy = [&state](world::EntityId id) { return state.orders != nullptr && state.orders->busy(id); };
     add(registry,
         {"kick",
          "While simulating, a character (a skinned mesh whose joints are named as Mixamo's, Unreal's or Character "

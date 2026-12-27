@@ -273,6 +273,17 @@ def main() -> int:
                 check(False, f"D: {bad} was taken")
             except Exception:  # noqa: BLE001
                 pass
+        # Up and down a hill: what is aimed at 25 m off, 6 m higher or lower, is what is kicked.
+        slope = math.degrees(math.asin(6 / 25))
+        for name, base, tilt in (("up", 300, -slope), ("down", 400, slope)):
+            tool("create_entity", {"shape": "cube", "position": [base, 2.5, 0], "scale": [20, 1, 60], "rotation": {"pitch": tilt}, "body": "fixed"})
+            hill = [tool("raycast", {"origin": [base, 60, z], "direction": [0, -1, 0]})["point"][1] for z in (-12, 12)]
+            crate = tool("create_entity", {"shape": "cube", "position": [base, hill[1] + 0.5, 12], "scale": [0.9, 0.9, 0.9], "body": "dynamic"})["id"]
+            who = tool("create_entity", {"shape": "mesh", "mesh": person, "position": [base, hill[0], -12], "body": "none"})["id"]
+            settle()
+            k = kick(who, target=crate)
+            report({"step": "D_hill", "way": name, "heights": [round(h, 1) for h in hill], **{n: k.get(n) for n in ("hit", "held", "entity", "why")}})
+            check(k["hit"] and k.get("entity") == crate, f"D: a crate {name} a hill was not kicked ({k.get('why')})")
         report({"step": "D", **frame_times()})
 
     if "E" in sections:

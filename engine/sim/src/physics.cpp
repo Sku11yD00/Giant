@@ -3349,7 +3349,9 @@ struct PhysicsWorld::Impl {
 
     // What a character moved with `v` has run into (ContactHit::bump): the fixed bodies it touches
     // now and did not before.
-    void bump(Character& c, JPH::Vec3Arg v) {
+    // `v` what it was told to do, `was` how it really moved the step before (none into what it leans
+    // on, however hard: a wall whose body is made anew as it breaks is not run into again).
+    void bump(Character& c, JPH::Vec3Arg v, JPH::Vec3Arg was) {
         const JPH::CharacterVirtual& cv = *c.body;
         against_now.clear();
         const float mass = c.desc.mass;
@@ -3363,12 +3365,14 @@ struct PhysicsWorld::Impl {
             const std::pair<BodyId, u32> key{to_id(k.mBodyB), k.mSubShapeIDB.GetValue()};
             if (std::find(against_now.begin(), against_now.end(), key) != against_now.end()) continue;
             against_now.push_back(key);
-            const float closing = -v.Dot(k.mContactNormal); // (the normal faces the character)
+            const float closing = -std::max(v.Dot(k.mContactNormal), was.Dot(k.mContactNormal)); // (the normal faces the character)
             const float from = k.mContactNormal.GetY() > 0.7f ? PhysicsWorld::k_least_bump_landing : least;
             if (!(closing >= from) || bumps.size() >= PhysicsWorld::k_most_bumps ||
                 std::find(c.against.begin(), c.against.end(), key) != c.against.end()) {
                 continue;
             }
+            // (One with limbs of its own strikes with those.)
+            if (c.desc.user != 0 && std::any_of(part_of_user.begin(), part_of_user.end(), [&c](const auto& p) { return p.second == c.desc.user; })) continue;
             ContactHit hit;
             hit.a = k_no_body;
             hit.b = key.first;
@@ -3435,6 +3439,7 @@ struct PhysicsWorld::Impl {
         cv.UpdateGroundVelocity(); // what it stands on may have changed speed
         // How it really moved: a wall, a ceiling or a slope stopped what it asked for.
         JPH::Vec3 v = to_jolt(c.velocity);
+        const JPH::Vec3 was = v;
         const JPH::Vec3 ground = cv.GetGroundVelocity();
         JPH::Vec3 want(c.input.velocity.x, 0.0f, c.input.velocity.z);
         if (calm) {
@@ -3514,7 +3519,7 @@ struct PhysicsWorld::Impl {
         if (calm) { // (pushed out of what it grew into: no run into it)
             c.against.clear();
         } else {
-            bump(c, out);
+            bump(c, out, was);
         }
     }
 

@@ -20,7 +20,7 @@ constexpr float k_through = 0.35f;     // radians it goes on past what it aims a
 constexpr float k_turn_first = 0.6f;   // radians off straight before it from which it turns to it
 constexpr float k_turned = 0.04f;      // radians: near enough
 constexpr float k_turn_speed = 4.0f;   // radians a second, of a person
-constexpr u32 k_most_blows = 64;       // a kick
+constexpr double k_look_seconds = 0.5;  // between looks where a target that walks has got to
 constexpr float k_wide_from = 3.0f;    // metres tall: from here on its foot's width counts
 constexpr float k_foot_half = 0.028f;  // half its foot's width, of its height
 constexpr float k_stirs = 0.6f;        // metres about its foot, of a person: people there are knocked over
@@ -70,15 +70,22 @@ DVec3 stand_at(const DVec3& feet, const DVec3& at, const KickState::Reach& reach
     return feet + DVec3{dx / off * left, 0.0, dz / off * left};
 }
 
-// The first thing from `from` toward `to` that is not her own or somebody's body.
-std::optional<DVec3> first_met(const KickState::Around& around, world::EntityId id, const DVec3& from, const DVec3& to, double past) {
+// Where the way from `from` to `to` first meets the entity (0: anything), or `past` it: no ground, not her own
+// nor anybody's body.
+std::optional<DVec3> first_met(const KickState::Around& around, world::EntityId id, world::EntityId on, const DVec3& from, const DVec3& to) {
     const DVec3 d = to - from;
     const double far = std::sqrt(dot(d, d));
     if (!(far > 1e-6) || !std::isfinite(far)) return std::nullopt;
     const PhysicsState& physics = around.base.physics;
     sim::PhysicsWorld::RayFilter filter;
-    filter.accept = [&physics, id](sim::BodyId body, u64) { return physics.stand_in(body) != id && !physics.world().is_character_body(body); };
-    const auto hit = physics.world().raycast(from, narrow(d * (1.0 / far)), far + past, filter);
+    filter.accept = [&physics, id, on](sim::BodyId body, u64) {
+        const world::EntityId whose = physics.stand_in(body);
+        if (whose == id || physics.world().is_character_body(body)) return false;
+        const world::EntityId is = whose != 0 ? whose : physics.entity_of(body);
+        // (A building of many parts is one body, no one of them: what stands before the part aimed at is the building.)
+        return on != 0 ? is == on || (is == 0 && physics.bodies().breaks(body)) : is != 0 || physics.world().mass(body) > 0.0f || physics.forest().tree_of(body).has_value();
+    };
+    const auto hit = physics.world().raycast(from, narrow(d * (1.0 / far)), far, filter);
     if (!hit) return std::nullopt;
     return hit->point;
 }
@@ -140,6 +147,37 @@ bool KickState::aim(const Around&, Kick& k, const world::Transform& root) const 
     return std::fabs(aside) <= anim::k_kick_most_aside;
 }
 
+bool KickState::find_place(const Around& around, Kick& k, const world::Transform& root, bool near_it) const {
+    const DVec3 feet = root.position;
+    const double scale = static_cast<double>(std::fabs(root.scale.y));
+    const double hip = static_cast<double>(k.build.hip) * scale;
+    DVec3 at{};
+    if (k.asked) {
+        at = *k.asked;
+    } else {
+        world::Transform there;
+        float size = 1.0f;
+        if (!HandState::stands(around.base, k.target, there, size)) return false;
+        // (A building's place is on the ground: at about her knee, where her foot has its weight.)
+        at = there.position + DVec3{0.0, 0.45 * hip, 0.0};
+        // (Somebody: their near side, not the middle of them.)
+        if (around.walkers != nullptr && around.walkers->find(k.target) != nullptr) {
+            const double away = std::hypot(at.x - feet.x, at.z - feet.z);
+            const double wide = std::min(static_cast<double>(around.walkers->radius(around.base.scene, k.target)), 0.9 * away);
+            if (away > 1e-6) at = at - DVec3{(at.x - feet.x) / away * wide, 0.0, (at.z - feet.z) / away * wide};
+        }
+    }
+    const double off = std::hypot(at.x - feet.x, at.z - feet.z);
+    // No lower than her foot is, nor higher than it comes (once there: a hill between counts for nothing).
+    if (near_it) at.y = std::clamp(at.y, feet.y + static_cast<double>(k.build.ankle) * scale, feet.y + 1.4 * hip);
+    // Its near side, as she comes to it: looked for level, from no farther than she and a house are long.
+    const double back = off > 1e-6 ? std::min(off, 12.0 + 4.0 * hip) / off : 0.0;
+    const DVec3 from{at.x - (at.x - feet.x) * back, at.y, at.z - (at.z - feet.z) * back};
+    const auto met = first_met(around, k.entity, k.target, from, at);
+    k.at = met ? *met : at;
+    return true;
+}
+
 std::string KickState::kick(const Around& around, world::EntityId id, const Order& order) {
     current(around);
     const std::string name = "entity " + std::to_string(id);
@@ -150,6 +188,7 @@ std::string KickState::kick(const Around& around, world::EntityId id, const Orde
     if (order.side && *order.side > 1) return "`foot` is left or right";
     if (!std::isfinite(order.power)) return "`power` is no number";
     if (m_kicks.contains(id)) return name + " is kicking already";
+    if (busy && busy(id)) return name + " is carrying out an order";
     if (m_kicks.size() >= k_max_kicks) return "too many kick at once (" + std::to_string(k_max_kicks) + ")";
     const auto file = AnimationState::skinned_of(around.base.scene, around.base.meshes, id);
     if (file == nullptr) return name + " does not draw a skinned mesh (or is hidden, or its file is not read yet)";
@@ -183,29 +222,20 @@ std::string KickState::kick(const Around& around, world::EntityId id, const Orde
     if (!(up.y > 0.7f)) return name + " does not stand upright";
     k.side = order.side.value_or(1);
     if (order.at || order.target != 0) {
-        if (order.at) {
-            k.at = *order.at;
-        } else {
-            if (order.target == id) return name + " cannot kick itself";
-            const world::Entity* e = around.base.scene.find(order.target);
-            if (e == nullptr) return "no entity " + std::to_string(order.target);
-            k.at = e->transform.position;
-            if (const auto p = around.base.physics.poses().find(order.target); p != around.base.physics.poses().end()) k.at = p->second.position;
-            // (A building's place is on the ground: at about her knee, where her foot has its weight.)
-            k.at.y = std::max(k.at.y, feet.y + 0.45 * hip);
-        }
-        // No lower than her foot is, nor higher than it comes.
-        const double lowest = static_cast<double>(k.build.ankle * scale);
-        k.at.y = std::clamp(k.at.y, feet.y + lowest, feet.y + 1.4 * hip);
-        // Its near side, as she comes to it.
-        if (const auto met = first_met(around, id, over(k.at.y - feet.y), k.at, 0.0)) k.at = *met;
+        k.asked = order.at;
+        k.target = order.at ? 0 : order.target;
+        if (k.target == id) return name + " cannot kick itself";
+        // (Near enough to be in reach from here, or looked for from there.)
+        if (!find_place(around, k, root, false)) return "no entity " + std::to_string(k.target);
+        if (std::hypot(k.at.x - feet.x, k.at.z - feet.z) < 2.0 * hip) static_cast<void>(find_place(around, k, root, true));
     } else {
         const float yaw = yaw_of(root);
         const DVec3 ahead{std::sin(static_cast<double>(yaw)), 0.0, std::cos(static_cast<double>(yaw))};
         const DVec3 from = over(0.45 * hip);
         const DVec3 far = from + ahead * (3.0 * hip);
-        const auto met = first_met(around, id, from, far, 0.0);
+        const auto met = first_met(around, id, 0, from, far);
         k.at = met ? *met : from + ahead * static_cast<double>(reach_of(k, scale, 0.45f * k.build.hip).far); // (the air)
+        k.asked = k.at;
     }
     if (!order.side) k.side = to_model(root, k.at).x > 0.02f * k.build.hip ? 0u : 1u;
     k.shown.side = k.side;
@@ -224,6 +254,9 @@ std::string KickState::kick(const Around& around, world::EntityId id, const Orde
         const std::string why = around.walkers->walk_to(around.base.scene, id, spot, k_walk_speed);
         if (!why.empty()) return "it cannot walk to it: " + why;
         k.stage = far ? Stage::approaching : Stage::turning;
+        k.sent = k.at;
+    } else if (around.walkers != nullptr) {
+        around.walkers->halt(id); // (it stands on one leg)
     }
     k.number = ++m_number;
     m_kicks.emplace(id, std::move(k));
@@ -261,21 +294,21 @@ void KickState::strike(const Around& around, Kick& k, const world::Transform& ro
         k.t = t;
         k.shown = g;
         const float speed = took > 1e-6f ? went / took : 0.0f;
-        if (std::isfinite(speed) && speed > 0.05f && k.blows < k_most_blows) {
+        if (std::isfinite(speed) && speed > 0.05f) {
             k.speed = std::max(k.speed, speed);
             // From the ankle, and a giant's foot's sides and down to its sole too: hers is as wide as a
             // window and as high as a house, and goes through none and over none untouched.
-            const float half = k.tall >= k_wide_from ? k_foot_half * k.tall : 0.0f;
+            const float half = 1.8f * k.tall >= k_wide_from ? k_foot_half * 1.8f * k.tall : 0.0f;
             const float ankle = k.build.ankle * scale;
             const Vec3 along = normalize_or_zero(way);
             const Vec3 across = normalize_or_zero(cross(Vec3{0.0f, 1.0f, 0.0f}, along));
             const std::array<Vec3, 5> parts{Vec3{}, Vec3{0.0f, -0.45f * ankle, 0.0f} + across * half, Vec3{0.0f, -0.45f * ankle, 0.0f} - across * half,
                                             Vec3{0.0f, -0.85f * ankle, 0.0f} + across * (0.5f * half), Vec3{0.0f, -0.85f * ankle, 0.0f} - across * (0.5f * half)};
-            for (usize part = 0; part < (half > 0.0f ? parts.size() : 1) && k.blows < k_most_blows; ++part) {
+            for (usize part = 0; part < (half > 0.0f ? parts.size() : 1); ++part) {
                 const DVec3 from = before + DVec3{static_cast<double>(parts[part].x), static_cast<double>(parts[part].y), static_cast<double>(parts[part].z)};
-                const PhysicsState::Kick met = around.base.physics.kick(k.entity, from, way, went + k.build.foot * scale, mass * speed, speed);
+                const PhysicsState::Kick met = around.base.physics.kick(k.entity, from, way, went + k.build.foot * scale, mass * speed, speed, k.kicked);
                 if (!met.hit) continue;
-                k.blows += std::max(met.blows, 1u);
+                k.blows += met.blows;
                 k.loosened += met.loosened;
                 if (!k.hit) {
                     k.hit = true;
@@ -310,7 +343,10 @@ void KickState::update(const Around& around, double seconds) {
         float size = 1.0f;
         const bool shows = k.stage != Stage::approaching && k.stage != Stage::turning && k.shown.weight > 0.0f;
         bool gone = false;
-        if (AnimationState::skinned_of(around.base.scene, around.base.meshes, k.entity) != k.file ||
+        if (busy && busy(k.entity)) {
+            k.why = "it was ordered elsewhere";
+            gone = true;
+        } else if (AnimationState::skinned_of(around.base.scene, around.base.meshes, k.entity) != k.file ||
             around.base.animation.holds_pose(k.entity) || (shows && !around.base.animation.kicks(k.entity)) ||
             !HandState::stands(around.base, k.entity, root, size)) {
             // Hidden, gone, drawing another file, or fallen.
@@ -326,6 +362,24 @@ void KickState::update(const Around& around, double seconds) {
                 k.waited += seconds;
                 const WalkerState::Walker* w = around.walkers != nullptr ? around.walkers->find(k.entity) : nullptr;
                 const bool stands = w == nullptr || w->phase == WalkerState::Phase::arrived || w->phase == WalkerState::Phase::failed;
+                // (What it goes to may walk too.)
+                k.look_in -= seconds;
+                if (stands || (k.target != 0 && k.look_in <= 0.0)) {
+                    k.look_in = k_look_seconds;
+                    if (!find_place(around, k, root, std::hypot(k.at.x - root.position.x, k.at.z - root.position.z) < 6.0 * static_cast<double>(k.build.hip * scale))) {
+                        k.why = "what it was to kick went";
+                        gone = true;
+                        break;
+                    }
+                    const Reach reach = reach_of(k, scale, to_model(root, k.at).y);
+                    if (k.target != 0 && w != nullptr && k.waited < k_approach_seconds &&
+                        std::hypot(k.at.x - k.sent.x, k.at.z - k.sent.z) > static_cast<double>(0.5f * reach.stand) &&
+                        std::hypot(k.at.x - root.position.x, k.at.z - root.position.z) > static_cast<double>(reach.far)) {
+                        k.sent = k.at;
+                        k.steps_in = 0;
+                        if (around.walkers->walk_to(around.base.scene, k.entity, stand_at(root.position, k.at, reach, size), k_walk_speed).empty()) break;
+                    }
+                }
                 if (stands || k.waited > k_approach_seconds) {
                     const DVec3 d = k.at - root.position;
                     const Reach reach = reach_of(k, scale, to_model(root, k.at).y);
@@ -342,6 +396,7 @@ void KickState::update(const Around& around, double seconds) {
                         k.why = w != nullptr && !w->reason.empty() ? "it could not come near enough: " + w->reason
                                                                    : "it could not come near enough";
                         gone = true;
+                        if (w != nullptr && !stands) around.walkers->halt(k.entity);
                     } else {
                         if (w != nullptr && !stands) around.walkers->halt(k.entity);
                         k.stage = Stage::turning;
@@ -350,13 +405,26 @@ void KickState::update(const Around& around, double seconds) {
                 break;
             }
             case Stage::turning: {
+                if (!find_place(around, k, root, true)) {
+                    k.why = "what it was to kick went";
+                    gone = true;
+                    break;
+                }
                 const DVec3 d = k.at - root.position;
+                if (k.target != 0 && k.waited < k_approach_seconds &&
+                    std::hypot(d.x, d.z) > 1.1 * static_cast<double>(reach_of(k, scale, to_model(root, k.at).y).far)) {
+                    k.stage = Stage::approaching; // (it walked off meanwhile)
+                    k.look_in = 0.0;
+                    k.waited += seconds;
+                    break;
+                }
                 const float wanted = std::atan2(static_cast<float>(d.x), static_cast<float>(d.z));
                 const float left = turn_of(wanted - yaw_of(root));
                 const float step = k_turn_speed / slower * dt;
                 k.waited += seconds;
                 if (std::fabs(left) <= k_turned || k.waited > k_approach_seconds) {
                     k.stage = Stage::winding;
+                    if (around.walkers != nullptr) around.walkers->halt(k.entity);
                 } else {
                     const WalkerState::Walker* w = around.walkers != nullptr ? around.walkers->find(k.entity) : nullptr;
                     if (w == nullptr) {
@@ -392,6 +460,8 @@ void KickState::update(const Around& around, double seconds) {
                     k.t = 0.0f;
                     k.from_swing = k.shown.swing;
                     k.from_bend = k.shown.bend;
+                    k.from_lean = k.shown.lean;
+                    k.from_toe = k.shown.toe;
                 }
                 break;
             case Stage::recovering: {
@@ -401,8 +471,8 @@ void KickState::update(const Around& around, double seconds) {
                 k.shown.bend = mix(k.from_bend, 0.12f, back) + 0.45f * std::sin(3.14159265f * back);
                 k.shown.weight = 1.0f - smooth((k.t - 0.35f) / 0.65f);
                 k.shown.over = 1.0f - smooth((k.t - 0.4f) / 0.6f);
-                k.shown.lean = 0.32f * (1.0f - back);
-                k.shown.toe = 0.1f * (1.0f - back);
+                k.shown.lean = k.from_lean * (1.0f - back);
+                k.shown.toe = k.from_toe * (1.0f - back);
                 gone = k.t >= 1.0f;
                 break;
             }

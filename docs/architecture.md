@@ -4600,8 +4600,8 @@ bends the clips' pose as a reach does, the standing foot kept where it was,
 the other on an arc about its hip. Its stages last by the root of the height,
 so the foot goes faster by that root. While it strikes, `PhysicsState::kick`
 looks along each stretch of the foot's way (0.07 rad at most, whatever the
-frame rate): the first standing thing takes the leg's mass times the foot's
-speed, what gives is gone through, what holds ends the swing there. From 3 m
+frame rate): each thing in its way takes the leg's mass times the foot's
+speed once a kick (`Kicked`), a forest's tree too; what gives is gone through, what holds ends the swing there. From 3 m
 tall it looks from five places over the foot, side to side and down to the
 sole, so a giant's goes through no window and over no roof untouched. Where it
 lands `PhysicsState::stir` tells what has no body to be met (people fall,

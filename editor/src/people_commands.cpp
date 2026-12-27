@@ -1697,7 +1697,7 @@ void connect_senses(EditorState& state) {
     std::function<void(const DVec3&, float, float)> impact_before = state.physics->on_impact;
     state.physics->on_impact = [&state, impact_before](const DVec3& at, float radius, float impulse) {
         if (impact_before) impact_before(at, radius, impulse);
-        if (state.senses == nullptr) return;
+        if (state.senses == nullptr || state.physics->stirring()) return; // (a kick through the air is no bang)
         sync_senses(state);
         state.senses->noise(at, PeopleSenses::blast_loudness(impulse), PeopleSenses::Kind::blast);
     };

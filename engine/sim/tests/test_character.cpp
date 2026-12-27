@@ -1235,6 +1235,35 @@ GIANT_TEST("character: run into a wall it bumps it once, by its mass and speed; 
     // Somebody twice as tall, walking: as heavy a blow as a person's run.
     hit = bumps(2.0f, 0.0f, 640.0f, 4.0);
     GIANT_CHECK(hit.size() == 1 && hit[0].impulse > 300.0f);
+    // A heavy one leaning on a wall whose body is made anew (a piece of it broke): not run into again.
+    {
+        CharacterDesc big;
+        big.position = {6.0, 0.0, 0.0};
+        big.mass = 5120.0f;
+        big.user = 78;
+        const CharacterId c = physics.add_character(big);
+        physics.set_character_input(c, CharacterInput{{3.0f, 0.0f, 0.0f}});
+        usize struck = 0;
+        BodyId mine = wall;
+        for (int i = 0; i < 360; ++i) {
+            if (i > 180 && i % 10 == 0) {
+                physics.remove(mine);
+                mine = physics.add(box({10.5, 1.0, 0.0}, {0.5f, 1.0f, 50.0f}));
+            }
+            physics.step(1.0 / 60.0);
+            for (const ContactHit& h : physics.hits()) struck += h.bump ? 1u : 0u;
+        }
+        GIANT_CHECK(struck == 1);
+        physics.remove_character(c);
+        // One with limbs of its own strikes with those.
+        BodyDesc limb = box({-50.0, 1.0, 0.0}, {0.1f, 0.1f, 0.1f});
+        limb.motion = Motion::kinematic;
+        const BodyId arm = physics.add(limb);
+        physics.set_part_of(arm, 77);
+        GIANT_CHECK(bumps(8.0f, 0.0f, 80.0f, 2.0).empty());
+        physics.remove(arm);
+        GIANT_CHECK(bumps(8.0f, 0.0f, 80.0f, 2.0).size() == 1);
+    }
     // A jump's landing is none; a long fall's is.
     CharacterDesc desc;
     desc.position = {0.0, 1.2, 0.0};

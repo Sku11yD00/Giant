@@ -23,11 +23,13 @@
 #pragma once
 
 #include "hand_state.h"
+#include "physics_state.h"
 
 #include "giant/anim/kick.h"
 #include "giant/world/scene.h"
 
 #include <deque>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -98,6 +100,13 @@ public:
         float from_bend = 0.0f;
         double waited = 0.0;   // approaching
         u32 steps_in = 0;      // (WalkerState::walk_to, straight)
+        double look_in = 0.0;  // until it looks again where its target is
+        std::optional<DVec3> asked; // the place, as asked
+        world::EntityId target = 0; // or the entity
+        DVec3 sent{};          // where what it kicks was when it was last sent there
+        float from_lean = 0.0f;
+        float from_toe = 0.0f;
+        PhysicsState::Kicked kicked;
         u32 blows = 0;
         bool stirred = false;  // (people and hanging things about its foot told)
     };
@@ -121,7 +130,13 @@ public:
     };
     static Reach reach_of(const Kick& kick, float scale, float height);
 
+    // One whose feet are another's to send (it carries out an order): it does not kick meanwhile.
+    std::function<bool(world::EntityId)> busy;
+
 private:
+    // Where what it kicks is now, as it stands (`near_it`: its near side, no lower nor higher than its
+    // foot comes). False: what it was to kick is gone.
+    bool find_place(const Around& around, Kick& kick, const world::Transform& root, bool near_it) const;
     bool aim(const Around& around, Kick& kick, const world::Transform& root) const;
     void strike(const Around& around, Kick& kick, const world::Transform& root, float seconds);
 

@@ -302,6 +302,50 @@ GIANT_TEST("kicks: what it refuses; hidden, removed, stopped or another scene, i
     GIANT_CHECK(f.kicks.kicks().empty());
 }
 
+GIANT_TEST("kicks: one blow a thing whatever the frame rate; heavy things stop the foot, light ones are gone through") {
+    float car_speed[2] = {};
+    int n = 0;
+    for (const double each : {1.0 / 240.0, 1.0 / 20.0}) {
+        Fixture f;
+        const world::EntityId id = f.figure(0.0, 0.0, 6.0f);
+        const auto block = [&](double x, double z, double side, double mass) {
+            return f.run("create_entity", {{"shape", "cube"}, {"position", {x, 0.5 * side, z}}, {"scale", {side, side, side}}, {"body", "dynamic"}, {"mass", mass}});
+        };
+        const ai::CommandResult car = block(-0.5, 5.0, 2.5, 60000.0);
+        GIANT_CHECK(car.ok);
+        if (!car.ok) return;
+        const DVec3 was = f.state.scene.find(car.value["id"].get<world::EntityId>())->transform.position;
+        f.simulate();
+        const KickState::Kick k = f.kick(id, {{"at", {-0.5, 1.5, 3.7}}}, each);
+        GIANT_CHECK(k.hit && k.entity_hit == car.value["id"].get<world::EntityId>());
+        f.frames(0.5, each);
+        const auto at = f.physics.poses().find(car.value["id"].get<world::EntityId>());
+        GIANT_CHECK(at != f.physics.poses().end());
+        if (at != f.physics.poses().end()) car_speed[n] = static_cast<float>(at->second.position.z - was.z);
+        ++n;
+    }
+    GIANT_CHECK(car_speed[0] > 0.0f && car_speed[1] > 0.0f && std::fabs(car_speed[0] - car_speed[1]) < 0.35f * std::max(car_speed[0], car_speed[1]));
+}
+
+GIANT_TEST("kicks: a walk under way stops for it; one who has walked off is gone after, not where they were put") {
+    Fixture f;
+    const world::EntityId id = f.figure();
+    const world::EntityId other = f.figure(3.0, -3.0);
+    f.simulate();
+    GIANT_CHECK(f.run("walk_to", {{"id", id}, {"to", {0.0, 0.0, 9.0}}}).ok);
+    f.frames(1.5);
+    GIANT_CHECK(f.run("kick", {{"id", id}}).ok);
+    f.frames(0.1);
+    const DVec3 stood = f.walkers.find(id)->feet;
+    f.frames(2.0);
+    GIANT_CHECK(length(f.walkers.find(id)->feet - stood) < 0.1);
+    GIANT_CHECK(f.run("walk_to", {{"id", other}, {"to", {12.0, 0.0, -3.0}}}).ok);
+    f.frames(4.0);
+    const KickState::Kick k = f.kick(id, {{"target", other}});
+    const DVec3 there = f.walkers.find(other)->feet;
+    GIANT_CHECK(there.x > 8.0 && k.why.empty() && std::hypot(k.at.x - there.x, k.at.z - there.z) < 0.5);
+}
+
 GIANT_TEST("kicks: where it lands is told once, as its own, to people and what hangs there; not when it never lands") {
     Fixture f;
     const world::EntityId id = f.figure(0.0, 0.0, 3.0f);
