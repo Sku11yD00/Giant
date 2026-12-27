@@ -158,9 +158,10 @@ def check_cmake(allowed: dict[str, set[str]], errors: list[str]) -> None:
                     errors.append(f"{rel}: link giant modules on a target named giant_<module>, not '{target}'")
                 continue
             name = target[len("giant_"):]
-            if name.endswith("_tests"):
-                # A module's tests may use what the module itself may use.
-                name = name[: -len("_tests")]
+            if tests := re.fullmatch(r"(.+)_tests(?:_[a-z_]+)?", name):
+                # A module's tests, and a program they run (giant_<module>_tests_<what>), may use
+                # what the module itself may use.
+                name = tests.group(1)
                 linked -= {name}
             if name not in allowed:
                 errors.append(f"{rel}: '{target}' links giant modules but '{name}' is not in the table")

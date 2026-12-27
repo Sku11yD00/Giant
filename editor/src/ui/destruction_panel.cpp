@@ -54,8 +54,10 @@ constexpr std::array<Reason, 11> k_reasons{{
 
 std::string in_many_words(const std::map<std::string, u64>& left) {
     std::string out;
-    for (const auto& [why, count] : left) {
-        const auto r = std::find_if(k_reasons.begin(), k_reasons.end(), [&why = why](const Reason& one) { return one.said == why; });
+    for (const auto& entry : left) {
+        const std::string& why = entry.first;
+        const u64 count = entry.second;
+        const auto r = std::find_if(k_reasons.begin(), k_reasons.end(), [&why](const Reason& one) { return one.said == why; });
         if (!out.empty()) out += ", ";
         out += std::to_string(count) + " " + (r != k_reasons.end() ? std::string(r->many) : why);
     }

@@ -160,7 +160,7 @@ GIANT_TEST("damage marks: a blast marks the walls round it; a loose piece takes 
     const std::vector<render::Decal> d = f.decals();
     GIANT_CHECK(d.size() >= 2 * made);
     // (A piece this big may crack where it falls; one smaller, lying loose, does not: a heap is not all stars.)
-    GIANT_CHECK(DamageMarks::k_least_cracked < 4.0f);
+    static_assert(DamageMarks::k_least_cracked < 4.0f);
     for (const render::Decal& one : d) {
         const DVec3 to = one.position - poses[0].at.position;
         const Vec3 in = rotate(conjugate(poses[0].at.rotation), {static_cast<float>(to.x), static_cast<float>(to.y), static_cast<float>(to.z)});
