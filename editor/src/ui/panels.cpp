@@ -151,7 +151,7 @@ EditorPanels::EditorPanels(ai::CommandRegistry& commands, EditorState& state, co
     };
     add(k_outliner, "Scene", DockSlot::left, "Everything in the scene: pick one to edit it.", [this] { draw_outliner(); });
     add(k_details, "Scene", DockSlot::right, "The picked thing's settings.", [this] { draw_properties(); });
-    add(k_lighting, "World", DockSlot::left_bottom, "Sun, sky, weather and the time of day.", [this] {
+    add(k_lighting, "World", DockSlot::left_bottom, "Sun, sky, weather and the time of day, bounce light, shadows and light shafts.", [this] {
         draw_lighting();
         draw_weather();
         draw_clock();

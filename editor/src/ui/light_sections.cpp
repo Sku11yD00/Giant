@@ -30,7 +30,7 @@ void bounce_light(const render::RenderSettings& r, DetailsEdit& edit) {
     check(edit, "Characters in the bounce light", "gi_characters", r.gi_characters);
     ImGui::EndDisabled();
     ImGui::EndDisabled();
-    if (!r.voxel_world) ImGui::TextDisabled("Needs the voxel world (Engine panel).");
+    if (!r.voxel_world) hint("Needs the voxel world (Engine panel).");
 }
 
 void shadows(const render::RenderSettings& r, DetailsEdit& edit) {
