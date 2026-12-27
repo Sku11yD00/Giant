@@ -256,6 +256,21 @@ void register_layout_commands(ai::CommandRegistry& registry, EditorState& state)
          }});
 
     add(registry,
+        {"show_command",
+         "Opens the Commands panel on one command's form (`name`): its arguments as controls, a Run button and its answer. "
+         "View state: not undoable.",
+         Json::parse(R"({"type": "object", "additionalProperties": false, "required": ["name"],
+             "properties": {"name": {"type": "string", "minLength": 1, "maxLength": 64}}})"),
+         false,
+         [&state, &registry](const Json& args, CommandContext&) {
+             const std::string name = args["name"].get<std::string>();
+             if (registry.find(name) == nullptr) return CommandResult::failure("no command named " + name);
+             if (!state.layout.show("Commands")) return CommandResult::failure("there is no Commands panel here");
+             state.command_form = name;
+             return CommandResult::success({{"name", name}});
+         }});
+
+    add(registry,
         {"set_editor_layout",
          "Picks a layout of the editor's panels (preset: list_panels names them; the panels it shows open, the rest "
          "close, and they dock in their places) and how big the UI is drawn (ui_scale 0.5 to 3; 0 is automatic, by the "
