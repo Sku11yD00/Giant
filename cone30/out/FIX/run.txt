@@ -1,0 +1,13 @@
+tunnel: ground outside at noon -2.57
+tunnel: sealed at noon -15.01 eye 12.13
+tunnel: sealed: bright spots 20 pixels
+tunnel: walking it, at most -13.83
+tunnel: storm -14.97 eye 12.13
+tunnel: blizzard -14.99 eye 12.13
+tunnel: fog -15.01 eye 12.13
+tunnel: night -13.98 eye 512.8 the land -12.43 eye 175.74
+tunnel: shaft: the floor under it -7.74 100 m off, looking away -14.61
+tunnel: hillside: the floor 6 m inside its mouth -8.87 12 m -10.95
+tunnel: looking out (-14.66, 12.13)
+tunnel: looking out in fog (-14.63, 12.13)
+PASS
