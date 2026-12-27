@@ -223,7 +223,10 @@ void PlacedView::delete_picked() {
     // A point picked: that alone, when its kind lets one go.
     if (m_state.placed_pick->part && k.remove_part) {
         const PlacedCommand one = k.remove_part(found->index, *m_state.placed_pick->part);
-        if (run(one) && m_state.placed_pick) m_state.placed_pick->part.reset(); // (refused, it stays: not all of it at the next Delete)
+        if (run(one) && m_state.placed_pick) { // (refused, it stays: not all of it at the next Delete)
+            m_state.placed_pick->part.reset();
+            m_parts_of.reset();
+        }
         return;
     }
     (void)run(PlacedThings::take_away(k, m_state.placed_pick->name));
