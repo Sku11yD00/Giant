@@ -857,10 +857,20 @@ an offline cooker can use it without a device.
   corners on seams. A character in parts uploads a copy of every part
   in the frame it starts animating (all or none), which then counts
   against the frame's budget of copies for the next. Scatter items and the pieces of scattered kits
-  draw the whole mesh with one look (a scattered piece that took the
+  are drawn in parts too, each part an instance a copy
+  (`Mesh::scattered_parts`, which `ScatterPlacer` counts against its
+  budgets as it counts a kit's pieces; a dense layer's item is a foliage
+  kind a part, alike but for mesh and look, so they grow in the same
+  places, one of them counted for the shade blades throw, and each
+  colouring the far ground by its share of the plant's surface; without room for all its parts in the sixteen kinds it
+  is drawn whole, as is a file that came after its cell was placed until
+  the cell is placed again). Every part bends in the wind by the whole
+  file's height (`prepare_mesh`'s `top`), so stem, leaves and flowers
+  stay together. A file with more than eight parts to draw is scattered as the
+  whole mesh with one look (a scattered piece that took the
   first part's maps from the file draws them only where the whole look
-  keeps them), as does a file with more than
-  thirty-two materials: for those `MeshLibrary` keeps the one with the
+  keeps them), as is a file with more than
+  thirty-two materials everywhere: for those `MeshLibrary` keeps the one with the
   most triangles as the file's look (none if the default has more), with
   its maps only when it covers at least three quarters of the triangles. Images inside the file are named
   `"<mesh path>#image<N>"` and never copied out: texture workers read
@@ -1545,12 +1555,28 @@ triangles but draws ~245,000; a conifer ~500,000.
   export_meshes.py` writes both for a material of Unreal's foliage or
   subsurface shading (the pack's subsurface colour against its base
   tint), and the pack's base tint as the glTF base colour factor. The
+  colour of the light through a leaf (its own map, or its colour map
+  under a tint) goes into the glb as `KHR_materials_diffuse_transmission`:
+  factor times colour is half of Unreal's subsurface colour. The
   editor's `create_kit` with `from_file` then makes a ready kit of such
   an export: a piece for each material the assembly's parts name.
   `tools/unreal/giant_export.py <project>.uproject <content path>` is
   the one command for it: it finds the project's engine, runs the export
   without a window (the project is only read) and prints the `create_kit`
-  line for each mesh.
+  line for each mesh. It is in the Windows package, in `unreal/`.
+- **Any Unreal mesh, material or texture** comes out of the same command
+  ready to use (rocks, props, buildings, a pack's whole folder). A
+  material's maps are found by its parameters' names, else by how each
+  texture's name ends (`material_maps`), leaving out
+  those of a second layer (detail, moss, macro ...), and written as glTF
+  has them: normal maps turned green up, roughness and metal packed in
+  green and blue from whatever order or separate maps the pack has, an
+  opacity map as the colour map's alpha. Leaves get no roughness map (a
+  crown's reflections cost more than all the rest of it). What the
+  project says in its shader graph alone (a tint worked out there, layers
+  blended, a parallax) does not come along. `tools/unreal/
+  test_export_meshes.py` runs the exporter against a stand-in for
+  Unreal's Python.
 - **Big meshes prepared once**: building a mesh's cluster hierarchy
   takes a few seconds per million triangles, and an exported tree's
   trunk is built three times over (whole, and its two cut pieces), about
@@ -6133,8 +6159,17 @@ when drawn solid, so entities do not draw it (`Part::hidden`) unless one
 gives the part a look; it is still clustered and posed, scatter and
 files drawn whole still draw it, and kit pieces cannot name it. A glow
 that only an emissive map places (maps not drawn yet) is taken off, or
-the whole surface would glow. Cut-out materials with no map, or on the
-first part, still draw solid, with a warning. Known
+the whole surface would glow. A file's own look (its only or first
+part) that is a cut-out is what entities, kit pieces and scatter given
+the file take: its cutoff and sides, and for leaves (a cut-out named so,
+or a material whose extras say `giant_leaves`) both sides, the light
+through them and no roughness under 0.6, lit as modelled
+(`take_file_look`; what is given by hand wins, and another file put in
+its place takes it off again, `leave_file_surface`). The solid parts of
+such a file keep their file's surface (`Part::own_surface`), or a bush's
+stem would be cut out with its leaves. Cut-out materials with no map, a
+skinned file's own look (a body) and hair alone in its file still draw
+solid, with a warning. Known
 gaps, the cut-out path's own: a cut-out draws solid until its base
 colour map has come, and a cut-out material coming into use or leaving
 it draws the sun's shadow pages again (within their budget). The hair is a part of the skinned mesh, so it follows
@@ -14153,6 +14188,43 @@ changed; a changed one gets the reset dot, which puts it back to automatic.
 The hover tip says the automatic value either way. The command's field
 takes the value, or null for automatic.
 
+## Placed things, the Game panel and command forms (the whole editor in reach)
+
+Where each system goes in the editor is in docs/editor-map.md. Three
+registries carry it, so a system never edits the panels:
+
+- **Placed things** (`placed_things.h`): what has a place but is no entity
+  (triggers, use points, sounds, echo and look zones, camera rigs, walking
+  links, people's places; roads, water and weather zones are still on their
+  panels, and move here with their own systems' next changes).
+  A `PlacedKind` says how many there are, their names and places, their
+  settings (the fields of its `set` command) and the commands that make,
+  change and take one away. From that come the Outliner's rows (only those
+  in sight are asked for), + Add, quick find, markers and outlines in the
+  viewport (the nearest 256 within 400 m), the handles, F, Delete and
+  Ctrl+D, and Details: a card made from the command's schema unless the
+  system adds its own (`add_card`, naming the fields it `covers`). One kind
+  may have points (`parts`; `closed` for a shore, whose last leads on to its
+  first), a click test on its own surface (`hit`), things that cannot be moved
+  (`movable`), a change only when the handle is let go (`on_release`), or be
+  too many to list (`listed` false). The pick is view state (`select_placed`), never
+  together with a picked entity.
+- **Sections** (`panel_sections.h`): the Game panel is made of them, and any
+  panel shows those added to it under its own content; `add_command_section` makes one from a settings command and the
+  command that reads it. **Test actions** fill the toolbar's Test menu and
+  say what each needs first (playing, simulating, a pick).
+- **Command forms** (`ui/command_form.h`): each argument's control follows
+  from its schema and its words from the command's description, so every
+  command has a form in the Commands panel, with a Run button and its
+  answer. A list of points or of objects is rows with + Add; a new point
+  stands where the camera looks. Nothing works only by chat.
+
+Every control has a hover tip: its line in `ui/setting_tips.cpp`, found by
+its panel and label without the panel's code asking (a panel's file includes
+`ui/setting_tips.h`), or its own `item_help`, which wins. The File menu
+(`ui/file_menu.h`) opens worlds and brings files in; closing the editor with
+work not saved asks first.
+
 ## The Outliner's kinds (editor redesign, piece 4)
 
 Each row of the Outliner starts with an icon for what the thing is, in a
@@ -14236,7 +14308,11 @@ software rasteriser on the thumbnails' own worker (imported as the editor
 would; each triangle its material's base colour times its colour map's
 average, glass and other see-through shells left out; a three-quarter view
 from the front, right and above with its outline fitted to the picture; a
-key light and the sky; drawn at twice the size and averaged down), images
+key light and the sky; drawn at twice the size and averaged down), trees in
+parts (.assembly) the same way, each part's own triangles at every place it
+stands (each mesh file read once, placed one at a time; past 8 million
+triangles its commonest parts are thinned, past 256 MB of files none; its
+picture on disk is another once a part's file is), images
 are shrunk keeping their shape. The worker runs a step behind the engine's
 other threads (`defer_this_thread`). A picture is made only when its tile is
 in sight, the newest asked first (at most 256 waiting; the oldest asked are

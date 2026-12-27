@@ -710,7 +710,7 @@ Json entity_properties_listed() {
            "{\"eyes\": {\"eye\": {}}, \"hair\": {\"hair_cards\": {}, \"two_sided\": true, \"alpha_cutoff\": 0.5}}. The first "
            "part (most triangles) is the entity's own look, set by the entity's fields, not here. A part "
            "named here starts from the file's look for it under the entity's two_sided, translucency, "
-           "alpha_cutoff and canopy (a part that came in as hair cards: with its own; one that came in cut out: with the file's cutoff while the entity has none); fields given change it, fields left out keep their value; null takes "
+           "alpha_cutoff and canopy (a part that came in as hair cards: with its own; one that came in cut out: with the file's cutoff while the entity has none; a solid part of a file whose first part is a cut-out or leaves: with its own); fields given change it, fields left out keep their value; null takes "
            "the entity's look for the part off again (back to the file's). Every part sways and flutters "
            "as the entity does. Needs shape mesh with its file imported; kept when the mesh changes "
            "(names the new file lacks do nothing)."}}},
@@ -1075,11 +1075,12 @@ std::string apply_fields(const Json& args, Entity& e, EditorState& state) {
         if (e.mesh != mesh_before) {
             // (What the old file said it was made of goes for what the new one says; one that says
             // nothing leaves it, as it leaves what a person said: they may have said the same.)
-            const MeshLibrary::Mesh* old = mesh_before.empty() ? nullptr : state.meshes->find(mesh_before);
+            const MeshLibrary::Mesh* old = mesh_before.empty() ? nullptr : state.meshes->find_normalized(mesh_before);
             const bool says = loaded.mesh->material && loaded.mesh->material->surface != world::Surface::standard;
             if (!args.contains("surface") && says && old != nullptr && old->material && old->material->surface == e.material.surface) {
                 e.material.surface = world::Surface::standard;
             }
+            leave_file_surface(old, e.material, args);
             take_file_look(*loaded.mesh, e.material, args);
         }
     }
@@ -1450,6 +1451,7 @@ void swap_scene(EditorState& state, world::Scene next, CommandContext& context,
         state.scene = side.scene;
         state.scene_generation = side.generation;
         state.selected = 0;
+        state.placed_pick.reset();
         if (side.memo != nullptr) {
             world->restore(*side.memo, state.scene);
         }
@@ -2297,7 +2299,11 @@ void request_scene_textures(EditorState& state) {
         });
     }
     for (const world::ScatterLayer& l : state.scene.scatter) {
-        for (const world::ScatterItem& i : l.items) ask(i.shape, i.mesh, i.material);
+        for (const world::ScatterItem& i : l.items) {
+            ask(i.shape, i.mesh, i.material);
+            const MeshLibrary::Mesh* file = i.shape == world::Shape::mesh && state.meshes != nullptr ? state.meshes->find_normalized(i.mesh) : nullptr;
+            if (file != nullptr && file->scattered_parts > 0) ask_parts(i.shape, i.mesh, nullptr);
+        }
     }
 }
 
@@ -3081,7 +3087,7 @@ void place_loaded(ai::CommandRegistry& registry, EditorState& state) {
         }
         ++landed;
         // (Never out of the hand of a drag, which moves what is selected.)
-        if (state.selected == 0) state.selected = p.entity.id;
+        if (state.selected == 0 && !state.placed_pick) state.selected = p.entity.id;
     }
     state.placing = std::move(waiting);
     for (const auto& [path, answer] : answers) {
@@ -3633,7 +3639,8 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "world open, makes a new world there from the scene and opens it (the folder must "
          "not hold one). Cells with unsaved edits never unload, so nothing is lost by "
          "flying away; saving lets them go. Making a new world is refused while one is open "
-         "(close_world first). With mods on (list_mods), the places, person looks, routines, behaviours, kits and people mods "
+         "(close_world first); when the scene is no longer the open world's (new_scene replaced it), `replace_open` true closes "
+         "that world once the new folder is found fit, and what was not saved in it is lost. With mods on (list_mods), the places, person looks, routines, behaviours, kits and people mods "
          "brought are not written (the world's files stay its own, and its own thing of a name a mod replaced is kept "
          "as it was); a change made to one of those is not saved (nor one made anew under such a name), and they are named in "
          "`mods_things_not_saved` (names only, at most 32; `mods_things_not_saved_count` is how many there are). "
@@ -3643,6 +3650,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "simulating, or when nothing changed and it has one); `snapshot` in the result says whether one was taken.",
          Json::parse(R"({"type": "object", "additionalProperties": false,
              "properties": {"folder": {"type": "string", "minLength": 1, "maxLength": 1024},
+                            "replace_open": {"type": "boolean"},
                             "snapshot": {"type": "boolean"}}})"),
          false,
          [&state](const Json& args, CommandContext&) {
@@ -3664,7 +3672,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                          "the open world is saved in " + path_to_utf8(w.folder()) +
                          "; saving it to another folder is not supported yet (copy the folder)");
                  } else {
-                     saved = w.create(folder, state.scene, state.scene_generation, meshes_used(state.scene, false));
+                     saved = w.create(folder, state.scene, state.scene_generation, meshes_used(state.scene, false), args.value("replace_open", false));
                  }
              } else if (active) {
                  if (state.far_ground != nullptr) state.far_ground->wait_reads(); // a file read stays open (Windows)
@@ -3821,16 +3829,18 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "itself: a part whose material is a cut-out or blended one with a base colour map and hair, lash, brow or "
          "beard as a word of its name (\"Hair_Cards\", \"EyeLashes\"; English names only) is hair_cards, two-sided "
          "and cut out at the file's cutoff (0.4 when blended) whatever the entity's sides and cut-out, is never the "
-         "first part, and is listed with hair_cards true; tune it or take it off with parts. Any other part after the first whose "
+         "first part, and is listed with hair_cards true; tune it or take it off with parts. Any other part whose "
          "material is a cut-out or blended one with a base colour map (a dress with holes, a fence; the file needs "
          "uvs) is cut out by the map at the file's cutoff (0.4 when blended, warned of: soft edges turn hard) while "
          "the entity has no alpha_cutoff of its own, two-sided if the file or the entity says so (listed with cut_out "
-         "true); a map with nothing under the cutoff costs nothing, it draws as a solid. A clear shell (blended, its "
+         "true); on the first part (or the only material) entities, kits and scatter given the file take its cutoff and sides, "
+         "and leaves (a cut-out named so, or a material whose extras say giant_leaves) their translucency, canopy and both "
+         "sides, under any given with it, and the solid parts keep the file's sides; a map with nothing under the cutoff costs nothing, it draws as a solid. A clear shell (blended, its "
          "base colour's alpha under 0.4: a cornea over an eye, a window pane) is not drawn on entities (hidden "
          "true) unless the entity gives the part a look, which draws it solid; scatter items and kit pieces cannot. "
          "A glow only an emissive map places is no glow (emissive "
-         "maps are not drawn): give emissive on the entity or part. Cut-out materials with no map, or on the first part, "
-         "draw solid and are warned of. (More than 16: drawn whole with "
+         "maps are not drawn): give emissive on the entity or part. Cut-out materials with no map, a character's first part, and hair alone in its file "
+         "draw solid and are warned of. (More than 32, or more than 8 scattered: drawn whole with "
          "the busiest material, its maps only if it covers three quarters of the triangles.) `reload` of a character "
          "reads its animation files (add_animations) again too, and `reload` of an animation file alone reads it again "
          "and gives its characters their clips anew (returning `animation_file` true and its `characters`). Not "

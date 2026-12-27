@@ -168,6 +168,7 @@ ScatterShapes ScatterShapeMaker::shapes(const world::Scene& scene, const render:
                 shape.radius = e.radius;
                 shape.height = e.height;
                 shape.color = color_of(item.material);
+                if (item.material.two_sided && item.material.canopy > 0.0f) shape.color = render::leaves_from_afar(shape.color);
             }
             // A tree's crown lets light through; so does anything cut out.
             shape.coverage = item.tree || item.material.alpha_cutoff > 0.0f ? 0.7f : 1.0f;

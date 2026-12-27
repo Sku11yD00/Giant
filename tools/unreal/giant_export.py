@@ -3,8 +3,8 @@
   python giant_export.py <project>.uproject <content path> [more paths] [--out FOLDER] [--lod N]
                          [--no-textures] [--engine FOLDER]
 
-A content path is a mesh ("/Game/Pack/Meshes/SM_Tree") or a folder ending in "/" (every static mesh
-under it). It finds the project's Unreal Engine, runs export_meshes.py (beside this file) in it without
+A content path is a mesh ("/Game/Pack/Meshes/SM_Tree"), a material, a texture, or a folder ending in "/"
+(every static mesh, material and texture under it). It finds the project's Unreal Engine, runs export_meshes.py (beside this file) in it without
 a window, and says what was written and the editor command that makes a kit of each mesh:
 
   create_kit {"name": "SM_Tree", "from_file": "<out>/SM_Tree.assembly"}
@@ -111,7 +111,7 @@ def find_engine(project, given):
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Export Unreal meshes and textures for Giant (the project is only read).")
     parser.add_argument("project", help="the .uproject file")
-    parser.add_argument("assets", nargs="+", help='content paths: a mesh, or a folder ending in "/"')
+    parser.add_argument("assets", nargs="+", help='content paths: a mesh, material or texture, or a folder ending in "/"')
     parser.add_argument("--out", help="folder to write (default <project>/Saved/giant_export/out)")
     parser.add_argument("--lod", type=int, default=0)
     parser.add_argument("--no-textures", action="store_true")
@@ -179,6 +179,18 @@ def main(argv=None):
         if mesh.get("nanite") and mesh.get("assembly") and int(mesh.get("triangles") or 0) < 20000:
             print("    note: a Nanite tree's wood this small is Unreal's stand-in mesh, not its real one (is "
                   "r.Nanite.Foliage on in the project? export with it off)")
+    surfaces = [m for m in written.get("materials", []) if m.get("maps")]
+    if surfaces:
+        print("Materials, their maps as set_entity takes them:")
+    for m in surfaces:
+        maps = m["maps"]
+        said = {to: os.path.join(out, maps[key] + ".png").replace("\\", "/")
+                for key, to in (("base", "base_color"), ("normal", "normal"), ("packed", "roughness_metal"), ("occlusion", "occlusion"))
+                if key in maps}
+        look = {"maps": said, "roughness": maps.get("roughness_factor", 1.0), "metallic": 1.0 if maps.get("metal") else 0.0} if "packed" in maps else {"maps": said}
+        print("  %s: %s" % (m.get("name"), json.dumps(look)))
+    if not meshes:
+        return 0
     print("In Giant's editor (or over its control port), a kit of each, ready to place or scatter:")
     for mesh in meshes:
         tree = (mesh.get("assembly") or {}).get("file")

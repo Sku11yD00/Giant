@@ -11,6 +11,7 @@
 
 #include "icons.h"
 #include "look.h"
+#include "setting_tips.h"
 
 #include <imgui.h>
 

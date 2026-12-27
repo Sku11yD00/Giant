@@ -174,6 +174,8 @@ GIANT_TEST("platform: a close request ends the loop") {
     }
     push_window_event(*window, SDL_EVENT_WINDOW_CLOSE_REQUESTED);
     GIANT_CHECK(!window->poll_events());
+    window->forget_close_request(); // (called off: work not saved)
+    GIANT_CHECK(window->poll_events());
 }
 
 GIANT_TEST("platform: events for another window are ignored") {

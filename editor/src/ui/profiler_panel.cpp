@@ -1,6 +1,7 @@
 #include "profiler_panel.h"
 
 #include "../profiler.h"
+#include "setting_tips.h"
 
 #include <imgui.h>
 
