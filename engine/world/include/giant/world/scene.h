@@ -44,6 +44,9 @@ constexpr EntityId k_max_any_entity_id = (u64{1} << 53) - 1;
 constexpr EntityId k_person_entity_base = u64{1} << 52;
 constexpr EntityId k_max_entity_id = k_person_entity_base - 1;
 constexpr EntityId person_entity_id(PersonId person) { return k_person_entity_base + person; }
+// The ids from here on are guests' (Scene::put_guest): past every person's.
+constexpr EntityId k_guest_entity_base = k_person_entity_base + (u64{1} << 51);
+constexpr bool is_guest(EntityId id) { return id >= k_guest_entity_base && id <= k_max_any_entity_id; }
 
 // Built-in shapes are about one metre: a 1 m cube, a 1 m wide sphere, a 1 m
 // square plane facing +Y. `mesh` draws the imported file in Entity::mesh.
@@ -1716,7 +1719,14 @@ public:
     // Puts back what remove_many returned, each at its old place.
     void restore_many(std::vector<Removed> removed);
 
+    // Guests too.
     const Entity* find(EntityId id) const;
+    // Guests: something made elsewhere (a prop a road's rule stands) that is here as an entity is for as long as
+    // whoever put it wants: found by its id, told of in take_changes, drawn and solid, but in no list, not saved,
+    // copied or modified. Its id is one of theirs (is_guest); put again, it is changed.
+    void put_guest(Entity guest);
+    bool remove_guest(EntityId id);
+    const std::unordered_map<EntityId, Entity>& guests() const { return m_guests; }
     // The entity, to change: marks it changed (see take_changes), so call
     // it only to change it.
     Entity* modify(EntityId id);
@@ -1854,6 +1864,14 @@ public:
     bool cut_as(const KeptKit& kept) const;
     // Counts every set_damage and set_game_damage (a follower looks over the damage only when it moved).
     u64 damage_edits() const { return m_damage_edits; }
+    // The guests damage is kept of, by the cell it is kept in (one of each layer), there now or not.
+    template <typename F> void each_kept_guest(F&& f) const {
+        for (const auto* index : {&m_kept_kits, &m_game_kits}) {
+            for (const auto& [id, cell] : *index) {
+                if (is_guest(id)) f(cell, id);
+            }
+        }
+    }
 
     // The game's damage (a game save's, loaded), by cell: shown over the
     // kept damage (a cell the game holds is the game's, whole), never saved
@@ -1892,6 +1910,7 @@ private:
     u64 m_character_animations_stamp = 0;
     std::vector<Entity> m_entities;
     std::unordered_map<EntityId, usize> m_index; // id -> place in m_entities
+    std::unordered_map<EntityId, Entity> m_guests;
     EntityId m_next_id = 1;
     Damage m_damage;
     std::unordered_multimap<EntityId, CellCoord> m_kept_kits; // the cells whose damage holds each kit's records

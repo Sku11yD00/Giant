@@ -189,6 +189,14 @@ void PhysicsState::after_step(u32 steps) {
             };
             mark(h.b, h.part_b, h.normal * -1.0f); // (the normal runs from a to b: out of b is back)
             if (!h.striker) mark(h.a, h.part_a, h.normal);
+            if (h.striker || !(h.impulse >= k_least_knock)) continue;
+            const auto is_ground = [&](sim::BodyId body, u32 part) {
+                return stand_in(body) == 0 && m_bodies.owner_of(body, part).entity == 0 && !m_forest.tree_of(body) &&
+                       !m_physics.is_character_body(body) && !m_physics.ragdoll_bone(body);
+            };
+            if (!is_ground(h.b, h.part_b) && !is_ground(h.a, h.part_a)) continue;
+            if (m_knocks.size() >= k_dents_kept) m_knocks.erase(m_knocks.begin());
+            m_knocks.push_back({h.point, h.impulse});
         }
     }
     take_splashes();

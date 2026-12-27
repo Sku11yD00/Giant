@@ -68,6 +68,7 @@
 #include "scatter_placer.h"
 #include "animation_state.h"
 #include "cloth_state.h"
+#include "road_bodies.h"
 #include "rope_state.h"
 #include "hair_state.h"
 #include "pose_bakes.h"
@@ -743,6 +744,8 @@ int run(const Options& options) {
     state.road_wear = &road_wear;
     editor::RoadProps road_props; // the kits rules stand along roads and trails (poles and wires, signs, guard rails)
     state.road_props = &road_props;
+    editor::RoadBodies road_bodies; // those near enough to be struck, solid and breakable
+    std::vector<editor::RoadBodies::Near> prop_near;
     bool road_props_all = false; // behind a loading screen: every chunk at once
     state.terrain_meshes = &terrain_meshes;
     state.machine_memory = platform::physical_memory();
@@ -2419,10 +2422,21 @@ int run(const Options& options) {
             road_wear.set_tints(road_tints, road_tints_known);
             road_scars.update(dents, state.scene.recipe, state.scene.terrain, physics.simulating(), physics.runs(),
                               state.scene.identity());
+            if (const auto knocks = physics.take_knocks(); physics.simulating()) road_scars.knock(knocks, state.scene.terrain);
             road_wear.update(state.scene.recipe, state.scene.terrain, terrain_meshes.last_changes(), dents,
                              physics.simulating(), physics.runs(), state.scene.identity(), state.camera.position);
             road_props.update(state.scene.recipe, state.scene.terrain, terrain_meshes.last_changes(), physics.simulating(),
                               state.camera.position, road_props_all ? 0.0 : editor::RoadProps::k_budget_ms);
+            // Those near the camera, and near whoever is big enough to reach further, are solid.
+            prop_near.clear();
+            prop_near.push_back({state.camera.position, editor::RoadBodies::k_near_camera});
+            for (const auto* poses : {&growth.poses(), &walkers.poses()}) {
+                for (const auto& [id, pose] : *poses) {
+                    const double height = 2.0 * static_cast<double>(pose.scale.y);
+                    if (height > 4.0) prop_near.push_back({pose.position, editor::RoadBodies::reach(height)});
+                }
+            }
+            road_bodies.update(state.scene, road_props, prop_near, physics.simulating(), physics.piece_poses());
             // Scatter under deep dents crushed (rocks and roots along a stomped road); stopping
             // (or a new run or scene) brings it back.
             if (!physics.simulating() || physics.runs() != scatter_crush_runs || state.scene.identity() != scatter_crush_scene) {

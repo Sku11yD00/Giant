@@ -357,6 +357,7 @@ struct SceneFrame {
     std::vector<render::MeshId> figure_rest; // scratch: a figure's meshes after its first
     std::vector<u32> figure_materials_before, figure_materials; // scratch: the materials a chunk drew with, and draws with
     std::unordered_map<world::EntityId, world::CellCoord> where; // entity -> its cell
+    std::unordered_set<world::EntityId> props_down;              // roadside props whose top is off: their wires are too
     std::vector<world::CellCoord> order;                          // cells by z, then x (decals go so)
     // Holes in `instances` no cell has (first -> size), joined, to find
     // room in; and the same holes as sent to the renderer, as cells of

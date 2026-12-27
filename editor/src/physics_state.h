@@ -208,6 +208,14 @@ public:
     };
     static constexpr usize k_dents_kept = 64;
     std::vector<DentMark> take_dents() { return std::exchange(m_dents, {}); }
+    // Blows on the open ground since the last take, from k_least_knock on (what fell or was thrown on it: a car, a
+    // slab off a building; at most k_dents_kept, the oldest dropped): what cracks a road.
+    struct GroundKnock {
+        DVec3 at{};
+        float impulse = 0.0f; // N s
+    };
+    static constexpr float k_least_knock = 10000.0f; // (1.5 t let fall from 2 m)
+    std::vector<GroundKnock> take_knocks() { return std::exchange(m_knocks, {}); }
     const world::GroundDamage& ground() const { return m_ground; }
     // What stomps did to the GPU's small foliage (bent, torn out), and the cells whose crush changed
     // since last taken (the renderer's copy follows).
@@ -454,6 +462,7 @@ private:
     JobSystem m_jobs; // first: outlives the physics world
     sim::Dust m_dust; // before what emits into it
     std::vector<DentMark> m_dents;
+    std::vector<GroundKnock> m_knocks;
     world::EntityId m_blow_from = 0;
     std::vector<Blow> m_blows;
     u64 m_blow_counts[2] = {};

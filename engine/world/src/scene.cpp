@@ -863,8 +863,24 @@ void Scene::restore_many(std::vector<Removed> removed) {
 }
 
 const Entity* Scene::find(EntityId id) const {
+    if (is_guest(id)) {
+        const auto guest = m_guests.find(id);
+        return guest == m_guests.end() ? nullptr : &guest->second;
+    }
     const auto it = m_index.find(id);
     return it == m_index.end() ? nullptr : &m_entities[it->second];
+}
+
+void Scene::put_guest(Entity guest) {
+    GIANT_ASSERT(is_guest(guest.id), "a guest's id is one of theirs");
+    changed(guest.id);
+    m_guests.insert_or_assign(guest.id, std::move(guest));
+}
+
+bool Scene::remove_guest(EntityId id) {
+    if (m_guests.erase(id) == 0) return false;
+    changed(id);
+    return true;
 }
 
 Entity* Scene::modify(EntityId id) {
@@ -878,6 +894,7 @@ Entity* Scene::modify(EntityId id) {
 
 void Scene::clear() {
     m_entities.clear();
+    m_guests.clear();
     ++m_list_edits;
     m_index.clear();
     m_changes = {{}, true};
@@ -3018,7 +3035,7 @@ public:
             if (!v->is_number_unsigned() || v->get<u64>() == 0 ||
                 v->get<u64>() > maximum) {
                 fail(key, "must be a whole number from 1 to " +
-                              std::string(maximum == k_max_entity_id ? "2^52 - 1" : "2^52"));
+                              std::string(maximum == k_max_entity_id + 1 ? "2^52" : "2^52 - 1"));
                 return;
             }
             out = v->get<u64>();
@@ -5188,7 +5205,8 @@ void read_damage(Reader& r, const std::string& path, CellCoord cell, CellDamage&
             const std::string kit_path = path + "kits[" + std::to_string(i) + "]";
             KeptKit k;
             Reader kr((*kits)[i], kit_path, error);
-            kr.id("entity", k.entity, true);
+            kr.id("entity", k.entity, true, k_max_any_entity_id); // (a guest's: a prop along a road)
+            if (k.entity > k_max_entity_id && !is_guest(k.entity)) kr.fail("entity", "must be a whole number from 1 to 2^52 - 1");
             kr.string("kit", k.kit, true, k_max_name_bytes);
             if (u64 cut = 0; kr.get("cut", false) != nullptr) {
                 kr.id("cut", cut, false, std::numeric_limits<u32>::max());

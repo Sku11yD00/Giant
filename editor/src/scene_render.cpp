@@ -1303,6 +1303,20 @@ const KitMade& kit_made(const world::Kit& kit, std::unordered_map<const world::K
 // Rebuilds a cell's instances and decals from its entities (and its
 // terrain tile). False if a material lost its last user (the table should
 // be compacted).
+// Whether a roadside prop standing as a guest has lost its top (what its wires hang from).
+bool prop_down(const world::Scene& scene, const world::Entity& e, const SceneFrame& out) {
+    if (out.piece_poses == nullptr) return false;
+    const auto loose = out.piece_poses->find(e.id);
+    if (loose == out.piece_poses->end() || loose->second.empty()) return false;
+    const world::Kit* kit = scene.kit_of(e);
+    if (kit == nullptr) return true;
+    double top = 0.0;
+    for (const world::KitPiece& p : kit->pieces) top = std::max(top, p.transform.position.y);
+    return std::any_of(loose->second.begin(), loose->second.end(), [&](const sim::PiecePose& p) {
+        return p.piece < kit->pieces.size() && kit->pieces[p.piece].transform.position.y >= 0.5 * top;
+    });
+}
+
 // The cell's roadside props (road_props.h): each the pieces of its kit, stood on the ground where
 // its rule put it, and the wires starting in the cell (straight pieces of a sagging line, a cube
 // stretched along each).
@@ -1323,11 +1337,12 @@ void emit_road_props(const world::Scene& scene, const render::Renderer& renderer
             kit = scene.find_kit(out.road_props->kit_name(p->kit));
         }
         if (kit == nullptr) continue;
+        if (scene.find(p->id) != nullptr) continue; // (a guest of the scene now: drawn with its entities)
         const std::optional<world::Transform> stood = road_prop_transform(*p, scene.terrain);
         if (!stood) continue;
         const world::Transform& at = *stood;
-        // (Its lamps' shadows kept by what names the prop: its path, rule and slot.)
-        const world::EntityId lamp_owner = 0x8000000000000000ull | (u64{p->path} << 40) | (u64{p->rule} << 32) | p->slot;
+        // (Its lamps' shadows and its tone kept by what names it, a guest or not.)
+        const world::EntityId lamp_owner = p->id;
         const bool whole_kit = world::has_whole(*kit);
         for (u32 i = 0; i < kit->pieces.size(); ++i) {
             const world::KitPiece& piece = kit->pieces[i];
@@ -1343,7 +1358,7 @@ void emit_road_props(const world::Scene& scene, const render::Renderer& renderer
             const world::Transform t = place(at, piece.transform);
             out.carries_night_lamp = piece.lamp.on && piece.lamp.at_night;
             emit(piece.shape, piece.mesh, t, piece.material, piece.decal, renderer, meshes, out, cell, render::k_no_mesh,
-                 slight(piece));
+                 slight(piece), nullptr, nullptr, 0, copy_seed(p->id, i + 1));
             out.carries_night_lamp = false;
             emit_lamp(piece.lamp, t, cell, lamp_shadow_id(piece.lamp, lamp_owner, i + 1), piece.shape);
         }
@@ -1354,6 +1369,7 @@ void emit_road_props(const world::Scene& scene, const render::Renderer& renderer
     look.roughness = 0.6f;
     const u32 material = material_index(look, out);
     for (const RoadPropWire* w : wires) {
+        if (!out.props_down.empty() && (out.props_down.contains(w->a) || out.props_down.contains(w->b))) continue; // (come down with it)
         const std::optional<double> ha = scene.terrain.height_at(w->ax, w->az), hb = scene.terrain.height_at(w->bx, w->bz);
         if (!ha || !hb) continue;
         // (Its height from the prop's own foot: it hangs from the level arm, not over the slope.)
@@ -1454,6 +1470,7 @@ bool rebuild(const world::Scene& scene, const render::Renderer& renderer, const 
             continue;
         }
         emit_lamp(e->lamp, at, cell, lamp_shadow_id(e->lamp, id, 0), e->shape); // the placement's own, then its pieces'
+        const bool guest = world::is_guest(id);
         const world::Kit* kit = scene.kit_of(*e);
         if (kit == nullptr) {
             slot();
@@ -1479,7 +1496,7 @@ bool rebuild(const world::Scene& scene, const render::Renderer& renderer, const 
                     inst.position = t.position;
                     inst.rotation = t.rotation;
                     if (!world::hangs(p.shape)) inst.scale = t.scale;
-                    inst.moves = moves;
+                    inst.moves = moves || (guest && slight(p)); // (as emit_road_props draws one that is none)
                     inst.seed = copy_seed(id, i + 1); // (each placement's own tone, as emit gives a loose kit's)
                     if (inst.blotches != render::Blotches::none) inst.blotches = blotches; // (this placement's: it may move)
                     ++out.users[inst.material];
@@ -1509,7 +1526,7 @@ bool rebuild(const world::Scene& scene, const render::Renderer& renderer, const 
             const world::Transform t = fell ? (*loose)[next].at : place(at, p.transform);
             out.carries_night_lamp = p.lamp.on && p.lamp.at_night;
             emit(p.shape, p.mesh, t, p.material, p.decal, renderer, meshes, out, cell, render::k_no_mesh,
-                 moves || (fell && (*loose)[next].moving()), nullptr, nullptr, 0, copy_seed(id, i + 1),
+                 moves || (guest && slight(p)) || (fell && (*loose)[next].moving()), nullptr, nullptr, 0, copy_seed(id, i + 1),
                  fell ? render::Blotches::own : blotches);
             out.carries_night_lamp = false;
             emit_lamp(p.lamp, t, cell, lamp_shadow_id(p.lamp, id, i + 1), p.shape);
@@ -1769,7 +1786,7 @@ bool rebuild_moved(const world::Scene& scene, const MeshLibrary& meshes, SceneFr
                     put_decal(cell.decals[decal++], t);
                 } else {
                     for (u32 n = counts[k]; n > 0; --n) {
-                        put(cell.instances[instance++], t, true, moves || (fell && (*loose)[next].moving()),
+                        put(cell.instances[instance++], t, true, moves || (world::is_guest(id) && slight(p)) || (fell && (*loose)[next].moving()),
                             fell ? render::Blotches::own : blotches);
                     }
                 }
@@ -1863,6 +1880,13 @@ void start_over(const world::Scene& scene, const TerrainMeshes* terrain, const F
         const world::CellCoord c = world::cell_of(e.transform.position);
         out.grid[c].ids.push_back(e.id);
         out.where[e.id] = c;
+    }
+    out.props_down.clear();
+    for (const auto& [id, e] : scene.guests()) {
+        const world::CellCoord c = world::cell_of(e.transform.position);
+        out.grid[c].ids.push_back(id);
+        out.where[id] = c;
+        if (prop_down(scene, e, out)) out.props_down.insert(id);
     }
     if (out.road_props != nullptr) out.road_props->each_cell([&](world::CellCoord c) { out.grid[c]; });
     out.terrain_material = scene.terrain.material;
@@ -2452,6 +2476,30 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
         for (const world::EntityId id : redraw) {
             const auto was = out.where.find(id);
             if (was != out.where.end()) out.grid[was->second].dirty = true;
+        }
+        // A roadside prop down, or up again: the wires to it, drawn with the cells they come from.
+        if (out.road_props != nullptr) {
+            const auto mind_wires = [&](world::EntityId id) {
+                if (!world::is_guest(id)) return;
+                const world::Entity* e = scene.find(id);
+                const bool down = e != nullptr && prop_down(scene, *e, out);
+                if (down == out.props_down.contains(id)) return;
+                if (down) out.props_down.insert(id); else out.props_down.erase(id);
+                std::vector<world::CellCoord> cells;
+                if (e != nullptr) {
+                    out.road_props->wired_from(world::cell_of(e->transform.position), id, cells);
+                    cells.push_back(world::cell_of(e->transform.position));
+                } else { // (gone: wherever it stood)
+                    for (auto& [coord, cell] : out.grid) {
+                        if (cell.propped) cells.push_back(coord);
+                    }
+                }
+                for (const world::CellCoord c : cells) {
+                    if (const auto it = out.grid.find(c); it != out.grid.end()) it->second.dirty = true;
+                }
+            };
+            for (const world::EntityId id : changes.ids) mind_wires(id);
+            for (const world::EntityId id : redraw) mind_wires(id);
         }
         // Drawn somewhere else now, and nothing else about them changed:
         // moved in place where they can be.

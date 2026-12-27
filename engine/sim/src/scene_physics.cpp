@@ -1258,6 +1258,7 @@ void ScenePhysics::sync(world::Scene& scene, std::span<const world::EntityId> ch
         m_scan.clear();
         m_scan.reserve(scene.entities().size());
         for (const world::Entity& e : scene.entities()) m_scan.push_back(e.id);
+        for (const auto& [id, guest] : scene.guests()) m_scan.push_back(id);
         m_scan_at = 0;
         for (const auto& [id, t] : m_entities) {
             if (!is_joined(id) && scene.find(id) == nullptr) enqueue(scene, id);

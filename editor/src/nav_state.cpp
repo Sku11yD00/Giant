@@ -162,6 +162,7 @@ void NavState::unplace(world::EntityId id) {
 }
 
 void NavState::follow_one(const world::Scene& scene, world::EntityId id) {
+    if (world::is_guest(id)) return; // (what stands along roads is no part of the map: it comes and goes)
     const world::Entity* e = scene.find(id);
     Placed now;
     if (e != nullptr) nav_obstacles(scene, *e, m_renderer, m_meshes, now.boxes, m_loose);

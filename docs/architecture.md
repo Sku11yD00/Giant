@@ -3909,15 +3909,36 @@ moved, turned off or given other numbers, and the ground follows.
   big pieces. Guard rails tip with the ground under their ends and stretch to
   meet round a bend. `editor/src/road_dress.h` has ready-made kits and styles
   (`dress_road`, and every road the path pen lays); the kits are marked
-  breakable, but a prop has no body yet: it joins the destruction system once
-  that is in. Limits: a prop is known by its step, rule and slot (steps
-  reordered, it is another; it needs an id of its own before it can break);
+  breakable (the next point). Limits:
   a prop cannot be picked in the viewport; props end where the loaded ground does; a dent draws its
   whole cell's props again; wires do not sway. Street lamps light at dusk
   (`Lamp::at_night`, any entity's or kit piece's lamp): `lit_at_night` leaves
   those that are off out of the frame's lights, by the clock's or the scene's
   sun and the cloud over it, all together, and turns the glow
   of the surface that carries one with it.
+- **Roadside props break (roads piece 14).** While simulating, the props
+  within 96 m of the camera and 32 m plus 1.5 heights of anyone over 4 m tall
+  are put in the scene as its guests (`editor/src/road_bodies.h`,
+  `world::Scene::put_guest`): `Scene::find` answers for a guest as for a placed
+  entity, `entities()`, a copy of the scene and a save do not know it. So
+  `ScenePhysics` makes its bodies, breaks it where it is struck and marks it as
+  any breakable kit, and the renderer draws it as an entity (its cell leaves
+  it out) with nothing else to teach. At most 1,500, the nearest; one goes
+  32 m further out than it came; one that broke stays while the run lasts and
+  over that count. A wire to a prop that lost its post is not drawn. Stopping
+  stands them all up. A prop's id is a hash of its road's name (its number
+  among the unnamed), its rule and its slot, from 2^52 + 2^51 on (whole in a
+  JSON number, clear of the scene's own): what a game's save keeps of a
+  broken one finds it again, unless the road was renamed or the rule moved
+  since. Guests are not joined to what they stand beside, and walkers' ground
+  (`nav_state.cpp`) does not count them.
+- **What lands on a road cracks it (roads piece 14).** A blow on the open
+  ground of 10,000 N s or more (`PhysicsState::take_knocks`: 1.5 t let fall
+  from 2 m) by a body, not a giant's limb (that dents: above), lays one
+  cracks decal on a road, 0.25 to 1.5 m in radius by the cube root of the
+  blow, unless a scar at least about its size is there already
+  (`RoadScars::knock`). The ground keeps its shape and nothing is thrown out;
+  a trail shows nothing. They count among the 1,024 scars and go with them.
 - **Baked stretches (roads piece 7).** `bake_path` freezes a stretch of a
   path step (`[from, to)` metres along its spline; `next` bakes on from
   where the last stretch ends, `whole` all of it; parts already baked are
