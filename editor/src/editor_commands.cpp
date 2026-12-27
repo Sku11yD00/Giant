@@ -94,6 +94,7 @@ void register_editor_commands(ai::CommandRegistry& registry, EditorState& state)
     register_footfall_commands(registry, state);
     register_follower_commands(registry, state);
     register_hand_commands(registry, state);
+    register_kick_commands(registry, state);
     register_limb_commands(registry, state);
     register_ride_commands(registry, state);
     register_key_bind_commands(registry, state);

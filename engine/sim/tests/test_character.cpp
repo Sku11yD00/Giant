@@ -1199,3 +1199,58 @@ GIANT_TEST("character: what is a part of it does not hold it; it holds everyone 
     for (int i = 0; i < 120; ++i) world.step(PhysicsWorld::k_step_seconds);
     GIANT_CHECK(world.character_state(a)->position.x < 0.0);
 }
+
+GIANT_TEST("character: run into a wall it bumps it once, by its mass and speed; a walk, a graze, standing on and pushing on do not") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    physics.add(ground());
+    const BodyId wall = physics.add(box({10.5, 1.0, 0.0}, {0.5f, 1.0f, 50.0f}));
+    const auto bumps = [&](float vx, float vz, float mass, double seconds) {
+        CharacterDesc desc;
+        desc.position = {6.0, 0.0, 0.0};
+        desc.mass = mass;
+        desc.user = 77;
+        const CharacterId c = physics.add_character(desc);
+        CharacterInput in{{vx, 0.0f, vz}};
+        physics.set_character_input(c, in);
+        std::vector<ContactHit> out;
+        for (int i = 0; i < static_cast<int>(seconds * 60.0); ++i) {
+            physics.step(1.0 / 60.0);
+            for (const ContactHit& h : physics.hits()) {
+                if (h.bump) out.push_back(h);
+            }
+        }
+        physics.remove_character(c);
+        return out;
+    };
+    // At 8 m/s, then pressed on for seconds: one blow, a quarter of its mass times its speed.
+    std::vector<ContactHit> hit = bumps(8.0f, 0.0f, 80.0f, 3.0);
+    GIANT_CHECK(hit.size() == 1);
+    if (!hit.empty()) {
+        GIANT_CHECK(hit[0].striker && !hit[0].pressed && hit[0].a == k_no_body && hit[0].b == wall && hit[0].user == 77);
+        GIANT_CHECK(std::fabs(hit[0].impulse - 160.0f) < 10.0f && hit[0].normal.x > 0.95f && std::fabs(hit[0].point.x - 10.0) < 0.1);
+    }
+    GIANT_CHECK(bumps(1.4f, 0.0f, 80.0f, 4.0).empty()); // a walk
+    GIANT_CHECK(bumps(1.0f, 8.0f, 80.0f, 5.0).empty()); // along it, at a slant
+    // Somebody twice as tall, walking: as heavy a blow as a person's run.
+    hit = bumps(2.0f, 0.0f, 640.0f, 4.0);
+    GIANT_CHECK(hit.size() == 1 && hit[0].impulse > 300.0f);
+    // A jump's landing is none; a long fall's is.
+    CharacterDesc desc;
+    desc.position = {0.0, 1.2, 0.0};
+    CharacterId c = physics.add_character(desc);
+    usize landed = 0;
+    const auto fall = [&] {
+        for (int i = 0; i < 240; ++i) {
+            physics.step(1.0 / 60.0);
+            for (const ContactHit& h : physics.hits()) landed += h.bump ? 1u : 0u;
+        }
+    };
+    fall();
+    GIANT_CHECK(landed == 0);
+    physics.remove_character(c);
+    desc.position = {0.0, 12.0, 0.0};
+    c = physics.add_character(desc);
+    fall();
+    GIANT_CHECK(landed == 1);
+}

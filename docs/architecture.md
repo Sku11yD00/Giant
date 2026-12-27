@@ -4587,6 +4587,30 @@ its radius from what is fixed, but walks up to a breakable kit with only its
 body's depth (`k_core_share`), so its limbs reach it; held there it pushes
 with its weight, by how fast it goes into the wall (`PhysicsState::shove`).
 
+A character too small for limb bodies (a person, the player, a walker up to
+about 2.5 times one) strikes with its body: what a step runs it into that it
+did not touch before is a `ContactHit` with `bump` (`a` none, `user` whose),
+a quarter of its mass times the closing speed, only from
+`k_least_bump_speed` (less for a heavier one). A run goes through a pane, a
+walk taps it, and brick is worn by nothing under a fifth of what it takes
+(`ScenePhysics::Strike::least`), however often.
+
+A kick (`KickState`, editor; `kick`) is a pose, not a clip: `anim::apply_kick`
+bends the clips' pose as a reach does, the standing foot kept where it was,
+the other on an arc about its hip. Its stages last by the root of the height,
+so the foot goes faster by that root. While it strikes, `PhysicsState::kick`
+looks along each stretch of the foot's way (0.07 rad at most, whatever the
+frame rate): the first standing thing takes the leg's mass times the foot's
+speed, what gives is gone through, what holds ends the swing there. From 3 m
+tall it looks from five places over the foot, side to side and down to the
+sole, so a giant's goes through no window and over no roof untouched. Where it
+lands `PhysicsState::stir` tells what has no body to be met (people fall,
+ropes and cloth swing); a blow fells a giant only by how much more she weighs
+(`RagdollState::blast`). One with
+limb bodies strikes with the whole leg besides, as those follow the pose. It
+walks up and turns by `WalkerState`; one kicking is not sent walking by
+`follow`. Nothing of it is saved.
+
 What a blow leaves on what it did not break is a mark (`DamageMarks`,
 editor): cracks, a dent, a web in glass or a gouge along wood's grain, by the
 surface, sized by the cube root of the blow. A mark is kept in the frame of

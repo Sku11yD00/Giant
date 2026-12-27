@@ -125,7 +125,7 @@ void AnimationState::match() {
             }
         }
         if (ready && !m->problem.empty() && !m_commanded.contains(id) && !m_held.contains(id) &&
-            !m_reaching.contains(id) && (a->saved.clip.empty() || a->skinned->find_clip(a->saved.clip) == anim::k_no_clip)) {
+            !m_reaching.contains(id) && !m_kicking.contains(id) && (a->saved.clip.empty() || a->skinned->find_clip(a->saved.clip) == anim::k_no_clip)) {
             // Nothing to play after all: its place goes to another, unless its skin's relief
             // keeps it (wanted all the same: it stands posed at rest).
             if (!relief_wanted(id)) {
@@ -310,7 +310,7 @@ bool AnimationState::wants(const world::Entity& e, const MeshLibrary& meshes) co
 bool AnimationState::plays(const world::Entity& e, const MeshLibrary& meshes) const {
     const MeshLibrary::Mesh* mesh = skinned_mesh(e, meshes);
     if (mesh == nullptr) return false;
-    if (m_commanded.contains(e.id) || m_held.contains(e.id) || m_reaching.contains(e.id)) return true;
+    if (m_commanded.contains(e.id) || m_held.contains(e.id) || m_reaching.contains(e.id) || m_kicking.contains(e.id)) return true;
     // Matched: unless its file is known not to be (then by its clip, as any other).
     if (!e.animation.matched.empty()) {
         const auto motion = m_motions.find({mesh->skinned.get(), e.animation.matched});
@@ -517,6 +517,7 @@ void AnimationState::stop(world::EntityId id) {
     release_motion(*it->second);
     m_held.erase(id); // (a pose held on it goes with it)
     m_reaching.erase(id);
+    m_kicking.erase(id);
     drop_copies(*it->second);
     m_animated.erase(it);
 }
@@ -903,6 +904,40 @@ void AnimationState::clear_reach(const world::Scene& scene, const MeshLibrary& m
     if (scene.identity() == m_scene && meshes.version() == m_meshes_version) follow(scene, meshes, id, false);
 }
 
+std::string AnimationState::set_kick(const world::Scene& scene, const MeshLibrary& meshes, world::EntityId id,
+                                     const anim::ReachJoints& joints, const anim::KickBuild& build, const anim::KickGoal& goal) {
+    const world::Entity* e = scene.find(id);
+    if (e == nullptr) return "no entity " + std::to_string(id);
+    if (skinned_mesh(*e, meshes) == nullptr) {
+        return "entity " + std::to_string(id) + " does not draw a skinned mesh (or is hidden)";
+    }
+    std::string error;
+    Animated* a = animate_now(scene, meshes, id, error);
+    if (a == nullptr) return error;
+    const usize n = a->skinned->skeleton.size();
+    bool fits = goal.side < 2 && build.valid() && joints.legs() && joints.hips < n;
+    for (usize s = 0; s < 2 && fits; ++s) fits = joints.thigh[s] < n && joints.calf[s] < n && joints.foot[s] < n;
+    if (!fits) return "entity " + std::to_string(id) + " has no legs to kick with";
+    if (a->kicking && a->kick == goal) return {};
+    m_kicking.insert(id);
+    m_wanted.insert(id);
+    a->kicking = true;
+    a->kick_joints = joints;
+    a->kick_build = build;
+    a->kick = goal;
+    a->dirty = true; // posed by the next update
+    return {};
+}
+
+void AnimationState::clear_kick(const world::Scene& scene, const MeshLibrary& meshes, world::EntityId id) {
+    if (m_kicking.erase(id) == 0) return;
+    const auto it = m_animated.find(id);
+    if (it == m_animated.end()) return;
+    it->second->kicking = false;
+    it->second->dirty = true;
+    if (scene.identity() == m_scene && meshes.version() == m_meshes_version) follow(scene, meshes, id, false);
+}
+
 void AnimationState::fill(const world::Scene& scene, const MeshLibrary& meshes) {
     if (m_wanted.size() <= m_animated.size()) return;
     u32 made = 0;
@@ -1178,6 +1213,7 @@ void AnimationState::pose(Timed timed) {
                     } else {
                         anim::model_matrices(s.skeleton, a.local, a.model);
                     }
+                    if (a.kicking) anim::apply_kick(s.skeleton, a.kick_joints, a.kick_build, a.kick, a.local, a.model);
                 }
                 if (unswell) {
                     a.unswelled.resize(a.model.size());
@@ -1186,6 +1222,7 @@ void AnimationState::pose(Timed timed) {
                     } else {
                         anim::model_matrices(s.skeleton, a.unswelled_local, a.unswelled);
                     }
+                    if (a.kicking) anim::apply_kick(s.skeleton, a.kick_joints, a.kick_build, a.kick, a.unswelled_local, a.unswelled);
                 }
                 // Jiggle (jiggle.h) only for one posed often (near: not small on screen) and its own pose;
                 // held (a ragdoll) or far, its springs start again at rest.
@@ -1278,6 +1315,7 @@ void AnimationState::run(const world::Scene& scene, const MeshLibrary& meshes, c
         m_commanded.clear();
         m_held.clear();
         m_reaching.clear();
+        m_kicking.clear();
         std::vector<world::EntityId> ids;
         for (const auto& [id, a] : m_animated) ids.push_back(id);
         for (const world::EntityId id : ids) stop(id);

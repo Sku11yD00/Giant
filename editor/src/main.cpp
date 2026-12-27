@@ -88,6 +88,7 @@
 #include "growth_state.h"
 #include "follower_state.h"
 #include "hand_state.h"
+#include "kick_state.h"
 #include "limb_state.h"
 #include "key_binds.h"
 #include "translations.h"
@@ -857,6 +858,8 @@ int run(const Options& options) {
     state.followers = &followers;
     editor::HandState hands;
     state.hands = &hands;
+    editor::KickState kicks;
+    state.kicks = &kicks;
     editor::LimbState limbs;
     state.limbs = &limbs;
     editor::RideState rides;
@@ -2348,6 +2351,7 @@ int run(const Options& options) {
         link_clips.update(state.scene, meshes, walkers, animation);
         // Those reaching: each hand's goal for the pose to come, then its palm where that pose has it.
         hands.update(hands_around, game_delta);
+        kicks.update({hands_around, &walkers}, game_delta); // (over a reach: its foot's blows, then its pose)
         animation.update(state.scene, meshes, scene_frame.take_for_animation(), game_delta);
         hands.follow(hands_around, game_delta);
         rides.update(rides_around, game_delta); // who rides: the seat where this pose has her shoulder

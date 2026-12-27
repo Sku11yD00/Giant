@@ -52,6 +52,7 @@
 
 #include "giant/anim/matcher.h"
 #include "giant/anim/player.h"
+#include "giant/anim/kick.h"
 #include "giant/anim/reach.h"
 #include "giant/core/jobs.h"
 #include "giant/render/renderer.h"
@@ -218,6 +219,11 @@ public:
                           const anim::ReachJoints& joints, const anim::ReachGoal& goal);
     void clear_reach(const world::Scene& scene, const MeshLibrary& meshes, world::EntityId id);
     bool reaches(world::EntityId id) const { return m_reaching.contains(id); }
+    // A kick laid over that (anim/kick.h), as set_reach is: over a reach, if it has one.
+    std::string set_kick(const world::Scene& scene, const MeshLibrary& meshes, world::EntityId id, const anim::ReachJoints& joints,
+                         const anim::KickBuild& build, const anim::KickGoal& goal);
+    void clear_kick(const world::Scene& scene, const MeshLibrary& meshes, world::EntityId id);
+    bool kicks(world::EntityId id) const { return m_kicking.contains(id); }
     // The skinned file the entity draws now (null: none, hidden, or not read yet).
     static std::shared_ptr<const MeshLibrary::Skinned> skinned_of(const world::Scene& scene, const MeshLibrary& meshes,
                                                                   world::EntityId id);
@@ -347,6 +353,11 @@ public:
         bool reaching = false;
         anim::ReachJoints reach_joints;
         anim::ReachGoal reach;
+        // A kick over it (set_kick).
+        bool kicking = false;
+        anim::ReachJoints kick_joints;
+        anim::KickBuild kick_build;
+        anim::KickGoal kick;
         // Let go with a fade (release_pose): the pose it fades from, joint
         // by joint in its parent's space, and the seconds left of how many.
         std::vector<anim::JointTransform> rise_from;
@@ -493,6 +504,7 @@ private:
     std::set<world::EntityId> m_commanded; // playing by command (kept wanted)
     std::set<world::EntityId> m_held;      // posed from outside (kept wanted)
     std::set<world::EntityId> m_reaching;  // reaching (kept wanted)
+    std::set<world::EntityId> m_kicking;   // kicking (kept wanted)
     // Visible entities drawing skin with relief on a skinned file (draws_skin_relief): near
     // (relief_near, as last told) and wanted for it (relief_wanted).
     struct ReliefSkin {

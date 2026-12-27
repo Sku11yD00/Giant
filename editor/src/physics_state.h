@@ -152,6 +152,28 @@ public:
     // What is loose thrown off a blast (sim::ScenePhysics::throw_loose; impact is the blow that breaks).
     usize throw_loose(const DVec3& point, float radius, float impulse) { return m_on ? m_bodies.throw_loose(point, radius, impulse) : 0; }
     Swing swing(const DVec3& origin, const Vec3& direction, float reach, float impulse, sim::BodyId ignore = sim::k_no_body);
+    // A foot of `from`'s swung from `origin` along `way`, `reach` metres on this frame: what stands
+    // there takes `impulse` (N s; under a fifth of what a piece takes it does nothing to it), and what
+    // gives is gone through to what stands behind; `held` when something stood. What is loose goes off
+    // no faster than `speed` (m/s, the foot's). Her own limbs and characters are passed. The first
+    // thing met is marked and told.
+    struct Kick {
+        bool hit = false;
+        bool held = false;
+        DVec3 point{};
+        Vec3 normal{};
+        world::Surface surface = world::Surface::standard;
+        world::EntityId entity = 0;
+        std::optional<u32> piece;
+        usize loosened = 0;
+        u32 blows = 0;
+    };
+    static constexpr u32 k_most_kicked = 8; // walls one behind another, a frame
+    static constexpr float k_least_kick_mark = 600.0f; // N s: a body or a foot marks what never breaks from this
+    Kick kick(world::EntityId from, const DVec3& origin, const Vec3& way, float reach, float impulse, float speed);
+    // A limb's blow told round `point` to what has no body of its own to be met there (on_impact:
+    // people, who fall, ropes, cloth, what swings): it breaks and marks nothing.
+    void stir(world::EntityId from, const DVec3& point, float radius, float impulse);
     world::EntityId blow_from() const { return m_blow_from; }
     // The blows struck while simulating, as they come: each impact() (a footfall's: `from` its
     // giant) and each hit of a giant's limb on something fixed (a kick, a shoulder pushing into a
@@ -431,6 +453,8 @@ public:
     void report_live(LiveReport& report) const;
 
 private:
+    // Whether a foot's or a body's blow does anything to it (sim::ScenePhysics::k_least_wear_share).
+    bool felt(const sim::ScenePhysics::Owner& on, sim::BodyId body, float impulse) const;
     // A new scene: the forest's trunks go before the scene's bodies clear the world.
     void notice_scene(const world::Scene& scene);
     void sync_water(const world::Scene& scene);

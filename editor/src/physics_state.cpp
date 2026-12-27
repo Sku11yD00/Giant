@@ -177,7 +177,7 @@ void PhysicsState::shove(world::EntityId from, const sim::RayHit& on, const Vec3
 void PhysicsState::after_step(u32 steps) {
     for (const sim::ContactHit& h : m_physics.hits()) {
         if (!h.striker) continue;
-        add_blow({BlowKind::limb, stand_in(h.a), h.point, 0.0f, h.impulse, h.normal, h.pressed});
+        add_blow({BlowKind::limb, h.bump ? static_cast<world::EntityId>(h.user) : stand_in(h.a), h.point, 0.0f, h.impulse, h.normal, h.pressed});
     }
     // What hit what, marked before it may break (m_bodies.update_poses).
     m_marks.begin_frame();
@@ -187,6 +187,8 @@ void PhysicsState::after_step(u32 steps) {
                 const sim::ScenePhysics::Owner on = m_bodies.owner_of(body, part);
                 if (on.entity != 0) m_marks.add(*m_scene_at, m_bodies, {on.entity, on.piece, h.point, out, h.impulse, false});
             };
+            // (A person run into brick leaves no crack in it.)
+            if (h.bump && !felt(m_bodies.owner_of(h.b, h.part_b), h.b, h.impulse)) continue;
             mark(h.b, h.part_b, h.normal * -1.0f); // (the normal runs from a to b: out of b is back)
             if (!h.striker) mark(h.a, h.part_a, h.normal);
         }
@@ -1028,6 +1030,90 @@ PhysicsState::Swing PhysicsState::swing(const DVec3& origin, const Vec3& directi
     m_physics.add_impulse(out.body, way * impulse, out.point);
     out.loosened = m_bodies.knock(out.body, out.part, impulse, way);
     return out;
+}
+
+bool PhysicsState::felt(const sim::ScenePhysics::Owner& on, sim::BodyId body, float impulse) const {
+    const world::Entity* e = m_scene_at != nullptr ? m_scene_at->find(on.entity) : nullptr;
+    const world::Kit* kit = e != nullptr && on.piece && m_bodies.breaks(body) ? m_scene_at->kit_of(*e) : nullptr;
+    if (kit == nullptr || *on.piece >= kit->pieces.size()) return impulse >= k_least_kick_mark;
+    return impulse >= sim::ScenePhysics::k_least_wear_share * world::piece_strength(*kit, *on.piece);
+}
+
+PhysicsState::Kick PhysicsState::kick(world::EntityId from, const DVec3& origin, const Vec3& way, float reach, float impulse, float speed) {
+    Kick out;
+    const Vec3 along = normalize_or_zero(way);
+    if (!m_on || !std::isfinite(impulse) || !(impulse > 0.0f) || !std::isfinite(speed) || !(speed > 0.0f) ||
+        !std::isfinite(reach) || !(reach > 0.0f) || length(along) < 0.5f) {
+        return out;
+    }
+    sim::PhysicsWorld::RayFilter filter;
+    filter.accept = [this, from](sim::BodyId body, u64) {
+        return stand_in(body) != from && !m_physics.is_character_body(body) && !(m_physics.ragdoll_bone(body) && m_physics.user(body) == from);
+    };
+    // Through what gives, to what holds (a wall, what stood behind it, ...).
+    for (u32 k = 0; k < k_most_kicked; ++k) {
+        const std::optional<sim::RayHit> hit = m_physics.raycast(origin, along, static_cast<double>(reach), filter);
+        if (!hit) return out;
+        const sim::ScenePhysics::Owner owner = m_bodies.owner_of(hit->body, hit->part);
+        const float mass = m_physics.mass(hit->body);
+        // (Over the ground, or a floor, its foot slides: that is no kick.)
+        if (!(mass > 0.0f) && hit->normal.y > 0.7f) return out;
+        if (!out.hit) {
+            out.hit = true;
+            out.point = hit->point;
+            out.normal = hit->normal;
+            out.surface = surface_of(*hit);
+            out.entity = owner.entity;
+            out.piece = owner.piece;
+            sim::BreakEvent told;
+            told.kind = sim::BreakKind::landed;
+            told.surface = out.surface;
+            told.entity = out.entity;
+            told.at = out.point;
+            told.out = out.normal;
+            told.spread = std::clamp(0.2f * reach, 0.05f, 4.0f);
+            told.size = std::clamp(reach, 0.1f, 8.0f);
+            told.impulse = impulse;
+            m_bodies.tell(told);
+        }
+        if (mass > 0.0f) {
+            // Loose: sent off no faster than the foot goes, whatever is behind it.
+            const std::optional<sim::BodyState> at = m_physics.state(hit->body);
+            const float has = at ? dot(at->linear_velocity, along) : 0.0f;
+            const float gives = std::min(impulse, mass * std::max(speed - has, 0.0f));
+            if (gives > 0.0f) m_physics.add_impulse(hit->body, along * gives, hit->point);
+            out.loosened += m_bodies.knock(hit->body, hit->part, impulse, along);
+            return out;
+        }
+        // One blow a foot gives what stands: told once, for what reacts with no body of its own.
+        if (out.blows == 0) add_blow({BlowKind::limb, from, hit->point, 0.0f, impulse, along, false});
+        ++out.blows;
+        if (owner.entity != 0 && m_scene_at != nullptr && felt(owner, hit->body, impulse)) {
+            m_marks.add(*m_scene_at, m_bodies, {owner.entity, owner.piece, hit->point, hit->normal, impulse, false});
+        }
+        usize loosened = 0;
+        if (m_bodies.breaks(hit->body) && owner.piece) {
+            const sim::ScenePhysics::Strike strike{owner.entity, *owner.piece, impulse, along, speed, sim::ScenePhysics::k_least_wear_share};
+            loosened = m_bodies.strike(std::span<const sim::ScenePhysics::Strike>(&strike, 1)).front();
+        }
+        out.loosened += loosened;
+        if (loosened == 0) {
+            out.held = true;
+            return out;
+        }
+    }
+    return out;
+}
+
+void PhysicsState::stir(world::EntityId from, const DVec3& point, float radius, float impulse) {
+    if (!m_on || !on_impact || !std::isfinite(point.x) || !std::isfinite(point.y) || !std::isfinite(point.z) ||
+        !std::isfinite(radius) || !(radius > 0.0f) || !std::isfinite(impulse) || !(impulse > 0.0f)) {
+        return;
+    }
+    const world::EntityId outer = m_blow_from;
+    m_blow_from = from;
+    on_impact(point, radius, impulse);
+    m_blow_from = outer;
 }
 
 // A blast's marks: on what a few rays out from it meet, as hard as it is there.
