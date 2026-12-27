@@ -1,0 +1,284 @@
+From 87e161e924a91331e0ee09d5ead0fb26838be91c Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 27 Dec 2026 01:07:26 +0000
+Subject: [PATCH] Editor: bounce light, shadows and light shafts have their
+ place on the Lighting panel
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011NZ1ZENhCS3dV8akHUrBu4
+---
+ editor/CMakeLists.txt              |  3 +-
+ editor/src/ui/light_sections.cpp   | 76 ++++++++++++++++++++++++++++++
+ editor/src/ui/light_sections.h     | 14 ++++++
+ editor/src/ui/panels.cpp           | 56 +---------------------
+ editor/tests/test_command_form.cpp | 14 ++++++
+ 5 files changed, 108 insertions(+), 55 deletions(-)
+ create mode 100644 editor/src/ui/light_sections.cpp
+ create mode 100644 editor/src/ui/light_sections.h
+
+diff --git a/editor/CMakeLists.txt b/editor/CMakeLists.txt
+index 3b47314ab..04496810b 100644
+--- a/editor/CMakeLists.txt
++++ b/editor/CMakeLists.txt
+@@ -206,6 +206,7 @@ add_executable(giant_editor
+   src/ui/command_form.cpp
+   src/ui/file_menu.cpp
+   src/ui/engine_sections.cpp
++  src/ui/light_sections.cpp
+   src/ui/placed_view.cpp
+   src/ui/dock_layout.cpp
+   src/ui/entity_kinds.cpp
+@@ -436,7 +437,7 @@ if(GIANT_BUILD_TESTS)
+                  src/live_snapshot.cpp src/snapshot_commands.cpp
+                  src/sound_commands.cpp
+                  src/ui/dock_layout.cpp
+-                 src/panel_sections.cpp src/placed_things.cpp src/placed_kinds.cpp src/placed_commands.cpp src/ui/command_form.cpp src/ui/file_menu.cpp src/ui/engine_sections.cpp src/editor_commands.cpp
++                 src/panel_sections.cpp src/placed_things.cpp src/placed_kinds.cpp src/placed_commands.cpp src/ui/command_form.cpp src/ui/file_menu.cpp src/ui/engine_sections.cpp src/ui/light_sections.cpp src/editor_commands.cpp
+                  src/look_zone_commands.cpp
+                  src/profiler.cpp src/profiler_commands.cpp src/ui/theme.cpp src/ui/bars.cpp src/ui/setting_filter.cpp src/ui/setting_tips.cpp src/ui/cards.cpp src/ui/look.cpp src/ui/entity_kinds.cpp src/ui/imgui_layer.cpp src/ui/start_screen.cpp src/ui/soft_ui.cpp)
+   target_link_libraries(giant_editor_tests PRIVATE giant_editor_fonts giant::core giant::platform giant::rhi giant::geometry giant::texture
+diff --git a/editor/src/ui/light_sections.cpp b/editor/src/ui/light_sections.cpp
+new file mode 100644
+index 000000000..3ca886f57
+--- /dev/null
++++ b/editor/src/ui/light_sections.cpp
+@@ -0,0 +1,76 @@
++#include "light_sections.h"
++
++#include "../editor_commands.h"
++#include "icons.h"
++#include "look.h"
++#include "setting_tips.h"
++
++#include <imgui.h>
++
++#include <algorithm>
++
++namespace giant::editor {
++
++using ai::Json;
++
++namespace {
++
++void check(DetailsEdit& edit, const char* label, const char* field, bool now) {
++    if (ImGui::Checkbox(label, &now)) edit.run("set_render_settings", {{field, now}});
++}
++
++void slider(DetailsEdit& edit, const char* label, const char* field, float now, float min, float max, const char* format) {
++    if (ImGui::SliderFloat(label, &now, min, max, format)) edit.run("set_render_settings", {{field, std::clamp(now, min, max)}});
++}
++
++void bounce_light(const render::RenderSettings& r, DetailsEdit& edit) {
++    ImGui::BeginDisabled(!r.voxel_world);
++    check(edit, "Global illumination", "gi", r.gi);
++    ImGui::BeginDisabled(!r.gi);
++    check(edit, "Characters in the bounce light", "gi_characters", r.gi_characters);
++    ImGui::EndDisabled();
++    ImGui::EndDisabled();
++    if (!r.voxel_world) ImGui::TextDisabled("Needs the voxel world (Engine panel).");
++}
++
++void shadows(const render::RenderSettings& r, DetailsEdit& edit) {
++    ImGui::BeginDisabled(!r.gpu_culling);
++    check(edit, "Sun shadows", "shadows", r.shadows);
++    ImGui::EndDisabled();
++    slider(edit, "Shadow softness", "shadow_softness", r.shadow_softness, 0.0f, 4.0f, "%.2f");
++    check(edit, "Contact shadows", "contact_shadows", r.contact_shadows);
++    check(edit, "Ambient occlusion", "ambient_occlusion", r.ambient_occlusion);
++}
++
++void light_shafts(const render::RenderSettings& r, DetailsEdit& edit) {
++    check(edit, "Light shafts and lamps in fog", "air_light", r.air_light);
++    ImGui::BeginDisabled(!r.air_light);
++    slider(edit, "Shafts reach", "air_light_distance", r.air_light_distance, 50.0f, 2000.0f, "%.0f m");
++    item_help("How far from the camera shafts and lamps in fog are worked out. Shorter: finer near the camera.");
++    float dust = r.air_dust * 10000.0f;
++    if (ImGui::SliderFloat("Dust in the air", &dust, 0.0f, 100.0f, "%.1f")) {
++        edit.run("set_render_settings", {{"air_dust", std::clamp(dust, 0.0f, 100.0f) / 10000.0f}});
++    }
++    item_help("Shows shafts and the lamps' glow on a clear day too. 0: only fog does. 1 is a clear day.");
++    ImGui::EndDisabled();
++}
++
++} // namespace
++
++void add_light_sections(EditorState& state) {
++    const auto add = [&state](PanelSection s, void (*draw)(const render::RenderSettings&, DetailsEdit&)) {
++        s.draw = [&state, draw](DetailsEdit& edit) { draw(state.render_settings, edit); };
++        (void)state.sections.add("Lighting", std::move(s));
++    };
++    add({.title = "Bounce light", .icon = icons::sparkles, .about = "Light that comes back off walls, ground and characters and lights what is round them.",
++         .settings = {"Global illumination", "Characters in the bounce light"}, .order = 200},
++        bounce_light);
++    add({.title = "Shadows", .icon = icons::sun, .about = "The sun's shadows and how soft they are, and the darker creases where things meet.",
++         .settings = {"Sun shadows", "Shadow softness", "Contact shadows", "Ambient occlusion"}, .order = 210},
++        shadows);
++    add({.title = "Light shafts", .icon = icons::lightbulb, .about = "The sun cuts shafts through fog and dust where shadows fall, and lamps light the fog round them. Needs a weather.",
++         .settings = {"Light shafts and lamps in fog", "Shafts reach", "Dust in the air"}, .order = 220},
++        light_shafts);
++}
++
++} // namespace giant::editor
+diff --git a/editor/src/ui/light_sections.h b/editor/src/ui/light_sections.h
+new file mode 100644
+index 000000000..367133ff6
+--- /dev/null
++++ b/editor/src/ui/light_sections.h
+@@ -0,0 +1,14 @@
++// The Lighting panel's sections for how the world's light is worked out: bounce
++// light, shadows, and light shafts (panel_sections.h). The panel's own content
++// is the sun, the lamps and the sky; the Engine panel keeps what a frame spends
++// on them and what it measured.
++#pragma once
++
++namespace giant::editor {
++
++struct EditorState;
++
++// Once, where the panels are made.
++void add_light_sections(EditorState& state);
++
++} // namespace giant::editor
+diff --git a/editor/src/ui/panels.cpp b/editor/src/ui/panels.cpp
+index 8c45defbe..77804e60c 100644
+--- a/editor/src/ui/panels.cpp
++++ b/editor/src/ui/panels.cpp
+@@ -37,6 +37,7 @@
+ #include "cards.h"
+ #include "entity_kinds.h"
+ #include "icons.h"
++#include "light_sections.h"
+ #include "look.h"
+ #include "setting_tips.h"
+ 
+@@ -196,6 +197,7 @@ EditorPanels::EditorPanels(ai::CommandRegistry& commands, EditorState& state, co
+     layout.add_preset({"Debug", "The log, commands and engine numbers.", {k_outliner, k_details, k_log, k_commands, k_engine}});
+     for (Placeable& p : default_placeables()) (void)layout.add_placeable(std::move(p));
+     add_engine_sections(m_commands, m_state);
++    add_light_sections(m_state);
+     add_engine_placed_cards(m_commands, m_state);
+ 
+     // Which panels are open, the layout and the UI's size, kept in the layout's file.
+@@ -4124,20 +4126,12 @@ void EditorPanels::draw_engine(const FrameInfo& frame) {
+             run("set_render_settings", {{"far_field_distance", far_distance}});
+         }
+         ImGui::BeginDisabled(!r.gpu_culling);
+-        bool shadows = r.shadows;
+-        if (ImGui::Checkbox("Sun shadows", &shadows)) {
+-            run("set_render_settings", {{"shadows", shadows}});
+-        }
+         int pages = static_cast<int>(r.shadow_pages_per_frame);
+         if (ImGui::SliderInt("Shadow pages a frame", &pages, 1, 512, "%d", ImGuiSliderFlags_Logarithmic)) {
+             run("set_render_settings", {{"shadow_pages_per_frame", std::clamp(pages, 1, 4096)}});
+         }
+         ImGui::EndDisabled();
+         ImGui::BeginDisabled(!r.voxel_world);
+-        bool gi = r.gi;
+-        if (ImGui::Checkbox("Global illumination", &gi)) {
+-            run("set_render_settings", {{"gi", gi}});
+-        }
+         int gi_bricks = static_cast<int>(r.gi_bricks_per_frame);
+         if (ImGui::SliderInt("GI bricks a frame", &gi_bricks, 1, 4096, "%d", ImGuiSliderFlags_Logarithmic)) {
+             run("set_render_settings", {{"gi_bricks_per_frame", std::clamp(gi_bricks, 1, 4096)}});
+@@ -4164,18 +4158,6 @@ void EditorPanels::draw_engine(const FrameInfo& frame) {
+         }
+         ImGui::EndDisabled();
+         ImGui::EndDisabled();
+-        bool ao = r.ambient_occlusion;
+-        if (ImGui::Checkbox("Ambient occlusion", &ao)) {
+-            run("set_render_settings", {{"ambient_occlusion", ao}});
+-        }
+-        bool contact = r.contact_shadows;
+-        if (ImGui::Checkbox("Contact shadows", &contact)) {
+-            run("set_render_settings", {{"contact_shadows", contact}});
+-        }
+-        float softness = r.shadow_softness;
+-        if (ImGui::SliderFloat("Shadow softness", &softness, 0.0f, 4.0f, "%.2f")) {
+-            run("set_render_settings", {{"shadow_softness", std::clamp(softness, 0.0f, 4.0f)}});
+-        }
+         bool mirrors = r.planar_reflections;
+         if (ImGui::Checkbox("Mirrors", &mirrors)) {
+             run("set_render_settings", {{"planar_reflections", mirrors}});
+@@ -4250,31 +4232,6 @@ void EditorPanels::draw_engine(const FrameInfo& frame) {
+         if (ImGui::IsItemHovered()) {
+             ImGui::SetTooltip("Glass materials are seen through. Off: drawn solid.");
+         }
+-        bool air_light = r.air_light;
+-        if (ImGui::Checkbox("Light shafts and lamps in fog", &air_light)) {
+-            run("set_render_settings", {{"air_light", air_light}});
+-        }
+-        if (ImGui::IsItemHovered()) {
+-            ImGui::SetTooltip("The sun cuts shafts through fog and dust where shadows fall,\n"
+-                              "and lamps light the fog round them. Needs a weather.");
+-        }
+-        if (r.air_light) {
+-            float air_distance = r.air_light_distance;
+-            if (ImGui::SliderFloat("Shafts reach", &air_distance, 50.0f, 2000.0f, "%.0f m")) {
+-                run("set_render_settings", {{"air_light_distance", std::clamp(air_distance, 50.0f, 2000.0f)}});
+-            }
+-            if (ImGui::IsItemHovered()) {
+-                ImGui::SetTooltip("How far from the camera shafts and lamps in fog are worked out.\nShorter: finer near the camera.");
+-            }
+-            float dust = r.air_dust * 10000.0f;
+-            if (ImGui::SliderFloat("Dust in the air", &dust, 0.0f, 100.0f, "%.1f")) {
+-                run("set_render_settings", {{"air_dust", std::clamp(dust, 0.0f, 100.0f) / 10000.0f}});
+-            }
+-            if (ImGui::IsItemHovered()) {
+-                ImGui::SetTooltip("Dust shows shafts and the lamps' glow on a clear day too. 0: only fog does.\n"
+-                                  "(What it scatters in ten kilometres; 1 is a clear day.)");
+-            }
+-        }
+         bool cover = r.weather_cover;
+         if (ImGui::Checkbox("Roofs keep the weather out", &cover)) {
+             run("set_render_settings", {{"weather_cover", cover}});
+@@ -4286,15 +4243,6 @@ void EditorPanels::draw_engine(const FrameInfo& frame) {
+         if (ImGui::Checkbox("Characters shade the light round them", &characters)) {
+             run("set_render_settings", {{"character_occlusion", characters}});
+         }
+-        bool gi_characters = r.gi_characters;
+-        if (ImGui::Checkbox("Characters in the bounce light", &gi_characters)) {
+-            run("set_render_settings", {{"gi_characters", gi_characters}});
+-        }
+-        if (ImGui::IsItemHovered()) {
+-            ImGui::SetTooltip("Characters shade and tint the light bounced round them:\n"
+-                              "the ground in their shadow bounces none, a sunlit one\n"
+-                              "colours what is near. A giant dims what it stands over.");
+-        }
+         bool skin = r.subsurface_scattering;
+         if (ImGui::Checkbox("Skin light spreads under its surface", &skin)) {
+             run("set_render_settings", {{"subsurface_scattering", skin}});
+diff --git a/editor/tests/test_command_form.cpp b/editor/tests/test_command_form.cpp
+index 2399a318d..1a8e5049d 100644
+--- a/editor/tests/test_command_form.cpp
++++ b/editor/tests/test_command_form.cpp
+@@ -4,6 +4,8 @@
+ #include "../src/ui/command_form.h"
+ #include "../src/ui/command_section.h"
+ #include "../src/ui/file_menu.h"
++#include "../src/ui/light_sections.h"
++#include "../src/ui/setting_tips.h"
+ 
+ #include "giant_test.h"
+ 
+@@ -184,6 +186,18 @@ GIANT_TEST("engine sections: each settings card's command, and each test's argum
+     GIANT_CHECK(!commands.execute("show_command", {{"name", "no_such"}}, {}).ok);
+ }
+ 
++GIANT_TEST("light sections: the Lighting panel has bounce light, shadows and shafts, each setting with its tip") {
++    EditorState state;
++    add_light_sections(state);
++    const std::vector<const PanelSection*> sections = state.sections.of("Lighting");
++    GIANT_CHECK(sections.size() == 3 && sections[0]->title == "Bounce light" && sections[1]->title == "Shadows" && sections[2]->title == "Light shafts");
++    for (const PanelSection* s : sections) {
++        for (const std::string& setting : s->settings) GIANT_CHECK(!setting_tip("Lighting", setting).empty());
++    }
++    add_light_sections(state); // (twice adds nothing)
++    GIANT_CHECK(state.sections.of("Lighting").size() == 3);
++}
++
+ GIANT_TEST("file menu: work not saved is asked about before it could be lost, and what was asked for goes on after") {
+     ai::CommandRegistry commands;
+     EditorState state;
+-- 
+2.43.0
+
