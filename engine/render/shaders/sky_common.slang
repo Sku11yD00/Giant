@@ -2245,8 +2245,10 @@ void weather_surface(Sky s, float3 p, float wet_already, GroundShape shape, inou
         // hundred metres all flat ground was a third puddle, one sheet again. There it is
         // the share of the ground the level really floods, a hundredth to a sixth.)
         const float share = saturate((level + sunk - 0.13) / 0.56);
-        puddle = lerp(share * share, smoothstep(-edge, edge, depth), keep4) * smoothstep(0.985, 0.998, surface_n.y) * open;
-        const float rim = smoothstep(-0.04, 0.0, depth) * (1.0 - puddle); // (the soaked ring round it)
+        // (None on ground that is dry: far off the soft shore is wider than the level lies under a hole's floor.)
+        puddle = lerp(share * share, smoothstep(-edge, edge, depth), keep4) * smoothstep(0.985, 0.998, surface_n.y) *
+                 smoothstep(0.0, 0.05, lying.x) * open;
+        const float rim = smoothstep(-0.04, 0.0, depth) * smoothstep(0.0, 0.05, lying.x) * (1.0 - puddle); // (the soaked ring round it)
         base *= lerp(1.0, 0.75, rim);
         // Clear water over the ground: the ground under it as dark as the
         // soaked ring round it, its surface a mirror (smoothest where

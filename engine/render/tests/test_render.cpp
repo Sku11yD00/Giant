@@ -5275,6 +5275,28 @@ GIANT_TEST("render: d3d12 on a road rain gathers in its tracks, sides and holes,
     std::printf("road hole: iced %d of %d, on the road %d\n", iced, hole_pixels, elsewhere);
     GIANT_CHECK(iced > hole_pixels / 2);
     GIANT_CHECK(elsewhere < 20);
+    // From so high that a pixel is a metre across, a broad deep hole in dry ground holds none (a dusting of
+    // snow keeps the weather on): nothing there to freeze. Damp, it does.
+    {
+        const View near_view = frame.view;
+        frame.view.position.y = 137.0;
+        decals[0].size = {7.0f, 1.0f, 7.0f};
+        decals[0].depth = 0.15f;
+        const auto freezes = [&](float wet) {
+            const auto thawed = draw(wet, 0.001f, 0.0f, 0.0f, 0.0f);
+            const auto iced_over = draw(wet, 0.001f, 1.0f, 0.0f, 0.0f);
+            int most = 0;
+            for (u32 y = 0; y < k_h; ++y) {
+                for (u32 x = 0; x < k_w; ++x) most = std::max(most, std::abs(level(iced_over, x, y) - level(thawed, x, y)));
+            }
+            return most;
+        };
+        const int dry_hole = freezes(0.0f), damp_hole = freezes(0.3f);
+        std::printf("road hole from high up: ice changes it by %d when dry, %d when damp\n", dry_hole, damp_hole);
+        GIANT_CHECK(dry_hole <= 3 && damp_hole > 15);
+        decals[0].size = {2.0f, 1.0f, 2.0f};
+        frame.view = near_view;
+    }
     // A hole with steep walls, seen shallowly towards the sun, where only its far wall shows, in its own
     // shade: dark on the bare road, and buried in deep snow (it stayed a black speck there).
     const View above = frame.view;
