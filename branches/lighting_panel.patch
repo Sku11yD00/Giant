@@ -1,7 +1,7 @@
 From 87e161e924a91331e0ee09d5ead0fb26838be91c Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sun, 27 Dec 2026 01:07:26 +0000
-Subject: [PATCH] Editor: bounce light, shadows and light shafts have their
+Subject: [PATCH 1/2] Editor: bounce light, shadows and light shafts have their
  place on the Lighting panel
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
@@ -279,6 +279,90 @@ index 2399a318d..1a8e5049d 100644
  GIANT_TEST("file menu: work not saved is asked about before it could be lost, and what was asked for goes on after") {
      ai::CommandRegistry commands;
      EditorState state;
+-- 
+2.43.0
+
+
+From 9429ad5cdc4250e322253eaa59db3a256dabd214 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 27 Dec 2026 01:26:41 +0000
+Subject: [PATCH 2/2] The README and the Lighting panel's own tip name the new
+ place
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011NZ1ZENhCS3dV8akHUrBu4
+---
+ README.md                        | 8 ++++----
+ editor/src/ui/light_sections.cpp | 2 +-
+ editor/src/ui/panels.cpp         | 2 +-
+ 3 files changed, 6 insertions(+), 6 deletions(-)
+
+diff --git a/README.md b/README.md
+index 87b2262dc..75ee95828 100644
+--- a/README.md
++++ b/README.md
+@@ -103,7 +103,7 @@ Milestone **N2, voxel world and GI** (done in code; gate: a 20 km view that stay
+   screen needs are drawn, and only again when something that casts onto
+   them moves, a few dozen patches a frame at most, so a static scene costs
+   next to nothing. Far voxels are shadowed too, and the small far things
+-  they stand in for (trees past 3 km) shade the ground there, coarsely. "Sun shadows" in the Engine
++  they stand in for (trees past 3 km) shade the ground there, coarsely. "Sun shadows" in the Lighting
+   panel (or `set_render_settings` `shadows`) turns them off;
+   `last_frame.shadows` shows the work.
+ - Part 5a (done): global illumination. Sunlight bounces off the scene and
+@@ -111,7 +111,7 @@ Milestone **N2, voxel world and GI** (done in code; gate: a 20 km view that stay
+   walls, in alleys), from the lit voxel world: each voxel works out the
+   light reaching it a few hundred bricks a frame, and each pixel looks it
+   up, so there is no noise and nothing smeared over frames. The "Lighting
+-  only" view shows the light alone. "Global illumination" in the Engine
++  only" view shows the light alone. "Global illumination" in the Lighting
+   panel (or `set_render_settings` `gi`) turns it off; `last_frame.gi` shows
+   the work.
+ - Part 5b (done): reflections. Glossy surfaces (wet streets, metal, glass,
+@@ -147,7 +147,7 @@ Milestone **N2, voxel world and GI** (done in code; gate: a 20 km view that stay
+   is near in its colour. Sized for giants too: a giant's limbs count on
+   the coarse, far parts of the lit world, and the light near bodies
+   that move is worked out again ahead of the rest ("Characters in the
+-  bounce light" in the Engine panel; `set_render_settings`
++  bounce light" in the Lighting panel; `set_render_settings`
+   `gi_characters`).
+ - FBX characters (done): an `.fbx` imports as a `.glb` does: meshes in
+   metres whatever the file's units, the skeleton, every animation, face
+@@ -179,7 +179,7 @@ Milestone **N2, voxel world and GI** (done in code; gate: a 20 km view that stay
+   lamps light the fog round them, with their shadows. Worked out in a
+   coarse grid over the view every frame, with nothing blended over
+   frames, so nothing smears ("Light shafts and lamps in fog", "Shafts
+-  reach" and "Dust in the air" in the Engine panel, or
++  reach" and "Dust in the air" in the Lighting panel, or
+   `set_render_settings` `air_light`, `air_light_distance`, `air_dust`).
+ - Part 6: the N2 gate. The N1 town and forest in a 40 km landscape with wet
+   streets, a still lake, hills out to 19 km and villages and woods 4 to 18
+diff --git a/editor/src/ui/light_sections.cpp b/editor/src/ui/light_sections.cpp
+index 3ca886f57..c41aa30b1 100644
+--- a/editor/src/ui/light_sections.cpp
++++ b/editor/src/ui/light_sections.cpp
+@@ -30,7 +30,7 @@ void bounce_light(const render::RenderSettings& r, DetailsEdit& edit) {
+     check(edit, "Characters in the bounce light", "gi_characters", r.gi_characters);
+     ImGui::EndDisabled();
+     ImGui::EndDisabled();
+-    if (!r.voxel_world) ImGui::TextDisabled("Needs the voxel world (Engine panel).");
++    if (!r.voxel_world) hint("Needs the voxel world (Engine panel).");
+ }
+ 
+ void shadows(const render::RenderSettings& r, DetailsEdit& edit) {
+diff --git a/editor/src/ui/panels.cpp b/editor/src/ui/panels.cpp
+index 77804e60c..ca8d6d748 100644
+--- a/editor/src/ui/panels.cpp
++++ b/editor/src/ui/panels.cpp
+@@ -151,7 +151,7 @@ EditorPanels::EditorPanels(ai::CommandRegistry& commands, EditorState& state, co
+     };
+     add(k_outliner, "Scene", DockSlot::left, "Everything in the scene: pick one to edit it.", [this] { draw_outliner(); });
+     add(k_details, "Scene", DockSlot::right, "The picked thing's settings.", [this] { draw_properties(); });
+-    add(k_lighting, "World", DockSlot::left_bottom, "Sun, sky, weather and the time of day.", [this] {
++    add(k_lighting, "World", DockSlot::left_bottom, "Sun, sky, weather and the time of day, bounce light, shadows and light shafts.", [this] {
+         draw_lighting();
+         draw_weather();
+         draw_clock();
 -- 
 2.43.0
 
