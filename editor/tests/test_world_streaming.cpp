@@ -1,6 +1,8 @@
 // Worlds streamed by cell: cells load around the camera, far ones unload,
 // and edits are never lost by streaming.
 #include "../src/road_edit.h"
+#include "../src/road_kinds.h"
+#include "../src/ui/placed_view.h"
 #include "../src/editor_commands.h"
 #include "../src/live_cells.h"
 #include "../src/mesh_library.h"
@@ -436,6 +438,43 @@ GIANT_TEST("world streaming: a world keeps its ground recipe; ground a step reac
     GIANT_CHECK(r.ok && r.value.value("dropped", "") == "set_ground_recipe" && !wait.waiting() && w.streaming.brought().empty());
     let(60);
     GIANT_CHECK(state.scene.recipe == as_was);
+    // Something made meanwhile is undone before it: what waits stays, and goes at the next undo.
+    GIANT_CHECK(wait.run(state, commands, "set_ground_recipe", {{"steps", with_road}}).ok && wait.waiting());
+    GIANT_CHECK(wait.run(state, commands, "create_entity", {{"name", "after it"}, {"position", {5, 0, 5}}}).ok);
+    const usize entities = state.scene.entities().size();
+    GIANT_CHECK(wait.run(state, commands, "undo", {}).ok && wait.waiting() && state.scene.entities().size() == entities - 1);
+    GIANT_CHECK(wait.run(state, commands, "undo", {}).value.value("dropped", "") == "set_ground_recipe" && !wait.waiting());
+    // A copy that waits is picked once it is made, unless something else was picked meanwhile.
+    add_road_kinds(state, commands);
+    register_placed_commands(commands, state);
+    {
+        PlacedView view(commands, state);
+        // (Its road ends just short of the far tile, the copy beside it reaches it.)
+        ai::Json near_it = ai::Json::parse(world::save_ground_recipe(state.scene.recipe));
+        near_it.push_back({{"kind", "path"}, {"name", "short of it"}, {"surface", "road"}, {"falloff", 2}, {"path", {{{"x", 1268}, {"z", 0}, {"width", 6}}, {{"x", 1268}, {"z", 60}, {"width", 6}}}}});
+        GIANT_CHECK(commands.execute("set_ground_recipe", {{"steps", near_it}}).ok);
+        for (const bool look_away : {false, true}) {
+            GIANT_CHECK(commands.execute("save_world").ok);
+            frames(50);
+            GIANT_CHECK(state.scene.terrain.find({20, 0}) == nullptr);
+            const PlacedPick first{"road", "short of it", std::nullopt};
+            state.placed_pick = first;
+            view.copy_picked();
+            view.begin_frame();
+            GIANT_CHECK(wait.waiting() && state.placed_pick == first);
+            if (look_away) state.placed_pick.reset();
+            let(80);
+            GIANT_CHECK(!wait.waiting() && state.scene.recipe.steps.size() == were + 2);
+            view.begin_frame();
+            GIANT_CHECK(look_away ? !state.placed_pick : state.placed_pick && state.placed_pick->name == state.scene.recipe.steps.back().name && !(state.placed_pick == first));
+            GIANT_CHECK(wait.run(state, commands, "undo", {}).ok);
+            view.begin_frame();
+            GIANT_CHECK(!state.placed_pick);
+        }
+        GIANT_CHECK(wait.run(state, commands, "undo", {}).ok && state.scene.recipe.steps.size() == were);
+        GIANT_CHECK(commands.execute("save_world").ok);
+        frames(50);
+    }
     // A drag keeps its last value only.
     for (const double z : {8.0, 12.0, 16.0}) {
         with_road.back()["path"][1]["z"] = z;
@@ -1935,4 +1974,24 @@ GIANT_TEST("world streaming: a cell holding something grown since loads, and sta
     // View state: saving writes none of it.
     GIANT_CHECK(w.streaming.save(w.scene, {}).error.empty());
     GIANT_CHECK(w.streaming.index().seen_far.empty() && !index_mentions(w.folder, "seen_far") && w.streaming.seen_far({78, 0}) == 0.0f);
+}
+
+GIANT_TEST("world streaming: a scene that replaced a world becomes one of its own; a folder that will not do leaves the first open") {
+    World w;
+    if (w.renderer == nullptr) return;
+    ai::CommandRegistry commands;
+    EditorState state;
+    state.world = &w.streaming;
+    register_scene_commands(commands, state);
+    const std::string first = w.folder.generic_string(), second = first + "_second";
+    std::filesystem::remove_all(second);
+    GIANT_CHECK(commands.execute("create_entity", {{"shape", "cube"}}).ok && commands.execute("save_world", {{"folder", first}}).ok);
+    GIANT_CHECK(commands.execute("new_scene").ok && !w.streaming.active(state.scene_generation));
+    GIANT_CHECK(!commands.execute("save_world", {{"folder", second}}).ok); // (one is open)
+    GIANT_CHECK(!commands.execute("save_world", {{"folder", first}, {"replace_open", true}}).ok); // (holds a world)
+    GIANT_CHECK(w.streaming.is_open() && commands.undo() && w.streaming.active(state.scene_generation)); // (still there to go back to)
+    GIANT_CHECK(commands.redo() && commands.execute("save_world", {{"folder", second}, {"replace_open", true}}).ok);
+    GIANT_CHECK(w.streaming.active(state.scene_generation) && std::filesystem::exists(std::filesystem::path(second) / "world.json"));
+    w.streaming.close();
+    std::filesystem::remove_all(second);
 }

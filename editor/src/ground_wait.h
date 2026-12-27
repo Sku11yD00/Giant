@@ -6,7 +6,7 @@
 //
 // One edit waits at a time (with what goes with it: `after`). Another edit of the ground meanwhile is refused with the
 // reason: it would be made on what is shown, which is not what it would be given to (a point's
-// place in its line, a road's name). Undo takes the waiting one back. It is dropped, with a line in the log, once
+// place in its line, a road's name). Undo takes the waiting one back, after what was done since. It is dropped, with a line in the log, once
 // the scene or its ground recipe is no longer what it was made on (another scene, an edit from elsewhere).
 #pragma once
 
@@ -50,6 +50,7 @@ private:
     void check(EditorState& state);
 
     std::vector<Edit> m_edits; // the one waiting, then what goes with it
+    u64 m_undo_step = 0;       // the last one when the first began to wait: a later one is undone before it
     u64 m_scene = 0;           // the scene and recipe they were made on
     world::GroundRecipe m_on;
     u32 m_frames = 0; // since the first was last given

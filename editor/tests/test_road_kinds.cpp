@@ -6,6 +6,7 @@
 #include "../src/road_kinds.h"
 #include "../src/road_props.h"
 #include "../src/ui/cards.h"
+#include "../src/ui/placed_view.h"
 #include "../src/viewport_pick.h"
 
 #include "giant_test.h"
@@ -156,6 +157,79 @@ GIANT_TEST("road kinds: a roadside prop picked by a click stays the one held whi
     GIANT_CHECK(f.run("set_path", {{"name", "High Street"}, {"new_name", "Low Street"}}).ok && !PlacedThings::index_of(prop, name));
     GIANT_CHECK(PlacedThings::index_of(prop, road_prop_name("Low Street", pole.rule, pole.slot)));
     GIANT_CHECK(f.run("remove_path", {{"name", "Low Street"}}).ok && prop.row(0).name.empty() && prop.shape(0).form == PlacedShape::Form::none);
+}
+
+GIANT_TEST("road kinds: a picked point or prop that is another one now is let go, and a refused delete leaves the road") {
+    Fixture f;
+    register_placed_commands(f.commands, f.state);
+    f.lay();
+    PlacedView view(f.commands, f.state);
+    const PlacedKind& road = f.kind("road");
+    const auto pick = [&](const char* kind, const std::string& name, std::optional<usize> part) {
+        Json args = {{"kind", kind}, {"name", name}};
+        if (part) args["part"] = *part;
+        GIANT_CHECK(f.run("select_placed", args).ok);
+        view.begin_frame();
+        GIANT_CHECK(f.state.placed_pick && f.state.placed_pick->part == part);
+    };
+    // Its points moved: the same one. One more or fewer, by an undo or from elsewhere: which one it is is not known.
+    GIANT_CHECK(f.run(road.insert_part(1, 0, {100.0, 5.0, 190.0})).ok);
+    pick("road", "Road 1", 2);
+    GIANT_CHECK(f.run(road.move_part(1, 2, {210.0, 5.0, 205.0})).ok);
+    view.begin_frame();
+    GIANT_CHECK(f.state.placed_pick->part == usize{2});
+    GIANT_CHECK(f.run("undo").ok && f.run("undo").ok);
+    view.begin_frame();
+    GIANT_CHECK(f.state.placed_pick && f.state.placed_pick->name == "Road 1" && !f.state.placed_pick->part);
+    // Delete takes the point; the last two stay, and so does the pick on one: the next Delete is not the whole road's.
+    pick("road", "Road 1", 1);
+    view.delete_picked();
+    GIANT_CHECK(road.parts(1).size() == 2 && f.state.placed_pick && !f.state.placed_pick->part);
+    pick("road", "Road 1", 1);
+    for (int i = 0; i < 3; ++i) {
+        view.delete_picked();
+        view.begin_frame();
+    }
+    GIANT_CHECK(road.count() == 3 && road.parts(1).size() == 2 && f.state.placed_pick->part == usize{1});
+    // A prop: its road's far end moved a little, still that one; its start moved along, the slot stands elsewhere.
+    f.stand();
+    const RoadProp pole = f.props.of_step(1)[3];
+    const std::string name = road_prop_name("High Street", pole.rule, pole.slot);
+    pick("roadside_prop", name, std::nullopt);
+    GIANT_CHECK(f.run("change_path_point", {{"name", "High Street"}, {"point", 2}, {"x", 480}, {"z", 61}}).ok);
+    view.begin_frame();
+    GIANT_CHECK(f.state.placed_pick && f.state.placed_pick->name == name);
+    GIANT_CHECK(f.run("change_path_point", {{"name", "High Street"}, {"point", 0}, {"x", 27}, {"z", 60}}).ok);
+    view.begin_frame();
+    GIANT_CHECK(!f.state.placed_pick);
+    pick("roadside_prop", name, std::nullopt); // (picked by hand it is that one again, where it stands now)
+    // With the recipe full nothing is copied, and nothing is taken away.
+    Json steps = Json::array({kept(0), kept(1)});
+    while (steps.size() < world::k_max_recipe_steps) steps.push_back({{"kind", "raise"}, {"amount", 0.0}, {"enabled", false}});
+    GIANT_CHECK(f.run("set_ground_recipe", {{"steps", steps}}).ok && !PlacedThings::copy_of(road, 0, {2.0, 0.0, 0.0}));
+}
+
+GIANT_TEST("road kinds stress: 400 roads of 100 points each are picked by a click, and only those near it are worked out") {
+    Fixture f;
+    Json steps = Json::array();
+    for (int k = 0; k < 400; ++k) {
+        Json path = Json::array();
+        for (int i = 0; i < 100; ++i) path.push_back({{"x", 4.0 + 25.0 * (k % 20) + 0.15 * i}, {"z", 10.0 + 25.0 * (k / 20) + 2.0 * std::sin(i * 0.1 + k)}, {"width", 2}});
+        steps.push_back({{"kind", "path"}, {"surface", "road"}, {"path", path}});
+    }
+    GIANT_CHECK(f.run("set_ground_recipe", {{"steps", steps}}).ok);
+    const auto click = [&](int k, double aside) {
+        return hit_placed(f.state.placed, down_at(4.0 + 25.0 * (k % 20) + 7.5, 10.0 + 25.0 * (k / 20) + 2.0 * std::sin(5.0 + k) + aside), 1000.0);
+    };
+    const auto start = std::chrono::steady_clock::now();
+    GIANT_CHECK(click(210, 0.0).has_value());
+    log_info("test", "the first click among 400 roads of 100 points: " +
+                         std::to_string(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count()) + " ms");
+    for (int k = 0; k < 400; k += 7) {
+        const std::optional<PlacedClick> hit = click(k, 0.3);
+        GIANT_CHECK(hit && hit->pick.name == "Road " + std::to_string(k + 1));
+        GIANT_CHECK(!click(k, 9.0));
+    }
 }
 
 GIANT_TEST("road kinds: every card of a road, a trail and a prop draws, and asks for nothing untouched") {

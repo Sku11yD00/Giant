@@ -74,6 +74,22 @@ std::optional<world::RoadPropPlace> rule_place(const world::Scene& scene, usize 
     return find([&](double x, double z, double at) { return roads.taken(step.path, x, z, at); });
 }
 
+// Whether a path through `points` may pass (x, z): each piece of its spline lies within the box of the four points
+// it is made from, let out by that box's own size (more than it ever bends past them).
+bool may_pass(const std::vector<world::RecipePathPoint>& points, double x, double z, double margin) {
+    for (usize i = 0; i + 1 < points.size(); ++i) {
+        double x0 = 1e300, z0 = 1e300, x1 = -1e300, z1 = -1e300, half = 0.0;
+        for (usize j = i > 0 ? i - 1 : 0; j < points.size() && j <= i + 2; ++j) {
+            const world::RecipePathPoint& p = points[j];
+            x0 = std::min(x0, p.x), x1 = std::max(x1, p.x), z0 = std::min(z0, p.z), z1 = std::max(z1, p.z);
+            half = std::max(half, 0.5 * static_cast<double>(p.width));
+        }
+        const double out = std::max(x1 - x0, z1 - z0) + half + margin;
+        if (x >= x0 - out && x <= x1 + out && z >= z0 - out && z <= z1 + out) return true;
+    }
+    return false;
+}
+
 // `base` with " n" after it, cut to fit a name.
 std::string numbered(std::string base, u32 n) {
     const std::string tail = " " + std::to_string(n);
@@ -221,8 +237,12 @@ std::vector<world::RoadPropChange> carry_prop_changes(const world::RecipeStep& w
 
 std::optional<PathHit> PathPicker::pick(const world::Scene& scene, const Ray& ray, double max_distance, double margin) {
     const std::vector<world::RecipeStep>& steps = scene.recipe.steps;
+    if (std::none_of(steps.begin(), steps.end(), [](const world::RecipeStep& s) { return s.kind == world::RecipeStepKind::path && s.enabled; })) {
+        return std::nullopt;
+    }
+    const std::optional<DVec3> ground = terrain_ray_hit(scene.terrain, ray.origin, ray.direction, max_distance);
+    if (!ground) return std::nullopt;
     m_lines.resize(steps.size());
-    bool any = false;
     for (usize k = 0; k < steps.size(); ++k) {
         const world::RecipeStep& s = steps[k];
         Line& line = m_lines[k];
@@ -230,8 +250,12 @@ std::optional<PathHit> PathPicker::pick(const world::Scene& scene, const Ray& ra
             line = {};
             continue;
         }
-        any = true;
         if (line.points == s.path) continue;
+        // (Its line worked out only for a road that comes near: hundreds of them at once were a hitch.)
+        if (!may_pass(s.path, ground->x, ground->z, margin)) {
+            line = {};
+            continue;
+        }
         line.points = s.path;
         line.samples = world::recipe_path_spline(s.path);
         line.runs.clear();
@@ -245,9 +269,6 @@ std::optional<PathHit> PathPicker::pick(const world::Scene& scene, const Ray& ra
             line.runs.push_back(box);
         }
     }
-    if (!any) return std::nullopt;
-    const std::optional<DVec3> ground = terrain_ray_hit(scene.terrain, ray.origin, ray.direction, max_distance);
-    if (!ground) return std::nullopt;
     std::optional<PathHit> best;
     double best_share = 0.0;
     for (usize k = 0; k < m_lines.size(); ++k) {

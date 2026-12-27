@@ -298,7 +298,7 @@ std::optional<float> hit_entity(const world::Scene& scene, const world::Entity& 
 } // namespace
 
 struct KitPicker::Known {
-    std::unordered_map<std::string_view, KitInfo> kits;
+    Looked looked;
 };
 
 KitPicker::KitPicker(const world::Scene& scene, const MeshLibrary* meshes)
@@ -311,7 +311,7 @@ std::optional<double> KitPicker::hit(const std::string& kit, const world::Transf
     if (m_scene.find_kit(kit) == nullptr) return std::nullopt;
     m_stand.kit = kit;
     m_stand.transform = at;
-    const std::optional<float> h = hit_entity(m_scene, m_stand, m_meshes, ray, limit, m_known->kits);
+    const std::optional<float> h = hit_entity(m_scene, m_stand, m_meshes, ray, limit, m_known->looked);
     return h ? std::optional<double>(static_cast<double>(*h)) : std::nullopt;
 }
 

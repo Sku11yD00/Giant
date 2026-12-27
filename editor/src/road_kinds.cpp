@@ -13,6 +13,8 @@
 #include <imgui.h>
 
 #include <algorithm>
+#include <array>
+#include <chrono>
 #include <cmath>
 #include <memory>
 #include <utility>
@@ -64,6 +66,10 @@ public:
         u32 step = 0, rule = 0, slot = 0;
         std::string name;
         world::RoadPropPlace stands;
+        // What it was found from.
+        std::vector<world::RecipePathPoint> path;
+        std::vector<world::RoadPropRule> rules;
+        std::vector<world::RoadPropChange> changes;
     };
     // The held one as it is now: found again by its name when anything changed.
     const std::optional<Prop>& prop() {
@@ -73,7 +79,27 @@ public:
     // Finds it as it stands now (its road may have moved, or it may be gone) and holds it.
     std::optional<usize> find_prop(std::string_view name) {
         const Key now = key();
-        if (m_prop && m_prop->name == name && m_prop_key == now) return 0;
+        const bool held = m_prop && m_prop->name == name;
+        if (held && m_prop_key == now) return 0;
+        const std::optional<PlacedPick>& pick = m_state.placed_pick;
+        const bool picked = pick && pick->kind == "roadside_prop" && pick->name == name;
+        if (!picked || m_lost != name) m_lost.clear();
+        if (!m_lost.empty()) return std::nullopt; // (until the pick is let go, the next frame)
+        std::optional<Prop> was;
+        if (held) {
+            const std::vector<world::RecipeStep>& steps = m_state.scene.recipe.steps;
+            const std::optional<RoadPropName> of = read_road_prop_name(name);
+            const std::optional<usize> its = of ? index_of_name(of->road) : std::nullopt;
+            const bool same_line = its && steps[m_paths[*its]].path == m_prop->path && steps[m_paths[*its]].props == m_prop->rules;
+            // (Something else changed, the roads and ground streaming in round it among them: looked at again now and
+            // then, not each frame, for its place is worked out from its whole road.)
+            const auto clock = std::chrono::steady_clock::now();
+            if (same_line && steps[m_paths[*its]].prop_changes == m_prop->changes && clock - m_prop_looked < std::chrono::milliseconds(250)) {
+                m_prop->step = m_paths[*its];
+                return 0;
+            }
+            if (!same_line) was = m_prop;
+        }
         m_prop.reset();
         const std::optional<RoadPropName> named = read_road_prop_name(name);
         const std::optional<usize> road = named ? index_of_name(named->road) : std::nullopt;
@@ -81,8 +107,16 @@ public:
         const u32 step = m_paths[*road];
         const std::optional<world::RoadPropPlace> stands = road_prop_stands(m_state.scene, step, named->rule, named->slot);
         if (!stands) return std::nullopt;
-        m_prop = Prop{step, named->rule, named->slot, std::string(name), *stands};
+        // Slots count along the line: its road or rule changed, the slot may be another prop's now. Not where it
+        // stood, the pick lets go of it.
+        if (was && picked && std::hypot(stands->x - was->stands.x, stands->z - was->stands.z) > 1.0) {
+            m_lost = name;
+            return std::nullopt;
+        }
+        const world::RecipeStep& of = m_state.scene.recipe.steps[step];
+        m_prop = Prop{step, named->rule, named->slot, std::string(name), *stands, of.path, of.props, of.prop_changes};
         m_prop_key = now;
+        m_prop_looked = std::chrono::steady_clock::now();
         return 0;
     }
     const world::RoadPropChange* change() {
@@ -96,7 +130,7 @@ public:
         look();
         return road_prop_name(step < m_names.size() ? m_names[step] : m_none, rule, slot);
     }
-    u64 changes() const { return m_commands.changes(); }
+    bool full() const { return m_state.scene.recipe.steps.size() >= world::k_max_recipe_steps; }
 
 private:
     // What the list is made from: commands are what change a recipe, or another scene; props also wait for ground.
@@ -130,6 +164,8 @@ private:
     std::string m_none;
     std::optional<Prop> m_prop;
     Key m_prop_key;
+    std::chrono::steady_clock::time_point m_prop_looked{};
+    std::string m_lost; // the picked prop's name, when what it names is another now
 };
 
 std::vector<DVec3> line_of(const RoadList& list, const std::vector<world::RecipePathPoint>& path) {
@@ -215,22 +251,35 @@ void add_path_kind(EditorState& state, const std::shared_ptr<RoadList>& list, wo
     k.index_by_name = [list](std::string_view name) { return list->index_of_name(name); };
     k.fields = [](usize) { return Json::object(); }; // (its cards read the step)
     k.hidden = {"enabled", "surface", "path", "amount", "falloff", "layer", "edge", "dip", "wear", "wear_pictures", "props", "prop_changes", "road", "step"};
-    // (Asked for every frame of the picked one: kept while its line is.)
+    // (Asked for every frame of the picked one and the one pointed at: kept while the path is. Its heights, some
+    // 260 of them, are read each time: ground is dented and streams in at any moment.)
     struct Outline {
         std::vector<world::RecipePathPoint> path;
         std::vector<DVec3> line;
-        std::pair<u64, u64> made;
+        u64 asked = 0;
     };
-    k.shape = [list, kept = std::make_shared<Outline>()](usize i) {
+    struct Outlines {
+        std::array<Outline, 2> of;
+        u64 asked = 0;
+    };
+    const auto line_kept = [list, kept = std::make_shared<Outlines>()](const world::RecipeStep* s) -> std::vector<DVec3>& {
+        Outline* at = kept->of[0].path == s->path ? &kept->of[0] : &kept->of[1];
+        if (at->path != s->path) {
+            at = kept->of[0].asked < kept->of[1].asked ? &kept->of[0] : &kept->of[1];
+            *at = {s->path, line_of(*list, s->path), 0};
+        }
+        at->asked = ++kept->asked;
+        return at->line;
+    };
+    k.shape = [list, line_kept](usize i) {
         const world::RecipeStep* s = list->step(i);
         if (s == nullptr) return PlacedShape{};
-        // (An undo puts tiles back without a new version: that is a change of its own.)
-        const std::pair made{world::Terrain::latest_version(), list->changes()};
-        if (kept->path != s->path || kept->made != made) *kept = {s->path, line_of(*list, s->path), made};
-        return PlacedShape::line(kept->line);
+        std::vector<DVec3>& line = line_kept(s);
+        for (DVec3& p : line) p = list->on_ground(p.x, p.z);
+        return PlacedShape::line(line);
     };
     k.hit = [list, &state](const Ray& ray, double max_distance) -> std::optional<PlacedHit> {
-        const std::optional<PathHit> hit = list->picker.pick(state.scene, ray, max_distance);
+        const std::optional<PathHit> hit = list->picker.pick(state.scene, ray, std::min(max_distance, 20000.0)); // (a click on the sky)
         if (!hit) return std::nullopt;
         const std::optional<usize> i = list->index_of_step(hit->step);
         return i ? std::optional<PlacedHit>(PlacedHit{*i, std::nullopt, hit->distance}) : std::nullopt;
@@ -243,7 +292,7 @@ void add_path_kind(EditorState& state, const std::shared_ptr<RoadList>& list, wo
         return out;
     };
     k.on_release = true;
-    k.moving = [list](usize i, std::optional<usize> part, const DVec3& to) {
+    k.moving = [list, line_kept](usize i, std::optional<usize> part, const DVec3& to) {
         const world::RecipeStep* s = list->step(i);
         if (s == nullptr) return PlacedShape{};
         std::vector<world::RecipePathPoint> path = s->path;
@@ -251,13 +300,16 @@ void add_path_kind(EditorState& state, const std::shared_ptr<RoadList>& list, wo
             if (*part < path.size()) {
                 path[*part].x = to.x;
                 path[*part].z = to.z;
+                // (Only the stretch round it bends with it: a long road's whole line is not worked out each frame.)
+                constexpr usize k_round = 4;
+                if (*part + k_round + 1 < path.size()) path.resize(*part + k_round + 1);
+                if (*part > k_round) path.erase(path.begin(), path.begin() + static_cast<std::ptrdiff_t>(*part - k_round));
             }
         } else {
             const DVec3 from = middle_of(*list, *s);
-            for (world::RecipePathPoint& p : path) {
-                p.x += to.x - from.x;
-                p.z += to.z - from.z;
-            }
+            std::vector<DVec3> line = line_kept(s);
+            for (DVec3& p : line) p = list->on_ground(p.x + to.x - from.x, p.z + to.z - from.z);
+            return PlacedShape::line(std::move(line));
         }
         return PlacedShape::line(line_of(*list, path));
     };
@@ -277,7 +329,7 @@ void add_path_kind(EditorState& state, const std::shared_ptr<RoadList>& list, wo
     // (Beside it, clear of it: laid 2 m along it would be the same road.)
     k.copy = [list](usize i, const DVec3& by) -> std::optional<PlacedCommand> {
         const world::RecipeStep* s = list->step(i);
-        if (s == nullptr) return std::nullopt;
+        if (s == nullptr || list->full()) return std::nullopt;
         double widest = 0.0;
         for (const world::RecipePathPoint& p : s->path) widest = std::max(widest, static_cast<double>(p.width));
         const bool east = !s->path.empty() && std::fabs(s->path.back().x - s->path.front().x) > std::fabs(s->path.back().z - s->path.front().z);

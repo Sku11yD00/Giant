@@ -119,11 +119,11 @@ void RoadCards::road(const Item& item, DetailsEdit& edit) {
         edit.set("path", std::move(path));
     }
     if (Cards::reset_dot(std::fabs(s.amount - 0.1f) > 1e-6f, "Steepest")) edit.set("amount", nullptr);
-    if (const auto g = held("Steepest (%)", s.amount * 100.0f, 0.1f, 1.0f, 100.0f, "%.0f",
+    if (const auto g = held("Steepest (%)", s.amount * 100.0f, 0.1f, 1.0f, 100.0f, "%.1f",
                             "How steeply it may climb. On steeper land it cuts into the hill or is built up over the dip.")) {
         edit.set("amount", *g / 100.0f);
     }
-    if (const auto f = held("Blend into land (m)", s.falloff, 0.05f, 0.0f, 64.0f, "%.1f",
+    if (const auto f = held("Blend into land (m)", s.falloff, 0.05f, 0.0f, 256.0f, "%.1f",
                             "How far past its sides the ground slopes back to the land around it.")) {
         edit.set("falloff", *f);
     }
@@ -143,7 +143,7 @@ void RoadCards::look(const Item& item, DetailsEdit& edit) {
     if (Cards::reset_dot(s.layer != 0, "Ground under it")) edit.set("layer", nullptr);
     if (ImGui::Combo("Ground under it", &layer, "As it is\0Layer 1\0Layer 2\0Layer 3\0Layer 4\0Layer 5\0Layer 6\0Layer 7\0")) edit.set("layer", layer);
     item_help("The terrain layer painted along it, such as gravel or dirt (Terrain panel, Layers).");
-    if (const auto v = slider("Paint fades over (m)", s.edge, usual.edge, 0.0f, 8.0f, "%.2f", "How far past its sides that paint fades out.")) {
+    if (const auto v = slider("Paint fades over (m)", s.edge, usual.edge, 0.0f, world::k_max_path_edge, "%.2f", "How far past its sides that paint fades out.")) {
         edit.set("edge", *v);
     }
     if (s.surface != world::PathSurface::road) return;
@@ -159,7 +159,9 @@ void RoadCards::look(const Item& item, DetailsEdit& edit) {
         edit.set("road", {{"soft_edge", *v}});
     }
     if (!ImGui::TreeNode("Pictures")) return;
-    if (const auto v = slider("Picture size (m)", s.road_tiling, usual.road_tiling, 0.5f, 16.0f, "%.2f", "How many metres of road one picture covers.")) {
+    if (Cards::reset_dot(s.road_tiling != usual.road_tiling, "Picture size")) edit.set("road", {{"tiling", nullptr}});
+    if (const auto v = held("Picture size (m)", s.road_tiling, 0.02f, world::k_min_road_tiling, world::k_max_road_tiling, "%.2f",
+                            "How many metres of road one picture covers.")) {
         edit.set("road", {{"tiling", *v}});
     }
     const auto map = [&](const char* label, const char* key, const std::string& now, const char* about) {

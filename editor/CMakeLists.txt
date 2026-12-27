@@ -93,6 +93,10 @@ add_executable(giant_editor
   src/asset_files.cpp
   src/asset_notes.cpp
   src/details_cards.cpp
+  src/panel_sections.cpp
+  src/placed_things.cpp
+  src/placed_kinds.cpp
+  src/placed_commands.cpp
   src/asset_thumbnails.cpp
   src/viewport_pick.cpp
   src/nav_link_view.cpp
@@ -129,7 +133,7 @@ add_executable(giant_editor
     src/road_dress.cpp
     src/road_bake.cpp
     src/road_edit.cpp
-    src/ground_wait.cpp src/placed_things.cpp src/road_kinds.cpp
+    src/ground_wait.cpp src/road_kinds.cpp
   src/scatter_graph_edit.cpp
   src/scatter_preview.cpp
   src/far_ground.cpp
@@ -199,7 +203,12 @@ add_executable(giant_editor
   src/ui/look.cpp
   src/ui/bars.cpp
   src/ui/setting_filter.cpp
+  src/ui/setting_tips.cpp
   src/ui/cards.cpp
+  src/ui/command_form.cpp
+  src/ui/file_menu.cpp
+  src/ui/engine_sections.cpp
+  src/ui/placed_view.cpp
   src/ui/dock_layout.cpp
   src/ui/entity_kinds.cpp
 )
@@ -408,12 +417,16 @@ if(GIANT_BUILD_TESTS)
     tests/test_start_screen.cpp
     tests/test_bars.cpp
     tests/test_cards.cpp
+    tests/test_placed_things.cpp
+    tests/test_command_form.cpp
+    tests/test_setting_tips.cpp
+    tests/test_file_menu.cpp
     tests/test_dock_layout.cpp
     tests/test_entity_kinds.cpp
     tests/test_soundscape.cpp tests/test_look_zones.cpp tests/test_weather_zones.cpp
                  src/scene_commands.cpp src/terrain_commands.cpp src/terrain_meshes.cpp src/ground_relief.cpp src/ground_scan.cpp src/far_ground.cpp src/terrain_brush_tool.cpp src/viewport_camera.cpp
                  src/scatter_brush_tool.cpp src/path_draw_tool.cpp src/road_meshes.cpp src/road_scars.cpp
-    src/road_wear.cpp src/road_props.cpp src/road_dress.cpp src/road_bake.cpp src/road_edit.cpp src/ground_wait.cpp src/placed_things.cpp src/road_kinds.cpp src/scatter_graph_edit.cpp src/scatter_preview.cpp
+    src/road_wear.cpp src/road_props.cpp src/road_dress.cpp src/road_bake.cpp src/road_edit.cpp src/ground_wait.cpp src/road_kinds.cpp src/scatter_graph_edit.cpp src/scatter_preview.cpp
                  src/scatter_placer.cpp
   src/scatter_world.cpp src/foliage_mask_sync.cpp src/far_scatter.cpp src/scatter_commands.cpp src/scatter_biomes.cpp src/weather_state.cpp src/weather_commands.cpp src/weather_zone_commands.cpp src/clock_state.cpp src/clock_commands.cpp src/water_commands.cpp src/people_commands.cpp src/people_state.cpp src/people_figures.cpp src/people_routines.cpp src/people_senses.cpp src/people_list.cpp src/people_travel.cpp src/route_commands.cpp src/effects_commands.cpp src/prefab_commands.cpp src/effects_state.cpp src/particle_world.cpp src/cutscene_commands.cpp src/cutscene_state.cpp src/cutscene_export.cpp src/cutscene_export_commands.cpp src/timeline_rows.cpp src/event_effects.cpp src/break_effects.cpp src/explosives.cpp src/smoke_state.cpp src/fire_state.cpp src/weather_effects.cpp src/water_falls.cpp src/water_surf.cpp src/water_shore.cpp src/water_rocks.cpp src/water_meshes.cpp src/water_wake.cpp src/river_below.cpp src/lakes_filling.cpp src/physics_state.cpp src/damage_marks.cpp src/destruction_quality.cpp src/wet_things.cpp src/physics_commands.cpp src/play_state.cpp
                  src/mesh_library.cpp src/cluster_cache.cpp src/cc_character.cpp src/face_wrinkles.cpp src/texture_library.cpp src/scene_render.cpp src/world_streaming.cpp src/live_cells.cpp src/frame_times.cpp
@@ -423,10 +436,11 @@ if(GIANT_BUILD_TESTS)
                  src/live_snapshot.cpp src/snapshot_commands.cpp
                  src/sound_commands.cpp
                  src/ui/dock_layout.cpp
+                 src/panel_sections.cpp src/placed_things.cpp src/placed_kinds.cpp src/placed_commands.cpp src/ui/placed_view.cpp src/ui/command_form.cpp src/ui/file_menu.cpp src/ui/engine_sections.cpp src/editor_commands.cpp
                  src/look_zone_commands.cpp
-                 src/profiler.cpp src/profiler_commands.cpp src/ui/theme.cpp src/ui/bars.cpp src/ui/setting_filter.cpp src/ui/cards.cpp src/ui/road_cards.cpp src/ui/look.cpp src/ui/entity_kinds.cpp src/ui/imgui_layer.cpp src/ui/start_screen.cpp src/ui/soft_ui.cpp)
+                 src/profiler.cpp src/profiler_commands.cpp src/ui/theme.cpp src/ui/bars.cpp src/ui/setting_filter.cpp src/ui/setting_tips.cpp src/ui/cards.cpp src/ui/road_cards.cpp src/ui/look.cpp src/ui/entity_kinds.cpp src/ui/imgui_layer.cpp src/ui/start_screen.cpp src/ui/soft_ui.cpp)
   target_link_libraries(giant_editor_tests PRIVATE giant_editor_fonts giant::core giant::platform giant::rhi giant::geometry giant::texture
-                        giant::render giant::world giant::sim giant::nav giant::audio giant::save giant::ui giant::ai giant::test_main third_party::imgui SDL3::SDL3-static)
+                        giant::render giant::world giant::sim giant::nav giant::audio giant::save giant::ui giant::ai giant::test_main third_party::imgui third_party::imguizmo SDL3::SDL3-static)
   target_include_directories(giant_editor_tests PRIVATE ${PROJECT_SOURCE_DIR}/engine/geometry/tests) # gltf_test_files.h
   giant_apply_warnings(giant_editor_tests)
   giant_apply_sanitizers(giant_editor_tests)
