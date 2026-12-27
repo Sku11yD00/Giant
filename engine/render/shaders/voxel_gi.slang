@@ -191,6 +191,7 @@ bool comes_out(float3 origin, float3 dir) {
 // it, wherever the sample falls: passed by, it let the whole sky down into a tunnel's roof. (Not a floor
 // or a stair below it: those are passed by as ever.)
 static const float k_passed_by = 4.0; // how fast it goes once the sample is in front of the centre (per voxel: all of it a quarter voxel on)
+static const float k_hidden_at = 4.0; // metres under the land from where its top is not seen at all
 static const float k_tops_from = 7.0; // metres a voxel: finer ones hold a tunnel or the land, not both
 float4 voxel_met(Frame f, uint packed, float3 n, uint light, float3 lamp, float3 dir, float3 origin, float3 p,
                  float3 centre, float size) {
@@ -201,13 +202,15 @@ float4 voxel_met(Frame f, uint packed, float3 n, uint light, float3 lamp, float3
         met *= 1.0 - away * (1.0 - roof) * saturate(k_passed_by * dot(n, p - centre) / size);
         // From under the land its lit top is not seen: a level cone far down a tunnel met it side on, in voxels
         // that hold the land and the tunnel both. (Not where the sample is over the land or near it: the ground outside
-        // a tunnel's mouth is.)
+        // a tunnel's mouth is. A voxel all under the land, g_buried, sees the top of nothing that reaches over it.)
         if (g_under > 0.0 && size > k_tops_from && n.y > 0.5) {
+            float hidden = centre.y + 0.5 * size > origin.y ? g_buried : 0.0;
             float top;
             float here;
             if (over_land(g_land, centre + float3(0.0, 0.5 * size, 0.0), top) && top > 0.0 && over_land(g_land, p, here)) {
-                met.rgb *= 1.0 - g_under * saturate(-2.0 * here / size);
+                hidden = max(hidden, g_under * saturate(here / -k_hidden_at));
             }
+            met.rgb *= 1.0 - hidden;
         }
     }
     return met;
@@ -779,6 +782,11 @@ void bounce_beside(float4 around, float3 open, inout float3 sum, inout float hav
     }
 }
 
+// How deep under the land the point asking is, 0 to 1 (resolve.slang's cs_bounce sets it). Voxels of 16 m and more
+// (k_deep_levels on) hold the land and a tunnel under it both, and are lit as the land: nothing for such a point.
+static float g_deep = 0.0;
+static const uint k_deep_levels = 6u;
+
 // The bounce and sky light reaching a surface point, from the finest level
 // that holds it (two voxels in) and the next ones up (bounce_add);
 // blended with the same lookup a level up over the last brick before the
@@ -841,7 +849,10 @@ float4 voxel_bounce(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3 p, 
         // there and all round for each of its points: the bounce light 8.2 ms at 4K on an RTX 5090, 3.6 without.)
         const bool edges = beside && level == 0u && k == 0u;
         float4 beside_here;
-        const float4 here = bounce_on_level(w, light, levels, pool, table, level + k, p, n, edges, beside_here);
+        float4 here = bounce_on_level(w, light, levels, pool, table, level + k, p, n, edges, beside_here);
+        if (level + k >= k_deep_levels) {
+            here.rgb *= 1.0 - g_deep;
+        }
         if (first) {
             bounce_add(here, sum, have);
         }

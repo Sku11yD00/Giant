@@ -62,8 +62,11 @@ def bright_spots(name):
     time.sleep(0.5)
     with open(path, "rb") as f:
         w, h, px = decode_png(f.read())
-    return sum(1 for y in range(int(0.095 * h), int(0.63 * h)) for x in range(int(0.265 * w), int(0.755 * w))
-               if max(px[(y * w + x) * 4:(y * w + x) * 4 + 3]) > 40)
+    lit = [(x, y, *px[(y * w + x) * 4:(y * w + x) * 4 + 3]) for y in range(int(0.095 * h), int(0.63 * h))
+           for x in range(int(0.265 * w), int(0.755 * w)) if max(px[(y * w + x) * 4:(y * w + x) * 4 + 3]) > 40]
+    if lit:
+        say(name, "lit pixels (x y r g b):", "; ".join(" ".join(str(v) for v in p) for p in lit[:60]))
+    return len(lit)
 
 
 def weather(preset, hours, day=172):
