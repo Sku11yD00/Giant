@@ -85,6 +85,59 @@ function(giant_fetch_file url dest sha256)
   configure_file(${kept} ${dest} COPYONLY)
 endfunction()
 
+# A library's sources at a pinned commit, kept in .downloads/src/ like the
+# files above (GitHub refuses clones to CI runners too, with 403s): fetched
+# once, tried again with a growing pause, and used from there by every build
+# folder. Git checks what came against the commit's hash; a kept folder is
+# not checked again (delete it to fetch it anew). Sets `<name>_kept` to the folder, for FetchContent_Declare's SOURCE_DIR.
+find_package(Git REQUIRED)
+function(giant_fetch_source name repository commit)
+  string(SUBSTRING ${commit} 0 12 short)
+  set(kept ${PROJECT_SOURCE_DIR}/.downloads/src/${name}-${short})
+  set(${name}_kept ${kept} PARENT_SCOPE)
+  # (Two configures at once: the second waits, then finds it here.)
+  file(LOCK ${PROJECT_SOURCE_DIR}/.downloads/src.lock GUARD FUNCTION TIMEOUT 1200)
+  if(EXISTS ${kept}/.giant_commit)
+    file(READ ${kept}/.giant_commit have)
+    if(have STREQUAL commit)
+      return()
+    endif()
+  endif()
+  set(coming ${PROJECT_SOURCE_DIR}/.downloads/src/coming-${name})
+  # (Inside a git hook these name the caller's own repository; and a line that has stalled is given up.)
+  set(git ${CMAKE_COMMAND} -E env --unset=GIT_DIR --unset=GIT_WORK_TREE --unset=GIT_INDEX_FILE GIT_TERMINAL_PROMPT=0
+    ${GIT_EXECUTABLE} -c core.autocrlf=false -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60)
+  foreach(pause 0 10 30 60 120)
+    if(pause GREATER 0)
+      message(STATUS "Fetching ${name} failed (${said}); trying again in ${pause} s")
+      execute_process(COMMAND ${CMAKE_COMMAND} -E sleep ${pause})
+    endif()
+    file(REMOVE_RECURSE ${coming})
+    file(MAKE_DIRECTORY ${coming})
+    execute_process(
+      COMMAND ${git} init -q
+      COMMAND_ERROR_IS_FATAL ANY
+      WORKING_DIRECTORY ${coming})
+    execute_process(
+      COMMAND ${git} fetch -q --depth 1 ${repository} ${commit}
+      WORKING_DIRECTORY ${coming} RESULT_VARIABLE failed ERROR_VARIABLE said ERROR_STRIP_TRAILING_WHITESPACE)
+    if(NOT failed)
+      execute_process(
+        COMMAND ${git} -c advice.detachedHead=false checkout -q ${commit}
+        WORKING_DIRECTORY ${coming} RESULT_VARIABLE failed ERROR_VARIABLE said ERROR_STRIP_TRAILING_WHITESPACE)
+    endif()
+    if(NOT failed)
+      # (Its history is not kept, and it is in place only once it is whole.)
+      file(REMOVE_RECURSE ${coming}/.git ${kept})
+      file(WRITE ${coming}/.giant_commit ${commit})
+      file(RENAME ${coming} ${kept})
+      return()
+    endif()
+  endforeach()
+  file(REMOVE_RECURSE ${coming})
+  message(FATAL_ERROR "Could not fetch ${name} (${repository} at ${commit}): ${said}")
+endfunction()
+
 # SDL3: windows, input, gamepads (zlib licence).
 set(SDL_SHARED OFF CACHE BOOL "" FORCE)
 set(SDL_STATIC ON CACHE BOOL "" FORCE)
@@ -93,36 +146,33 @@ set(SDL_TESTS OFF CACHE BOOL "" FORCE)
 set(SDL_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(SDL_INSTALL OFF CACHE BOOL "" FORCE)
 set(SDL_DISABLE_INSTALL ON CACHE BOOL "" FORCE)
+# (Said outright: SDL would ask git, and find Giant's own commit.)
+set(SDL_REVISION "SDL-3.2.24-release-3.2.24" CACHE STRING "" FORCE)
+giant_fetch_source(SDL3 https://github.com/libsdl-org/SDL.git
+  a8589a84226a6202831a3d49ff4edda4acab9acd) # release-3.2.24
 FetchContent_Declare(SDL3
-  GIT_REPOSITORY https://github.com/libsdl-org/SDL.git
-  # Shallow clone of the release tag (commit a8589a84226a6202831a3d49ff4edda4acab9acd).
-  GIT_TAG release-3.2.24
-  GIT_SHALLOW TRUE
+  SOURCE_DIR ${SDL3_kept}
   SYSTEM
 )
 FetchContent_MakeAvailable(SDL3)
 
 # nlohmann/json: JSON for the AI command layer and MCP server (MIT licence).
-# Release archive with only the headers and CMake files.
 set(JSON_BuildTests OFF CACHE INTERNAL "")
 set(JSON_Install OFF CACHE INTERNAL "")
-# A shallow clone of the release tag: the release tarball's download
-# (github.com/.../releases/download) was failing with 504s on CI runners.
+giant_fetch_source(nlohmann_json https://github.com/nlohmann/json.git
+  55f93686c01528224f448c19128836e7df245f72) # v3.12.0
 FetchContent_Declare(nlohmann_json
-  GIT_REPOSITORY https://github.com/nlohmann/json.git
-  GIT_TAG v3.12.0
-  GIT_SHALLOW TRUE
+  SOURCE_DIR ${nlohmann_json_kept}
   SYSTEM
 )
 FetchContent_MakeAvailable(nlohmann_json)
 
 # Dear ImGui, docking branch: editor panels (MIT licence). Only the core
 # files: the editor brings its own platform and renderer glue.
+giant_fetch_source(imgui https://github.com/ocornut/imgui.git
+  b48d1afbe8ee8b238e2961dc363a949dd7304e23) # v1.92.9b-docking
 FetchContent_Declare(imgui
-  GIT_REPOSITORY https://github.com/ocornut/imgui.git
-  # Shallow clone of the release tag (commit b48d1afbe8ee8b238e2961dc363a949dd7304e23).
-  GIT_TAG v1.92.9b-docking
-  GIT_SHALLOW TRUE
+  SOURCE_DIR ${imgui_kept}
 )
 FetchContent_MakeAvailable(imgui)
 add_library(imgui_lib STATIC
@@ -139,9 +189,10 @@ set_target_properties(imgui_lib PROPERTIES POSITION_INDEPENDENT_CODE ON)
 add_library(third_party::imgui ALIAS imgui_lib)
 # ImGuizmo (MIT): the editor's move, turn and size handles over the viewport.
 # Only ImGuizmo.cpp; the repository's other widgets are not built.
+giant_fetch_source(imguizmo https://github.com/CedricGuillemet/ImGuizmo.git
+  5b473bc30438dc128520b90b688745bca85c4a91)
 FetchContent_Declare(imguizmo
-  GIT_REPOSITORY https://github.com/CedricGuillemet/ImGuizmo.git
-  GIT_TAG 5b473bc30438dc128520b90b688745bca85c4a91
+  SOURCE_DIR ${imguizmo_kept}
   # (Its own CMakeLists builds every widget and an example: a folder without one is named, so none runs.)
   SOURCE_SUBDIR no-cmake-here
 )
@@ -198,11 +249,10 @@ set(GIANT_EDITOR_LICENSE_LUCIDE ${lucide_dir}/package/LICENSE CACHE INTERNAL "Lu
 # (MIT licence), plus its clusterlod.h cluster-LOD builder from demo/, which
 # the author publishes for engines to use as is. Built here from its sources
 # (SOURCE_SUBDIR skips its own CMake project).
+giant_fetch_source(meshoptimizer https://github.com/zeux/meshoptimizer.git
+  9e1f07b159d3cb777f1c67ed31fc11fd117986f4) # v1.3
 FetchContent_Declare(meshoptimizer
-  GIT_REPOSITORY https://github.com/zeux/meshoptimizer.git
-  # Shallow clone of the release tag (commit 9e1f07b159d3cb777f1c67ed31fc11fd117986f4).
-  GIT_TAG v1.3
-  GIT_SHALLOW TRUE
+  SOURCE_DIR ${meshoptimizer_kept}
   SOURCE_SUBDIR no-cmake
 )
 FetchContent_MakeAvailable(meshoptimizer)
@@ -221,11 +271,10 @@ add_library(third_party::meshoptimizer ALIAS meshoptimizer_lib)
 # library sources only, compiled here outside our warning flags, without its
 # hand-written assembly (one portable build everywhere) and without the
 # legacy and dictionary-builder parts.
+giant_fetch_source(zstd https://github.com/facebook/zstd.git
+  f8745da6ff1ad1e7bab384bd1f9d742439278e99) # v1.5.7
 FetchContent_Declare(zstd
-  GIT_REPOSITORY https://github.com/facebook/zstd.git
-  # Shallow clone of the release tag (commit f8745da6ff1ad1e7bab384bd1f9d742439278e99).
-  GIT_TAG v1.5.7
-  GIT_SHALLOW TRUE
+  SOURCE_DIR ${zstd_kept}
   SOURCE_SUBDIR no-cmake
 )
 FetchContent_MakeAvailable(zstd)
@@ -239,11 +288,10 @@ add_library(third_party::zstd ALIAS zstd_lib)
 
 # cgltf: glTF 2.0 reader for mesh import (MIT licence), one header. The
 # implementation is compiled here, outside our warning flags.
+giant_fetch_source(cgltf https://github.com/jkuhlmann/cgltf.git
+  360db1a95480fe102ae9c69b27c5d101167ff5ba) # v1.15
 FetchContent_Declare(cgltf
-  GIT_REPOSITORY https://github.com/jkuhlmann/cgltf.git
-  # Shallow clone of the release tag (commit 360db1a95480fe102ae9c69b27c5d101167ff5ba).
-  GIT_TAG v1.15
-  GIT_SHALLOW TRUE
+  SOURCE_DIR ${cgltf_kept}
   SOURCE_SUBDIR no-cmake
 )
 FetchContent_MakeAvailable(cgltf)
@@ -257,11 +305,10 @@ add_library(third_party::cgltf ALIAS cgltf_lib)
 
 # ufbx: FBX reader for mesh import (MIT licence or public domain), one
 # source file. Compiled here, outside our warning flags.
+giant_fetch_source(ufbx https://github.com/ufbx/ufbx.git
+  6ecd6177af59c82ec363356ac36c3a4245b85321) # v0.21.2
 FetchContent_Declare(ufbx
-  GIT_REPOSITORY https://github.com/ufbx/ufbx.git
-  # Shallow clone of the release tag (commit 6bdef5f5546281a126f9d45999a1674b533fa299).
-  GIT_TAG v0.21.2
-  GIT_SHALLOW TRUE
+  SOURCE_DIR ${ufbx_kept}
   SOURCE_SUBDIR no-cmake
 )
 FetchContent_MakeAvailable(ufbx)
@@ -301,11 +348,10 @@ set(TARGET_HELLO_WORLD OFF CACHE BOOL "" FORCE)
 set(TARGET_PERFORMANCE_TEST OFF CACHE BOOL "" FORCE)
 set(TARGET_SAMPLES OFF CACHE BOOL "" FORCE)
 set(TARGET_VIEWER OFF CACHE BOOL "" FORCE)
+giant_fetch_source(jolt https://github.com/jrouwe/JoltPhysics.git
+  e77f175595e64cb44218cc9d9d56fc365ad0e36a) # v5.6.0
 FetchContent_Declare(jolt
-  GIT_REPOSITORY https://github.com/jrouwe/JoltPhysics.git
-  # Shallow clone of the release tag (commit e77f175595e64cb44218cc9d9d56fc365ad0e36a).
-  GIT_TAG v5.6.0
-  GIT_SHALLOW TRUE
+  SOURCE_DIR ${jolt_kept}
   SOURCE_SUBDIR Build
 )
 FetchContent_MakeAvailable(jolt)
