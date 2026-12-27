@@ -360,8 +360,10 @@ set_target_properties(Jolt PROPERTIES POSITION_INDEPENDENT_CODE ON)
 # ours through its own atomics, which a sanitizer must see.
 giant_apply_sanitizers(Jolt)
 # (Optimized there: every check stays, and the physics stress tests take minutes, not half an hour.)
+# Without fused multiply-adds, which Jolt's build asks gcc for: gcc fuses the same function differently from one place
+# it is inlined at to the next, and the checks that a body's bounds are exactly what they come to stop the run.
 if((GIANT_SANITIZE OR GIANT_SANITIZE_THREAD) AND NOT MSVC)
-  target_compile_options(Jolt PRIVATE -O2)
+  target_compile_options(Jolt PRIVATE -O2 -ffp-contract=off)
 endif()
 if(GIANT_SANITIZE_THREAD AND NOT MSVC)
   # Jolt swaps its fences for acq_rel atomics under TSan, which it detects

@@ -43,10 +43,10 @@ giant_module_tests(sim
     tests/test_water_physics.cpp
   SHARDS 6
 )
-# Ropes, cloth and the tests are optimized where every access is checked (the sanitizer builds): the checks
+# The simulation and its tests are optimized where every access is checked (the sanitizer builds): the checks
 # stay, and the long stress tests take two minutes there instead of fifteen.
 if((GIANT_SANITIZE OR GIANT_SANITIZE_THREAD) AND NOT MSVC)
-  set_source_files_properties(src/cloth.cpp src/rope.cpp PROPERTIES COMPILE_OPTIONS "-O2")
+  target_compile_options(giant_sim PRIVATE -O2 -ffp-contract=off) # (as Jolt itself: third_party/CMakeLists.txt)
   if(GIANT_BUILD_TESTS)
     target_compile_options(giant_sim_tests PRIVATE -O2)
   endif()
