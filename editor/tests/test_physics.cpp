@@ -822,9 +822,9 @@ GIANT_TEST("physics stress: a cutscene's most tracks (64) drive their bodies thr
     double most = 0.0, all = 0.0;
     for (int frame = 0; frame < 240; ++frame) {
         for (auto& [id, pose] : posed) pose.position.x = 10.0 * (frame + 1) / 240.0;
-        const auto start = std::chrono::steady_clock::now();
+        const giant::test::Work start;
         f.physics.drive_posed(f.state.scene, posed, 1.0 / 60.0);
-        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+        const double ms = start.ms();
         most = std::max(most, ms);
         all += ms;
         GIANT_CHECK(f.run("step_physics", {{"seconds", 1.0 / 60.0}}).ok);
@@ -832,11 +832,17 @@ GIANT_TEST("physics stress: a cutscene's most tracks (64) drive their bodies thr
     GIANT_CHECK(f.physics.driven() == 64);
     std::printf("[stress] drive 64 tracks: %.4f ms a frame on average, %.4f at most\n", all / 240.0, most);
     // Letting all 64 go at once queues them as edits (made again within the sync budget).
-    const auto start = std::chrono::steady_clock::now();
+    const giant::test::Work start;
     f.physics.drive_posed(f.state.scene, {}, 1.0 / 60.0);
-    const double gone = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    const double gone = start.ms();
     std::printf("[stress] let 64 go: %.3f ms\n", gone);
-    GIANT_CHECK(f.physics.driven() == 0 && all / 240.0 < 1.0);
+    // (Under a sanitizer the same takes about ten times as long.)
+#ifdef NDEBUG
+    constexpr double most_mean = 0.5;
+#else
+    constexpr double most_mean = 5.0;
+#endif
+    GIANT_CHECK(f.physics.driven() == 0 && all / 240.0 < most_mean);
 }
 
 GIANT_TEST("physics: particles meet the physics world's bodies (a cast along a segment), characters' bodies left out") {
