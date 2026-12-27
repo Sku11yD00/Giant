@@ -1,0 +1,9 @@
+begin 17:57:37
+WHO rc 0 0.3 min driver resets 0 17:57:57
+WHOLIT rc 0 0.3 min driver resets 0 17:58:16
+SRC rc 0 0.3 min driver resets 0 17:58:36
+F1 rc 0 0.3 min driver resets 0 17:58:55
+F2 rc 0 0.3 min driver resets 0 17:59:15
+F3 rc 0 0.3 min driver resets 0 17:59:34
+ALL rc 1 1.9 min driver resets 0 18:01:28
+ALLDONE 18:01:28

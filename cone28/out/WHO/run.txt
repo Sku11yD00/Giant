@@ -1,0 +1,4 @@
+tunnel: ground outside at noon -2.74
+tunnel: sealed at noon -6.79 eye 12.13
+tunnel: lit pixels 377888
+PASS
