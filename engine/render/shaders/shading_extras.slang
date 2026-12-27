@@ -123,6 +123,7 @@ struct Extras {
     uint roads;
     uint roads_offset;
     uint road_count;
+    uint far_light; // resolve.slang's cs_far: rgb the far field's light, a how far (far_on 0: not made)
 };
 
 Extras load_extras(uint descriptor, uint offset) {
@@ -292,6 +293,7 @@ Extras load_extras(uint descriptor, uint offset) {
     o.roads = rd.x;
     o.roads_offset = rd.y;
     o.road_count = rd.z;
+    o.far_light = b.Load(at + 640);
     return o;
 }
 

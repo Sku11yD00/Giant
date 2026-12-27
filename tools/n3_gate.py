@@ -261,7 +261,9 @@ def weather_cost(editor, at, rounds=3):
         extra_reflections = on.get("screen reflections", 0.0) - off.get("screen reflections", 0.0)
         # The light in the air (light shafts, lamps in fog) is timed apart too, and is within the weather's budget.
         costs.append(on["sky"] + on.get("clouds", 0.0) + on.get("air light", 0.0) + on["shading"] - off["shading"] +
-                     extra_reflections)
+                     extra_reflections +
+                     # (The voxels' share of its light, moved out of shading.)
+                     on.get("far field", 0.0) - off.get("far field", 0.0))
     return sorted(costs)[len(costs) // 2], caught_up, toggled
 
 
