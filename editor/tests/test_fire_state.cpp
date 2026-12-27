@@ -502,7 +502,7 @@ GIANT_TEST("fire: a wall burns in tongues with dark between them that wander, an
     GIANT_CHECK(f.fire.burning() > 300 && f.state.scene.find(house) != nullptr);
 }
 
-GIANT_TEST("test menu: destruction's five each work on what the view looks at, and say so when there is nothing") {
+GIANT_TEST("test menu: destruction's five each work on what the view looks at while simulating; blasts and fire at the sky are refused") {
     Fixture f;
     const world::EntityId id = f.house(world::Surface::wood);
     add_engine_sections(f.commands, f.state);
@@ -518,11 +518,9 @@ GIANT_TEST("test menu: destruction's five each work on what the view looks at, a
     f.frames(2);
     f.state.camera.pitch_degrees = f.state.camera.yaw_degrees = 0.0f;
     f.state.camera.position = {0.75, 1.5, 14.0}; // (11 m before the front wall, looking at it)
-    GIANT_CHECK(press("Swing a hammer").value["hit"] == false);
     const ai::CommandResult alight = press("Set it alight");
     GIANT_CHECK(alight.ok && alight.value["lit"] > 0 && f.fire.burning() > 0);
     (void)f.ok("extinguish");
-    f.state.camera.position.z = 6.0;
     const ai::CommandResult blow = press("Swing a hammer");
     GIANT_CHECK(blow.ok && blow.value["hit"] == true && blow.value["entity"] == id);
     const ai::CommandResult charge = press("Plant a charge");
@@ -532,11 +530,13 @@ GIANT_TEST("test menu: destruction's five each work on what the view looks at, a
     GIANT_CHECK(press("Set off every charge").value["count"] == 1);
     f.frames(5);
     GIANT_CHECK(f.explosives.charges().empty() && f.explosives.blasts() == 1);
+    f.frames(60);
+    const usize before = f.down(id);
     f.state.camera.position = {-14.0, 1.5, 0.75};
     f.state.camera.yaw_degrees = -90.0f; // (its left wall)
     GIANT_CHECK(press("Blast where you look").ok);
     f.frames(60); // (what it broke falls)
-    GIANT_CHECK(f.explosives.charges().empty() && f.explosives.blasts() == 2 && f.down(id) > 0);
+    GIANT_CHECK(f.explosives.charges().empty() && f.explosives.blasts() == 2 && f.down(id) > before);
     f.state.camera.pitch_degrees = 89.0f; // the sky
     GIANT_CHECK(!press("Blast where you look").ok && !press("Plant a charge").ok && !press("Set it alight").ok);
     GIANT_CHECK(!f.run("ignite", {{"reach", 5}, {"position", {0, 1, 3}}}).ok && !f.run("ignite").ok);

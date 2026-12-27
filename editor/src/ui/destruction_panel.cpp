@@ -2,6 +2,7 @@
 
 #include "icons.h"
 #include "look.h"
+#include "setting_tips.h"
 
 #include "../destruction_quality.h"
 #include "../fire_state.h"
