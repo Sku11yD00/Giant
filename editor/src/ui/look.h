@@ -51,6 +51,15 @@ void item_help(std::string_view text);
 void item_note(std::string_view text);
 // The card's contents alone, inside a tooltip begun some other way.
 void help_card(std::string_view title, std::string_view about, std::string_view keys);
+// That card in a tooltip of its own, whatever the pointer is on.
+void help_tooltip(std::string_view title, std::string_view about, std::string_view keys);
+
+// A dim line that wraps at the panel's edge: ImGui::TextDisabled is cut off
+// there, which hides the end of a sentence on a narrow panel.
+void hint(const char* format, ...) IM_FMTARGS(1);
+
+// A heading in a menu, dimmer than the entries under it.
+void menu_heading(const char* text);
 
 
 } // namespace giant::editor
