@@ -315,6 +315,8 @@ struct SceneFrame {
         bool fallen_dirty = false;
         u32 fallen_first = 0;
         u32 fallen_decals = 0;          // its decals before the fallen trees'
+        u32 fallen_end = 0;             // past its last fallen tree's instance: broken roadside props come after
+        u32 fallen_decals_end = 0;
         // The points drawn there, in order: the fallen, then the notched (k_notched_point set).
         std::vector<u32> fallen_points;
         // Its entities by id, as last built, and those only moved since
@@ -357,7 +359,13 @@ struct SceneFrame {
     std::vector<render::MeshId> figure_rest; // scratch: a figure's meshes after its first
     std::vector<u32> figure_materials_before, figure_materials; // scratch: the materials a chunk drew with, and draws with
     std::unordered_map<world::EntityId, world::CellCoord> where; // entity -> its cell
-    std::unordered_set<world::EntityId> props_down;              // roadside props whose top is off: their wires are too
+    // Roadside props broken (guests of the scene, drawn as entities; `where` has them too).
+    struct BrokenProp {
+        world::CellCoord cell{};
+        bool down = false;                   // its top is off, its wires with it
+        std::vector<world::CellCoord> wired; // then: the cells its wires are drawn with
+    };
+    std::unordered_map<world::EntityId, BrokenProp> props_broken;
     std::vector<world::CellCoord> order;                          // cells by z, then x (decals go so)
     // Holes in `instances` no cell has (first -> size), joined, to find
     // room in; and the same holes as sent to the renderer, as cells of

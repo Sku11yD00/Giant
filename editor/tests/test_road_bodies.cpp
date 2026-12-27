@@ -115,7 +115,7 @@ GIANT_TEST("road bodies: a pole is solid while simulating, breaks where it is st
     GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
     f.turn(20);
     // Solid now, drawn as before, and in no list.
-    const world::Entity* guest = f.state.scene.find(pole.id);
+    const world::Entity* guest = f.state.scene.find_here(pole.id);
     GIANT_CHECK(guest != nullptr && f.state.scene.entities().empty() && f.drawn() == still && f.wires() == wires);
     const Json beam = f.run("raycast", {{"origin", {pole.x - 5.0, 5.0, pole.z}}, {"direction", {1, 0, 0}}, {"max_distance", 20}}).value;
     GIANT_CHECK(beam["hit"] == true && beam["entity"].get<u64>() == pole.id);
@@ -179,6 +179,91 @@ GIANT_TEST("road bodies: what lands hard on a road cracks it once, a light thing
     }
 }
 
+GIANT_TEST("road bodies: a prop turning solid or out of reach draws nothing again; broken, only what is its own changes in its cell") {
+    Fixture f;
+    f.lay();
+    GIANT_CHECK(f.run("create_entity", {{"name", "box"}, {"position", {100.0, 4.0, 90.0}}}).ok); // (in a road cell)
+    const RoadProp pole = f.pole(2);
+    f.near[0].at = {-5000.0, 0.0, 60.0};
+    GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
+    f.turn(10);
+    GIANT_CHECK(f.state.scene.guests().empty());
+    const u64 rebuilt = f.frame.cells_rebuilt;
+    // The camera goes down the whole road and off again.
+    usize most = 0;
+    for (double x = -200.0; x < 900.0; x += 6.0) {
+        f.near[0].at = {x, 3.0, 60.0};
+        f.turn(1);
+        most = std::max(most, f.state.scene.guests().size());
+    }
+    f.near[0].at = {-5000.0, 0.0, 60.0};
+    f.turn(10);
+    GIANT_CHECK(most > 5 && f.state.scene.guests().empty() && f.frame.cells_rebuilt == rebuilt);
+    // Broken: whatever else its cell and its wires' cells draw is where it was in their lists.
+    f.near[0].at = {pole.x, 3.0, pole.z};
+    f.turn(20);
+    const auto before = f.frame.grid;
+    GIANT_CHECK(f.run("impact", {{"point", {pole.x - 0.2, 5.0, pole.z}}, {"radius", 1.0}, {"impulse", 60000}}).value["loosened"].get<int>() > 0);
+    f.turn(30);
+    GIANT_CHECK(f.broken(pole.id) && f.frame.cells_rebuilt > rebuilt);
+    usize holes = 0;
+    for (const auto& [c, cell] : f.frame.grid) {
+        const auto was = before.find(c);
+        GIANT_CHECK(was != before.end() && cell.instances.size() >= was->second.instances.size());
+        for (usize i = 0; i < was->second.instances.size(); ++i) {
+            const render::Instance &a = was->second.instances[i], &b = cell.instances[i];
+            GIANT_CHECK(a.position == b.position && a.seed == b.seed && (a.mesh == b.mesh || b.mesh == render::k_no_mesh));
+            holes += a.mesh != b.mesh ? 1 : 0;
+        }
+    }
+    GIANT_CHECK(holes > 8);
+}
+
+GIANT_TEST("road bodies: no command takes a solid prop for an entity it may change, and the road renamed leaves no wreck beside a new one") {
+    Fixture f;
+    register_viewport_commands(f.commands, f.state);
+    register_prefab_commands(f.commands, f.state);
+    register_cutscene_commands(f.commands, f.state);
+    f.lay();
+    const RoadProp pole = f.pole(2);
+    f.near[0].at = {pole.x, 3.0, pole.z};
+    GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
+    f.turn(20);
+    GIANT_CHECK(f.state.scene.find_here(pole.id) != nullptr && f.state.scene.find(pole.id) == nullptr);
+    GIANT_CHECK(f.run("get_entity", {{"id", pole.id}}).ok);
+    GIANT_CHECK(!f.run("set_entity", {{"id", pole.id}, {"name", "mine"}}).ok);
+    GIANT_CHECK(!f.run("delete_entities", {{"ids", {pole.id}}}).ok);
+    GIANT_CHECK(!f.run("snap_to_grid", {{"ids", {pole.id}}, {"grid", 1.0}}).ok);
+    GIANT_CHECK(!f.run("select_entity", {{"id", pole.id}}).ok);
+    GIANT_CHECK(!f.run("create_prefab", {{"name", "post"}, {"from_entities", {pole.id}}}).ok);
+    // Broken, then its road renamed: a whole one of the new name, and nothing of the old.
+    GIANT_CHECK(f.run("impact", {{"point", {pole.x - 0.2, 5.0, pole.z}}, {"radius", 1.0}, {"impulse", 60000}}).value["loosened"].get<int>() > 0);
+    f.turn(30);
+    GIANT_CHECK(f.broken(pole.id));
+    GIANT_CHECK(f.run("set_path", {{"name", "High Street"}, {"new_name", "Low Street"}}).ok);
+    f.turn(30);
+    const RoadProp now = f.pole(2);
+    GIANT_CHECK(now.id != pole.id && now.x == pole.x && f.state.scene.find_here(pole.id) == nullptr && !f.broken(pole.id));
+    GIANT_CHECK(f.state.scene.find_here(now.id) != nullptr && !f.broken(now.id));
+}
+
+GIANT_TEST("road bodies: at the most there may be, those beside the player are solid before a giant's far off") {
+    Fixture f;
+    f.lay(6000.0, "highway");
+    GIANT_CHECK(f.props.stats().props > 300);
+    // Two circles as they are, then as if the count were short: the nearer in its own circle first.
+    f.near = {{{500.0, 3.0, 60.0}, RoadBodies::k_near_camera}, {{4000.0, 3.0, 60.0}, RoadBodies::reach(1000.0)}};
+    GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
+    f.turn(5);
+    usize mine = 0;
+    for (const auto& [id, e] : f.state.scene.guests()) mine += std::fabs(e.transform.position.x - 500.0) < 96.0 ? 1 : 0;
+    GIANT_CHECK(mine > 0 && f.state.scene.guests().size() > mine && f.state.scene.guests().size() <= RoadBodies::k_most);
+    // Only the cells round them are looked in, however long the road.
+    f.near = {{{500.0, 3.0, 60.0}, RoadBodies::k_near_camera}};
+    f.turn(5);
+    GIANT_CHECK(f.bodies.stats().cells <= 8 && f.props.cells() > 80 && f.state.scene.guests().size() == mine);
+}
+
 GIANT_TEST("road bodies: what is kept of a broken prop is saved, and lies there again when loaded; a renamed road's stand") {
     Fixture f;
     f.lay();
@@ -204,6 +289,9 @@ GIANT_TEST("road bodies: what is kept of a broken prop is saved, and lies there 
     GIANT_CHECK(f.run("set_path", {{"name", "High Street"}, {"new_name", "Low Street"}}).ok);
     f.turn(20);
     GIANT_CHECK(!f.broken(pole.id) && f.state.scene.guests().empty());
+    GIANT_CHECK(f.commands.undo());
+    f.turn(20);
+    GIANT_CHECK(f.broken(pole.id) && f.state.scene.guests().size() == 1);
 }
 
 GIANT_TEST("road bodies stress: hundreds of guard rails and lamps solid at once, all swept away by one blast, and stood up again") {
@@ -267,5 +355,5 @@ GIANT_TEST("road bodies stress: a giantess running down 8 km of dressed road bre
     GIANT_CHECK(knocks > 100 && f.bodies.stats().guests > 0);
     GIANT_CHECK(f.run("simulate", {{"on", false}}).ok);
     f.turn(3);
-    GIANT_CHECK(f.state.scene.guests().empty() && f.frame.props_down.empty());
+    GIANT_CHECK(f.state.scene.guests().empty() && f.frame.props_broken.empty());
 }

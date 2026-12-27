@@ -180,13 +180,13 @@ float DamageMarks::size_of(Kind kind, float blow, bool bullet) {
 
 std::optional<DamageMarks::Frame> DamageMarks::frame(const world::Scene& scene, const sim::ScenePhysics& bodies, world::EntityId entity,
                                                      std::optional<u32> piece) {
-    const world::Entity* e = scene.find(entity);
+    const world::Entity* e = scene.find_here(entity);
     return e != nullptr ? frame_of(scene, bodies, *e, e->shape == world::Shape::kit && piece ? *piece : k_no_piece) : std::nullopt;
 }
 
 std::optional<u32> DamageMarks::nearest_piece(const world::Scene& scene, const sim::ScenePhysics& bodies, world::EntityId entity,
                                               const DVec3& point, float* far_off) {
-    const world::Entity* e = scene.find(entity);
+    const world::Entity* e = scene.find_here(entity);
     const world::Kit* kit = e != nullptr && e->shape == world::Shape::kit ? scene.kit_of(*e) : nullptr;
     if (kit == nullptr) return std::nullopt;
     std::optional<u32> best;
@@ -215,7 +215,7 @@ bool DamageMarks::add(const world::Scene& scene, const sim::ScenePhysics& bodies
         !std::isfinite(blow.point.y) || !std::isfinite(blow.point.z)) {
         return false;
     }
-    const world::Entity* e = scene.find(blow.entity);
+    const world::Entity* e = scene.find_here(blow.entity);
     if (e == nullptr || e->shape == world::Shape::cloth || e->shape == world::Shape::rope || e->shape == world::Shape::decal) return false;
     const world::Material* material = &e->material;
     float strength = 0.0f; // what it takes to break it (0: it does not)
@@ -339,7 +339,7 @@ DamageMarks::Placed DamageMarks::in_kit(const world::Kit& kit, u32 piece, const 
 
 std::optional<DamageMarks::Placed> DamageMarks::placed(const world::Scene& scene, const sim::ScenePhysics& bodies, world::EntityId entity,
                                                        std::optional<u32> piece, const MeshLibrary* meshes) {
-    const world::Entity* e = scene.find(entity);
+    const world::Entity* e = scene.find_here(entity);
     if (e == nullptr || !e->visible) return std::nullopt;
     Box b;
     if (e->shape == world::Shape::kit) {
@@ -383,7 +383,7 @@ std::array<u32, DamageMarks::k_kinds> DamageMarks::count() const {
 void DamageMarks::decals(const world::Scene& scene, const sim::ScenePhysics& bodies, const DVec3& camera, float pixel,
                          std::vector<render::Decal>& out) {
     for (auto it = m_marks.begin(); it != m_marks.end();) {
-        const world::Entity* e = scene.find(it->first);
+        const world::Entity* e = scene.find_here(it->first);
         if (e == nullptr) {
             m_count -= it->second.size();
             it = m_marks.erase(it);

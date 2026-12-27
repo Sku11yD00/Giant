@@ -1124,7 +1124,7 @@ void register_physics_commands(ai::CommandRegistry& registry, EditorState& state
                  return CommandResult::success({{"lit", lit}});
              }
              const world::EntityId id = args["entity"].get<world::EntityId>();
-             const world::Entity* e = state.scene.find(id);
+             const world::Entity* e = state.scene.find_here(id);
              if (e == nullptr) return CommandResult::failure("no entity " + std::to_string(id));
              if (e->shape == world::Shape::kit && !args.contains("piece")) return CommandResult::failure("a kit's: say which piece, or a position");
              const std::optional<u32> piece = args.contains("piece") ? std::optional<u32>(args["piece"].get<u32>()) : std::nullopt;

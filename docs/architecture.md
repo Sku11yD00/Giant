@@ -3917,21 +3917,34 @@ moved, turned off or given other numbers, and the ground follows.
   sun and the cloud over it, all together, and turns the glow
   of the surface that carries one with it.
 - **Roadside props break (roads piece 14).** While simulating, the props
-  within 96 m of the camera and 32 m plus 1.5 heights of anyone over 4 m tall
-  are put in the scene as its guests (`editor/src/road_bodies.h`,
-  `world::Scene::put_guest`): `Scene::find` answers for a guest as for a placed
-  entity, `entities()`, a copy of the scene and a save do not know it. So
-  `ScenePhysics` makes its bodies, breaks it where it is struck and marks it as
-  any breakable kit, and the renderer draws it as an entity (its cell leaves
-  it out) with nothing else to teach. At most 1,500, the nearest; one goes
-  32 m further out than it came; one that broke stays while the run lasts and
-  over that count. A wire to a prop that lost its post is not drawn. Stopping
-  stands them all up. A prop's id is a hash of its road's name (its number
-  among the unnamed), its rule and its slot, from 2^52 + 2^51 on (whole in a
-  JSON number, clear of the scene's own): what a game's save keeps of a
-  broken one finds it again, unless the road was renamed or the rule moved
-  since. Guests are not joined to what they stand beside, and walkers' ground
-  (`nav_state.cpp`) does not count them.
+  within 96 m of the camera and 32 m plus 1.5 heights of every giant
+  (`LimbState::each_giant`: whoever has limbs that strike) are put in the
+  scene as its guests (`editor/src/road_bodies.h`, `world::Scene::put_guest`).
+  Physics, marks, fire and drawing ask `Scene::find_here`, which answers for
+  guests too, so a prop breaks, scars and burns as any breakable kit;
+  `Scene::find` and `entities()` do not know them, so no command, copy or save
+  takes one for an entity. At most 1,500, the nearest by their share of the
+  circle they are in (a giant's far ones never take the place of those beside
+  the player); one goes 32 m further out than it came; one that broke stays
+  while the run lasts and over that count. They are looked for when somebody
+  went 8 m or a quarter of their circle, and no more than every eighth frame
+  for ground dented or roads streaming in, only in the cells round them.
+  A whole guest is drawn with its road's other props as before, so its coming
+  and going draws nothing again. A broken one is drawn after everything else in
+  its cell, and holes are left where it and its wires were in the cell's list:
+  shadows and voxels of the rest stay (as for felled trees). A wire to a prop
+  that lost its top is not drawn. Stopping stands them all up. A prop's id is a
+  hash of its road's name (its number among the unnamed), its rule and its
+  slot, from 2^52 + 2^51 on (whole in a JSON number, clear of the scene's own):
+  what a game's save keeps of a broken one finds it again, unless the road was
+  renamed or the rule moved since; renamed while simulating, a broken one goes
+  and a whole one of the new name stands there. Guests never join what they
+  touch into one building. Measured (development build, checks on): 0.31 ms a
+  frame for a giantess running down 8 km of dressed road; 535 props solid and
+  1,697 pieces loose by one blast, 26 ms a frame with all the physics. Limits:
+  what is thrown further than 96 m from the camera and no giant near goes
+  through props there; a road's props are not in the walkers' ground
+  (`nav_state.cpp`); a broken wire is gone, it does not hang.
 - **What lands on a road cracks it (roads piece 14).** A blow on the open
   ground of 10,000 N s or more (`PhysicsState::take_knocks`: 1.5 t let fall
   from 2 m) by a body, not a giant's limb (that dents: above), lays one
@@ -4648,8 +4661,8 @@ before a blow, so a town at rest costs what it did.
   nothing shows until it breaks. Whoever goes by a placement's piece indices
   asks `Scene::kit_of(entity)`, never `find_kit(entity.kit)`; the simulation
   names the cut its bodies are made of ("wall\x1f3", `name_of_kit` gives
-  "wall"), which no list or file shows. Scatter and roadside props use the
-  first cut only. A file pre-cut by hand has the one way it was cut.
+  "wall"), which no list or file shows. Scatter uses the
+  first cut only; a roadside prop is drawn whole by the first and breaks by its own. A file pre-cut by hand has the one way it was cut.
 - A cube of glass, and a mirror (`Mirror` on; glass unless its surface says
   otherwise), is cut into shards, not blocks: from a box of its real size
   (`MeshLibrary::k_box_prefix`, "@box/<mm>x<mm>x<mm>", no file), about 24 a

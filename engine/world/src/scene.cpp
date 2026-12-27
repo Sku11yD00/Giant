@@ -651,6 +651,7 @@ Scene& Scene::operator=(const Scene& other) {
 
 Scene& Scene::operator=(Scene&& other) noexcept {
     if (this != &other) {
+        m_guests.clear(); // (what stood in the scene there was is none of this one's)
         lighting = other.lighting;
         kits = std::move(other.kits);
         prefabs = std::move(other.prefabs);
@@ -862,11 +863,13 @@ void Scene::restore_many(std::vector<Removed> removed) {
     reindex(0);
 }
 
+const Entity* Scene::find_here(EntityId id) const {
+    if (!is_guest(id)) return find(id);
+    const auto guest = m_guests.find(id);
+    return guest == m_guests.end() ? nullptr : &guest->second;
+}
+
 const Entity* Scene::find(EntityId id) const {
-    if (is_guest(id)) {
-        const auto guest = m_guests.find(id);
-        return guest == m_guests.end() ? nullptr : &guest->second;
-    }
     const auto it = m_index.find(id);
     return it == m_index.end() ? nullptr : &m_entities[it->second];
 }

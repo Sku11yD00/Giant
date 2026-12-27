@@ -3358,7 +3358,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          true,
          [&state](const Json& args, CommandContext&) {
              const EntityId id = args["id"].get<EntityId>();
-             const Entity* e = state.scene.find(id);
+             const Entity* e = state.scene.find_here(id);
              if (e == nullptr) {
                  return CommandResult::failure("no entity with id " + std::to_string(id));
              }

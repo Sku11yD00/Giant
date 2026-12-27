@@ -344,7 +344,8 @@ void RoadScars::knock(std::span<const PhysicsState::GroundKnock> knocks, const w
     if (m_paths.empty()) return;
     for (const PhysicsState::GroundKnock& k : knocks) {
         const std::optional<double> ground = terrain.height_at(k.at.x, k.at.z);
-        if (!ground || !(std::fabs(k.at.y - *ground) < 0.6)) continue;
+        // (Told some way under it when what fell was fast: a step's way at 180 m/s.)
+        if (!ground || !(k.at.y < *ground + 0.6 && k.at.y > *ground - 3.0)) continue;
         // (As wide as a blow of its size breaks: half a metre across for a car let fall, 3 m for a storey.)
         PhysicsState::DentMark d;
         d.x = k.at.x;

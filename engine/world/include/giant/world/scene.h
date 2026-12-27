@@ -1719,14 +1719,16 @@ public:
     // Puts back what remove_many returned, each at its old place.
     void restore_many(std::vector<Removed> removed);
 
-    // Guests too.
     const Entity* find(EntityId id) const;
     // Guests: something made elsewhere (a prop a road's rule stands) that is here as an entity is for as long as
-    // whoever put it wants: found by its id, told of in take_changes, drawn and solid, but in no list, not saved,
-    // copied or modified. Its id is one of theirs (is_guest); put again, it is changed.
+    // whoever put it wants: told of in take_changes, solid and breakable, but in no list, not found by `find` (so no
+    // command takes it for an entity it may change or save), not saved, copied or modified. Its id is one of theirs
+    // (is_guest); put again, it is changed.
     void put_guest(Entity guest);
     bool remove_guest(EntityId id);
     const std::unordered_map<EntityId, Entity>& guests() const { return m_guests; }
+    // An entity, or a guest here now: for what acts on whatever stands there (physics, marks, fire).
+    const Entity* find_here(EntityId id) const;
     // The entity, to change: marks it changed (see take_changes), so call
     // it only to change it.
     Entity* modify(EntityId id);

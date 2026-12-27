@@ -2427,15 +2427,10 @@ int run(const Options& options) {
                              physics.simulating(), physics.runs(), state.scene.identity(), state.camera.position);
             road_props.update(state.scene.recipe, state.scene.terrain, terrain_meshes.last_changes(), physics.simulating(),
                               state.camera.position, road_props_all ? 0.0 : editor::RoadProps::k_budget_ms);
-            // Those near the camera, and near whoever is big enough to reach further, are solid.
+            // Those near the camera, and near every giant (whoever has limbs that strike), are solid.
             prop_near.clear();
             prop_near.push_back({state.camera.position, editor::RoadBodies::k_near_camera});
-            for (const auto* poses : {&growth.poses(), &walkers.poses()}) {
-                for (const auto& [id, pose] : *poses) {
-                    const double height = 2.0 * static_cast<double>(pose.scale.y);
-                    if (height > 4.0) prop_near.push_back({pose.position, editor::RoadBodies::reach(height)});
-                }
-            }
+            limbs.each_giant([&](const DVec3& at, double height) { prop_near.push_back({at, editor::RoadBodies::reach(height)}); });
             road_bodies.update(state.scene, road_props, prop_near, physics.simulating(), physics.piece_poses());
             // Scatter under deep dents crushed (rocks and roots along a stomped road); stopping
             // (or a new run or scene) brings it back.

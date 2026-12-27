@@ -156,7 +156,7 @@ public:
     // The blows struck while simulating, as they come: each impact() (a footfall's: `from` its
     // giant) and each hit of a giant's limb on something fixed (a kick, a shoulder pushing into a
     // wall: sim::ContactHit::striker; `from` the giant whose limb it is, radius the contact's,
-    // 0). What reacts to blows with no body of its own (roadside props) takes them each frame;
+    // 0). What reacts to blows with no body of its own takes them each frame;
     // at most k_most_blows wait (the oldest go first).
     enum class BlowKind : u8 { footfall, limb };
     struct Blow {

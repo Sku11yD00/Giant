@@ -85,6 +85,7 @@ public:
     // A cell's props and the wires starting in it (appended).
     void on(world::CellCoord cell, std::vector<const RoadProp*>& props, std::vector<const RoadPropWire*>& wires) const;
     bool any(world::CellCoord cell) const { return m_cells.count(cell) != 0; }
+    usize cells() const { return m_cells.size(); }
     // How a cell's props are drawn: 0 whole; 1 (past k_near) without the pieces too thin to see
     // there; 2 (past k_middle) only the big ones, and no wires.
     u32 level(world::CellCoord cell) const;
@@ -101,6 +102,8 @@ public:
     const RoadPropsStats& stats() const { return m_stats; }
     // The cells wires come to the prop `id`, standing in `cell`, from (appended): a wire is drawn with the cell it starts in.
     void wired_from(world::CellCoord cell, world::EntityId id, std::vector<world::CellCoord>& out) const;
+    // Whether any rule hangs wires from props of this kit (or did).
+    bool carries_wires(const std::string& kit) const;
     // The props of a recipe step, along it, as made so far.
     std::vector<RoadProp> of_step(u32 step) const;
     // The recipe step a prop's path is (RoadProp::path).
@@ -167,6 +170,7 @@ private:
     u32 m_next_id = 1;
     std::vector<Chunk*> m_queue;
     std::vector<std::string> m_kits;
+    std::vector<u8> m_wired_kits; // by kit: carries_wires
     std::unordered_map<world::CellCoord, Cell, world::CellCoordHash> m_cells;
     std::unordered_set<world::CellCoord, world::CellCoordHash> m_present; // ground there when last looked, near chunks
     std::vector<world::CellCoord> m_changed;

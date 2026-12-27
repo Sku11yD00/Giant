@@ -178,6 +178,11 @@ void RoadProps::make(Chunk& chunk, const world::Terrain& terrain) {
         for (const world::RoadPropWire& w : world::road_prop_wires(places, path.rules)) {
             const world::RoadPropPlace& a = places[w.from];
             const world::RoadPropPlace& b = places[w.to];
+            for (const world::RoadPropPlace* of : {&a, &b}) {
+                const u32 k = kit_index(of->kit);
+                if (m_wired_kits.size() <= k) m_wired_kits.resize(k + 1, 0);
+                m_wired_kits[k] = 1;
+            }
             if (static_cast<double>(rule.start) + static_cast<double>(a.slot / 2) * spacing >= chunk.to - 1e-6) continue;
             // Side by side along each prop's z (an arm across the road's way); props facing opposite
             // ways (sides alternating) have theirs the other way round, so no two wires cross.
@@ -497,6 +502,13 @@ void RoadProps::wired_from(world::CellCoord cell, world::EntityId id, std::vecto
             if (any) out.push_back(from);
         }
     }
+}
+
+bool RoadProps::carries_wires(const std::string& kit) const {
+    for (usize k = 0; k < m_wired_kits.size(); ++k) {
+        if (m_wired_kits[k] != 0 && m_kits[k] == kit) return true;
+    }
+    return false;
 }
 
 bool RoadProps::uses(std::span<const std::string> kits) const {

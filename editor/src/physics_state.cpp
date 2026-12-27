@@ -191,7 +191,7 @@ void PhysicsState::after_step(u32 steps) {
             if (!h.striker) mark(h.a, h.part_a, h.normal);
             if (h.striker || !(h.impulse >= k_least_knock)) continue;
             const auto is_ground = [&](sim::BodyId body, u32 part) {
-                return stand_in(body) == 0 && m_bodies.owner_of(body, part).entity == 0 && !m_forest.tree_of(body) &&
+                return stand_in(body) == 0 && !m_bodies.owns(body) && m_bodies.owner_of(body, part).entity == 0 && !m_forest.tree_of(body) &&
                        !m_physics.is_character_body(body) && !m_physics.ragdoll_bone(body);
             };
             if (!is_ground(h.b, h.part_b) && !is_ground(h.a, h.part_a)) continue;
@@ -832,7 +832,7 @@ world::Damage PhysicsState::game_damage_now(world::Scene& scene) {
         return next.emplace(c, kept != nullptr ? *kept : world::CellDamage{}).first->second;
     };
     const auto placed_as = [&](const world::KeptKit& k) {
-        const world::Entity* e = scene.find(k.entity);
+        const world::Entity* e = scene.find_here(k.entity);
         return e != nullptr && e->shape == world::Shape::kit && e->kit == k.kit && e->transform.position == k.position &&
                e->transform.rotation == k.rotation && e->transform.scale == k.scale && scene.cut_as(k);
     };
@@ -856,7 +856,7 @@ world::Damage PhysicsState::game_damage_now(world::Scene& scene) {
     }
     for (auto it = next.begin(); it != next.end();) {
         // Records whose placement is there but moved or changed since apply no more.
-        std::erase_if(it->second.kits, [&](const world::KeptKit& k) { return scene.find(k.entity) != nullptr && !placed_as(k); });
+        std::erase_if(it->second.kits, [&](const world::KeptKit& k) { return scene.find_here(k.entity) != nullptr && !placed_as(k); });
         world::sort_damage(it->second);
         // A cell not the game's that shows only what the world keeps there is the world's: not saved.
         const world::CellDamage* kept = scene.game_damage_in(it->first) == nullptr ? scene.damage_in(it->first) : nullptr;
@@ -878,7 +878,7 @@ PhysicsState::KeptDamage PhysicsState::keep_damage(world::Scene& scene, std::spa
     for (auto& [c, d] : next) {
         const usize was = d.kits.size();
         std::erase_if(d.kits, [&](const world::KeptKit& k) {
-            const world::Entity* e = scene.find(k.entity);
+            const world::Entity* e = scene.find_here(k.entity);
             return e != nullptr && (e->shape != world::Shape::kit || e->kit != k.kit ||
                                     !(e->transform.position == k.position) || !(e->transform.rotation == k.rotation) ||
                                     !(e->transform.scale == k.scale) || !scene.cut_as(k));
@@ -889,7 +889,7 @@ PhysicsState::KeptDamage PhysicsState::keep_damage(world::Scene& scene, std::spa
     for (world::KeptKit& k : m_bodies.damage()) {
         // Only placements in the scene as the bodies have them (one streamed
         // out, moved or deleted since the last sync is not this damage's).
-        const world::Entity* e = scene.find(k.entity);
+        const world::Entity* e = scene.find_here(k.entity);
         if (e == nullptr || e->shape != world::Shape::kit || e->kit != k.kit || !(e->transform.position == k.position) ||
             !(e->transform.rotation == k.rotation) || !(e->transform.scale == k.scale) || !scene.cut_as(k)) {
             continue;
