@@ -830,8 +830,10 @@ struct ResolveExtras {
     u32 roads;
     u32 roads_offset;
     u32 road_count;
+    // The far field's light from its own pass (resolve.slang's cs_far), the frame's size (far_on 0: none).
+    u32 far_light;
 };
-static_assert(sizeof(ResolveExtras) == 640);
+static_assert(sizeof(ResolveExtras) == 644);
 static_assert(offsetof(ResolveExtras, shore_on) == 568);
 // The edge pass's buffer (ResolveExtras::edges): a header (the count asked for, the count listed),
 // then a word a pixel, then the list (a word a surface: pixel x, y and which other), then each

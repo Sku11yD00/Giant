@@ -3595,6 +3595,82 @@ GIANT_TEST("render: d3d12 a far wood, met from above, through its side or from i
         std::printf("far wood under its top in the far_woods view, from z %.0f: red %d, green %d\n", from, red, green);
         GIANT_CHECK(from > 10.0 ? red > green && green > red / 4 : green > red);
     }
+    // A post close by, before the wood (multisampled: at its edges the pixel's own surface or another of
+    // its is the far field's, whose light comes from one march a pixel): nowhere lighter or darker than
+    // the picture without multisampling is right around, so no hole and no ring along the post.
+    // (With it a bar across where the far field begins, so drawn, and in the voxels too: they do not cover it.)
+    std::vector<Instance> post(2);
+    post[1].mesh = renderer->builtin(BuiltinMesh::cube);
+    post[1].position = DVec3{32.6, 6.2, 7.7};
+    post[1].rotation = quat_from_axis_angle({0.0f, 0.0f, 1.0f}, 0.4f);
+    post[1].scale = {1.0f, 0.3f, 0.1f};
+    post[0].mesh = renderer->builtin(BuiltinMesh::cube);
+    post[0].position = DVec3{32.05, 6.4, 14.0};
+    post[0].rotation = quat_from_axis_angle({0.0f, 0.0f, 1.0f}, 0.3f);
+    post[0].scale = {0.2f, 0.9f, 0.2f};
+    std::vector<Material> materials(1);
+    materials[0].base_color = {0.7f, 0.1f, 0.1f};
+    frame.instances = post;
+    frame.materials = materials;
+    draw(2);
+    for (int i = 0; i < 40 && renderer->last_stats().voxel_pending > 0; ++i) draw(2);
+    const auto single = draw(4);
+    GIANT_CHECK(renderer->last_stats().far_culled == 0);
+    frame.settings.multisampling = true;
+    for (const bool edges : {true, false}) { // (the others shaded in the edge pass, then in shading itself)
+        frame.settings.edge_pass = edges;
+        const auto smooth = draw(4);
+        GIANT_CHECK(single.size() == size && smooth.size() == size);
+        int mixed = 0, worst = 0;
+        for (u32 y = 1; y + 1 < k_h && smooth.size() == size && single.size() == size; ++y) {
+            for (u32 x = 1; x + 1 < k_w; ++x) {
+                for (usize c = 0; c < 3; ++c) {
+                    int least = 255, most = 0;
+                    for (u32 k = 0; k < 9; ++k) {
+                        const int v = single[(usize{y + k / 3 - 1} * k_w + x + k % 3 - 1) * 4 + c];
+                        least = std::min(least, v);
+                        most = std::max(most, v);
+                    }
+                    const usize at = (usize{y} * k_w + x) * 4 + c;
+                    worst = std::max({worst, least - int{smooth[at]}, int{smooth[at]} - most});
+                    if (c == 0 && std::abs(int{smooth[at]} - int{single[at]}) > 12) ++mixed;
+                }
+            }
+        }
+        std::printf("far wood behind a post, edge pass %s: %d mixed pixels, at most %d outside what is around them\n",
+                    edges ? "on" : "off", mixed, worst);
+        GIANT_CHECK(renderer->last_stats().edge_pass == edges);
+        GIANT_CHECK(renderer->last_stats().far_field && mixed > 10 && worst <= 16); // (8 as measured; a hole, the background, some 100)
+    }
+    // A pane of glass on a wall that is left to the voxels: the wall's voxels, half a metre and more,
+    // reach out over the pane, but do not hide it.
+    std::vector<Instance> house(2);
+    house[0].mesh = renderer->builtin(BuiltinMesh::cube);
+    house[0].position = DVec3{32.0, 6.2, 4.0};
+    house[0].scale = {1.2f, 1.2f, 1.2f};
+    house[1] = house[0];
+    house[1].position = DVec3{32.0, 6.2, 4.65};
+    house[1].scale = {0.8f, 0.8f, 0.02f};
+    house[1].material = 1;
+    materials.push_back({});
+    materials[1].base_color = {0.05f, 0.05f, 0.9f};
+    materials[1].glass = true;
+    frame.materials = materials;
+    const auto at_the_wall = [&](usize things) {
+        frame.instances = std::span<const Instance>{house.data(), things};
+        draw(4);
+        for (int i = 0; i < 40 && renderer->last_stats().voxel_pending > 0; ++i) draw(2);
+        const auto image = draw(4);
+        GIANT_CHECK(renderer->last_stats().far_culled == 1);
+        long red = 0;
+        for (u32 y = 28; y < 40 && image.size() == size; ++y) {
+            for (u32 x = 42; x < 54; ++x) red += image[(usize{y} * k_w + x) * 4];
+        }
+        return red;
+    };
+    const long bare = at_the_wall(1), paned = at_the_wall(2);
+    std::printf("far wood: a wall left to the voxels, red %ld, behind blue glass %ld\n", bare, paned);
+    GIANT_CHECK(bare > 1000 && paned * 10 < bare * 8); // (0.68 as measured; 1 with the pane lost)
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);
     device->destroy(target);
@@ -5275,6 +5351,28 @@ GIANT_TEST("render: d3d12 on a road rain gathers in its tracks, sides and holes,
     std::printf("road hole: iced %d of %d, on the road %d\n", iced, hole_pixels, elsewhere);
     GIANT_CHECK(iced > hole_pixels / 2);
     GIANT_CHECK(elsewhere < 20);
+    // From so high that a pixel is a metre across, a broad deep hole in dry ground holds none (a dusting of
+    // snow keeps the weather on): nothing there to freeze. Damp, it does.
+    {
+        const View near_view = frame.view;
+        frame.view.position.y = 137.0;
+        decals[0].size = {7.0f, 1.0f, 7.0f};
+        decals[0].depth = 0.15f;
+        const auto freezes = [&](float wet) {
+            const auto thawed = draw(wet, 0.001f, 0.0f, 0.0f, 0.0f);
+            const auto iced_over = draw(wet, 0.001f, 1.0f, 0.0f, 0.0f);
+            int most = 0;
+            for (u32 y = 0; y < k_h; ++y) {
+                for (u32 x = 0; x < k_w; ++x) most = std::max(most, std::abs(level(iced_over, x, y) - level(thawed, x, y)));
+            }
+            return most;
+        };
+        const int dry_hole = freezes(0.0f), damp_hole = freezes(0.3f);
+        std::printf("road hole from high up: ice changes it by %d when dry, %d when damp\n", dry_hole, damp_hole);
+        GIANT_CHECK(dry_hole <= 3 && damp_hole > 15);
+        decals[0].size = {2.0f, 1.0f, 2.0f};
+        frame.view = near_view;
+    }
     // A hole with steep walls, seen shallowly towards the sun, where only its far wall shows, in its own
     // shade: dark on the bare road, and buried in deep snow (it stayed a black speck there).
     const View above = frame.view;

@@ -62,12 +62,13 @@ def black_pixels(shot):
 
 
 def shading(editor):
-    """The shading pass's time plus the bounce light, sun shadow and edge surface passes ahead of it,
+    """The shading pass's time plus the bounce light, sun shadow, edge surface and far field passes ahead of it,
     where there are some (those parts of shading's work moved there)."""
     passes = editor.gpu_passes(30)
     ms = passes.get("shading")
     if ms is not None:
         ms += passes.get("bounce light", 0.0) + passes.get("sun shadows", 0.0) + passes.get("edge surfaces", 0.0)
+        ms += passes.get("far field", 0.0)
     return ms, passes
 
 
@@ -148,7 +149,7 @@ def main() -> int:
                 times, recorded = editor.read_frames(times, recorded)
             editor.end_frames(times)
             passes = editor.gpu_passes(40)
-            most = sorted(passes.items(), key=lambda item: -item[1])[:10]
+            most = sorted(passes.items(), key=lambda item: -item[1])[:24]
             frame = editor.last_frame()
             print(f"woods_probe: {name}: settled {settled}; {describe(frame_stats(times))}; GPU ms: "
                   + ", ".join(f"{n} {ms:.2f}" for n, ms in most)
