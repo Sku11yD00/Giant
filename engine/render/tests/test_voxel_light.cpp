@@ -752,7 +752,13 @@ GIANT_TEST("gi light: the renderer lights voxels in the lit views and the voxel 
         device->end_frame();
         return renderer->last_stats();
     };
+    // The scene's bricks made first, unlit: how many frames that takes goes by the clock (a busy machine).
+    frame.settings.gi = false;
     RenderStats st = draw();
+    for (int i = 0; i < 2000 && st.voxel_pending > 0; ++i) st = draw();
+    GIANT_CHECK(!st.gi && st.voxel_pending == 0);
+    frame.settings.gi = true;
+    st = draw();
     GIANT_CHECK(st.gi && st.voxel_bricks > 4);
     GIANT_CHECK(st.gi_cleared == st.voxel_bricks && st.gi_lit == 4 && st.gi_waiting == st.voxel_bricks - 4);
     // (The most, under the default time cap: the null device's timings are 0, and 4 bricks are too few to tell by.)
