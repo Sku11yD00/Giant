@@ -181,6 +181,11 @@ GIANT_TEST("road kinds: a picked point or prop that is another one now is let go
     GIANT_CHECK(f.run("undo").ok && f.run("undo").ok);
     view.begin_frame();
     GIANT_CHECK(f.state.placed_pick && f.state.placed_pick->name == "Road 1" && !f.state.placed_pick->part);
+    // Picked and undone within one frame: a point past the end is none.
+    GIANT_CHECK(f.run(road.insert_part(1, 0, {100.0, 5.0, 190.0})).ok);
+    GIANT_CHECK(f.run("select_placed", {{"kind", "road"}, {"name", "Road 1"}, {"part", 3}}).ok && f.run("undo").ok);
+    view.begin_frame();
+    GIANT_CHECK(f.state.placed_pick && !f.state.placed_pick->part);
     // Delete takes the point; the last two stay, and so does the pick on one: the next Delete is not the whole road's.
     pick("road", "Road 1", 1);
     view.delete_picked();

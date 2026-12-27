@@ -71,8 +71,11 @@ bool PlacedView::run(const PlacedCommand& command, u64 merge_group) {
 
 void PlacedView::pick_made(ai::Json args) {
     if (m_waits) {
-        const std::optional<PlacedFound> now = args.contains("part") ? picked_placed(m_state) : std::nullopt;
-        m_to_pick = ToPick{std::move(args), m_state.placed_pick, m_state.selected, now && now->kind->parts ? now->kind->parts(now->index).size() : 0};
+        usize parts = 0;
+        if (args.contains("part")) {
+            if (const std::optional<PlacedFound> now = picked_placed(m_state); now && now->kind->parts) parts = now->kind->parts(now->index).size();
+        }
+        m_to_pick = ToPick{std::move(args), m_state.placed_pick, m_state.selected, parts};
     } else {
         run("select_placed", args);
         m_parts_of.reset();
@@ -421,7 +424,8 @@ void PlacedView::begin_frame() {
         return;
     }
     const usize parts = found->kind->parts(found->index).size();
-    if (m_parts_of && *m_parts_of == *m_state.placed_pick && m_parts != parts) m_state.placed_pick->part.reset();
+    // (Or past the last: picked and undone within one frame.)
+    if (*m_state.placed_pick->part >= parts || (m_parts_of && *m_parts_of == *m_state.placed_pick && m_parts != parts)) m_state.placed_pick->part.reset();
     m_parts_of = *m_state.placed_pick;
     m_parts = parts;
 }
