@@ -1,0 +1,26 @@
+[info] editor: the main thread runs a step ahead of the worker threads
+[info] platform: window created (1600x900 pixels, video driver windows)
+[info] rhi: device: d3d12 on NVIDIA GeForce RTX 5090, mesh shaders yes, shader model 6.6 yes
+[info] rhi: d3d12: HDR10 output on
+shader light_voxels_cs: NOT the built-in one, 63236 bytes from GIANT_SHADER_DIR
+shader resolve_bounce_cs: NOT the built-in one, 79868 bytes from GIANT_SHADER_DIR
+[info] rhi: d3d12: 128 pipelines in 0.0 s on 8 threads; longest 'shade visibility, skin set aside' 0.0 s, 'water: a sea' 0.0 s, 'shade visibility' 0.0 s
+[info] editor: renderer ready
+[info] audio: playing on dummy
+[info] editor: commands ready
+[info] editor: MCP server listening on stdin/stdout
+[info] graphics: this PC: NVIDIA GeForce RTX 5090, 31 GB; 62 GB RAM; 32 threads; 3840 x 2160 at 120 Hz. Picked ultra (the card (NVIDIA GeForce RTX 5090, rated 460 against an RTX 3060's 100) holds ultra at 3840 x 2160)
+[info] platform: gamepad: Xbox One Controller
+[info] editor: first frame drawn
+[info] editor: frame time 8.503343 ms
+[info] editor: frame time 8.387759 ms
+[info] editor: frame time 8.374298 ms
+[info] editor: frame time 8.333346 ms
+[info] editor: frame time 8.419854 ms
+[info] editor: frame time 8.417596 ms
+[info] editor: frame time 8.333406 ms
+[info] editor: frame time 8.417275 ms
+[info] editor: frame time 8.388846 ms
+[info] editor: frame time 8.390391 ms
+[info] editor: frame time 8.333348 ms
+[info] editor: rendered 6754 frames
