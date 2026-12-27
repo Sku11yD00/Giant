@@ -156,6 +156,9 @@ GIANT_TEST("assembly meshes: a wood assembly brings the meshes that draw it notc
     GIANT_CHECK(chop->height > 0.5f && chop->radius > 0.05f && chop->radius < 1.0f);
     GIANT_CHECK(chop->open != nullptr && chop->top != nullptr && chop->stump != nullptr && chop->stump_face != nullptr &&
                 chop->top_face != nullptr);
+    GIANT_CHECK(chop->stump_splinters != nullptr && chop->top_splinters != nullptr);
+    if (!(chop->stump_splinters != nullptr && chop->top_splinters != nullptr)) return;
+    GIANT_CHECK(chop->stump_splinters->box_max.y > chop->height + 0.3f * chop->radius && chop->top_splinters->box_min.y < chop->height - 0.3f * chop->radius);
     GIANT_CHECK(chop->turns >= 1 && chop->bark.size() == 11 * chop->turns && chop->wood.size() == chop->bark.size());
     // Open and top are assemblies still (their branches placed); the rest plain meshes with their looks.
     GIANT_CHECK(chop->open->assembly_placements == wood.mesh->assembly_placements);

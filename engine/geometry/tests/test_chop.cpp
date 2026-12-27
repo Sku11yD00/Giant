@@ -341,3 +341,65 @@ GIANT_TEST("chop: a cut trunk's edges stay in place when it is simplified, so th
     for (const u8 l : edges) open += l != 0;
     GIANT_CHECK(edges.size() == bark.vertices.size() && open > 0 && open < bark.vertices.size());
 }
+
+GIANT_TEST("chop: a snapped trunk's splinters stand out of the whole section, inside the bark, no farther than they may") {
+    const TriangleMesh trunk = tube(0.4f, 0.1f, 9.0f, 0.1f, -0.05f);
+    const TrunkSection at = trunk_section(trunk, 1.1f);
+    GIANT_CHECK(at.found);
+    if (!(at.found)) return;
+    for (const bool up : {true, false}) {
+        const TriangleMesh m = make_splinters(at, up);
+        GIANT_CHECK(m.indices.size() / 3 > k_splinters * 12 && m.indices.size() / 3 < 600);
+        float longest = 0.0f;
+        std::array<bool, 8> round{}; // splinters all the way round
+        for (const Vertex& v : m.vertices) {
+            GIANT_CHECK(std::isfinite(v.position.x + v.position.y + v.position.z + v.normal.x + v.uv.u + v.uv.v));
+            GIANT_CHECK(std::fabs(length(v.normal) - 1.0f) < 1e-3f);
+            const Vec3 d = v.position - at.center;
+            const float along = up ? d.y : -d.y;
+            GIANT_CHECK(along >= -1e-4f && along <= k_splinter_reach * at.radius + 1e-4f);
+            longest = std::max(longest, along);
+            const float across = std::sqrt(d.x * d.x + d.z * d.z);
+            GIANT_CHECK(across < at.radius * 1.6f && (along > 1e-3f || across < 1.01f * at.reach(std::atan2(d.x, d.z))));
+            if (along > 0.1f * at.radius && across > 0.6f * at.radius) {
+                round[static_cast<usize>((std::atan2(d.x, d.z) + k_pi) / (2.0f * k_pi) * 7.999f)] = true;
+            }
+        }
+        GIANT_CHECK(longest > at.radius && faces_out(m));
+        // Only the rim holds on: a few corners, all on the bark.
+        const std::vector<u8> locks = locks_on_face(m);
+        usize held = 0;
+        for (usize v = 0; v < locks.size(); ++v) {
+            if (locks[v] == 0) continue;
+            ++held;
+            const Vec3 d = m.vertices[v].position - at.center;
+            GIANT_CHECK(std::fabs(d.y) < 1e-4f && std::fabs(std::sqrt(d.x * d.x + d.z * d.z) - at.reach(std::atan2(d.x, d.z))) < 0.01f * at.radius);
+        }
+        GIANT_CHECK(held >= k_chop_sides && held <= 2 * k_chop_sides);
+        for (const bool there : round) GIANT_CHECK(there);
+        // The same every time.
+        const TriangleMesh twice = make_splinters(at, up);
+        GIANT_CHECK(twice.vertices.size() == m.vertices.size() && twice.vertices.back().position == m.vertices.back().position);
+    }
+    GIANT_CHECK(make_splinters(TrunkSection{}, true).indices.empty());
+}
+
+GIANT_TEST("chop: splinters keep inside the bark of a trunk that is not round") {
+    TrunkSection at;
+    at.center = {0.2f, 1.1f, -0.1f};
+    at.radius = 0.4f;
+    at.found = true;
+    for (u32 k = 0; k < k_outline_steps; ++k) { // an oval, fluted
+        const float a = 2.0f * k_pi * static_cast<float>(k) / static_cast<float>(k_outline_steps);
+        at.outline[k] = 0.4f * (1.0f + 0.3f * std::cos(2.0f * a) + 0.1f * std::cos(8.0f * a));
+    }
+    for (const bool up : {true, false}) {
+        const TriangleMesh m = make_splinters(at, up);
+        GIANT_CHECK(!m.indices.empty() && faces_out(m));
+        for (const Vertex& v : m.vertices) {
+            const Vec3 d = v.position - at.center;
+            if (std::fabs(d.y) > 1e-4f) continue;
+            GIANT_CHECK(std::sqrt(d.x * d.x + d.z * d.z) < 1.005f * at.reach(std::atan2(d.x, d.z)));
+        }
+    }
+}

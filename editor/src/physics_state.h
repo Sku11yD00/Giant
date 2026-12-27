@@ -74,6 +74,11 @@ public:
     // handed out.
     void flush(world::Scene& scene);
     std::function<world::SceneChanges()> take_frame_changes;
+    // Whether a tree's wood has the meshes that draw it cut (MeshLibrary::Mesh::chop); none: not
+    // read yet. Not set: by its name alone.
+    std::function<std::optional<bool>(std::string_view mesh)> has_cut_meshes;
+    // Whether a scatter tree of this item can be chopped to a stump, or snap.
+    bool can_be_drawn_cut(const world::ScatterItem& item, const world::Scene* scene) const;
     // As flush, within the budgets of a frame (starting play): what the
     // scene changed is queued and a share made; the rest follows.
     void catch_up(world::Scene& scene);
@@ -492,7 +497,7 @@ private:
     void take_splashes();
     void after_step(u32 steps); // the splashes, what is wet
     u64 m_water_entries = 0;
-    static std::vector<sim::TreeSpot> trees_of(const ScatterPlacer::Cell& placed, const world::Scene* scene);
+    std::vector<sim::TreeSpot> trees_of(const ScatterPlacer::Cell& placed, const world::Scene* scene) const;
     // The cell's placement given to the forest, with the scene's kept trees there.
     void give(world::CellCoord cell, const ScatterPlacer::Cell& placed);
     // When the scene's kept damage changed: the cells the forest knows whose

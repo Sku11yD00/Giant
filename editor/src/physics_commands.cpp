@@ -177,6 +177,7 @@ Json physics_json(const EditorState& state) {
                        {"spin_peak", f.spin_peak},
                        {"fallen", f.fallen},
                        {"chopped", f.chopped},
+                       {"snapped", f.snapped},
                        {"logs", f.logs},
                        {"regrown", f.regrown},
                        {"laid", f.laid},
@@ -819,7 +820,8 @@ void register_physics_commands(ai::CommandRegistry& registry, EditorState& state
          "`radius` metres take `impulse` (N s, about mass times speed; less toward the edge), and those it "
          "is enough for come loose, pushed away, with whatever they held up. A footstep, an explosion, a "
          "wrecking ball. Scatter trees (items with `tree`) whose trunk is within reach and takes at least its "
-         "strength snap and topple away from the point. Within 600 m of the camera loose pieces fall as "
+         "strength topple away from the point (far past it a tree whose wood is an assembly snaps in two and leaves a "
+         "splintered stump: the item's `snap`). Within 600 m of the camera loose pieces fall as "
          "bodies (4096 at most, pieces still joined one); past that, and small ones once many are awake, they fly to where they "
          "lie and heap up with no body; farther off they lie there at once, and "
          "trees with no trunk body (beyond about 400 m) are laid down where they fall. What comes down throws "

@@ -223,6 +223,8 @@ GIANT_TEST("scatter: layers are checked, and saved with scenes and worlds") {
     bad = l;
     bad.items[0].tree = ScatterTree{.trunk_radius = 1.0f, .height = 1.5f}; // shorter than it is wide
     GIANT_CHECK(check_scatter_layer(bad).has_value());
+    bad.items[0].tree = ScatterTree{.snap = -1.0f};
+    GIANT_CHECK(check_scatter_layer(bad).has_value());
     bad.items[0].tree = ScatterTree{.strength = -1.0f};
     GIANT_CHECK(check_scatter_layer(bad).has_value());
     bad.items[0].tree = ScatterTree{};
@@ -239,7 +241,7 @@ GIANT_TEST("scatter: layers are checked, and saved with scenes and worlds") {
     l.items[0].material.base_color = {0.25f, 0.5f, 0.75f};
     l.items[0].align = 0.5f;
     l.items[0].sink = 0.25f;
-    l.items[0].tree = ScatterTree{.trunk_radius = 0.4f, .height = 18.5f, .strength = 5000.0f};
+    l.items[0].tree = ScatterTree{.trunk_radius = 0.4f, .height = 18.5f, .strength = 5000.0f, .snap = 4.0f};
     scene.scatter.push_back(l);
     ScatterLayer grass;
     grass.name = "grass";

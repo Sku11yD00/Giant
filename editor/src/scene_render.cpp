@@ -881,7 +881,8 @@ render::MeshId scattered_first(const MeshLibrary::Mesh& file, bool in_parts) {
 // A tree whose wood is a choppable assembly (MeshLibrary::Mesh::chop) is
 // drawn notched as its trunk without the notch's band, and the band at the
 // notch's stage turned to where the blows came from; chopped down as its
-// stump where it stood and the rest where it lies, each with its cut face.
+// stump where it stood and the rest where it lies, each with its cut face (snapped by a blow
+// instead: with its splintered end).
 // Its other pieces (leaves) are drawn whole with what stands or lies, not
 // with the stump. A tree with no such wood is drawn whole.
 // A chopped-down tree's top cut into logs (sim::FallenLog) is drawn as its logs, each the
@@ -958,6 +959,7 @@ void emit_scatter(const world::Scene& scene, const ScatterPlacer::Cell& placed, 
         Cut cut = Cut::none;
         u32 stage = 0;
         float yaw = 0.0f;
+        bool snapped = false; // (top, stump: its end splintered, not cut flat)
     };
     const auto id_of = [](const MeshLibrary::Mesh* m) { return m != nullptr ? m->id : render::k_no_mesh; };
     const auto put_if = [&](const world::Transform& t, const MeshLibrary::Mesh* m, u32 material) {
@@ -996,13 +998,13 @@ void emit_scatter(const world::Scene& scene, const ScatterPlacer::Cell& placed, 
             }
         } else if (how.cut == Cut::top) {
             put_if(t, chop->top, material);
-            put_if(t, chop->top_face, cut_material);
+            put_if(t, how.snapped && chop->top_splinters != nullptr ? chop->top_splinters : chop->top_face, cut_material);
         } else if (how.cut == Cut::log) {
             put_if(t, chop->log, material);
             put_if(t, chop->log_face, cut_material);
         } else {
             put_if(t, chop->stump, material);
-            put_if(t, chop->stump_face, cut_material);
+            put_if(t, how.snapped && chop->stump_splinters != nullptr ? chop->stump_splinters : chop->stump_face, cut_material);
         }
     };
     const ScatterPlacer::Layers& layers = *placed.layers;
@@ -1140,10 +1142,10 @@ void emit_scatter(const world::Scene& scene, const ScatterPlacer::Cell& placed, 
             put_moving = f.moving;
             put_blotches = render::Blotches::own;
             if (f.cut > 0.0f) {
-                draw(p, f.at, {f.logged ? Cut::gone : Cut::top, 0, 0.0f});
+                draw(p, f.at, {f.logged ? Cut::gone : Cut::top, 0, 0.0f, f.snapped});
                 put_moving = false;
                 put_blotches = render::Blotches::world;
-                draw(p, p.transform, {Cut::stump, 0, 0.0f});
+                draw(p, p.transform, {Cut::stump, 0, 0.0f, f.snapped});
             } else {
                 draw(p, f.at, {});
             }

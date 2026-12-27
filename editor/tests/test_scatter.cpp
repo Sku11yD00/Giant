@@ -625,6 +625,30 @@ GIANT_TEST("scatter trees: an axe notches an assembly tree stage by stage, then 
     draw(redraw);
     GIANT_CHECK(count(wood.mesh) == trees && count(chop.stump) == 0 && count(chop.top) == 0 && live() == whole);
     GIANT_CHECK(count(chop.log) == 0 && physics.forest().stats().logs == 0);
+    // Struck far harder than it takes: snapped, both its ends splintered, no flat cut on either,
+    // and told as wood torn.
+    physics.set_simulating(true);
+    physics.clear_breaks();
+    const DVec3 blow = foot.position + DVec3{0.0, 2.0 * scale, 1.0};
+    GIANT_CHECK(physics.impact(blow, 1.5f, 1e7f).felled == 1);
+    draw(physics.take_tree_redraw());
+    GIANT_CHECK(physics.forest().stats().snapped == 1);
+    GIANT_CHECK(count(chop.stump) == 1 && count(chop.top) == 1 && count(wood.mesh) == trees - 1 && count(leaves.mesh) == trees);
+    GIANT_CHECK(count(chop.stump_splinters) == 1 && count(chop.top_splinters) == 1 && count(chop.stump_face) == 0 && count(chop.top_face) == 0);
+    const std::vector<sim::BreakEvent>& told = physics.breaks_told().events();
+    GIANT_CHECK(std::any_of(told.begin(), told.end(), [](const sim::BreakEvent& e) {
+        return e.kind == sim::BreakKind::torn && e.surface == world::Surface::wood && e.area > 0.0f;
+    }));
+    physics.set_simulating(false);
+    draw(physics.take_tree_redraw());
+    GIANT_CHECK(count(wood.mesh) == trees && count(chop.stump_splinters) == 0 && live() == whole);
+    // Wood whose file turns out to have no trunk to cut: down whole, no stump nobody sees.
+    const world::ScatterItem& item = scene.scatter[0].items[0];
+    GIANT_CHECK(physics.can_be_drawn_cut(item, &scene));
+    physics.has_cut_meshes = [](std::string_view) { return std::optional<bool>(false); };
+    GIANT_CHECK(!physics.can_be_drawn_cut(item, &scene));
+    physics.has_cut_meshes = [](std::string_view) { return std::optional<bool>(); }; // (not read yet: by its name)
+    GIANT_CHECK(physics.can_be_drawn_cut(item, &scene));
 }
 
 GIANT_TEST("scatter trees: trunks stand near the camera, an impact fells one, drawn where it lies; stopping stands it up") {
@@ -1111,6 +1135,9 @@ GIANT_TEST("scatter items: one is changed, added and taken out by itself, the gr
     GIANT_CHECK(set({{"index", 0}, {"flutter", 2}, {"tree", {{"height", 12}}}}));
     GIANT_CHECK(items()[0].material.sway == 1.0f && items()[0].material.flutter == 2.0f && items()[0].tree->height == 12.0f);
     GIANT_CHECK(set({{"index", 0}, {"tree", {{"trunk_radius", 0.5}}}}) && items()[0].tree->height == 12.0f && items()[0].tree->trunk_radius == 0.5f);
+    GIANT_CHECK(items()[0].tree->snap == world::k_default_tree_snap);
+    GIANT_CHECK(set({{"index", 0}, {"tree", {{"snap", 4}}}}) && items()[0].tree->snap == 4.0f && items()[0].tree->height == 12.0f);
+    GIANT_CHECK(!set({{"index", 0}, {"tree", {{"snap", -1}}}}));
     GIANT_CHECK(items()[1] == was[1] && items()[2] == was[2]);
     GIANT_CHECK(set({{"index", 0}, {"tree", nullptr}}) && !items()[0].tree);
     GIANT_CHECK(f.run("undo").ok && items()[0].tree);

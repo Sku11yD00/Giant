@@ -1105,6 +1105,10 @@ int run(const Options& options) {
     scene_frame.road_wear = &road_wear;
     scene_frame.road_props = &road_props;
     scene_frame.wire_mesh = renderer->builtin(render::BuiltinMesh::cube);
+    physics.has_cut_meshes = [&meshes](std::string_view path) -> std::optional<bool> {
+        const giant::editor::MeshLibrary::Mesh* const mesh = meshes.find(path);
+        return mesh != nullptr ? std::optional<bool>(mesh->chop != nullptr) : std::nullopt;
+    };
     physics.take_frame_changes = [&scene_frame] { return scene_frame.take_for_followers(); };
     editor::register_animation_cards(commands, state);
     editor::EditorPanels panels(commands, state, log_history);

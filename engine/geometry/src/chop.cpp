@@ -279,6 +279,91 @@ TriangleMesh make_cut_face(const TrunkSection& at, bool up, u32 sides) {
     return mesh;
 }
 
+TriangleMesh make_splinters(const TrunkSection& at, bool up, u32 count) {
+    TriangleMesh mesh = make_cut_face(at, up);
+    if (mesh.indices.empty()) return mesh;
+    count = std::clamp(count, 1u, 256u);
+    const float way = up ? 1.0f : -1.0f;
+    // (The same numbers every time: a tree's stump looks the same on every machine.)
+    u32 state = up ? 0x9E3779B9u : 0x7F4A7C15u;
+    const auto random = [&] { // 0 to 1
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        return static_cast<float>(state >> 8) / 16777216.0f;
+    };
+    const float r = at.radius;
+    const float torn = 2.0f * k_pi * random(); // the side that tore last: its splinters the longest
+    for (u32 k = 0; k < count; ++k) {
+        // Spread evenly over the section (a sunflower's seeds), inside the bark.
+        const float angle = 2.39996323f * static_cast<float>(k) + 0.4f * random();
+        const float out = std::sqrt((static_cast<float>(k) + 0.5f) / static_cast<float>(count));
+        const Vec3 radial{std::sin(angle), 0.0f, std::cos(angle)};
+        const Vec3 tangent{radial.z, 0.0f, -radial.x};
+        const float bark = at.reach(angle);
+        const float thick = r * (0.05f + 0.05f * random()), wide = r * (0.10f + 0.12f * random());
+        const Vec3 foot = at.center + radial * std::max(out * bark - thick, 0.0f);
+        const float side = 0.5f + 0.5f * std::cos(angle - torn);
+        const float luck = random();
+        const float tall = std::min(r * (0.25f + (0.5f + 1.9f * side) * luck * luck), r * k_splinter_reach);
+        const Vec3 lean = (radial * (0.10f * (random() - 0.3f)) + tangent * (0.16f * (random() - 0.5f))) * tall;
+        const float waist = 0.45f + 0.35f * random(); // how far up it starts to thin, and how much is left there
+        // Corners round it at its foot, at its waist and at its tip (a chisel's edge, not a point).
+        std::array<Vec3, 4> low, mid, tip;
+        // (Its foot stays inside the bark, whatever way the outline goes: it has no underside.)
+        const auto inside = [&](const Vec3& p) {
+            const float dx = p.x - at.center.x, dz = p.z - at.center.z;
+            const float far = std::sqrt(dx * dx + dz * dz), most = 0.98f * at.reach(std::atan2(dx, dz));
+            return far > most ? Vec3{at.center.x + dx * most / far, p.y, at.center.z + dz * most / far} : p;
+        };
+        for (u32 c = 0; c < 4; ++c) {
+            const Vec3 to = tangent * (c == 0 || c == 3 ? -wide : wide) + radial * (c < 2 ? -thick : thick);
+            low[c] = inside(foot + to);
+            mid[c] = inside(foot + to * (0.55f + 0.4f * waist)) + lean * waist + Vec3{0.0f, way * tall * waist, 0.0f};
+            tip[c] = inside(foot + to * (c == 0 || c == 3 ? 0.35f : 0.1f)) + lean +
+                     Vec3{0.0f, way * tall * (c == 0 || c == 3 ? 1.0f : 0.9f), 0.0f};
+        }
+        const Vec3 middle = foot + lean * 0.5f + Vec3{0.0f, way * tall * 0.5f, 0.0f};
+        // The grain runs along it: each corner keeps to its ring all the way up, nearly.
+        const auto corner = [&](const Vec3& p, const Vec3& from, const Vec3& normal) {
+            Vertex v;
+            v.position = p;
+            v.normal = normal;
+            v.uv = grain_uv(at, from + radial * (0.04f * std::fabs(p.y - at.center.y)));
+            return v;
+        };
+        const auto face = [&](const Vec3& a, const Vec3& fa, const Vec3& b, const Vec3& fb, const Vec3& c, const Vec3& fc) {
+            Vec3 normal = normalize_or_zero(cross(b - a, c - a));
+            if (normal == Vec3{}) return;
+            if (dot(normal, (a + b + c) * (1.0f / 3.0f) - middle) < 0.0f) normal = normal * -1.0f;
+            add_triangle(mesh, corner(a, fa, normal), corner(b, fb, normal), corner(c, fc, normal), normal);
+        };
+        for (u32 c = 0; c < 4; ++c) {
+            const u32 n = (c + 1) % 4;
+            face(low[c], low[c], low[n], low[n], mid[n], low[n]);
+            face(low[c], low[c], mid[n], low[n], mid[c], low[c]);
+            face(mid[c], low[c], mid[n], low[n], tip[n], low[n]);
+            face(mid[c], low[c], tip[n], low[n], tip[c], low[c]);
+        }
+        face(tip[0], low[0], tip[1], low[1], tip[2], low[2]);
+        face(tip[0], low[0], tip[2], low[2], tip[3], low[3]);
+    }
+    generate_tangents(mesh);
+    return mesh;
+}
+
+std::vector<u8> locks_on_face(const TriangleMesh& mesh, u32 sides) {
+    // (Its triangles come first, each from the section's middle to two corners on the rim.)
+    std::vector<u8> out(mesh.vertices.size(), 0);
+    const usize face = std::min<usize>(usize{3} * std::clamp(sides, 3u, 256u), mesh.indices.size());
+    if (face < 3) return out;
+    const Vec3 middle = mesh.vertices[mesh.indices[0]].position;
+    for (usize k = 0; k < face; ++k) {
+        if (mesh.vertices[mesh.indices[k]].position != middle) out[mesh.indices[k]] = 1;
+    }
+    return out;
+}
+
 TriangleMesh make_log(u32 sides) {
     TriangleMesh mesh;
     sides = std::clamp(sides, 6u, 256u);
@@ -517,6 +602,8 @@ ChopMeshes make_chop_meshes(const TriangleMesh& trunk, float height, float notch
     if (out.stump.indices.empty() || out.top.indices.empty()) return out;
     out.stump_face = make_cut_face(out.cut, true);
     out.top_face = make_cut_face(out.cut, false);
+    out.stump_splinters = make_splinters(out.cut, true);
+    out.top_splinters = make_splinters(out.cut, false);
     // One set of notches, turned to where the blows came from, only for a trunk a made-up ring
     // stands in for unseen: round, and its bark in the band nowhere off the ring by more than a
     // hundredth of its radius. (A Fab maple's trunk passed as round, and the ring showed round it

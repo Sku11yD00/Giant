@@ -305,6 +305,8 @@ public:
     // What broke, gave and landed since clear_breaks() (break_events.h).
     const BreakEvents& breaks_told() const { return m_told; }
     void clear_breaks() { m_told.clear(); }
+    // Where others whose things break in the same world tell of it (Forest).
+    BreakEvents& breaks() { return m_told; }
     // The broken kit placements as they are now, by id (keep_damage): each
     // piece down where it is drawn (falling ones where they are this step).
     // The scene's kept damage (world::Scene::damage) is applied by sync: a

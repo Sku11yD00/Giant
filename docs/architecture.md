@@ -5121,11 +5121,24 @@ again; a cell placed again does so for its trees; a new scene forgets the
 forest's ids as the scene's bodies clear the world whole
 (`ScenePhysics::clear(others)`).
 
-Known limits: a tree falls whole from its foot (no stump, no splintering;
-the destruction rings are N4 part 6), and the foot can slide a little as it
-tips since nothing pins it; fallen trees are not saved (N4 part 8) and
-stand again when their cell is placed again (a ground edit, the camera
-leaving the placer's radius); trunks stand only near the camera, so a tree
+A blow far past its strength snaps a tree instead (`ScatterTree::snap`, 2.5
+times by default, each tree 0.7 to 1.5 of that by where it stands; 0 never;
+else a tree with an axe's notch in it goes at the notch whatever fells it): what falls is the
+trunk above the cut an axe would make (`geometry::k_chop_height`), its stump
+stays and collides, and both are drawn as a chopped tree's are but with
+splintered ends (`geometry::make_splinters`, made with the other cut meshes at
+import, so nothing is made while playing). Only a tree whose wood can be drawn
+cut does (an assembly's). Snapped trees are kept with the scene (`KeptTree::
+snapped`), can be cut into logs, and do not regrow. The forest tells the same
+`BreakEvents` as kits do: wood torn where a trunk snaps, giving where one is
+torn up, landing where it comes down, so splinters, cracks, thuds and the
+player's shake come from `break_effects`. A wood snapped at once has its
+stumps put in cell by cell and their bodies made together: 2048 trees laid
+down far off take 3.4 ms snapped, 2.7 ms whole (release build, a cloud machine).
+
+Known limits: a snapped trunk always breaks at the one height, a fallen one
+does not break further where it lands, trees do not burn, and the foot can slide a little as it
+tips since nothing pins it; trunks stand only near the camera, so a tree
 farther than about 450 m never falls; the player's and a giant's kinematic
 bodies make no contacts with fixed trunks (as with buildings: `impact` is
 the way in).
