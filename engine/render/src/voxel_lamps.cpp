@@ -80,7 +80,7 @@ void VoxelLamps::list(std::span<const LocalLight> lights, std::span<const gpu::L
     };
     u32 needed = 0;
     for (const gpu::LightJob& j : jobs) {
-        if (j.level < clipmap.levels()) needed |= 1u << grid_for(clipmap.brick_size(j.level));
+        if (gpu::light_job_level(j) < clipmap.levels()) needed |= 1u << grid_for(clipmap.brick_size(gpu::light_job_level(j)));
     }
     m_filled = needed;
     for (u32 i = 0; i < lights.size(); ++i) {
@@ -128,10 +128,10 @@ void VoxelLamps::list(std::span<const LocalLight> lights, std::span<const gpu::L
 
     std::vector<Pick>& picks = m_picks;
     for (gpu::LightJob& j : jobs) {
-        if (j.level >= clipmap.levels()) continue;
+        if (gpu::light_job_level(j) >= clipmap.levels()) continue;
         const voxel::BrickCoord b{j.brick[0], j.brick[1], j.brick[2]};
-        const DVec3 lo = clipmap.brick_min(j.level, b);
-        const double size = clipmap.brick_size(j.level);
+        const DVec3 lo = clipmap.brick_min(gpu::light_job_level(j), b);
+        const double size = clipmap.brick_size(gpu::light_job_level(j));
         const DVec3 hi = lo + DVec3{size, size, size};
         ++m_stamp;
         picks.clear();

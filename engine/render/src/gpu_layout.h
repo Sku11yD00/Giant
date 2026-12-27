@@ -1436,15 +1436,17 @@ struct VoxelPush {
 static_assert(sizeof(VoxelPush) == 64);
 
 // voxel_light.slang: lighting voxel bricks (src/voxel_light.h).
+inline constexpr u32 k_light_job_holes = 1u << 31;
 struct LightJob {
     u32 index;    // the brick's pool index
-    u32 level;
+    u32 level;    // | k_light_job_holes: holes in the land over it (levels of 8 m voxels and more: src/voxel_ground.h)
     u32 lamp_first; // its lamps (src/voxel_lamps.h): u32 entries in LightPush's list
     u32 lamp_count;
     i32 brick[4]; // xyz: its brick coordinate on the level; w: its bodies (src/voxel_bodies.h): first entry << 4 | count
     float ground[4]; // the land's height over the brick's lowest corners (-x-z, +x-z, -x+z, +x+z), metres over its lowest y (src/voxel_ground.h)
 };
 static_assert(sizeof(LightJob) == 48);
+inline constexpr u32 light_job_level(const LightJob& j) { return j.level & ~k_light_job_holes; }
 
 // A character's capsule in the voxel world's light (src/voxel_bodies.h), camera-relative.
 struct VoxelBody {

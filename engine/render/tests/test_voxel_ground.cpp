@@ -83,6 +83,50 @@ GIANT_TEST("voxel ground: level land lies over a tunnel's bricks at every level,
     GIANT_CHECK(jobs[0].ground[0] == VoxelGround::k_none);
 }
 
+GIANT_TEST("land map: a hole's cells are the land round it, told apart") {
+    Land land;
+    land.rule = [](double x, double z) { return x * x + z * z < 30.0 * 30.0 ? std::nan("") : 12.0; };
+    LandMap map;
+    std::vector<float> out(usize{LandMap::k_side} * LandMap::k_side);
+    const DVec3 eye{1.0, 40.0, -2.0};
+    for (int k = 0; k < 16; ++k) map.update(&land, eye);
+    map.write(eye, out);
+    float cx = 0.0f, cz = 0.0f;
+    map.corner(eye, cx, cz);
+    u32 holes = 0;
+    for (u32 j = 0; j < LandMap::k_side; ++j) {
+        for (u32 i = 0; i < LandMap::k_side; ++i) {
+            const double x = eye.x + cx + i * LandMap::k_cell, z = eye.z + cz + j * LandMap::k_cell;
+            const bool hole = x * x + z * z < 30.0 * 30.0;
+            holes += hole ? 1u : 0u;
+            GIANT_CHECK(std::abs(out[usize{j} * LandMap::k_side + i] - (hole ? LandMap::k_hole : 0.0f) + 28.0f) < 0.1f);
+        }
+    }
+    GIANT_CHECK(holes > 100);
+}
+
+GIANT_TEST("voxel ground: coarse bricks under a hole in the land are told, and no others") {
+    const voxel::Clipmap clip;
+    Land land;
+    land.rule = [](double x, double z) { return x * x + z * z < 20.0 * 20.0 ? std::nan("") : 1.5; };
+    VoxelGround ground;
+    std::vector<gpu::LightJob> jobs;
+    for (u32 level = 0; level < clip.levels(); ++level) {
+        jobs.push_back(job_at(clip, level, {3.0, -15.0, 3.0}));
+        jobs.push_back(job_at(clip, level, {-3000.0, -15.0, 3.0}));
+    }
+    for (int again = 0; again < 2; ++again) { // (and told again the same from what was kept)
+        ground.fill(jobs, clip, &land);
+        for (u32 level = 0; level < clip.levels(); ++level) {
+            const u32 over_hole = jobs[usize{level} * 2].level;
+            const u32 whole = jobs[usize{level} * 2 + 1].level;
+            GIANT_CHECK(gpu::light_job_level(jobs[usize{level} * 2]) == level && gpu::light_job_level(jobs[usize{level} * 2 + 1]) == level);
+            GIANT_CHECK(((over_hole & gpu::k_light_job_holes) != 0) == (level >= VoxelGround::k_holes_from));
+            if (clip.brick_size(level) < 2000.0) GIANT_CHECK((whole & gpu::k_light_job_holes) == 0);
+        }
+    }
+}
+
 GIANT_TEST("voxel ground: hills and cliffs are never taken for under the ground") {
     const voxel::Clipmap clip;
     Land land;

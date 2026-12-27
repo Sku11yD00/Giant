@@ -33,7 +33,9 @@ public:
     static constexpr u32 k_again = 128;
 
     // Fills the jobs' `ground`: metres over their brick's lowest y. No
-    // `ground`: none.
+    // `ground`: none. From k_holes_from on, holes in the land over a brick are
+    // told too (LightJob::level): a pit's floor is under no land.
+    static constexpr u32 k_holes_from = 5;
     void fill(std::span<gpu::LightJob> jobs, const voxel::Clipmap& clipmap, const GroundHeights* ground);
 
     // Heights asked of the ground so far (tests, cost).
@@ -47,6 +49,7 @@ private:
         u32 level = ~0u;
         u64 version = 0;
         double at[4] = {};
+        bool holes = false; // some of it over a hole in the land
     };
     void make(Column& c, double min_x, double min_z, double size, const GroundHeights& ground);
 
@@ -57,13 +60,15 @@ private:
 
 // The land's heights round the camera on a grid (land_map.slang), for ways
 // under the ground that come out over it. Filled a few cells a frame, the
-// nearest rows as the camera moves first; cells not known yet read as 1e30.
+// nearest rows as the camera moves first; cells not known yet read as 1e30,
+// those in a hole as the land round it k_hole higher.
 class LandMap {
 public:
     static constexpr u32 k_side = 128;    // land_map.slang k_land_side
     static constexpr double k_cell = 4.0; // metres (k_land_cell)
     static constexpr u32 k_a_frame = 2048; // cells asked for a frame, at most
     static constexpr float k_unknown = 1.0e30f;
+    static constexpr float k_hole = 1.0e6f; // added in a hole (k_land_hole)
 
     void update(const GroundHeights* ground, const DVec3& eye);
     bool on() const { return m_given && m_known; } // a ground is given and some of it known
@@ -79,6 +84,7 @@ private:
         i64 z = 0;
         u64 version = 0;
         double height = 0.0; // infinite: none there
+        bool hole = false;
     };
     static usize slot(i64 x, i64 z);
 

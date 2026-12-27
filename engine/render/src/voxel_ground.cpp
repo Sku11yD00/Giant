@@ -13,11 +13,12 @@ constexpr double k_hole_reach = 64.0; // metres looked round a hole for land
 
 // The height at a point; in a hole, the lowest of the nearest land round
 // it. False: no land there.
-bool height_or_round(const GroundHeights& ground, double x, double z, double& height, u64& asked) {
+bool height_or_round(const GroundHeights& ground, double x, double z, double& height, u64& asked, bool* hole = nullptr) {
     ++asked;
     const GroundHeights::At at = ground.height(x, z, height);
     if (at == GroundHeights::At::land) return std::isfinite(height);
     if (at != GroundHeights::At::hole) return false;
+    if (hole != nullptr) *hole = true;
     constexpr double ways[8][2] = {{1, 0}, {0.7, 0.7}, {0, 1}, {-0.7, 0.7}, {-1, 0}, {-0.7, -0.7}, {0, -1}, {0.7, -0.7}};
     for (double reach = 2.0; reach <= k_hole_reach; reach *= 2.0) {
         double low = std::numeric_limits<double>::infinity();
@@ -40,11 +41,12 @@ void VoxelGround::make(Column& c, double min_x, double min_z, double size, const
     // A grid over the brick's footprint, finer over coarse bricks (more land between their corners).
     const u32 n = c.level == 0 ? 3u : c.level == 1 ? 5u : 9u;
     double h[81];
+    c.holes = false;
     for (u32 j = 0; j < n; ++j) {
         for (u32 i = 0; i < n; ++i) {
             const double x = min_x + size * i / (n - 1);
             const double z = min_z + size * j / (n - 1);
-            if (!height_or_round(ground, x, z, h[j * n + i], m_asked)) {
+            if (!height_or_round(ground, x, z, h[j * n + i], m_asked, &c.holes)) {
                 for (double& a : c.at) a = -std::numeric_limits<double>::infinity(); // (past the land's edge)
                 return;
             }
@@ -76,6 +78,7 @@ void VoxelGround::fill(std::span<gpu::LightJob> jobs, const voxel::Clipmap& clip
     }
     u32 again = 0;
     for (gpu::LightJob& job : jobs) {
+        job.level = gpu::light_job_level(job);
         const u32 hash = static_cast<u32>(job.brick[0]) * 73856093u ^ static_cast<u32>(job.brick[2]) * 19349663u ^ job.level * 83492791u;
         Column& c = m_columns[(hash ^ (hash >> 15)) & (k_columns - 1)];
         const DVec3 lo = clipmap.brick_min(job.level, {job.brick[0], job.brick[1], job.brick[2]});
@@ -91,6 +94,7 @@ void VoxelGround::fill(std::span<gpu::LightJob> jobs, const voxel::Clipmap& clip
         for (u32 k = 0; k < 4; ++k) {
             job.ground[k] = std::isfinite(c.at[k]) ? static_cast<float>(c.at[k] - lo.y) : k_none;
         }
+        if (c.holes && job.level >= k_holes_from) job.level |= gpu::k_light_job_holes;
     }
 }
 
@@ -138,7 +142,8 @@ void LandMap::update(const GroundHeights* ground, const DVec3& eye) {
             c.x = cx;
             c.z = cz;
             c.version = version;
-            if (!height_or_round(*ground, static_cast<double>(cx) * k_cell, static_cast<double>(cz) * k_cell, c.height, m_asked)) {
+            c.hole = false;
+            if (!height_or_round(*ground, static_cast<double>(cx) * k_cell, static_cast<double>(cz) * k_cell, c.height, m_asked, &c.hole)) {
                 c.height = std::numeric_limits<double>::infinity();
             } else {
                 m_known = true;
@@ -153,7 +158,7 @@ void LandMap::write(const DVec3& eye, std::span<float> out) const {
         for (u32 i = 0; i < k_side && usize{j} * k_side + i < out.size(); ++i) {
             const Cell& c = m_cells[slot(m_x + i, m_z + j)];
             const bool known = c.x == m_x + i && c.z == m_z + j && std::isfinite(c.height);
-            out[usize{j} * k_side + i] = known ? static_cast<float>(c.height - eye.y) : k_unknown;
+            out[usize{j} * k_side + i] = known ? static_cast<float>(c.height - eye.y) + (c.hole ? k_hole : 0.0f) : k_unknown;
         }
     }
 }

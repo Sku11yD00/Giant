@@ -158,6 +158,8 @@ float3 voxel_seen_lit_face(Frame f, uint packed, float3 n, uint light, float3 la
 // 12-25). Only one going up may have (out of a hole, a shaft: all of it from k_under_slope's inverse on),
 // or one that comes out over the land on its way (a tunnel's mouth in a hillside: g_land).
 static float g_under = 0.0;
+// How much of the open sky it does not get at all, whichever way it is met (voxel_light.slang's buried).
+static float g_buried = 0.0;
 static const float k_under_slope = 5.0;
 
 static LandMap g_land = { 0u, 0u, float2(0.0, 0.0), false };
@@ -189,7 +191,7 @@ bool comes_out(float3 origin, float3 dir) {
 // it, wherever the sample falls: passed by, it let the whole sky down into a tunnel's roof. (Not a floor
 // or a stair below it: those are passed by as ever.)
 static const float k_passed_by = 4.0; // how fast it goes once the sample is in front of the centre (per voxel: all of it a quarter voxel on)
-static const float k_tops_from = 7.0; // metres a voxel: finer ones hold a floor or the land, not both
+static const float k_tops_from = 7.0; // metres a voxel: finer ones hold a tunnel or the land, not both
 float4 voxel_met(Frame f, uint packed, float3 n, uint light, float3 lamp, float3 dir, float3 origin, float3 p,
                  float3 centre, float size) {
     float4 met = voxel_opacity(packed) * float4(voxel_seen_lit_face(f, packed, n, light, lamp, dir), 1.0);
@@ -197,10 +199,15 @@ float4 voxel_met(Frame f, uint packed, float3 n, uint light, float3 lamp, float3
         const float away = 1.0 - saturate(k_facing_slope * (k_facing_back - dot(n, dir)));
         const float roof = n.y > 0.5 && centre.y > origin.y + 0.5 * size ? g_under : 0.0;
         met *= 1.0 - away * (1.0 - roof) * saturate(k_passed_by * dot(n, p - centre) / size);
-        // From under the ground the lit top of what reaches up over where the cone started is not seen: a level
-        // cone far down a tunnel met the land side on, in voxels that hold it and the tunnel both.
-        if (size > k_tops_from && n.y > 0.5 && centre.y + 0.5 * size > origin.y) {
-            met.rgb *= 1.0 - g_under;
+        // From under the land its lit top is not seen: a level cone far down a tunnel met it side on, in voxels
+        // that hold the land and the tunnel both. (Not where the sample is over the land or near it: the ground outside
+        // a tunnel's mouth is.)
+        if (g_under > 0.0 && size > k_tops_from && n.y > 0.5) {
+            float top;
+            float here;
+            if (over_land(g_land, centre + float3(0.0, 0.5 * size, 0.0), top) && top > 0.0 && over_land(g_land, p, here)) {
+                met.rgb *= 1.0 - g_under * saturate(-2.0 * here / size);
+            }
         }
     }
     return met;
@@ -511,7 +518,7 @@ float3 trace_cone(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3 origi
     if (open > 0.0 && g_under > 0.0 && dir.y * k_under_slope < 1.0 && !comes_out(origin, dir)) {
         open *= lerp(1.0, saturate(dir.y * k_under_slope), g_under);
     }
-    return color + open * sky_radiance(f, dir);
+    return color + open * (1.0 - g_buried) * sky_radiance(f, dir);
 }
 
 // k_cones cones over the hemisphere around `n` from a voxel whose surface's

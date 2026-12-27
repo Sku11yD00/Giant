@@ -345,11 +345,12 @@ float3 surface_average(RWByteAddressBuffer light, ByteAddressBuffer pool, ByteAd
 // Whether a coarse voxel (k_buried_from metres and more) lies under the land, all of it: 1 from half its size down.
 // Its cones start a voxel out, which for one that holds a tunnel's roof 10 m down is in the land's own voxel: they met
 // no land and took the open sky, and as the up-facing voxel nearest the floor under it, it lit a strip of that floor
-// from 115 m on (the owner's machine, 2026-12-26). So none: what comes down there comes by the finer levels, and they
-// are what is looked at first. By the land's map over its middle and corners (holes count as land there), or past the
-// map by `land`, the job's (metres over the voxel's top; nowhere over the land in the whole brick).
+// from 115 m on (the owner's machine, 2026-12-26). So no sky for it (g_buried): what comes down there comes by the finer
+// levels, and they are what is looked at first; the light of what its cones meet, lamplit walls, it keeps. By the land's map over its
+// middle and corners, or past the map by `land`, the job's (metres over the voxel's top;
+// nowhere over the land in the whole brick), if the brick has no `holes` in the land over it: a pit is under no land.
 static const float k_buried_from = 7.0;
-float buried(float3 centre, float size, float land) {
+float buried(float3 centre, float size, float land, bool holes) {
     if (size < k_buried_from) {
         return 0.0;
     }
@@ -357,10 +358,11 @@ float buried(float3 centre, float size, float land) {
     for (uint k = 0u; k < 5u; ++k) {
         const float2 to = k == 4u ? float2(0.0, 0.0) : float2((k & 1u) != 0u ? 0.4 : -0.4, (k & 2u) != 0u ? 0.4 : -0.4);
         float over;
-        const bool known = over_land(g_land, centre + float3(to.x, 0.5, to.y) * size, over);
+        const float3 at = centre + float3(to.x, 0.5, to.y) * size;
+        const bool known = over_land(g_land, at, over) && !land_hole(g_land, at);
         all_under = min(all_under, known ? saturate(-over / size * 4.0 - 1.0) : 0.0);
     }
-    return max(all_under, saturate(land / size * 4.0 - 1.0));
+    return holes ? all_under : max(all_under, saturate(land / size * 4.0 - 1.0));
 }
 
 // One group per brick, 256 threads: its filled voxels' faces are listed first (in
@@ -389,7 +391,7 @@ void cs_light(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     const int3 brick = asint(jobs.Load4(at + 16)).xyz;
     const float4 over = asfloat(jobs.Load4(at + 32));
     const uint index = head.x;
-    const uint level = head.y;
+    const uint level = head.y & 0x7fffffffu; // (its top bit: holes in the land over it, gpu_layout.h)
     ByteAddressBuffer pool = read_buffer(push.pool);
     RWByteAddressBuffer light = write_buffer(push.light);
     const uint base = index * k_brick_bytes;
@@ -487,6 +489,8 @@ void cs_light(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
         const float2 across = saturate((origin.xz - brick_min.xz) / l.brick_size);
         const float land = lerp(lerp(over.x, over.y, across.x), lerp(over.z, over.w, across.x), across.y);
         g_under = saturate((land - (origin.y - brick_min.y)) / size - 1.0);
+        g_buried = buried(centre, size, land - (centre.y + 0.5 * size - brick_min.y), (head.y >> 31) != 0u);
+        g_under = max(g_under, g_buried);
         bool sun = false;
         // Its bodies (see above).
         bool body_shade = false;
@@ -556,7 +560,6 @@ void cs_light(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
                          body_sunlit * f.sun_light.rgb * (once / k_gi_pi);
             }
         }
-        bounce *= 1.0 - buried(centre, size, land - (centre.y + 0.5 * size - brick_min.y));
         g_gathered[g_filled[j]] = pack_light(bounce, sun);
         if (push.lamps_on != 0u) {
             float3 lamp = float3(0.0, 0.0, 0.0);
