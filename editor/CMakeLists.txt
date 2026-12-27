@@ -206,6 +206,7 @@ add_executable(giant_editor
   src/ui/command_form.cpp
   src/ui/file_menu.cpp
   src/ui/engine_sections.cpp
+  src/ui/light_sections.cpp
   src/ui/placed_view.cpp
   src/ui/dock_layout.cpp
   src/ui/entity_kinds.cpp
@@ -436,7 +437,7 @@ if(GIANT_BUILD_TESTS)
                  src/live_snapshot.cpp src/snapshot_commands.cpp
                  src/sound_commands.cpp
                  src/ui/dock_layout.cpp
-                 src/panel_sections.cpp src/placed_things.cpp src/placed_kinds.cpp src/placed_commands.cpp src/ui/command_form.cpp src/ui/file_menu.cpp src/ui/engine_sections.cpp src/editor_commands.cpp
+                 src/panel_sections.cpp src/placed_things.cpp src/placed_kinds.cpp src/placed_commands.cpp src/ui/command_form.cpp src/ui/file_menu.cpp src/ui/engine_sections.cpp src/ui/light_sections.cpp src/editor_commands.cpp
                  src/look_zone_commands.cpp
                  src/profiler.cpp src/profiler_commands.cpp src/ui/theme.cpp src/ui/bars.cpp src/ui/setting_filter.cpp src/ui/setting_tips.cpp src/ui/cards.cpp src/ui/look.cpp src/ui/entity_kinds.cpp src/ui/imgui_layer.cpp src/ui/start_screen.cpp src/ui/soft_ui.cpp)
   target_link_libraries(giant_editor_tests PRIVATE giant_editor_fonts giant::core giant::platform giant::rhi giant::geometry giant::texture
