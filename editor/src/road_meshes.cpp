@@ -723,7 +723,10 @@ std::vector<RoadStrip> RoadMeshes::strips_of(const world::Terrain& terrain, worl
                 cuts[count++] = lo;
                 cuts[count++] = hi;
             }
-            std::sort(cuts.begin(), cuts.begin() + static_cast<std::ptrdiff_t>(count));
+            // (In order, four at most. std::sort's code for longer lists is an error to GCC here.)
+            for (usize k = 1; k < count; ++k) {
+                for (usize j = k; j > 0 && cuts[j] < cuts[j - 1]; --j) std::swap(cuts[j], cuts[j - 1]);
+            }
             // (They count as the sample outside the run, if one of the two is.)
             const u32 as = i > run.last + 1 ? i : i - 1;
             for (usize k = 0; k < count; ++k) {
