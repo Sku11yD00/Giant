@@ -1,0 +1,9 @@
+tunnel: pit_near -3.174981117248535
+tunnel: pit_high -2.4761905670166016
+tunnel: pit_higher -2.4761905670166016
+tunnel: lamps_far -13.64427661895752
+tunnel: lamps_near -7.961420059204102
+tunnel: mouth_wall -8.561068534851074
+tunnel: mouth_out -14.242874145507812
+tunnel: mouth_far -2.6868503093719482
+PASS
