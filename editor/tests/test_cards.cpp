@@ -456,7 +456,8 @@ GIANT_TEST("editor cards: each thing a scatter layer spreads has the grime rows 
     for (int i = 0; i < 3; ++i) imgui_frame(ImVec2(-100, -100), false, draw, 1200.0f);
     GIANT_CHECK(std::abs(height - one) < 1.0f);
     // Many: folded, a line each.
-    state.scene.scatter[0].items.assign(20, state.scene.scatter[0].items[0]);
+    const auto first = state.scene.scatter[0].items[0]; // (a copy: a vector is not assigned from its own element)
+    state.scene.scatter[0].items.assign(20, first);
     for (int i = 0; i < 3; ++i) imgui_frame(ImVec2(-100, -100), false, draw, 1200.0f);
     GIANT_CHECK(height < row * 45.0f);
     ImGui::DestroyContext(ctx);
