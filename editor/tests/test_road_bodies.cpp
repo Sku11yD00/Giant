@@ -138,6 +138,28 @@ GIANT_TEST("road bodies: a pole is solid while simulating, breaks where it is st
     GIANT_CHECK(f.state.scene.guests().empty() && f.drawn() == still && f.wires() == wires);
 }
 
+GIANT_TEST("road bodies: a kick's blow finds a roadside pole, brings it down, and marks it as any struck thing") {
+    Fixture f;
+    f.lay();
+    const RoadProp pole = f.pole(2);
+    f.near[0].at = {pole.x, 3.0, pole.z};
+    GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
+    f.turn(20);
+    GIANT_CHECK(f.state.scene.find_here(pole.id) != nullptr && !f.broken(pole.id));
+    // (From a giant that is none of these bodies: 0 would be taken for every body with no stand-in.)
+    // A foot's ray from the road side, a metre up the pole: a light one is held, a giant's goes through.
+    PhysicsState::Kicked light;
+    const PhysicsState::Kick held = f.physics.kick(987654, {pole.x - 3.0, 4.0, pole.z}, {1.0f, 0.0f, 0.0f}, 6.0f, 50.0f, 5.0f, light);
+    GIANT_CHECK(held.hit && held.entity == pole.id && held.loosened == 0);
+    f.turn(10);
+    GIANT_CHECK(!f.broken(pole.id));
+    PhysicsState::Kicked hard;
+    const PhysicsState::Kick through = f.physics.kick(987654, {pole.x - 3.0, 4.0, pole.z}, {1.0f, 0.0f, 0.0f}, 6.0f, 200000.0f, 30.0f, hard);
+    GIANT_CHECK(through.hit && through.entity == pole.id && through.loosened > 0);
+    f.turn(120);
+    GIANT_CHECK(f.broken(pole.id));
+}
+
 GIANT_TEST("road bodies: what runs into a roadside prop is stopped by it, or knocks it down") {
     Fixture f;
     f.lay();
