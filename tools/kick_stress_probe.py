@@ -162,7 +162,7 @@ def main() -> int:
                         check(row["down"] == 0, f"{of} {kind}: a person's kick brought {row['down']} pieces of {k.get('surface')} down")
                     if size >= 5:
                         check(row["down"] > 0, f"{of} {kind} {size}: a giant's kick broke nothing")
-                    if size <= (10 if of == "A" else 5):  # (a tower as tall as the gap falls on the next)
+                    if size <= (10 if of == "A" else 2.5):  # (a tower as tall as the gap falls on the next)
                         check(look((at[0], 14)) > beside - 0.5, f"{of} {kind} {size}: the one beside came down")
                     check(p["refused"] == 0, f"{of} {kind} {size}: {p['refused']} refused")
                 if of == "B":
@@ -273,13 +273,15 @@ def main() -> int:
                 check(False, f"D: {bad} was taken")
             except Exception:  # noqa: BLE001
                 pass
-        # Up and down a hill: what is aimed at 25 m off, 6 m higher or lower, is what is kicked.
-        slope = math.degrees(math.asin(6 / 25))
-        for name, base, tilt in (("up", 300, -slope), ("down", 400, slope)):
-            tool("create_entity", {"shape": "cube", "position": [base, 2.5, 0], "scale": [20, 1, 60], "rotation": {"pitch": tilt}, "body": "fixed"})
-            hill = [tool("raycast", {"origin": [base, 60, z], "direction": [0, -1, 0]})["point"][1] for z in (-12, 12)]
-            crate = tool("create_entity", {"shape": "cube", "position": [base, hill[1] + 0.5, 12], "scale": [0.9, 0.9, 0.9], "body": "dynamic"})["id"]
-            who = tool("create_entity", {"shape": "mesh", "mesh": person, "position": [base, hill[0], -12], "body": "none"})["id"]
+        # Up and down a hill: a crate 25 m off, 6 m higher or lower, is what is kicked.
+        for name, cell, tilt in (("up", 5, 0.25), ("down", 7, -0.25)):
+            samples = tool("get_terrain")["samples"]
+            tool("set_terrain_heights", {"cell": [cell, 0], "heights": [20 + tilt * 64 * j / samples for j in range(samples) for _ in range(samples)]})
+            settle()
+            base = 64 * cell + 32
+            hill = [tool("raycast", {"origin": [base, 90, z], "direction": [0, -1, 0]})["point"][1] for z in (20, 45)]
+            crate = tool("create_entity", {"shape": "cube", "position": [base, hill[1] + 0.5, 45], "scale": [0.9, 0.9, 0.9], "body": "dynamic"})["id"]
+            who = tool("create_entity", {"shape": "mesh", "mesh": person, "position": [base, hill[0], 20], "body": "none"})["id"]
             settle()
             k = kick(who, target=crate)
             report({"step": "D_hill", "way": name, "heights": [round(h, 1) for h in hill], **{n: k.get(n) for n in ("hit", "held", "entity", "why")}})

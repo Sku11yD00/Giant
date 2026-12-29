@@ -62,12 +62,19 @@ std::string metres(double v) {
 }
 
 // Where it stands to kick `at`, sent there from `feet` (it stops a little before where it is sent).
-DVec3 stand_at(const DVec3& feet, const DVec3& at, const KickState::Reach& reach, float size) {
+DVec3 stand_at(const PhysicsState& physics, const DVec3& feet, const DVec3& at, const KickState::Reach& reach, float size) {
     const double dx = at.x - feet.x, dz = at.z - feet.z;
     const double off = std::hypot(dx, dz);
     if (!(off > 1e-6)) return feet;
     const double left = std::max(off - static_cast<double>(reach.stand) + static_cast<double>(nav::FollowSettings{}.arrive * size), 0.0);
-    return feet + DVec3{dx / off * left, 0.0, dz / off * left};
+    DVec3 spot = feet + DVec3{dx / off * left, 0.0, dz / off * left};
+    // (On the ground there, up a hill or down it: a way is looked for to the floor nearest the place.)
+    sim::PhysicsWorld::RayFilter fixed;
+    fixed.fixed_only = true;
+    const double from = std::max(at.y, feet.y) + 0.5 * static_cast<double>(reach.far);
+    const double down = from - std::min(at.y, feet.y) + 4.0 * static_cast<double>(reach.far) + 2.0;
+    if (const auto ground = physics.world().raycast({spot.x, from, spot.z}, {0.0f, -1.0f, 0.0f}, down, fixed)) spot.y = ground->point.y;
+    return spot;
 }
 
 // Where the way from `from` to `to` first meets the entity (0: anything), or `past` it: no ground, not her own
@@ -151,15 +158,23 @@ bool KickState::find_place(const Around& around, Kick& k, const world::Transform
     const DVec3 feet = root.position;
     const double scale = static_cast<double>(std::fabs(root.scale.y));
     const double hip = static_cast<double>(k.build.hip) * scale;
+    const auto level = [&](double y) { // (no lower than her foot is, nor higher than it comes, once she is there)
+        return near_it ? std::clamp(y, feet.y + static_cast<double>(k.build.ankle) * scale, feet.y + 1.4 * hip) : y;
+    };
     DVec3 at{};
+    // How far over its place its near side is looked for: a building's place is on the ground, so at about
+    // her knee, where her foot has its weight; what is lower than that lower.
+    std::array<double, 3> over{0.0, 0.0, 0.0};
     if (k.asked) {
         at = *k.asked;
     } else {
         world::Transform there;
         float size = 1.0f;
         if (!HandState::stands(around.base, k.target, there, size)) return false;
-        // (A building's place is on the ground: at about her knee, where her foot has its weight.)
-        at = there.position + DVec3{0.0, 0.45 * hip, 0.0};
+        at = there.position;
+        const world::Entity* e = around.base.scene.find(k.target);
+        const bool by_middle = e != nullptr && (e->shape == world::Shape::cube || e->shape == world::Shape::sphere);
+        if (!by_middle) over = {0.45 * hip, 0.2 * hip, 0.05 * hip};
         // (Somebody: their near side, not the middle of them.)
         if (around.walkers != nullptr && around.walkers->find(k.target) != nullptr) {
             const double away = std::hypot(at.x - feet.x, at.z - feet.z);
@@ -168,13 +183,17 @@ bool KickState::find_place(const Around& around, Kick& k, const world::Transform
         }
     }
     const double off = std::hypot(at.x - feet.x, at.z - feet.z);
-    // No lower than her foot is, nor higher than it comes (once there: a hill between counts for nothing).
-    if (near_it) at.y = std::clamp(at.y, feet.y + static_cast<double>(k.build.ankle) * scale, feet.y + 1.4 * hip);
     // Its near side, as she comes to it: looked for level, from no farther than she and a house are long.
     const double back = off > 1e-6 ? std::min(off, 12.0 + 4.0 * hip) / off : 0.0;
-    const DVec3 from{at.x - (at.x - feet.x) * back, at.y, at.z - (at.z - feet.z) * back};
-    const auto met = first_met(around, k.entity, k.target, from, at);
-    k.at = met ? *met : at;
+    k.at = {at.x, level(at.y + over[0]), at.z};
+    for (usize n = 0; n < (k.asked ? 1 : over.size()); ++n) {
+        const DVec3 to{at.x, level(at.y + over[n]), at.z};
+        const DVec3 from{at.x - (at.x - feet.x) * back, to.y, at.z - (at.z - feet.z) * back};
+        if (const auto met = first_met(around, k.entity, k.target, from, to)) {
+            k.at = *met;
+            break;
+        }
+    }
     return true;
 }
 
@@ -250,7 +269,7 @@ std::string KickState::kick(const Around& around, world::EntityId id, const Orde
             return far ? "too far: its foot comes " + metres(static_cast<double>(reach.far)) + " m from its feet, and that is " + metres(off) + " m off"
                        : std::string("it does not face there (turn it first, or let it `walk`)");
         }
-        const DVec3 spot = far ? stand_at(feet, k.at, reach, size) : feet;
+        const DVec3 spot = far ? stand_at(around.base.physics, feet, k.at, reach, size) : feet;
         const std::string why = around.walkers->walk_to(around.base.scene, id, spot, k_walk_speed);
         if (!why.empty()) return "it cannot walk to it: " + why;
         k.stage = far ? Stage::approaching : Stage::turning;
@@ -377,7 +396,7 @@ void KickState::update(const Around& around, double seconds) {
                         std::hypot(k.at.x - root.position.x, k.at.z - root.position.z) > static_cast<double>(reach.far)) {
                         k.sent = k.at;
                         k.steps_in = 0;
-                        if (around.walkers->walk_to(around.base.scene, k.entity, stand_at(root.position, k.at, reach, size), k_walk_speed).empty()) break;
+                        if (around.walkers->walk_to(around.base.scene, k.entity, stand_at(around.base.physics, root.position, k.at, reach, size), k_walk_speed).empty()) break;
                     }
                 }
                 if (stands || k.waited > k_approach_seconds) {
@@ -388,7 +407,7 @@ void KickState::update(const Around& around, double seconds) {
                     if (w != nullptr && stands && k.steps_in < k_most_steps_in && off > 0.97 * static_cast<double>(reach.far) &&
                         off < static_cast<double>(reach.far) + 2.0 * static_cast<double>(std::max(k.tall, 1.0f))) {
                         ++k.steps_in;
-                        const std::vector<DVec3> straight{stand_at(root.position, k.at, reach, size)};
+                        const std::vector<DVec3> straight{stand_at(around.base.physics, root.position, k.at, reach, size)};
                         if (around.walkers->walk_to(around.base.scene, k.entity, straight.back(), k_walk_speed, &straight).empty()) break;
                     }
                     // (Stopped a little short by what is round it: near enough to try.)
