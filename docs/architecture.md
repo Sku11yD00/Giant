@@ -14466,8 +14466,16 @@ turned (yaw) and tilted (pitch) row by row from the ridge, the last column
 and row cut up to whole sixteenths of the module (a little eave and gable
 overhang); a ridge piece runs along it if the set has one; the short ends
 take the set's gable pieces (stretched across the span and up to the rise),
-or rows of wall an eighth of a storey high cut down to sixteenths in a
-stepped triangle. Cutting in sixteenths bounds the cut kits a whole town
+or, in a set with none, rows of wall an eighth of a storey high cut down
+to sixteenths in a stepped triangle. The grey-box set has a gable piece:
+a true triangle a module wide and a storey high, made of columns (two a
+metre) that are each a wedge, a box with a sloping top made from its name
+alone (`MeshLibrary::k_wedge_prefix`, "@wedge/<width>x<height at one
+end>x<at the other>x<depth>" in mm), with its corners as its hull, so it
+breaks column by column; a grey-box gable is raised to just under the
+roof's top so its slope lies inside the slabs from eave to ridge (no
+teeth, no gap, no two faces in one plane). A kit's made meshes are loaded
+when the kit is made, so picking and snapping know their boxes at once. Cutting in sixteenths bounds the cut kits a whole town
 makes (a few hundred at most a set, whatever its buildings) where exact
 cuts made one or more a building; only walls off the module's grid are cut
 exactly, to close. Cutting a kit to a size (`stretched_kit_for`, inside

@@ -274,6 +274,34 @@ std::vector<std::pair<BuildingRole, world::Kit>> grey_box_kits(const std::string
             k.pieces.push_back(std::move(p));
         }
     }
+    {
+        // A gable a module wide and a storey high (stretched to each roof's span and rise): columns about
+        // 1 m wide, each a wedge under the slope, so it is a true triangle and breaks by its columns.
+        world::Kit& k = make(BuildingRole::gable);
+        const usize n = std::max<usize>(1, static_cast<usize>(std::lround(width * 0.5))) * 2;
+        const double step = width / static_cast<double>(n);
+        const auto high = [&](usize i) { return height * (1.0 - std::abs(static_cast<double>(i) * step - width * 0.5) / (width * 0.5)); };
+        for (usize i = 0; i < n; ++i) {
+            const MeshLibrary::Wedge wedge{static_cast<float>(step), static_cast<float>(high(i)), static_cast<float>(high(i + 1)),
+                                           static_cast<float>(t)};
+            world::KitPiece p;
+            p.name = "gable " + std::to_string(i + 1);
+            p.shape = world::Shape::mesh;
+            p.mesh = MeshLibrary::wedge_path(wedge);
+            p.transform.position = {step * static_cast<double>(i), 0.0, 0.0};
+            p.material.surface = world::Surface::concrete;
+            p.material.base_color = k_wall_grey;
+            p.material.roughness = 0.85f;
+            const float z = wedge.depth * 0.5f;
+            for (const float side : {-z, z}) {
+                p.hull.push_back({0.0f, 0.0f, side});
+                p.hull.push_back({wedge.width, 0.0f, side});
+                if (wedge.from > 0.001f) p.hull.push_back({0.0f, wedge.from, side});
+                if (wedge.to > 0.001f) p.hull.push_back({wedge.width, wedge.to, side});
+            }
+            k.pieces.push_back(std::move(p));
+        }
+    }
     return out;
 }
 
@@ -705,8 +733,11 @@ BuildingPlan plan_building(const BuildingSet& set, std::span<const DVec3> points
         const float yaw = yaw_along(dir.x, dir.z);
         if (has_role(set, BuildingRole::gable)) {
             // Across the span, and as high as the roof rises when its height is known.
+            // (A grey box's rises to the roof's underside in the middle, so its top lies inside the roof's
+            // slabs from eave to ridge: no gap under them, and no face in a slab's own.)
             PiecePlace p{BuildingRole::gable, from, yaw, static_cast<float>(span / w), {}};
-            if (gable_height > 1e-3) p.stretch_y = static_cast<float>(rise / gable_height);
+            const double under = is_grey_box_set(set) ? std::min(static_cast<double>(set.thickness) / std::cos(slope), rise * 0.5) : 0.0;
+            if (gable_height > 1e-3) p.stretch_y = static_cast<float>((rise - under) / gable_height);
             plan.places.push_back(p);
             continue;
         }
@@ -1324,13 +1355,22 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
             const bool kept = existing != nullptr && std::any_of(existing->pieces.begin(), existing->pieces.end(),
                                                                  [&](const BuildingPiece& p) { return p.kit == kit.name; });
             const bool left = had != nullptr && existing == nullptr &&
-                              std::all_of(had->pieces.begin(), had->pieces.end(), [](const world::KitPiece& k) { return k.mesh.empty(); }) &&
+                              std::all_of(had->pieces.begin(), had->pieces.end(), [](const world::KitPiece& k) { return k.mesh.empty() || k.mesh.starts_with(MeshLibrary::k_wedge_prefix); }) &&
                               std::none_of(sets.begin(), sets.end(), [&](const BuildingSet& b) {
                                   return std::any_of(b.pieces.begin(), b.pieces.end(), [&](const BuildingPiece& p) { return p.kit == kit.name; });
                               });
             const bool own = kept || left;
             if (had != nullptr && !own) {
                 return CommandResult::failure("a kit named \"" + kit.name + "\" is already something else: give the set another name");
+            }
+            // (Its made meshes, a gable's wedges, now: their boxes are known to snapping and picking at once.)
+            if (state.meshes != nullptr) {
+                for (const world::KitPiece& p : kit.pieces) {
+                    if (p.mesh.empty()) continue;
+                    if (const MeshLibrary::Loaded m = state.meshes->load(p.mesh); m.mesh == nullptr) {
+                        return CommandResult::failure(p.mesh + ": " + m.error);
+                    }
+                }
             }
             before->kits.emplace_back(kit.name, had != nullptr ? std::optional<world::Kit>(*had) : std::nullopt);
             kits->push_back(std::move(kit));
@@ -1645,7 +1685,10 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
         // A gable piece's own height (the first one's, when it is a mesh file), to raise it to the roof.
         double gable_height = 0.0;
         for (const BuildingPiece& p : set->pieces) {
-            if (p.role != BuildingRole::gable || p.mesh.empty() || state.meshes == nullptr) continue;
+            if (p.role != BuildingRole::gable) continue;
+            // (A grey box's gable is a storey high as made.)
+            if (p.mesh.empty() && is_grey_box_set(*set)) gable_height = static_cast<double>(set->height);
+            if (p.mesh.empty() || state.meshes == nullptr) continue;
             if (const MeshLibrary::Loaded m = state.meshes->load(p.mesh); m.mesh != nullptr && m.mesh->box_max.y > m.mesh->box_min.y) {
                 gable_height = static_cast<double>(m.mesh->box_max.y - m.mesh->box_min.y);
             }

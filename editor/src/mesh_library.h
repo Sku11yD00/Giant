@@ -308,6 +308,15 @@ public:
     static constexpr std::string_view k_box_prefix = "@box/";
     static std::string box_path(const Vec3& size); // (each side 1 mm to 10 km)
     static std::optional<Vec3> box_size(std::string_view path); // metres
+    // A box whose top slopes, no file behind it: "@wedge/<width>x<height at x 0>x<height at x width>x<depth>"
+    // in whole millimetres (a height may be 0: a point there), from its origin along x and up, its depth
+    // half each way along z. What a grey-box gable is made of (building_commands.cpp).
+    struct Wedge {
+        float width = 1.0f, from = 0.0f, to = 1.0f, depth = 1.0f; // metres
+    };
+    static constexpr std::string_view k_wedge_prefix = "@wedge/";
+    static std::string wedge_path(const Wedge& wedge);
+    static std::optional<Wedge> wedge_size(std::string_view path);
     // What draws a choppable assembly cut ("<assembly path>#chop/<open, top, stump, stump_face,
     // top_face, bark<stage> or wood<stage>>"): made with the assembly, never asked for by hand.
     static constexpr std::string_view k_chop_marker = "#chop/";

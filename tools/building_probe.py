@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Modular buildings to look at: not a gate (it fails nothing, but says what looks or goes wrong).
 
-    python building_probe.py giant_editor.exe [--small] [editor options, as --backend null --hidden]
+    python building_probe.py giant_editor.exe [--small] [--quick] [editor options, as --backend null --hidden]
 
 At 3840 x 2160 (or 1920 x 1080 with --small) it builds, with the commands the editor's Build tool and
 Building panel run:
@@ -26,21 +26,22 @@ from gate_common import Editor, describe, frame_stats
 from n2_gate import ALL_ON, set_resolution, settle
 
 
-def box_glb(lo, hi, name, material):
-    """A GLB of one box from `lo` to `hi`, of one material."""
-    x0, y0, z0 = lo
-    x1, y1, z1 = hi
-    pos = [(x0, y0, z0), (x1, y0, z0), (x1, y1, z0), (x0, y1, z0), (x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1)]
-    tris = [(0, 2, 1), (0, 3, 2), (4, 5, 6), (4, 6, 7), (0, 1, 5), (0, 5, 4), (2, 3, 7), (2, 7, 6), (1, 2, 6), (1, 6, 5),
-            (0, 4, 7), (0, 7, 3)]
+def boxes_glb(boxes, name, material):
+    """A GLB of one mesh of `boxes` ((lo, hi) each), of one material."""
+    pos, tris = [], []
+    for (x0, y0, z0), (x1, y1, z1) in boxes:
+        n = len(pos)
+        pos += [(x0, y0, z0), (x1, y0, z0), (x1, y1, z0), (x0, y1, z0), (x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1)]
+        tris += [tuple(n + k for k in t) for t in ((0, 2, 1), (0, 3, 2), (4, 5, 6), (4, 6, 7), (0, 1, 5), (0, 5, 4), (2, 3, 7),
+                                                    (2, 7, 6), (1, 2, 6), (1, 6, 5), (0, 4, 7), (0, 7, 3))]
     p = b"".join(struct.pack("<3f", *q) for q in pos)
     t = b"".join(struct.pack("<3I", *q) for q in tris)
     gltf = {"asset": {"version": "2.0"}, "buffers": [{"byteLength": len(p) + len(t)}],
             "bufferViews": [{"buffer": 0, "byteOffset": 0, "byteLength": len(p)},
                             {"buffer": 0, "byteOffset": len(p), "byteLength": len(t)}],
-            "accessors": [{"bufferView": 0, "componentType": 5126, "count": 8, "type": "VEC3",
-                           "min": [x0, y0, z0], "max": [x1, y1, z1]},
-                          {"bufferView": 1, "componentType": 5125, "count": 36, "type": "SCALAR"}],
+            "accessors": [{"bufferView": 0, "componentType": 5126, "count": len(pos), "type": "VEC3",
+                           "min": [min(q[k] for q in pos) for k in range(3)], "max": [max(q[k] for q in pos) for k in range(3)]},
+                          {"bufferView": 1, "componentType": 5125, "count": len(tris) * 3, "type": "SCALAR"}],
             "materials": [{"name": material}],
             "meshes": [{"name": name, "primitives": [{"attributes": {"POSITION": 0}, "indices": 1, "material": 0}]}],
             "nodes": [{"name": name, "mesh": 0}], "scenes": [{"nodes": [0]}], "scene": 0}
@@ -54,24 +55,34 @@ def box_glb(lo, hi, name, material):
 
 
 def write_kit_folder(folder):
-    """A folder of modular pieces of a 3 x 3 m module, named as an art pack names them."""
+    """A folder of modular pieces of a 3 x 3 m module, named as an art pack names them: whole walls, a wall
+    round a window, a wall round a doorway, a post, a floor, a roof slab, a flight of steps, and one file
+    whose name says nothing."""
     w, h, t = 3.0, 3.0, 0.2
+    a, b = -t / 2, t / 2
+    wall = [((0, 0, a), (w, h, b))]
+    window = [((0, 0, a), (w, 0.9, b)), ((0, 2.1, a), (w, h, b)), ((0, 0.9, a), (0.9, 2.1, b)), ((2.1, 0.9, a), (w, 2.1, b))]
+    door = [((0, 2.1, a), (w, h, b)), ((0, 0, a), (1.0, 2.1, b)), ((2.0, 0, a), (w, 2.1, b))]
+    steps = [((w * k / 12, 0, 0), (w * (k + 1) / 12, h * (k + 1) / 12, w / 2)) for k in range(12)]
     files = {
-        "SM_Wall_Brick_A.glb": ((0, 0, -t / 2), (w, h, t / 2), "brick"),
-        "SM_Wall_Brick_B.glb": ((0, 0, -t / 2), (w, h, t / 2), "plaster"),
-        "SM_Wall_Brick_C.glb": ((0, 0, -t / 2), (w, h, t / 2), "concrete"),
-        "SM_Wall_Window_A.glb": ((0, 0, -t / 2), (w, 1.0, t / 2), "brick"),
-        "SM_Wall_Door_A.glb": ((0, 2.2, -t / 2), (w, h, t / 2), "brick"),
-        "SM_Corner_Post.glb": ((-t / 2, 0, -t / 2), (t / 2, h, t / 2), "concrete"),
-        "SM_Floor_Wood.glb": ((0, -0.2, 0), (w, 0, w), "wood"),
-        "SM_Roof_Tile.glb": ((0, 0, 0), (w, 0.15, w), "roof tiles"),
-        "SM_Stairs_A.glb": ((0, 0, 0), (w, 0.3, w / 2), "wood"),
-        "Panel_Unknown.glb": ((0, 0, 0), (1, 1, 1), "metal"),
+        "SM_Wall_Brick_A.glb": (wall, "brick"),
+        "SM_Wall_Brick_B.glb": (wall, "plaster"),
+        "SM_Wall_Brick_C.glb": (wall, "concrete"),
+        "SM_Wall_Window_A.glb": (window, "brick"),
+        "SM_Wall_Door_A.glb": (door, "brick"),
+        "SM_Corner_Post.glb": ([((a, 0, a), (b, h, b))], "concrete"),
+        "SM_Floor_Wood.glb": ([((0, -0.2, 0), (w, 0, w))], "wood"),
+        "SM_Roof_Tile.glb": ([((0, -0.15, 0), (w, 0, w))], "roof tiles"),
+        "SM_Stairs_A.glb": (steps, "wood"),
+        "Panel_Unknown.glb": ([((0, 0, 0), (1, 1, 1))], "metal"),
     }
-    for name, (lo, hi, material) in files.items():
+    for name, (boxes, material) in files.items():
         with open(os.path.join(folder, name), "wb") as f:
-            f.write(box_glb(lo, hi, name[:-4], material))
+            f.write(boxes_glb(boxes, name[:-4], material))
     return len(files)
+
+
+QUICK = "--quick" in sys.argv  # (to try the script itself: hardly any waiting)
 
 
 class Probe:
@@ -103,7 +114,7 @@ class Probe:
 
     def look(self, name, position, look_at, frames=1500):
         self.tool("set_camera", {"position": position, "look_at": look_at})
-        settle(self.editor, frames)
+        settle(self.editor, 30 if QUICK else frames)
         recorded = self.editor.begin_frames()
         times = []
         for _ in range(4):
@@ -122,7 +133,7 @@ def main() -> int:
     if len(sys.argv) < 2:
         print(__doc__)
         return 2
-    options = [a for a in sys.argv[2:] if a != "--small"]  # (the rest go to the editor: --backend null --hidden)
+    options = [a for a in sys.argv[2:] if a not in ("--small", "--quick")]  # (the rest go to the editor: --backend null --hidden)
     size = (1920, 1080) if "--small" in sys.argv else (3840, 2160)
     editor = Editor(sys.argv[1], options, "building_probe", timeout=1500)
     probe = Probe(editor)
@@ -145,10 +156,23 @@ def main() -> int:
                 probe.bad(f"the house's lowest piece is at {min(ys):.2f} m, not on the ground")
             if house.get("no_stairs"):
                 probe.bad(f"no stairs: {house['no_stairs']}")
-        probe.look("house_front", [0.0, 4.0, 6.0], [0.0, 3.0, -16.0])
+            names = [tool("get_entity", {"id": i}).get("name") for i in house["ids"]]
+            say("the house: " + ", ".join(f"{names.count(n)} {n}" for n in sorted(set(names))))
+            for i in house["ids"]:
+                e = tool("get_entity", {"id": i})
+                if e.get("name") in ("door", "stairs", "gable"):
+                    say(f"  {e['name']} at {[round(v, 2) for v in e['position']]}, kit {e.get('kit')}")
+            if names.count("door") != 1 or names.count("stairs") != 1 or names.count("gable") != 2:
+                probe.bad("the house should have 1 door, 1 flight of stairs and 2 gable ends")
+        # (The house is 12 x 8 m round (0, -16): its long sides face -z and +z, its gable ends -x and +x.)
+        probe.look("house_gable_end", [-22.0, 5.0, -16.0], [0.0, 4.5, -16.0])
+        probe.look("house_long_side", [0.0, 4.0, 6.0], [0.0, 3.0, -16.0])
+        probe.look("house_other_side", [2.0, 5.0, -40.0], [0.0, 3.0, -16.0])
         probe.look("house_corner", [-16.0, 9.0, -2.0], [0.0, 3.0, -16.0])
-        probe.look("house_inside", [-3.0, 1.7, -14.5], [4.0, 2.0, -18.0])
-        probe.look("house_upstairs", [-3.0, 4.7, -14.5], [4.0, 4.0, -18.0])
+        probe.look("house_inside", [-5.0, 1.7, -13.5], [5.0, 1.5, -19.0])
+        probe.look("house_inside_back", [5.0, 1.7, -18.5], [-5.0, 1.5, -13.0])
+        probe.look("house_upstairs", [-5.0, 4.7, -13.5], [5.0, 4.5, -19.0])
+        probe.look("house_under_roof", [0.0, 4.2, -16.0], [-6.0, 7.0, -16.0])
 
         # 2. A block of five storeys round an L, and a row of houses of every roof.
         w = 4.0
@@ -170,7 +194,7 @@ def main() -> int:
             for role in ("window", "door", "wall"):
                 run("swap_building_pieces", {"ids": walls, "role": role})
                 if role != "wall":
-                    probe.look(f"swapped_{role}", [0.0, 4.0, 6.0], [0.0, 3.0, -16.0], frames=600)
+                    probe.look(f"swapped_{role}", [-22.0, 5.0, -10.0], [0.0, 3.0, -16.0], frames=600)
             undone = run("undo", {})
             say(f"undo after the swaps: {undone}")
             run("redo", {})
@@ -200,10 +224,18 @@ def main() -> int:
             tool("set_camera", {"position": [20.0, 14.0, 10.0], "look_at": [52.0, 7.0, -28.0]})
             run("simulate", {"on": True})
             run("explode", {"position": [46.0, 1.0, -34.0], "kilograms": 40.0})
-            editor.hover(240)
+            editor.hover(20 if QUICK else 240)
             probe.look("block_blast", [20.0, 14.0, 10.0], [52.0, 7.0, -28.0], frames=300)
-            editor.hover(600)
+            editor.hover(60 if QUICK else 600)
             probe.look("block_after", [20.0, 14.0, 10.0], [52.0, 7.0, -28.0], frames=300)
+            # What is over the hole (within 5 m of the blast across, above the second storey): standing in the air?
+            over = 0
+            for i in block["ids"]:
+                e = tool("get_entity", {"id": i})
+                p = e["position"]
+                if abs(p[0] - 46.0) < 4.0 and abs(p[2] + 34.0) < 4.0 and p[1] > 6.5:
+                    over += 1
+            say(f"things still over the blast's hole, above the second storey: {over}")
             run("simulate", {"on": False})
 
         # 6. The editor's places: the Building panel open, the Build tool on, a piece picked.
@@ -214,8 +246,9 @@ def main() -> int:
             run("select_entity", {"id": house["ids"][0]})
         probe.look("editor_panels", [0.0, 4.0, 6.0], [0.0, 3.0, -16.0], frames=300)
 
-        scene = tool("get_scene")
-        say(f"the scene: {len(scene.get('entities', []))} things, {len(tool('get_building_sets').get('sets', []))} building sets")
+        cards = run("list_details_cards", {"id": house["ids"][0]}) if house else None
+        if cards is not None:
+            say(f"the picked piece's cards: {json.dumps(cards)[:600]}")
         log = tool("get_log")
         for entry in [e for e in log.get("entries", []) if e.get("level") in ("warning", "error")][-15:]:
             say(f"log {entry.get('level')}: {entry.get('text')}")

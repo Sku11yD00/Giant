@@ -292,7 +292,7 @@ GIANT_TEST("building sets: the grey-box set is made and placed, edited, listed, 
     GIANT_CHECK((f.state.scene.building_sets.size()) == (usize{1}));
 }
 
-GIANT_TEST("building sets stress: a 20,000-piece street in one step stays quick, shares 8 kits, and undoes whole") {
+GIANT_TEST("building sets stress: a 20,000-piece street in one step stays quick, shares the set's 9 kits, and undoes whole") {
     Fixture f;
     GIANT_CHECK(f.run("make_grey_box_set").ok);
     const char* roles[] = {"wall", "window", "door", "wall"};
@@ -308,13 +308,13 @@ GIANT_TEST("building sets stress: a 20,000-piece street in one step stays quick,
     std::printf("    20,000 pieces placed in %.0f ms\n", ms);
     GIANT_CHECK(r.ok);
     GIANT_CHECK((r.value["ids"].size()) == (usize{20000}));
-    GIANT_CHECK((f.state.scene.kits.size()) == (usize{8}));
+    GIANT_CHECK((f.state.scene.kits.size()) == (usize{9}));
     GIANT_CHECK(ms < 10000.0);
     const auto t1 = std::chrono::steady_clock::now();
     GIANT_CHECK(f.commands.undo());
     std::printf("    undone in %.0f ms\n", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t1).count());
     GIANT_CHECK(f.state.scene.entities().empty());
-    GIANT_CHECK((f.state.scene.kits.size()) == (usize{8})); // (the set's kits came with the set)
+    GIANT_CHECK((f.state.scene.kits.size()) == (usize{9})); // (the set's kits came with the set)
 }
 
 GIANT_TEST("building sets: kits are told apart by file, fit and breaking, however long the set's name") {
@@ -322,11 +322,11 @@ GIANT_TEST("building sets: kits are told apart by file, fit and breaking, howeve
     // A long name: every grey-box kit still its own (cut from the set's name, not the role).
     const std::string long_name(127, 'n');
     GIANT_CHECK(f.run("make_grey_box_set", {{"name", long_name}}).ok);
-    GIANT_CHECK(f.state.scene.kits.size() == usize{8});
+    GIANT_CHECK(f.state.scene.kits.size() == usize{9});
     for (const world::Kit& k : f.state.scene.kits) GIANT_CHECK(k.name.size() <= world::k_max_name_bytes);
     GIANT_CHECK(!f.run("make_grey_box_set", {{"name", long_name}}).ok); // (replace: true to make it anew)
     GIANT_CHECK(f.run("make_grey_box_set", {{"name", long_name}, {"replace", true}}).ok);
-    GIANT_CHECK(f.state.scene.kits.size() == usize{8});
+    GIANT_CHECK(f.state.scene.kits.size() == usize{9});
     GIANT_CHECK(!f.run("set_building_set", {{"name", long_name}, {"width", 5}}).ok); // its kits are its module
     // One stem in two folders, one file in two roles: each its own kit, nothing refused.
     fs::create_directories(f.folder / "a");
@@ -641,6 +641,31 @@ GIANT_TEST("building draw cost: a 20,000-piece street shares its meshes and mate
     GIANT_CHECK(frame.materials.size() <= usize{8});
 }
 
+GIANT_TEST("wedges: a box with a sloping top by its name alone, as wide, high and deep as it says") {
+    Fixture f;
+    const MeshLibrary::Wedge wedge{1.0f, 0.0f, 1.5f, 0.2f};
+    GIANT_CHECK(MeshLibrary::wedge_path(wedge) == "@wedge/1000x0x1500x200");
+    const std::optional<MeshLibrary::Wedge> back = MeshLibrary::wedge_size("@wedge/1000x0x1500x200");
+    GIANT_CHECK(back && std::abs(back->width - 1.0f) < 1e-6f && back->from == 0.0f && std::abs(back->to - 1.5f) < 1e-6f && std::abs(back->depth - 0.2f) < 1e-6f);
+    GIANT_CHECK(MeshLibrary::normalize("@wedge/1000x0x1500x200") == "@wedge/1000x0x1500x200");
+    for (const char* bad : {"@wedge/", "@wedge/1000x0x0x200", "@wedge/0x1x1x1", "@wedge/1x1x1x0", "@wedge/1x1x1", "@wedge/01x1x1x1",
+                            "@wedge/1x1x1x1x1", "@wedge/1x-1x1x1", "@wedge/99999999x1x1x1"}) {
+        GIANT_CHECK(!MeshLibrary::wedge_size(bad) && f.meshes.load(bad).mesh == nullptr);
+    }
+    const MeshLibrary::Loaded m = f.meshes.load("@wedge/1000x500x1500x200");
+    GIANT_CHECK(m.mesh != nullptr);
+    if (m.mesh != nullptr) {
+        GIANT_CHECK_NEAR(m.mesh->box_min.x, 0.0f, 1e-5f);
+        GIANT_CHECK_NEAR(m.mesh->box_max.x, 1.0f, 1e-5f);
+        GIANT_CHECK_NEAR(m.mesh->box_min.y, 0.0f, 1e-5f);
+        GIANT_CHECK_NEAR(m.mesh->box_max.y, 1.5f, 1e-5f);
+        GIANT_CHECK_NEAR(m.mesh->box_min.z, -0.1f, 1e-5f);
+        GIANT_CHECK_NEAR(m.mesh->box_max.z, 0.1f, 1e-5f);
+    }
+    // A point at one end is a mesh too (a gable's outer column).
+    GIANT_CHECK(f.meshes.load("@wedge/1000x0x1500x200").mesh != nullptr);
+}
+
 GIANT_TEST("building storeys and roofs: walls a storey apart, a floor on each, a gable over a rectangle, flat over others") {
     Fixture f;
     GIANT_CHECK(f.run("make_grey_box_set").ok);
@@ -662,10 +687,15 @@ GIANT_TEST("building storeys and roofs: walls a storey apart, a floor on each, a
         if (e.name == "window" || e.name == "door") (y < 2.9 ? openings_low : openings_high).push_back(e.name);
         if (e.name == "wall" && y < 2.9) ++walls_low;
         else if (e.name == "wall" && y < 5.9) ++walls_high;
-        else if (e.name == "wall") {
-            ++rows; // a gable's row: inside its end, under the slope
-            GIANT_CHECK(b->hi.y <= top + rise + 1e-6);
-            GIANT_CHECK(b->lo.z >= -0.2 && b->hi.z <= 8.2);
+        else if (e.name == "gable") {
+            // A gable end: one true triangle across the span, from the walls' top to under the ridge, inside
+            // the roof's slabs (0.2 m thick at 35 degrees: 0.244 m straight down).
+            ++rows;
+            GIANT_CHECK_NEAR(b->lo.y, top, 1e-3);
+            GIANT_CHECK_NEAR(b->hi.y, top + rise - 0.2 / std::cos(35.0 * 3.14159265358979323846 / 180.0), 2e-3);
+            GIANT_CHECK_NEAR(b->lo.z, 0.0, 2e-3);
+            GIANT_CHECK_NEAR(b->hi.z, 8.0, 2e-3);
+            GIANT_CHECK(b->hi.x - b->lo.x < 0.21);
         } else if (e.name == "floor" && y < 2.9) {
             ++floors_low;
         } else if (e.name == "floor" && y < 5.9) {
@@ -685,7 +715,30 @@ GIANT_TEST("building storeys and roofs: walls a storey apart, a floor on each, a
     GIANT_CHECK(std::count(openings_high.begin(), openings_high.end(), "door") == 0);
     GIANT_CHECK(floors_low == usize{6} && floors_high == usize{5}); // (the tile over the stairs open)
     GIANT_CHECK(slabs == usize{3 * 2 * 2}); // 3 along, 2 down (the last cut), two slopes
-    GIANT_CHECK(rows >= usize{4});
+    GIANT_CHECK(rows == usize{2}); // (no stepped rows of wall)
+    // Its top lies inside the roof all the way: at any point across, between the slabs' underside and top.
+    {
+        const world::Kit* gable = nullptr;
+        for (const world::Entity& e : f.state.scene.entities()) {
+            if (e.name == "gable") gable = f.state.scene.find_kit(e.kit);
+        }
+        GIANT_CHECK(gable != nullptr && gable->breakable && gable->pieces.size() >= 4);
+        if (gable != nullptr) {
+            const double slope = 35.0 * 3.14159265358979323846 / 180.0;
+            for (const world::KitPiece& p : gable->pieces) {
+                GIANT_CHECK(p.hull.size() >= 6);
+                const std::optional<MeshLibrary::Wedge> w = MeshLibrary::wedge_size(p.mesh);
+                GIANT_CHECK(w.has_value());
+                if (!w) continue;
+                for (const auto& [x, high] : {std::pair{0.0, w->from}, std::pair{static_cast<double>(w->width), w->to}}) {
+                    const double across = p.transform.position.x + x * static_cast<double>(p.transform.scale.x);
+                    const double tall = static_cast<double>(high) * static_cast<double>(p.transform.scale.y);
+                    const double roof_top = rise - std::abs(across - 4.0) * std::tan(slope);
+                    GIANT_CHECK(tall <= roof_top + 2e-3 && tall >= roof_top - 0.2 / std::cos(slope) - 2e-3);
+                }
+            }
+        }
+    }
     GIANT_CHECK_NEAR(highest, top + rise, 0.25); // (the ridge, within a slab's thickness turned)
     GIANT_CHECK(r.value["walls_cut"].get<usize>() == usize{0});
     // An L: flat on top; a gable asked over it is refused; none: no roof.
@@ -739,7 +792,8 @@ GIANT_TEST("building roofs: varied buildings share a few cut kits, gable and rid
     const usize second = batch(40);
     std::printf("    roof and gable cut kits: %zu after 40 buildings, %zu after 80\n", first, second);
     // (Bounded by the sixteenths whatever the town: a slope's last column and row each one of 17 sizes,
-    // so at most 17 x 17 corner cuts and 2 x 17 edge cuts, and a gable row one of 16 a module of span.)
+    // so at most 17 x 17 corner cuts and 2 x 17 edge cuts; a gable end one cut a span and rise, shared by
+    // buildings as wide and as steep.)
     GIANT_CHECK(second < usize{17 * 17 + 2 * 17 + 64});
     GIANT_CHECK(second - first < first);
     // A set with gable and ridge pieces (meshes): one gable each end, raised to the rise; a ridge along the top.
@@ -874,7 +928,7 @@ GIANT_TEST("building swaps: a piece swapped in place for another role or variant
     const ai::CommandResult cube = f.run("create_entity", {{"shape", "cube"}});
     GIANT_CHECK(cube.ok);
     GIANT_CHECK(!f.run("swap_building_pieces", {{"ids", {cube.value["id"]}}}).ok);
-    GIANT_CHECK(!f.run("swap_building_pieces", {{"ids", {ids[1]}}, {"role", "gable"}}).ok);
+    GIANT_CHECK(!f.run("swap_building_pieces", {{"ids", {ids[1]}}, {"role", "roof_ridge"}}).ok);
     GIANT_CHECK(!f.run("swap_building_pieces", {{"ids", {ids[1]}}, {"variant", 5}}).ok);
     GIANT_CHECK(!f.run("swap_building_pieces", {{"ids", {999999}}}).ok);
 }
