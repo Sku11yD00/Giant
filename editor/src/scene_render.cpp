@@ -30,9 +30,9 @@ constexpr usize k_eye_more_words = 21;
 constexpr usize k_eye_key_words = 12 + k_eye_more_words;
 // Skin's transmission map's ref (then the grime's words, k_grime_word).
 constexpr usize k_skin_through_word = k_eye_more_word + k_eye_more_words;
-// The material's grime (world::Grime: its copy tone, noise and noise size), from here to the key's end.
+// The material's grime (world::Grime: its copy tone, noise and its size, dirt from the ground and its height), from here to the key's end.
 constexpr usize k_grime_word = k_skin_through_word + 1;
-constexpr usize k_grime_words = 3;
+constexpr usize k_grime_words = 5;
 // Then a road's section (RoadLook's tiling, puddles and tracks; 0 for what is none).
 constexpr usize k_road_word = k_grime_word + k_grime_words;
 constexpr usize k_road_words = 3;
@@ -193,6 +193,8 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
     std::memcpy(&key.bits[k_grime_word], &grime.copy_tone, 4);
     std::memcpy(&key.bits[k_grime_word + 1], &grime.noise, 4);
     std::memcpy(&key.bits[k_grime_word + 2], &grime.noise_size, 4);
+    std::memcpy(&key.bits[k_grime_word + 3], &grime.ground, 4);
+    std::memcpy(&key.bits[k_grime_word + 4], &grime.ground_height, 4);
     if (road != nullptr) {
         const float section[k_road_words] = {road->tiling, road->puddles, road->tracks};
         std::memcpy(&key.bits[k_road_word], section, sizeof(section));
@@ -306,6 +308,8 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
         r.copy_tone = grime.copy_tone;
         r.grime_noise = grime.noise;
         r.grime_noise_size = grime.noise_size;
+        r.grime_ground = grime.ground;
+        r.grime_ground_height = grime.ground_height;
         if (road != nullptr) {
             r.road_repeat = road->tiling;
             r.road_puddles = road->puddles;
@@ -1128,6 +1132,7 @@ void emit_ground(const world::Scene& scene, const TerrainMeshes* terrain, const 
     m.roughness = scene.terrain.material.roughness;
     m.grime.copy_tone = 0.0f; // (none on the ground, layered or not)
     m.grime.noise = 0.0f;
+    m.grime.ground = 0.0f;
     const auto put = [&](render::MeshId mesh, double x, double z) {
         render::Instance i;
         i.position = {x, 0.0, z};
@@ -3076,7 +3081,7 @@ void FoliageGroundSync::drop(render::Renderer& renderer) {
 
 void FoliageGroundSync::update(const world::Terrain& terrain, const world::CrushMap& crush,
                                std::span<const world::CellCoord> crushed, const DVec3& around, double reach,
-                               render::Renderer& renderer) {
+                               render::Renderer& renderer, bool foliage) {
     m_sent = 0;
     reach = std::min(reach, static_cast<double>(render::k_max_foliage_reach));
     if (!(reach > 0.0) || terrain.empty() || !std::isfinite(around.x) || !std::isfinite(around.z)) {
@@ -3091,7 +3096,9 @@ void FoliageGroundSync::update(const world::Terrain& terrain, const world::Crush
         renderer.set_foliage_ground_grid(m_tile_size, m_samples); // drops what it had
     }
     const double size = m_tile_size;
-    const bool crushes = size == world::k_cell_size;
+    const bool crushes = foliage && size == world::k_cell_size;
+    const bool crush_starts = crushes && !m_crushes; // (foliage come since: every tile it has not been sent)
+    m_crushes = crushes;
     const auto span = [&](double margin, double v, i64& lo, i64& hi) {
         lo = static_cast<i64>(std::floor((v - reach - margin) / size));
         hi = static_cast<i64>(std::floor((v + reach + margin) / size));
@@ -3162,6 +3169,12 @@ void FoliageGroundSync::update(const world::Terrain& terrain, const world::Crush
         }
     }
     if (!crushes) return;
+    if (crush_starts) {
+        for (const auto& [c, version] : m_heights) {
+            if (m_crush.contains(c) || crush.find(c) != nullptr) send_crush(c);
+        }
+        return;
+    }
     for (const world::CellCoord c : crushed) {
         if (m_heights.contains(c)) send_crush(c); // (the rest: sent when they come into the window)
     }

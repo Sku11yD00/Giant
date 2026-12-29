@@ -20,6 +20,7 @@ giant_module(render
     src/voxel_light.cpp
     src/voxel_bodies.cpp
     src/voxel_lamps.cpp
+    src/voxel_ground.cpp
     src/bolt_shape.cpp
     src/exposure.cpp
     src/brdf.cpp
@@ -82,6 +83,7 @@ giant_shaders(render
     shaders/water.slang:ps_copy:pixel:water_copy_ps
     shaders/water.slang:vs_main:vertex:water_vs
     shaders/water.slang:ps_main:pixel:water_ps
+    shaders/water.slang:ps_over:pixel:water_over_ps
     shaders/water_sim.slang:cs_carry:compute:water_sim_carry_cs
     shaders/water_sim.slang:cs_accelerate:compute:water_sim_accelerate_cs
     shaders/water_sim.slang:cs_flux:compute:water_sim_flux_cs
@@ -133,6 +135,7 @@ giant_shaders(render
     shaders/sky.slang:cs_zone_fog:compute:zone_fog_cs
     shaders/sky.slang:cs_aurora:compute:aurora_cs
     shaders/fog_light.slang:cs_fog_light:compute:fog_light_cs
+    shaders/air_shelter.slang:cs_air_shelter:compute:air_shelter_cs
     shaders/sky.slang:cs_sky_ambient:compute:sky_ambient_cs
     shaders/ao.slang:cs_gtao:compute:ao_gtao_cs
     shaders/ao.slang:cs_denoise:compute:ao_denoise_cs
@@ -173,6 +176,7 @@ giant_module_tests(render
     tests/test_voxel_light.cpp
     tests/test_voxel_bodies.cpp
     tests/test_voxel_lamps.cpp
+    tests/test_voxel_ground.cpp
     tests/test_instance_store.cpp
     tests/test_foliage.cpp
     tests/test_skin.cpp

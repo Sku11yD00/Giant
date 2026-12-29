@@ -3163,7 +3163,7 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   light" in the GPU's timings), in froxels over the view: 160 x 90 rays
   through the screen, each marched over 64 slices (slice k ends
   `air_light_distance` * ((k + 1) / 64)^2 away, default 300 m), the
-  slices side by side in one rgba16 float texture (10240 x 90) as the air
+  slices side by side in one rgba16 float texture (10240 x 180, the lower half for what is in closed rooms, below) as the air
   over the view's are. Each froxel looks up:
   - the sun's shadow (`sun_in_air`, shadow_pages.slang: four taps on the
     finest drawn level no finer than the froxel is wide or half as long,
@@ -3195,7 +3195,29 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   light goes over it all. A ray stops at the furthest thing its froxel
   shows (nine pixels of the frame's depth) and where no fog lets
   anything back through; the slices past there hold what it had, so
-  nothing is looked up under the ground or behind a wall. Where nothing shades the fog the share is 1, so open ground in fog
+  nothing is looked up under the ground or behind a wall. With the
+  camera under the ground (`under_ground`: 1 m down to 4 m) the haze and
+  the clear air are lit only where they are over the land (`air_unlit`;
+  the share the pass keeps is that one then, from the same heights), so a
+  storm's haze does not glow in a tunnel and the land outside its mouth
+  keeps its own. In a closed room there is none of the
+  weather's fog or snow haze (`shaders/air_shelter.slang`, `weather_cover`
+  on, the voxel world on, and fog over 0.0001 a metre): each frame 32 x 32
+  x 12 cells a metre wide round the camera, fixed to the world, are asked
+  how open they are to the sky. A cell with nothing over it is open; one
+  under a roof is as open as the ways out of it (up to 12 rays, 8 of them
+  7 degrees up and 4 at 45, free for 40 m: one free is still a closed
+  room, three and a half open air), so porches, eaves and awnings keep
+  their haze and a room with a window does not. Leaves are no roof (a
+  voxel's `k_leaf_bit`), so woods keep theirs. A cell in the ground or a
+  wall says nothing. The pass keeps the share of the fog on the way that
+  is in closed rooms in its texture's lower half, and `clouds_and_fog`
+  leaves that much out (`sheltered_fog`); a mirror's view goes by the
+  camera's own cell for its first 12 m. Known limit: a roofed hall over
+  80 m long, 16 m wide and 5 m tall is open in its middle, and a tree too
+  big for a stand-in (`far_field_max_radius`) with leaves made as
+  triangles counts as a roof.
+  Where nothing shades the fog the share is 1, so open ground in fog
   is exactly as without the pass. Every frame from that frame alone
   (AGENTS.md rule 2): no history and no dither, so nothing smears or
   crawls; the price is soft shafts (a froxel is 12 pixels wide at 1080
@@ -3230,7 +3252,9 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
     are left darker than day, where with no limit a wood's sunlit leaves
     went pale mint and the night a grey twilight; and a place that asks
     for more than that is left `exposure_dark`, 2.5, stops under at
-    most, so a moonless night, 11 stops under day, is not black). The exposure eases there at `exposure_speed_up` stops a second
+    most, so a moonless night, 11 stops under day, is not black; but no
+    further than the dark outside asks, `outside_stops` from the sun and
+    sky, so an unlit tunnel by day stays dark to eyes used to the day). The exposure eases there at `exposure_speed_up` stops a second
     brightening (default 3) and `exposure_speed_down` darkening (1.5), over
     `FrameInput::delta_seconds` (the editor passes its real frame time, so
     eyes adapt while paused too; a screenshot's extra frame passes 0). The
@@ -8208,7 +8232,13 @@ comes down to a sea's level, at a lake's level from there on, brought down
 over its last two widths from up to 1 m over (over a sea only where the
 ground is under it, and never where it ends in another river), nothing drawn
 of one all under it; physics keeps the river's own levels, at most that metre
-off), the river's mouth (W4c,
+off; and where a river goes from wide to narrow in a step, as a recipe's does
+where it runs into its lake, it is drawn narrowing 0.35 m a metre, as far as
+the ground beside it stands over the water and hides it (looked at again a
+part a frame, so digging a bank away takes the water back) and never from a
+waterfall's lip to where its sheet comes down nor about a sharp bend,
+`ease_widths`: its current's streaks were drawn out into a line
+from bank to bank), the river's mouth (W4c,
 `WaterMeshes::river_plume`): from its last point that runs (below a fall
 into the water, the fall's foot: the fall is drawn as one) its current is
 carried out into the still water as a plume, fastest down its middle and
@@ -8652,7 +8682,9 @@ the GPU already holds as tiles for dense foliage (`GroundTileStore`,
 `Renderer::set_foliage_heights`) are bound to the water pass too (a 48
 byte block before the swell's in the water's data, `gpu::WaterBed`), the
 editor feeding tiles out to `k_water_bed_reach` (192 m) round the camera
-while a visible sea swells, with or without foliage. The sea's vertex
+while a visible sea swells, with or without foliage (and to
+`k_grime_ground_reach`, 128 m, for shading's dirt splashed up from the
+ground, `ResolveExtras::grime_ground`; the crush only with foliage). The sea's vertex
 shader reads the ground under each corner (`shoaling` in water.slang):
 the swell's height fades to nothing over the last `k_shoal_depth` (2.5 m,
 times the sea's `waves`) of water and on dry ground, rising a little
@@ -15334,7 +15366,14 @@ voxels, in the world), so the image is as sharp moving as standing still.
   filled plus how far what it meets faces it (`most_stopped`: the street
   under a cone that climbs slowly takes its share once, not again at every
   step; adding them up shut out most of the low sky). A cone 95% stopped ends and sees no sky (the few
-  hundredths left lit shut rooms). A sample on the lit voxel's own level
+  hundredths left lit shut rooms). Under the ground (`FrameInput::ground`,
+  the land's heights, over each brick lit: `src/voxel_ground.h`) a cone
+  sees the sky only going up, or where its way comes out over the land
+  within 256 m (`LandMap`, heights each 4 m round the camera: a tunnel's
+  mouth in a hillside), and the land's sheet from below stops it
+  whole: the voxel world is a void under that sheet, and a tunnel's walls
+  far off, as thin as their voxels, took the open sky's light from it. A
+  sample on the lit voxel's own level
   is the voxel it falls in (its neighbours' samples sit in the grid as its
   own do, a voxel over); on a coarser level it is the 2 x 2 x 2 voxels
   around the point, weighted by distance (`voxels_around`; the nearest
