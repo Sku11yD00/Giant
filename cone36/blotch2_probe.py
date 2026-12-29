@@ -1,0 +1,38 @@
+#!/usr/bin/env python3
+"""The grey-box house of thin walls, three views, 8 s after it is built (the light settles in 2)."""
+import os
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from gate_common import Editor  # noqa: E402
+from n2_gate import ALL_ON, set_resolution  # noqa: E402
+
+ed = Editor(os.path.abspath(sys.argv[1]), sys.argv[2:], "blotch2", timeout=900)
+t = ed.tool
+VIEWS = {"inside": ([-3.0, 1.7, -14.5], [4.0, 2.0, -18.0]), "upstairs": ([-3.0, 4.7, -14.5], [4.0, 4.0, -18.0]),
+         "corner": ([-16.0, 9.0, -2.0], [0.0, 3.0, -16.0])}
+try:
+    set_resolution(ed, 3840, 2160)
+    t("new_scene")
+    t("create_terrain", {"from": [-256.0, -256.0], "to": [255.0, 255.0], "height": 0.0})
+    t("set_terrain_material", {"base_color": [0.3, 0.32, 0.25], "roughness": 0.9})
+    t("set_render_settings", ALL_ON)
+    t("add_grey_box_building", {"position": [0.0, 6.0, -16.0]})
+    t("set_camera", {"position": VIEWS["inside"][0], "look_at": VIEWS["inside"][1]})
+    time.sleep(8.0)
+    for name, (eye, at) in VIEWS.items():
+        t("set_camera", {"position": eye, "look_at": at})
+        time.sleep(3.0)
+        t("capture_screenshot", {"max_width": 3840, "file_name": "blotch2_" + name})
+        time.sleep(0.5)
+        t("set_render_settings", {"debug_view": "bounce_light"})
+        time.sleep(1.0)
+        t("capture_screenshot", {"max_width": 3840, "file_name": "blotch2_" + name + "_bounce"})
+        time.sleep(0.5)
+        t("set_render_settings", {"debug_view": "lit"})
+    gi = ed.last_frame().get("gi")
+    print("blotch2: gi", gi, flush=True)
+finally:
+    ed.close()
+print("DONE", flush=True)
