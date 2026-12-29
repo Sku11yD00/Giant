@@ -1,4 +1,5 @@
 // Weather: presets, blending, checks, saving, and the light it gives.
+#include "giant/world/clock.h"
 #include "giant/world/weather.h"
 #include "giant/world/wind.h"
 
@@ -99,14 +100,17 @@ GIANT_TEST("weather: the sun reddens low and in haze; clouds grey the sky") {
     GIANT_CHECK(weather_light(l, clear).gloom == 0.0f);
     GIANT_CHECK(weather_light(l, *weather_preset("fair")).gloom < 0.03f);
     // Snow on the ground holds the day lighter, by how much lies; not the night; no number is none.
-    GIANT_CHECK(std::abs(weather_light(l, clear, std::nullopt, 1.0f).gloom + k_snow_lift) < 1e-5f);
-    GIANT_CHECK(std::abs(weather_light(l, clear, std::nullopt, 0.5f).gloom + 0.5f * k_snow_lift) < 1e-5f);
+    GIANT_CHECK(std::abs(weather_light(l, clear, std::nullopt, 1.0f).gloom + k_snow_lift_clear) < 1e-5f);
+    GIANT_CHECK(std::abs(weather_light(l, clear, std::nullopt, 0.5f).gloom + 0.5f * k_snow_lift_clear) < 1e-5f);
     GIANT_CHECK(weather_light(l, clear, 0.0f, 1.0f).gloom == 0.0f);
     GIANT_CHECK(weather_light(l, clear, std::nullopt, std::nanf("")).gloom == 0.0f);
     GIANT_CHECK(weather_light(l, clear, std::nullopt, 7.0f).gloom >= -k_snow_lift - 1e-5f);
     const float dull = weather_light(l, overcast).gloom;
     const float stormy = weather_light(l, *weather_preset("storm")).gloom;
     GIANT_CHECK(dull > 0.25f && dull < 0.6f);
+    // More under a shut deck, where the meter has snow and sky alike mid grey; a storm's snow is held darker than a dull day's.
+    const float dull_snow = weather_light(l, overcast, std::nullopt, 1.0f).gloom;
+    GIANT_CHECK(dull_snow < -k_snow_lift_clear && dull_snow >= -k_snow_lift && weather_light(l, *weather_preset("storm"), std::nullopt, 1.0f).gloom > dull_snow + 0.5f);
     GIANT_CHECK(stormy > 0.9f && stormy <= 1.0f);
     // Night: no sun.
     l.sun_elevation_degrees = -20.0f;
@@ -957,4 +961,114 @@ GIANT_TEST("weather: the sea freezes slower than a pond, stays open under wind, 
     }
     const Weather arctic = *weather_preset("arctic");
     GIANT_CHECK(arctic.sea_ice > 0.5f && arctic.sea_ice <= sea_ice_most(arctic) && sea_smoke(arctic) > 0.9f);
+}
+
+GIANT_TEST("weather: dust hides what is far, dims and colours the sun, and rain washes it out") {
+    const Weather storm = *weather_preset("sandstorm");
+    GIANT_CHECK(!check_weather(storm) && storm.dust > 0.5f && dust_density(Weather{}) == 0.0f && dust_sun_share(Weather{}, 45.0f) == 1.0f);
+    // Three optical depths off, things are mostly hidden: the metres the settings promise.
+    const auto sight = [](float dust) {
+        Weather w;
+        w.dust = dust;
+        return 3.0f / dust_density(w);
+    };
+    GIANT_CHECK(sight(1.0f) > 90.0f && sight(1.0f) < 170.0f && sight(0.5f) > 400.0f && sight(0.5f) < 700.0f && sight(0.2f) > 2000.0f);
+    Weather wet = storm;
+    wet.precipitation = 1.0f;
+    wet.temperature = 20.0f;
+    GIANT_CHECK(dust_density(wet) < 0.3f * dust_density(storm));
+    // The light: less sun the more dust and the lower it stands; redder; never more light in all than without.
+    Lighting l;
+    l.sun_elevation_degrees = 45.0f;
+    const auto lum = [](const Vec3& c) { return 0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z; };
+    float last = 2.0f, last_all = 1e9f;
+    for (int i = 0; i <= 20; ++i) {
+        Weather w = *weather_preset("clear");
+        w.dust = static_cast<float>(i) / 20.0f;
+        const WeatherLight got = weather_light(l, w);
+        const float through = dust_sun_share(w, 45.0f), all = lum(got.sun_light) * 0.7f + lum(got.sky_light) * 3.14159f;
+        GIANT_CHECK(through <= last && through > 0.0f && dust_sun_share(w, 10.0f) <= through && all <= last_all * 1.02f);
+        GIANT_CHECK(got.gloom >= 0.0f && got.gloom <= 1.0f && got.sky_light.x >= 0.0f && got.sky_light.z >= 0.0f);
+        last = through;
+        last_all = all;
+    }
+    const WeatherLight clear = weather_light(l, *weather_preset("clear")), dusty = weather_light(l, storm);
+    GIANT_CHECK(lum(dusty.sun_light) < 0.35f * lum(clear.sun_light) && dusty.gloom > 0.3f);
+    GIANT_CHECK(dusty.sun_light.z / dusty.sun_light.x < 0.7f * clear.sun_light.z / clear.sun_light.x && dusty.sky_light.x > dusty.sky_light.z);
+    // Never lighter all round for it, at any sun, under clouds, whatever its colour.
+    for (const float sun : {3.0f, 10.0f, 30.0f, 60.0f, 90.0f}) {
+        for (const float cover : {0.0f, 1.0f}) {
+            for (const Vec3 color : {Vec3{0.72f, 0.5f, 0.29f}, Vec3{1.0f, 1.0f, 1.0f}}) {
+                Weather w = *weather_preset("clear");
+                w.cloud_cover = cover;
+                w.cloud_density = 1.0f;
+                w.dust_color = color;
+                l.sun_elevation_degrees = sun;
+                const auto total = [&](float dust) {
+                    w.dust = dust;
+                    const WeatherLight got = weather_light(l, w);
+                    return lum(got.sun_light) * std::sin(degrees_to_radians(sun)) + lum(got.sky_light) * 3.14159f;
+                };
+                const float none = total(0.0f);
+                for (const float dust : {0.2f, 0.5f, 1.0f}) GIANT_CHECK(total(dust) <= none * 1.001f);
+            }
+        }
+    }
+    l.sun_elevation_degrees = 45.0f;
+    // Over it the sun is as without it.
+    const WeatherLight above = weather_light(l, storm, std::nullopt, 0.0f, 4000.0f);
+    Weather without = storm;
+    without.dust = 0.0f;
+    GIANT_CHECK(lum(above.sun_light) > 0.98f * lum(weather_light(l, without).sun_light) && above.gloom < 0.03f);
+    // Blended, saved, checked; a zone may have it.
+    const Weather half = blend(*weather_preset("clear"), storm, 0.5f);
+    GIANT_CHECK(std::fabs(half.dust - 0.5f * storm.dust) < 1e-6f);
+    Weather red = storm, back;
+    red.dust_color = {0.6f, 0.25f, 0.125f};
+    GIANT_CHECK(!load_weather(save_weather(red), back).has_value() && back == red);
+    GIANT_CHECK(with_local(Weather{}, local_weather(red)).dust == red.dust);
+    for (const float v : {-0.1f, 1.1f, std::nanf("")}) {
+        Weather bad;
+        bad.dust = v;
+        GIANT_CHECK(check_weather(bad).has_value() && std::isfinite(dust_density(bad)) && std::isfinite(dust_sun_share(bad, v)));
+        bad = Weather{};
+        bad.dust_color.y = v;
+        GIANT_CHECK(check_weather(bad).has_value());
+    }
+}
+
+GIANT_TEST("weather: the northern lights light the land green, less through cloud, coming out with the stars") {
+    const Lighting l;
+    Weather none;
+    none.cloud_cover = 0.0f;
+    Weather full = none;
+    full.aurora = 1.0f;
+    const auto lit = [&](const Weather& w, float share, float out) { return weather_light(l, w, share, 0.0f, 0.0f, out); };
+    const auto added = [&](Weather w, float share, float out) {
+        const Vec3 with = lit(w, share, out).sky_light;
+        w.aurora = 0.0f;
+        const Vec3 without = lit(w, share, out).sky_light;
+        return Vec3{with.x - without.x, with.y - without.y, with.z - without.z};
+    };
+    const Vec3 night = added(full, k_star_light, 1.0f);
+    const Vec3 stars = lit(none, k_star_light, 1.0f).sky_light;
+    GIANT_CHECK(night.y > stars.y && night.y < 4.0f * stars.y);
+    GIANT_CHECK(night.y > 1.5f * night.x && night.y > 1.5f * night.z && night.x > 0.0f);
+    GIANT_CHECK(lit(full, k_star_light, 1.0f).ground_light.y > lit(none, k_star_light, 1.0f).ground_light.y);
+    // Their share of the light: most of a dark night's, little of a full moon's, none without them.
+    GIANT_CHECK(lit(full, k_star_light, 1.0f).aurora > 0.5f && lit(full, k_star_light, 1.0f).aurora < 0.9f);
+    GIANT_CHECK(lit(full, k_moon_light + k_star_light, 1.0f).aurora < 0.3f && lit(none, k_star_light, 1.0f).aurora == 0.0f);
+    Weather half = full;
+    half.aurora = 0.5f;
+    GIANT_CHECK(std::abs(added(half, k_star_light, 1.0f).y * 4.0f - night.y) < 0.02f * night.y);
+    Weather shut = full;
+    shut.cloud_cover = 1.0f;
+    shut.cloud_density = 1.0f;
+    GIANT_CHECK(added(shut, k_star_light, 1.0f).y < 0.2f * night.y);
+    // With the stars, evenly; none before them, nor for bad numbers.
+    GIANT_CHECK(added(full, k_star_light, 0.0f).y == 0.0f && std::abs(added(full, k_star_light, 0.5f).y * 2.0f - night.y) < 0.02f * night.y);
+    GIANT_CHECK(added(full, k_star_light, std::nanf("")).y == 0.0f && lit(full, k_star_light, std::nanf("")).aurora == 0.0f);
+    Weather bad = full;
+    bad.aurora = std::nanf("");
+    GIANT_CHECK(lit(bad, k_star_light, 1.0f).sky_light == stars && lit(bad, k_star_light, 1.0f).aurora == 0.0f);
 }

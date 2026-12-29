@@ -7,6 +7,8 @@
 #include "../src/mesh_library.h"
 #include "../src/physics_state.h"
 #include "../src/smoke_state.h"
+#include "../src/panel_sections.h"
+#include "../src/ui/command_section.h"
 
 #include "giant_test.h"
 
@@ -498,4 +500,44 @@ GIANT_TEST("fire: a wall burns in tongues with dark between them that wander, an
     std::printf("  crate: %zu flames, %d frames at most without; %d of 54 changed\n", on_crate, longest, moved);
     GIANT_CHECK(on_crate > 20 && longest < 45 && moved > 10);
     GIANT_CHECK(f.fire.burning() > 300 && f.state.scene.find(house) != nullptr);
+}
+
+GIANT_TEST("test menu: destruction's five each work on what the view looks at while simulating; blasts and fire at the sky are refused") {
+    Fixture f;
+    const world::EntityId id = f.house(world::Surface::wood);
+    add_engine_sections(f.commands, f.state);
+    const auto press = [&f](std::string_view name) {
+        for (const TestAction& a : f.state.tests.actions()) {
+            if (a.name == name) return f.run(a.command.c_str(), TestActions::args_for(a, f.state));
+        }
+        GIANT_CHECK(false);
+        return ai::CommandResult::failure("not in the menu");
+    };
+    GIANT_CHECK(!press("Set it alight").ok && !press("Blast where you look").ok); // (not simulating)
+    (void)f.ok("simulate", {{"on", true}});
+    f.frames(2);
+    f.state.camera.pitch_degrees = f.state.camera.yaw_degrees = 0.0f;
+    f.state.camera.position = {0.75, 1.5, 14.0}; // (11 m before the front wall, looking at it)
+    const ai::CommandResult alight = press("Set it alight");
+    GIANT_CHECK(alight.ok && alight.value["lit"] > 0 && f.fire.burning() > 0);
+    (void)f.ok("extinguish");
+    const ai::CommandResult blow = press("Swing a hammer");
+    GIANT_CHECK(blow.ok && blow.value["hit"] == true && blow.value["entity"] == id);
+    const ai::CommandResult charge = press("Plant a charge");
+    GIANT_CHECK(charge.ok && charge.value["on"] == id);
+    f.frames(30);
+    GIANT_CHECK(f.explosives.charges().size() == 1 && f.explosives.blasts() == 0); // it waits
+    GIANT_CHECK(press("Set off every charge").value["count"] == 1);
+    f.frames(5);
+    GIANT_CHECK(f.explosives.charges().empty() && f.explosives.blasts() == 1);
+    f.frames(60);
+    const usize before = f.down(id);
+    f.state.camera.position = {-14.0, 1.5, 0.75};
+    f.state.camera.yaw_degrees = -90.0f; // (its left wall)
+    GIANT_CHECK(press("Blast where you look").ok);
+    f.frames(60); // (what it broke falls)
+    GIANT_CHECK(f.explosives.charges().empty() && f.explosives.blasts() == 2 && f.down(id) > before);
+    f.state.camera.pitch_degrees = 89.0f; // the sky
+    GIANT_CHECK(!press("Blast where you look").ok && !press("Plant a charge").ok && !press("Set it alight").ok);
+    GIANT_CHECK(!f.run("ignite", {{"reach", 5}, {"position", {0, 1, 3}}}).ok && !f.run("ignite").ok);
 }

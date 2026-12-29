@@ -1,0 +1,132 @@
+// Building sets' commands and what they place (building_commands.cpp).
+#pragma once
+
+#include "editor_commands.h"
+#include "grid_snap.h"
+
+#include "giant/world/building_set.h"
+
+#include <map>
+#include <optional>
+#include <span>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace giant::editor {
+
+// How a mesh piece of `role` whose own box is `lo`..`hi` sits in its kit: a wall's kind (wall,
+// window, door, half_wall, gable, trim, roof_edge, roof_ridge) turned to run along x if it was made
+// along z, then from the origin along x, its bottom on it, its thickness centred; a floor or
+// ceiling or roof from the origin along x and z, its top at it; a corner, inner_corner or pillar centred
+// on it, standing on it; anything else standing on it from its low corner.
+world::Transform fit_building_piece(world::BuildingRole role, const Vec3& lo, const Vec3& hi);
+
+// The grey-box set's kits ("<set>: <role>"), breakable, of blocks about a metre each.
+std::vector<std::pair<world::BuildingRole, world::Kit>> grey_box_kits(const std::string& set, double width, double height,
+                                                                      double thickness);
+
+// One piece to put down: its role at a place, turned `yaw` degrees about up (then `pitch` about its
+// own x: a roof's slope, its +z going down), stretched along its run (x) by `stretch` (a wall cut to
+// fill a gap) and by `stretch_y` and `stretch_z` along its own y and z, as one variant or picked.
+struct PiecePlace {
+    world::BuildingRole role = world::BuildingRole::wall;
+    DVec3 at{};
+    float yaw = 0.0f;
+    float stretch = 1.0f;
+    std::optional<usize> variant;
+    float pitch = 0.0f;
+    float stretch_y = 1.0f;
+    float stretch_z = 1.0f;
+    // A whole wall of plan_walls: its side (from points[side]) and its place along it, counted from 0
+    // (k_no_side: anything else).
+    u32 side = k_no_side;
+    u32 along = 0;
+    static constexpr u32 k_no_side = ~u32{0};
+};
+
+// Walls along `points` (a line through them; `closed`: back to the first), each stretch from one
+// point to the next filled with the set's wall pieces end to end from its start, a leftover a
+// half_wall when it is about half the module, else a wall cut to it (stretched along its run);
+// `corners`: a corner piece (else a pillar, if the set has one) on every point the line turns at or
+// ends on. Each stretch's walls
+// stand at its first point's height. `cut` (if given) counts the walls cut to fit.
+std::vector<PiecePlace> plan_walls(const world::BuildingSet& set, std::span<const DVec3> points, bool closed, bool corners,
+                                   usize* cut = nullptr);
+
+// Floor pieces (or `role`: ceiling) filling the outline `points` (closed, at the first point's
+// height plus `rise`), laid on a grid of the module from the first point along the first side with a
+// length: each tile whose middle is inside.
+// Row by row, so the work is the rows times the sides plus the tiles; at most `most` tiles (`over` set
+// when there would be more).
+std::vector<PiecePlace> plan_floor(const world::BuildingSet& set, std::span<const DVec3> points,
+                                   world::BuildingRole role = world::BuildingRole::floor, double rise = 0.0,
+                                   usize most = 20000, bool* over = nullptr);
+
+// Turns whole walls (plan_walls') of one storey into the set's windows and a door, by rule (as Unreal's
+// modular building tools and Bethesda's kits lay a facade out): on each side, from the middle piece out,
+// every `window_every`th wall a window (0: none), keeping a side's end pieces solid when it has three or
+// more; with `door`, the middle wall of the longest side (the first of equal ones) a door. Roles the set
+// lacks are left walls. Cut walls, half walls and posts are kept.
+void add_openings(const world::BuildingSet& set, std::span<PiecePlace> storey, usize window_every, bool door);
+
+// Which building set, role and variant (its number among the set's pieces of that role) a placed thing is,
+// and the cut after it (`by`, 1 1 1: none), read back from its kit; none for a thing not from a set.
+struct PlacedPiece {
+    const world::BuildingSet* set = nullptr;
+    world::BuildingRole role = world::BuildingRole::wall;
+    usize variant = 0;
+    Vec3 by{1.0f, 1.0f, 1.0f};
+};
+// The set's pieces of a role, listed once (for many lookups in one step).
+class PieceLookup {
+public:
+    const std::vector<const world::BuildingPiece*>& pieces_for(const world::BuildingSet& set, world::BuildingRole role);
+
+private:
+    std::map<std::pair<const world::BuildingSet*, world::BuildingRole>, std::vector<const world::BuildingPiece*>> m_pieces;
+};
+std::optional<PlacedPiece> building_piece_of(const world::Scene& scene, const world::Entity& e, PieceLookup* lookup = nullptr);
+
+// Whether `set` is a grey-box set (make_grey_box_set): every piece its own kit "<set>: <role>", cut to the
+// set's module (so a new module is make_grey_box_set again, not set_building_set).
+bool is_grey_box_set(const world::BuildingSet& set);
+// The name a set made from the mesh files in `folder` takes: the folder's own name, or when a set of that
+// name came from another folder, the first free "<name> 2", "<name> 3"... `replace` (if given) says whether
+// the name is that folder's own set already (make_building_set's replace).
+std::string building_set_name_for(const std::vector<world::BuildingSet>& sets, const std::string& folder, bool* replace);
+
+// How a building is topped (build_building): `automatic` a gable roof on a four-sided outline with
+// right angles, else flat.
+enum class RoofKind : u8 { automatic, none, flat, gable };
+
+// A building on the closed outline `points`: `storeys` of walls (as plan_walls), a floor on each
+// (`floors`), and its roof: flat (the set's roof pieces, else its floors, at the top) or gable (a
+// rectangle's two slopes at `pitch` degrees from its long middle line, a ridge piece along it if
+// the set has one, and its two short ends closed by the set's gable pieces or, without, by rows of
+// wall cut to a stepped triangle). At most `most` pieces: `problem` says what is wrong instead.
+struct BuildingPlan {
+    std::vector<PiecePlace> places;
+    usize cut = 0;
+    RoofKind roof = RoofKind::none; // what it got
+    std::string problem;
+};
+// `gable_height`: the set's gable piece's own height (0: unknown, not raised).
+inline constexpr float k_default_roof_pitch = 35.0f;
+// `window_every` and `door`: add_openings on each storey (the door on the ground storey only). `stairs`
+// (with floors, two storeys or more, and a set with stairs): a flight on each storey but the top one in a
+// well on the floor tile farthest from the door (else from the first point), the tile left open on every
+// storey over the ground; flights switch back, rising along the tile's x on even storeys and back on odd
+// ones from its far corner.
+BuildingPlan plan_building(const world::BuildingSet& set, std::span<const DVec3> points, usize storeys, bool floors, RoofKind roof,
+                           float pitch, usize most, double gable_height = 0.0, usize window_every = 0, bool door = false,
+                           bool stairs = false);
+
+// The build tool's next point for the pointer over `ground`: on the module grid `step` (x and z;
+// `free`: where it is), or with `angled` from the last point at a whole eighth of a turn and whole
+// modules long; at the first point's height once there is one; with three points or more and
+// `closable`, the first point itself when within half a module of it (`closing` set).
+DVec3 build_point(const DVec3& ground, double step, bool free, std::span<const DVec3> points, bool closable, bool* closing,
+                  bool angled = false);
+
+} // namespace giant::editor

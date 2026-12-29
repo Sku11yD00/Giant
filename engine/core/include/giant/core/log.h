@@ -33,7 +33,7 @@ void set_console_logging(bool enabled);
 // The console's lines are written by a thread of their own, so that a console nobody reads
 // (a window with text selected, a slow pipe) never holds the log: every line is queued, and
 // only an error waits, by itself, until all that is queued and its own line are written.
-// flush_console_log() writes what is queued now (a normal exit does it by itself).
+// flush_console_log() writes what is queued now (a normal exit does it by itself, then ends the thread).
 // try_flush_console_log(): the same without waiting for anything, for a crash handler
 // (false: the writer was busy, nothing written). Sinks are still run by the thread that
 // logs, in order, as before.

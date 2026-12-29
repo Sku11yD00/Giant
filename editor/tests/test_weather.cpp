@@ -142,7 +142,7 @@ GIANT_TEST("weather: the renderer's sky and light follow it, and stay flat witho
     GIANT_CHECK(under.gloom > 0.9f && under.gloom <= 1.0f);
     GIANT_CHECK(weather_lighting(l, *world::weather_preset("fair")).gloom < 0.03f);
     // Snow on the ground holds a fair day lighter (under 0), and a scene with no weather not at all.
-    GIANT_CHECK(weather_lighting(l, *world::weather_preset("fair"), std::nullopt, 1.0f).gloom < -0.9f);
+    GIANT_CHECK(weather_lighting(l, *world::weather_preset("fair"), std::nullopt, 1.0f).gloom < -0.95f * world::k_snow_lift_clear);
     GIANT_CHECK(weather_lighting(l, std::nullopt, std::nullopt, 1.0f).gloom == 0.0f);
     // The snow in view: the ground's cover in the open, none under a roof or with snow not drawn.
     GIANT_CHECK(snow_in_view(0.8f, 0.0f, true) == 0.8f);
@@ -654,4 +654,30 @@ GIANT_TEST("weather: the ground goes on at the same pace at any frame rate, a se
         const float fast = after(1.0 / 240.0, temperature, start);
         GIANT_CHECK(slow != start && std::fabs(fast - slow) < 0.05f * std::fabs(slow - start) + 1e-6f);
     }
+}
+
+GIANT_TEST("weather: dust by command, in the sky the renderer is given, over the ground only where it is dry and blows") {
+    Fixture f;
+    GIANT_CHECK(f.run("set_weather", {{"preset", "sandstorm"}, {"dust_color", {0.6, 0.3, 0.1}}}).ok);
+    f.weather.update(f.state.scene.weather, 0.1, {}, 1);
+    const auto sky = [&f] { return weather_sky(f.state.scene.lighting, f.weather.shown(), f.weather.cloud_offset(), f.weather.ground(), 0.0); };
+    const render::Sky storm = sky();
+    GIANT_CHECK(storm.dust > 0.95f && storm.dust <= 1.0f && storm.fog_density > 0.01f && storm.dust_blown > 0.7f && storm.dust_color.x == 0.6f);
+    // As thick straight up as the dust alone is: 350 m to halve.
+    GIANT_CHECK(std::fabs(std::log(2.0f) / storm.fog_falloff - 350.0f) < 5.0f);
+    // Under a fog as thick it is a share; the colour is the land's: another preset keeps it.
+    GIANT_CHECK(f.run("set_weather", {{"fog_density", 0.6}}).ok);
+    f.weather.update(f.state.scene.weather, 0.1, {}, 1);
+    const float share = sky().dust;
+    GIANT_CHECK(share > 0.1f && share < 0.6f);
+    GIANT_CHECK(f.run("set_weather", {{"preset", "sandstorm"}, {"wind_speed", 5}}).ok && f.state.scene.weather->dust_color.y == 0.3f);
+    f.weather.update(f.state.scene.weather, 0.1, {}, 1);
+    GIANT_CHECK(sky().dust_blown == 0.0f && sky().dust > 0.9f);
+    GIANT_CHECK(f.run("set_weather", {{"wind_speed", 25}, {"wetness", 1}}).ok);
+    f.weather.update(f.state.scene.weather, 0.1, {}, 1);
+    GIANT_CHECK(sky().dust_blown == 0.0f);
+    GIANT_CHECK(f.run("set_weather", {{"preset", "fair"}}).ok);
+    f.weather.update(f.state.scene.weather, 0.1, {}, 1);
+    GIANT_CHECK(sky().dust == 0.0f && sky().dust_blown == 0.0f);
+    GIANT_CHECK(!f.run("set_weather", {{"dust", 2}}).ok && !f.run("set_weather", {{"dust_color", {0.5, 0.5}}}).ok && !f.run("set_weather", {{"dust_color", {0.5, 0.5, 4}}}).ok);
 }
