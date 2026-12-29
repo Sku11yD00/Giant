@@ -156,10 +156,10 @@ def main() -> int:
                 probe.bad(f"the house's lowest piece is at {min(ys):.2f} m, not on the ground")
             if house.get("no_stairs"):
                 probe.bad(f"no stairs: {house['no_stairs']}")
-            names = [tool("get_entity", {"id": i}).get("name") for i in house["ids"]]
+            things = [tool("get_entity", {"id": i}) for i in house["ids"]]
+            names = [str(e.get("name")) for e in things]
             say("the house: " + ", ".join(f"{names.count(n)} {n}" for n in sorted(set(names))))
-            for i in house["ids"]:
-                e = tool("get_entity", {"id": i})
+            for e in things:
                 if e.get("name") in ("door", "stairs", "gable"):
                     say(f"  {e['name']} at {[round(v, 2) for v in e['position']]}, kit {e.get('kit')}")
             if names.count("door") != 1 or names.count("stairs") != 1 or names.count("gable") != 2:
@@ -228,14 +228,10 @@ def main() -> int:
             probe.look("block_blast", [20.0, 14.0, 10.0], [52.0, 7.0, -28.0], frames=300)
             editor.hover(60 if QUICK else 600)
             probe.look("block_after", [20.0, 14.0, 10.0], [52.0, 7.0, -28.0], frames=300)
-            # What is over the hole (within 5 m of the blast across, above the second storey): standing in the air?
-            over = 0
-            for i in block["ids"]:
-                e = tool("get_entity", {"id": i})
-                p = e["position"]
-                if abs(p[0] - 46.0) < 4.0 and abs(p[2] + 34.0) < 4.0 and p[1] > 6.5:
-                    over += 1
-            say(f"things still over the blast's hole, above the second storey: {over}")
+            # (Read while it runs: stopping it puts everything back and clears the counts.)
+            after = run("simulate", {"on": True})
+            if after is not None and after.get("broken_kits", 0) == 0:
+                probe.bad("the blast broke nothing in the block")
             run("simulate", {"on": False})
 
         # 6. The editor's places: the Building panel open, the Build tool on, a piece picked.

@@ -151,6 +151,14 @@ world::Transform fit_building_piece(BuildingRole role, const Vec3& lo, const Vec
 // the origin along x, `holes` [x0, y0, x1, y1] left open in it.
 namespace {
 
+// Whether the set's gable is the one made for a grey box (its own kit of wedges, a storey high), whatever
+// else the set has been given since.
+bool made_gable(const BuildingSet& set) {
+    return std::any_of(set.pieces.begin(), set.pieces.end(), [&](const BuildingPiece& p) {
+        return p.role == BuildingRole::gable && p.mesh.empty() && p.kit == set.name + ": gable";
+    });
+}
+
 struct Rect {
     double x0, y0, x1, y1;
 };
@@ -278,29 +286,36 @@ std::vector<std::pair<BuildingRole, world::Kit>> grey_box_kits(const std::string
         // A gable a module wide and a storey high (stretched to each roof's span and rise): columns about
         // 1 m wide, each a wedge under the slope, so it is a true triangle and breaks by its columns.
         world::Kit& k = make(BuildingRole::gable);
-        const usize n = std::max<usize>(1, static_cast<usize>(std::lround(width * 0.5))) * 2;
+        // (Sixteen columns at most, however wide the module. While whole it is drawn as its two halves, like a
+        // wall its one box: two draws a gable, not one a column.)
+        const usize n = std::clamp<usize>(static_cast<usize>(std::lround(width * 0.5)), 1, 8) * 2;
         const double step = width / static_cast<double>(n);
-        const auto high = [&](usize i) { return height * (1.0 - std::abs(static_cast<double>(i) * step - width * 0.5) / (width * 0.5)); };
-        for (usize i = 0; i < n; ++i) {
-            const MeshLibrary::Wedge wedge{static_cast<float>(step), static_cast<float>(high(i)), static_cast<float>(high(i + 1)),
+        const auto high = [&](double x) { return height * (1.0 - std::abs(x - width * 0.5) / (width * 0.5)); };
+        const auto wedge_piece = [&](double from, double to, bool whole) {
+            const MeshLibrary::Wedge wedge{static_cast<float>(to - from), static_cast<float>(high(from)), static_cast<float>(high(to)),
                                            static_cast<float>(t)};
             world::KitPiece p;
-            p.name = "gable " + std::to_string(i + 1);
+            p.name = std::string(whole ? "gable whole " : "gable ") + std::to_string(k.pieces.size() + 1);
             p.shape = world::Shape::mesh;
+            p.whole = whole;
             p.mesh = MeshLibrary::wedge_path(wedge);
-            p.transform.position = {step * static_cast<double>(i), 0.0, 0.0};
+            p.transform.position = {from, 0.0, 0.0};
             p.material.surface = world::Surface::concrete;
             p.material.base_color = k_wall_grey;
             p.material.roughness = 0.85f;
             const float z = wedge.depth * 0.5f;
             for (const float side : {-z, z}) {
+                if (whole) break; // (the look while whole: no body of its own)
                 p.hull.push_back({0.0f, 0.0f, side});
                 p.hull.push_back({wedge.width, 0.0f, side});
                 if (wedge.from > 0.001f) p.hull.push_back({0.0f, wedge.from, side});
                 if (wedge.to > 0.001f) p.hull.push_back({wedge.width, wedge.to, side});
             }
             k.pieces.push_back(std::move(p));
-        }
+        };
+        wedge_piece(0.0, width * 0.5, true);
+        wedge_piece(width * 0.5, width, true);
+        for (usize i = 0; i < n; ++i) wedge_piece(step * static_cast<double>(i), step * static_cast<double>(i + 1), false);
     }
     return out;
 }
@@ -736,8 +751,17 @@ BuildingPlan plan_building(const BuildingSet& set, std::span<const DVec3> points
             // (A grey box's rises to the roof's underside in the middle, so its top lies inside the roof's
             // slabs from eave to ridge: no gap under them, and no face in a slab's own.)
             PiecePlace p{BuildingRole::gable, from, yaw, static_cast<float>(span / w), {}};
-            const double under = is_grey_box_set(set) ? std::min(static_cast<double>(set.thickness) / std::cos(slope), rise * 0.5) : 0.0;
-            if (gable_height > 1e-3) p.stretch_y = static_cast<float>((rise - under) / gable_height);
+            // Its top anywhere in the slab's depth will do, so it is raised in steps (a 32nd of its height: a town
+            // of roofs of any pitch shares a bounded set of gable cuts a span), to the step nearest the slab's
+            // middle; a slab thinner than a step takes the exact height.
+            const double under = made_gable(set) ? std::min(static_cast<double>(set.thickness) / std::cos(slope), rise * 0.5) : 0.0;
+            if (gable_height > 1e-3) {
+                const double step = gable_height / 32.0;
+                double high = rise - under;
+                if (under > step) high = std::max(1.0, std::round((rise - under * 0.5) / step)) * step;
+                if (high > rise || high < rise - under) high = rise - under;
+                p.stretch_y = static_cast<float>(high / gable_height);
+            }
             plan.places.push_back(p);
             continue;
         }
@@ -1364,7 +1388,7 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
                 return CommandResult::failure("a kit named \"" + kit.name + "\" is already something else: give the set another name");
             }
             // (Its made meshes, a gable's wedges, now: their boxes are known to snapping and picking at once.)
-            if (state.meshes != nullptr) {
+            if (state.meshes != nullptr && (state.play == nullptr || !state.play->playing())) {
                 for (const world::KitPiece& p : kit.pieces) {
                     if (p.mesh.empty()) continue;
                     if (const MeshLibrary::Loaded m = state.meshes->load(p.mesh); m.mesh == nullptr) {
@@ -1403,7 +1427,8 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
          "Makes a grey-box building set to block out buildings before any art exists: breakable kits of concrete "
          "blocks about a metre each (they break in blocks), named \"<name>: <role>\": wall, window (a 1.2 m hole, "
          "sill 0.9 m), door (1 m x 2.1 m), half_wall, corner (a post the wall's thickness), pillar, floor (a slab "
-         "under its place) and stairs (a storey over the module's width). `name` (default \"grey box\"), `width` "
+         "under its place), stairs (a storey over the module's width) and gable (a triangle under a roof's end, in "
+         "columns). `name` (default \"grey box\"), `width` "
          "(default 4), `height` (default 3), `thickness` (default 0.2) metres. Each block kit draws as a few whole "
          "boxes until it breaks. A set of this name needs `replace` true; its kits are then made anew (to change "
          "the module, make it again). Undoable. Returns the set.",
@@ -1687,7 +1712,7 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
         for (const BuildingPiece& p : set->pieces) {
             if (p.role != BuildingRole::gable) continue;
             // (A grey box's gable is a storey high as made.)
-            if (p.mesh.empty() && is_grey_box_set(*set)) gable_height = static_cast<double>(set->height);
+            if (p.mesh.empty() && made_gable(*set)) gable_height = static_cast<double>(set->height);
             if (p.mesh.empty() || state.meshes == nullptr) continue;
             if (const MeshLibrary::Loaded m = state.meshes->load(p.mesh); m.mesh != nullptr && m.mesh->box_max.y > m.mesh->box_min.y) {
                 gable_height = static_cast<double>(m.mesh->box_max.y - m.mesh->box_min.y);

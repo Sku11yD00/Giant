@@ -692,7 +692,7 @@ GIANT_TEST("building storeys and roofs: walls a storey apart, a floor on each, a
             // the roof's slabs (0.2 m thick at 35 degrees: 0.244 m straight down).
             ++rows;
             GIANT_CHECK_NEAR(b->lo.y, top, 1e-3);
-            GIANT_CHECK_NEAR(b->hi.y, top + rise - 0.2 / std::cos(35.0 * 3.14159265358979323846 / 180.0), 2e-3);
+            GIANT_CHECK(b->hi.y < top + rise - 0.01 && b->hi.y > top + rise - 0.2 / std::cos(35.0 * 3.14159265358979323846 / 180.0) + 0.01);
             GIANT_CHECK_NEAR(b->lo.z, 0.0, 2e-3);
             GIANT_CHECK_NEAR(b->hi.z, 8.0, 2e-3);
             GIANT_CHECK(b->hi.x - b->lo.x < 0.21);
@@ -722,11 +722,15 @@ GIANT_TEST("building storeys and roofs: walls a storey apart, a floor on each, a
         for (const world::Entity& e : f.state.scene.entities()) {
             if (e.name == "gable") gable = f.state.scene.find_kit(e.kit);
         }
-        GIANT_CHECK(gable != nullptr && gable->breakable && gable->pieces.size() >= 4);
+        GIANT_CHECK(gable != nullptr && gable->breakable && gable->pieces.size() >= 6);
+        // (Whole, it is drawn as its two halves; its columns only once it breaks.)
+        if (gable != nullptr) {
+            GIANT_CHECK(std::count_if(gable->pieces.begin(), gable->pieces.end(), [](const world::KitPiece& p) { return p.whole; }) == 2);
+        }
         if (gable != nullptr) {
             const double slope = 35.0 * 3.14159265358979323846 / 180.0;
             for (const world::KitPiece& p : gable->pieces) {
-                GIANT_CHECK(p.hull.size() >= 6);
+                GIANT_CHECK(p.whole ? p.hull.empty() : p.hull.size() >= 6);
                 const std::optional<MeshLibrary::Wedge> w = MeshLibrary::wedge_size(p.mesh);
                 GIANT_CHECK(w.has_value());
                 if (!w) continue;
@@ -734,7 +738,7 @@ GIANT_TEST("building storeys and roofs: walls a storey apart, a floor on each, a
                     const double across = p.transform.position.x + x * static_cast<double>(p.transform.scale.x);
                     const double tall = static_cast<double>(high) * static_cast<double>(p.transform.scale.y);
                     const double roof_top = rise - std::abs(across - 4.0) * std::tan(slope);
-                    GIANT_CHECK(tall <= roof_top + 2e-3 && tall >= roof_top - 0.2 / std::cos(slope) - 2e-3);
+                    GIANT_CHECK(tall < roof_top + 1e-4 && tall >= roof_top - 0.2 / std::cos(slope) - 2e-3);
                 }
             }
         }
@@ -763,12 +767,37 @@ GIANT_TEST("building storeys and roofs: walls a storey apart, a floor on each, a
     GIANT_CHECK(f.state.scene.entities().empty());
 }
 
+GIANT_TEST("building roofs: a grey box given a mesh piece still has its gable fitted under the roof") {
+    Fixture f;
+    GIANT_CHECK(f.run("make_grey_box_set").ok);
+    // (One mesh piece more: no longer a grey box alone, its made gable still is.)
+    Json pieces = Json::array();
+    for (const world::BuildingPiece& p : f.state.scene.building_sets.front().pieces) {
+        pieces.push_back({{"role", world::to_string(p.role)}, {"kit", p.kit}});
+    }
+    pieces.push_back({{"role", "trim"}, {"mesh", "@box/1000x100x100"}});
+    GIANT_CHECK(f.run("set_building_set", {{"name", "grey box"}, {"pieces", pieces}}).ok);
+    GIANT_CHECK(f.run("build_building", {{"set", "grey box"}, {"points", {at(0, 0, 0), at(12, 0, 0), at(12, 0, 8), at(0, 0, 8)}}, {"roof", "gable"}}).ok);
+    const double rise = 4.0 * std::tan(35.0 * 3.14159265358979323846 / 180.0);
+    usize gables = 0;
+    KitBoxes boxes;
+    for (const world::Entity& e : f.state.scene.entities()) {
+        if (e.name != "gable") continue;
+        ++gables;
+        const std::optional<WorldBox> b = entity_box(f.state.scene, &f.meshes, e, &boxes);
+        GIANT_CHECK(b.has_value());
+        if (b) GIANT_CHECK(b->hi.y < 3.0 + rise && b->hi.y > 3.0 + rise - 0.3);
+    }
+    GIANT_CHECK(gables == usize{2});
+}
+
 GIANT_TEST("building roofs: varied buildings share a few cut kits, gable and ridge pieces are used and raised, any winding") {
     Fixture f;
     GIANT_CHECK(f.run("make_grey_box_set").ok);
     // Buildings of sizes in 10 cm steps and pitches from 25 to 55 degrees: the roofs' and gables' cuts are in
     // sixteenths of the module, so a second batch of new sizes makes next to no new cut kits. (Walls off
     // the module's grid are cut exactly to close: one cut a length.)
+    usize gable_cuts = 0;
     const auto batch = [&](int from) {
         for (int i = from; i < from + 40; ++i) {
             const double x = i * 30.0;
@@ -781,8 +810,10 @@ GIANT_TEST("building roofs: varied buildings share a few cut kits, gable and rid
                             .ok);
         }
         usize roof_cuts = 0;
+        gable_cuts = 0;
         for (const world::Kit& k : f.state.scene.kits) {
             if (k.name.find(" cut ") == std::string::npos) continue;
+            gable_cuts += k.name.find("grey box: gable cut ") == 0 ? usize{1} : usize{0};
             const bool wall_run = k.name.find("grey box: wall cut ") == 0 && std::count(k.name.begin(), k.name.end(), ' ') == 4;
             roof_cuts += wall_run ? 0 : 1;
         }
@@ -796,6 +827,22 @@ GIANT_TEST("building roofs: varied buildings share a few cut kits, gable and rid
     // buildings as wide and as steep.)
     GIANT_CHECK(second < usize{17 * 17 + 2 * 17 + 64});
     GIANT_CHECK(second - first < first);
+    // A gable's cut is one a span and a 32nd of its height: the same 20 buildings at 300 pitches between 25
+    // and 55 degrees (not whole degrees) share a few gable cuts a span, not one a building.
+    const usize gables_before = gable_cuts;
+    for (int i = 0; i < 300; ++i) {
+        const double x = 3000.0 + i * 30.0;
+        const double a = 8.0 + 4.0 * (i % 2);
+        GIANT_CHECK(f.run("build_building", {{"set", "grey box"},
+                                             {"points", {at(x, 0, 0), at(x + a + 4.0, 0, 0), at(x + a + 4.0, 0, a), at(x, 0, a)}},
+                                             {"pitch", 25.0 + 0.1 * i}})
+                        .ok);
+    }
+    gable_cuts = 0;
+    for (const world::Kit& k : f.state.scene.kits) gable_cuts += k.name.find("grey box: gable cut ") == 0 ? usize{1} : usize{0};
+    std::printf("    gable cut kits: %zu before, %zu after 300 roofs of 2 spans at 300 pitches\n", gables_before, gable_cuts);
+    GIANT_CHECK(gable_cuts - gables_before < usize{2 * 3 * 32});
+    GIANT_CHECK(gable_cuts - gables_before < usize{150});
     // A set with gable and ridge pieces (meshes): one gable each end, raised to the rise; a ridge along the top.
     write_box(f.folder / "Wall.glb", {0, 0, -0.1f}, {4, 3, 0.1f});
     write_box(f.folder / "Floor.glb", {0, -0.2f, 0}, {4, 0, 4});

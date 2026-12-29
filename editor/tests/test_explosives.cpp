@@ -1,6 +1,7 @@
 // Charges and explosions, and the sledgehammer: what a player breaks buildings with.
 #include "../src/audio_state.h"
 #include "../src/break_effects.h"
+#include "../src/building_commands.h"
 #include "../src/editor_commands.h"
 #include "../src/effects_state.h"
 #include "../src/explosives.h"
@@ -175,6 +176,41 @@ GIANT_TEST("explosives: charges on the pillars of a house bring it down; one goe
     (void)f.ok("simulate", {{"on", false}});
     f.explosives.update(f.state, 1.0 / 60.0);
     GIANT_CHECK(f.ok("get_explosives")["charges"].empty());
+}
+
+GIANT_TEST("explosives: a grey-box house's gable end breaks by its columns, each a body of a real size") {
+    Fixture f;
+    register_building_commands(f.commands, f.state);
+    (void)f.ok("make_grey_box_set");
+    const Json house = f.ok("build_building", {{"set", "grey box"},
+                                               {"points", {{100, 0, 0}, {112, 0, 0}, {112, 0, 8}, {100, 0, 8}}},
+                                               {"roof", "gable"}});
+    std::vector<world::EntityId> gables;
+    for (const Json& id : house["ids"]) {
+        const world::Entity* e = f.state.scene.find(id.get<world::EntityId>());
+        if (e != nullptr && e->name == "gable") gables.push_back(e->id);
+    }
+    GIANT_CHECK(gables.size() == 2);
+    if (gables.size() != 2) return;
+    (void)f.ok("simulate", {{"on", true}});
+    f.frames(30);
+    GIANT_CHECK(f.down(gables[0]) == 0 && f.down(gables[1]) == 0);
+    // A charge at the middle of one end, just outside it.
+    const DVec3 at = f.state.scene.find(gables[0])->transform.position;
+    const double x = at.x < 106.0 ? at.x - 0.6 : at.x + 0.6;
+    (void)f.ok("explode", {{"position", {x, 4.0, 4.0}}, {"kilograms", 30}});
+    f.frames(240);
+    const usize near_end = f.down(gables[0]);
+    std::printf("  gable columns down: %zu at the blast, %zu at the far end\n", near_end, f.down(gables[1]));
+    GIANT_CHECK(near_end >= 2 && near_end <= 4); // (its columns: 4 for a 4 m module, never its two whole halves more)
+    const auto it = f.physics.piece_poses().find(gables[0]);
+    if (it != f.physics.piece_poses().end()) {
+        for (const sim::PiecePose& pose : it->second) {
+            GIANT_CHECK(pose.piece >= 2); // (a column, not a whole half)
+            const DVec3 p = pose.at.position;
+            GIANT_CHECK(std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z) && p.y > -1.0 && p.y < 40.0);
+        }
+    }
 }
 
 GIANT_TEST("explosives: a charge on a thrown thing goes with it; one near a blast is set off, one far is not") {
