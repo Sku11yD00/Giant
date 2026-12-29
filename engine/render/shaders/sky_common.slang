@@ -29,6 +29,7 @@ static const uint k_sky_view_width = 192;
 static const uint k_sky_view_height = 108;
 static const uint k_cloud_shadow_size = 256;
 static const uint k_cloud_map_size = 512;
+static const uint k_high_cloud_map_size = 1024;
 // The clouds' billows: a cube of noise this many texels a side, its slices
 // laid out k_cloud_noise_slices_across to a row in a square atlas, each with
 // a border texel (gpu: renderer.cpp's of the same names).
@@ -54,10 +55,13 @@ static const uint k_bolt_at = k_storms_at + k_max_storms * 48u;
 // (After the bolt's light, its 172 points, 28 balls and bound: gpu_layout.h's SkyParams::rainbow.)
 static const uint k_rainbow_at = k_bolt_at + 16u + 172u * 16u + 28u * 16u + 16u;
 static const uint k_cold_at = k_rainbow_at + 16u;
+// How much high cloud and its map (SkyParams::high_cloud).
+static const uint k_high_cloud_at = k_cold_at + 16u;
 // Weather zones (gpu_layout.h SkyParams::zone_count, GpuSkyZone): how many and what every other
 // place has, then the zones, 80 bytes each.
-static const uint k_zones_at = k_cold_at + 16u;
+static const uint k_zones_at = k_high_cloud_at + 16u;
 static const uint k_max_sky_zones = 8u;
+static const uint k_under_at = k_zones_at + 48u + k_max_sky_zones * 80u; // (past the zones)
 // A zone's clouds reach this many metres past its rim (seen from under them they are kilometres
 // up: no wider than the zone, it rained out of a blue sky with one cloud in it), thinning out over
 // so many more than its edge.
@@ -118,7 +122,7 @@ struct Sky {
     float cover_size;     // metres
     uint weather_flags;   // bit 0: falling; bit 1: wet and snowy surfaces; bit 2: the cover map
     float blown;          // 0 to 1: dry snow lifted off the ground by a gale (atmosphere bits 8-15)
-    float high_clouds;    // 0 to 1: thin ice cloud at k_high_cloud_height (atmosphere bits 3-7)
+    float high_clouds;    // 0 to 1: thin ice cloud at k_high_cloud_height
     float2 high_at;       // the camera's place in the high clouds' pattern, in repeats of it
     float ice;            // 0 to 1: still water frozen over (atmosphere bits 16-31; water.slang)
     float2 place;         // the camera's x, z wrapped at k_weather_wrap metres
@@ -157,9 +161,13 @@ struct Sky {
     float bolt_near;      // metres to its nearest point
     uint bolt_buffer;     // its points and balls (bolt_glow): the params' buffer
     uint bolt_offset;     // and where in it
+    float under;          // how far under the ground the camera is, 0 to 1 (negative: no fog_light.slang to tell its air from the open air: air_unlit)
+    float4 shelter;       // xyz: the frame's camera in air_shelter.slang's cells, metres; w: their read descriptor (negative: none)
     float rainbow;        // 0 to 1: how plain the rainbow is where rain falls in the sun
     float aurora;         // 0 to 1: the northern lights' strength (0: none)
     float aurora_soft;    // 0 to 1: the share of its soft map in what is seen (src/aurora_map.h)
+    float aurora_seen_at; // how bright they are drawn (1 on a moonless night, up to 2.5 under a moon, where the stars are 5)
+    float aurora_land;    // 0 to 1: the share of sky_light that is theirs
     uint aurora_map;      // read descriptor: them by direction (cs_aurora; only with aurora > 0)
     float flash;          // lightning's light on the land now (the fog's share: fog_color)
     float night;          // night vision's amount (common.slang night_seen), for the sky's own
@@ -167,7 +175,11 @@ struct Sky {
     float fog_floor;      // metres above 0 the fog (and snow in the air) is measured up from
     float2 drift_place;   // the camera's place along and across the wind (metres, wrapped: blown snow)
     float fall_lift;      // the camera's height over the one what falls is leant from (metres, falling_kind)
+    uint high_cloud_map;  // read descriptor: the high clouds' heads and tails (sky.slang cs_high_cloud_map)
     float sea_ice;        // 0 to 1: how much of the seas is ice (water.slang)
+    float dust;           // 0 to 1: the share of the fog here that is dust
+    float3 dust_color;
+    float dust_blown;     // 0 to 1: how much of it streams over the ground
     float sea_smoke;      // 0 to 1: the fog that stands off open water in a hard frost (water.slang)
     float place_y;        // the camera's height wrapped at k_weather_wrap metres (place's y)
     // Weather zones (0: none, and every place has the values above). With them the values above
@@ -175,6 +187,7 @@ struct Sky {
     uint zone_count;
     uint zones_on;        // those to look at, a bit each (all; a pass that knows where its ray goes leaves out the rest: zones_along)
     uint zone_clouds;     // 1: cloud in one of them or outside
+    uint zone_dust;       // 0: no dust in them or outside; bit 0: some, bits 8 to 15: the share outside them
     uint zones_at;        // where in bolt_buffer they are
     uint zone_fog;        // their fog over the view: a read descriptor and 1 (0: none made)
     float4 outside;       // outside them all: cloud cover and density, the ground's wetness and snow cover
@@ -189,6 +202,13 @@ struct Sky {
 static const uint k_fog_light_width = 160;
 static const uint k_fog_light_height = 90;
 static const uint k_fog_light_slices = 64;
+// How open the air round the camera is to the sky (air_shelter.slang): metre cells, a side and up,
+// the layers side by side (renderer.cpp's of the same names).
+static const uint k_shelter_cells = 32;
+static const uint k_shelter_layers = 12;
+// Where in its cell each is asked: the middle of a voxel of 0.25 m and of 0.5 m (on a voxel's face,
+// rounding would pick the side, another as the camera moves).
+static const float k_shelter_at = 0.625;
 // The weather zones' fog over the view (sky.slang cs_zone_fog): rays across and up, marks along
 // each, side by side as the slices above (gpu: renderer.cpp's of the same names).
 static const uint k_zone_fog_width = 256;
@@ -280,7 +300,6 @@ Sky load_sky(uint descriptor, uint offset) {
     s.pixel_angle = r14.z;
     s.atmosphere = asuint(r14.w);
     s.blown = float((s.atmosphere >> 8u) & 255u) / 255.0;
-    s.high_clouds = float((s.atmosphere >> 3u) & 31u) / 31.0;
     s.ice = float(s.atmosphere >> 16u) / 65535.0;
     s.voxel_pool = r15.x;
     s.voxel_table = r15.y;
@@ -334,11 +353,20 @@ Sky load_sky(uint descriptor, uint offset) {
     s.bolt_light = r27.x;
     s.bolt_near = r27.y;
     s.high_at = r27.zw;
+    const float4 high_cloud = load4(b, offset + k_high_cloud_at);
+    s.high_clouds = high_cloud.x;
+    s.high_cloud_map = uint(high_cloud.y);
+    s.aurora_seen_at = high_cloud.z;
+    s.aurora_land = high_cloud.w;
     s.bolt_buffer = descriptor;
     s.bolt_offset = offset + k_bolt_at + 16u;
-    const float2 cold = load4(b, offset + k_cold_at).xy;
+    const float4 cold = load4(b, offset + k_cold_at);
     s.sea_ice = cold.x;
     s.sea_smoke = cold.y;
+    s.dust = cold.z;
+    const uint dust_look = b.Load(offset + k_cold_at + 12u);
+    s.dust_color = float3(float(dust_look & 255u), float((dust_look >> 8u) & 255u), float((dust_look >> 16u) & 255u)) / 255.0;
+    s.dust_blown = float(dust_look >> 24u) / 255.0;
     s.rainbow = load4(b, offset + k_rainbow_at).x;
     s.aurora = load4(b, offset + k_rainbow_at).y;
     s.aurora_map = uint(load4(b, offset + k_rainbow_at).z);
@@ -348,12 +376,15 @@ Sky load_sky(uint descriptor, uint offset) {
     s.zones_on = (1u << s.zone_count) - 1u;
     s.zone_clouds = zones.y;
     s.outside_ice = asfloat(zones.z);
+    s.zone_dust = zones.w;
     s.zones_at = offset + k_zones_at + 48u;
     s.outside = load4(b, offset + k_zones_at + 16u);
     const float4 outside_fog = load4(b, offset + k_zones_at + 32u);
     s.outside_fog = outside_fog.xy;
     s.fall_near = outside_fog.z;
     s.zone_fog = b.Load(offset + k_zones_at + 44u);
+    s.under = load4(b, offset + k_under_at).x;
+    s.shelter = load4(b, offset + k_under_at + 16u);
     return s;
 }
 
@@ -681,7 +712,8 @@ float3 sky_radiance(Sky s, float3 dir, float alt, bool multi, bool sky_table) {
         const float clouded = (s.flags & 1u) != 0u ? saturate(s.cloud_cover) : 0.0;
         const float low = 1.0 - saturate(dir.y);
         const float clear = lerp(k_night_glow_overhead, k_night_glow, low * low * low);
-        air = max(air, s.sky_light * (sky_night(s) * lerp(clear, k_night_glow_clouded, clouded)));
+        // (Without the northern lights' share of it: they are drawn themselves.)
+        air = max(air, s.sky_light * ((1.0 - s.aurora_land) * sky_night(s) * lerp(clear, k_night_glow_clouded, clouded)));
     }
     return air + land;
 }
@@ -979,7 +1011,7 @@ float3 aurora_seen(Sky s, float3 dir) {
         const float2 at = clamp(uv * k_aurora_soft_size, 0.5, k_aurora_soft_size - 0.5) + float2(0.0, k_aurora_map_size);
         light += read_texture(s.aurora_map).SampleLevel(get_sampler(k_sampler_linear_clamp), at / whole, 0.0).rgb * s.aurora_soft;
     }
-    return light * (k_aurora_light * s.stars);
+    return light * (k_aurora_light * s.aurora_seen_at);
 }
 
 // What the sky shows along `dir`: the air, the sun's disc (or the moon's,
@@ -1034,13 +1066,16 @@ float4 cloud_pattern(Sky s, float2 xz, float scale) {
 // The high clouds (cirrus): thin ice cloud far above the rest, one flat
 // layer on the round earth behind everything else in the sky: rgb its light,
 // a how much of what is behind it it hides (never all: the sun and the
-// brightest stars show through). Its shape is the clouds' pattern read in a
-// frame of its own, eight times as long as wide and turned 20 degrees from
-// +x (the high winds' way, not the ground's: the wisps keep their lie as the
-// weather turns), in four reads: where there is any (a broad mask), two sizes
-// of fibre, and a slow bend of them all across their length (the hooks and
-// waves cirrus has). Smears of the pattern along the ground's wind, tried
-// first, were blobs: a second layer of puffs. The camera's place in the
+// brightest stars show through). Cirrus is ice falling out of small dense
+// heads into slower air, which draws it out behind them in curving tails that
+// thin away: a map of just that is made once (sky.slang cs_high_cloud_map) and
+// read here at two sizes, one or the other, over fields tens of kilometres
+// wide. (Before it, smears of the clouds' pattern were brush strokes of white
+// paint: the owner's water sandbox, 2026-12-26; and three sizes of hair in
+// bundles were all of one kind beside photographs, with no heads.) The frame
+// it lies in is turned 20 degrees from +x (the high winds' way, not the
+// ground's: the wisps keep their lie as the weather turns), bent by sums of
+// sines (the pattern's 256 levels bent it in steps). The camera's place in the
 // frame comes wrapped from the CPU (`high_at`), so it is exact far out and
 // has no seam; the wind carries it with the other clouds. Lit by the sun as
 // it is up there (white when the ground's light is already orange, the last
@@ -1050,10 +1085,20 @@ float4 cloud_pattern(Sky s, float2 xz, float scale) {
 // haze. Sky pixels only: the sky's light tables and the far reflections go
 // without (it is thin), a planar mirror and the screen's reflections show it.
 static const float k_high_cloud_height = 9000.0;   // metres above y = 0
-static const float k_high_cloud_most = 0.5;        // of what is behind, hidden where it is thickest
+static const float k_high_cloud_most = 0.88;       // of what is behind, hidden where it is thickest
 static const float2 k_high_cloud_way = float2(0.9396926, 0.3420201); // the wisps' lie (renderer.cpp's k_high_cloud_*)
 static const float k_high_cloud_along = 256000.0;  // metres the frame repeats at along the wisps
-static const float k_high_cloud_across = 64000.0;  // and across them
+static const float k_high_cloud_across = 256000.0; // and across them (at 64 km the same cloud stood twice in one view)
+
+// How dense the ice is at `at` (repeats of the baked map, sky.slang cs_high_cloud_map), a pixel `spans`
+// texels of it wide: the map keeps the same clouds with all their fibres (r), their broad ones (g) and
+// none (b), of one mean, in place of smaller copies of itself. (Kept as square roots: 8 bits.)
+float high_cloud_ice(Texture2D<float4> ice, float2 at, float spans) {
+    const float3 kept = ice.SampleLevel(get_sampler(k_sampler_linear_wrap), at, 0.0).rgb;
+    const float root = lerp(lerp(kept.r, kept.g, smoothstep(1.3, 3.5, spans)), kept.b, smoothstep(3.8, 12.8, spans));
+    return root * root;
+}
+
 float4 high_clouds(Sky s, float3 dir, float mu) {
     // (Under a shut deck nothing of it shows: not looked up.)
     if (s.high_clouds <= 0.0 || dir.y <= 0.0 || s.cam_alt >= k_high_cloud_height ||
@@ -1077,24 +1122,37 @@ float4 high_clouds(Sky s, float3 dir, float mu) {
     const float2 uv = s.high_at + float2(dot(at, k_high_cloud_way) / k_high_cloud_along,
                                          dot(at, float2(-k_high_cloud_way.y, k_high_cloud_way.x)) / k_high_cloud_across);
     const Texture2D<float4> map = read_texture(s.cloud_map);
+    const Texture2D<float4> ice = read_texture(s.high_cloud_map);
     const SamplerState wrap = get_sampler(k_sampler_linear_wrap);
+    const float spans = t * s.pixel_angle / max(dir.y, 0.02); // metres of the layer a pixel is wide
     // (Whole multiples of the frame each, so every read wraps where the frame does.)
-    const float bend = (map.SampleLevel(wrap, uv * float2(8.0, 2.0) + float2(0.31, 0.17), 0.0).a - 0.5) * 0.06;
-    const float where = map.SampleLevel(wrap, uv * float2(4.0, 1.0) + float2(0.77, 0.45), 0.0).a;
-    const float2 bent = float2(uv.x, uv.y + bend);
-    float wide = map.SampleLevel(wrap, bent * float2(2.0, 4.0) + float2(0.13, 0.57), 0.0).r;
-    float fine = map.SampleLevel(wrap, bent * float2(3.0, 7.0) + float2(0.71, 0.29), 0.0).r;
-    // Towards the horizon a pixel spans the pattern's texels across the wisps (31 m the wide
-    // fibres', 18 m the fine): each gives way to the map's mean there, a veil and no shimmer
-    // (no frames blended).
-    const float spans = t * s.pixel_angle / max(dir.y, 0.02);
-    wide = lerp(0.53, wide, saturate(2.0 - spans / (k_high_cloud_across / (4.0 * 512.0))));
-    fine = lerp(0.53, fine, saturate(2.0 - spans / (k_high_cloud_across / (7.0 * 512.0))));
-    const float v = wide * 0.55 + fine * 0.45 + (where - 0.5) * 0.5;
-    // (More of it: the pattern's level falls and the wisps widen. A tenth of the sky at
-    // 0.15, a fifth at 0.3, three fifths at 1: modelled, then looked at.)
-    const float level = lerp(0.7, 0.42, s.high_clouds);
-    const float cover = smoothstep(level, level + 0.2, v) * (0.55 + 0.45 * fine) * sqrt(s.high_clouds);
+    const float2 bends = sin((2.0 * k_pi_sky) * (float2(3.0, 7.0) * uv.x + float2(4.0, -9.0) * uv.y + float2(0.1, 0.4)));
+    const float2 bent = float2(uv.x, uv.y + dot(bends, float2(0.003, 0.0015)));
+    // Fields tens of kilometres wide. More of it: they widen, then thicken, and the thin veils between
+    // the heads, which go first, come back. Of the sky an eighth plainly at 0.15, a quarter at 0.3, under
+    // half at 0.5, nearly all at 1: modelled. (The first little of it comes in
+    // from nothing.)
+    const float broad = map.SampleLevel(wrap, uv * float2(3.0, 5.0) + float2(0.77, 0.45), 0.0).a * 0.55 +
+                        map.SampleLevel(wrap, uv * float2(4.0, 3.0) + float2(0.2, 0.9), 0.0).r * 0.45;
+    const float level = lerp(0.86, 0.06, pow(s.high_clouds, 0.7));
+    const float field = saturate(s.high_clouds * 6.5) * smoothstep(level - 0.2, level + 0.4, broad);
+    if (field <= 0.0) {
+        return float4(0.0, 0.0, 0.0, 0.0);
+    }
+    // The map at two sizes, one here, the other there: the same clouds never stand in a row.
+    const float other = smoothstep(0.44, 0.56, map.SampleLevel(wrap, float2(uv.x * 4.0 + uv.y * 3.0, uv.y * 3.0) + float2(0.3, 0.1), 0.0).a);
+    const float texel = k_high_cloud_across / 7.0 / float(k_high_cloud_map_size);
+    float dense = 0.0;
+    if (other < 1.0) {
+        dense += (1.0 - other) * high_cloud_ice(ice, bent * float2(8.0, 7.0) + float2(0.1, 0.3), spans / texel);
+    }
+    if (other > 0.0) {
+        dense += other * high_cloud_ice(ice, bent * float2(5.0, 5.0) + float2(0.4, 0.7), spans / texel * 0.7);
+    }
+    // Hairs finer than the map's texels, for a close look: some 100 metres apart, whole to ten texels a pixel.
+    const float hair = map.SampleLevel(wrap, float2(bent.x * 33.0, bent.y * 331.0 - bent.x * 33.0) + float2(0.83, 0.41), 0.0).r - 0.5;
+    dense *= max(1.0 + 0.9 * hair * saturate(2.0 - spans * 331.0 * 512.0 / k_high_cloud_across / 10.0), 0.0);
+    const float cover = 1.0 - exp(-max(dense - 0.12 * (1.0 - s.high_clouds), 0.0) * field * 3.2 * (0.8 + 0.9 * s.high_clouds));
     if (cover <= 0.0) {
         return float4(0.0, 0.0, 0.0, 0.0);
     }
@@ -1570,29 +1628,87 @@ float fog_walk_to(Sky s, float3 dir, inout FogWalk w, float distance) {
     return w.depth;
 }
 
+// The light of a fog that is dust for a share: its brightness in the dust's colour. (Grains take a little
+// at every turn, and light in a thick cloud of them has turned often: deeper in colour than the dust lying.)
+float3 dusty(Sky s, float3 light, float share) {
+    if (share <= 0.0) {
+        return light;
+    }
+    const float grey = dot(light, float3(0.2126, 0.7152, 0.0722));
+    const float most = max(max(s.dust_color.r, s.dust_color.g), max(s.dust_color.b, 1e-3));
+    return lerp(light, s.dust_color * (grey * (0.5 + 0.5 * most) / most), share);
+}
+
+// How much of what comes down from the sky has turned to the dust's colour on its way.
+float dust_overhead(Sky s) {
+    if (s.dust <= 0.0) {
+        return 0.0;
+    }
+    const float over = exp(clamp(-s.fog_falloff * max(s.cam_alt - s.fog_floor, 0.0), -80.0, 0.0));
+    return s.dust * (1.0 - exp(-s.fog_density * over / max(s.fog_falloff, 1e-5)));
+}
+
+// How much of the fog along `dir` is dust: of the fog that is no bank (x: the zones' the camera is in, then
+// past their sides what there is outside), and of the banks (y: the nearer and the thicker the more).
+float2 fog_dust(Sky s, float3 dir) {
+    if (s.zone_dust == 0u) {
+        return float2(s.dust, 0.0);
+    }
+    const float flat = max(length(dir.xz), 1e-3);
+    const float2 way = dir.xz / flat;
+    float out_of = 0.0; // metres on the flat to the last side of those the camera is in
+    float bank = 0.0;
+    float all = 0.0;
+    [loop] for (uint left = s.zones_on; left != 0u; left &= left - 1u) {
+        const uint i = firstbitlow(left);
+        const float4 shape = sky_zone(s, i, 0u);
+        const float along = dot(shape.xy, way);
+        const float off = dot(shape.xy, shape.xy);
+        const float by = sqrt(max(off - along * along, 0.0)); // (the ray passes its middle so far off)
+        if (off < shape.z * shape.z) {
+            out_of = max(out_of, along + sqrt(max(shape.z * shape.z - by * by, 0.0)));
+        }
+        // (A bank's side is bent, up to 0.45 of its edge out; thin there, so another behind it shows.)
+        const float wide = shape.z + shape.w * 0.45;
+        const float half_way = sqrt(max(wide * wide - by * by, 0.0));
+        const float from = max(along - half_way, 0.0);
+        const float within = max(along + half_way - from, 0.0);
+        const float deep = saturate((wide - by) / shape.w);
+        const float thick = 1.0 - exp(-sky_zone(s, i, 32u).z * within * deep * deep);
+        const float near = 100.0 / (100.0 + from);
+        const float weight = thick * (1.0 - sky_zone_reach(shape, float2(0.0, 0.0))) * near * near * near * near;
+        bank += weight * sky_zone(s, i, 64u).z;
+        all += weight;
+    }
+    const float outside = float((s.zone_dust >> 8u) & 255u) / 255.0;
+    return float2(lerp(outside, s.dust, 1.0 - exp(-s.fog_density * out_of / flat)), bank / max(all, 1e-20));
+}
+
 // The light of a fog bank seen from outside along `dir`: its sky's and its sun's. It is a cloud on
 // the ground, white from the sun's side, greyer and bright-edged against it; painted as the haze
 // before a horizon is (fog_color) it was the sky's own colour, not there at all.
-void bank_light(Sky s, float3 dir, out float3 sky, out float3 sun) {
+void bank_light(Sky s, float3 dir, float dust, out float3 sky, out float3 sun) {
     const float3 open = sky_light_of(s);
     const float grey = dot(open, float3(0.2126, 0.7152, 0.0722));
     // (Lit from all round and by its own light over again: greyer than the sky that lights it.)
     sky = lerp(open, float3(grey, grey, grey), 0.5) * 0.85 + float3(0.8, 0.86, 1.0) * (s.flash * 0.4);
     const float mu = dot(dir, s.sun_direction);
     const float face = 0.5 - 0.5 * mu; // 1 with the sun behind the camera
-    sun = night_seen_by(s.night, sun_through_cloud(s) * ((0.85 / k_pi_sky) * (0.3 + 0.5 * face + 0.35 * min(hg_phase(mu, 0.7) * 2.0, 1.5))));
-    sky = night_seen_by(s.night, sky);
+    sun = sun_through_cloud(s) * ((0.85 / k_pi_sky) * (0.3 + 0.5 * face + 0.35 * min(hg_phase(mu, 0.7) * 2.0, 1.5)));
+    // (The dust's colour before the night's: by moonlight it is grey as the rest.)
+    sun = night_seen_by(s.night, dusty(s, sun, dust));
+    sky = night_seen_by(s.night, dusty(s, sky, dust));
 }
 
 // The fog's light along `dir` to where it lets `to.x` through, `to.yz` the share of that light that is a
-// bank's and that share by its sun; `fog` is the colour of the fog that is no bank.
-float3 fog_light_to(Sky s, float3 dir, float3 to, float3 fog) {
+// bank's and that share by its sun; `fog` is the colour of the fog that is no bank, `dust` the banks' (fog_dust).
+float3 fog_light_to(Sky s, float3 dir, float3 to, float3 fog, float dust) {
     if (to.y <= 0.0) {
         return fog * (1.0 - to.x);
     }
     float3 sky;
     float3 sun;
-    bank_light(s, dir, sky, sun);
+    bank_light(s, dir, dust, sky, sun);
     return fog * max(1.0 - to.x - to.y, 0.0) + sky * to.y + sun * to.z;
 }
 
@@ -1691,10 +1807,11 @@ float3 zone_fog_at(Sky s, float2 uv, float3 dir, float distance) {
 
 // One slice of the light in the air at `uv` on the screen (kept half a
 // froxel inside the slice, so none bleeds into the next).
-float4 fog_light_slice(Sky s, float2 uv, uint k) {
+// `lower`: 0 the light, 1 the lower half: what fog is in closed rooms.
+float4 fog_light_slice(Sky s, float2 uv, uint k, uint lower) {
     const float2 size = float2(k_fog_light_width, k_fog_light_height);
     const float2 inside = clamp(uv * size, float2(0.5, 0.5), size - 0.5);
-    const float2 at = float2((float(k) * size.x + inside.x) / (size.x * float(k_fog_light_slices)), inside.y / size.y);
+    const float2 at = float2((float(k) * size.x + inside.x) / (size.x * float(k_fog_light_slices)), (float(lower) + inside.y / size.y) * 0.5);
     return read_texture(s.fog_light).SampleLevel(get_sampler(k_sampler_linear_clamp), at, 0.0);
 }
 
@@ -1710,13 +1827,84 @@ float4 fog_light_at(Sky s, uint2 pixel, float distance) {
     const float2 uv = saturate((float2(pixel) + 0.5) / max(s.full_size, float2(1.0, 1.0)));
     const float k = clamp(sqrt(min(distance / s.fog_light_far, 1.0)) * n - 1.0, -1.0, n - 1.0);
     const float k0 = floor(k);
-    const float4 b = fog_light_slice(s, uv, uint(min(k0 + 1.0, n - 1.0)));
+    const float4 b = fog_light_slice(s, uv, uint(min(k0 + 1.0, n - 1.0)), 0u);
     // (Nearer than the first slice: from no light at the camera.)
     float4 a = float4(0.0, 0.0, 0.0, b.a);
     if (k0 >= 0.0) {
-        a = fog_light_slice(s, uv, uint(k0));
+        a = fog_light_slice(s, uv, uint(k0), 0u);
     }
     return lerp(a, b, k - k0);
+}
+
+// How open to the sky the air is, 0 to 1, `rel` metres from the frame's camera (air_shelter.slang's
+// cells). Past what the cells are sure to reach (k_shelter_far across, k_shelter_up, k_shelter_down;
+// from the camera, not from the cells, which move a metre at a time): open, with the camera in the
+// open; with it under a roof, as where the ray left them, for a hall goes on (to four times as far).
+static const float k_shelter_far = 15.0;
+static const float k_shelter_up = 6.5;
+static const float k_shelter_down = 3.3;
+float air_open(Sky s, float3 rel, float camera_open) {
+    if (s.shelter.w < 0.0) {
+        return 1.0;
+    }
+    const float side = float(k_shelter_cells);
+    const float layers = float(k_shelter_layers);
+    const float beside = max(abs(rel.x), abs(rel.z));
+    const float out_there = max(saturate((beside - (k_shelter_far - 4.0)) / 4.0),
+                                max(saturate((rel.y - (k_shelter_up - 2.5)) / 2.5), saturate((-rel.y - (k_shelter_down - 1.5)) / 1.5)));
+    const float past = max(beside / k_shelter_far, max(rel.y / k_shelter_up, -rel.y / k_shelter_down));
+    const float gone = lerp(saturate((past - 2.0) * 0.5), out_there, camera_open);
+    if (gone >= 1.0) {
+        return 1.0;
+    }
+    // (The cells are asked about k_shelter_at of the way across each.)
+    const float3 at = clamp(s.shelter.xyz + rel / max(past, 1.0) - k_shelter_at, float3(0.0, 0.0, 0.0),
+                            float3(side, layers, side) - 1.0);
+    const float low = min(floor(at.y), layers - 2.0);
+    Texture2D<float4> cells = read_texture(uint(s.shelter.w));
+    const SamplerState filter = get_sampler(k_sampler_linear_clamp);
+    const float v = (at.z + 0.5) / side;
+    const float2 a = cells.SampleLevel(filter, float2((low * side + at.x + 0.5) / (side * layers), v), 0.0).rg;
+    const float2 b = cells.SampleLevel(filter, float2(((low + 1.0) * side + at.x + 0.5) / (side * layers), v), 0.0).rg;
+    const float2 both = lerp(a, b, at.y - low);
+    // (Only cells in walls or the ground about it, nothing to go by: as at the camera.)
+    const float open = both.g > 0.02 ? saturate(both.r / both.g) : camera_open;
+    return lerp(open, 1.0, gone);
+}
+
+// The fog on the way to a pixel `distance` off that is in closed rooms, where the weather's does not
+// come: how much more light comes through without it (1: none; at most 1 over what the way lets
+// through). `reach_t`: what comes through the fog as far as it is known (`reach` metres: fog_light.slang's; in a
+// mirror's view, which has none, a room's length about the camera).
+float shelter_reach(Sky s) { return s.fog_light_far > 0.0 ? s.fog_light_far : 12.0; }
+float sheltered_fog(Sky s, uint2 pixel, float distance, float reach_t) {
+    if (s.shelter.w < 0.0 || !(distance > 0.0)) {
+        return 1.0;
+    }
+    float share; // of that fog, in closed rooms
+    if (s.fog_light_far > 0.0) {
+        const float n = float(k_fog_light_slices);
+        const float2 uv = saturate((float2(pixel) + 0.5) / max(s.full_size, float2(1.0, 1.0)));
+        const float k = clamp(sqrt(min(distance / s.fog_light_far, 1.0)) * n - 1.0, 0.0, n - 1.0);
+        const float k0 = min(floor(k), n - 2.0);
+        share = lerp(fog_light_slice(s, uv, uint(k0), 1u).r, fog_light_slice(s, uv, uint(k0) + 1u, 1u).r, k - k0);
+    } else {
+        share = 1.0 - air_open(s, float3(0.0, 0.0, 0.0), 1.0);
+    }
+    return pow(max(reach_t, 1e-30), -saturate(share));
+}
+
+// The share of the haze's (or the clear air's) light on the way to a pixel `distance` off that never gets
+// there: with the camera under the ground (Sky::under), the sky lights only the air over the land, out of a
+// tunnel's mouth, not that in the tunnel (`share`: fog_light_at's a, over the land). In a storm it glowed
+// in the dark 6 times brighter than the walls. `near`: how much of that haze is within the reach of
+// fog_light.slang; past it, it is lit once any of the way was over the land. With none of that to go by
+// (Sky::under negative: a mirror, `air_light` off) the first hundred metres are taken for the tunnel's.
+float air_unlit(Sky s, float share, float near, float distance) {
+    if (s.under >= 0.0) {
+        return s.under * lerp(saturate(1.0 - 20.0 * share), 1.0 - share, near);
+    }
+    return -s.under * saturate(100.0 / max(distance, 1.0));
 }
 
 // The share of the fog's light that is the sun's own (what a shadow
@@ -1739,14 +1927,28 @@ float3 sun_through_cloud(Sky s) {
     return lerp(s.sun_light, float3(grey, grey, grey), 0.8 * saturate((s.sun_direction.y - 0.1) * 3.0));
 }
 
-// The colour fog fades towards, looking along `dir`: the horizon's.
-float3 fog_color(Sky s, float3 dir) {
+// What lights fog from the horizon along `level`: the sky there, or under a shut deck the deck's own
+// light (the table is the open sky over it: a dull day's haze of falling or drifting snow was drawn
+// in its blue over the grey clouds).
+float3 fog_horizon(Sky s, float3 level) {
+    const float3 sky = sample_sky(s, level);
+    if ((s.flags & 1u) == 0u || s.cloud_cover <= 0.6) {
+        return sky;
+    }
+    const float under = 1.0 - saturate((s.cam_alt - s.cloud_base) / max(s.cloud_top - s.cloud_base, 1.0));
+    // (By night no brighter than the clouds are.)
+    const float3 deck = sky_light_of(s) * lerp(1.0, k_night_glow_clouded, sky_night(s));
+    return lerp(sky, deck, smoothstep(0.6, 0.95, s.cloud_cover) * (0.5 + 0.5 * saturate(s.cloud_density)) * under);
+}
+
+// The colour fog fades towards, looking along `dir`: the horizon's (`dust`: fog_dust's x).
+float3 fog_color(Sky s, float3 dir, float dust) {
     const float3 level = normalize(float3(dir.x, max(dir.y, 0.03), dir.z));
     // (The sun's glow through the fog shaded as the air round the camera is: under a shut deck
     // it lit a blizzard's snow haze orange towards a low sun.)
     // (Lightning's flash lights the fog as it does the land.)
     const float mu = dot(dir, s.sun_direction);
-    float3 fog = sample_sky(s, level) * 0.6 + (sky_light_of(s) + float3(0.8, 0.86, 1.0) * s.flash) * 0.4 +
+    float3 fog = fog_horizon(s, level) * 0.6 + (sky_light_of(s) + float3(0.8, 0.86, 1.0) * s.flash) * 0.4 +
                  s.sun_light * (hg_phase(mu, 0.6) * 0.15 * cloud_air_shade(s, s.cam_alt));
     // A thick fog is a cloud on the ground, and lit as one from within: white by day, the sun and
     // the sky scattered through it many times (the horizon's colour, under a sky blue over it, made
@@ -1761,19 +1963,19 @@ float3 fog_color(Sky s, float3 dir) {
         fog = lerp(fog, white * lerp(0.9, 1.1, saturate(dir.y)), thick);
     }
     // (By night as the clouds it stands before are seen: left as it was, they showed blue in it.)
-    return night_seen_by(s.night, fog);
+    return night_seen_by(s.night, dusty(s, fog, dust));
 }
 
 // The share of its light the fog in a storm's shade keeps (cs_clouds finds the shade).
 static const float k_storm_shade_fog = 0.25;
 
 // The fog's colour in a storm's shade: no sun in it, and a share of the sky's.
-float3 fog_shade_color(Sky s, float3 dir) {
+float3 fog_shade_color(Sky s, float3 dir, float dust) {
     const float3 level = normalize(float3(dir.x, max(dir.y, 0.03), dir.z));
     // (Half way to grey: the light under a storm is its base's as much as the open sky's round it.)
-    const float3 open = sample_sky(s, level) * 0.6 + (sky_light_of(s) + float3(0.8, 0.86, 1.0) * s.flash) * 0.4;
+    const float3 open = fog_horizon(s, level) * 0.6 + (sky_light_of(s) + float3(0.8, 0.86, 1.0) * s.flash) * 0.4;
     const float grey = dot(open, float3(0.2126, 0.7152, 0.0722));
-    return night_seen_by(s.night, lerp(open, float3(grey, grey, grey), 0.5) * k_storm_shade_fog);
+    return night_seen_by(s.night, dusty(s, lerp(open, float3(grey, grey, grey), 0.5) * k_storm_shade_fog, dust));
 }
 
 // The air between the camera and what a pixel shows: the light it
@@ -2074,6 +2276,35 @@ void wet_surface(float wet, inout float3 base, inout float rough, float metal) {
 // glosses a road; the rest of the way water gathers into puddles).
 float wet_film(float wetness) { return saturate(wetness * 4.0); }
 
+// How much of the ground at `at` (metres, wrapped) lies under snow at `cover` (0 to 1), a pixel
+// `pixel` metres wide there: snow fills the hollows first, whole and white, and what stands up out of
+// it stays bare: tufts and stones, then only the odd tuft, none from 0.85 on. (Laid over all the
+// ground at once, each spot part white, grass showed through it as through fog.) `tilt`: how far the
+// spot leans off its surface (0 flat to 1: a blade, a stone's side: bare for longer).
+// The ground's small unevenness is four sizes of noise, 1.8 m down to 3 cm, each its mean once a pixel
+// spans it and the snow's edge as much softer: far off the ground is as white as its share of snow.
+float snow_lies(float2 at, float cover, float tilt, float pixel) {
+    if (cover <= 0.0) return 0.0;
+    if (cover >= 0.85) return 1.0;
+    const float4 keep = saturate(2.0 - pixel / float4(0.5, 0.125, 0.03125, 0.0078125));
+    const float4 size = float4(0.42, 0.36, 0.15, 0.04);
+    float h = 0.5 + tilt * 0.25;
+    if (keep.x > 0.0) {
+        // (Each size turned another way, by whole numbers so all of it still wraps, and the large ones
+        // bent: noise is made of squares, and they showed in the patches' outlines.)
+        const float2 fold = float2(2.0 * at.x - at.y, at.x + 2.0 * at.y);
+        const float2 q = at + (keep.y > 0.0 ? (float2(weather_noise(fold, 1.0, 29u), weather_noise(fold, 1.0, 31u)) - 0.5) * 0.3 * keep.y
+                                            : float2(0.0, 0.0));
+        h += (weather_noise(float2(q.x - 2.0 * q.y, 2.0 * q.x + q.y), 4.0, 23u) - 0.5) * size.x * keep.x;
+        if (keep.y > 0.0) h += (weather_noise(float2(2.0 * q.x - q.y, q.x + 2.0 * q.y), 1.0, 25u) - 0.5) * size.y * keep.y;
+        if (keep.z > 0.0) h += (weather_noise(float2(3.0 * at.x - 2.0 * at.y, 2.0 * at.x + 3.0 * at.y), 0.5, 27u) - 0.5) * size.z * keep.z;
+        if (keep.w > 0.0) h += (weather_noise(float2(4.0 * at.x - at.y, at.x + 4.0 * at.y), 0.125, 33u) - 0.5) * size.w * keep.w;
+    }
+    const float level = 0.24 + cover * 0.7 + saturate((cover - 0.75) * 10.0) * 0.3;
+    const float edge = 0.05 + 0.37 * length((1.0 - keep) * size);
+    return smoothstep(-edge, edge, level - h) * saturate(cover * 20.0);
+}
+
 // The weather on a surface at camera-relative `p`: wet (darker where it is
 // porous, glossier, puddles in the hollows of flat ground) and snow on
 // what faces up, where the sky is open above it. `wet_already`: how wet it
@@ -2083,9 +2314,10 @@ float wet_film(float wetness) { return saturate(wetness * 4.0); }
 // water (0 to 1; its highlights' spread from the bumps under it gone too).
 // `pixel`: metres a pixel spans there (the puddles' edges a pixel soft).
 // `covered`: how much of it lies under standing water or snow (what was in its hollows is not seen).
+// `moves`: it may move (render::Blotches not `world`): snow lies evenly on it, or the ground's patches slid over it.
 // `film`: how much of it a film of water lies over (0 to 1), snow aside.
 void weather_surface(Sky s, float3 p, float wet_already, inout float3 base, inout float rough, inout float metal,
-                     inout float3 n, float3 surface_n, float pixel, out float puddle, out float covered, out float film) {
+                     inout float3 n, float3 surface_n, float pixel, bool moves, out float puddle, out float covered, out float film) {
     puddle = 0.0;
     covered = 0.0;
     film = wet_already;
@@ -2162,19 +2394,27 @@ void weather_surface(Sky s, float3 p, float wet_already, inout float3 base, inou
             rough = lerp(rough, rough + 0.06 * rain_here, (1.0 - fine) * puddle);
         }
     }
-    // Snow: on what faces up, thin first in lumps, then all over.
-    const float lumps = weather_noise(at, 1.6, 23u); // cells that divide k_weather_wrap
-    const float facing = smoothstep(0.3, 0.7, up + (lumps - 0.5) * 0.2);
-    const float snow = saturate(lying.y * 1.4 - lumps * 0.4) * facing * open;
-    // (A little bluer than grey: under a low warm sun it read cream.)
-    base = lerp(base, float3(0.88, 0.91, 0.97), snow);
+    // Snow, on what faces up.
+    float snow = 0.0;
+    if (lying.y > 0.0) {
+        const float lumps = weather_noise(at, 2.0, 23u); // cells that divide k_weather_wrap
+        const float facing = smoothstep(0.3, 0.7, up + (lumps - 0.5) * 0.2) * open;
+        if (facing > 0.0) {
+            snow = snow_lies(at, lying.y, saturate(1.0 - dot(n, surface_n)), moves ? 4.0 : pixel) * facing;
+        }
+        // (What stands out of it is dusted.)
+        const float3 white = float3(0.88, 0.91, 0.97); // (a little bluer than grey: under a low warm sun it read cream)
+        base = lerp(lerp(base, white, 0.12 * saturate(lying.y * 3.0) * facing), white, snow);
+    }
     rough = lerp(rough, 0.7, snow);
     covered = max(puddle, snow);
     film *= 1.0 - snow;
     // Snow blown off the ground in a gale: pale streaks a few metres long
     // snaking over it along the wind (two layers sliding downwind, each
     // faded out as it starts again, so they never jump).
-    if (s.blown > 0.0 && snow > 0.0) {
+    // (Dust and sand the same, on ground that faces up and is not wet.)
+    const float sand = moves ? 0.0 : s.dust_blown * smoothstep(0.6, 0.9, up) * open * (1.0 - snow) * (1.0 - puddle) * (1.0 - wet_film(lying.x));
+    if (s.blown * snow + sand > 0.0) {
         const float wind = length(s.wind);
         if (wind > 0.1) {
             const float2 along = s.wind / wind;
@@ -2194,6 +2434,11 @@ void weather_surface(Sky s, float3 p, float wet_already, inout float3 base, inou
             const float amount = saturate(drift) * s.blown * snow;
             base = lerp(base, float3(0.97, 0.98, 1.0), amount * 0.7);
             rough = lerp(rough, 0.95, amount);
+            // (Too fine for the pixels far off: their mean there. What lay on metal hides it.)
+            const float streak = lerp(saturate(drift), 0.2, smoothstep(0.15, 0.4, pixel)) * sand;
+            base = lerp(base, s.dust_color, streak * 0.6);
+            rough = lerp(rough, 0.95, streak);
+            metal = lerp(metal, 0.0, streak * 0.6);
         }
     }
     metal = lerp(metal, 0.0, snow);

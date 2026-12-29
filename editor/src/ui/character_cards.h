@@ -1,34 +1,57 @@
-// A skinned character's two cards in the Details panel (details_cards.h).
+// A character's own cards in the Details panel (details_cards.h): Skin, Eyes and hair cards,
+// Face and body shapes, Jiggle and growth. Shown on what has them: a material that is skin, an
+// eye or hair cards; a skinned mesh with shapes or soft parts.
 //
-// Animation: the clip it plays (saved), its speed, matching its movement by itself, the
-// animation files added to its model, trying clips and blends in the view, and saying a line
-// with its lips moving.
-// Body: going limp and getting up, a giant's limbs as solid bodies, and the hit zones of its
-// model. (How shots and blasts drop characters is for everyone: a panel's, not a card's.)
-//
-// Everything changes through commands. A number dragged is set when it is let go: starting a clip
-// over, or making a giant's bodies again, on every frame of a drag would show nothing useful.
+// A character is drawn in parts, each a material of its file (head, arms, legs; two eyes). A look
+// card changes one part or all of its kind at once, in one undo step. What the file brought is a
+// setting's automatic value (a plain material's: the look's default), shown dimmed until another is
+// chosen; the dot beside it puts each part's own file value back.
 #pragma once
 
-#include "../editor_commands.h"
+#include "giant/ai/json.h"
+#include "giant/world/scene.h"
 
-#include "giant/ai/commands.h"
+#include "../mesh_library.h"
 
+#include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace giant::editor {
 
-// Adds both cards to `state.details_cards` (false: one was there already).
-bool register_character_cards(ai::CommandRegistry& commands, EditorState& state);
+struct EditorState;
 
-// Words typed with commas between them, each trimmed; empty ones and repeats left out.
-std::vector<std::string> words_of(std::string_view typed);
-// And back ("spine, chest").
-std::string words_line(const std::vector<std::string>& words);
-// The name a sound file is loaded under: its file name without the ending, 64 bytes at most (never
-// cut inside a letter), numbered on when one of `taken` has it ("" for a path that names no file).
-std::string sound_name_for(std::string_view path, const std::vector<std::string>& taken);
+enum class CharacterLook : u8 { skin, eye, hair_cards };
+const char* look_key(CharacterLook look); // its name in set_entity: "skin", "eye", "hair_cards"
+
+// One part of an entity drawn with a look of a kind.
+struct CharacterPart {
+    std::string name;                      // the part's (the file's material); "" for a mesh in one piece
+    bool own = false;                      // the first part (or the only one): the entity's own material
+    const world::Material* now = nullptr;  // as drawn
+    const world::Material* file = nullptr; // as the file has it; null when that is not of the kind
+};
+// The parts of `e` (its mesh `mesh`, null when not imported or not a mesh) drawn as `look`, in the
+// file's order. They point into `e` and `mesh`: use them at once.
+std::vector<CharacterPart> character_parts(const world::Entity& e, const MeshLibrary::Mesh* mesh, CharacterLook look);
+
+// A part's look as set_entity reads it back; its file's (or the look's defaults).
+ai::Json look_now(const CharacterPart& part, CharacterLook look);
+ai::Json look_automatic(const CharacterPart& part, CharacterLook look);
+
+// set_entity's arguments (but `id`) setting one field of the look on each of `parts`; no value: back
+// to its automatic one. `field` may be nested once ("shine.cavity").
+ai::Json look_edit(std::span<const CharacterPart> parts, CharacterLook look, std::string_view field,
+                   const std::optional<ai::Json>& value);
+
+// Whether the mesh has soft parts that jiggle (joints named for one, or parts sprung by morphs).
+bool has_jiggle(const MeshLibrary::Mesh& mesh);
+// Whether a morph target is one a person sets (not one the import made for swelling and jiggle).
+bool shown_shape(std::string_view name);
+
+// Adds the four cards (once: a second call adds nothing).
+void add_character_cards(EditorState& state);
 
 } // namespace giant::editor

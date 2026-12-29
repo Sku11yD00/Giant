@@ -87,6 +87,47 @@ void WeatherState::new_zone(const world::WeatherZone& zone) {
     std::erase_if(m_zone_ground, [&](const auto& one) { return one.first == zone.name; });
 }
 
+void WeatherState::rename_zone(const std::string& from, const world::WeatherZone& renamed) {
+    const std::string& to = renamed.name;
+    if (from == to) return;
+    // Another shown under the new name was taken away since the last update: it is gone, as that would have it.
+    for (usize i = 0; i < m_zones.size(); ++i) {
+        if (m_zones[i].zone.name != to) continue;
+        const world::WeatherZone& was = m_tracks[i].target;
+        m_zones_gone.push_back({to, DVec3{was.x, 0.0, was.z}, m_zones[i].ground});
+        m_zones[i].zone.name.clear();
+    }
+    std::erase_if(m_zone_seconds, [&](const auto& one) { return one.first == to; });
+    std::erase_if(m_zone_ground, [&](const auto& one) { return one.first == to; });
+    // One gone that had this name and place is not this one. (A loaded game's, whose place is not known,
+    // is: the game was saved before the rename that is undone now.)
+    std::optional<world::Ground> saved;
+    std::erase_if(m_zones_gone, [&](const Gone& g) {
+        if (!g.is(renamed)) return false;
+        if (!g.at) saved = g.ground;
+        return true;
+    });
+    bool shown = false;
+    for (usize i = 0; i < m_zones.size(); ++i) {
+        if (m_zones[i].zone.name != from) continue;
+        m_zones[i].zone.name = to;
+        m_tracks[i].target.name = to;
+        shown = true;
+    }
+    if (!shown) { // brought back by an undo since the last update: its ground waits under the name it had
+        for (Gone& g : m_zones_gone) {
+            if (g.name == from && g.at && g.at->x == renamed.x && g.at->z == renamed.z) g.name = to;
+        }
+    }
+    for (auto& [name, seconds] : m_zone_seconds) {
+        if (name == from) name = to;
+    }
+    for (auto& [name, ground] : m_zone_ground) {
+        if (name == from) name = to;
+    }
+    if (saved) set_zone_ground(to, *saved);
+}
+
 void WeatherState::keep_gone_zones(std::span<const std::pair<std::string, world::Ground>> grounds, std::span<const world::WeatherZone> zones) {
     m_zones_gone.clear();
     for (const auto& [name, ground] : grounds) {
@@ -393,14 +434,15 @@ float snow_in_view(float snow_cover, float shelter, bool drawn) {
 }
 
 render::Lighting weather_lighting(const world::Lighting& lighting, const std::optional<world::Weather>& weather,
-                                  std::optional<float> daylight, float snow_cover) {
+                                  std::optional<float> daylight, float snow_cover, float height, float stars_out) {
     render::Lighting out = scene_lighting(lighting, daylight);
     if (weather) {
-        const world::WeatherLight w = world::weather_light(lighting, *weather, daylight, snow_cover);
+        const world::WeatherLight w = world::weather_light(lighting, *weather, daylight, snow_cover, height, stars_out);
         out.sun_light = w.sun_light;
         out.sky_light = w.sky_light;
         out.ground_light = w.ground_light;
         out.gloom = w.gloom;
+        out.aurora = w.aurora;
     }
     return out;
 }
@@ -412,6 +454,7 @@ struct Fog {
     float density = 0.0f;
     float falloff = 0.0f;
     float blown = 0.0f;
+    float dust = 0.0f; // 0 to 1: how much of `density` is dust
     // What falls (optical depth a metre), and the rest as a fog of its own.
     float falling_snow = 0.0f;
     float falling_rain = 0.0f;
@@ -432,17 +475,20 @@ Fog fog_of(const world::Weather& w, float snow_cover) {
     // depths straight up (a density-weighted rate let a low layer's steep
     // one squash all the rest down to its height).
     const world::SnowHaze snow = world::snow_haze(w, snow_cover);
+    const float dust = world::dust_density(w);
+    const float dust_falloff = std::log(2.0f) / world::k_dust_half;
     Fog out;
-    out.density = fog + snow.density;
+    out.density = fog + snow.density + dust;
+    out.dust = dust > 0.0f ? dust / out.density : 0.0f;
     out.blown = snow.blown;
     out.falling_snow = snow.snow;
     out.falling_rain = snow.rain;
-    out.rest_density = fog + snow.drift;
+    out.rest_density = fog + snow.drift + dust;
     out.rest_falloff = out.rest_density > 0.0f
-                           ? out.rest_density / (fog / fog_falloff + (snow.drift > 0.0f ? snow.drift / snow.drift_falloff : 0.0f))
+                           ? out.rest_density / (fog / fog_falloff + dust / dust_falloff + (snow.drift > 0.0f ? snow.drift / snow.drift_falloff : 0.0f))
                            : fog_falloff;
     out.falloff = out.density > 0.0f
-                      ? out.density / (fog / fog_falloff + (snow.density > 0.0f ? snow.density / snow.falloff : 0.0f))
+                      ? out.density / (fog / fog_falloff + dust / dust_falloff + (snow.density > 0.0f ? snow.density / snow.falloff : 0.0f))
                       : fog_falloff;
     return out;
 }
@@ -456,6 +502,7 @@ render::SkyPlace sky_place(const world::Weather& w, const world::Ground& ground)
             .wetness = ground.wetness,
             .snow_cover = ground.snow_cover,
             .ice = ground.ice,
+            .dust = fog.dust,
             .falling_snow = fog.falling_snow,
             .falling_rain = fog.falling_rain,
             .rest_density = fog.rest_density,
@@ -501,7 +548,10 @@ void weather_sky_zones(render::Sky& sky, const WeatherState& weather, const DVec
             // (Its clouds evenly over a change, not as its cube.)
             to.cloud_strength = seen > 0.0f ? std::min(to.strength / seen, 1.0f) : 0.0f;
             const auto less = [seen](float& here, float outside) { here = outside + (here - outside) * seen; };
+            // (Its dust as a share of the fog there is by then.)
+            const float all = to.here.fog_density * to.here.dust, before = sky.outside.fog_density * sky.outside.dust;
             less(to.here.fog_density, sky.outside.fog_density);
+            to.here.dust = to.here.fog_density > 0.0f ? std::clamp((before + (all - before) * seen) / to.here.fog_density, 0.0f, 1.0f) : 0.0f;
             less(to.here.rest_density, sky.outside.rest_density);
             less(to.here.falling_snow, sky.outside.falling_snow);
             less(to.here.falling_rain, sky.outside.falling_rain);
@@ -538,6 +588,10 @@ render::Sky weather_sky(const world::Lighting& lighting, const std::optional<wor
     const Fog fog = fog_of(w, ground.snow_cover);
     sky.fog_density = fog.density;
     sky.blown = fog.blown;
+    sky.dust = fog.dust;
+    sky.dust_color = w.dust_color;
+    // Streaming over the ground, as dry snow does (wet sand stays down).
+    sky.dust_blown = std::clamp(w.dust, 0.0f, 1.0f) * std::clamp((w.wind_speed - 7.0f) / 13.0f, 0.0f, 1.0f) * (1.0f - std::min(ground.wetness * 4.0f, 1.0f));
     sky.fog_falloff = fog.falloff;
     sky.rain = f.rain;
     sky.snow = f.snow;

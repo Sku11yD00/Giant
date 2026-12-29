@@ -585,6 +585,11 @@ Sums ps_main(ParticleVaryings i) {
         shape = wisp ? saturate((body * 1.25 - 0.7 + curls * 2.6) * 1.6) * smoothstep(0.0, 0.5, body)
                      : saturate(body - 0.2 + curls * 1.2) * smoothstep(0.0, 0.6, body) * 0.8;
         shade = 1.0 + (wisp ? 1.4 : 1.0) * curls;
+        if (i.streak == 0u) {
+            // (Lit from over it, its underside in its own shade: by the world's up, none seen from right above; no
+            // two of one tone: a cloud of them has shapes in it.)
+            shade *= 1.0 + 0.3 * dot(i.uv, float2(f.view_rows[0].y, f.view_rows[1].y)) + 0.24 * (unit(mix(i.seed + 21u)) - 0.5);
+        }
         if (i.streak == 4u) {
             // A ball of fire: thick to its rim, glowing out of its folds and dark over its billows, darker as
             // it cools until it is smoke.

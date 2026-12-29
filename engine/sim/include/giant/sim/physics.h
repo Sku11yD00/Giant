@@ -191,6 +191,13 @@ struct ContactHit {
     // steadily into a wall wears it as a blow every k_press_seconds would, at any step rate.
     bool striker = false;
     bool pressed = false;
+    // A character's own body run into a fixed one (`b`; `a` is none, `user` the character's
+    // CharacterDesc::user): a striker's blow once as they meet, by k_bump_share of its mass (a body
+    // gives, and stops over a longer time than a boot does) at its closing speed. Only of those
+    // that come at k_least_bump_speed or more (at a person's 80 kg; a heavier one from slower), so
+    // a walk up to a window taps it and a run goes through.
+    bool bump = false;
+    u64 user = 0;
     // How each went before they met (0: not moving, or a striker's): what goes through what it
     // breaks goes on so, less what the breaking took.
     Vec3 velocity_a{};
@@ -655,6 +662,10 @@ public:
     // it as ever. 0: nobody's. Forgotten with the body.
     void set_part_of(BodyId body, u64 user);
     static constexpr double k_press_seconds = 0.25;
+    static constexpr float k_bump_share = 0.25f;
+    static constexpr float k_least_bump_speed = 2.5f; // m/s, of an 80 kg character
+    static constexpr float k_least_bump_landing = 8.0f; // m/s, onto a floor (a jump's landing is under it)
+    static constexpr usize k_most_bumps = 128;          // a step
     static constexpr float k_least_strike_speed = 0.05f; // m/s
     static constexpr usize k_most_strikes = 512;
     static constexpr usize k_most_met = 256;       // contacts of one striker looked at in a step

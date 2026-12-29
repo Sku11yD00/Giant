@@ -1531,7 +1531,7 @@ GIANT_TEST("world: grime is automatic by surface, saves only what is given, and 
     GIANT_CHECK(grime_of(plain).copy_tone == 0.1f);
     Material brick;
     brick.surface = Surface::brick;
-    GIANT_CHECK(grime_of(brick).copy_tone == 0.08f);
+    GIANT_CHECK(grime_of(brick).copy_tone == 0.03f);
     Material metal;
     metal.surface = Surface::metal;
     GIANT_CHECK(grime_of(metal).copy_tone == 0.08f);
@@ -1587,13 +1587,13 @@ GIANT_TEST("world: grime's blotches are automatic by surface, kept in range, and
     GIANT_CHECK(grime_of(plain).noise == 0.2f && grime_of(plain).noise_size == 3.0f);
     Material concrete;
     concrete.surface = Surface::concrete;
-    GIANT_CHECK(grime_of(concrete).noise == 0.35f && grime_of(concrete).noise_size == 4.0f);
+    GIANT_CHECK(grime_of(concrete).noise == 0.25f && grime_of(concrete).noise_size == 4.0f);
     Material wood;
     wood.surface = Surface::wood;
     GIANT_CHECK(grime_of(wood).noise == 0.15f && grime_of(wood).noise_size == 1.5f);
     Material drywall;
     drywall.surface = Surface::drywall;
-    GIANT_CHECK(grime_of(drywall).noise == 0.08f && grime_of(drywall).copy_tone == 0.05f);
+    GIANT_CHECK(grime_of(drywall).noise == 0.08f && grime_of(drywall).copy_tone == 0.02f);
     Material flesh;
     flesh.surface = Surface::flesh;
     GIANT_CHECK(grime_of(flesh).noise == 0.0f);
@@ -1607,12 +1607,25 @@ GIANT_TEST("world: grime's blotches are automatic by surface, kept in range, and
     GIANT_CHECK(grime_of(given).noise == 0.0f && grime_of(given).noise_size == k_grime_noise_size_max);
     given.grime.noise = std::numeric_limits<float>::quiet_NaN();
     given.grime.noise_size = 0.01f;
-    GIANT_CHECK(grime_of(given).noise == 0.35f && grime_of(given).noise_size == k_grime_noise_size_min);
+    GIANT_CHECK(grime_of(given).noise == 0.25f && grime_of(given).noise_size == k_grime_noise_size_min);
+
+    // Dirt from the ground: most on brick, none on dirt itself or leaves; given, within range.
+    Material brick;
+    brick.surface = Surface::brick;
+    Material leaves;
+    leaves.surface = Surface::foliage;
+    GIANT_CHECK(grime_of(brick).ground == 0.5f && grime_of(brick).ground_height == 0.8f);
+    GIANT_CHECK(grime_of(leaves).ground == 0.0f && grime_of(glass).ground == 0.0f);
+    brick.grime.ground = 3.0f;
+    brick.grime.ground_height = 0.0f;
+    GIANT_CHECK(grime_of(brick).ground == 1.0f && grime_of(brick).ground_height == k_grime_ground_height_min);
 
     Scene scene;
     Entity wall = named("Wall");
     wall.material.grime.noise = 0.5f;
     wall.material.grime.noise_size = 8.0f;
+    wall.material.grime.ground = 0.7f;
+    wall.material.grime.ground_height = 1.5f;
     scene.add(wall);
     scene.add(named("Rock"));
     const std::string text = save_scene(scene);
@@ -1620,6 +1633,7 @@ GIANT_TEST("world: grime's blotches are automatic by surface, kept in range, and
     Scene loaded;
     GIANT_CHECK(!load_scene(text, loaded).has_value());
     GIANT_CHECK(loaded.find(1) && loaded.find(1)->material.grime.noise == 0.5f && loaded.find(1)->material.grime.noise_size == 8.0f);
+    GIANT_CHECK(loaded.find(1) && loaded.find(1)->material.grime == wall.material.grime);
     GIANT_CHECK(loaded.find(2) && loaded.find(2)->material.grime == Grime{});
     GIANT_CHECK(save_scene(loaded) == text);
     Scene bad;
@@ -2089,6 +2103,31 @@ GIANT_TEST("world: a fall limit saves and loads with a scene and a world, only w
     Scene plain;
     GIANT_CHECK(!load_scene(R"({"format": "giant-scene", "version": 1, "fall_limit": {"height": -30}})", plain).has_value());
     GIANT_CHECK(plain.fall_limit && plain.fall_limit->height == -30.0 && plain.fall_limit->fade_seconds == 0.6f);
+}
+
+GIANT_TEST("world: how much of a show breaking makes saves and loads with a scene and a world, only what is changed, and is checked") {
+    Scene scene;
+    GIANT_CHECK(!contains(save_scene(scene), "destruction"));
+    scene.destruction.dust = 0.25f;
+    scene.destruction.fire = false;
+    scene.destruction.most_marks = 77;
+    GIANT_CHECK(contains(save_scene(scene), "destruction") && !contains(save_scene(scene), "fire_spread"));
+    Scene loaded;
+    GIANT_CHECK(!load_scene(save_scene(scene), loaded).has_value() && loaded.destruction == scene.destruction);
+    const Scene copy = scene;
+    Scene assigned;
+    assigned = scene;
+    const Scene moved = std::move(loaded);
+    GIANT_CHECK(copy.destruction == scene.destruction && assigned.destruction == scene.destruction && moved.destruction == scene.destruction);
+    WorldIndex world, back;
+    GIANT_CHECK(!contains(save_world_index(world), "destruction"));
+    world.destruction = scene.destruction;
+    GIANT_CHECK(!load_world_index(save_world_index(world), back).has_value() && back.destruction == world.destruction);
+    for (const char* bad : {R"({"dust": 5})", R"({"smoke": -1})", R"({"fire": 1})", R"({"most_marks": 1.5})", R"({"most_marks": 99999})", R"({"rubble": 1})", R"(3)"}) {
+        Scene refused;
+        const auto error = load_scene(std::string(R"({"format": "giant-scene", "version": 1, "destruction": )") + bad + "}", refused);
+        GIANT_CHECK(error.has_value() && contains(error->message, "destruction") && refused.destruction == Destruction{});
+    }
 }
 
 GIANT_TEST("world: characters' animation files save and load by character, sorted, and are checked") {
@@ -2751,6 +2790,45 @@ GIANT_TEST("world: a pre-cut piece is cut from a piece that can come loose, a le
     GIANT_CHECK(!load_scene(many + "]}]}", ok).has_value());
     Scene bad;
     GIANT_CHECK(load_scene(many + R"(, {"parent": 0, "level": 2}]}]})", bad).has_value());
+}
+
+GIANT_TEST("building sets are kept in a scene's and a world's text, checked, and refused twice by name") {
+    BuildingSet set;
+    set.name = "town";
+    set.width = 3.5f;
+    set.thickness = 0.3f;
+    set.breakable = false;
+    set.pieces = {{BuildingRole::window, "packs/town/SM_Wall_Window.glb", "", 2.0f}, {BuildingRole::floor, "", "town: floor", 1.0f}};
+    Scene scene;
+    scene.building_sets = {set};
+    Scene back;
+    GIANT_CHECK(!load_scene(save_scene(scene), back));
+    GIANT_CHECK(back.building_sets == scene.building_sets);
+    WorldIndex index;
+    index.building_sets = scene.building_sets;
+    WorldIndex index_back;
+    GIANT_CHECK(!load_world_index(save_world_index(index), index_back));
+    GIANT_CHECK(index_back.building_sets == index.building_sets);
+    // Refused: a piece with both a mesh and a kit, or neither; a module out of range; two of one name.
+    BuildingSet bad = set;
+    bad.pieces[0].kit = "k";
+    GIANT_CHECK(!building_set_problem(bad).empty());
+    bad = set;
+    bad.pieces[0].mesh.clear();
+    GIANT_CHECK(!building_set_problem(bad).empty());
+    bad = set;
+    bad.width = 0.0f;
+    GIANT_CHECK(!building_set_problem(bad).empty() && building_set_problem(set).empty());
+    Scene twice;
+    twice.building_sets = {set, set};
+    Scene none;
+    GIANT_CHECK(load_scene(save_scene(twice), none).has_value());
+    // A role not known is refused in text.
+    std::string text = save_scene(scene);
+    const usize role = text.find("\"window\"");
+    GIANT_CHECK(role != std::string::npos);
+    text.replace(role, 8, "\"turret\"");
+    GIANT_CHECK(load_scene(text, none).has_value());
 }
 
 GIANT_TEST("what a material is made of is guessed from its name, its images' names, then its look") {

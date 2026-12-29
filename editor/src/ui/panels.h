@@ -1,5 +1,5 @@
 // The editor's window: the menu bar, the toolbar, the status bar and the
-// panels (outliner, details, lighting, terrain, scatter, water, effects,
+// panels (outliner, details, lighting, weather, terrain, scatter, water, effects,
 // people, chat, commands, log, engine), each registered once in
 // EditorState::layout (editor_layout.h) and drawn from there. Every change
 // goes through a command (AGENTS.md rule 7), so what a person does here is
@@ -13,9 +13,12 @@
 #include "../people_list.h"
 #include "../steady_passes.h"
 #include "scatter_graph_panel.h"
+#include "destruction_panel.h"
 #include "timeline_panel.h"
 #include "leak_panel.h"
 #include "profiler_panel.h"
+#include "weather_panel.h"
+#include "building_panel.h"
 #include "asset_browser.h"
 #include "quick_find.h"
 #include "cards.h"
@@ -67,12 +70,11 @@ private:
     void save();            // Ctrl+S: the open world, or asks for a folder to make one
     u64 layout_signature() const; // changes when what is kept of the layout changes
     void draw_outliner();
-    void create_ahead(ai::Json args); // create_entity 5 m in front of the camera, selected
+    // create_entity (or `command`, taking a position and returning an id) 5 m in front of the camera, selected.
+    void create_ahead(ai::Json args, const std::string& command = {});
     void draw_properties();
     void draw_lighting();
     void draw_look(); // the tone mapper and its look, changed live
-    void draw_weather();
-    void draw_weather_zones();
     void draw_clock();
     void draw_terrain_brush(); // the viewport brush's settings (EditorState::brush)
     void draw_terrain_layers(); // the ground's layers (set_terrain_layers)
@@ -97,6 +99,7 @@ private:
     // layout from before that was made for, on its first frame.
     void follow_window(unsigned int dockspace_id, const DockFrame& kept);
     void build_default_layout(unsigned int dockspace_id);
+    void dock_new_panel(const PanelSpec& panel); // one the saved layout does not know: in its place, not over the viewport
     // Runs a command from the UI; failures are logged for the person to see.
     void run(const char* command, const ai::Json& args = ai::Json::object(), u64 merge_group = 0);
     // One merge group per continuous edit of the current widget.
@@ -109,11 +112,14 @@ private:
     ViewportTools m_viewport; // click to pick, the handles, the viewport's keys
     ScatterGraphPanel m_scatter_graph; // the Scatter graph panel, its preview and the scatter brush's circle
     TimelinePanel m_timeline;          // the Timeline panel: a cutscene's keys and events, its playhead
+    DestructionPanel m_destruction;    // the Destruction panel: how much breaking makes, in this world and on this PC
     AssetBrowser m_assets;    // the Assets panel
     QuickFind m_quick;        // Ctrl+P's find box and Ctrl+Space's asset drawer
     bool m_bar_words = true;  // Play and Simulate say so beside their icons (while the toolbar has the room)
     LeakPanel m_leaks;        // the Leak finder panel, and File > Snapshots
     ProfilerPanel m_profiler; // the Profiler panel: frames as bars, hitches caught
+    WeatherPanel m_weather;   // the Weather panel: presets, the weather's groups, its zones
+    BuildingPanel m_building; // the Building panel: building sets and new buildings; the Building piece card
     std::vector<std::string> m_front_tabs; // a fresh layout's front tab in each place, chosen once docked
     u64 m_front_tabs_until = 0;            // (given up after a few frames)
     struct ShownTab {

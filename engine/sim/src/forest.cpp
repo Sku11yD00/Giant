@@ -826,6 +826,21 @@ usize Forest::impact(const DVec3& point, float radius, float impulse) {
     return felled;
 }
 
+bool Forest::strike(BodyId trunk, const DVec3& point, const Vec3& way, float impulse) {
+    const std::optional<TreeRef> ref = tree_of(trunk);
+    if (!ref || ref->fallen || !std::isfinite(impulse) || !finite(point) || !(length(way) > 0.0f)) return false;
+    const auto cell = m_cells.find(ref->cell);
+    if (cell == m_cells.end()) return false;
+    for (u32 i = 0; i < cell->second.trees.size(); ++i) {
+        const Tree& t = cell->second.trees[i];
+        if (t.body != trunk) continue;
+        if (impulse < t.spot.strength) return false;
+        std::vector<Topple> one{{ref->cell, i, way, impulse}};
+        return topple(one) != 0;
+    }
+    return false;
+}
+
 void Forest::reset() {
     std::vector<BodyId> moving;
     for (auto& [coord, cell] : m_cells) {

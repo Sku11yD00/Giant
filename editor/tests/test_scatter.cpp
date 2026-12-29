@@ -1660,6 +1660,14 @@ GIANT_TEST("foliage ground sync: hands the renderer the tiles within reach, chan
     // No reach: all gone.
     sync.update(t, crush, {}, eye, 0.0, *renderer);
     GIANT_CHECK(sync.tiles() == 0 && renderer->foliage_ground_waiting() == 0);
+    // Heights wanted with no foliage (grime near the ground, the sea's bed): no stomp's crush goes up;
+    // once foliage comes, what was crushed meanwhile does.
+    changed.clear();
+    crush.press(dent, 100.0, 40.0, changed);
+    sync.update(t, crush, changed, eye, 10.0, *renderer, false);
+    GIANT_CHECK(sync.tiles() == 8 && sync.sent() == 8);
+    sync.update(t, crush, {}, eye, 10.0, *renderer, true);
+    GIANT_CHECK(sync.sent() == 1);
 }
 
 GIANT_TEST("foliage mask sync: masks made for the tiles within reach; an erase stroke remakes only the tiles it touches") {

@@ -83,6 +83,11 @@ Lighting clock_lighting(const Lighting& lighting, const Clock& clock);
 // out from the sun 4 degrees under the horizon to 12 under, up to 5 times
 // brighter under a full moon up (its sky would hide them).
 float star_brightness(const SkyBodies& bodies);
+// The northern lights' brightness against star_brightness: 1 on a moonless night, half under a full
+// moon up (they pale in the sky it lights, where the stars are raised to stand out as before).
+float aurora_share(const SkyBodies& bodies);
+// How far the stars and the northern lights are out, whatever the moon: 0 with the sun 4 degrees under, 1 from 12.
+float stars_out(const SkyBodies& bodies);
 
 // The sky's ambient light at this time, against the day's (0 to 1): the
 // sun's sky up to 10 degrees above the horizon and, under it, falling by

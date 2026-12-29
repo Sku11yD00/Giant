@@ -175,10 +175,17 @@ Lighting clock_lighting(const Lighting& lighting, const Clock& clock) {
 
 bool moon_leads(const SkyBodies& b) { return !(b.sun_elevation_degrees > k_moon_leads_below); }
 
+float stars_out(const SkyBodies& b) { return smooth(-4.0f, -12.0f, b.sun_elevation_degrees); }
+
 float star_brightness(const SkyBodies& b) {
     // Under a moon up, brighter: the sky it lights would hide them (the
     // moon's light is far brighter against the stars' than the real one's).
-    return smooth(-4.0f, -12.0f, b.sun_elevation_degrees) * (1.0f + 4.0f * b.moon_lit * moon_up(b.moon_elevation_degrees));
+    return stars_out(b) * (1.0f + 4.0f * b.moon_lit * moon_up(b.moon_elevation_degrees));
+}
+
+float aurora_share(const SkyBodies& b) {
+    const float moon = b.moon_lit * moon_up(b.moon_elevation_degrees);
+    return (1.0f + 1.5f * moon) / (1.0f + 4.0f * moon); // (star_brightness's: all of that is as plain as before)
 }
 
 float ambient_scale(const SkyBodies& b) {
