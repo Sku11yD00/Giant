@@ -6114,6 +6114,37 @@ GIANT_TEST("render: d3d12 the aurora: green curtains in the night sky, none at 0
     long moved = 0;
     for (usize i = 0; i < then.size() && i < later.size(); i += 4) moved += std::abs(then[i + 1] - later[i + 1]) > 24 ? 1 : 0;
     std::printf("aurora: %ld pixels changed over 900 s\n", moved);
+    // And it is alive from one second to the next, as a real one is: the rays stream along the
+    // curtains and brighten and fade, so two seconds on a good part of the lit sky is another
+    // (they swung about one place once, and over two seconds next to nothing changed). Over a
+    // fifth of a second it is still nearly the same picture (no flicker), across the clock's wrap
+    // (3584 s) as anywhere: no jump there.
+    const auto changed = [&](double from, double to, int by) {
+        frame.sky.time = from;
+        const std::vector<u8> a = draw(50.0f, 0.0f);
+        frame.sky.time = to;
+        const std::vector<u8> b = draw(50.0f, 0.0f);
+        long n = 0;
+        for (usize i = 0; i < a.size() && i < b.size(); i += 4) n += std::abs(a[i + 1] - b[i + 1]) > by ? 1 : 0;
+        return n;
+    };
+    const long lit_now = changed(100.0, 100.0, 12) + [&] {
+        frame.sky.aurora = 0.0f;
+        const std::vector<u8> bare = draw(50.0f, 0.0f);
+        frame.sky.aurora = 1.0f;
+        frame.sky.time = 100.0;
+        const std::vector<u8> with = draw(50.0f, 0.0f);
+        long n = 0;
+        for (usize i = 0; i < bare.size() && i < with.size(); i += 4) n += with[i + 1] - bare[i + 1] > 12 ? 1 : 0;
+        return n;
+    }();
+    const long in_two = changed(100.0, 102.0, 12);
+    const long in_fifth = changed(100.0, 100.2, 12);
+    const long over_wrap = changed(3583.9, 0.1, 12);
+    std::printf("aurora: of %ld lit pixels %ld changed in 2 s, %ld in 0.2 s, %ld in 0.2 s over the clock's wrap\n", lit_now, in_two, in_fifth, over_wrap);
+    GIANT_CHECK(lit_now > 200 && in_two * 8 > lit_now);
+    GIANT_CHECK(in_fifth * 4 < in_two && over_wrap * 4 < in_two + 40);
+    frame.sky.time = 1000.0;
     // Kept up an eighth a frame (src/aurora_map.h), it is the picture drawn whole at that time:
     // no seams between strips of different ages. (12 s in steps under the age that makes it whole:
     // rows never drawn would be 12 s old, some twenty times over the bound.)
