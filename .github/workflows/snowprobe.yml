@@ -38,7 +38,7 @@ jobs:
             git checkout -q engine/render/shaders; python ../snow_variant.py $v
             if ninja -C $d giant_render_tests > out.txt 2>&1; then
               exe=$(find $d -name giant_render_tests.exe | head -1)
-              "$exe" "d3d12 on a road rain" > run.txt 2>&1; echo "RESULT $v exit $?"
-              grep -a -E "road snow|tyre print|road rows|road rain|road hole|FAILED|tests," run.txt | sed "s/^/  $v: /"
-            else echo "RESULT $v BUILD FAILED"; grep -E "error" out.txt | head -5; fi
+              code=0; "$exe" "d3d12 on a road rain" > run.txt 2>&1 || code=$?; echo "RESULT $v exit $code"
+              grep -a -E "road snow|tyre print|road rows|road rain|road hole|FAILED|tests," run.txt | sed "s/^/  $v: /" || true
+            else echo "RESULT $v BUILD FAILED"; (grep -E "error" out.txt | head -5) || true; fi
           done
