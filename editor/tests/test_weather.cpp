@@ -172,9 +172,9 @@ GIANT_TEST("weather: the renderer's sky and light follow it, and stay flat witho
     l.sun_elevation_degrees = -10.0f;
     GIANT_CHECK(weather_sky(l, w, {}).sun_top.x == 0.0f);
     GIANT_CHECK(world::twilight_share(10.0f) == 1.0f && world::twilight_share(0.0f) == 1.0f && world::twilight_share(-90.0f) == 0.0f);
-    // Never a jump on the way down (the fade over its last two degrees is steeper than the rise).
+    // Never a jump on the way down.
     for (float e = 0.0f; e > -12.0f; e -= 0.05f) {
-        GIANT_CHECK(std::fabs(world::twilight_share(e) - world::twilight_share(e - 0.05f)) < 0.6f);
+        GIANT_CHECK(std::fabs(world::twilight_share(e) - world::twilight_share(e - 0.05f)) < 0.35f);
     }
     GIANT_CHECK(world::twilight_share(std::numeric_limits<float>::quiet_NaN()) == 0.0f);
 }

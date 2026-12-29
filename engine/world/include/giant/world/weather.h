@@ -71,7 +71,7 @@ float sun_share(float elevation_degrees);
 // own by 4 degrees down, an hour early. Raised so, it falls from the
 // horizon's to the night's over the 9 degrees the sky's light takes
 // (clock.h's k_dusk_ends) and less steeply than the real one, never
-// growing. Fading to none over the last 2 degrees to 10 under, where the
+// growing. Fading to none over the last 4 degrees to 10 under, where the
 // night's light takes over (clock.h's k_moon_leads_below).
 float twilight_share(float elevation_degrees);
 inline constexpr float k_twilight_ends = -10.0f; // degrees: none of it from here (clock.cpp holds the moon's hand-over to it)
