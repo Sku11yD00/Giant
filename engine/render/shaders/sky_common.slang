@@ -2915,6 +2915,60 @@ void falling_kind(Sky s, inout Falling f, float3 behind, float3 dir, float dista
     }
 }
 
+// Sand streaming through the air in a sandstorm, between the camera and what it sees `distance`
+// away along `dir`. Seen from inside, a real one is not an even brown fog: sheets and streamers
+// of thicker sand race past on the wind, the nearest fastest, things a few metres off dimming
+// and showing again as they pass. Four upright shells round the camera (3 to 47 m out), on each
+// a noise of streamers some 10 m long and 1.5 m deep lying along the wind, placed in the world
+// (the camera's place along and across the wind from the CPU, as blown snow's on the ground)
+// and sliding downwind in two layers that fade as they start again. A streamer is more of the
+// same dust: it takes what is behind it towards the dust's own colour there, and is a little
+// lighter or darker than the murk about it, so it shows against the dust itself too. None under
+// a roof. (Nothing is kept from frame to frame: it is all a function of the place and the time.)
+float3 sand_veils(Sky s, float3 color, float3 dir, float distance) {
+    const float wind = length(s.wind);
+    if (s.dust_blown <= 0.0 || wind <= 0.1 || s.fog_density <= 0.0) {
+        return color;
+    }
+    const float2 along = s.wind / wind;
+    const float flat = max(length(dir.xz), 0.3);
+    const float3 dust = fog_color(s, dir, 1.0);
+    const float height = fmod(s.cam_alt, 4096.0);
+    // (Their slide capped as the ground's streaks': past it they strobed.)
+    const float slide = min(wind, 30.0) * 0.7 * k_drift_cycle;
+    [unroll] for (int k = 3; k >= 0; --k) {
+        const float radius = 3.0 * pow(2.5, float(k));
+        const float t = radius / flat;
+        if (t >= distance) {
+            continue;
+        }
+        const float3 p = dir * t;
+        const float open = saturate(open_sky_for(s, p, float3(0.0, 1.0, 0.0), true) * 2.0 - 0.5);
+        if (open <= 0.0) {
+            continue;
+        }
+        const float2 q = s.drift_place + float2(dot(p.xz, along), dot(p.xz, float2(-along.y, along.x)));
+        // (Farther shells' streamers larger: each some tens of pixels deep, none a shimmer of specks.)
+        const float size = 1.0 + 0.5 * float(k);
+        const float rows = (height + p.y) * 0.7 / size;
+        float veil = 0.0;
+        [unroll] for (int layer = 0; layer < 2; ++layer) {
+            const float phase = frac(s.time / k_drift_cycle + 0.5 * float(layer));
+            const float weight = 1.0 - abs(2.0 * phase - 1.0);
+            const float x = q.x - slide * phase;
+            const uint seed = 131u + uint(layer) + 4u * uint(k);
+            const float n = weather_noise(float2(x * 0.1, rows + q.y * 0.3), 1.0, seed) * 0.65 +
+                            weather_noise(float2(x * 0.3, rows * 2.6 + q.y * 0.8), 1.0, seed + 2u) * 0.35;
+            veil += weight * smoothstep(0.42, 0.8, n);
+        }
+        // (As much as the fog before the shell lets through: far shells are in the murk already.)
+        const float seen = saturate(veil) * s.dust_blown * open * fog_plain(s, dir, t);
+        const float3 lit = dust * (0.82 + 0.36 * weather_unit(uint3(uint(k), 7u, 0x5A4Du)));
+        color = lerp(color, lit, seen * (0.16 + 0.05 * float(k)));
+    }
+    return color;
+}
+
 // Rain and snow falling between the camera and what it sees `distance`
 // away along `dir`: drops on cylinders round the camera (falling_kind),
 // lit by the sky, the sun's share and the lamps' left to the caller.
@@ -2928,6 +2982,8 @@ Falling falling_drops(Sky s, float3 color, float3 dir, float distance) {
     f.lamp = 0.0;
     f.at = float3(0.0, 0.0, 0.0);
     f.seen = 0.0;
+    f.color = sand_veils(s, f.color, dir, distance);
+    color = f.color;
     if ((s.weather_flags & 1u) == 0u) {
         return f;
     }
