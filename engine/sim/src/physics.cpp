@@ -2958,12 +2958,14 @@ struct PhysicsWorld::Impl {
         s.mRestitution = std::clamp(d.restitution, 0.0f, 1.0f);
         s.mAngularDamping = std::isfinite(d.angular_damping) ? std::clamp(d.angular_damping, 0.0f, 1.0f) : 0.05f;
         // Never faster than a body may go (a piece knocked off a chunk already spinning as it falls takes
-        // the chunk's spin and the blow's: over the most, Jolt asserts, and steps it down anyway), and
-        // never a number that is none.
+        // the chunk's spin and the blow's: over the most, Jolt asserts, and steps it down anyway). (A
+        // number that is none was refused above; one too large to square is brought down first.)
         const auto within = [](const Vec3& v, float most) {
-            const float l = length(v);
-            if (!std::isfinite(l)) return Vec3{};
-            return l > most ? v * (0.999f * most / l) : v;
+            const float large = std::max(std::fabs(v.x), std::max(std::fabs(v.y), std::fabs(v.z)));
+            if (!(large > most * 0.5f) || !std::isfinite(large)) return std::isfinite(large) ? v : Vec3{};
+            const Vec3 unit = v * (1.0f / large);
+            const float l = length(unit) * large;
+            return l > most ? unit * (0.999f * most / length(unit)) : v;
         };
         s.mLinearVelocity = to_jolt(within(d.linear_velocity, s.mMaxLinearVelocity));
         s.mAngularVelocity = to_jolt(within(d.angular_velocity, s.mMaxAngularVelocity));

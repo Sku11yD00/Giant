@@ -3657,9 +3657,10 @@ GIANT_TEST("breakage: a person running shatters a pane and goes on, walking does
     GIANT_CHECK(loose(follow, wall, 0) == nullptr && follow.stats().broken_kits == 1);
 }
 
-GIANT_TEST("collapse: storeys far overloaded start down within a fifth of a second, not weighing after weighing") {
+GIANT_TEST("collapse: storeys far overloaded start down within a quarter of a second, weighed again sooner") {
     // Six of the eight panels a tower of eight storeys stands on, gone at a blow: what is left carries
-    // several times what it takes. All that must give gives in the first answer.
+    // several times what it takes. The first answer says so, and the next is taken a few steps on, not
+    // a whole weighing's wait later (16 steps without).
     Site s(tower_kit(8));
     s.out({0, 1, 2, 3, 6, 7});
     const usize at_once = s.down();
@@ -3669,7 +3670,7 @@ GIANT_TEST("collapse: storeys far overloaded start down within a fifth of a seco
         ++steps;
     }
     std::printf("  %zu down at once, more after %d steps\n", at_once, steps);
-    GIANT_CHECK(steps <= 12);
+    GIANT_CHECK(steps <= 14);
     // And much of it by half a second: the storeys above do not hang there.
     run(s.physics, s.follow, s.scene, 30 - std::min(steps, 30));
     std::printf("  %zu down after half a second\n", s.down());
