@@ -170,6 +170,10 @@ GIANT_TEST("road bodies: what runs into a roadside prop is stopped by it, or kno
         const ai::CommandResult made = f.run("create_entity", {{"name", "crate"}, {"position", {pole.x, 40.0, pole.z}}, {"body", "dynamic"}, {"mass", mass}});
         GIANT_CHECK(made.ok);
         GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
+        // (It falls once the ground under it is solid, which workers ready: waited for by that, not by frames.)
+        const world::EntityId crate = made.value["id"].get<world::EntityId>();
+        for (int waited = 0; waited < 20000 && !f.physics.poses().contains(crate); ++waited) f.turn(1);
+        GIANT_CHECK(f.physics.poses().contains(crate));
         f.turn(240);
         GIANT_CHECK(f.broken(pole.id) == (mass > 1000.0));
         GIANT_CHECK(f.run("simulate", {{"on", false}}).ok);

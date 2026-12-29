@@ -318,9 +318,10 @@ float frame(ImVec2 mouse, bool down, Stage& s, Cards& cards, DetailsEdit& edit, 
 GIANT_TEST("character cards: shown for what has them, once each") {
     Stage s;
     if (s.arm == 0) return;
+    const usize others = s.state.details_cards.cards().size(); // (the scene's own: grime)
     add_character_cards(s.state);
     add_character_cards(s.state); // (a second time adds nothing)
-    GIANT_CHECK(s.state.details_cards.cards().size() == 4);
+    GIANT_CHECK(s.state.details_cards.cards().size() == others + 4);
     const auto shown = [&s](const char* title) { return s.state.details_cards.find(title)->shows(*s.state.scene.find(s.arm)); };
     GIANT_CHECK(!shown("Skin") && !shown("Eyes and hair cards") && shown("Face and body shapes") && shown("Jiggle and growth"));
     GIANT_CHECK(s.run("set_entity", {{"id", s.arm}, {"skin", Json::object()}}).ok);
