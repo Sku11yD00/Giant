@@ -230,6 +230,8 @@ target_link_libraries(giant_editor PRIVATE giant_editor_fonts giant::core giant:
 # shader grew (soft shadow edges).
 if(MSVC)
   target_link_options(giant_editor PRIVATE /STACK:8388608)
+  # scene_commands.cpp makes more sections than a plain object file holds (C1128).
+  target_compile_options(giant_editor PRIVATE /bigobj)
 endif()
 if(GIANT_DOTNET)
   add_dependencies(giant_editor giant_managed) # the C# API ships next to the editor
@@ -460,6 +462,9 @@ if(GIANT_BUILD_TESTS)
   target_include_directories(giant_editor_tests PRIVATE ${PROJECT_SOURCE_DIR}/engine/geometry/tests) # gltf_test_files.h
   giant_apply_warnings(giant_editor_tests)
   giant_apply_sanitizers(giant_editor_tests)
+  if(MSVC)
+    target_compile_options(giant_editor_tests PRIVATE /bigobj) # scene_commands.cpp, as in the editor
+  endif()
   # (Crowds step thousands of walkers for minutes: optimized under the sanitizers, whose checks stay.)
   if((GIANT_SANITIZE OR GIANT_SANITIZE_THREAD) AND NOT MSVC)
     set_source_files_properties(src/walker_state.cpp src/nav_state.cpp src/link_clips.cpp PROPERTIES COMPILE_OPTIONS "-O2")
