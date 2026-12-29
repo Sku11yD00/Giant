@@ -1093,7 +1093,8 @@ PhysicsState::Kick PhysicsState::kick(world::EntityId from, const DVec3& origin,
             told.out = out.normal;
             told.spread = std::clamp(0.2f * reach, 0.05f, 4.0f);
             told.size = std::clamp(reach, 0.1f, 8.0f);
-            told.impulse = impulse;
+            // (Dust and chips as of a foot's worth of wall, however heavy the leg behind it: what breaks tells of itself.)
+            told.impulse = std::min(impulse, k_most_kick_told);
             m_bodies.tell(told);
         }
         if (mass > 0.0f) {

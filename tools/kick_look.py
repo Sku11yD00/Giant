@@ -55,14 +55,19 @@ def main() -> int:
         editor.hover(30)
         shot(f"{case}_0_before")
         first = tool("kick", {"id": who, **args})
-        seen, done = set(), None
+        seen, done, stage, frames = [], None, None, 0
+        # (Each stage a few frames in: wound back, the foot on its way, the foot where it landed.)
+        after = {"winding": 14, "striking": 3, "recovering": 2}
         for _ in range(2000):
             editor.hover(1)
             now = tool("get_kicks")
             mine = [k for k in now["kicks"] if k["id"] == who]
-            if mine and mine[0]["stage"] not in seen and mine[0]["stage"] in ("winding", "striking", "recovering"):
-                seen.add(mine[0]["stage"])
-                shot(f"{case}_{len(seen)}_{mine[0]['stage']}")
+            if mine:
+                frames = frames + 1 if mine[0]["stage"] == stage else 0
+                stage = mine[0]["stage"]
+                if stage in after and stage not in seen and frames >= after[stage]:
+                    seen.append(stage)
+                    shot(f"{case}_{len(seen)}_{stage}")
             done = next((k for k in now["done"] if k["number"] == first["number"]), None)
             if done:
                 break
@@ -92,13 +97,13 @@ def main() -> int:
 
     def fronts():
         tool("create_kit", {"name": "front", "breakable": True, "pieces": [
-            {"shape": "cube", "position": [x - 1.5, 1.5, 0], "scale": [1, 3, 0.02], "surface": "glass"} for x in range(4)]})
+            {"shape": "cube", "position": [x - 1.5, 1.5, 0], "scale": [1, 3, 0.02], "surface": "glass", "glass": True} for x in range(4)]})
         tool("create_entity", {"kit": "front", "position": [0, 0, 0]})
         tool("create_entity", {"kit": "wall_brick", "position": [12, 0, 0]})
 
     scene(fronts)
-    kick("person_pane", figure(0.5, -1.2, 1), [-3.5, 1.5, -3.5], [0.5, 1.0, -0.3])
-    kick("person_brick", figure(12.5, -1.2, 1), [8.5, 1.5, -3.5], [12.5, 1.0, -0.3])
+    kick("person_pane", figure(0.5, -1.6, 1), [-3.5, 1.5, -3.5], [0.5, 1.0, -0.3])
+    kick("person_brick", figure(12.5, -1.6, 1), [8.5, 1.5, -3.5], [12.5, 1.0, -0.3])
     editor.close()
     return 0
 

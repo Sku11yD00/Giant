@@ -181,6 +181,7 @@ public:
         bool gave = false;                                           // something that stood gave way
         bool told = false;
     };
+    static constexpr float k_most_kick_told = 60000.0f; // N s: the most a kick's own dust and sound are sized by
     static constexpr float k_stops = 8.0f;    // times the weight behind a foot: heavier, a loose thing stops it
     static constexpr usize k_most_sent = 256; // loose things a kick sends off
     Kick kick(world::EntityId from, const DVec3& origin, const Vec3& way, float reach, float impulse, float speed, Kicked& kicked);
