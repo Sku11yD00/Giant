@@ -73,6 +73,7 @@ struct WalkerState::Underfoot final : nav::Ground {
     const nav::NavMap& map;
     double step;
     bool on_map;
+    bool over_lip = false; // its middle is past the last of its floor the map has, over lower ground (the floor's own edge is nearer than a sample's)
     const DVec3* level; // the middle of k_level metres each way with no drop in them, as the map has it (none: not known)
     Underfoot(const sim::PhysicsWorld& w_in, const nav::NavMap& m, double step_in, bool on, const DVec3* level_in)
         : world(w_in), map(m), step(step_in), on_map(on), level(level_in) {}
@@ -123,7 +124,14 @@ struct WalkerState::Underfoot final : nav::Ground {
             if (!under(to.x + (r < 2 ? by : 0.0), to.z + (r < 2 ? 0.0 : by), height)) return true;
         }
         bool water = false;
-        return on_map && nav::drops_away(map, from, to, &water) && (water || ledge(from, to));
+        if (over_lip) return ledge(from, to); // (the map sees none from the lower ground: by what is under it alone)
+        if (!on_map) return false;
+        if (nav::drops_away(map, from, to, &water)) return water || ledge(from, to);
+        // (A bank's face may take up the whole of the sample next the lip, and the map's drop lies a sample
+        // farther out than the real one: looked for that much farther, as the ledge itself is.)
+        if (!(way > 1e-6)) return false;
+        const DVec3 past{to.x + dx / way * nav::k_nav_spacing, to.y, to.z + dz / way * nav::k_nav_spacing};
+        return nav::drops_away(map, from, past, &water) && !water && ledge(from, to);
     }
     // Where the map says so, half a metre at a time: whether there is a ledge indeed, more than a step down, and
     // not the ground on the other side of a door's jamb, or a flight of stairs come down aslant.
@@ -657,7 +665,17 @@ WalkerState::Underfoot WalkerState::underfoot(Walker& w) const {
         w.level_look = m_looks;
         w.level = on_map && Underfoot::level_round(map, w.feet);
     }
-    return Underfoot(m_physics.world(), map, step * static_cast<double>(std::max(w.size, 1.0f)), on_map, on_map && w.level ? &w.level_at : nullptr);
+    Underfoot ground(m_physics.world(), map, step * static_cast<double>(std::max(w.size, 1.0f)), on_map, on_map && w.level ? &w.level_at : nullptr);
+    // Shoved to the very lip of a bank, its middle is over the sample of the ground below, and the map knows of
+    // no drop from there: it went over. Its own floor is the map's a sample away (a crate in a yard is not: one
+    // steps off that as before).
+    if (!on_map && !w.striding && here.built && static_cast<double>(here.height) < w.feet.y - (step + 0.36)) {
+        for (int k = 0; k < 4 && !ground.over_lip; ++k) {
+            const nav::NavMap::Sample by = map.at(w.feet.x + (k == 0 ? nav::k_nav_spacing : k == 1 ? -nav::k_nav_spacing : 0.0), w.feet.z + (k == 2 ? nav::k_nav_spacing : k == 3 ? -nav::k_nav_spacing : 0.0));
+            ground.over_lip = by.built && by.walkable && std::fabs(static_cast<double>(by.height) - w.feet.y) < step + 0.36;
+        }
+    }
+    return ground;
 }
 
 void WalkerState::before_step(const world::Scene& scene, double seconds) {
