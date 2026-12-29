@@ -1012,6 +1012,12 @@ void register_sound_commands(ai::CommandRegistry& registry, EditorState& state);
 void register_look_zone_commands(ai::CommandRegistry& registry, EditorState& state);
 // Building sets and placing their pieces by role (building_commands.cpp).
 void register_building_commands(ai::CommandRegistry& registry, EditorState& state);
+// A building piece's mesh file cut to break as what it is made of (brick in courses, glass in shards...),
+// as a kit's pieces: the file whole first, then its pieces, each solid by its own shape (a window's wall
+// round its hole, not across it), all standing as `fit` puts the file. None with why (a made mesh, a file
+// that cannot be cut): the file is then placed as one piece. Cuts are kept until MeshLibrary::forget_cuts.
+std::optional<std::vector<world::KitPiece>> cut_building_piece(MeshLibrary& meshes, const std::string& file, const world::Transform& fit,
+                                                               std::string& why);
 // set_weather_zone, remove_weather_zone, use_weather_zones, get_weather_zones (weather_zone_commands.cpp): places with a weather of their own.
 void register_weather_zone_commands(ai::CommandRegistry& registry, EditorState& state);
 // Whether the zones are there, or the scene's weather everywhere; and the weather they stand in (a loaded game's over the scene's, both).

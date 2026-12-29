@@ -1988,6 +1988,21 @@ std::optional<std::vector<world::KitPiece>> cut_kit_pieces(MeshLibrary& meshes, 
     return out;
 }
 
+// Pieces just cut from a file (each about its own middle, unturned), moved as the file is to stand: `fit`,
+// a place, a turn and a size (a building piece fitted to its role, a cut one scaled).
+void place_cut_pieces(std::vector<world::KitPiece>& pieces, const world::Transform& fit) {
+    if (fit == world::Transform{}) return;
+    for (world::KitPiece& p : pieces) {
+        const Vec3 at{static_cast<float>(p.transform.position.x), static_cast<float>(p.transform.position.y),
+                      static_cast<float>(p.transform.position.z)};
+        // (And sized as it is: a wall cut short to fill a gap is the file scaled along its own axes.)
+        const Vec3 turned = rotate(fit.rotation, Vec3{at.x * fit.scale.x, at.y * fit.scale.y, at.z * fit.scale.z});
+        p.transform.position = fit.position + DVec3{static_cast<double>(turned.x), static_cast<double>(turned.y), static_cast<double>(turned.z)};
+        p.transform.rotation = fit.rotation;
+        p.transform.scale = fit.scale;
+    }
+}
+
 // A kit just cut (or whose pieces were just made by `make`, given a seed over 0) in as many other ways as it is to
 // have, so placements side by side do not break alike: `make` gives the pieces of another, none where it cannot.
 void cut_other_ways(world::Kit& kit, const std::function<std::optional<std::vector<world::KitPiece>>(u32 seed)>& make) {
@@ -2074,6 +2089,8 @@ Recut recut_kits(MeshLibrary& meshes, std::vector<world::Kit>& kits,
             out.failed.push_back(kit.name + ": " + why);
             continue;
         }
+        // (A building piece's kit: its pieces stay fitted to their role, as the whole one was.)
+        if (!cube) place_cut_pieces(*pieces, kit.pieces.front().transform);
         const world::Kit was = kit;
         kit.pieces = std::move(*pieces);
         if (!was.other_cuts.empty()) cut_other_ways(kit, [&](u32 n) { return cut(another_way(*ask, n)); });
@@ -3169,6 +3186,33 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
 }
 
 } // namespace
+
+std::optional<std::vector<world::KitPiece>> cut_building_piece(MeshLibrary& meshes, const std::string& file, const world::Transform& fit,
+                                                               std::string& why) {
+    const MeshLibrary::Loaded whole = meshes.load(file);
+    if (whole.mesh == nullptr) {
+        why = whole.error;
+        return std::nullopt;
+    }
+    MeshLibrary::CutAsk ask;
+    ask.file = MeshLibrary::normalize(file);
+    ask.style = break_style_for(whole.mesh->material ? whole.mesh->material->surface : world::Surface::standard);
+    geometry::default_cut_counts(ask.style, whole.mesh->box_max - whole.mesh->box_min, ask.pieces, ask.under);
+    ask.under = 0; // (a wall's worth a piece: a building is hundreds of them)
+    ask.seed = 1;
+    Json problems = Json::array();
+    std::optional<std::vector<world::KitPiece>> pieces = cut_kit_pieces(meshes, ask, std::nullopt, false, problems, why);
+    if (!pieces) return std::nullopt;
+    // (A piece with no hull would fall through the world: the file is then placed uncut.)
+    for (const world::KitPiece& p : *pieces) {
+        if (!p.whole && p.hull.empty()) {
+            why = "a cut piece has no collision hull";
+            return std::nullopt;
+        }
+    }
+    place_cut_pieces(*pieces, fit);
+    return pieces;
+}
 
 void KitChange::apply(world::Scene& scene, bool forward) const {
     const std::optional<world::Kit>& to = forward ? after : before;
