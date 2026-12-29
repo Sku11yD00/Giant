@@ -245,6 +245,8 @@ Json animation_json(const EditorState& state, world::EntityId id) {
     out["poses"] = a->poses;
     out["pixels"] = a->pixels;               // its size on screen (pose sphere radius)
     out["pose_interval"] = a->interval;      // seconds between poses (0: every frame)
+    // Foot soles found in its file on import (footprints take their shape): 0 none, 2 both feet.
+    out["soles"] = a->skinned != nullptr ? a->skinned->soles.size() : usize{0};
     out["bounds"] = {{"center", Json::array({a->bounds.center.x, a->bounds.center.y, a->bounds.center.z})},
                      {"radius", a->bounds.radius}};
     // Its morph targets' weights as last worked out, and those held.

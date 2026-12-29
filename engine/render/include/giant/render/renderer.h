@@ -414,6 +414,8 @@ struct Material {
     // theirs by world position). The voxel world (GI's bounce, the far
     // field) still takes base_color: set it near the layers' average.
     bool terrain = false;
+    // The ground itself (terrain tiles, layered or not): what a print (Decal::press) is laid on.
+    bool ground = false;
     // Leaves, grass, cloth: seen from both sides (no back-face culling; the
     // back's normal is turned to the viewer). Each kind of material
     // in a frame (one- or two-sided, solid or cut out) is a visibility pass.
@@ -718,8 +720,17 @@ struct Decal {
     // Metres from the camera it is drawn to (0: any distance): it fades out over the last
     // quarter before that, so it never pops in or out, and past it costs nothing.
     float reach = 0.0f;
+    // A print pressed into the surface (an image decal with a height map: a footprint in snow,
+    // mud or sand): sunk by its height map as above, but the surface keeps its own look, its
+    // colour only multiplied by base_color (and darker deeper, as a hole's floor) and its
+    // roughness by `roughness`, its metal and glow as they are. It takes terrain surfaces alone
+    // (not a road's mesh, a rock, or a foot standing in it), and where presses overlap only the
+    // deepest tints. One whose height map is none or gone shows nothing. Its depth is kept to the
+    // millimetre (up to k_max_press_depth), a hole's to the centimetre.
+    bool press = false;
 };
 inline constexpr float k_max_decal_depth = 100.0f;
+inline constexpr float k_max_press_depth = 65.0f; // metres
 // How much of a decal shows at `distance` metres from the camera with that `reach` (1 to 0).
 inline float decal_fade(float reach, float distance) {
     if (!(reach > 0.0f)) return 1.0f;

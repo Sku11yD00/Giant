@@ -368,6 +368,8 @@ public:
     };
     // The animated entity, or null (frozen, or not animated at all).
     const Animated* find(world::EntityId id) const;
+    // Every animated entity, by id (footprints look for feet coming down near the camera).
+    const std::map<world::EntityId, std::unique_ptr<Animated>>& all() const { return m_animated; }
     // What draws each animated entity instead of its file's mesh (the
     // scene frame's skinned meshes); and which to draw again (taken by the frame).
     const std::unordered_map<world::EntityId, render::MeshId>& copies() const { return m_copies; }
