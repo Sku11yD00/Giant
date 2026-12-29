@@ -33,7 +33,7 @@ def view(name, eye, at, settle=6.0):
     print("expo:", name, "auto", json.dumps(f.get("exposure")), "max", s.get("exposure_max"), flush=True)
     t("capture_screenshot", {"max_width": 1920, "file_name": "expo_%s_auto" % name})
     t("set_render_settings", {"auto_exposure": False, "tone_mapper": "linear", "bloom": False})
-    for n in range(-2, 7):  # 2^(2n-2)... exposures 1/16 to 4096 in steps of two stops
+    for n in range(-2, 4):  # exposures 1/16 to 64 in steps of two stops (the editor allows at most 100)
         e = 2.0 ** (2 * n)
         t("set_lighting", {"exposure": e})
         wait(0.4)
