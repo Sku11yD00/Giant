@@ -1729,9 +1729,17 @@ float2 fog_dust(Sky s, float3 dir) {
 float bank_bulge(float3 dir, float lift, float scale, uint seed) {
     const float flat = max(length(dir.xz), 1e-4);
     const float2 level = dir.xz / flat;
-    const float up = (asin(clamp(dir.y, -1.0, 1.0)) * (26.0 / k_pi_sky) + 64.0) * scale + lift;
-    return lerp(weather_noise(float2(level.x * 6.5 * scale + 64.0, up), 1.0, seed),
-                weather_noise(float2(level.y * 6.5 * scale + 96.0, up), 1.0, seed + 1u), level.x * level.x);
+    const float high = asin(clamp(dir.y, -1.0, 1.0)) * (26.0 / k_pi_sky) + 64.0;
+    // (Each bent by a broader one: a plain lattice of cells showed on the wall as a quilt of
+    // squares, a PC look.)
+    const float2 bend = float2(weather_noise(float2(level.x * 3.1 + 32.0, high * 0.47), 1.0, seed + 5u),
+                               weather_noise(float2(level.y * 3.1 + 48.0, high * 0.47), 1.0, seed + 6u)) * 2.4;
+    const float up = high * scale + lift;
+    const float a = weather_noise(float2(level.x * 6.5 * scale + 64.0 + bend.x, up + bend.y), 1.0, seed) * 0.65 +
+                    weather_noise(float2(level.x * 14.3 * scale + 80.0 - bend.y, up * 2.2 + bend.x), 1.0, seed + 2u) * 0.35;
+    const float b = weather_noise(float2(level.y * 6.5 * scale + 96.0 + bend.y, up + bend.x), 1.0, seed + 1u) * 0.65 +
+                    weather_noise(float2(level.y * 14.3 * scale + 112.0 - bend.x, up * 2.2 + bend.y), 1.0, seed + 3u) * 0.35;
+    return lerp(a, b, level.x * level.x);
 }
 
 // The light of a fog bank seen from outside along `dir`: its sky's and its sun's. It is a cloud on
@@ -1756,9 +1764,9 @@ void bank_light(Sky s, float3 dir, float dust, out float3 sky, out float3 sun) {
         const float fine = bank_bulge(dir, 0.0, 3.0, 223u);
         const float fine_above = bank_bulge(dir, 0.22, 3.0, 223u);
         // (Falling off upward: this point is on a bulge's upper side, facing the sky.)
-        const float facing = saturate(0.5 + 2.2 * (broad - above) + 1.1 * (fine - fine_above));
+        const float facing = saturate(0.5 + 1.8 * (broad - above) + 0.8 * (fine - fine_above));
         const float foot = smoothstep(-0.02, 0.3, dir.y);
-        const float relief = lerp(1.0, (0.55 + 0.75 * facing) * (0.7 + 0.4 * foot), dust);
+        const float relief = lerp(1.0, (0.65 + 0.6 * facing) * (0.7 + 0.4 * foot), dust);
         sun *= relief;
         sky *= lerp(1.0, 0.75 + 0.35 * facing, dust);
     }
@@ -2997,7 +3005,9 @@ float3 sand_veils(Sky s, float3 color, float3 dir, float distance) {
             veil += weight * smoothstep(0.36, 0.72, n);
         }
         // (As much as the fog before the shell lets through: far shells are in the murk already.)
-        const float seen = saturate(veil) * s.dust_blown * open * fog_plain(s, dir, t);
+        // (And coming in over the two thirds of its distance behind it: where a shell cut the
+        // ground its edge was a ring drawn round the camera, a PC look.)
+        const float seen = saturate(veil) * s.dust_blown * open * fog_plain(s, dir, t) * saturate((distance - t) / (0.66 * t));
         const float3 lit = dust * (0.82 + 0.36 * weather_unit(uint3(uint(k), 7u, 0x5A4Du)));
         color = lerp(color, lit, seen * (0.34 + 0.08 * float(k)));
     }
