@@ -71,7 +71,7 @@ void player_start(EditorState& state, DetailsEdit& edit) {
 template <usize N>
 void put(char (&buffer)[N], std::string_view text) {
     const usize n = std::min(text.size(), N - 1);
-    std::memcpy(buffer, text.data(), n);
+    if (n > 0) std::memcpy(buffer, text.data(), n); // (an empty view may have no data at all)
     buffer[n] = '\0';
 }
 
