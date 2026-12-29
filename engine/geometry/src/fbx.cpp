@@ -444,18 +444,26 @@ private:
         }
         placement.turn = ufbx_matrix_for_normals(&placement.place);
         const bool mirrored = static_cast<double>(ufbx_matrix_determinant(&placement.place)) < 0.0;
-        // (Only the first uv set is read: said when a map of the mesh's is laid on another, the
-        // only loss. A set no map uses, as a lightmap's, changes nothing here.)
-        if (mesh.uv_sets.count > 1 && maps_on_other_uvs(mesh)) {
-            warn("a map laid on a second set of texture coordinates is drawn on the first (the only set read)");
+        // (A part's uvs are the set its material's colour map is laid on, with that map's tiling
+        // worked in: said when another map of the material's is laid on another set, or tiled
+        // another way, the only losses. A set no map uses, as a lightmap's, changes nothing here.)
+        if (maps_on_other_uvs(mesh)) {
+            warn("a map laid on another set of texture coordinates than its material's colour map, or tiled "
+                 "differently from it, is drawn as the colour map is (a mesh keeps one set)");
         }
 
         std::vector<Part> parts;
         std::vector<u32> corners(std::max<usize>(mesh.max_face_triangles, 1) * 3);
-        const bool has_uv = mesh.vertex_uv.exists;
         const auto build = [&](const ufbx_material* material, const u32* faces, usize face_count, usize all_faces) {
             Part part;
             part.material = material;
+            // The set its colour map is laid on, and that map's tiling: its texture's Scaling,
+            // Rotation and Translation, which Maya, 3ds Max and Blender write for a repeat, turn
+            // and offset of the uvs (uv times scale, turned, moved: ufbx's `texture_to_uv`).
+            const ufbx_texture* lead = material != nullptr ? lead_texture(*material) : nullptr;
+            const ufbx_vertex_vec2& part_uv = mesh.uv_sets.count > 0 ? mesh.uv_sets.data[uv_set_of(mesh, lead)].vertex_uv : mesh.vertex_uv;
+            const bool has_uv = part_uv.exists;
+            const bool tiled = lead != nullptr && lead->has_uv_transform;
             std::unordered_map<WeldKey, u32, WeldHash> welded;
             const usize count = faces != nullptr ? face_count : all_faces;
             for (usize f = 0; f < count; ++f) {
@@ -475,7 +483,11 @@ private:
                         key.values[1] = to_float(n.y);
                         key.values[2] = to_float(n.z);
                         if (has_uv) {
-                            const ufbx_vec2 uv = ufbx_get_vertex_vec2(&mesh.vertex_uv, ix);
+                            ufbx_vec2 uv = ufbx_get_vertex_vec2(&part_uv, ix);
+                            if (tiled) {
+                                const ufbx_vec3 moved = ufbx_transform_position(&lead->texture_to_uv, ufbx_vec3{uv.x, uv.y, 0.0});
+                                if (std::isfinite(static_cast<double>(moved.x)) && std::isfinite(static_cast<double>(moved.y))) uv = {moved.x, moved.y};
+                            }
                             key.values[3] = to_float(uv.x);
                             key.values[4] = 1.0f - to_float(uv.y); // (FBX's v runs up)
                         }
@@ -822,21 +834,39 @@ private:
         return true;
     }
 
-    // A map of one of the mesh's materials laid on one of its uv sets but the first (by the
-    // texture's named set; one naming none, or a set the mesh lacks, is on the first).
+    // The mesh's uv set a texture is laid on (by the texture's named set; one naming none, or a
+    // set the mesh lacks, is on the first).
+    static usize uv_set_of(const ufbx_mesh& mesh, const ufbx_texture* texture) {
+        if (texture == nullptr || texture->uv_set.length == 0) return 0;
+        const std::string_view named(texture->uv_set.data, texture->uv_set.length);
+        for (usize u = 1; u < mesh.uv_sets.count; ++u) {
+            if (named == std::string_view(mesh.uv_sets.data[u].name.data, mesh.uv_sets.data[u].name.length)) return u;
+        }
+        return 0;
+    }
+
+    // The map a material's uvs go by: its colour map, else its first.
+    static const ufbx_texture* lead_texture(const ufbx_material& material) {
+        const ufbx_texture* colour = material.pbr.base_color.texture != nullptr ? material.pbr.base_color.texture : material.fbx.diffuse_color.texture;
+        if (colour == nullptr && material.textures.count > 0) colour = material.textures.data[0].texture;
+        return file_texture(colour);
+    }
+
+    // A map of one of the mesh's materials laid on another uv set than the material's colour map
+    // (lead_texture), or tiled another way.
     static bool maps_on_other_uvs(const ufbx_mesh& mesh) {
-        const std::string_view first(mesh.uv_sets.data[0].name.data, mesh.uv_sets.data[0].name.length);
         for (usize m = 0; m < mesh.materials.count; ++m) {
             const ufbx_material* material = mesh.materials.data[m];
             if (material == nullptr) continue;
+            const ufbx_texture* lead = lead_texture(*material);
+            if (lead == nullptr) continue;
+            const usize set = uv_set_of(mesh, lead);
             for (usize t = 0; t < material->textures.count; ++t) {
                 const ufbx_texture* texture = file_texture(material->textures.data[t].texture);
-                if (texture == nullptr || texture->uv_set.length == 0) continue;
-                const std::string_view named(texture->uv_set.data, texture->uv_set.length);
-                if (named == first) continue;
-                for (usize u = 1; u < mesh.uv_sets.count; ++u) {
-                    if (named == std::string_view(mesh.uv_sets.data[u].name.data, mesh.uv_sets.data[u].name.length)) return true;
-                }
+                if (texture == nullptr || texture == lead) continue;
+                if (uv_set_of(mesh, texture) != set) return true;
+                if (texture->has_uv_transform != lead->has_uv_transform) return true;
+                if (lead->has_uv_transform && std::memcmp(&texture->uv_to_texture, &lead->uv_to_texture, sizeof(ufbx_matrix)) != 0) return true;
             }
         }
         return false;

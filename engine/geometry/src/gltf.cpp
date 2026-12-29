@@ -26,6 +26,53 @@ namespace giant::geometry {
 
 namespace {
 
+// Which texture coordinates a material's maps go by: the set (TEXCOORD_n) and KHR_texture_transform's
+// tiling (offset, turn and scale) of its colour map (else of its first map). The mesh keeps one
+// set of uvs, so a part's are read from that set with the tiling worked into them: a map on that
+// set with that tiling (as nearly every file's are, all of them) is drawn just as the file says.
+struct UvUse {
+    cgltf_int set = 0;
+    float offset[2] = {0.0f, 0.0f};
+    float rotation = 0.0f;
+    float scale[2] = {1.0f, 1.0f};
+    bool operator==(const UvUse&) const = default;
+    bool plain() const { return *this == UvUse{}; }
+};
+
+UvUse uv_use(const cgltf_texture_view& view) {
+    UvUse use;
+    use.set = view.texcoord;
+    if (view.has_transform) {
+        const cgltf_texture_transform& t = view.transform;
+        if (t.has_texcoord) use.set = t.texcoord;
+        const bool sane = std::isfinite(t.offset[0]) && std::isfinite(t.offset[1]) && std::isfinite(t.rotation) &&
+                          std::isfinite(t.scale[0]) && std::isfinite(t.scale[1]);
+        if (sane) {
+            use.offset[0] = t.offset[0], use.offset[1] = t.offset[1];
+            use.rotation = t.rotation;
+            use.scale[0] = t.scale[0], use.scale[1] = t.scale[1];
+        }
+    }
+    if (use.set < 0) use.set = 0;
+    return use;
+}
+
+UvUse uv_use(const cgltf_material& m) {
+    const cgltf_texture_view* views[] = {
+        m.has_pbr_metallic_roughness ? &m.pbr_metallic_roughness.base_color_texture : nullptr,
+        m.has_pbr_specular_glossiness && !m.has_pbr_metallic_roughness ? &m.pbr_specular_glossiness.diffuse_texture : nullptr,
+        &m.normal_texture,
+        m.has_pbr_metallic_roughness ? &m.pbr_metallic_roughness.metallic_roughness_texture : nullptr,
+        &m.occlusion_texture,
+        &m.emissive_texture,
+        m.has_diffuse_transmission ? &m.diffuse_transmission.diffuse_transmission_color_texture : nullptr,
+    };
+    for (const cgltf_texture_view* view : views) {
+        if (view != nullptr && view->texture != nullptr) return uv_use(*view);
+    }
+    return {};
+}
+
 struct FileContext {
     bool allow_files = false;      // false for memory imports: no external buffers
     std::filesystem::path folder;  // external buffers must be inside it
@@ -729,12 +776,22 @@ private:
         }
         // Texture coordinates (floats, or normalised integers), and tangents
         // (used only with the file's normals, as glTF asks).
-        const cgltf_accessor* uvs = cgltf_find_accessor(&prim, cgltf_attribute_type_texcoord, 0);
+        // (The set and tiling its material's maps go by: uv_use.)
+        const UvUse use = prim.material != nullptr ? uv_use(*prim.material) : UvUse{};
+        const cgltf_accessor* uvs = cgltf_find_accessor(&prim, cgltf_attribute_type_texcoord, use.set);
+        if (uvs == nullptr && use.set != 0) {
+            uvs = cgltf_find_accessor(&prim, cgltf_attribute_type_texcoord, 0);
+            warn_once(m_warned_uv_set, "a material's maps go by a set of texture coordinates its mesh does not have: "
+                                       "its first set was used");
+        }
         if (uvs != nullptr && (uvs->type != cgltf_type_vec2 || uvs->count != vertex_count)) {
             uvs = nullptr;
             warn_once(m_warned_uvs, "unusable texture coordinates were left at 0");
         }
-        const cgltf_accessor* tangents = cgltf_find_accessor(&prim, cgltf_attribute_type_tangent, 0);
+        // (The file's tangents run along TEXCOORD_0 as it stands: with another set, a turn or a
+        // flip they are made from the uvs instead.)
+        const bool own_tangents = use.set == 0 && use.rotation == 0.0f && use.scale[0] > 0.0f && use.scale[1] > 0.0f;
+        const cgltf_accessor* tangents = own_tangents ? cgltf_find_accessor(&prim, cgltf_attribute_type_tangent, 0) : nullptr;
         if (tangents != nullptr && (normals == nullptr || tangents->type != cgltf_type_vec4 ||
                                     tangents->count != vertex_count)) {
             if (normals != nullptr) warn_once(m_warned_tangents, "unusable tangents were made from the uvs");
@@ -778,9 +835,17 @@ private:
             return false;
         }
         if (uv != nullptr) m_result.has_uvs = true;
-        const auto uv_of = [uv](u32 i) {
+        // KHR_texture_transform: scaled, turned, then moved.
+        const float uv_cos = std::cos(use.rotation), uv_sin = std::sin(use.rotation);
+        const bool uv_plain = use.plain() || (use.set != 0 && UvUse{use.set} == use);
+        const auto uv_of = [uv, use, uv_cos, uv_sin, uv_plain](u32 i) {
             if (uv == nullptr) return TexCoord{};
-            const float u = (*uv)[usize{i} * 2], v = (*uv)[usize{i} * 2 + 1];
+            float u = (*uv)[usize{i} * 2], v = (*uv)[usize{i} * 2 + 1];
+            if (!uv_plain) {
+                const float su = u * use.scale[0], sv = v * use.scale[1];
+                u = uv_cos * su + uv_sin * sv + use.offset[0];
+                v = -uv_sin * su + uv_cos * sv + use.offset[1];
+            }
             return std::isfinite(u) && std::isfinite(v) ? TexCoord{u, v} : TexCoord{};
         };
         std::vector<u32> indices(index_count);
@@ -1050,6 +1115,7 @@ private:
     bool m_warned_positions = false;
     bool m_warned_normals = false;
     bool m_warned_uvs = false;
+    bool m_warned_uv_set = false;
     bool m_warned_tangents = false;
     u64 m_vertices_read = 0; // over the whole file
     std::unordered_map<const cgltf_accessor*, std::vector<Vec3>> m_unpacked; // this node's
@@ -1629,8 +1695,8 @@ bool base64_size(std::string_view text, cgltf_size& size) {
 // The image a texture view shows: inside the file (a buffer view or a data
 // URI: its index) or a file beside it (its URI, decoded, relative to the
 // glTF's folder; never outside it, never a scheme or a backslash). Empty
-// (with a warning) if it cannot be had. Maps on another uv set are left out
-// (only TEXCOORD_0 is read); extensions' images (WebP, KTX2) are not read.
+// (with a warning) if it cannot be had. A map on another uv set than its material's colour
+// map is left out (uv_use); KTX2 images are not read.
 // The image itself first.
 ImportedImage read_image(const cgltf_data& data, const cgltf_image* image, std::vector<std::string>& warnings) {
     ImportedImage out;
@@ -1659,21 +1725,29 @@ ImportedImage read_image(const cgltf_data& data, const cgltf_image* image, std::
     return out;
 }
 
-ImportedImage read_image(const cgltf_data& data, const cgltf_texture_view& view, std::vector<std::string>& warnings) {
+// `own`: the set and tiling its material's maps go by (uv_use), which the mesh's uvs hold.
+ImportedImage read_image(const cgltf_data& data, const cgltf_texture_view& view, const UvUse& own,
+                         std::vector<std::string>& warnings) {
     const auto warn = [&warnings](const std::string& text) {
         if (std::find(warnings.begin(), warnings.end(), text) == warnings.end()) warnings.push_back(text);
     };
     if (view.texture == nullptr) return {};
-    if (view.texcoord != 0) {
-        warn("maps on texture coordinates other than TEXCOORD_0 were left out");
+    if (const UvUse use = uv_use(view); use.set != own.set) {
+        warn("a map on another set of texture coordinates than its material's colour map was left out "
+             "(a mesh keeps one set): bake it onto the colour map's set");
+        return {};
+    } else if (use != own) {
+        warn("a map tiled differently from its material's colour map (KHR_texture_transform) is drawn with the "
+             "colour map's tiling");
+    }
+    // Its PNG or JPEG where it has one, else its WebP (EXT_texture_webp).
+    const cgltf_image* image = view.texture->image;
+    if (image == nullptr && view.texture->has_webp) image = view.texture->webp_image;
+    if (image == nullptr) {
+        warn("a texture without a PNG, JPEG or WebP image (KTX2) was left out");
         return {};
     }
-    if (view.has_transform) warn("texture transforms (KHR_texture_transform) are ignored");
-    if (view.texture->image == nullptr) {
-        warn("a texture without a PNG or JPEG image (WebP, KTX2) was left out");
-        return {};
-    }
-    return read_image(data, view.texture->image, warnings);
+    return read_image(data, image, warnings);
 }
 
 // What follows `"key":` among the top keys of a material's extras (a JSON object; keys inside its
@@ -1706,6 +1780,7 @@ std::string_view extras_value(std::string_view extras, std::string_view key) {
 
 ImportedMaterial read_material(const cgltf_data& data, const cgltf_material& m, std::vector<std::string>& warnings) {
     ImportedMaterial out;
+    const UvUse uvs = uv_use(m);
     out.name = m.name != nullptr ? m.name : "";
     const auto unit = [](float v, float otherwise) { return std::isfinite(v) ? std::clamp(v, 0.0f, 1.0f) : otherwise; };
     if (m.has_pbr_metallic_roughness) {
@@ -1716,8 +1791,8 @@ ImportedMaterial read_material(const cgltf_data& data, const cgltf_material& m, 
         out.roughness = unit(pbr.roughness_factor, 1);
         out.metallic = unit(pbr.metallic_factor, 1);
         out.says_metallic = true;
-        out.base_color_image = read_image(data, pbr.base_color_texture, warnings);
-        out.roughness_metal_image = read_image(data, pbr.metallic_roughness_texture, warnings);
+        out.base_color_image = read_image(data, pbr.base_color_texture, uvs, warnings);
+        out.roughness_metal_image = read_image(data, pbr.metallic_roughness_texture, uvs, warnings);
         out.names_roughness_metal = pbr.metallic_roughness_texture.texture != nullptr;
     } else if (m.has_pbr_specular_glossiness) {
         // As a non-metal: its diffuse colour and map, roughness from glossiness.
@@ -1726,7 +1801,7 @@ ImportedMaterial read_material(const cgltf_data& data, const cgltf_material& m, 
         out.alpha = unit(sg.diffuse_factor[3], 1);
         out.metallic = 0.0f;
         out.roughness = 1.0f - unit(sg.glossiness_factor, 0);
-        out.base_color_image = read_image(data, sg.diffuse_texture, warnings);
+        out.base_color_image = read_image(data, sg.diffuse_texture, uvs, warnings);
         warnings.emplace_back("specular-glossiness materials are read as non-metals (diffuse colour and map, "
                               "roughness from glossiness); re-export as metallic-roughness for metals");
     }
@@ -1735,10 +1810,10 @@ ImportedMaterial read_material(const cgltf_data& data, const cgltf_material& m, 
                                : 1.0f;
     out.emissive = {unit(m.emissive_factor[0], 0) * strength, unit(m.emissive_factor[1], 0) * strength,
                     unit(m.emissive_factor[2], 0) * strength};
-    out.normal_image = read_image(data, m.normal_texture, warnings);
-    out.occlusion_image = read_image(data, m.occlusion_texture, warnings);
+    out.normal_image = read_image(data, m.normal_texture, uvs, warnings);
+    out.occlusion_image = read_image(data, m.occlusion_texture, uvs, warnings);
     out.names_emissive = m.emissive_texture.texture != nullptr;
-    out.emissive_image = read_image(data, m.emissive_texture, warnings);
+    out.emissive_image = read_image(data, m.emissive_texture, uvs, warnings);
     out.cut_out = m.alpha_mode != cgltf_alpha_mode_opaque;
     out.blended = m.alpha_mode == cgltf_alpha_mode_blend;
     out.alpha_cutoff = m.alpha_mode == cgltf_alpha_mode_mask ? unit(m.alpha_cutoff, 0.5f) : 0.5f;
@@ -1750,7 +1825,7 @@ ImportedMaterial read_material(const cgltf_data& data, const cgltf_material& m, 
         out.through_color = {amount * unit(t.diffuse_transmission_color_factor[0], 1.0f),
                              amount * unit(t.diffuse_transmission_color_factor[1], 1.0f),
                              amount * unit(t.diffuse_transmission_color_factor[2], 1.0f)};
-        out.through_image = read_image(data, t.diffuse_transmission_color_texture, warnings);
+        out.through_image = read_image(data, t.diffuse_transmission_color_texture, uvs, warnings);
         if (t.diffuse_transmission_texture.texture != nullptr) {
             warnings.push_back("\"" + out.name + "\"'s diffuse transmission strength map is not drawn (its factor and "
                                "colour map are): fold it into the colour map for its look");

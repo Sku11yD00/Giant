@@ -2043,6 +2043,13 @@ GIANT_TEST("textures: a character file's hair comes in as hair cards: a cut-out 
     GIANT_CHECK(drawn_part(*shell_mesh) == nullptr);
 }
 
+namespace {
+// two_material_quad with "paint" naming no map.
+std::vector<u8> mapless_paint_quad(const std::string& normal, const std::string& png) {
+    return geometry::testing::two_material_quad(normal, png, R"({"name":"paint","pbrMetallicRoughness":{"metallicFactor":0}})");
+}
+} // namespace
+
 GIANT_TEST("textures: a glTF's own look comes with it, its images named inside it and cooked from there") {
     const std::filesystem::path dir = fresh_dir("giant_gltf_look");
     std::filesystem::create_directories(dir / "maps");
@@ -2050,7 +2057,7 @@ GIANT_TEST("textures: a glTF's own look comes with it, its images named inside i
     // A real PNG inside the file.
     std::vector<u8> rgba(16 * 16 * 4, 200);
     const std::string png = encode_png_rgba(16, 16, rgba);
-    const std::vector<u8> glb = geometry::testing::two_material_quad("maps/rust%20normal.png", png);
+    const std::vector<u8> glb = mapless_paint_quad("maps/rust%20normal.png", png);
     std::ofstream(dir / "quad.glb", std::ios::binary)
         .write(reinterpret_cast<const char*>(glb.data()), static_cast<std::streamsize>(glb.size()));
     const std::string quad = (dir / "quad.glb").generic_string();
@@ -2086,6 +2093,23 @@ GIANT_TEST("textures: a glTF's own look comes with it, its images named inside i
         const MeshLibrary::Mesh* mesh = meshes.find(quad);
         GIANT_CHECK(mesh != nullptr && mesh->parts.size() == 2 && mesh->parts[1].material &&
                     mesh->parts[1].material->metallic == 0.0f && mesh->parts[1].material->maps.empty());
+        // A metal map it names but whose image is lost (a texture with no image) leaves it no metal.
+        {
+            const std::vector<u8> named = geometry::testing::two_material_quad("maps/rust%20normal.png", png);
+            std::string text(named.begin(), named.end());
+            const std::string map = R"("metallicRoughnessTexture":{"index":0,"texCoord":1})", texture = R"({"source":2}])";
+            const usize at_map = text.find(map), at_texture = text.find(texture);
+            GIANT_CHECK(at_map != std::string::npos && at_texture != std::string::npos);
+            if (at_map != std::string::npos && at_texture != std::string::npos) {
+                text.replace(at_map, map.size(), R"("metallicRoughnessTexture":{"index":2,"texCoord":1})");
+                text.replace(at_texture, texture.size(), R"({"sourcX":2}])");
+                std::ofstream(dir / "lost.glb", std::ios::binary).write(text.data(), static_cast<std::streamsize>(text.size()));
+                MeshLibrary other{nullptr};
+                const MeshLibrary::Mesh* lost = other.load((dir / "lost.glb").generic_string()).mesh;
+                GIANT_CHECK(lost != nullptr && lost->parts.size() == 2 && lost->parts[1].material &&
+                            lost->parts[1].material->metallic == 0.0f && lost->parts[1].material->maps.empty());
+            }
+        }
         // Scattered in parts too, rust the item's own look: with its maps, though under three quarters is rust.
         GIANT_CHECK(mesh != nullptr && mesh->scattered_parts == 2 && mesh->whole_material && !mesh->whole_material->maps.empty() &&
                     std::fabs(mesh->whole_material->roughness - 0.3f) < 1e-6f);
@@ -2175,7 +2199,7 @@ GIANT_TEST("mesh parts: waiting for textures asks for every part's maps; a scatt
     const std::filesystem::path dir = fresh_dir("giant_parts_maps");
     std::vector<u8> rgba(16 * 16 * 4, 200);
     const std::string png = encode_png_rgba(16, 16, rgba);
-    const std::vector<u8> glb = geometry::testing::two_material_quad("n.png", png);
+    const std::vector<u8> glb = mapless_paint_quad("n.png", png);
     std::ofstream(dir / "quad.glb", std::ios::binary)
         .write(reinterpret_cast<const char*>(glb.data()), static_cast<std::streamsize>(glb.size()));
     const std::string quad = (dir / "quad.glb").generic_string(); // "rust" (with maps) first, "paint" second
@@ -2195,7 +2219,8 @@ GIANT_TEST("mesh parts: waiting for textures asks for every part's maps; a scatt
     }
     {
         // "paint" given its metal map on the first uvs: its part keeps it, scattered too (in parts).
-        std::string text(glb.begin(), glb.end());
+        const std::vector<u8> mapped = geometry::testing::two_material_quad("n.png", png);
+        std::string text(mapped.begin(), mapped.end());
         const std::string a = R"("indices":2,"material":0})";
         const std::string b = R"("indices":3,"material":1})";
         const std::string uv = R"("texCoord":1)";

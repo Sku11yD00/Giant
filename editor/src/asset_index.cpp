@@ -137,7 +137,7 @@ AssetTypes default_asset_types() {
     assembly.about = "A tree or plant made of parts (exported from Unreal): double-click to place it ahead of the camera.";
     types.add(std::move(model));
     types.add(std::move(assembly));
-    AssetType texture{"texture", "Texture", "IMG", {".png", ".jpg", ".jpeg", ".tga", ".bmp", ".dds"}, 0xff4fae5b,
+    AssetType texture{"texture", "Texture", "IMG", {".png", ".jpg", ".jpeg", ".tga", ".bmp", ".webp", ".dds"}, 0xff4fae5b,
                       "An image a material can use as a map: drag it onto a thing to paint it.", "", "", "", nullptr, nullptr, false};
     // Dropped on a thing: its map of the kind the file's name says (a colour map shows as painted).
     texture.drop = [](const std::string& path, const AssetDrop& drop) {
