@@ -111,6 +111,12 @@ struct ImportedMaterial {
     bool through_tinted = false;
     Vec3 through_color{1.0f, 1.0f, 1.0f};
     ImportedImage through_image;
+    // Light through it (KHR_materials_transmission's factor, 0 to 1: glass at 1, as Blender writes
+    // its glass and Principled BSDF's transmission), and whether it is a solid of glass with a
+    // thickness (KHR_materials_volume's thickness factor, in the mesh's own units: a bottle, a lens)
+    // rather than a thin sheet (a window pane, 0).
+    float transmission = 0.0f;
+    float thickness = 0.0f;
     float roughness = 1.0f;
     float metallic = 1.0f;
     bool says_metallic = false; // the file gives it a look at all (none: metallic is only glTF's default)

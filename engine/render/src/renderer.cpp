@@ -318,11 +318,21 @@ gpu::MaterialWind wind_of(const Material& m) { return {wind_value(m.sway), wind_
 constexpr u32 k_grime_own_look = gpu::k_material_terrain | gpu::k_material_skin | gpu::k_material_eye |
                                  gpu::k_material_hair_cards | gpu::k_material_glass;
 
+// Glass's wear as gpu::MaterialGrime::glass_wear keeps it: 8 bits each, smudges lowest.
+u32 glass_wear_bits(const Material& m) {
+    const auto byte = [](float v) { return std::isfinite(v) ? static_cast<u32>(std::clamp(v, 0.0f, 1.0f) * 255.0f + 0.5f) : 0u; };
+    return byte(m.glass_smudges) | byte(m.glass_prints) << 8u | byte(m.glass_dust) << 16u | byte(m.glass_spots) << 24u;
+}
+
 // What a material lays over its colour (gpu::MaterialGrime): none on what shades by its own look
-// (the ground, skin, an eye, hair cards, glass), nor anything not a number.
+// (the ground, skin, an eye, hair cards), nor anything not a number; glass its own wear alone.
 // (`flags`: its gpu::Material's, which say what it is drawn as this frame.)
 gpu::MaterialGrime grime_of(const Material& m, u32 flags) {
     gpu::MaterialGrime g{};
+    if ((flags & gpu::k_material_glass) != 0u) { // (drawn as glass: its own wear alone)
+        g.glass_wear = glass_wear_bits(m);
+        return g;
+    }
     if ((flags & k_grime_own_look) != 0u) return g;
     g.copy_tone = std::isfinite(m.copy_tone) ? std::clamp(m.copy_tone, 0.0f, 1.0f) : 0.0f;
     g.noise = std::isfinite(m.grime_noise) ? std::clamp(m.grime_noise, 0.0f, 1.0f) : 0.0f;
@@ -6730,7 +6740,8 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
             data.grime_seam = true;
         }
         m_gpu_grime.push_back(grime_of(frame.materials[i], m_gpu_materials[i].flags));
-        any_grime = any_grime || m_gpu_grime.back().copy_tone > 0.0f || m_gpu_grime.back().noise > 0.0f || m_gpu_grime.back().ground > 0.0f;
+        any_grime = any_grime || m_gpu_grime.back().copy_tone > 0.0f || m_gpu_grime.back().noise > 0.0f ||
+                    m_gpu_grime.back().ground > 0.0f || m_gpu_grime.back().glass_wear != 0u;
         data.grime_ground = data.grime_ground || m_gpu_grime.back().ground > 0.0f;
     }
     m_gpu_grime.push_back(gpu::MaterialGrime{});
@@ -7232,7 +7243,9 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     // The weather's cover map reads the voxel world too.
     const bool weather_cover = frame.sky.on && settings.weather_cover && settings.voxel_world &&
                                (frame.sky.rain > 0.0f || frame.sky.snow > 0.0f || frame.sky.wetness > 0.0f ||
-                                frame.sky.snow_cover > 0.0f || frame.sky.dust_blown > 0.0f || frame.sky.zone_count > 0u || haze_sheltered(frame));
+                                frame.sky.snow_cover > 0.0f || frame.sky.dust_blown > 0.0f || frame.sky.zone_count > 0u || haze_sheltered(frame) ||
+                                (settings.grime && settings.wet_surfaces &&
+                                 (frame.sky.rinsed > 0.0f || frame.sky.spotted > 0.0f || frame.sky.frost > 0.0f)));
     if (far_field || m_gi_on || settings.debug_view == DebugView::voxels || weather_cover) {
         m_voxel_levels.resize(m_voxels->levels());
         m_voxels->write_levels(m_voxel_levels.data(), frame.view.position);
@@ -7706,6 +7719,13 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         extras.grime_place[0] = wrap(frame.view.position.x);
         extras.grime_place[1] = wrap(frame.view.position.y);
         extras.grime_place[2] = wrap(frame.view.position.z);
+        // What the weather did to what stands in the open, one value for the view (glass's wear reads it).
+        if (frame.sky.on && settings.wet_surfaces) { // (renderer.cpp's cover map counts them on the same terms)
+            const auto byte = [](float v) {
+                return static_cast<u32>(std::lround((std::isfinite(v) ? std::clamp(v, 0.0f, 1.0f) : 0.0f) * 255.0f));
+            };
+            extras.grime_weather = byte(frame.sky.rinsed) | byte(frame.sky.spotted) << 8u | byte(frame.sky.frost) << 16u;
+        }
     }
     if (settings.grime && data.grime_ground && m_foliage_heights->tiles() > 0) {
         if (!m_bed_asked) take_ground_heights(cmd); // (nothing culled on the GPU this frame: no foliage pass)
@@ -10659,7 +10679,9 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
             if (cover_bodies.data != nullptr) p.cover_bodies = static_cast<u32>(m_cover_bodies.size());
         }
     }
-    const bool cover = settings.weather_cover && (falling || surfaces) && (voxels || p.cover_bodies != 0);
+    // (and for what the weather did to what stands in the open: glass's wear asks how open it stands)
+    const bool weathered = settings.grime && settings.wet_surfaces && (sky.rinsed > 0.0f || sky.spotted > 0.0f || sky.frost > 0.0f);
+    const bool cover = settings.weather_cover && (falling || surfaces || weathered) && (voxels || p.cover_bodies != 0);
     p.weather_flags = (falling ? 1u : 0u) | (surfaces ? 2u : 0u) | (cover ? 4u : 0u);
     p.cover = m_device.read_descriptor(m_cover);
     p.cover_falling = m_device.read_descriptor(p.cover_bodies != 0 ? m_cover_falling : m_cover);

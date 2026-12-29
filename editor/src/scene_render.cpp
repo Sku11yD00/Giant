@@ -17,6 +17,15 @@
 
 namespace giant::editor {
 
+bool glass_cut_edge(const world::Material& look, std::string_view part, world::Material& edge) {
+    if (!look.glass || !part.starts_with("Inside")) return false;
+    edge = look;
+    edge.base_color = {look.base_color.x * 0.5f, look.base_color.y * 0.82f, look.base_color.z * 0.66f};
+    edge.roughness = std::max(look.roughness, 0.45f);
+    edge.refraction = 0.0f;
+    return true;
+}
+
 namespace {
 
 // SceneFrame::skin_key's words a look: MaterialKey bits 19 to 27, 52 to 55, then its gloss's,
@@ -30,9 +39,10 @@ constexpr usize k_eye_more_words = 21;
 constexpr usize k_eye_key_words = 12 + k_eye_more_words;
 // Skin's transmission map's ref (then the grime's words, k_grime_word).
 constexpr usize k_skin_through_word = k_eye_more_word + k_eye_more_words;
-// The material's grime (world::Grime: its copy tone, noise and its size, dirt from the ground and its height, its seam), from here to the key's end.
+// The material's grime (world::Grime: its copy tone, noise and its size, dirt from the ground and its height, its seam,
+// glass's smudges, prints, dust and spots), from here to the key's end.
 constexpr usize k_grime_word = k_skin_through_word + 1;
-constexpr usize k_grime_words = 6;
+constexpr usize k_grime_words = 10;
 // Its glow and light-through maps' refs, 1 if it has a through_color, and that colour, to the key's end.
 constexpr usize k_glow_word = k_grime_word + k_grime_words;
 constexpr usize k_glow_words = 6;
@@ -192,13 +202,19 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
     // (Every part of a mesh drawn in parts takes the entity's grime, as it takes its wind: `bends`
     // is the entity's material there. Parts shaded by looks of their own, skin, eyes, hair cards and
     // glass, take none: the renderer leaves them out by what they are drawn as.)
-    const world::GrimeValues grime = terrain ? world::GrimeValues{0.0f, 0.0f} : world::grime_of(bends);
+    // (Glass's wear is the look's own, as glass is: a window in a house's file takes the window's.)
+    const world::GrimeValues grime = terrain ? world::GrimeValues{0.0f, 0.0f}
+                                             : world::grime_of(m.glass ? m : bends);
     std::memcpy(&key.bits[k_grime_word], &grime.copy_tone, 4);
     std::memcpy(&key.bits[k_grime_word + 1], &grime.noise, 4);
     std::memcpy(&key.bits[k_grime_word + 2], &grime.noise_size, 4);
     std::memcpy(&key.bits[k_grime_word + 3], &grime.ground, 4);
     std::memcpy(&key.bits[k_grime_word + 4], &grime.ground_height, 4);
     std::memcpy(&key.bits[k_grime_word + 5], &grime.seam, 4);
+    std::memcpy(&key.bits[k_grime_word + 6], &grime.smudges, 4);
+    std::memcpy(&key.bits[k_grime_word + 7], &grime.prints, 4);
+    std::memcpy(&key.bits[k_grime_word + 8], &grime.dust, 4);
+    std::memcpy(&key.bits[k_grime_word + 9], &grime.spots, 4);
     // Its glow map and its own colour of the light through it (none on the ground: its layers').
     const bool through_tinted = m.through_color.has_value() && !terrain;
     const Vec3 through_color = through_tinted ? *m.through_color : Vec3{1.0f, 1.0f, 1.0f};
@@ -320,6 +336,10 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
         r.grime_ground = grime.ground;
         r.grime_ground_height = grime.ground_height;
         r.grime_seam = grime.seam;
+        r.glass_smudges = grime.smudges;
+        r.glass_prints = grime.prints;
+        r.glass_dust = grime.dust;
+        r.glass_spots = grime.spots;
         // Skin: a look alike (values and detail map) is shared, so a crowd
         // of one look in many colours takes one.
         u32 look_index = render::k_no_skin_look;
@@ -769,8 +789,15 @@ void emit(world::Shape shape, const std::string& mesh_path, const world::Transfo
                     if (named.name == part.name) own_look = &named.material;
                 }
             }
+            // (Broken glass's cut faces: glass_cut_edge.)
+            world::Material cut_edge;
+            const auto edge_of = [&](const world::Material& used) -> const world::Material& {
+                if (!glass_cut_edge(used, part.name, cut_edge)) return used;
+                return cut_edge;
+            };
             if (p == 0) {
-                i.material = material_index(m, out, file->has_uvs, false, nullptr, nullptr, face_of(m), skin_sized, glow_of(m));
+                const world::Material& whole = edge_of(m);
+                i.material = material_index(whole, out, file->has_uvs, false, nullptr, nullptr, face_of(m), skin_sized, glow_of(m));
             } else if (own_look != nullptr) {
                 i.material = material_index(*own_look, out, file->has_uvs, false, &m, nullptr, face_of(*own_look), skin_sized,
                                             glow_of(*own_look));
@@ -780,7 +807,7 @@ void emit(world::Shape shape, const std::string& mesh_path, const world::Transfo
                 // (The entity's surface, but for what the file cuts out: Part::surface_on.)
                 world::Material surface;
                 const bool entitys = part.surface_on(m, surface);
-                const world::Material& used = part.material ? *part.material : plain;
+                const world::Material& used = edge_of(part.material ? *part.material : plain);
                 i.material = material_index(used, out, file->has_uvs, false, &m, entitys ? &surface : nullptr, face_of(used),
                                             skin_sized, glow_of(used));
             }

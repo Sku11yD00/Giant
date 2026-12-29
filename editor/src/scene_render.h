@@ -263,7 +263,7 @@ struct SceneFrame {
         // then skin's transmission map's ref (k_skin_through_word); then its grime's
         // (world::Grime, k_grime_word on); then its glow and light-through maps' refs, whether it
         // has a through_color, and that colour (k_glow_word on).
-        u32 bits[91 + k_hair_key_more_words];
+        u32 bits[95 + k_hair_key_more_words];
         bool operator==(const MaterialKey&) const = default;
     };
     struct MaterialHash {
@@ -564,5 +564,11 @@ private:
     bool m_crushes = false; // the crush was sent, last update
     usize m_sent = 0;
 };
+
+// Broken glass's cut faces (a cut piece's part named "Inside ...", MeshLibrary's cut) show the pale green,
+// ground edge a pane has seen end on: clear as its faces, a shard lying on the ground could hardly be
+// seen. False, `edge` untouched: not glass, or not a cut face. (A box's shards are of one look all
+// round, with no such part: theirs waits for the cut to give them one.)
+bool glass_cut_edge(const world::Material& look, std::string_view part, world::Material& edge);
 
 } // namespace giant::editor

@@ -174,7 +174,10 @@ struct MaterialGrime {
     u32 noise_period; // cells across k_grime_wrap (the larger layer's; the finer one has twice)
     float ground;            // 0 to 1: dirt splashed up from the ground
     float ground_height;     // metres up it reaches
-    float pad[2];
+    // Glass's own wear (render::Material::glass_smudges and on), 8 bits each from the lowest:
+    // smudges, prints, dust, spots (0 to 255 for 0 to 1). Read by ps_glass alone.
+    u32 glass_wear;
+    float pad;
 };
 inline constexpr double k_grime_wrap = 4096.0; // metres: ResolveExtras::grime_place wraps at it
 static_assert(sizeof(MaterialGrime) == 32);
@@ -857,7 +860,9 @@ struct ResolveExtras {
     // The camera's place wrapped at k_grime_wrap metres (each axis 0 to k_grime_wrap): grime's
     // blotches laid in the world (camera-relative + this) stay put as the camera moves.
     float grime_place[3];
-    float grime_pad;
+    // What the weather did to what stands in the open (render::Sky's rinsed, spotted, frost), 8 bits
+    // each from the lowest, one value for the whole view (0: nothing, or no weather on surfaces).
+    u32 grime_weather;
     WaterBed grime_ground; // the ground's heights, for dirt splashed up from it (on 0: none)
     // Glow maps and light-through tints by material (MaterialGlow each, glow_count of them then the
     // default; glow_on 0: no material has either this frame, and none is read).

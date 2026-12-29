@@ -36,7 +36,7 @@ bool bends_out_of_shape(const EditorState& state, world::Shape shape, const std:
 } // namespace
 
 bool takes_grime(world::Shape shape, const world::Material& m) {
-    return shape != world::Shape::kit && shape != world::Shape::decal && !m.glass && !m.skin && !m.eye && !m.hair_cards;
+    return shape != world::Shape::kit && shape != world::Shape::decal && !m.skin && !m.eye && !m.hair_cards;
 }
 
 void grime_rows(const world::Material& material, GrimeRows rows, const SetGrime& set) {
@@ -44,6 +44,18 @@ void grime_rows(const world::Material& material, GrimeRows rows, const SetGrime&
     world::Material plain = material;
     plain.grime = {};
     const world::GrimeValues automatic = world::grime_of(plain);
+    if (material.glass) { // (its own wear alone, on whatever shape)
+        value(set, "Smudges", "smudges", automatic.smudges, given.smudges, 0.0f, 1.0f, "%.2f",
+              "Greasy wipes and smears that haze its reflections and a little of what shows through.");
+        value(set, "Fingerprints", "prints", automatic.prints, given.prints, 0.0f, 1.0f, "%.2f",
+              "Fingerprints: ridged up close, a faint haze further off. Many more on what is held (cups, bottles) "
+              "than on windows.");
+        value(set, "Dust", "dust", automatic.dust, given.dust, 0.0f, 1.0f, "%.2f",
+              "A pale dry film, heaviest on faces turned up, dimming what shows through.");
+        value(set, "Water spots", "spots", automatic.spots, given.spots, 0.0f, 1.0f, "%.2f",
+              "Dried water drops: chalky rings a few millimetres across.");
+        return;
+    }
     value(set, "Brightness spread", "copy_tone", automatic.copy_tone, given.copy_tone, 0.0f, 1.0f, "%.2f",
           "How much copies of the same thing differ in brightness.");
     if (rows == GrimeRows::brightness) return;
@@ -73,9 +85,10 @@ void add_grime_card(EditorState& state) {
     card.title = "Grime";
     card.icon = icons::layers;
     card.about = "Dirt and wear laid over its look, worked out from its surface (brick, wood, metal...).";
-    card.settings = {"Brightness spread", "Blotches", "Blotch size", "Ground dirt", "Ground dirt height", "Ground creep"};
+    card.settings = {"Brightness spread", "Blotches", "Blotch size", "Ground dirt", "Ground dirt height", "Ground creep",
+                     "Smudges", "Fingerprints", "Dust", "Water spots"};
     card.order = 300;
-    // (A decal has a look of its own; glass, skin, eyes and hair take no grime: grime_of. A kit says where its pieces' is.)
+    // (A decal has a look of its own; skin, eyes and hair take no grime, glass its own wear: grime_of. A kit says where its pieces' is.)
     card.shows = [](const world::Entity& e) { return e.shape == world::Shape::kit || takes_grime(e.shape, e.material); };
     card.draw = [&state](const world::Entity& e, DetailsEdit& edit) {
         if (e.shape == world::Shape::kit) {

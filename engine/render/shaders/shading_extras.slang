@@ -119,6 +119,7 @@ struct Extras {
     uint grime_count;
     uint grime_on;
     float3 grime_place; // the camera's place wrapped at gpu::k_grime_wrap metres
+    uint grime_weather; // rinsed, spotted, frost: 8 bits each from the lowest (gpu::ResolveExtras)
     // Glow maps and light-through tints by material (gpu::MaterialGlow, glow_count then the default;
     // glow_on 0: none anywhere).
     uint glow;
@@ -290,6 +291,7 @@ Extras load_extras(uint descriptor, uint offset) {
     o.grime_count = gm.z;
     o.grime_on = gm.w;
     o.grime_place = asfloat(b.Load3(at + 616));
+    o.grime_weather = b.Load(at + 628);
     const uint4 glow = b.Load4(at + 680);
     o.glow = glow.x;
     o.glow_offset = glow.y;
