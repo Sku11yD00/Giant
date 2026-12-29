@@ -713,7 +713,11 @@ float3 sky_radiance(Sky s, float3 dir, float alt, bool multi, bool sky_table) {
         const float low = 1.0 - saturate(dir.y);
         const float clear = lerp(k_night_glow_overhead, k_night_glow, low * low * low);
         // (Without the northern lights' share of it: they are drawn themselves.)
-        air = max(air, s.sky_light * ((1.0 - s.aurora_land) * sky_night(s) * lerp(clear, k_night_glow_clouded, clouded)));
+        // (Their colour taken out with it, weather.cpp's k_aurora_colour, of brightness 1: by the
+        // share alone what was left kept the mix's green, and a strong display washed the whole
+        // sky teal, the stars' side too.)
+        const float3 own = max(s.sky_light - float3(0.45, 1.2, 0.65) * (s.aurora_land * dot(s.sky_light, float3(0.2126, 0.7152, 0.0722))), 0.0);
+        air = max(air, own * (sky_night(s) * lerp(clear, k_night_glow_clouded, clouded)));
     }
     return air + land;
 }
@@ -839,9 +843,11 @@ static const int k_aurora_spans = 24; // stretches of the ray looked through for
 // 106 km), a thin violet hem under that in a strong display, red far above.
 float3 aurora_glow(float h, float strength) {
     const float green = smoothstep(k_aurora_foot, 106.0, h) * exp(-max(h - 106.0, 0.0) / 45.0);
-    const float red = smoothstep(150.0, 240.0, h) * smoothstep(k_aurora_top, 250.0, h) * 0.18;
+    // (The red a faint, soft fringe far up, plainer in a strong display: at 0.18 with a short
+    // fade the tops stood as dark red blocks with cut edges over the green, a PC look.)
+    const float red = smoothstep(130.0, 250.0, h) * smoothstep(k_aurora_top, 215.0, h) * (0.04 + 0.05 * strength);
     const float hem = smoothstep(k_aurora_foot - 1.0, 100.0, h) * smoothstep(108.0, 101.0, h) * strength * strength * 0.5;
-    return float3(0.22, 1.0, 0.42) * green + float3(1.0, 0.08, 0.16) * red + float3(0.55, 0.3, 1.0) * hem;
+    return float3(0.22, 1.0, 0.42) * green + float3(1.0, 0.16, 0.22) * red + float3(0.55, 0.3, 1.0) * hem;
 }
 
 // The northern lights along `dir`: five curtains hanging from 97 km up to some 290, standing
@@ -978,7 +984,7 @@ float3 aurora_light(Sky s, float3 dir) {
                 const float feet = along / 37.0 + float(k) * 5.0 + way * s.time * aurora_drift(1.0, 128.0) + 256.0;
                 const float h = d * rise + d * d / (2.0 * earth) - rag * aurora_noise_round(feet, 89u, 128u);
                 // Some stretches of it stand taller than others, and that too streams along.
-                const float tall = 0.55 + 0.9 * aurora_noise_round(along / 23.0 + float(k) * 11.0 + way * s.time * aurora_drift(2.0, 128.0) + 512.0, 97u, 128u);
+                const float tall = 0.75 + 0.55 * aurora_noise_round(along / 23.0 + float(k) * 11.0 + way * s.time * aurora_drift(2.0, 128.0) + 512.0, 97u, 128u);
                 const float off_belt = (line_at - belt_at) / belt_wide;
                 // Brightenings 70 km long run along it at 3.7 km a second (one passes in some
                 // twenty seconds), the whole curtain swells and sinks over two and a half minutes,
@@ -1717,6 +1723,17 @@ float2 fog_dust(Sky s, float3 dir) {
     return float2(lerp(outside, s.dust, 1.0 - exp(-s.fog_density * out_of / flat)), bank / max(all, 1e-20));
 }
 
+// A noise over the ways the eye can look, 0 to 1, for the bulges of a dust wall's face: cells
+// some 9 degrees wide at `scale` 1, `lift` cells further up. (Round the compass without a seam:
+// of two noises, each laid along one of the level axes, the one that axis runs across the view.)
+float bank_bulge(float3 dir, float lift, float scale, uint seed) {
+    const float flat = max(length(dir.xz), 1e-4);
+    const float2 level = dir.xz / flat;
+    const float up = (asin(clamp(dir.y, -1.0, 1.0)) * (26.0 / k_pi_sky) + 64.0) * scale + lift;
+    return lerp(weather_noise(float2(level.x * 6.5 * scale + 64.0, up), 1.0, seed),
+                weather_noise(float2(level.y * 6.5 * scale + 96.0, up), 1.0, seed + 1u), level.x * level.x);
+}
+
 // The light of a fog bank seen from outside along `dir`: its sky's and its sun's. It is a cloud on
 // the ground, white from the sun's side, greyer and bright-edged against it; painted as the haze
 // before a horizon is (fog_color) it was the sky's own colour, not there at all.
@@ -1728,6 +1745,23 @@ void bank_light(Sky s, float3 dir, float dust, out float3 sky, out float3 sun) {
     const float mu = dot(dir, s.sun_direction);
     const float face = 0.5 - 0.5 * mu; // 1 with the sun behind the camera
     sun = sun_through_cloud(s) * ((0.85 / k_pi_sky) * (0.3 + 0.5 * face + 0.35 * min(hg_phase(mu, 0.7) * 2.0, 1.5)));
+    // A wall of dust is no smooth face: it rolls forward in billows, each lit on its top and
+    // shaded under it, the whole darker towards its foot where it is thickest and in its own
+    // shade (photographs of haboobs; ours was one flat tan sheet). By the way the eye looks, two
+    // sizes of bulge (some 9 and 3 degrees), bright over each one's upper half: far off, where a
+    // bank is seen as a wall, that is its face.
+    if (dust > 0.0) {
+        const float broad = bank_bulge(dir, 0.0, 1.0, 211u);
+        const float above = bank_bulge(dir, 0.18, 1.0, 211u); // (the same a little higher: its slope up the face)
+        const float fine = bank_bulge(dir, 0.0, 3.0, 223u);
+        const float fine_above = bank_bulge(dir, 0.22, 3.0, 223u);
+        // (Falling off upward: this point is on a bulge's upper side, facing the sky.)
+        const float facing = saturate(0.5 + 2.2 * (broad - above) + 1.1 * (fine - fine_above));
+        const float foot = smoothstep(-0.02, 0.3, dir.y);
+        const float relief = lerp(1.0, (0.55 + 0.75 * facing) * (0.7 + 0.4 * foot), dust);
+        sun *= relief;
+        sky *= lerp(1.0, 0.75 + 0.35 * facing, dust);
+    }
     // (The dust's colour before the night's: by moonlight it is grey as the rest.)
     sun = night_seen_by(s.night, dusty(s, sun, dust));
     sky = night_seen_by(s.night, dusty(s, sky, dust));
@@ -2468,7 +2502,8 @@ void weather_surface(Sky s, float3 p, float wet_already, inout float3 base, inou
             base = lerp(base, float3(0.97, 0.98, 1.0), amount * 0.7);
             rough = lerp(rough, 0.95, amount);
             // (Too fine for the pixels far off: their mean there. What lay on metal hides it.)
-            const float streak = lerp(saturate(drift), 0.2, smoothstep(0.15, 0.4, pixel)) * sand;
+            // (And a film of it over everything open that faces up: the grass stayed green in a sandstorm.)
+            const float streak = lerp(lerp(saturate(drift), 0.2, smoothstep(0.15, 0.4, pixel)), 1.0, 0.45) * sand;
             base = lerp(base, s.dust_color, streak * 0.6);
             rough = lerp(rough, 0.95, streak);
             metal = lerp(metal, 0.0, streak * 0.6);
@@ -2959,12 +2994,12 @@ float3 sand_veils(Sky s, float3 color, float3 dir, float distance) {
             const uint seed = 131u + uint(layer) + 4u * uint(k);
             const float n = weather_noise(float2(x * 0.1, rows + q.y * 0.3), 1.0, seed) * 0.65 +
                             weather_noise(float2(x * 0.3, rows * 2.6 + q.y * 0.8), 1.0, seed + 2u) * 0.35;
-            veil += weight * smoothstep(0.42, 0.8, n);
+            veil += weight * smoothstep(0.36, 0.72, n);
         }
         // (As much as the fog before the shell lets through: far shells are in the murk already.)
         const float seen = saturate(veil) * s.dust_blown * open * fog_plain(s, dir, t);
         const float3 lit = dust * (0.82 + 0.36 * weather_unit(uint3(uint(k), 7u, 0x5A4Du)));
-        color = lerp(color, lit, seen * (0.16 + 0.05 * float(k)));
+        color = lerp(color, lit, seen * (0.34 + 0.08 * float(k)));
     }
     return color;
 }
