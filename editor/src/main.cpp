@@ -101,6 +101,7 @@
 #include "order_state.h"
 #include "ride_state.h"
 #include "footfall_state.h"
+#include "footprint_trail.h"
 #include "hit_targets.h"
 #include "physics_state.h"
 #include "play_state.h"
@@ -844,6 +845,10 @@ int run(const Options& options) {
     state.pulses = &pulses;
     editor::FootfallState footfalls;
     state.footfalls = &footfalls;
+    editor::FootprintTrail footprints; // prints too small for the terrain, drawn near the camera
+    state.footprints = &footprints;
+    footprints.make_texture = [&renderer](const rhi::TextureDesc& desc, std::span<const u8> bytes) { return renderer->add_texture(desc, bytes); };
+    footprints.drop_texture = [&renderer](render::TextureId texture) { renderer->remove_texture(texture); };
     editor::WaterWake water_wake; // water stirred up where the ground is struck
     editor::WaterWake::Worn worn_ground; // (ground that slid, on its way to the terrain: its room kept)
     std::vector<render::WaterLook> looks_now; // the frame's looks with the moving water's own
@@ -1454,7 +1459,9 @@ int run(const Options& options) {
             input.crush_now = physics.crush().now();
         }
         input.decals = scene_frame.decals;
+        footprints.make_pictures(); // (inside the frame: staged with its uploads, never waited for)
         wet_decals.clear();
+        footprints.decals(wet_decals); // (over the scene's: a print over a stain, marks and wet over it)
         if (physics.marks().size() > 0) {
             const float pixel = 2.0f * std::tan(0.5f * degrees_to_radians(state.camera.vertical_fov_degrees)) / static_cast<float>(std::max(view_height, 1u));
             physics.marks().decals(state.scene, physics.bodies(), state.camera.position, pixel, wet_decals);
@@ -2382,6 +2389,15 @@ int run(const Options& options) {
         pulses.update(state.scene, physics.simulating(), physics.runs(), game_delta);
         footfalls.weather = weather.ground(); // (wet ground gives like mud, lying snow like snow)
         footfalls.update(state.scene, physics, growth, &walkers, &animation, game_delta); // what its steps do to the world
+        {
+            std::optional<editor::FootprintTrail::Player> walking;
+            if (playing) walking = editor::FootprintTrail::Player{play.figure(), play.feet()};
+            footprints.set_level(cutscene_export.taking_frames() ? render::GraphicsQuality::high
+                                                                : menus.graphics_in_force(play.playing()).value_or(render::GraphicsQuality::high));
+            footprints.drawn = {&growth.poses(), &cutscenes.poses(), &physics.poses(), &ragdolls.poses(), &walkers.poses(), &swing.poses()};
+            footprints.update(state.scene, &animation, &growth, &footfalls, walking, state.camera.position, footfalls.weather,
+                              physics.simulating(), physics.runs(), game_delta); // a person's prints, near the camera
+        }
         {
             const std::vector<editor::PhysicsState::DentMark> dents = physics.take_dents();
             // A textured road's colour multiplies its image: its wear, scars and thrown chunks
