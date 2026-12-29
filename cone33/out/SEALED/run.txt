@@ -1,0 +1,14 @@
+tunnel: ground outside at noon -2.57
+tunnel: sealed at noon -13.95 eye 12.13
+tunnel: sealed lit pixels (x y r g b): 829 449 139 137 139; 774 454 151 149 151; 775 454 75 74 75; 818 464 174 173 174; 791 489 42 35 25; 791 490 45 39 28; 791 491 45 38 28
+tunnel: sealed: bright spots 7 pixels
+tunnel: walking it, at most -13.86
+tunnel: storm -13.94 eye 12.13
+tunnel: blizzard -13.94 eye 12.13
+tunnel: fog -13.93 eye 12.13
+tunnel: night -12.98 eye 256.4 the land -12.43 eye 175.73
+tunnel: shaft: the floor under it -7.74 100 m off, looking away -14.31
+tunnel: hillside: the floor 6 m inside its mouth -8.84 12 m -10.9
+tunnel: looking out (-14.5, 12.13)
+tunnel: looking out in fog (-14.47, 12.13)
+PASS
