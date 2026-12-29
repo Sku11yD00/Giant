@@ -752,12 +752,17 @@ BuildingPlan plan_building(const BuildingSet& set, std::span<const DVec3> points
         plan.problem = "a gable roof takes a four-sided outline with right angles (roof: flat for others)";
         return plan;
     }
-    if (roof == RoofKind::hip && !rectangle(points)) {
-        plan.problem = "a hip roof takes a four-sided outline with right angles (roof: flat for others)";
+    if (roof == RoofKind::hip && !has_role(set, BuildingRole::roof_hip)) {
+        // (Said first, before the outline is whole: the Build tool shows it from the first points.)
+        plan.problem = std::any_of(set.pieces.begin(), set.pieces.end(), [](const BuildingPiece& p) { return p.mesh.empty(); })
+                           ? "this grey box was made before hip roofs: make_grey_box_set with its name and replace: true adds its "
+                             "hip piece (its module is kept), or roof: gable"
+                           : "the set has no roof_hip piece: a flat triangle of roof, its right angle at its low corner, a module "
+                             "along x and along z (set a file's role to roof_hip by hand), or roof: gable";
         return plan;
     }
-    if (roof == RoofKind::hip && !has_role(set, BuildingRole::roof_hip)) {
-        plan.problem = "the set has no roof_hip piece (a triangle of roof for a hip's slanting ends; the grey box has one) (roof: gable)";
+    if (roof == RoofKind::hip && !rectangle(points)) {
+        plan.problem = "a hip roof takes a four-sided outline with right angles (roof: flat for others)";
         return plan;
     }
     const BuildingRole slab = has_role(set, BuildingRole::roof) ? BuildingRole::roof : BuildingRole::floor;
@@ -791,7 +796,9 @@ BuildingPlan plan_building(const BuildingSet& set, std::span<const DVec3> points
     const DVec3 v = along_a ? b * (1.0 / lb) : a * (-1.0 / la); // from q0's long side across to the other
     const double length = along_a ? la : lb;
     const double span = along_a ? lb : la;
-    const double slope = static_cast<double>(std::clamp(pitch, 5.0f, 75.0f)) * 3.14159265358979323846 / 180.0;
+    // (A hip's pieces are cut to its pitch: to half a degree, so roofs of nearly one pitch share them.)
+    const float pitch_used = roof == RoofKind::hip ? std::round(std::clamp(pitch, 5.0f, 75.0f) * 2.0f) * 0.5f : std::clamp(pitch, 5.0f, 75.0f);
+    const double slope = static_cast<double>(pitch_used) * 3.14159265358979323846 / 180.0;
     const double half = span * 0.5;
     const double rise = half * std::tan(slope);
     const double run = half / std::cos(slope);
@@ -833,8 +840,9 @@ BuildingPlan plan_building(const BuildingSet& set, std::span<const DVec3> points
                 const double deep = k + 1 == down ? static_cast<double>(sixteenths_up((run - s0) / w)) * w : w;
                 const double left = -s0 * c;
                 const double across = face.along + 2.0 * s0 * c;
-                if (across > 1e-3) {
-                    const usize n = std::max<usize>(1, static_cast<usize>(std::ceil(across / w - 1e-3)));
+                if (across > w * 2e-3) { // (a ridge of a few millimetres: the triangles meet near enough)
+                    // (A leftover under a sixteenth of the module is no piece of its own: the one before reaches over it.)
+                    const usize n = count(across);
                     if (plan.places.size() + n + 2 > most) return too_many();
                     for (usize i = 0; i < n; ++i) {
                         PiecePlace p;
@@ -866,10 +874,12 @@ BuildingPlan plan_building(const BuildingSet& set, std::span<const DVec3> points
             }
         }
         if (has_role(set, BuildingRole::roof_ridge) && ridge > 1e-3) {
+            // (To the ridge's end exactly: past it is air over the end's slope.)
             const usize n = count(ridge);
+            if (plan.places.size() + n > most) return too_many();
             for (usize i = 0; i < n; ++i) {
                 PiecePlace p{BuildingRole::roof_ridge, h0 + u * (w * static_cast<double>(i)), yaw_along(u.x, u.z), 1.0f, {}};
-                if (i + 1 == n) p.stretch = sixteenths_up((ridge - w * static_cast<double>(n - 1)) / w);
+                if (i + 1 == n) p.stretch = static_cast<float>((ridge - w * static_cast<double>(n - 1)) / w);
                 plan.places.push_back(p);
             }
         }
@@ -1409,7 +1419,7 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
          "snap together) from a `folder` of mesh files (.glb .gltf .fbx .obj, not its subfolders) or a list of "
          "`files`. Each file's role is guessed from its name's words (SM_Wall_Window_01 a window, InnerCorner an "
          "inner_corner, Floor/Tile/Foundation a floor, Roof_Edge a roof_edge, Stairs, Pillar/Column, Door, Gable, "
-         "Ridge, Trim/Beam/Cornice, Half/Short wall); `roles` {file name: role} sets any by hand. Files no word "
+         "Ridge, Trim/Beam/Cornice, Half/Short wall; roof_hip, a hip roof's flat triangle, only by hand); `roles` {file name: role} sets any by hand. Files no word "
          "places are left out and listed as `unsorted`; a folder's files whose names cannot be kept (not UTF-8, with a "
          "|, too long) as `skipped`. The module (`width` of a wall piece, `height` of a storey, "
          "`thickness` of a wall, metres) is measured from the wall pieces' boxes (the middle of them) unless given; "
@@ -1557,11 +1567,13 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
 [&state](const Json& args, CommandContext& context) {
         BuildingSet set;
         set.name = args.value("name", std::string("grey box"));
-        set.width = args.value("width", 4.0f);
-        set.height = args.value("height", 3.0f);
-        set.thickness = args.value("thickness", 0.2f);
         std::vector<BuildingSet> sets = state.scene.building_sets;
         BuildingSet* existing = find_set(sets, set.name);
+        // (Made anew, a set keeps its module unless told another: an older grey box gets its new pieces, a
+        // gable, a hip's triangle, at the size its buildings stand at.)
+        set.width = args.value("width", existing != nullptr ? existing->width : 4.0f);
+        set.height = args.value("height", existing != nullptr ? existing->height : 3.0f);
+        set.thickness = args.value("thickness", existing != nullptr ? existing->thickness : 0.2f);
         if (existing == nullptr && sets.size() >= world::k_max_building_sets) {
             return CommandResult::failure("there are 256 building sets already (the most): remove one");
         }
@@ -2000,7 +2012,9 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
          "the set has one, the short ends closed by its gable pieces or by rows of wall cut to a stepped "
          "triangle), hip (four slopes at `pitch` on a four-sided outline with right angles, meeting along hips "
          "from the corners to a ridge the span shorter than the house, a square's a pyramid; rows of roof pieces "
-         "with the set's roof_hip triangle at each end, which the grey box has), flat (the set's roof pieces, else its floors, on top) or none. A roof's last row and column are "
+         "with the set's roof_hip triangle at each end, which the grey box has; a mesh one is a flat triangle, its right "
+         "angle at its low corner, a module along x and z, laid a quarter turn round at each row's far end; the pitch "
+         "to half a degree and rows' ends cut exactly, so hip roofs share cut pieces by footprint and pitch), flat (the set's roof pieces, else its floors, on top) or none. A roof's last row and column are "
          "cut up to whole sixteenths of the module (a little eave and gable overhang), so buildings share their cut "
          "pieces; walls cut to fit are counted in walls_cut. Windows and a door by rule (when the set has them): "
          "on each side, from its middle wall out, every `windows`th wall a window (default 2, 0 none; a side's end "

@@ -68,7 +68,8 @@ std::optional<BuildingRole> role_from_file_name(std::string_view file_name) {
     if (any({"stair", "stairs", "staircase", "steps", "stairway"})) return BuildingRole::stairs;
     if (any({"gable"})) return BuildingRole::gable;
     if (any({"ridge"})) return BuildingRole::roof_ridge;
-    if (any({"hip"})) return BuildingRole::roof_hip;
+    // (A "Roof_Hip" file is a roof piece by its name: packs' hips are corner pieces of their own pitch, not
+    // the flat triangle the roof_hip role lays. That role is set by hand.)
     if (any({"roof", "roofing", "rooftop"})) {
         return any({"edge", "eave", "eaves", "trim", "end", "side", "corner"}) ? BuildingRole::roof_edge : BuildingRole::roof;
     }

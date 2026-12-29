@@ -14475,7 +14475,7 @@ found again only when it or the scene changes.
 **Building sets** (`world/building_set.h`, `editor/src/building_commands.cpp`).
 A set names a modular kit's pieces by role (wall, window, door, corner,
 inner_corner, half_wall, floor, ceiling, roof, roof_edge, roof_ridge,
-gable, stairs, pillar, trim) and its module (a wall piece's width, a
+gable, stairs, pillar, trim, roof_hip) and its module (a wall piece's width, a
 storey's height, a wall's thickness). `make_building_set` takes a folder:
 each file's role comes from the words of its name (`role_from_file_name`,
 the most telling word winning: a window wall is a window), files no word
@@ -14550,10 +14550,16 @@ and z), turned whole in the slope's plane (`PiecePlace::turn`) and cut to
 the row's depth and to the pitch's cosine along the eave, so its slanting
 side is the hip and the slopes' tops meet there with no gap or step. The
 grey box has that piece (strips of wedges on their side, drawn whole as
-one triangle); a set without one is told so. Rows' end cuts are exact, so
-hip roofs share cut kits by footprint and pitch (300 houses of 12
-footprints at 7 pitches: the count the stress test prints), not one a
-house. Cutting in sixteenths bounds the cut kits a whole town
+one triangle); a set without one is told so, an older grey box how to get
+it (made anew, a grey box keeps its module). A mesh set's `roof_hip` is
+set by hand (no file name is guessed to be one: packs' hips are corner
+pieces of their own pitch) and is laid a quarter turn round at each row's
+far end, so a pattern on it runs up the slope there. The pitch is taken to
+half a degree and rows' end cuts are exact (the last slab reaching up to a
+sixteenth further rather than leaving a sliver), so hip roofs share cut
+kits by footprint and pitch (300 houses of 12 footprints at 7 pitches: 94
+kits), not by sixteenths as gables do: a town of many odd footprints makes
+about a dozen a footprint and pitch. Cutting in sixteenths bounds the cut kits a whole town
 makes (a few hundred at most a set, whatever its buildings) where exact
 cuts made one or more a building; only walls off the module's grid are cut
 exactly, to close. Cutting a kit to a size (`stretched_kit_for`, inside

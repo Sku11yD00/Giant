@@ -310,7 +310,7 @@ GIANT_TEST("building sets: roles are guessed from file names, the most telling w
     GIANT_CHECK(role_from_file_name("Stairs_Wood.glb") == BuildingRole::stairs);
     GIANT_CHECK(role_from_file_name("Column2.glb") == BuildingRole::pillar);
     GIANT_CHECK(role_from_file_name("gable_end.glb") == BuildingRole::gable);
-    GIANT_CHECK(role_from_file_name("Roof_Hip_A.glb") == BuildingRole::roof_hip);
+    GIANT_CHECK(role_from_file_name("Roof_Hip_A.glb") == BuildingRole::roof); // (roof_hip is set by hand)
     GIANT_CHECK(!role_from_file_name("barrel.glb"));
     // Common pack names (Unreal, Synty, Kenney kits).
     GIANT_CHECK(role_from_file_name("SM_Wall_Corner_01.fbx") == BuildingRole::corner);
@@ -1036,35 +1036,52 @@ GIANT_TEST("building roofs: a hip roof slopes all four sides, its pieces' tops o
     struct House {
         double x0, a, b, pitch;
         int wind;
+        double turned = 0.0; // degrees about its first corner
+        int storeys = 1;
     };
     // A plain one, a square (a pyramid), off the module's grid, steep, shallow, wound the other way, long.
     const House houses[] = {{0, 12, 8, 35, 0}, {100, 8, 8, 35, 0}, {200, 13.3, 6.7, 35, 0}, {300, 12, 8, 60, 0},
-                            {400, 12, 8, 12, 0}, {500, 12, 8, 35, 1}, {600, 8, 20, 40, 0}, {700, 4, 4, 45, 1}};
+                            {400, 12, 8, 12, 0}, {500, 12, 8, 35, 1}, {600, 8, 20, 40, 0}, {700, 4, 4, 45, 1},
+                            {800, 12, 8, 5, 0}, {900, 12, 8, 75, 0}, {1000, 16, 8, 35, 1, 0.0, 3}, {1100, 12, 8, 35, 0, 33.0},
+                            {1200, 9.5, 14.25, 27.3, 1, -117.0, 2}, {1300, 8.1, 8, 59.7, 0}, {1400, 20, 6, 30, 1, 64.0}};
     for (const House& h : houses) {
-        Json rect = {at(h.x0, 0, 0), at(h.x0 + h.a, 0, 0), at(h.x0 + h.a, 0, h.b), at(h.x0, 0, h.b)};
+        // (Turned about its first corner; checked in its own frame, `local`.)
+        const double turn = h.turned * 3.14159265358979323846 / 180.0;
+        const auto world_point = [&](double x, double z) { return at(h.x0 + x * std::cos(turn) - z * std::sin(turn), 0, x * std::sin(turn) + z * std::cos(turn)); };
+        const auto local = [&](const DVec3& p) {
+            const double x = p.x - h.x0, z = p.z;
+            return DVec3{h.x0 + x * std::cos(turn) + z * std::sin(turn), p.y, -x * std::sin(turn) + z * std::cos(turn)};
+        };
+        Json rect = {world_point(0, 0), world_point(h.a, 0), world_point(h.a, h.b), world_point(0, h.b)};
         if (h.wind == 1) rect = {rect[0], rect[3], rect[2], rect[1]};
-        const ai::CommandResult r = f.run("build_building", {{"set", "grey box"}, {"points", rect}, {"roof", "hip"}, {"pitch", h.pitch}});
+        const ai::CommandResult r = f.run("build_building", {{"set", "grey box"}, {"points", rect}, {"roof", "hip"}, {"pitch", h.pitch}, {"storeys", h.storeys}});
         GIANT_CHECK(r.ok);
         if (!r.ok) {
             std::printf("  %s\n", r.error.c_str());
             continue;
         }
         GIANT_CHECK(r.value["roof"] == "hip");
-        const double slope = h.pitch * 3.14159265358979323846 / 180.0;
+        const double slope = std::round(h.pitch * 2.0) * 0.5 * 3.14159265358979323846 / 180.0; // (to half a degree)
         const double half = std::min(h.a, h.b) * 0.5;
+        const double walls = 3.0 * h.storeys;
         // The roof's height over a point: by how far inside the nearest side it is (outside: under the eave).
         const auto high = [&](const DVec3& p) {
             const double inside = std::min(std::min(p.x - h.x0, h.x0 + h.a - p.x), std::min(p.z, h.b - p.z));
-            return 3.0 + inside * std::tan(slope);
+            return walls + inside * std::tan(slope);
         };
+        std::vector<std::vector<DVec3>> tops;
         usize slabs = 0, triangles = 0;
         double area = 0.0, lowest = 1e9, highest = -1e9, farthest_out = 0.0;
         for (const Json& id : r.value["ids"]) GIANT_CHECK(f.state.scene.find(id.get<world::EntityId>())->name != "gable");
-        for (const RoofTop& top : roof_tops(f.state.scene, r.value["ids"], 2.5)) {
+        for (const Json& id : r.value["ids"]) GIANT_CHECK(f.state.scene.find(id.get<world::EntityId>())->name != "roof_ridge");
+        for (const RoofTop& top : roof_tops(f.state.scene, r.value["ids"], walls - 0.5)) {
             (top.name == "roof_hip" ? triangles : slabs) += 1;
             GIANT_CHECK(top.corners.size() == (top.name == "roof_hip" ? usize{3} : usize{4}));
             area += top.area;
-            for (const DVec3& c : top.corners) {
+            tops.emplace_back();
+            for (const DVec3& world_corner : top.corners) {
+                const DVec3 c = local(world_corner);
+                tops.back().push_back(c);
                 GIANT_CHECK_NEAR(c.y, high(c), 2e-3); // on its slope, each corner
                 lowest = std::min(lowest, c.y);
                 highest = std::max(highest, c.y);
@@ -1072,14 +1089,63 @@ GIANT_TEST("building roofs: a hip roof slopes all four sides, its pieces' tops o
             }
         }
         // To the ridge, and a little past the walls all round (an eave under a sixteenth of the module down the slope).
-        GIANT_CHECK_NEAR(highest, 3.0 + half * std::tan(slope), 2e-3);
+        GIANT_CHECK_NEAR(highest, walls + half * std::tan(slope), 2e-3);
         GIANT_CHECK(farthest_out > -1e-3 && farthest_out < 0.26);
-        GIANT_CHECK(lowest < 3.0 + 1e-3);
+        GIANT_CHECK(lowest < walls + 1e-3);
+        // Every spot of the roof is under one piece's top and no more: no gap, nothing doubled (spots within
+        // 3 mm of a piece's edge aside: pieces meet there).
+        usize spots = 0, bare = 0, doubled = 0;
+        for (int i = 0; i < 61; ++i) {
+            for (int j = 0; j < 61; ++j) {
+                const double x = h.x0 - farthest_out + (h.a + 2.0 * farthest_out) * (i + 0.37) / 61.0;
+                const double z = -farthest_out + (h.b + 2.0 * farthest_out) * (j + 0.61) / 61.0;
+                usize over = 0;
+                bool edge = false;
+                for (const std::vector<DVec3>& t : tops) {
+                    // (Inside a convex outline: on one side of every edge; its least distance to them.)
+                    double least = 1e9;
+                    double sign = 0.0;
+                    bool inside = true;
+                    for (usize k = 0; k < t.size(); ++k) {
+                        const DVec3& p = t[k];
+                        const DVec3& q = t[(k + 1) % t.size()];
+                        const double ex = q.x - p.x, ez = q.z - p.z;
+                        const double len = std::hypot(ex, ez);
+                        if (len < 1e-9) continue;
+                        const double side = (ex * (z - p.z) - ez * (x - p.x)) / len;
+                        if (sign == 0.0) sign = side;
+                        if (side * sign < 0.0) inside = false;
+                        least = std::min(least, std::abs(side));
+                    }
+                    if (inside && least < 3e-3) edge = true;
+                    if (inside) ++over;
+                    // (Just outside an edge of it: also set aside.)
+                    if (!inside && least < 3e-3) {
+                        double lo_x = 1e9, hi_x = -1e9, lo_z = 1e9, hi_z = -1e9;
+                        for (const DVec3& p : t) lo_x = std::min(lo_x, p.x), hi_x = std::max(hi_x, p.x), lo_z = std::min(lo_z, p.z), hi_z = std::max(hi_z, p.z);
+                        if (x > lo_x - 3e-3 && x < hi_x + 3e-3 && z > lo_z - 3e-3 && z < hi_z + 3e-3) edge = true;
+                    }
+                }
+                if (edge) continue;
+                ++spots;
+                bare += over == 0 ? usize{1} : usize{0};
+                doubled += over > 1 ? usize{1} : usize{0};
+            }
+        }
+        GIANT_CHECK(spots > usize{3000} && bare == usize{0} && doubled == usize{0});
+        if (bare + doubled > 0) std::printf("    %.1f x %.1f: %zu spots bare, %zu doubled of %zu\n", h.a, h.b, bare, doubled, spots);
         // Their tops together are the whole roof, once: the footprint with its eave, over the pitch's cosine.
         const double roof_area = (h.a + 2.0 * farthest_out) * (h.b + 2.0 * farthest_out) / std::cos(slope);
         GIANT_CHECK_NEAR(area / roof_area, 1.0, 2e-3);
         GIANT_CHECK(triangles >= usize{8} && triangles % 8 == 0);
-        if (std::abs(h.a - h.b) < 1e-9) GIANT_CHECK(slabs * 4 >= slabs); // (a pyramid: no ridge)
+        // (A pyramid comes to a point: one spot at the top, the four slopes' triangles' tips.)
+        if (std::abs(h.a - h.b) < 1e-9) {
+            for (const std::vector<DVec3>& t : tops) {
+                for (const DVec3& c : t) {
+                    if (c.y > highest - 1e-3) GIANT_CHECK(std::abs(c.x - h.x0 - half) < 2e-3 && std::abs(c.z - half) < 2e-3);
+                }
+            }
+        }
         std::printf("    %.1f x %.1f m at %.0f degrees: %zu slabs, %zu triangles, %.1f m2\n", h.a, h.b, h.pitch, slabs, triangles, area);
     }
     // Not on other outlines, nor with a set that has no hip triangle: said.
@@ -1093,6 +1159,42 @@ GIANT_TEST("building roofs: a hip roof slopes all four sides, its pieces' tops o
     const usize before = f.state.scene.entities().size();
     GIANT_CHECK(f.run("build_building", {{"set", "grey box"}, {"points", {at(0, 0, 300), at(12, 0, 300), at(12, 0, 308), at(0, 0, 308)}}, {"roof", "hip"}}).ok);
     GIANT_CHECK(f.commands.undo() && f.state.scene.entities().size() == before);
+    GIANT_CHECK(f.commands.redo() && f.state.scene.entities().size() > before);
+    // Too big for one step: said, nothing built.
+    const usize whole = f.state.scene.entities().size();
+    GIANT_CHECK(!f.run("build_building", {{"set", "grey box"}, {"points", {at(0, 0, 1000), at(900, 0, 1000), at(900, 0, 1900), at(0, 0, 1900)}}, {"roof", "hip"}}).ok);
+    GIANT_CHECK(f.state.scene.entities().size() == whole);
+    // A grey box made before hip roofs (no hip piece): told how to get it; made anew it has it, its module kept.
+    {
+        Fixture old;
+        GIANT_CHECK(old.run("make_grey_box_set", {{"width", 3.0}, {"height", 2.5}}).ok);
+        std::erase_if(old.state.scene.building_sets.front().pieces, [](const world::BuildingPiece& p) { return p.role == BuildingRole::roof_hip; });
+        std::erase_if(old.state.scene.kits, [](const world::Kit& k) { return k.name == "grey box: roof_hip"; });
+        const Json outline = {at(0, 0, 0), at(9, 0, 0), at(9, 0, 6), at(0, 0, 6)};
+        const ai::CommandResult told = old.run("build_building", {{"set", "grey box"}, {"points", outline}, {"roof", "hip"}});
+        GIANT_CHECK(!told.ok && told.error.find("replace: true") != std::string::npos);
+        const ai::CommandResult anew = old.run("make_grey_box_set", {{"replace", true}});
+        GIANT_CHECK(anew.ok && anew.value["width"] == 3.0 && anew.value["height"] == 2.5);
+        GIANT_CHECK(old.run("build_building", {{"set", "grey box"}, {"points", outline}, {"roof", "hip"}}).ok);
+    }
+    // Other modules, and a thick slab: the same roof.
+    for (const auto& [w, t] : {std::pair{2.0, 0.1}, std::pair{6.0, 0.8}}) {
+        Fixture other;
+        GIANT_CHECK(other.run("make_grey_box_set", {{"width", w}, {"thickness", t}}).ok);
+        const ai::CommandResult r = other.run("build_building", {{"set", "grey box"}, {"points", {at(0, 0, 0), at(6 * w, 0, 0), at(6 * w, 0, 4 * w), at(0, 0, 4 * w)}}, {"roof", "hip"}});
+        GIANT_CHECK(r.ok);
+        if (!r.ok) continue;
+        double area = 0.0, out = 0.0;
+        for (const RoofTop& top : roof_tops(other.state.scene, r.value["ids"], 2.5)) {
+            area += top.area;
+            for (const DVec3& c : top.corners) {
+                out = std::max(out, -c.z);
+                const double inside = std::min(std::min(c.x, 6 * w - c.x), std::min(c.z, 4 * w - c.z));
+                GIANT_CHECK_NEAR(c.y, 3.0 + inside * std::tan(35.0 * 3.14159265358979323846 / 180.0), 2e-3);
+            }
+        }
+        GIANT_CHECK_NEAR(area / ((6 * w + 2 * out) * (4 * w + 2 * out) / std::cos(35.0 * 3.14159265358979323846 / 180.0)), 1.0, 2e-3);
+    }
 }
 
 GIANT_TEST("building roofs stress: 300 hip roofs of many sizes and pitches build quickly and share their cut pieces") {
@@ -1112,8 +1214,8 @@ GIANT_TEST("building roofs stress: 300 hip roofs of many sizes and pitches build
     const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
     const usize cuts = f.state.scene.kits.size() - kits_before;
     std::printf("    300 hip-roofed houses, %zu pieces in %.2f s; %zu cut kits\n", pieces, seconds, cuts);
-    // (12 footprints at 7 pitches: a few cuts a row each, shared by every house alike; not one a house.)
-    GIANT_CHECK(cuts < usize{1200});
+    // (12 footprints at 7 pitches, shared by every house alike: under one to two houses, not one a house.)
+    GIANT_CHECK(cuts < usize{150});
     const usize after_first = f.state.scene.kits.size();
     for (int i = 0; i < 84; ++i) {
         const double a = 8.0 + 4.0 * (i % 4), b = 8.0 + 4.0 * (i % 3);
