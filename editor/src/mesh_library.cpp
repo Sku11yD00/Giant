@@ -1404,6 +1404,14 @@ CutSource cut_source(const std::string& file, bool fresh, std::string& error) {
     return source;
 }
 
+// A box cut as glass: its cut faces are a part of their own (MeshLibrary::cut).
+// (Not one said to be of something else and cut in shards all the same.)
+bool glass_edged(const MeshLibrary::CutAsk& ask) {
+    return ask.style == geometry::BreakStyle::shards && (!ask.made_of || *ask.made_of == world::Surface::glass) && MeshLibrary::box_size(ask.file).has_value();
+}
+// A shard of such a box under this long has no edge part: a sliver's edge is not seen, and it would be one more thing drawn.
+constexpr float k_least_edged = 0.05f; // metres
+
 // The piece's materials in use, most triangles first (at a tie the file's order, none last), as
 // an import lists them.
 std::vector<MeshLibrary::CutMade::Piece::Part> parts_of(const std::vector<u16>& materials) {
@@ -1446,6 +1454,9 @@ bool make_cut(const geometry::ImportResult& read, u16 inside, MeshLibrary::CutMa
                 high = {std::max(high.x, q.x), std::max(high.y, q.y), std::max(high.z, q.z)};
             }
             p.middle = (low + high) * 0.5f;
+            if (glass_edged(ask) && std::max({high.x - low.x, high.y - low.y, high.z - low.z}) < k_least_edged) {
+                for (u16& m : c.triangle_materials) m = m == inside ? u16{0} : m;
+            }
             // (Its hulls without its teeth: those of two pieces that meet would reach into each other.)
             geometry::TriangleMesh smooth = c.mesh;
             for (geometry::Vertex& v : smooth.vertices) v.position = v.position - p.middle;
@@ -1681,8 +1692,10 @@ std::shared_ptr<const MeshLibrary::CutMade> MeshLibrary::cut(const CutAsk& asked
         error = "too many materials to give the cut faces one of their own";
         return nullptr;
     }
-    // (A box's cut faces are of what the box is of: a shard of a mirror has one look all round.)
-    const u16 inside = box_size(ask.file) ? u16{0} : static_cast<u16>(read.materials.size());
+    // A box's cut faces are of what the box is of, but for glass (cut in shards: a pane, a mirror): its
+    // shards' edges are a part of their own, "Inside Glass", clear glass whatever the pane was given
+    // (a mirror's silver is on its face, not through it), so lying shards show their edges.
+    const u16 inside = box_size(ask.file) && !glass_edged(ask) ? u16{0} : static_cast<u16>(read.materials.size());
     const std::string kept_name = kept_cut_name(ask);
     if (!unpack_cut(m_clusters.kept(kept_name), inside, *made)) {
         const auto start = std::chrono::steady_clock::now();
@@ -1720,6 +1733,13 @@ geometry::ImportResult cut_piece_import(const MeshLibrary::CutMade& made, u32 pi
         const u16 of = part.material < file.size() ? part.material : p.material;
         geometry::ImportedMaterial m = of < file.size() ? file[of] : geometry::ImportedMaterial{};
         if (part.material == file.size()) {
+            if (glass_edged(made.ask)) {
+                // (Clear and named as glass: read as see-through glass, as a file's window is.)
+                m = {};
+                m.name = "Glass";
+                m.blended = true;
+                m.alpha = 0.15f;
+            }
             const std::string_view images[] = {m.base_color_image.path, m.normal_image.path, m.roughness_metal_image.path};
             const bool glass = clear_shell(m) && named_as_glass(m.name);
             const world::Surface surface =
