@@ -24,7 +24,7 @@ ImVec4 kind_colour(const std::string& kind) {
     if (kind == "Thing") return ImVec4(0.55f, 0.80f, 1.00f, 1.0f);
     if (kind == "Asset") return ImVec4(0.60f, 0.90f, 0.60f, 1.0f);
     if (kind == "Panel" || kind == "Layout") return ImVec4(0.95f, 0.80f, 0.45f, 1.0f);
-    if (kind == "Add") return ImVec4(0.85f, 0.65f, 1.00f, 1.0f);
+    if (kind == "Add" || kind == "Add thing") return ImVec4(0.85f, 0.65f, 1.00f, 1.0f);
     return ImVec4(0.75f, 0.75f, 0.75f, 1.0f);
 }
 
