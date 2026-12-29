@@ -8734,7 +8734,9 @@ byte block before the swell's in the water's data, `gpu::WaterBed`), the
 editor feeding tiles out to `k_water_bed_reach` (192 m) round the camera
 while a visible sea swells, with or without foliage (and to
 `k_grime_ground_reach`, 128 m, for shading's dirt splashed up from the
-ground, `ResolveExtras::grime_ground`; the crush only with foliage). The sea's vertex
+ground, `ResolveExtras::grime_ground`, and for the terrain's layers
+creeping up the foot of what stands on it, `gpu::TerrainSeam` and
+`seam_share` in terrain.slang; the crush only with foliage). The sea's vertex
 shader reads the ground under each corner (`shoaling` in water.slang):
 the swell's height fades to nothing over the last `k_shoal_depth` (2.5 m,
 times the sea's `waves`) of water and on dry ground, rising a little
@@ -14462,7 +14464,17 @@ Most settings work themselves out and can be changed on one thing.
 dimmed with "Auto" beside it (a choice reads "Auto (High)") until it is
 changed; a changed one gets the reset dot, which puts it back to automatic.
 The hover tip says the automatic value either way. The command's field
-takes the value, or null for automatic.
+takes the value, or null for automatic. The Grime card (grime_card.cpp) is
+one: what a thing's surface lays over its look, each value changeable on it.
+It shows only what the thing takes: nothing on glass, skin, eyes, hair and
+decals, only the brightness on cloth, ropes and anything with bones, and
+nothing from the ground on what can move (a dynamic body, a swing). On a kit
+it says where its pieces' grime comes from. The Scatter panel has the same
+rows (`grime_rows`) for each thing a layer spreads, in a folded list
+(ui/scatter_items.h) whose changes are set_scatter_item_grime, and the Picture
+panel has a switch for the whole view (set_render_settings' `grime`). Such a change
+places nothing again: ScatterPlacer hands the cells the new grime where they
+stand (`repaint`), nearest first, a few thousand instances a frame.
 
 ## A character's cards (skin, eyes, hair cards, shapes, jiggle)
 

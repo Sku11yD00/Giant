@@ -116,3 +116,34 @@ bool bed_ground(WaterBed w, float2 xz, out float height, out float2 rise) {
     rise = float2(lerp(b - a, d - c, f.y), lerp(c - a, d - b, f.x)) / w.spacing;
     return true;
 }
+
+// How far from the camera shading reads the heights (renderer.h's k_grime_ground_reach: held that far).
+static const float k_grime_ground_reach = 128.0;
+
+// How much of the ground shows at `world` (camera-relative) on something standing on it, 0 to 1: all where
+// they meet, none `lip` metres up, with the ragged outline a road frays by (laid_ground_share), so a wall, a
+// post or a rock comes out of the ground instead of being cut by it in a line. Never far up a small thing
+// (`radius`, its bounding sphere's: a can stays a can). Flat tops take none (a floor laid a hand over the
+// ground stays whole); a rock's shoulder does (`n_y`, its normal's y). `pixel`: metres a pixel covers there:
+// it fades out where it is a pixel or two high. `wrapped`: camera_xz (the noise's place in the world).
+// `foot`: the ground's normal under it, and metres up from it.
+float seam_share(WaterBed heights, float3 world, float n_y, float lip, float radius, float pixel, float2 wrapped,
+                 out float4 foot) {
+    foot = float4(0.0, 1.0, 0.0, 0.0);
+    lip = min(lip, radius * 0.2);
+    const float seen = saturate(lip / max(pixel, 1e-6) * 0.5 - 0.5) *
+                       (1.0 - smoothstep(k_grime_ground_reach * (2.0 / 3.0), k_grime_ground_reach, length(world))) *
+                       (1.0 - smoothstep(0.75, 0.95, n_y));
+    float ground;
+    float2 rise;
+    if (heights.on == 0u || seen <= 0.0 || !bed_ground(heights, world.xz, ground, rise)) {
+        return 0.0;
+    }
+    const float up = world.y - ground;
+    if (up >= lip) {
+        return 0.0;
+    }
+    foot = float4(normalize(float3(-rise.x, 1.0, -rise.y)), up);
+    // (Under the heights, a little: the ground as drawn may lie lower than them. A cellar's walls: none.)
+    return laid_ground_share((1.0 - max(up, 0.0) / lip) * seen * smoothstep(-0.3, -0.1, up), world.xz + wrapped);
+}

@@ -1,5 +1,6 @@
 // The scene handed to the renderer by world cell: only what changed is rebuilt.
 #include "../src/mesh_library.h"
+#include "../src/road_meshes.h"
 #include "../src/road_props.h"
 #include "../src/scene_render.h"
 
@@ -376,6 +377,41 @@ GIANT_TEST("scene cells: a whole kit's pieces carry their grime where the kit ca
     for (const render::Instance& i : now) {
         GIANT_CHECK(i.blotches == (i.position.x < 15.0 ? render::Blotches::world : render::Blotches::own));
     }
+}
+
+GIANT_TEST("scene cells: what stands on a road is marked paved, as it moves on and off it") {
+    Cells c;
+    if (c.renderer == nullptr) return;
+    const world::EntityId on = c.add(30.0, 20.0), off = c.add(30.0, 40.0);
+    world::Entity crate;
+    crate.transform.position = {40.0, 0.0, 20.0};
+    crate.body = world::BodyKind::dynamic;
+    c.scene.add(crate);
+    world::Terrain terrain;
+    world::GroundRecipe recipe;
+    world::RecipeStep road;
+    road.kind = world::RecipeStepKind::path;
+    road.surface = world::PathSurface::road;
+    road.path = {{10.0, 20.0, 7.0f}, {60.0, 20.0, 7.0f}};
+    recipe.steps.push_back(road);
+    RoadMeshes roads(nullptr);
+    roads.finish(terrain, recipe);
+    c.frame.roads = &roads;
+    c.build();
+    const auto drawn = [&](double x, double z) {
+        for (const render::Instance& i : c.live()) {
+            if (i.position.x == x && i.position.z == z) return i.blotches;
+        }
+        return render::Blotches::none;
+    };
+    GIANT_CHECK(drawn(30.0, 20.0) == render::Blotches::paved && drawn(30.0, 40.0) == render::Blotches::world);
+    GIANT_CHECK(drawn(40.0, 20.0) == render::Blotches::own); // (what can move: as ever)
+    // Dragged off it, and the other on.
+    c.scene.modify(on)->transform.position.z = 45.0;
+    c.scene.modify(off)->transform.position.z = 21.0;
+    c.build();
+    GIANT_CHECK(drawn(30.0, 45.0) == render::Blotches::world && drawn(30.0, 21.0) == render::Blotches::paved);
+    c.frame.roads = nullptr;
 }
 
 GIANT_TEST("scene cells: a kit's piece given other grime or another surface is drawn anew") {

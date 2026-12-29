@@ -30,9 +30,9 @@ constexpr usize k_eye_more_words = 21;
 constexpr usize k_eye_key_words = 12 + k_eye_more_words;
 // Skin's transmission map's ref (then the grime's words, k_grime_word).
 constexpr usize k_skin_through_word = k_eye_more_word + k_eye_more_words;
-// The material's grime (world::Grime: its copy tone, noise and its size, dirt from the ground and its height), from here to the key's end.
+// The material's grime (world::Grime: its copy tone, noise and its size, dirt from the ground and its height, its seam), from here to the key's end.
 constexpr usize k_grime_word = k_skin_through_word + 1;
-constexpr usize k_grime_words = 5;
+constexpr usize k_grime_words = 6;
 // Its glow and light-through maps' refs, 1 if it has a through_color, and that colour, to the key's end.
 constexpr usize k_glow_word = k_grime_word + k_grime_words;
 constexpr usize k_glow_words = 6;
@@ -198,6 +198,7 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
     std::memcpy(&key.bits[k_grime_word + 2], &grime.noise_size, 4);
     std::memcpy(&key.bits[k_grime_word + 3], &grime.ground, 4);
     std::memcpy(&key.bits[k_grime_word + 4], &grime.ground_height, 4);
+    std::memcpy(&key.bits[k_grime_word + 5], &grime.seam, 4);
     // Its glow map and its own colour of the light through it (none on the ground: its layers').
     const bool through_tinted = m.through_color.has_value() && !terrain;
     const Vec3 through_color = through_tinted ? *m.through_color : Vec3{1.0f, 1.0f, 1.0f};
@@ -318,6 +319,7 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
         r.grime_noise_size = grime.noise_size;
         r.grime_ground = grime.ground;
         r.grime_ground_height = grime.ground_height;
+        r.grime_seam = grime.seam;
         // Skin: a look alike (values and detail map) is shared, so a crowd
         // of one look in many colours takes one.
         u32 look_index = render::k_no_skin_look;
@@ -1124,6 +1126,7 @@ void emit_ground(const world::Scene& scene, const TerrainMeshes* terrain, const 
     m.grime.copy_tone = 0.0f; // (none on the ground, layered or not)
     m.grime.noise = 0.0f;
     m.grime.ground = 0.0f;
+    m.grime.seam = 0.0f;
     const auto put = [&](render::MeshId mesh, double x, double z) {
         render::Instance i;
         i.position = {x, 0.0, z};
@@ -1306,6 +1309,21 @@ const KitMade& kit_made(const world::Kit& kit, std::unordered_map<const world::K
     k.instances = std::move(scratch.instances);
     k.decals = std::move(scratch.decals);
     return k;
+}
+
+// What of a cell's instances [first, end) stands on a road (Blotches::paved: the ground's grass does not
+// creep up a barrier in the middle of the tarmac). True if any changed.
+bool stand_on_roads(const SceneFrame& out, SceneFrame::Cell& cell, u32 first, u32 end) {
+    bool changed = false;
+    for (u32 k = first; k < end && k < cell.instances.size(); ++k) {
+        render::Instance& i = cell.instances[k];
+        if (i.ground || i.laid || (i.blotches != render::Blotches::world && i.blotches != render::Blotches::paved)) continue;
+        const render::Blotches now =
+            out.roads != nullptr && out.roads->covers(i.position.x, i.position.z) ? render::Blotches::paved : render::Blotches::world;
+        changed = changed || now != i.blotches;
+        i.blotches = now;
+    }
+    return changed;
 }
 
 // Rebuilds a cell's instances and decals from its entities (and its
@@ -1558,6 +1576,7 @@ bool rebuild(const world::Scene& scene, const render::Renderer& renderer, const 
             tail_points(fallen, chopped, cell.fallen_points);
         }
     }
+    stand_on_roads(out, cell, cell.ground_count, static_cast<u32>(cell.instances.size()));
     cell.version = new_version();
     cell.dirty = false;
     cell.fallen_dirty = false;
@@ -1599,6 +1618,10 @@ bool rebuild_ground(const world::Scene& scene, const TerrainMeshes* terrain, con
     cell.prev_version = cell.version;
     cell.changed_first = 0;
     cell.changed_count = cell.ground_count;
+    if (const u32 all = static_cast<u32>(cell.instances.size()); stand_on_roads(out, cell, cell.ground_count, all)) {
+        for (u32 k = cell.ground_count; k < all; ++k) out.instances[cell.first + k] = cell.instances[k];
+        cell.changed_count = all; // (a road moved under what stands there)
+    }
     cell.version = new_version();
     cell.ground_dirty = false;
     ++out.cells_rebuilt;
@@ -1823,6 +1846,7 @@ bool rebuild_moved(const world::Scene& scene, const MeshLibrary& meshes, SceneFr
     if (lo >= hi) {
         return true; // no instance moved
     }
+    stand_on_roads(out, cell, lo, hi);
     for (u32 k = lo; k < hi; ++k) out.instances[cell.first + k] = cell.instances[k];
     if (in_place && cell.prev_version != 0) {
         // Changed from the same version as the other in-place change: one range holding both.

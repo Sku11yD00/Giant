@@ -505,6 +505,9 @@ struct Material {
     bool through_tinted = false;
     Vec3 through_color{1.0f, 1.0f, 1.0f}; // linear
     TextureId through_texture = k_no_texture;
+    // The ground's own look (its layers') creeps this many metres (0 to 0.5) up what stands on it, with a
+    // ragged edge, where grime_ground would show: no hard line where a mesh meets the ground.
+    float grime_seam = 0.0f;
 };
 
 // One of the ground's layers (FrameInput::terrain_layers), for materials
@@ -565,8 +568,9 @@ struct TerrainLayer {
 // Where an instance's blotches of grime lie: in the `world` (a row of pieces runs on with no seam);
 // in its `own` space, moved by its seed (what can move, a physics body or a swinging sign: they
 // ride with it); or on `none` of it (what bends out of shape, a character or cloth: they would
-// slide over it in either).
-enum class Blotches : u8 { world, own, none };
+// slide over it in either). `paved`: in the world, for what stands on something laid over the ground (a
+// road): the ground under that does not creep up it (Material::grime_seam).
+enum class Blotches : u8 { world, own, none, paved };
 
 struct Instance {
     DVec3 position{};

@@ -261,9 +261,9 @@ struct SceneFrame {
         // white's and iris's brightness, the shade's reach and the upper lid's shade
         // and the limbal ring's reach and a painted iris's soft edge (k_eye_more_word);
         // then skin's transmission map's ref (k_skin_through_word); then its grime's
-        // (world::Grime, k_grime_word); then its glow and light-through maps' refs, whether it
+        // (world::Grime, k_grime_word on); then its glow and light-through maps' refs, whether it
         // has a through_color, and that colour (k_glow_word on).
-        u32 bits[90 + k_hair_key_more_words];
+        u32 bits[91 + k_hair_key_more_words];
         bool operator==(const MaterialKey&) const = default;
     };
     struct MaterialHash {

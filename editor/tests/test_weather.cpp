@@ -368,6 +368,9 @@ GIANT_TEST("weather: the wind near the ground follows it, gusting harder in a st
     GIANT_CHECK(f.run("set_entity", {{"id", id}, {"grime", {{"ground", nullptr}}}}).ok);
     GIANT_CHECK(!f.state.scene.find(id)->material.grime.ground.has_value());
     GIANT_CHECK(!f.run("set_entity", {{"id", id}, {"grime", {{"ground_height", 11}}}}).ok);
+    GIANT_CHECK(read["grime_drawn"]["seam"].get<float>() == 0.1f && read["grime"]["seam"].is_null());
+    GIANT_CHECK(f.run("set_entity", {{"id", id}, {"grime", {{"seam", 0}}}}).ok && f.state.scene.find(id)->material.grime.seam == 0.0f);
+    GIANT_CHECK(!f.run("set_entity", {{"id", id}, {"grime", {{"seam", 0.6}}}}).ok);
     // How far out things sway, and the shadow pages kept up for them.
     GIANT_CHECK(f.run("set_render_settings", {{"wind_distance", 80}, {"wind_shadow_pages_per_frame", 0}}).ok);
     GIANT_CHECK(f.state.render_settings.wind_distance == 80.0f && f.state.render_settings.wind_shadow_pages_per_frame == 0);

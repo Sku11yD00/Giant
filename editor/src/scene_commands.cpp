@@ -2,6 +2,7 @@
 // the AI (over MCP) build and light a scene. Every scene change is undoable;
 // the camera is view state and is not.
 #include "editor_commands.h"
+#include "grime_card.h"
 #include "material_maps.h"
 #include "mesh_library.h"
 #include "texture_library.h"
@@ -3317,6 +3318,7 @@ ai::Change scene_change(EditorState& state, std::function<void()> undo,
 }
 
 void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) {
+    add_grime_card(state);
     const Json properties = entity_properties();
     Json create_properties = properties;
     create_properties["stand"] = {{"type", "boolean"},
@@ -4486,7 +4488,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"exposure_speed_down", number(0, 100, "Stops a second darkening. Default 1.5.")},
                 {"bloom", {{"type", "boolean"}}},
                 {"bloom_strength", number(0, 1, "Share of each pixel's light spread round. Default 0.04.")},
-                {"grime", {{"type", "boolean"}, {"description", "Materials' grime (copies' brightness, blotches, dirt from the ground) as each asks. Default true; false to compare or measure."}}},
+                {"grime", {{"type", "boolean"}, {"description", "Materials' grime (copies' brightness, blotches, dirt from the ground, the ground's creep) as each asks. Default true; false to compare or measure."}}},
                 {"night_vision", number(0, 1, "How much light too dim for colour (moon, stars) goes a cool grey, as eyes see in the dark. Default 1; 0 off.")},
                 {"tone_mapper", {{"enum", std::vector<std::string>(std::begin(render::k_tone_mapper_names),
                                                                   std::end(render::k_tone_mapper_names))}}},

@@ -174,6 +174,11 @@ GIANT_TEST("road meshes: a road's tiles made, moved, recoloured without a rebuil
     std::vector<RoadMeshes::Piece> pieces;
     roads.pieces({0, 0}, pieces);
     GIANT_CHECK(pieces.size() == 1 && pieces[0].look->roughness == road.road_roughness);
+    // What lies on it: within half its 7 m (its line bends a little between its points), all along and
+    // over the tiles' edge; past its end and beside it not.
+    for (double x = 60.0; x <= 68.0; x += 0.25) GIANT_CHECK(roads.covers(x, 20.5));
+    GIANT_CHECK(roads.covers(30.0, 20.0) && roads.covers(30.0, 22.0) && roads.covers(110.0, 30.0));
+    GIANT_CHECK(!roads.covers(30.0, 25.0) && !roads.covers(3.0, 20.0) && !roads.covers(30.0, -500.0));
     // Recoloured: no mesh made again, the tiles told.
     const u64 built = s.built;
     recipe.steps[0].road_color = {0.3f, 0.3f, 0.3f};
@@ -197,7 +202,7 @@ GIANT_TEST("road meshes: a road's tiles made, moved, recoloured without a rebuil
     recipe.steps[0].surface = world::PathSurface::trail;
     roads.finish(terrain, recipe);
     s = roads.stats();
-    GIANT_CHECK(s.tiles == 0 && s.meshes == 0);
+    GIANT_CHECK(s.tiles == 0 && s.meshes == 0 && !roads.covers(30.0, 20.0));
     pieces.clear();
     roads.pieces({0, 0}, pieces);
     GIANT_CHECK(pieces.empty());
