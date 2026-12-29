@@ -843,6 +843,7 @@ GIANT_TEST("textures: a file's glow map and the colour of the light through it a
     // none (a tree's leaves after its bark); where the entity says how much, the entity's.
     MeshLibrary::Part part;
     part.material = m;
+    part.material->canopy = 0.0f; // (not said to be leaves, which keep their own anyway: the colour alone does it)
     world::Material surface;
     world::Material bark;
     GIANT_CHECK(part.surface_on(bark, surface) && surface.translucency == 1.0f);
