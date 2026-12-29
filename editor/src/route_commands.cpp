@@ -40,7 +40,7 @@ void add(ai::CommandRegistry& registry, ai::CommandDesc desc) {
 }
 
 Json id_schema(const char* description) {
-    return {{"type", "integer"}, {"minimum", 1}, {"maximum", 4294967295.0}, {"description", description}};
+    return {{"type", "integer"}, {"minimum", 1}, {"maximum", 4294967295.0}, {"x-ref", "node"}, {"description", description}};
 }
 Json point_schema(const char* description) {
     return {{"type", "array"}, {"items", {{"type", "number"}}}, {"minItems", 3}, {"maxItems", 3},
@@ -354,7 +354,7 @@ void register_route_commands(ai::CommandRegistry& registry, EditorState& state) 
         {"remove_route_nodes",
          "Removes route nodes by id (1 to 1024 a call, each once; refused whole if one is not there) with "
          "the links that end at them. One undo step.",
-         object_schema({"ids"}, {{"ids", {{"type", "array"}, {"minItems", 1}, {"maxItems", k_most_points},
+         object_schema({"ids"}, {{"ids", {{"type", "array"}, {"x-ref", "node"}, {"minItems", 1}, {"maxItems", k_most_points},
                                           {"items", id_schema("A node.")}}}}),
          false,
          [&state](const Json& args, CommandContext& context) {
