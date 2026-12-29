@@ -76,7 +76,9 @@ def build(tool, folder):
         x = -38.0 + (k % 8) * 2.2 + ((k * 37) % 10) * 0.08
         z = -4.0 + (k // 8) * 2.4 + ((k * 53) % 10) * 0.1
         s = 0.6 + ((k * 29) % 10) * 0.12
-        things.append({"name": f"rock{k}", "shape": "sphere", "position": [x, GROUND + s * 0.25, z],
+        # (Every other one half buried: its sides stand steep at the ground, where the ground's creep shows;
+        # the others overhang their own foot and hide it.)
+        things.append({"name": f"rock{k}", "shape": "sphere", "position": [x, GROUND + s * (0.25 if k % 2 else 0.03), z],
                        "scale": [s * 1.2, s * 0.6, s], "base_color": [0.4, 0.39, 0.36], "roughness": 0.9,
                        "surface": "stone"})
     tool("create_entities", {"entities": things})
