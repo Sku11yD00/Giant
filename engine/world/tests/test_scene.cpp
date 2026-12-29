@@ -1166,6 +1166,8 @@ CellDamage some_damage() {
     d.trees.push_back(t);
     KeptTree u = t;
     u.x = 90.0;
+    u.cut = 1.1f;
+    u.snapped = true;
     d.trees.push_back(u);
     return d;
 }

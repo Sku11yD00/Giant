@@ -4,6 +4,7 @@
 #include "../asset_thumbnails.h"
 #include "../building_commands.h"
 #include "../mesh_library.h"
+#include "../unreal_import.h"
 #include "../viewport_pick.h"
 
 #include "giant/core/log.h"
@@ -281,6 +282,9 @@ void AssetBrowser::draw_bar(const AssetIndex& index, bool preview_fits) {
     if (m_state.importer != nullptr && m_state.importer->busy()) {
         const usize n = m_state.importer->copied_so_far();
         std::snprintf(count.data(), count.size(), "Copying... %zu file%s", n, n == 1 ? "" : "s");
+    } else if (m_state.unreal != nullptr && m_state.unreal->running()) {
+        const u32 n = m_state.unreal->files_written();
+        std::snprintf(count.data(), count.size(), "From Unreal... %u file%s", n, n == 1 ? "" : "s");
     } else if (m_state.assets->scanning()) {
         std::snprintf(count.data(), count.size(), "Looking...");
     } else {

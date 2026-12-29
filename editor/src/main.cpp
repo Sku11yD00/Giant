@@ -59,6 +59,7 @@
 #include "particle_world.h"
 #include "event_effects.h"
 #include "water_falls.h"
+#include "unreal_import.h"
 #include "water_surf.h"
 #include "water_rocks.h"
 #include "weather_effects.h"
@@ -321,6 +322,17 @@ std::filesystem::path find_managed_dir() {
         }
     }
     return exe / "managed";
+}
+
+// The Unreal exporter: beside the editor in its package, else in the source tree above the build.
+std::filesystem::path unreal_script() {
+    const std::filesystem::path exe = platform::executable_dir();
+    std::error_code error;
+    for (std::filesystem::path up = exe; !up.empty(); up = up.parent_path()) {
+        if (std::filesystem::path script = up / "tools" / "unreal" / "giant_export.py"; std::filesystem::exists(script, error)) return script;
+        if (up == up.parent_path()) break;
+    }
+    return exe / "unreal" / "giant_export.py";
 }
 
 // The program's own file (package_game copies it under the game's name). Empty when it cannot be
@@ -711,6 +723,8 @@ int run(const Options& options) {
     // Files dropped on the window from Explorer are copied in on a worker; favourites and tags are read once.
     editor::AssetImporter importer;
     state.importer = &importer;
+    editor::UnrealImport unreal(unreal_script());
+    state.unreal = &unreal;
     {
         std::error_code cwd_error;
         const std::filesystem::path cwd = std::filesystem::current_path(cwd_error);
@@ -1091,6 +1105,10 @@ int run(const Options& options) {
     scene_frame.road_wear = &road_wear;
     scene_frame.road_props = &road_props;
     scene_frame.wire_mesh = renderer->builtin(render::BuiltinMesh::cube);
+    physics.has_cut_meshes = [&meshes](std::string_view path) -> std::optional<bool> {
+        const giant::editor::MeshLibrary::Mesh* const mesh = meshes.find(path);
+        return mesh != nullptr ? std::optional<bool>(mesh->chop != nullptr) : std::nullopt;
+    };
     physics.take_frame_changes = [&scene_frame] { return scene_frame.take_for_followers(); };
     editor::register_animation_cards(commands, state);
     editor::EditorPanels panels(commands, state, log_history);
@@ -1999,6 +2017,7 @@ int run(const Options& options) {
         // Build the UI first: what it changes shows in this frame.
         (void)assets.poll(); // a finished look at the files, swapped in
         editor::take_imports(state); // files copied in from Explorer
+        editor::take_unreal_import(state);
         if (!play.playing()) editor::place_loaded(commands, state); // what was dropped before its file was read
         thumbnails.new_frame();
         ui->set_theme(state.layout.theme());

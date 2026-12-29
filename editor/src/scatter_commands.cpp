@@ -96,9 +96,12 @@ Json item_schema_listed() {
                          {{"trunk_radius", number(0.01, 100, "Metres at scale 1. Default 0.25.")},
                           {"height", number(0.1, 1000, "Metres at scale 1, foot to top: what falls. Default 10.")},
                           {"strength", number(0, 1e9, "The blow (N s, at scale 1; grows with scale squared) that "
-                                                      "snaps it. 0 (default): 8000, more than a tree its own size falling on it.")}}},
+                                                      "fells it. 0 (default): 8000, more than a tree its own size falling on it.")},
+                          {"snap", number(0, world::k_max_tree_snap, "A blow this many times its strength snaps the trunk in two and leaves a "
+                                                                     "splintered stump; a lesser one tears it up whole. Default 2.5; 0: it "
+                                                                     "never snaps. Trees made of an assembly only.")}}},
                         {"description", "A tree: while simulating its trunk stands as a body, and struck hard "
-                                        "enough (or by impact) it snaps and topples onto what is there. "
+                                        "enough (or by impact) it topples, or snaps, onto what is there. "
                                         "Null or left out: it never falls."}}}}}};
 }
 
@@ -352,6 +355,7 @@ std::string apply_item(const Json& j, ScatterItem& i, EditorState& state) {
         tree.trunk_radius = t.value("trunk_radius", tree.trunk_radius);
         tree.height = t.value("height", tree.height);
         tree.strength = t.value("strength", tree.strength);
+        tree.snap = t.value("snap", tree.snap);
         i.tree = tree;
     }
     if (i.shape == world::Shape::kit && state.scene.find_kit(i.kit) == nullptr) {
@@ -463,7 +467,8 @@ Json layer_json(const ScatterLayer& l) {
         j["sink"] = i.sink;
         j["tree"] = i.tree ? Json{{"trunk_radius", i.tree->trunk_radius},
                                   {"height", i.tree->height},
-                                  {"strength", i.tree->strength}}
+                                  {"strength", i.tree->strength},
+                                  {"snap", i.tree->snap}}
                            : Json(nullptr);
         items.push_back(std::move(j));
     }

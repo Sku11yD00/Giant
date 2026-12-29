@@ -6,6 +6,7 @@
 #include "scatter_items.h"
 #include "setting_tips.h"
 
+#include "../physics_state.h"
 #include "../scatter_brush_tool.h"
 
 #include "giant/world/scatter.h"
@@ -202,7 +203,7 @@ void ScatterPanel::draw_item(const ScatterLayer& l, usize index) {
     if (!l.dense) {
         bool falls = item.tree.has_value();
         if (ImGui::Checkbox("Can fall (a tree)", &falls)) set("tree", falls ? ai::Json::object() : ai::Json(nullptr));
-        item_help("Can fall", "Its trunk stands as a solid thing while playing, and struck hard enough it snaps and topples.");
+        item_help("Can fall", "Its trunk stands as a solid thing while playing, and struck hard enough it falls.");
         if (item.tree) {
             const world::ScatterTree& tree = *item.tree;
             const float thickest = std::min(100.0f, 0.5f * tree.height);
@@ -220,7 +221,14 @@ void ScatterPanel::draw_item(const ScatterLayer& l, usize index) {
             if (ImGui::DragFloat("Strength", &strength, 50.0f, 0.0f, 1e9f, strength > 0.0f ? "%.0f" : "Auto", ImGuiSliderFlags_AlwaysClamp)) {
                 set("tree", {{"strength", strength}});
             }
-            item_help("Strength", "How hard a blow (newton seconds) snaps it at size 1. 0 is automatic.");
+            item_help("Strength", "How hard a blow (newton seconds) fells it at size 1. 0 is automatic.");
+            if (m_state.physics == nullptr || m_state.physics->can_be_drawn_cut(item, &m_state.scene)) { // (one with no trunk to cut never does)
+                float snap = tree.snap;
+                if (ImGui::SliderFloat("Snaps at", &snap, 0.0f, 10.0f, snap > 0.0f ? "%.1f x strength" : "Never", ImGuiSliderFlags_AlwaysClamp)) {
+                    set("tree", {{"snap", snap}});
+                }
+                item_help("Snaps at", "A blow this many times its strength breaks the trunk in two and leaves a splintered stump. A lesser one tears it up whole.");
+            }
         }
     }
     ImGui::TreePop();

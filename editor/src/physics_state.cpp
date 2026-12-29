@@ -42,6 +42,7 @@ PhysicsState::PhysicsState()
       m_ballistics(m_physics) {
     m_bodies.set_dust(&m_dust);
     m_forest.set_dust(&m_dust);
+    m_forest.set_breaks(&m_bodies.breaks());
     m_ballistics.target_of = [this](const sim::RayHit& hit) { return target_of(hit); };
 }
 
@@ -230,7 +231,22 @@ bool cuttable_wood(std::string_view mesh) {
 }
 } // namespace
 
-std::vector<sim::TreeSpot> PhysicsState::trees_of(const ScatterPlacer::Cell& placed, const world::Scene* scene) {
+bool PhysicsState::can_be_drawn_cut(const world::ScatterItem& item, const world::Scene* scene) const {
+    const auto wood = [this](std::string_view mesh) {
+        if (!cuttable_wood(mesh)) return false;
+        // (Read already: whether it has a trunk to cut. Else as its name says.)
+        const std::optional<bool> known = has_cut_meshes ? has_cut_meshes(mesh) : std::nullopt;
+        return known.value_or(true);
+    };
+    if (item.shape == world::Shape::mesh) return wood(item.mesh);
+    if (item.shape != world::Shape::kit || scene == nullptr) return false;
+    const world::Kit* kit = scene->find_kit(item.kit);
+    return kit != nullptr && std::any_of(kit->pieces.begin(), kit->pieces.end(), [&](const world::KitPiece& piece) {
+        return piece.shape == world::Shape::mesh && wood(piece.mesh);
+    });
+}
+
+std::vector<sim::TreeSpot> PhysicsState::trees_of(const ScatterPlacer::Cell& placed, const world::Scene* scene) const {
     std::vector<sim::TreeSpot> out;
     const ScatterPlacer::Layers& layers = *placed.layers;
     // Per item: can it be drawn cut (a mesh, or a piece of its kit)?
@@ -238,17 +254,7 @@ std::vector<sim::TreeSpot> PhysicsState::trees_of(const ScatterPlacer::Cell& pla
     const auto cut = [&](u32 layer, u32 index, const world::ScatterItem& item) {
         std::vector<i8>& known = cuttable[layer];
         if (known.size() < layers[layer].items.size()) known.resize(layers[layer].items.size(), -1);
-        if (known[index] < 0) {
-            bool yes = item.shape == world::Shape::mesh && cuttable_wood(item.mesh);
-            if (item.shape == world::Shape::kit && scene != nullptr) {
-                if (const world::Kit* kit = scene->find_kit(item.kit)) {
-                    for (const world::KitPiece& piece : kit->pieces) {
-                        yes = yes || (piece.shape == world::Shape::mesh && cuttable_wood(piece.mesh));
-                    }
-                }
-            }
-            known[index] = yes ? 1 : 0;
-        }
+        if (known[index] < 0) known[index] = can_be_drawn_cut(item, scene) ? 1 : 0;
         return known[index] == 1;
     };
     for (u32 k = 0; k < placed.points.size(); ++k) {
@@ -268,6 +274,7 @@ std::vector<sim::TreeSpot> PhysicsState::trees_of(const ScatterPlacer::Cell& pla
         if (cut(p.layer, p.item, item)) {
             s.chop_at = geometry::k_chop_height * scale; // (where its chop meshes are cut: MeshLibrary::Mesh::chop)
             s.log_length = geometry::k_log_length;
+            s.snap = item.tree->snap;
         } else {
             s.chop_at = -1.0f; // drawn whole: an axe fells it whole
         }

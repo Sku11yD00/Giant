@@ -267,6 +267,8 @@ public:
             const Mesh* stump = nullptr;      // the trunk below the cut
             const Mesh* stump_face = nullptr; // its flat top (cut wood)
             const Mesh* top_face = nullptr;   // the fallen trunk's flat foot (cut wood)
+            const Mesh* stump_splinters = nullptr; // the same two ends where a blow snapped it
+            const Mesh* top_splinters = nullptr;
             const Mesh* log = nullptr;        // a log's side, 1 in radius and length (scaled to each log)
             const Mesh* log_face = nullptr;   // its two flat ends (cut wood)
             // The notch's band by stage (the first stage first) and the wood its wedge shows. `turns`
@@ -309,7 +311,7 @@ public:
     static std::string box_path(const Vec3& size); // (each side 1 mm to 10 km)
     static std::optional<Vec3> box_size(std::string_view path); // metres
     // What draws a choppable assembly cut ("<assembly path>#chop/<open, top, stump, stump_face,
-    // top_face, bark<stage> or wood<stage>>"): made with the assembly, never asked for by hand.
+    // top_face, stump_splinters, top_splinters, log, log_face, bark<stage> or wood<stage>>"): made with the assembly, never asked for by hand.
     static constexpr std::string_view k_chop_marker = "#chop/";
     // One piece of a mesh file cut to break (geometry/fracture.h): "<file>#cut/<style>/<pieces>/
     // <under>/<seed>/<stamp>/<piece>", the piece's mesh about its own middle (CutMade::Piece::

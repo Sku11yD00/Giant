@@ -657,6 +657,137 @@ GIANT_TEST("forest: notches and stumps stay with trees a cell placed again keeps
     GIANT_CHECK(forest.chopped().empty());
 }
 
+GIANT_TEST("forest: a hard blow snaps a trunk in two, a lesser one tears it up, and it is kept, chopped and reset so") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    ground(physics);
+    ForestSettings settings;
+    settings.chop_regrow = 1.0f;
+    BreakEvents told;
+    Forest forest(physics, settings);
+    forest.set_breaks(&told);
+    const auto spots = [] {
+        std::vector<TreeSpot> out;
+        for (u32 i = 0; i < 4; ++i) {
+            out.push_back(tree(i, {10.0 + 14.0 * i, 0.0, 10.0}));
+            out.back().chop_at = i == 3 ? -1.0f : 1.1f; // (the last cannot be drawn cut)
+            out.back().snap = i == 2 ? 0.0f : 2.5f;     // (the third never snaps)
+            out.back().log_length = 2.0f;
+        }
+        return out;
+    };
+    forest.set_cell({0, 0}, 1, spots());
+    forest.flush({0.0, 0.0, 0.0});
+    const float s = world::k_default_tree_strength;
+    // Just enough: up by the roots. Far more: snapped, but where it cannot be.
+    GIANT_CHECK(forest.impact({9.0, 2.0, 10.0}, 2.0f, 2.4f * s) == 1);
+    GIANT_CHECK(told.events().size() == 1 && told.events()[0].kind == BreakKind::gave);
+    for (const u32 i : {1u, 2u, 3u}) GIANT_CHECK(forest.impact({9.5 + 14.0 * i, 2.0, 10.0}, 2.0f, 20.0f * s) == 1);
+    const FallenTree* whole = fallen(forest, {0, 0}, 0);
+    const FallenTree* half = fallen(forest, {0, 0}, 1);
+    GIANT_CHECK(whole != nullptr && half != nullptr);
+    if (!(whole != nullptr && half != nullptr)) return;
+    GIANT_CHECK(!whole->snapped && whole->cut == 0.0f && half->snapped && half->cut == 1.1f);
+    GIANT_CHECK(!fallen(forest, {0, 0}, 2)->snapped && !fallen(forest, {0, 0}, 3)->snapped);
+    GIANT_CHECK(forest.stats().snapped == 1 && forest.stats().chopped == 1);
+    usize torn = 0;
+    for (const BreakEvent& e : told.events()) torn += e.kind == BreakKind::torn && e.surface == world::Surface::wood ? 1 : 0;
+    GIANT_CHECK(torn == 1);
+    // Its stump collides and its top falls beyond it, telling where it lands; no felled tree but a chopped one regrows.
+    told.clear();
+    run(physics, forest, 400);
+    GIANT_CHECK(lean(fallen(forest, {0, 0}, 1)->at) > 60.0f && forest.stats().regrown == 0);
+    GIANT_CHECK(std::any_of(told.events().begin(), told.events().end(), [](const BreakEvent& e) { return e.kind == BreakKind::landed; }));
+    const auto stump = physics.raycast({24.0, 0.8, 8.0}, {0.0f, 0.0f, 1.0f}, 4.0);
+    GIANT_CHECK(stump && !forest.tree_of(stump->body) && std::fabs(stump->point.z - 9.75) < 0.05);
+    // Placed again it stays so; so do its record and a forest given that.
+    forest.set_cell({0, 0}, 2, spots());
+    half = fallen(forest, {0, 0}, 1);
+    GIANT_CHECK(half != nullptr);
+    if (!(half != nullptr)) return;
+    GIANT_CHECK(half->snapped && half->cut == 1.1f);
+    const auto damage = forest.damage();
+    GIANT_CHECK(damage.size() == 1 && damage[0].second.size() == 4);
+    if (!(damage.size() == 1 && damage[0].second.size() == 4)) return;
+    PhysicsWorld other(jobs);
+    Forest again(other, settings);
+    again.set_cell({0, 0}, 1, spots(), damage[0].second);
+    half = fallen(again, {0, 0}, 1);
+    GIANT_CHECK(half != nullptr && half->snapped && half->cut == 1.1f && again.stats().snapped == 1);
+    // An axe cuts its top into logs as any other's.
+    GIANT_CHECK(forest.chop({0, 0}, 1, {}, {0.0f, -1.0f, 0.0f}, 1000.0f).logged);
+    GIANT_CHECK(fallen(forest, {0, 0}, 1)->snapped && forest.stats().logs > 0);
+    forest.reset();
+    GIANT_CHECK(forest.fallen().empty() && forest.chopped().empty() && forest.stats().snapped == 0 && forest.stats().logs == 0);
+    // The ground sinks two metres under a snapped one: its stump goes with it. A record of it
+    // snapped wins over a notch cut since.
+    forest.flush({0.0, 0.0, 0.0});
+    GIANT_CHECK(forest.impact({23.5, 2.0, 10.0}, 2.0f, 20.0f * s) == 1);
+    std::vector<TreeSpot> sunk = spots();
+    for (TreeSpot& t : sunk) t.at.position.y -= 2.0;
+    forest.set_cell({0, 0}, 3, sunk);
+    forest.flush({0.0, 0.0, 0.0});
+    const auto post = [&](double y) {
+        const auto hit = physics.raycast({24.0, y, 8.0}, {0.0f, 0.0f, 1.0f}, 4.0);
+        return hit.has_value();
+    };
+    GIANT_CHECK(fallen(forest, {0, 0}, 1)->snapped && !post(0.5));
+    forest.reset();
+    forest.set_cell({0, 0}, 4, spots());
+    GIANT_CHECK(forest.chop({0, 0}, 1, {23.75, 1.1, 10.0}, {1.0f, 0.0f, 0.0f}, 25.0f).hit);
+    forest.set_cell({0, 0}, 5, spots(), {damage[0].second[1]});
+    GIANT_CHECK(fallen(forest, {0, 0}, 1) != nullptr && fallen(forest, {0, 0}, 1)->snapped && fallen(forest, {0, 0}, 1)->cut == 1.1f);
+    forest.set_cell({0, 0}, 6, spots());
+    forest.reset();
+    // A notched tree breaks at its notch under a blow that would only have torn it up.
+    forest.flush({0.0, 0.0, 0.0});
+    GIANT_CHECK(forest.chop({0, 0}, 0, {9.75, 1.1, 10.0}, {1.0f, 0.0f, 0.0f}, 25.0f).hit);
+    GIANT_CHECK(forest.impact({9.0, 2.0, 10.0}, 2.0f, 2.4f * s) == 1);
+    GIANT_CHECK(fallen(forest, {0, 0}, 0)->snapped && forest.stats().chopped == 1);
+}
+
+GIANT_TEST("forest: a wood snapped at one blow, near and far, stays within its budgets and leaves no body behind") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    ground(physics);
+    BreakEvents told;
+    Forest forest(physics);
+    forest.set_breaks(&told);
+    const usize before = physics.size();
+    const auto wood = [](CellCoord c) {
+        std::vector<TreeSpot> out;
+        for (u32 i = 0; i < 900; ++i) {
+            out.push_back(tree(i, {c.x * world::k_cell_size + 1.0 + 2.0 * (i % 30), 0.0, c.z * world::k_cell_size + 1.0 + 2.0 * (i / 30)}));
+            out.back().chop_at = 1.1f;
+            out.back().snap = 2.5f;
+        }
+        return out;
+    };
+    forest.set_cell({0, 0}, 1, wood({0, 0}));
+    forest.set_cell({1, 0}, 1, wood({1, 0}));
+    // No bodies yet: laid down, all of them, each with its stump.
+    GIANT_CHECK(forest.impact({64.0, 0.0, 32.0}, 200.0f, 1e7f) == 1800);
+    GIANT_CHECK(forest.stats().snapped == 1800 && forest.stats().laid == 1800);
+    GIANT_CHECK(told.events().size() <= BreakEvents::k_most);
+    for (const auto& [coord, cell] : forest.chopped()) {
+        GIANT_CHECK(std::is_sorted(cell.trees.begin(), cell.trees.end(), [](const ChoppedTree& a, const ChoppedTree& b) { return a.point < b.point; }));
+    }
+    forest.flush({64.0, 0.0, 32.0});
+    GIANT_CHECK(physics.size() == before + 1800); // their stumps
+    forest.reset();
+    forest.flush({64.0, 0.0, 32.0});
+    GIANT_CHECK(physics.size() == before + 1800); // their trunks
+    // Standing as bodies: so many a step start to fall, again and again.
+    for (int k = 0; k < 6; ++k) {
+        GIANT_CHECK(forest.impact({64.0, 0.0, 32.0}, 200.0f, 1e7f) == 64);
+        run(physics, forest, 1);
+    }
+    GIANT_CHECK(forest.stats().snapped >= 6 * 64 && forest.stats().snapped == forest.stats().fallen);
+    forest.clear();
+    forest.flush({64.0, 0.0, 32.0});
+    GIANT_CHECK(physics.size() == before && forest.bodies() == 0);
+}
+
 GIANT_TEST("forest: a chopped-down tree's top is cut into logs sized to its trunk, and the tree stands again after a while") {
     JobSystem jobs(2);
     PhysicsWorld physics(jobs);

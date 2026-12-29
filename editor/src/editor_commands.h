@@ -135,6 +135,8 @@ struct TimelineView {
 };
 
 class MeshLibrary;
+class UnrealImport;
+struct UnrealReport;
 class Thumbnails;
 class TextureLibrary;
 class TerrainMeshes;
@@ -549,6 +551,9 @@ struct EditorState {
     std::shared_ptr<const AssetNotes> asset_notes = std::make_shared<const AssetNotes>();
     // Copies files brought in from Explorer (asset_files.h); set by main (and tests). Null: import_assets is refused.
     AssetImporter* importer = nullptr;
+    // Brings assets out of Unreal projects (unreal_import.h); set by main (and tests). Null: import_unreal is refused.
+    UnrealImport* unreal = nullptr;
+    std::shared_ptr<const UnrealReport> unreal_report; // how the last one went
     // What find anything (Ctrl+P, find_anything) looks through: things, assets, panels, layouts, the Add menu,
     // commands (find_anything.h). A feature adds its own with add_find_source.
     std::vector<FindSource> find_sources;
@@ -996,6 +1001,7 @@ void register_asset_commands(ai::CommandRegistry& registry, EditorState& state);
 // Its file work and notes: import_assets, rename_asset, make_asset_folder, reveal_asset, set_asset_favorite,
 // tag_assets, list_asset_tags, set_asset_picture (asset_file_commands.cpp).
 void register_asset_file_commands(ai::CommandRegistry& registry, EditorState& state);
+void register_unreal_commands(ai::CommandRegistry& registry, EditorState& state); // unreal_import.h
 // A saved world's snapshot for its tile in the Assets panel: the view as it is now (no editor panels)
 // fitted into k_asset_picture_side, as `folder`/snapshot.png. Not when the world has a picture of its
 // own, or there is no window to take one from. Empty: written; else why not.
@@ -1035,6 +1041,14 @@ void lay_shot_focus(render::RenderSettings& settings, const world::CameraPose& p
 void place_loaded(ai::CommandRegistry& registry, EditorState& state);
 // Once a frame (main): finished copies said in the log, looked at again and picked in the Assets panel.
 void take_imports(EditorState& state);
+// Files that came into the working folder: said in the log, the list looked at again, the first picked in the Assets panel.
+void show_imported(EditorState& state, const ImportReport& report);
+// What is wrong with an asset path as assets name them (relative, forward slashes, inside the working folder), or "".
+std::string bad_asset_path(const std::string& path);
+// A finished import from an Unreal project (unreal_import.h), shown: main thread, once a frame.
+void take_unreal_import(EditorState& state);
+// Where a project's assets go when no folder is named: "assets/unreal/<project>".
+std::string unreal_folder_for(const std::string& project);
 // The person's answer to EditorState::mods_scripts_request, given in the editor's window (the panels'
 // button) and on purpose by no command: a command may come from an AI or a script. Allows the scripts
 // of the mod and world the request named, or not; the request is gone either way. What to tell the person.

@@ -5,8 +5,11 @@ import json
 import os
 import random
 import struct
+import subprocess
 import sys
 import tempfile
+import threading
+import time
 import types
 import zlib
 
@@ -204,6 +207,51 @@ def check(what, got, wanted):
 
 
 check.failed = 0
+
+
+def giant_export_checks(check):
+    """giant_export.py with a shell script for Unreal: what it wrote is told, and a stop file ends it at once."""
+    with tempfile.TemporaryDirectory() as folder:
+        engine = os.path.join(folder, "UE", "Engine", "Binaries", "Linux")
+        os.makedirs(engine)
+        unreal = os.path.join(engine, "UnrealEditor-Cmd")
+        project = os.path.join(folder, "P.uproject")
+        with open(project, "w", encoding="utf-8") as f:
+            f.write("{}")
+        out, stop = os.path.join(folder, "out"), os.path.join(folder, "stop")
+        os.makedirs(out)
+
+        def run(body, *more):
+            with open(unreal, "w", encoding="utf-8") as f:
+                f.write("#!/bin/sh\n" + body)
+            os.chmod(unreal, 0o755)
+            started = time.monotonic()
+            done = subprocess.run([sys.executable, "-B", os.path.join(HERE, "giant_export.py"), project, "/Game/A/", "--out", out, "--engine",
+                                   os.path.join(folder, "UE"), "--stop-file", stop, *more], capture_output=True, text=True, timeout=60)
+            return done.returncode, done.stdout + done.stderr, time.monotonic() - started
+
+        code, said, _ = run('echo \'{"meshes": [], "textures": [1, 2], "errors": []}\' > "$GIANT_EXPORT_OUT/export.json"\n')
+        check("an export", (code, "0 mesh(es), 2 texture(s) written." in said), (0, True))
+        code, said, _ = run("echo it broke\nexit 3\n")
+        check("a failed one", (code, "it broke" in said, "exit code 3" in said), (1, True, True))
+        # Its own process id is left behind to see that it is gone after the stop.
+        pid_file = os.path.join(folder, "pid")
+        code, said, took = run('echo $$ > "%s"\ntouch "%s"\nexec sleep 50\n' % (pid_file, stop))
+        with open(pid_file, encoding="utf-8") as f:
+            pid = int(f.read())
+        try:
+            os.kill(pid, 0)
+            gone = False
+        except ProcessLookupError:
+            gone = True
+        os.remove(stop)
+        owner = subprocess.Popen(["sleep", "1"])
+        watcher = threading.Thread(target=owner.wait)  # (ended and taken away, as a program that is gone is)
+        watcher.start()
+        lost, said_lost, took_lost = run("exec sleep 50\n", "--owner", str(owner.pid))
+        watcher.join()
+        check("its owner gone", (lost, "is gone" in said_lost, took_lost < 20.0), (1, True, True))
+        check("a stopped one", (code, said.strip().endswith("stopped"), took < 20.0, gone), (1, True, True, True))
 
 
 def main():
@@ -432,6 +480,9 @@ def main():
     check("a packed map", light({"Albedo": "a", "TranslucencyMap": "T_x_ORM"}), None)
     check("nothing said", light({"Albedo": "a"}), None)
     check("no leaf", light(plant, model="MSM_DEFAULT_LIT"), None)
+
+    if os.name == "posix":
+        giant_export_checks(check)
 
     print("export_meshes: %s" % ("all good" if not check.failed else "%d failed" % check.failed))
     return 1 if check.failed else 0

@@ -590,6 +590,7 @@ std::optional<std::string> check_scatter_layer(const ScatterLayer& l, std::span<
                 return "a tree's trunk_radius is 0.01 to 100 m, its height 0.1 to 1000 m and at least twice the radius";
             }
             if (!range(t.strength, 0.0f, 1e9f)) return "a tree's strength is 0 to 1000000000 N s";
+            if (!range(t.snap, 0.0f, k_max_tree_snap)) return "a tree's snap is 0 (never) to 1000 times its strength";
         }
         const Material& m = i.material;
         const auto colour = [&](const Vec3& c, float hi) { return range(c.x, 0, hi) && range(c.y, 0, hi) && range(c.z, 0, hi); };

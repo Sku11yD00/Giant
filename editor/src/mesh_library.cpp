@@ -1000,7 +1000,7 @@ std::shared_ptr<const ChopSource> chop_source(const geometry::Assembly& a) {
 // What an assembly's chop meshes are ("<assembly>#chop/<this>"), of a trunk whose notch opens
 // `turns` ways; the two that draw the whole tree first.
 std::vector<std::string> chop_whats(u32 turns) {
-    std::vector<std::string> whats{"open", "top", "stump", "stump_face", "top_face", "log", "log_face"};
+    std::vector<std::string> whats{"open", "top", "stump", "stump_face", "top_face", "stump_splinters", "top_splinters", "log", "log_face"};
     for (u32 turn = 0; turn < turns; ++turn) {
         const std::string turned = turn == 0 ? std::string() : "t" + std::to_string(turn);
         for (u32 stage = 1; stage < geometry::k_chop_stages; ++stage) {
@@ -1091,6 +1091,12 @@ bool apply_chop(const ChopName& name, const AssemblySource& from, const ChopSour
     } else if (name.what == "top_face") {
         mesh = c.top_face;
         look = cut_wood_look();
+    } else if (name.what == "stump_splinters") {
+        mesh = c.stump_splinters;
+        look = cut_wood_look();
+    } else if (name.what == "top_splinters") {
+        mesh = c.top_splinters;
+        look = cut_wood_look();
     } else if (name.what == "log") {
         mesh = geometry::make_log();
         look = bark;
@@ -1104,7 +1110,7 @@ bool apply_chop(const ChopName& name, const AssemblySource& from, const ChopSour
         mesh = n2->wood;
         look = cut_wood_look();
     } else {
-        error = "no such chop mesh (open, top, stump, stump_face, top_face, log, log_face, bark<stage>, wood<stage>, either with t<turn> for a trunk not round)";
+        error = "no such chop mesh (open, top, stump, stump_face, top_face, stump_splinters, top_splinters, log, log_face, bark<stage>, wood<stage>, either with t<turn> for a trunk not round)";
         return false;
     }
     assembly.reset();
@@ -1881,7 +1887,10 @@ std::unique_ptr<MeshLibrary::Prepared> MeshLibrary::prepare(const std::string& p
             if (!apply_chop(*chop, read, own.cut.get(), cut, imported.mesh, chop_look, why, cut_heights)) return fail(path + ": " + why);
             if (cut) assembly = std::make_shared<const AssemblySource>(std::move(*cut));
             // (A piece of the cut trunk keeps its open edges in place: they meet the other pieces'.)
-            if (!assembly) chop_locks = geometry::locks_on_edges(imported.mesh);
+            if (!assembly) {
+                chop_locks = chop->what.ends_with("_splinters") ? geometry::locks_on_face(imported.mesh)
+                                                                 : geometry::locks_on_edges(imported.mesh);
+            }
         } else {
             assembly = own.assembly;
             if (own.cut != nullptr) {
@@ -2866,6 +2875,8 @@ void MeshLibrary::commit_chops(Mesh& mesh, Prepared& prepared) {
     set->stump = get("stump");
     set->stump_face = get("stump_face");
     set->top_face = get("top_face");
+    set->stump_splinters = get("stump_splinters");
+    set->top_splinters = get("top_splinters");
     set->log = get("log");
     set->log_face = get("log_face");
     set->turns = prepared.turns;
