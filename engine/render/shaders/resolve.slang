@@ -2293,7 +2293,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                     float far_puddle;
                     float far_covered;
                     float far_film;
-                    weather_surface(sky, world, 0.0, albedo, far_rough, far_metal, far_n, vn, far_pixel, far_puddle, far_covered, far_film);
+                    weather_surface(sky, world, 0.0, albedo, far_rough, far_metal, far_n, vn, far_pixel, false, far_puddle, far_covered, far_film);
                     // (No normal map's spread out here to widen a wet film's highlight: on the
                     // voxels' stepped tops it would be a hard glint that crawls.)
                     far_rough = max(far_rough, 0.3);
@@ -2571,7 +2571,8 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         const float across_ground = pixel_size / max(abs(dot(surface_n, from_eye)) / max(eye_distance, 1e-6), 0.1);
         float puddle;
         float covered;
-        weather_surface(sky, world, decal_wet, base, rough, metal, n, surface_n, across_ground, puddle, covered, film);
+        weather_surface(sky, world, decal_wet, base, rough, metal, n, surface_n, across_ground, s.blotches_own || s.blotches_none, puddle,
+                        covered, film);
         // (Snow and standing water fill the hollows the ground layers' occlusion images shade.)
         layer_occlusion = lerp(layer_occlusion, 1.0, covered);
         // (Standing water is flat however bumpy what is under it: its highlights as sharp as its mirror.)

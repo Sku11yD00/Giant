@@ -47,14 +47,18 @@ thread_local bool t_in_sink = false;
 // for the console there. An error then waits, outside that mutex, until all that is queued
 // and itself are written, so what led to a failed assert is on the console before the
 // program stops; a crash writes what it can (try_flush_console_log). flush_console_log()
-// does the same for a normal exit (registered with atexit when the thread starts).
+// does the same for a normal exit, which then ends the thread and waits for it (end_console,
+// registered with atexit when the thread starts): left running, it was still starting up when a
+// program that logs one line and returns took its C runtime down (0xC0000005, now and then).
 struct Console {
-    std::mutex queue_mutex; // protects queued, dropped, started, the test's output
+    std::mutex queue_mutex; // protects queued, dropped, started, ended, writer, the test's output
     std::condition_variable wake;
     std::vector<std::string> queued;
     usize queued_bytes = 0;
     usize dropped = 0;
-    bool started = false;
+    bool started = false; // the thread is there to write what is queued
+    bool ended = false;   // the program is closing: no thread again, each line written where it is logged
+    std::thread writer;
     void (*output)(std::string_view) = nullptr; // tests: in place of stderr
     std::mutex write_mutex; // held while writing: lines reach the console in the order logged
 };
@@ -119,7 +123,8 @@ void console_thread() {
     for (;;) {
         {
             std::unique_lock lock(c.queue_mutex);
-            c.wake.wait(lock, [&] { return !c.queued.empty(); });
+            c.wake.wait(lock, [&] { return !c.queued.empty() || c.ended; });
+            if (c.queued.empty()) return;
         }
         try {
             write_through({});
@@ -128,18 +133,39 @@ void console_thread() {
     }
 }
 
+// At a normal exit. Waits no longer than a flush does: the thread writes what is queued, and goes.
+void end_console() {
+    Console& c = console();
+    std::thread writer;
+    {
+        const std::lock_guard lock(c.queue_mutex);
+        c.ended = true;
+        c.started = false;
+        writer = std::move(c.writer);
+    }
+    c.wake.notify_all();
+    if (writer.joinable()) {
+        if (writer.get_id() == std::this_thread::get_id()) {
+            writer.detach(); // (exit called from a test's output, which holds what a flush needs)
+            return;
+        }
+        writer.join();
+    }
+    flush_console_log();
+}
+
 // Queues the line (the log's mutex may be held: nothing here waits for the console).
 void write_console(LogLevel level, std::string_view channel, std::string_view text) {
     std::string line = console_line(level, channel, text);
     Console& c = console();
     {
         const std::lock_guard lock(c.queue_mutex);
-        if (!c.started) {
+        if (!c.started && !c.ended) {
             // (No thread to be had: written here, below, as it always was.)
             try {
-                std::thread(console_thread).detach();
+                c.writer = std::thread(console_thread);
                 c.started = true;
-                std::atexit([] { flush_console_log(); });
+                std::atexit(end_console);
             } catch (...) {
             }
         }

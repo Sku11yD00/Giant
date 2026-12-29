@@ -1,0 +1,1197 @@
+// Building sets (world/building_set.h, building_commands.cpp): roles from file
+// names, sets made from a folder with the module measured, the grey-box set,
+// and pieces placed by role, fitted and shared.
+#include "../src/building_commands.h"
+#include "../src/mesh_library.h"
+#include "../src/scene_render.h"
+#include "../src/viewport_pick.h"
+
+#include "giant/core/text.h"
+#include "giant/rhi/rhi.h"
+#include "giant/render/renderer.h"
+#include "gltf_test_files.h"
+#include "giant_test.h"
+
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <string>
+
+using namespace giant;
+using namespace giant::editor;
+using ai::Json;
+using world::BuildingRole;
+
+namespace {
+
+namespace fs = std::filesystem;
+
+Json at(double x, double y, double z) { return Json::array({x, y, z}); }
+
+// A box mesh file from lo to hi (12 triangles).
+void write_box(const fs::path& file, Vec3 lo, Vec3 hi) {
+    std::vector<float> p;
+    for (int i = 0; i < 8; ++i) {
+        p.push_back((i & 1) ? hi.x : lo.x);
+        p.push_back((i & 2) ? hi.y : lo.y);
+        p.push_back((i & 4) ? hi.z : lo.z);
+    }
+    const std::vector<u16> idx{0, 1, 3, 0, 3, 2, 4, 6, 7, 4, 7, 5, 0, 4, 5, 0, 5, 1, 2, 3, 7, 2, 7, 6, 0, 2, 6, 0, 6, 4, 1, 5, 7, 1, 7, 3};
+    std::vector<u8> bin;
+    geometry::testing::append(bin, p);
+    geometry::testing::append(bin, idx);
+    char json[1024];
+    std::snprintf(json, sizeof json,
+                  R"({"asset":{"version":"2.0"},"buffers":[{"byteLength":%zu}],"bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":96},{"buffer":0,"byteOffset":96,"byteLength":72}],"accessors":[{"bufferView":0,"componentType":5126,"count":8,"type":"VEC3","min":[%g,%g,%g],"max":[%g,%g,%g]},{"bufferView":1,"componentType":5123,"count":36,"type":"SCALAR"}],"meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1}]}],"nodes":[{"mesh":0}],"scenes":[{"nodes":[0]}],"scene":0})",
+                  static_cast<size_t>(168), static_cast<double>(lo.x), static_cast<double>(lo.y), static_cast<double>(lo.z),
+                  static_cast<double>(hi.x), static_cast<double>(hi.y), static_cast<double>(hi.z));
+    const std::vector<u8> glb = geometry::testing::make_glb(json, bin);
+    std::ofstream out(file, std::ios::binary);
+    out.write(reinterpret_cast<const char*>(glb.data()), static_cast<std::streamsize>(glb.size()));
+}
+
+struct Fixture {
+    ai::CommandRegistry commands;
+    MeshLibrary meshes{nullptr};
+    EditorState state;
+    fs::path folder;
+    Fixture() {
+        state.meshes = &meshes;
+        register_scene_commands(commands, state);
+        register_building_commands(commands, state);
+        folder = fs::temp_directory_path() / ("giant_building_sets_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        fs::create_directories(folder);
+    }
+    ~Fixture() {
+        std::error_code e;
+        fs::remove_all(folder, e);
+    }
+    ai::CommandResult run(const char* name, const Json& args = Json::object()) { return commands.execute(name, args, {}); }
+    std::string file(const char* name) const { return path_to_utf8(folder / name); }
+};
+
+} // namespace
+
+GIANT_TEST("building sets: roles are guessed from file names, the most telling word winning") {
+    using world::role_from_file_name;
+    GIANT_CHECK(role_from_file_name("SM_Wall_01.glb") == BuildingRole::wall);
+    GIANT_CHECK(role_from_file_name("SM_Wall_Window_01.fbx") == BuildingRole::window);
+    GIANT_CHECK(role_from_file_name("WallDoorway.glb") == BuildingRole::door);
+    GIANT_CHECK(role_from_file_name("InnerCorner.glb") == BuildingRole::inner_corner);
+    GIANT_CHECK(role_from_file_name("corner-outer.glb") == BuildingRole::corner);
+    GIANT_CHECK(role_from_file_name("Floor_Tile_4x4.glb") == BuildingRole::floor);
+    GIANT_CHECK(role_from_file_name("foundation.gltf") == BuildingRole::floor);
+    GIANT_CHECK(role_from_file_name("Roof_Edge_A.glb") == BuildingRole::roof_edge);
+    GIANT_CHECK(role_from_file_name("RoofRidge.glb") == BuildingRole::roof_ridge);
+    GIANT_CHECK(role_from_file_name("roof_02.glb") == BuildingRole::roof);
+    GIANT_CHECK(role_from_file_name("Wall_Half.glb") == BuildingRole::half_wall);
+    GIANT_CHECK(role_from_file_name("Stairs_Wood.glb") == BuildingRole::stairs);
+    GIANT_CHECK(role_from_file_name("Column2.glb") == BuildingRole::pillar);
+    GIANT_CHECK(role_from_file_name("gable_end.glb") == BuildingRole::gable);
+    GIANT_CHECK(!role_from_file_name("barrel.glb"));
+    // Common pack names (Unreal, Synty, Kenney kits).
+    GIANT_CHECK(role_from_file_name("SM_Wall_Corner_01.fbx") == BuildingRole::corner);
+    GIANT_CHECK(role_from_file_name("Foundation_Wall.fbx") == BuildingRole::wall);
+    GIANT_CHECK(role_from_file_name("Floor_Corner.fbx") == BuildingRole::floor);
+    GIANT_CHECK(role_from_file_name("Ceiling_Corner.fbx") == BuildingRole::ceiling);
+    GIANT_CHECK(role_from_file_name("Stair_Railing.fbx") == BuildingRole::trim);
+    GIANT_CHECK(role_from_file_name("Roof_Corner.fbx") == BuildingRole::roof_edge);
+    GIANT_CHECK(role_from_file_name("Wall_Tile.fbx") == BuildingRole::wall);
+    GIANT_CHECK(role_from_file_name("SMWallWindow.fbx") == BuildingRole::window);
+    GIANT_CHECK(role_from_file_name("Wall_Door_Frame.fbx") == BuildingRole::door);
+    GIANT_CHECK(role_from_file_name("WindowFrame.fbx") == BuildingRole::window);
+    GIANT_CHECK(role_from_file_name("Pillar_Base.fbx") == BuildingRole::pillar);
+    GIANT_CHECK(role_from_file_name("WALLs.fbx") == BuildingRole::wall);
+    GIANT_CHECK(role_from_file_name("SM_DOORs.fbx") == BuildingRole::door);
+    GIANT_CHECK(role_from_file_name("Ceiling_Window.fbx") == BuildingRole::window); // a skylight
+    GIANT_CHECK(role_from_file_name("Wall_Rail.fbx") == BuildingRole::wall);
+    for (usize r = 0; r < world::k_building_role_count; ++r) {
+        const auto role = static_cast<BuildingRole>(r);
+        GIANT_CHECK(world::building_role_from_string(world::to_string(role)) == role);
+    }
+}
+
+GIANT_TEST("building sets: a set from a folder sorts its files, measures the module from its walls, and is undoable") {
+    Fixture f;
+    // Walls made along z (as many packs are), 4 m by 3 m by 0.25 m; one odd short one.
+    write_box(f.folder / "SM_Wall_A.glb", {-0.125f, 0, -2}, {0.125f, 3, 2});
+    write_box(f.folder / "SM_Wall_B.glb", {-0.125f, 0, -2}, {0.125f, 3, 2});
+    write_box(f.folder / "SM_Wall_Window.glb", {-0.125f, 0, -2}, {0.125f, 3, 2});
+    write_box(f.folder / "SM_Wall_Stub.glb", {-0.125f, 0, -0.5f}, {0.125f, 1, 0.5f});
+    write_box(f.folder / "SM_Floor.glb", {-2, -0.2f, -2}, {2, 0, 2});
+    write_box(f.folder / "SM_Corner.glb", {-0.125f, 0, -0.125f}, {0.125f, 3, 0.125f});
+    write_box(f.folder / "Barrel.glb", {0, 0, 0}, {1, 1, 1});
+    const ai::CommandResult r = f.run("make_building_set", {{"name", "town"}, {"folder", path_to_utf8(f.folder)}});
+    GIANT_CHECK(r.ok);
+    GIANT_CHECK((r.value["pieces"].size()) == (usize{6}));
+    GIANT_CHECK((r.value["unsorted"].size()) == (usize{1}));
+    GIANT_CHECK((r.value["roles"]["wall"].get<usize>()) == (usize{3}));
+    GIANT_CHECK_NEAR(r.value["width"].get<double>(), 4.0, 1e-4);
+    GIANT_CHECK_NEAR(r.value["height"].get<double>(), 3.0, 1e-4);
+    GIANT_CHECK_NEAR(r.value["thickness"].get<double>(), 0.25, 1e-4);
+    GIANT_CHECK((f.state.scene.building_sets.size()) == (usize{1}));
+    // A role by hand; a name not among them refused; the same name again refused without replace.
+    GIANT_CHECK(!f.run("make_building_set", {{"name", "town"}, {"folder", path_to_utf8(f.folder)}}).ok);
+    GIANT_CHECK(!f.run("make_building_set", {{"name", "b"}, {"folder", path_to_utf8(f.folder)}, {"roles", {{"nope.glb", "wall"}}}}).ok);
+    const ai::CommandResult by_hand =
+        f.run("make_building_set", {{"name", "town"}, {"folder", path_to_utf8(f.folder)}, {"roles", {{"Barrel.glb", "pillar"}}}, {"replace", true}});
+    GIANT_CHECK(by_hand.ok);
+    GIANT_CHECK((by_hand.value["roles"]["pillar"].get<usize>()) == (usize{1}));
+    GIANT_CHECK(f.commands.undo());
+    GIANT_CHECK(f.commands.undo());
+    GIANT_CHECK(f.state.scene.building_sets.empty());
+    GIANT_CHECK(!f.run("make_building_set", {{"name", "x"}, {"folder", path_to_utf8(f.folder / "missing")}}).ok);
+}
+
+GIANT_TEST("building sets: mesh pieces are fitted to their role: walls from their place along x, floors under it, posts on it") {
+    // A wall made along z with its origin in its middle: turned to run along x from the origin.
+    const world::Transform wall = fit_building_piece(BuildingRole::wall, {-0.1f, 0, -2}, {0.1f, 3, 2});
+    const WorldBox w = world_box(wall.position, wall.rotation, wall.scale, {-0.1f, 0, -2}, {0.1f, 3, 2});
+    GIANT_CHECK_NEAR(w.lo.x, 0.0, 1e-5);
+    GIANT_CHECK_NEAR(w.hi.x, 4.0, 1e-5);
+    GIANT_CHECK_NEAR(w.lo.y, 0.0, 1e-5);
+    GIANT_CHECK_NEAR(w.lo.z, -0.1, 1e-5);
+    GIANT_CHECK_NEAR(w.hi.z, 0.1, 1e-5);
+    const world::Transform floor = fit_building_piece(BuildingRole::floor, {-2, -0.3f, -2}, {2, 0.1f, 2});
+    const WorldBox fl = world_box(floor.position, floor.rotation, floor.scale, {-2, -0.3f, -2}, {2, 0.1f, 2});
+    GIANT_CHECK_NEAR(fl.lo.x, 0.0, 1e-5);
+    GIANT_CHECK_NEAR(fl.lo.z, 0.0, 1e-5);
+    GIANT_CHECK_NEAR(fl.hi.y, 0.0, 1e-5);
+    const world::Transform post = fit_building_piece(BuildingRole::corner, {1, 2, 1}, {1.2f, 5, 1.2f});
+    const WorldBox p = world_box(post.position, post.rotation, post.scale, {1, 2, 1}, {1.2f, 5, 1.2f});
+    GIANT_CHECK_NEAR(p.lo.x + p.hi.x, 0.0, 1e-5);
+    GIANT_CHECK_NEAR(p.lo.y, 0.0, 1e-5);
+    GIANT_CHECK_NEAR(p.lo.z + p.hi.z, 0.0, 1e-5);
+}
+
+GIANT_TEST("building sets: the grey-box set's walls are blocks with real holes, its floor lies under its place") {
+    const auto kits = grey_box_kits("g", 4, 3, 0.2);
+    GIANT_CHECK(!kits.empty());
+    for (const auto& [role, kit] : kits) {
+        GIANT_CHECK(kit.breakable);
+        GIANT_CHECK(!kit.pieces.empty());
+        // Every block a metre or so, none over 1.5 m on a side (so a wall breaks in blocks); a step is a column.
+        // Where there are whole boxes, every block lies inside one (so nothing shows before it breaks).
+        for (const world::KitPiece& piece : kit.pieces) {
+            if (role == BuildingRole::stairs || piece.whole) continue;
+            GIANT_CHECK(piece.transform.scale.x <= 1.5f && piece.transform.scale.y <= 1.5f);
+        }
+        const auto box = [&](const world::KitPiece& piece) {
+            return world_box(piece.transform.position, piece.transform.rotation, piece.transform.scale, {-0.5f, -0.5f, -0.5f},
+                             {0.5f, 0.5f, 0.5f});
+        };
+        if (role == BuildingRole::window || role == BuildingRole::door) {
+            // Nothing covers the hole's middle: 2 m along, 1.5 m (window) or 1 m (door) up.
+            const double y = role == BuildingRole::window ? 1.5 : 1.0;
+            for (const world::KitPiece& piece : kit.pieces) {
+                const WorldBox b = box(piece);
+                GIANT_CHECK(!(b.lo.x < 2.0 && b.hi.x > 2.0 && b.lo.y < y && b.hi.y > y));
+            }
+        }
+        if (role == BuildingRole::wall) {
+            double area = 0;
+            double whole_area = 0;
+            for (const world::KitPiece& piece : kit.pieces) {
+                if (piece.whole) {
+                    const WorldBox b = box(piece);
+                    whole_area += (b.hi.x - b.lo.x) * (b.hi.y - b.lo.y);
+                    continue;
+                }
+                const WorldBox b = box(piece);
+                area += (b.hi.x - b.lo.x) * (b.hi.y - b.lo.y);
+                GIANT_CHECK(b.lo.x > -1e-9 && b.hi.x < 4 + 1e-9 && b.lo.y > -1e-9 && b.hi.y < 3 + 1e-9);
+            }
+            GIANT_CHECK_NEAR(area, 12.0, 1e-6); // the whole wall, no gaps and no overlaps
+            GIANT_CHECK_NEAR(whole_area, 12.0, 1e-6);
+        }
+        if (role == BuildingRole::floor) {
+            for (const world::KitPiece& piece : kit.pieces) GIANT_CHECK(box(piece).hi.y < 1e-9);
+        }
+    }
+}
+
+GIANT_TEST("building sets: placed pieces share one kit a file, walls meet end to end, variants stay put, undo takes all") {
+    Fixture f;
+    write_box(f.folder / "Wall_A.glb", {-0.1f, 0, -2}, {0.1f, 3, 2});
+    write_box(f.folder / "Wall_B.glb", {-0.1f, 0, -2}, {0.1f, 3, 2});
+    write_box(f.folder / "Window.glb", {-2, 0, -0.1f}, {2, 3, 0.1f});
+    write_box(f.folder / "Corner.glb", {-0.1f, 0, -0.1f}, {0.1f, 3, 0.1f});
+    GIANT_CHECK(f.run("make_building_set", {{"name", "t"}, {"folder", path_to_utf8(f.folder)}}).ok);
+    Json pieces = Json::array();
+    for (int i = 0; i < 8; ++i) pieces.push_back({{"role", "wall"}, {"at", at(4.0 * i, 0, 0)}});
+    pieces.push_back({{"role", "window"}, {"at", at(0, 0, 0)}, {"yaw", 90}});
+    pieces.push_back({{"role", "corner"}, {"at", at(0, 0, 0)}});
+    const ai::CommandResult r = f.run("place_building_pieces", {{"set", "t"}, {"pieces", pieces}});
+    GIANT_CHECK(r.ok);
+    GIANT_CHECK((r.value["ids"].size()) == (usize{10}));
+    GIANT_CHECK((r.value["kits_made"].size()) == (usize{4})); // both wall variants were picked over 8 places
+    for (const world::Kit& k : f.state.scene.kits) {
+        GIANT_CHECK(k.breakable);
+        GIANT_CHECK((k.pieces.size()) == (usize{1}));
+        if (k.name == "t: window Window") GIANT_CHECK(k.pieces[0].hull.empty()); // (a hull would fill its hole)
+        else GIANT_CHECK(k.pieces[0].hull.size() >= 4);
+    }
+    // Walls end to end: each one's box from its place 4 m along x.
+    KitBoxes boxes;
+    for (int i = 0; i < 8; ++i) {
+        const world::Entity& e = *f.state.scene.find(r.value["ids"][static_cast<usize>(i)].get<world::EntityId>());
+        const std::optional<WorldBox> b = entity_box(f.state.scene, &f.meshes, e, &boxes);
+        GIANT_CHECK(b.has_value());
+        GIANT_CHECK_NEAR(b->lo.x, 4.0 * i, 1e-4);
+        GIANT_CHECK_NEAR(b->hi.x, 4.0 * i + 4.0, 1e-4);
+        GIANT_CHECK_NEAR(b->lo.z, -0.1, 1e-4);
+    }
+    // Yaw 90 runs along -z.
+    const world::Entity& window = *f.state.scene.find(r.value["ids"][8].get<world::EntityId>());
+    const std::optional<WorldBox> wb = entity_box(f.state.scene, &f.meshes, window, &boxes);
+    GIANT_CHECK_NEAR(wb->lo.z, -4.0, 1e-4);
+    GIANT_CHECK_NEAR(wb->hi.z, 0.0, 1e-4);
+    // The same places pick the same variants again; another kit is not made.
+    const ai::CommandResult again = f.run("place_building_pieces", {{"set", "t"}, {"pieces", pieces}});
+    GIANT_CHECK(again.ok);
+    GIANT_CHECK(again.value["kits_made"].empty());
+    for (usize i = 0; i < 8; ++i) {
+        GIANT_CHECK((f.state.scene.find(again.value["ids"][i].get<world::EntityId>())->kit) == (f.state.scene.find(r.value["ids"][i].get<world::EntityId>())->kit));
+    }
+    // Refused: a role the set lacks, a variant past its pieces.
+    GIANT_CHECK(!f.run("place_building_pieces", {{"set", "t"}, {"pieces", {{{"role", "stairs"}, {"at", at(0, 0, 0)}}}}}).ok);
+    GIANT_CHECK(!f.run("place_building_pieces", {{"set", "t"}, {"pieces", {{{"role", "wall"}, {"at", at(0, 0, 0)}, {"variant", 2}}}}}).ok);
+    GIANT_CHECK(f.commands.undo());
+    GIANT_CHECK(f.commands.undo());
+    GIANT_CHECK(f.state.scene.kits.empty());
+    GIANT_CHECK(f.state.scene.entities().empty());
+    GIANT_CHECK(f.commands.redo());
+    GIANT_CHECK((f.state.scene.kits.size()) == (usize{4}));
+    GIANT_CHECK((f.state.scene.entities().size()) == (usize{10}));
+}
+
+GIANT_TEST("building sets: the grey-box set is made and placed, edited, listed, removed, and kept in the scene's text") {
+    Fixture f;
+    const ai::CommandResult g = f.run("make_grey_box_set");
+    GIANT_CHECK(g.ok);
+    GIANT_CHECK((g.value["name"].get<std::string>()) == (std::string("grey box")));
+    GIANT_CHECK(f.state.scene.find_kit("grey box: window") != nullptr);
+    GIANT_CHECK(f.run("place_building_pieces", {{"set", "grey box"},
+                                                {"pieces", {{{"role", "door"}, {"at", at(0, 0, 0)}}, {{"role", "floor"}, {"at", at(0, 0, 0)}}}}})
+                    .ok);
+    GIANT_CHECK(f.run("set_building_set", {{"name", "grey box"}, {"breakable", false}}).ok);
+    GIANT_CHECK(!f.run("set_building_set", {{"name", "grey box"}, {"pieces", {{{"role", "wall"}}}}}).ok); // no mesh or kit
+    const ai::CommandResult listed = f.run("get_building_sets");
+    GIANT_CHECK(!listed.value["sets"][0]["breakable"].get<bool>());
+    // Saved and read back the same.
+    const std::string text = world::save_scene(f.state.scene);
+    world::Scene back;
+    GIANT_CHECK(!world::load_scene(text, back).has_value());
+    GIANT_CHECK(back.building_sets == f.state.scene.building_sets);
+    GIANT_CHECK(f.run("remove_building_set", {{"name", "grey box"}}).ok);
+    GIANT_CHECK(f.state.scene.building_sets.empty());
+    GIANT_CHECK(f.state.scene.find_kit("grey box: wall") != nullptr); // its kits stay
+    GIANT_CHECK(f.commands.undo());
+    GIANT_CHECK((f.state.scene.building_sets.size()) == (usize{1}));
+}
+
+GIANT_TEST("building sets stress: a 20,000-piece street in one step stays quick, shares 8 kits, and undoes whole") {
+    Fixture f;
+    GIANT_CHECK(f.run("make_grey_box_set").ok);
+    const char* roles[] = {"wall", "window", "door", "wall"};
+    Json pieces = Json::array();
+    for (int i = 0; i < 20000; ++i) {
+        const int house = i / 40;
+        const int k = i % 40;
+        pieces.push_back({{"role", roles[k % 4]}, {"at", at(house * 20.0 + (k % 4) * 4.0, (k / 4) * 3.0, (house % 7) * 30.0)}, {"yaw", (k % 2) * 90}});
+    }
+    const auto t0 = std::chrono::steady_clock::now();
+    const ai::CommandResult r = f.run("place_building_pieces", {{"set", "grey box"}, {"pieces", pieces}});
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    std::printf("    20,000 pieces placed in %.0f ms\n", ms);
+    GIANT_CHECK(r.ok);
+    GIANT_CHECK((r.value["ids"].size()) == (usize{20000}));
+    GIANT_CHECK((f.state.scene.kits.size()) == (usize{8}));
+    GIANT_CHECK(ms < 10000.0);
+    const auto t1 = std::chrono::steady_clock::now();
+    GIANT_CHECK(f.commands.undo());
+    std::printf("    undone in %.0f ms\n", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t1).count());
+    GIANT_CHECK(f.state.scene.entities().empty());
+    GIANT_CHECK((f.state.scene.kits.size()) == (usize{8})); // (the set's kits came with the set)
+}
+
+GIANT_TEST("building sets: kits are told apart by file, fit and breaking, however long the set's name") {
+    Fixture f;
+    // A long name: every grey-box kit still its own (cut from the set's name, not the role).
+    const std::string long_name(127, 'n');
+    GIANT_CHECK(f.run("make_grey_box_set", {{"name", long_name}}).ok);
+    GIANT_CHECK(f.state.scene.kits.size() == usize{8});
+    for (const world::Kit& k : f.state.scene.kits) GIANT_CHECK(k.name.size() <= world::k_max_name_bytes);
+    GIANT_CHECK(!f.run("make_grey_box_set", {{"name", long_name}}).ok); // (replace: true to make it anew)
+    GIANT_CHECK(f.run("make_grey_box_set", {{"name", long_name}, {"replace", true}}).ok);
+    GIANT_CHECK(f.state.scene.kits.size() == usize{8});
+    GIANT_CHECK(!f.run("set_building_set", {{"name", long_name}, {"width", 5}}).ok); // its kits are its module
+    // One stem in two folders, one file in two roles: each its own kit, nothing refused.
+    fs::create_directories(f.folder / "a");
+    fs::create_directories(f.folder / "b");
+    write_box(f.folder / "a" / "Wall.glb", {0, 0, -0.1f}, {4, 3, 0.1f});
+    write_box(f.folder / "b" / "Wall.glb", {0, 0, -0.1f}, {2, 3, 0.1f});
+    GIANT_CHECK(f.run("make_building_set", {{"name", "s"}, {"files", {f.file("a/Wall.glb"), f.file("b/Wall.glb")}}, {"width", 4}, {"height", 3},
+                                            {"thickness", 0.2}})
+                    .ok);
+    const std::string a = MeshLibrary::normalize(f.file("a/Wall.glb"));
+    GIANT_CHECK(f.run("set_building_set", {{"name", "s"},
+                                           {"pieces", {{{"role", "wall"}, {"mesh", a}},
+                                                       {{"role", "wall"}, {"mesh", MeshLibrary::normalize(f.file("b/Wall.glb"))}},
+                                                       {{"role", "floor"}, {"mesh", a}},
+                                                       {{"role", "window"}, {"mesh", a}}}}})
+                    .ok);
+    const usize kits_before = f.state.scene.kits.size();
+    const ai::CommandResult r = f.run("place_building_pieces", {{"set", "s"},
+                                                                {"pieces", {{{"role", "wall"}, {"at", at(0, 0, 0)}, {"variant", 0}},
+                                                                            {{"role", "wall"}, {"at", at(0, 0, 0)}, {"variant", 1}},
+                                                                            {{"role", "floor"}, {"at", at(0, 0, 0)}},
+                                                                            {{"role", "window"}, {"at", at(0, 0, 0)}}}}});
+    GIANT_CHECK(r.ok);
+    // A wall and a window of one file fit alike but are two kits: the wall solid, the window open.
+    GIANT_CHECK(r.value["kits_made"].size() == usize{4});
+    const world::Kit* wall_kit = f.state.scene.find_kit(f.state.scene.find(r.value["ids"][0].get<world::EntityId>())->kit);
+    const world::Kit* window_kit = f.state.scene.find_kit(f.state.scene.find(r.value["ids"][3].get<world::EntityId>())->kit);
+    GIANT_CHECK(wall_kit != window_kit && !wall_kit->pieces[0].hull.empty() && window_kit->pieces[0].hull.empty());
+    // Not breakable any more: placed again, another kit (the old placements keep theirs).
+    GIANT_CHECK(f.run("set_building_set", {{"name", "s"}, {"breakable", false}}).ok);
+    const ai::CommandResult again = f.run("place_building_pieces", {{"set", "s"}, {"pieces", {{{"role", "wall"}, {"at", at(0, 0, 0)}, {"variant", 0}}}}});
+    GIANT_CHECK(again.ok && again.value["kits_made"].size() == usize{1});
+    GIANT_CHECK(!f.state.scene.find_kit(again.value["kits_made"][0].get<std::string>())->breakable);
+    GIANT_CHECK(f.state.scene.kits.size() == kits_before + 5);
+    // Another set whose long name differs only past the cut cannot take the first one's kits.
+    GIANT_CHECK(!f.run("make_grey_box_set", {{"name", long_name + "x"}}).ok);
+    // Names a scene cannot keep: a | refused in files.
+    GIANT_CHECK(!f.run("make_building_set", {{"name", "p"}, {"files", {f.file("Wall|A.glb")}}}).ok);
+}
+
+GIANT_TEST("building sets: a folder's files a scene cannot keep are skipped and said, weights of nothing pick alike") {
+    Fixture f;
+    write_box(f.folder / "Wall.glb", {0, 0, -0.1f}, {4, 3, 0.1f});
+    // (Windows has no such files: it takes no | in a name, and keeps every name as Unicode.)
+#ifdef _WIN32
+    const usize unkept = 0;
+#else
+    const usize unkept = 2;
+    write_box(f.folder / "Wall|B.glb", {0, 0, -0.1f}, {4, 3, 0.1f});
+    write_box(f.folder / std::string("Wall_\xE9.glb"), {0, 0, -0.1f}, {4, 3, 0.1f}); // Latin-1, not UTF-8
+#endif
+    const ai::CommandResult r = f.run("make_building_set", {{"name", "s"}, {"folder", path_to_utf8(f.folder)}});
+    GIANT_CHECK(r.ok);
+    GIANT_CHECK(r.value["pieces"].size() == usize{1});
+    GIANT_CHECK((r.value.contains("skipped") ? r.value["skipped"].size() : usize{0}) == unkept);
+    GIANT_CHECK(!world::save_scene(f.state.scene).empty()); // (it saves)
+    // Two walls weighing nothing: both still picked, by place.
+    write_box(f.folder / "Wall2.glb", {0, 0, -0.1f}, {4, 3, 0.1f});
+    GIANT_CHECK(f.run("set_building_set", {{"name", "s"},
+                                           {"pieces", {{{"role", "wall"}, {"mesh", MeshLibrary::normalize(f.file("Wall.glb"))}, {"weight", 0}},
+                                                       {{"role", "wall"}, {"mesh", MeshLibrary::normalize(f.file("Wall2.glb"))}, {"weight", 0}}}}})
+                    .ok);
+    Json pieces = Json::array();
+    for (int i = 0; i < 16; ++i) pieces.push_back({{"role", "wall"}, {"at", at(4.0 * i, 0, 0)}});
+    const ai::CommandResult placed = f.run("place_building_pieces", {{"set", "s"}, {"pieces", pieces}});
+    GIANT_CHECK(placed.ok && placed.value["kits_made"].size() == usize{2});
+}
+
+GIANT_TEST("building walls: a line fills with whole walls, a half gap takes a half wall, any other gap a cut wall, posts on the points") {
+    world::BuildingSet set;
+    set.name = "s";
+    set.width = 4.0f;
+    set.pieces = {{BuildingRole::wall, "w.glb", "", 1.0f}, {BuildingRole::half_wall, "h.glb", "", 1.0f}, {BuildingRole::corner, "c.glb", "", 1.0f}};
+    const std::vector<DVec3> line{{0, 2, 0}, {10, 2, 0}, {10, 2, -3}};
+    usize cut = 0;
+    const std::vector<PiecePlace> p = plan_walls(set, line, false, true, &cut);
+    // 10 m: two walls and a half; 3 m: a wall cut to 3/4; three posts.
+    usize walls = 0, halves = 0, posts = 0;
+    for (const PiecePlace& w : p) {
+        walls += w.role == BuildingRole::wall;
+        halves += w.role == BuildingRole::half_wall;
+        posts += w.role == BuildingRole::corner;
+        GIANT_CHECK_NEAR(w.at.y, 2.0, 1e-12);
+    }
+    GIANT_CHECK(walls == 3 && halves == 1 && posts == 3 && cut == 1);
+    GIANT_CHECK_NEAR(p[1].at.x, 4.0, 1e-9);
+    GIANT_CHECK(p[2].role == BuildingRole::half_wall);
+    GIANT_CHECK_NEAR(p[2].at.x, 8.0, 1e-9);
+    // The second side runs along -z: yaw 90, cut to 0.75.
+    GIANT_CHECK_NEAR(p[3].yaw, 90.0f, 1e-4);
+    GIANT_CHECK_NEAR(p[3].stretch, 0.75f, 1e-6);
+    // A side a hair under whole modules (float points on a grid) cuts nothing.
+    const std::vector<DVec3> grid{{0, 0, 0}, {7.9999999, 0, 0}};
+    GIANT_CHECK(plan_walls(set, grid, false, false, &cut).size() == usize{2} && cut == 0);
+    // Closed: the last side back to the first point, a post on each point once.
+    const std::vector<DVec3> square{{0, 0, 0}, {8, 0, 0}, {8, 0, 8}, {0, 0, 8}};
+    const std::vector<PiecePlace> room = plan_walls(set, square, true, true, &cut);
+    GIANT_CHECK(room.size() == usize{8 + 4});
+}
+
+GIANT_TEST("building rooms: walls round, floor tiles inside along the first side, a ceiling a storey up, one undo") {
+    Fixture f;
+    GIANT_CHECK(f.run("make_grey_box_set").ok);
+    // An L-shaped room 12 x 8 with a 4 x 4 bite: 3 x 2 cells of 4 m but the one in the bite.
+    const Json outline = {at(0, 0, 0), at(12, 0, 0), at(12, 0, 8), at(4, 0, 8), at(4, 0, 4), at(0, 0, 4)};
+    const ai::CommandResult r = f.run("build_room", {{"set", "grey box"}, {"points", outline}, {"ceiling", true}});
+    GIANT_CHECK(r.ok);
+    usize walls = 0, floors = 0, posts = 0, ceilings = 0;
+    for (const Json& id : r.value["ids"]) {
+        const world::Entity& e = *f.state.scene.find(id.get<world::EntityId>());
+        if (e.name == "wall") ++walls;
+        if (e.name == "corner") ++posts;
+        if (e.name == "floor") {
+            if (e.transform.position.y > 1.0) ++ceilings;
+            else ++floors;
+        }
+    }
+    GIANT_CHECK(walls == usize{(12 + 8 + 8 + 4 + 4 + 4) / 4});
+    GIANT_CHECK(posts == usize{6});
+    GIANT_CHECK(floors == usize{5} && ceilings == usize{5});
+    GIANT_CHECK(r.value["walls_cut"].get<usize>() == usize{0});
+    // Every floor tile inside the outline, none in the bite.
+    KitBoxes boxes;
+    for (const Json& id : r.value["ids"]) {
+        const world::Entity& e = *f.state.scene.find(id.get<world::EntityId>());
+        if (e.name != "floor" || e.transform.position.y > 1.0) continue;
+        const std::optional<WorldBox> b = entity_box(f.state.scene, &f.meshes, e, &boxes);
+        GIANT_CHECK(b.has_value());
+        const double mx = (b->lo.x + b->hi.x) * 0.5;
+        const double mz = (b->lo.z + b->hi.z) * 0.5;
+        GIANT_CHECK(mx > 0 && mx < 12 && mz > 0 && mz < 8 && !(mx < 4 && mz > 4));
+        GIANT_CHECK_NEAR(b->hi.y, 0.0, 1e-4);
+    }
+    GIANT_CHECK(f.commands.undo());
+    GIANT_CHECK(f.state.scene.entities().empty());
+    // Refused: too many pieces at once, no such set, points all in one place.
+    GIANT_CHECK(!f.run("build_walls", {{"set", "grey box"}, {"points", {at(0, 0, 0), at(1e6, 0, 0)}}}).ok);
+    GIANT_CHECK(!f.run("build_walls", {{"set", "none"}, {"points", {at(0, 0, 0), at(4, 0, 0)}}}).ok);
+    GIANT_CHECK(!f.run("build_walls", {{"set", "grey box"}, {"points", {at(1, 0, 1), at(1, 0, 1)}}}).ok);
+    // A turned room: walls meet its corners, floors follow its sides.
+    const double c = std::cos(0.5), s = std::sin(0.5);
+    const auto turned = [&](double x, double z) { return at(x * c - z * s, 0, x * s + z * c); };
+    const ai::CommandResult t = f.run("build_room", {{"set", "grey box"}, {"points", {turned(0, 0), turned(8, 0), turned(8, 8), turned(0, 8)}}});
+    GIANT_CHECK(t.ok);
+    usize turned_floors = 0;
+    for (const Json& id : t.value["ids"]) turned_floors += f.state.scene.find(id.get<world::EntityId>())->name == "floor";
+    GIANT_CHECK(turned_floors == usize{4});
+}
+
+GIANT_TEST("building tool: points land on the module grid at the first point's height, a room closes near its first point") {
+    bool closing = true;
+    const DVec3 first = build_point({3.1, 1.25, -5.9}, 4.0, false, {}, false, &closing);
+    GIANT_CHECK(first == (DVec3{4.0, 1.25, -4.0}) && !closing);
+    GIANT_CHECK(build_point({3.1, 1.25, -5.9}, 4.0, true, {}, false, nullptr) == (DVec3{3.1, 1.25, -5.9})); // Ctrl: off the grid
+    const std::vector<DVec3> room{{0, 2, 0}, {8, 2, 0}, {8, 2, 8}};
+    GIANT_CHECK(build_point({0.4, 7.0, 9.6}, 4.0, false, room, true, &closing) == (DVec3{0.0, 2.0, 8.0}) && !closing);
+    GIANT_CHECK(build_point({1.0, 7.0, 0.9}, 4.0, true, room, true, &closing) == room[0] && closing);
+    GIANT_CHECK(build_point({1.0, 7.0, 0.9}, 4.0, true, room, false, &closing) == (DVec3{1.0, 2.0, 0.9}) && !closing); // walls: no closing
+    // The tool picks the first set when none is named.
+    Fixture f;
+    register_viewport_commands(f.commands, f.state);
+    GIANT_CHECK(f.run("make_grey_box_set").ok);
+    const ai::CommandResult t =
+        f.run("set_viewport_tool", {{"tool", "build"}, {"build_mode", "building"}, {"build_storeys", 3}, {"build_roof", false}, {"build_pitch", 40}});
+    GIANT_CHECK(t.ok && t.value["build_set"] == "grey box" && t.value["build_mode"] == "building" && t.value["tool"] == "build");
+    GIANT_CHECK(t.value["build_storeys"] == 3 && t.value["build_roof"] == false && t.value["build_pitch"] == 40.0);
+    GIANT_CHECK(!f.run("set_viewport_tool", {{"build_pitch", 80}}).ok);
+}
+
+GIANT_TEST("building walls: a cut wall made along z is shortened, not thinned, and ends where its side ends") {
+    Fixture f;
+    write_box(f.folder / "Wall.glb", {-0.1f, 0, -2}, {0.1f, 3, 2}); // made along z, origin in its middle
+    write_box(f.folder / "Pillar.glb", {-0.15f, 0, -0.15f}, {0.15f, 3, 0.15f});
+    GIANT_CHECK(f.run("make_building_set", {{"name", "t"}, {"folder", path_to_utf8(f.folder)}}).ok);
+    // 4 m, then 2 m along x through a straight point (no post there), 3 m along -z.
+    const ai::CommandResult r =
+        f.run("build_walls", {{"set", "t"}, {"points", {at(0, 0, 0), at(4, 0, 0), at(6, 0, 0), at(6, 0, -3)}}});
+    GIANT_CHECK(r.ok);
+    GIANT_CHECK(r.value["walls_cut"].get<usize>() == usize{2});
+    usize posts = 0;
+    KitBoxes boxes;
+    bool found_half = false, found_three = false;
+    for (const Json& id : r.value["ids"]) {
+        const world::Entity& e = *f.state.scene.find(id.get<world::EntityId>());
+        if (e.name == "pillar") {
+            ++posts;
+            GIANT_CHECK(!(std::abs(e.transform.position.x - 4.0) < 1e-9)); // (the straight point has none)
+            continue;
+        }
+        const std::optional<WorldBox> b = entity_box(f.state.scene, &f.meshes, e, &boxes);
+        GIANT_CHECK(b.has_value());
+        if (std::abs(b->lo.x - 4.0) < 1e-4) {
+            found_half = true;
+            GIANT_CHECK_NEAR(b->hi.x, 6.0, 1e-4);  // ends where the side ends
+            GIANT_CHECK_NEAR(b->hi.z - b->lo.z, 0.2, 1e-4); // as thick as ever
+        }
+        if (std::abs(b->hi.x - 6.1) < 1e-4 && std::abs(b->lo.z + 3.0) < 1e-4) {
+            found_three = true;
+            GIANT_CHECK_NEAR(b->hi.z, 0.0, 1e-4);
+        }
+    }
+    GIANT_CHECK(found_half && found_three);
+    GIANT_CHECK(posts == usize{3});
+    // Cut kits are made once a length and shared.
+    const usize kits = f.state.scene.kits.size();
+    GIANT_CHECK(f.run("build_walls", {{"set", "t"}, {"points", {at(0, 0, 10), at(6, 0, 10)}}}).ok);
+    GIANT_CHECK(f.state.scene.kits.size() == kits);
+}
+
+GIANT_TEST("building rooms: options, stand-ins, redo, a first side of no length, and outlines that would stall") {
+    Fixture f;
+    GIANT_CHECK(f.run("make_grey_box_set").ok);
+    const Json square = {at(0, 0, 0), at(8, 0, 0), at(8, 0, 8), at(0, 0, 8)};
+    // Only a floor and a ceiling (the grey box has no ceiling piece: its floors, a storey up).
+    const ai::CommandResult r = f.run("build_room", {{"set", "grey box"}, {"points", square}, {"walls", false}, {"ceiling", true}});
+    GIANT_CHECK(r.ok && r.value["ids"].size() == usize{8});
+    usize up = 0;
+    for (const Json& id : r.value["ids"]) up += f.state.scene.find(id.get<world::EntityId>())->transform.position.y > 2.9;
+    GIANT_CHECK(up == usize{4});
+    GIANT_CHECK(f.commands.undo());
+    GIANT_CHECK(f.state.scene.entities().empty());
+    GIANT_CHECK(f.commands.redo());
+    GIANT_CHECK(f.state.scene.entities().size() == usize{8});
+    // A first side of no length: the floor follows the first side with one.
+    const ai::CommandResult z = f.run("build_room", {{"set", "grey box"}, {"points", {at(20, 0, 0), at(20, 0, 0), at(28, 0, 0), at(28, 0, 8), at(20, 0, 8)}}});
+    usize floors = 0;
+    for (const Json& id : z.value["ids"]) floors += f.state.scene.find(id.get<world::EntityId>())->name == "floor";
+    GIANT_CHECK(z.ok && floors == usize{4});
+    // No corner piece: a pillar stands in; no floor piece: said.
+    GIANT_CHECK(f.run("set_building_set", {{"name", "grey box"},
+                                           {"pieces", {{{"role", "wall"}, {"kit", "grey box: wall"}}, {{"role", "pillar"}, {"kit", "grey box: pillar"}}}}})
+                    .ok);
+    const ai::CommandResult p = f.run("build_walls", {{"set", "grey box"}, {"points", {at(0, 0, 40), at(8, 0, 40), at(8, 0, 48)}}});
+    usize pillars = 0;
+    for (const Json& id : p.value["ids"]) pillars += f.state.scene.find(id.get<world::EntityId>())->name == "pillar";
+    GIANT_CHECK(p.ok && pillars == usize{3});
+    GIANT_CHECK(!f.run("build_room", {{"set", "grey box"}, {"points", square}}).ok);
+    // A long thin outline whose first side is a short diagonal: no stall (row by row), refused or built quickly.
+    GIANT_CHECK(f.run("make_grey_box_set", {{"name", "g2"}}).ok);
+    Json sliver = Json::array({at(0, 0, 0), at(0.5, 0, 0.5)});
+    for (int i = 1; i <= 1020; ++i) sliver.push_back(at(0.5 + 11400.0 * i / 1020, 0, 0.5));
+    sliver.push_back(at(11400.5, 0, 0.0));
+    const auto t0 = std::chrono::steady_clock::now();
+    const ai::CommandResult s = f.run("build_room", {{"set", "g2"}, {"points", sliver}, {"walls", false}, {"ceiling", true}});
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    std::printf("    an 11 km sliver: %.0f ms (%s)\n", ms, s.ok ? "built" : s.error.c_str());
+    GIANT_CHECK(ms < 3000.0);
+    // An open line is not counted as closed: 18,000 walls of 50 m go (closed, that line would be refused).
+    GIANT_CHECK(f.run("make_grey_box_set", {{"name", "big"}, {"width", 50}, {"height", 3}}).ok);
+    GIANT_CHECK(f.run("build_walls", {{"set", "big"}, {"points", {at(0, 0, -100), at(9e5, 0, -100)}}, {"corners", false}}).ok);
+    GIANT_CHECK(!f.run("build_walls", {{"set", "big"}, {"points", {at(0, 0, -200), at(9e5, 0, -200), at(9e5, 0, -300)}}, {"closed", true}}).ok);
+}
+
+GIANT_TEST("building tool: Shift sides step by eighths of a turn and whole modules; the tool's set must exist") {
+    const std::vector<DVec3> one{{0, 1, 0}};
+    bool closing = false;
+    const DVec3 along = build_point({9.3, 5.0, 0.7}, 4.0, false, one, false, &closing, true);
+    GIANT_CHECK(along == (DVec3{8.0, 1.0, 0.0}));
+    const DVec3 diagonal = build_point({6.1, 5.0, 5.4}, 4.0, false, one, false, &closing, true);
+    GIANT_CHECK_NEAR(diagonal.x, diagonal.z, 1e-9);
+    GIANT_CHECK_NEAR(std::sqrt(diagonal.x * diagonal.x + diagonal.z * diagonal.z), 8.0, 1e-9);
+    Fixture f;
+    register_viewport_commands(f.commands, f.state);
+    GIANT_CHECK(!f.run("set_viewport_tool", {{"build_set", "nope"}}).ok);
+    GIANT_CHECK(f.run("make_grey_box_set").ok);
+    GIANT_CHECK(f.run("make_grey_box_set", {{"name", "b"}}).ok);
+    GIANT_CHECK(f.run("set_viewport_tool", {{"tool", "build"}, {"build_set", "b"}}).ok);
+    GIANT_CHECK(f.run("remove_building_set", {{"name", "b"}}).ok);
+    // (Its set gone: the tool takes the first there is.)
+    GIANT_CHECK(f.run("set_viewport_tool", {{"tool", "build"}}).value["build_set"] == "grey box");
+}
+
+GIANT_TEST("building draw cost: a 20,000-piece street shares its meshes and materials, unbroken pieces draw as whole boxes") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::null;
+    const std::unique_ptr<rhi::Device> device = rhi::create_device(desc);
+    const std::unique_ptr<render::Renderer> renderer = render::Renderer::create(*device);
+    ai::CommandRegistry commands;
+    MeshLibrary meshes(renderer.get());
+    EditorState state;
+    state.meshes = &meshes;
+    register_scene_commands(commands, state);
+    register_building_commands(commands, state);
+    const auto run = [&](const char* name, const Json& args) { return commands.execute(name, args, {}); };
+    GIANT_CHECK(run("make_grey_box_set", Json::object()).ok);
+    // 500 houses of 40 pieces: rooms 12 x 8 with walls, floor and ceiling, three storeys tall in walls.
+    usize pieces = 0;
+    for (int h = 0; h < 500 && pieces < 20000; ++h) {
+        const double x = (h % 25) * 16.0;
+        const double z = (h / 25) * 12.0;
+        const ai::CommandResult r = run("build_room", {{"set", "grey box"},
+                                                     {"points", {at(x, 0, z), at(x + 12, 0, z), at(x + 12, 0, z + 8), at(x, 0, z + 8)}},
+                                                     {"ceiling", true}});
+        GIANT_CHECK(r.ok);
+        pieces += r.value["ids"].size();
+    }
+    SceneFrame frame;
+    const auto t0 = std::chrono::steady_clock::now();
+    scene_frame(state.scene, *renderer, meshes, frame);
+    const double first = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    const auto t1 = std::chrono::steady_clock::now();
+    scene_frame(state.scene, *renderer, meshes, frame);
+    const double again = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t1).count();
+    usize drawn = 0;
+    for (const render::Instance& i : frame.instances) drawn += i.mesh != render::k_no_mesh;
+    std::printf("    %zu pieces: %zu instances drawn, %zu materials, first frame %.0f ms, next %.1f ms\n", pieces, drawn,
+                frame.materials.size(), first, again);
+    // Every unbroken piece draws as its whole boxes: a wall as one, a window as four, a floor as one...
+    GIANT_CHECK(drawn <= pieces * 4);
+    GIANT_CHECK(drawn >= pieces);
+    // ...and every placement shares the set's few looks (one material entry each, whatever the count).
+    GIANT_CHECK(frame.materials.size() <= usize{8});
+}
+
+GIANT_TEST("building storeys and roofs: walls a storey apart, a floor on each, a gable over a rectangle, flat over others") {
+    Fixture f;
+    GIANT_CHECK(f.run("make_grey_box_set").ok);
+    const Json rect = {at(0, 0, 0), at(12, 0, 0), at(12, 0, 8), at(0, 0, 8)};
+    const ai::CommandResult r = f.run("build_building", {{"set", "grey box"}, {"points", rect}, {"storeys", 2}});
+    GIANT_CHECK(r.ok);
+    GIANT_CHECK(r.value["roof"] == "gable");
+    const double top = 6.0;
+    const double rise = 4.0 * std::tan(35.0 * 3.14159265358979323846 / 180.0);
+    usize walls_low = 0, walls_high = 0, floors_low = 0, floors_high = 0, slabs = 0, rows = 0;
+    std::vector<std::string> openings_low, openings_high;
+    double highest = -1e9;
+    KitBoxes boxes;
+    for (const Json& id : r.value["ids"]) {
+        const world::Entity& e = *f.state.scene.find(id.get<world::EntityId>());
+        const std::optional<WorldBox> b = entity_box(f.state.scene, &f.meshes, e, &boxes);
+        GIANT_CHECK(b.has_value());
+        const double y = e.transform.position.y;
+        if (e.name == "window" || e.name == "door") (y < 2.9 ? openings_low : openings_high).push_back(e.name);
+        if (e.name == "wall" && y < 2.9) ++walls_low;
+        else if (e.name == "wall" && y < 5.9) ++walls_high;
+        else if (e.name == "wall") {
+            ++rows; // a gable's row: inside its end, under the slope
+            GIANT_CHECK(b->hi.y <= top + rise + 1e-6);
+            GIANT_CHECK(b->lo.z >= -0.2 && b->hi.z <= 8.2);
+        } else if (e.name == "floor" && y < 2.9) {
+            ++floors_low;
+        } else if (e.name == "floor" && y < 5.9) {
+            ++floors_high;
+        } else if (e.name == "floor") {
+            ++slabs; // the roof's slopes (no roof piece: its floors)
+            GIANT_CHECK(b->lo.x > -1e-3 && b->hi.x < 12 + 1e-3);
+            GIANT_CHECK(b->lo.z > -0.5 && b->hi.z < 8.5);
+            highest = std::max(highest, b->hi.y);
+        }
+    }
+    // Windows and a door by rule (by default): of each storey's 10 walls, the long sides' (3 each) middle ones
+    // and both of each short side's (2 each), the ground's first long side's middle one a door.
+    GIANT_CHECK(walls_low == usize{4} && walls_high == usize{4});
+    GIANT_CHECK(openings_low.size() == usize{6} && openings_high.size() == usize{6});
+    GIANT_CHECK(std::count(openings_low.begin(), openings_low.end(), "door") == 1);
+    GIANT_CHECK(std::count(openings_high.begin(), openings_high.end(), "door") == 0);
+    GIANT_CHECK(floors_low == usize{6} && floors_high == usize{5}); // (the tile over the stairs open)
+    GIANT_CHECK(slabs == usize{3 * 2 * 2}); // 3 along, 2 down (the last cut), two slopes
+    GIANT_CHECK(rows >= usize{4});
+    GIANT_CHECK_NEAR(highest, top + rise, 0.25); // (the ridge, within a slab's thickness turned)
+    GIANT_CHECK(r.value["walls_cut"].get<usize>() == usize{0});
+    // An L: flat on top; a gable asked over it is refused; none: no roof.
+    const Json ell = {at(40, 0, 0), at(52, 0, 0), at(52, 0, 8), at(44, 0, 8), at(44, 0, 4), at(40, 0, 4)};
+    const ai::CommandResult l = f.run("build_building", {{"set", "grey box"}, {"points", ell}});
+    GIANT_CHECK(l.ok && l.value["roof"] == "flat");
+    usize flat = 0;
+    for (const Json& id : l.value["ids"]) {
+        const world::Entity& e = *f.state.scene.find(id.get<world::EntityId>());
+        flat += e.name == "floor" && e.transform.position.y > 2.9;
+    }
+    GIANT_CHECK(flat == usize{5});
+    GIANT_CHECK(!f.run("build_building", {{"set", "grey box"}, {"points", ell}, {"roof", "gable"}}).ok);
+    const ai::CommandResult none = f.run("build_building", {{"set", "grey box"}, {"points", rect}, {"roof", "none"}, {"floors", false}});
+    GIANT_CHECK(none.ok && none.value["ids"].size() == usize{10 + 4});
+    // Too big: refused, nothing placed.
+    const Json wide = {at(0, 0, 100), at(400, 0, 100), at(400, 0, 500), at(0, 0, 500)};
+    GIANT_CHECK(!f.run("build_building", {{"set", "grey box"}, {"points", wide}, {"storeys", 50}}).ok);
+    GIANT_CHECK(f.commands.undo());
+    GIANT_CHECK(f.commands.undo());
+    GIANT_CHECK(f.commands.undo());
+    GIANT_CHECK(f.state.scene.entities().empty());
+}
+
+GIANT_TEST("building roofs: varied buildings share a few cut kits, gable and ridge pieces are used and raised, any winding") {
+    Fixture f;
+    GIANT_CHECK(f.run("make_grey_box_set").ok);
+    // Buildings of sizes in 10 cm steps and pitches from 25 to 55 degrees: the roofs' and gables' cuts are in
+    // sixteenths of the module, so a second batch of new sizes makes next to no new cut kits. (Walls off
+    // the module's grid are cut exactly to close: one cut a length.)
+    const auto batch = [&](int from) {
+        for (int i = from; i < from + 40; ++i) {
+            const double x = i * 30.0;
+            const double a = 8.0 + 0.1 * (i % 40) + 0.03 * (i / 40);
+            const double b = 6.0 + 0.1 * (i % 7) + 0.03 * (i / 40);
+            GIANT_CHECK(f.run("build_building", {{"set", "grey box"},
+                                                 {"points", {at(x, 0, 0), at(x + a, 0, 0), at(x + a, 0, b), at(x, 0, b)}},
+                                                 {"pitch", 25 + (i * 7) % 30},
+                                                 {"storeys", 1 + i % 3}})
+                            .ok);
+        }
+        usize roof_cuts = 0;
+        for (const world::Kit& k : f.state.scene.kits) {
+            if (k.name.find(" cut ") == std::string::npos) continue;
+            const bool wall_run = k.name.find("grey box: wall cut ") == 0 && std::count(k.name.begin(), k.name.end(), ' ') == 4;
+            roof_cuts += wall_run ? 0 : 1;
+        }
+        return roof_cuts;
+    };
+    const usize first = batch(0);
+    const usize second = batch(40);
+    std::printf("    roof and gable cut kits: %zu after 40 buildings, %zu after 80\n", first, second);
+    // (Bounded by the sixteenths whatever the town: a slope's last column and row each one of 17 sizes,
+    // so at most 17 x 17 corner cuts and 2 x 17 edge cuts, and a gable row one of 16 a module of span.)
+    GIANT_CHECK(second < usize{17 * 17 + 2 * 17 + 64});
+    GIANT_CHECK(second - first < first);
+    // A set with gable and ridge pieces (meshes): one gable each end, raised to the rise; a ridge along the top.
+    write_box(f.folder / "Wall.glb", {0, 0, -0.1f}, {4, 3, 0.1f});
+    write_box(f.folder / "Floor.glb", {0, -0.2f, 0}, {4, 0, 4});
+    write_box(f.folder / "Gable.glb", {0, 0, -0.1f}, {4, 2, 0.1f});
+    write_box(f.folder / "Roof_Ridge.glb", {0, 0, -0.2f}, {4, 0.3f, 0.2f});
+    GIANT_CHECK(f.run("make_building_set", {{"name", "m"}, {"folder", path_to_utf8(f.folder)}}).ok);
+    for (const bool clockwise : {false, true}) {
+        Json rect = clockwise ? Json{at(0, 0, 100), at(0, 0, 108), at(12, 0, 108), at(12, 0, 100)}
+                              : Json{at(0, 0, 100), at(12, 0, 100), at(12, 0, 108), at(0, 0, 108)};
+        const ai::CommandResult r = f.run("build_building", {{"set", "m"}, {"points", rect}, {"pitch", 45}});
+        GIANT_CHECK(r.ok && r.value["roof"] == "gable");
+        usize gables = 0, ridges = 0;
+        KitBoxes boxes;
+        for (const Json& id : r.value["ids"]) {
+            const world::Entity& e = *f.state.scene.find(id.get<world::EntityId>());
+            if (e.name == "gable") {
+                ++gables;
+                const std::optional<WorldBox> b = entity_box(f.state.scene, &f.meshes, e, &boxes);
+                GIANT_CHECK(b.has_value());
+                GIANT_CHECK_NEAR(b->hi.y - b->lo.y, 4.0, 1e-3); // (rise: half of 8 m at 45 degrees)
+                GIANT_CHECK_NEAR(b->lo.y, 3.0, 1e-3);
+            }
+            if (e.name == "roof_ridge") {
+                ++ridges;
+                GIANT_CHECK_NEAR(e.transform.position.y, 7.0, 1e-6);
+                GIANT_CHECK_NEAR(e.transform.position.z, 104.0, 1e-6);
+            }
+        }
+        GIANT_CHECK(gables == usize{2} && ridges == usize{3});
+    }
+}
+
+GIANT_TEST("building openings: windows from each side's middle out, solid ends, the door on the longest side's middle") {
+    world::BuildingSet set;
+    set.name = "s";
+    for (const BuildingRole r : {BuildingRole::wall, BuildingRole::window, BuildingRole::door, BuildingRole::corner}) {
+        set.pieces.push_back({r, "", "s: k", 1.0f});
+    }
+    // 28 x 8: long sides of 7 walls, short of 2.
+    const std::vector<DVec3> points = {{0, 0, 0}, {28, 0, 0}, {28, 0, 8}, {0, 0, 8}};
+    std::vector<PiecePlace> storey = plan_walls(set, points, true, true);
+    add_openings(set, storey, 2, true);
+    std::string sides[4];
+    for (const PiecePlace& p : storey) {
+        if (p.side == PiecePlace::k_no_side) continue;
+        std::string& line = sides[p.side];
+        if (line.size() <= p.along) line.resize(p.along + 1, '?');
+        line[p.along] = p.role == BuildingRole::window ? 'W' : p.role == BuildingRole::door ? 'D' : '-';
+    }
+    GIANT_CHECK(sides[0] == "-W-D-W-"); // (from the middle out, every second; the ends solid)
+    GIANT_CHECK(sides[1] == "WW"); // (an even side's two middle walls alike: symmetric)
+    GIANT_CHECK(sides[2] == "-W-W-W-");
+    GIANT_CHECK(sides[3] == "WW");
+    // Every third, no door; nothing for a set without windows or doors; cut walls stay walls.
+    storey = plan_walls(set, points, true, true);
+    add_openings(set, storey, 3, false);
+    usize windows = 0;
+    for (const PiecePlace& p : storey) windows += p.role == BuildingRole::window;
+    GIANT_CHECK(windows == usize{6}); // a long side's middle only (its ends solid), both of a short side's
+    world::BuildingSet plain = set;
+    plain.pieces.resize(1);
+    storey = plan_walls(plain, points, true, true);
+    add_openings(plain, storey, 1, true);
+    for (const PiecePlace& p : storey) GIANT_CHECK(p.role == BuildingRole::wall || p.role == BuildingRole::corner);
+    const std::vector<DVec3> odd = {{0, 0, 0}, {10.5, 0, 0}, {10.5, 0, 4}, {0, 0, 4}};
+    storey = plan_walls(set, odd, true, true);
+    add_openings(set, storey, 1, false);
+    for (const PiecePlace& p : storey) {
+        if (p.stretch != 1.0f) GIANT_CHECK(p.role == BuildingRole::wall);
+    }
+}
+
+GIANT_TEST("building swaps: a piece swapped in place for another role or variant keeps its place and cut, undo puts it back") {
+    Fixture f;
+    GIANT_CHECK(f.run("make_grey_box_set", {{"name", "grey box"}}).ok);
+    // A line 11 m long: two whole walls and one cut to 3 m.
+    const ai::CommandResult r = f.run("build_walls", {{"set", "grey box"}, {"points", {at(0, 0, 0), at(11, 0, 0)}}, {"corners", false}});
+    GIANT_CHECK(r.ok);
+    std::vector<world::EntityId> ids;
+    for (const Json& id : r.value["ids"]) ids.push_back(id.get<world::EntityId>());
+    GIANT_CHECK(ids.size() == usize{3});
+    const world::Entity before = *f.state.scene.find(ids[0]);
+    const std::string cut_was = f.state.scene.find(ids[2])->kit;
+    GIANT_CHECK(cut_was.find(" cut ") != std::string::npos);
+    // A wall and the cut wall to windows: same places, the cut one cut the same.
+    ai::CommandResult s = f.run("swap_building_pieces", {{"ids", {ids[0], ids[2]}}, {"role", "window"}});
+    GIANT_CHECK(s.ok);
+    const world::Entity& swapped = *f.state.scene.find(ids[0]);
+    GIANT_CHECK(swapped.kit == "grey box: window");
+    GIANT_CHECK(swapped.name == "window");
+    GIANT_CHECK(swapped.transform == before.transform);
+    const std::string cut_now = f.state.scene.find(ids[2])->kit;
+    GIANT_CHECK(cut_now.starts_with("grey box: window cut "));
+    GIANT_CHECK(cut_now.substr(cut_now.find(" cut ")) == cut_was.substr(cut_was.find(" cut ")));
+    GIANT_CHECK(s.value["kits_made"].size() == usize{1});
+    // Back to a wall: the kits already there (nothing made).
+    s = f.run("swap_building_pieces", {{"ids", {ids[2]}}, {"role", "wall"}});
+    GIANT_CHECK(s.ok && s.value["kits_made"].empty());
+    GIANT_CHECK(f.state.scene.find(ids[2])->kit == cut_was);
+    // Undo twice: as built, the made cut window gone.
+    GIANT_CHECK(f.commands.undo());
+    GIANT_CHECK(f.commands.undo());
+    GIANT_CHECK(f.state.scene.find(ids[0])->kit == before.kit);
+    GIANT_CHECK(f.state.scene.find(ids[0])->name == "wall");
+    GIANT_CHECK(f.state.scene.find(ids[2])->kit == cut_was);
+    GIANT_CHECK(f.state.scene.find_kit(cut_now) == nullptr);
+    GIANT_CHECK(f.commands.redo());
+    GIANT_CHECK(f.state.scene.find(ids[2])->kit == cut_now);
+    GIANT_CHECK(f.state.scene.find_kit(cut_now) != nullptr);
+    // Already that piece (one wall variant): nothing swapped, no undo step.
+    const usize steps = f.commands.undo_history().size();
+    s = f.run("swap_building_pieces", {{"ids", {ids[1]}}});
+    GIANT_CHECK(s.ok && s.value["swapped"] == 0);
+    GIANT_CHECK(f.commands.undo_history().size() == steps);
+    // A set of the scene's own kits (any names): its pieces swap too.
+    world::Kit crate = *f.state.scene.find_kit("grey box: wall");
+    crate.name = "Stone wall";
+    f.state.scene.kits.push_back(crate);
+    crate.name = "Stone window";
+    f.state.scene.kits.push_back(crate);
+    write_box(f.folder / "Wall.glb", {0, 0, -0.1f}, {4, 3, 0.1f});
+    GIANT_CHECK(f.run("make_building_set", {{"name", "stone"}, {"files", {f.file("Wall.glb")}}}).ok);
+    GIANT_CHECK(f.run("set_building_set", {{"name", "stone"}, {"pieces", {{{"role", "wall"}, {"kit", "Stone wall"}}, {{"role", "window"}, {"kit", "Stone window"}}}}}).ok);
+    const ai::CommandResult stone =
+        f.run("place_building_pieces", {{"set", "stone"}, {"pieces", {{{"role", "wall"}, {"at", at(0, 0, 20)}}}}});
+    GIANT_CHECK(stone.ok);
+    GIANT_CHECK(f.run("swap_building_pieces", {{"ids", stone.value["ids"]}, {"role", "window"}}).ok);
+    GIANT_CHECK(f.state.scene.find(stone.value["ids"][0].get<world::EntityId>())->kit == "Stone window");
+    // Refused: a thing not from a set, a role the set lacks, a variant past its pieces, a missing id.
+    const ai::CommandResult cube = f.run("create_entity", {{"shape", "cube"}});
+    GIANT_CHECK(cube.ok);
+    GIANT_CHECK(!f.run("swap_building_pieces", {{"ids", {cube.value["id"]}}}).ok);
+    GIANT_CHECK(!f.run("swap_building_pieces", {{"ids", {ids[1]}}, {"role", "gable"}}).ok);
+    GIANT_CHECK(!f.run("swap_building_pieces", {{"ids", {ids[1]}}, {"variant", 5}}).ok);
+    GIANT_CHECK(!f.run("swap_building_pieces", {{"ids", {999999}}}).ok);
+}
+
+GIANT_TEST("building swaps: mesh pieces step to the next variant, and a wall of one file becomes its window kit") {
+    Fixture f;
+    write_box(f.folder / "Wall_A.glb", {0, 0, -0.1f}, {4, 3, 0.1f});
+    write_box(f.folder / "Wall_B.glb", {0, 0, -0.1f}, {4, 3, 0.1f});
+    write_box(f.folder / "Wall_C.glb", {0, 0, -0.1f}, {4, 3, 0.1f});
+    write_box(f.folder / "Window.glb", {0, 0, -0.1f}, {4, 3, 0.1f});
+    GIANT_CHECK(f.run("make_building_set", {{"name", "t"}, {"folder", path_to_utf8(f.folder)}}).ok);
+    const ai::CommandResult r =
+        f.run("place_building_pieces", {{"set", "t"}, {"pieces", {{{"role", "wall"}, {"at", at(0, 0, 0)}, {"variant", 0}}}}});
+    GIANT_CHECK(r.ok);
+    const world::EntityId id = r.value["ids"][0].get<world::EntityId>();
+    std::vector<std::string> seen = {f.state.scene.find(id)->kit};
+    for (int i = 0; i < 3; ++i) {
+        GIANT_CHECK(f.run("swap_building_pieces", {{"ids", {id}}}).ok);
+        seen.push_back(f.state.scene.find(id)->kit);
+    }
+    GIANT_CHECK(seen[0] == "t: wall Wall_A");
+    GIANT_CHECK(seen[1] == "t: wall Wall_B");
+    GIANT_CHECK(seen[2] == "t: wall Wall_C");
+    GIANT_CHECK(seen[3] == seen[0]); // round again
+    GIANT_CHECK(f.run("swap_building_pieces", {{"ids", {id}}, {"role", "window"}}).ok);
+    GIANT_CHECK(f.state.scene.find(id)->kit == "t: window Window");
+    GIANT_CHECK(f.state.scene.find_kit("t: window Window")->pieces[0].hull.empty());
+}
+
+GIANT_TEST("building swaps stress: 20,000 pieces swapped in one step stay quick and undo whole") {
+    Fixture f;
+    GIANT_CHECK(f.run("make_grey_box_set", {{"name", "grey box"}}).ok);
+    Json pieces = Json::array();
+    for (int i = 0; i < 20000; ++i) pieces.push_back({{"role", "wall"}, {"at", at(4.0 * (i % 100), 3.0 * (i / 100), 0)}});
+    const ai::CommandResult r = f.run("place_building_pieces", {{"set", "grey box"}, {"pieces", pieces}});
+    GIANT_CHECK(r.ok);
+    const auto start = std::chrono::steady_clock::now();
+    const ai::CommandResult s = f.run("swap_building_pieces", {{"ids", r.value["ids"]}, {"role", "window"}});
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    GIANT_CHECK(s.ok);
+    std::printf("    20,000 pieces swapped in %.0f ms\n", ms);
+    GIANT_CHECK(ms < 5000.0);
+    usize windows = 0;
+    for (const world::Entity& e : f.state.scene.entities()) windows += e.kit == "grey box: window";
+    GIANT_CHECK(windows == usize{20000});
+    GIANT_CHECK(f.commands.undo());
+    for (const world::Entity& e : f.state.scene.entities()) GIANT_CHECK(e.kit == "grey box: wall");
+    // 20,000 cut walls (100 sizes) to windows and back: each size's cut kit made or checked once.
+    std::vector<std::string> cut_kits;
+    for (int i = 0; i < 100; ++i) {
+        const ai::CommandResult line =
+            f.run("build_walls", {{"set", "grey box"}, {"points", {at(0, 0, 60 + i), at(4.3 + 0.01 * i, 0, 60 + i)}}, {"corners", false}});
+        GIANT_CHECK(line.ok);
+        cut_kits.push_back(f.state.scene.find(line.value["ids"].back().get<world::EntityId>())->kit);
+    }
+    Json cut_ids = Json::array();
+    for (int i = 0; i < 20000; ++i) {
+        world::Entity e;
+        e.name = "wall";
+        e.shape = world::Shape::kit;
+        e.kit = cut_kits[static_cast<usize>(i % 100)];
+        e.transform.position = {4.0 * (i % 100), 3.0 * (i / 100), 200.0};
+        cut_ids.push_back(f.state.scene.add(std::move(e)));
+    }
+    const auto start_cut = std::chrono::steady_clock::now();
+    const ai::CommandResult w = f.run("swap_building_pieces", {{"ids", cut_ids}, {"role", "window"}});
+    GIANT_CHECK(w.ok && w.value["kits_made"].size() == usize{100});
+    GIANT_CHECK(f.run("swap_building_pieces", {{"ids", cut_ids}, {"role", "wall"}}).ok);
+    const double cut_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start_cut).count();
+    std::printf("    20,000 cut pieces swapped there and back in %.0f ms\n", cut_ms);
+    GIANT_CHECK(cut_ms < 8000.0);
+    for (const Json& id : cut_ids) {
+        GIANT_CHECK(f.state.scene.find(id.get<world::EntityId>())->kit.starts_with("grey box: wall cut "));
+    }
+}
+
+GIANT_TEST("building stairs and height: a flight up each storey but the top, far from the door, the tile over it open") {
+    Fixture f;
+    GIANT_CHECK(f.run("make_grey_box_set").ok);
+    const Json rect = {at(0, 0, 0), at(12, 0, 0), at(12, 0, 8), at(0, 0, 8)};
+    // 10 m high at 3 m a storey: 3 storeys.
+    const ai::CommandResult r = f.run("build_building", {{"set", "grey box"}, {"points", rect}, {"height", 10.0}, {"roof", "none"}});
+    GIANT_CHECK(r.ok);
+    GIANT_CHECK(r.value["storeys"] == 3);
+    std::vector<const world::Entity*> flights;
+    std::array<usize, 3> floors{};
+    std::vector<DVec3> tiles[3];
+    DVec3 door{};
+    for (const Json& id : r.value["ids"]) {
+        const world::Entity& e = *f.state.scene.find(id.get<world::EntityId>());
+        const auto storey = static_cast<usize>(std::lround(e.transform.position.y / 3.0));
+        if (e.name == "stairs") flights.push_back(&e);
+        if (e.name == "floor") {
+            ++floors[storey];
+            tiles[storey].push_back(e.transform.position);
+        }
+        if (e.name == "door") door = e.transform.position;
+    }
+    GIANT_CHECK(flights.size() == usize{2});
+    GIANT_CHECK(floors[0] == usize{6} && floors[1] == usize{5} && floors[2] == usize{5});
+    // A well on one tile: open on every storey over the ground, both flights within it side by side.
+    if (flights.size() != usize{2}) return;
+    KitBoxes boxes;
+    const std::optional<WorldBox> b0 = entity_box(f.state.scene, &f.meshes, *flights[0], &boxes);
+    const std::optional<WorldBox> b1 = entity_box(f.state.scene, &f.meshes, *flights[1], &boxes);
+    GIANT_CHECK(b0 && b1);
+    if (!b0 || !b1) return;
+    const double wx = std::min(b0->lo.x, b1->lo.x), wz = std::min(b0->lo.z, b1->lo.z);
+    GIANT_CHECK_NEAR(std::max(b0->hi.x, b1->hi.x) - wx, 4.0, 1e-3);
+    GIANT_CHECK_NEAR(std::max(b0->hi.z, b1->hi.z) - wz, 4.0, 1e-3);
+    const auto overlap = [](double a0, double a1, double c0, double c1) { return std::min(a1, c1) - std::max(a0, c0); };
+    GIANT_CHECK(overlap(b0->lo.x, b0->hi.x, b1->lo.x, b1->hi.x) < 1e-3 || overlap(b0->lo.z, b0->hi.z, b1->lo.z, b1->hi.z) < 1e-3);
+    const auto tile_at = [&](usize k, double x, double z) {
+        return std::any_of(tiles[k].begin(), tiles[k].end(), [&](const DVec3& t) { return std::abs(t.x - x) < 1e-6 && std::abs(t.z - z) < 1e-6; });
+    };
+    GIANT_CHECK(tile_at(0, wx, wz));
+    GIANT_CHECK(!tile_at(1, wx, wz) && !tile_at(2, wx, wz));
+    // Not the door's tile row: farther from it than the house's middle.
+    GIANT_CHECK(std::hypot(wx + 2.0 - door.x, wz + 2.0 - door.z) > 4.0);
+    // Off: no flights, every floor whole. One storey: none. Both storeys and height: refused.
+    const ai::CommandResult plain =
+        f.run("build_building", {{"set", "grey box"}, {"points", rect}, {"storeys", 3}, {"stairs", false}, {"roof", "none"}});
+    GIANT_CHECK(plain.ok);
+    usize plain_floors = 0, plain_flights = 0;
+    for (const Json& id : plain.value["ids"]) {
+        const std::string& name = f.state.scene.find(id.get<world::EntityId>())->name;
+        plain_floors += name == "floor";
+        plain_flights += name == "stairs";
+    }
+    GIANT_CHECK(plain_floors == usize{18} && plain_flights == usize{0});
+    GIANT_CHECK(!f.run("build_building", {{"set", "grey box"}, {"points", rect}, {"storeys", 2}, {"height", 6.0}}).ok);
+    const ai::CommandResult low = f.run("build_building", {{"set", "grey box"}, {"points", rect}, {"height", 1.0}});
+    GIANT_CHECK(low.ok && low.value["storeys"] == 1);
+}
+
+GIANT_TEST("building stairs stress: every storey is stepped onto from a flight's top, in houses of many sizes and turns") {
+    Fixture f;
+    GIANT_CHECK(f.run("make_grey_box_set").ok);
+    usize houses = 0, stranded = 0;
+    for (int a = 2; a <= 6; ++a) {
+        for (int b = 1; b <= 5; ++b) {
+            for (int storeys = 2; storeys <= 5; ++storeys) {
+                for (int wind = 0; wind < 2; ++wind) {
+                    const double x0 = static_cast<double>(houses) * 30.0;
+                    Json rect = {at(x0, 0, 0), at(x0 + 4 * a, 0, 0), at(x0 + 4 * a, 0, 4 * b), at(x0, 0, 4 * b)};
+                    if (wind == 1) rect = {rect[0], rect[3], rect[2], rect[1]};
+                    const ai::CommandResult r =
+                        f.run("build_building", {{"set", "grey box"}, {"points", rect}, {"storeys", storeys}, {"roof", "none"}});
+                    GIANT_CHECK(r.ok);
+                    ++houses;
+                    // Floors by storey, and each flight's top tread: the floor a module past it must be there.
+                    std::vector<std::vector<WorldBox>> floors(static_cast<usize>(storeys));
+                    std::vector<const world::Entity*> flights;
+                    KitBoxes boxes;
+                    for (const Json& id : r.value["ids"]) {
+                        const world::Entity& e = *f.state.scene.find(id.get<world::EntityId>());
+                        if (e.name == "floor") {
+                            floors[static_cast<usize>(std::lround(e.transform.position.y / 3.0))].push_back(*entity_box(f.state.scene, &f.meshes, e, &boxes));
+                        }
+                        if (e.name == "stairs") flights.push_back(&e);
+                    }
+                    if (b == 1 || (a * b) < 2) continue; // (one row: one-way corridors may strand; checked as counted)
+                    GIANT_CHECK(flights.size() == static_cast<usize>(storeys - 1));
+                    for (const world::Entity* fl : flights) {
+                        const auto k = static_cast<usize>(std::lround(fl->transform.position.y / 3.0));
+                        // Its top end: 4 m along its x from its place, at the next storey; a floor there to step onto.
+                        const Quat q = fl->transform.rotation;
+                        const Vec3 ax = rotate(q, Vec3{1.0f, 0.0f, 0.0f});
+                        const Vec3 az = rotate(q, Vec3{0.0f, 0.0f, 1.0f});
+                        const DVec3 top = fl->transform.position + DVec3{ax.x, 0.0, ax.z} * 4.3 + DVec3{az.x, 0.0, az.z} * 1.0;
+                        const bool onto = std::any_of(floors[k + 1].begin(), floors[k + 1].end(), [&](const WorldBox& t) {
+                            return top.x > t.lo.x && top.x < t.hi.x && top.z > t.lo.z && top.z < t.hi.z;
+                        });
+                        if (!onto && k + 2 == static_cast<usize>(storeys)) ++stranded; // the top storey not reached
+                        GIANT_CHECK(onto || k + 2 < static_cast<usize>(storeys));
+                    }
+                }
+            }
+        }
+    }
+    std::printf("    %zu houses, %zu with the top storey stranded\n", houses, stranded);
+    GIANT_CHECK(stranded == usize{0});
+}
+
+GIANT_TEST("building street stress: 20,000 pieces of whole houses build, draw as shared instances, and undo quickly") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::null;
+    const std::unique_ptr<rhi::Device> device = rhi::create_device(desc);
+    const std::unique_ptr<render::Renderer> renderer = render::Renderer::create(*device);
+    ai::CommandRegistry commands;
+    MeshLibrary meshes(renderer.get());
+    EditorState state;
+    state.meshes = &meshes;
+    register_scene_commands(commands, state);
+    register_building_commands(commands, state);
+    const auto run = [&](const char* name, const Json& args) { return commands.execute(name, args, {}); };
+    GIANT_CHECK(run("make_grey_box_set", Json::object()).ok);
+    // Houses of 2 to 4 storeys and a few sizes, gabled on a street, until 20,000 pieces.
+    usize pieces = 0, houses = 0;
+    double slowest = 0.0;
+    const auto t0 = std::chrono::steady_clock::now();
+    while (pieces < 20000) {
+        const double x = static_cast<double>(houses % 20) * 20.0;
+        const double z = static_cast<double>(houses / 20) * 18.0;
+        const double a = 8.0 + 4.0 * static_cast<double>(houses % 3);
+        const double b = 8.0 + 4.0 * static_cast<double>(houses % 2);
+        const auto h0 = std::chrono::steady_clock::now();
+        const ai::CommandResult r = run("build_building", {{"set", "grey box"},
+                                                          {"points", {at(x, 0, z), at(x + a, 0, z), at(x + a, 0, z + b), at(x, 0, z + b)}},
+                                                          {"storeys", 2 + houses % 3},
+                                                          {"pitch", 30 + 5 * static_cast<int>(houses % 4)}});
+        slowest = std::max(slowest, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - h0).count());
+        GIANT_CHECK(r.ok);
+        if (!r.ok) break;
+        pieces += r.value["ids"].size();
+        ++houses;
+    }
+    const double build = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    usize kit_pieces = 0;
+    for (const world::Kit& k : state.scene.kits) kit_pieces += k.pieces.size();
+    SceneFrame frame;
+    const auto f0 = std::chrono::steady_clock::now();
+    scene_frame(state.scene, *renderer, meshes, frame);
+    const double first = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - f0).count();
+    const auto f1 = std::chrono::steady_clock::now();
+    scene_frame(state.scene, *renderer, meshes, frame);
+    const double steady = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - f1).count();
+    usize drawn = 0;
+    for (const render::Instance& i : frame.instances) drawn += i.mesh != render::k_no_mesh;
+    const usize kits = state.scene.kits.size();
+    const auto u0 = std::chrono::steady_clock::now();
+    while (commands.undo()) {
+    }
+    const double undo = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - u0).count();
+    std::printf("    %zu houses, %zu pieces in %.0f ms (slowest house %.0f ms); %zu kits (%zu kit pieces); %zu instances, %zu "
+                "materials; first frame %.0f ms, next %.1f ms; all undone in %.0f ms\n",
+                houses, pieces, build, slowest, kits, kit_pieces, drawn, frame.materials.size(), first, steady,
+                undo);
+    // (Debug with ASan: a release build is several times quicker.)
+    GIANT_CHECK(slowest < 2000.0);
+    GIANT_CHECK(drawn >= pieces && drawn <= pieces * 4);
+    GIANT_CHECK(frame.materials.size() <= usize{8});
+    GIANT_CHECK(kits < usize{200}); // cut roof rows and gables in sixteenths: few, shared
+    GIANT_CHECK(state.scene.entities().empty());
+}
+
+GIANT_TEST("building editor places: a grey-box house from the Add menu in one undo step, the tool's options for new buildings") {
+    Fixture f;
+    register_viewport_commands(f.commands, f.state);
+    // No set yet: the grey-box set is made, then the house; both go with one undo.
+    const usize steps = f.commands.undo_history().size();
+    const ai::CommandResult r = f.run("add_grey_box_building", {{"position", {10.0, 0.0, 10.0}}});
+    GIANT_CHECK(r.ok);
+    GIANT_CHECK(r.value.contains("id") && r.value["storeys"] == 2 && r.value["roof"] == "gable");
+    GIANT_CHECK(f.state.scene.building_sets.size() == usize{1});
+    usize doors = 0, windows = 0, flights = 0;
+    for (const world::Entity& e : f.state.scene.entities()) {
+        doors += e.name == "door";
+        windows += e.name == "window";
+        flights += e.name == "stairs";
+    }
+    GIANT_CHECK(doors == usize{1} && windows > usize{0} && flights == usize{1});
+    GIANT_CHECK(f.commands.undo_history().size() == steps + 1);
+    GIANT_CHECK(f.commands.undo());
+    GIANT_CHECK(f.state.scene.entities().empty() && f.state.scene.building_sets.empty() && f.state.scene.kits.empty());
+    // Again with the set there: only a house.
+    GIANT_CHECK(f.commands.redo());
+    GIANT_CHECK(f.run("add_grey_box_building", {{"position", {40.0, 0.0, 10.0}}}).ok);
+    GIANT_CHECK(f.state.scene.building_sets.size() == usize{1});
+    // The Build tool's options for new buildings, kept and refused as they should be.
+    const ai::CommandResult t = f.run("set_viewport_tool", {{"build_roof_shape", "flat"}, {"build_windows", 3}, {"build_door", false}, {"build_stairs", false}});
+    GIANT_CHECK(t.ok);
+    GIANT_CHECK(f.state.tool.build_roof_shape == "flat" && f.state.tool.build_windows == 3u && !f.state.tool.build_door && !f.state.tool.build_stairs);
+    GIANT_CHECK(!f.run("set_viewport_tool", {{"build_roof_shape", "hip"}}).ok);
+    GIANT_CHECK(!f.run("set_viewport_tool", {{"build_windows", 17}}).ok);
+    // A piece read back to its set, role and variant (the Building piece card's view of it).
+    const world::Entity& any = f.state.scene.entities().front();
+    const std::optional<PlacedPiece> of = building_piece_of(f.state.scene, any);
+    GIANT_CHECK(of.has_value() && of->set->name == "grey box");
+    GIANT_CHECK(is_grey_box_set(*of->set));
+    // set_viewport_tool's answer carries the new options.
+    for (const char* key : {"build_roof_shape", "build_windows", "build_door", "build_stairs"}) GIANT_CHECK(t.value.contains(key));
+}
+
+GIANT_TEST("building editor places: the house stands on the ground, a removed grey box is made again, folder sets keep apart") {
+    Fixture f;
+    // Asked for at eye height (the Add menu's point ahead): the house's lowest piece sits on the ground.
+    GIANT_CHECK(f.run("add_grey_box_building", {{"position", {0.0, 7.5, -16.0}}}).ok);
+    double lowest = 1e300;
+    for (const world::Entity& e : f.state.scene.entities()) lowest = std::min(lowest, e.transform.position.y);
+    GIANT_CHECK(std::abs(lowest) < 1e-6);
+    // The grey box's module changed by making it again keeps its weights and breakable.
+    std::vector<world::BuildingPiece> pieces = f.state.scene.building_sets[0].pieces;
+    pieces[0].weight = 3.0f;
+    Json list = Json::array();
+    for (const world::BuildingPiece& p : pieces) list.push_back({{"role", world::to_string(p.role)}, {"kit", p.kit}, {"weight", p.weight}});
+    GIANT_CHECK(f.run("set_building_set", {{"name", "grey box"}, {"pieces", list}, {"breakable", false}}).ok);
+    GIANT_CHECK(!f.run("set_building_set", {{"name", "grey box"}, {"width", 3.0}}).ok);
+    GIANT_CHECK(f.run("make_grey_box_set", {{"replace", true}, {"width", 3.0}}).ok);
+    GIANT_CHECK(f.state.scene.building_sets[0].width == 3.0f && f.state.scene.building_sets[0].pieces[0].weight == 3.0f &&
+                !f.state.scene.building_sets[0].breakable);
+    // Removed (its kits left for what was built), it can be made again, and so can the Add menu's house.
+    GIANT_CHECK(f.run("remove_building_set", {{"name", "grey box"}}).ok);
+    GIANT_CHECK(f.run("make_grey_box_set", Json::object()).ok);
+    GIANT_CHECK(f.run("remove_building_set", {{"name", "grey box"}}).ok);
+    GIANT_CHECK(f.run("add_grey_box_building", {{"position", {60.0, 0.0, 0.0}}}).ok);
+    // Folders' sets: a folder's own set again, another folder of the same name a new name.
+    world::BuildingSet from_a;
+    from_a.name = "walls";
+    from_a.pieces.push_back({world::BuildingRole::wall, "assets/a/walls/Wall.glb", std::string(), 1.0f});
+    std::vector<world::BuildingSet> sets{from_a};
+    bool replace = false;
+    GIANT_CHECK(building_set_name_for(sets, "assets/a/walls/", &replace) == "walls" && replace);
+    GIANT_CHECK(building_set_name_for(sets, "assets/b/walls", &replace) == "walls 2" && !replace);
+    GIANT_CHECK(building_set_name_for(sets, "assets/c/doors", &replace) == "doors" && !replace);
+    world::BuildingSet grey;
+    grey.name = "grey box";
+    sets.push_back(grey);
+    GIANT_CHECK(building_set_name_for(sets, "art/grey box", &replace) == "grey box 2" && !replace);
+}

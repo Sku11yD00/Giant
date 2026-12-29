@@ -445,7 +445,7 @@ GIANT_TEST("kits: placed walls and cubes are made breakable where they stand, th
     if (!ids.ok) return;
     const auto id = [&](usize i) { return ids.value["ids"][i].get<world::EntityId>(); };
     const std::vector<world::Entity> before = f.state.scene.entities();
-    GIANT_CHECK(!f.run("make_breakable").ok && !f.run("make_breakable", {{"ids", {id(0)}}, {"all", true}}).ok && !f.run("make_breakable", {{"ids", {99999}}}).ok);
+    GIANT_CHECK(!f.run("make_breakable").ok && !f.run("make_breakable", {{"all", false}}).ok && !f.run("make_breakable", {{"ids", {99999}}}).ok);
     const auto made = f.run("make_breakable", {{"all", true}});
     GIANT_CHECK(made.ok);
     GIANT_CHECK(made.value["made"] == 5 && made.value["kits"].size() == 3 && made.value["left"] == 0 && made.value["problems"].empty());
@@ -633,6 +633,10 @@ GIANT_TEST("kits: an ordinary mesh file made breakable is cut by what it is made
             // Its cut faces have a look of their own named so, a part beside the brick's.
             GIANT_CHECK(before != nullptr && before->parts.size() == 2);
             GIANT_CHECK(before != nullptr && std::any_of(before->parts.begin(), before->parts.end(), [](const MeshLibrary::Part& p) { return p.name == "Inside M_RedBrick_01"; }));
+            // (What broken brick shows, though the wall itself has no texture coordinates.)
+            GIANT_CHECK(before != nullptr && before->has_uvs && std::any_of(before->parts.begin(), before->parts.end(), [](const MeshLibrary::Part& p) {
+                return p.material && p.material->maps.base_color == "@image/broken_brick" && p.material->maps.normal == "@image/broken_brick_normal" && p.material->metallic == 0.0f;
+            }));
         }
         GIANT_CHECK(f.run("create_entities", {{"entities", {{{"kit", "wall"}}}}}).ok);
     }
@@ -826,4 +830,55 @@ GIANT_TEST("kits: an ordinary mesh file made breakable is cut by what it is made
     GIANT_CHECK(!f.run("create_kit", {{"name", "x"}, {"from_file", file}, {"breakable", true}, {"cut_under", 1}}).ok);
     std::error_code ignored;
     fs::remove_all(dir, ignored);
+}
+
+GIANT_TEST("kits: what a thing is said to be made of is what shows inside it; what is not known has no surface of its own there") {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("giant_inside_" + std::to_string(std::random_device{}()));
+    fs::create_directories(dir);
+    const auto file = [&](const char* name, const char* look) {
+        std::string text(geometry::testing::k_breakable_house);
+        text = text.substr(0, text.find("\"nodes\":[{")) + R"("nodes":[{"name":"Wall","mesh":0,"translation":[0,1.5,0],"scale":[4,3,2]}],"scenes":[{"nodes":[0]}],"scene":0})";
+        const usize looks = text.find("\"materials\":["), end = text.find(']', looks);
+        text = text.substr(0, looks) + "\"materials\":[" + look + ",{\"name\":\"Unused\"}]" + text.substr(end + 1);
+        std::ofstream(dir / name) << text;
+        return MeshLibrary::normalize((dir / name).string());
+    };
+    Fixture f;
+    // The image on the cut faces of a kit made of the file (one for all its pieces), "" with none; and every piece's surface.
+    const auto inside = [&](const std::string& path, const char* surface, world::Surface pieces) {
+        Json args = {{"name", "it"}, {"from_file", path}, {"breakable", true}, {"replace", f.state.scene.find_kit("it") != nullptr}};
+        if (surface[0] != 0) args["surface"] = surface;
+        const auto made = f.run("create_kit", args);
+        GIANT_CHECK(made.ok);
+        std::set<std::string> shown;
+        if (!made.ok) return std::string("?");
+        for (const world::KitPiece& p : f.state.scene.find_kit("it")->pieces) {
+            GIANT_CHECK(p.material.surface == pieces);
+            if (p.whole) continue;
+            const MeshLibrary::Mesh* m = f.state.meshes->find(p.mesh);
+            GIANT_CHECK(m != nullptr);
+            if (m == nullptr) continue;
+            // (Its outside's look is its own, however little of it there is.)
+            if (!m->parts.empty()) GIANT_CHECK(!m->parts.front().name.starts_with("Inside "));
+            for (const MeshLibrary::Part& part : m->parts) {
+                if (part.name.starts_with("Inside ") && part.material) shown.insert(part.material->maps.base_color);
+            }
+        }
+        GIANT_CHECK(shown.size() == 1);
+        return shown.empty() ? std::string("?") : *shown.begin();
+    };
+    using world::Surface;
+    const std::string plain = file("plain.gltf", R"({"name":"Material_01"})"), brick = file("brick.gltf", R"({"name":"M_Brick"})");
+    GIANT_CHECK(inside(plain, "", Surface::standard) == "@image/broken_plaster");
+    GIANT_CHECK(inside(plain, "concrete", Surface::concrete) == "@image/broken_concrete" && inside(plain, "stone", Surface::stone) == "@image/broken_stone");
+    GIANT_CHECK(inside(brick, "wood", Surface::wood) == "@image/broken_wood_across" && inside(brick, "metal", Surface::metal).empty());
+    // Its name says so, for a scene that loads it in another editor.
+    const std::string path = f.state.scene.find_kit("it")->pieces[1].mesh;
+    GIANT_CHECK(path.find("+metal/") != std::string::npos && MeshLibrary::cut_ask(path)->made_of == Surface::metal);
+    std::string wrong = path;
+    wrong.replace(wrong.find("+metal"), 6, "+jelly");
+    GIANT_CHECK(f.state.meshes->load(wrong).mesh == nullptr);
+    std::error_code gone;
+    fs::remove_all(dir, gone);
 }

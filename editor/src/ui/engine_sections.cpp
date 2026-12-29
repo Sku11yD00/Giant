@@ -132,11 +132,23 @@ void add_engine_sections(ai::CommandRegistry& commands, EditorState& state) {
           .args = picked, .needs_run = true, .needs_pick = true});
     test({.name = "Walk to the camera", .group = "Picked thing", .icon = icons::footprints, .about = "The character walks to the ground under the view.", .command = "walk_to",
           .args = {{"id", "{picked}"}, {"to", "{camera}"}}, .needs_run = true, .needs_pick = true});
+    test({.name = "Kick", .group = "Picked thing", .icon = icons::footprints, .about = "The character kicks what is before it, as hard as its size makes it.",
+          .command = "kick", .args = picked, .needs_run = true, .needs_pick = true});
     test({.name = "Stop walking", .group = "Picked thing", .icon = icons::hand, .about = "It stands where it is.", .command = "stop_walker", .args = picked, .needs_run = true,
           .needs_pick = true});
     test({.name = "Fire a shot", .group = "World", .icon = icons::crosshair, .about = "One rifle round from the view, along where it looks.", .command = "fire",
           .args = {{"origin", "{camera}"}, {"direction", "{ahead}"}}, .needs_run = true});
     test({.name = "Mend the damage kept", .group = "World", .icon = icons::rotate_ccw, .about = "Takes away the damage that was kept in the world. What broke in this play mends when you stop.", .command = "clear_damage"});
+    // (Each at what the view looks at, so none needs a place typed.)
+    test({.name = "Swing a hammer", .group = "Destruction", .icon = icons::hammer, .about = "One blow of a sledgehammer at what is in the middle of the view, however far. What was made breakable gives after about three.",
+          .command = "swing", .args = {{"reach", 500.0}}, .needs_run = true});
+    test({.name = "Blast where you look", .group = "Destruction", .icon = icons::zap, .about = "A kilogram of TNT on what is in the middle of the view. While paused it waits for play to go on.",
+          .command = "plant_explosive", .args = {{"reach", 500.0}, {"fuse", 0.0}}, .needs_run = true});
+    test({.name = "Plant a charge", .group = "Destruction", .icon = icons::crosshair, .about = "A kilogram of TNT on what is in the middle of the view. It waits for you to set it off.",
+          .command = "plant_explosive", .args = {{"reach", 500.0}}, .needs_run = true});
+    test({.name = "Set off every charge", .group = "Destruction", .icon = icons::zap, .about = "All the charges planted. While paused they wait for play to go on.", .command = "detonate", .needs_run = true});
+    test({.name = "Set it alight", .group = "Destruction", .icon = icons::flame, .about = "What is in the middle of the view, if it is built of wood. Fire spreads by itself. Trees and plants do not burn yet.",
+          .command = "ignite", .args = {{"reach", 500.0}, {"radius", 1.0}}, .needs_run = true});
 }
 
 void add_engine_placed_cards(ai::CommandRegistry& commands, EditorState& state) {

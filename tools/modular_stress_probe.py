@@ -69,6 +69,30 @@ def library():
     return parts
 
 
+def layout(kind, storeys, rnd):
+    """What a building is of: (kit, x, y, z, turned about y in degrees, storey)."""
+    out = []
+    if kind == "frame":
+        for s in range(storeys):
+            y = s * STOREY
+            for x in (-3.8, 0, 3.8):
+                for z in (-3.8, 0, 3.8):
+                    out.append((rnd.choice(("post", "post_steel")) if s else "post", x, y, z, 0, s))
+            out += [("floor", x, y + 3, z, 0, s) for x in (-2, 2) for z in (-2, 2)]
+        return out
+    for s in range(storeys):
+        y = s * STOREY
+        for u in (-2, 2):
+            for x, z, turn in ((u, 3.9, 0), (u, -3.9, 180), (3.9, u, 90), (-3.9, u, 270)):
+                form = "door" if s == 0 and u < 0 and turn == 0 else rnd.choice(("wall", "window", "window"))
+                out.append((f"{form}_{kind}", x, y, z, turn, s))
+        out += [("boards" if kind == "wood" else "floor", x, y + 3, z, 0, s) for x in (-2, 2) for z in (-2, 2)]
+    if storeys <= 3:
+        y = storeys * STOREY + (0.2 if kind == "brick" else 0)  # (some roofs set a little over the walls, by eye)
+        out += [("roof", x, y, z, turn, storeys) for x in (-2, 2) for z, turn in ((0.3, 0), (-0.3, 180))]
+    return out
+
+
 def main() -> int:
     if len(sys.argv) < 2:
         print(__doc__)
@@ -135,29 +159,6 @@ def main() -> int:
         tool("new_scene", {})
         tool("create_terrain", {"from": [-512, -512], "to": [512, 512], "samples": 64})
         make_kits()
-
-    def layout(kind, storeys, rnd):
-        """What a building is of: (kit, x, y, z, turned about y in degrees, storey)."""
-        out = []
-        if kind == "frame":
-            for s in range(storeys):
-                y = s * STOREY
-                for x in (-3.8, 0, 3.8):
-                    for z in (-3.8, 0, 3.8):
-                        out.append((rnd.choice(("post", "post_steel")) if s else "post", x, y, z, 0, s))
-                out += [("floor", x, y + 3, z, 0, s) for x in (-2, 2) for z in (-2, 2)]
-            return out
-        for s in range(storeys):
-            y = s * STOREY
-            for u in (-2, 2):
-                for x, z, turn in ((u, 3.9, 0), (u, -3.9, 180), (3.9, u, 90), (-3.9, u, 270)):
-                    form = "door" if s == 0 and u < 0 and turn == 0 else rnd.choice(("wall", "window", "window"))
-                    out.append((f"{form}_{kind}", x, y, z, turn, s))
-            out += [("boards" if kind == "wood" else "floor", x, y + 3, z, 0, s) for x in (-2, 2) for z in (-2, 2)]
-        if storeys <= 3:
-            y = storeys * STOREY + (0.2 if kind == "brick" else 0)  # (some roofs set a little over the walls, by eye)
-            out += [("roof", x, y, z, turn, storeys) for x in (-2, 2) for z, turn in ((0.3, 0), (-0.3, 180))]
-        return out
 
     def raise_building(kind, storeys, at, turned=0.0, rnd=None):
         """The placements, storey by storey."""

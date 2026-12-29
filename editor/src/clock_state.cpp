@@ -32,10 +32,12 @@ void ClockState::show(const world::Clock& clock) {
 }
 
 ClockLight clock_light(const world::Lighting& lighting, const world::Clock& clock) {
-    ClockLight out{lighting, std::nullopt};
+    ClockLight out{lighting, std::nullopt, 0.0f};
     if (!clock.on) return out;
     out.lighting = world::clock_lighting(lighting, clock);
-    out.daylight = world::ambient_scale(world::sky_bodies(clock));
+    const world::SkyBodies b = world::sky_bodies(clock);
+    out.daylight = world::ambient_scale(b);
+    out.stars_out = world::stars_out(b);
     return out;
 }
 
@@ -43,6 +45,7 @@ void clock_sky(render::Sky& sky, const world::Clock& clock) {
     if (!clock.on) return;
     const world::SkyBodies b = world::sky_bodies(clock);
     sky.stars = world::star_brightness(b);
+    sky.aurora_share = world::aurora_share(b);
     sky.celestial = b.to_celestial;
     sky.moon = world::moon_leads(b);
     sky.moon_lit = b.moon_lit;

@@ -89,6 +89,7 @@
 #include "growth_state.h"
 #include "follower_state.h"
 #include "hand_state.h"
+#include "kick_state.h"
 #include "limb_state.h"
 #include "key_binds.h"
 #include "translations.h"
@@ -864,6 +865,8 @@ int run(const Options& options) {
     state.followers = &followers;
     editor::HandState hands;
     state.hands = &hands;
+    editor::KickState kicks;
+    state.kicks = &kicks;
     editor::LimbState limbs;
     state.limbs = &limbs;
     editor::RideState rides;
@@ -1350,7 +1353,9 @@ int run(const Options& options) {
         // The sun (or at night the moon) where the clock puts it.
         const editor::ClockLight lit = editor::clock_light(state.scene.lighting, time_of_day.shown());
         input.lighting = editor::weather_lighting(lit.lighting, weather.shown(), lit.daylight,
-            editor::snow_in_view(weather.ground().snow_cover, weather_cover, state.render_settings.wet_surfaces));
+            editor::snow_in_view(weather.ground().snow_cover, weather_cover, state.render_settings.wet_surfaces),
+            weather.shown() ? static_cast<float>(input.view.position.y) - weather.shown()->ground_level : 0.0f,
+            lit.stars_out);
         input.sky = editor::weather_sky(lit.lighting, weather.shown(), weather.cloud_offset(), weather.ground(),
                                         weather.time());
         editor::weather_sky_zones(input.sky, weather, input.view.position);
@@ -2370,6 +2375,7 @@ int run(const Options& options) {
         link_clips.update(state.scene, meshes, walkers, animation);
         // Those reaching: each hand's goal for the pose to come, then its palm where that pose has it.
         hands.update(hands_around, game_delta);
+        kicks.update({hands_around, &walkers}, game_delta); // (over a reach: its foot's blows, then its pose)
         animation.update(state.scene, meshes, scene_frame.take_for_animation(), game_delta);
         hands.follow(hands_around, game_delta);
         rides.update(rides_around, game_delta); // who rides: the seat where this pose has her shoulder
@@ -2526,6 +2532,7 @@ int run(const Options& options) {
                 },
                 [&pw](const DVec3& p) { return editor::WeatherEffects::sheltered_in(pw, p); });
         }
+        editor::follow_destruction(state); // (the scene's amounts of it: a world opened, an undo)
         fire.update(state, game_delta, weather.wind().velocity, weather.shown() ? editor::WeatherEffects::rain(*weather.shown()) : 0.0f);
         smoke.update(state, game_delta, weather.wind().velocity); // (before what broke is taken)
         break_effects.update(state, game_delta); // dust, chips and sound out of the seams that opened

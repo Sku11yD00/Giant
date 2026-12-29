@@ -33,7 +33,7 @@ public:
     static constexpr usize k_most_lights = 16;
     static constexpr usize k_most_smoking = 10;   // places it smokes from
     static constexpr usize k_most_char = 2048;    // blackened pieces drawn
-    static constexpr float k_most = 10.0f;        // Settings::spread
+    static constexpr float k_most = world::k_max_fire_spread;        // Settings::spread
     static constexpr double k_reach = 1500.0;     // metres: farther no flame is drawn
 
     struct Settings {

@@ -1268,6 +1268,20 @@ const KitMade& kit_made(const world::Kit& kit, std::unordered_map<const world::K
         m.instances = static_cast<u32>(scratch.instances.size()) - m.first_instance;
         m.decals = static_cast<u32>(scratch.decals.size()) - m.first_decal;
     }
+    // What its cut faces show is asked for now, whole as it stands, to be there when it breaks.
+    if (whole_kit && kit.breakable && out.textures != nullptr) {
+        std::vector<std::string_view> asked;
+        for (const world::KitPiece& p : kit.pieces) {
+            const MeshLibrary::Mesh* mesh = p.whole || p.shape != world::Shape::mesh ? nullptr : meshes.find_normalized(p.mesh);
+            if (mesh == nullptr) continue;
+            for (const MeshLibrary::Part& part : mesh->parts) {
+                if (!part.material || !part.material->maps.base_color.starts_with(TextureLibrary::k_built_in_prefix)) continue;
+                if (std::find(asked.begin(), asked.end(), part.material->maps.base_color) != asked.end()) continue;
+                asked.push_back(part.material->maps.base_color);
+                (void)out.textures->request(part.material->maps);
+            }
+        }
+    }
     // (Made, not drawn: their materials' users are counted as they are placed.)
     for (const render::Instance& inst : scratch.instances) {
         if (inst.material < out.users.size()) --out.users[inst.material];
