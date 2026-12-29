@@ -1,0 +1,317 @@
+// Water put down and moved by hand, with its ground: place_water, edit_water_points, bed_depth.
+#include "../src/editor_commands.h"
+#include "../src/mesh_library.h"
+#include "../src/water_place.h"
+
+#include "giant/world/water.h"
+#include "giant_test.h"
+
+#include <cmath>
+#include <map>
+#include <random>
+#include <string>
+
+using namespace giant;
+using namespace giant::editor;
+using ai::Json;
+
+namespace {
+
+struct Fixture {
+    ai::CommandRegistry commands;
+    MeshLibrary meshes{nullptr};
+    EditorState state;
+    explicit Fixture(double amplitude = 6.0) {
+        state.meshes = &meshes;
+        register_scene_commands(commands, state);
+        register_terrain_commands(commands, state);
+        register_water_commands(commands, state);
+        GIANT_CHECK(run("create_terrain", {{"from", {-250, -250}}, {"to", {250, 250}}, {"hills", {{"amplitude", amplitude}, {"size", 150.0}}}}).ok);
+    }
+    ai::CommandResult run(const char* name, const Json& args = Json::object(), u64 group = 0) {
+        ai::ExecuteOptions options;
+        options.merge_group = group;
+        return commands.execute(name, args, options);
+    }
+    double ground(double x, double z) const { return state.scene.terrain.height_at(x, z).value_or(-1e9); }
+    std::map<std::pair<i32, i32>, world::Terrain::Heights> heights() const {
+        std::map<std::pair<i32, i32>, world::Terrain::Heights> out;
+        for (const auto& [cell, h] : state.scene.terrain.tiles()) out[{cell.x, cell.z}] = h;
+        return out;
+    }
+    // Places in the water with ground over it, a river's middle and a lake's inside.
+    int dry(const std::string& name) const {
+        int out = 0;
+        for (const world::Water& w : state.scene.water) {
+            if (w.name != name) continue;
+            double x0, z0, x1, z1;
+            if (!world::water_bounds(w, x0, z0, x1, z1)) continue;
+            // (Not within two steps of the ground's own spacing of its ends: past those nothing is dug.)
+            const double in = 2.0 * state.scene.terrain.spacing();
+            for (double z = z0 + in; z <= z1 - in; z += 1.3) {
+                for (double x = x0 + in; x <= x1 - in; x += 1.3) {
+                    double nearness = 0.0;
+                    for (usize k = 0; k < std::max<usize>(1, w.path.size()); ++k) {
+                        const auto here = world::water_part_at(w, k, x, z, nearness);
+                        if (here && nearness < 0.5 && ground(x, z) > static_cast<double>(here->level) + 0.31) ++out;
+                    }
+                }
+            }
+        }
+        return out;
+    }
+};
+
+} // namespace
+
+GIANT_TEST("water place: every preset is put down by its name alone, wet, dug in, and undone to the byte") {
+    for (const WaterPreset& p : water_presets()) {
+        Fixture f;
+        const auto before = f.heights();
+        const auto r = f.run("place_water", {{"name", "w"}, {"preset", p.name}, {"x", 10.0}, {"z", -20.0}});
+        GIANT_CHECK(r.ok);
+        if (!r.ok) continue;
+        GIANT_CHECK(f.state.scene.water.size() == 1 && f.state.scene.water[0].kind == p.kind);
+        GIANT_CHECK(water_preset_of(f.state.scene.water[0]) == &p);
+        GIANT_CHECK(f.dry("w") == 0);
+        GIANT_CHECK((f.heights() == before) == (p.kind == world::WaterKind::sea));
+        const auto dug = f.heights();
+        const auto water = f.state.scene.water;
+        GIANT_CHECK(f.commands.undo() && f.state.scene.water.empty() && f.heights() == before);
+        GIANT_CHECK(f.commands.redo() && f.state.scene.water == water && f.heights() == dug);
+        // Its look is one another body can take.
+        GIANT_CHECK(f.run("set_water", [&] {
+            Json a = water_look_args(p, p.kind);
+            a["name"] = "w";
+            return a;
+        }()).ok);
+    }
+    GIANT_CHECK(water_preset("nothing") == nullptr);
+}
+
+GIANT_TEST("water place: refused: a name taken, a second sea, no such preset; no ground, the ground left alone") {
+    Fixture f;
+    GIANT_CHECK(f.run("place_water", {{"name", "a"}, {"kind", "sea"}, {"x", 0}, {"z", 0}}).ok);
+    GIANT_CHECK(!f.run("place_water", {{"name", "a"}, {"kind", "lake"}, {"x", 0}, {"z", 0}}).ok);
+    GIANT_CHECK(!f.run("place_water", {{"name", "b"}, {"preset", "tropical_sea"}, {"x", 0}, {"z", 0}}).ok);
+    GIANT_CHECK(!f.run("place_water", {{"name", "b"}, {"preset", "lava"}, {"x", 0}, {"z", 0}}).ok);
+    GIANT_CHECK(!f.run("edit_water_points", {{"name", "a"}, {"op", "shift"}, {"x", 1}, {"z", 1}}).ok);
+    const auto before = f.heights();
+    GIANT_CHECK(f.run("place_water", {{"name", "far"}, {"kind", "river"}, {"x", 9000}, {"z", 0}}).ok);
+    GIANT_CHECK(f.run("place_water", {{"name", "flat"}, {"kind", "lake"}, {"x", 0}, {"z", 0}, {"dig", false}}).ok);
+    GIANT_CHECK(f.heights() == before && f.state.scene.water.size() == 3);
+}
+
+GIANT_TEST("water place: a point dragged is one undo step, its bed dug where it ends and nowhere on the way") {
+    Fixture f;
+    GIANT_CHECK(f.run("place_water", {{"name", "river"}, {"preset", "wide_river"}, {"x", -80.0}, {"z", 0.0}}).ok);
+    const auto placed = f.heights();
+    const auto water = f.state.scene.water;
+    const world::RiverPoint from = water[0].path[2];
+    for (int k = 1; k <= 20; ++k) {
+        GIANT_CHECK(f.run("edit_water_points", {{"name", "river"}, {"op", "move"}, {"point", 2}, {"x", from.x + k}, {"z", from.z + 3.0 * k}}, 77).ok);
+    }
+    GIANT_CHECK(f.dry("river") == 0);
+    // Ground far from the point is left as it is, to the version (nothing is built again for it).
+    std::map<std::pair<i32, i32>, u64> versions;
+    for (const auto& [cell, h] : f.state.scene.terrain.tiles()) versions[{cell.x, cell.z}] = f.state.scene.terrain.version(cell);
+    const auto at = f.state.scene.water[0].path;
+    GIANT_CHECK(f.run("edit_water_points", {{"name", "river"}, {"op", "move"}, {"point", 4}, {"x", at[4].x + 1.0}, {"z", at[4].z}}, 77).ok);
+    int built = 0;
+    for (const auto& [cell, h] : f.state.scene.terrain.tiles()) built += versions[{cell.x, cell.z}] != f.state.scene.terrain.version(cell);
+    std::printf("    %d tiles built again of %zu\n", built, f.state.scene.terrain.tiles().size());
+    GIANT_CHECK(built > 0 && built <= 5);
+    GIANT_CHECK(f.run("edit_water_points", {{"name", "river"}, {"op", "move"}, {"point", 4}, {"x", at[4].x}, {"z", at[4].z}, {"level", at[4].level}}, 77).ok);
+    const auto dragged = f.heights();
+    const auto moved = f.state.scene.water;
+    // One call that far does the same.
+    Fixture g;
+    GIANT_CHECK(g.run("place_water", {{"name", "river"}, {"preset", "wide_river"}, {"x", -80.0}, {"z", 0.0}}).ok);
+    GIANT_CHECK(g.run("edit_water_points", {{"name", "river"}, {"op", "move"}, {"point", 2}, {"x", from.x + 20}, {"z", from.z + 60.0}}).ok);
+    GIANT_CHECK(g.state.scene.water == moved && g.heights() == dragged);
+    GIANT_CHECK(f.commands.undo() && f.state.scene.water == water && f.heights() == placed);
+    GIANT_CHECK(f.commands.redo() && f.state.scene.water == moved && f.heights() == dragged);
+    // Never uphill, whatever is done to it.
+    for (usize k = 1; k < moved[0].path.size(); ++k) GIANT_CHECK(moved[0].path[k].level <= moved[0].path[k - 1].level);
+}
+
+GIANT_TEST("water place: points put in and taken out, a lake shifted; too few points, a crossed shore and the recipe's rivers refused") {
+    Fixture f;
+    GIANT_CHECK(f.run("place_water", {{"name", "lake"}, {"preset", "calm_pond"}, {"x", 0.0}, {"z", 0.0}}).ok);
+    GIANT_CHECK(f.run("place_water", {{"name", "brook"}, {"preset", "mountain_brook"}, {"x", 60.0}, {"z", 60.0}}).ok);
+    world::Water& lake = f.state.scene.water[0];
+    const usize count = lake.outline.size();
+    const world::WaterPoint a = lake.outline[0], b = lake.outline[1];
+    GIANT_CHECK(f.run("edit_water_points", {{"name", "lake"}, {"op", "insert"}, {"point", 0}, {"x", 0.55 * (a.x + b.x)}, {"z", 0.55 * (a.z + b.z)}}).ok);
+    GIANT_CHECK(f.state.scene.water[0].outline.size() == count + 1);
+    GIANT_CHECK(f.run("edit_water_points", {{"name", "lake"}, {"op", "remove"}, {"point", 1}}).ok);
+    GIANT_CHECK(f.state.scene.water[0].outline.size() == count && f.state.scene.water[0].outline[1] == b);
+    GIANT_CHECK(f.run("edit_water_points", {{"name", "brook"}, {"op", "move"}, {"point", 1}, {"width", 9.0}}).ok);
+    GIANT_CHECK(f.state.scene.water[1].path[1].width == 9.0f && f.dry("brook") == 0);
+    GIANT_CHECK(!f.run("edit_water_points", {{"name", "lake"}, {"op", "move"}, {"point", 1}, {"width", 9.0}}).ok);
+    GIANT_CHECK(!f.run("edit_water_points", {{"name", "brook"}, {"op", "move"}, {"point", 1}, {"x", 9.0}, {"width", 9.0}}).ok);
+    const auto sound = f.state.scene.water;
+    const auto ground = f.heights();
+    GIANT_CHECK(!f.run("edit_water_points", {{"name", "lake"}, {"op", "move"}, {"point", 0}, {"x", -50.0}, {"z", 3.0}}).ok); // across itself
+    GIANT_CHECK(!f.run("edit_water_points", {{"name", "lake"}, {"op", "move"}, {"point", 99}, {"x", 0}, {"z", 0}}).ok);
+    GIANT_CHECK(!f.run("edit_water_points", {{"name", "lake"}, {"op", "move"}, {"x", 0}, {"z", 0}}).ok);
+    GIANT_CHECK(!f.run("edit_water_points", {{"name", "lake"}, {"op", "move"}, {"point", 0}}).ok);
+    GIANT_CHECK(f.state.scene.water == sound && f.heights() == ground);
+    GIANT_CHECK(f.run("edit_water_points", {{"name", "lake"}, {"op", "shift"}, {"x", -60.0}, {"z", 40.0}}).ok && f.dry("lake") == 0);
+    while (f.state.scene.water[1].path.size() > 2) GIANT_CHECK(f.run("edit_water_points", {{"name", "brook"}, {"op", "remove"}, {"point", 0}}).ok);
+    GIANT_CHECK(!f.run("edit_water_points", {{"name", "brook"}, {"op", "remove"}, {"point", 0}}).ok);
+    f.state.scene.water[1].from_recipe = true;
+    GIANT_CHECK(!f.run("edit_water_points", {{"name", "brook"}, {"op", "shift"}, {"x", 1}, {"z", 0}}).ok);
+}
+
+GIANT_TEST("water place: a bed_depth set on water made by create_water fits the ground to it; again it does nothing; 0 lets it go") {
+    Fixture f;
+    GIANT_CHECK(f.run("create_water", {{"name", "r"}, {"kind", "river"}, {"path", {{{"x", -60}, {"z", 0}, {"width", 10}, {"level", -30}}, {{"x", 60}, {"z", 10}, {"width", 10}, {"level", -30}}}}}).ok);
+    GIANT_CHECK(f.dry("r") > 0);
+    const auto ground = f.heights();
+    GIANT_CHECK(f.run("edit_water_points", {{"name", "r"}, {"op", "shift"}, {"x", 0}, {"z", 0}, {"depth", 2.0}}).ok && f.dry("r") == 0);
+    GIANT_CHECK(f.state.scene.water[0].bed_depth == 2.0f);
+    const auto dug = f.heights();
+    GIANT_CHECK(f.run("set_water", {{"name", "r"}, {"bed_depth", 2.0}}).ok && f.heights() == dug);
+    GIANT_CHECK(f.commands.undo() && f.dry("r") > 0 && f.heights() == ground); // (the second left no step)
+    GIANT_CHECK(f.commands.redo() && f.heights() == dug);
+    GIANT_CHECK(f.run("set_water", {{"name", "r"}, {"bed_depth", 0.8}}).ok && f.dry("r") == 0 && f.heights() != dug);
+    GIANT_CHECK(f.run("set_water", {{"name", "r"}, {"bed_depth", 0.0}}).ok);
+    // (The ground as it is, bed and all, is its author's now, whatever the water does.)
+    const auto shallow = f.heights();
+    GIANT_CHECK(shallow != ground && f.dry("r") == 0);
+    GIANT_CHECK(f.run("set_water", {{"name", "r"}, {"bed_depth", 0.8}}).ok && f.heights() == shallow);
+    GIANT_CHECK(f.run("remove_water", {{"name", "r"}}).ok && f.heights() == shallow);
+    for (int k = 0; k < 4; ++k) GIANT_CHECK(f.commands.undo());
+    GIANT_CHECK(f.heights() == dug);
+    GIANT_CHECK(f.run("remove_water", {{"name", "r"}}).ok && f.heights() == ground);
+}
+
+GIANT_TEST("water place: moved again and again, across each other and away, water leaves no old beds; what was sculpted since stays") {
+    Fixture f;
+    const auto ground = f.heights();
+    GIANT_CHECK(f.run("place_water", {{"name", "lake"}, {"preset", "mountain_lake"}, {"x", 0.0}, {"z", 0.0}}).ok);
+    const auto lake_alone = f.heights();
+    GIANT_CHECK(f.run("place_water", {{"name", "river"}, {"preset", "wide_river"}, {"x", -90.0}, {"z", 0.0}}).ok);
+    for (const double by : {30.0, 45.0, -20.0, -80.0, 25.0}) { // (each a drag of its own)
+        GIANT_CHECK(f.run("edit_water_points", {{"name", "river"}, {"op", "shift"}, {"x", 5.0}, {"z", by}}).ok);
+        GIANT_CHECK(f.dry("lake") == 0 && f.dry("river") == 0);
+    }
+    GIANT_CHECK(f.run("remove_water", {{"name", "river"}}).ok && f.heights() == lake_alone && f.dry("lake") == 0);
+    GIANT_CHECK(f.run("set_water", {{"name", "lake"}, {"new_name", "mere"}}).ok && f.heights() == lake_alone);
+    // Ground raised by hand far from the lake, on tiles it has a bed in, is the ground from then on.
+    GIANT_CHECK(f.run("sculpt_terrain", {{"op", "raise"}, {"points", {{55.0, 0.0}}}, {"radius", 6.0}, {"strength", 3.0}}).ok);
+    const double hump = f.ground(55.0, 0.0);
+    GIANT_CHECK(f.run("remove_water", {{"name", "mere"}}).ok && f.ground(55.0, 0.0) == hump);
+    GIANT_CHECK(f.commands.undo() && f.commands.undo() && f.commands.undo() && f.heights() == lake_alone);
+    // A hole made in it (a cave's mouth) stays one, and is no change by itself.
+    GIANT_CHECK(f.run("sculpt_terrain", {{"op", "hole"}, {"points", {{12.0, 5.0}}}, {"radius", 3.0}}).ok);
+    const auto still = f.run("edit_water_points", {{"name", "mere"}, {"op", "shift"}, {"x", 0.0}, {"z", 0.0}});
+    GIANT_CHECK(!still.ok); // (its name is the old one again)
+    const auto dug = f.run("edit_water_points", {{"name", "lake"}, {"op", "move"}, {"point", 0}, {"x", f.state.scene.water[0].outline[0].x}, {"z", f.state.scene.water[0].outline[0].z}});
+    GIANT_CHECK(dug.ok && dug.value["tiles_changed"] == 0 && !(f.ground(12.0, 5.0) > -1e8));
+    GIANT_CHECK(f.commands.undo() && f.heights() == lake_alone);
+    GIANT_CHECK(f.run("remove_water", {{"name", "lake"}}).ok && f.heights() == ground);
+}
+
+GIANT_TEST("water place: renamed in a drag; a bed let go of beside one that is kept; the ground recipe changed under a bed; another scene in between") {
+    Fixture f;
+    const auto ground = f.heights();
+    GIANT_CHECK(f.run("place_water", {{"name", "a"}, {"kind", "lake"}, {"x", 0.0}, {"z", 0.0}}).ok);
+    const auto with_a = f.heights();
+    for (const char* to : {"b", "c", "a", "b"}) {
+        const std::string was = f.state.scene.water[0].name;
+        GIANT_CHECK(f.run("set_water", {{"name", was}, {"new_name", to}, {"level", f.state.scene.water[0].level + 0.1f}}, 9).ok);
+        GIANT_CHECK(f.state.scene.water.size() == 1 && f.state.scene.water[0].name == to && f.dry(to) == 0);
+    }
+    GIANT_CHECK(f.commands.undo() && f.state.scene.water[0].name == "a" && f.heights() == with_a);
+
+    // Two over each other: one let go of keeps its bed as ground, the other's still goes with it.
+    GIANT_CHECK(f.run("place_water", {{"name", "river"}, {"preset", "wide_river"}, {"x", -60.0}, {"z", 0.0}}).ok);
+    const auto both = f.heights();
+    GIANT_CHECK(f.run("edit_water_points", {{"name", "a"}, {"op", "shift"}, {"x", 150.0}, {"z", 0.0}, {"dig", false}}).ok && f.heights() == both);
+    GIANT_CHECK(f.run("remove_water", {{"name", "river"}}).ok);
+    usize wrong = 0;
+    for (const auto& [cell, h] : f.heights()) {
+        for (usize i = 0; i < h.size(); ++i) wrong += std::abs(h[i] - with_a.at(cell)[i]) > 1e-3f;
+    }
+    GIANT_CHECK(wrong < 40); // (where the two met, the bank between them)
+    for (int k = 0; k < 3; ++k) GIANT_CHECK(f.commands.undo());
+    GIANT_CHECK(f.heights() == with_a);
+
+    // A recipe's difference goes to the ground under the bed too.
+    GIANT_CHECK(f.run("set_ground_recipe", {{"steps", {{{"kind", "noise"}, {"amount", 8.0}, {"wavelength", 90.0}}}}}).ok);
+    GIANT_CHECK(f.run("remove_water", {{"name", "a"}}).ok);
+    GIANT_CHECK(f.run("set_ground_recipe", {{"steps", Json::array()}}).ok);
+    double most = 0.0;
+    for (const auto& [cell, h] : f.heights()) {
+        for (usize i = 0; i < h.size(); ++i) most = std::max(most, static_cast<double>(std::abs(h[i] - ground.at(cell)[i])));
+    }
+    std::printf("    %.6f m off after the recipe came and went\n", most);
+    GIANT_CHECK(most < 0.001);
+    for (int k = 0; k < 3; ++k) GIANT_CHECK(f.commands.undo());
+    GIANT_CHECK(f.heights() == with_a);
+
+    GIANT_CHECK(f.run("new_scene").ok && f.run("create_water", {{"name", "s"}, {"kind", "sea"}}).ok);
+    GIANT_CHECK(f.commands.undo() && f.commands.undo() && f.heights() == with_a);
+    GIANT_CHECK(f.run("remove_water", {{"name", "a"}}).ok && f.heights() == ground);
+
+    // A tile gone (streamed out) when a step is undone comes back with it, as a sculpt's does.
+    GIANT_CHECK(f.commands.undo() && f.heights() == with_a);
+    f.state.scene.terrain.remove({0, 0});
+    GIANT_CHECK(f.commands.undo() && f.heights() == ground);
+}
+
+GIANT_TEST("water place: 250 random edits, drags, undos and redos end where they began") {
+    Fixture f(12.0);
+    const auto ground = f.heights();
+    std::mt19937 rng(5);
+    const auto u = [&](double lo, double hi) { return std::uniform_real_distribution<double>(lo, hi)(rng); };
+    int done = 0, refused = 0, undone = 0;
+    u64 group = 100;
+    for (int k = 0; k < 250; ++k) {
+        const auto& waters = f.state.scene.water;
+        const int what = static_cast<int>(u(0, 10));
+        const std::string name = waters.empty() ? "none" : waters[static_cast<usize>(u(0, static_cast<double>(waters.size()) - 0.001))].name;
+        ai::CommandResult r;
+        if (what < 2 && waters.size() < 6) {
+            const auto presets = water_presets();
+            r = f.run("place_water", {{"name", "w" + std::to_string(k)}, {"preset", presets[static_cast<usize>(k) % presets.size()].name}, {"x", u(-150, 150)}, {"z", u(-150, 150)}});
+        } else if (what < 7) {
+            const char* const ops[] = {"move", "move", "move", "insert", "remove", "shift"};
+            const char* op = ops[static_cast<usize>(u(0, 5.99))];
+            const bool shift = std::string(op) == "shift";
+            if (u(0, 1) < 0.3) ++group; // (else the same drag goes on)
+            r = f.run("edit_water_points", {{"name", name}, {"op", op}, {"point", static_cast<int>(u(0, 8))}, {"x", shift ? u(-20, 20) : u(-150, 150)}, {"z", shift ? u(-20, 20) : u(-150, 150)}}, group);
+        } else if (what == 7) {
+            r = u(0, 1) < 0.2 ? f.run("remove_water", {{"name", name}}) : f.run("set_water", {{"name", name}, {"bed_depth", u(0.3, 6)}, {"waves", u(0, 2)}}, group);
+        } else if (what == 8) {
+            undone += f.commands.undo() ? 1 : 0;
+            continue;
+        } else {
+            undone += f.commands.redo() ? 1 : 0;
+            continue;
+        }
+        r.ok ? ++done : ++refused;
+        for (const world::Water& w : waters) GIANT_CHECK(!world::check_water(w) && !world::check_lake_shore(w));
+    }
+    while (f.commands.undo()) {}
+    GIANT_CHECK(f.commands.redo()); // (the ground itself was a step)
+    std::printf("    %d done, %d refused, %d undone or redone on the way\n", done, refused, undone);
+    GIANT_CHECK(done > 60 && undone > 20);
+    GIANT_CHECK(f.state.scene.water.empty() && f.heights() == ground);
+}
+
+GIANT_TEST("water place: a river's point taken out with a place given (it means nothing then) moves no other, the last one too") {
+    Fixture f;
+    GIANT_CHECK(f.run("place_water", {{"name", "r"}, {"preset", "wide_river"}, {"x", 0.0}, {"z", 0.0}}).ok);
+    while (f.state.scene.water[0].path.size() > 2) {
+        std::vector<world::RiverPoint> left = f.state.scene.water[0].path;
+        const usize gone = left.size() % 2 == 0 ? left.size() - 1 : 1;
+        left.erase(left.begin() + static_cast<std::ptrdiff_t>(gone));
+        GIANT_CHECK(f.run("edit_water_points", {{"name", "r"}, {"op", "remove"}, {"point", gone}, {"x", 5.0}, {"z", 5.0}}).ok);
+        const std::vector<world::RiverPoint>& now = f.state.scene.water[0].path;
+        GIANT_CHECK(now.size() == left.size());
+        for (usize i = 0; i < left.size(); ++i) GIANT_CHECK(now[i].x == left[i].x && now[i].z == left[i].z && now[i].level == left[i].level);
+    }
+}

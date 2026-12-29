@@ -1,6 +1,7 @@
 // Water commands: lakes, rivers and the sea (world/water.h). Scene data
 // (saved with the scene and the world's world.json, undoable).
 #include "editor_commands.h"
+#include "water_place.h"
 #include "water_wake.h"
 #include "physics_state.h"
 
@@ -64,6 +65,10 @@ Json properties() {
         {"turbidity", number(0, 1, "0 clear to 1 muddy (default 0.1).")},
         {"waves", number(0, 4, "0 still to 4: how high the wind raises its waves, and the sea's swell (default 1).")},
         {"visible", {{"type", "boolean"}, {"description", "Hidden: not there (not drawn, nothing floats)."}}},
+        {"bed_depth", number(0, world::k_most_water_bed,
+                             "Lake and river: metres of water at the deepest in the bed the editor digs for it, with banks that hold "
+                             "it, and digs again whenever it is changed (the ground it lay in put back). 0 (as created): the ground "
+                             "is left alone, a bed dug before too. Not a recipe river's.")},
     };
 }
 
@@ -76,7 +81,8 @@ Json water_json(const Water& w) {
               {"absorption", Json::array({w.absorption.x, w.absorption.y, w.absorption.z})},
               {"turbidity", w.turbidity},
               {"waves", w.waves},
-              {"visible", w.visible}};
+              {"visible", w.visible},
+              {"bed_depth", w.bed_depth}};
     if (w.from_recipe) j["from_recipe"] = true; // (made by the ground recipe's rivers: made again when it changes)
     Json outline = Json::array();
     for (const world::WaterPoint& p : w.outline) outline.push_back(Json::array({p.x, p.z}));
@@ -114,6 +120,7 @@ std::string apply_water(const Json& args, Water& w) {
     w.turbidity = args.value("turbidity", w.turbidity);
     w.waves = args.value("waves", w.waves);
     w.visible = args.value("visible", w.visible);
+    w.bed_depth = args.value("bed_depth", w.bed_depth);
     if (args.contains("outline")) {
         w.outline.clear();
         for (const Json& p : args["outline"]) w.outline.push_back({p[0].get<double>(), p[1].get<double>()});
@@ -249,19 +256,21 @@ Json live_water_json(const WaterWake& wake) {
 }
 
 void register_water_commands(ai::CommandRegistry& registry, EditorState& state) {
+    const auto shaping = std::make_shared<WaterShaping>(state);
+    register_water_place_commands(registry, state, shaping);
     add(registry, state,
         {"create_water",
          "Adds a body of water: a lake (`level` inside its `outline`), a river (a strip down its `path`, "
          "its width and level given at each point, flowing `flow` m/s from the first point on) or the sea "
-         "(`level` everywhere; the shore is where the ground rises over it). Making water moves no ground (only stomped water that runs fast cuts its bed, simulating): "
-         "carve its bed with sculpt_terrain. Simulating, dynamic entities lighter than the water they "
+         "(`level` everywhere; the shore is where the ground rises over it). Making water moves no ground unless given a `bed_depth` (stomped water that runs fast cuts its bed, simulating): "
+         "carve its bed with sculpt_terrain, or let place_water put it down with its bed. Simulating, dynamic entities lighter than the water they "
          "displace (1000 kg a cubic metre) float, heavier ones sink, one of the default mass (made at "
          "water's density) hangs, and a river carries them; the player wades, then swims. `color`, "
          "`absorption`, `turbidity` and `waves` set how it looks. Saved with the scene or the world. Undoable.",
          Json{{"type", "object"}, {"additionalProperties", false}, {"required", {"name", "kind"}},
               {"properties", properties()}},
          false,
-         [&state](const Json& args, CommandContext& context) {
+         [&state, shaping](const Json& args, CommandContext& context) {
              Waters& waters = state.scene.water;
              if (waters.size() >= world::k_max_waters) {
                  return CommandResult::failure("a scene has at most " + std::to_string(world::k_max_waters) +
@@ -274,9 +283,8 @@ void register_water_commands(ai::CommandRegistry& registry, EditorState& state) 
              Water w;
              if (std::string bad = apply_water(args, w); !bad.empty()) return CommandResult::failure(bad);
              if (std::string bad = second_sea(waters, w, {}, false); !bad.empty()) return CommandResult::failure(bad);
-             Waters before = waters;
-             waters.push_back(w);
-             record(state, context, std::move(before), waters);
+             shaping->begin(context, name);
+             if (const auto bad = shaping->finish(context, w)) return CommandResult::failure(*bad);
              return CommandResult::success(water_json(w));
          }});
 
@@ -288,7 +296,7 @@ void register_water_commands(ai::CommandRegistry& registry, EditorState& state) 
          "new kind drops the old kind's points; new_name renames it). Undoable.",
          Json{{"type", "object"}, {"additionalProperties", false}, {"required", {"name"}}, {"properties", set_props}},
          false,
-         [&state](const Json& args, CommandContext& context) {
+         [&state, shaping](const Json& args, CommandContext& context) {
              Waters& waters = state.scene.water;
              const std::string name = args["name"].get<std::string>();
              Water* w = find(waters, name);
@@ -306,27 +314,25 @@ void register_water_commands(ai::CommandRegistry& registry, EditorState& state) 
              }
              if (std::string bad = apply_water(fields, changed); !bad.empty()) return CommandResult::failure(bad);
              if (std::string bad = second_sea(waters, changed, name, w->kind == world::WaterKind::sea); !bad.empty()) return CommandResult::failure(bad);
-             Waters before = waters;
-             *w = changed;
-             record(state, context, std::move(before), waters);
+             shaping->begin(context, name);
+             if (const auto bad = shaping->finish(context, changed)) return CommandResult::failure(*bad);
              return CommandResult::success(water_json(changed));
          }});
 
     add(registry, state,
         {"remove_water",
-         "Removes a body of water (by name). Undoable.",
+         "Removes a body of water (by name), and fills the bed the editor dug for it (`bed_depth`). Undoable.",
          Json{{"type", "object"},
               {"additionalProperties", false},
               {"required", {"name"}},
               {"properties", {{"name", {{"type", "string"}, {"minLength", 1}, {"maxLength", 256}}}}}},
          false,
-         [&state](const Json& args, CommandContext& context) {
+         [&state, shaping](const Json& args, CommandContext& context) {
              Waters& waters = state.scene.water;
              const std::string name = args["name"].get<std::string>();
              if (find(waters, name) == nullptr) return CommandResult::failure("no water named \"" + name + "\"");
-             Waters before = waters;
-             std::erase_if(waters, [&](const Water& w) { return w.name == name; });
-             record(state, context, std::move(before), waters);
+             shaping->begin(context, name);
+             if (const auto bad = shaping->finish(context, std::nullopt)) return CommandResult::failure(*bad);
              return CommandResult::success({{"removed", name}});
          }});
 
