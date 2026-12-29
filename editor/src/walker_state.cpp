@@ -1254,7 +1254,18 @@ void WalkerState::before_step(const world::Scene& scene, double seconds) {
             continue;
         }
         // (Back to its place through others only while nobody stands on it: else it would end up in them.)
-        if (rests && w.aside && w.aside->slip && stood_on(id, w, w.aside->from)) w.aside->slip = false;
+        // (Counted as a try: after a few it stays where it is, as step_aside has it give up.)
+        if (rests && w.aside && w.aside->slip && stood_on(id, w, w.aside->from)) {
+            Walker::Aside& a = *w.aside;
+            a.slip = false;
+            if (++a.tries >= 5) {
+                w.aside.reset();
+            } else {
+                a.nearest = std::numeric_limits<float>::max();
+                a.kept = 0.0;
+                a.wait = 2.0 * static_cast<double>(1u << a.tries);
+            }
+        }
         const bool back = rests && w.aside && w.aside->slip; // (on its way back to its place: step_aside)
         if (back && !w.slips) {
             w.slips = true;
@@ -1327,7 +1338,7 @@ sim::CharacterInput WalkerState::standing(const Walker& w) {
 bool WalkerState::lets_by(const Walker& w) { return w.phase == Phase::arrived; }
 
 // Whether another stands on `at` (so that `w` there would stand in it).
-bool WalkerState::stood_on(world::EntityId id, const Walker& w, const DVec3& at) const {
+bool WalkerState::stood_on(world::EntityId id, const Walker& w, const DVec3& at, bool* lets) const {
     const world::CellCoord c = square_of(at);
     for (i32 dz = -1; dz <= 1; ++dz) {
         for (i32 dx = -1; dx <= 1; ++dx) {
@@ -1337,14 +1348,22 @@ bool WalkerState::stood_on(world::EntityId id, const Walker& w, const DVec3& at)
                 if (other == id) continue;
                 const Walker& o = m_walkers.at(other);
                 if (std::fabs(at.y - o.feet.y) > static_cast<double>(w.height * w.size)) continue;
-                if (std::hypot(at.x - o.feet.x, at.z - o.feet.z) < static_cast<double>(w.radius() + o.radius())) return true;
+                if (std::hypot(at.x - o.feet.x, at.z - o.feet.z) < static_cast<double>(w.radius() + o.radius())) {
+                    if (lets != nullptr) *lets = lets_by(o);
+                    return true;
+                }
             }
         }
     }
     for (const Big& big : m_big) {
         if (big.id == id) continue;
         const Walker& o = m_walkers.at(big.id);
-        if (std::hypot(at.x - o.feet.x, at.z - o.feet.z) < static_cast<double>(w.radius() + o.radius())) return true;
+        // (Not one on another floor: under its feet, or over its head.)
+        if (at.y + static_cast<double>(w.height * w.size) < o.feet.y || at.y > o.feet.y + static_cast<double>(o.height * o.size)) continue;
+        if (std::hypot(at.x - o.feet.x, at.z - o.feet.z) < static_cast<double>(w.radius() + o.radius())) {
+            if (lets != nullptr) *lets = lets_by(o);
+            return true;
+        }
     }
     return false;
 }
@@ -1358,14 +1377,13 @@ bool WalkerState::room_beyond(world::EntityId id, const Walker& w) const {
     if (corner >= path.size()) return false;
     double reach = 3.0 * static_cast<double>(std::max(w.size, 1.0f));
     const double pace = 0.25 * static_cast<double>(std::max(w.size, 1.0f));
-    bool found = false;
+    bool found = false, through = false;
     const double chest = 0.5 * static_cast<double>(w.height * w.size);
     sim::PhysicsWorld::RayFilter solid;
     solid.accept = [this](sim::BodyId body, u64) { return !m_physics.world().is_character_body(body); };
     DVec3 at = w.feet;
     for (double gone = 0.0; gone < reach;) {
-        DVec3 to = path[corner];
-        to.y = at.y;
+        const DVec3 to = path[corner];
         const double left = std::hypot(to.x - at.x, to.z - at.z);
         if (left < 1e-3) {
             if (++corner >= path.size()) return found; // (its way ends here)
@@ -1373,11 +1391,20 @@ bool WalkerState::room_beyond(world::EntityId id, const Walker& w) const {
         }
         const double go = std::min(left, pace);
         const Vec3 dir{static_cast<float>((to.x - at.x) / left), 0.0f, static_cast<float>((to.z - at.z) / left)};
-        if (m_physics.world().raycast({at.x, at.y + chest, at.z}, dir, go, solid)) return false; // (a wall, a door shut)
+        // (A wall, a door shut. Not ground that rises there, which it walks up.)
+        if (const auto wall = m_physics.world().raycast({at.x, at.y + chest, at.z}, dir, go, solid); wall && std::fabs(wall->normal.y) < 0.7f) return false;
         at.x += static_cast<double>(dir.x) * go;
         at.z += static_cast<double>(dir.z) * go;
+        // (On over the ground as it rises and falls: up stairs and slopes the look stays at its chest.)
+        if (const auto ground = m_physics.world().raycast({at.x, at.y + chest, at.z}, {0.0f, -1.0f, 0.0f}, 2.0 * chest, solid)) at.y = ground->point.y;
         gone += go;
-        if (!found && gone > 2.0 * static_cast<double>(w.radius()) && !stood_on(id, w, at)) {
+        if (found) continue;
+        // (Someone to slip through, who stands where they were going: among people on their way like itself
+        // it is held up as they are, and slipping gets it nowhere.)
+        bool lets = false;
+        const bool taken = stood_on(id, w, at, &lets);
+        through = through || lets;
+        if (through && !taken && gone > 2.0 * static_cast<double>(w.radius())) {
             found = true;
             reach = gone + reach; // (and the way goes on behind it: not the last spot before a door that is shut)
         }

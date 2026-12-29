@@ -390,7 +390,7 @@ private:
     static sim::CharacterInput standing(const Walker& w); // told to stand
     static bool lets_by(const Walker& w);
     bool room_beyond(world::EntityId id, const Walker& w) const;
-    bool stood_on(world::EntityId id, const Walker& w, const DVec3& at) const;
+    bool stood_on(world::EntityId id, const Walker& w, const DVec3& at, bool* lets = nullptr) const; // (lets: by one who lets others by)
     Vec3 out_of_others(world::EntityId id, const Walker& w, float within = 0.05f, bool staying = false) const;
     Vec3 step_aside(Walker& w, double simulated) const; // its velocity (0: it stands)
     std::unordered_map<world::CellCoord, std::vector<world::EntityId>, world::CellCoordHash> m_grid; // scratch: by 2 m square
