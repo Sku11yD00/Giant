@@ -5893,6 +5893,96 @@ GIANT_TEST("render: d3d12 dust in the air is its own colour, round the camera an
     device->destroy(target);
 }
 
+GIANT_TEST("render: d3d12 a storm's sky through its rain is no even grey: the deck's patches show, palest towards the horizon") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) {
+        return; // not on Windows
+    }
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) {
+        return;
+    }
+    constexpr u32 k_w = 96, k_h = 64;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.gi = false;
+    frame.settings.voxel_world = false;
+    frame.settings.shadows = false;
+    frame.settings.antialiasing = false;
+    frame.settings.precipitation = false; // (no streaks: the sky behind them alone)
+    frame.view.position = {0.0, 2.0, 0.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, degrees_to_radians(30.0f));
+    frame.view.vertical_fov_degrees = 60.0f;
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{0.3f, 0.9f, 0.5f});
+    frame.lighting.sun_light = {3.0f, 2.85f, 2.6f};
+    frame.lighting.exposure = 1.5f;
+    frame.sky.on = true;
+    frame.sky.sun_top = {3.4f, 3.4f, 3.4f};
+    frame.sky.cloud_cover = 1.0f;
+    frame.sky.cloud_density = 1.0f;
+    frame.sky.cloud_base = 700.0f;
+    frame.sky.cloud_top = 7700.0f;
+    frame.sky.fog_density = 0.05f;
+    frame.sky.fog_falloff = 0.0025f;
+    frame.sky.rain = 1.0f;
+    frame.sky.wind = {30.0f, 0.0f, 0.0f};
+    const auto draw = [&] {
+        for (int i = 0; i < 4; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        std::vector<u8> p = device->read_texture(target);
+        GIANT_CHECK(p.size() == usize{k_w} * k_h * 4);
+        p.resize(usize{k_w} * k_h * 4);
+        return p;
+    };
+    // (The spread of the green over the picture: its highest less its lowest.)
+    const auto spread = [&](const std::vector<u8>& p) {
+        int low = 255, high = 0;
+        for (usize i = 0; i < p.size(); i += 4) {
+            low = std::min<int>(low, p[i + 1]);
+            high = std::max<int>(high, p[i + 1]);
+        }
+        return high - low;
+    };
+    const auto apart = [&](const std::vector<u8>& a, const std::vector<u8>& b) {
+        long n = 0;
+        for (usize i = 0; i < a.size() && i < b.size(); i += 4) n += std::abs(a[i + 1] - b[i + 1]) > 3 ? 1 : 0;
+        return n;
+    };
+    const std::vector<u8> storm = draw();
+    const std::vector<u8> again = draw();
+    // A dull day's thinner deck in the same haze, and a snowstorm's: even, as they were.
+    frame.sky.cloud_density = 0.55f;
+    const std::vector<u8> dull = draw();
+    frame.sky.cloud_density = 1.0f;
+    frame.sky.rain = 0.0f;
+    frame.sky.snow = 1.0f;
+    const std::vector<u8> snow = draw();
+    std::printf("storm sky: green spread %d in the storm, %d under a dull deck, %d in snow; %ld pixels other drawn again\n", spread(storm),
+                spread(dull), spread(snow), apart(storm, again));
+    GIANT_CHECK(spread(storm) > spread(dull) + 12);
+    GIANT_CHECK(spread(storm) > spread(snow) + 12);
+    GIANT_CHECK(apart(storm, again) == 0);
+}
+
 GIANT_TEST("render: d3d12 a sandstorm is no even fog: sand streams by on the wind, and a wall of dust has billows") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::d3d12;
