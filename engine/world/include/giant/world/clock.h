@@ -34,13 +34,16 @@ inline constexpr float k_star_light = 0.004f;
 // down to as much as the stars' (it falls by an even ratio a degree from
 // the horizon, and on below this): where the renderer's sky starts to go
 // over to this light from its own (sky_common.slang's sky_night), which
-// by then has fallen about as far.
-inline constexpr float k_dusk_ends = -3.0f;
+// by then has fallen about as far. (A real dusk is light enough to see by
+// until the sun is 6 degrees under and glows along the horizon until 12 or
+// more. At 3 here, night fell a quarter of an hour after sunset: seen
+// beside photographs and videos of dusk, 2026-12-29.)
+inline constexpr float k_dusk_ends = -9.0f;
 // The moon's month in this model: twelve to the 365-day year (the real
 // 29.53 days would make its phase jump where the year wraps).
 inline constexpr float k_lunar_month_days = 365.0f / 12.0f;
 // The sun's elevation (degrees) under which the moon is the light.
-inline constexpr float k_moon_leads_below = -6.0f;
+inline constexpr float k_moon_leads_below = -10.0f;
 
 // Where the sun and moon are now, and the sky's turn.
 struct SkyBodies {
@@ -74,8 +77,8 @@ std::optional<std::string> check_clock(const Clock& clock);
 bool moon_leads(const SkyBodies& bodies);
 
 // The scene's lighting with its light source placed by the clock: the
-// sun while it is up or near (down to 6 degrees under the horizon), else
-// the moon, lit by its phase and fading in as the dusk deepens (to 12
+// sun while it is up or near (down to 10 degrees under the horizon), else
+// the moon, lit by its phase and fading in as the dusk deepens (to 16
 // degrees under), in the moon's colour. Clock off: unchanged.
 Lighting clock_lighting(const Lighting& lighting, const Clock& clock);
 

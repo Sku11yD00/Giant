@@ -336,7 +336,9 @@ float sun_share(float elevation_degrees) {
 }
 
 float twilight_share(float elevation_degrees) {
-    return std::isfinite(elevation_degrees) ? std::clamp((elevation_degrees - k_twilight_ends) * 0.5f, 0.0f, 1.0f) : 0.0f;
+    if (!std::isfinite(elevation_degrees)) return 0.0f;
+    const float under = std::clamp(-elevation_degrees, 0.0f, -k_twilight_ends);
+    return std::clamp((elevation_degrees - k_twilight_ends) * 0.5f, 0.0f, 1.0f) * std::exp(0.345f * under);
 }
 
 Vec3 sun_above_air(const Lighting& l) {

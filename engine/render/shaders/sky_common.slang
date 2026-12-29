@@ -479,14 +479,14 @@ uint zones_along(Sky s, float3 dir, float margin) {
     return on;
 }
 
-// How far the night has come (0 by day, 1 at night): from the sun 3 degrees
-// under the horizon to 6 (sin -0.0523 to -0.1045, where the moon takes
+// How far the night has come (0 by day, 1 at night): from the sun 9 degrees
+// under the horizon to 10 (sin -0.1564 to -0.1736, where the moon takes
 // over as the light). The ambient table goes over to the flat sky_light
-// and ground_light by it (cs_sky_ambient); by 3 degrees under, the sun's
+// and ground_light by it (cs_sky_ambient); by 9 degrees under, the sun's
 // share of those is down to the stars' (world's k_dusk_ends), so they are
 // the night's own light all the way.
 float sky_night(Sky s) {
-    return s.moon > 0.5 ? 1.0 : 1.0 - saturate((s.sun_direction.y + 0.1045) / 0.0522);
+    return s.moon > 0.5 ? 1.0 : 1.0 - saturate((s.sun_direction.y + 0.1736) / 0.0172);
 }
 
 // The night sky's own glow against the light it gives (the flat sky_light:
