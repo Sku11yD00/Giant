@@ -5987,6 +5987,36 @@ GIANT_TEST("render: d3d12 a sandstorm is no even fog: sand streams by on the win
         blue += blown[i + 2];
     }
     GIANT_CHECK(red > blue + blue / 5);
+    // At a low sun the storm takes nearly all of its light: no white glare stands in the dust where the
+    // sun is (the open horizon's glow lit it there), and the clouds before the sun are as hidden as the
+    // rest (they alone were marched through the dust: a blue patch).
+    {
+        const FrameInput noon = frame;
+        frame.sky.dust_blown = 0.0f;
+        frame.sky.haze = 4.0f;
+        frame.lighting.sun_light = {0.003f, 0.002f, 0.001f};
+        const auto mean = [&](const std::vector<u8>& p) {
+            double sum = 0.0;
+            for (usize i = 0; i < p.size(); i += 4) sum += p[i + 1];
+            return sum / static_cast<double>(pixels);
+        };
+        frame.lighting.sun_direction = normalize_or_zero(Vec3{0.0f, 0.05f, -1.0f});
+        const std::vector<u8> to_sun = draw();
+        frame.lighting.sun_direction = normalize_or_zero(Vec3{0.0f, 0.05f, 1.0f});
+        const std::vector<u8> from_sun = draw();
+        frame.lighting.sun_direction = normalize_or_zero(Vec3{0.0f, 0.05f, -1.0f});
+        frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, degrees_to_radians(3.0f));
+        frame.view.vertical_fov_degrees = 12.0f;
+        const std::vector<u8> bare = draw();
+        frame.sky.cloud_cover = 0.6f;
+        frame.sky.cloud_density = 0.6f;
+        const std::vector<u8> clouded = draw();
+        std::printf("sandstorm at a low sun: mean %.1f towards it, %.1f away; %ld of %ld pixels other with clouds before it\n", mean(to_sun),
+                    mean(from_sun), apart(clouded, bare), pixels);
+        GIANT_CHECK(mean(to_sun) < mean(from_sun) * 1.5 + 4.0);
+        GIANT_CHECK(apart(clouded, bare) * 100 < pixels);
+        frame = noon;
+    }
     // A wall of dust seen from outside: its face in billows, where a bank of fog is smooth.
     frame.sky.dust = 0.0f;
     frame.sky.dust_blown = 0.0f;
