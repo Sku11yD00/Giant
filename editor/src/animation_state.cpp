@@ -128,7 +128,7 @@ void AnimationState::match() {
             !m_reaching.contains(id) && (a->saved.clip.empty() || a->skinned->find_clip(a->saved.clip) == anim::k_no_clip)) {
             // Nothing to play after all: its place goes to another, unless its skin's relief
             // keeps it (wanted all the same: it stands posed at rest).
-            if (!relief_wanted(id)) {
+            if (!relief_wanted(id) && !wears_shapes(*a)) {
                 m_unmatched.push_back(id);
                 continue;
             }
@@ -183,7 +183,7 @@ void AnimationState::lod(const world::Scene& scene) {
             a->at = drawn_transform(*e); // (where its soft parts spring from: jiggle)
             if (a->drawn_at) a->at.position = *a->drawn_at;
             // A body with soft parts moved or turned (carried, put, walked by no clip): posed, so they swing.
-            if (jiggle_settings.on && (!a->jiggles.empty() || (a->skinned != nullptr && !a->skinned->soft_parts.empty())) &&
+            if (jiggle_settings.on && a->character.jiggle.value_or(true) && (!a->jiggles.empty() || (a->skinned != nullptr && !a->skinned->soft_parts.empty())) &&
                 (a->at.position != was.position || !(a->at.rotation == was.rotation))) {
                 a->changed = true;
             }
@@ -319,7 +319,48 @@ bool AnimationState::plays(const world::Entity& e, const MeshLibrary& meshes) co
             return true;
         }
     }
-    return !e.animation.clip.empty() && mesh->skinned->find_clip(e.animation.clip) != anim::k_no_clip;
+    if (!e.animation.clip.empty() && mesh->skinned->find_clip(e.animation.clip) != anim::k_no_clip) return true;
+    // Its own shapes: posed to wear them, if any is off its rest weight.
+    if (e.character.shapes.empty()) return false;
+    for (const geometry::MorphTarget& t : mesh->skinned->clusters().morphs) {
+        const auto own = std::lower_bound(e.character.shapes.begin(), e.character.shapes.end(), t.name,
+                                          [](const world::ShapeWeight& s, const std::string& name) { return s.name < name; });
+        if (own != e.character.shapes.end() && own->name == t.name && own->weight != t.weight) return true;
+    }
+    return false;
+}
+
+bool AnimationState::wears_shapes(const Animated& a) {
+    const std::vector<geometry::MorphTarget>& targets = a.skinned->clusters().morphs;
+    for (usize t = 0; t < a.shaped.size() && t < targets.size(); ++t) {
+        if (a.shaped[t] != 0 && a.shape[t] != targets[t].weight) return true;
+    }
+    return false;
+}
+
+JiggleSettings AnimationState::jiggle_of(const JiggleSettings& all, const world::EntityCharacter& own) {
+    JiggleSettings out = all;
+    out.on = all.on && own.jiggle.value_or(true);
+    out.hz = own.jiggle_hz.value_or(all.hz);
+    out.damping = own.jiggle_damping.value_or(all.damping);
+    out.amount = own.jiggle_amount.value_or(all.amount);
+    return out;
+}
+
+void AnimationState::take_character(Animated& a, const world::EntityCharacter& character) {
+    a.character = character;
+    const std::vector<geometry::MorphTarget>& targets = a.skinned->clusters().morphs;
+    a.shape.assign(targets.size(), 0.0f);
+    a.shaped.assign(targets.size(), 0);
+    // (By name, sorted: a face with a thousand targets is looked through once, in no time.)
+    for (usize t = 0; !character.shapes.empty() && t < targets.size(); ++t) {
+        const auto own = std::lower_bound(character.shapes.begin(), character.shapes.end(), targets[t].name,
+                                          [](const world::ShapeWeight& s, const std::string& name) { return s.name < name; });
+        if (own == character.shapes.end() || own->name != targets[t].name) continue;
+        a.shape[t] = own->weight;
+        a.shaped[t] = 1;
+    }
+    a.dirty = true;
 }
 
 bool AnimationState::draws_skin_relief(const world::Entity& e, const MeshLibrary::Mesh& mesh) {
@@ -372,6 +413,9 @@ void AnimationState::follow(const world::Scene& scene, const MeshLibrary& meshes
             m_commanded.erase(id);
             std::fill(a.holding.begin(), a.holding.end(), u8{0}); // (held morphs go with commands)
             play_saved(a, a.posed ? k_saved_fade_seconds : 0.0f);
+        }
+        if (const auto still = m_animated.find(id); still != m_animated.end() && !(e->character == still->second->character)) {
+            take_character(*still->second, e->character);
         }
     }
     // Skin relief's: one with relief skin is wanted for it while near and relief runs.
@@ -500,6 +544,7 @@ AnimationState::Animated* AnimationState::start(const world::Scene& scene, const
     a->player.set_morph_rest(a->morphs);
     a->held.assign(targets.size(), 0.0f);
     a->holding.assign(targets.size(), 0);
+    take_character(*a, e->character);
     play_saved(*a, 0.0f);
     Animated* out = a.get();
     m_animated[id] = std::move(a);
@@ -1133,6 +1178,7 @@ void AnimationState::pose(Timed timed) {
                     // cubic key's overshoot past it would lose the whole pose).
                     for (usize t = 0; t < a.morphs.size(); ++t) {
                         if (a.holding[t] != 0) a.morphs[t] = a.held[t];
+                        else if (a.shaped[t] != 0) a.morphs[t] = a.shape[t];
                         a.morphs[t] = !std::isnan(a.morphs[t]) ? std::clamp(a.morphs[t], -render::k_max_morph_weight,
                                                                                render::k_max_morph_weight)
                                                                  : 0.0f;
@@ -1190,6 +1236,7 @@ void AnimationState::pose(Timed timed) {
                 // Jiggle (jiggle.h) only for one posed often (near: not small on screen) and its own pose;
                 // held (a ragdoll) or far, its springs start again at rest.
                 const bool jiggles = !a.held_pose && a.interval <= k_jiggle_most_interval;
+                const JiggleSettings springs = jiggle_of(jiggle_settings, a.character);
                 if (!jiggles) {
                     a.jiggle.clear();
                     a.soft.clear();
@@ -1203,7 +1250,7 @@ void AnimationState::pose(Timed timed) {
                         a.jiggles = jiggle_joints(s.skeleton, rest);
                     }
                     if (!a.jiggles.empty()) {
-                        jiggle_step(jiggle_settings, a.jiggles, a.jiggle, a.at, a.model, a.jiggle_seconds, a.jiggle_kick,
+                        jiggle_step(springs, a.jiggles, a.jiggle, a.at, a.model, a.jiggle_seconds, a.jiggle_kick,
                                     a.jiggle_tempo, a.unswelled);
                     }
                 }
@@ -1219,7 +1266,7 @@ void AnimationState::pose(Timed timed) {
                 if (!a.morphs.empty()) {
                     // Its soft parts without bones spring by their morphs (jiggle.h), over the clip's.
                     if (jiggles && !s.soft_parts.empty()) {
-                        jiggle_soft_parts(jiggle_settings, s.skeleton, s.soft_parts, a.soft, a.at, a.model, a.morphs, a.holding, sprung,
+                        jiggle_soft_parts(springs, s.skeleton, s.soft_parts, a.soft, a.at, a.model, a.morphs, a.holding, sprung,
                                           kick, a.jiggle_tempo, a.unswelled);
                     }
                     if (jiggles && jiggle_out(a.soft)) a.jiggling = true; // (kicked or swinging now: posed again)

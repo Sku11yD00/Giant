@@ -623,6 +623,28 @@ struct EntityAnimation {
     bool operator==(const EntityAnimation&) const = default;
 };
 
+// What sets one character apart from another that draws the same file, saved with the entity
+// (a skinned mesh's; kept, doing nothing, on others):
+// - `shapes`: weights its morph targets (blend shapes: a face's, a body's) hold, by name, over
+//   what its clips and rest weights give. What a command holds (the editor's set_morphs) and a
+//   line being said go over them. Names the file lacks do nothing.
+// - its soft parts' jiggle: each setting its own, or none for the editor's (set_jiggle).
+constexpr float k_max_shape_weight = 10.0f;
+constexpr usize k_max_entity_shapes = 1024;
+struct ShapeWeight {
+    std::string name; // the morph target's
+    float weight = 0.0f; // within +-k_max_shape_weight
+    bool operator==(const ShapeWeight&) const = default;
+};
+struct EntityCharacter {
+    std::vector<ShapeWeight> shapes; // by name, each once (sorted): at most k_max_entity_shapes
+    std::optional<bool> jiggle;
+    std::optional<float> jiggle_hz;      // 0.5 to 8: swings a second (a person-sized one)
+    std::optional<float> jiggle_damping; // 0.05 to 1: 1 does not bounce
+    std::optional<float> jiggle_amount;  // 0 to 3: times how far it strays
+    bool operator==(const EntityCharacter&) const = default;
+};
+
 // A look of its own for one part of a mesh drawn in parts (a file using
 // several materials: each material's triangles are a part, named as the
 // material is; the editor's MeshLibrary makes them). The part with the
@@ -679,6 +701,7 @@ struct Entity {
     BodyKind body = BodyKind::fixed;
     float mass = 0.0f; // kilograms, when dynamic; 0: from its size (as water)
     EntityAnimation animation; // when shape is `mesh` and the file is skinned (kept otherwise)
+    EntityCharacter character; // likewise
     // Not 0: it stands for this person (people.h) while the person is near:
     // made and taken away by the editor as the camera moves, so never saved
     // (not in a scene's text, not in a cell's file): the person is. Its id

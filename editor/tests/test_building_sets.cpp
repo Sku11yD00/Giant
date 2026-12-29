@@ -370,12 +370,18 @@ GIANT_TEST("building sets: kits are told apart by file, fit and breaking, howeve
 GIANT_TEST("building sets: a folder's files a scene cannot keep are skipped and said, weights of nothing pick alike") {
     Fixture f;
     write_box(f.folder / "Wall.glb", {0, 0, -0.1f}, {4, 3, 0.1f});
+    // (Windows has no such files: it takes no | in a name, and keeps every name as Unicode.)
+#ifdef _WIN32
+    const usize unkept = 0;
+#else
+    const usize unkept = 2;
     write_box(f.folder / "Wall|B.glb", {0, 0, -0.1f}, {4, 3, 0.1f});
     write_box(f.folder / std::string("Wall_\xE9.glb"), {0, 0, -0.1f}, {4, 3, 0.1f}); // Latin-1, not UTF-8
+#endif
     const ai::CommandResult r = f.run("make_building_set", {{"name", "s"}, {"folder", path_to_utf8(f.folder)}});
     GIANT_CHECK(r.ok);
     GIANT_CHECK(r.value["pieces"].size() == usize{1});
-    GIANT_CHECK(r.value["skipped"].size() == usize{2});
+    GIANT_CHECK((r.value.contains("skipped") ? r.value["skipped"].size() : usize{0}) == unkept);
     GIANT_CHECK(!world::save_scene(f.state.scene).empty()); // (it saves)
     // Two walls weighing nothing: both still picked, by place.
     write_box(f.folder / "Wall2.glb", {0, 0, -0.1f}, {4, 3, 0.1f});

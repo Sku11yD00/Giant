@@ -204,6 +204,7 @@ add_executable(giant_editor
   src/ui/setting_filter.cpp
   src/ui/setting_tips.cpp
   src/ui/cards.cpp
+  src/ui/character_cards.cpp
   src/ui/command_form.cpp
   src/ui/file_menu.cpp
   src/ui/engine_sections.cpp
@@ -285,6 +286,8 @@ if(GIANT_BUILD_TESTS)
     endif()
     # The gates' summaries of a flight (no editor).
     add_test(NAME gate_common COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/test_gate_common.py)
+    # The Unreal exporter against a stand-in for Unreal's Python (no Unreal, no editor).
+    add_test(NAME unreal_export COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/unreal/test_export_meshes.py)
     # The gates' person (a skinned glTF written from nothing): the file's own checks (no editor).
     add_test(NAME gate_person COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/test_gate_person.py)
     # The living-world gate's own arithmetic: the valley's plan and its checks of the people (no editor).
@@ -416,6 +419,7 @@ if(GIANT_BUILD_TESTS)
     tests/test_start_screen.cpp
     tests/test_bars.cpp
     tests/test_cards.cpp
+    tests/test_character_cards.cpp
     tests/test_placed_things.cpp
     tests/test_command_form.cpp
     tests/test_setting_tips.cpp
@@ -437,7 +441,7 @@ if(GIANT_BUILD_TESTS)
                  src/ui/dock_layout.cpp
                  src/panel_sections.cpp src/placed_things.cpp src/placed_kinds.cpp src/placed_commands.cpp src/ui/command_form.cpp src/ui/file_menu.cpp src/ui/engine_sections.cpp src/editor_commands.cpp
                  src/look_zone_commands.cpp src/building_commands.cpp
-                 src/profiler.cpp src/profiler_commands.cpp src/ui/theme.cpp src/ui/bars.cpp src/ui/setting_filter.cpp src/ui/setting_tips.cpp src/ui/cards.cpp src/ui/look.cpp src/ui/entity_kinds.cpp src/ui/imgui_layer.cpp src/ui/start_screen.cpp src/ui/soft_ui.cpp)
+                 src/profiler.cpp src/profiler_commands.cpp src/ui/theme.cpp src/ui/bars.cpp src/ui/setting_filter.cpp src/ui/setting_tips.cpp src/ui/cards.cpp src/ui/character_cards.cpp src/ui/look.cpp src/ui/entity_kinds.cpp src/ui/imgui_layer.cpp src/ui/start_screen.cpp src/ui/soft_ui.cpp)
   target_link_libraries(giant_editor_tests PRIVATE giant_editor_fonts giant::core giant::platform giant::rhi giant::geometry giant::texture
                         giant::render giant::world giant::sim giant::nav giant::audio giant::save giant::ui giant::ai giant::test_main third_party::imgui SDL3::SDL3-static)
   target_include_directories(giant_editor_tests PRIVATE ${PROJECT_SOURCE_DIR}/engine/geometry/tests) # gltf_test_files.h

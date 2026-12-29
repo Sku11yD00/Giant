@@ -91,6 +91,40 @@ Json decal_json(const world::DecalSettings& d) {
     return j;
 }
 
+// A character's own shapes and jiggle (world::EntityCharacter), as set_entity takes them. (Built a
+// level at a time: MSVC runs out of memory on deep nested lists, C1060.)
+Json character_schema() {
+    const auto own = [](double lo, double hi, const char* description) {
+        Json j = Json::object();
+        j["type"] = std::vector<std::string>{"number", "null"};
+        j["minimum"] = lo;
+        j["maximum"] = hi;
+        j["description"] = description;
+        return j;
+    };
+    Json shapes = Json::object();
+    shapes["type"] = "object";
+    shapes["maxProperties"] = world::k_max_entity_shapes;
+    shapes["additionalProperties"] = own(-world::k_max_shape_weight, world::k_max_shape_weight, "Usually 0 to 1; null: its clips' again.");
+    shapes["description"] = "Weights its morph targets (blend shapes: list_animations names them) keep, by name, over what its "
+                            "clips give: a rounder face, fuller hips. set_morphs and a line being said go over them. Those left "
+                            "out stay.";
+    Json on = Json::object();
+    on["type"] = std::vector<std::string>{"boolean", "null"};
+    on["description"] = "Its soft parts jiggle; null: as set_jiggle.";
+    Json out = Json::object();
+    out["type"] = "object";
+    out["additionalProperties"] = false;
+    out["description"] = "A skinned mesh's own shapes and jiggle, saved with the scene. Null puts one back to the editor's.";
+    out["properties"]["shapes"] = std::move(shapes);
+    out["properties"]["clear_shapes"] = Json{{"type", "boolean"}, {"description", "Lets every shape go first."}};
+    out["properties"]["jiggle"] = std::move(on);
+    out["properties"]["jiggle_hz"] = own(0.5, 8, "Swings a second, a person-sized one's; null: as set_jiggle.");
+    out["properties"]["jiggle_damping"] = own(0.05, 1, "1 does not bounce; null: as set_jiggle.");
+    out["properties"]["jiggle_amount"] = own(0, 3, "Times how far they stray; null: as set_jiggle.");
+    return out;
+}
+
 // The look an entity gives a part of its mesh (world::PartLook), as `parts` takes it.
 Json part_look_json(const world::Material& m) {
     Json j = {{"base_color", vec3_json(m.base_color)},
@@ -165,6 +199,14 @@ Json entity_json(const Entity& e) {
     if (!(e.animation == world::EntityAnimation{})) {
         j["animation"] = {{"clip", e.animation.clip}, {"speed", e.animation.speed}, {"loop", e.animation.loop}}; // set_animation
         if (!e.animation.matched.empty()) j["animation"]["matched"] = e.animation.matched;
+    }
+    if (!(e.character == world::EntityCharacter{})) {
+        Json& c = j["character"] = Json::object();
+        for (const world::ShapeWeight& s : e.character.shapes) c["shapes"][s.name] = s.weight;
+        if (e.character.jiggle) c["jiggle"] = *e.character.jiggle;
+        if (e.character.jiggle_hz) c["jiggle_hz"] = *e.character.jiggle_hz;
+        if (e.character.jiggle_damping) c["jiggle_damping"] = *e.character.jiggle_damping;
+        if (e.character.jiggle_amount) c["jiggle_amount"] = *e.character.jiggle_amount;
     }
     if (e.person != 0) j["person"] = e.person; // it stands for this person (get_people): made by the editor, never saved
     const world::DecalSettings none;
@@ -689,10 +731,11 @@ Json entity_properties() {
            "{\"eyes\": {\"eye\": {}}, \"hair\": {\"hair_cards\": {}, \"two_sided\": true, \"alpha_cutoff\": 0.5}}. The first "
            "part (most triangles) is the entity's own look, set by the entity's fields, not here. A part "
            "named here starts from the file's look for it under the entity's two_sided, translucency, "
-           "alpha_cutoff and canopy (a part that came in as hair cards: with its own; one that came in cut out: with the file's cutoff while the entity has none); fields given change it, fields left out keep their value; null takes "
+           "alpha_cutoff and canopy (a part that came in as hair cards: with its own; one that came in cut out: with the file's cutoff while the entity has none; a solid part of a file whose first part is a cut-out or leaves: with its own); fields given change it, fields left out keep their value; null takes "
            "the entity's look for the part off again (back to the file's). Every part sways and flutters "
            "as the entity does. Needs shape mesh with its file imported; kept when the mesh changes "
            "(names the new file lacks do nothing)."}}},
+        {"character", character_schema()},
         {"visible", {{"type", "boolean"}}},
         {"body",
          {{"enum", {"fixed", "dynamic", "none"}},
@@ -703,6 +746,55 @@ Json entity_properties() {
         {"mass", number(0, world::k_max_body_mass,
                         "Kilograms, for a dynamic body. Default 0: from its size, as water.")},
     };
+}
+
+// The `character` argument: its own shapes and jiggle. Returns what is wrong (and may have
+// changed `e` partly), or "".
+std::string apply_character(const Json& given, Entity& e, EditorState& state) {
+    world::EntityCharacter& c = e.character;
+    if (given.value("clear_shapes", false)) c.shapes.clear();
+    if (const auto shapes = given.find("shapes"); shapes != given.end()) {
+        const MeshLibrary::Mesh* file =
+            e.shape == world::Shape::mesh && state.meshes != nullptr ? state.meshes->find_normalized(e.mesh) : nullptr;
+        for (const auto& [name, weight] : shapes->items()) {
+            const auto at = std::lower_bound(c.shapes.begin(), c.shapes.end(), name,
+                                             [](const world::ShapeWeight& s, const std::string& n) { return s.name < n; });
+            const bool had = at != c.shapes.end() && at->name == name;
+            if (weight.is_null()) {
+                if (had) c.shapes.erase(at);
+                continue;
+            }
+            if (file == nullptr || file->skinned == nullptr) return "character.shapes: only a skinned mesh, imported, has shapes";
+            if (name.empty() || name.size() > world::k_max_name_bytes) return "character.shapes: a shape's name is 1 to " + std::to_string(world::k_max_name_bytes) + " bytes";
+            if (name.starts_with(geometry::k_soft_morph_prefix) || name.starts_with(geometry::k_swell_morph_prefix)) {
+                return "character.shapes: \"" + name + "\" is moved by jiggle and growth pulses, not set";
+            }
+            const auto& targets = file->skinned->clusters().morphs;
+            if (std::none_of(targets.begin(), targets.end(), [&name](const auto& t) { return t.name == name; })) {
+                return "character.shapes: " + e.mesh + " has no shape (morph target) named \"" + name + "\"; list_animations names them";
+            }
+            const float w = weight.get<float>();
+            if (had) {
+                at->weight = w;
+            } else {
+                if (c.shapes.size() >= world::k_max_entity_shapes) {
+                    return "character.shapes: at most " + std::to_string(world::k_max_entity_shapes) + " an entity";
+                }
+                c.shapes.insert(at, {name, w});
+            }
+        }
+    }
+    const auto own = [&given](const char* key, auto& to) {
+        const auto v = given.find(key);
+        if (v == given.end()) return;
+        if (v->is_null()) to.reset();
+        else to = v->get<typename std::remove_reference_t<decltype(to)>::value_type>();
+    };
+    own("jiggle", c.jiggle);
+    own("jiggle_hz", c.jiggle_hz);
+    own("jiggle_damping", c.jiggle_damping);
+    own("jiggle_amount", c.jiggle_amount);
+    return {};
 }
 
 // The `parts` argument: looks for the parts of the entity's mesh, by name.
@@ -760,6 +852,17 @@ std::string apply_parts(const Json& parts, Entity& e, EditorState& state) {
             if (std::string bad = apply_maps(given["maps"], look.maps); !bad.empty()) return "parts." + name + "." + bad;
         }
         if (std::string bad = apply_skin_and_eye(given, look); !bad.empty()) return "parts." + name + "." + bad;
+        // (The look it has without one of its own, as when put back by hand: none is kept, so it follows the
+        // file and the entity. A clear shell keeps one: having it is what draws it.)
+        if (!file->parts[index].hidden) {
+            world::Material plain;
+            if (file->parts[index].material) plain = *file->parts[index].material;
+            file->parts[index].surface_on(e.material, plain);
+            if (look == plain) {
+                if (had != e.parts.end()) e.parts.erase(had);
+                continue;
+            }
+        }
         if (had != e.parts.end()) {
             had->material = std::move(look);
         } else {
@@ -1044,11 +1147,12 @@ std::string apply_fields(const Json& args, Entity& e, EditorState& state) {
         if (e.mesh != mesh_before) {
             // (What the old file said it was made of goes for what the new one says; one that says
             // nothing leaves it, as it leaves what a person said: they may have said the same.)
-            const MeshLibrary::Mesh* old = mesh_before.empty() ? nullptr : state.meshes->find(mesh_before);
+            const MeshLibrary::Mesh* old = mesh_before.empty() ? nullptr : state.meshes->find_normalized(mesh_before);
             const bool says = loaded.mesh->material && loaded.mesh->material->surface != world::Surface::standard;
             if (!args.contains("surface") && says && old != nullptr && old->material && old->material->surface == e.material.surface) {
                 e.material.surface = world::Surface::standard;
             }
+            leave_file_surface(old, e.material, args);
             take_file_look(*loaded.mesh, e.material, args);
         }
     }
@@ -1060,6 +1164,9 @@ std::string apply_fields(const Json& args, Entity& e, EditorState& state) {
             if (!p.contains(key)) continue;
             if (std::string why = tie_rope(p[key], e, start, state); !why.empty()) return "rope " + std::string(key) + ": " + why;
         }
+    }
+    if (args.contains("character")) {
+        if (std::string bad = apply_character(args["character"], e, state); !bad.empty()) return bad;
     }
     if (args.contains("parts")) {
         if (std::string bad = apply_parts(args["parts"], e, state); !bad.empty()) return bad;
@@ -2267,7 +2374,11 @@ void request_scene_textures(EditorState& state) {
         });
     }
     for (const world::ScatterLayer& l : state.scene.scatter) {
-        for (const world::ScatterItem& i : l.items) ask(i.shape, i.mesh, i.material);
+        for (const world::ScatterItem& i : l.items) {
+            ask(i.shape, i.mesh, i.material);
+            const MeshLibrary::Mesh* file = i.shape == world::Shape::mesh && state.meshes != nullptr ? state.meshes->find_normalized(i.mesh) : nullptr;
+            if (file != nullptr && file->scattered_parts > 0) ask_parts(i.shape, i.mesh, nullptr);
+        }
     }
 }
 
@@ -3793,16 +3904,18 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "itself: a part whose material is a cut-out or blended one with a base colour map and hair, lash, brow or "
          "beard as a word of its name (\"Hair_Cards\", \"EyeLashes\"; English names only) is hair_cards, two-sided "
          "and cut out at the file's cutoff (0.4 when blended) whatever the entity's sides and cut-out, is never the "
-         "first part, and is listed with hair_cards true; tune it or take it off with parts. Any other part after the first whose "
+         "first part, and is listed with hair_cards true; tune it or take it off with parts. Any other part whose "
          "material is a cut-out or blended one with a base colour map (a dress with holes, a fence; the file needs "
          "uvs) is cut out by the map at the file's cutoff (0.4 when blended, warned of: soft edges turn hard) while "
          "the entity has no alpha_cutoff of its own, two-sided if the file or the entity says so (listed with cut_out "
-         "true); a map with nothing under the cutoff costs nothing, it draws as a solid. A clear shell (blended, its "
+         "true); on the first part (or the only material) entities, kits and scatter given the file take its cutoff and sides, "
+         "and leaves (a cut-out named so, or a material whose extras say giant_leaves) their translucency, canopy and both "
+         "sides, under any given with it, and the solid parts keep the file's sides; a map with nothing under the cutoff costs nothing, it draws as a solid. A clear shell (blended, its "
          "base colour's alpha under 0.4: a cornea over an eye, a window pane) is not drawn on entities (hidden "
          "true) unless the entity gives the part a look, which draws it solid; scatter items and kit pieces cannot. "
          "A glow only an emissive map places is no glow (emissive "
-         "maps are not drawn): give emissive on the entity or part. Cut-out materials with no map, or on the first part, "
-         "draw solid and are warned of. (More than 16: drawn whole with "
+         "maps are not drawn): give emissive on the entity or part. Cut-out materials with no map, a character's first part, and hair alone in its file "
+         "draw solid and are warned of. (More than 32, or more than 8 scattered: drawn whole with "
          "the busiest material, its maps only if it covers three quarters of the triangles.) `reload` of a character "
          "reads its animation files (add_animations) again too, and `reload` of an animation file alone reads it again "
          "and gives its characters their clips anew (returning `animation_file` true and its `characters`). Not "
