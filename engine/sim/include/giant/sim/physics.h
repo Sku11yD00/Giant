@@ -388,6 +388,14 @@ struct CharacterInput {
     // it pulls itself up onto the ledge; a jump pushes off; down on the
     // ground, or told not to climb, it lets go.
     bool climb = false;
+    // Slips through characters about its size that let themselves be slipped through (a crowd so tight that
+    // nobody in it can move): neither stops the other. Told so until they are clear of each other again, or
+    // the one is put out of the other at once.
+    bool slips = false;
+    bool lets_slip = false;
+    // With `slips`: through any about its size, whether they let it or not. For one that has come to stand in
+    // others, to get out of them.
+    bool gets_out = false;
 };
 
 struct CharacterState {

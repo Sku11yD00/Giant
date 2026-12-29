@@ -324,25 +324,138 @@ GIANT_TEST("walkers: one standing where it was sent does not end the walk of ano
     GIANT_CHECK(came.phase == WalkerState::Phase::arrived && std::hypot(came.feet.x - stander.feet.x, came.feet.z - stander.feet.z) < 1.5);
 }
 
+// GIANT_ROWS_SEED: other starts.
 GIANT_TEST("walkers stress: rows of people standing 0.8 to 1.2 m apart across a lane let those held up by them through, and go back to their places") {
-    for (const double apart : {0.8, 0.9, 1.0, 1.1, 1.2}) {
-        for (const int rows : {1, 3}) {
-#ifndef NDEBUG
-            if (apart > 0.85 || rows > 1) continue; // (with every access checked it takes 20 times as long)
+    const std::string seed_text = giant::environment_path("GIANT_ROWS_SEED").string();
+#ifdef NDEBUG
+    std::vector<u32> seeds = {0, 1, 2, 3, 4, 5};
+#else
+    std::vector<u32> seeds = {0}; // (with every access checked it takes 20 times as long)
 #endif
+    if (!seed_text.empty()) seeds = {static_cast<u32>(std::strtoul(seed_text.c_str(), nullptr, 10))};
+    usize runs = 0;
+    double longest = 0.0, furthest = 0.0;
+    for (const u32 seed : seeds) {
+        for (const double apart : {0.8, 0.9, 1.0, 1.1, 1.2}) {
+            for (const int rows : {1, 3}) {
+#ifndef NDEBUG
+                if (apart > 0.85 || rows > 1) continue;
+#endif
+                // (Seed 0: on the grid. The others start up to 2 cm off it: who meets whom at the rows, and
+                // where they wedge, turns on less.)
+                std::mt19937 rng(seed);
+                const auto off_grid = [&] { return seed == 0 ? 0.0 : 0.02 * (static_cast<double>(rng() % 2001) / 1000.0 - 1.0); };
+                Fixture f;
+                f.create({{"shape", "plane"}, {"position", {32.0, 0.0, 32.0}}, {"scale", {60.0, 1.0, 60.0}}});
+                // (No way round: walls on both sides, 8 m apart.)
+                for (const double z : {27.5, 36.5}) f.create({{"shape", "cube"}, {"position", {30.0, 1.5, z}}, {"scale", {30.0, 3.0, 1.0}}});
+                std::vector<world::EntityId> standing, sent;
+                std::vector<DVec3> places;
+                for (int r = 0; r < rows; ++r) {
+                    for (double z = 28.5; z <= 35.5; z += apart) {
+                        standing.push_back(f.person(29.0 + 1.5 * r, z));
+                        places.push_back({30.0 + 1.5 * r, 0.0, z});
+                    }
+                }
+                for (int k = 0; k < 10; ++k) {
+                    const double x = 17.0 + off_grid() + 1.5 * (k / 5);
+                    sent.push_back(f.person(x, 29.0 + off_grid() + 1.5 * (k % 5)));
+                }
+                GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
+                const auto step = [&f](int tenths) {
+                    for (int k = 0; k < tenths; ++k) {
+                        f.nav.update(f.state.scene);
+                        GIANT_CHECK(f.run("step_physics", {{"seconds", 0.1}}).ok);
+                    }
+                };
+                step(1);
+                for (usize k = 0; k < standing.size(); ++k) GIANT_CHECK(f.run("walk_to", {{"id", standing[k]}, {"to", {places[k].x, 0.0, places[k].z}}}).ok);
+                step(40);
+                for (usize k = 0; k < standing.size(); ++k) places[k] = f.walkers.walkers().at(standing[k]).feet;
+                for (usize k = 0; k < sent.size(); ++k) {
+                    const double z = 29.0 + 1.5 * static_cast<double>(k * 3 % 5); // (their ways cross)
+                    GIANT_CHECK(f.run("walk_to", {{"id", sent[k]}, {"to", {40.0 + 1.5 * static_cast<double>(k / 5), 0.0, z}}}).ok);
+                }
+                usize arrived = 0, failed = 0;
+                int tenths = 0;
+                for (; tenths < 1200 && arrived + failed < sent.size(); tenths += 5) {
+                    step(5);
+                    arrived = failed = 0;
+                    for (const world::EntityId id : sent) {
+                        const WalkerState::Phase phase = f.walkers.walkers().at(id).phase;
+                        arrived += phase == WalkerState::Phase::arrived ? usize{1} : usize{0};
+                        failed += phase == WalkerState::Phase::failed ? usize{1} : usize{0};
+                    }
+                }
+                // Those who stood go back, however long each takes (one moved on behind the next row waits a
+                // few seconds before it goes through them): until all are back, a minute at most.
+                double off = 100.0;
+                for (int waited = 0; waited < 600 && off >= 0.25; waited += 10) {
+                    step(10);
+                    off = 0.0;
+                    for (usize k = 0; k < standing.size(); ++k) {
+                        const DVec3 at = f.walkers.walkers().at(standing[k]).feet;
+                        off = std::max(off, std::hypot(at.x - places[k].x, at.z - places[k].z));
+                    }
+                }
+                // Nobody ends inside another or outside the lane, and nobody goes on slipping through the others.
+                std::vector<world::EntityId> all = standing;
+                all.insert(all.end(), sent.begin(), sent.end());
+                for (usize p = 0; p < all.size(); ++p) {
+                    const WalkerState::Walker& w = f.walkers.walkers().at(all[p]);
+                    GIANT_CHECK(!w.slips && w.feet.z > 28.2 && w.feet.z < 35.8 && std::fabs(w.feet.y) < 0.1);
+                    for (usize q = p + 1; q < all.size(); ++q) {
+                        const WalkerState::Walker& o = f.walkers.walkers().at(all[q]);
+                        GIANT_CHECK(std::hypot(w.feet.x - o.feet.x, w.feet.z - o.feet.z) > 0.49);
+                    }
+                }
+                ++runs;
+                longest = std::max(longest, tenths / 10.0);
+                furthest = std::max(furthest, off);
+                const bool good = arrived == sent.size() && off < 0.25 && tenths < 600;
+                if (!good || seed == 0) {
+                    std::printf("    %d rows, %.1f m apart%s: %zu of %zu through in %.0f s, %zu gave up; who stood is at most %.2f m from its place\n", rows, apart,
+                                seed == 0 ? "" : (", seed " + std::to_string(seed)).c_str(), arrived, sent.size(), tenths / 10.0, failed, off);
+                }
+                // (Through within a minute: before one wedged for long slipped by, some took a minute and a half.)
+                GIANT_CHECK(good);
+            }
+        }
+    }
+    std::printf("    %zu lanes: the slowest through in %.0f s; who stood ends at most %.2f m from its place\n", runs, longest, furthest);
+}
+
+// GIANT_DOOR_SEED: other starts.
+GIANT_TEST("walkers stress: a door shut on a crowd sent through it: all give up before it, nobody past it, nobody left standing in another or slipping") {
+    const std::string seed_text = giant::environment_path("GIANT_DOOR_SEED").string();
+#ifdef NDEBUG
+    std::vector<u32> seeds = {1, 2, 3};
+#else
+    std::vector<u32> seeds = {1}; // (with every access checked it takes 20 times as long)
+#endif
+    if (!seed_text.empty()) seeds = {static_cast<u32>(std::strtoul(seed_text.c_str(), nullptr, 10))};
+    usize runs = 0;
+    double nearest = 100.0;
+    for (const u32 seed : seeds) {
+        // People standing by the door and ten sent; nobody standing there and thirty sent.
+        for (const int crowd : {6, 0}) {
+#ifndef NDEBUG
+            if (crowd == 0) continue;
+#endif
+            std::mt19937 rng(seed);
+            const auto off_grid = [&] { return 0.03 * (static_cast<double>(rng() % 2001) / 1000.0 - 1.0); };
             Fixture f;
             f.create({{"shape", "plane"}, {"position", {32.0, 0.0, 32.0}}, {"scale", {60.0, 1.0, 60.0}}});
-            // (No way round: walls on both sides, 8 m apart.)
-            for (const double z : {27.5, 36.5}) f.create({{"shape", "cube"}, {"position", {30.0, 1.5, z}}, {"scale", {30.0, 3.0, 1.0}}});
+            // (A wall across, with a door two metres wide.)
+            for (const double z : {16.5, 47.5}) f.create({{"shape", "cube"}, {"position", {30.0, 1.5, z}}, {"scale", {0.5, 3.0, 29.0}}});
             std::vector<world::EntityId> standing, sent;
             std::vector<DVec3> places;
-            for (int r = 0; r < rows; ++r) {
-                for (double z = 28.5; z <= 35.5; z += apart) {
-                    standing.push_back(f.person(29.0 + 1.5 * r, z));
-                    places.push_back({30.0 + 1.5 * r, 0.0, z});
-                }
+            for (int k = 0; k < crowd; ++k) {
+                standing.push_back(f.person(27.0, 30.0 + 0.8 * k));
+                places.push_back({28.6, 0.0, 30.2 + 0.7 * k});
             }
-            for (int k = 0; k < 10; ++k) sent.push_back(f.person(17.0 + 1.5 * (k / 5), 29.0 + 1.5 * (k % 5)));
+            const int many = crowd == 0 ? 30 : 10;
+            for (int k = 0; k < many; ++k) sent.push_back(f.person(18.0 + 1.3 * (k / 6) + off_grid(), 28.5 + 1.3 * (k % 6) + off_grid()));
             GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
             const auto step = [&f](int tenths) {
                 for (int k = 0; k < tenths; ++k) {
@@ -353,33 +466,41 @@ GIANT_TEST("walkers stress: rows of people standing 0.8 to 1.2 m apart across a 
             step(1);
             for (usize k = 0; k < standing.size(); ++k) GIANT_CHECK(f.run("walk_to", {{"id", standing[k]}, {"to", {places[k].x, 0.0, places[k].z}}}).ok);
             step(40);
-            for (usize k = 0; k < standing.size(); ++k) places[k] = f.walkers.walkers().at(standing[k]).feet;
-            for (usize k = 0; k < sent.size(); ++k) {
-                const double z = 29.0 + 1.5 * static_cast<double>(k * 3 % 5); // (their ways cross)
-                GIANT_CHECK(f.run("walk_to", {{"id", sent[k]}, {"to", {40.0 + 1.5 * static_cast<double>(k / 5), 0.0, z}}}).ok);
-            }
-            usize arrived = 0, failed = 0;
-            int tenths = 0;
-            for (; tenths < 1200 && arrived + failed < sent.size(); tenths += 5) {
+            for (const world::EntityId id : sent) GIANT_CHECK(f.run("walk_to", {{"id", id}, {"to", {36.0, 0.0, 32.0}}}).ok);
+            // (Shut behind their backs: their ways lead through it still.)
+            step(10);
+            f.create({{"shape", "cube"}, {"position", {30.0, 1.0, 32.0}}, {"scale", {0.6, 2.0, 2.3}}});
+            usize failed = 0;
+            for (int tenths = 0; tenths < 6000 && failed < sent.size(); tenths += 5) {
                 step(5);
-                arrived = failed = 0;
-                for (const world::EntityId id : sent) {
-                    const WalkerState::Phase phase = f.walkers.walkers().at(id).phase;
-                    arrived += phase == WalkerState::Phase::arrived ? usize{1} : usize{0};
-                    failed += phase == WalkerState::Phase::failed ? usize{1} : usize{0};
+                failed = 0;
+                for (const world::EntityId id : sent) failed += f.walkers.walkers().at(id).phase == WalkerState::Phase::failed ? usize{1} : usize{0};
+            }
+            GIANT_CHECK(failed == sent.size());
+            // (One come to rest in another goes back out of it, for a quarter of a minute at most; one who stood
+            // there and was moved on tries a few times to get back to its place, half a minute between.)
+            step(1500);
+            std::vector<world::EntityId> all = standing;
+            all.insert(all.end(), sent.begin(), sent.end());
+            usize in_others = 0;
+            for (usize p = 0; p < all.size(); ++p) {
+                const WalkerState::Walker& w = f.walkers.walkers().at(all[p]);
+                GIANT_CHECK(!w.slips && w.feet.x < 30.0 && std::fabs(w.feet.y) < 0.1);
+                for (usize q = p + 1; q < all.size(); ++q) {
+                    const WalkerState::Walker& o = f.walkers.walkers().at(all[q]);
+                    const double apart = std::hypot(w.feet.x - o.feet.x, w.feet.z - o.feet.z);
+                    nearest = std::min(nearest, apart);
+                    // (Thirty pressing on a door push up to some 15 cm into each other, slipping or not; one
+                    // that slipped into a crowd with no way on stood half in another, or right on it.)
+                    in_others += apart < 0.25 ? usize{1} : usize{0};
                 }
             }
-            step(60);
-            double off = 0.0;
-            for (usize k = 0; k < standing.size(); ++k) {
-                const DVec3 at = f.walkers.walkers().at(standing[k]).feet;
-                off = std::max(off, std::hypot(at.x - places[k].x, at.z - places[k].z));
-            }
-            std::printf("    %d rows, %.1f m apart: %zu of %zu through in %.0f s, %zu gave up; who stood is at most %.2f m from its place\n", rows, apart, arrived,
-                        sent.size(), tenths / 10.0, failed, off);
-            GIANT_CHECK(arrived == sent.size() && off < 0.25);
+            if (in_others > 0) std::printf("    seed %u, %d standing by: %zu pairs stand in each other\n", seed, crowd, in_others);
+            GIANT_CHECK(in_others == 0);
+            ++runs;
         }
     }
+    std::printf("    %zu crowds: the two nearest each other end %.2f m apart\n", runs, nearest);
 }
 
 // GIANT_CROWD_SEED: another crowd.

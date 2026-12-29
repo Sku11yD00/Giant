@@ -1161,12 +1161,15 @@ struct PhysicsWorld::Impl {
     std::vector<Touch> striker_now; // scratch
     std::unordered_map<u32, u64> part_of_user; // set_part_of, by body
 
-    // What a character moves among: everything but what is a part of itself.
+    struct Character;
+    // What a character moves among: everything but what is a part of itself, and those it slips through.
     struct NotItsOwn final : JPH::BodyFilter {
         const Impl& impl;
         u64 user;
-        NotItsOwn(const Impl& i, u64 u) : impl(i), user(u) {}
+        const Character* self; // (null: slips through nobody)
+        NotItsOwn(const Impl& i, u64 u, const Character* me = nullptr) : impl(i), user(u), self(me) {}
         bool ShouldCollide(const JPH::BodyID& id) const override {
+            if (impl.slipping > 0 && self != nullptr && impl.slip_past(*self, id)) return false;
             if (user == 0 || impl.part_of_user.empty()) return true;
             const auto it = impl.part_of_user.find(to_id(id));
             return it == impl.part_of_user.end() || it->second != user;
@@ -2402,10 +2405,21 @@ struct PhysicsWorld::Impl {
     std::map<CharacterId, Character> characters; // in id order: the same steps every run
 
     // A character's own body: moved with it, never by the body calls.
-    // (Asked for every body a character's ray meets: a set, not a scan.)
-    std::unordered_set<JPH::uint32> character_bodies;
+    // (Asked for every body a character's ray meets: looked up, not scanned for.)
+    std::unordered_map<JPH::uint32, const Character*> character_bodies;
+    u32 slipping = 0; // characters told to slip (none: nothing is looked up as they move)
+    // Whether one of the two slips through the other (CharacterInput::slips).
+    bool slip_past(const Character& me, const JPH::BodyID& id) const {
+        const auto it = character_bodies.find(id.GetIndexAndSequenceNumber());
+        if (it == character_bodies.end()) return false;
+        const Character& other = *it->second;
+        const bool mine = me.input.slips && (other.input.lets_slip || me.input.gets_out);
+        const bool its = other.input.slips && (me.input.lets_slip || other.input.gets_out);
+        if (!mine && !its) return false;
+        return std::max(me.desc.radius, other.desc.radius) <= 2.0f * std::min(me.desc.radius, other.desc.radius);
+    }
     bool is_character_body(JPH::BodyID b) const { return character_bodies.contains(b.GetIndexAndSequenceNumber()); }
-    void index_character(const Character& c) { character_bodies.insert(c.body->GetInnerBodyID().GetIndexAndSequenceNumber()); }
+    void index_character(const Character& c) { character_bodies.insert_or_assign(c.body->GetInnerBodyID().GetIndexAndSequenceNumber(), &c); }
     CharacterId next_character = 1;
 
     // The water (set_water), cut into parts (a lake's shore, the sea, a
@@ -3516,9 +3530,9 @@ struct PhysicsWorld::Impl {
         c.vertical = v.GetY();
     }
 
-    void refresh(JPH::CharacterVirtual& c) {
+    void refresh(JPH::CharacterVirtual& c, const Character* self = nullptr) { // (self: those it slips through are not touched)
         c.RefreshContacts(system.GetDefaultBroadPhaseLayerFilter(layers::moving),
-                          system.GetDefaultLayerFilter(layers::moving), NotItsOwn(*this, c.GetUserData()), {}, temp);
+                          system.GetDefaultLayerFilter(layers::moving), NotItsOwn(*this, c.GetUserData(), self), {}, temp);
     }
 
     std::vector<ContactHit> bumps;                     // this step's
@@ -3691,7 +3705,7 @@ struct PhysicsWorld::Impl {
         update.mWalkStairsStepUp = JPH::Vec3(0.0f, c.desc.step_height, 0.0f);
         const JPH::RVec3 from = cv.GetPosition();
         cv.ExtendedUpdate(dt, gravity, update, system.GetDefaultBroadPhaseLayerFilter(layers::moving),
-                          system.GetDefaultLayerFilter(layers::moving), NotItsOwn(*this, c.desc.user), {}, temp);
+                          system.GetDefaultLayerFilter(layers::moving), NotItsOwn(*this, c.desc.user, &c), {}, temp);
         c.velocity = from_jolt(JPH::Vec3(cv.GetPosition() - from) / dt);
         if (calm) { // (pushed out of what it grew into: no run into it)
             c.against.clear();
@@ -3728,7 +3742,7 @@ struct PhysicsWorld::Impl {
         update.mWalkStairsStepUp = JPH::Vec3(0.0f, c.desc.step_height, 0.0f);
         const JPH::RVec3 from = cv.GetPosition();
         cv.ExtendedUpdate(dt, system.GetGravity(), update, system.GetDefaultBroadPhaseLayerFilter(layers::moving),
-                          system.GetDefaultLayerFilter(layers::moving), NotItsOwn(*this, c.desc.user), {}, temp);
+                          system.GetDefaultLayerFilter(layers::moving), NotItsOwn(*this, c.desc.user, &c), {}, temp);
         c.velocity = from_jolt(JPH::Vec3(cv.GetPosition() - from) / dt);
     }
 
@@ -4091,8 +4105,8 @@ void PhysicsWorld::clear() {
         moved.mantling = false;
         moved.body = fresh->make_character(c.desc, from_jolt_r(c.body->GetPosition()), c.velocity);
         if (moved.body != nullptr) {
-            fresh->index_character(moved);
-            fresh->characters.emplace(id, std::move(moved));
+            fresh->slipping += moved.input.slips ? 1u : 0u;
+            fresh->index_character(fresh->characters.emplace(id, std::move(moved)).first->second); // (where it is kept)
         }
     }
     m_impl->characters.clear(); // their bodies out of the old world here, not on its thread
@@ -5070,8 +5084,7 @@ CharacterId PhysicsWorld::add_character(const CharacterDesc& desc) {
     if (c.body == nullptr || c.body->GetInnerBodyID().IsInvalid()) return k_no_character; // full
     m_impl->refresh(*c.body); // standing (or not) from the start
     const CharacterId id = m_impl->next_character++;
-    m_impl->index_character(c);
-    m_impl->characters.emplace(id, std::move(c));
+    m_impl->index_character(m_impl->characters.emplace(id, std::move(c)).first->second); // (where it is kept)
     return id;
 }
 
@@ -5081,6 +5094,7 @@ void PhysicsWorld::remove_character(CharacterId id) {
     m_impl->wake_in(it->second.body->GetShape()->GetWorldSpaceBounds(it->second.body->GetCenterOfMassTransform(),
                                                                       JPH::Vec3::sOne()));
     m_impl->character_bodies.erase(it->second.body->GetInnerBodyID().GetIndexAndSequenceNumber());
+    m_impl->slipping -= it->second.input.slips ? 1u : 0u;
     m_impl->characters.erase(it);
 }
 
@@ -5119,6 +5133,7 @@ bool PhysicsWorld::contains_character(CharacterId id) const { return m_impl->cha
 void PhysicsWorld::set_character_input(CharacterId id, const CharacterInput& input) {
     const auto it = m_impl->characters.find(id);
     if (it == m_impl->characters.end() || !valid_input(input)) return;
+    m_impl->slipping += (input.slips ? 1u : 0u) - (it->second.input.slips ? 1u : 0u); // (unsigned: wraps back)
     it->second.input = input;
 }
 
@@ -5142,7 +5157,7 @@ void PhysicsWorld::set_character_position(CharacterId id, const DVec3& position)
     it->second.climbing = false;
     it->second.mantling = false;
     it->second.carrier = JPH::BodyID();
-    m_impl->refresh(*it->second.body);
+    m_impl->refresh(*it->second.body, &it->second);
 }
 
 void PhysicsWorld::set_character_velocity(CharacterId id, const Vec3& velocity) {
@@ -5205,7 +5220,7 @@ void PhysicsWorld::release_character(CharacterId id) {
     const auto it = m_impl->characters.find(id);
     if (it == m_impl->characters.end() || it->second.carrier.IsInvalid()) return;
     it->second.carrier = JPH::BodyID();
-    m_impl->refresh(*it->second.body); // falls on as it was carried (its speed kept)
+    m_impl->refresh(*it->second.body, &it->second); // falls on as it was carried (its speed kept)
 }
 
 void PhysicsWorld::hold_character(CharacterId id, bool held) {

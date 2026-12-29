@@ -94,11 +94,22 @@ public:
             rounded_for = crowded_for = 0.0;
             turned = false;
             sought = jams = squeeze = 0;
+            least_left = -1.0;
+            slipped = backed = slip_known = false;
+            slip_out = 0.0;
             follow.forget_side();
         }
         float height = 1.8f;      // its character's, at the scene's size (as settings.radius and speed are)
         u32 squeeze = 0;  // times it was held up lately, near `squeezed_at`: it keeps less room to the others
         DVec3 squeezed_at{};
+        // Wedged among others for long: it slips through them, until clear of them all (sim::CharacterInput::slips).
+        bool slips = false;
+        bool slipped = false; // ... which it has tried hereabouts: not again until it has got on
+        double slip_out = 0.0; // simulated seconds it has been going out of those it slipped into
+        DVec3 slip_from{};     // where it began to slip
+        bool slip_known = false; // slip_from is a place it has been
+        bool backed = false;     // come to rest inside others, it has gone back out once
+        double least_left = -1.0; // the least of its path it had left when found stuck (less than 0: never yet)
         // Whether the map has ground all round `level_at` with no drop in it, as it did at look `level_look`.
         DVec3 level_at{};
         u64 level_look = 0;
@@ -113,6 +124,7 @@ public:
             double kept = 0.0;    // simulated seconds since it last came nearer
             double wait = 0.0;    // ... before it tries again
             u32 tries = 0;        // given up so far
+            bool slip = false;    // kept from its place by those between: it goes back through them
         };
         std::optional<Aside> aside;
         u32 sought = 0;   // times its way was looked for again at a crowded end it could not get to
@@ -353,6 +365,7 @@ private:
         nav::Neighbour as;
     };
     std::vector<Big> m_big; // scratch: those wider than a square of the grid
+    double m_since_slip = 1e9; // simulated seconds since anyone slipped (long ago: nobody is looked for inside another)
     struct Refit {
         world::EntityId id = 0;
         float off = 0.0f; // how far its size is from its character's (a share)
@@ -374,6 +387,11 @@ private:
         DVec3 target{};
     };
     std::vector<Held> m_held_up; // scratch
+    static sim::CharacterInput standing(const Walker& w); // told to stand
+    static bool lets_by(const Walker& w);
+    bool room_beyond(world::EntityId id, const Walker& w) const;
+    bool stood_on(world::EntityId id, const Walker& w, const DVec3& at) const;
+    Vec3 out_of_others(world::EntityId id, const Walker& w, float within = 0.05f, bool staying = false) const;
     Vec3 step_aside(Walker& w, double simulated) const; // its velocity (0: it stands)
     std::unordered_map<world::CellCoord, std::vector<world::EntityId>, world::CellCoordHash> m_grid; // scratch: by 2 m square
 };
