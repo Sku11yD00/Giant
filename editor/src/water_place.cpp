@@ -2,6 +2,7 @@
 
 #include "editor_commands.h"
 #include "physics_state.h"
+#include "water_wake.h"
 #include "world_streaming.h"
 
 #include "giant/core/assert.h"
@@ -418,6 +419,27 @@ std::optional<std::string> WaterShaping::finish(CommandContext& context, std::op
                 ++m_tiles_changed;
             }
         }
+    }
+    // Its bed moved or gone, the pools the live water left in it (settle_water: "<name> pool 3") stand on ground that
+    // is no longer there: they go with it, and what the water does in the new bed leaves its own.
+    const bool bed_left = moved && !lets_go && had_bed;
+    if (bed_left) {
+        double x0 = 0.0, z0 = 0.0, x1 = 0.0, z1 = 0.0;
+        if (world::water_bounds(*was, x0, z0, x1, z1)) {
+            const std::string start = m_name + " pool ";
+            std::erase_if(waters, [&](const Water& w) {
+                if (w.kind != WaterKind::lake || w.from_recipe || has_bed(w) || !w.name.starts_with(start)) return false;
+                if (w.name.size() == start.size() || w.name.find_first_not_of("0123456789", start.size()) != std::string::npos) return false;
+                double a0 = 0.0, c0 = 0.0, a1 = 0.0, c1 = 0.0;
+                const double reach = 16.0; // (a pool at its end lies a little past it)
+                return world::water_bounds(w, a0, c0, a1, c1) && a0 <= x1 + reach && x0 - reach <= a1 && c0 <= z1 + reach && z0 - reach <= c1;
+            });
+        }
+    }
+    // Moved with its bed, the water it held is not poured out over the ground put back: the live water starts from
+    // the new shape (the undo and redo of it are let go of by the frame, as any).
+    if (bed_left && find(waters, name) != nullptr && m_state.water_wake != nullptr) {
+        m_state.water_wake->let_go(m_state.scene);
     }
     if (!m_joins && m_tiles_changed == 0 && waters == waters_base) { // (nothing to undo)
         under() = std::move(m_under_left);

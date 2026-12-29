@@ -315,3 +315,31 @@ GIANT_TEST("water place: a river's point taken out with a place given (it means 
         for (usize i = 0; i < left.size(); ++i) GIANT_CHECK(now[i].x == left[i].x && now[i].z == left[i].z && now[i].level == left[i].level);
     }
 }
+
+GIANT_TEST("water place: the pools live water left in a bed go with the bed when it moves or is taken away, and come back by undo") {
+    Fixture f;
+    GIANT_CHECK(f.run("place_water", {{"name", "b"}, {"preset", "mountain_brook"}, {"x", 0.0}, {"z", 0.0}}).ok);
+    const world::RiverPoint end = f.state.scene.water[0].path.back();
+    const auto pool = [&](const char* name, double x, double z) {
+        return f.run("create_water", {{"name", name}, {"kind", "lake"}, {"level", end.level}, {"bed_depth", 0.0},
+                                      {"outline", {{x - 2.0, z - 2.0}, {x + 2.0, z - 2.0}, {x + 2.0, z + 2.0}, {x - 2.0, z + 2.0}}}}).ok;
+    };
+    const auto has = [&](const char* name) {
+        for (const world::Water& w : f.state.scene.water) {
+            if (w.name == name) return true;
+        }
+        return false;
+    };
+    // Its own by the end of it; one far off, one of another's name and one called so by hand stay.
+    GIANT_CHECK(pool("b pool 1", end.x, end.z) && pool("b pool 2", end.x + 200.0, end.z) && pool("bb pool 1", end.x + 8.0, end.z) && pool("b pool x", end.x - 8.0, end.z));
+    // (Its look changed: nothing moves, nothing goes.)
+    GIANT_CHECK(f.run("set_water", {{"name", "b"}, {"waves", 0.5}}).ok && has("b pool 1"));
+    GIANT_CHECK(f.run("edit_water_points", {{"name", "b"}, {"op", "shift"}, {"x", 3.0}, {"z", 0.0}}).ok);
+    GIANT_CHECK(!has("b pool 1") && has("b pool 2") && has("bb pool 1") && has("b pool x") && has("b"));
+    GIANT_CHECK(f.commands.undo() && has("b pool 1"));
+    GIANT_CHECK(f.commands.redo() && !has("b pool 1") && f.commands.undo());
+    GIANT_CHECK(f.run("remove_water", {{"name", "b"}}).ok && !has("b") && !has("b pool 1") && has("b pool 2"));
+    GIANT_CHECK(f.commands.undo() && has("b") && has("b pool 1"));
+    // Let go of its bed, the ground is the author's and the pools with it.
+    GIANT_CHECK(f.run("set_water", {{"name", "b"}, {"bed_depth", 0.0}}).ok && has("b pool 1"));
+}
