@@ -67,6 +67,16 @@ GIANT_TEST("command form: an argument's words come from what the command says of
     GIANT_CHECK(order.size() == 4 && order[0] == "name" && order[1] == "enabled" && order[2] == "position" && order[3] == "wet");
 }
 
+GIANT_TEST("command form: a from-and-to starts where its numbers may be, a scale at 1") {
+    const auto pair = [](double lo, double hi) {
+        return Json{{"type", "array"}, {"minItems", 2}, {"maxItems", 2}, {"items", {{"type", "number"}, {"minimum", lo}, {"maximum", hi}}}};
+    };
+    GIANT_CHECK(field_kind("scale", pair(0.0001, 10)) == FieldKind::pair);
+    GIANT_CHECK(field_start("scale", pair(0.0001, 10), Json(), 0) == Json::array({1.0, 1.0}));
+    GIANT_CHECK(field_start("heights", pair(-5, 5), Json(), 0) == Json::array({0.0, 0.0}));
+    GIANT_CHECK(field_start("heights", pair(2, 5), Json(), 0) == Json::array({2.0, 2.0}));
+}
+
 GIANT_TEST("command form: every command of the editor has a form whose starting values it takes") {
     ai::CommandRegistry commands;
     EditorState state;

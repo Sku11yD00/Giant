@@ -36,6 +36,7 @@
 #include "cards.h"
 #include "destruction_panel.h"
 #include "entity_kinds.h"
+#include "foliage_card.h"
 #include "icons.h"
 #include "light_sections.h"
 #include "look.h"
@@ -67,7 +68,6 @@ constexpr const char* k_outliner = "Outliner";
 constexpr const char* k_details = "Details";
 constexpr const char* k_lighting = "Lighting";
 constexpr const char* k_terrain = "Terrain";
-constexpr const char* k_scatter = "Scatter";
 constexpr const char* k_water = "Water";
 constexpr const char* k_effects = "Effects";
 constexpr const char* k_people = "People";
@@ -130,13 +130,14 @@ bool contains_ignoring_case(const std::string& text, const std::string& needle) 
 } // namespace
 
 EditorPanels::EditorPanels(ai::CommandRegistry& commands, EditorState& state, const LogHistory& log)
-    : m_commands(commands), m_state(state), m_log(log), m_viewport(commands, state), m_scatter_graph(commands, state), m_timeline(commands, state), m_destruction(commands, state), m_assets(commands, state), m_quick(commands, state),
+    : m_commands(commands), m_state(state), m_log(log), m_viewport(commands, state), m_scatter_graph(commands, state), m_scatter(commands, state, m_scatter_graph), m_timeline(commands, state), m_destruction(commands, state), m_assets(commands, state), m_quick(commands, state),
       m_leaks(commands), m_profiler(commands, state), m_weather(commands, state), m_building(commands, state), m_commands_panel(commands, state),
       m_file_menu(commands, state,
                   {[this] { return work_unsaved(); }, [this] { return m_commands.execute("save_world", ai::Json::object(), {0, true}).ok; },
                    [this] { return in_world(); }, [this] { m_save_as = true; }}) {
     // Every panel, in one list (editor_layout.h): a new one is one more line here (or an add_panel from
     // its own file), and it is in the Window menu, the layouts and list_panels/show_panel by itself.
+    add_foliage_card(m_state);
     EditorLayout& layout = m_state.layout;
     const auto add = [&layout](const char* name, const char* menu, DockSlot slot, const char* about, std::function<void()> draw,
                                bool open = true) {
@@ -165,7 +166,8 @@ EditorPanels::EditorPanels(ai::CommandRegistry& commands, EditorState& state, co
         draw_terrain_layers();
         draw_ground_recipe();
     });
-    add(k_scatter, "World", DockSlot::left_bottom, "Plants and rocks spread over the ground.", [this] { draw_scatter(); });
+    add(ScatterPanel::k_name, "World", DockSlot::left_bottom, "Plants and rocks spread over the ground: the layers and what each places.",
+        [this] { m_scatter.draw(); });
     add(ScatterGraphPanel::k_name, "World", DockSlot::bottom,
         "A scatter layer's graph as wired boxes, its points shown live, and the scatter brush.",
         [this] { m_scatter_graph.draw(); }, false);
@@ -221,7 +223,7 @@ EditorPanels::EditorPanels(ai::CommandRegistry& commands, EditorState& state, co
     layout.add_preset({"Big viewport", "Only the outliner, the details and the assets: the most room for the scene.", {k_outliner, k_details, k_assets}});
     layout.add_preset({"World building",
                        "The ground, plants, water and light beside the scene.",
-                       {k_outliner, k_details, k_lighting, WeatherPanel::k_name, k_picture, k_terrain, k_scatter, k_water, k_assets, k_log}});
+                       {k_outliner, k_details, k_lighting, WeatherPanel::k_name, k_picture, k_terrain, ScatterPanel::k_name, k_water, k_assets, k_log}});
     layout.add_preset({"Debug", "The log, commands and engine numbers.", {k_outliner, k_details, k_log, k_commands, k_engine}});
     for (Placeable& p : default_placeables()) (void)layout.add_placeable(std::move(p));
     add_engine_sections(m_commands, m_state);
@@ -1615,144 +1617,6 @@ ai::Json triple_json(const Vec3& v) { return ai::Json::array({v.x, v.y, v.z}); }
 bool near(float a, float b) { return std::abs(a - b) <= 1e-4f; }
 bool same3(const Vec3& a, const Vec3& b) { return near(a.x, b.x) && near(a.y, b.y) && near(a.z, b.z); }
 } // namespace
-
-void EditorPanels::draw_scatter() {
-    if (ImGui::SmallButton("+ Layer")) run("show_command", {{"name", "add_scatter_layer"}});
-    item_help("A new layer of plants or stones: its mesh, how close together, and where it grows.");
-    ImGui::SameLine();
-    if (ImGui::SmallButton("+ Biome")) run("show_command", {{"name", "add_scatter_biome"}});
-    item_help("Ready-made layers for a forest, meadow, riverbank or rocky slope.");
-    if (m_state.scene.scatter.empty()) {
-        hint("Nothing is scattered yet. A layer covers the ground with plants or stones by itself.");
-        return;
-    }
-    for (const world::ScatterLayer& l : m_state.scene.scatter) {
-        ImGui::PushID(l.name.c_str());
-        const std::string name = l.name; // set_scatter_layer replaces the layer (the list keeps its size)
-        const auto set = [&](const char* field, ai::Json value) {
-            run("set_scatter_layer", {{"name", name}, {field, std::move(value)}}, edit_group());
-        };
-        const auto its_things = [&] {
-            draw_scatter_items(l, [&](usize item, ai::Json grime) {
-                run("set_scatter_item_grime", {{"layer", name}, {"item", item}, {"grime", std::move(grime)}}, edit_group());
-            });
-        };
-        bool visible = l.visible;
-        if (ImGui::Checkbox(name.c_str(), &visible)) set("visible", visible);
-        item_help("Draws this layer. Off: kept, but nothing of it is seen or planted.");
-        {
-            if (!l.dense) {
-                ImGui::SameLine();
-                if (ImGui::SmallButton(l.graph ? "Edit graph" : "Graph...")) {
-                    m_scatter_graph.show_layer(name);
-                    m_state.layout.set_open(ScatterGraphPanel::k_name, true);
-                    ImGui::SetWindowFocus(ScatterGraphPanel::k_name);
-                }
-            }
-            ImGui::SameLine();
-            // On and off; on brings up the Scatter graph panel (its settings), and closing it turns it off.
-            const bool brushing = m_state.scatter_brush.enabled && m_state.scatter_brush.layer == name;
-            if (brushing) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
-            if (ImGui::SmallButton(brushing ? "Brush: on###brush" : "Brush: off###brush")) {
-                if (brushing) {
-                    m_state.scatter_brush.enabled = false;
-                    m_state.scatter_brush.ring_at.reset();
-                } else {
-                    m_scatter_graph.brush_layer(name);
-                    m_state.layout.set_open(ScatterGraphPanel::k_name, true);
-                    ImGui::SetWindowFocus(ScatterGraphPanel::k_name);
-                }
-            }
-            if (brushing) ImGui::PopStyleColor();
-            item_help(l.dense ? "Erase or restore it by dragging over the ground (Scatter graph panel: its "
-                                            "settings; closing that panel turns the brush off)"
-                                          : "Erase, paint or restore it by dragging over the ground (Scatter graph panel: its "
-                                            "settings; closing that panel turns the brush off)");
-        }
-        if (!l.dense) {
-            bool limited = l.draw_distance > 0.0f;
-            if (ImGui::Checkbox("Limit draw distance", &limited)) set("draw_distance", limited ? 300.0f : 0.0f);
-            item_help("Cells farther away draw none of this layer: small things stop near");
-            if (limited) {
-                float far = l.draw_distance;
-                if (ImGui::SliderFloat("Draw distance (m)", &far, world::k_min_scatter_draw_distance, world::k_max_scatter_draw_distance, "%.0f",
-                                       ImGuiSliderFlags_Logarithmic)) {
-                    set("draw_distance", std::clamp(far, world::k_min_scatter_draw_distance, world::k_max_scatter_draw_distance));
-                }
-            }
-        }
-        if (l.graph) { // its nodes say where (set_scatter_layer graph; inspect_scatter_graph)
-            ImGui::TextDisabled("Placed by a graph of %zu nodes", l.graph->nodes.size());
-            its_things();
-            ImGui::PopID();
-            continue;
-        }
-        // Layers that avoid this one keep it at least a quarter of their distance apart.
-        float fewest = world::k_min_scatter_spacing;
-        for (const world::ScatterLayer& other : m_state.scene.scatter) {
-            for (const world::ScatterAvoid& a : other.avoid) {
-                if (a.layer == name) fewest = std::max(fewest, a.distance / world::k_scatter_avoid_reach);
-            }
-        }
-        float spacing = l.spacing;
-        // (A dense layer, grass and pebbles grown by the GPU, stands far closer.)
-        if (ImGui::SliderFloat("Spacing (m)", &spacing, l.dense ? fewest : std::max(1.0f, fewest), l.dense ? 8.0f : 64.0f,
-                               "%.2f", ImGuiSliderFlags_Logarithmic)) {
-            set("spacing", std::clamp(spacing, fewest, world::k_max_scatter_spacing));
-        }
-        bool bare = l.keep_off_paths;
-        if (ImGui::Checkbox("Keep off trails and roads", &bare)) set("keep_off_paths", bare);
-        item_help("Off the ground recipe's trails and roads, and off the poles and wires along them (a graph that looks at paths itself is left alone)");
-        if (l.dense) {
-            hint("Dense: grown by the GPU round the camera");
-            bool dry = l.keep_out_of_water;
-            if (ImGui::Checkbox("Keep out of water", &dry)) set("keep_out_of_water", dry);
-            item_help("Off ground under lakes, rivers and the sea (no cost without water)");
-            const bool outlined = l.outline.size() >= 3;
-            if (l.area || outlined || !l.erase.empty()) {
-                hint("%s%s%zu erased dabs", l.area ? "Inside an area; " : "", outlined ? "inside an outline; " : "",
-                                    l.erase.size());
-            }
-            float reach = l.reach;
-            if (ImGui::SliderFloat("Reach (m)", &reach, world::k_min_dense_reach, world::k_max_dense_reach, "%.0f",
-                                   ImGuiSliderFlags_Logarithmic)) {
-                set("reach", std::clamp(reach, world::k_min_dense_reach, world::k_max_dense_reach));
-            }
-        }
-        float density = l.density;
-        if (ImGui::SliderFloat("Density", &density, 0.0f, 1.0f, "%.2f")) set("density", std::clamp(density, 0.0f, 1.0f));
-        float slope = l.slope_max;
-        if (ImGui::SliderFloat("Steepest (deg)", &slope, l.slope_min, 90.0f, "%.0f")) {
-            set("slope_max", std::clamp(slope, l.slope_min, 90.0f));
-        }
-        if (!l.outline.empty()) ImGui::TextDisabled("Inside an outline of %zu points", l.outline.size());
-        // Its avoid rules' distances (set_scatter_layer's avoid adds or takes them out).
-        for (usize k = 0; k < l.avoid.size(); ++k) {
-            const world::ScatterAvoid& a = l.avoid[k];
-            float most = world::k_max_scatter_avoid_distance;
-            for (const world::ScatterLayer& other : m_state.scene.scatter) {
-                if (other.name == a.layer) {
-                    most = std::min(most, world::k_scatter_avoid_reach * world::scatter_layer_spacing(other));
-                }
-            }
-            float distance = a.distance;
-            ImGui::PushID(static_cast<int>(k));
-            const std::string label = "Clear of " + a.layer + " (m)";
-            if (ImGui::SliderFloat(label.c_str(), &distance, 0.01f, std::max(most, 0.01f), "%.2f")) {
-                ai::Json rules = ai::Json::array();
-                for (usize n = 0; n < l.avoid.size(); ++n) {
-                    rules.push_back({{"layer", l.avoid[n].layer},
-                                     {"distance", n == k ? std::clamp(distance, 0.01f, std::max(most, 0.01f)) : l.avoid[n].distance}});
-                }
-                set("avoid", std::move(rules));
-            }
-            item_help("Metres this layer keeps away from the plants of that one.");
-            ImGui::PopID();
-        }
-        its_things();
-        ImGui::PopID();
-    }
-}
 
 void EditorPanels::draw_effects() {
     if (m_state.effects != nullptr) {

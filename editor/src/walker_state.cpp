@@ -1264,7 +1264,7 @@ void WalkerState::before_step(const world::Scene& scene, double seconds) {
         // Come to rest well inside another (it slipped in among people packed at a door that is shut, and
         // gave up there; not: one slipping by goes through it): it goes back out, once.
         if (w.slips) m_since_slip = 0.0;
-        const bool inside = rests && !w.slips && !w.backed && m_since_slip < k_slip_seen_seconds && length(out_of_others(id, w, -0.05f, true)) > 0.0f;
+        const bool inside = rests && !w.slips && !w.backed && m_since_slip < k_slip_seen_seconds && length(out_of_others(id, w, -0.6f * w.radius(), true)) > 0.0f;
         if (inside) {
             w.slips = w.backed = true;
             w.slip_out = 0.0;
@@ -1349,14 +1349,16 @@ bool WalkerState::stood_on(world::EntityId id, const Walker& w, const DVec3& at)
     return false;
 }
 
-// Whether there is room to slip to: a place on its way, within a few steps, where nobody stands, and nothing
-// but people between it and there. Without one (a crowd packed at a door that is shut) slipping would leave
+// Whether there is room to slip to: a place on its way, within a few steps, where nobody stands, nothing
+// but people between it and there, and its way going on as far again behind it. Without one (a crowd packed at a door that is shut) slipping would leave
 // it standing in someone.
 bool WalkerState::room_beyond(world::EntityId id, const Walker& w) const {
     const std::vector<DVec3>& path = w.follow.path();
     usize corner = w.follow.corner();
     if (corner >= path.size()) return false;
-    const double reach = 3.0 * static_cast<double>(std::max(w.size, 1.0f)), pace = 0.25 * static_cast<double>(std::max(w.size, 1.0f));
+    double reach = 3.0 * static_cast<double>(std::max(w.size, 1.0f));
+    const double pace = 0.25 * static_cast<double>(std::max(w.size, 1.0f));
+    bool found = false;
     const double chest = 0.5 * static_cast<double>(w.height * w.size);
     sim::PhysicsWorld::RayFilter solid;
     solid.accept = [this](sim::BodyId body, u64) { return !m_physics.world().is_character_body(body); };
@@ -1366,7 +1368,7 @@ bool WalkerState::room_beyond(world::EntityId id, const Walker& w) const {
         to.y = at.y;
         const double left = std::hypot(to.x - at.x, to.z - at.z);
         if (left < 1e-3) {
-            if (++corner >= path.size()) return false;
+            if (++corner >= path.size()) return found; // (its way ends here)
             continue;
         }
         const double go = std::min(left, pace);
@@ -1375,9 +1377,12 @@ bool WalkerState::room_beyond(world::EntityId id, const Walker& w) const {
         at.x += static_cast<double>(dir.x) * go;
         at.z += static_cast<double>(dir.z) * go;
         gone += go;
-        if (gone > 2.0 * static_cast<double>(w.radius()) && !stood_on(id, w, at)) return true;
+        if (!found && gone > 2.0 * static_cast<double>(w.radius()) && !stood_on(id, w, at)) {
+            found = true;
+            reach = gone + reach; // (and the way goes on behind it: not the last spot before a door that is shut)
+        }
     }
-    return false;
+    return found;
 }
 
 // The way out of those it slipped into (a unit vector; none within `within` of touching it: 0). `staying`: not

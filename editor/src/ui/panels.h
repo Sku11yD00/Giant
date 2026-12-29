@@ -13,6 +13,7 @@
 #include "../people_list.h"
 #include "../steady_passes.h"
 #include "scatter_graph_panel.h"
+#include "scatter_panel.h"
 #include "destruction_panel.h"
 #include "timeline_panel.h"
 #include "leak_panel.h"
@@ -80,7 +81,6 @@ private:
     void draw_terrain_layers(); // the ground's layers (set_terrain_layers)
     void draw_ground_recipe();  // the ground recipe's steps (set_ground_recipe)
     void draw_path_pen();       // the path pen's points over the viewport
-    void draw_scatter();       // the scatter layers' main settings
     void draw_water();         // all water: moving water, sea and surf, waterfalls (water_panel.cpp)
     void draw_effects();       // effects running, and buttons playing each once
     void draw_people();        // the People panel: list, filter, follow one, what it does and why
@@ -111,6 +111,7 @@ private:
 
     ViewportTools m_viewport; // click to pick, the handles, the viewport's keys
     ScatterGraphPanel m_scatter_graph; // the Scatter graph panel, its preview and the scatter brush's circle
+    ScatterPanel m_scatter;            // the Scatter panel (after the graph panel, which it opens)
     TimelinePanel m_timeline;          // the Timeline panel: a cutscene's keys and events, its playhead
     DestructionPanel m_destruction;    // the Destruction panel: how much breaking makes, in this world and on this PC
     AssetBrowser m_assets;    // the Assets panel
