@@ -5893,6 +5893,125 @@ GIANT_TEST("render: d3d12 dust in the air is its own colour, round the camera an
     device->destroy(target);
 }
 
+GIANT_TEST("render: d3d12 a sandstorm is no even fog: sand streams by on the wind, and a wall of dust has billows") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) {
+        return; // not on Windows
+    }
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) {
+        return;
+    }
+    constexpr u32 k_w = 96, k_h = 64;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.gi = false;
+    frame.settings.voxel_world = false;
+    frame.settings.shadows = false;
+    frame.settings.antialiasing = false;
+    frame.view.position = {0.0, 2.0, 0.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, degrees_to_radians(10.0f));
+    frame.view.vertical_fov_degrees = 50.0f;
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{0.3f, 0.9f, 0.5f});
+    frame.lighting.sun_light = {3.0f, 2.85f, 2.6f};
+    frame.lighting.exposure = 1.5f;
+    frame.sky.on = true;
+    frame.sky.sun_top = {3.4f, 3.4f, 3.4f};
+    frame.sky.fog_density = 0.017f;
+    frame.sky.fog_falloff = 0.002f;
+    frame.sky.dust = 1.0f;
+    frame.sky.dust_color = {0.72f, 0.5f, 0.29f};
+    frame.sky.time = 20.0;
+    const auto draw = [&] {
+        for (int i = 0; i < 4; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        std::vector<u8> p = device->read_texture(target);
+        GIANT_CHECK(p.size() == usize{k_w} * k_h * 4);
+        p.resize(usize{k_w} * k_h * 4);
+        return p;
+    };
+    // How uneven a picture is: the mean step of its green from one pixel to the one 4 on.
+    const auto uneven = [&](const std::vector<u8>& p) {
+        double sum = 0.0;
+        for (u32 y = 0; y < k_h; ++y)
+            for (u32 x = 0; x + 4 < k_w; ++x) sum += std::abs(p[(y * k_w + x) * 4 + 1] - p[(y * k_w + x + 4) * 4 + 1]);
+        return sum / (k_h * (k_w - 4));
+    };
+    const auto apart = [&](const std::vector<u8>& a, const std::vector<u8>& b) {
+        long n = 0;
+        for (usize i = 0; i < a.size() && i < b.size(); i += 4) n += std::abs(a[i + 1] - b[i + 1]) > 3 ? 1 : 0;
+        return n;
+    };
+    // Dust in still air: an even murk. Blown on a gale: streamers of it in the air, another
+    // picture a second on (they stream by), in the dust's own colour (no bluer), and the same
+    // picture again at the same time (nothing kept from frame to frame, no flicker).
+    const std::vector<u8> still = draw();
+    frame.sky.dust_blown = 1.0f;
+    frame.sky.wind = {22.0f, 0.0f, 0.0f};
+    const std::vector<u8> blown = draw();
+    const std::vector<u8> again = draw();
+    frame.sky.time = 21.0;
+    const std::vector<u8> later = draw();
+    // (No wind: nothing streams, whatever is said to be blown.)
+    frame.sky.wind = {};
+    const std::vector<u8> calm = draw();
+    const long pixels = static_cast<long>(k_w) * k_h;
+    std::printf("sandstorm: uneven by %.2f still, %.2f blown; %ld of %ld pixels another a second on, %ld drawn again, %ld calm against still\n",
+                uneven(still), uneven(blown), apart(blown, later), pixels, apart(blown, again), apart(calm, still));
+    GIANT_CHECK(uneven(blown) > uneven(still) + 0.5);
+    GIANT_CHECK(apart(blown, later) * 10 > pixels);
+    GIANT_CHECK(apart(blown, again) == 0);
+    GIANT_CHECK(apart(calm, still) * 50 < pixels);
+    long red = 0, blue = 0;
+    for (usize i = 0; i < blown.size(); i += 4) {
+        red += blown[i];
+        blue += blown[i + 2];
+    }
+    GIANT_CHECK(red > blue + blue / 5);
+    // A wall of dust seen from outside: its face in billows, where a bank of fog is smooth.
+    frame.sky.dust = 0.0f;
+    frame.sky.dust_blown = 0.0f;
+    frame.sky.fog_density = frame.sky.outside.fog_density = 1e-5f;
+    frame.sky.outside.fog_falloff = 0.002f;
+    frame.sky.zone_count = 1;
+    SkyZone& z = frame.sky.zones[0];
+    z.z = -9000.0;
+    z.radius = 6000.0f;
+    z.edge = 400.0f;
+    z.bank = 1.0f;
+    z.here.fog_density = z.here.rest_density = 0.017f;
+    z.here.fog_falloff = z.here.rest_falloff = 0.002f;
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, degrees_to_radians(4.0f));
+    frame.view.vertical_fov_degrees = 12.0f;
+    const std::vector<u8> fog_bank = draw();
+    z.here.dust = 1.0f;
+    const std::vector<u8> dust_wall = draw();
+    std::printf("dust wall: uneven by %.2f, a bank of fog %.2f\n", uneven(dust_wall), uneven(fog_bank));
+    GIANT_CHECK(uneven(dust_wall) > uneven(fog_bank) + 0.5);
+    GIANT_CHECK(!device->device_lost());
+    GIANT_CHECK(device->validation_errors() == 0);
+    device->destroy(target);
+}
+
 GIANT_TEST("render: d3d12 a giant's leg through an overcast deck clears a hole in it that stays a while, then closes") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::d3d12;
