@@ -521,6 +521,12 @@ add_library(webp_decoder_lib STATIC ${webp_sources} ${webp_dsp})
 target_include_directories(webp_decoder_lib PRIVATE ${libwebp_SOURCE_DIR})
 target_include_directories(webp_decoder_lib SYSTEM PUBLIC ${libwebp_SOURCE_DIR}/src)
 set_target_properties(webp_decoder_lib PROPERTIES POSITION_INDEPENDENT_CODE ON)
+if(NOT WIN32)
+  # (Its tables of functions are set up once under a lock: textures decode on several workers.)
+  find_package(Threads REQUIRED)
+  target_compile_definitions(webp_decoder_lib PRIVATE WEBP_USE_THREAD)
+  target_link_libraries(webp_decoder_lib PRIVATE Threads::Threads)
+endif()
 add_library(third_party::webp ALIAS webp_decoder_lib)
 
 # tinyexr: OpenEXR decoding (BSD 3-clause; it carries OpenEXR's own

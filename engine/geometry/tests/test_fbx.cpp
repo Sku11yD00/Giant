@@ -361,6 +361,7 @@ GIANT_TEST("fbx: an opacity map of its own is handed on beside the colour map; a
                     "\t\t\tP: \"Translation\", \"Vector\", \"\", \"A\",0.5,0,0\n\t\t}\n");
     r = import_fbx_memory(bytes_of(text));
     GIANT_CHECK(r.ok() && r.skinned.has_value() && warned(r, "tiled"));
+    // (Before the tiling, with every map on the first set, nothing was said: the plain file above.)
     if (!r.ok() || !r.skinned) return;
     const u32 tiled = vertex_at(r.skinned->mesh.mesh, {2, 0.5f, 0});
     GIANT_CHECK(tiled != ~0u);

@@ -5,7 +5,7 @@
 // rewound, normals transformed (or made flat when the file has none, as the
 // glTF spec asks). Units are metres and +Y is up, as in the engine.
 //
-// Read for now: positions, normals, texture coordinates (TEXCOORD_0),
+// Read for now: positions, normals, texture coordinates (the set its material's colour map is on, that map's KHR_texture_transform worked in),
 // tangents and indices of triangle, strip and fan primitives, the
 // positions of line primitives (hair curves: ImportResult::curves), and one skin
 // with its skeleton and animation clips. Tangents the file lacks are made
@@ -80,7 +80,7 @@ struct ImportedImage {
 
 // A glTF material as the engine draws it: metallic-roughness factors (base
 // colour linear, emissive times KHR_materials_emissive_strength) and the
-// images of its four maps, each read with TEXCOORD_0.
+// images of its maps, each read with the uv set and tiling of its colour map (the mesh's uvs).
 struct ImportedMaterial {
     std::string name;
     Vec3 base_color{1.0f, 1.0f, 1.0f};

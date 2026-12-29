@@ -845,15 +845,28 @@ private:
         return 0;
     }
 
-    // The map a material's uvs go by: its colour map, else its first.
-    static const ufbx_texture* lead_texture(const ufbx_material& material) {
-        const ufbx_texture* colour = material.pbr.base_color.texture != nullptr ? material.pbr.base_color.texture : material.fbx.diffuse_color.texture;
-        if (colour == nullptr && material.textures.count > 0) colour = material.textures.data[0].texture;
-        return file_texture(colour);
+    // The maps of a material that are handed on (drawn), its colour map first.
+    static std::array<const ufbx_texture*, 7> drawn_textures(const ufbx_material& material) {
+        const auto either = [](const ufbx_texture* a, const ufbx_texture* b) { return file_texture(a != nullptr ? a : b); };
+        return {either(material.pbr.base_color.texture, material.fbx.diffuse_color.texture),
+                either(material.pbr.normal_map.texture, material.fbx.normal_map.texture),
+                either(material.pbr.opacity.texture, material.fbx.transparency_color.texture),
+                file_texture(material.pbr.roughness.texture),
+                file_texture(material.pbr.metalness.texture),
+                file_texture(material.pbr.ambient_occlusion.texture),
+                either(material.pbr.emission_color.texture, material.pbr.emission_factor.texture)};
     }
 
-    // A map of one of the mesh's materials laid on another uv set than the material's colour map
-    // (lead_texture), or tiled another way.
+    // The map a material's uvs go by: its colour map, else the first other map it is drawn with.
+    static const ufbx_texture* lead_texture(const ufbx_material& material) {
+        for (const ufbx_texture* texture : drawn_textures(material)) {
+            if (texture != nullptr) return texture;
+        }
+        return nullptr;
+    }
+
+    // A map one of the mesh's materials is drawn with, laid on another uv set than the material's
+    // colour map (lead_texture), or tiled another way.
     static bool maps_on_other_uvs(const ufbx_mesh& mesh) {
         for (usize m = 0; m < mesh.materials.count; ++m) {
             const ufbx_material* material = mesh.materials.data[m];
@@ -861,8 +874,7 @@ private:
             const ufbx_texture* lead = lead_texture(*material);
             if (lead == nullptr) continue;
             const usize set = uv_set_of(mesh, lead);
-            for (usize t = 0; t < material->textures.count; ++t) {
-                const ufbx_texture* texture = file_texture(material->textures.data[t].texture);
+            for (const ufbx_texture* texture : drawn_textures(*material)) {
                 if (texture == nullptr || texture == lead) continue;
                 if (uv_set_of(mesh, texture) != set) return true;
                 if (texture->has_uv_transform != lead->has_uv_transform) return true;

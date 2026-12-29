@@ -478,6 +478,16 @@ GIANT_TEST("texture: a WebP image decodes, lossless and lossy; a cut or animated
         Image none;
         GIANT_CHECK(!decode_image(cut, none, error) && !error.empty() && none.rgba.empty());
     }
+    for (usize size = 0; size < lossy.size(); ++size) {
+        const std::vector<u8> cut(lossy.begin(), lossy.begin() + static_cast<std::ptrdiff_t>(size));
+        Image none;
+        GIANT_CHECK(!decode_image(cut, none, error) && !error.empty() && none.rgba.empty());
+    }
+    // An animation (its header says so) is not an image a material takes.
+    const std::vector<u8> animated = {'R', 'I', 'F', 'F', 22, 0, 0, 0, 'W', 'E', 'B', 'P', 'V', 'P', '8', 'X', 10, 0, 0, 0,
+                                      0x02, 0, 0, 0, 15, 0, 0, 15, 0, 0};
+    Image moving;
+    GIANT_CHECK(!decode_image(animated, moving, error) && error.find("animated") != std::string::npos && moving.rgba.empty());
     // Every byte of it spoiled in turn: decoded or refused, never read out of bounds.
     for (usize at = 12; at < lossless.size(); ++at) {
         std::vector<u8> spoiled = lossless;

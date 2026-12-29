@@ -779,6 +779,7 @@ private:
         // (The set and tiling its material's maps go by: uv_use.)
         const UvUse use = prim.material != nullptr ? uv_use(*prim.material) : UvUse{};
         const cgltf_accessor* uvs = cgltf_find_accessor(&prim, cgltf_attribute_type_texcoord, use.set);
+        const bool first_set = use.set == 0 || uvs == nullptr;
         if (uvs == nullptr && use.set != 0) {
             uvs = cgltf_find_accessor(&prim, cgltf_attribute_type_texcoord, 0);
             warn_once(m_warned_uv_set, "a material's maps go by a set of texture coordinates its mesh does not have: "
@@ -790,7 +791,7 @@ private:
         }
         // (The file's tangents run along TEXCOORD_0 as it stands: with another set, a turn or a
         // flip they are made from the uvs instead.)
-        const bool own_tangents = use.set == 0 && use.rotation == 0.0f && use.scale[0] > 0.0f && use.scale[1] > 0.0f;
+        const bool own_tangents = first_set && use.rotation == 0.0f && use.scale[0] > 0.0f && use.scale[1] > 0.0f;
         const cgltf_accessor* tangents = own_tangents ? cgltf_find_accessor(&prim, cgltf_attribute_type_tangent, 0) : nullptr;
         if (tangents != nullptr && (normals == nullptr || tangents->type != cgltf_type_vec4 ||
                                     tangents->count != vertex_count)) {
@@ -1919,7 +1920,7 @@ std::unique_ptr<cgltf_data, DataDeleter> load_for_import(std::span<const u8> byt
                            ") is not supported yet; re-export without compression";
             return nullptr;
         }
-        if (name != "KHR_mesh_quantization") {
+        if (name != "KHR_mesh_quantization" && name != "KHR_texture_transform" && name != "EXT_texture_webp") {
             result.warnings.push_back("the required extension " + std::string(name) +
                                       " is ignored");
         }

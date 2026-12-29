@@ -2442,7 +2442,8 @@ ImportResult import_uv_sets(const std::string& material, bool with_second = true
     append(bin, std::vector<float>{0.25f, 0.5f, 0.75f, 0.5f, 0.25f, 0.25f});
     append(bin, std::vector<u32>{0, 1, 2});
     const std::string json =
-        std::string(R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],)") +
+        std::string(R"({"asset":{"version":"2.0"},"extensionsUsed":["KHR_texture_transform","EXT_texture_webp"],)") +
+        R"("extensionsRequired":["KHR_texture_transform","EXT_texture_webp"],"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],)" +
         R"("meshes":[{"primitives":[{"attributes":{"POSITION":0,"TEXCOORD_0":1)" + (with_second ? R"(,"TEXCOORD_1":2)" : "") +
         R"(},"indices":3,"material":0}]}],"materials":[)" + material + "]," +
         R"("textures":[{"source":0},{"extensions":{"EXT_texture_webp":{"source":1}}}],)" +
