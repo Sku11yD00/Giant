@@ -285,7 +285,8 @@ std::string KickState::kick(const Around& around, world::EntityId id, const Orde
 // Its foot on along its swing for `seconds`, giving what it meets its blow.
 void KickState::strike(const Around& around, Kick& k, const world::Transform& root, float seconds) {
     const float scale = std::fabs(root.scale.y);
-    const float takes = k_strike_seconds * std::sqrt(k.tall) / k.power;
+    // (What gave way took some of the swing with it: the foot follows the wall it broke, not through it at full speed.)
+    const float takes = k_strike_seconds * std::sqrt(k.tall) / k.power * (k.hit ? 1.5f : 1.0f);
     const auto swing_at = [&k](float t) { return mix(anim::k_kick_back, k.end, std::pow(std::clamp(t, 0.0f, 1.0f), 1.35f)); };
     const auto goal_at = [&](float t) {
         anim::KickGoal g = k.shown;
