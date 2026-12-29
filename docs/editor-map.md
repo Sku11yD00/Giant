@@ -38,7 +38,7 @@ in a panel 300 points wide (`beside()`, `room_for_numbers()` in `ui/look.h`).
 | World | Water | Live water; lakes, rivers and the sea (these still to move to the Outliner) |
 | World | Effects, People | Particle looks; people and what they do |
 | World | Destruction | How much breaking makes and how long it stays; everything made breakable at once |
-| World | Game | The game's and the player's rules |
+| World | Game | The game's and the player's rules; where a new game begins (Player start), the player's keys (Controls: click a key, press the new one), the languages of the game's text and their strings (Languages) |
 | Tools | Chat, Commands | Claude; history and a form for every command |
 | Debug | Log, Engine, Profiler | Messages; graphics budgets and scripts; frame times |
 
