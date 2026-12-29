@@ -754,6 +754,6 @@ GIANT_TEST("mesh collision: a crowd keeps off a bank too steep to stand on as of
         }
         int fell = 0;
         for (const world::EntityId id : who) fell += f.walker(id)["feet"][1].get<double>() < static_cast<double>(k_high) - 0.3 ? 1 : 0;
-        GIANT_CHECK(fell <= 1); // (6 of the 14 did)
+        GIANT_CHECK(fell <= 1); // (6 of the 14 did; with the lip seen to its end none of 14 in 72 crowds begun a centimetre apart, before that one in every fifth)
     }
 }
