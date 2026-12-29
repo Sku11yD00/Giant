@@ -161,6 +161,9 @@ struct PlacedKind {
         std::function<ai::Json(const DVec3&)> fresh;
     };
     std::vector<Ready> ready;
+    // Whether something else than one of this kind has the name, where names are shared by several kinds (a lake
+    // and a river are both water): a new one's and a copy's skip it. Optional.
+    std::function<bool(std::string_view name)> name_taken;
     // Or: + Add starts something instead (a road's pen). Such a kind can be renamed with a `rename_field` and
     // copied with a `copy` only: without them its name is not written in and "Copy it" is greyed.
     std::function<void()> start;

@@ -1,0 +1,362 @@
+#include "giant/world/water_bed.h"
+
+#include "giant/world/water.h"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <unordered_map>
+
+namespace giant::world {
+
+namespace {
+
+constexpr double k_reach = 48.0;     // metres past the shore its banks are shaped at most
+constexpr double k_raised_side = 0.5; // a raised bank's outer slope, metres a metre
+constexpr float k_shore_depth = 0.15f; // metres of water at the shore itself
+
+bool in_i32(i64 v) { return v >= std::numeric_limits<i32>::min() && v <= std::numeric_limits<i32>::max(); }
+i64 floor_div(i64 a, i64 b) {
+    const i64 q = a / b;
+    return (a % b != 0 && (a < 0) != (b < 0)) ? q - 1 : q;
+}
+
+double reach_of(const WaterBed& bed) {
+    return std::max(k_reach, static_cast<double>(bed.depth) / std::max(0.05, static_cast<double>(bed.side)));
+}
+
+// The bed with every number one to work with.
+WaterBed checked(WaterBed bed) {
+    const auto within = [](float v, float least, float most, float otherwise) {
+        return std::isfinite(v) ? std::clamp(v, least, most) : otherwise;
+    };
+    const WaterBed usual;
+    bed.depth = within(bed.depth, 0.1f, k_most_water_bed, usual.depth);
+    bed.side = within(bed.side, 0.05f, 4.0f, usual.side);
+    bed.bank = within(bed.bank, 0.05f, 4.0f, usual.bank);
+    bed.rim = within(bed.rim, 0.0f, 10.0f, usual.rim);
+    return bed;
+}
+
+struct Box {
+    double x0, z0, x1, z1;
+};
+// The boxes round its parts (a river's stretches; a lake), as far as the ground is shaped: a long river's bounds are
+// mostly ground far from it.
+std::vector<Box> boxes_of(const Terrain& terrain, const Water& water, const WaterBed& bed) {
+    std::vector<Box> out;
+    const double reach = reach_of(bed) + 2.0 * terrain.spacing();
+    if (water.kind == WaterKind::river) {
+        for (usize i = 0; i + 1 < water.path.size(); ++i) {
+            const RiverPoint& a = water.path[i];
+            const RiverPoint& b = water.path[i + 1];
+            const double r = reach + 0.5 * static_cast<double>(std::max(a.width, b.width));
+            out.push_back({std::min(a.x, b.x) - r, std::min(a.z, b.z) - r, std::max(a.x, b.x) + r, std::max(a.z, b.z) + r});
+        }
+    } else if (water.kind == WaterKind::lake && water.outline.size() >= 3) {
+        Box b{water.outline[0].x, water.outline[0].z, water.outline[0].x, water.outline[0].z};
+        for (const WaterPoint& p : water.outline) {
+            b = {std::min(b.x0, p.x), std::min(b.z0, p.z), std::max(b.x1, p.x), std::max(b.z1, p.z)};
+        }
+        out.push_back({b.x0 - reach, b.z0 - reach, b.x1 + reach, b.z1 + reach});
+    }
+    return out;
+}
+
+// What a place is to the water: metres inside its shore (under 0: outside) and the surface's height by it.
+struct Near {
+    float inside = -std::numeric_limits<float>::infinity();
+    float level = 0.0f;
+    // The lowest the ground may stand here to hold the water of every stretch near it (over a bend's inner side two
+    // stretches meet at two heights, and the bank is the higher one's).
+    float lowest = -std::numeric_limits<float>::infinity();
+    bool mouth = false; // past a river's last point
+};
+using Tile = std::vector<Near>;
+
+// Calls `at(near, x, z)` for the samples of the tiles in `tiles` within `box`.
+template <typename F>
+void each_sample(const Terrain& terrain, std::unordered_map<CellCoord, Tile, CellCoordHash>& tiles, const Box& box, F&& at) {
+    const double s = terrain.spacing();
+    const i64 n = terrain.samples();
+    const i64 i0 = static_cast<i64>(std::ceil(box.x0 / s)), i1 = static_cast<i64>(std::floor(box.x1 / s));
+    const i64 j0 = static_cast<i64>(std::ceil(box.z0 / s)), j1 = static_cast<i64>(std::floor(box.z1 / s));
+    for (i64 cz = floor_div(j0, n); cz <= floor_div(j1, n); ++cz) {
+        for (i64 cx = floor_div(i0, n); cx <= floor_div(i1, n); ++cx) {
+            if (!in_i32(cx) || !in_i32(cz)) continue;
+            const auto it = tiles.find({static_cast<i32>(cx), static_cast<i32>(cz)});
+            if (it == tiles.end()) continue;
+            for (i64 j = std::max(j0, cz * n); j <= std::min(j1, cz * n + n - 1); ++j) {
+                for (i64 i = std::max(i0, cx * n); i <= std::min(i1, cx * n + n - 1); ++i) {
+                    at(it->second[static_cast<usize>((j - cz * n) * n + (i - cx * n))], static_cast<double>(i) * s,
+                       static_cast<double>(j) * s);
+                }
+            }
+        }
+    }
+}
+
+struct Way {
+    double x = 1.0, z = 0.0;
+};
+Way way_at(std::span<const RiverPoint> path, usize i) {
+    const RiverPoint& a = path[i > 0 ? i - 1 : 0];
+    const RiverPoint& b = path[std::min(i + 1, path.size() - 1)];
+    const double x = b.x - a.x, z = b.z - a.z, l = std::hypot(x, z);
+    return l > 1e-9 ? Way{x / l, z / l} : Way{};
+}
+
+// The lowest ground across the river at point `i` and along the stretch before it (so a dip between two points is run
+// through at its own height, not over on a dam).
+std::optional<double> ground_for(const Terrain& terrain, std::span<const RiverPoint> path, usize i) {
+    const Way way = way_at(path, i);
+    std::optional<double> low = ground_across(terrain, path[i].x, path[i].z, way.x, way.z, path[i].width);
+    if (i == 0) return low;
+    const RiverPoint& a = path[i - 1];
+    const RiverPoint& b = path[i];
+    const double length = std::hypot(b.x - a.x, b.z - a.z);
+    if (!(length > 1e-9) || !std::isfinite(length)) return low;
+    const int steps = static_cast<int>(std::clamp(length / (2.0 * terrain.spacing()), 1.0, 256.0));
+    for (int k = 1; k < steps; ++k) {
+        const double t = static_cast<double>(k) / steps;
+        const auto here = ground_across(terrain, a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t, (b.x - a.x) / length,
+                                        (b.z - a.z) / length, static_cast<double>(a.width) + (static_cast<double>(b.width) - static_cast<double>(a.width)) * t);
+        if (here) low = low ? std::min(*low, *here) : *here;
+    }
+    return low;
+}
+
+float level_on(double ground) {
+    const double h = k_max_terrain_height;
+    return static_cast<float>(std::clamp(ground - static_cast<double>(k_water_bed_under), -h, h));
+}
+
+} // namespace
+
+std::optional<double> ground_across(const Terrain& terrain, double x, double z, double way_x, double way_z, double width) {
+    std::optional<double> low;
+    for (const double side : {0.0, -0.25, 0.25, -0.5, 0.5}) {
+        const auto h = terrain.height_at(x - way_z * side * width, z + way_x * side * width);
+        if (h && std::isfinite(*h)) low = low ? std::min(*low, *h) : *h;
+    }
+    return low;
+}
+
+void lay_river(const Terrain& terrain, std::vector<RiverPoint>& path) {
+    float before = std::numeric_limits<float>::max();
+    for (usize i = 0; i < path.size(); ++i) {
+        const auto ground = ground_for(terrain, path, i);
+        path[i].level = std::min(before, ground ? level_on(*ground) : path[i].level);
+        before = path[i].level;
+    }
+}
+
+float lay_river_point(const Terrain& terrain, std::span<const RiverPoint> path, usize at) {
+    if (at >= path.size()) return 0.0f;
+    const auto ground = ground_for(terrain, path, at);
+    float level = ground ? level_on(*ground) : path[at].level;
+    // (Between neighbours that run uphill already, by the one before.)
+    if (at + 1 < path.size()) level = std::max(level, path[at + 1].level);
+    if (at > 0) level = std::min(level, path[at - 1].level);
+    return level;
+}
+
+std::optional<float> lay_lake(const Terrain& terrain, std::span<const WaterPoint> outline) {
+    std::optional<double> low;
+    for (usize i = 0; i < outline.size(); ++i) {
+        const WaterPoint& a = outline[i];
+        const WaterPoint& b = outline[(i + 1) % outline.size()];
+        const double length = std::hypot(b.x - a.x, b.z - a.z);
+        if (!std::isfinite(length)) continue;
+        const int steps = static_cast<int>(std::clamp(length / terrain.spacing(), 1.0, 256.0));
+        for (int k = 0; k < steps; ++k) {
+            const double t = static_cast<double>(k) / steps;
+            const auto h = terrain.height_at(a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t);
+            if (h && std::isfinite(*h)) low = low ? std::min(*low, *h) : *h;
+        }
+    }
+    if (!low) return std::nullopt;
+    return level_on(*low);
+}
+
+std::optional<std::vector<CellCoord>> water_bed_cells(const Terrain& terrain, const Water& water, const WaterBed& given,
+                                                      std::vector<CellCoord>* missing) {
+    const WaterBed bed = checked(given);
+    std::vector<CellCoord> cells;
+    if (terrain.empty()) return cells;
+    std::unordered_map<CellCoord, bool, CellCoordHash> seen;
+    const double s = terrain.spacing();
+    const i64 n = terrain.samples();
+    const double per_tile = static_cast<double>(n) * static_cast<double>(n);
+    double samples = 0.0;
+    double visited = 0.0;
+    for (const Box& b : boxes_of(terrain, water, bed)) {
+        // (Counted by box: a stretch's box is looked at for that stretch, those of its neighbours over it again.)
+        const double wide = (b.x1 - b.x0) / terrain.tile_size() + 2.0, deep = (b.z1 - b.z0) / terrain.tile_size() + 2.0;
+        if (!(wide * deep * per_tile <= 64.0 * static_cast<double>(k_most_bed_samples))) return std::nullopt;
+        const i64 x0 = floor_div(static_cast<i64>(std::ceil(b.x0 / s)), n), x1 = floor_div(static_cast<i64>(std::floor(b.x1 / s)), n);
+        const i64 z0 = floor_div(static_cast<i64>(std::ceil(b.z0 / s)), n), z1 = floor_div(static_cast<i64>(std::floor(b.z1 / s)), n);
+        visited += static_cast<double>(x1 - x0 + 1) * static_cast<double>(z1 - z0 + 1);
+        if (visited > static_cast<double>(k_most_bed_cells)) return std::nullopt;
+        for (i64 z = z0; z <= z1; ++z) {
+            for (i64 x = x0; x <= x1; ++x) {
+                if (!in_i32(x) || !in_i32(z)) continue;
+                const CellCoord c{static_cast<i32>(x), static_cast<i32>(z)};
+                const double left = static_cast<double>(x) * terrain.tile_size(), top = static_cast<double>(z) * terrain.tile_size();
+                const double over_x = std::min(b.x1, left + terrain.tile_size()) - std::max(b.x0, left);
+                const double over_z = std::min(b.z1, top + terrain.tile_size()) - std::max(b.z0, top);
+                if (terrain.find(c) == nullptr) {
+                    if (missing != nullptr && seen.emplace(c, true).second) missing->push_back(c);
+                    continue;
+                }
+                samples += std::max(0.0, over_x / s) * std::max(0.0, over_z / s);
+                if (samples > static_cast<double>(k_most_bed_samples)) return std::nullopt;
+                if (seen.emplace(c, true).second) cells.push_back(c);
+            }
+        }
+    }
+    std::sort(cells.begin(), cells.end(), [](CellCoord a, CellCoord b) { return a.z != b.z ? a.z < b.z : a.x < b.x; });
+    return cells;
+}
+
+void dig_water_bed(Terrain& terrain, const Water& water, const WaterBed& given, std::span<const Water> others,
+                   std::vector<CellCoord>& changed) {
+    const WaterBed bed = checked(given);
+    const auto cells = water_bed_cells(terrain, water, bed);
+    if (!cells || cells->empty()) return;
+    const double s = terrain.spacing();
+    const usize n = terrain.samples();
+    const double reach = reach_of(bed);
+    std::unordered_map<CellCoord, Tile, CellCoordHash> tiles;
+    for (const CellCoord c : *cells) tiles.emplace(c, Tile(n * n));
+    const std::vector<Box> boxes = boxes_of(terrain, water, bed);
+    const double flat = 1.5 * s; // (the ground is drawn between its samples: a bank one wide would dip to the water)
+    const auto bank_least = [&](double level, double inside) {
+        return static_cast<float>(level + static_cast<double>(bed.rim) - k_raised_side * std::max(0.0, -inside - flat));
+    };
+    if (water.kind == WaterKind::river) {
+        const usize last = water.path.size() - 2;
+        for (usize k = 0; k < boxes.size(); ++k) {
+            const RiverPoint& a = water.path[k];
+            const RiverPoint& b = water.path[k + 1];
+            const double dx = b.x - a.x, dz = b.z - a.z, squared = dx * dx + dz * dz;
+            if (!(squared > 1e-12)) continue;
+            const double length = std::sqrt(squared);
+            each_sample(terrain, tiles, boxes[k], [&](Near& near, double x, double z) {
+                const double along = ((x - a.x) * dx + (z - a.z) * dz) / squared;
+                const double t = std::clamp(along, 0.0, 1.0);
+                const double off = std::hypot(x - a.x - dx * t, z - a.z - dz * t);
+                // (At least one sample across a river narrower than the ground's own steps.)
+                const double half = std::max(0.5 * (static_cast<double>(a.width) + (static_cast<double>(b.width) - static_cast<double>(a.width)) * t), 0.75 * s);
+                double inside = half - off;
+                bool mouth = false;
+                // (It ends square at its first point, with ground behind it, and open at its last.)
+                if (k == 0 && along < 0.0) inside = std::min(inside, along * length);
+                if (k == last && along > 1.0) {
+                    inside = std::min(inside, (1.0 - along) * length);
+                    mouth = true;
+                }
+                // (Past a point inside the river the next stretch has it, at its own width: as water_part_at.)
+                const auto past = [&](usize from, usize to) {
+                    const RiverPoint& c = water.path[from];
+                    const RiverPoint& e = water.path[to];
+                    return (x - c.x) * (e.x - c.x) + (z - c.z) * (e.z - c.z) >= 0.0 && (e.x != c.x || e.z != c.z);
+                };
+                if (along > 1.0 && k != last && past(k + 1, k + 2)) inside = std::min(inside, (1.0 - along) * length);
+                if (along < 0.0 && k != 0 && past(k, k - 1)) inside = std::min(inside, along * length);
+                const double level = static_cast<double>(a.level) + (static_cast<double>(b.level) - static_cast<double>(a.level)) * t;
+                if (!mouth) near.lowest = std::max(near.lowest, bank_least(level, inside));
+                if (static_cast<float>(inside) > near.inside) {
+                    near.inside = static_cast<float>(inside);
+                    near.level = static_cast<float>(level);
+                    near.mouth = mouth;
+                }
+            });
+        }
+    } else {
+        // How far each place is from the shore, an edge at a time; then which side of it, a row at a time.
+        for (const CellCoord c : *cells) {
+            for (Near& near : tiles.at(c)) near.inside = static_cast<float>(-reach), near.level = water.level;
+        }
+        for (usize k = 0; k < water.outline.size(); ++k) {
+            const WaterPoint& a = water.outline[k];
+            const WaterPoint& b = water.outline[(k + 1) % water.outline.size()];
+            const double dx = b.x - a.x, dz = b.z - a.z, squared = dx * dx + dz * dz;
+            const Box round{std::min(a.x, b.x) - reach, std::min(a.z, b.z) - reach, std::max(a.x, b.x) + reach, std::max(a.z, b.z) + reach};
+            each_sample(terrain, tiles, round, [&](Near& near, double x, double z) {
+                const double t = squared > 1e-12 ? std::clamp(((x - a.x) * dx + (z - a.z) * dz) / squared, 0.0, 1.0) : 0.0;
+                near.inside = std::max(near.inside, static_cast<float>(-std::hypot(x - a.x - dx * t, z - a.z - dz * t)));
+            });
+        }
+        Water shown = water;
+        shown.visible = true;
+        std::vector<double> crossings;
+        for (const CellCoord c : *cells) {
+            Tile& tile = tiles.at(c);
+            for (usize j = 0; j < n; ++j) {
+                const double z = (static_cast<double>(c.z) * static_cast<double>(n) + static_cast<double>(j)) * s;
+                lake_row(shown, z, crossings);
+                usize passed = 0;
+                for (usize i = 0; i < n; ++i) {
+                    const double x = (static_cast<double>(c.x) * static_cast<double>(n) + static_cast<double>(i)) * s;
+                    while (passed < crossings.size() && crossings[passed] <= x) ++passed;
+                    if ((crossings.size() - passed) % 2 == 1) tile[j * n + i].inside = -tile[j * n + i].inside;
+                }
+            }
+        }
+    }
+    // The other water near it, so a place far from any is not asked about each.
+    std::vector<Water> beside;
+    for (const Water& o : others) {
+        if (!o.visible || o.name == water.name) continue;
+        double x0, z0, x1, z1;
+        if (water_bounds(o, x0, z0, x1, z1)) {
+            const bool near = std::any_of(boxes.begin(), boxes.end(), [&](const Box& b) { return x0 <= b.x1 && x1 >= b.x0 && z0 <= b.z1 && z1 >= b.z0; });
+            if (!near) continue;
+        }
+        beside.push_back(o);
+    }
+    const auto most = static_cast<float>(k_max_terrain_height);
+    for (const CellCoord c : *cells) {
+        const Tile& tile = tiles.at(c);
+        const Terrain::Heights* now = terrain.find(c);
+        if (now == nullptr) continue;
+        Terrain::Heights shaped = *now;
+        bool any = false;
+        for (usize k = 0; k < shaped.size(); ++k) {
+            const Near& near = tile[k];
+            const float height = shaped[k];
+            if (!(near.inside > -reach) || std::isnan(height)) continue;
+            float to = height;
+            if (near.inside >= 0.0f) {
+                to = std::min(height, near.level - std::min(bed.depth, k_shore_depth + bed.side * near.inside));
+            } else {
+                if (near.mouth) continue;
+                const float out = std::max(0.0f, -near.inside - static_cast<float>(flat));
+                const float lowest = water.kind == WaterKind::lake ? bank_least(static_cast<double>(near.level), static_cast<double>(near.inside)) : near.lowest;
+                const float highest = std::max(lowest, near.level + bed.rim + bed.bank * out);
+                if (height <= highest && height >= lowest) continue;
+                if (!beside.empty()) {
+                    const double x = (static_cast<double>(c.x) * static_cast<double>(n) + static_cast<double>(k % n)) * s;
+                    const double z = (static_cast<double>(c.z) * static_cast<double>(n) + static_cast<double>(k / n)) * s;
+                    // (Under other water, a sea only where the ground is under it, the ground is that water's.)
+                    const auto there = water_at(beside, x, z);
+                    if (there && height < there->level) continue;
+                }
+                to = std::clamp(height, lowest, highest);
+            }
+            to = std::clamp(to, -most, most);
+            if (to != height) {
+                shaped[k] = to;
+                any = true;
+            }
+        }
+        if (!any) continue;
+        if (Terrain::Heights* heights = terrain.modify(c)) {
+            *heights = std::move(shaped);
+            changed.push_back(c);
+        }
+    }
+}
+
+} // namespace giant::world

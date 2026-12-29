@@ -1737,6 +1737,7 @@ struct Routes {
 
 constexpr usize k_max_waters = 256;
 constexpr usize k_max_water_points = 4096;
+constexpr float k_most_water_bed = 50.0f; // Water::bed_depth at most (metres)
 
 struct Water {
     std::string name; // unique in the scene
@@ -1751,6 +1752,7 @@ struct Water {
     float waves = 1.0f;               // 0 still to 4: how high the wind raises its waves
     bool visible = true;              // hidden: not there (not drawn, nothing floats)
     bool from_recipe = false;         // made by the ground recipe's rivers (made again when it changes)
+    float bed_depth = 0.0f;           // lake and river: how deep (metres) the editor keeps its bed dug, and its banks; 0: its ground is its author's
     bool operator==(const Water&) const = default;
 };
 

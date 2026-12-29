@@ -277,14 +277,7 @@ constexpr Tip k_tips[] = {
     {"Brush: off", "Paint more of this layer, or erase some, with the mouse in the viewport."},
 
     // Water
-    {"Flow (m/s)", "How fast the river runs."},
     {"Live water (edits flow, then bake)", "Water really flows where you dig, and settles. When still it is kept as a plain lake or river."},
-    {"Level (m)", "How high the water's surface is."},
-    {"Waves", "How high the waves are: 0 a mirror."},
-    {"Murk", "How soon the water hides what is in it: 0 clear, 1 mud."},
-
-    // Effects
-    {"Waterfall mist and spray", "Falls throw up mist and drops where they land."},
 
     // People
     {"##people_filter", "Type a name, a look, a home, a routine, a behaviour or a number."},
