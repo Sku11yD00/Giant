@@ -733,13 +733,14 @@ an offline cooker can use it without a device.
   from the sun, new on day 1, twelve times a 365-day year so its phase
   carries over the year's end) and the sky's own
   (equatorial) frame; `clock_lighting` puts Lighting's light where the
-  sun is, or, once the sun is 6 degrees under the horizon, where the moon
+  sun is, or, once the sun is 10 degrees under the horizon, where the moon
   is (k_moon_light of the sun's intensity, by the share of its disc lit,
-  fading in to 12 degrees under so the handover shows no jump: the sun's
+  fading in to 16 degrees under so the handover shows no jump: the sun's
   light fades out from the horizon to 2 under, `world::sun_share`), so
   shadows follow whichever leads. The sky's sun above the air
-  (`Sky::sun_top`) lasts longer, `world::twilight_share`: all of it to 4
-  degrees under and none from 6, so the dusk's sky is lit (the sky's
+  (`Sky::sun_top`) lasts longer, `world::twilight_share`: raised as the sun sinks
+  (as real dusk's glow is, against a model that darkens too soon), eased
+  out from 6 degrees under to none at 10, so the dusk's sky is lit (the sky's
   model darkens it as the earth's shadow climbs) where it used to be
   drawn black from 2 degrees under.
   `ambient_scale` (the day sky's light from the sun's and moon's heights
@@ -747,7 +748,7 @@ an offline cooker can use it without a device.
   and `scene_lighting`'s `daylight`), and the sky ambient pass takes the
   flat night colours while the moon leads. Under the horizon the sun's
   share of it falls by an even ratio a degree, down to as much as the
-  stars' at `k_dusk_ends` (3 degrees under, where the sky ambient pass
+  stars' at `k_dusk_ends` (9 degrees under; from 7 the sky ambient pass
   starts to go over to the flat colours: by then they are the night's
   own, and about what the sky's model has fallen to, so the hand-over
   neither jumps nor brightens); the moon's share starts a degree before
@@ -756,7 +757,7 @@ an offline cooker can use it without a device.
   and `k_night_glow` in sky_common.slang; a third under clouds), so the
   land under the horizon, lit by it, is the darker of the two and the
   stars still stand out. The renderer's `Sky` gets
-  `stars` (their brightness, out from 4 to 12 degrees under), `celestial`
+  `stars` (their brightness, out from 6 to 13 degrees under), `celestial`
   (world to the sky's frame) and `moon` / `moon_sun`: `sky_background`
   draws a fixed hashed star field in the sky's frame (about 7000 above the
   horizon, each kept in one grid cell and a pixel or so wide by
@@ -3063,7 +3064,7 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
       takes out;
     - the lower half is the ground (albedo 0.2), lit by the sun through
       the clouds' mean shade and by that sky above;
-    - in the dusk (the sun 3 to 6 degrees under the horizon) it goes
+    - in the dusk (the sun 7 to 10 degrees under the horizon) it goes
       over to the flat `sky_light`/`ground_light` (the night's; no moon
       or stars yet).
 

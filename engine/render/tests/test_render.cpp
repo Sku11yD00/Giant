@@ -5987,6 +5987,24 @@ GIANT_TEST("render: d3d12 a sandstorm is no even fog: sand streams by on the win
         blue += blown[i + 2];
     }
     GIANT_CHECK(red > blue + blue / 5);
+    // None with what falls switched off (the bit a mirror's view clears too: the frame's veils are over
+    // the mirror already), and none high over the storm, where the air is clear (they were drawn
+    // as strong the thinner the dust was).
+    {
+        const FrameInput gale = frame;
+        frame.sky.wind = {22.0f, 0.0f, 0.0f};
+        frame.settings.precipitation = false;
+        const std::vector<u8> off = draw();
+        frame.settings.precipitation = true;
+        frame.view.position = {0.0, 3000.0, 0.0};
+        const std::vector<u8> high = draw();
+        frame.sky.dust_blown = 0.0f;
+        const std::vector<u8> high_still = draw();
+        std::printf("sandstorm: %ld pixels of veils with falling off, %ld from 3 km up\n", apart(off, still), apart(high, high_still));
+        GIANT_CHECK(apart(off, still) * 50 < pixels);
+        GIANT_CHECK(apart(high, high_still) * 50 < pixels);
+        frame = gale;
+    }
     // At a low sun the storm takes nearly all of its light: no white glare stands in the dust where the
     // sun is (the open horizon's glow lit it there), and the clouds before the sun are as hidden as the
     // rest (they alone were marched through the dust: a blue patch).

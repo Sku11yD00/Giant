@@ -120,7 +120,7 @@ struct Sky {
     uint cover;           // read descriptor: camera-relative height of what is on top (r32)
     float2 cover_origin;  // camera-relative x, z of the cover map's corner
     float cover_size;     // metres
-    uint weather_flags;   // bit 0: falling; bit 1: wet and snowy surfaces; bit 2: the cover map
+    uint weather_flags;   // bit 0: falling; bit 1: wet and snowy surfaces; bit 2: the cover map; bit 3: sand in the air
     float blown;          // 0 to 1: dry snow lifted off the ground by a gale (atmosphere bits 8-15)
     float high_clouds;    // 0 to 1: thin ice cloud at k_high_cloud_height
     float2 high_at;       // the camera's place in the high clouds' pattern, in repeats of it
@@ -479,14 +479,15 @@ uint zones_along(Sky s, float3 dir, float margin) {
     return on;
 }
 
-// How far the night has come (0 by day, 1 at night): from the sun 9 degrees
-// under the horizon to 10 (sin -0.1564 to -0.1736, where the moon takes
-// over as the light). The ambient table goes over to the flat sky_light
+// How far the night has come (0 by day, 1 at night): from the sun 7 degrees
+// under the horizon to 10 (sin -0.1219 to -0.1736, where the moon takes
+// over as the light; from 7, as the dusk's own glow is eased out from 6 to 10: coming in over
+// the last degree alone, the sky dipped under the night's level at 9 and rose again). The ambient table goes over to the flat sky_light
 // and ground_light by it (cs_sky_ambient); by 9 degrees under, the sun's
 // share of those is down to the stars' (world's k_dusk_ends), so they are
 // the night's own light all the way.
 float sky_night(Sky s) {
-    return s.moon > 0.5 ? 1.0 : 1.0 - saturate((s.sun_direction.y + 0.1736) / 0.0172);
+    return s.moon > 0.5 ? 1.0 : 1.0 - saturate((s.sun_direction.y + 0.1736) / 0.0517);
 }
 
 // The night sky's own glow against the light it gives (the flat sky_light:
@@ -813,6 +814,7 @@ float3 star_light(Sky s, float3 dir) {
 static const float k_aurora_light = 0.0015;// a curtain's light seen square on at its brightest, as the stars' (a night's exposure)
 static const float k_aurora_foot = 97.0;   // km: the curtains' lower edge
 static const float k_aurora_top = 290.0;   // km: where their red tops end
+static const float k_aurora_tallest = 1.3; // a stretch of curtain against that, at most (aurora_light's `tall`)
 static const int k_aurora_curtains = 5;
 static const float k_aurora_thick = 2.0;   // km through a curtain
 
@@ -898,7 +900,9 @@ float3 aurora_light(Sky s, float3 dir) {
     // (And 40 km of ground either way: a curtain the ray runs along, in its thickness, is lit
     // though the ray crosses its middle under its foot or over its top.)
     const float near = max(2.0 * low / (rise + sqrt(rise * rise + 2.0 * low / earth)) - 40.0, 0.0);
-    const float far = 2.0 * k_aurora_top / (rise + sqrt(rise * rise + 2.0 * k_aurora_top / earth)) + 40.0;
+    // (To the tallest stretch's top: cut at k_aurora_top, a taller one's red ended in an edge.)
+    const float top = k_aurora_foot + (k_aurora_top - k_aurora_foot) * k_aurora_tallest;
+    const float far = 2.0 * top / (rise + sqrt(rise * rise + 2.0 * top / earth)) + 40.0;
     // The three waves at a cut, once for every curtain: at the first, then turned on by a cut's
     // step each time (the time is in them: the waves run along the lines).
     const float3 wave = float3(1.0 / 310.0, 1.0 / 83.0, 1.0 / 47.0);
@@ -984,7 +988,7 @@ float3 aurora_light(Sky s, float3 dir) {
                 const float feet = along / 37.0 + float(k) * 5.0 + way * s.time * aurora_drift(1.0, 128.0) + 256.0;
                 const float h = d * rise + d * d / (2.0 * earth) - rag * aurora_noise_round(feet, 89u, 128u);
                 // Some stretches of it stand taller than others, and that too streams along.
-                const float tall = 0.75 + 0.55 * aurora_noise_round(along / 23.0 + float(k) * 11.0 + way * s.time * aurora_drift(2.0, 128.0) + 512.0, 97u, 128u);
+                const float tall = 0.75 + (k_aurora_tallest - 0.75) * aurora_noise_round(along / 23.0 + float(k) * 11.0 + way * s.time * aurora_drift(2.0, 128.0) + 512.0, 97u, 128u);
                 const float off_belt = (line_at - belt_at) / belt_wide;
                 // Brightenings 70 km long run along it at 3.7 km a second (one passes in some
                 // twenty seconds), the whole curtain swells and sinks over two and a half minutes,
@@ -2971,15 +2975,19 @@ void falling_kind(Sky s, inout Falling f, float3 behind, float3 dir, float dista
 // same dust: it takes what is behind it towards the dust's own colour there, and is a little
 // lighter or darker than the murk about it, so it shows against the dust itself too. None under
 // a roof. (Nothing is kept from frame to frame: it is all a function of the place and the time.)
+// (Rows of streamers a metre of height, by shell: with the finer ones' 2.5 times, 81920 m is whole cells of the noise.)
+static const float k_veil_rows[4] = {0.7, 0.5, 0.4, 0.3};
 float3 sand_veils(Sky s, float3 color, float3 dir, float distance) {
     const float wind = length(s.wind);
-    if (s.dust_blown <= 0.0 || wind <= 0.1 || s.fog_density <= 0.0) {
+    // (Bit 3: sand in the air is drawn. Not in a mirror's view, which the frame's veils are over already.)
+    if ((s.weather_flags & 8u) == 0u || s.dust_blown <= 0.0 || wind <= 0.1 || s.fog_density <= 0.0) {
         return color;
     }
     const float2 along = s.wind / wind;
     const float flat = max(length(dir.xz), 0.3);
     const float3 dust = fog_color(s, dir, 1.0);
-    const float height = fmod(s.cam_alt, 4096.0);
+    // (81920 m: a whole number of the noise's 4096 cells at every shell's scales, so no jump as it wraps.)
+    const float height = fmod(s.cam_alt, 81920.0);
     // (Their slide capped as the ground's streaks': past it they strobed.)
     const float slide = min(wind, 30.0) * 0.7 * k_drift_cycle;
     [unroll] for (int k = 3; k >= 0; --k) {
@@ -2996,7 +3004,8 @@ float3 sand_veils(Sky s, float3 color, float3 dir, float distance) {
         const float2 q = s.drift_place + float2(dot(p.xz, along), dot(p.xz, float2(-along.y, along.x)));
         // (Farther shells' streamers larger: each some tens of pixels deep, none a shimmer of specks.)
         const float size = 1.0 + 0.5 * float(k);
-        const float rows = (height + p.y) * 0.7 / size;
+        const float rows = frac((height + p.y) * k_veil_rows[k] / 4096.0) * 4096.0;
+        const float fine_rows = frac((height + p.y) * k_veil_rows[k] * 2.5 / 4096.0) * 4096.0;
         float veil = 0.0;
         [unroll] for (int layer = 0; layer < 2; ++layer) {
             const float phase = frac(s.time / k_drift_cycle + 0.5 * float(layer));
@@ -3004,13 +3013,15 @@ float3 sand_veils(Sky s, float3 color, float3 dir, float distance) {
             const float x = q.x - slide * phase;
             const uint seed = 131u + uint(layer) + 4u * uint(k);
             const float n = weather_noise(float2(x * 0.1, rows + q.y * 0.3), 1.0, seed) * 0.65 +
-                            weather_noise(float2(x * 0.3, rows * 2.6 + q.y * 0.8), 1.0, seed + 2u) * 0.35;
+                            weather_noise(float2(x * 0.3, fine_rows + q.y * 0.8), 1.0, seed + 2u) * 0.35;
             veil += weight * smoothstep(0.36, 0.72, n);
         }
         // (As much as the fog before the shell lets through: far shells are in the murk already.)
         // (And coming in over the two thirds of its distance behind it: where a shell cut the
         // ground its edge was a ring drawn round the camera, a PC look.)
-        const float seen = saturate(veil) * s.dust_blown * open * fog_plain(s, dir, t) * saturate((distance - t) / (0.66 * t));
+        // (And as much as there is of the dust at the shell's height: over the storm, in clear air, none.)
+        const float there = exp(-clamp(s.fog_falloff * max(s.cam_alt - s.fog_floor + p.y, 0.0), 0.0, 80.0));
+        const float seen = saturate(veil) * s.dust_blown * open * there * fog_plain(s, dir, t) * saturate((distance - t) / (0.66 * t));
         const float3 lit = dust * (0.82 + 0.36 * weather_unit(uint3(uint(k), 7u, 0x5A4Du)));
         color = lerp(color, lit, seen * (0.34 + 0.08 * float(k)));
     }

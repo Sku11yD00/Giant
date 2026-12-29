@@ -2152,7 +2152,7 @@ Sky of_view(Sky s) {
     s.flags &= ~1u;
     s.atmosphere &= ~2u;
     s.fog_light_far = 0.0;
-    s.weather_flags &= ~1u;
+    s.weather_flags &= ~9u;
     s.bolt_light = 0.0;
     return s;
 }

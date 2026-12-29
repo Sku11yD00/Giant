@@ -228,7 +228,7 @@ void cs_sky_aerial(uint3 id : SV_DispatchThreadID) {
 // table over the upper half; under the clouds, as they cover the sky, their
 // deck (grey, even: the clear sky's light and half the sunlight the clouds
 // take out); below, the ground lit by the sun and that sky. In the dusk
-// (the sun 3 to 6 degrees under the horizon) it goes over to the flat
+// (the sun 7 to 10 degrees under the horizon) it goes over to the flat
 // sky_light and ground_light (the night's, from the moon and stars: with
 // the moon as the light, s.moon, they are all of it). Projected onto 9
 // spherical harmonics, convolved with the cosine and over pi (so a
