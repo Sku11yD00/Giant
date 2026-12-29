@@ -412,6 +412,44 @@ Json moving_water_json(const EditorState& state) {
 }
 
 
+void follow_destruction(EditorState& state) {
+    const world::Destruction& d = state.scene.destruction;
+    if (state.break_effects != nullptr) {
+        BreakEffects::Settings& s = state.break_effects->settings;
+        s.dust = d.dust;
+        s.chips = d.chips;
+        s.sound = d.sound;
+        s.shake = d.shake;
+    }
+    if (state.smoke != nullptr) state.smoke->settings.amount = d.smoke;
+    if (state.fire != nullptr) {
+        state.fire->settings.on = d.fire;
+        state.fire->settings.spread = d.fire_spread;
+    }
+    if (state.physics != nullptr) {
+        DamageMarks& marks = state.physics->marks();
+        if (marks.settings.on != d.marks || marks.settings.most != d.most_marks) marks.set_settings({d.marks, d.most_marks});
+    }
+}
+
+namespace {
+
+// The scene's amounts changed, one undo step (nothing if they are as they were).
+void change_destruction(EditorState& state, CommandContext& context, const world::Destruction& after) {
+    const world::Destruction before = state.scene.destruction;
+    if (!(after == before)) {
+        const auto put = [&state](const world::Destruction& d) {
+            state.scene.destruction = d;
+            follow_destruction(state);
+        };
+        state.scene.destruction = after;
+        context.record(scene_change(state, [put, before] { put(before); }, [put, after] { put(after); }));
+    }
+    follow_destruction(state);
+}
+
+} // namespace
+
 void register_physics_commands(ai::CommandRegistry& registry, EditorState& state) {
     add(registry,
         {"simulate",
@@ -912,7 +950,7 @@ void register_physics_commands(ai::CommandRegistry& registry, EditorState& state
          "`surface`): cracks round a chipped hollow in concrete, stone, brick and plaster, a dent in metal, a web of "
          "cracks in glass, a gouge along the grain in wood; none on flesh, dirt or foliage. `on` (default true; false "
          "takes them all away), `most` kept at once (default 2048, times what the destruction level says; the oldest make way), `clear` true: takes those "
-         "there are away. They go when simulating stops. View state, not saved or undoable. Returns get_physics's `marks`.",
+         "there are away. They go when simulating stops. `on` and `most` are the world's: saved with it, undoable. Returns get_physics's `marks`.",
          Json{{"type", "object"},
               {"additionalProperties", false},
               {"properties",
@@ -920,14 +958,13 @@ void register_physics_commands(ai::CommandRegistry& registry, EditorState& state
                 {"most", {{"type", "integer"}, {"minimum", 0}, {"maximum", DamageMarks::k_most_marks}}},
                 {"clear", {{"type", "boolean"}}}}}},
          false,
-         [&state](const Json& args, CommandContext&) {
+         [&state](const Json& args, CommandContext& context) {
              if (state.physics == nullptr) return no_physics();
-             DamageMarks& marks = state.physics->marks();
-             DamageMarks::Settings s = marks.settings;
-             s.on = args.value("on", s.on);
-             s.most = args.value("most", s.most);
-             if (args.value("clear", false)) marks.clear();
-             marks.set_settings(s);
+             world::Destruction d = state.scene.destruction;
+             d.marks = args.value("on", d.marks);
+             d.most_marks = args.value("most", d.most_marks);
+             if (args.value("clear", false)) state.physics->marks().clear();
+             change_destruction(state, context, d);
              return CommandResult::success(marks_json(*state.physics));
          }});
 
@@ -983,7 +1020,8 @@ void register_physics_commands(ai::CommandRegistry& registry, EditorState& state
          "(\"brick/torn\", \"brick/gave\", \"brick/landed\"), each a sound's name (load_sound); \"\" puts the made one "
          "back. One building's own amount: set_kit_breakable's `break_effects`. The looks are particle looks "
          "(break_dust, brick_dust, plaster_dust, debris_chips, brick_chips, plaster_chips, splinters, glass_shards): "
-         "set_particle_look of that name changes them. With no arguments: as it is. View state, not saved or undoable. "
+         "set_particle_look of that name changes them. With no arguments: as it is. The four amounts are the world's (saved with "
+         "it, undoable; a script's change too, as set_weather's), `sounds` this run's. "
          "Returns the settings and `told`, `drawn`, `heard` and `shakes` (events so far).",
          Json{{"type", "object"},
               {"additionalProperties", false},
@@ -994,13 +1032,14 @@ void register_physics_commands(ai::CommandRegistry& registry, EditorState& state
                 {"shake", {{"type", "number"}, {"minimum", 0}, {"maximum", BreakEffects::k_most}}},
                 {"sounds", {{"type", "object"}, {"additionalProperties", {{"type", "string"}, {"maxLength", world::k_max_name_bytes}}}}}}}},
          false,
-         [&state](const Json& args, CommandContext&) {
+         [&state](const Json& args, CommandContext& context) {
              if (state.break_effects == nullptr) return CommandResult::failure("breaking has no effects here");
+             world::Destruction d = state.scene.destruction;
+             d.dust = args.value("dust", d.dust);
+             d.chips = args.value("chips", d.chips);
+             d.sound = args.value("sound", d.sound);
+             d.shake = args.value("shake", d.shake);
              BreakEffects::Settings s = state.break_effects->settings;
-             s.dust = args.value("dust", s.dust);
-             s.chips = args.value("chips", s.chips);
-             s.sound = args.value("sound", s.sound);
-             s.shake = args.value("shake", s.shake);
              if (const auto it = args.find("sounds"); it != args.end()) {
                  for (const auto& [of, name] : it->items()) {
                      const usize slash = of.find('/');
@@ -1021,11 +1060,12 @@ void register_physics_commands(ai::CommandRegistry& registry, EditorState& state
                  }
                  if (s.sounds.size() > BreakEffects::k_most_sounds) return CommandResult::failure("sounds: at most 64");
              }
-             state.break_effects->settings = s;
+             state.break_effects->settings.sounds = s.sounds;
+             change_destruction(state, context, d);
              const BreakEffects::Counts& c = state.break_effects->counts();
              Json sounds = Json::object();
              for (const auto& [of, name] : s.sounds) sounds[of] = name;
-             return CommandResult::success({{"dust", s.dust}, {"chips", s.chips}, {"sound", s.sound}, {"shake", s.shake},
+             return CommandResult::success({{"dust", d.dust}, {"chips", d.chips}, {"sound", d.sound}, {"shake", d.shake},
                                             {"sounds", std::move(sounds)}, {"told", c.told}, {"drawn", c.drawn}, {"heard", c.heard},
                                             {"shakes", c.shakes}});
          }});
@@ -1085,14 +1125,16 @@ void register_physics_commands(ai::CommandRegistry& registry, EditorState& state
         {"set_smoke",
          "How much smoke and dust explosions and collapses leave by themselves: `share`, times that (default 1, 0 none, 4 at "
          "most). `clear`: true takes away what is in the air. One building's dust: set_kit_breakable's `break_effects`. The "
-         "looks are particle looks (room_smoke, room_dust). View state, not saved or undoable. Returns `share`.",
+         "looks are particle looks (room_smoke, room_dust). `share` is the world's: saved with it, undoable. Returns `share`.",
          Json{{"type", "object"},
               {"additionalProperties", false},
               {"properties", {{"share", {{"type", "number"}, {"minimum", 0}, {"maximum", SmokeState::k_most}}}, {"clear", {{"type", "boolean"}}}}}},
          false,
-         [&state](const Json& args, CommandContext&) {
+         [&state](const Json& args, CommandContext& context) {
              if (state.smoke == nullptr) return no_physics();
-             state.smoke->settings.amount = args.value("share", state.smoke->settings.amount);
+             world::Destruction d = state.scene.destruction;
+             d.smoke = args.value("share", d.smoke);
+             change_destruction(state, context, d);
              if (args.value("clear", false)) state.smoke->clear();
              return CommandResult::success({{"share", state.smoke->settings.amount}});
          }});
@@ -1100,7 +1142,7 @@ void register_physics_commands(ai::CommandRegistry& registry, EditorState& state
     add(registry,
         {"ignite",
          "While simulating, sets alight what burns (made of wood or foliage; plasterboard hardly): an `entity` (a kit's `piece`), or all "
-         "within `radius` metres of `position`. Fire spreads by itself to what touches it, up soonest and down the wind outside, and "
+         "within `radius` metres of `position`, or (`reach`) of where the camera looks. Fire spreads by itself to what touches it, up soonest and down the wind outside, and "
          "across small gaps; it smokes (the smoke fills the house), blackens, and a breakable kit's piece burnt through crumbles, so "
          "a wooden house comes down. Scattered trees and plants do not burn yet. Explosions set fires by themselves. Rain puts out what the sky is over. Returns `lit`: how many.",
          Json{{"type", "object"},
@@ -1109,17 +1151,32 @@ void register_physics_commands(ai::CommandRegistry& registry, EditorState& state
                {{"entity", {{"type", "integer"}, {"minimum", 1}}},
                 {"piece", {{"type", "integer"}, {"minimum", 0}, {"description", "Of a kit's placement, with `entity`."}}},
                 {"position", triple(1e8, "World metres.")},
+                {"reach", {{"type", "number"}, {"exclusiveMinimum", 0}, {"maximum", 1000}, {"description", "Metres: in place of entity and position, the first thing the camera looks at within it."}}},
                 {"radius", {{"type", "number"}, {"exclusiveMinimum", 0}, {"maximum", 1000}, {"description", "Metres. Default 0.5."}}}}}},
          false,
          [&state](const Json& args, CommandContext&) {
              if (state.physics == nullptr || state.fire == nullptr) return no_physics();
-             if (args.contains("entity") == args.contains("position")) return CommandResult::failure("one of entity or position is needed");
+             if (static_cast<int>(args.contains("entity")) + static_cast<int>(args.contains("position")) + static_cast<int>(args.contains("reach")) != 1) {
+                 return CommandResult::failure("one of entity, position or reach is needed");
+             }
              if (!state.physics->simulating()) return CommandResult::failure("not simulating (simulate on first)");
              state.physics->flush(state.scene);
-             if (args.contains("position")) {
-                 const Json& p = args["position"];
+             if (!args.contains("entity")) {
+                 DVec3 at;
+                 if (args.contains("position")) {
+                     const Json& p = args["position"];
+                     at = {p[0].get<double>(), p[1].get<double>(), p[2].get<double>()};
+                 } else {
+                     DVec3 origin;
+                     Vec3 direction;
+                     if (!aimed(state, args, origin, direction)) return CommandResult::failure("direction is zero");
+                     const PhysicsState::Aim met = state.physics->aim(origin, direction, args["reach"].get<float>(),
+                                                                      state.play != nullptr && state.play->playing() ? state.play->player_body() : sim::k_no_body);
+                     if (!met.hit) return CommandResult::failure("nothing within reach to set alight");
+                     at = met.point;
+                 }
                  // (Heat enough for all of it but the very edge.)
-                 const usize lit = state.fire->heat(state, {p[0].get<double>(), p[1].get<double>(), p[2].get<double>()}, args.value("radius", 0.5f), 1000.0f);
+                 const usize lit = state.fire->heat(state, at, args.value("radius", 0.5f), 1000.0f);
                  if (lit == 0) return CommandResult::failure(state.fire->full(state) ? "as much burns as may at once (set_destruction_quality)" : "nothing there takes light");
                  return CommandResult::success({{"lit", lit}});
              }
@@ -1151,17 +1208,19 @@ void register_physics_commands(ai::CommandRegistry& registry, EditorState& state
         {"set_fire",
          "How fire goes: `on` (default true; false: explosions set none), `spread` (times how fast it goes from one thing to the "
          "next, default 1, 0 not at all, 10 at most). One building's own: set_kit_breakable's `burns`. With no arguments: as it "
-         "is. View state, not saved or undoable. Returns both and `burning`, `burnt` (burnt out, this run) and `burning_at`: up to 32 of "
+         "is. The world's: saved with it, undoable. Returns both and `burning`, `burnt` (burnt out, this run) and `burning_at`: up to 32 of "
          "what burns (`entity`, `piece`, `position`, `left`: seconds).",
          Json{{"type", "object"},
               {"additionalProperties", false},
               {"properties", {{"on", {{"type", "boolean"}}}, {"spread", {{"type", "number"}, {"minimum", 0}, {"maximum", FireState::k_most}}}}}},
          false,
-         [&state](const Json& args, CommandContext&) {
+         [&state](const Json& args, CommandContext& context) {
              if (state.fire == nullptr) return no_physics();
              FireState& f = *state.fire;
-             f.settings.on = args.value("on", f.settings.on);
-             f.settings.spread = args.value("spread", f.settings.spread);
+             world::Destruction d = state.scene.destruction;
+             d.fire = args.value("on", d.fire);
+             d.fire_spread = args.value("spread", d.fire_spread);
+             change_destruction(state, context, d);
              Json at = Json::array();
              for (const FireState::Spot& s : f.spots()) {
                  if (!s.lit) continue;

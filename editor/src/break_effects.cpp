@@ -101,6 +101,8 @@ void BreakEffects::update(EditorState& state, double seconds) {
         it->second.left -= seconds;
         it = it->second.left > 0.0 ? std::next(it) : m_quiet.erase(it);
     }
+    const float left = static_cast<float>(std::exp(-seconds / 2.5)); // (about as long as a puff is thick)
+    std::erase_if(m_haze, [left](auto& cell) { return (cell.second *= left) < 0.5f; });
     if (events.empty()) return;
     m_told.clear();
     std::unordered_map<world::EntityId, float> scales;
@@ -128,6 +130,14 @@ void BreakEffects::update(EditorState& state, double seconds) {
     shake(state);
 }
 
+float BreakEffects::thinned(const DVec3& at, float puffs) {
+    const auto cell = [](double v) { return static_cast<u64>(static_cast<i64>(std::floor(std::clamp(v / k_haze, -1.0e6, 1.0e6))) + 0x100000) & 0x1fffffu; };
+    float& there = m_haze[cell(at.x) | cell(at.y) << 21 | cell(at.z) << 42];
+    const float given = puffs / (1.0f + there / k_haze_much);
+    there += given;
+    return given;
+}
+
 void BreakEffects::draw(EditorState& state, const sim::BreakEvent& e, float scale, double distance) {
     const BreakLook& look = break_look(e.surface);
     const float much = amount(e);
@@ -145,11 +155,11 @@ void BreakEffects::draw(EditorState& state, const sim::BreakEvent& e, float scal
     const float blow = landed ? std::clamp(std::cbrt(e.impulse / 2000.0f), 0.4f, 4.0f) : 1.0f;
     bool drawn = false;
     if (look.dust != nullptr && settings.dust > 0.0f && distance < k_dust_reach) {
-        b.count = static_cast<u32>(std::lround(std::clamp(look.dust_a_metre * settings.dust * rate, 0.0f, 48.0f)));
+        b.count = static_cast<u32>(std::lround(thinned(e.at, std::clamp(look.dust_a_metre * settings.dust * rate, 0.0f, 48.0f))));
         b.cone_degrees = landed ? 85.0f : 70.0f;
         b.speed_min = 0.3f * blow;
         b.speed_max = (e.kind == sim::BreakKind::gave ? 0.8f : 2.4f) * blow;
-        b.size_scale = std::clamp(0.35f + 0.5f * std::sqrt(much), 0.35f, 3.5f);
+        b.size_scale = std::clamp((0.35f + 0.5f * std::sqrt(much)) * (0.7f + 0.6f * static_cast<float>(seed % 997u) / 996.0f), 0.3f, 3.2f);
         for (const float side : {1.0f, -1.0f}) {
             if (side < 0.0f && (landed || e.kind == sim::BreakKind::gave)) break;
             render::ParticleBurst half = b;

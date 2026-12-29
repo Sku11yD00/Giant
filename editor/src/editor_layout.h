@@ -42,11 +42,13 @@ struct PanelSpec {
 };
 
 // Something the Add menu places in front of the camera: create_entity's
-// arguments (position left out), in a group of the menu.
+// arguments (position left out), or another command's, in a group of the menu.
 struct Placeable {
     std::string name;  // "Cube", "Lantern"
     std::string group; // "Shapes", "Lights"
     ai::Json args;
+    // Another command that takes a `position` and returns the `id` of what it made ("": create_entity).
+    std::string command = {};
 };
 
 // A layout: the panels it shows. Picking one opens those, closes the rest

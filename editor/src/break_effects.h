@@ -19,6 +19,7 @@
 #include <map>
 #include <span>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace giant::editor {
@@ -52,7 +53,7 @@ public:
         std::map<std::string, std::string> sounds;
         bool operator==(const Settings&) const = default;
     };
-    static constexpr float k_most = 4.0f;
+    static constexpr float k_most = world::k_max_destruction_times;
     static constexpr usize k_most_sounds = 64;    // Settings::sounds
     static constexpr usize k_seen_a_frame = 48;   // events drawn (times DestructionAmounts::effects): the most seen first
     static constexpr usize k_heard_a_frame = 3;   // and heard
@@ -71,6 +72,12 @@ public:
     // events wait).
     void update(EditorState& state, double seconds);
 
+    // Of so many puffs of dust, how many are thrown there: the more hangs there already, the fewer, so a
+    // building coming down is seen through its dust. Counted as hanging there from now.
+    static constexpr double k_haze = 6.0;
+    static constexpr float k_haze_much = 60.0f; // puffs: with so many there, half
+    float thinned(const DVec3& at, float puffs);
+
     Settings settings;
     const Counts& counts() const { return m_counts; }
 
@@ -86,6 +93,8 @@ private:
         float score = 0.0f;
     };
     std::vector<Told> m_told; // scratch
+    // The dust thrown lately by place (cells of k_haze m).
+    std::unordered_map<u64, float> m_haze;
     // Each kind of sound not begun again at once (a fall is hundreds): seconds left, how loud the last.
     struct Quiet {
         double left = 0.0;

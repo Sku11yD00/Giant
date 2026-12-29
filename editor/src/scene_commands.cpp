@@ -56,6 +56,14 @@ constexpr usize k_max_placing = 256;       // place_asset: things waiting for th
 constexpr u32 k_placed_a_frame = 16;       // ... and put in the scene in one frame
 constexpr float k_placed_tree_sway = 0.1f; // a tree placed by place_asset, in the wind
 
+// make_breakable's undo step, which the runs joining it (a scene done a few files a frame) add to.
+struct MakeBreakableStep {
+    u64 group = 0;
+    std::vector<world::Kit> kits_before, kits_after;
+    std::vector<std::tuple<EntityId, world::Shape, std::string>> before; // shape and kit
+    std::vector<std::pair<EntityId, std::string>> after;                 // its kit
+};
+
 // set_entity's newest undo step: its merge group and the entity it redoes to.
 struct SetEntityStep {
     u64 group = 0;
@@ -89,6 +97,40 @@ Json decal_json(const world::DecalSettings& d) {
     if (!d.height_map.empty()) j["height_map"] = d.height_map;
     if (d.shape == world::DecalShape::image) j["height_surface"] = d.height_surface;
     return j;
+}
+
+// A character's own shapes and jiggle (world::EntityCharacter), as set_entity takes them. (Built a
+// level at a time: MSVC runs out of memory on deep nested lists, C1060.)
+Json character_schema() {
+    const auto own = [](double lo, double hi, const char* description) {
+        Json j = Json::object();
+        j["type"] = std::vector<std::string>{"number", "null"};
+        j["minimum"] = lo;
+        j["maximum"] = hi;
+        j["description"] = description;
+        return j;
+    };
+    Json shapes = Json::object();
+    shapes["type"] = "object";
+    shapes["maxProperties"] = world::k_max_entity_shapes;
+    shapes["additionalProperties"] = own(-world::k_max_shape_weight, world::k_max_shape_weight, "Usually 0 to 1; null: its clips' again.");
+    shapes["description"] = "Weights its morph targets (blend shapes: list_animations names them) keep, by name, over what its "
+                            "clips give: a rounder face, fuller hips. set_morphs and a line being said go over them. Those left "
+                            "out stay.";
+    Json on = Json::object();
+    on["type"] = std::vector<std::string>{"boolean", "null"};
+    on["description"] = "Its soft parts jiggle; null: as set_jiggle.";
+    Json out = Json::object();
+    out["type"] = "object";
+    out["additionalProperties"] = false;
+    out["description"] = "A skinned mesh's own shapes and jiggle, saved with the scene. Null puts one back to the editor's.";
+    out["properties"]["shapes"] = std::move(shapes);
+    out["properties"]["clear_shapes"] = Json{{"type", "boolean"}, {"description", "Lets every shape go first."}};
+    out["properties"]["jiggle"] = std::move(on);
+    out["properties"]["jiggle_hz"] = own(0.5, 8, "Swings a second, a person-sized one's; null: as set_jiggle.");
+    out["properties"]["jiggle_damping"] = own(0.05, 1, "1 does not bounce; null: as set_jiggle.");
+    out["properties"]["jiggle_amount"] = own(0, 3, "Times how far they stray; null: as set_jiggle.");
+    return out;
 }
 
 // The look an entity gives a part of its mesh (world::PartLook), as `parts` takes it.
@@ -165,6 +207,14 @@ Json entity_json(const Entity& e) {
     if (!(e.animation == world::EntityAnimation{})) {
         j["animation"] = {{"clip", e.animation.clip}, {"speed", e.animation.speed}, {"loop", e.animation.loop}}; // set_animation
         if (!e.animation.matched.empty()) j["animation"]["matched"] = e.animation.matched;
+    }
+    if (!(e.character == world::EntityCharacter{})) {
+        Json& c = j["character"] = Json::object();
+        for (const world::ShapeWeight& s : e.character.shapes) c["shapes"][s.name] = s.weight;
+        if (e.character.jiggle) c["jiggle"] = *e.character.jiggle;
+        if (e.character.jiggle_hz) c["jiggle_hz"] = *e.character.jiggle_hz;
+        if (e.character.jiggle_damping) c["jiggle_damping"] = *e.character.jiggle_damping;
+        if (e.character.jiggle_amount) c["jiggle_amount"] = *e.character.jiggle_amount;
     }
     if (e.person != 0) j["person"] = e.person; // it stands for this person (get_people): made by the editor, never saved
     const world::DecalSettings none;
@@ -519,7 +569,8 @@ Json entity_properties() {
                           "share of the screen costs to draw again. In the image: meshes with their materials, "
                           "the sun, lamps and their shadows, bounce light, the sky and fog; not hair strands, "
                           "particles, water, decals, terrain layers' textures, clouds, or another mirror. Kept "
-                          "while off."}}},
+                          "while off. On by itself when a file is made an entity that is one flat pane of polished metal "
+                          "its material's name says is a mirror (M_Mirror), unless `mirror` is given."}}},
         {"hair",
          {{"type", "object"},
           {"additionalProperties", false},
@@ -697,6 +748,7 @@ Json entity_properties() {
            "the entity's look for the part off again (back to the file's). Every part sways and flutters "
            "as the entity does. Needs shape mesh with its file imported; kept when the mesh changes "
            "(names the new file lacks do nothing)."}}},
+        {"character", character_schema()},
         {"visible", {{"type", "boolean"}}},
         {"body",
          {{"enum", {"fixed", "dynamic", "none"}},
@@ -707,6 +759,55 @@ Json entity_properties() {
         {"mass", number(0, world::k_max_body_mass,
                         "Kilograms, for a dynamic body. Default 0: from its size, as water.")},
     };
+}
+
+// The `character` argument: its own shapes and jiggle. Returns what is wrong (and may have
+// changed `e` partly), or "".
+std::string apply_character(const Json& given, Entity& e, EditorState& state) {
+    world::EntityCharacter& c = e.character;
+    if (given.value("clear_shapes", false)) c.shapes.clear();
+    if (const auto shapes = given.find("shapes"); shapes != given.end()) {
+        const MeshLibrary::Mesh* file =
+            e.shape == world::Shape::mesh && state.meshes != nullptr ? state.meshes->find_normalized(e.mesh) : nullptr;
+        for (const auto& [name, weight] : shapes->items()) {
+            const auto at = std::lower_bound(c.shapes.begin(), c.shapes.end(), name,
+                                             [](const world::ShapeWeight& s, const std::string& n) { return s.name < n; });
+            const bool had = at != c.shapes.end() && at->name == name;
+            if (weight.is_null()) {
+                if (had) c.shapes.erase(at);
+                continue;
+            }
+            if (file == nullptr || file->skinned == nullptr) return "character.shapes: only a skinned mesh, imported, has shapes";
+            if (name.empty() || name.size() > world::k_max_name_bytes) return "character.shapes: a shape's name is 1 to " + std::to_string(world::k_max_name_bytes) + " bytes";
+            if (name.starts_with(geometry::k_soft_morph_prefix) || name.starts_with(geometry::k_swell_morph_prefix)) {
+                return "character.shapes: \"" + name + "\" is moved by jiggle and growth pulses, not set";
+            }
+            const auto& targets = file->skinned->clusters().morphs;
+            if (std::none_of(targets.begin(), targets.end(), [&name](const auto& t) { return t.name == name; })) {
+                return "character.shapes: " + e.mesh + " has no shape (morph target) named \"" + name + "\"; list_animations names them";
+            }
+            const float w = weight.get<float>();
+            if (had) {
+                at->weight = w;
+            } else {
+                if (c.shapes.size() >= world::k_max_entity_shapes) {
+                    return "character.shapes: at most " + std::to_string(world::k_max_entity_shapes) + " an entity";
+                }
+                c.shapes.insert(at, {name, w});
+            }
+        }
+    }
+    const auto own = [&given](const char* key, auto& to) {
+        const auto v = given.find(key);
+        if (v == given.end()) return;
+        if (v->is_null()) to.reset();
+        else to = v->get<typename std::remove_reference_t<decltype(to)>::value_type>();
+    };
+    own("jiggle", c.jiggle);
+    own("jiggle_hz", c.jiggle_hz);
+    own("jiggle_damping", c.jiggle_damping);
+    own("jiggle_amount", c.jiggle_amount);
+    return {};
 }
 
 // The `parts` argument: looks for the parts of the entity's mesh, by name.
@@ -764,6 +865,17 @@ std::string apply_parts(const Json& parts, Entity& e, EditorState& state) {
             if (std::string bad = apply_maps(given["maps"], look.maps); !bad.empty()) return "parts." + name + "." + bad;
         }
         if (std::string bad = apply_skin_and_eye(given, look); !bad.empty()) return "parts." + name + "." + bad;
+        // (The look it has without one of its own, as when put back by hand: none is kept, so it follows the
+        // file and the entity. A clear shell keeps one: having it is what draws it.)
+        if (!file->parts[index].hidden) {
+            world::Material plain;
+            if (file->parts[index].material) plain = *file->parts[index].material;
+            file->parts[index].surface_on(e.material, plain);
+            if (look == plain) {
+                if (had != e.parts.end()) e.parts.erase(had);
+                continue;
+            }
+        }
         if (had != e.parts.end()) {
             had->material = std::move(look);
         } else {
@@ -1067,6 +1179,9 @@ std::string apply_fields(const Json& args, Entity& e, EditorState& state) {
             if (std::string why = tie_rope(p[key], e, start, state); !why.empty()) return "rope " + std::string(key) + ": " + why;
         }
     }
+    if (args.contains("character")) {
+        if (std::string bad = apply_character(args["character"], e, state); !bad.empty()) return bad;
+    }
     if (args.contains("parts")) {
         if (std::string bad = apply_parts(args["parts"], e, state); !bad.empty()) return bad;
     }
@@ -1102,11 +1217,63 @@ double standing_lift(const Entity& e, const EditorState& state) {
     return -static_cast<double>(lowest);
 }
 
+// The mirror a placed mesh or breakable kit is by its look: one flat pane of polished metal whose material's
+// name in its file says it is a mirror. None: it is not, or it faces neither its own z nor up.
+std::optional<world::Mirror> mirror_of(const Entity& e, const EditorState& state) {
+    if (state.meshes == nullptr) return std::nullopt;
+    const world::Material* look = nullptr;
+    const std::string* file = nullptr;
+    Vec3 scale{1.0f, 1.0f, 1.0f}, moved{};
+    if (e.shape == world::Shape::mesh) {
+        look = &e.material;
+        file = &e.mesh;
+    } else if (e.shape == world::Shape::kit) {
+        const world::Kit* kit = state.scene.find_kit(e.kit);
+        if (kit == nullptr || !kit->breakable) return std::nullopt;
+        const auto uncut = std::find_if(kit->pieces.begin(), kit->pieces.end(), [](const world::KitPiece& p) { return p.whole; });
+        if (uncut == kit->pieces.end() || uncut->shape != world::Shape::mesh || !(uncut->transform.rotation == Quat{})) return std::nullopt;
+        look = &uncut->material;
+        file = &uncut->mesh;
+        scale = uncut->transform.scale;
+        moved = {static_cast<float>(uncut->transform.position.x), static_cast<float>(uncut->transform.position.y),
+                 static_cast<float>(uncut->transform.position.z)};
+    }
+    if (look == nullptr || look->glass || look->metallic < 0.9f || look->roughness > 0.08f ||
+        !look->maps.roughness.empty() || !look->maps.roughness_metal.empty()) {
+        return std::nullopt;
+    }
+    const MeshLibrary::Mesh* m = state.meshes->find_normalized(*file);
+    if (m == nullptr || !m->named_mirror || !m->parts.empty() || !(m->box_min.x <= m->box_max.x)) return std::nullopt;
+    const auto times = [&](const Vec3& v) { return Vec3{v.x * scale.x + moved.x, v.y * scale.y + moved.y, v.z * scale.z + moved.z}; };
+    const Vec3 from = times(m->box_min), to = times(m->box_max); // (a mirrored one: the ends change over)
+    const Vec3 lo{std::min(from.x, to.x), std::min(from.y, to.y), std::min(from.z, to.z)}, hi{std::max(from.x, to.x), std::max(from.y, to.y), std::max(from.z, to.z)};
+    const Vec3 size = hi - lo, middle = (lo + hi) * 0.5f;
+    const auto thin = [](float t, float a, float b) { return t <= 0.12f * std::min(a, b) && std::min(a, b) >= 0.01f && std::max(a, b) <= 1000.0f; };
+    world::Mirror out;
+    out.on = true;
+    out.width = size.x;
+    if (thin(size.z, size.x, size.y)) {
+        out.height = size.y;
+        out.offset = {middle.x, middle.y, hi.z};
+    } else if (thin(size.y, size.x, size.z)) {
+        out.facing = world::MirrorFacing::up;
+        out.height = size.z;
+        out.offset = {middle.x, hi.y, middle.z};
+    } else {
+        return std::nullopt;
+    }
+    const float far_off = std::max({std::fabs(out.offset.x), std::fabs(out.offset.y), std::fabs(out.offset.z)});
+    return far_off <= 100.0f ? std::optional(out) : std::nullopt;
+}
+
 // An entity from create arguments, or what is wrong with them.
 std::string new_entity(const Json& args, EditorState& state, Entity& out) {
     out = Entity{};
     if (std::string error = apply_fields(args, out, state); !error.empty()) {
         return error;
+    }
+    if (!args.contains("mirror")) {
+        if (const std::optional<world::Mirror> own = mirror_of(out, state)) out.mirror = *own;
     }
     if (out.name.empty()) {
         std::string base = world::to_string(out.shape);
@@ -1429,6 +1596,7 @@ void swap_scene(EditorState& state, world::Scene next, CommandContext& context,
         if (side.memo != nullptr) {
             world->restore(*side.memo, state.scene);
         }
+        follow_destruction(state);
     };
     auto before = std::make_shared<Side>();
     before->generation = state.scene_generation;
@@ -1699,7 +1867,7 @@ std::optional<MeshLibrary::CutAsk> cut_of(const world::Kit& kit) {
 // A mesh file cut as asked, as a kit's pieces: the file uncut first (drawn while nothing has come
 // loose), then each piece by its hulls and what it is made of (`surface` if given, else as its own
 // material's name says). None with why; what is off with it goes into `problems`.
-std::optional<std::vector<world::KitPiece>> cut_kit_pieces(MeshLibrary& meshes, const MeshLibrary::CutAsk& ask,
+std::optional<std::vector<world::KitPiece>> cut_kit_pieces(MeshLibrary& meshes, MeshLibrary::CutAsk ask,
                                                            std::optional<world::Surface> surface, bool fresh, Json& problems,
                                                            std::string& why, bool stretched_cube = false, bool looks_anew = false) {
     const std::string most = "more than a kit's " + std::to_string(world::k_max_kit_pieces) + " pieces";
@@ -1708,6 +1876,8 @@ std::optional<std::vector<world::KitPiece>> cut_kit_pieces(MeshLibrary& meshes, 
         why = std::to_string(ask.pieces) + " pieces with " + std::to_string(ask.under) + " under each could be " + most;
         return std::nullopt;
     }
+    // (What a person said it is made of is what its inside shows.)
+    if (surface && *surface != world::Surface::standard && !stretched_cube) ask.made_of = surface;
     const std::shared_ptr<const MeshLibrary::CutMade> made = meshes.cut(ask, fresh, why);
     if (made == nullptr) return std::nullopt;
     if (made->pieces.size() + 1 > world::k_max_kit_pieces) {
@@ -1815,8 +1985,10 @@ bool give_look(std::vector<world::KitPiece>& pieces, world::Material of, const w
     };
     of = bare(of);
     if (of == bare(look)) return false;
+    world::Material unmapped = of; // (a file with no uvs: its pieces name no maps)
+    unmapped.maps = {};
     for (world::KitPiece& p : pieces) {
-        if (!(bare(p.material) == of)) continue;
+        if (const world::Material own = bare(p.material); !(own == of) && !(own == unmapped)) continue;
         const world::Surface made_of = p.material.surface;
         p.material = look;
         p.material.surface = made_of;
@@ -1929,15 +2101,15 @@ std::vector<world::KitPiece> cube_blocks(const Entity& e, std::optional<world::S
 }
 
 // make_breakable (see its registration).
-CommandResult make_breakable(const Json& args, EditorState& state, CommandContext& context) {
-    if (args.contains("ids") == args.value("all", false)) return CommandResult::failure("give ids, or all: true");
+CommandResult make_breakable(const Json& args, EditorState& state, CommandContext& context, std::shared_ptr<MakeBreakableStep>& last) {
+    if (!args.contains("ids") && !args.value("all", false)) return CommandResult::failure("give ids, or all: true");
     if (state.play != nullptr && state.play->playing()) return CommandResult::failure("playing: things are cut while editing (play off first)");
     if (state.meshes == nullptr) return CommandResult::failure("meshes cannot be imported in this editor");
     std::optional<world::Surface> surface;
     if (args.contains("surface")) surface = world::surface_from_string(args["surface"].get<std::string>());
     const bool all = args.value("all", false);
     std::vector<EntityId> ids;
-    if (all) {
+    if (!args.contains("ids")) {
         const std::span<const Entity> own(state.scene.entities().data(), state.scene.authored());
         for (const Entity& e : own) ids.push_back(e.id);
     } else {
@@ -2132,6 +2304,7 @@ CommandResult make_breakable(const Json& args, EditorState& state, CommandContex
             ++tried;
             kinds.push_back({e, {}, {}, 0});
             make(*e, kinds[at]);
+            if (kinds[at].kit.empty()) --tried; // (what cannot be cut keeps nothing else waiting)
         }
         Kind& kind = kinds[at];
         if (kind.kit.empty()) {
@@ -2151,42 +2324,48 @@ CommandResult make_breakable(const Json& args, EditorState& state, CommandContex
     if (!made_breakable.empty()) result["breakable_now"] = made_breakable;
     if (places.empty() && made_breakable.empty()) return CommandResult::success(result);
     // (Their shape and kit alone change: what else they are, and are changed to since, stays.)
-    auto before = std::make_shared<std::vector<std::tuple<EntityId, world::Shape, std::string>>>();
-    for (const auto& [id, kit] : places) {
-        const Entity* e = state.scene.find(id);
-        before->push_back({id, e->shape, e->kit});
+    const bool joins = context.merging() && last != nullptr && last->group == context.merge_group();
+    if (!joins) {
+        last = std::make_shared<MakeBreakableStep>();
+        last->group = context.merge_group();
+        last->kits_before = state.scene.kits;
     }
-    auto kits_before = std::make_shared<std::vector<world::Kit>>(state.scene.kits);
-    auto kits_after = std::make_shared<std::vector<world::Kit>>(std::move(kits));
-    auto after = std::make_shared<std::vector<std::pair<EntityId, std::string>>>(std::move(places));
-    const auto apply = [&state, kits_after, after] {
-        state.scene.kits = *kits_after;
-        for (const auto& [id, kit] : *after) {
-            if (Entity* e = state.scene.modify(id)) {
-                e->shape = world::Shape::kit;
-                e->kit = kit;
-            }
+    const auto put = [&state](const std::pair<EntityId, std::string>& to) {
+        if (Entity* e = state.scene.modify(to.first)) {
+            e->shape = world::Shape::kit;
+            e->kit = to.second;
         }
     };
-    apply();
+    for (const auto& to : places) {
+        const Entity* e = state.scene.find(to.first);
+        last->before.push_back({to.first, e->shape, e->kit});
+        put(to);
+        last->after.push_back(to);
+    }
+    last->kits_after = std::move(kits);
+    state.scene.kits = last->kits_after;
+    if (joins) return CommandResult::success(result);
     context.record(scene_change(
         state,
-        [&state, kits_before, kits_after, before, after] {
-            state.scene.kits = *kits_before;
+        [&state, step = last] {
+            state.scene.kits = step->kits_before;
             // (Where the camera has gone from, a cell saved with them is not here to change: their kits stay.)
-            for (const auto& [id, kit] : *after) {
+            for (const auto& [id, kit] : step->after) {
                 if (state.scene.find(id) != nullptr || state.scene.find_kit(kit) != nullptr) continue;
-                const auto k = std::find_if(kits_after->begin(), kits_after->end(), [&name = kit](const world::Kit& one) { return one.name == name; });
-                if (k != kits_after->end()) state.scene.kits.push_back(*k);
+                const auto k = std::find_if(step->kits_after.begin(), step->kits_after.end(), [&name = kit](const world::Kit& one) { return one.name == name; });
+                if (k != step->kits_after.end()) state.scene.kits.push_back(*k);
             }
-            for (const auto& [id, shape, kit] : *before) {
+            for (const auto& [id, shape, kit] : step->before) {
                 if (Entity* e = state.scene.modify(id)) {
                     e->shape = shape;
                     e->kit = kit;
                 }
             }
         },
-        apply));
+        [&state, put, step = last] {
+            state.scene.kits = step->kits_after;
+            for (const auto& to : step->after) put(to);
+        }));
     return CommandResult::success(result);
 }
 
@@ -2872,22 +3051,33 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
              const std::string name = args["name"].get<std::string>();
              world::Kit* kit = state.scene.find_kit(name);
              if (kit == nullptr) return CommandResult::failure("no kit named \"" + name + "\"; list_kits shows them");
-             auto change = std::make_shared<KitChange>();
-             change->name = name;
-             change->before = *kit;
-             change->at = static_cast<usize>(kit - state.scene.kits.data());
-             kit->breakable = args["breakable"].get<bool>();
-             kit->strength = args.value("strength", kit->strength);
-             kit->hold = args.value("hold", kit->hold);
-             kit->break_effects = args.value("break_effects", kit->break_effects);
-             kit->bend = args.value("bend", kit->bend);
-             kit->burns = args.value("burns", kit->burns);
-             kit->joins = args.value("joins", kit->joins);
-             world::match_cuts(*kit);
-             change->after = *kit;
-             context.record(scene_change(
-                 state, [&state, change] { change->apply(state.scene, false); },
-                 [&state, change] { change->apply(state.scene, true); }));
+             // (Its settings alone, not its pieces: a drag in the editor sets them every frame.)
+             struct Settings {
+                 bool breakable = false;
+                 float strength = 0.0f, hold = 1.0f, break_effects = 1.0f, bend = 1.0f, burns = 1.0f;
+                 bool joins = true;
+                 bool operator==(const Settings&) const = default;
+             };
+             const Settings before{kit->breakable, kit->strength, kit->hold, kit->break_effects, kit->bend, kit->burns, kit->joins};
+             const Settings after{args["breakable"].get<bool>(), args.value("strength", before.strength), args.value("hold", before.hold),
+                                  args.value("break_effects", before.break_effects), args.value("bend", before.bend), args.value("burns", before.burns),
+                                  args.value("joins", before.joins)};
+             if (!(after == before)) {
+                 const auto put = [&state, name](const Settings& s) {
+                     world::Kit* to = state.scene.find_kit(name);
+                     if (to == nullptr) return;
+                     to->breakable = s.breakable;
+                     to->strength = s.strength;
+                     to->hold = s.hold;
+                     to->break_effects = s.break_effects;
+                     to->bend = s.bend;
+                     to->burns = s.burns;
+                     to->joins = s.joins;
+                     world::match_cuts(*to);
+                 };
+                 put(after);
+                 context.record(scene_change(state, [put, before] { put(before); }, [put, after] { put(after); }));
+             }
              return CommandResult::success({{"name", name}, {"breakable", kit->breakable},
                                             {"strength", kit->strength > 0.0f ? kit->strength : world::k_default_kit_strength},
                                             {"hold", kit->hold},
@@ -2906,7 +3096,7 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
          "A `mirror` is glass unless its material's surface says otherwise: it shows its image till it breaks, then its "
          "shards reflect by themselves. What touches breaks as one "
          "building (set_kit_breakable's `joins`). `ids`: these; `all`: true, everything in the scene that a building "
-         "is made of (that is loaded, in an open world). Left as they are, and counted by why: what moves (dynamic bodies, "
+         "is made of (that is loaded, in an open world), or with `ids` too, those of them that are. Left as they are, and counted by why: what moves (dynamic bodies, "
          "animated or skinned files, what swings or a cutscene moves), what does not collide, plants (what sways or is of "
          "foliage), flesh, what wears hair, and, with `all`, what is over 60 m and slabs over 20 m each way (the "
          "ground, cliffs). A placement of a kit given by id has its kit set breakable, for all its placements "
@@ -2929,7 +3119,9 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
                 {"cut_ways", {{"type", "integer"}, {"minimum", 1}, {"maximum", world::k_most_kit_cuts}}},
                 {"most_kits", {{"type", "integer"}, {"minimum", 1}, {"maximum", 1000}}}}}},
          false,
-         [&state](const Json& args, CommandContext& context) { return make_breakable(args, state, context); }});
+         [&state, step = std::make_shared<std::shared_ptr<MakeBreakableStep>>()](const Json& args, CommandContext& context) {
+             return make_breakable(args, state, context, *step);
+         }});
 }
 
 } // namespace
@@ -3551,7 +3743,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                      }
                      if (w.unsaved_settings(state.scene)) {
                          return CommandResult::failure(
-                             "the open world's lighting, kits, scatter, weather, clock, player start, key binds, characters' animation files, water, people, routes, sound emitters or reverb zones have unsaved changes: "
+                             "the open world's lighting, how much breaking makes, kits, scatter, weather, clock, player start, key binds, characters' animation files, water, people, routes, sound emitters or reverb zones have unsaved changes: "
                              "save_world first, or pass discard_unsaved: true");
                      }
                  } else if (w.is_open()) {

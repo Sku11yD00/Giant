@@ -72,6 +72,15 @@ bool is_split(const sim::ScenePhysics& bodies, world::EntityId entity, u32 piece
     return p != list.end() && p->piece == piece && p->split;
 }
 
+// Whether a piece has come loose.
+bool is_loose(const sim::ScenePhysics& bodies, world::EntityId entity, u32 piece) {
+    const auto loose = bodies.piece_poses().find(entity);
+    if (loose == bodies.piece_poses().end()) return false;
+    const auto& list = loose->second;
+    const auto p = std::lower_bound(list.begin(), list.end(), piece, [](const sim::PiecePose& a, u32 v) { return a.piece < v; });
+    return p != list.end() && p->piece == piece;
+}
+
 // The pieces cut from each piece that split, with their boxes: looked up once for all its marks.
 using Families = std::unordered_map<u32, std::vector<std::pair<u32, Box>>>;
 
@@ -235,6 +244,9 @@ bool DamageMarks::add(const world::Scene& scene, const sim::ScenePhysics& bodies
         const Box b = box_of(p, e->transform.scale);
         lies(b.hi - b.lo);
         if (!p.hull.empty() || p.shape == world::Shape::cube) bounds = b;
+        // (Rubble does not crack again as it tumbles: a star of cracks on every slab of a heap.)
+        const Vec3 s = b.hi - b.lo;
+        if (!blow.bullet && kind_of(*material) == Kind::cracks && std::max({s.x, s.y, s.z}) < k_least_cracked && is_loose(bodies, e->id, piece)) return false;
     } else {
         lies(e->transform.scale);
         if (e->shape == world::Shape::cube) {

@@ -16,8 +16,8 @@ namespace giant::editor {
 namespace {
 
 constexpr float k_blast_smoke = 25.0f;   // cubic metres a kilogram
-constexpr float k_seam_dust = 0.4f;      // a square metre torn, of what is dusty
-constexpr float k_landed_dust = 4.0e-4f; // a N s of what lands
+constexpr float k_seam_dust = 0.22f;     // a square metre torn, of what is dusty (more, and a fall is lost in flat fog)
+constexpr float k_landed_dust = 2.2e-4f; // a N s of what lands
 constexpr float k_least_dust = 1.0f;     // under it the seams' own puffs are enough
 constexpr double k_place = 4.0;          // metres: what breaks nearer is one place
 constexpr float k_puff_life = 2.5f;      // seconds, about ("room_smoke", "room_dust")
@@ -89,7 +89,7 @@ sim::SmokeId SmokeState::puff(const EditorState& state, Kind kind, const DVec3& 
         // (A building comes down over seconds, more and more of it: wide enough cells for what is yet to come.)
         d.cell = std::clamp(std::cbrt(volume / 40.0f), 0.5f, sim::Smoke::k_most_cell);
         d.rise = -0.4f; // (it comes down)
-        d.fades = 14.0f;
+        d.fades = 9.0f;
     }
     return m_smoke.add(d);
 }
@@ -202,7 +202,7 @@ void SmokeState::draw(EditorState& state, double seconds, const Vec3& wind) {
         b.speed_min = 0.0f;
         b.speed_max = 0.15f;
         b.velocity = c.outside ? Vec3{0.8f * wind.x, 0.0f, 0.8f * wind.z} : Vec3{};
-        b.size_scale = across;
+        b.size_scale = across * (0.75f + 0.55f * unit(mix(seed + 2u))); // (big and small: billows, not a haze)
         b.seed = mix(seed + 1u);
         if (state.effects->add_burst(c.kind == static_cast<u32>(Kind::dust) ? "room_dust" : "room_smoke", b, EffectsState::Share::smoke)) m_drawn += count;
     }

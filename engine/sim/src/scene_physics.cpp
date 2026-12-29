@@ -2068,6 +2068,7 @@ std::vector<usize> ScenePhysics::strike(std::span<const Strike> strikes) {
             continue; // already coming down in this batch
         }
         const float strength = world::piece_strength(*kit, s.piece);
+        if (s.blow < s.least * strength) continue;
         float* worn = nullptr;
         for (auto& [p, w] : t.wear) {
             if (p == s.piece) worn = &w;
@@ -5049,7 +5050,8 @@ void ScenePhysics::break_from_hits() {
         if (striker) {
             // A giant's limb: its blows add up on the piece (a kick at once, a shoulder pushing
             // into a wall over a second or so), as bullets' do.
-            strikes.push_back({on.id, piece, impulse, away, std::min(k_max_push, 2.0f * impulse / strength)});
+            strikes.push_back({on.id, piece, impulse, away, std::min(k_max_push, 2.0f * impulse / strength),
+                               hit != nullptr && hit->bump ? k_least_wear_share : 0.0f});
             // And one pushing on loads what stands behind it: a wall leant on hard enough goes over.
             if (pressed) push(on.id, *on.t, piece, by, away * static_cast<float>(impulse / PhysicsWorld::k_step_seconds));
             return;
@@ -5099,21 +5101,21 @@ void ScenePhysics::break_from_hits() {
             const u32 part = second ? h.part_b : h.part_a;
             if (kit == nullptr || t->remake || t->broken == nullptr || t->broken->lies != body || part >= t->broken->lying_parts.size()) continue;
             const u32 piece = t->broken->lying_parts[part];
-            if (piece >= kit->pieces.size() || (!h.striker && h.impulse < k_lies_moved * mass_of(*kit, *t->broken, piece))) continue;
+            if (piece >= kit->pieces.size() || ((!h.striker || h.bump) && h.impulse < k_lies_moved * mass_of(*kit, *t->broken, piece))) continue;
             const Box at{h.point, {k_lies_round, k_lies_round, k_lies_round}};
             if (wake_kept(it->first, it->second, std::span<const Box>(&at, 1)) == 0) continue;
             if (!h.striker) m_physics.set_velocity(by, second ? h.velocity_a : h.velocity_b, second ? h.turning_a : h.turning_b);
         }
     }
     for (const ContactHit& h : m_physics.hits()) {
-        if (h.striker) { // (her foot on a heap still settling: what it met gives again)
+        if (h.striker && !h.bump) { // (her foot on a heap still settling: what it met gives again)
             loosen_firm(std::span<const BodyId>(&h.b, 1), true);
         }
         if (!h.striker || !h.pressed) {
             landed(h.b, h.part_b, h.impulse, h.normal, h.point);
             landed(h.a, h.part_a, h.impulse, h.normal * -1.0f, h.point);
         }
-        struck(h.b, h.part_b, h.a, h.impulse, h.normal, h.striker, h.pressed, h.striker ? nullptr : &h); // pushed along the normal (a to b)
+        struck(h.b, h.part_b, h.a, h.impulse, h.normal, h.striker, h.pressed, &h); // pushed along the normal (a to b)
         if (!h.striker) struck(h.a, h.part_a, h.b, h.impulse, h.normal * -1.0f, false, false, &h); // and a the other way
     }
     // Something heavy pushing rubble into a wall strikes it with its own weight, not each brick's. (By

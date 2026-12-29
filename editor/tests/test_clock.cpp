@@ -142,6 +142,22 @@ GIANT_TEST("clock: the light it places and the night sky it gives the renderer")
     clock_sky(sky, c);
     GIANT_CHECK(sky.moon && sky.moon_lit > 0.95f);
     GIANT_CHECK(sky.stars > 4.0f && sky.stars <= 5.0f); // (brighter under a full moon up)
+    GIANT_CHECK(sky.aurora_share > 0.45f && sky.aurora_share < 0.6f); // (the northern lights paler against it)
+    // Their light on the land is there once they are, not in the dusk before.
+    world::Weather lights = *world::weather_preset("clear");
+    lights.aurora = 1.0f;
+    world::Clock dusk = c;
+    dusk.day = 80;
+    int before = 0, after = 0;
+    for (double h = 17.5; h < 21.0; h += 0.05) {
+        dusk.hours = h;
+        const float sun = world::sky_bodies(dusk).sun_elevation_degrees;
+        const ClockLight at = clock_light(lighting, dusk);
+        const float share = weather_lighting(at.lighting, lights, at.daylight, 0.0f, 0.0f, at.stars_out).aurora;
+        if (sun > -4.0f) before += share == 0.0f ? 1 : 1000;
+        if (sun < -12.0f) after += share > 0.0f ? 1 : 1000;
+    }
+    GIANT_CHECK(before > 0 && before < 1000 && after > 0 && after < 1000);
     // The sky's light falls at night, but not to black (no weather: the flat colours).
     const render::Lighting day_light = weather_lighting(lighting, std::nullopt);
     const render::Lighting night_light = weather_lighting(night.lighting, std::nullopt, night.daylight);

@@ -43,6 +43,8 @@ add_executable(giant_editor
   src/follower_state.cpp
   src/hand_commands.cpp
   src/hand_state.cpp
+  src/kick_commands.cpp
+  src/kick_state.cpp
   src/limb_commands.cpp
   src/limb_state.cpp
   src/order_state.cpp
@@ -65,7 +67,7 @@ add_executable(giant_editor
   src/trigger_commands.cpp
   src/ride_state.cpp
   src/footfall_commands.cpp
-  src/footfall_state.cpp src/footprint.cpp
+  src/footfall_state.cpp src/footprint.cpp src/footprint_trail.cpp
   src/growth_commands.cpp
   src/growth_state.cpp
   src/growth_pulse.cpp
@@ -114,6 +116,7 @@ add_executable(giant_editor
   src/cluster_cache.cpp
   src/cc_character.cpp
   src/face_wrinkles.cpp
+  src/broken_images.cpp
   src/texture_library.cpp
   src/scene_commands.cpp
   src/scene_render.cpp
@@ -166,6 +169,7 @@ add_executable(giant_editor
   src/profiler_commands.cpp
   src/sound_commands.cpp
   src/look_zone_commands.cpp
+  src/building_commands.cpp
   src/cutscene_state.cpp
   src/cutscene_export.cpp
   src/cutscene_export_commands.cpp
@@ -198,7 +202,12 @@ add_executable(giant_editor
   src/ui/viewport_tools.cpp
   src/ui/scatter_graph_panel.cpp
   src/ui/timeline_panel.cpp
+  src/ui/destruction_panel.cpp
   src/ui/profiler_panel.cpp
+  src/ui/weather_controls.cpp
+  src/ui/weather_panel.cpp
+  src/ui/weather_zone_things.cpp
+  src/ui/building_panel.cpp
   src/ui/asset_browser.cpp
   src/ui/quick_find.cpp
   src/ui/theme.cpp
@@ -207,6 +216,7 @@ add_executable(giant_editor
   src/ui/setting_filter.cpp
   src/ui/setting_tips.cpp
   src/ui/cards.cpp
+  src/ui/character_cards.cpp
   src/ui/command_form.cpp
   src/ui/file_menu.cpp
   src/ui/engine_sections.cpp
@@ -411,7 +421,7 @@ if(GIANT_BUILD_TESTS)
     tests/test_ground_recipe_commands.cpp tests/test_roads.cpp tests/test_road_kinds.cpp tests/test_road_bodies.cpp
     tests/test_water_looks.cpp tests/test_tree_meshes.cpp tests/test_physics.cpp tests/test_wet.cpp tests/test_animation.cpp tests/test_cloth.cpp tests/test_rope.cpp tests/test_hair.cpp tests/test_pose_bakes.cpp tests/test_figures.cpp tests/test_swing.cpp tests/test_lamps.cpp tests/test_mirrors.cpp tests/test_nav.cpp tests/test_walkers.cpp tests/test_walker_size.cpp tests/test_footfalls.cpp tests/test_followers.cpp tests/test_hands.cpp tests/test_limbs.cpp tests/test_rides.cpp tests/test_key_binds.cpp tests/test_camera_rigs.cpp
     tests/test_photo_mode.cpp tests/test_nav_links.cpp tests/test_link_clips.cpp tests/test_unseen_frames.cpp tests/test_nav_link_view.cpp
-    tests/test_gamepad_play.cpp tests/test_triggers.cpp tests/test_uses.cpp tests/test_checkpoints.cpp tests/test_play_view.cpp tests/test_growth.cpp tests/test_ragdolls.cpp tests/test_audio.cpp tests/test_game_saves.cpp tests/test_game_ui.cpp tests/test_game_menus.cpp tests/test_view_jump.cpp tests/test_game_package.cpp tests/test_textures.cpp tests/test_cluster_cache.cpp tests/test_cc_character.cpp tests/test_face_wrinkles.cpp tests/test_chat.cpp tests/test_script_commands.cpp tests/test_mods.cpp tests/test_mcp_pump.cpp tests/test_editor_layout.cpp tests/test_asset_drop.cpp tests/test_asset_files.cpp tests/test_find_anything.cpp tests/test_viewport_pick.cpp tests/test_asset_index.cpp tests/test_asset_thumbnails.cpp tests/test_asset_pictures.cpp tests/test_steady_passes.cpp tests/test_jiggle.cpp tests/test_scatter_graph_panel.cpp tests/test_grid_snap.cpp
+    tests/test_gamepad_play.cpp tests/test_triggers.cpp tests/test_uses.cpp tests/test_checkpoints.cpp tests/test_play_view.cpp tests/test_growth.cpp tests/test_ragdolls.cpp tests/test_audio.cpp tests/test_game_saves.cpp tests/test_game_ui.cpp tests/test_game_menus.cpp tests/test_view_jump.cpp tests/test_game_package.cpp tests/test_textures.cpp tests/test_cluster_cache.cpp tests/test_cc_character.cpp tests/test_face_wrinkles.cpp tests/test_chat.cpp tests/test_script_commands.cpp tests/test_mods.cpp tests/test_mcp_pump.cpp tests/test_editor_layout.cpp tests/test_asset_drop.cpp tests/test_asset_files.cpp tests/test_find_anything.cpp tests/test_viewport_pick.cpp tests/test_asset_index.cpp tests/test_asset_thumbnails.cpp tests/test_asset_pictures.cpp tests/test_steady_passes.cpp tests/test_jiggle.cpp tests/test_scatter_graph_panel.cpp tests/test_grid_snap.cpp tests/test_building_sets.cpp
     tests/test_assembly_meshes.cpp
     tests/test_snapshots.cpp tests/test_timeline.cpp tests/test_cutscene_export.cpp
     tests/test_translations.cpp
@@ -420,7 +430,11 @@ if(GIANT_BUILD_TESTS)
     tests/test_theme.cpp
     tests/test_start_screen.cpp
     tests/test_bars.cpp
+    tests/test_weather_panel.cpp
+    tests/test_weather_zone_things.cpp
     tests/test_cards.cpp
+    tests/test_destruction_panel.cpp
+    tests/test_character_cards.cpp
     tests/test_placed_things.cpp
     tests/test_command_form.cpp
     tests/test_setting_tips.cpp
@@ -433,16 +447,16 @@ if(GIANT_BUILD_TESTS)
     src/road_wear.cpp src/road_props.cpp src/road_bodies.cpp src/road_dress.cpp src/road_bake.cpp src/road_edit.cpp src/ground_wait.cpp src/road_kinds.cpp src/scatter_graph_edit.cpp src/scatter_preview.cpp
                  src/scatter_placer.cpp
   src/scatter_world.cpp src/foliage_mask_sync.cpp src/far_scatter.cpp src/scatter_commands.cpp src/scatter_biomes.cpp src/weather_state.cpp src/weather_commands.cpp src/weather_zone_commands.cpp src/clock_state.cpp src/clock_commands.cpp src/water_commands.cpp src/people_commands.cpp src/people_state.cpp src/people_figures.cpp src/people_routines.cpp src/people_senses.cpp src/people_list.cpp src/people_travel.cpp src/route_commands.cpp src/effects_commands.cpp src/prefab_commands.cpp src/effects_state.cpp src/particle_world.cpp src/cutscene_commands.cpp src/cutscene_state.cpp src/cutscene_export.cpp src/cutscene_export_commands.cpp src/timeline_rows.cpp src/event_effects.cpp src/break_effects.cpp src/explosives.cpp src/smoke_state.cpp src/fire_state.cpp src/weather_effects.cpp src/water_falls.cpp src/water_surf.cpp src/water_shore.cpp src/water_rocks.cpp src/water_meshes.cpp src/water_wake.cpp src/river_below.cpp src/lakes_filling.cpp src/physics_state.cpp src/damage_marks.cpp src/destruction_quality.cpp src/wet_things.cpp src/physics_commands.cpp src/play_state.cpp src/scene_ground.cpp
-                 src/mesh_library.cpp src/cluster_cache.cpp src/cc_character.cpp src/face_wrinkles.cpp src/texture_library.cpp src/scene_render.cpp src/world_streaming.cpp src/live_cells.cpp src/frame_times.cpp
+                 src/mesh_library.cpp src/cluster_cache.cpp src/cc_character.cpp src/face_wrinkles.cpp src/broken_images.cpp src/texture_library.cpp src/scene_render.cpp src/world_streaming.cpp src/live_cells.cpp src/frame_times.cpp
                  src/animation_state.cpp src/lip_shapes.cpp src/animation_commands.cpp src/hit_targets.cpp src/cloth_state.cpp src/rope_state.cpp src/rope_commands.cpp
-                 src/cloth_commands.cpp src/hair_state.cpp src/hair_commands.cpp src/pose_bakes.cpp src/pose_commands.cpp src/swing_commands.cpp src/swing_state.cpp src/nav_commands.cpp src/nav_state.cpp src/walker_commands.cpp src/walker_state.cpp src/link_clips.cpp src/growth_state.cpp src/growth_commands.cpp src/footfall_state.cpp src/footprint.cpp src/footfall_commands.cpp src/follower_state.cpp src/hand_state.cpp src/hand_commands.cpp src/limb_state.cpp src/limb_commands.cpp src/ride_state.cpp src/order_state.cpp src/ride_commands.cpp src/key_binds.cpp src/player_keys.cpp src/key_bind_commands.cpp src/translations.cpp src/language_commands.cpp src/camera_rigs.cpp src/camera_rig_commands.cpp src/photo_mode.cpp src/photo_commands.cpp src/gamepad_commands.cpp src/trigger_state.cpp src/trigger_commands.cpp src/use_state.cpp src/use_commands.cpp src/checkpoint_state.cpp src/checkpoint_commands.cpp src/follower_commands.cpp src/ragdoll_commands.cpp src/ragdoll_state.cpp src/audio_commands.cpp src/audio_state.cpp
+                 src/cloth_commands.cpp src/hair_state.cpp src/hair_commands.cpp src/pose_bakes.cpp src/pose_commands.cpp src/swing_commands.cpp src/swing_state.cpp src/nav_commands.cpp src/nav_state.cpp src/walker_commands.cpp src/walker_state.cpp src/link_clips.cpp src/growth_state.cpp src/growth_commands.cpp src/footfall_state.cpp src/footprint.cpp src/footprint_trail.cpp src/footfall_commands.cpp src/follower_state.cpp src/hand_state.cpp src/hand_commands.cpp src/limb_state.cpp src/limb_commands.cpp src/ride_state.cpp src/order_state.cpp src/ride_commands.cpp src/key_binds.cpp src/player_keys.cpp src/key_bind_commands.cpp src/translations.cpp src/language_commands.cpp src/camera_rigs.cpp src/camera_rig_commands.cpp src/photo_mode.cpp src/photo_commands.cpp src/gamepad_commands.cpp src/trigger_state.cpp src/trigger_commands.cpp src/use_state.cpp src/use_commands.cpp src/checkpoint_state.cpp src/checkpoint_commands.cpp src/follower_commands.cpp src/ragdoll_commands.cpp src/ragdoll_state.cpp src/audio_commands.cpp src/audio_state.cpp src/kick_state.cpp src/kick_commands.cpp
                  src/game_saves.cpp src/save_commands.cpp src/game_ui.cpp src/system_fonts.cpp src/game_ui_commands.cpp src/game_menus.cpp src/game_package.cpp src/chat_commands.cpp src/script_commands.cpp src/mods.cpp src/mods_commands.cpp src/editor_layout.cpp src/layout_commands.cpp src/viewport_commands.cpp src/viewport_pick.cpp src/asset_index.cpp src/asset_commands.cpp src/asset_file_commands.cpp src/find_anything.cpp src/find_commands.cpp src/asset_files.cpp src/asset_notes.cpp src/details_cards.cpp src/asset_thumbnails.cpp src/growth_pulse.cpp src/nav_link_view.cpp src/large_photo.cpp src/grid_snap.cpp
                  src/live_snapshot.cpp src/snapshot_commands.cpp
                  src/sound_commands.cpp
                  src/ui/dock_layout.cpp
                  src/panel_sections.cpp src/placed_things.cpp src/placed_kinds.cpp src/placed_commands.cpp src/ui/placed_view.cpp src/ui/command_form.cpp src/ui/file_menu.cpp src/ui/engine_sections.cpp src/editor_commands.cpp
-                 src/look_zone_commands.cpp
-                 src/profiler.cpp src/profiler_commands.cpp src/ui/theme.cpp src/ui/bars.cpp src/ui/setting_filter.cpp src/ui/setting_tips.cpp src/ui/cards.cpp src/ui/road_cards.cpp src/ui/look.cpp src/ui/entity_kinds.cpp src/ui/imgui_layer.cpp src/ui/start_screen.cpp src/ui/soft_ui.cpp)
+                 src/look_zone_commands.cpp src/building_commands.cpp
+                 src/profiler.cpp src/profiler_commands.cpp src/ui/theme.cpp src/ui/bars.cpp src/ui/setting_filter.cpp src/ui/setting_tips.cpp src/ui/weather_controls.cpp src/ui/weather_panel.cpp src/ui/weather_zone_things.cpp src/ui/cards.cpp src/ui/road_cards.cpp src/ui/character_cards.cpp src/ui/destruction_panel.cpp src/ui/look.cpp src/ui/entity_kinds.cpp src/ui/imgui_layer.cpp src/ui/start_screen.cpp src/ui/soft_ui.cpp)
   target_link_libraries(giant_editor_tests PRIVATE giant_editor_fonts giant::core giant::platform giant::rhi giant::geometry giant::texture
                         giant::render giant::world giant::sim giant::nav giant::audio giant::save giant::ui giant::ai giant::test_main third_party::imgui third_party::imguizmo SDL3::SDL3-static)
   target_include_directories(giant_editor_tests PRIVATE ${PROJECT_SOURCE_DIR}/engine/geometry/tests) # gltf_test_files.h

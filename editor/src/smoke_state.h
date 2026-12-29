@@ -8,6 +8,7 @@
 #include "giant/core/math.h"
 #include "giant/core/types.h"
 #include "giant/sim/smoke.h"
+#include "giant/world/scene.h"
 
 #include <span>
 #include <string_view>
@@ -20,7 +21,7 @@ struct EditorState;
 class SmokeState {
 public:
     enum class Kind : u32 { smoke, dust };
-    static constexpr float k_most = 4.0f;            // Settings::amount
+    static constexpr float k_most = world::k_max_destruction_times;            // Settings::amount
     static constexpr float k_most_volume = 1.0e8f;   // cubic metres of one
     static constexpr float k_most_seconds = 3600.0f;
     static constexpr usize k_places = 24;            // a frame's breaking told as so many places at most

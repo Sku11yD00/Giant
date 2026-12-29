@@ -659,6 +659,12 @@ DVec3 ahead_of_camera(const EditorCamera& camera, double metres) {
     return camera.position + DVec3{forward.x * metres, forward.y * metres, forward.z * metres};
 }
 
+DVec3 place_ahead(const EditorCamera& camera, std::string_view command) {
+    if (command != "add_grey_box_building") return ahead_of_camera(camera, 5.0);
+    const Vec3 forward = rotate(quat_from_euler({0.0f, camera.yaw_degrees, 0.0f}), Vec3{0.0f, 0.0f, -1.0f});
+    return camera.position + DVec3{forward.x * 16.0, 0.0, forward.z * 16.0};
+}
+
 Mat4 handle_matrix(const world::Transform& transform, const DVec3& camera) {
     return mat4_from_transform(to_camera_relative(transform.position, camera), transform.rotation, transform.scale);
 }
