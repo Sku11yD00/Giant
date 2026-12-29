@@ -709,7 +709,7 @@ inline std::string apply_skin_and_eye(const ai::Json& args, world::Material& mat
 // `args` give over it (base colour, roughness, metallic, emissive, maps:
 // already applied to `material`, kept). The default look if the file has
 // none (so a look taken from another file does not stay). `whole`: for
-// what draws the file as one mesh with one look (scatter), not in parts.
+// what is scattered (Mesh::whole_material).
 inline void take_file_look(const MeshLibrary::Mesh& mesh, world::Material& material, const ai::Json& args,
                            bool whole = false) {
     const world::Material given = material;
@@ -746,11 +746,33 @@ inline void take_file_look(const MeshLibrary::Mesh& mesh, world::Material& mater
         if (!args.contains("two_sided")) material.two_sided = file.two_sided;
         if (!args.contains("translucency")) material.translucency = file.translucency;
         if (!args.contains("canopy")) material.canopy = file.canopy;
-        if (!args.contains("flutter")) material.flutter = file.flutter;
+        // (Only a rule-made tree says how it flutters.)
+        if (!args.contains("flutter") && mesh.path.starts_with(MeshLibrary::k_tree_prefix)) material.flutter = file.flutter;
+    }
+    // A cut-out (grass on cards, a fence) is cut out as its file says.
+    if (file.alpha_cutoff > 0.0f) {
+        if (!args.contains("alpha_cutoff")) material.alpha_cutoff = file.alpha_cutoff;
+        if (!args.contains("two_sided")) material.two_sided = file.two_sided;
     }
     material.maps = file.maps;
     if (const auto maps = args.find("maps"); maps != args.end()) {
         apply_maps(*maps, material.maps); // (checked when first applied)
+    }
+}
+
+// Before another file's look comes: the surface `material` had only from the file it leaves
+// (`had`; null: none, or not known) goes with it, or a rock put in a fern's place would be cut
+// out and lit as its leaves. What was set by hand (not as the file says) stays.
+inline void leave_file_surface(const MeshLibrary::Mesh* had, world::Material& material, const ai::Json& args) {
+    if (had == nullptr || !had->material) return;
+    const world::Material& file = *had->material;
+    const world::Material none{};
+    if (!args.contains("alpha_cutoff") && material.alpha_cutoff == file.alpha_cutoff) material.alpha_cutoff = none.alpha_cutoff;
+    if (!args.contains("two_sided") && material.two_sided == file.two_sided) material.two_sided = none.two_sided;
+    if (!args.contains("translucency") && material.translucency == file.translucency) material.translucency = none.translucency;
+    if (!args.contains("canopy") && material.canopy == file.canopy) material.canopy = none.canopy;
+    if (!args.contains("surface") && file.canopy > 0.0f && file.surface == world::Surface::foliage && material.surface == file.surface) {
+        material.surface = none.surface;
     }
 }
 
