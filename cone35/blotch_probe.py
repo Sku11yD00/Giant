@@ -55,7 +55,7 @@ try:
                 shot(name + "_" + view)
             except RuntimeError as e:
                 say("debug view", view, "refused:", e)
-        t("set_render_settings", {"debug_view": "none"})
+        t("set_render_settings", {"debug_view": "lit"})
     t("set_camera", {"position": VIEWS["inside"][0], "look_at": VIEWS["inside"][1]})
     for name, on, off in (("sharp_cones", {"gi_smooth_cones": False}, {"gi_smooth_cones": True}),
                           ("full_bounce", {"half_size_bounce": False}, {"half_size_bounce": True}),
