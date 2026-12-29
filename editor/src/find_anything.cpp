@@ -200,7 +200,8 @@ void add_default_find_sources(std::vector<FindSource>& sources, ai::CommandRegis
                                         const Placeable& p = state.layout.placeables()[i];
                                         ai::Json args = p.args;
                                         args["position"] = "{ahead}";
-                                        return FindHit{"", "Add " + p.name, p.group, {{"create_entity", args}, {"select_entity", {{"id", "{id}"}}}}, 0};
+                                        return FindHit{"", "Add " + p.name, p.group,
+                                                       {{p.command.empty() ? std::string("create_entity") : p.command, args}, {"select_entity", {{"id", "{id}"}}}}, 0};
                                     }});
     // Zones, sounds, places and the like (placed_things.h): those there, picked and looked at.
     const auto placed_at = [&state](usize i) -> std::pair<const PlacedKind*, usize> {
@@ -296,15 +297,14 @@ ai::Json fill_ahead(const ai::Json& args, const EditorState& state) {
 }
 
 bool run_find_hit(const FindHit& hit, ai::CommandRegistry& registry, EditorState& state, std::string* why) {
-    const DVec3 at = ahead_of_camera(state.camera, 5.0);
-    const ai::Json ahead = {at.x, at.y, at.z};
     ai::Json id;
     if (hit.steps.empty()) { // (it cannot be done now: its line says why)
         if (why != nullptr) *why = hit.detail;
         return false;
     }
     for (const FindStep& step : hit.steps) {
-        const ai::CommandResult r = registry.execute(step.command, fill_in(step.args, ahead, id), {});
+        const DVec3 at = place_ahead(state.camera, step.command);
+        const ai::CommandResult r = registry.execute(step.command, fill_in(step.args, ai::Json{at.x, at.y, at.z}, id), {});
         if (!r.ok) {
             if (why != nullptr) *why = step.command + ": " + r.error;
             return false;

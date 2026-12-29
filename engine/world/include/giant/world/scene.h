@@ -15,6 +15,7 @@
 #include "giant/world/effects.h"
 #include "giant/world/material_maps.h"
 #include "giant/world/look_zone.h"
+#include "giant/world/building_set.h"
 #include "giant/world/soundscape.h"
 #include "giant/world/ground_recipe.h"
 #include "giant/world/terrain.h"
@@ -1883,6 +1884,9 @@ public:
     // Places with a look of their own (look_zone.h), by name in creation order, at most
     // k_max_look_zones (not tracked: compare).
     std::vector<LookZone> look_zones;
+    // Modular building sets (building_set.h), by name in creation order, at most
+    // k_max_building_sets (not tracked: compare).
+    std::vector<BuildingSet> building_sets;
     // Places with a weather of their own (weather_zone.h), by name in creation order (a later one
     // over an earlier where they meet), at most k_max_weather_zones (not tracked: compare).
     std::vector<WeatherZone> weather_zones;
@@ -2044,6 +2048,7 @@ struct WorldIndex {
     std::vector<SoundEmitter> sound_emitters;
     std::vector<ReverbZone> reverb_zones;
     std::vector<LookZone> look_zones;
+    std::vector<BuildingSet> building_sets;
     std::vector<WeatherZone> weather_zones;
     bool weather_everywhere = false; // as Scene::weather_everywhere
     std::vector<std::string> meshes; // imported when the world opens

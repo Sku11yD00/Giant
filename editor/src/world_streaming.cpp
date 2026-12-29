@@ -272,6 +272,7 @@ std::optional<std::string> WorldStreaming::open(const std::filesystem::path& fol
     base.sound_emitters = index.sound_emitters;
     base.reverb_zones = index.reverb_zones;
     base.look_zones = index.look_zones;
+    base.building_sets = index.building_sets;
     base.weather_zones = index.weather_zones;
     base.weather_everywhere = index.weather_everywhere;
     base.reserve_ids_below(index.next_id);
@@ -882,6 +883,7 @@ WorldStreaming::Saved WorldStreaming::create(const std::filesystem::path& folder
     m_index.sound_emitters = scene.sound_emitters;
     m_index.reverb_zones = scene.reverb_zones;
     m_index.look_zones = scene.look_zones;
+    m_index.building_sets = scene.building_sets;
     m_index.weather_zones = scene.weather_zones;
     m_index.weather_everywhere = scene.weather_everywhere;
     m_index.terrain_samples = scene.terrain.samples();
@@ -1279,6 +1281,7 @@ WorldStreaming::Saved WorldStreaming::write(const world::Scene& scene, std::vect
     m_index.sound_emitters = scene.sound_emitters;
     m_index.reverb_zones = scene.reverb_zones;
     m_index.look_zones = scene.look_zones;
+    m_index.building_sets = scene.building_sets;
     m_index.weather_zones = scene.weather_zones;
     m_index.weather_everywhere = scene.weather_everywhere;
     m_index.terrain_cells.assign(m_ground.begin(), m_ground.end());
@@ -1504,6 +1507,7 @@ bool WorldStreaming::unsaved_settings(const world::Scene& scene) const {
            !(scene.particle_looks == m_index.particle_looks) || !(scene.effects == m_index.effects) ||
            !(scene.cutscenes == m_index.cutscenes) || !(scene.sound_emitters == m_index.sound_emitters) ||
            !(scene.reverb_zones == m_index.reverb_zones) || !(scene.look_zones == m_index.look_zones) ||
+           !(scene.building_sets == m_index.building_sets) ||
            !(scene.weather_zones == m_index.weather_zones) || scene.weather_everywhere != m_index.weather_everywhere;
 }
 

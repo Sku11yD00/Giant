@@ -378,11 +378,11 @@ struct FreeInShares {
     }
 };
 
-// The viewport's tool (the toolbar's Pick, Position, Rotation and Scale; Q, W, E, R) and its steps
+// The viewport's tool (the toolbar's Pick, Position, Rotation, Scale and Build; Q, W, E, R, B) and its steps
 // (set_viewport_tool). View state, not undoable.
 struct ViewportTool {
-    enum class Kind : u8 { pick, position, rotation, scale };
-    Kind kind = Kind::position;  // pick: a click picks, no handles shown
+    enum class Kind : u8 { pick, position, rotation, scale, build };
+    Kind kind = Kind::position;  // pick: a click picks, no handles shown; build: clicks draw walls (below)
     bool local = false;      // the handles along the thing's own axes (else the world's)
     bool snap = false;       // moves in steps (Ctrl held while dragging does the other)
     float snap_position = 0.5f;  // metres: the world grid's spacing (moves and drops land on it, world axes)
@@ -395,6 +395,20 @@ struct ViewportTool {
     bool snap_pieces = true;
     float snap_reach = 0.25f;
     bool show_grid = true;
+    // The build tool: clicks on the ground put down points on the set's module grid, and finishing
+    // builds walls along them (build_walls) or, in building mode, a building round them
+    // (build_building: `build_storeys` storeys, floors, and a `build_roof_shape` roof at `build_pitch`
+    // unless `build_roof` is off, windows every `build_windows`th wall (0 none), a door and stairs).
+    enum class BuildMode : u8 { walls, building };
+    std::string build_set;
+    BuildMode build_mode = BuildMode::walls;
+    u32 build_storeys = 1;
+    bool build_roof = true;
+    float build_pitch = 35.0f;
+    std::string build_roof_shape = "auto"; // auto, flat or gable (build_building's roof)
+    u32 build_windows = 2;
+    bool build_door = true;
+    bool build_stairs = true;
 };
 const char* tool_name(ViewportTool::Kind kind);
 
@@ -965,6 +979,8 @@ void register_profiler_commands(ai::CommandRegistry& registry, EditorState& stat
 void register_sound_commands(ai::CommandRegistry& registry, EditorState& state);
 // set_look_zone, remove_look_zone, get_look_zones: places with a picture look of their own.
 void register_look_zone_commands(ai::CommandRegistry& registry, EditorState& state);
+// Building sets and placing their pieces by role (building_commands.cpp).
+void register_building_commands(ai::CommandRegistry& registry, EditorState& state);
 // set_weather_zone, remove_weather_zone, use_weather_zones, get_weather_zones (weather_zone_commands.cpp): places with a weather of their own.
 void register_weather_zone_commands(ai::CommandRegistry& registry, EditorState& state);
 // Whether the zones are there, or the scene's weather everywhere; and the weather they stand in (a loaded game's over the scene's, both).

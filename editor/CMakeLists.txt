@@ -164,6 +164,7 @@ add_executable(giant_editor
   src/profiler_commands.cpp
   src/sound_commands.cpp
   src/look_zone_commands.cpp
+  src/building_commands.cpp
   src/cutscene_state.cpp
   src/cutscene_export.cpp
   src/cutscene_export_commands.cpp
@@ -200,6 +201,7 @@ add_executable(giant_editor
   src/ui/weather_controls.cpp
   src/ui/weather_panel.cpp
   src/ui/weather_zone_things.cpp
+  src/ui/building_panel.cpp
   src/ui/asset_browser.cpp
   src/ui/quick_find.cpp
   src/ui/theme.cpp
@@ -413,7 +415,7 @@ if(GIANT_BUILD_TESTS)
     tests/test_ground_recipe_commands.cpp tests/test_roads.cpp
     tests/test_water_looks.cpp tests/test_tree_meshes.cpp tests/test_physics.cpp tests/test_wet.cpp tests/test_animation.cpp tests/test_cloth.cpp tests/test_rope.cpp tests/test_hair.cpp tests/test_pose_bakes.cpp tests/test_figures.cpp tests/test_swing.cpp tests/test_lamps.cpp tests/test_mirrors.cpp tests/test_nav.cpp tests/test_walkers.cpp tests/test_walker_size.cpp tests/test_footfalls.cpp tests/test_followers.cpp tests/test_hands.cpp tests/test_limbs.cpp tests/test_rides.cpp tests/test_key_binds.cpp tests/test_camera_rigs.cpp
     tests/test_photo_mode.cpp tests/test_nav_links.cpp tests/test_link_clips.cpp tests/test_unseen_frames.cpp tests/test_nav_link_view.cpp
-    tests/test_gamepad_play.cpp tests/test_triggers.cpp tests/test_uses.cpp tests/test_checkpoints.cpp tests/test_play_view.cpp tests/test_growth.cpp tests/test_ragdolls.cpp tests/test_audio.cpp tests/test_game_saves.cpp tests/test_game_ui.cpp tests/test_game_menus.cpp tests/test_view_jump.cpp tests/test_game_package.cpp tests/test_textures.cpp tests/test_cluster_cache.cpp tests/test_cc_character.cpp tests/test_face_wrinkles.cpp tests/test_chat.cpp tests/test_script_commands.cpp tests/test_mods.cpp tests/test_mcp_pump.cpp tests/test_editor_layout.cpp tests/test_asset_drop.cpp tests/test_asset_files.cpp tests/test_find_anything.cpp tests/test_viewport_pick.cpp tests/test_asset_index.cpp tests/test_asset_thumbnails.cpp tests/test_asset_pictures.cpp tests/test_steady_passes.cpp tests/test_jiggle.cpp tests/test_scatter_graph_panel.cpp tests/test_grid_snap.cpp
+    tests/test_gamepad_play.cpp tests/test_triggers.cpp tests/test_uses.cpp tests/test_checkpoints.cpp tests/test_play_view.cpp tests/test_growth.cpp tests/test_ragdolls.cpp tests/test_audio.cpp tests/test_game_saves.cpp tests/test_game_ui.cpp tests/test_game_menus.cpp tests/test_view_jump.cpp tests/test_game_package.cpp tests/test_textures.cpp tests/test_cluster_cache.cpp tests/test_cc_character.cpp tests/test_face_wrinkles.cpp tests/test_chat.cpp tests/test_script_commands.cpp tests/test_mods.cpp tests/test_mcp_pump.cpp tests/test_editor_layout.cpp tests/test_asset_drop.cpp tests/test_asset_files.cpp tests/test_find_anything.cpp tests/test_viewport_pick.cpp tests/test_asset_index.cpp tests/test_asset_thumbnails.cpp tests/test_asset_pictures.cpp tests/test_steady_passes.cpp tests/test_jiggle.cpp tests/test_scatter_graph_panel.cpp tests/test_grid_snap.cpp tests/test_building_sets.cpp
     tests/test_assembly_meshes.cpp
     tests/test_snapshots.cpp tests/test_timeline.cpp tests/test_cutscene_export.cpp
     tests/test_translations.cpp
@@ -447,7 +449,7 @@ if(GIANT_BUILD_TESTS)
                  src/sound_commands.cpp
                  src/ui/dock_layout.cpp
                  src/panel_sections.cpp src/placed_things.cpp src/placed_kinds.cpp src/placed_commands.cpp src/ui/command_form.cpp src/ui/file_menu.cpp src/ui/engine_sections.cpp src/editor_commands.cpp
-                 src/look_zone_commands.cpp
+                 src/look_zone_commands.cpp src/building_commands.cpp
                  src/profiler.cpp src/profiler_commands.cpp src/ui/theme.cpp src/ui/bars.cpp src/ui/setting_filter.cpp src/ui/setting_tips.cpp src/ui/weather_controls.cpp src/ui/weather_panel.cpp src/ui/weather_zone_things.cpp src/ui/cards.cpp src/ui/character_cards.cpp src/ui/destruction_panel.cpp src/ui/look.cpp src/ui/entity_kinds.cpp src/ui/imgui_layer.cpp src/ui/start_screen.cpp src/ui/soft_ui.cpp)
   target_link_libraries(giant_editor_tests PRIVATE giant_editor_fonts giant::core giant::platform giant::rhi giant::geometry giant::texture
                         giant::render giant::world giant::sim giant::nav giant::audio giant::save giant::ui giant::ai giant::test_main third_party::imgui SDL3::SDL3-static)

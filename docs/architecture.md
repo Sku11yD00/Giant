@@ -14270,6 +14270,125 @@ one-off), kept in 8 m cells so each frame tries only those near it
 (0.006 ms a frame in that build). The picked thing's box for the grid is
 found again only when it or the scene changes.
 
+
+**Building sets** (`world/building_set.h`, `editor/src/building_commands.cpp`).
+A set names a modular kit's pieces by role (wall, window, door, corner,
+inner_corner, half_wall, floor, ceiling, roof, roof_edge, roof_ridge,
+gable, stairs, pillar, trim) and its module (a wall piece's width, a
+storey's height, a wall's thickness). `make_building_set` takes a folder:
+each file's role comes from the words of its name (`role_from_file_name`,
+the most telling word winning: a window wall is a window), files no word
+places are listed as unsorted, and the module is the middle of the wall
+pieces' box sizes; files whose names a scene cannot keep (not UTF-8, a
+`|`, too long) are listed as skipped. `make_grey_box_set` makes breakable
+concrete-block kits for the roles a grey box needs (wall, window, door,
+half_wall, corner, pillar, floor, stairs): blocks about a metre so they
+break in blocks, each wall part also a `whole` box drawn until the
+placement breaks (a few draws a piece, not one a block). Its module is
+fixed by its kits: a new size is a new grey box. `place_building_pieces`
+puts pieces down by role in one undo step: each mesh file becomes once a
+one-piece kit, "<set>: <role> <file>", that every placement with the same
+fit and breakable flag shares, fitted to its role (`fit_building_piece`:
+a wall runs from its place along x, a wall made along z is turned; a floor
+lies under its place; a post stands centred), solid by the hull round its
+shape except windows, doors and gables, whose hull would fill their hole
+(they are solid once cut). Variants of a role are picked by weight from a
+hash of the place, so placing again picks the same. Undo keeps only the
+ids; what it takes away is what redo puts back.
+
+*Drawing walls and rooms.* `build_walls` fills a line of points with a
+set's walls end to end from each side's first point (`plan_walls`): a
+leftover about half the module is a half_wall, any other a wall cut to it
+(the placement stretched along its run, counted as `walls_cut`), a corner
+post on every point. `build_room` does that round a closed outline and lays
+floor tiles (`plan_floor`) on the module's grid from the first point along
+the first side, each tile whose middle is inside (so L shapes and turned
+rooms fill), and a ceiling a storey up if asked. Both are one undo step,
+refused past 20,000 pieces before anything is planned. The viewport's Build
+tool (B; right-click its button for the set and walls or a room) puts
+clicked points on the module grid (`build_point`; Ctrl: off it), draws the
+line with a mark every module, and runs one of the two on Enter, a double
+click, or a click on a room's first point.
+
+*Storeys and roofs.* `build_building` (`plan_building`) stacks storeys of
+walls a set's height apart with a floor on each and tops them: `auto`
+gives a gable roof on a four-sided outline with right angles, else a flat
+one (the set's roof pieces, else its floors). A gable rises from the long
+sides at `pitch` to a ridge along the middle: slope pieces are placed
+turned (yaw) and tilted (pitch) row by row from the ridge, the last column
+and row cut up to whole sixteenths of the module (a little eave and gable
+overhang); a ridge piece runs along it if the set has one; the short ends
+take the set's gable pieces (stretched across the span and up to the rise),
+or rows of wall an eighth of a storey high cut down to sixteenths in a
+stepped triangle. Cutting in sixteenths bounds the cut kits a whole town
+makes (a few hundred at most a set, whatever its buildings) where exact
+cuts made one or more a building; only walls off the module's grid are cut
+exactly, to close. Cutting a kit to a size (`stretched_kit_for`, inside
+`place_pieces`) scales each piece's place and its own axis lying along each
+kit axis, so turned pieces keep their thickness; each size is one kit,
+shared. The Build tool's building mode runs it with its storeys, roof and
+pitch settings, and the words beside the pointer give the piece count, or
+why it would not build. Kits a deleted building leaves behind stay until
+deleted (delete_kit); finding kits by name is a list search, fine for the
+few a building set makes.
+
+*Windows, doors and swaps.* build_building lays a facade out by rule, as
+Unreal's modular tools and Bethesda's kits do: plan_walls marks each whole
+wall with its side and place along it, and add_openings turns, from each
+side's middle out, every `windows`th wall into the set's window, the same
+both ways (an even side's two middle walls alike, so facing sides match; a
+side's end walls kept solid when it has three or more), and the middle wall
+(an even side's left one) of the longest side on the ground storey into its
+door. Both are on by default
+when the set has those pieces. swap_building_pieces swaps placed pieces in
+place for another role or the next variant: it reads a placement's kit name
+back to its set, role and variant (the whole name first, then a cut of a
+piece's kit only when the cut's name comes out the same again; a kit two
+roles share is read as the role the thing is named after), and makes the new
+kit through the same KitMaker place_building_pieces uses, so a swapped cut
+wall is cut the same and kits stay shared. V in the viewport swaps the
+picked piece for its role's next variant; a swap that changes nothing makes
+no undo step. 20,000 swaps take about 0.7 s (debug), 20,000 cut ones there
+and back 1.3 s: a cut size is made or checked once a step.
+
+*Stairs and heights.* build_building (with floors) puts a stairwell on one
+floor tile: the tile stays open on every storey over the ground and a flight
+climbs from each storey but the top, switching back (odd storeys turned half
+round from the tile's far corner, so a flight half a module wide climbs the
+other half of the well). The tile and which quarter turn the flights climb
+are chosen so a flight's top tread steps straight onto floor (tiles ahead
+of and behind the well along its climb; at least the last flight's), the
+farthest from the door among those; a stress test of 200 houses of every
+size from 8 x 4 to 24 x 20 m, 2 to 5 storeys and both windings checks that
+every top storey is reached (choosing by distance alone stranded 80 of
+them). A set's mesh stairs must climb along x within a module and be half
+a module wide, else build_building leaves them out and says so.
+
+*In the editor.* As the editor map places them: the toolbar's Snap and
+Build each have an arrow beside them opening their options (a right-click
+does too), Snap's with "Snap the picked things to the grid" (snap_to_grid);
+Build's short list ends in "More...", the Building panel (Scene group,
+ui/building_panel.cpp): the building sets (pick, grey box, from a folder,
+module, each piece's role and weight) and every option for new buildings,
+kept on the viewport tool (build_roof_shape, build_windows, build_door,
+build_stairs). The Details card "Building piece" (order 400) shows a picked
+piece's set, role and variant (building_piece_of) and swaps them; the Add
+menu's Buildings > Grey-box building runs add_grey_box_building (the
+grey-box set made first if there is none, one undo step; Placeable's
+`command`); the Assets panel's folder menu has "Make a building set". `height` instead of
+`storeys` fits as many storeys as a height holds, as Building Generator
+does. Stress (debug, ASan): a street of 197 houses of 2 to 4 storeys, 20,023
+pieces, builds in about 1 s (the slowest house 64 ms), makes 47 kits, draws
+as 37,328 whole-box instances with 3 materials (0.9 ms a frame after the
+first), and undoes in 0.8 s.
+
+*Frame budget.* `make_building_set` (measuring the walls) and the first
+placement of each mesh file import the file on the main thread, as placing
+a model does (a known gap: big art pieces stall the editor for their import
+once; a background import, as `create_kit`'s `background`, is to follow).
+Placing 20,000 grey-box pieces in one command takes ~3 s under the debug
+and sanitizer build, most of it checking the command's arguments.
+
 While playing or simulating the viewport's edge is lit (amber in play,
 the accent simulating) with a banner at its top saying which and how to
 stop or pause, over the scene and under the panels, so play is never
