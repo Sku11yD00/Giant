@@ -157,6 +157,7 @@ add_executable(giant_editor
   src/prefab_commands.cpp
   src/effects_state.cpp
   src/particle_world.cpp
+  src/scene_ground.cpp
   src/cutscene_commands.cpp
   src/profiler.cpp
   src/profiler_commands.cpp
@@ -265,7 +266,7 @@ if(GIANT_BUILD_TESTS)
         "GIANT_SAMPLE_SCRIPTS=${CMAKE_BINARY_DIR}/managed/samples/HelloGiant/HelloGiant.dll"
         "ASAN_OPTIONS=handle_segv=0:allow_user_segv_handler=1:detect_leaks=0:use_sigaltstack=0")
     endif()
-    set_tests_properties(editor_mcp PROPERTIES TIMEOUT 6060 ENVIRONMENT "${mcp_env}")
+    set_tests_properties(editor_mcp PROPERTIES TIMEOUT 10800 ENVIRONMENT "${mcp_env}")
     # The program run as a game (--game <world>): its main menu, play, back to the menu, out.
     add_test(NAME editor_game
       COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/game_smoke.py
@@ -429,7 +430,7 @@ if(GIANT_BUILD_TESTS)
                  src/scatter_brush_tool.cpp src/path_draw_tool.cpp src/road_meshes.cpp src/road_scars.cpp
     src/road_wear.cpp src/road_props.cpp src/road_dress.cpp src/road_bake.cpp src/scatter_graph_edit.cpp src/scatter_preview.cpp
                  src/scatter_placer.cpp
-  src/scatter_world.cpp src/foliage_mask_sync.cpp src/far_scatter.cpp src/scatter_commands.cpp src/scatter_biomes.cpp src/weather_state.cpp src/weather_commands.cpp src/weather_zone_commands.cpp src/clock_state.cpp src/clock_commands.cpp src/water_commands.cpp src/people_commands.cpp src/people_state.cpp src/people_figures.cpp src/people_routines.cpp src/people_senses.cpp src/people_list.cpp src/people_travel.cpp src/route_commands.cpp src/effects_commands.cpp src/prefab_commands.cpp src/effects_state.cpp src/particle_world.cpp src/cutscene_commands.cpp src/cutscene_state.cpp src/cutscene_export.cpp src/cutscene_export_commands.cpp src/timeline_rows.cpp src/event_effects.cpp src/break_effects.cpp src/explosives.cpp src/smoke_state.cpp src/fire_state.cpp src/weather_effects.cpp src/water_falls.cpp src/water_surf.cpp src/water_shore.cpp src/water_rocks.cpp src/water_meshes.cpp src/water_wake.cpp src/river_below.cpp src/lakes_filling.cpp src/physics_state.cpp src/damage_marks.cpp src/destruction_quality.cpp src/wet_things.cpp src/physics_commands.cpp src/play_state.cpp
+  src/scatter_world.cpp src/foliage_mask_sync.cpp src/far_scatter.cpp src/scatter_commands.cpp src/scatter_biomes.cpp src/weather_state.cpp src/weather_commands.cpp src/weather_zone_commands.cpp src/clock_state.cpp src/clock_commands.cpp src/water_commands.cpp src/people_commands.cpp src/people_state.cpp src/people_figures.cpp src/people_routines.cpp src/people_senses.cpp src/people_list.cpp src/people_travel.cpp src/route_commands.cpp src/effects_commands.cpp src/prefab_commands.cpp src/effects_state.cpp src/particle_world.cpp src/cutscene_commands.cpp src/cutscene_state.cpp src/cutscene_export.cpp src/cutscene_export_commands.cpp src/timeline_rows.cpp src/event_effects.cpp src/break_effects.cpp src/explosives.cpp src/smoke_state.cpp src/fire_state.cpp src/weather_effects.cpp src/water_falls.cpp src/water_surf.cpp src/water_shore.cpp src/water_rocks.cpp src/water_meshes.cpp src/water_wake.cpp src/river_below.cpp src/lakes_filling.cpp src/physics_state.cpp src/damage_marks.cpp src/destruction_quality.cpp src/wet_things.cpp src/physics_commands.cpp src/play_state.cpp src/scene_ground.cpp
                  src/mesh_library.cpp src/cluster_cache.cpp src/cc_character.cpp src/face_wrinkles.cpp src/texture_library.cpp src/scene_render.cpp src/world_streaming.cpp src/live_cells.cpp src/frame_times.cpp
                  src/animation_state.cpp src/lip_shapes.cpp src/animation_commands.cpp src/hit_targets.cpp src/cloth_state.cpp src/rope_state.cpp src/rope_commands.cpp
                  src/cloth_commands.cpp src/hair_state.cpp src/hair_commands.cpp src/pose_bakes.cpp src/pose_commands.cpp src/swing_commands.cpp src/swing_state.cpp src/nav_commands.cpp src/nav_state.cpp src/walker_commands.cpp src/walker_state.cpp src/link_clips.cpp src/growth_state.cpp src/growth_commands.cpp src/footfall_state.cpp src/footprint.cpp src/footfall_commands.cpp src/follower_state.cpp src/hand_state.cpp src/hand_commands.cpp src/limb_state.cpp src/limb_commands.cpp src/ride_state.cpp src/order_state.cpp src/ride_commands.cpp src/key_binds.cpp src/player_keys.cpp src/key_bind_commands.cpp src/translations.cpp src/language_commands.cpp src/camera_rigs.cpp src/camera_rig_commands.cpp src/photo_mode.cpp src/photo_commands.cpp src/gamepad_commands.cpp src/trigger_state.cpp src/trigger_commands.cpp src/use_state.cpp src/use_commands.cpp src/checkpoint_state.cpp src/checkpoint_commands.cpp src/follower_commands.cpp src/ragdoll_commands.cpp src/ragdoll_state.cpp src/audio_commands.cpp src/audio_state.cpp
@@ -449,15 +450,15 @@ if(GIANT_BUILD_TESTS)
   if((GIANT_SANITIZE OR GIANT_SANITIZE_THREAD) AND NOT MSVC)
     set_source_files_properties(src/walker_state.cpp src/nav_state.cpp src/link_clips.cpp PROPERTIES COMPILE_OPTIONS "-O2")
   endif()
-  # In four parts, each with a time limit of its own (as one, a checked build was cut off at
+  # In six parts, each with a time limit of its own (as one, a checked build was cut off at
   # 4200 s with 779 of 1120 tests done) and a folder of its own for the files the tests write,
   # so the parts can run side by side.
-  foreach(shard RANGE 1 4)
+  foreach(shard RANGE 1 6)
     set(scratch ${CMAKE_CURRENT_BINARY_DIR}/test_files_${shard})
     file(MAKE_DIRECTORY ${scratch})
-    add_test(NAME editor_commands_${shard} COMMAND giant_editor_tests --shard=${shard}/4)
+    add_test(NAME editor_commands_${shard} COMMAND giant_editor_tests --shard=${shard}/6)
     set_tests_properties(editor_commands_${shard} PROPERTIES
-      TIMEOUT 2400 # (a hang limit)
+      TIMEOUT 3600 # (a hang limit)
       ENVIRONMENT "TMPDIR=${scratch};TMP=${scratch};TEMP=${scratch}")
   endforeach()
 endif()

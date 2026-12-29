@@ -196,7 +196,7 @@ void VoxelBodies::list(std::span<const Occluder> occluders, std::span<const gpu:
     // Only capsules that count on the finest level lit this frame.
     double finest = 1e300;
     for (const gpu::LightJob& j : m_jobs) {
-        if (j.level < clipmap.levels()) finest = std::min(finest, clipmap.voxel_size(j.level));
+        if (gpu::light_job_level(j) < clipmap.levels()) finest = std::min(finest, clipmap.voxel_size(gpu::light_job_level(j)));
     }
     for (u32 i = 0; i < occluders.size(); ++i) {
         const Occluder& o = occluders[i];
@@ -254,11 +254,11 @@ void VoxelBodies::list(std::span<const Occluder> occluders, std::span<const gpu:
     const DVec3 to_sun = sun_up ? DVec3{sun.x, sun.y, sun.z} * (1.0 / static_cast<double>(length(sun))) : DVec3{};
     std::vector<Pick>& picks = m_picks;
     for (gpu::LightJob& j : m_jobs) {
-        if (j.level >= clipmap.levels()) continue;
+        if (gpu::light_job_level(j) >= clipmap.levels()) continue;
         const voxel::BrickCoord b{j.brick[0], j.brick[1], j.brick[2]};
-        const double size = clipmap.brick_size(j.level);
+        const double size = clipmap.brick_size(gpu::light_job_level(j));
         const double voxel = size / 8.0;
-        const DVec3 centre = clipmap.brick_min(j.level, b) + DVec3{size, size, size} * 0.5;
+        const DVec3 centre = clipmap.brick_min(gpu::light_job_level(j), b) + DVec3{size, size, size} * 0.5;
         const double round = size * 0.8660254; // the brick's sphere
         ++m_stamp;
         picks.clear();

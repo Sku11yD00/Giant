@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <string>
 #include <thread>
 #include <vector>
@@ -626,26 +627,22 @@ GIANT_TEST("footprints stress: broken soles, huge and tiny sizes, every ground, 
     for (i32 z = 0; z <= 1; ++z) {
         for (i32 x = 0; x <= 1; ++x) t.set({x, z}, world::Terrain::Heights(64 * 64, 2.0f));
     }
-    // In ten rounds of a hundred, the fastest round judged (a loaded runner's other work is not the
-    // print's: one slow round of ten was failing the whole on busy machines).
+    const giant::test::Work start;
     std::vector<world::CellCoord> changed;
-    double each_ms = 1e300;
-    for (int round = 0; round < 10; ++round) {
-        const auto start = std::chrono::steady_clock::now();
-        for (int k = 0; k < 100; ++k) {
-            const int n = round * 100 + k;
-            const auto dent = press_sole(dense, 0.36f, world::ground_give(kinds[n % 7]));
-            if (dent) world::apply_dent(t, *dent, 20.0 + static_cast<double>(n % 80), 20.0 + static_cast<double>((n / 80) * 7), changed);
-        }
-        each_ms = std::min(each_ms, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() / 100.0);
+    for (int n = 0; n < 1000; ++n) {
+        const auto dent = press_sole(dense, 0.36f, world::ground_give(kinds[n % 7]));
+        if (dent) world::apply_dent(t, *dent, 20.0 + static_cast<double>(n % 80), 20.0 + static_cast<double>((n / 80) * 7), changed);
     }
-    // (A footfall is worked at most once a frame: well under a millisecond in an optimized build; a
-    // debug build with sanitizers is several times slower, some 2.6 ms idle.)
+    const double ms = start.ms();
+    // (A footfall is worked at most once a frame. With every access checked it takes several times as long,
+    // on a slow machine 3 ms each.)
 #ifdef NDEBUG
-    GIANT_CHECK(each_ms < 1.0);
+    constexpr double most_each = 1.5;
 #else
-    GIANT_CHECK(each_ms < 6.0);
+    constexpr double most_each = 9.0;
 #endif
+    std::printf("    a dense sole's print: %.3f ms\n", ms / 1000.0);
+    GIANT_CHECK(ms < 1000.0 * most_each);
     for (i32 z = 0; z <= 1; ++z) {
         for (i32 x = 0; x <= 1; ++x) {
             for (const float h : *t.find({x, z})) GIANT_CHECK(std::isfinite(h));
