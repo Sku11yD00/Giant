@@ -1212,6 +1212,9 @@ float2 fall_at(Sky s, float3 p, float up, float top, float2 lean, out float insi
 
 // Whether something behind the clouds may be so bright that it shows through a hundredth of them or
 // of the fog: the sun's or moon's disc, a bolt. (There nothing that hides it may be left out.)
+// (Through less fog than this not the sun either: 2000 times the sky, a fiftieth of it left. Kept in
+// beyond that, the clouds before a low sun stood as a blue patch in a sandstorm that hid all else.)
+static const float k_fog_hides_sun = 1.0e-5;
 bool bright_behind(Sky s, float3 dir) {
     return dot(dir, s.sun_direction) > 0.998 || s.bolt_light > 0.0;
 }
@@ -1241,7 +1244,7 @@ float4 march_fall(Sky s, float3 dir, float scene, float jitter, float3 above, fl
         return float4(0.0, 0.0, 0.0, 1.0);
     }
     // (Nothing of it is seen through the fog before it, as in a blizzard.)
-    if (air.fog_on && !bright_behind(s, dir) && fog_along(s, dir, near).x < 0.01) {
+    if (air.fog_on && fog_along(s, dir, near).x < (bright_behind(s, dir) ? k_fog_hides_sun : 0.01)) {
         return float4(0.0, 0.0, 0.0, 1.0);
     }
     const float wind = length(s.wind);
@@ -1439,8 +1442,8 @@ void cs_clouds(uint3 id : SV_DispatchThreadID) {
     const float2 met = cloud_here(s, dir.xz * enter); // (the clouds where the ray comes to them)
     const bool clouds = s.zone_count > 0u ? s.zone_clouds != 0u : s.cloud_cover > 0.0 && s.cloud_density > 0.0;
     // (None through a fog that hides them, as a blizzard's.)
-    const bool hidden = clouds && air.fog_on && leave > enter && s.cam_alt < s.cloud_base && !bright_behind(s, dir) &&
-                        fog_along(s, dir, min(enter, 30000.0)).x < 0.003;
+    const bool hidden = clouds && air.fog_on && leave > enter && s.cam_alt < s.cloud_base &&
+                        fog_along(s, dir, min(enter, 30000.0)).x < (bright_behind(s, dir) ? k_fog_hides_sun : 0.003);
     if (leave > enter && enter < fade_from + 35000.0 && clouds && !hidden) {
         const uint steps = clamp(uint(s.cloud_steps), 8u, 256u);
         const float ds = (leave - enter) / float(steps);
