@@ -325,6 +325,7 @@ GIANT_TEST("mirrors: a file's flat pane of polished metal named a mirror is one 
     GIANT_CHECK(kept == hung);
     std::error_code gone;
     fs::remove_all(dir, gone);
+}
 
 GIANT_TEST("glass: a broken piece's cut faces are a pale green, ground edge; its faces and other things stay as they are") {
     world::Material pane;
