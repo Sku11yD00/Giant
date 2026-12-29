@@ -3337,6 +3337,53 @@ VoxelWorld bounce_world(Extras e) {
     return w;
 }
 
+// How deep under the land `p` is, 0 to 1: from k_deep_from metres down (the land's heights here are 4 m apart: a
+// ditch between them is not under it) to twice that.
+static const float k_deep_from = 2.0;
+float under_land(LandMap land, float3 p) {
+    float over;
+    if (land_hole(land, p)) {
+        return 0.0;
+    }
+    if (over_land(land, p, over)) {
+        return saturate(-over / k_deep_from - 1.0);
+    }
+    // Past the map, for an eye under the land itself (it sees the same tunnel go on): as at the map's edge.
+    float eye;
+    if (!over_land(land, float3(0.0, 0.0, 0.0), eye) || eye >= 0.0) {
+        return 0.0;
+    }
+    const float2 last = land.corner + (float(k_land_side) - 1.01) * k_land_cell;
+    const float2 edge = clamp(p.xz, land.corner + 0.01 * k_land_cell, last);
+    return over_land(land, float3(edge.x, p.y, edge.y), over) ? saturate(-over / k_deep_from - 1.0) * saturate(-eye / k_deep_from - 1.0) : 0.0;
+}
+
+// The bounce light a pixel is given, `deep` under the land (under_land). What trust it lacks, shading fills with
+// the flat sky colours, and they are not to be had down there: at the foot of a tunnel's wall, in voxels as coarse
+// as the wall 60 m on, the floor shone in patches as under open sky, and its roof in bars (the owner's machine,
+// 2026-12-26). So a tenth of it is enough. (Nothing found at all, a thing far from every wall: as before.)
+float4 bounce_given(float4 bounce, float deep) {
+    return float4(min(bounce.rgb, float3(60000.0, 60000.0, 60000.0)), lerp(bounce.w, saturate(bounce.w * 10.0), deep));
+}
+
+// What the points about one near `at` found, by their trust; for one under the land that found nothing itself, which is
+// not to have the sky's colours: lone pixels of a dark tunnel's roof shone in them (where two of its pieces meet, their
+// ends seen through the seam, facing along it). None near: nothing.
+float4 points_beside(uint2 home, float3 at) {
+    float4 sum = float4(0.0, 0.0, 0.0, 0.0);
+    for (int k = 0; k < 9; ++k) {
+        const int2 by = int2(home) + int2(k % 3, k / 3) - 1;
+        if (any(by < int2(0, 0)) || any(by > int2(4, 4))) {
+            continue;
+        }
+        const uint o = uint(by.y * 5 + by.x);
+        if (asuint(gs_bounce_at[o].w) != 0u && length(gs_bounce_at[o].xyz - at) < 0.03 * length(at)) {
+            sum += float4(gs_bounce_light[o].rgb, 1.0) * gs_bounce_light[o].w;
+        }
+    }
+    return sum.w > 0.0 ? float4(sum.rgb / sum.w, min(sum.w, 1.0)) : sum;
+}
+
 // How much point k of the four about a pixel (k & 1 a step across, k >> 1 one down) counts for it: as
 // far between them as it lies (a pixel in line with two points takes only those, half each), so
 // light across flat ground changes evenly from point to point, with no steps.
@@ -3352,6 +3399,12 @@ void cs_bounce(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint i
     const Frame f = load_frame(push.frame, push.frame_offset);
     const Extras extras = load_extras(push.extras, push.extras_offset);
     const VoxelWorld w = bounce_world(extras);
+    // (In this pass's push the land's heights stand in fields it has no other use for: renderer.cpp.)
+    LandMap land;
+    land.buffer = push.depth;
+    land.offset = push.specular_aa;
+    land.corner = push.background.xy;
+    land.on = push.background.z > 0.0;
     const uint2 first = group.xy * 8u;
     // The points: 25 of the group's lanes, one each.
     if (index < 25u) {
@@ -3368,6 +3421,7 @@ void cs_bounce(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint i
         }
         gs_bounce_vis[index] = vis;
         if (vis.x != 0u && bounce_surface(f, extras, at, p, pn, unused, solid)) {
+            g_deep = under_land(land, p);
             light = voxel_bounce(w, write_buffer(extras.gi_light), f, p, pn, solid);
             where = float4(p, asfloat(pack_vertex_normal(pn) | 1u)); // (never 0)
         }
@@ -3387,8 +3441,10 @@ void cs_bounce(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint i
         // An even pixel is its own point: nothing to look up again.
         const uint i = home.y * 5u + home.x;
         if (asuint(gs_bounce_at[i].w) != 0u) {
-            const float4 own = gs_bounce_light[i];
-            target[pixel] = float4(min(own.rgb, float3(60000.0, 60000.0, 60000.0)), own.w);
+            const float deep = under_land(land, gs_bounce_at[i].xyz);
+            const float4 found = gs_bounce_light[i];
+            const float4 own = found.w <= 0.0 && deep > 0.0 ? points_beside(home, gs_bounce_at[i].xyz) : found;
+            target[pixel] = bounce_given(own, deep);
         }
     } else if (on_screen) {
         // First the points on its own triangle: one plane, its side, a pixel or two away; the
@@ -3422,7 +3478,7 @@ void cs_bounce(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint i
         bool solid;
         if (same_count > 0.0) {
             const float4 bounce = float4(same_sum / same_trust, same_trust / same_count);
-            target[pixel] = float4(min(bounce.rgb, float3(60000.0, 60000.0, 60000.0)), bounce.w);
+            target[pixel] = bounce_given(bounce, under_land(land, low)); // (its points lie centimetres apart)
         } else if (vis.x != 0u && bounce_surface(f, extras, pixel, world, n, leaf, solid)) {
             // The four points about it, those close enough and facing the same way, by their trust.
             const float most = max(k_bounce_near, k_bounce_far * length(world));
@@ -3451,7 +3507,7 @@ void cs_bounce(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint i
             }
             if (count > 0.0) {
                 const float4 bounce = float4(sum / trust, trust / count);
-                target[pixel] = float4(min(bounce.rgb, float3(60000.0, 60000.0, 60000.0)), bounce.w);
+                target[pixel] = bounce_given(bounce, under_land(land, world));
             } else {
                 // No point fits: queued, so the group's lookups run packed in as few waves as can be.
                 uint slot;
@@ -3466,10 +3522,15 @@ void cs_bounce(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint i
         const float4 at = gs_bounce_miss_at[index];
         const uint who = gs_bounce_miss_pixel[index] & 63u;
         const bool solid = (gs_bounce_miss_pixel[index] & 64u) != 0u;
-        const float4 bounce =
+        const float deep = under_land(land, at.xyz);
+        g_deep = deep;
+        const uint2 to = uint2(who % 8u, who / 8u);
+        float4 bounce =
             voxel_bounce(w, write_buffer(extras.gi_light), f, at.xyz, unpack_vertex_normal(asuint(at.w)), solid);
-        const uint2 to = first + uint2(who % 8u, who / 8u);
-        target[to] = float4(min(bounce.rgb, float3(60000.0, 60000.0, 60000.0)), bounce.w);
+        if (bounce.w <= 0.0 && deep > 0.0) {
+            bounce = points_beside(to >> 1u, at.xyz);
+        }
+        target[first + to] = bounce_given(bounce, deep);
     }
 }
 
