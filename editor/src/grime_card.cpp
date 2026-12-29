@@ -5,6 +5,7 @@
 #include "ui/cards.h"
 #include "ui/icons.h"
 #include "ui/look.h"
+#include "ui/setting_tips.h" // (its Checkbox: a box with a border, seen when off)
 
 #include <imgui.h>
 
@@ -100,9 +101,9 @@ void add_grime_card(EditorState& state) {
     whole.order = 300;
     whole.draw = [&state](DetailsEdit& edit) {
         bool on = state.render_settings.grime;
-        if (Cards::reset_dot(!on, "Show grime")) edit.run("set_render_settings", {{"grime", true}});
+        if (Cards::reset_dot(!on, "Show grime", "Grime is off. Click the dot to show it again.")) edit.run("set_render_settings", {{"grime", true}});
         if (ImGui::Checkbox("Show grime", &on)) edit.run("set_render_settings", {{"grime", on}});
-        item_help("Show grime", "Blotches, dirt near the ground and brightness differences between copies. Off shows every surface clean, "
+        item_help("Show grime", "Brightness spread, blotches, ground dirt and ground creep. Off shows every surface clean, "
                                 "to compare, and saves a little graphics time. Each thing keeps its values.");
     };
     state.sections.add("Picture", std::move(whole));

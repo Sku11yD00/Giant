@@ -31,7 +31,7 @@ in a panel 300 points wide (`beside()`, `room_for_numbers()` in `ui/look.h`).
 | Scene | Assets | Files |
 | Scene | Timeline | Cutscenes |
 | World | Lighting | Sun, sky light, time of day, weather (its zones still to move to the Outliner) |
-| World | Picture | Tone, HDR, colour, depth of field |
+| World | Picture | Tone, HDR, colour, depth of field, grime on or off for the whole view |
 | World | Terrain | Brush, ground layers, the ground recipe (its roads and trails still to move to the Outliner) |
 | World | Scatter, Scatter graph | Plants and stones by rule |
 | World | Water | Live water; lakes, rivers and the sea (these still to move to the Outliner) |

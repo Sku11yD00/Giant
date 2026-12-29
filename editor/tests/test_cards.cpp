@@ -450,6 +450,7 @@ GIANT_TEST("editor cards: the Picture panel's Grime section turns the whole view
     const auto found = std::find_if(sections.begin(), sections.end(), [](const PanelSection* s) { return s->title == "Grime"; });
     GIANT_CHECK(found != sections.end() && state.render_settings.grime);
     if (found == sections.end()) return;
+    GIANT_CHECK((*found)->settings.size() == 1 && (*found)->settings[0] == "Show grime"); // (what Find a setting goes by)
     ImGuiContext* ctx = ImGui::CreateContext();
     ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
     ImGui::GetIO().IniFilename = nullptr;

@@ -156,7 +156,7 @@ EditorPanels::EditorPanels(ai::CommandRegistry& commands, EditorState& state, co
         draw_weather();
         draw_clock();
     });
-    add(k_picture, "World", DockSlot::left_bottom, "How the picture is made: tone, bloom, colour grading, HDR and depth of field.", [this] { draw_picture(); });
+    add(k_picture, "World", DockSlot::left_bottom, "How the picture is made: tone, bloom, colour grading, HDR, depth of field and grime.", [this] { draw_picture(); });
     add(k_terrain, "World", DockSlot::left_bottom, "The ground: brush, layers and the ground recipe.", [this] {
         draw_terrain_brush();
         draw_terrain_layers();
@@ -3909,7 +3909,7 @@ void EditorPanels::draw_sections(const std::string& panel) {
     const std::vector<const PanelSection*> sections = m_state.sections.of(panel);
     if (sections.empty()) return;
     Cards& cards = m_section_cards[panel];
-    cards.find_box();
+    if (sections.size() > 1) cards.find_box(); // (one card needs no finding: the Picture panel's Grime)
     // (What a control changed runs once the sections are drawn: a command may add or take one away.)
     std::vector<std::tuple<std::string, ai::Json, u64>> todo;
     DetailsEdit edit;
