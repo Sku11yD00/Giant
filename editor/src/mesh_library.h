@@ -168,10 +168,12 @@ public:
                 return true;
             }
             const bool cut = cut_out && material;
-            // (Leaves the file says so of: lit as leaves whatever the wood they hang on is.)
+            // (Leaves the file says so of: lit as leaves whatever the wood they hang on is. And a part whose
+            // file gives the colour of the light through it lets it through, where the entity says none.)
             const bool leaf = material && material->canopy > 0.0f;
+            const bool lets_through = leaf || (material && material->through_color);
             surface.two_sided = entity.two_sided || ((cut || leaf) && material->two_sided);
-            surface.translucency = entity.translucency > 0.0f || !leaf ? entity.translucency : material->translucency;
+            surface.translucency = entity.translucency > 0.0f || !lets_through ? entity.translucency : material->translucency;
             surface.canopy = entity.canopy > 0.0f || !leaf ? entity.canopy : material->canopy;
             surface.casts_shadow = entity.casts_shadow && (!material || material->casts_shadow);
             surface.alpha_cutoff = entity.alpha_cutoff != 0.0f || !cut ? entity.alpha_cutoff : material->alpha_cutoff;

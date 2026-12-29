@@ -13709,6 +13709,42 @@ GIANT_TEST("render: d3d12 leaves: a two-sided sheet is seen from behind, and the
     // soft edge and is not leant to the real sun, the plain sheet's has both; which of the two
     // makes the difference on a sheet square to the sun is not known yet.)
     GIANT_CHECK(leaf_through[1] > leaf_shaded[1] + 20 && std::abs(leaf_through[1] - lit_through[1]) <= 30);
+    // Its own colour of the light through it, in its base colour's place, times a map (red here).
+    const TextureId red = renderer->add_texture(material_desc(4, 4, rhi::Format::bc1_srgb), solid_bc1(0xF800));
+    GIANT_CHECK(red != k_no_texture);
+    materials[0].through_tinted = true;
+    materials[0].through_color = {0.6f, 0.6f, 0.0f};
+    const auto through_yellow = draw();
+    materials[0].through_texture = red;
+    const auto through_red = draw();
+    materials[0].through_color = {0.0f, 0.0f, 0.0f}; // none comes through
+    const auto through_none = draw();
+    // Its glow: all over, then by a map (red), then with its map not here yet: none.
+    materials[0].through_tinted = false;
+    materials[0].translucency = 0.0f;
+    const auto unlit = draw();
+    materials[0].emissive = {0.5f, 0.5f, 0.5f};
+    const auto glow_all = draw();
+    materials[0].emissive_mapped = true;
+    const auto glow_waiting = draw();
+    materials[0].emissive_texture = red;
+    const auto glow_red = draw();
+    std::printf("    through its own colour: yellow %d %d %d, red map %d %d %d, none %d %d %d; glow: off %d %d %d, all over "
+                "%d %d %d, waiting %d %d %d, red map %d %d %d\n",
+                through_yellow[0], through_yellow[1], through_yellow[2], through_red[0], through_red[1], through_red[2],
+                through_none[0], through_none[1], through_none[2], unlit[0], unlit[1], unlit[2], glow_all[0], glow_all[1],
+                glow_all[2], glow_waiting[0], glow_waiting[1], glow_waiting[2], glow_red[0], glow_red[1], glow_red[2]);
+    GIANT_CHECK(through_yellow[0] > leaf_through[0] + 20 && through_yellow[1] > leaf_shaded[1] + 20); // (its base has little red)
+    // (The picture's tones may lend a bright channel's light to the others: far less than its own.)
+    const auto only_red = [](const std::array<int, 3>& now, const std::array<int, 3>& before) {
+        const int up = now[0] - before[0];
+        return up > 20 && std::abs(now[1] - before[1]) * 3 < up && std::abs(now[2] - before[2]) * 3 < up;
+    };
+    GIANT_CHECK(only_red(through_red, leaf_shaded));
+    GIANT_CHECK(through_none == leaf_shaded && unlit == leaf_shaded);
+    GIANT_CHECK(glow_all[0] > unlit[0] + 40 && glow_all[1] > unlit[1] + 40 && glow_all[2] > unlit[2] + 40);
+    GIANT_CHECK(glow_waiting == unlit);
+    GIANT_CHECK(only_red(glow_red, unlit));
     GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
     device->destroy(target);
 }

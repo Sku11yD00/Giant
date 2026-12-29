@@ -1743,6 +1743,19 @@ ImportedMaterial read_material(const cgltf_data& data, const cgltf_material& m, 
     out.blended = m.alpha_mode == cgltf_alpha_mode_blend;
     out.alpha_cutoff = m.alpha_mode == cgltf_alpha_mode_mask ? unit(m.alpha_cutoff, 0.5f) : 0.5f;
     out.two_sided = m.double_sided != 0;
+    if (m.has_diffuse_transmission) {
+        const cgltf_diffuse_transmission& t = m.diffuse_transmission;
+        const float amount = 2.0f * unit(t.diffuse_transmission_factor, 0.0f);
+        out.through_tinted = true;
+        out.through_color = {amount * unit(t.diffuse_transmission_color_factor[0], 1.0f),
+                             amount * unit(t.diffuse_transmission_color_factor[1], 1.0f),
+                             amount * unit(t.diffuse_transmission_color_factor[2], 1.0f)};
+        out.through_image = read_image(data, t.diffuse_transmission_color_texture, warnings);
+        if (t.diffuse_transmission_texture.texture != nullptr) {
+            warnings.push_back("\"" + out.name + "\"'s diffuse transmission strength map is not drawn (its factor and "
+                               "colour map are): fold it into the colour map for its look");
+        }
+    }
     if (m.extras.data != nullptr) {
         const std::string_view extras = m.extras.data;
         out.leaves = extras_value(extras, "giant_leaves").starts_with("true");

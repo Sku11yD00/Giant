@@ -55,6 +55,7 @@ struct AssemblyPlacement;
 struct Material;
 struct MaterialWind;
 struct MaterialGrime;
+struct MaterialGlow;
 struct WaterBed;
 struct GpuOccluder;
 struct GpuCoverBody;
@@ -491,6 +492,19 @@ struct Material {
     // set_foliage_heights holds them, within k_grime_ground_reach of the camera.
     float grime_ground = 0.0f;
     float grime_ground_height = 0.6f;
+    // Where it glows (sRGB, over the mesh's uvs as the base colour's): `emissive` times this
+    // map's colour; none: `emissive` all over.
+    TextureId emissive_texture = k_no_texture;
+    // It has a glow map, drawn or not yet (still cooking, streaming or failed): while
+    // emissive_texture is none it gives off no light (`emissive` all over would be wrong).
+    bool emissive_mapped = false;
+    // The colour of the sun's light through a thin surface (`translucency`'s), in the base
+    // colour's place when `through_tinted`: through_color times through_texture (sRGB, the
+    // base colour's uvs; none: through_color alone). A leaf's light through it is yellower than
+    // its face (glTF's KHR_materials_diffuse_transmission colour).
+    bool through_tinted = false;
+    Vec3 through_color{1.0f, 1.0f, 1.0f}; // linear
+    TextureId through_texture = k_no_texture;
 };
 
 // One of the ground's layers (FrameInput::terrain_layers), for materials
@@ -3891,6 +3905,7 @@ private:
     std::vector<gpu::Material> m_gpu_materials;
     std::vector<gpu::MaterialWind> m_gpu_wind; // per material, the default last
     std::vector<gpu::MaterialGrime> m_gpu_grime; // per material, the default last
+    std::vector<gpu::MaterialGlow> m_gpu_glow;   // per material, the default last
     std::vector<float> m_gpu_relief_reach;     // skin relief's per material, the default last (FrameData::relief_reach)
     std::vector<u8> m_material_sways;          // per material (the default last): 1 if it sways
     struct SwayBox {
