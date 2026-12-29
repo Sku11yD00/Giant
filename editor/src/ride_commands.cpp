@@ -3,6 +3,7 @@
 #include "editor_commands.h"
 #include "follower_state.h"
 #include "hand_state.h"
+#include "kick_state.h"
 #include "order_state.h"
 #include "physics_state.h"
 #include "play_state.h"
@@ -97,7 +98,10 @@ std::optional<RideState::Around> rides_around(EditorState& state) {
 void connect_orders(EditorState& state) {
     if (state.rides == nullptr) return;
     // (Who rides does not steer one that walks by an order.)
-    state.rides->ordered = [&state](world::EntityId id) { return state.orders != nullptr && state.orders->walking(id); };
+    // (One kicking stands on one leg: it is not steered off it.)
+    state.rides->ordered = [&state](world::EntityId id) {
+        return (state.orders != nullptr && state.orders->walking(id)) || (state.kicks != nullptr && state.kicks->find(id) != nullptr);
+    };
 }
 
 void register_ride_commands(ai::CommandRegistry& registry, EditorState& state) {

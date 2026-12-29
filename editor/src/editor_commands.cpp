@@ -94,6 +94,7 @@ void register_editor_commands(ai::CommandRegistry& registry, EditorState& state)
     register_footfall_commands(registry, state);
     register_follower_commands(registry, state);
     register_hand_commands(registry, state);
+    register_kick_commands(registry, state);
     register_limb_commands(registry, state);
     register_ride_commands(registry, state);
     register_key_bind_commands(registry, state);
@@ -121,7 +122,9 @@ void register_editor_commands(ai::CommandRegistry& registry, EditorState& state)
     register_profiler_commands(registry, state);
     register_sound_commands(registry, state);
     register_look_zone_commands(registry, state);
+    register_building_commands(registry, state);
     register_weather_zone_commands(registry, state);
+    add_character_cards(state);
     register_placed_commands(registry, state);
     add(registry,
         {"get_engine_info",

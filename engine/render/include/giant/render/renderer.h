@@ -756,6 +756,9 @@ struct Lighting {
     // mid-grey surface a little under mid-grey at the frame's exposure (so a
     // night's flash lights the land without whiting the screen out).
     float flash = 0.0f;
+    // The share of sky_light that is the northern lights' (0 to 1): left out of the night
+    // sky's own glow (they are drawn in it), and night vision takes less colour by it.
+    float aurora = 0.0f;
 };
 
 // A thunderstorm in the sky (world/weather.h StormCell): a tower of cloud
@@ -787,6 +790,7 @@ struct SkyPlace {
     float wetness = 0.0f;
     float snow_cover = 0.0f;
     float ice = 0.0f;
+    float dust = 0.0f; // as Sky's
     // A zone's alone: the part of its fog that is falling snow and rain (optical depth a metre), and
     // the rest (fog, haze, snow off the ground) as a fog of its own. What falls, further off than
     // the first 150 m, is then drawn as curtains under its clouds, and only the rest as fog. Both 0:
@@ -833,6 +837,7 @@ struct Sky {
     float high_clouds = 0.0f;    // 0 to 1: thin ice cloud at 9 km, long wisps (one flat layer behind the rest)
     float rainbow = 0.0f;        // 0 to 1: how plain the rainbow is where rain falls in the sun's light
     float aurora = 0.0f;         // 0 to 1: the northern lights' strength (seen by night, where the stars are)
+    float aurora_share = 1.0f;   // 0 to 1: how bright they are against the stars as drawn (`stars` is raised under a moon; they pale in its sky)
     // Weather zones (zone_count 0: none, the sky is the same everywhere). With
     // them the values below and above are the camera's place's; `outside` is
     // every other place's, with the zones over it in their order (the later
@@ -848,6 +853,11 @@ struct Sky {
     // Height fog: per metre at y = 0, thinning by exp(-falloff * height).
     float fog_density = 0.0f;
     float fog_falloff = 1.0f / 200.0f;
+    // Dust in it: the share of the fog that is (0 to 1), its colour (one for every zone), and how much of it
+    // the wind drives over the ground in streaks (0 to 1).
+    float dust = 0.0f;
+    Vec3 dust_color{0.72f, 0.5f, 0.29f};
+    float dust_blown = 0.0f;
     // What falls (0 to 1 each), blown by the wind (metres a second), and
     // the ground under it: wet (darker, glossier, puddles on the flat) and
     // snow on what faces up, except where something above shelters it.
@@ -3614,6 +3624,7 @@ private:
     // The sky.
     rhi::PipelineHandle m_sky_view_pass;
     rhi::PipelineHandle m_cloud_map_pass;
+    rhi::PipelineHandle m_high_cloud_map_pass;
     rhi::PipelineHandle m_cloud_shadow_pass;
     rhi::PipelineHandle m_cloud_stir_pass;
     rhi::PipelineHandle m_cover_pass;
@@ -3637,6 +3648,7 @@ private:
     bool m_air_light_on = false;    // this frame's sky reads it: filled before shading
     rhi::TextureHandle m_sky_ambient;  // rgba16_float, 9 by 1: the sky's light from all round (spherical harmonics)
     rhi::TextureHandle m_cloud_map;    // rgba8_unorm, the clouds' pattern (made once)
+    rhi::TextureHandle m_high_cloud_map; // rgba8_unorm, the high clouds' heads and tails (made once, in rows)
     rhi::TextureHandle m_cloud_noise;  // rgba8_unorm, the clouds' billows: a 3D noise's slices (made with the pattern)
     // The cloud stir map, two kept in turn (each frame's made from the last):
     // rgba16_float, r cleared, g piled up, b and a the heights reached; the
@@ -3678,6 +3690,7 @@ private:
     rhi::TextureHandle m_clouds_raw_b; // the same of m_clouds_b (the distances)
     rhi::TextureHandle m_clouds_b;     // rgba16_float, half resolution: their distance and the scene's
     bool m_cloud_map_made = false;
+    u32 m_high_cloud_rows = 0; // of m_high_cloud_map, made so far
     bool m_sky_ambient_made = false; // filled by a frame before (global illumination reads it before the sky's passes)
     float m_sky_multi_haze = -1.0f;  // the haze the multiple-scattering table was made for (-1: none; it depends on nothing else)
     bool m_sky_failed = false; // its textures could not be made: tried again when the frame's targets are remade

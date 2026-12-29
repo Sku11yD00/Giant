@@ -3402,7 +3402,11 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   in the water pass over the water's own pixels (what stands in them is
   not hidden). Banks and beaches the water wets glaze over as far as the
   water has frozen (resolve.slang, by `shore_wet`'s third value). The renderer's `Sky` takes what falls, the wind,
-  the ground and a time. In the sky passes a cover map (256^2, a metre a
+  the ground and a time. `Weather::dust` (sand or dust in the air) is a fog of its own density
+  (`world::dust_density`, halving every 350 m) laid into the one fog; `Sky::dust` is the share of the
+  fog that it is, and the shaders give that share of the fog's light its colour (`dusty` in
+  sky_common.slang; a zone's bank by the zone the ray comes to). `weather_light` takes the sun down and
+  reddens it by the dust above; dry ground in a wind has streaks of it. In the sky passes a cover map (256^2, a metre a
   texel round the camera, r32) marches the voxel world straight down per
   column (from 800 m above, or the coarsest window's top, to the finest
   window holding it, then down that window) and stores the height of what
@@ -3428,6 +3432,9 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   roughness `k_wet_rough` 0.4, walls half; the rest of the way the
   puddles' level rises from `k_puddle_low` to `k_puddle_high` (a hundredth
   of flat ground under water to a sixth: separate pools, not one sheet).
+  Snow fills the hollows first, whole and white, with tufts and stones bare
+  between (`snow_lies`: four sizes of noise under a level that rises with the
+  cover, each its mean once a pixel spans it), all white from 0.85.
   A puddle's bed is as dark as the soaked ring round it (`k_puddle_bed`),
   so from straight above, where water mirrors next to nothing, it is no
   black hole in the road.
@@ -3435,17 +3442,24 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   `k_deck_swell`) and its base hangs lower where it is thick
   (`k_deck_base`), so a deck is mottled from below; what its thin
   places let through is taken as cloud light (no sun's disc through them). High clouds
-  (`Weather::high_clouds`, 0.3 by default, 5 bits of the sky's `atmosphere`) are one flat
+  (`Weather::high_clouds`, 0.3 by default) are one flat
   layer at `k_high_cloud_height` (9 km) behind everything else in the sky
-  (`high_clouds` in sky_common.slang, sky pixels only): the clouds' pattern
-  read four times in a frame of its own, eight times as long as wide and
-  turned 20 degrees from +x (a mask, two sizes of fibre, a slow bend across
-  them), the camera's place in it wrapped on the CPU (`SkyParams::high_cloud_at`:
-  no seam, carried by the wind with the rest); smears of the pattern along
-  the wind were round puffs on the PC. Lit by the sun as it is up there (the
+  (`high_clouds` in sky_common.slang, sky pixels only), made as cirrus is:
+  ice falls out of small dense heads and is drawn out behind them in curving
+  tails. `cs_high_cloud_map` (sky.slang) sums that once into a wrapping map
+  (1024 texels a side, rgba8: 4 MB): 96 steps back up the wind from every
+  texel, all of it in the first sky if that has high clouds, else 8 rows a
+  frame (64 once they are wanted; they show when it is whole). The map keeps the clouds with all fibres, broad ones and none, of one
+  mean, in place of mips (no shimmer at the horizon). A pixel reads it at two
+  sizes, 32 by 37 and 51 km (one or, between, both), where two broad reads of
+  the clouds' pattern say there is a field of it, with hairs of the pattern on
+  it for a close look, in a frame of its own turned 20 degrees from +x, bent
+  by sums of sines, the camera's place in it wrapped on the CPU
+  (`SkyParams::high_cloud_at`:
+  no seam, carried by the wind with the rest); smears of the clouds' pattern were
+  brush strokes, and bundles of hair without heads all of one kind, beside photographs. Lit by the sun as it is up there (the
   moon's light at night) plus a little of the sky's, brightest round the
-  sun, never hiding all behind them, each fibre size given way to the map's
-  mean where a pixel spans its texels (no shimmer at the horizon), off with
+  sun, never hiding all behind them, off with
   the clouds, under a shut deck and from above their height.
   The aurora (`Weather::aurora`, 0 by default; `aurora_light` in
   sky_common.slang, added to the night's sky beside the stars and veiled by
@@ -3464,7 +3478,14 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   there: green from the foot, a violet hem in a strong display, red far
   above, brighter where the ray runs along the curtain, in fine rays with
   ragged feet, fading out just over the horizon. Flat mirrors show it as they
-  show the stars; no light on the ground from it yet, and none in water.
+  show the stars, and water as it does the sky (`aurora_seen` along the mirror
+  direction, hidden by the clouds' cover). It lights the land green by the
+  strength's square, up to twice the stars' light (world's `weather_light`,
+  less through cloud, coming out with the stars; `Lighting::aurora` is its share
+  of the sky's light: left out of the night sky's own glow, and night vision
+  leaves more colour by it), and pales under a moon (`Sky::aurora_share`): the
+  stars are drawn up to five times brighter then, to stand out of the sky the
+  moon lights, the aurora two and a half.
   Each line is three waves running along it both ways; the time is in the
   waves at the cuts and a curtain's own phase a constant turn of them, the
   cuts' waves turned on from the first by a fixed step. A curtain is 2 km
@@ -3503,7 +3524,7 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   `WeatherLight::gloom` (stops, up to 1 under a storm by day) goes to the
   renderer as `Lighting::gloom`, taken off auto exposure's compensation
   (within its limits), so a storm is not lifted to a sunny day's brightness (and under 0, to
-  `k_snow_lift` of a stop lighter by day over ground all under snow: a meter alone draws a
+  `k_snow_lift_clear`, 1.4 stops, lighter by day over ground all under snow, `k_snow_lift`, 1.8, under a shut deck, where most of the gloom goes too but for a storm's: a meter alone draws a
   snowfield mid grey; the lift goes by the snow in view, `editor::snow_in_view`: less under a
   roof, none with snow not drawn, and never takes the exposure past its limit,
   `exposure_lifted`: a room or a wood the limit holds back gets none), and rain adds a grey haze to the fog
@@ -4611,6 +4632,30 @@ its radius from what is fixed, but walks up to a breakable kit with only its
 body's depth (`k_core_share`), so its limbs reach it; held there it pushes
 with its weight, by how fast it goes into the wall (`PhysicsState::shove`).
 
+A character too small for limb bodies (a person, the player, a walker up to
+about 2.5 times one) strikes with its body: what a step runs it into that it
+did not touch before is a `ContactHit` with `bump` (`a` none, `user` whose),
+a quarter of its mass times the closing speed, only from
+`k_least_bump_speed` (less for a heavier one). A run goes through a pane, a
+walk taps it, and brick is worn by nothing under a fifth of what it takes
+(`ScenePhysics::Strike::least`), however often.
+
+A kick (`KickState`, editor; `kick`) is a pose, not a clip: `anim::apply_kick`
+bends the clips' pose as a reach does, the standing foot kept where it was,
+the other on an arc about its hip. Its stages last by the root of the height,
+so the foot goes faster by that root. While it strikes, `PhysicsState::kick`
+looks along each stretch of the foot's way (0.07 rad at most, whatever the
+frame rate): each thing in its way takes the leg's mass times the foot's
+speed once a kick (`Kicked`), a forest's tree too; what gives is gone through, what holds ends the swing there. From 3 m
+tall it looks from five places over the foot, side to side and down to the
+sole, so a giant's goes through no window and over no roof untouched. Where it
+lands `PhysicsState::stir` tells what has no body to be met (people fall,
+ropes and cloth swing); a blow fells a giant only by how much more she weighs
+(`RagdollState::blast`). One with
+limb bodies strikes with the whole leg besides, as those follow the pose. It
+walks up and turns by `WalkerState`; one kicking is not sent walking by
+`follow`. Nothing of it is saved.
+
 What a blow leaves on what it did not break is a mark (`DamageMarks`,
 editor): cracks, a dent, a web in glass or a gouge along wood's grain, by the
 surface, sized by the cube root of the blow. A mark is kept in the frame of
@@ -4720,9 +4765,21 @@ chips out of the seam both ways by the material (`break_look`; their own share
 of the births, `EffectsState::Share::breaks`), 48 a frame, the most seen first;
 3 sounds a frame, the loudest at the listener first and none of a kind within
 about 0.08 s unless twice as loud, slower for something bigger; a shake for a
-player near a heavy landing. `Kit::break_effects` scales one building's,
+player near a heavy landing. The more dust hangs in a place (6 m cells, gone in
+seconds) the less a new seam adds, so a fall is seen through it. `Kit::break_effects` scales one building's,
 `set_break_effects` all of them. 24 breaking sounds play at once (8 more for the loudest),
 of the mixer's 64 voices.
+
+How much of a show it all makes is the world's (`world::Destruction`: dust, chips,
+sound, shake, smoke, fires, marks; saved with the scene, only what differs from the
+default). The four commands change that, one undo step, and `follow_destruction`
+hands it to `BreakEffects`, `SmokeState`, `FireState` and `DamageMarks` at once and
+each frame, so set those there and not in the states' own `settings`. How much a PC
+shows at once (`DestructionQuality`) is the run's. In the editor both are the
+**Destruction** panel, and one thing's own is the Details card **Breaking**
+(`ui/destruction_panel.cpp`): a mesh or a cube made breakable, a kit's strength and
+the rest. "Make everything breakable" cuts a file at a time for 20 ms a frame, runs
+of `make_breakable` joined into one undo step.
 
 Smoke and dust fill rooms (`sim::Smoke`): each cloud a sparse grid of cells
 (0.4 to 16 m, by its size), ten steps a second, a sixth of the clouds each 60th.
@@ -4886,11 +4943,17 @@ along its own hollows' faces until each part fills its hull, so a wall
 round a doorway leaves the doorway open.
 
 The mesh library makes a cut piece from its name alone,
-"<file>#cut/<style>/<pieces>/<under>/<seed>/<stamp>/<piece>"
+"<file>#cut/<style>[+<surface>]/<pieces>/<under>/<seed>/<stamp>/<piece>"
+(the surface where a person said what it is made of: its inside shows that)
 (`MeshLibrary::cut` keeps the last few cuts until `forget_cuts`, so a
 kit's pieces cut the file once): its triangles about its own middle, the
-cut faces a part of their own named "Inside <material>" (a copy of the look
-most of the piece's outside has). The stamp hashes the file's triangles
+cut faces a part of their own named "Inside <material>": what such a thing
+shows broken (`broken_look`: gravel in concrete, clay and mortar in brick, a
+split face in stone, crumb in plaster and what is not known, torn fibres
+along the grain in wood), images the editor makes itself ("@image/broken_...",
+`broken_images.cpp`, 1,024 texels a metre, made once and cooked like a file's),
+tinted by the outside's own plain colour; of glass, metal, plants and flesh a
+copy of the look most of the piece's outside has. The stamp hashes the file's triangles
 and the cutter's version (`k_cut_version`: raise it when cuts come out
 otherwise), so pieces of two different cuts never mix; a scene or world
 loading a kit whose file has another stamp now cuts it again the same way
@@ -12620,6 +12683,11 @@ rainbows in a zone's rain, thunderstorms in one zone alone, and the light on
 what lies in a zone the camera is not in is the camera's (only its cloud
 shadows are its own).
 
+In the editor a zone is a placed thing (`ui/weather_zone_things.h`): a ring at
+the land's height at its middle, moved and sized by its handles, with two cards
+in Details; its fields are set_weather_zone's own arguments, so a copy is the
+same fields under another name. The Weather panel keeps only the switch.
+
 Look zones (Unity's local Volumes; `world/look_zone.h`, editor
 `look_zone_commands.cpp`): a box or sphere with a picture look of its own
 (`ZoneLook`: white balance, lift, gamma, gain, vignette, grain, exposure
@@ -14226,6 +14294,125 @@ one-off), kept in 8 m cells so each frame tries only those near it
 (0.006 ms a frame in that build). The picked thing's box for the grid is
 found again only when it or the scene changes.
 
+
+**Building sets** (`world/building_set.h`, `editor/src/building_commands.cpp`).
+A set names a modular kit's pieces by role (wall, window, door, corner,
+inner_corner, half_wall, floor, ceiling, roof, roof_edge, roof_ridge,
+gable, stairs, pillar, trim) and its module (a wall piece's width, a
+storey's height, a wall's thickness). `make_building_set` takes a folder:
+each file's role comes from the words of its name (`role_from_file_name`,
+the most telling word winning: a window wall is a window), files no word
+places are listed as unsorted, and the module is the middle of the wall
+pieces' box sizes; files whose names a scene cannot keep (not UTF-8, a
+`|`, too long) are listed as skipped. `make_grey_box_set` makes breakable
+concrete-block kits for the roles a grey box needs (wall, window, door,
+half_wall, corner, pillar, floor, stairs): blocks about a metre so they
+break in blocks, each wall part also a `whole` box drawn until the
+placement breaks (a few draws a piece, not one a block). Its module is
+fixed by its kits: a new size is a new grey box. `place_building_pieces`
+puts pieces down by role in one undo step: each mesh file becomes once a
+one-piece kit, "<set>: <role> <file>", that every placement with the same
+fit and breakable flag shares, fitted to its role (`fit_building_piece`:
+a wall runs from its place along x, a wall made along z is turned; a floor
+lies under its place; a post stands centred), solid by the hull round its
+shape except windows, doors and gables, whose hull would fill their hole
+(they are solid once cut). Variants of a role are picked by weight from a
+hash of the place, so placing again picks the same. Undo keeps only the
+ids; what it takes away is what redo puts back.
+
+*Drawing walls and rooms.* `build_walls` fills a line of points with a
+set's walls end to end from each side's first point (`plan_walls`): a
+leftover about half the module is a half_wall, any other a wall cut to it
+(the placement stretched along its run, counted as `walls_cut`), a corner
+post on every point. `build_room` does that round a closed outline and lays
+floor tiles (`plan_floor`) on the module's grid from the first point along
+the first side, each tile whose middle is inside (so L shapes and turned
+rooms fill), and a ceiling a storey up if asked. Both are one undo step,
+refused past 20,000 pieces before anything is planned. The viewport's Build
+tool (B; right-click its button for the set and walls or a room) puts
+clicked points on the module grid (`build_point`; Ctrl: off it), draws the
+line with a mark every module, and runs one of the two on Enter, a double
+click, or a click on a room's first point.
+
+*Storeys and roofs.* `build_building` (`plan_building`) stacks storeys of
+walls a set's height apart with a floor on each and tops them: `auto`
+gives a gable roof on a four-sided outline with right angles, else a flat
+one (the set's roof pieces, else its floors). A gable rises from the long
+sides at `pitch` to a ridge along the middle: slope pieces are placed
+turned (yaw) and tilted (pitch) row by row from the ridge, the last column
+and row cut up to whole sixteenths of the module (a little eave and gable
+overhang); a ridge piece runs along it if the set has one; the short ends
+take the set's gable pieces (stretched across the span and up to the rise),
+or rows of wall an eighth of a storey high cut down to sixteenths in a
+stepped triangle. Cutting in sixteenths bounds the cut kits a whole town
+makes (a few hundred at most a set, whatever its buildings) where exact
+cuts made one or more a building; only walls off the module's grid are cut
+exactly, to close. Cutting a kit to a size (`stretched_kit_for`, inside
+`place_pieces`) scales each piece's place and its own axis lying along each
+kit axis, so turned pieces keep their thickness; each size is one kit,
+shared. The Build tool's building mode runs it with its storeys, roof and
+pitch settings, and the words beside the pointer give the piece count, or
+why it would not build. Kits a deleted building leaves behind stay until
+deleted (delete_kit); finding kits by name is a list search, fine for the
+few a building set makes.
+
+*Windows, doors and swaps.* build_building lays a facade out by rule, as
+Unreal's modular tools and Bethesda's kits do: plan_walls marks each whole
+wall with its side and place along it, and add_openings turns, from each
+side's middle out, every `windows`th wall into the set's window, the same
+both ways (an even side's two middle walls alike, so facing sides match; a
+side's end walls kept solid when it has three or more), and the middle wall
+(an even side's left one) of the longest side on the ground storey into its
+door. Both are on by default
+when the set has those pieces. swap_building_pieces swaps placed pieces in
+place for another role or the next variant: it reads a placement's kit name
+back to its set, role and variant (the whole name first, then a cut of a
+piece's kit only when the cut's name comes out the same again; a kit two
+roles share is read as the role the thing is named after), and makes the new
+kit through the same KitMaker place_building_pieces uses, so a swapped cut
+wall is cut the same and kits stay shared. V in the viewport swaps the
+picked piece for its role's next variant; a swap that changes nothing makes
+no undo step. 20,000 swaps take about 0.7 s (debug), 20,000 cut ones there
+and back 1.3 s: a cut size is made or checked once a step.
+
+*Stairs and heights.* build_building (with floors) puts a stairwell on one
+floor tile: the tile stays open on every storey over the ground and a flight
+climbs from each storey but the top, switching back (odd storeys turned half
+round from the tile's far corner, so a flight half a module wide climbs the
+other half of the well). The tile and which quarter turn the flights climb
+are chosen so a flight's top tread steps straight onto floor (tiles ahead
+of and behind the well along its climb; at least the last flight's), the
+farthest from the door among those; a stress test of 200 houses of every
+size from 8 x 4 to 24 x 20 m, 2 to 5 storeys and both windings checks that
+every top storey is reached (choosing by distance alone stranded 80 of
+them). A set's mesh stairs must climb along x within a module and be half
+a module wide, else build_building leaves them out and says so.
+
+*In the editor.* As the editor map places them: the toolbar's Snap and
+Build each have an arrow beside them opening their options (a right-click
+does too), Snap's with "Snap the picked things to the grid" (snap_to_grid);
+Build's short list ends in "More...", the Building panel (Scene group,
+ui/building_panel.cpp): the building sets (pick, grey box, from a folder,
+module, each piece's role and weight) and every option for new buildings,
+kept on the viewport tool (build_roof_shape, build_windows, build_door,
+build_stairs). The Details card "Building piece" (order 400) shows a picked
+piece's set, role and variant (building_piece_of) and swaps them; the Add
+menu's Buildings > Grey-box building runs add_grey_box_building (the
+grey-box set made first if there is none, one undo step; Placeable's
+`command`); the Assets panel's folder menu has "Make a building set". `height` instead of
+`storeys` fits as many storeys as a height holds, as Building Generator
+does. Stress (debug, ASan): a street of 197 houses of 2 to 4 storeys, 20,023
+pieces, builds in about 1 s (the slowest house 64 ms), makes 47 kits, draws
+as 37,328 whole-box instances with 3 materials (0.9 ms a frame after the
+first), and undoes in 0.8 s.
+
+*Frame budget.* `make_building_set` (measuring the walls) and the first
+placement of each mesh file import the file on the main thread, as placing
+a model does (a known gap: big art pieces stall the editor for their import
+once; a background import, as `create_kit`'s `background`, is to follow).
+Placing 20,000 grey-box pieces in one command takes ~3 s under the debug
+and sanitizer build, most of it checking the command's arguments.
+
 While playing or simulating the viewport's edge is lit (amber in play,
 the accent simulating) with a banner at its top saying which and how to
 stop or pause, over the scene and under the panels, so play is never
@@ -14276,6 +14463,28 @@ dimmed with "Auto" beside it (a choice reads "Auto (High)") until it is
 changed; a changed one gets the reset dot, which puts it back to automatic.
 The hover tip says the automatic value either way. The command's field
 takes the value, or null for automatic.
+
+## A character's cards (skin, eyes, hair cards, shapes, jiggle)
+
+`editor/src/ui/character_cards.*` adds four Details cards: Skin, Eyes and
+hair cards, Face and body shapes, Jiggle and growth. The look settings are
+tables (name, the look's json field, limits, which are the command's own
+schema's in double: 0.02f widened is under 0.02 and refused), drawn as
+automatic settings whose automatic value is the file's look. One control
+can set all of the character's parts of a kind (`look_edit`), the first
+part on the entity and the rest under `parts`. Settings that make a new
+texture per value (dull pores, shine by area) show the dragged value and
+are set once, when the drag ends. A start and its end (an eye's shade, its
+edge fade) hold each other.
+
+A part set to exactly the look it has without one of its own keeps none,
+so it follows the file and the entity again.
+
+`Entity::character` holds what the entity's own skinned mesh is worn with:
+shape weights by name (sorted) and jiggle values, none by default, saved in
+the scene and prefabs. Shapes off the file's rest weights count as
+something to play, so a character wearing them takes an animation place
+without a clip; clips and held morphs lie over them.
 
 ## Placed things, the Game panel and command forms (the whole editor in reach)
 

@@ -1,5 +1,5 @@
 // What the mouse and keys do in the viewport itself (between the panels):
-// click to pick, the move, turn and size handles on what is picked (ImGuizmo),
+// click to pick, the position, rotation and scale handles on what is picked (ImGuizmo),
 // and the keys Q, W, E, R (the tool: EditorState::tool, set_viewport_tool; its
 // buttons are the toolbar's), F (frame it), Delete and Ctrl+D (copy). Every change is a
 // command (select_entity, pick_entity, set_entity, focus_entity,
@@ -10,7 +10,9 @@
 // While snapping (the toolbar's Snap; Ctrl held does the other), moves along
 // the world's axes and drops land on the world grid, a moved thing clicks
 // flush with the pieces near it, turns land on whole steps, and the grid is
-// drawn under what is moved or dropped (grid_snap.h).
+// drawn under what is moved or dropped (grid_snap.h). The build tool (B) draws
+// walls and rooms from a building set: clicks put points on its module grid,
+// finishing runs build_walls or build_building (building_commands.h).
 #pragma once
 
 #include "../asset_index.h"
@@ -20,6 +22,7 @@
 
 #include "giant/ai/commands.h"
 
+#include <cmath>
 #include "placed_view.h"
 
 #include <optional>
@@ -50,6 +53,7 @@ private:
     void draw_links();
     void keys();
     void draw_drop(float view_min_x, float view_min_y, float view_max_x, float view_max_y);
+    void draw_build(bool in_view);
     // The grid round `centre` on the level of its height (show_grid), faded with distance.
     void draw_grid(const DVec3& centre, double step) const;
 
@@ -102,6 +106,45 @@ private:
     std::vector<NavLinkLine> m_link_lines;
     std::vector<NavLinkLabel> m_link_labels;
     NavLinkScratch m_link_scratch;
+    // The build tool's points so far, and the ground under the pointer (found again only when the pointer or
+    // the camera moved).
+    static constexpr usize k_max_build_points = 1024; // (build_walls' and build_building's most)
+    std::vector<DVec3> m_build_points;
+    bool m_build_double = false; // the press was a double click
+    struct BuildLook {
+        float x = -1.0f, y = -1.0f, width = 0.0f, height = 0.0f;
+        DVec3 camera{};
+        float yaw = 0.0f, pitch = 0.0f;
+        u64 changes = 0;
+        double level = 0.0; // the first point's height (NaN: no point yet)
+        DVec3 ground{};
+        bool valid = false;
+        bool same(const BuildLook& o) const {
+            const bool levels = std::isnan(level) ? std::isnan(o.level) : level == o.level;
+            return x == o.x && y == o.y && width == o.width && height == o.height && camera == o.camera && yaw == o.yaw &&
+                   pitch == o.pitch && changes == o.changes && levels;
+        }
+    };
+    BuildLook m_build_look;
+    // What finishing would build, for the words beside the pointer.
+    struct BuildPlan {
+        DVec3 at{1e300, 0.0, 0.0};
+        usize points = 0;
+        bool room = false;
+        std::string set;
+        float width = 0.0f;
+        usize pieces = 0, cut = 0;
+        double length = 0.0;
+        u32 storeys = 1;
+        bool roof = true;
+        float pitch = 0.0f;
+        std::string problem; // why it would not build
+        std::string roof_shape;
+        u32 windows = 0;
+        bool door = false, stairs = false;
+        u64 changes = 0; // the scene's (a set's pieces edited plan anew)
+    };
+    BuildPlan m_build_plan;
 };
 
 } // namespace giant::editor

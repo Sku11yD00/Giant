@@ -2230,6 +2230,7 @@ struct PhysicsWorld::Impl {
         // than `calm_speed`, or than it asks to go).
         float calm = 0.0f;
         float calm_speed = 0.0f;
+        std::vector<std::pair<BodyId, u32>> against; // the fixed bodies' parts it touched after its last step
     };
     std::map<CharacterId, Character> characters; // in id order: the same steps every run
 
@@ -3343,6 +3344,54 @@ struct PhysicsWorld::Impl {
                           system.GetDefaultLayerFilter(layers::moving), NotItsOwn(*this, c.GetUserData()), {}, temp);
     }
 
+    std::vector<ContactHit> bumps;                     // this step's
+    std::vector<std::pair<BodyId, u32>> against_now;   // scratch
+
+    // What a character moved with `v` has run into (ContactHit::bump): the fixed bodies it touches
+    // now and did not before.
+    // `v` what it was told to do, `was` how it really moved the step before (none into what it leans
+    // on, however hard: a wall whose body is made anew as it breaks is not run into again).
+    void bump(Character& c, JPH::Vec3Arg v, JPH::Vec3Arg was) {
+        const JPH::CharacterVirtual& cv = *c.body;
+        against_now.clear();
+        const float mass = c.desc.mass;
+        // (A heavier one's walk is as much of a blow as a person's run.)
+        const float least = PhysicsWorld::k_least_bump_speed * std::min(std::cbrt(80.0f / std::max(mass, 1.0f)), 1.0f);
+        for (const JPH::CharacterContact& k : cv.GetActiveContacts()) {
+            if (!k.mHadCollision || k.mWasDiscarded || k.mIsSensorB || k.mCharacterB != nullptr ||
+                k.mMotionTypeB != JPH::EMotionType::Static) {
+                continue;
+            }
+            const std::pair<BodyId, u32> key{to_id(k.mBodyB), k.mSubShapeIDB.GetValue()};
+            if (std::find(against_now.begin(), against_now.end(), key) != against_now.end()) continue;
+            against_now.push_back(key);
+            const float closing = -std::max(v.Dot(k.mContactNormal), was.Dot(k.mContactNormal)); // (the normal faces the character)
+            const float from = k.mContactNormal.GetY() > 0.7f ? PhysicsWorld::k_least_bump_landing : least;
+            if (!(closing >= from) || bumps.size() >= PhysicsWorld::k_most_bumps ||
+                std::find(c.against.begin(), c.against.end(), key) != c.against.end()) {
+                continue;
+            }
+            // (One with limbs of its own strikes with those.)
+            if (c.desc.user != 0 && std::any_of(part_of_user.begin(), part_of_user.end(), [&c](const auto& p) { return p.second == c.desc.user; })) continue;
+            ContactHit hit;
+            hit.a = k_no_body;
+            hit.b = key.first;
+            {
+                const JPH::BodyLockRead lock(system.GetBodyLockInterface(), k.mBodyB);
+                if (!lock.Succeeded()) continue;
+                hit.part_b = part_of(lock.GetBody(), k.mSubShapeIDB);
+            }
+            hit.impulse = PhysicsWorld::k_bump_share * mass * closing;
+            hit.point = from_jolt_r(k.mPosition);
+            hit.normal = from_jolt(k.mContactNormal) * -1.0f;
+            hit.striker = true;
+            hit.bump = true;
+            hit.user = c.desc.user;
+            if (std::isfinite(hit.impulse)) bumps.push_back(hit);
+        }
+        c.against.swap(against_now);
+    }
+
     // One fixed step of a character: its velocity from its input, then
     // moved (sliding along what it meets, up steps, down onto the floor).
     void step_character(Character& c, float dt) {
@@ -3390,6 +3439,7 @@ struct PhysicsWorld::Impl {
         cv.UpdateGroundVelocity(); // what it stands on may have changed speed
         // How it really moved: a wall, a ceiling or a slope stopped what it asked for.
         JPH::Vec3 v = to_jolt(c.velocity);
+        const JPH::Vec3 was = v;
         const JPH::Vec3 ground = cv.GetGroundVelocity();
         JPH::Vec3 want(c.input.velocity.x, 0.0f, c.input.velocity.z);
         if (calm) {
@@ -3466,6 +3516,11 @@ struct PhysicsWorld::Impl {
         cv.ExtendedUpdate(dt, gravity, update, system.GetDefaultBroadPhaseLayerFilter(layers::moving),
                           system.GetDefaultLayerFilter(layers::moving), NotItsOwn(*this, c.desc.user), {}, temp);
         c.velocity = from_jolt(JPH::Vec3(cv.GetPosition() - from) / dt);
+        if (calm) { // (pushed out of what it grew into: no run into it)
+            c.against.clear();
+        } else {
+            bump(c, out, was);
+        }
     }
 
     // A fixed step swimming: through the water at its input (carried by the
@@ -4635,6 +4690,8 @@ u32 PhysicsWorld::step(double seconds) {
         m_impl->work_hinges(static_cast<float>(k_step_seconds));
         m_impl->hits.take(m_hits);
         m_impl->strike_fixed(static_cast<float>(k_step_seconds), m_hits);
+        m_hits.insert(m_hits.end(), m_impl->bumps.begin(), m_impl->bumps.end());
+        m_impl->bumps.clear();
         m_impl->squeeze_fixed(m_squeezes);
         m_impl->squeeze_loose(m_squeezes);
         if (error != JPH::EPhysicsUpdateError::None) {

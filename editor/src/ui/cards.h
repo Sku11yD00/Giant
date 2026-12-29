@@ -68,8 +68,9 @@ public:
     // A number worked out by itself (`automatic`) unless `chosen`; dragging it chooses one, the reset dot
     // puts it back to automatic. `about` explains the setting in its hover tip (the tip adds the automatic
     // value and how to undo a choice).
+    // `speed`: how much a point of dragging changes it (0: the whole range in 400 points).
     static AutoEdit<float> auto_float(std::string_view label, float automatic, std::optional<float> chosen, float min,
-                                      float max, const char* format, std::string_view about);
+                                      float max, const char* format, std::string_view about, float speed = 0.0f);
     // One of `names` (an index into it) worked out by itself unless chosen; the list's first entry is
     // "Auto (<automatic's name>)".
     static AutoEdit<int> auto_choice(std::string_view label, int automatic, std::optional<int> chosen,

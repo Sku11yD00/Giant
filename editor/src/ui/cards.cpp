@@ -175,7 +175,7 @@ void auto_tag(bool automatic) {
 // "Auto" goes away once a value is chosen. A click on the dot still draws the control (no row jumps).
 
 AutoEdit<float> Cards::auto_float(std::string_view label, float automatic, std::optional<float> chosen, float min, float max,
-                                  const char* format, std::string_view about) {
+                                  const char* format, std::string_view about, float speed) {
     AutoEdit<float> out;
     const std::string name(label);
     if (format == nullptr) format = "%.3f";
@@ -183,7 +183,7 @@ AutoEdit<float> Cards::auto_float(std::string_view label, float automatic, std::
     float v = chosen.value_or(automatic);
     ImGui::BeginGroup();
     if (!chosen) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-    const float speed = (max - min) / 400.0f;
+    if (speed <= 0.0f) speed = (max - min) / 400.0f;
     const bool dragged = ImGui::DragFloat(name.c_str(), &v, speed > 0.0f ? speed : 0.01f, min, max, format, ImGuiSliderFlags_AlwaysClamp);
     if (!chosen) ImGui::PopStyleColor();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) {
