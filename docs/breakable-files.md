@@ -33,7 +33,9 @@ House                (an empty; extras: giant_breakable = 1, giant_material = "b
 - **`<piece>_col`**: a convex mesh, child of its piece, used for collision
   instead of the piece's own points. Not drawn.
 - **Cut faces** use a material whose name starts with `Inside` (for
-  example `Inside_Concrete`), so the inside can look different.
+  example `Inside_Concrete`), so the inside can look different. (A file
+  the editor cuts itself needs none: it draws the inside by what the thing
+  is made of.)
 
 ## Extras (Custom Properties)
 

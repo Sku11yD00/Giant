@@ -74,6 +74,11 @@ inline std::string apply_maps(const ai::Json& json, world::MaterialMaps& maps) {
             out.clear();
             return {};
         }
+        if (given.starts_with(TextureLibrary::k_built_in_prefix)) { // (an image the editor makes: no file)
+            if (!TextureLibrary::built_in_image_there(given)) return std::string("maps.") + key + ": no built-in image " + given;
+            out = given;
+            return {};
+        }
         const std::string path = MeshLibrary::normalize(given);
         std::string file = path; // an image inside a glTF ("x.glb#image2"): the glTF
         u32 image = 0;

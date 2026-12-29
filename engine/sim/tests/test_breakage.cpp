@@ -3616,3 +3616,43 @@ GIANT_TEST("bending: a chain a save has hanging comes down whole; what lies alre
     for (u32 i = 1; i < 4; ++i) GIANT_CHECK(loose(s.follow, s.id, i)->at.position.y < 0.7);
     GIANT_CHECK(length(loose(s.follow, s.id, 4)->at.position - lay.position) < 0.3 && s.follow.stats().kept_pieces == 0);
 }
+
+GIANT_TEST("breakage: a person running shatters a pane and goes on, walking does not; brick run into for ever stands") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    ScenePhysics follow(physics);
+    Scene scene;
+    ground(scene);
+    for (const bool glass : {true, false}) {
+        world::Kit k;
+        k.name = glass ? "pane" : "wall";
+        k.breakable = true;
+        k.pieces.push_back(cube({0.0, 1.5, 0.0}, {0.1f, 3.0f, 3.0f}));
+        k.pieces[0].material.surface = glass ? world::Surface::glass : world::Surface::brick;
+        k.pieces[0].material.glass = glass;
+        scene.kits.push_back(k);
+    }
+    const EntityId walked = place(scene, "pane", {4.0, 0.0, 0.0});
+    const EntityId ran = place(scene, "pane", {4.0, 0.0, 20.0});
+    const EntityId wall = place(scene, "wall", {4.0, 0.0, 40.0});
+    run(physics, follow, scene, 2);
+    CharacterDesc d;
+    const auto person = [&](double z) {
+        d.position = {0.0, 0.0, z};
+        return physics.add_character(d);
+    };
+    const CharacterId a = person(0.0), b = person(20.0), c = person(40.0);
+    physics.set_character_input(a, {{1.4f, 0.0f, 0.0f}});
+    physics.set_character_input(b, {{8.0f, 0.0f, 0.0f}});
+    run(physics, follow, scene, 240);
+    GIANT_CHECK(loose(follow, walked, 0) == nullptr && physics.character_state(a)->position.x < 4.0);
+    GIANT_CHECK(follow.stats().broken_kits == 1 && loose(follow, ran, 0) != nullptr);
+    GIANT_CHECK(physics.character_state(b)->position.x > 6.0);
+    for (int i = 0; i < 40; ++i) { // back, and at it again
+        physics.set_character_input(c, {{-8.0f, 0.0f, 0.0f}});
+        run(physics, follow, scene, 20);
+        physics.set_character_input(c, {{8.0f, 0.0f, 0.0f}});
+        run(physics, follow, scene, 40);
+    }
+    GIANT_CHECK(loose(follow, wall, 0) == nullptr && follow.stats().broken_kits == 1);
+}

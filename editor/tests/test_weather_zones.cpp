@@ -410,3 +410,163 @@ GIANT_TEST("weather zones: thousands of random orders, jumps and steps leave a w
     std::printf("weather zones: %zu cost %.1f us a frame\n", f.weather.zones().size(), us);
     GIANT_CHECK(us < 3000.0); // (a debug build with checks on a busy machine: tens to hundreds)
 }
+
+GIANT_TEST("weather zones: moved and sized as a thing with handles is, by position and size") {
+    Fixture f;
+    GIANT_CHECK(f.run("set_weather", {{"preset", "fair"}}).ok);
+    GIANT_CHECK(f.run("set_weather_zone", {{"name", "wood"}, {"preset", "fog"}, {"x", 10}, {"z", 20}, {"radius", 300}, {"edge", 100}}).ok);
+    const auto zone = [&]() -> const world::WeatherZone& { return f.state.scene.weather_zones[0]; };
+    GIANT_CHECK(f.run("set_weather_zone", {{"name", "wood"}, {"position", {500, 33, -700}}}).ok);
+    GIANT_CHECK(zone().x == 500.0 && zone().z == -700.0 && zone().radius == 300.0f && zone().edge == 100.0f);
+    // Whichever side across is pulled, it stays round, its edge in proportion; its height is nothing to it.
+    GIANT_CHECK(f.run("set_weather_zone", {{"name", "wood"}, {"size", {1200, 600, 600}}}).ok && zone().radius == 600.0f && zone().edge == 200.0f);
+    GIANT_CHECK(f.run("set_weather_zone", {{"name", "wood"}, {"size", {1200, 600, 300}}}).ok && zone().radius == 150.0f && zone().edge == 50.0f);
+    GIANT_CHECK(f.run("set_weather_zone", {{"name", "wood"}, {"size", {300, 9000, 300}}}).ok && zone().radius == 150.0f && zone().edge == 50.0f);
+    // Pulled through nothing, or past the widest: held.
+    GIANT_CHECK(f.run("set_weather_zone", {{"name", "wood"}, {"size", {0, 0, 0}}}).ok && zone().radius == world::k_least_zone_radius && zone().edge >= 1.0f);
+    GIANT_CHECK(f.run("set_weather_zone", {{"name", "wood"}, {"size", {200000, 1, 1}}}).ok && zone().radius == world::k_most_zone_radius &&
+                zone().edge <= zone().radius);
+    GIANT_CHECK(!f.run("set_weather_zone", {{"name", "wood"}, {"position", {0, 0, 0}}, {"x", 1}}).ok);
+    GIANT_CHECK(!f.run("set_weather_zone", {{"name", "wood"}, {"size", {10, 10, 10}}, {"radius", 50}}).ok);
+    GIANT_CHECK(!f.run("set_weather_zone", {{"name", "wood"}, {"position", {0, 0}}}).ok);
+    GIANT_CHECK(f.run("undo").ok && f.run("undo").ok && f.run("undo").ok && zone().radius == 600.0f);
+}
+
+GIANT_TEST("weather zones: another name leaves a zone as it is, its ground and a change under way too, there and back") {
+    Fixture f;
+    GIANT_CHECK(f.run("set_weather", {{"preset", "fair"}}).ok);
+    GIANT_CHECK(f.run("set_weather_zone", {{"name", "a"}, {"preset", "blizzard"}, {"snow_cover", 0.25}}).ok);
+    GIANT_CHECK(f.run("set_weather_zone", {{"name", "b"}, {"preset", "fog"}}).ok);
+    f.steps(20, 1.0);
+    GIANT_CHECK(f.run("set_weather_zone", {{"name", "a"}, {"strength", 0.5}, {"over_seconds", 100}}).ok);
+    f.steps(40, 1.0);
+    const float snow = f.weather.zones()[0].ground.snow_cover;
+    const double left = f.weather.zone_remaining("a");
+    const world::WeatherZone shown = f.weather.zones()[0].zone;
+    GIANT_CHECK(snow > 0.25f && left > 50.0 && left < 70.0);
+    const auto as_it_was = [&](const char* name) {
+        f.step(0.0);
+        const WeatherState::Zone& z = f.weather.zones()[0];
+        return f.state.scene.weather_zones.size() == 2 && f.state.scene.weather_zones[0].name == name && z.zone.name == name &&
+               z.ground.snow_cover == snow && f.weather.zone_remaining(name) == left && z.zone.strength == shown.strength;
+    };
+    GIANT_CHECK(f.run("set_weather_zone", {{"name", "a"}, {"new_name", "pass"}}).ok && as_it_was("pass"));
+    GIANT_CHECK(f.run("undo").ok && as_it_was("a"));
+    GIANT_CHECK(f.run("redo").ok && as_it_was("pass"));
+    // Its own name again is no change; a taken one, none, or one given with other things is refused.
+    GIANT_CHECK(f.run("set_weather_zone", {{"name", "pass"}, {"new_name", "pass"}}).ok);
+    GIANT_CHECK(!f.run("set_weather_zone", {{"name", "pass"}, {"new_name", "b"}}).ok);
+    GIANT_CHECK(!f.run("set_weather_zone", {{"name", "pass"}, {"new_name", ""}}).ok);
+    GIANT_CHECK(!f.run("set_weather_zone", {{"name", "pass"}, {"new_name", "two\nlines"}}).ok);
+    GIANT_CHECK(!f.run("set_weather_zone", {{"name", "a"}, {"new_name", "c"}}).ok);
+    GIANT_CHECK(!f.run("set_weather_zone", {{"name", "pass"}, {"new_name", "c"}, {"radius", 50}}).ok);
+    GIANT_CHECK(as_it_was("pass"));
+    // Renamed before the weather was ever shown it.
+    GIANT_CHECK(f.run("set_weather_zone", {{"name", "new"}, {"over_seconds", 10}}).ok && f.run("set_weather_zone", {{"name", "new"}, {"new_name", "newer"}}).ok);
+    f.step(1.0);
+    GIANT_CHECK(f.weather.zones()[2].zone.name == "newer" && f.weather.zone_remaining("newer") > 5.0);
+}
+
+GIANT_TEST("weather zones: a size dragged small and back gives the edge it had, and one too wide is held") {
+    Fixture f;
+    GIANT_CHECK(f.run("set_weather", {{"preset", "fair"}}).ok);
+    GIANT_CHECK(f.run("set_weather_zone", {{"name", "a"}, {"radius", 600}, {"edge", 20}}).ok);
+    const auto drag = [&](double across, u64 group) {
+        return f.commands.execute("set_weather_zone", {{"name", "a"}, {"size", {across, across, across}}}, {group, true}).ok;
+    };
+    const auto zone = [&]() -> const world::WeatherZone& { return f.state.scene.weather_zones[0]; };
+    for (double across = 1200.0; across > 0.0; across -= 37.0) GIANT_CHECK(drag(across, 5));
+    GIANT_CHECK(zone().radius <= 20.0f && zone().edge == 1.0f);
+    for (double across = 20.0; across <= 1200.0; across += 59.0) GIANT_CHECK(drag(across, 5));
+    GIANT_CHECK(drag(1200.0, 5) && zone().radius == 600.0f && std::abs(zone().edge - 20.0f) < 0.01f);
+    // The next drag begins from what it is then.
+    GIANT_CHECK(f.run("set_weather_zone", {{"name", "a"}, {"edge", 300}}).ok && drag(600.0, 6) && std::abs(zone().edge - 150.0f) < 0.01f);
+    GIANT_CHECK(drag(5e8, 6) && zone().radius == world::k_most_zone_radius);
+    GIANT_CHECK(f.run("undo").ok && zone().radius == 600.0f && zone().edge == 300.0f);
+    // A new one is as wide as its larger side.
+    GIANT_CHECK(f.run("set_weather_zone", {{"name", "b"}, {"size", {1200, 1, 400}}}).ok && f.state.scene.weather_zones[1].radius == 600.0f);
+}
+
+GIANT_TEST("weather zones: a rename among zones gone and brought back leaves each its own ground") {
+    const auto snow_of = [](Fixture& f, const char* name) {
+        for (const WeatherState::Zone& z : f.weather.zones()) {
+            if (z.zone.name == name) return z.ground.snow_cover;
+        }
+        return -1.0f;
+    };
+    const auto make = [](Fixture& f, const char* name, double x, double snow) {
+        GIANT_CHECK(f.run("set_weather_zone", {{"name", name}, {"preset", "clear"}, {"temperature", -20}, {"snow_cover", snow}, {"x", x}, {"z", 0}}).ok);
+    };
+    const auto lies = [](Fixture& f, const char* name, float snow) { // (as its weather has left it, not as it starts)
+        f.weather.set_zone_ground(name, {0.0f, snow, 0.0f});
+    };
+    { // Renamed, taken away, and both undone with no frame between.
+        Fixture f;
+        GIANT_CHECK(f.run("set_weather", {{"preset", "clear"}}).ok);
+        make(f, "a", 0, 0.2);
+        f.step(0.0);
+        lies(f, "a", 0.7f);
+        GIANT_CHECK(f.run("set_weather_zone", {{"name", "a"}, {"new_name", "b"}}).ok);
+        f.step(0.0);
+        GIANT_CHECK(f.run("remove_weather_zone", {{"name", "b"}}).ok);
+        f.step(0.0);
+        GIANT_CHECK(f.run("undo").ok && f.run("undo").ok);
+        f.step(0.0);
+        GIANT_CHECK(snow_of(f, "a") == 0.7f);
+    }
+    { // Given the name of one taken away in the same place, then moved there and back.
+        Fixture f;
+        GIANT_CHECK(f.run("set_weather", {{"preset", "clear"}}).ok);
+        make(f, "a", 0, 0.2);
+        f.step(0.0);
+        lies(f, "a", 0.7f);
+        GIANT_CHECK(f.run("remove_weather_zone", {{"name", "a"}}).ok);
+        f.step(0.0);
+        make(f, "b", 0, 0.4);
+        f.step(0.0);
+        GIANT_CHECK(f.run("set_weather_zone", {{"name", "b"}, {"new_name", "a"}}).ok && f.run("set_weather_zone", {{"name", "a"}, {"x", 900}}).ok);
+        f.step(0.0);
+        GIANT_CHECK(f.run("undo").ok);
+        f.step(0.0);
+        GIANT_CHECK(snow_of(f, "a") == 0.4f);
+    }
+    { // Given the name of one taken away in the same frame.
+        Fixture f;
+        GIANT_CHECK(f.run("set_weather", {{"preset", "clear"}}).ok);
+        make(f, "b", 5000, 0.2);
+        make(f, "a", 0, 0.4);
+        f.step(0.0);
+        lies(f, "b", 0.9f);
+        lies(f, "a", 0.6f);
+        GIANT_CHECK(f.run("remove_weather_zone", {{"name", "b"}}).ok && f.run("set_weather_zone", {{"name", "a"}, {"new_name", "b"}}).ok);
+        f.step(0.0);
+        GIANT_CHECK(f.weather.zones().size() == 1 && snow_of(f, "b") == 0.6f);
+        GIANT_CHECK(f.run("undo").ok && f.run("undo").ok);
+        f.step(0.0);
+        GIANT_CHECK(snow_of(f, "a") == 0.6f && snow_of(f, "b") == 0.9f);
+    }
+    { // A game saved under the old name, loaded; then the rename undone.
+        Fixture f;
+        GIANT_CHECK(f.run("set_weather", {{"preset", "clear"}}).ok);
+        make(f, "a", 0, 0.2);
+        GIANT_CHECK(f.run("set_weather_zone", {{"name", "a"}, {"new_name", "b"}}).ok);
+        f.step(0.0);
+        const std::vector<std::pair<std::string, world::Ground>> saved = {{"a", {0.0f, 0.8f, 0.0f}}};
+        f.weather.keep_gone_zones(saved, f.state.scene.weather_zones);
+        GIANT_CHECK(f.run("undo").ok);
+        f.step(0.0);
+        GIANT_CHECK(snow_of(f, "a") == 0.8f);
+        GIANT_CHECK(f.run("set_weather_zone", {{"name", "a"}, {"x", 40}}).ok);
+        f.step(0.0);
+        GIANT_CHECK(snow_of(f, "a") == 0.8f);
+    }
+    { // Undone when its old name was taken meanwhile by one made with no undo step: never two of one name.
+        Fixture f;
+        GIANT_CHECK(f.run("set_weather", {{"preset", "clear"}}).ok);
+        make(f, "a", 0, 0.2);
+        GIANT_CHECK(f.run("set_weather_zone", {{"name", "a"}, {"new_name", "b"}}).ok);
+        GIANT_CHECK(f.commands.execute("set_weather_zone", {{"name", "a"}, {"x", 9}}, {0, false}).ok);
+        (void)f.run("undo").ok;
+        GIANT_CHECK(f.state.scene.weather_zones.size() == 2 && f.state.scene.weather_zones[0].name != f.state.scene.weather_zones[1].name);
+    }
+}

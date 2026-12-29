@@ -4,6 +4,7 @@
 #include "follower_state.h"
 #include "game_saves.h"
 #include "hand_state.h"
+#include "kick_state.h"
 #include "order_state.h"
 #include "ride_state.h"
 #include "physics_state.h"
@@ -76,6 +77,7 @@ void connect_followers(EditorState& state) {
         if (state.saves != nullptr && state.saves->holds(id)) return true;
         // (One with a hand down, or holding its leader before its chest, does not walk off or back away.)
         if (state.hands != nullptr && state.hands->find(id) != nullptr) return true;
+        if (state.kicks != nullptr && state.kicks->find(id) != nullptr) return true; // (it stands on one leg)
         // (Nor one told what to do, or ridden: who rides it steers it.)
         if (state.orders != nullptr && state.orders->busy(id)) return true;
         if (state.rides != nullptr && state.rides->rides(id)) return true;

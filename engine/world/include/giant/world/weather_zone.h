@@ -26,6 +26,7 @@ struct LocalWeather {
     float fog_density = 0.0f;
     float fog_height = 200.0f;
     float haze = 1.0f;
+    float dust = 0.0f;
     float precipitation = 0.0f;
     float temperature = 10.0f;
     // The ground there as the scene starts (then it wets, dries, snows over
