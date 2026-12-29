@@ -281,10 +281,17 @@ constexpr usize k_whole_sizes = 8;
 // Of a cut piece's bounds, the share its hull fills (Voronoi cells: about half).
 constexpr float k_hull_fill = 0.5f;
 // How long (fixed steps) a broken kit's pieces creak before what is overloaded gives: a collapse
-// runs through a building bond after bond, not all in a frame. A step more for every k_strain_work
+// runs through a building bond after bond, not all in a frame (but what is far overloaded: k_give_at_once). A step more for every k_strain_work
 // pieces being weighed (about 3 ms of a worker), k_strain_late at most: the answer is taken at that
 // step whether the worker was quick or not, or a collapse would not come down the same twice.
 constexpr u64 k_strain_steps = 5;
+// A bond carrying this many times what it takes is no creak: the weighing goes on at once, so many times at most.
+constexpr float k_give_at_once = 2.0f;
+constexpr u32 k_give_passes = 6;
+// Fewer for a large building, by its pieces (so many pieces' worth of weighing in all: the answer is waited
+// for at its step, and a later weighing starts where the last ended, a fraction of the first's work): 6 up
+// to 1,000 pieces, 3 at 2,000, and from 3,000 one as before, its collapse running on weighing after weighing.
+constexpr usize k_give_work = 6000;
 constexpr usize k_strain_work = 100;
 constexpr u64 k_strain_late = 60;
 // A push let go this long (steps) ago is over; one going on that nothing gives to is weighed again
@@ -4209,17 +4216,30 @@ usize ScenePhysics::settle_strains() {
                     }
                     solver.set_load(pushes[k].piece, sum);
                 }
-                const StressSolver::Result r = solver.solve(alive, cut);
-                if (!takes.empty() && r.settled()) { // (no sure answer: nothing gives)
+                // What is a little overloaded gives bond after bond, a weighing each: it creaks. What carries
+                // far more than it can (k_give_at_once: a ground floor blown out from under five storeys) is
+                // weighed on here with what gave cut, so all that must go goes in this answer and the storeys
+                // above do not stand in the air half a second, a few bonds going each time they are weighed.
+                std::vector<u8> cuts = cut;
+                const u32 passes = static_cast<u32>(std::clamp<usize>(k_give_work / std::max<usize>(frame->blocks.size(), 1), 1, k_give_passes));
+                for (u32 pass = 0; pass < passes; ++pass) {
+                    const StressSolver::Result r = solver.solve(alive, cuts);
+                    if (takes.empty() || !r.settled()) break; // (no sure answer: nothing gives)
                     float worst = 1.0f;
                     const auto over = [&](usize k) { return takes[k] > 0.0f ? r.bonds[k].most() / takes[k] : 0.0f; };
                     for (usize k = 0; k < takes.size(); ++k) worst = std::max(worst, over(k));
-                    if (worst > 1.0f) {
-                        const float gives = std::max(1.0f, k_give_together * worst);
-                        for (usize k = 0; k < takes.size(); ++k) {
-                            if (over(k) >= gives) job->gives.push_back(static_cast<u32>(k));
+                    if (!(worst > 1.0f)) break;
+                    const float gives = std::max(1.0f, k_give_together * worst);
+                    if (cuts.empty()) cuts.assign(takes.size(), 0);
+                    for (usize k = 0; k < takes.size(); ++k) {
+                        if (cuts[k] == 0 && over(k) >= gives) {
+                            job->gives.push_back(static_cast<u32>(k));
+                            cuts[k] = 1;
                         }
                     }
+                    // (Never under a hand: a grip is weighed as it squeezes, time after time, and what it
+                    // cannot crush must hold.)
+                    if (worst < k_give_at_once || !pushes.empty()) break;
                 }
                 job->done.store(true, std::memory_order_release);
             });
