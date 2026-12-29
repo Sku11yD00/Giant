@@ -17,6 +17,15 @@
 
 namespace giant::editor {
 
+bool glass_cut_edge(const world::Material& look, std::string_view part, world::Material& edge) {
+    if (!look.glass || !part.starts_with("Inside")) return false;
+    edge = look;
+    edge.base_color = {look.base_color.x * 0.5f, look.base_color.y * 0.82f, look.base_color.z * 0.66f};
+    edge.roughness = std::max(look.roughness, 0.45f);
+    edge.refraction = 0.0f;
+    return true;
+}
+
 namespace {
 
 // SceneFrame::skin_key's words a look: MaterialKey bits 19 to 27, 52 to 55, then its gloss's,
@@ -763,8 +772,15 @@ void emit(world::Shape shape, const std::string& mesh_path, const world::Transfo
                     if (named.name == part.name) own_look = &named.material;
                 }
             }
+            // (Broken glass's cut faces: glass_cut_edge.)
+            world::Material cut_edge;
+            const auto edge_of = [&](const world::Material& used) -> const world::Material& {
+                if (!glass_cut_edge(used, part.name, cut_edge)) return used;
+                return cut_edge;
+            };
             if (p == 0) {
-                i.material = material_index(m, out, file->has_uvs, false, nullptr, nullptr, face_of(m), skin_sized, glow_of(m));
+                const world::Material& whole = edge_of(m);
+                i.material = material_index(whole, out, file->has_uvs, false, nullptr, nullptr, face_of(m), skin_sized, glow_of(m));
             } else if (own_look != nullptr) {
                 i.material = material_index(*own_look, out, file->has_uvs, false, &m, nullptr, face_of(*own_look), skin_sized,
                                             glow_of(*own_look));
@@ -774,7 +790,7 @@ void emit(world::Shape shape, const std::string& mesh_path, const world::Transfo
                 // (The entity's surface, but for what the file cuts out: Part::surface_on.)
                 world::Material surface;
                 const bool entitys = part.surface_on(m, surface);
-                const world::Material& used = part.material ? *part.material : plain;
+                const world::Material& used = edge_of(part.material ? *part.material : plain);
                 i.material = material_index(used, out, file->has_uvs, false, &m, entitys ? &surface : nullptr, face_of(used),
                                             skin_sized, glow_of(used));
             }

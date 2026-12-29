@@ -564,4 +564,10 @@ private:
     usize m_sent = 0;
 };
 
+// Broken glass's cut faces (a cut piece's part named "Inside ...", MeshLibrary's cut) show the pale green,
+// ground edge a pane has seen end on: clear as its faces, a shard lying on the ground could hardly be
+// seen. False, `edge` untouched: not glass, or not a cut face. (A box's shards are of one look all
+// round, with no such part: theirs waits for the cut to give them one.)
+bool glass_cut_edge(const world::Material& look, std::string_view part, world::Material& edge);
+
 } // namespace giant::editor
