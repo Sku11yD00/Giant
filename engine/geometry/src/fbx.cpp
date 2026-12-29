@@ -457,9 +457,11 @@ private:
         const auto build = [&](const ufbx_material* material, const u32* faces, usize face_count, usize all_faces) {
             Part part;
             part.material = material;
-            // The set its colour map is laid on, and that map's tiling: its texture's Scaling,
-            // Rotation and Translation, which Maya, 3ds Max and Blender write for a repeat, turn
-            // and offset of the uvs (uv times scale, turned, moved: ufbx's `texture_to_uv`).
+            // The set its colour map is laid on, and that map's tiling. A texture's Translation,
+            // Rotation and Scaling are Maya's frame offset, frame turn and repeat: the uv moved
+            // back by the translation, turned back, then times the scale (4: four repeats).
+            // Blender writes one over its own Mapping node's scale for the same picture: checked
+            // against a file Blender wrote, which comes out as Blender draws it.
             const ufbx_texture* lead = material != nullptr ? lead_texture(*material) : nullptr;
             const ufbx_vertex_vec2& part_uv = mesh.uv_sets.count > 0 ? mesh.uv_sets.data[uv_set_of(mesh, lead)].vertex_uv : mesh.vertex_uv;
             const bool has_uv = part_uv.exists;
@@ -485,8 +487,11 @@ private:
                         if (has_uv) {
                             ufbx_vec2 uv = ufbx_get_vertex_vec2(&part_uv, ix);
                             if (tiled) {
-                                const ufbx_vec3 moved = ufbx_transform_position(&lead->texture_to_uv, ufbx_vec3{uv.x, uv.y, 0.0});
-                                if (std::isfinite(static_cast<double>(moved.x)) && std::isfinite(static_cast<double>(moved.y))) uv = {moved.x, moved.y};
+                                const ufbx_transform& by = lead->uv_transform;
+                                const ufbx_quat back{-by.rotation.x, -by.rotation.y, -by.rotation.z, by.rotation.w};
+                                const ufbx_vec3 turned = ufbx_quat_rotate_vec3(back, ufbx_vec3{uv.x - by.translation.x, uv.y - by.translation.y, 0.0});
+                                const ufbx_vec2 moved{turned.x * by.scale.x, turned.y * by.scale.y};
+                                if (std::isfinite(static_cast<double>(moved.x)) && std::isfinite(static_cast<double>(moved.y))) uv = moved;
                             }
                             key.values[3] = to_float(uv.x);
                             key.values[4] = 1.0f - to_float(uv.y); // (FBX's v runs up)

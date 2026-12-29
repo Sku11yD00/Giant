@@ -354,8 +354,7 @@ GIANT_TEST("fbx: an opacity map of its own is handed on beside the colour map; a
     GIANT_CHECK(on_second != ~0u && std::fabs(r.skinned->mesh.mesh.vertices[on_second].uv.u) < 1e-5f &&
                 std::fabs(r.skinned->mesh.mesh.vertices[on_second].uv.v - 1.0f) < 1e-5f);
 
-    // The colour map tiled (its texture's Scaling, as 3ds Max and Maya write a repeat): worked
-    // into the uvs. The normal map is not tiled so: said.
+    // The colour map's texture moved and scaled (Maya's frame offset and repeat): worked into the uvs. The normal map is not tiled so: said.
     text = fbx_with(skinned_strip_fbx(), "\t\tTextureName: \"Texture::Colour\"\n",
                     "\t\tTextureName: \"Texture::Colour\"\n\t\tProperties70:  {\n\t\t\tP: \"Scaling\", \"Vector\", \"\", \"A\",4,2,1\n"
                     "\t\t\tP: \"Translation\", \"Vector\", \"\", \"A\",0.5,0,0\n\t\t}\n");
@@ -366,8 +365,8 @@ GIANT_TEST("fbx: an opacity map of its own is handed on beside the colour map; a
     const u32 tiled = vertex_at(r.skinned->mesh.mesh, {2, 0.5f, 0});
     GIANT_CHECK(tiled != ~0u);
     if (tiled == ~0u) return;
-    // (The corner's uv is (1, 1) in the file, v up: 4 repeats and half a move along u, 2 along v.)
-    GIANT_CHECK(std::fabs(r.skinned->mesh.mesh.vertices[tiled].uv.u - 4.5f) < 1e-5f &&
+    // (The corner's uv is (1, 1) in the file, v up: (1 - 0.5) * 4 along u, 1 * 2 along v.)
+    GIANT_CHECK(std::fabs(r.skinned->mesh.mesh.vertices[tiled].uv.u - 2.0f) < 1e-5f &&
                 std::fabs(r.skinned->mesh.mesh.vertices[tiled].uv.v - (1.0f - 2.0f)) < 1e-5f);
 }
 
