@@ -280,7 +280,7 @@ GIANT_TEST("editor cards: the Grime card shows a surface's own values, a drag ch
         imgui_frame(ImVec2(-100, -100), false, draw);
     }
     GIANT_CHECK(sets >= 12);
-    // Only what it takes: what can move, nothing from the ground; cloth, its brightness alone; glass, no card.
+    // Only what it takes: what can move, nothing from the ground; cloth, its brightness alone; glass, its own wear alone.
     const auto set = [&](ai::Json given) {
         given["id"] = id;
         GIANT_CHECK(commands.execute("set_entity", given, {}).ok);
@@ -414,10 +414,11 @@ GIANT_TEST("editor cards: each thing a scatter layer spreads has the grime rows 
     imgui_frame(fold, true, draw, 1200.0f);
     imgui_frame(fold, false, draw, 1200.0f);
     for (int i = 0; i < 3; ++i) imgui_frame(ImVec2(-100, -100), false, draw, 1200.0f);
-    GIANT_CHECK(height > row * 14.0f); // (two of six rows, a line for the glass one, three headers)
+    GIANT_CHECK(height > row * 18.0f); // (two of six rows, the glass one's four of its own wear, three headers)
     const float open_height = height;
     GIANT_CHECK(touched.empty() && state.scene.scatter[0].items[0].material.grime == world::Grime{}); // (looked at only)
-    // Dragged a little all the way down: every row of the two stones chosen, each its own, none of the glass one's.
+    // Dragged a little all the way down: every row of the two stones chosen, each its own, and the glass
+    // one's own wear, nothing else on it.
     for (float y = list.y + row * 1.2f; y < list.y + open_height; y += 5.0f) {
         const ImVec2 at(left + 60.0f, y);
         imgui_frame(at, false, draw, 1200.0f);
@@ -431,12 +432,16 @@ GIANT_TEST("editor cards: each thing a scatter layer spreads has the grime rows 
             imgui_frame(at, false, draw, 1200.0f);
         }
     }
-    GIANT_CHECK(touched == (std::set<usize>{0, 1}));
+    GIANT_CHECK(touched == (std::set<usize>{0, 1, 2}));
     for (usize k = 0; k < 2; ++k) {
         const world::Grime& g = state.scene.scatter[0].items[k].material.grime;
         GIANT_CHECK(g.copy_tone && g.noise && g.noise_size && g.ground && g.ground_height && g.seam);
     }
-    GIANT_CHECK(state.scene.scatter[0].items[2].material.grime == world::Grime{});
+    {
+        const world::Grime& g = state.scene.scatter[0].items[2].material.grime;
+        GIANT_CHECK(g.smudges && g.prints && g.dust && g.spots);
+        GIANT_CHECK(!g.copy_tone && !g.noise && !g.noise_size && !g.ground && !g.ground_height && !g.seam);
+    }
     // Grown by the GPU: its brightness alone.
     state.scene.scatter[0].dense = true;
     for (int i = 0; i < 3; ++i) imgui_frame(ImVec2(-100, -100), false, draw, 1200.0f);

@@ -286,12 +286,13 @@ def shards_scene(editor, tool, shot, rounds):
     """A window pane in a frame, the bathroom mirror and a glass slab on a table, all made breakable as
     glass, struck, and their shards looked at where they lie."""
     things = [cube("floor", (0, GROUND + 0.05, 0), (12.0, 0.1, 8.0), [0.35, 0.33, 0.3], 0.6, "stone")]
-    things.append(pane("window", (-3.0, GROUND + 1.5, 0.0), (1.4, 1.2, 0.008)))
+    # (Fixed bodies: what does not collide is left as it is by make_breakable.)
+    things.append({**pane("window", (-3.0, GROUND + 1.5, 0.0), (1.4, 1.2, 0.008)), "body": "fixed"})
     things.append({**cube("mirror", (0.0, GROUND + 1.5, -1.0), (1.2, 0.9, 0.02), [0.92, 0.92, 0.92], 0.03, "glass", metallic=1.0),
                    "mirror": {"on": True, "offset": [0, 0, 0.5]}})
     things.append(cube("back", (0.0, GROUND + 1.4, -1.12), (3.0, 2.8, 0.2), [0.2, 0.35, 0.4], 0.5, "stone"))
     things.append(cube("table", (3.0, GROUND + 0.75, 0.0), (1.2, 0.05, 0.8), [0.5, 0.32, 0.18], 0.6, "wood"))
-    things.append(pane("slab", (3.0, GROUND + 0.9, 0.0), (0.4, 0.25, 0.01)))
+    things.append({**pane("slab", (3.0, GROUND + 0.9, 0.0), (0.4, 0.25, 0.01)), "body": "fixed"})
     things.append(cube("red", (-1.2, GROUND + 0.9, 1.5), (0.3, 1.8, 0.3), [0.7, 0.08, 0.05], 0.5))
     made = tool("create_entities", {"entities": things})
     ids = made.get("ids") or [e.get("id") for e in made.get("entities", [])]
@@ -344,14 +345,16 @@ def stress(editor, tool, shot, rounds, files):
             print(f"glass_probe: stress: {label} FAILED: {e}", flush=True)
 
     def worn_tower():
-        for wear, name in ((1.0, "worn to the full"), (0.0, "clean")):
+        for wear, name in ((0.0, "clean"), (1.0, "worn to the full")):
             fresh(tool, 15.0)
             tower_scene(tool, wear)
             tool("set_render_settings", {"auto_exposure": False})
             tool("set_camera", {"position": [0.0, GROUND + 9.0, 7.0], "look_at": [0.0, GROUND + 9.0, 0.0]})
             editor.hover(200)
             timed(editor, tool, f"stress: tower face {name}", rounds, "grime")
-        y = GROUND + 9.0  # (the full wear standing)
+        y = GROUND + 9.0  # (the full wear standing, built last)
+        tool("set_render_settings", {"auto_exposure": True})  # (the rooms behind are dark: the wear would not show)
+        editor.hover(200)
         for name, d in (("close", 0.3), ("3m", 3.0), ("30m", 30.0)):
             shot(f"stress_worn_{name}", (0.3, y + 0.1, d), (0.3, y, 0.0))
             if name != "close":
