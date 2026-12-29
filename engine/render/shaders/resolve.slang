@@ -3326,20 +3326,21 @@ GlassWear glass_wear(Extras e, Hit s, float footprint, GlassWeather weather) {
     // Dust: a dry film, grains of a millimetre or two up close, heaviest on faces turned up, patchy.
     float dust = 0.0;
     if (amount.z > 0.0) {
-        // (Round grains, one in a 1.5 mm cell, 0.3 to 0.7 mm across, over a faint film: a value
-        // noise cut at a level showed square blotches up close.)
+        // (Round grains, 0.3 to 0.7 mm across, in two cells of five of a 1.5 mm grid and anywhere in
+        // their cell, over a faint film: one in every cell read as a printed grid of dots on the PC,
+        // and a value noise cut at a level showed square blotches up close.)
         const float fine = saturate(0.0005 / max(footprint, 1e-6) - 0.5); // (gone before a pixel is a grain wide)
         float grain = 0.0;
         if (fine > 0.0) {
             const int3 c = int3(floor(q / k_grain_cell));
             const float4 h = wear_hash(c, 31u);
-            const float3 to_grain = q - (float3(c) + 0.3 + 0.4 * h.xyz) * k_grain_cell;
-            if (abs(dot(to_grain, nl)) < 0.15 * k_grain_cell) {
+            const float3 to_grain = q - (float3(c) + 0.25 + 0.5 * h.xyz) * k_grain_cell;
+            if (frac(h.w * 7.13 + h.x * 3.7) < 0.4 && abs(dot(to_grain, nl)) < 0.15 * k_grain_cell) {
                 const float r = length(across_surface(to_grain, nl)) / (k_grain_cell * (0.1 + 0.13 * h.w));
                 grain = 1.0 - smoothstep(0.5, 1.0, r);
             }
         }
-        const float grains = lerp(0.6, 0.35 + 2.2 * grain, fine);
+        const float grains = lerp(0.6, 0.4 + 3.2 * grain, fine);
         dust = amount.z * (0.3 + 0.7 * saturate(s.n.y)) * (0.4 + grime_noise(q * 3.0, wrap, 32u)) * grains;
     }
     // Spots: dried drops, a chalky rim and a faint middle, 2.4 to 6.8 mm across.
@@ -3416,8 +3417,9 @@ GlassWear glass_wear(Extras e, Hit s, float footprint, GlassWeather weather) {
         const float patches = 0.65 * grime_noise(q * 14.0, wrap, 61u) + 0.35 * grime_noise(q * 37.0, wrap, 63u);
         const float cover = smoothstep(0.0, 0.35, patches + weather.frost * 1.2 - 0.9);
         // (Its crystals only once a cell spans several pixels: nearer a pixel they read as static.)
-        const float crystals = lerp(0.6, grime_noise(q * 600.0, wrap, 62u), saturate(0.0004 / max(footprint, 1e-6) - 0.5));
-        frost = cover * (0.7 + 0.3 * crystals);
+        // (Faint and a few millimetres across: finer and stronger they were television static at 35 cm.)
+        const float crystals = lerp(0.6, grime_noise(q * 220.0, wrap, 62u), saturate(0.0004 / max(footprint, 1e-6) - 0.5));
+        frost = cover * (0.86 + 0.14 * crystals);
     }
     const float snow = weather.snow;
     w.film = smudge * float3(0.012, 0.0118, 0.0114) + print * float3(0.02, 0.0196, 0.019) +
