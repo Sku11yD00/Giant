@@ -382,15 +382,20 @@ GIANT_TEST("road meshes: nearest tiles first, a few a frame; none where there is
     RoadMeshes roads(nullptr);
     roads.starts_per_frame = 1;
     roads.wanted = [](CellCoord c) { return c.x != 2; };
-    // One a frame, nearest the camera first: the one under it is made first, or with the one
-    // started a frame later on the other worker (which can finish first), but before the rest.
+    // One a frame, nearest the camera first: the first frame starts the one under it and no other. (No more
+    // are wanted after that frame, so the first mesh made is the one it started: which of two workers
+    // finishes first is the machine's choice, and is not asked.)
     std::vector<RoadMeshes::Piece> pieces;
-    for (int frame = 0; frame < 2000 && pieces.empty(); ++frame) {
+    roads.update(terrain, recipe, {}, DVec3{250.0, 0.0, 20.0});
+    roads.wanted = [](CellCoord) { return false; };
+    for (int frame = 0; frame < 20000 && roads.stats().meshes == 0; ++frame) {
         roads.update(terrain, recipe, {}, DVec3{250.0, 0.0, 20.0});
-        roads.pieces({3, 0}, pieces);
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
-    GIANT_CHECK(pieces.size() == 1 && roads.stats().meshes <= 2);
+    for (int frame = 0; frame < 20; ++frame) roads.update(terrain, recipe, {}, DVec3{250.0, 0.0, 20.0}); // (nothing else was begun)
+    roads.pieces({3, 0}, pieces);
+    GIANT_CHECK(pieces.size() == 1 && roads.stats().meshes == 1);
+    roads.wanted = [](CellCoord c) { return c.x != 2; };
     pieces.clear();
     roads.finish(terrain, recipe);
     roads.pieces({3, 0}, pieces);
