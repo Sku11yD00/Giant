@@ -46,6 +46,8 @@ Json weather_json(const Weather& w) {
             {"fog_density", w.fog_density},
             {"fog_height", w.fog_height},
             {"haze", w.haze},
+            {"dust", w.dust},
+            {"dust_color", {w.dust_color.x, w.dust_color.y, w.dust_color.z}},
             {"precipitation", w.precipitation},
             {"temperature", w.temperature},
             {"storms", w.storms},
@@ -95,7 +97,11 @@ void register_weather_commands(ai::CommandRegistry& registry, EditorState& state
                 {"wind_speed", number(0, 200, "Metres a second.")},
                 {"fog_density", number(0, 1, "Ground fog: 0.6 (the fog preset) hides things about 85 m away, 1 (dense) about 15 m.")},
                 {"fog_height", number(1, 10000, "Metres: the fog thins by half each this much higher.")},
-                {"haze", number(0, 10, "Dust and moisture in the air (paler sky, redder sun). Default 1.")},
+                {"haze", number(0, 10, "Fine dust and moisture in the air (paler sky, redder sun). Default 1.")},
+                {"dust", number(0, 1, "Dust or sand blown through the air, in dust_color: 0.2 hides things about 2.5 km away, 0.5 about "
+                                      "600 m, 1 about 150 m; the sun dims and reddens; in a wind over about 7 m/s it streams over the ground.")},
+                {"dust_color", {{"type", "array"}, {"items", number(0, 1, "")}, {"minItems", 3}, {"maxItems", 3},
+                                {"description", "The dust's colour, linear RGB 0 to 1. Default [0.72, 0.5, 0.29], sand. A preset leaves it as it is."}}},
                 {"precipitation", number(0, 1, "How hard it rains or snows.")},
                 {"temperature", number(-50, 50, "Degrees Celsius: snow at -1 and below, rain at 2 and above, "
                                                 "sleet between; warm melts lying snow. Default 10.")},
@@ -139,10 +145,12 @@ void register_weather_commands(ai::CommandRegistry& registry, EditorState& state
                  const std::optional<Weather> p = world::weather_preset(args["preset"].get<std::string>());
                  if (!p) return CommandResult::failure("no such preset");
                  const float ground_level = w.ground_level; // (the map's, not the preset's)
+                 const Vec3 dust_color = w.dust_color; // (the land's)
                  const float extreme_cold = w.extreme_cold; // (a switch over any weather: it stays as it was put)
                  w = *p;
                  w.ground_level = ground_level;
                  w.extreme_cold = extreme_cold;
+                 w.dust_color = dust_color;
              }
              const auto field = [&args](const char* key, float& out) { out = args.value(key, out); };
              field("cloud_cover", w.cloud_cover);
@@ -158,6 +166,11 @@ void register_weather_commands(ai::CommandRegistry& registry, EditorState& state
              field("fog_density", w.fog_density);
              field("fog_height", w.fog_height);
              field("haze", w.haze);
+             field("dust", w.dust);
+             if (args.contains("dust_color")) {
+                 const Json& c = args["dust_color"];
+                 w.dust_color = {c[0].get<float>(), c[1].get<float>(), c[2].get<float>()};
+             }
              field("precipitation", w.precipitation);
              field("temperature", w.temperature);
              field("storms", w.storms);

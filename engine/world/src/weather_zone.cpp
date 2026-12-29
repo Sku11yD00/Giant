@@ -16,6 +16,7 @@ LocalWeather local_weather(const Weather& w) {
             .fog_density = w.fog_density,
             .fog_height = w.fog_height,
             .haze = w.haze,
+            .dust = w.dust,
             .precipitation = w.precipitation,
             .temperature = w.temperature,
             .wetness = w.wetness,
@@ -31,6 +32,7 @@ Weather with_local(Weather w, const LocalWeather& l) {
     w.fog_density = l.fog_density;
     w.fog_height = l.fog_height;
     w.haze = l.haze;
+    w.dust = l.dust;
     w.precipitation = l.precipitation;
     w.temperature = l.temperature;
     w.wetness = l.wetness;

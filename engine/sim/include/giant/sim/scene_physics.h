@@ -244,7 +244,11 @@ public:
         // How fast (m/s) a piece it brings down is thrown along `direction` (0: a bullet's
         // nudge). A giant's kick throws what it breaks.
         float speed = 0.0f;
+        // Under this share of what the piece takes it wears it by nothing, however often it comes
+        // (a boot or a shoulder on brick: k_least_wear_share).
+        float least = 0.0f;
     };
+    static constexpr float k_least_wear_share = 0.2f;
     std::vector<usize> strike(std::span<const Strike> strikes);
     // Pieces with nothing left of them that would bear (burnt through): they come down as rubble, never as
     // bodies that something could go on resting on, standing or loose already; what they held up is weighed

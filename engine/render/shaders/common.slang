@@ -242,8 +242,8 @@ static const uint k_copy_tones = 256u;
 static const uint k_blotches_own_bit = 0x20000000u;
 static const uint k_blotches_none_bit = 0x10000000u;
 // How far up what stands on the ground it creeps, metres, from a material's flags (gpu::k_material_seam_shift).
-static const uint k_material_seam_bits = 0x03FC0000u;
-float seam_lip(uint flags) { return float((flags & k_material_seam_bits) >> 18u) * (0.5 / 255.0); }
+static const uint k_material_seam_bits = 0x07F80000u;
+float seam_lip(uint flags) { return float((flags & k_material_seam_bits) >> 19u) * (0.5 / 255.0); }
 
 Instance load_instance(ByteAddressBuffer b, uint at) {
     Instance i;

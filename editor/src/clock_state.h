@@ -43,6 +43,7 @@ private:
 struct ClockLight {
     world::Lighting lighting;
     std::optional<float> daylight;
+    float stars_out = 0.0f; // world::stars_out (0 without a clock: no stars are drawn)
 };
 ClockLight clock_light(const world::Lighting& lighting, const world::Clock& clock);
 

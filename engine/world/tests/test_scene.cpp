@@ -2106,6 +2106,31 @@ GIANT_TEST("world: a fall limit saves and loads with a scene and a world, only w
     GIANT_CHECK(plain.fall_limit && plain.fall_limit->height == -30.0 && plain.fall_limit->fade_seconds == 0.6f);
 }
 
+GIANT_TEST("world: how much of a show breaking makes saves and loads with a scene and a world, only what is changed, and is checked") {
+    Scene scene;
+    GIANT_CHECK(!contains(save_scene(scene), "destruction"));
+    scene.destruction.dust = 0.25f;
+    scene.destruction.fire = false;
+    scene.destruction.most_marks = 77;
+    GIANT_CHECK(contains(save_scene(scene), "destruction") && !contains(save_scene(scene), "fire_spread"));
+    Scene loaded;
+    GIANT_CHECK(!load_scene(save_scene(scene), loaded).has_value() && loaded.destruction == scene.destruction);
+    const Scene copy = scene;
+    Scene assigned;
+    assigned = scene;
+    const Scene moved = std::move(loaded);
+    GIANT_CHECK(copy.destruction == scene.destruction && assigned.destruction == scene.destruction && moved.destruction == scene.destruction);
+    WorldIndex world, back;
+    GIANT_CHECK(!contains(save_world_index(world), "destruction"));
+    world.destruction = scene.destruction;
+    GIANT_CHECK(!load_world_index(save_world_index(world), back).has_value() && back.destruction == world.destruction);
+    for (const char* bad : {R"({"dust": 5})", R"({"smoke": -1})", R"({"fire": 1})", R"({"most_marks": 1.5})", R"({"most_marks": 99999})", R"({"rubble": 1})", R"(3)"}) {
+        Scene refused;
+        const auto error = load_scene(std::string(R"({"format": "giant-scene", "version": 1, "destruction": )") + bad + "}", refused);
+        GIANT_CHECK(error.has_value() && contains(error->message, "destruction") && refused.destruction == Destruction{});
+    }
+}
+
 GIANT_TEST("world: characters' animation files save and load by character, sorted, and are checked") {
     Scene scene;
     GIANT_CHECK(!contains(save_scene(scene), "character_animations"));
@@ -2766,6 +2791,45 @@ GIANT_TEST("world: a pre-cut piece is cut from a piece that can come loose, a le
     GIANT_CHECK(!load_scene(many + "]}]}", ok).has_value());
     Scene bad;
     GIANT_CHECK(load_scene(many + R"(, {"parent": 0, "level": 2}]}]})", bad).has_value());
+}
+
+GIANT_TEST("building sets are kept in a scene's and a world's text, checked, and refused twice by name") {
+    BuildingSet set;
+    set.name = "town";
+    set.width = 3.5f;
+    set.thickness = 0.3f;
+    set.breakable = false;
+    set.pieces = {{BuildingRole::window, "packs/town/SM_Wall_Window.glb", "", 2.0f}, {BuildingRole::floor, "", "town: floor", 1.0f}};
+    Scene scene;
+    scene.building_sets = {set};
+    Scene back;
+    GIANT_CHECK(!load_scene(save_scene(scene), back));
+    GIANT_CHECK(back.building_sets == scene.building_sets);
+    WorldIndex index;
+    index.building_sets = scene.building_sets;
+    WorldIndex index_back;
+    GIANT_CHECK(!load_world_index(save_world_index(index), index_back));
+    GIANT_CHECK(index_back.building_sets == index.building_sets);
+    // Refused: a piece with both a mesh and a kit, or neither; a module out of range; two of one name.
+    BuildingSet bad = set;
+    bad.pieces[0].kit = "k";
+    GIANT_CHECK(!building_set_problem(bad).empty());
+    bad = set;
+    bad.pieces[0].mesh.clear();
+    GIANT_CHECK(!building_set_problem(bad).empty());
+    bad = set;
+    bad.width = 0.0f;
+    GIANT_CHECK(!building_set_problem(bad).empty() && building_set_problem(set).empty());
+    Scene twice;
+    twice.building_sets = {set, set};
+    Scene none;
+    GIANT_CHECK(load_scene(save_scene(twice), none).has_value());
+    // A role not known is refused in text.
+    std::string text = save_scene(scene);
+    const usize role = text.find("\"window\"");
+    GIANT_CHECK(role != std::string::npos);
+    text.replace(role, 8, "\"turret\"");
+    GIANT_CHECK(load_scene(text, none).has_value());
 }
 
 GIANT_TEST("what a material is made of is guessed from its name, its images' names, then its look") {

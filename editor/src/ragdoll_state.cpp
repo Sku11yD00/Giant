@@ -664,10 +664,12 @@ RagdollState::Blasted RagdollState::blast(u64 scene, const sim::HitShapes& stand
     }
     if (!(m_settings.blast_drop > 0.0f)) return out;
     // Those standing it reaches hard enough: to drop, thrown from it.
-    const auto drop = [&](world::EntityId id, double nearest, const DVec3& centre) {
+    // (A giant takes as much more as she weighs: what fells a person does not fell her.)
+    const auto drop = [&](world::EntityId id, double nearest, const DVec3& centre, float tall) {
         if (!(nearest < static_cast<double>(radius)) || m_waiting.size() >= k_max_waiting) return;
         const float reach = 1.0f - static_cast<float>(nearest) / radius;
-        if (impulse * reach < m_settings.blast_drop) return;
+        const float weighs = tall > 1.5f ? tall * tall * tall : 1.0f;
+        if (impulse * reach < m_settings.blast_drop * weighs) return;
         const DVec3 d = centre - point;
         Waiting& w = m_waiting.emplace_back();
         w.entity = id;
@@ -684,18 +686,23 @@ RagdollState::Blasted RagdollState::blast(u64 scene, const sim::HitShapes& stand
         if (const sim::HitCharacter* c = standing.find(id); c != nullptr && !c->capsules.empty()) {
             double nearest = static_cast<double>(radius);
             DVec3 centre{};
+            DVec3 low = c->capsules.front().a, high = low;
             for (const sim::HitCapsule& capsule : c->capsules) {
+                for (const DVec3& end : {capsule.a, capsule.b}) {
+                    low = {std::min(low.x, end.x), std::min(low.y, end.y), std::min(low.z, end.z)};
+                    high = {std::max(high.x, end.x), std::max(high.y, end.y), std::max(high.z, end.z)};
+                }
                 nearest = std::min(nearest, reach_of(point, capsule));
                 centre = centre + (capsule.a + capsule.b) * (0.5 / static_cast<double>(c->capsules.size()));
             }
-            drop(id, nearest, centre);
+            drop(id, nearest, centre, static_cast<float>(std::max({high.x - low.x, high.y - low.y, high.z - low.z}) / 1.8));
         } else if (m_walkers != nullptr && m_walkers->find(id) != nullptr) {
             // A walker (no capsules: bullets meet its body): by its middle, a metre up at scale 1, half a metre round.
             const auto p = m_walkers->poses().find(id);
             if (p == m_walkers->poses().end()) continue;
             const double size = static_cast<double>(std::fabs(p->second.scale.y));
             const DVec3 centre = p->second.position + DVec3{0.0, size, 0.0};
-            drop(id, std::max(0.0, far_of(centre - point) - 0.5 * size), centre);
+            drop(id, std::max(0.0, far_of(centre - point) - 0.5 * size), centre, static_cast<float>(size));
         }
     }
     return out;

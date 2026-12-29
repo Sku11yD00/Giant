@@ -120,9 +120,11 @@ inline constexpr u32 k_material_look_shift = 8;
 inline constexpr u32 k_material_blades = 1u << 16;
 // Material::flags: not drawn into shadow pages (render::Material::casts_shadow false).
 inline constexpr u32 k_material_no_shadow = 1u << 17;
+// Material::flags: the ground itself (render::Material::ground or terrain): what a print is laid on.
+inline constexpr u32 k_material_ground = 1u << 18;
 // Material::flags: how far up what stands on the ground it creeps (render::Material::grime_seam), 8 bits,
 // 255 of them k_seam_most metres; 0: not at all.
-inline constexpr u32 k_material_seam_shift = 18;
+inline constexpr u32 k_material_seam_shift = 19; // (bits 19 to 26)
 inline constexpr float k_seam_most = 0.5f;
 // RasterPush::kinds: the pass draws a shadow (its materials with k_material_no_shadow left out).
 inline constexpr u32 k_kinds_shadow = 1u << 8;
@@ -1050,7 +1052,8 @@ struct GpuSkyZone {
     float falling_rain;
     float bank;
     float cloud_strength;
-    float pad[2];
+    float dust; // the share of its fog that is
+    float pad;
 };
 static_assert(sizeof(GpuSkyZone) == 80);
 
@@ -1165,13 +1168,16 @@ struct SkyParams {
     float bolt_balls[28][4];   // render::k_bolt_runs
     float bolt_bound[4];       // a ball round all of it (a ray past it tests nothing more)
     float rainbow[4];          // x: how plain the rainbow is, 0 to 1 (sky_common.slang k_rainbow_at); y: the aurora's strength; z: its map's read descriptor, as a number; w: its soft map's share, 0 to 1
-    float cold[4];             // x: how much of the seas is ice, 0 to 1; y: the sea smoke, 0 to 1 (sky_common.slang k_cold_at)
+    float cold[2];             // x: how much of the seas is ice, 0 to 1; y: the sea smoke, 0 to 1 (sky_common.slang k_cold_at)
+    float dust;                // 0 to 1: the share of the fog that is dust
+    u32 dust_look;             // its colour, 8 bits each from the lowest, then how much of it streams over the ground
+    float high_cloud[4];       // x: how much high cloud, 0 to 1; y: its map's read descriptor, as a number; z: how bright the aurora is drawn; w: its share of the sky's light on the land (sky_common.slang k_high_cloud_at)
     // Weather zones (sky_common.slang k_zones_at): how many, whether there is cloud in any
     // or outside them, and what every other place has (render::Sky::outside).
     u32 zone_count;
     u32 zone_clouds; // 1: cloud somewhere
     float outside_ice;
-    float outside_pad;
+    u32 zone_dust; // 0: no dust in or outside them; bit 0: some, bits 8 to 15: the share of the fog outside
     float outside_cloud_cover;
     float outside_cloud_density;
     float outside_wetness;
@@ -1184,9 +1190,10 @@ struct SkyParams {
     float under[4];            // x: how far under the ground the camera is, 0 to 1 (its haze is lit over the land only; negative: no fog_light.slang to tell where)
     float shelter[4];          // xyz: the frame's camera in air_shelter.slang's cells (metres from their lowest corner); w: their read descriptor, as a number (-1: none)
 };
-static_assert(sizeof(SkyParams) == 432 + 12 * sizeof(GpuStormCell) + 16 + 172 * 16 + 28 * 16 + 16 + 16 + 16 + 48 + 8 * sizeof(GpuSkyZone) + 16 + 16);
+static_assert(sizeof(SkyParams) == 432 + 12 * sizeof(GpuStormCell) + 16 + 172 * 16 + 28 * 16 + 16 + 16 + 16 + 16 + 48 + 8 * sizeof(GpuSkyZone) + 16 + 16);
 static_assert(offsetof(SkyParams, cold) == offsetof(SkyParams, rainbow) + 16); // sky_common.slang k_cold_at
-static_assert(offsetof(SkyParams, zone_count) == offsetof(SkyParams, cold) + 16); // sky_common.slang k_zones_at
+static_assert(offsetof(SkyParams, high_cloud) == offsetof(SkyParams, cold) + 16); // sky_common.slang k_high_cloud_at
+static_assert(offsetof(SkyParams, zone_count) == offsetof(SkyParams, high_cloud) + 16); // sky_common.slang k_zones_at
 static_assert(offsetof(SkyParams, under) == offsetof(SkyParams, zone_count) + 48 + 8 * 80 && offsetof(SkyParams, shelter) == offsetof(SkyParams, under) + 16); // sky_common.slang k_under_at
 static_assert(offsetof(SkyParams, rainbow) == 432 + 12 * sizeof(GpuStormCell) + 16 + 172 * 16 + 28 * 16 + 16); // sky_common.slang k_rainbow_at
 static_assert(offsetof(SkyParams, bolt_light) == 432 + 12 * sizeof(GpuStormCell)); // sky_common.slang k_bolt_at

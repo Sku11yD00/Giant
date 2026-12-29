@@ -7,11 +7,16 @@
 
 #include "giant_test.h"
 
+#include "gltf_test_files.h"
 #include "giant/rhi/rhi.h"
 #include "giant/world/scene.h"
 
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <random>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -284,4 +289,40 @@ GIANT_TEST("mirrors: made breakable, one shows its image till it breaks, and its
     for (const char* bad : {"@box/", "@box/1x2", "@box/0x1x1", "@box/01x1x1", "@box/1x1x1x1", "@box/1x1x-1", "@box/99999999x1x1", "@box/1.5x1x1"}) {
         GIANT_CHECK(!MeshLibrary::box_size(bad) && f.meshes->load(bad).mesh == nullptr);
     }
+}
+
+GIANT_TEST("mirrors: a file's flat pane of polished metal named a mirror is one by itself, as a mesh and as a kit that breaks") {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("giant_automirror_" + std::to_string(std::random_device{}()));
+    fs::create_directories(dir);
+    const auto file = [&](const char* name, const char* scale, const char* look) {
+        std::string text(geometry::testing::k_breakable_house);
+        text = text.substr(0, text.find("\"nodes\":[{")) + R"("nodes":[{"name":"Pane","mesh":0,"translation":[0,1,0.5],"scale":)" + scale +
+               R"(}],"scenes":[{"nodes":[0]}],"scene":0})";
+        const usize looks = text.find("\"materials\":["), end = text.find(']', looks);
+        text = text.substr(0, looks) + "\"materials\":[" + look + ",{\"name\":\"Unused\"}]" + text.substr(end + 1);
+        std::ofstream(dir / name) << text;
+        return MeshLibrary::normalize((dir / name).string());
+    };
+    constexpr const char* k_mirror = R"({"name":"M_Mirror","pbrMetallicRoughness":{"baseColorFactor":[0.9,0.9,0.9,1],"metallicFactor":1,"roughnessFactor":0.03}})";
+    const std::string wall = file("wall.gltf", "[1.2,1.8,0.04]", k_mirror), floor = file("floor.gltf", "[2,0.04,3]", k_mirror);
+    Fixture f;
+    const auto mirror = [&](const Json& args) { return f.state.scene.find(f.create(args))->mirror; };
+    const world::Mirror hung = mirror({{"mesh", wall}, {"position", {0, 0, 0}}});
+    GIANT_CHECK(hung.on && hung.facing == world::MirrorFacing::front && about(hung.offset, {0.0f, 1.0f, 0.52f}) &&
+                std::fabs(hung.width - 1.2f) < 1e-4f && std::fabs(hung.height - 1.8f) < 1e-4f);
+    GIANT_CHECK(f.frame_step().planar_reflection && f.frame.reflectors.size() == 1);
+    const world::Mirror laid = mirror({{"mesh", floor}, {"position", {20, 0, 0}}});
+    GIANT_CHECK(laid.on && laid.facing == world::MirrorFacing::up && about(laid.offset, {0.0f, 1.02f, 0.5f}) && std::fabs(laid.height - 3.0f) < 1e-4f);
+    // Told otherwise: as told. Too thick, rough, or not said to be a mirror: none.
+    GIANT_CHECK(!mirror({{"mesh", wall}, {"mirror", {{"on", false}}}}).on && !mirror({{"mesh", wall}, {"roughness", 0.4}}).on);
+    GIANT_CHECK(!mirror({{"mesh", file("block.gltf", "[1,1,1]", k_mirror)}}).on);
+    GIANT_CHECK(!mirror({{"mesh", file("steel.gltf", "[1.2,1.8,0.04]", R"({"name":"M_Steel","pbrMetallicRoughness":{"metallicFactor":1,"roughnessFactor":0.03}})")}}).on);
+    GIANT_CHECK(!mirror({{"mesh", file("window.gltf", "[1.2,1.8,0.04]", R"({"name":"M_Window","pbrMetallicRoughness":{"metallicFactor":1,"roughnessFactor":0.03}})")}}).on);
+    // A breakable kit of the file.
+    GIANT_CHECK(f.run("create_kit", {{"name", "mirror"}, {"from_file", wall}, {"breakable", true}}).ok);
+    const world::Mirror kept = mirror({{"kit", "mirror"}, {"position", {40, 0, 0}}});
+    GIANT_CHECK(kept == hung);
+    std::error_code gone;
+    fs::remove_all(dir, gone);
 }

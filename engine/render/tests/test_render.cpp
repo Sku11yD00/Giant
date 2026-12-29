@@ -5439,9 +5439,18 @@ GIANT_TEST("render: d3d12 high clouds are pale wisps over a clear sky, drawn out
     };
     frame.sky.high_clouds = 0.0f;
     const std::vector<u8> bare = draw();
+    // (Their map is made in rows by now, a renderer that starts with them makes it at once: the same map.)
     frame.sky.high_clouds = 1.0f;
+    draw();
+    draw();
     const std::vector<u8> full = draw();
-    frame.sky.high_clouds = 0.6f;
+    std::vector<u8> from_start;
+    if (auto other = Renderer::create(*device)) {
+        std::swap(renderer, other);
+        from_start = draw();
+        std::swap(renderer, other);
+    }
+    frame.sky.high_clouds = 0.25f;
     const std::vector<u8> some = draw();
     GIANT_CHECK(bare.size() == usize{k_w} * k_h * 4);
     const long pixels = long{k_w - 1} * (k_h - 1); // (those compared)
@@ -5452,6 +5461,31 @@ GIANT_TEST("render: d3d12 high clouds are pale wisps over a clear sky, drawn out
     frame.sky.wind = {0.0f, 0.0f, 12.0f};
     const Seen turned = compare(draw(), full);
     frame.sky.wind = {12.0f, 0.0f, 0.0f};
+    // Closer, heads and tails with their fibres, not a few smooth bodies: lighter and darker again
+    // many times over down a column (8 in a model of the pattern; smears of the clouds' pattern, 2).
+    frame.view.vertical_fov_degrees = 30.0f;
+    const std::vector<u8> near_hairs = draw();
+    frame.sky.high_clouds = 0.0f;
+    const std::vector<u8> near_bare = draw();
+    frame.view.vertical_fov_degrees = 60.0f;
+    frame.sky.high_clouds = 1.0f;
+    long hairs = 0, columns = 0;
+    for (u32 x = 8; x < k_w; x += 16, ++columns) {
+        int low = at(near_hairs, x, 0) - at(near_bare, x, 0), high = low;
+        bool rising = true;
+        for (u32 y = 1; y < k_h; ++y) {
+            const int d = at(near_hairs, x, y) - at(near_bare, x, y);
+            high = std::max(high, d);
+            low = std::min(low, d);
+            if (rising ? d < high - 8 : d > low + 8) {
+                rising = !rising;
+                hairs += rising ? 0 : 1;
+                low = high = d;
+            }
+        }
+    }
+    std::printf("high clouds: %.1f hairs a column of the closer view\n", static_cast<double>(hairs) / static_cast<double>(columns));
+    GIANT_CHECK(hairs >= columns * 4);
     // Off with the clouds; nothing of them from above their height.
     frame.settings.clouds = false;
     const std::vector<u8> with_off = draw();
@@ -5464,16 +5498,17 @@ GIANT_TEST("render: d3d12 high clouds are pale wisps over a clear sky, drawn out
     const std::vector<u8> bare_above = draw();
     frame.sky.high_clouds = 1.0f;
     const Seen above = compare(draw(), bare_above);
-    std::printf("high clouds: of %ld pixels %ld differ at 1 (%ld lighter), %ld at 0.6; steps across %ld down %ld; wind turned %ld, "
+    std::printf("high clouds: of %ld pixels %ld differ at 1 (%ld lighter), %ld at 0.25; steps across %ld down %ld; wind turned %ld, "
                 "clouds off %ld, from above %ld\n",
                 pixels, all.differ, all.lighter, few.differ, all.across, all.down, turned.differ, off.differ, above.differ);
     GIANT_CHECK(all.differ > pixels / 10);           // there, over a good part of the sky
-    GIANT_CHECK(few.differ < pixels / 2);            // at 0.6 gaps of blue, not one even sheet (24252 of 24257 at 1, 5791 at 0.6)
+    GIANT_CHECK(few.differ < pixels / 2);            // at 0.25 gaps of blue, not one even sheet
     GIANT_CHECK(all.lighter * 10 >= all.differ * 9); // pale against the blue, not dark
     GIANT_CHECK(few.differ < all.differ);            // fewer of them at less
     // Drawn out one way (20 degrees off the picture's x, looking up): far smoother along it
-    // than across it (2.7 times in a model of the pattern), not round puffs.
+    // than across it (over twice in a model of the pattern at this size), not round puffs.
     GIANT_CHECK(all.across > 0 && all.across * 5 < all.down * 4);
+    GIANT_CHECK(from_start == full);
     GIANT_CHECK(turned.differ == 0);
     GIANT_CHECK(off.differ == 0);
     GIANT_CHECK(above.differ == 0);
@@ -5843,6 +5878,164 @@ GIANT_TEST("render: d3d12 fair-weather clouds have shaded sides and gaps of blue
         GIANT_CHECK(spread > 6.0);
         GIANT_CHECK(moved / pixels / 3.0 < 2.0);
     }
+    GIANT_CHECK(!device->device_lost());
+    GIANT_CHECK(device->validation_errors() == 0);
+    device->destroy(target);
+}
+
+GIANT_TEST("render: d3d12 a haze of drifting snow under a shut deck is grey as the deck, not the open sky's blue") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) {
+        return; // not on Windows
+    }
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) {
+        return;
+    }
+    constexpr u32 k_w = 64, k_h = 64;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.gi = false;
+    frame.settings.voxel_world = false;
+    frame.settings.shadows = false;
+    frame.settings.antialiasing = false;
+    frame.view.position = {0.0, 2.0, 0.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, degrees_to_radians(20.0f));
+    frame.view.vertical_fov_degrees = 20.0f;
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{0.3f, 0.9f, 0.5f});
+    frame.lighting.sun_light = {3.0f, 2.85f, 2.6f};
+    frame.lighting.exposure = 1.5f;
+    frame.sky.on = true;
+    frame.sky.sun_top = {3.4f, 3.4f, 3.4f};
+    frame.sky.cloud_cover = 1.0f;
+    frame.sky.cloud_density = 0.8f;
+    frame.sky.cloud_base = 1200.0f;
+    frame.sky.cloud_top = 2800.0f;
+    // How much bluer than red the sky is, a share of its light.
+    const auto blue = [&](float fog) {
+        frame.sky.fog_density = fog;
+        frame.sky.fog_falloff = 0.0116f; // (half as thick 60 m up: snow blown off the ground)
+        for (int i = 0; i < 4; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        const std::vector<u8> p = device->read_texture(target);
+        double red = 0.0, more = 0.0;
+        for (usize i = 0; i + 3 < p.size(); i += 4) {
+            red += p[i];
+            more += static_cast<double>(p[i + 2]) - static_cast<double>(p[i]);
+        }
+        GIANT_CHECK(red > 0.0);
+        return more / std::max(red, 1.0);
+    };
+    const double without = blue(0.0f), with = blue(0.01f);
+    std::printf("drifting snow under a deck: bluer by %.3f without, %.3f with\n", without, with);
+    GIANT_CHECK(with < without + 0.08);
+    frame.sky.cloud_cover = 0.0f; // (under an open sky the haze has its blue as before)
+    GIANT_CHECK(blue(0.003f) > with + 0.1);
+    GIANT_CHECK(!device->device_lost());
+    GIANT_CHECK(device->validation_errors() == 0);
+    device->destroy(target);
+}
+
+GIANT_TEST("render: d3d12 dust in the air is its own colour, round the camera and in a zone's bank seen from outside") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) {
+        return; // not on Windows
+    }
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) {
+        return;
+    }
+    constexpr u32 k_w = 64, k_h = 64;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.gi = false;
+    frame.settings.voxel_world = false;
+    frame.settings.shadows = false;
+    frame.settings.antialiasing = false;
+    frame.view.position = {0.0, 2.0, 0.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, degrees_to_radians(20.0f));
+    frame.view.vertical_fov_degrees = 20.0f;
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{0.3f, 0.9f, 0.5f});
+    frame.lighting.sun_light = {3.0f, 2.85f, 2.6f};
+    frame.lighting.exposure = 1.5f;
+    frame.sky.on = true;
+    frame.sky.sun_top = {3.4f, 3.4f, 3.4f};
+    // How much bluer than red the sky is, a share of its light.
+    const auto blue = [&] {
+        for (int i = 0; i < 4; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        const std::vector<u8> p = device->read_texture(target);
+        double red = 0.0, more = 0.0;
+        for (usize i = 0; i + 3 < p.size(); i += 4) {
+            red += p[i];
+            more += static_cast<double>(p[i + 2]) - static_cast<double>(p[i]);
+        }
+        GIANT_CHECK(red > 0.0);
+        return more / std::max(red, 1.0);
+    };
+    frame.sky.fog_density = 0.017f;
+    frame.sky.fog_falloff = 0.002f;
+    const double fog = blue();
+    frame.sky.dust = 1.0f;
+    const double dust = blue();
+    // The same from two kilometres outside, a zone's.
+    frame.sky.dust = 0.0f;
+    frame.sky.fog_density = frame.sky.outside.fog_density = 1e-5f;
+    frame.sky.outside.fog_falloff = 0.002f;
+    frame.sky.zone_count = 1;
+    SkyZone& z = frame.sky.zones[0];
+    z.z = -4000.0;
+    z.radius = 2000.0f;
+    z.edge = 400.0f;
+    z.bank = 1.0f;
+    z.here.fog_density = z.here.rest_density = 0.017f;
+    z.here.fog_falloff = z.here.rest_falloff = 0.002f;
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, degrees_to_radians(4.0f));
+    frame.view.vertical_fov_degrees = 6.0f;
+    const double bank = blue();
+    z.here.dust = 1.0f;
+    const double dust_bank = blue();
+    std::printf("dust: bluer by %.3f in fog, %.3f in dust; a bank of fog %.3f, of dust %.3f\n", fog, dust, bank, dust_bank);
+    GIANT_CHECK(dust < -0.2 && fog > dust + 0.2);
+    GIANT_CHECK(dust_bank < -0.15 && bank > dust_bank + 0.15);
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);
     device->destroy(target);
@@ -9892,6 +10085,35 @@ GIANT_TEST("render: d3d12 snow and wet ground under the weather, kept off where 
         device->wait_idle();
         return device->read_texture(target);
     }();
+    // From 4 m up over four places with nothing falling: at a middling cover the snow lies whole in the
+    // hollows and leaves the rest bare; it is no see-through white over all of it.
+    frame.sky.snow = 0.0f;
+    constexpr std::array<float, 5> k_covers{0.0f, 0.2f, 0.4f, 0.6f, 1.0f};
+    std::array<double, 5> share{};
+    double whole = 0.0, bare = 0.0; // at 0.4: how much of the ground is all white, and not white at all
+    for (const DVec3& place : {DVec3{-5.0, 4.0, -5.0}, DVec3{5.0, 4.0, -5.0}, DVec3{-5.0, 4.0, 5.0}, DVec3{5.0, 4.0, 5.0}}) {
+        frame.view.position = origin + place;
+        std::array<std::vector<u8>, 5> lying;
+        for (usize i = 0; i < k_covers.size(); ++i) {
+            frame.sky.snow_cover = k_covers[i];
+            lying[i] = draw(false);
+            GIANT_CHECK(lying[i].size() == usize{k_w} * k_h * 4);
+            if (lying[i].size() != usize{k_w} * k_h * 4) return;
+        }
+        for (usize k = 0; k < lying[0].size(); k += 4) {
+            const double dark = lying[0][k + 1], white = lying[4][k + 1];
+            for (usize i = 0; i < lying.size(); ++i) {
+                const double at = (lying[i][k + 1] - dark) / std::max(white - dark, 1.0);
+                share[i] += at / (4.0 * k_w * k_h);
+                if (i == 2 && at > 0.9) whole += 1.0 / (4.0 * k_w * k_h);
+                if (i == 2 && at < 0.35) bare += 1.0 / (4.0 * k_w * k_h);
+            }
+        }
+    }
+    std::printf("snow lying: %.2f %.2f %.2f of the ground white at 0.2, 0.4, 0.6; at 0.4 %.2f all white, %.2f bare\n", share[1], share[2],
+                share[3], whole, bare);
+    GIANT_CHECK(share[1] < share[2] && share[2] < share[3] && share[1] < 0.5 && share[3] > 0.6);
+    GIANT_CHECK(whole > 0.05 && bare > 0.05); // (see-through snow: neither)
     const usize size = usize{k_w} * k_h * 4;
     GIANT_CHECK(dry.size() == size && wet.size() == size && snowy.size() == size && sheltered.size() == size);
     if (dry.size() == size && wet.size() == size && snowy.size() == size && sheltered.size() == size) {
