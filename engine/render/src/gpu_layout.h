@@ -120,6 +120,8 @@ inline constexpr u32 k_material_look_shift = 8;
 inline constexpr u32 k_material_blades = 1u << 16;
 // Material::flags: not drawn into shadow pages (render::Material::casts_shadow false).
 inline constexpr u32 k_material_no_shadow = 1u << 17;
+// Material::flags: the ground itself (render::Material::ground or terrain): what a print is laid on.
+inline constexpr u32 k_material_ground = 1u << 18;
 // RasterPush::kinds: the pass draws a shadow (its materials with k_material_no_shadow left out).
 inline constexpr u32 k_kinds_shadow = 1u << 8;
 // A material's kind, as the visibility raster draws it in its own pass

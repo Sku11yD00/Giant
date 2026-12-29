@@ -6738,8 +6738,65 @@ sole reaching past 300 m (a person's oval at a thousand times reaches
 that far) presses a person's oval times its size as before, given by the
 ground the same way. A print still needs a sole two of the terrain's
 spacings wide, so at the default 1 m spacing prints show from a foot 2 m
-wide (about seven times a person's); finer prints, for people and small
-giants, are another part. Cost: a sole is at most 40 by 40 points (1,600;
+wide (about seven times a person's). Finer prints, for people, the
+player and small giants, are drawn instead
+(editor/src/footprint_trail.h, `set_footprints`): each a pressed image
+decal (`render::Decal::press`: sunk by parallax through its height
+picture as any image decal's hole, but the surface keeps its own colour
+and roughness, multiplied by the print's tint, darker deeper, where it
+is pressed; its depth kept to the millimetre, 65 m at most). The
+renderer lays a press on terrain surfaces alone (the material's terrain
+flag: never a road's mesh, a rock, or a shoe standing in its own fresh
+print), and where prints overlap the deepest one's tint is taken once
+(a trodden path does not darken print over print). A press whose
+picture is gone shows nothing (not a grey card) and is not binned. Its
+picture is the sole's own print (`press_sole` with no rim, black the
+deepest, a full chain of levels averaged two by two so a far print is
+calm), one picture a sole, depth step (half powers of two of the sink
+over the sole's cell), edge slump and posed length step (a swelled foot,
+a heel landing first), shared by every print of it, so a crowd of one
+file makes a few: 48 kept (the least lately used that no print draws
+goes first; with none free the print is dropped and counted), one made a
+frame (prints waiting for theirs, 64 at most), and sent to the GPU
+inside the frame (`make_pictures`, in main's frame recording: staged
+with the frame's uploads, never waited for). On another scene a picture
+whose file nothing else holds goes with it. Every animated character
+with foot joints and a sole within `reach` (30 m, at most 150) of the
+camera puts its feet down as the footfalls find them (`put_down`),
+unless it is grown and the footfalls press that foot into the terrain
+(to `least_size` and two spacings wide), where it is drawn (its
+walker's, body's or ragdoll's pose while simulating: the scene keeps
+where it started); the player within reach leaves
+a shoe's print every 0.7 m when their figure does not walk on its own
+soles. A print is made only where its sole's lowest point is within
+half its length of the terrain, at least 2 mm deep (a person's 1.5 cm
+on dirt, times its foot's length over 26 cm and the ground's give, wet
+and snow included; painted roads, whose layer reads as rock, take
+none), its box laid on the ground's slope and tall enough for the
+ground as drawn (40 cm and half its length), drawn to `reach` fading;
+`most` (512, to 4096) are kept, the oldest go first, and those left
+past reach are dropped every 30 frames. Played at Medium graphics, half
+as many within three quarters of reach; at Low, a quarter within half
+(each print over a pixel is shaded there: the cost goes with how many
+overlap in view). The GPU's cost at 4K on an RTX 5090 was 0.9 ms with
+2,900 prints in view (4096 kept, 60 m), all on screen at once; the
+shader passes a pixel outside a print's stamp before its march. Cost: a landing poses its sole
+and looks its picture up (a few microseconds); a new picture is one
+`press_sole` (at most 96 by 96) of the sole laid flat (its tilt as it came down taken out: a heel-first step would press only its heel's sliver a centimetre deep), its relief squeezed into half the depth (a sole curving up at heel and toes still prints whole, as soft ground takes the rolling foot) and its points spread over the gaps between them (a coarse mesh's lattice of points pressed a grid of pits) on the main thread, once a frame at
+most, and some 48 KB with its levels; a frame copies the prints into its
+decal list (4096 prints: under 5 ms a frame with sanitizers on in the
+stress test, a fraction of that in release) and bins those in view;
+each print's pixels march its height picture (up to 12 reads, 6 more
+for the sun's shade of its walls, 2 for its slope), and overlapping
+prints each march, so a trail seen end on is the worst case (to be
+measured on the GPU; capped by `most` and `reach`). Left open: no rim is
+drawn (a picture only sinks); the ground's own textures are not shifted
+by the parallax (the print is its shading and tint); prints are not
+saved and fresh snow does not fill them; crowd figures drawn as baked
+meshes (people far off) leave none, only characters with a pose; a
+grown giant the trail leaves to the footfalls gets none when the
+footfalls skip its print (too soon after another, too many tiles
+dented). Cost of the terrain prints:Cost of the terrain prints: a sole is at most 40 by 40 points (1,600;
 some 25 KB a foot at import), posed once a footfall put down (two matrix
 products a point), and pressed only when a print is due (after the cheap
 checks: depth, how soon, tiles dented) into a grid of at most 96 by 96
