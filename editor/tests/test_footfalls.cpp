@@ -800,6 +800,62 @@ GIANT_TEST("footprint trail: a coarse mesh's sole, curved up at heel and toes, s
     }
 }
 
+GIANT_TEST("footprint trail: a sole of rings of points far apart, with points up its sides, leaves no unpressed band across the print") {
+    for (const float yaw : {0.0f, 0.52f}) {
+        Trail t;
+        const PosedSole shoe = FootprintTrail::shoe({30.0, 2.0, 30.0}, {1.0f, 0.0f, 0.0f}, true);
+        // A low-detail foot: a ring of vertices every 4 cm along it (1 cm apart round the ring: the
+        // nearest point is close, the next ring far), and between the rings only the points up
+        // its sides, 6 cm over the sole (further than a print is deep).
+        PosedSole sole = shoe;
+        sole.points.clear();
+        const float c = std::cos(yaw), sn = std::sin(yaw);
+        for (const Vec3& p : shoe.points) {
+            const int i = static_cast<int>(std::lround((p.x + 0.13f) * 100.0f));
+            const int ring = ((i % 4) + 4) % 4;
+            if (ring == 0) sole.points.push_back(Vec3{p.x * c - p.z * sn, p.y, p.x * sn + p.z * c});
+            if (ring == 2) sole.points.push_back(Vec3{p.x * c - p.z * sn, p.y + 0.06f, p.x * sn + p.z * c});
+        }
+        sole.forward = Vec3{c, 0.0f, sn};
+        GIANT_CHECK(sole.points.size() > 20);
+        GIANT_CHECK(t.trail.land(t.scene, sole, nullptr, nullptr, t.weather, true));
+        const std::vector<render::Decal> drawn = t.drawn();
+        GIANT_CHECK(drawn.size() == 1);
+        // Pressed all the way along its middle (0 deepest, 255 level): no band of level ground
+        // between two rings, and as deep between them as on them (within a tenth).
+        int worst = 0, best = 255;
+        for (float along = -0.3f; along <= 0.3f; along += 0.01f) {
+            worst = std::max(worst, t.height(drawn.at(0), along, 0.0f));
+            best = std::min(best, t.height(drawn.at(0), along, 0.0f));
+        }
+        GIANT_CHECK(worst - best < 26);
+        // And no wider for it: level ground at its edge, as the shoe's own print has.
+        GIANT_CHECK(t.height(drawn.at(0), 0.0f, 0.49f) > 200);
+    }
+}
+
+GIANT_TEST("footprint trail: a print's wall is a smooth curve in its picture, not a flat facet a cell of its sole") {
+    Trail t;
+    GIANT_CHECK(t.land(30.0, 30.0));
+    const std::vector<render::Decal> drawn = t.drawn();
+    GIANT_CHECK(drawn.size() == 1);
+    const auto& pic = t.pictures.at(drawn.at(0).height_map);
+    // Across its middle, edge to floor: the picture has more texels than the shoe's 1 cm cells,
+    // and down the wall no step between two texels is more than a third of its depth (cell for
+    // cell, a wall two cells wide fell half of it a step).
+    GIANT_CHECK(static_cast<double>(pic.desc.width) * 0.006 > static_cast<double>(drawn.at(0).size.x));
+    const u32 mid = pic.desc.width / 2;
+    int steepest = 0, deepest = 255;
+    for (u32 j = 1; j < pic.desc.height; ++j) {
+        const int here = pic.bytes.at(4u * (j * pic.desc.width + mid)), last = pic.bytes.at(4u * ((j - 1) * pic.desc.width + mid));
+        steepest = std::max(steepest, std::abs(here - last));
+        deepest = std::min(deepest, here);
+    }
+    GIANT_CHECK(deepest < 60);
+    GIANT_CHECK(steepest * 3 < 255 - deepest);
+    GIANT_CHECK(pic.desc.width <= k_max_print_side && pic.desc.height <= k_max_print_side);
+}
+
 GIANT_TEST("footprint trail: none off the ground, off the terrain, too shallow, paused, out of reach, or with nothing to draw them") {
     Trail t;
     GIANT_CHECK(!t.land(30.0, 30.0, {1.0f, 0.0f, 0.0f}, 3.0));   // a metre up: in the air, or on a floor

@@ -15,6 +15,10 @@ namespace giant::editor {
 
 namespace {
 
+constexpr float k_widest_sole_gap = 0.06f; // metres between a sole's rows of points filled at most
+constexpr u32 k_picture_finer = 2;          // a print's picture: texels a cell of its stamp, each way
+constexpr int k_sole_grid = 96;            // cells a side its heights are filled on at most
+
 float in_range(float v, float lo, float hi, float fallback) { return std::isfinite(v) ? std::clamp(v, lo, hi) : fallback; }
 
 // The sole laid flat: its tilt as it came down (heel first, or on its toes) taken out, its own
@@ -54,9 +58,9 @@ PosedSole level_sole(PosedSole sole) {
 // The sole as a person's print takes it, `sink` metres deep: laid flat (level_sole); its relief
 // squeezed into half the depth (a sole curves up at heel and toes more than a print is deep, and
 // soft ground takes all of it as the foot rolls through the step: pressed as it stands, only its
-// middle showed); and its points spread over the gaps between them (a coarse mesh's sole is a
-// lattice of points: each fell in one cell of the finer picture, a grid of pits with level ground
-// between).
+// middle showed); and the gaps between its points filled (a coarse mesh's sole is rows of points:
+// each fell in one cell of the finer picture, pits with level ground between, and a band left
+// unpressed across the print wherever two rows stood far apart).
 PosedSole print_sole(const PosedSole& posed, float sink) {
     PosedSole sole = level_sole(posed);
     const usize n = sole.points.size();
@@ -73,38 +77,100 @@ PosedSole print_sole(const PosedSole& posed, float sink) {
         const float squeeze = 0.5f * sink / high;
         for (Vec3& p : sole.points) p.y = low + (p.y - low) * squeeze;
     }
-    // Spacing: the median distance to the nearest other point (of up to 64 points, every so many).
+    // Spacing: the median distance to the nearest other point (of up to 64 points, every so many),
+    // and the gaps: how far the next point lies along each of the four ways (a mesh's rings of
+    // vertices stand close round a ring and far from the next ring: the nearest point tells nothing
+    // of that), the widest of them a point, and of those the 90th.
     const usize step = std::max<usize>(1, n / 64);
-    std::vector<float> nearest;
+    std::vector<float> nearest, gaps;
     for (usize i = 0; i < n; i += step) {
         float best = std::numeric_limits<float>::max();
+        float way[4] = {best, best, best, best};
         for (usize j = 0; j < n; ++j) {
             if (j == i) continue;
             const float dx = sole.points[j].x - sole.points[i].x, dz = sole.points[j].z - sole.points[i].z;
             const float d = dx * dx + dz * dz;
-            if (d > 1e-12f) best = std::min(best, d);
+            if (!(d > 1e-12f)) continue;
+            best = std::min(best, d);
+            const usize q = std::fabs(dx) > std::fabs(dz) ? (dx > 0.0f ? 0u : 1u) : (dz > 0.0f ? 2u : 3u);
+            way[q] = std::min(way[q], d);
         }
         if (best < std::numeric_limits<float>::max()) nearest.push_back(std::sqrt(best));
+        float widest = 0.0f;
+        for (const float w : way) {
+            if (w < std::numeric_limits<float>::max()) widest = std::max(widest, std::sqrt(w));
+        }
+        if (widest > 0.0f) gaps.push_back(widest);
     }
-    if (nearest.empty()) return sole;
+    if (nearest.empty() || gaps.empty()) return sole;
     std::nth_element(nearest.begin(), nearest.begin() + static_cast<std::ptrdiff_t>(nearest.size() / 2), nearest.end());
     const float spacing = nearest[nearest.size() / 2];
-    // Spread when the points stand further apart than the picture's cells (as press_sole lays it).
+    // Filled when the points stand further apart than the picture's cells (as press_sole lays it).
     if (!(spacing > 0.75f * sole.cell) || !std::isfinite(spacing)) return sole;
-    const float r = std::min(spacing, 0.1f) * 0.5f;
-    const int each = std::clamp(static_cast<int>(std::ceil(r / std::max(sole.cell, 1e-4f))), 1, 4);
-    std::vector<Vec3> spread;
-    spread.reserve(n * static_cast<usize>((2 * each + 1) * (2 * each + 1)));
+    const usize wide = gaps.size() * 9 / 10;
+    std::nth_element(gaps.begin(), gaps.begin() + static_cast<std::ptrdiff_t>(wide), gaps.end());
+    const float gap = std::min(std::max(gaps[wide], spacing), k_widest_sole_gap);
+    // Its heights on a grid of the picture's cells (the lowest point in each; none: nothing there).
+    float x0 = std::numeric_limits<float>::max(), z0 = x0, x1 = -x0, z1 = -x0;
     for (const Vec3& p : sole.points) {
-        for (int a = -each; a <= each; ++a) {
-            for (int c = -each; c <= each; ++c) {
-                const float ox = r * static_cast<float>(a) / static_cast<float>(each);
-                const float oz = r * static_cast<float>(c) / static_cast<float>(each);
-                spread.push_back(Vec3{p.x + ox, p.y, p.z + oz});
+        x0 = std::min(x0, p.x);
+        x1 = std::max(x1, p.x);
+        z0 = std::min(z0, p.z);
+        z1 = std::max(z1, p.z);
+    }
+    const float across = std::max(x1 - x0, z1 - z0);
+    if (!(across > 0.0f) || !std::isfinite(across)) return sole;
+    const float g = std::max({sole.cell, across / static_cast<float>(k_sole_grid - 1), 1e-4f});
+    const int w = static_cast<int>((x1 - x0) / g) + 1, h = static_cast<int>((z1 - z0) / g) + 1;
+    const int reach = std::clamp(static_cast<int>(std::ceil(0.5f * gap / g)), 1, k_sole_grid / 4);
+    const float none = std::numeric_limits<float>::max();
+    std::vector<float> height(static_cast<usize>(w * h), none), row(static_cast<usize>(w * h), none);
+    for (const Vec3& p : sole.points) {
+        const int cx = std::clamp(static_cast<int>((p.x - x0) / g), 0, w - 1), cz = std::clamp(static_cast<int>((p.z - z0) / g), 0, h - 1);
+        float& lowest_here = height[static_cast<usize>(cz * w + cx)];
+        lowest_here = std::min(lowest_here, p.y);
+    }
+    // Opened: each cell the lowest within `reach` cells (the points spread over the gaps), then the
+    // highest of those within `reach` (the outline drawn back in to where it was). What is narrower
+    // than the gaps and stands above the sole round it goes: the unpressed bands between a coarse
+    // mesh's rings, and the points up a foot's sides. An arch, wider than the gaps, stays.
+    const auto pass = [&](bool lowest) {
+        for (int z = 0; z < h; ++z) {
+            for (int x = 0; x < w; ++x) {
+                float v = lowest ? none : -none;
+                for (int k = -reach; k <= reach; ++k) {
+                    const int px = x + k;
+                    const float there = px < 0 || px >= w ? none : height[static_cast<usize>(z * w + px)];
+                    v = lowest ? std::min(v, there) : std::max(v, there);
+                }
+                row[static_cast<usize>(z * w + x)] = v;
             }
         }
+        for (int z = 0; z < h; ++z) {
+            for (int x = 0; x < w; ++x) {
+                float v = lowest ? none : -none;
+                for (int k = -reach; k <= reach; ++k) {
+                    const int pz = z + k;
+                    const float there = pz < 0 || pz >= h ? none : row[static_cast<usize>(pz * w + x)];
+                    v = lowest ? std::min(v, there) : std::max(v, there);
+                }
+                height[static_cast<usize>(z * w + x)] = v;
+            }
+        }
+    };
+    pass(true);
+    pass(false);
+    std::vector<Vec3> filled;
+    filled.reserve(static_cast<usize>(w * h));
+    for (int z = 0; z < h; ++z) {
+        for (int x = 0; x < w; ++x) {
+            const float v = height[static_cast<usize>(z * w + x)];
+            if (v < none) filled.push_back(Vec3{x0 + (static_cast<float>(x) + 0.5f) * g, v, z0 + (static_cast<float>(z) + 0.5f) * g});
+        }
     }
-    sole.points = std::move(spread);
+    if (filled.size() < 4) return sole;
+    sole.points = std::move(filled);
+    sole.cell = g;
     return sole;
 }
 
@@ -304,22 +370,69 @@ FootprintTrail::Look* FootprintTrail::look_for(const PosedSole& posed, const Key
     Look look;
     look.key = key;
     look.file = file;
-    look.desc.width = stamp.along;
-    look.desc.height = stamp.across;
+    // The picture: the stamp's cells twice as fine each way, through a smooth curve (a cubic
+    // B-spline: a wall is two or three of the stamp's cells wide, and drawn straight from cell to
+    // cell it was lit in flat bands, a facet a cell).
+    // (A stamp already past half the most a side: as it is, its cells are fine.)
+    const u32 finer = std::max(stamp.along, stamp.across) * k_picture_finer <= k_max_print_side ? k_picture_finer : 1u;
+    const u32 wide = stamp.along * finer, tall = stamp.across * finer;
+    look.desc.width = wide;
+    look.desc.height = tall;
     look.desc.format = rhi::Format::rgba8_unorm;
-    look.desc.mips = rhi::full_mip_count(stamp.along, stamp.across);
+    look.desc.mips = rhi::full_mip_count(wide, tall);
     look.desc.name = "footprint";
     // Black the deepest, white level with the ground (Decal::height_surface 1), each level the
     // last's 2 by 2 averaged (a far print is calm, not sparkling).
     look.bytes.assign(static_cast<usize>(rhi::texture_bytes(look.desc)), 255);
-    for (usize k = 0; k < stamp.offsets.size(); ++k) {
-        const float share = std::clamp(-stamp.offsets[k] / dent->depth, 0.0f, 1.0f);
-        const u8 h = static_cast<u8>(std::lround((1.0f - share) * 255.0f));
-        look.bytes[4 * k] = look.bytes[4 * k + 1] = look.bytes[4 * k + 2] = h;
+    std::vector<float> share(stamp.offsets.size());
+    for (usize k = 0; k < stamp.offsets.size(); ++k) share[k] = std::clamp(-stamp.offsets[k] / dent->depth, 0.0f, 1.0f);
+    // (One way, then the other; past the stamp's edge its edge cell again.)
+    const auto weights = [finer](float f, float out[4]) {
+        if (finer == 1) { // (cell for cell: itself)
+            out[0] = out[2] = out[3] = 0.0f;
+            out[1] = 1.0f;
+            return;
+        }
+        const float g = 1.0f - f;
+        out[0] = g * g * g / 6.0f;
+        out[1] = (3.0f * f * f * f - 6.0f * f * f + 4.0f) / 6.0f;
+        out[2] = (3.0f * g * g * g - 6.0f * g * g + 4.0f) / 6.0f;
+        out[3] = f * f * f / 6.0f;
+    };
+    std::vector<float> rows(static_cast<usize>(wide) * stamp.across);
+    for (u32 y = 0; y < stamp.across; ++y) {
+        for (u32 x = 0; x < wide; ++x) {
+            const float at = (static_cast<float>(x) + 0.5f) / static_cast<float>(finer) - 0.5f;
+            const float base = std::floor(at);
+            float wgt[4];
+            weights(at - base, wgt);
+            float sum = 0.0f;
+            for (int t = 0; t < 4; ++t) {
+                const u32 sx = static_cast<u32>(std::clamp(static_cast<int>(base) - 1 + t, 0, static_cast<int>(stamp.along) - 1));
+                sum += wgt[t] * share[static_cast<usize>(y) * stamp.along + sx];
+            }
+            rows[static_cast<usize>(y) * wide + x] = sum;
+        }
+    }
+    for (u32 y = 0; y < tall; ++y) {
+        const float at = (static_cast<float>(y) + 0.5f) / static_cast<float>(finer) - 0.5f;
+        const float base = std::floor(at);
+        float wgt[4];
+        weights(at - base, wgt);
+        for (u32 x = 0; x < wide; ++x) {
+            float sum = 0.0f;
+            for (int t = 0; t < 4; ++t) {
+                const u32 sy = static_cast<u32>(std::clamp(static_cast<int>(base) - 1 + t, 0, static_cast<int>(stamp.across) - 1));
+                sum += wgt[t] * rows[static_cast<usize>(sy) * wide + x];
+            }
+            const u8 h = static_cast<u8>(std::lround((1.0f - std::clamp(sum, 0.0f, 1.0f)) * 255.0f));
+            const usize k = static_cast<usize>(y) * wide + x;
+            look.bytes[4 * k] = look.bytes[4 * k + 1] = look.bytes[4 * k + 2] = h;
+        }
     }
     for (u32 m = 1; m < look.desc.mips; ++m) {
-        const u32 pw = std::max(stamp.along >> (m - 1), 1u), ph = std::max(stamp.across >> (m - 1), 1u);
-        const u32 w = std::max(stamp.along >> m, 1u), h = std::max(stamp.across >> m, 1u);
+        const u32 pw = std::max(wide >> (m - 1), 1u), ph = std::max(tall >> (m - 1), 1u);
+        const u32 w = std::max(wide >> m, 1u), h = std::max(tall >> m, 1u);
         const u8* from = look.bytes.data() + rhi::level_offset(look.desc, m - 1);
         u8* to = look.bytes.data() + rhi::level_offset(look.desc, m);
         for (u32 y = 0; y < h; ++y) {
