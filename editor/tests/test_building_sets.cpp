@@ -25,7 +25,6 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
-#include <thread>
 
 using namespace giant;
 using namespace giant::editor;
@@ -164,8 +163,8 @@ GIANT_TEST("building pieces break: a mesh window and door are solid round their 
     f.frames(5);
     // Through the middle of each, 1.5 m up: the wall stops it; the window's and the doorway's holes do not.
     GIANT_CHECK(f.hit({2.0, 1.5, -3.0}) == wall);
-    GIANT_CHECK(f.hit({12.0, 1.5, -3.0}) != window);
-    GIANT_CHECK(f.hit({22.0, 1.0, -3.0}) != door);
+    GIANT_CHECK(f.hit({12.0, 1.5, -3.0}) == 0);
+    GIANT_CHECK(f.hit({22.0, 1.0, -3.0}) == 0);
     // Their walls round the holes do: the sill, the head, each side.
     GIANT_CHECK(f.hit({12.0, 0.4, -3.0}) == window);
     GIANT_CHECK(f.hit({12.0, 2.6, -3.0}) == window);
@@ -243,8 +242,14 @@ GIANT_TEST("building pieces break: a piece's file exported anew is cut again whe
     }
     const std::string scene = f.file("kept.giantscene");
     GIANT_CHECK(f.run("save_scene", {{"path", scene}}).ok);
-    // Exported anew, a little taller (and written a moment later: another file by its stamp).
-    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+    // Unchanged, loaded: nothing is cut again, the kits are as they were.
+    {
+        const ai::CommandResult same = f.run("load_scene", {{"path", scene}});
+        GIANT_CHECK(same.ok && !same.value.contains("kits_cut_again"));
+        const std::vector<world::Kit> kept = kits_now();
+        GIANT_CHECK(kept.size() == 2 && kept[0] == before[0] && kept[1] == before[1]);
+    }
+    // Exported anew, a little taller.
     write_boxes(f.folder / "side" / "Wall_Side.glb", {{{-0.1f, 0, 0}, {0.1f, 3.2f, 4}}});
     const ai::CommandResult loaded = f.run("load_scene", {{"path", scene}});
     GIANT_CHECK(loaded.ok);
@@ -267,6 +272,25 @@ GIANT_TEST("building pieces break: a piece's file exported anew is cut again whe
         }
         GIANT_CHECK(far_along > length * 0.6);
     }
+    // Solid as it stands: the whole wall over its 4 m, the cut one over its 2 m and no further.
+    GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
+    f.frames(5);
+    const world::EntityId whole_wall = r.value["ids"][0].get<world::EntityId>();
+    const world::EntityId short_wall = r.value["ids"][1].get<world::EntityId>();
+    GIANT_CHECK(f.hit({3.5, 1.5, 47.0}) == whole_wall);
+    GIANT_CHECK(f.hit({4.5, 1.5, 47.0}) == short_wall);
+    GIANT_CHECK(f.hit({5.7, 1.5, 47.0}) == short_wall);
+    GIANT_CHECK(f.hit({6.3, 1.5, 47.0}) == 0);
+    GIANT_CHECK(f.hit({5.0, 3.1, 47.0}) == short_wall); // (taller now)
+    GIANT_CHECK(f.run("simulate", {{"on", false}}).ok);
+    // Another wall cut to the same length shares the kit cut again (its places differ in the last bit).
+    GIANT_CHECK(f.run("build_walls", {{"set", "side"}, {"points", {at(0, 0, 60), at(6, 0, 60)}}, {"corners", false}}).ok);
+    GIANT_CHECK(f.run("build_walls", {{"set", "side"}, {"points", {at(0, 0, 70), at(7, 0, 70)}}, {"corners", false}}).ok);
+    GIANT_CHECK(f.run("save_scene", {{"path", scene}}).ok);
+    write_boxes(f.folder / "side" / "Wall_Side.glb", {{{-0.1f, 0, 0}, {0.1f, 3.3f, 4}}});
+    GIANT_CHECK(f.run("load_scene", {{"path", scene}}).ok);
+    GIANT_CHECK(f.run("build_walls", {{"set", "side"}, {"points", {at(0, 0, 80), at(7, 0, 80)}}, {"corners", false}}).ok);
+    GIANT_CHECK(kits_now().size() == 3);
 }
 
 GIANT_TEST("building sets: roles are guessed from file names, the most telling word winning") {
@@ -556,6 +580,7 @@ GIANT_TEST("building sets: kits are told apart by file, fit and breaking, howeve
     const ai::CommandResult again = f.run("place_building_pieces", {{"set", "s"}, {"pieces", {{{"role", "wall"}, {"at", at(0, 0, 0)}, {"variant", 0}}}}});
     GIANT_CHECK(again.ok && again.value["kits_made"].size() == usize{1});
     GIANT_CHECK(!f.state.scene.find_kit(again.value["kits_made"][0].get<std::string>())->breakable);
+    GIANT_CHECK(f.state.scene.find_kit(again.value["kits_made"][0].get<std::string>())->pieces.size() == usize{1}); // (not cut)
     GIANT_CHECK(f.state.scene.kits.size() == kits_before + 5);
     // Another set whose long name differs only past the cut cannot take the first one's kits.
     GIANT_CHECK(!f.run("make_grey_box_set", {{"name", long_name + "x"}}).ok);

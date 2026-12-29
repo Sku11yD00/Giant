@@ -956,12 +956,16 @@ struct KitMaker {
         // is solid round its hole. (What cannot be cut is placed as one piece, as below.)
         if (set.breakable) {
             std::string not_cut;
+            // (The files as they are now, not as a step before read them.)
+            if (!any_cut) MeshLibrary::forget_cuts();
+            any_cut = true;
             if (std::optional<std::vector<world::KitPiece>> pieces = cut_building_piece(*state.meshes, piece.mesh, fit, not_cut)) {
                 kit.pieces = std::move(*pieces);
-                any_cut = true;
                 made.push_back(std::move(kit));
                 return kit_of[&piece] = name;
             }
+            log_warning("editor", "building piece " + piece.mesh + " is not cut, it breaks whole" +
+                                      (holed(piece.role) ? " and is not solid" : "") + ": " + not_cut);
         }
         world::KitPiece p;
         p.name = clipped(stem_of(piece.mesh), world::k_max_name_bytes);
@@ -1027,7 +1031,18 @@ struct KitMaker {
             }
         }
         if (const world::Kit* had = state.scene.find_kit(cut_name)) {
-            if (*had != cut) {
+            // (Its pieces' places to a tenth of a millimetre: a kit cut again from its file anew was placed
+            // by another sum.)
+            world::Kit like = cut;
+            if (like.pieces.size() == had->pieces.size()) {
+                for (usize i = 0; i < like.pieces.size(); ++i) {
+                    const DVec3 off = like.pieces[i].transform.position - had->pieces[i].transform.position;
+                    if (std::abs(off.x) < 1e-4 && std::abs(off.y) < 1e-4 && std::abs(off.z) < 1e-4) {
+                        like.pieces[i].transform.position = had->pieces[i].transform.position;
+                    }
+                }
+            }
+            if (*had != like) {
                 why = "a kit named \"" + cut_name + "\" is something else: rename it";
                 return std::nullopt;
             }

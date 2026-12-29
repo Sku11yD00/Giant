@@ -2073,9 +2073,12 @@ Recut recut_kits(MeshLibrary& meshes, std::vector<world::Kit>& kits,
         const bool cube = kit.pieces.front().whole && kit.pieces.front().shape == world::Shape::cube;
         const float sway = kit.pieces.front().material.sway;
         const world::Material look = kit.pieces.front().material;
+        // (A building piece's kit: its pieces stay fitted to their role, as the whole one was.)
+        const world::Transform fit = !cube && kit.pieces.front().whole ? kit.pieces.front().transform : world::Transform{};
         const auto cut = [&](const MeshLibrary::CutAsk& how) {
             std::optional<std::vector<world::KitPiece>> made = cut_kit_pieces(meshes, how, one ? std::optional(first) : std::nullopt, false, problems, why, cube);
             if (!made) return made;
+            place_cut_pieces(*made, fit);
             for (world::KitPiece& p : *made) p.material.sway = sway;
             if (kit.own_look) {
                 const world::Material of = made->front().material;
@@ -2089,8 +2092,6 @@ Recut recut_kits(MeshLibrary& meshes, std::vector<world::Kit>& kits,
             out.failed.push_back(kit.name + ": " + why);
             continue;
         }
-        // (A building piece's kit: its pieces stay fitted to their role, as the whole one was.)
-        if (!cube) place_cut_pieces(*pieces, kit.pieces.front().transform);
         const world::Kit was = kit;
         kit.pieces = std::move(*pieces);
         if (!was.other_cuts.empty()) cut_other_ways(kit, [&](u32 n) { return cut(another_way(*ask, n)); });
@@ -3198,7 +3199,10 @@ std::optional<std::vector<world::KitPiece>> cut_building_piece(MeshLibrary& mesh
     ask.file = MeshLibrary::normalize(file);
     ask.style = break_style_for(whole.mesh->material ? whole.mesh->material->surface : world::Surface::standard);
     geometry::default_cut_counts(ask.style, whole.mesh->box_max - whole.mesh->box_min, ask.pieces, ask.under);
-    ask.under = 0; // (a wall's worth a piece: a building is hundreds of them)
+    // (A dozen at most and one level, as a grey box's wall of blocks: a building is hundreds of pieces, and
+    // what joins as one building is weighed by its pieces.)
+    ask.pieces = std::min<u32>(ask.pieces, 12);
+    ask.under = 0;
     ask.seed = 1;
     Json problems = Json::array();
     std::optional<std::vector<world::KitPiece>> pieces = cut_kit_pieces(meshes, ask, std::nullopt, false, problems, why);
