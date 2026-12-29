@@ -91,9 +91,10 @@ jobs:
           restore-keys: downloads-${{ runner.os }}-
       # The release editor first, packaged and uploaded before the long tests: the download is out
       # about 35 minutes after a push (the debug tests here take over two hours on these runners). Until
-      # the run is green it is untested. The render tests (the software adapter's: the longest group)
-      # and the release build's tests run in jobs of their own beside this one (windows-render,
-      # windows-release-tests): in one job they ran past the six hours a job may take.
+      # the run is green it is untested. The render tests (the software adapter's) with the simulation's, the
+      # editor's own and the release build's run in jobs beside this one (windows-render, windows-editor,
+      # windows-release-tests): in one job they ran past the six hours a job may take on a slow day.
+      # Each test runs in one of the three debug jobs: a new filter here goes into theirs too.
       - run: cmake --preset msvc-release -DGIANT_REQUIRE_VALIDATION=ON -DGIANT_REQUIRE_DOTNET=ON
       - uses: actions/cache/save@v4 # (at once: a run cancelled or failed later still keeps them)
         if: steps.downloads.outputs.cache-hit != 'true'
@@ -128,7 +129,7 @@ jobs:
           path: giant-editor-windows
       - run: cmake --preset msvc -DGIANT_OPTIMIZE_DEBUG=ON -DGIANT_REQUIRE_VALIDATION=ON -DGIANT_REQUIRE_DOTNET=ON
       - run: cmake --build --preset msvc
-      - run: ctest --preset msvc -E "^render_"
+      - run: ctest --preset msvc -E "^(render|sim|editor_commands)_"
       - name: Keep the editor screenshot from the MCP test
         if: always()
         uses: actions/upload-artifact@v4
@@ -137,7 +138,7 @@ jobs:
           path: build/msvc/editor/screenshots/
           if-no-files-found: warn
 
-  # The debug build's render tests: four shares (render_1 to render_4), one after another.
+  # The debug build's render and simulation tests, one share after another.
   windows-render:
     runs-on: windows-2022
     steps:
@@ -162,7 +163,34 @@ jobs:
           path: .downloads
           key: downloads-${{ runner.os }}-${{ hashFiles('third_party/CMakeLists.txt') }}
       - run: cmake --build --preset msvc
-      - run: ctest --preset msvc -R "^render_"
+      - run: ctest --preset msvc -R "^(render|sim)_"
+
+  # The debug build's editor tests, one share after another.
+  windows-editor:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Install the D3D12 validation layer (Graphics Tools)
+        shell: pwsh
+        run: Add-WindowsCapability -Online -Name "Tools.Graphics.DirectX~~~~0.0.1.0"
+      - uses: actions/cache/restore@v4
+        id: downloads
+        with:
+          path: .downloads
+          key: downloads-${{ runner.os }}-${{ hashFiles('third_party/CMakeLists.txt') }}
+          restore-keys: downloads-${{ runner.os }}-
+      - run: cmake --preset msvc -DGIANT_OPTIMIZE_DEBUG=ON -DGIANT_REQUIRE_VALIDATION=ON -DGIANT_REQUIRE_DOTNET=ON
+      - uses: actions/cache/save@v4 # (at once: a run cancelled or failed later still keeps them)
+        if: steps.downloads.outputs.cache-hit != 'true'
+        with:
+          path: .downloads
+          key: downloads-${{ runner.os }}-${{ hashFiles('third_party/CMakeLists.txt') }}
+      - run: cmake --build --preset msvc
+      - run: ctest --preset msvc -R "^editor_commands_"
 
   # The release build's tests after merging only (Windows minutes count
   # double); pull requests test the debug build above.
