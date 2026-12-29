@@ -117,10 +117,15 @@ inline constexpr float k_default_roof_pitch = 35.0f;
 // (with floors, two storeys or more, and a set with stairs): a flight on each storey but the top one in a
 // well on the floor tile farthest from the door (else from the first point), the tile left open on every
 // storey over the ground; flights switch back, rising along the tile's x on even storeys and back on odd
-// ones from its far corner.
+// ones from its far corner. `landings`: the set's stairs turn back at a half landing within their module
+// (stairs_have_landings), so each stands as the one under it, by a side that has floor.
 BuildingPlan plan_building(const world::BuildingSet& set, std::span<const DVec3> points, usize storeys, bool floors, RoofKind roof,
                            float pitch, usize most, double gable_height = 0.0, usize window_every = 0, bool door = false,
-                           bool stairs = false);
+                           bool stairs = false, bool landings = false);
+// Whether the set's stairs are a grey box's two flights and a half landing in one module (made since
+// landings were; a set saved before has one straight flight): they come back to the side they left, so
+// `landings` stands every storey's alike instead of switching back.
+bool stairs_have_landings(const world::Scene& scene, const world::BuildingSet& set);
 
 // The build tool's next point for the pointer over `ground`: on the module grid `step` (x and z;
 // `free`: where it is), or with `angled` from the last point at a whole eighth of a turn and whole

@@ -151,6 +151,9 @@ world::Transform fit_building_piece(BuildingRole role, const Vec3& lo, const Vec
 // the origin along x, `holes` [x0, y0, x1, y1] left open in it.
 namespace {
 
+// The half landing's name in a grey box's stairs (stairs_have_landings).
+constexpr std::string_view k_landing = "landing";
+
 // Whether the set's gable is the one made for a grey box (its own kit of wedges, a storey high), whatever
 // else the set has been given since.
 bool made_gable(const BuildingSet& set) {
@@ -264,22 +267,38 @@ std::vector<std::pair<BuildingRole, world::Kit>> grey_box_kits(const std::string
         blocks(make(BuildingRole::floor), "slab", DVec3{0.0, -t, 0.0}, DVec3{width, 0.0, width}, k_floor_grey);
     }
     {
-        // Steps rising a storey over the module's width, half of it wide (along z), from the origin.
+        // Two flights and a half landing in one module (a dog-leg): up along x on the near half (z under
+        // half the module) to a landing across the far end at half a storey, and back on the other half to
+        // the next floor over where it began. So every storey's stairs stand alike, one over the other, and
+        // are stepped onto and off from the same side. Treads are slabs, not blocks to the ground: the
+        // flight over one leaves a storey's headroom less a tread.
         world::Kit& k = make(BuildingRole::stairs);
-        const usize n = std::max<usize>(2, static_cast<usize>(std::lround(height / 0.18)));
-        const double rise = height / static_cast<double>(n);
-        const double run = width / static_cast<double>(n);
-        for (usize i = 0; i < n; ++i) {
+        const double deep = std::clamp(width * 0.25, std::min(0.9, width * 0.5), width * 0.5); // the landing, along x
+        const usize n = std::max<usize>(2, static_cast<usize>(std::lround(height * 0.5 / 0.18)));
+        const double rise = height * 0.5 / static_cast<double>(n);
+        const double run = (width - deep) / static_cast<double>(n);
+        const auto box = [&](std::string name, const DVec3& lo, const DVec3& hi) {
             world::KitPiece p;
-            p.name = "step " + std::to_string(i + 1);
+            p.name = std::move(name);
             p.shape = world::Shape::cube;
-            const double top = rise * static_cast<double>(i + 1);
-            p.transform.position = {run * (static_cast<double>(i) + 0.5), top * 0.5, width * 0.25};
-            p.transform.scale = {static_cast<float>(run), static_cast<float>(top), static_cast<float>(width * 0.5)};
+            p.transform.position = (lo + hi) * 0.5;
+            p.transform.scale = {static_cast<float>(hi.x - lo.x), static_cast<float>(hi.y - lo.y), static_cast<float>(hi.z - lo.z)};
             p.material.surface = world::Surface::concrete;
             p.material.base_color = {0.58f, 0.58f, 0.56f};
             p.material.roughness = 0.9f;
             k.pieces.push_back(std::move(p));
+        };
+        const double slab = rise + 0.15;
+        for (usize i = 0; i < n; ++i) {
+            const double top = rise * static_cast<double>(i + 1);
+            const double x = run * static_cast<double>(i);
+            box("step " + std::to_string(i + 1), {x, std::max(0.0, top - slab), 0.0}, {x + run, top, width * 0.5});
+        }
+        box(std::string(k_landing), {width - deep, height * 0.5 - std::max(t, 0.15), 0.0}, {width, height * 0.5, width});
+        for (usize i = 0; i < n; ++i) {
+            const double top = height * 0.5 + rise * static_cast<double>(i + 1);
+            const double x = width - deep - run * static_cast<double>(i + 1);
+            box("step " + std::to_string(n + i + 1), {x, top - slab, width * 0.5}, {x + run, top, width});
         }
     }
     {
@@ -538,7 +557,7 @@ bool rectangle(std::span<const DVec3> points) {
 } // namespace
 
 BuildingPlan plan_building(const BuildingSet& set, std::span<const DVec3> points, usize storeys, bool floors, RoofKind roof, float pitch,
-                           usize most, double gable_height, usize window_every, bool door, bool stairs) {
+                           usize most, double gable_height, usize window_every, bool door, bool stairs, bool landings) {
     BuildingPlan plan;
     const double h = static_cast<double>(set.height);
     const double w = static_cast<double>(set.width);
@@ -617,7 +636,8 @@ BuildingPlan plan_building(const BuildingSet& set, std::span<const DVec3> points
                     const bool ahead = tiles.contains({ci + ui, cj + uj});
                     const bool behind = tiles.contains({ci - ui, cj - uj});
                     // Both ends open onto floor; else at least the last flight's; else (nothing fits) the farthest.
-                    const int score = ahead && (behind || storeys == 2) ? 2 : (top_even ? ahead : behind) ? 1 : 0;
+                    // (With landings a flight comes back to the side it left: that side alone.)
+                    const int score = landings ? (behind ? 2 : 0) : ahead && (behind || storeys == 2) ? 2 : (top_even ? ahead : behind) ? 1 : 0;
                     if (score > best_score || (score == best_score && far > farthest + 1e-9)) {
                         best_score = score;
                         farthest = far;
@@ -660,7 +680,7 @@ BuildingPlan plan_building(const BuildingSet& set, std::span<const DVec3> points
                 turn(180.0f);
                 turn(90.0f);
             }
-            if (k % 2 == 1) turn(180.0f);
+            if (k % 2 == 1 && !landings) turn(180.0f); // (with landings every storey's stand alike)
             flight.at.y += h * static_cast<double>(k);
             plan.places.push_back(flight);
         }
@@ -1189,6 +1209,19 @@ std::optional<PlacedPiece> find_piece(const world::Scene& scene, PieceLookup& lo
 
 } // namespace
 
+bool stairs_have_landings(const world::Scene& scene, const BuildingSet& set) {
+    const std::string name = kit_name(set.name, world::to_string(BuildingRole::stairs));
+    const bool own = std::any_of(set.pieces.begin(), set.pieces.end(), [&](const BuildingPiece& p) {
+        return p.role == BuildingRole::stairs && p.mesh.empty() && p.kit == name;
+    });
+    // (Every stairs piece of the set: a flight of another kind among them would stand wrong.)
+    const bool only = std::all_of(set.pieces.begin(), set.pieces.end(), [&](const BuildingPiece& p) {
+        return p.role != BuildingRole::stairs || (p.mesh.empty() && p.kit == name);
+    });
+    const world::Kit* kit = own && only ? scene.find_kit(name) : nullptr;
+    return kit != nullptr && std::any_of(kit->pieces.begin(), kit->pieces.end(), [](const world::KitPiece& p) { return p.name == k_landing; });
+}
+
 std::optional<PlacedPiece> building_piece_of(const world::Scene& scene, const world::Entity& e, PieceLookup* lookup) {
     if (e.shape != world::Shape::kit || scene.building_sets.empty()) return std::nullopt;
     PieceLookup own;
@@ -1462,7 +1495,8 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
          "Makes a grey-box building set to block out buildings before any art exists: breakable kits of concrete "
          "blocks about a metre each (they break in blocks), named \"<name>: <role>\": wall, window (a 1.2 m hole, "
          "sill 0.9 m), door (1 m x 2.1 m), half_wall, corner (a post the wall's thickness), pillar, floor (a slab "
-         "under its place), stairs (a storey over the module's width) and gable (a triangle under a roof's end, in "
+         "under its place), stairs (two flights and a half landing within one module, up a storey and back over "
+         "where they began) and gable (a triangle under a roof's end, in "
          "columns). `name` (default \"grey box\"), `width` "
          "(default 4), `height` (default 3), `thickness` (default 0.2) metres. Each block kit draws as a few whole "
          "boxes until it breaks. A set of this name needs `replace` true; its kits are then made anew (to change "
@@ -1771,9 +1805,10 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
                 no_stairs = stem_of(p.mesh) + " is not a flight half a module wide climbing along x within one module";
             }
         }
+        const bool landings = stairs_have_landings(state.scene, *set);
         const BuildingPlan plan = plan_building(*set, points, storeys, args.value("floors", true), roof,
                                                 args.value("pitch", k_default_roof_pitch), k_max_placed, gable_height,
-                                                args.value("windows", usize{2}), args.value("door", true), stairs);
+                                                args.value("windows", usize{2}), args.value("door", true), stairs, landings);
         if (!plan.problem.empty()) return CommandResult::failure(plan.problem);
         if (plan.places.empty()) return CommandResult::failure("the outline makes nothing (too small, or all in one place)");
         CommandResult r = result(place_pieces(state, context, set->name, plan.places), plan.cut);
@@ -1801,7 +1836,8 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
          "with stairs) a stairwell on one floor tile, open on every storey over the ground, its flights switching "
          "back, placed so every storey's floor is stepped onto at a flight's top, else as near as can be, the "
          "farthest from the door; a set's stairs must climb along x within a module, half a module wide (else "
-         "left out, said in `no_stairs`). `height` (metres of walls; a gable rises over it) instead of storeys: as "
+         "left out, said in `no_stairs`). A grey box's stairs turn back at a half landing within their tile, so "
+         "each storey's stand as the one under and are stepped onto and off from one side, which has floor. `height` (metres of walls; a gable rises over it) instead of storeys: as "
          "many storeys as fit (at least 1, at most 50), as Building Generator fits a footprint to a height. Returns "
          "what place_building_pieces does, with walls_cut, the roof it got and its `storeys`.",
          Json{{"type", "object"},

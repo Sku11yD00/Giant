@@ -1297,7 +1297,7 @@ GIANT_TEST("building stairs and height: a flight up each storey but the top, far
     }
     GIANT_CHECK(flights.size() == usize{2});
     GIANT_CHECK(floors[0] == usize{6} && floors[1] == usize{5} && floors[2] == usize{5});
-    // A well on one tile: open on every storey over the ground, both flights within it side by side.
+    // A well on one tile: open on every storey over the ground, each storey's stairs filling it, one over the other.
     if (flights.size() != usize{2}) return;
     KitBoxes boxes;
     const std::optional<WorldBox> b0 = entity_box(f.state.scene, &f.meshes, *flights[0], &boxes);
@@ -1307,8 +1307,42 @@ GIANT_TEST("building stairs and height: a flight up each storey but the top, far
     const double wx = std::min(b0->lo.x, b1->lo.x), wz = std::min(b0->lo.z, b1->lo.z);
     GIANT_CHECK_NEAR(std::max(b0->hi.x, b1->hi.x) - wx, 4.0, 1e-3);
     GIANT_CHECK_NEAR(std::max(b0->hi.z, b1->hi.z) - wz, 4.0, 1e-3);
-    const auto overlap = [](double a0, double a1, double c0, double c1) { return std::min(a1, c1) - std::max(a0, c0); };
-    GIANT_CHECK(overlap(b0->lo.x, b0->hi.x, b1->lo.x, b1->hi.x) < 1e-3 || overlap(b0->lo.z, b0->hi.z, b1->lo.z, b1->hi.z) < 1e-3);
+    for (const WorldBox* b : {&*b0, &*b1}) {
+        GIANT_CHECK_NEAR(b->hi.x - b->lo.x, 4.0, 1e-3);
+        GIANT_CHECK_NEAR(b->hi.z - b->lo.z, 4.0, 1e-3);
+        GIANT_CHECK_NEAR(b->hi.y - b->lo.y, 3.0, 1e-3);
+    }
+    GIANT_CHECK(flights[0]->transform.rotation == flights[1]->transform.rotation);
+    GIANT_CHECK_NEAR(std::abs(b0->lo.y - b1->lo.y), 3.0, 1e-3);
+    // The stairs themselves: two flights of 8 treads and a half landing across the far end, a tread no
+    // steeper than 0.19 m up for 0.375 m along; under the flight over it at least 2.6 m clear.
+    {
+        const world::Kit* stairs = f.state.scene.find_kit("grey box: stairs");
+        GIANT_CHECK(stairs != nullptr && stairs->pieces.size() == usize{17});
+        if (stairs != nullptr && stairs->pieces.size() == usize{17}) {
+            GIANT_CHECK(stairs_have_landings(f.state.scene, f.state.scene.building_sets.front()));
+            const auto top = [&](usize i) { return stairs->pieces[i].transform.position.y + static_cast<double>(stairs->pieces[i].transform.scale.y) * 0.5; };
+            const auto bottom = [&](usize i) { return stairs->pieces[i].transform.position.y - static_cast<double>(stairs->pieces[i].transform.scale.y) * 0.5; };
+            for (usize i = 0; i < 17; ++i) {
+                const world::KitPiece& p = stairs->pieces[i];
+                if (i > 0) GIANT_CHECK(top(i) - top(i - 1) < 0.19 && top(i) - top(i - 1) > -1e-6);
+                if (i == 8) {
+                    GIANT_CHECK(p.name == "landing");
+                    GIANT_CHECK_NEAR(top(i), 1.5, 1e-6);
+                    GIANT_CHECK_NEAR(static_cast<double>(p.transform.scale.z), 4.0, 1e-6);
+                    GIANT_CHECK(p.transform.scale.x >= 0.9f);
+                    continue;
+                }
+                GIANT_CHECK(p.transform.scale.x > 0.3f); // a tread to stand on
+                GIANT_CHECK((p.transform.position.z < 2.0) == (i < 8)); // up on one half, back on the other
+                // (The same tread a storey up is over it: clear between them.)
+                GIANT_CHECK(bottom(i) + 3.0 - top(i) > 2.6);
+            }
+            GIANT_CHECK_NEAR(top(16), 3.0, 1e-6);
+            // (The last tread is at the side the first is: x near 0.)
+            GIANT_CHECK(stairs->pieces[0].transform.position.x < 0.4 && stairs->pieces[16].transform.position.x < 0.4);
+        }
+    }
     const auto tile_at = [&](usize k, double x, double z) {
         return std::any_of(tiles[k].begin(), tiles[k].end(), [&](const DVec3& t) { return std::abs(t.x - x) < 1e-6 && std::abs(t.z - z) < 1e-6; });
     };
@@ -1316,6 +1350,26 @@ GIANT_TEST("building stairs and height: a flight up each storey but the top, far
     GIANT_CHECK(!tile_at(1, wx, wz) && !tile_at(2, wx, wz));
     // Not the door's tile row: farther from it than the house's middle.
     GIANT_CHECK(std::hypot(wx + 2.0 - door.x, wz + 2.0 - door.z) > 4.0);
+    // A grey box saved before landings were (one straight flight, no landing piece): its flights switch back
+    // as they did, each storey's turned half round from the last.
+    {
+        Fixture old;
+        GIANT_CHECK(old.run("make_grey_box_set").ok);
+        for (world::Kit& k : old.state.scene.kits) {
+            if (k.name == "grey box: stairs") std::erase_if(k.pieces, [](const world::KitPiece& p) { return p.name == "landing"; });
+        }
+        GIANT_CHECK(!stairs_have_landings(old.state.scene, old.state.scene.building_sets.front()));
+        const ai::CommandResult was = old.run("build_building", {{"set", "grey box"}, {"points", rect}, {"storeys", 3}, {"roof", "none"}});
+        GIANT_CHECK(was.ok);
+        std::vector<Quat> turns;
+        if (was.ok) {
+            for (const Json& id : was.value["ids"]) {
+                const world::Entity& e = *old.state.scene.find(id.get<world::EntityId>());
+                if (e.name == "stairs") turns.push_back(e.transform.rotation);
+            }
+        }
+        GIANT_CHECK(turns.size() == usize{2} && !(turns[0] == turns[1]));
+    }
     // Off: no flights, every floor whole. One storey: none. Both storeys and height: refused.
     const ai::CommandResult plain =
         f.run("build_building", {{"set", "grey box"}, {"points", rect}, {"storeys", 3}, {"stairs", false}, {"roof", "none"}});
@@ -1358,20 +1412,24 @@ GIANT_TEST("building stairs stress: every storey is stepped onto from a flight's
                         }
                         if (e.name == "stairs") flights.push_back(&e);
                     }
-                    if (b == 1 || (a * b) < 2) continue; // (one row: one-way corridors may strand; checked as counted)
+                    // (With landings a flight needs floor on one side only: any house of two tiles has it.)
                     GIANT_CHECK(flights.size() == static_cast<usize>(storeys - 1));
                     for (const world::Entity* fl : flights) {
                         const auto k = static_cast<usize>(std::lround(fl->transform.position.y / 3.0));
-                        // Its top end: 4 m along its x from its place, at the next storey; a floor there to step onto.
+                        // Its top end: back at the side it began, on its far half (3 m along its z), at the next
+                        // storey; a floor there to step onto. Its foot: on the near half, a floor to step from.
                         const Quat q = fl->transform.rotation;
                         const Vec3 ax = rotate(q, Vec3{1.0f, 0.0f, 0.0f});
                         const Vec3 az = rotate(q, Vec3{0.0f, 0.0f, 1.0f});
-                        const DVec3 top = fl->transform.position + DVec3{ax.x, 0.0, ax.z} * 4.3 + DVec3{az.x, 0.0, az.z} * 1.0;
-                        const bool onto = std::any_of(floors[k + 1].begin(), floors[k + 1].end(), [&](const WorldBox& t) {
-                            return top.x > t.lo.x && top.x < t.hi.x && top.z > t.lo.z && top.z < t.hi.z;
-                        });
-                        if (!onto && k + 2 == static_cast<usize>(storeys)) ++stranded; // the top storey not reached
-                        GIANT_CHECK(onto || k + 2 < static_cast<usize>(storeys));
+                        const auto floor_at = [&](usize storey, const DVec3& p) {
+                            return std::any_of(floors[storey].begin(), floors[storey].end(), [&](const WorldBox& t) {
+                                return p.x > t.lo.x && p.x < t.hi.x && p.z > t.lo.z && p.z < t.hi.z;
+                            });
+                        };
+                        const bool onto = floor_at(k + 1, fl->transform.position - DVec3{ax.x, 0.0, ax.z} * 0.3 + DVec3{az.x, 0.0, az.z} * 3.0);
+                        const bool from = floor_at(k, fl->transform.position - DVec3{ax.x, 0.0, ax.z} * 0.3 + DVec3{az.x, 0.0, az.z} * 1.0);
+                        if (!onto || !from) ++stranded;
+                        GIANT_CHECK(onto && from);
                     }
                 }
             }
