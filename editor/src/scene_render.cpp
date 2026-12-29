@@ -318,7 +318,7 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
     if (glass) std::memcpy(&key.bits[16], &m.refraction, 4); // (in translucency's place: glass has none)
     // (The glow of what carries a lamp lit only at night: a material of its own, lit_at_night's.)
     const bool night_glow = out.carries_night_lamp && !terrain && !(m.emissive == Vec3{});
-    key.bits[14] |= night_glow ? 8u : 0u;
+    key.bits[14] |= night_glow ? 16u : 0u;
     const auto [it, added] = out.lookup.try_emplace(key, static_cast<u32>(out.materials.size()));
     if (added) {
         render::Material r;

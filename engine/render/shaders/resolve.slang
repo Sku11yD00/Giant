@@ -2449,9 +2449,6 @@ float far_reach(Instance inst) {
     return length(to_world(inst, bounds.xyz)) + bounds.w * inst.max_scale * 1.5;
 }
 
-// ps_glass's surfaces are not the pixel's own of the visibility buffer, which cs_far marches to.
-static bool g_glass_pass = false;
-
 // Whether the far field's voxels (cs_far's `far`) stand in front of a surface of this pixel: always when
 // it is the one marched to (a below 0: the pixel's own was); with multisampling the march went to the
 // pixel's furthest.
