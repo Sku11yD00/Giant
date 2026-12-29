@@ -166,7 +166,7 @@ GIANT_TEST("engine sections: each settings card's command, and each test's argum
     add_engine_sections(commands, state);
     add_engine_placed_cards(commands, state);
     std::printf("engine sections: %zu cards on the Game panel, %zu tests\n", state.sections.of("Game").size(), state.tests.actions().size());
-    GIANT_CHECK(state.sections.of("Game").size() == 10 && state.tests.actions().size() == 13);
+    GIANT_CHECK(state.sections.of("Game").size() == 11 && state.tests.actions().size() == 13);
     GIANT_CHECK(state.placed.cards("trigger").size() == 1 && state.placed.cards("camera_rig").size() == 1);
     for (const TestAction& a : state.tests.actions()) {
         const ai::CommandDesc* c = commands.find(a.command);
@@ -176,6 +176,13 @@ GIANT_TEST("engine sections: each settings card's command, and each test's argum
         const std::string wrong = ai::validate_args(c->input_schema, args);
         if (!wrong.empty()) std::printf("%s: %s\n", a.name.c_str(), wrong.c_str());
         GIANT_CHECK(wrong.empty());
+    }
+    // The footprints' settings each say what they are when pointed at.
+    const ai::CommandDesc* prints = commands.find("set_footprints");
+    GIANT_CHECK(prints != nullptr);
+    for (const char* field : {"on", "depth", "reach", "most"}) {
+        const Json& schema = prints->input_schema["properties"][field];
+        GIANT_CHECK(schema.contains("description") && !schema["description"].get<std::string>().empty());
     }
     PanelSpec panel;
     panel.name = "Commands";
