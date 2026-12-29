@@ -1186,10 +1186,13 @@ struct SkyParams {
     float fall_near; // metres from the camera what falls in the zones is fog
     u32 zone_fog;    // the zones' fog over the view (sky.slang cs_zone_fog): its read descriptor and 1 (0: none made)
     GpuSkyZone zones[8]; // render::k_max_sky_zones
+    float under[4];            // x: how far under the ground the camera is, 0 to 1 (its haze is lit over the land only; negative: no fog_light.slang to tell where)
+    float shelter[4];          // xyz: the frame's camera in air_shelter.slang's cells (metres from their lowest corner); w: their read descriptor, as a number (-1: none)
 };
-static_assert(sizeof(SkyParams) == 432 + 12 * sizeof(GpuStormCell) + 16 + 172 * 16 + 28 * 16 + 16 + 16 + 16 + 48 + 8 * sizeof(GpuSkyZone));
+static_assert(sizeof(SkyParams) == 432 + 12 * sizeof(GpuStormCell) + 16 + 172 * 16 + 28 * 16 + 16 + 16 + 16 + 48 + 8 * sizeof(GpuSkyZone) + 16 + 16);
 static_assert(offsetof(SkyParams, cold) == offsetof(SkyParams, rainbow) + 16); // sky_common.slang k_cold_at
 static_assert(offsetof(SkyParams, zone_count) == offsetof(SkyParams, cold) + 16); // sky_common.slang k_zones_at
+static_assert(offsetof(SkyParams, under) == offsetof(SkyParams, zone_count) + 48 + 8 * 80 && offsetof(SkyParams, shelter) == offsetof(SkyParams, under) + 16); // sky_common.slang k_under_at
 static_assert(offsetof(SkyParams, rainbow) == 432 + 12 * sizeof(GpuStormCell) + 16 + 172 * 16 + 28 * 16 + 16); // sky_common.slang k_rainbow_at
 static_assert(offsetof(SkyParams, bolt_light) == 432 + 12 * sizeof(GpuStormCell)); // sky_common.slang k_bolt_at
 static_assert(offsetof(SkyParams, storms) == 432); // sky_common.slang k_storms_at
@@ -1213,8 +1216,29 @@ struct FogLightPush {
     float dust; // what the dust in the air scatters, per metre
     u32 sun_on;
     u32 depth;  // read descriptor: the frame's depth
+    u32 land;   // read descriptor: the land's heights round the camera (land_on 0: none)
+    u32 land_offset;
+    float land_x;
+    float land_z;
+    u32 land_on; // 1: the camera is under the ground (only the fog over the land is lit)
 };
-static_assert(sizeof(FogLightPush) == 32);
+static_assert(sizeof(FogLightPush) == 52);
+
+// air_shelter.slang's push.
+struct ShelterPush {
+    u32 params;
+    u32 params_offset;
+    u32 target; // write descriptor
+    float x;    // the cells' lowest corner, camera-relative
+    float y;
+    float z;
+    u32 before; // read descriptor: the cells as the last frame left them
+    i32 moved_x; // their corner now less their corner then, in cells
+    i32 moved_y;
+    i32 moved_z;
+    u32 turn;   // which of k_shelter_turns groups of cells is asked again this frame (k_shelter_turns: all)
+};
+static_assert(sizeof(ShelterPush) == 44);
 
 // sky.slang's SkyPush (all its passes).
 struct SkyPush {
@@ -1430,14 +1454,17 @@ struct VoxelPush {
 static_assert(sizeof(VoxelPush) == 64);
 
 // voxel_light.slang: lighting voxel bricks (src/voxel_light.h).
+inline constexpr u32 k_light_job_holes = 1u << 31;
 struct LightJob {
     u32 index;    // the brick's pool index
-    u32 level;
+    u32 level;    // | k_light_job_holes: holes in the land over it (levels of 8 m voxels and more: src/voxel_ground.h)
     u32 lamp_first; // its lamps (src/voxel_lamps.h): u32 entries in LightPush's list
     u32 lamp_count;
     i32 brick[4]; // xyz: its brick coordinate on the level; w: its bodies (src/voxel_bodies.h): first entry << 4 | count
+    float ground[4]; // the land's height over the brick's lowest corners (-x-z, +x-z, -x+z, +x+z), metres over its lowest y (src/voxel_ground.h)
 };
-static_assert(sizeof(LightJob) == 32);
+static_assert(sizeof(LightJob) == 48);
+inline constexpr u32 light_job_level(const LightJob& j) { return j.level & ~k_light_job_holes; }
 
 // A character's capsule in the voxel world's light (src/voxel_bodies.h), camera-relative.
 struct VoxelBody {
@@ -1477,8 +1504,13 @@ struct LightPush {
     u32 bodies_offset;
     u32 body_entries_offset;
     u32 smooth_cones; // RenderSettings::gi_smooth_cones
+    u32 land;         // read descriptor: the land's heights round the camera (land_map.slang; land_on 0: none)
+    u32 land_offset;
+    float land_x;     // its corner, camera-relative
+    float land_z;
+    u32 land_on;
 };
-static_assert(sizeof(LightPush) == 84);
+static_assert(sizeof(LightPush) == 104);
 inline constexpr u32 k_no_brick = ~0u;  // a slot with nothing in it
 inline constexpr u32 k_unbuilt = ~1u;   // a slot not built yet: use the next coarser level
 

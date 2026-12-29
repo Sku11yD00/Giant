@@ -1377,7 +1377,7 @@ Json render_settings_json(const EditorState& state) {
                 {"lightning", s.lightning},
                 {"falling", s.falling},
                 {"wet_surfaces", s.wet_surfaces},
-                {"weather_cover", s.weather_cover}, {"wet_shores", s.water_shore}, {"water_bed", s.water_bed}, {"water_lips", s.water_lips}, {"water_chop", s.water_chop}, {"water_ripples", s.water_ripples}, {"water_sea_ice", s.water_sea_ice},
+                {"weather_cover", s.weather_cover}, {"air_shelter", s.air_shelter}, {"wet_shores", s.water_shore}, {"water_bed", s.water_bed}, {"water_lips", s.water_lips}, {"water_chop", s.water_chop}, {"water_ripples", s.water_ripples}, {"water_sea_ice", s.water_sea_ice},
                  {"cover_bodies", s.weather_cover_bodies}}}}}};
 }
 
@@ -4170,7 +4170,8 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "water_parts_off: for measuring what the water's shading costs, the parts of it left out, bits added: 1 what "
          "stands in the water, 2 the made-up waves, 4 the chop's slopes, 8 shadows on it, 16 caustics, 32 the water's "
          "own colour, 64 lumps of froth, 128 the chop's whitecaps, 256 the sky in the mirror, 512 lamps, 1024 the air "
-         "in front of it (default 0; the picture is wrong with any set). "
+         "in front of it (the picture is wrong with any of these set), 2048 the leaving out of the sea under other water "
+         "(the picture is the same; default 0). "
          "debug_view lighting shows the lit view in plain white (the light alone); shadow_search and "
          "shadow_filter show how the sun's soft shadow edge was found and filtered (see docs). "
          "View state: not undoable.",
