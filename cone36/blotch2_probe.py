@@ -45,7 +45,7 @@ try:
     t("set_time", {"on": True, "hours": 15.0, "day": 172, "latitude": 45, "north_degrees": 0, "speed": 0})
     for at in (0.5, 2.0, 5.0, 12.0):
         time.sleep(max(0.0, began + at - time.time()))
-        t("capture_screenshot", {"max_width": 3840, "file_name": "blotch2_day_%04.1f" % at})
+        t("capture_screenshot", {"max_width": 3840, "file_name": "blotch2_day_%03d" % round(at * 10)})
     time.sleep(0.5)
     t("set_render_settings", {"debug_view": "lit"})
     gi = ed.last_frame().get("gi")
