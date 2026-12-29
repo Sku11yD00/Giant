@@ -835,6 +835,8 @@ void register_swing_commands(ai::CommandRegistry& registry, EditorState& state);
 void register_nav_commands(ai::CommandRegistry& registry, EditorState& state);
 // The walker commands (walker_commands.cpp).
 void register_walker_commands(ai::CommandRegistry& registry, EditorState& state);
+// The Details panel's cards for characters (ui/character_cards.h).
+void add_character_cards(EditorState& state);
 void register_growth_commands(ai::CommandRegistry& registry, EditorState& state);
 // The footfall commands, and set_footprints and get_footprints (footfall_commands.cpp).
 void register_footfall_commands(ai::CommandRegistry& registry, EditorState& state);

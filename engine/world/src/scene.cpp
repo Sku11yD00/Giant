@@ -1745,6 +1745,16 @@ Json ui_fonts_json(const std::vector<UiFont>& list) {
     return out;
 }
 
+Json character_json(const EntityCharacter& c) {
+    Json j = Json::object();
+    for (const ShapeWeight& s : c.shapes) j["shapes"][s.name] = s.weight;
+    if (c.jiggle) j["jiggle"] = *c.jiggle;
+    if (c.jiggle_hz) j["jiggle_hz"] = *c.jiggle_hz;
+    if (c.jiggle_damping) j["jiggle_damping"] = *c.jiggle_damping;
+    if (c.jiggle_amount) j["jiggle_amount"] = *c.jiggle_amount;
+    return j;
+}
+
 Json character_animations_json(const std::vector<CharacterAnimations>& list) {
     Json out = Json::array();
     for (const CharacterAnimations& c : list) out.push_back({{"mesh", c.mesh}, {"files", c.files}});
@@ -2448,6 +2458,7 @@ Json entity_json(const Entity& e) {
         entity["animation"] = {{"clip", e.animation.clip}, {"speed", e.animation.speed}, {"loop", e.animation.loop}};
         if (!e.animation.matched.empty()) entity["animation"]["matched"] = e.animation.matched;
     }
+    if (!(e.character == EntityCharacter{})) entity["character"] = character_json(e.character);
     if (!e.prefab.name.empty()) {
         const Transform& o = e.prefab.origin;
         const Quat& q = o.rotation;
@@ -4465,6 +4476,43 @@ void read_hair(Reader& r, const std::string& path, Hair& h, std::string& error) 
 }
 
 // The clips a character is motion matched among (key "matched").
+void read_character(Reader& r, const std::string& path, EntityCharacter& out, std::string& error) {
+    const Json* c = r.get("character", false);
+    if (c == nullptr || !r.ok()) return;
+    Reader cr(*c, path + ".character", error);
+    if (const Json* shapes = cr.get("shapes", false); shapes != nullptr && cr.ok()) {
+        if (!shapes->is_object() || shapes->size() > k_max_entity_shapes) {
+            cr.fail("shapes", "must be an object of at most " + std::to_string(k_max_entity_shapes) + " weights by name");
+            return;
+        }
+        for (const auto& [name, weight] : shapes->items()) { // (each once, in the file's order)
+            if (name.empty() || name.size() > k_max_name_bytes || !weight.is_number() ||
+                !(std::fabs(weight.get<double>()) <= static_cast<double>(k_max_shape_weight))) {
+                cr.fail("shapes", "must hold weights within +-" + std::to_string(static_cast<int>(k_max_shape_weight)) +
+                                      " by names of 1 to " + std::to_string(k_max_name_bytes) + " bytes");
+                return;
+            }
+            out.shapes.push_back({name, weight.get<float>()});
+        }
+        std::sort(out.shapes.begin(), out.shapes.end(), [](const ShapeWeight& a, const ShapeWeight& b) { return a.name < b.name; });
+    }
+    const auto own = [&cr](const char* key, std::optional<float>& to, float lo, float hi) {
+        if (cr.get(key, false) == nullptr) return;
+        float v = lo;
+        cr.number(key, v, lo, hi);
+        to = v;
+    };
+    if (cr.get("jiggle", false) != nullptr) {
+        bool on = true;
+        cr.boolean("jiggle", on);
+        out.jiggle = on;
+    }
+    own("jiggle_hz", out.jiggle_hz, 0.5f, 8.0f);
+    own("jiggle_damping", out.jiggle_damping, 0.05f, 1.0f);
+    own("jiggle_amount", out.jiggle_amount, 0.0f, 3.0f);
+    cr.finish();
+}
+
 void read_matched(Reader& r, std::vector<std::string>& out) {
     const Json* matched = r.get("matched", false);
     if (matched == nullptr || !r.ok()) return;
@@ -4608,6 +4656,7 @@ void read_entity(const Json& json, const std::string& path, Entity& e, std::stri
         read_matched(ar, e.animation.matched);
         ar.finish();
     }
+    read_character(r, path, e.character, error);
     read_parts(r, path, e.parts, error);
     read_lamp(r, path, e.lamp, error);
     read_mirror(r, path, e.mirror, error);

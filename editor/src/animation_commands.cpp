@@ -188,12 +188,12 @@ Json animation_json(const EditorState& state, world::EntityId id) {
                          " animate at once, those with something to play first; its skin's relief is drawn on a "
                          "posed copy): it stands in its rest pose";
         } else if (const bool matchable = !e->animation.matched.empty() && problem.empty();
-                   !matchable && e->animation.clip.empty()) {
+                   !matchable && e->animation.clip.empty() && !state.animation->would_play(*e, *state.meshes)) {
             out["why"] = e->visible && AnimationState::draws_skin_relief(*e, *mesh)
                              ? "nothing to play, and its skin's relief does not run or it is too far for it to "
                                "matter: it stands in its rest pose"
                              : "nothing to play: it stands in its rest pose";
-        } else if (!matchable && mesh->skinned->find_clip(e->animation.clip) == anim::k_no_clip) {
+        } else if (!matchable && !e->animation.clip.empty() && mesh->skinned->find_clip(e->animation.clip) == anim::k_no_clip) {
             out["why"] = mesh->path + " has no clip named \"" + e->animation.clip + "\": it stands in its rest pose";
         } else if (!e->visible) {
             out["why"] = "hidden";
@@ -654,6 +654,7 @@ void register_animation_commands(ai::CommandRegistry& registry, EditorState& sta
             for (const auto& [id, copy] : state.animation->copies()) {
                 const AnimationState::Animated* a = state.animation->find(id);
                 if (a == nullptr || a->skinned == nullptr || (a->jiggles.empty() && a->skinned->soft_parts.empty())) continue;
+                const JiggleSettings own = AnimationState::jiggle_of(j, a->character); // (its entity's `character`)
                 // Each soft joint, the most it strays and how far it is out now (metres, at its size).
                 Json joints = Json::array();
                 for (usize i = 0; i < a->jiggles.size(); ++i) {
@@ -661,7 +662,7 @@ void register_animation_commands(ai::CommandRegistry& registry, EditorState& sta
                     const float size = std::max({std::fabs(a->at.scale.x), std::fabs(a->at.scale.y), std::fabs(a->at.scale.z)});
                     const float out = i < a->jiggle.size() ? length(a->jiggle[i].offset) : 0.0f;
                     joints.push_back({{"joint", a->skinned->skeleton.names[jj.joint]},
-                                      {"reach", jj.reach * size * j.amount},
+                                      {"reach", jj.reach * size * own.amount},
                                       {"out", out}});
                 }
                 // Its soft parts without bones (buttocks, belly, thighs: sprung by morphs), as far out now.
@@ -670,9 +671,10 @@ void register_animation_commands(ai::CommandRegistry& registry, EditorState& sta
                 for (usize i = 0; i < a->skinned->soft_parts.size(); ++i) {
                     const geometry::SoftPart& p = a->skinned->soft_parts[i];
                     const float out = i < a->soft.size() ? length(a->soft[i].offset) : 0.0f;
-                    parts.push_back({{"part", p.name}, {"reach", p.unit * size * j.amount}, {"out", out}});
+                    parts.push_back({{"part", p.name}, {"reach", p.unit * size * own.amount}, {"out", out}});
                 }
-                soft.push_back({{"id", id}, {"joints", joints}, {"parts", parts}});
+                soft.push_back({{"id", id}, {"on", own.on}, {"hz", own.hz}, {"damping", own.damping}, {"amount", own.amount},
+                                {"joints", joints}, {"parts", parts}});
             }
         }
         return Json{{"on", j.on}, {"hz", j.hz}, {"damping", j.damping}, {"amount", j.amount}, {"characters", soft}};
@@ -696,7 +698,8 @@ void register_animation_commands(ai::CommandRegistry& registry, EditorState& sta
         {"set_jiggle",
          "Sets jiggle (get_jiggle): `on`, `hz` 0.5 to 8 (default 2.2), `damping` 0.05 to 1 (default 0.2: "
          "1 does not bounce), `amount` 0 to 3 (default 1: how far a soft part strays, times 1.8% of the body's "
-         "height, 3 cm on a 1.7 m one, at the character's size). View state, not saved. Returns get_jiggle.",
+         "height, 3 cm on a 1.7 m one, at the character's size), for every character without its own (set_entity's "
+         "`character`, saved with the scene); off here is off for all. View state, not saved. Returns get_jiggle.",
          Json{{"type", "object"},
               {"additionalProperties", false},
               {"properties",
