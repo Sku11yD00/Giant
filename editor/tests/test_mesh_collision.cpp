@@ -1,0 +1,759 @@
+// What meshes collide with (MeshCollision): files read, their shapes made on a
+// worker, the scene's mesh entities solid by them.
+#include "../src/editor_commands.h"
+#include "../src/mesh_collision.h"
+#include "../src/nav_state.h"
+#include "../src/physics_state.h"
+#include "../src/walker_state.h"
+
+#include "giant_test.h"
+#include "gltf_test_files.h"
+
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <random>
+#include <string>
+
+using namespace giant;
+using namespace giant::editor;
+using namespace giant::geometry::testing;
+namespace fs = std::filesystem;
+
+namespace {
+
+// A part of a file: triangles (three corners each) in one material (its JSON).
+struct FilePart {
+    std::string material;
+    std::vector<Vec3> corners;
+};
+
+void write_file(const std::string& path, const std::vector<FilePart>& parts) {
+    std::vector<u8> bin;
+    std::string primitives, materials, views, accessors;
+    for (usize i = 0; i < parts.size(); ++i) {
+        const std::vector<Vec3>& c = parts[i].corners;
+        Vec3 lo = c.front(), hi = lo;
+        std::vector<float> values;
+        for (const Vec3& p : c) {
+            lo = {std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z)};
+            hi = {std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z)};
+            values.insert(values.end(), {p.x, p.y, p.z});
+        }
+        const std::string comma = i == 0 ? "" : ",", n = std::to_string(i);
+        views += comma + R"({"buffer":0,"byteOffset":)" + std::to_string(bin.size()) + R"(,"byteLength":)" + std::to_string(values.size() * 4) + "}";
+        const auto three = [](const Vec3& v) { return std::to_string(v.x) + "," + std::to_string(v.y) + "," + std::to_string(v.z); };
+        accessors += comma + R"({"bufferView":)" + n + R"(,"componentType":5126,"type":"VEC3","count":)" + std::to_string(c.size()) + R"(,"min":[)" + three(lo) + R"(],"max":[)" + three(hi) + "]}";
+        primitives += comma + R"({"attributes":{"POSITION":)" + n + R"(},"material":)" + n + "}";
+        materials += comma + parts[i].material;
+        append(bin, values);
+    }
+    const std::string json = R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],"meshes":[{"primitives":[)" + primitives +
+                             R"(]}],"materials":[)" + materials + R"(],"buffers":[{"byteLength":)" + std::to_string(bin.size()) + R"(}],"bufferViews":[)" + views +
+                             R"(],"accessors":[)" + accessors + "]}";
+    const std::vector<u8> glb = make_glb(json, bin);
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    out.write(reinterpret_cast<const char*>(glb.data()), static_cast<std::streamsize>(glb.size()));
+}
+
+void add_box(std::vector<Vec3>& out, const Vec3& lo, const Vec3& hi) {
+    const auto corner = [&](int i) { return Vec3{(i & 1) != 0 ? hi.x : lo.x, (i & 2) != 0 ? hi.y : lo.y, (i & 4) != 0 ? hi.z : lo.z}; };
+    constexpr int k_faces[6][4] = {{0, 4, 6, 2}, {1, 3, 7, 5}, {0, 1, 5, 4}, {2, 6, 7, 3}, {0, 2, 3, 1}, {4, 5, 7, 6}};
+    for (const auto& f : k_faces) {
+        for (const int k : {0, 1, 2, 0, 2, 3}) out.push_back(corner(f[k]));
+    }
+}
+
+std::vector<Vec3> box(const Vec3& lo, const Vec3& hi) {
+    std::vector<Vec3> out;
+    add_box(out, lo, hi);
+    return out;
+}
+
+const std::string k_plain = R"({"name":"stone"})";
+
+// The editor's scene, meshes and physics, on the device that draws nothing.
+struct Fixture {
+    fs::path dir;
+    std::unique_ptr<rhi::Device> device;
+    std::unique_ptr<render::Renderer> renderer;
+    std::unique_ptr<MeshLibrary> meshes;
+    EditorState state;
+    PhysicsState physics;
+    std::unique_ptr<MeshCollision> shapes;
+    ai::CommandRegistry commands;
+
+    Fixture() : dir(fs::temp_directory_path() / ("giant_mesh_collision_" + std::to_string(std::random_device{}()))) {
+        fs::create_directories(dir);
+        rhi::DeviceDesc desc;
+        desc.backend = rhi::Backend::null;
+        device = rhi::create_device(desc);
+        renderer = render::Renderer::create(*device);
+        meshes = std::make_unique<MeshLibrary>(renderer.get());
+        shapes = std::make_unique<MeshCollision>(*meshes, *renderer, physics.world());
+        physics.set_mesh_shapes(shapes.get());
+        state.meshes = meshes.get();
+        state.physics = &physics;
+        register_scene_commands(commands, state);
+    }
+    ~Fixture() {
+        physics.set_mesh_shapes(nullptr);
+        std::error_code error;
+        fs::remove_all(dir, error);
+    }
+    std::string file(const char* name) const { return MeshLibrary::normalize((dir / name).generic_string()); }
+    world::EntityId put(const std::string& mesh, const DVec3& at, world::BodyKind body = world::BodyKind::fixed) {
+        world::Entity e;
+        e.shape = world::Shape::mesh;
+        e.mesh = mesh;
+        e.transform.position = at;
+        e.body = body;
+        return state.scene.add(e);
+    }
+    // How far down from `y` over (x, z) something is met; -1: nothing.
+    double down(double x, double y, double z) {
+        physics.flush(state.scene);
+        const std::optional<sim::RayHit> hit = physics.world().raycast({x, y, z}, {0.0f, -1.0f, 0.0f}, 1000.0);
+        return hit ? y - hit->point.y : -1.0;
+    }
+};
+
+} // namespace
+
+GIANT_TEST("mesh collision: a file's walls and fence stop one, its leaves do not, until they are asked to") {
+    Fixture f;
+    const std::string hut = f.file("hut.glb");
+    write_file(hut, {{k_plain, box({-2.0f, 0.0f, -2.0f}, {2.0f, 1.0f, 2.0f})},
+                     {R"({"name":"Fence","alphaMode":"MASK","doubleSided":true})", box({4.0f, 0.0f, -2.0f}, {8.0f, 1.0f, 2.0f})},
+                     {R"({"name":"Oak_Leaves","alphaMode":"MASK","doubleSided":true})", box({-2.0f, 5.0f, -2.0f}, {8.0f, 6.0f, 2.0f})}});
+    GIANT_CHECK(f.meshes->load(hut).mesh != nullptr);
+    const world::EntityId id = f.put(hut, {0.0, 0.0, 0.0});
+    GIANT_CHECK_NEAR(f.down(0.0, 10.0, 0.0), 9.0, 1e-3);
+    GIANT_CHECK_NEAR(f.down(6.0, 10.0, 0.0), 9.0, 1e-3);
+    GIANT_CHECK(f.down(3.0, 10.0, 0.0) < 0.0); // (between them)
+    const auto set = [&](const char* way) { GIANT_CHECK(f.commands.execute("set_entity", {{"id", id}, {"collision", way}}).ok); };
+    set("exact");
+    GIANT_CHECK_NEAR(f.down(3.0, 10.0, 0.0), 4.0, 1e-3);
+    set("hull"); // (round walls and fence)
+    GIANT_CHECK_NEAR(f.down(3.0, 10.0, 0.0), 9.0, 0.02);
+    set("hulls");
+    GIANT_CHECK(f.down(3.0, 10.0, 0.0) < 0.0);
+    GIANT_CHECK_NEAR(f.down(6.0, 10.0, 0.0), 9.0, 0.02);
+    set("box");
+    GIANT_CHECK_NEAR(f.down(3.0, 10.0, 1.9), 9.0, 1e-3);
+    GIANT_CHECK(!f.commands.execute("set_entity", {{"id", id}, {"collision", "round"}}).ok);
+    // Kept with the scene; automatic is not written.
+    const std::string text = world::save_scene(f.state.scene);
+    GIANT_CHECK(text.find("\"collision\"") != std::string::npos);
+    world::Scene again;
+    GIANT_CHECK(!world::load_scene(text, again).has_value() && again.find(id) != nullptr && again.find(id)->collision == world::Collision::box);
+    set("automatic");
+    GIANT_CHECK(world::save_scene(f.state.scene).find("\"collision\"") == std::string::npos);
+    GIANT_CHECK(f.down(3.0, 10.0, 0.0) < 0.0);
+    // One shape a mesh and way, however many stand.
+    const u32 made = f.shapes->stats().shapes;
+    for (int k = 1; k < 50; ++k) f.put(hut, {100.0 * k, 0.0, 0.0});
+    GIANT_CHECK_NEAR(f.down(4900.0, 10.0, 0.0), 9.0, 1e-3);
+    GIANT_CHECK(f.shapes->stats().shapes == made && f.shapes->stats().waiting == 0 && f.shapes->stats().failed == 0);
+}
+
+GIANT_TEST("mesh collision: a file read again, or there only later, is what one stands on") {
+    Fixture f;
+    const std::string rock = f.file("rock.glb");
+    const world::EntityId id = f.put(rock, {0.0, 0.0, 0.0});
+    GIANT_CHECK(f.down(0.0, 10.0, 0.0) < 0.0); // (not read yet)
+    write_file(rock, {{k_plain, box({-1.0f, 0.0f, -1.0f}, {1.0f, 1.0f, 1.0f})}});
+    GIANT_CHECK(!f.meshes->load_later(rock).done);
+    world::SceneChanges none;
+    f.physics.update(f.state.scene, none, 0.0);
+    GIANT_CHECK(f.physics.bodies().ground_waiting(f.state.scene.terrain, {5.0, 0.0, 5.0}) || f.meshes->load_later(rock).done);
+    for (int k = 0; k < 20000 && !f.meshes->load_later(rock).done; ++k) {
+        f.meshes->poll();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    GIANT_CHECK_NEAR(f.down(0.0, 10.0, 0.0), 9.0, 1e-3);
+    write_file(rock, {{k_plain, box({-1.0f, 0.0f, -1.0f}, {1.0f, 3.0f, 1.0f})}});
+    GIANT_CHECK(f.meshes->reload(rock).mesh != nullptr);
+    GIANT_CHECK_NEAR(f.down(0.0, 10.0, 0.0), 7.0, 1e-3);
+    // Over frames too, with nobody waiting for it.
+    write_file(rock, {{k_plain, box({-1.0f, 0.0f, -1.0f}, {1.0f, 5.0f, 1.0f})}});
+    GIANT_CHECK(f.meshes->reload(rock).mesh != nullptr);
+    double met = 0.0;
+    for (int k = 0; k < 5000 && std::fabs(met - 5.0) > 1e-3; ++k) {
+        f.physics.update(f.state.scene, none, 0.0);
+        const std::optional<sim::RayHit> hit = f.physics.world().raycast({0.0, 10.0, 0.0}, {0.0f, -1.0f, 0.0f}, 100.0);
+        met = hit ? 10.0 - hit->point.y : 0.0;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    GIANT_CHECK_NEAR(met, 5.0, 1e-3);
+    GIANT_CHECK(f.state.scene.remove(id));
+    GIANT_CHECK(f.down(0.0, 10.0, 0.0) < 0.0);
+}
+
+GIANT_TEST("mesh collision: what falls does by hulls that follow it") {
+    Fixture f;
+    // A table: something goes under its top.
+    std::vector<Vec3> table = box({-1.0f, 0.9f, -0.5f}, {1.0f, 1.0f, 0.5f});
+    for (const float x : {-0.95f, 0.85f}) {
+        for (const float z : {-0.45f, 0.35f}) add_box(table, {x, 0.0f, z}, {x + 0.1f, 0.9f, z + 0.1f});
+    }
+    const std::string path = f.file("table.glb");
+    write_file(path, {{k_plain, table}});
+    GIANT_CHECK(f.meshes->load(path).mesh != nullptr);
+    world::Entity ground;
+    ground.transform.scale = {50.0f, 1.0f, 50.0f};
+    ground.transform.position = {0.0, -0.5, 0.0};
+    f.state.scene.add(ground);
+    const world::EntityId id = f.put(path, {0.0, 0.5, 0.0}, world::BodyKind::dynamic);
+    f.physics.flush(f.state.scene);
+    f.physics.set_simulating(true);
+    f.physics.run_steps(120);
+    const auto& poses = f.physics.poses();
+    GIANT_CHECK(poses.contains(id));
+    if (!poses.contains(id)) return;
+    GIANT_CHECK_NEAR(poses.at(id).position.y, 0.0, 0.02);
+    // Along the ground through its middle, between the legs: nothing. Its top holds.
+    const std::optional<sim::RayHit> under = f.physics.world().raycast({-5.0, 0.4, 0.0}, {1.0f, 0.0f, 0.0f}, 10.0);
+    GIANT_CHECK(!under.has_value());
+    GIANT_CHECK_NEAR(f.down(0.0, 5.0, 0.0), 4.0, 0.03);
+}
+
+GIANT_TEST("mesh collision: what falls keeps its parts that do not close up") {
+    Fixture f;
+    // A table whose top is one flat sheet, its legs boxes; then a tent, all of it open.
+    std::vector<Vec3> table{{-1.0f, 1.0f, -0.5f}, {-1.0f, 1.0f, 0.5f}, {1.0f, 1.0f, 0.5f}, {-1.0f, 1.0f, -0.5f}, {1.0f, 1.0f, 0.5f}, {1.0f, 1.0f, -0.5f}};
+    for (const float x : {-0.95f, 0.85f}) {
+        for (const float z : {-0.45f, 0.35f}) add_box(table, {x, 0.0f, z}, {x + 0.1f, 0.9f, z + 0.1f});
+    }
+    const std::string path = f.file("sheet_table.glb"), tent = f.file("tent.glb");
+    write_file(path, {{k_plain, table}});
+    write_file(tent, {{k_plain, {{-1.0f, 0.0f, -1.0f}, {-1.0f, 0.0f, 1.0f}, {0.0f, 1.0f, 1.0f}, {-1.0f, 0.0f, -1.0f}, {0.0f, 1.0f, 1.0f}, {0.0f, 1.0f, -1.0f},
+                                 {1.0f, 0.0f, 1.0f}, {1.0f, 0.0f, -1.0f}, {0.0f, 1.0f, -1.0f}, {1.0f, 0.0f, 1.0f}, {0.0f, 1.0f, -1.0f}, {0.0f, 1.0f, 1.0f}}}});
+    GIANT_CHECK(f.meshes->load(path).mesh != nullptr && f.meshes->load(tent).mesh != nullptr);
+    f.put(path, {0.0, 0.0, 0.0}, world::BodyKind::dynamic);
+    f.put(tent, {10.0, 0.0, 0.0}, world::BodyKind::dynamic);
+    GIANT_CHECK_NEAR(f.down(0.0, 5.0, 0.0), 4.0, 0.06);
+    GIANT_CHECK_NEAR(f.down(0.9, 5.0, 0.4), 4.0, 0.06);
+    GIANT_CHECK(!f.physics.world().raycast({-5.0, 0.4, 0.0}, {1.0f, 0.0f, 0.0f}, 10.0).has_value());
+    GIANT_CHECK_NEAR(f.down(10.0, 5.0, 0.0), 4.0, 0.06);
+}
+
+GIANT_TEST("mesh collision: what falls keeps its opening though a face is missing, and every one of many sheets") {
+    Fixture f;
+    // An arch, the undersides of its feet left out (as many files have it).
+    std::vector<Vec3> arch;
+    const Vec3 p[8] = {{-2.0f, 0.0f, 0.0f}, {-1.5f, 0.0f, 0.0f}, {-1.5f, 2.0f, 0.0f}, {1.5f, 2.0f, 0.0f},
+                       {1.5f, 0.0f, 0.0f},  {2.0f, 0.0f, 0.0f},  {2.0f, 2.5f, 0.0f},  {-2.0f, 2.5f, 0.0f}};
+    const Vec3 front{0.0f, 0.0f, 0.5f};
+    for (int k = 0; k < 8; ++k) {
+        if (k == 0 || k == 4) continue;
+        const Vec3 &a = p[k], &b = p[(k + 1) % 8];
+        for (const Vec3& v : {a + front, a - front, b - front, a + front, b - front, b + front}) arch.push_back(v);
+    }
+    constexpr int k_sides[6][3] = {{0, 1, 2}, {0, 2, 7}, {2, 3, 7}, {3, 6, 7}, {3, 4, 5}, {3, 5, 6}};
+    for (const auto& s : k_sides) {
+        for (const int k : {0, 1, 2}) arch.push_back(p[s[k]] + front);
+        for (const int k : {0, 2, 1}) arch.push_back(p[s[k]] - front);
+    }
+    // Twenty planks a sheet each.
+    std::vector<Vec3> planks;
+    for (int k = 0; k < 20; ++k) {
+        const float x = 0.5f * static_cast<float>(k);
+        for (const Vec3& v : {Vec3{x, 1.0f, -1.0f}, Vec3{x, 1.0f, 1.0f}, Vec3{x + 0.4f, 1.0f, 1.0f}, Vec3{x, 1.0f, -1.0f}, Vec3{x + 0.4f, 1.0f, 1.0f}, Vec3{x + 0.4f, 1.0f, -1.0f}})
+            planks.push_back(v);
+    }
+    const std::string gate = f.file("arch.glb"), raft = f.file("planks.glb");
+    write_file(gate, {{k_plain, arch}});
+    write_file(raft, {{k_plain, planks}});
+    GIANT_CHECK(f.meshes->load(gate).mesh != nullptr && f.meshes->load(raft).mesh != nullptr);
+    f.put(gate, {0.0, 0.0, 0.0}, world::BodyKind::dynamic);
+    f.put(raft, {20.0, 0.0, 0.0}, world::BodyKind::dynamic);
+    GIANT_CHECK_NEAR(f.down(0.0, 5.0, 0.0), 2.5, 0.05);
+    GIANT_CHECK(!f.physics.world().raycast({0.0, 1.0, -10.0}, {0.0f, 0.0f, 1.0f}, 20.0).has_value());
+    GIANT_CHECK(f.physics.world().raycast({1.75, 1.0, -10.0}, {0.0f, 0.0f, 1.0f}, 20.0).has_value());
+    for (int k = 0; k < 20; ++k) GIANT_CHECK_NEAR(f.down(20.2 + 0.5 * k, 5.0, 0.0), 4.0, 0.06);
+}
+
+GIANT_TEST("mesh collision: a cave of very many triangles is as it is drawn, made off the frame, and shared") {
+    Fixture f;
+    // A tunnel along x under a hill, its rough walls a grid: 700,000 triangles (fewer unoptimised).
+#ifdef NDEBUG
+    constexpr int k_along = 900, k_round = 390;
+#else
+    constexpr int k_along = 500, k_round = 280;
+#endif
+    const auto radius_at = [](double u, double v) {
+        return 4.0 + 0.5 * std::sin(0.4 * u) + 0.25 * std::sin(1.7 * u + 3.0 * v) + 0.05 * std::sin(9.0 * v + 5.0 * u);
+    };
+    const auto at = [&](int i, int j) {
+        const double u = 90.0 * i / k_along, v = 6.283185307179586 * (j % k_round) / k_round, r = radius_at(u, v);
+        return Vec3{static_cast<float>(u - 45.0), static_cast<float>(r * std::cos(v)), static_cast<float>(r * std::sin(v))};
+    };
+    std::vector<Vec3> c;
+    c.reserve(usize{k_along} * k_round * 6);
+    for (int i = 0; i < k_along; ++i) {
+        for (int j = 0; j < k_round; ++j) {
+            for (const Vec3& p : {at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j), at(i + 1, j + 1), at(i, j + 1)}) c.push_back(p);
+        }
+    }
+    const std::string path = f.file("cave.glb");
+    write_file(path, {{k_plain, c}});
+    GIANT_CHECK(f.meshes->load(path).mesh != nullptr);
+    f.put(path, {1000.0, 0.0, 0.0});
+    // The frames while it is made: none waits for it.
+    const world::SceneChanges changed = f.state.scene.take_changes();
+    f.physics.update(f.state.scene, changed, 0.0);
+    double longest = 0.0;
+    int frames = 0;
+    while (f.shapes->stats().waiting != 0 && frames < 60000) {
+        const giant::test::Work start;
+        f.physics.update(f.state.scene, {}, 0.0);
+        longest = std::max(longest, start.ms());
+        ++frames;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    f.physics.update(f.state.scene, {}, 0.0);
+    const MeshCollision::Stats s = f.shapes->stats();
+    GIANT_CHECK(frames > 1); // (went on while it was made)
+    GIANT_CHECK(s.shapes == 1 && s.failed == 0 && s.triangles > 20000 && s.triangles <= MeshCollision::k_exact_triangles);
+    // From its middle outward, everywhere: the wall is where it is drawn, and its two ends are open.
+    std::mt19937 rng(5);
+    std::uniform_real_distribution<double> any(0.0, 1.0);
+    double worst = 0.0;
+    int slipped = 0;
+    for (int k = 0; k < 20000; ++k) {
+        const double u = 1.0 + 88.0 * any(rng), v = 6.283185307179586 * any(rng);
+        const std::optional<sim::RayHit> hit =
+            f.physics.world().raycast({1000.0 + u - 45.0, 0.0, 0.0}, {0.0f, static_cast<float>(std::cos(v)), static_cast<float>(std::sin(v))}, 20.0);
+        // (A ray exactly along an edge, to the last bit, may slip between its two triangles.)
+        if (!hit) {
+            ++slipped;
+            continue;
+        }
+        worst = std::max(worst, std::fabs(std::hypot(hit->point.y, hit->point.z) - radius_at(u, v)));
+    }
+    std::printf("  %zu triangles, %llu kept, made in %.2f s, the longest frame %.2f ms, the wall off by %.1f mm at most\n", c.size() / 3,
+                static_cast<unsigned long long>(s.triangles), static_cast<double>(s.seconds), longest, worst * 1000.0);
+    GIANT_CHECK(slipped <= 2);
+    GIANT_CHECK(worst < 0.06);
+    GIANT_CHECK(!f.physics.world().raycast({1000.0, 0.0, 0.0}, {1.0f, 0.0f, 0.0f}, 200.0).has_value());
+#ifdef NDEBUG
+    GIANT_CHECK(longest < 20.0);
+#endif
+}
+
+GIANT_TEST("mesh collision: a skinned mesh does not collide by itself, as a statue it does when asked") {
+    Fixture f;
+    const std::string path = f.file("arm.glb");
+    const std::vector<u8> glb = skinned_arm();
+    std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(glb.data()), static_cast<std::streamsize>(glb.size()));
+    GIANT_CHECK(f.meshes->load(path).mesh != nullptr);
+    const world::EntityId id = f.put(path, {0.0, 0.0, 0.0});
+    GIANT_CHECK(f.down(0.0, 10.0, 0.0) < 0.0 && f.physics.bodies().body_of(id) == sim::k_no_body);
+    GIANT_CHECK(f.commands.execute("set_entity", {{"id", id}, {"collision", "box"}}).ok);
+    f.physics.flush(f.state.scene);
+    GIANT_CHECK(f.physics.bodies().body_of(id) != sim::k_no_body);
+}
+
+GIANT_TEST("mesh collision: which parts give way") {
+    world::Material leafy, plain, sheet;
+    leafy.translucency = 0.4f;
+    sheet.two_sided = true;
+    GIANT_CHECK(soft_part("anything", &leafy, false) && soft_part("Oak_LEAVES_01", nullptr, true) && soft_part("grass", &sheet, false));
+    GIANT_CHECK(!soft_part("Grass", &plain, false)); // (a lawn's ground)
+    // Whole words only, and leaves modelled one by one are leaves without being cut out.
+    GIANT_CHECK(soft_part("OakLeaves02", &plain, false) && soft_part("MI_Fern_a", &sheet, false) && soft_part("Pine Needles", nullptr, false));
+    GIANT_CHECK(!soft_part("ChairLegs", &sheet, true) && !soft_part("Furniture", &sheet, true) && !soft_part("Splash_guard", &sheet, true));
+    GIANT_CHECK(!soft_part("fence", &sheet, true) && !soft_part("", nullptr, false) && !soft_part("rock", &plain, false));
+}
+
+namespace {
+
+// Who walks among what the fixture's scene has.
+struct Walks : Fixture {
+    NavState nav{renderer.get(), meshes.get(), nullptr};
+    WalkerState walkers{physics, nav};
+    Walks() {
+        state.nav = &nav;
+        state.walkers = &walkers;
+        register_physics_commands(commands, state);
+        register_nav_commands(commands, state);
+        register_walker_commands(commands, state);
+        connect_walkers(state);
+    }
+    world::EntityId person(const DVec3& feet) {
+        world::Entity e;
+        e.transform.position = feet + DVec3{0.0, 0.9, 0.0};
+        e.transform.scale = {0.5f, 1.8f, 0.5f};
+        e.body = world::BodyKind::none;
+        return state.scene.add(e);
+    }
+    // Until all of `who` have come to where they were sent, or cannot: at most so long.
+    void walk(const std::vector<world::EntityId>& who, double seconds) {
+        for (double t = 0.0; t < seconds; t += 0.1) {
+            nav.follow(state.scene, state.scene.take_changes());
+            nav.update(state.scene);
+            if (nav.building() != 0) std::this_thread::sleep_for(std::chrono::milliseconds(2)); // (the workers' turn)
+            GIANT_CHECK(commands.execute("step_physics", {{"seconds", 0.1}}).ok);
+            if (std::all_of(who.begin(), who.end(), [&](world::EntityId id) {
+                    const std::string phase = walker(id)["phase"];
+                    return phase == "arrived" || phase == "failed";
+                })) {
+                return;
+            }
+        }
+    }
+    ai::Json walker(world::EntityId id) { return commands.execute("get_walker", {{"id", id}}).value["walker"]; }
+};
+
+// A house 6 x 5 m inside, a doorway `width` wide in its -z wall at `door`, its floor `floor` up, with steps to it.
+std::vector<Vec3> house(float width, float door, float floor) {
+    std::vector<Vec3> m;
+    const float x = 3.0f, z = 2.5f, t = 0.2f, top = floor + 3.0f;
+    add_box(m, {-x - t, -0.5f, -z - t}, {x + t, floor, z + t});
+    add_box(m, {-x - t, top, -z - t}, {x + t, top + 0.2f, z + t});
+    add_box(m, {-x - t, floor, z}, {x + t, top, z + t});
+    add_box(m, {-x - t, floor, -z}, {-x, top, z});
+    add_box(m, {x, floor, -z}, {x + t, top, z});
+    add_box(m, {-x - t, floor, -z - t}, {door - width * 0.5f, top, -z});
+    add_box(m, {door + width * 0.5f, floor, -z - t}, {x + t, top, -z});
+    add_box(m, {door - width * 0.5f, floor + 2.05f, -z - t}, {door + width * 0.5f, top, -z});
+    const int steps = static_cast<int>(std::ceil(floor / 0.19f)) - 1;
+    for (int k = 0; k < steps; ++k) {
+        add_box(m, {door - 0.8f, -0.3f, -z - t - 0.3f * static_cast<float>(steps - k)}, {door + 0.8f, floor * static_cast<float>(k + 1) / static_cast<float>(steps + 1), -z - t});
+    }
+    return m;
+}
+
+} // namespace
+
+GIANT_TEST("mesh collision: people walk into a town's houses by their doorways and up their steps, and out again") {
+    Walks f;
+    world::Entity ground;
+    ground.shape = world::Shape::plane;
+    ground.transform.position = {60.0, 0.0, 60.0};
+    ground.transform.scale = {140.0f, 1.0f, 140.0f};
+    f.state.scene.add(ground);
+    std::mt19937 rng(11);
+    std::uniform_real_distribution<float> any(0.0f, 1.0f);
+#ifdef NDEBUG
+    constexpr int k_side = 6;
+#else
+    constexpr int k_side = 2;
+#endif
+    struct One {
+        world::EntityId who = 0;
+        DVec3 at{};
+        Quat turn{};
+        float floor = 0.0f, width = 0.0f, yaw = 0.0f;
+    };
+    std::vector<One> all;
+    for (int k = 0; k < k_side * k_side; ++k) {
+        One o;
+        o.floor = k % 3 == 0 ? 0.6f + 0.6f * any(rng) : 0.12f;
+        o.width = 0.95f + 0.4f * any(rng);
+        const float door = -2.0f + 4.0f * any(rng);
+        const std::string path = f.file(("house" + std::to_string(k) + ".glb").c_str());
+        write_file(path, {{k_plain, house(o.width, door, o.floor)}});
+        GIANT_CHECK(f.meshes->load(path).mesh != nullptr);
+        o.at = {10.0 + 20.0 * (k % k_side) + static_cast<double>(any(rng)), 0.0, 10.0 + 20.0 * (k / k_side) + static_cast<double>(any(rng))};
+        o.yaw = 360.0f * any(rng);
+        o.turn = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, degrees_to_radians(o.yaw));
+        world::Entity e;
+        e.shape = world::Shape::mesh;
+        e.mesh = path;
+        e.transform.position = o.at;
+        e.transform.rotation = o.turn;
+        f.state.scene.add(e);
+        const Vec3 from = rotate(o.turn, Vec3{0.0f, 0.0f, -7.0f});
+        o.who = f.person(o.at + DVec3{from.x, 0.0, from.z});
+        all.push_back(o);
+    }
+    GIANT_CHECK(f.commands.execute("simulate", {{"on", true}}).ok);
+    f.physics.flush(f.state.scene);
+    const auto go = [&](bool in) {
+        for (const One& o : all) {
+            const Vec3 to = rotate(o.turn, in ? Vec3{0.0f, o.floor, 0.3f} : Vec3{0.0f, 0.0f, -7.0f});
+            GIANT_CHECK(f.commands.execute("walk_to", {{"id", o.who}, {"to", {o.at.x + to.x, o.at.y + to.y, o.at.z + to.z}}}).ok);
+        }
+        std::vector<world::EntityId> who;
+        for (const One& o : all) who.push_back(o.who);
+        f.walk(who, 60.0);
+        int there = 0;
+        for (const One& o : all) {
+            const ai::Json w = f.walker(o.who);
+            const DVec3 off = DVec3{w["feet"][0].get<double>(), w["feet"][1].get<double>(), w["feet"][2].get<double>()} - o.at;
+            const Vec3 l = rotate(conjugate(o.turn), Vec3{static_cast<float>(off.x), static_cast<float>(off.y), static_cast<float>(off.z)});
+            const bool inside = std::fabs(l.x) < 3.0f && std::fabs(l.z) < 2.5f && std::fabs(l.y - o.floor) < 0.1f;
+            const bool outside = l.z < -6.0f && std::fabs(l.y) < 0.1f;
+            const bool ok = w["phase"] == "arrived" && (in ? inside : outside);
+            there += ok ? 1 : 0;
+            if (!ok) {
+                std::printf("  %s: %s at (%.2f, %.2f, %.2f) of a house with its floor at %.2f, its door %.2f wide, turned %.0f\n", in ? "in" : "out",
+                            w["phase"].get<std::string>().c_str(), static_cast<double>(l.x), static_cast<double>(l.y), static_cast<double>(l.z),
+                            static_cast<double>(o.floor), static_cast<double>(o.width), static_cast<double>(o.yaw));
+            }
+        }
+        GIANT_CHECK(there == static_cast<int>(all.size()));
+    };
+    go(true);
+    go(false);
+}
+
+GIANT_TEST("mesh collision: a cave placed at a hole in the ground is walked into down its mouth, to its end and out") {
+    Walks f;
+    world::Terrain& t = f.state.scene.terrain;
+    for (int cz = -1; cz <= 1; ++cz) {
+        for (int cx = -1; cx <= 0; ++cx) t.set({cx, cz}, world::Terrain::Heights(usize{t.samples()} * t.samples(), 10.0f));
+    }
+    // Down from the ground's edge, 45 m long, rough and winding, 4 m wide, seen from within.
+    std::mt19937 rng(3);
+    std::uniform_real_distribution<float> any(-0.05f, 0.05f);
+    constexpr int k_along = 180, k_round = 40;
+    const auto bend = [](float u) { return 6.0f * std::sin(0.15f * u); };
+    std::vector<Vec3> ring, c;
+    for (int i = 0; i <= k_along; ++i) {
+        const float u = 45.0f * static_cast<float>(i) / k_along, down = -std::min(4.0f, 0.4f * u);
+        for (int j = 0; j < k_round; ++j) {
+            const float v = 6.2831853f * static_cast<float>(j) / k_round;
+            ring.push_back({u, down + 1.0f + std::max(-1.0f, 2.0f * std::sin(v)) + any(rng), bend(u) + 2.0f * std::cos(v) + any(rng)});
+        }
+    }
+    for (int i = 0; i < k_along; ++i) {
+        for (int j = 0; j < k_round; ++j) {
+            const Vec3 &p = ring[static_cast<usize>(i * k_round + j)], &q = ring[static_cast<usize>(i * k_round + (j + 1) % k_round)];
+            const Vec3 &r = ring[static_cast<usize>((i + 1) * k_round + j)], &s = ring[static_cast<usize>((i + 1) * k_round + (j + 1) % k_round)];
+            c.insert(c.end(), {p, q, r, q, s, r});
+        }
+    }
+    const std::string path = f.file("cave.glb");
+    write_file(path, {{k_plain, c}});
+    GIANT_CHECK(f.meshes->load(path).mesh != nullptr);
+    f.put(path, {63.7, 10.0, 32.0});
+    const world::EntityId who = f.person({55.0, 10.0, 32.0});
+    GIANT_CHECK(f.commands.execute("simulate", {{"on", true}}).ok);
+    f.physics.flush(f.state.scene);
+    const auto go = [&](const DVec3& to) {
+        const ai::CommandResult asked = f.commands.execute("walk_to", {{"id", who}, {"to", {to.x, to.y, to.z}}});
+        GIANT_CHECK(asked.ok);
+        f.walk({who}, 80.0);
+        const ai::Json w = f.walker(who);
+        GIANT_CHECK(w["phase"] == "arrived");
+        GIANT_CHECK_NEAR(w["feet"][1].get<double>(), to.y, 0.2);
+        GIANT_CHECK(std::hypot(w["feet"][0].get<double>() - to.x, w["feet"][2].get<double>() - to.z) < 1.2);
+        std::printf("  %s at (%.1f, %.1f, %.1f)\n", w["phase"].get<std::string>().c_str(), w["feet"][0].get<double>(), w["feet"][1].get<double>(), w["feet"][2].get<double>());
+    };
+    go({63.7 + 42.0, 6.0, 32.0 + static_cast<double>(bend(42.0f))});
+    go({55.0, 10.0, 32.0});
+}
+
+GIANT_TEST("mesh collision: thousands of detailed things come and go with nothing waited for, and rubble lies still on them") {
+    Fixture f;
+    std::mt19937 rng(21);
+    std::uniform_real_distribution<float> any(0.0f, 1.0f);
+#ifdef NDEBUG
+    constexpr int k_files = 12, k_round = 90, k_put = 6000, k_balls = 1500;
+#else
+    constexpr int k_files = 4, k_round = 40, k_put = 600, k_balls = 100;
+#endif
+    // Boulders of their own, 2 to 4 m round, bumpy (16,000 triangles each).
+    std::vector<std::string> files;
+    for (int n = 0; n < k_files; ++n) {
+        const float big = 1.0f + any(rng), a = 6.0f * any(rng), b = 6.0f * any(rng);
+        const auto at = [&](int i, int j) {
+            const float u = 3.14159265f * static_cast<float>(i) / k_round, v = 6.2831853f * static_cast<float>(j % k_round) / k_round;
+            const float r = big * (1.0f + 0.15f * std::sin(3.0f * u + a) * std::cos(2.0f * v + b) + 0.03f * std::sin(17.0f * u) * std::sin(13.0f * v));
+            return Vec3{r * std::sin(u) * std::cos(v), r * std::cos(u), r * std::sin(u) * std::sin(v)};
+        };
+        std::vector<Vec3> c;
+        for (int i = 0; i < k_round; ++i) {
+            for (int j = 0; j < k_round; ++j) {
+                for (const Vec3& p : {at(i, j), at(i + 1, j + 1), at(i + 1, j), at(i, j), at(i, j + 1), at(i + 1, j + 1)}) c.push_back(p);
+            }
+        }
+        files.push_back(f.file(("boulder" + std::to_string(n) + ".glb").c_str()));
+        write_file(files.back(), {{k_plain, c}});
+        GIANT_CHECK(f.meshes->load(files.back()).mesh != nullptr);
+    }
+    world::Entity ground;
+    ground.shape = world::Shape::plane;
+    ground.transform.scale = {400.0f, 1.0f, 400.0f};
+    f.state.scene.add(ground);
+    f.physics.update(f.state.scene, f.state.scene.take_changes(), 0.0);
+    double longest = 0.0, all = 0.0;
+    int frames = 0;
+    const auto frame = [&](double dt) {
+        const world::SceneChanges changed = f.state.scene.take_changes();
+        const giant::test::Work start;
+        f.physics.update(f.state.scene, changed, dt);
+        const double ms = start.ms();
+        longest = std::max(longest, ms);
+        all += ms;
+        ++frames;
+    };
+    // Streamed in a hundred a frame, turned and at sizes of their own.
+    std::vector<world::EntityId> put;
+    const auto one = [&] {
+        world::Entity e;
+        e.shape = world::Shape::mesh;
+        e.mesh = files[static_cast<usize>(any(rng) * 0.999f * k_files)];
+        e.transform.position = {static_cast<double>(any(rng) * 380.0f - 190.0f), 0.0, static_cast<double>(any(rng) * 380.0f - 190.0f)};
+        e.transform.rotation = normalize(Quat{any(rng) - 0.5f, any(rng) - 0.5f, any(rng) - 0.5f, any(rng) + 0.1f});
+        const float size = 0.5f + any(rng);
+        e.transform.scale = {size, size * (0.7f + 0.6f * any(rng)), size};
+        return f.state.scene.add(e);
+    };
+    while (static_cast<int>(put.size()) < k_put) {
+        for (int k = 0; k < 100; ++k) put.push_back(one());
+        frame(0.0);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    for (int k = 0; k < 20000 && f.shapes->stats().waiting != 0; ++k) {
+        frame(0.0);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    frame(0.0);
+    const MeshCollision::Stats s = f.shapes->stats();
+    GIANT_CHECK(s.shapes == static_cast<u32>(k_files) && s.failed == 0); // (one a file, however many stand)
+    std::printf("  %d put, %u shapes: %.2f ms a frame, the longest %.2f ms\n", k_put, s.shapes, all / frames, longest);
+#ifdef NDEBUG
+    GIANT_CHECK(longest < 60.0);
+#endif
+    // Balls and boxes rain on them; half of what stands goes and comes meanwhile.
+    std::vector<world::EntityId> rain;
+    for (int k = 0; k < k_balls; ++k) {
+        world::Entity e;
+        e.shape = k % 2 == 0 ? world::Shape::sphere : world::Shape::cube;
+        e.body = world::BodyKind::dynamic;
+        e.transform.scale = Vec3{1.0f, 1.0f, 1.0f} * (0.3f + 0.5f * any(rng));
+        e.transform.position = {static_cast<double>(any(rng) * 100.0f - 50.0f), static_cast<double>(5.0f + 20.0f * any(rng)), static_cast<double>(any(rng) * 100.0f - 50.0f)};
+        rain.push_back(f.state.scene.add(e));
+    }
+    f.physics.flush(f.state.scene);
+    f.physics.set_simulating(true);
+    longest = all = 0.0;
+    frames = 0;
+    for (int k = 0; k < 900; ++k) {
+        if (k < 300) {
+            for (int n = 0; n < 5; ++n) {
+                const usize q = static_cast<usize>(any(rng) * 0.999f * static_cast<float>(put.size()));
+                f.state.scene.remove(put[q]);
+                put[q] = one();
+            }
+        }
+        frame(1.0 / 60.0);
+    }
+    // Then: nothing through the ground, and the boxes at rest (a ball rolls on where it is level).
+    const auto where = [&](world::EntityId id) {
+        const auto p = f.physics.poses().find(id);
+        return p != f.physics.poses().end() ? p->second.position : f.state.scene.find(id)->transform.position;
+    };
+    std::vector<DVec3> was;
+    for (const world::EntityId id : rain) was.push_back(where(id));
+    for (int k = 0; k < 60; ++k) f.physics.update(f.state.scene, {}, 1.0 / 60.0);
+    int under = 0, moving = 0;
+    for (usize k = 0; k < rain.size(); ++k) {
+        const DVec3 at = where(rain[k]), by = at - was[k];
+        under += !(at.y > 0.0) ? 1 : 0;
+        moving += k % 2 == 1 && std::hypot(by.x, by.y, by.z) > 0.01 ? 1 : 0;
+    }
+    std::printf("  %d fallen on them: %d through the ground, %d boxes still moving after 15 s, %.2f ms a frame, the longest %.2f ms\n", k_balls, under, moving, all / frames, longest);
+    GIANT_CHECK(under == 0);
+    GIANT_CHECK(moving <= k_balls / 200);
+}
+
+GIANT_TEST("mesh collision: people come out of a raised doorway from anywhere in the room, whichever way the house is turned") {
+    // (Aslant to the map's samples, the yard behind the jamb looked like a ledge beside the top step.)
+    std::mt19937 rng(21);
+    std::uniform_real_distribution<float> any(0.0f, 1.0f);
+#ifdef NDEBUG
+    constexpr int k_houses = 9;
+#else
+    constexpr int k_houses = 3;
+#endif
+    Walks f;
+    world::Entity ground;
+    ground.shape = world::Shape::plane;
+    ground.transform.position = {60.0, 0.0, 60.0};
+    ground.transform.scale = {140.0f, 1.0f, 140.0f};
+    f.state.scene.add(ground);
+    std::vector<world::EntityId> who;
+    std::vector<DVec3> yards;
+    for (int k = 0; k < k_houses; ++k) {
+        const float width = 1.0f + 0.3f * any(rng), door = -1.9f + 3.8f * any(rng), floor = 0.55f + 0.6f * any(rng);
+        const std::string path = f.file(("raised" + std::to_string(k) + ".glb").c_str());
+        std::vector<Vec3> shell = house(width, door, floor);
+        for (Vec3& p : shell) p = p + Vec3{any(rng) - 0.5f, any(rng) - 0.5f, any(rng) - 0.5f} * 4e-6f; // (as uneven as files are)
+        write_file(path, {{k_plain, shell}});
+        GIANT_CHECK(f.meshes->load(path).mesh != nullptr);
+        world::Entity e;
+        e.shape = world::Shape::mesh;
+        e.mesh = path;
+        e.transform.position = {15.0 + 25.0 * (k % 3) + static_cast<double>(any(rng)), 0.0, 15.0 + 25.0 * (k / 3) + static_cast<double>(any(rng))};
+        e.transform.rotation = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, degrees_to_radians(360.0f * any(rng)));
+        f.state.scene.add(e);
+        const auto in_world = [&](const Vec3& p) {
+            const Vec3 r = rotate(e.transform.rotation, p);
+            return e.transform.position + DVec3{r.x, r.y, r.z};
+        };
+        for (int n = 0; n < 3; ++n) {
+            who.push_back(f.person(in_world({-1.8f + 1.8f * static_cast<float>(n), floor + 0.01f, 1.0f})));
+            yards.push_back(in_world({-1.5f + 1.5f * static_cast<float>(n), 0.0f, -7.0f}));
+        }
+    }
+    GIANT_CHECK(f.commands.execute("simulate", {{"on", true}}).ok);
+    f.walk({}, 1);
+    for (usize k = 0; k < who.size(); ++k) {
+        GIANT_CHECK(f.commands.execute("walk_to", {{"id", who[k]}, {"to", {yards[k].x, 0.0, yards[k].z}}}).ok);
+    }
+    f.walk(who, 40);
+    for (usize k = 0; k < who.size(); ++k) {
+        const ai::Json w = f.walker(who[k]);
+        GIANT_CHECK(w["phase"] == "arrived" && std::fabs(w["feet"][1].get<double>()) < 0.05);
+    }
+}
+
+GIANT_TEST("mesh collision: a crowd keeps off a bank too steep to stand on as off a ledge") {
+    for (const float degrees : {90.0f, 65.0f, 48.0f}) {
+        constexpr float k_high = 0.9f;
+        constexpr int k_people = 14;
+        std::vector<Vec3> bank;
+        add_box(bank, {-8.0f, -0.5f, -8.0f}, {0.0f, k_high, 8.0f});
+        if (degrees < 89.0f) {
+            const float out = k_high / std::tan(degrees_to_radians(degrees));
+            const Vec3 a{0.0f, k_high, -8.0f}, b{0.0f, k_high, 8.0f}, c{out, 0.0f, 8.0f}, d{out, 0.0f, -8.0f};
+            bank.insert(bank.end(), {a, b, c, a, c, d});
+        }
+        Walks f;
+        world::Entity ground;
+        ground.shape = world::Shape::plane;
+        ground.transform.position = {40.0, 0.0, 40.0};
+        ground.transform.scale = {140.0f, 1.0f, 140.0f};
+        f.state.scene.add(ground);
+        const std::string path = f.file("bank.glb");
+        write_file(path, {{k_plain, bank}});
+        GIANT_CHECK(f.meshes->load(path).mesh != nullptr);
+        world::Entity e;
+        e.shape = world::Shape::mesh;
+        e.mesh = path;
+        e.transform.position = {40.1, 0.0, 40.2};
+        f.state.scene.add(e);
+        std::vector<world::EntityId> who;
+        for (int k = 0; k < k_people; ++k) who.push_back(f.person({33.6 + 0.8 * (k % 3), static_cast<double>(k_high) + 0.02, 37.0 + 0.9 * (k / 3)}));
+        GIANT_CHECK(f.commands.execute("simulate", {{"on", true}}).ok);
+        f.physics.flush(f.state.scene);
+        f.walk({}, 1);
+        for (int round = 0; round < 2; ++round) { // to one spot by its lip, then along it
+            for (int k = 0; k < k_people; ++k) {
+                const double z = round == 0 ? 40.0 : 36.0 + 0.6 * k;
+                GIANT_CHECK(f.commands.execute("walk_to", {{"id", who[static_cast<usize>(k)]}, {"to", {39.5, k_high, z}}, {"speed", 1.4 + 0.3 * (k % 4)}}).ok);
+            }
+            f.walk(who, 20);
+        }
+        int fell = 0;
+        for (const world::EntityId id : who) fell += f.walker(id)["feet"][1].get<double>() < static_cast<double>(k_high) - 0.3 ? 1 : 0;
+        GIANT_CHECK(fell <= 1); // (6 of the 14 did)
+    }
+}

@@ -160,20 +160,50 @@ CellCoord square_of(double x, double z) {
 }
 } // namespace
 
-RoadPropRoads::RoadPropRoads(std::span<const SurfacedPath> paths) : m_paths(paths) {
-    for (u32 p = 0; p < paths.size(); ++p) {
-        const std::vector<RecipePathSample>& line = paths[p].line;
-        for (usize k = 0; k + 1 < line.size(); ++k) {
-            const RecipePathSample &a = line[k], &b = line[k + 1];
-            const double half = 0.5 * static_cast<double>(std::max(a.width, b.width));
-            const Piece piece{a.x, a.z, b.x, b.z, half, 0.5 * (a.along + b.along), p};
-            // (Every square within its reach and a margin of up to 2 m.)
-            const CellCoord lo = square_of(std::min(a.x, b.x) - half - 2.0, std::min(a.z, b.z) - half - 2.0);
-            const CellCoord hi = square_of(std::max(a.x, b.x) + half + 2.0, std::max(a.z, b.z) + half + 2.0);
-            for (i32 z = lo.z; z <= hi.z; ++z) {
-                for (i32 x = lo.x; x <= hi.x; ++x) m_squares[{x, z}].push_back(piece);
-            }
+namespace {
+
+// Calls `each(square, a, b)` for each piece of a path's line and every square within its reach and a margin of up to 2 m.
+template <typename Each> void each_piece_square(const SurfacedPath& path, const Each& each) {
+    for (usize k = 0; k + 1 < path.line.size(); ++k) {
+        const RecipePathSample &a = path.line[k], &b = path.line[k + 1];
+        const double half = 0.5 * static_cast<double>(std::max(a.width, b.width));
+        const CellCoord lo = square_of(std::min(a.x, b.x) - half - 2.0, std::min(a.z, b.z) - half - 2.0);
+        const CellCoord hi = square_of(std::max(a.x, b.x) + half + 2.0, std::max(a.z, b.z) + half + 2.0);
+        for (i32 z = lo.z; z <= hi.z; ++z) {
+            for (i32 x = lo.x; x <= hi.x; ++x) each(CellCoord{x, z}, a, b);
         }
+    }
+}
+
+} // namespace
+
+RoadPropRoads::RoadPropRoads(std::span<const SurfacedPath> paths) : m_paths(paths) {
+    for (u32 p = 0; p < paths.size(); ++p) add(p);
+}
+
+void RoadPropRoads::add(u32 path) {
+    each_piece_square(m_paths[path], [&](CellCoord c, const RecipePathSample& a, const RecipePathSample& b) {
+        const double half = 0.5 * static_cast<double>(std::max(a.width, b.width));
+        m_squares[c].push_back({a.x, a.z, b.x, b.z, half, 0.5 * (a.along + b.along), path});
+    });
+}
+
+void RoadPropRoads::follow(std::span<const SurfacedPath> paths, const PathsChange& change) {
+    m_paths = paths;
+    if (change.renumbered) {
+        m_squares.clear();
+        for (u32 p = 0; p < paths.size(); ++p) add(p);
+        return;
+    }
+    for (usize i = 0; i < change.changed.size(); ++i) {
+        const u32 k = change.changed[i];
+        each_piece_square(change.was[i], [&](CellCoord c, const RecipePathSample&, const RecipePathSample&) {
+            const auto square = m_squares.find(c);
+            if (square == m_squares.end()) return;
+            std::erase_if(square->second, [k](const Piece& p) { return p.path == k; });
+            if (square->second.empty()) m_squares.erase(square);
+        });
+        add(k);
     }
 }
 

@@ -11,6 +11,7 @@
 #include "audio_state.h"
 #include "game_menus.h"
 #include "game_saves.h"
+#include "mesh_collision.h"
 #include "physics_state.h"
 #include "hit_targets.h"
 #include "lakes_filling.h"
@@ -120,6 +121,14 @@ Json marks_json(const PhysicsState& p) {
     return out;
 }
 
+// The shapes made for meshes to collide with.
+Json mesh_shapes_json(const PhysicsState& p, const sim::ScenePhysicsStats& s) {
+    if (p.mesh_shapes() == nullptr) return nullptr;
+    const MeshCollision::Stats m = p.mesh_shapes()->stats();
+    return {{"meshes", m.meshes},       {"shapes", m.shapes},   {"triangles", m.triangles}, {"waiting", m.waiting},
+            {"entities_waiting", s.meshes_waiting}, {"failed", m.failed}, {"seconds", m.seconds},     {"longest", m.longest}};
+}
+
 Json physics_json(const EditorState& state) {
     const PhysicsState& p = *state.physics;
     const sim::PhysicsStats w = p.world().stats();
@@ -140,6 +149,7 @@ Json physics_json(const EditorState& state) {
             {"driven", p.driven()},
             {"ground_tiles", s.tile_bodies},
             {"not_colliding", s.not_colliding},
+            {"mesh_shapes", mesh_shapes_json(p, s)},
             {"refused", s.refused},
             {"waiting", s.waiting},
             {"ground_waiting", s.tiles_waiting},
@@ -531,7 +541,7 @@ void register_physics_commands(ai::CommandRegistry& registry, EditorState& state
     add(registry,
         {"get_physics",
          "Reports the physics: whether simulating, how many bodies (entities, dynamic ones, ground tiles; "
-         "entities that do not collide, such as meshes and decals for now, or the world refused), what is "
+         "entities that do not collide, such as decals and a bush's leaves, or the world refused), what is "
          "still `waiting` to be made (the bodies follow the scene a share each frame; ground tiles' shapes "
          "are made in the background), how many entities simulating has `moved`, steps run and the last "
          "step's CPU milliseconds; `fallen`: bodies that fell out of the world, under `fall_floor` (200 m under "
@@ -1181,7 +1191,7 @@ void register_physics_commands(ai::CommandRegistry& registry, EditorState& state
                  return CommandResult::success({{"lit", lit}});
              }
              const world::EntityId id = args["entity"].get<world::EntityId>();
-             const world::Entity* e = state.scene.find(id);
+             const world::Entity* e = state.scene.find_here(id);
              if (e == nullptr) return CommandResult::failure("no entity " + std::to_string(id));
              if (e->shape == world::Shape::kit && !args.contains("piece")) return CommandResult::failure("a kit's: say which piece, or a position");
              const std::optional<u32> piece = args.contains("piece") ? std::optional<u32>(args["piece"].get<u32>()) : std::nullopt;
@@ -1538,6 +1548,8 @@ void register_physics_commands(ai::CommandRegistry& registry, EditorState& state
                  if (!state.play->start(state.scene, state.camera, state.scene_generation)) {
                      return CommandResult::failure("the player could not be put there");
                  }
+                 // (Every animation held to look at a pose, step_animation: a game begins with them moving.)
+                 if (state.animation != nullptr) state.animation->set_paused(false);
              } else {
                  state.play->stop(state.camera);
              }

@@ -998,6 +998,152 @@ GIANT_TEST("dent_ground: terrain edits, their undo and a new scene's undo never 
     GIANT_CHECK(!run("dent_ground", {{"point", {32.0, 0.0, 32.0}}, {"radius", 100.0}, {"depth", 1.0}, {"stretch", 3.0}}).ok);
 }
 
+GIANT_TEST("scatter commands: one item's grime changes alone, places nothing anew elsewhere, undoes as one step") {
+    Fixture f;
+    GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {127, 63}}, {"samples", 16}, {"height", 1}}).ok);
+    Json items = Json::array();
+    for (usize k = 0; k < world::k_max_scatter_items; ++k) {
+        items.push_back({{"shape", k % 2 == 0 ? "cube" : "sphere"}, {"surface", "stone"}, {"roughness", 0.7}, {"weight", 1 + k}});
+    }
+    GIANT_CHECK(f.run("add_scatter_layer", {{"name", "rocks"}, {"items", items}, {"spacing", 4}}).ok);
+    f.scatter.finish(f.state.scene, f.state.scene.terrain.take_changes());
+    const u64 points = f.run("get_scatter").value["points"].get<u64>();
+    GIANT_CHECK(points > 100);
+    const std::vector<world::ScatterItem> before = f.state.scene.scatter[0].items;
+    // Refused, changing nothing.
+    GIANT_CHECK(!f.run("set_scatter_item_grime", {{"layer", "nope"}, {"item", 0}, {"grime", {{"noise", 0.5}}}}).ok);
+    GIANT_CHECK(!f.run("set_scatter_item_grime", {{"layer", "rocks"}, {"item", world::k_max_scatter_items}, {"grime", {{"noise", 0.5}}}}).ok);
+    GIANT_CHECK(!f.run("set_scatter_item_grime", {{"layer", "rocks"}, {"item", 0}, {"grime", {{"noise", 5}}}}).ok);
+    GIANT_CHECK(!f.run("set_scatter_item_grime", {{"layer", "rocks"}, {"item", 0}, {"grime", {{"nose", 0.5}}}}).ok);
+    GIANT_CHECK(f.state.scene.scatter[0].items == before);
+    std::map<std::pair<i32, i32>, u64> serials;
+    for (const CellCoord c : f.scatter.cells()) serials[{c.x, c.z}] = f.scatter.find(c)->serial;
+    const u64 placed = f.scatter.stats().placed;
+    // A long drag, the placer running along: the item's other settings and every other item stay.
+    ai::CommandResult r;
+    for (int i = 1; i <= 300; ++i) {
+        r = f.commands.execute("set_scatter_item_grime",
+                               {{"layer", "rocks"}, {"item", 3}, {"grime", {{"noise", static_cast<float>(i) / 400.0f}}}}, {77, true});
+        GIANT_CHECK(r.ok);
+        if (i % 10 == 0) f.scatter.update(f.state.scene, f.state.scene.terrain.take_changes());
+    }
+    GIANT_CHECK(r.value["grime"]["noise"].get<float>() == 0.75f && r.value["grime"]["ground"].is_null() &&
+                r.value["grime_drawn"]["ground"].get<float>() > 0.0f);
+    std::vector<world::ScatterItem> expected = before;
+    expected[3].material.grime.noise = 0.75f;
+    GIANT_CHECK(f.state.scene.scatter[0].items == expected);
+    f.scatter.finish(f.state.scene, f.state.scene.terrain.take_changes());
+    GIANT_CHECK(f.run("get_scatter").value["points"] == points); // (the same things in the same places)
+    // Nothing placed again: the cells took the grime where they stand, and are drawn anew.
+    const auto all_have = [&](std::optional<float> noise) {
+        for (const CellCoord c : f.scatter.cells()) {
+            const ScatterPlacer::Cell* cell = f.scatter.find(c);
+            if ((*cell->layers)[0].items[3].material.grime.noise != noise || cell->serial != serials[{c.x, c.z}]) return false;
+        }
+        return f.scatter.cells().size() == serials.size() && f.scatter.stats().placed == placed;
+    };
+    GIANT_CHECK(all_have(0.75f) && f.scatter.stats().repainted >= serials.size());
+    f.scatter.take_changed();
+    f.scatter.update(f.state.scene, {});
+    GIANT_CHECK(f.scatter.take_changed().empty()); // (once)
+    GIANT_CHECK(f.run("undo").ok && f.state.scene.scatter.size() == 1 && f.state.scene.scatter[0].items == before); // (one step)
+    f.scatter.update(f.state.scene, {});
+    GIANT_CHECK(all_have(std::nullopt) && f.scatter.take_changed().size() == serials.size());
+    GIANT_CHECK(f.run("redo").ok && f.state.scene.scatter[0].items == expected);
+    GIANT_CHECK(f.run("set_scatter_item_grime", {{"layer", "rocks"}, {"item", 3}, {"grime", {{"noise", nullptr}}}}).ok);
+    GIANT_CHECK(f.state.scene.scatter[0].items == before);
+    // Nothing changed: nothing to undo (the undo takes back the null above).
+    GIANT_CHECK(f.run("set_scatter_item_grime", {{"layer", "rocks"}, {"item", 5}, {"grime", {{"noise", nullptr}}}}).ok);
+    GIANT_CHECK(f.run("undo").ok && f.state.scene.scatter[0].items == expected);
+}
+
+GIANT_TEST("scatter placer: grime changed while cells are being placed, brushed and thinned ends the same everywhere") {
+    Fixture f;
+    GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {639, 639}}, {"samples", 16}, {"height", 1}}).ok);
+    GIANT_CHECK(f.run("add_scatter_layer", {{"name", "rocks"}, {"items", {{{"shape", "cube"}, {"surface", "stone"}}}}, {"spacing", 4}}).ok);
+    GIANT_CHECK(f.run("add_scatter_layer", {{"name", "posts"}, {"items", {{{"shape", "sphere"}, {"surface", "wood"}}}}, {"spacing", 16}}).ok);
+    f.scatter.camera = {320, 0, 320};
+    usize most = 0;
+    double slowest = 0.0;
+    for (int i = 0; i < 400; ++i) {
+        const float v = static_cast<float>(i % 100) / 100.0f;
+        GIANT_CHECK(f.run("set_scatter_item_grime", {{"layer", i % 3 == 0 ? "posts" : "rocks"}, {"item", 0}, {"grime", {{"noise", v}}}}).ok);
+        if (i % 7 == 0) {
+            GIANT_CHECK(f.run("brush_scatter", {{"layer", "rocks"}, {"mode", i % 14 == 0 ? "erase" : "restore"},
+                                                {"points", {{i, 300}}}, {"radius", 20}}).ok);
+        }
+        if (i % 50 == 25) GIANT_CHECK(f.run("set_scatter_layer", {{"name", "posts"}, {"density", i % 100 == 25 ? 0.5 : 1.0}}).ok);
+        const auto from = std::chrono::steady_clock::now();
+        f.scatter.update(f.state.scene, i == 0 ? f.state.scene.terrain.take_changes() : world::TerrainChanges{});
+        slowest = std::max(slowest, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count());
+        most = std::max(most, f.scatter.take_changed().size());
+    }
+    f.scatter.finish(f.state.scene, {});
+    std::printf("grime stress: slowest frame %.2f ms, at most %zu cells drawn anew in one\n", slowest, most);
+    ScatterPlacer clean;
+    clean.camera = f.scatter.camera;
+    f.state.scene.terrain.take_changes();
+    world::TerrainChanges whole;
+    whole.all = true;
+    clean.finish(f.state.scene, whole);
+    GIANT_CHECK(clean.cells().size() == 100 && f.scatter.cells().size() == 100);
+    for (const CellCoord c : clean.cells()) {
+        const ScatterPlacer::Cell *a = clean.find(c), *b = f.scatter.find(c);
+        GIANT_CHECK(b != nullptr && a->points == b->points);
+        if (b == nullptr) continue;
+        for (usize k = 0; k < 2; ++k) GIANT_CHECK((*a->layers)[k].items == (*b->layers)[k].items);
+    }
+}
+
+GIANT_TEST("scatter items: one is changed, added and taken out by itself, the graph's picks following (set_scatter_item)") {
+    Fixture f;
+    GIANT_CHECK(f.run("create_kit", {{"name", "oak"}, {"pieces", {{{"shape", "cube"}}}}}).ok);
+    GIANT_CHECK(f.run("add_scatter_layer", {{"name", "mix"},
+                                            {"items", {{{"shape", "cube"}, {"sway", 1}}, {{"shape", "sphere"}, {"weight", 3}}, {{"kit", "oak"}}}}})
+                    .ok);
+    const auto items = [&]() -> const std::vector<world::ScatterItem>& { return f.state.scene.scatter[0].items; };
+    const auto set = [&](Json fields) {
+        fields["layer"] = "mix";
+        return f.run("set_scatter_item", fields).ok;
+    };
+    // Only what is given; the others and its own other fields stay.
+    const std::vector<world::ScatterItem> was = items();
+    GIANT_CHECK(set({{"index", 0}, {"flutter", 2}, {"tree", {{"height", 12}}}}));
+    GIANT_CHECK(items()[0].material.sway == 1.0f && items()[0].material.flutter == 2.0f && items()[0].tree->height == 12.0f);
+    GIANT_CHECK(set({{"index", 0}, {"tree", {{"trunk_radius", 0.5}}}}) && items()[0].tree->height == 12.0f && items()[0].tree->trunk_radius == 0.5f);
+    GIANT_CHECK(items()[1] == was[1] && items()[2] == was[2]);
+    GIANT_CHECK(set({{"index", 0}, {"tree", nullptr}}) && !items()[0].tree);
+    GIANT_CHECK(f.run("undo").ok && items()[0].tree);
+    // A kit in a shape's place and back; both at once refused.
+    GIANT_CHECK(set({{"index", 1}, {"kit", "oak"}}) && items()[1].shape == world::Shape::kit && items()[1].weight == 3.0f);
+    GIANT_CHECK(!set({{"index", 1}, {"kit", "oak"}, {"mesh", "a.glb"}}));
+    GIANT_CHECK(f.run("undo").ok && items()[1] == was[1]);
+    // Refused, changing nothing.
+    const std::vector<world::ScatterItem> before = items();
+    GIANT_CHECK(!set({{"index", 3}, {"weight", 1}}) && !set({{"remove", true}}) && !set({{"index", 0}, {"kit", "none"}}));
+    GIANT_CHECK(!set({{"index", 0}, {"tree", {{"height", 0.2}, {"trunk_radius", 1}}}}) && !set({{"index", 0}, {"mesh", "none.glb"}}));
+    GIANT_CHECK(!f.run("set_scatter_item", {{"layer", "none"}, {"index", 0}}).ok && items() == before);
+    // Its graph picks items by number: they follow one taken out, and the only one a node places stays.
+    GIANT_CHECK(f.run("set_scatter_layer",
+                      {{"name", "mix"},
+                       {"graph", {{"nodes", {{{"id", "s"}, {"op", "sample"}},
+                                             {{"id", "a"}, {"op", "items"}, {"inputs", {"s"}}, {"items", {0, 2}}},
+                                             {{"id", "b"}, {"op", "items"}, {"inputs", {"a"}}, {"items", {2}}}}}}}})
+                    .ok);
+    GIANT_CHECK(!set({{"index", 2}, {"remove", true}}) && items().size() == 3);
+    GIANT_CHECK(set({{"index", 0}, {"remove", true}}) && items().size() == 2);
+    const std::vector<world::ScatterNode>& nodes = f.state.scene.scatter[0].graph->nodes;
+    GIANT_CHECK(nodes[1].items == std::vector<u32>{1} && nodes[2].items == std::vector<u32>{1});
+    GIANT_CHECK(f.run("undo").ok && items().size() == 3 && f.state.scene.scatter[0].graph->nodes[1].items == (std::vector<u32>{0, 2}));
+    // Added with no index, up to the most a layer holds; the last one left cannot go.
+    GIANT_CHECK(set({{"shape", "sphere"}}) && items().size() == 4);
+    while (items().size() < world::k_max_scatter_items && set({{"shape", "cube"}})) {}
+    GIANT_CHECK(items().size() == world::k_max_scatter_items && !set({{"shape", "cube"}}));
+    GIANT_CHECK(f.run("set_scatter_layer", {{"name", "mix"}, {"graph", nullptr}}).ok);
+    while (items().size() > 1 && set({{"index", 0}, {"remove", true}})) {}
+    GIANT_CHECK(items().size() == 1 && !set({{"index", 0}, {"remove", true}}));
+}
+
 GIANT_TEST("scatter commands: add, change, list and remove layers, all undoable") {
     Fixture f;
     GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {127, 63}}, {"samples", 16}, {"height", 1}}).ok);
@@ -2947,11 +3093,9 @@ GIANT_TEST("roads stress: 2 km of roads crossing, baked whole and stomped hundre
     GIANT_CHECK(f.run("set_ground_recipe", {{"steps", steps}}).ok);
     const Json items = {{"rocks", k_shape}, {"roots", k_shape}, {"sticks", k_shape}, {"pebbles", k_shape}};
     GIANT_CHECK(f.run("add_scatter_biome", {{"preset", "trailside"}, {"items", items}}).ok);
-    using Clock = std::chrono::steady_clock;
-    const auto ms = [](Clock::time_point a) { return std::chrono::duration<double, std::milli>(Clock::now() - a).count(); };
     // Baked whole, every one.
     usize decals = 0, things = 0;
-    auto t = Clock::now();
+    giant::test::Work t;
     for (int k = 0; k < 8; ++k) {
         const ai::CommandResult r = f.run("bake_path", {{"step", k}, {"mode", "whole"}});
         GIANT_CHECK(r.ok);
@@ -2959,19 +3103,19 @@ GIANT_TEST("roads stress: 2 km of roads crossing, baked whole and stomped hundre
         decals += r.value.value("decals", usize{0});
         things += r.value.value("items", usize{0});
     }
-    const double bake_ms = ms(t);
+    const double bake_ms = t.ms();
     GIANT_CHECK(decals > 300 && things > 2000);
     const std::string text = world::save_ground_recipe(f.state.scene.recipe);
     // A slider tick on the panel: the whole list sent back as JSON, bakes and all.
-    t = Clock::now();
+    t = {};
     {
         Json list = Json::parse(world::save_ground_recipe(f.state.scene.recipe));
         list[0]["wear"] = 0.9;
         GIANT_CHECK(f.run("set_ground_recipe", {{"steps", list}}).ok);
     }
-    const double tick_ms = ms(t);
+    const double tick_ms = t.ms();
     // The same tick as the panel sends it: the stretches named by their step (baked_from).
-    t = Clock::now();
+    t = {};
     {
         Json list = Json::parse(world::save_ground_recipe(f.state.scene.recipe, false));
         for (usize k = 0; k < list.size(); ++k) list[k]["baked_from"] = k;
@@ -2983,7 +3127,7 @@ GIANT_TEST("roads stress: 2 km of roads crossing, baked whole and stomped hundre
         list[0]["baked_from"] = 99;
         GIANT_CHECK(!f.run("set_ground_recipe", {{"steps", list}}).ok);
     }
-    const double panel_ms = ms(t);
+    const double panel_ms = t.ms();
     std::fprintf(stderr, "roads stress: a panel edit with the bakes as text %.1f ms, named %.1f ms\n", tick_ms, panel_ms);
     GIANT_CHECK(panel_ms < tick_ms);
     // The wear and scatter in steady frames: nothing compared but pointers, nothing made.
@@ -2999,12 +3143,12 @@ GIANT_TEST("roads stress: 2 km of roads crossing, baked whole and stomped hundre
     for (world::RecipeStep& s : f.state.scene.recipe.steps) s.baked = std::vector<world::BakedStretch>(s.baked.list());
     wear.update(f.state.scene.recipe, f.state.scene.terrain, {}, {}, false, 0, 0, camera);
     f.scatter.update(f.state.scene, {});
-    t = Clock::now();
+    t = {};
     for (int k = 0; k < 200; ++k) wear.update(f.state.scene.recipe, f.state.scene.terrain, {}, {}, false, 0, 0, camera);
-    const double wear_frame = ms(t) / 200.0;
-    t = Clock::now();
+    const double wear_frame = t.ms() / 200.0;
+    t = {};
     for (int k = 0; k < 200; ++k) GIANT_CHECK(!world::scatter_world_changed(f.scatter.world().seen(), f.state.scene, f.scatter.layers()));
-    const double scatter_frame = ms(t) / 200.0;
+    const double scatter_frame = t.ms() / 200.0;
     // Hundreds of stomps along the roads while simulating: the wear in their bowls cleared, the
     // scatter crushed; kept, the baked things crushed go from the stretches.
     std::vector<PhysicsState::DentMark> dents;
@@ -3022,16 +3166,16 @@ GIANT_TEST("roads stress: 2 km of roads crossing, baked whole and stomped hundre
         dents.push_back(d);
         crushers.push_back({d.dent, d.x, d.z});
     }
-    t = Clock::now();
+    t = {};
     world::TerrainChanges all;
     all.all = true;
     wear.update(f.state.scene.recipe, f.state.scene.terrain, all, dents, true, 1, 0, camera);
-    const double stomp_ms = ms(t);
+    const double stomp_ms = t.ms();
     GIANT_CHECK(wear.stats().cleared > 0);
-    t = Clock::now();
+    t = {};
     world::GroundRecipe kept = f.state.scene.recipe;
     const Crushed crushed = crush_baked(kept, crushers, dents, f.scatter.layers(), f.scatter.crush_depth);
-    const double keep_ms = ms(t);
+    const double keep_ms = t.ms();
     GIANT_CHECK(crushed.items > 0 && crushed.decals > 0);
     for (const world::RecipeStep& s : kept.steps) GIANT_CHECK(!world::check_recipe_step(s).has_value());
     std::fprintf(stderr,

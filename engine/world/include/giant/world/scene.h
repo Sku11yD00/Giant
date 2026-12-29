@@ -45,6 +45,9 @@ constexpr EntityId k_max_any_entity_id = (u64{1} << 53) - 1;
 constexpr EntityId k_person_entity_base = u64{1} << 52;
 constexpr EntityId k_max_entity_id = k_person_entity_base - 1;
 constexpr EntityId person_entity_id(PersonId person) { return k_person_entity_base + person; }
+// The ids from here on are guests' (Scene::put_guest): past every person's.
+constexpr EntityId k_guest_entity_base = k_person_entity_base + (u64{1} << 51);
+constexpr bool is_guest(EntityId id) { return id >= k_guest_entity_base && id <= k_max_any_entity_id; }
 
 // Built-in shapes are about one metre: a 1 m cube, a 1 m wide sphere, a 1 m
 // square plane facing +Y. `mesh` draws the imported file in Entity::mesh.
@@ -213,6 +216,9 @@ struct Lamp {
     float height = 1.0f;          // rect: metres, 0.01 to 100, along its own Z (before its scale)
     bool shadows = true;          // casts shadows (the nearest 128 in view, points about 100); off: unshadowed in its room
     float shadow_near = 0.1f;     // metres, 0.01 to 10: nothing nearer the light casts (its own shade)
+    // Lit only while it is dark out: it comes on at dusk (sooner under a dark sky) and goes off at
+    // dawn, all of them together, and the glow of the surface that carries it with it.
+    bool at_night = false;
     bool operator==(const Lamp&) const = default;
 };
 
@@ -544,6 +550,26 @@ struct Grime {
     // How far up it reaches: metres (0.05 to 10). Automatic by surface: brick and concrete 0.8, wood
     // and standard 0.6, metal 0.4.
     std::optional<float> ground_height;
+    // The ground's own look (its layers: grass, sand, snow) creeps up the foot of what stands on it, metres
+    // (0 to 0.5) with a ragged edge, so nothing meets the terrain in a hard line. Where `ground` shows,
+    // and on a rock's shoulders; not on flat tops, on a small thing at most a tenth of its size, on what
+    // stands on a road none. Inside walls whose floor lies flush with the terrain take it too: 0 on those.
+    // From the terrain's own heights: relief under 0.1 m or so. Automatic by surface: dirt 0.15, brick and concrete
+    // 0.1, wood and standard 0.08, metal 0.05, foliage and flesh 0.
+    std::optional<float> seam;
+    // Glass's own wear (0 to 1 each; only on glass, Material::glass: the values above leave it clean),
+    // laid in its own space so it rides with it, each copy of one thing its own:
+    // `smudges`: greasy wipes and smears, hazing its reflections and a little of what shows through;
+    // `prints`: fingerprints, ridged up close and a faint oval haze further off, many more on what is
+    // held (a cup, a bottle: under a metre across) than on a window;
+    // `dust`: a pale dry film, heaviest on faces turned up, dimming what shows through;
+    // `spots`: dried water drops, rings of chalky white a few millimetres across.
+    // Each catches the light as the real ones do: plain against a dark ground, bright in the sun.
+    // Automatic on glass: smudges 0.3, prints 0.25, dust 0.15, spots 0.15.
+    std::optional<float> smudges;
+    std::optional<float> prints;
+    std::optional<float> dust;
+    std::optional<float> spots;
     bool operator==(const Grime&) const = default;
 };
 // Grime::noise_size's range, metres.
@@ -552,6 +578,12 @@ inline constexpr float k_grime_noise_size_max = 64.0f;
 // Grime::ground_height's.
 inline constexpr float k_grime_ground_height_min = 0.05f;
 inline constexpr float k_grime_ground_height_max = 10.0f;
+inline constexpr float k_grime_seam_max = 0.5f; // Grime::seam's most
+// Glass's automatic wear (Grime::smudges, prints, dust, spots).
+inline constexpr float k_glass_smudges = 0.3f;
+inline constexpr float k_glass_prints = 0.25f;
+inline constexpr float k_glass_dust = 0.15f;
+inline constexpr float k_glass_spots = 0.15f;
 // A material's grime as drawn: each value the material gives, else its surface's.
 struct GrimeValues {
     float copy_tone = 0.0f;
@@ -559,6 +591,11 @@ struct GrimeValues {
     float noise_size = 3.0f;
     float ground = 0.0f;
     float ground_height = 0.6f;
+    float seam = 0.0f;
+    float smudges = 0.0f; // glass's (Grime::smudges and on)
+    float prints = 0.0f;
+    float dust = 0.0f;
+    float spots = 0.0f;
 };
 // A physically based material (metal/roughness, as artists know it).
 struct Material {
@@ -577,6 +614,10 @@ struct Material {
     // tinted by the base colour) to the side away from it.
     bool two_sided = false;
     float translucency = 0.0f;
+    // The colour of that light through it (linear, 0 to 4; times maps.through), in the base
+    // colour's place: a leaf's light through it is yellower than its face (a file's
+    // KHR_materials_diffuse_transmission, Unreal's subsurface colour). None: its base colour.
+    std::optional<Vec3> through_color;
     // Casts the sun's and lamps' shadows (true). Eyelashes do not: their cards' shadow pages
     // texels wide lay a hard dark comb over the eye's white (her eyes navy and shard-striped in
     // the sun when grown), where a real lash's thin strands cast almost nothing. Contact shadows
@@ -604,16 +645,24 @@ struct Material {
 };
 
 // What `m` lays over its colour (Grime): its own values where given, else its surface's (skin,
-// eyes, hair cards and glass: none). The ground is not given any (render: its layers have theirs).
+// eyes and hair cards: none; glass its own wear alone, k_glass_smudges and on). The ground is not given any (render: its layers have theirs).
 GrimeValues grime_of(const Material& m);
 
 // How an entity takes part in physics (giant/sim): fixed collides and
 // never moves (the ground's rocks, a standing house: the default), dynamic
 // falls and is pushed (a crate, debris), none does not collide (decor).
-// Decals and meshes never collide yet.
+// Decals never collide.
 enum class BodyKind { fixed, dynamic, none };
 const char* to_string(BodyKind body);
 std::optional<BodyKind> body_from_string(std::string_view name);
+
+// The shape a mesh entity collides with. automatic: exact for what stands still (its triangles: ways in
+// stay open), hulls for what falls, swings or is driven (triangles do not move); leaves, grass and hair
+// do not collide. exact: that, leaves and all. hulls: up to eight rounded shapes that follow it. hull:
+// one, drawn tight round it. box: its box.
+enum class Collision : u8 { automatic, exact, hulls, hull, box };
+const char* to_string(Collision collision);
+std::optional<Collision> collision_from_string(std::string_view name);
 
 // Heaviest a dynamic body may be (kilograms): a city block's worth.
 constexpr float k_max_body_mass = 1.0e9f;
@@ -715,6 +764,7 @@ struct Entity {
     bool visible = true;
     BodyKind body = BodyKind::fixed;
     float mass = 0.0f; // kilograms, when dynamic; 0: from its size (as water)
+    Collision collision = Collision::automatic; // when shape is `mesh` (kept otherwise)
     EntityAnimation animation; // when shape is `mesh` and the file is skinned (kept otherwise)
     EntityCharacter character; // likewise
     // Not 0: it stands for this person (people.h) while the person is near:
@@ -1715,6 +1765,7 @@ struct Routes {
 
 constexpr usize k_max_waters = 256;
 constexpr usize k_max_water_points = 4096;
+constexpr float k_most_water_bed = 50.0f; // Water::bed_depth at most (metres)
 
 struct Water {
     std::string name; // unique in the scene
@@ -1729,6 +1780,7 @@ struct Water {
     float waves = 1.0f;               // 0 still to 4: how high the wind raises its waves
     bool visible = true;              // hidden: not there (not drawn, nothing floats)
     bool from_recipe = false;         // made by the ground recipe's rivers (made again when it changes)
+    float bed_depth = 0.0f;           // lake and river: how deep (metres) the editor keeps its bed dug, and its banks; 0: its ground is its author's
     bool operator==(const Water&) const = default;
 };
 
@@ -1774,6 +1826,15 @@ public:
     void restore_many(std::vector<Removed> removed);
 
     const Entity* find(EntityId id) const;
+    // Guests: something made elsewhere (a prop a road's rule stands) that is here as an entity is for as long as
+    // whoever put it wants: told of in take_changes, solid and breakable, but in no list, not found by `find` (so no
+    // command takes it for an entity it may change or save), not saved, copied or modified. Its id is one of theirs
+    // (is_guest); put again, it is changed.
+    void put_guest(Entity guest);
+    bool remove_guest(EntityId id);
+    const std::unordered_map<EntityId, Entity>& guests() const { return m_guests; }
+    // An entity, or a guest here now: for what acts on whatever stands there (physics, marks, fire).
+    const Entity* find_here(EntityId id) const;
     // The entity, to change: marks it changed (see take_changes), so call
     // it only to change it.
     Entity* modify(EntityId id);
@@ -1915,6 +1976,14 @@ public:
     bool cut_as(const KeptKit& kept) const;
     // Counts every set_damage and set_game_damage (a follower looks over the damage only when it moved).
     u64 damage_edits() const { return m_damage_edits; }
+    // The guests damage is kept of, by the cell it is kept in (one of each layer), there now or not.
+    template <typename F> void each_kept_guest(F&& f) const {
+        for (const auto* index : {&m_kept_kits, &m_game_kits}) {
+            for (const auto& [id, cell] : *index) {
+                if (is_guest(id)) f(cell, id);
+            }
+        }
+    }
 
     // The game's damage (a game save's, loaded), by cell: shown over the
     // kept damage (a cell the game holds is the game's, whole), never saved
@@ -1953,6 +2022,7 @@ private:
     u64 m_character_animations_stamp = 0;
     std::vector<Entity> m_entities;
     std::unordered_map<EntityId, usize> m_index; // id -> place in m_entities
+    std::unordered_map<EntityId, Entity> m_guests;
     EntityId m_next_id = 1;
     Damage m_damage;
     std::unordered_multimap<EntityId, CellCoord> m_kept_kits; // the cells whose damage holds each kit's records

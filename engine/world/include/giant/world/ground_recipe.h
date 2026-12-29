@@ -55,7 +55,7 @@ enum class PathSurface : u8 { plain, trail, road };
 const char* path_surface_name(PathSurface surface);
 std::optional<PathSurface> path_surface_of(std::string_view name);
 
-constexpr usize k_max_recipe_steps = 64;
+constexpr usize k_max_recipe_steps = 512; // (a county's roads and trails, each a step)
 constexpr usize k_max_recipe_outline = 256;       // points
 constexpr float k_max_recipe_falloff = 4096.0f;   // metres
 constexpr float k_max_recipe_wavelength = 65536.0f; // metres
@@ -69,6 +69,7 @@ constexpr double k_max_recipe_erode_side = 512.0; // metres: the most an erode s
 constexpr float k_max_path_edge = 16.0f;  // metres a trail's or road's paint fades over past its side
 constexpr float k_max_path_dip = 2.0f;    // metres a trail sinks in its middle
 constexpr float k_min_road_tiling = 0.1f, k_max_road_tiling = 1000.0f; // metres
+constexpr float k_max_road_puddles = 2.0f;
 constexpr float k_max_surfaced_path_width = 64.0f; // metres: a trail's or road's widest (a plain path: k_max_recipe_path_width)
 
 // A point of a river's or path's spline, and its width there (metres, across).
@@ -251,6 +252,11 @@ struct RecipeStep {
     // with a ragged outline; RoadMeshes marks the edge, the renderer blends). Not where its edge
     // lies on another road: roads join without a verge between them.
     float road_soft_edge = 1.0f;
+    // How the weather lies on a road (a look: RoadMeshes and the renderer): how much water gathers
+    // in its wheel tracks and along its sides (0: no more than on any ground, to k_max_road_puddles)
+    // and how packed the snow is where wheels run (0: untouched, 1).
+    float road_puddles = 1.0f;
+    float road_snow_tracks = 1.0f;
     // How worn a trail or road looks, 0 (new) to 1 (RoadWear: a road's cracks, patches and
     // potholes, a trail's ruts and mud holes, scattered along it, the same each time).
     float wear = 0.0f;
@@ -390,6 +396,10 @@ struct RecipePrepared {
 // the drops' work); with `only`, just the steps it marks (the others are left empty, and leave the
 // ground alone).
 RecipePrepared prepare_recipe(const GroundRecipe& recipe, RecipeMaps maps, std::span<const u8> only = {});
+// One step's channel (steps[i]), from the steps before it that reach it, `before`, in order, and their
+// channels (null for one that has none): what prepare_recipe makes of each.
+RecipeChannel recipe_channel(const GroundRecipe& recipe, RecipeMaps maps, usize i, std::span<const usize> before,
+                             std::span<const RecipeChannel* const> channels);
 // The spline a river or path follows (centripetal Catmull-Rom through its points), about a metre
 // apart: where, metres along it, and its width there.
 struct RecipePathSample {

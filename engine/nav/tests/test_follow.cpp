@@ -492,3 +492,49 @@ GIANT_TEST("follow: ground that drops away is known from a kerb or a wall; place
         GIANT_CHECK(arrived && furthest < 20.0);
     }
 }
+
+GIANT_TEST("follow: the corner in a doorway is not cut into its jamb") {
+    // A wall along x with a door one sample wide at x 20 to 20.5, and the way on inside turning hard aside.
+    world::Terrain t;
+    for (int cz = -1; cz <= 1; ++cz) {
+        for (int cx = -1; cx <= 1; ++cx) t.set({cx, cz}, world::Terrain::Heights(usize{t.samples()} * t.samples(), 0.0f));
+    }
+    const auto wall = [](double x0, double x1) {
+        Obstacle o;
+        o.center = {(x0 + x1) * 0.5, 1.5, 20.25};
+        o.half = {static_cast<float>((x1 - x0) * 0.5), 1.5f, 0.1f};
+        return o;
+    };
+    const Obstacle walls[] = {wall(0.0, 19.75), wall(20.75, 40.0)};
+    NavMap map;
+    map.set_tile(build_tile({0, 0}, t, walls, map.settings()));
+    GIANT_CHECK(walled(map, {20.25, 0.0, 19.0}, {17.0, 0.0, 21.5}) && !walled(map, {20.25, 0.0, 19.0}, {20.25, 0.0, 21.5}));
+    GIANT_CHECK(!walled(map, {20.25, 0.0, 19.0}, {-20.0, 0.0, 19.0})); // (off to a tile not built)
+    PathFollower caught; // (beside its first corner, sent up to that)
+    caught.set_path({{5.0, 0.0, 5.0}, {5.0, 0.0, 9.0}}, true);
+    GIANT_CHECK(caught.corner() == 0 && caught.steer({4.7, 0.0, 5.0}, {}, {}).velocity.x > 1.0f);
+    GIANT_CHECK(caught.steer({4.9, 0.0, 5.0}, {}, {}).velocity.z > 1.0f && caught.corner() == 1);
+    const MapGround ground(map);
+    for (const double aside : {-6.0, -2.0, 2.0, 6.0}) {
+        for (const float corner : {0.6f, 1.2f}) {
+            PathFollower f;
+            FollowSettings settings;
+            settings.corner = corner;
+            DVec3 at{20.25 + aside * 0.4, 0.0, 16.25};
+            PathSearch s(map, at, {20.25 + aside, 0.0, 21.25});
+            while (s.state() == SearchState::searching) s.advance(4096);
+            GIANT_CHECK(s.state() == SearchState::found);
+            f.set_path(s.path());
+            bool arrived = false;
+            double nearest = 1.0;
+            for (int k = 0; k < 1200 && !arrived; ++k) {
+                const Steering x = f.steer(at, {}, settings, &ground);
+                arrived = x.arrived;
+                at = at + DVec3{x.velocity.x, 0.0, x.velocity.z} * (1.0 / 60.0);
+                const double off = std::max(std::fabs(at.z - 20.25) - 0.1, 0.0);
+                nearest = std::min(nearest, std::hypot(off, std::max(0.5 - std::fabs(at.x - 20.25), 0.0)));
+            }
+            GIANT_CHECK(arrived && nearest > 0.15);
+        }
+    }
+}

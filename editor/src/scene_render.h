@@ -223,7 +223,7 @@ struct SceneFrame {
     render::MeshId wire_mesh = render::k_no_mesh;
     std::vector<const RoadProp*> prop_scratch;
     std::vector<const RoadPropWire*> wire_scratch;
-    std::vector<std::array<u32, 4>> material_textures; // per material
+    std::vector<TextureLibrary::MaterialRefs> material_textures; // per material
     // Each material's own two_sided and alpha_cutoff (materials[i] has them
     // only while the material is used: each kind is a raster pass).
     struct MaterialKind {
@@ -238,7 +238,7 @@ struct SceneFrame {
     std::vector<MaterialKind> material_kind;
     u64 textures_version = ~u64{0};
     // Each material's maps' refs, by address, within one scene_frame call.
-    std::unordered_map<const world::MaterialMaps*, std::array<u32, 4>> maps_seen;
+    std::unordered_map<const world::MaterialMaps*, TextureLibrary::MaterialRefs> maps_seen;
     // Each skin's detail, displacement and transmission maps' refs, by address, the same way.
     std::unordered_map<const world::SkinLook*, std::array<u32, 3>> skin_seen;
     // Each hair card look's maps' refs (flow, root, ID), by address, the same way.
@@ -248,6 +248,17 @@ struct SceneFrame {
     bool skin_refused = false;
     bool eye_refused = false; // (the same, for eyes)
     bool hair_cards_refused = false; // (and for hair cards)
+
+    // Lamps lit only at night (world::Lamp::at_night): marked k_night_lamp in `lights`, and the
+    // materials of what carries them, with the glow they were given (lit_at_night).
+    static constexpr u32 k_night_lamp = 1;
+    struct NightGlow {
+        u32 material = 0;
+        Vec3 emissive{};
+    };
+    std::vector<NightGlow> night_glows;
+    std::vector<render::LocalLight> lit_lights; // (lit_at_night's, when there are any such lamps)
+    bool carries_night_lamp = false; // (while what carries one is emitted)
 
     struct MaterialKey {
         // The values, the texture refs, 1 for the ground's terrain material,
@@ -261,8 +272,9 @@ struct SceneFrame {
         // white's and iris's brightness, the shade's reach and the upper lid's shade
         // and the limbal ring's reach and a painted iris's soft edge (k_eye_more_word);
         // then skin's transmission map's ref (k_skin_through_word); then its grime's
-        // (world::Grime, k_grime_word on).
-        u32 bits[84 + k_hair_key_more_words];
+        // (world::Grime, k_grime_word on); then its glow and light-through maps' refs, whether it
+        // has a through_color, and that colour (k_glow_word on); then a road's section (k_road_word on).
+        u32 bits[98 + k_hair_key_more_words];
         bool operator==(const MaterialKey&) const = default;
     };
     struct MaterialHash {
@@ -304,6 +316,8 @@ struct SceneFrame {
         bool fallen_dirty = false;
         u32 fallen_first = 0;
         u32 fallen_decals = 0;          // its decals before the fallen trees'
+        u32 fallen_end = 0;             // past its last fallen tree's instance: broken roadside props come after
+        u32 fallen_decals_end = 0;
         // The points drawn there, in order: the fallen, then the notched (k_notched_point set).
         std::vector<u32> fallen_points;
         // Its entities by id, as last built, and those only moved since
@@ -346,6 +360,13 @@ struct SceneFrame {
     std::vector<render::MeshId> figure_rest; // scratch: a figure's meshes after its first
     std::vector<u32> figure_materials_before, figure_materials; // scratch: the materials a chunk drew with, and draws with
     std::unordered_map<world::EntityId, world::CellCoord> where; // entity -> its cell
+    // Roadside props broken (guests of the scene, drawn as entities; `where` has them too).
+    struct BrokenProp {
+        world::CellCoord cell{};
+        bool down = false;                   // its top is off, its wires with it
+        std::vector<world::CellCoord> wired; // then: the cells its wires are drawn with
+    };
+    std::unordered_map<world::EntityId, BrokenProp> props_broken;
     std::vector<world::CellCoord> order;                          // cells by z, then x (decals go so)
     // Holes in `instances` no cell has (first -> size), joined, to find
     // room in; and the same holes as sent to the renderer, as cells of
@@ -460,6 +481,14 @@ world::Transform place(const world::Transform& parent, const world::Transform& c
 
 render::Lighting scene_lighting(const world::Lighting& lighting, std::optional<float> daylight = std::nullopt);
 
+// How dark it is out, in degrees the sun lies under where lamps come on (negative: day). They come on
+// with the sun a little over the horizon, sooner under a sky full of cloud (0 to 1).
+float darkness_out(float sun_elevation_degrees, float cloud_cover);
+// The frame's lights with the lamps lit only at night (world::Lamp::at_night) by that: left out by
+// day, coming up together at dusk, and the glow of what carries them with them. Called
+// once a frame, after scene_frame; good until the next call of either.
+std::span<const render::LocalLight> lit_at_night(SceneFrame& frame, float darkness);
+
 // Keeps the renderer's painted terrain tiles (Renderer::set_terrain_paint)
 // the terrain's, with the ground recipe's trails and roads painted over
 // them (world/roads.h: drawn, never stored in the terrain). Once a frame:
@@ -563,5 +592,11 @@ private:
     bool m_crushes = false; // the crush was sent, last update
     usize m_sent = 0;
 };
+
+// Broken glass's cut faces (a cut piece's part named "Inside ...", MeshLibrary's cut) show the pale green,
+// ground edge a pane has seen end on: clear as its faces, a shard lying on the ground could hardly be
+// seen. False, `edge` untouched: not glass, or not a cut face. (A box's shards are of one look all
+// round, with no such part: theirs waits for the cut to give them one.)
+bool glass_cut_edge(const world::Material& look, std::string_view part, world::Material& edge);
 
 } // namespace giant::editor

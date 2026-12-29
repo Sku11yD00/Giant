@@ -15,7 +15,6 @@
 #include "giant/world/scene.h"
 
 #include <algorithm>
-#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <optional>
@@ -313,7 +312,7 @@ GIANT_TEST("sound emitters and reverb zones: 1024 emitters and 256 zones heard a
         z.yaw_degrees = static_cast<float>(k % 90);
         f.state.scene.reverb_zones.push_back(std::move(z));
     }
-    const auto start = std::chrono::steady_clock::now();
+    const giant::test::Work start;
     const int frames = 300;
     u64 casts = f.audio.emitter_casts();
     usize most_heard = 0;
@@ -324,7 +323,7 @@ GIANT_TEST("sound emitters and reverb zones: 1024 emitters and 256 zones heard a
         GIANT_CHECK(f.audio.emitter_casts() - casts <= AudioState::k_emitter_casts);
         casts = f.audio.emitter_casts();
     }
-    const double us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count() / frames;
+    const double us = start.us() / frames;
     std::printf("    1024 emitters, 256 zones, 40 walls: %.1f us a frame (heard at most %zu)\n", us, most_heard);
     GIANT_CHECK(most_heard == AudioState::k_emitter_slots);
     GIANT_CHECK(us < 3000.0); // (debug and sanitizers: a release build is far under)

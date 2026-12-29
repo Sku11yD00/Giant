@@ -2,8 +2,10 @@
 // the AI (over MCP) build and light a scene. Every scene change is undoable;
 // the camera is view state and is not.
 #include "editor_commands.h"
+#include "grime_card.h"
 #include "material_maps.h"
 #include "mesh_library.h"
+#include "scatter_by_kind.h"
 #include "texture_library.h"
 #include "physics_state.h"
 #include "play_state.h"
@@ -146,6 +148,7 @@ Json part_look_json(const world::Material& m) {
               {"refraction", m.refraction},
               {"alpha_cutoff", m.alpha_cutoff},
               {"canopy", m.canopy}};
+    if (m.through_color) j["through_color"] = vec3_json(*m.through_color);
     if (!m.maps.empty() || m.maps.normal_green_down) j["maps"] = maps_json(m.maps);
     if (m.skin) j["skin"] = skin_json(*m.skin);
     if (m.eye) j["eye"] = eye_json(*m.eye);
@@ -177,6 +180,8 @@ Json entity_json(const Entity& e) {
             {"canopy", e.material.canopy},
             {"visible", e.visible},
             {"body", world::to_string(e.body)}};
+    if (e.shape == world::Shape::mesh || e.collision != world::Collision::automatic) j["collision"] = world::to_string(e.collision);
+    if (e.material.through_color) j["through_color"] = vec3_json(*e.material.through_color);
     j["grime"] = grime_json(e.material.grime);
     if (e.mass != 0.0f) {
         j["mass"] = e.mass; // kept for a dynamic body (a fixed one keeps it for when it is made dynamic)
@@ -258,7 +263,8 @@ Json entity_json(const Entity& e) {
                      {"width", l.width},
                      {"height", l.height},
                      {"shadows", l.shadows},
-                     {"shadow_near", l.shadow_near}};
+                     {"shadow_near", l.shadow_near},
+                     {"at_night", l.at_night}};
     }
     if (!(e.mirror == world::Mirror{})) {
         const world::Mirror& m = e.mirror; // kept while off
@@ -389,7 +395,26 @@ Json tie_schema(const char* which) {
 
 // Every field an entity has; all optional (defaults on create, unchanged
 // on set).
-Json entity_properties() {
+// A material's "through_color" (world::Material::through_color): a colour, or null for its base colour's.
+Json through_color_schema(const char* description) {
+    return {{"type", {"array", "null"}},
+            {"items", {{"type", "number"}, {"minimum", 0}, {"maximum", 4}}},
+            {"minItems", 3},
+            {"maxItems", 3},
+            {"description", description}};
+}
+
+constexpr const char* k_through_color_about =
+    "Linear RGB colour of the sun's light through it (translucency's), in its base colour's place, times "
+    "maps.through: a leaf's is yellower than its face. 0 to 4. Imported from a file's "
+    "KHR_materials_diffuse_transmission (Unreal's subsurface colour). null: its base colour (the default).";
+
+std::optional<Vec3> through_color_from(const Json& v) {
+    if (v.is_null()) return std::nullopt;
+    return vec3_from(v);
+}
+
+Json entity_properties_listed() {
     return {
         {"name", {{"type", "string"}, {"maxLength", 128}}},
         {"shape",
@@ -527,6 +552,9 @@ Json entity_properties() {
                          {"description", "It casts shadows (the nearest lamps in view that cast do: 128, or about "
                                          "100 where all are points; a point or rect lamp costs six times a spot). "
                                          "Default on; off, nothing in its room shades it."}}},
+            {"at_night", {{"type", "boolean"},
+                          {"description", "Lit only while it is dark out: on at dusk (sooner under a dark sky), off at "
+                                          "dawn, by the scene's clock or its sun. Default false."}}},
             {"shadow_near", number(0.01, 10, "Metres from the light within which nothing casts (so its own "
                                              "lantern glass or shade does not darken everything). The cube or "
                                              "sphere carrying it, and any lantern up to about 1 m across "
@@ -750,11 +778,26 @@ Json entity_properties() {
          {{"enum", {"fixed", "dynamic", "none"}},
           {"description", "Physics: fixed collides and never moves (the default), dynamic falls and is "
                           "pushed while simulating (a crate, a boulder), none does not collide. Cubes, "
-                          "spheres, planes and kits collide; meshes and decals do not yet. A kit stays "
+                          "spheres, planes, meshes (see `collision`) and kits collide; decals do not. A kit stays "
                           "fixed."}}},
+        {"collision",
+         {{"enum", {"automatic", "exact", "hulls", "hull", "box"}},
+          {"description", "What a mesh collides with. automatic (the default): exact while it stands still, hulls "
+                          "where it falls, swings or is moved by a cutscene; its leaves, grass and hair do not collide, nor "
+                          "does a skinned mesh. exact: its triangles, leaves and all, so doorways and tunnels are open (what "
+                          "moves takes hulls still). hulls: up to eight rounded shapes that follow it. hull: one drawn tight "
+                          "round it. box: its box. body none: nothing."}}},
         {"mass", number(0, world::k_max_body_mass,
                         "Kilograms, for a dynamic body. Default 0: from its size, as water.")},
     };
+}
+
+Json entity_properties() {
+    // (Added after: a longer nested list costs MSVC much more to read.)
+    Json j = entity_properties_listed();
+    j["through_color"] = through_color_schema(k_through_color_about);
+    j["parts"]["additionalProperties"]["properties"]["through_color"] = through_color_schema("As the entity's.");
+    return j;
 }
 
 // The `character` argument: its own shapes and jiggle. Returns what is wrong (and may have
@@ -853,6 +896,7 @@ std::string apply_parts(const Json& parts, Entity& e, EditorState& state) {
         if (given.contains("two_sided")) look.two_sided = given["two_sided"].get<bool>();
         if (given.contains("casts_shadow")) look.casts_shadow = given["casts_shadow"].get<bool>();
         if (given.contains("translucency")) look.translucency = given["translucency"].get<float>();
+        if (given.contains("through_color")) look.through_color = through_color_from(given["through_color"]);
         if (given.contains("glass")) look.glass = given["glass"].get<bool>();
         if (given.contains("refraction")) look.refraction = given["refraction"].get<float>();
         if (given.contains("alpha_cutoff")) look.alpha_cutoff = given["alpha_cutoff"].get<float>();
@@ -1038,6 +1082,7 @@ std::string apply_fields(const Json& args, Entity& e, EditorState& state) {
         e.lamp.height = l.value("height", e.lamp.height);
         e.lamp.shadows = l.value("shadows", e.lamp.shadows);
         e.lamp.shadow_near = l.value("shadow_near", e.lamp.shadow_near);
+        e.lamp.at_night = l.value("at_night", e.lamp.at_night);
     }
     if (args.contains("mirror")) {
         const Json& m = args["mirror"];
@@ -1113,6 +1158,7 @@ std::string apply_fields(const Json& args, Entity& e, EditorState& state) {
     if (args.contains("two_sided")) e.material.two_sided = args["two_sided"].get<bool>();
     if (args.contains("casts_shadow")) e.material.casts_shadow = args["casts_shadow"].get<bool>();
     if (args.contains("translucency")) e.material.translucency = args["translucency"].get<float>();
+    if (args.contains("through_color")) e.material.through_color = through_color_from(args["through_color"]);
     if (args.contains("glass")) e.material.glass = args["glass"].get<bool>();
     if (args.contains("refraction")) e.material.refraction = args["refraction"].get<float>();
     if (args.contains("alpha_cutoff")) e.material.alpha_cutoff = args["alpha_cutoff"].get<float>();
@@ -1127,6 +1173,9 @@ std::string apply_fields(const Json& args, Entity& e, EditorState& state) {
         e.body = world::body_from_string(args["body"].get<std::string>()).value_or(e.body);
     }
     if (args.contains("mass")) e.mass = args["mass"].get<float>();
+    if (args.contains("collision")) {
+        e.collision = world::collision_from_string(args["collision"].get<std::string>()).value_or(e.collision);
+    }
     if (e.shape == world::Shape::kit && (args.contains("shape") || args.contains("kit"))) {
         if (e.kit.empty()) {
             return "shape kit needs a kit: give kit, e.g. \"house\" (list_kits shows them)";
@@ -2411,7 +2460,7 @@ void request_scene_textures(EditorState& state) {
             uvs = found != nullptr && found->has_uvs;
         }
         if (!uvs) return;
-        if (!m.maps.empty()) state.textures->request(m.maps, m.eye || !m.skin ? nullptr : &*m.skin);
+        if (!m.maps.empty()) state.textures->request(m.maps, m.eye || !m.skin ? nullptr : &*m.skin, m.through_color.has_value());
         if (detail) ask_skin(*m.skin);
         if (hair) state.textures->request(*m.hair_cards, m.maps);
     };
@@ -2430,7 +2479,7 @@ void request_scene_textures(EditorState& state) {
             }
             if (look == nullptr) continue;
             if (found->parts[p].hidden && look == &*found->parts[p].material) continue; // not drawn
-            if (!look->maps.empty()) state.textures->request(look->maps, look->eye || !look->skin ? nullptr : &*look->skin);
+            if (!look->maps.empty()) state.textures->request(look->maps, look->eye || !look->skin ? nullptr : &*look->skin, look->through_color.has_value());
             if (skin_maps(*look)) ask_skin(*look->skin);
             if (hair_maps(*look)) state.textures->request(*look->hair_cards, look->maps);
         }
@@ -3161,6 +3210,8 @@ std::string land(EditorState& state, Placing& p) {
         if (m == nullptr) return path + ": not loaded";
         tree |= m->chop != nullptr;
     }
+    std::vector<const MeshLibrary::Mesh*> meshes;
+    for (const std::string& path : p.paths) meshes.push_back(state.meshes->find(path));
     Json fields{{"name", file_stem(p.file) + " " + std::to_string(state.scene.next_id())}};
     if (p.args.contains("position")) fields["position"] = p.args["position"];
     std::shared_ptr<KitChange> made;
@@ -3190,6 +3241,40 @@ std::string land(EditorState& state, Placing& p) {
         fields["shape"] = "mesh";
         fields["mesh"] = p.file;
     }
+    if (p.scatter) {
+        ScatterAdded added;
+        added.item.shape = made || fields.contains("kit") ? world::Shape::kit : world::Shape::mesh;
+        if (added.item.shape == world::Shape::kit) {
+            added.item.kit = fields["kit"];
+        } else {
+            added.item.mesh = p.file;
+            take_file_look(*meshes[0], added.item.material, Json::object(), true);
+        }
+        if (p.args.contains("layer")) {
+            added.layer = p.args["layer"];
+            scatter_by_kind(meshes, added.item, nullptr);
+        } else {
+            world::ScatterLayer layer;
+            const auto taken = [&state](const std::string& name) {
+                return std::any_of(state.scene.scatter.begin(), state.scene.scatter.end(),
+                                   [&](const world::ScatterLayer& l) { return l.name == name; });
+            };
+            const std::string stem = file_stem(p.file);
+            layer.name = stem;
+            for (u32 n = 2; taken(layer.name); ++n) layer.name = stem + " " + std::to_string(n);
+            added.layer = layer.name;
+            scatter_by_kind(meshes, added.item, &layer);
+            added.made = std::move(layer);
+        }
+        if (std::string error = added.apply(state.scene, true); !error.empty()) {
+            if (made) made->apply(state.scene, false);
+            return error;
+        }
+        p.strewn = std::move(added);
+        p.kit = std::move(made);
+        p.landed = true;
+        return {};
+    }
     Entity e;
     std::string error = new_entity(fields, state, e);
     EntityId id = 0;
@@ -3206,6 +3291,94 @@ std::string land(EditorState& state, Placing& p) {
     p.kit = std::move(made);
     p.landed = true;
     return {};
+}
+
+// Whether anything of the scene places kit `name`.
+bool kit_placed(const world::Scene& scene, const std::string& name) {
+    const auto places = [&](const auto& thing) { return thing.shape == world::Shape::kit && thing.kit == name; };
+    if (placements(scene, name) > 0) return true;
+    for (const world::ScatterLayer& l : scene.scatter) {
+        if (std::any_of(l.items.begin(), l.items.end(), places)) return true;
+    }
+    return std::any_of(scene.prefabs.begin(), scene.prefabs.end(),
+                       [&](const world::Prefab& p) { return std::any_of(p.parts.begin(), p.parts.end(), places); });
+}
+
+// place_asset, and scatter_asset (`scatter`): a file read (in the background when it is not there yet) and put in
+// the world, or in a scatter layer.
+CommandResult place_file(const Json& args, bool scatter, EditorState& state, CommandContext& context) {
+    if (state.meshes == nullptr) return CommandResult::failure("meshes cannot be imported in this editor");
+    auto placing = std::make_shared<Placing>();
+    Placing& p = *placing;
+    p.args = args;
+    p.scatter = scatter;
+    p.file = MeshLibrary::normalize(args["path"].get<std::string>());
+    p.scene = state.scene_generation;
+    const bool assembly = MeshLibrary::is_assembly_file(p.file);
+    if (std::error_code none; !p.file.starts_with('@') && !std::filesystem::exists(path_from_utf8(p.file), none)) {
+        return CommandResult::failure(p.file + ": no such file");
+    }
+    // (An .assembly is read to know its materials: not on this thread, unless asked to wait.)
+    const bool wait = args.value("wait", false);
+    bool now = wait || (!assembly && state.meshes->find(p.file) != nullptr);
+    if (!now || wait) {
+        if (state.play != nullptr && state.play->playing()) {
+            return CommandResult::failure("playing: a file is imported while editing (play off first)");
+        }
+    }
+    if (now) {
+        p.paths = MeshLibrary::whole_file_paths(p.file, p.failed);
+        for (const std::string& path : p.paths) {
+            if (const MeshLibrary::Loaded m = state.meshes->load(path); m.mesh == nullptr) return CommandResult::failure(m.error);
+        }
+        if (p.failed.empty()) p.failed = land(state, p);
+        if (!p.failed.empty()) return CommandResult::failure(p.failed);
+    } else {
+        if (state.placing.size() >= k_max_placing) {
+            return CommandResult::failure("already " + std::to_string(k_max_placing) + " things wait for their files");
+        }
+        begin_reading(p);
+        state.placing.push_back(placing);
+        if (!scatter) state.selected = 0; // (what lands is picked, unless something else was meanwhile)
+    }
+    // One step, whether it stands there yet or not: undone before it does, it never comes.
+    context.record(scene_change(
+        state,
+        [&state, placing] {
+            std::erase(state.placing, placing);
+            if (!placing->landed) return;
+            if (placing->strewn) {
+                placing->strewn->apply(state.scene, false);
+            } else {
+                state.scene.remove(placing->entity.id);
+                if (state.selected == placing->entity.id) state.selected = 0;
+            }
+            // (Another of the same file, read at the same time, may stand of its kit.)
+            if (placing->kit && !kit_placed(state.scene, placing->kit->name)) placing->kit->apply(state.scene, false);
+        },
+        [&state, placing] {
+            if (placing->landed) {
+                if (placing->kit) placing->kit->apply(state.scene, true);
+                if (placing->strewn) {
+                    placing->strewn->apply(state.scene, true);
+                    return;
+                }
+                if (state.scene.find(placing->entity.id) == nullptr) state.scene.add(placing->entity);
+            } else {
+                placing->failed.clear();
+                placing->next = 0;
+                if (placing->paths.empty()) begin_reading(*placing);
+                state.placing.push_back(placing);
+            }
+        }));
+    if (!p.landed) return CommandResult::success({{"loading", true}, {"path", p.file}});
+    if (p.strewn) {
+        return CommandResult::success({{"layer", p.strewn->layer},
+                                       {"new_layer", p.strewn->made.has_value()},
+                                       {"shape", world::to_string(p.strewn->item.shape)},
+                                       {"tree", p.strewn->item.tree.has_value()}});
+    }
+    return CommandResult::success(entity_json(p.entity));
 }
 
 } // namespace
@@ -3243,12 +3416,13 @@ void place_loaded(ai::CommandRegistry& registry, EditorState& state) {
         }
         if (p.failed.empty()) p.failed = land(state, p);
         if (!p.failed.empty()) {
-            log_warning("editor", "place_asset: " + p.failed);
+            if (p.scatter) state.strew_failed = p.failed;
+            log_warning("editor", (p.scatter ? "scatter_asset: " : "place_asset: ") + p.failed);
             continue;
         }
         ++landed;
         // (Never out of the hand of a drag, which moves what is selected.)
-        if (state.selected == 0 && !state.placed_pick) state.selected = p.entity.id;
+        if (state.selected == 0 && !state.placed_pick && !p.scatter) state.selected = p.entity.id;
     }
     state.placing = std::move(waiting);
     for (const auto& [path, answer] : answers) {
@@ -3275,6 +3449,7 @@ ai::Change scene_change(EditorState& state, std::function<void()> undo,
 }
 
 void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) {
+    add_grime_card(state);
     const Json properties = entity_properties();
     Json create_properties = properties;
     create_properties["stand"] = {{"type", "boolean"},
@@ -3330,63 +3505,40 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"stand", {{"type", "boolean"}}},
                 {"wait", {{"type", "boolean"}}}}}},
          false,
+         [&state](const Json& args, CommandContext& context) { return place_file(args, false, state, context); }});
+
+    add(registry,
+        {"scatter_asset",
+         "Strews a file over the ground: a model (.glb, .gltf, .fbx) or a tree or plant made of parts (.assembly) becomes "
+         "an item of scatter layer `layer`, or a new layer named after the file when none is given. How it is placed is "
+         "worked out from the file: its spacing by its width, a tree with a trunk an axe can cut falls when struck, "
+         "leaves move in the wind, small things stop being drawn far off. set_scatter_item and set_scatter_layer change "
+         "any of it. A file not read yet is read in the background (`loading`: true) and strewn once it is there; wait "
+         "true reads it now. Undoable, one step.",
+         Json{{"type", "object"},
+              {"additionalProperties", false},
+              {"required", {"path"}},
+              {"properties",
+               {{"path", {{"type", "string"}, {"minLength", 1}, {"maxLength", 1023}}},
+                {"layer", {{"type", "string"}, {"minLength", 1}, {"maxLength", world::k_max_name_bytes}}},
+                {"wait", {{"type", "boolean"}}}}}},
+         false,
          [&state](const Json& args, CommandContext& context) {
-             if (state.meshes == nullptr) return CommandResult::failure("meshes cannot be imported in this editor");
-             auto placing = std::make_shared<Placing>();
-             Placing& p = *placing;
-             p.args = args;
-             p.file = MeshLibrary::normalize(args["path"].get<std::string>());
-             p.scene = state.scene_generation;
-             const bool assembly = MeshLibrary::is_assembly_file(p.file);
-             if (std::error_code none; !p.file.starts_with('@') && !std::filesystem::exists(path_from_utf8(p.file), none)) {
-                 return CommandResult::failure(p.file + ": no such file");
-             }
-             // (An .assembly is read to know its materials: not on this thread, unless asked to wait.)
-             const bool wait = args.value("wait", false);
-             bool now = wait || (!assembly && state.meshes->find(p.file) != nullptr);
-             if (!now || wait) {
-                 if (state.play != nullptr && state.play->playing()) {
-                     return CommandResult::failure("playing: a file is imported while editing (play off first)");
+             if (args.contains("layer")) {
+                 const std::string name = args["layer"].get<std::string>();
+                 const auto l = std::find_if(state.scene.scatter.begin(), state.scene.scatter.end(),
+                                             [&](const world::ScatterLayer& s) { return s.name == name; });
+                 if (l == state.scene.scatter.end()) return CommandResult::failure("no scatter layer named \"" + name + "\"");
+                 if (l->dense && MeshLibrary::is_assembly_file(MeshLibrary::normalize(args["path"].get<std::string>()))) {
+                     return CommandResult::failure("layer \"" + name + "\" is dense (grown by the GPU): it takes models, not a tree or "
+                                                   "plant made of parts. Give that a layer of its own");
+                 }
+                 if (l->items.size() >= world::k_max_scatter_items) {
+                     return CommandResult::failure("layer \"" + name + "\" has " + std::to_string(l->items.size()) + " items, the most one holds");
                  }
              }
-             if (now) {
-                 p.paths = MeshLibrary::whole_file_paths(p.file, p.failed);
-                 for (const std::string& path : p.paths) {
-                     if (const MeshLibrary::Loaded m = state.meshes->load(path); m.mesh == nullptr) return CommandResult::failure(m.error);
-                 }
-                 if (p.failed.empty()) p.failed = land(state, p);
-                 if (!p.failed.empty()) return CommandResult::failure(p.failed);
-             } else {
-                 if (state.placing.size() >= k_max_placing) {
-                     return CommandResult::failure("already " + std::to_string(k_max_placing) + " things wait for their files");
-                 }
-                 begin_reading(p);
-                 state.placing.push_back(placing);
-                 state.selected = 0; // (what lands is picked, unless something else was meanwhile)
-             }
-             // One step, whether it stands there yet or not: undone before it does, it never comes.
-             context.record(scene_change(
-                 state,
-                 [&state, placing] {
-                     std::erase(state.placing, placing);
-                     if (!placing->landed) return;
-                     state.scene.remove(placing->entity.id);
-                     if (state.selected == placing->entity.id) state.selected = 0;
-                     if (placing->kit) placing->kit->apply(state.scene, false);
-                 },
-                 [&state, placing] {
-                     if (placing->landed) {
-                         if (placing->kit) placing->kit->apply(state.scene, true);
-                         if (state.scene.find(placing->entity.id) == nullptr) state.scene.add(placing->entity);
-                     } else {
-                         placing->failed.clear();
-                         placing->next = 0;
-                         if (placing->paths.empty()) begin_reading(*placing);
-                         state.placing.push_back(placing);
-                     }
-                 }));
-             if (!p.landed) return CommandResult::success({{"loading", true}, {"path", p.file}});
-             return CommandResult::success(entity_json(p.entity));
+             state.strew_failed.clear();
+             return place_file(args, true, state, context);
          }});
 
     add(registry,
@@ -3545,7 +3697,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          true,
          [&state](const Json& args, CommandContext&) {
              const EntityId id = args["id"].get<EntityId>();
-             const Entity* e = state.scene.find(id);
+             const Entity* e = state.scene.find_here(id);
              if (e == nullptr) {
                  return CommandResult::failure("no entity with id " + std::to_string(id));
              }
@@ -4444,7 +4596,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"exposure_speed_down", number(0, 100, "Stops a second darkening. Default 1.5.")},
                 {"bloom", {{"type", "boolean"}}},
                 {"bloom_strength", number(0, 1, "Share of each pixel's light spread round. Default 0.04.")},
-                {"grime", {{"type", "boolean"}, {"description", "Materials' grime (copies' brightness, blotches, dirt from the ground) as each asks. Default true; false to compare or measure."}}},
+                {"grime", {{"type", "boolean"}, {"description", "Materials' grime (copies' brightness, blotches, dirt from the ground, the ground's creep) as each asks. Default true; false to compare or measure."}}},
                 {"night_vision", number(0, 1, "How much light too dim for colour (moon, stars) goes a cool grey, as eyes see in the dark. Default 1; 0 off.")},
                 {"tone_mapper", {{"enum", std::vector<std::string>(std::begin(render::k_tone_mapper_names),
                                                                   std::end(render::k_tone_mapper_names))}}},

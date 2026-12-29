@@ -1,5 +1,6 @@
 #include "path_draw_tool.h"
 
+#include "road_edit.h"
 #include "terrain_brush_tool.h"
 
 #include <cmath>
@@ -20,12 +21,12 @@ DrawnPath drawn_path_steps(const world::GroundRecipe& recipe, const PathDrawSett
         out.error = "a path takes at most " + std::to_string(world::k_max_recipe_path) + " points";
         return out;
     }
-    out.steps = ai::Json::parse(world::save_ground_recipe(recipe));
+    out.steps = kept_steps_json(recipe);
     const float width = std::clamp(draw.width, 0.5f, world::k_max_recipe_path_width);
     ai::Json points = ai::Json::array();
     for (const world::GroundPoint& p : draw.points) points.push_back({{"x", p.x}, {"z", p.z}, {"width", width}});
     ai::Json step = {{"kind", "path"},
-                     {"name", draw.surface == world::PathSurface::road ? "road" : "trail"},
+                     {"name", new_path_name(recipe, draw.surface)},
                      {"surface", world::path_surface_name(draw.surface)},
                      {"path", std::move(points)},
                      // Blended into the ground over about its width (a road a little more).
@@ -42,7 +43,8 @@ bool finish_path_draw(EditorState& state, ai::CommandRegistry& commands) {
         d.error = std::move(drawn.error);
         return false;
     }
-    const ai::CommandResult r = commands.execute("set_ground_recipe", {{"steps", std::move(drawn.steps)}});
+    const std::string name = drawn.steps.back()["name"].get<std::string>();
+    const ai::CommandResult r = state.ground_wait.run(state, commands, "set_ground_recipe", {{"steps", std::move(drawn.steps)}});
     if (!r.ok) {
         d.error = r.error;
         return false;
@@ -52,7 +54,7 @@ bool finish_path_draw(EditorState& state, ai::CommandRegistry& commands) {
     if (d.surface == world::PathSurface::road && d.roadside != "none") {
         // (Its own undo step: one undo takes the props off, the next the road.)
         const ai::CommandResult dressed =
-            commands.execute("dress_road", {{"step", state.scene.recipe.steps.size() - 1}, {"style", d.roadside}});
+            state.ground_wait.after(state, commands, "dress_road", {{"name", name}, {"style", d.roadside}});
         if (!dressed.ok) d.error = "the road is laid, its roadside is not: " + dressed.error;
     }
     return true;

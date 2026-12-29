@@ -135,6 +135,13 @@ GIANT_TEST("lamps: an entity's lamp is drawn where it is, offset with it, and go
     GIANT_CHECK(f.run("undo").ok && f.run("undo").ok);
     f.frame_step();
     GIANT_CHECK(f.frame.lights.empty() && f.run("get_entity", {{"id", post}}).value["lamp"]["on"] == false);
+    // Lit only at night: set, read back, marked in the frame, undone.
+    GIANT_CHECK(f.run("get_entity", {{"id", post}}).value["lamp"]["at_night"] == false);
+    GIANT_CHECK(f.run("set_entity", {{"id", post}, {"lamp", {{"on", true}, {"at_night", true}}}}).ok);
+    f.frame_step();
+    GIANT_CHECK(f.run("get_entity", {{"id", post}}).value["lamp"]["at_night"] == true && f.frame.lights.size() == 1 &&
+                f.frame.lights[0].mark == SceneFrame::k_night_lamp);
+    GIANT_CHECK(f.run("undo").ok && f.run("get_entity", {{"id", post}}).value["lamp"]["at_night"] == false);
     // Out of range values are refused.
     GIANT_CHECK(!f.run("set_entity", {{"id", post}, {"lamp", {{"range", 0.0}}}}).ok);
     GIANT_CHECK(!f.run("set_entity", {{"id", post}, {"lamp", {{"kind", "area"}}}}).ok);

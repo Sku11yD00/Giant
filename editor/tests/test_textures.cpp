@@ -54,15 +54,19 @@ std::string write_png(const std::filesystem::path& path, u32 width, u32 height, 
 }
 
 // Writes a mesh as a GLB (positions, normals, uvs if `uvs`, 32-bit indices).
-void write_glb(const std::filesystem::path& path, const geometry::TriangleMesh& mesh, bool uvs) {
+// `look`: glTF's "materials", "textures" and "images" keys (with their trailing comma) for a
+// material 0 the mesh is drawn with ("": none).
+void write_glb(const std::filesystem::path& path, const geometry::TriangleMesh& mesh, bool uvs,
+               const std::string& look = {}) {
     std::vector<u8> bin(mesh.vertices.size() * sizeof(geometry::Vertex) + mesh.indices.size() * 4);
     std::memcpy(bin.data(), mesh.vertices.data(), mesh.vertices.size() * sizeof(geometry::Vertex));
     std::memcpy(bin.data() + mesh.vertices.size() * sizeof(geometry::Vertex), mesh.indices.data(),
                 mesh.indices.size() * 4);
     const usize vbytes = mesh.vertices.size() * sizeof(geometry::Vertex);
-    std::string json = R"({"asset":{"version":"2.0"},"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],)"
+    std::string json = R"({"asset":{"version":"2.0"},"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],)" + look +
                        R"("meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1)" +
-                       std::string(uvs ? R"(,"TEXCOORD_0":3)" : "") + R"(},"indices":2}]}],)"
+                       std::string(uvs ? R"(,"TEXCOORD_0":3)" : "") + R"(},"indices":2)" +
+                       std::string(look.empty() ? "" : R"(,"material":0)") + R"(}]}],)"
                        R"("buffers":[{"byteLength":)" + std::to_string(bin.size()) + "}]," +
                        R"("bufferViews":[{"buffer":0,"byteLength":)" + std::to_string(vbytes) +
                        R"(,"byteStride":)" + std::to_string(sizeof(geometry::Vertex)) +
@@ -214,7 +218,7 @@ GIANT_TEST("textures: a ground layer's roughness and occlusion images cook into 
     GIANT_CHECK(packed && ground[2] != TextureLibrary::k_no_ref && ground[3] == TextureLibrary::k_no_ref &&
                 ground[0] == TextureLibrary::k_no_ref && ground[1] == TextureLibrary::k_no_ref);
     // An entity's texture from the same roughness image is another (metal beside it, not occlusion).
-    const std::array<TextureLibrary::Ref, 4> entity = textures.request(maps);
+    const TextureLibrary::MaterialRefs entity = textures.request(maps);
     GIANT_CHECK(entity[2] != TextureLibrary::k_no_ref && entity[2] != ground[2]);
     // Asked again, and by another spelling of the occlusion image: the same one.
     world::MaterialMaps again = maps;
@@ -752,6 +756,108 @@ GIANT_TEST("textures: a mesh's material draws its maps once they are ready; a fi
     scene.add(twin);
     scene_frame(scene, *renderer, meshes, frame);
     GIANT_CHECK(frame.materials.size() == 3);
+}
+
+GIANT_TEST("textures: a file's glow map and the colour of the light through it are kept, saved and drawn") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::null;
+    auto device = rhi::create_device(desc);
+    auto renderer = render::Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    const std::filesystem::path dir = fresh_dir("giant_texture_glow");
+    const std::string glow_png = write_png(dir / "glow.png", 32, 32, 255, 200, 0);
+    const std::string through_png = write_png(dir / "through.png", 32, 32, 220, 230, 60);
+    const std::string albedo = write_png(dir / "albedo.png", 32, 32, 60, 120, 30);
+    // A leaf as the Unreal exporter writes one (tools/unreal/export_meshes.py: half of Unreal's
+    // subsurface colour in KHR_materials_diffuse_transmission), glowing too (a firefly's).
+    const std::string look =
+        R"("materials":[{"name":"leaf","pbrMetallicRoughness":{"baseColorTexture":{"index":0}},)"
+        R"("emissiveFactor":[1,1,1],"emissiveTexture":{"index":1},"doubleSided":true,)"
+        R"("extras":{"giant_leaves":true,"giant_through":0.35},)"
+        R"("extensions":{"KHR_materials_diffuse_transmission":{"diffuseTransmissionFactor":0.5,)"
+        R"("diffuseTransmissionColorFactor":[1,0.8,0.4],"diffuseTransmissionColorTexture":{"index":2}}}}],)"
+        R"("textures":[{"source":0},{"source":1},{"source":2}],)"
+        R"("images":[{"uri":"albedo.png"},{"uri":"glow.png"},{"uri":"through.png"}],)";
+    const std::string glb = (dir / "leaf.glb").generic_string();
+    write_glb(glb, geometry::make_sphere(16, 8), true, look);
+    MeshLibrary meshes(renderer.get());
+    GIANT_CHECK(meshes.load(glb).mesh != nullptr);
+    const MeshLibrary::Mesh* file = meshes.find(glb);
+    GIANT_CHECK(file != nullptr && file->material);
+    if (file == nullptr || !file->material) return;
+    const world::Material& m = *file->material;
+    // The glow's factor stays with its map (it was dropped when the map was not drawn).
+    GIANT_CHECK(m.emissive.x == 1.0f && m.maps.emissive == glow_png);
+    GIANT_CHECK(m.through_color && std::abs(m.through_color->x - 1.0f) < 1e-6f &&
+                std::abs(m.through_color->y - 0.8f) < 1e-6f && std::abs(m.through_color->z - 0.4f) < 1e-6f);
+    // (Its colour says how much comes through: the exporter's plain amount beside it does not dim it.)
+    GIANT_CHECK(m.maps.through == through_png && m.translucency == 1.0f && m.canopy > 0.0f);
+    // Saved and read back with the scene.
+    world::Scene scene;
+    world::Entity leaf;
+    leaf.shape = world::Shape::mesh;
+    leaf.mesh = glb;
+    leaf.material = m;
+    const world::EntityId id = scene.add(leaf);
+    world::Scene back;
+    GIANT_CHECK(!world::load_scene(world::save_scene(scene), back));
+    const world::Entity* saved = back.find(id);
+    GIANT_CHECK(saved != nullptr && saved->material == m);
+    // Drawn: the glow and light-through maps go to the renderer with the colour.
+    TextureLibrary textures(renderer.get(), {});
+    SceneFrame frame;
+    frame.textures = &textures;
+    // The same look, its through colour taken off: its through map is not asked for (read only
+    // with a colour), and it is another material (tinted by its base colour).
+    world::Entity untinted = leaf;
+    untinted.material.through_color.reset();
+    untinted.transform.position = {3.0, 0.0, 0.0};
+    scene.add(untinted);
+    // And with another glow map: another material too.
+    world::Entity other = leaf;
+    other.material.maps.emissive = albedo;
+    other.transform.position = {6.0, 0.0, 0.0};
+    scene.add(other);
+    scene_frame(scene, *renderer, meshes, frame);
+    GIANT_CHECK(frame.materials.size() == 3);
+    // (Cooking still: each knows it has a glow map, so it gives off no light until it comes.)
+    for (const render::Material& r : frame.materials) {
+        GIANT_CHECK(r.emissive_mapped && r.emissive_texture == render::k_no_texture);
+    }
+    textures.finish();
+    scene_frame(scene, *renderer, meshes, frame);
+    usize tinted = 0;
+    for (const render::Material& r : frame.materials) {
+        GIANT_CHECK(r.base_color_texture != render::k_no_texture && r.emissive_texture != render::k_no_texture &&
+                    r.emissive_mapped);
+        if (r.through_tinted) {
+            ++tinted;
+            GIANT_CHECK(r.through_texture != render::k_no_texture && std::abs(r.through_color.y - 0.8f) < 1e-6f);
+        } else {
+            GIANT_CHECK(r.through_texture == render::k_no_texture);
+        }
+    }
+    GIANT_CHECK(tinted == 2);
+    // A part with its own light-through colour lets its light through where the entity says
+    // none (a tree's leaves after its bark); where the entity says how much, the entity's.
+    MeshLibrary::Part part;
+    part.material = m;
+    part.material->canopy = 0.0f; // (not said to be leaves, which keep their own anyway: the colour alone does it)
+    world::Material surface;
+    world::Material bark;
+    GIANT_CHECK(part.surface_on(bark, surface) && surface.translucency == 1.0f);
+    bark.translucency = 0.25f;
+    GIANT_CHECK(part.surface_on(bark, surface) && surface.translucency == 0.25f);
+    part.material->through_color.reset();
+    bark.translucency = 0.0f;
+    GIANT_CHECK(part.surface_on(bark, surface) && surface.translucency == 0.0f);
+    usize through_entries = 0;
+    for (const TextureLibrary::Entry& e : textures.entries()) {
+        through_entries += e.key.path == through_png ? 1u : 0u;
+        if (e.key.path == glow_png || e.key.path == through_png) GIANT_CHECK(e.key.slot == TextureLibrary::Slot::base_color);
+    }
+    GIANT_CHECK(through_entries == 1);
 }
 
 GIANT_TEST("textures: hair cards' Character Creator maps are asked for (the flow map linear slopes weighted by the "
@@ -1626,8 +1732,22 @@ GIANT_TEST("textures: a character file's hair comes in as hair cards: a cut-out 
     // (a clear shell named as glass: see-through glass, tinted as far as it is not clear)
     const std::string pane = write("pane.glb", R"({"name":"Window_Glass","alphaMode":"BLEND",)"
         R"("pbrMetallicRoughness":{"baseColorFactor":[0.2,0.8,0.2,0.2],"roughnessFactor":0.1,"metallicFactor":0.5}})");
+    // (glass by the file's own word, opaque and not named so, as Blender writes it: 1 cm thick (bends 0.2), a sheet)
+    const std::string tumbler = write("tumbler.glb", R"({"name":"Material.003","pbrMetallicRoughness":{"baseColorFactor":[0.9,1,0.9,1],)"
+        R"("roughnessFactor":0.05,"metallicFactor":0},"extensions":{"KHR_materials_transmission":{"transmissionFactor":1},)"
+        R"("KHR_materials_volume":{"thicknessFactor":0.01}}})");
+    const std::string sheet = write("sheet.glb", R"({"name":"Material.004","pbrMetallicRoughness":{"roughnessFactor":0.2},)"
+        R"("extensions":{"KHR_materials_transmission":{"transmissionFactor":0.95}}})");
+    // (and one blended nearly clear, as Blender may write it, not named as glass: drawn as glass, not hidden)
+    const std::string faint = write("faint.glb", R"({"name":"Material.006","alphaMode":"BLEND","pbrMetallicRoughness":)"
+        R"({"baseColorFactor":[1,1,1,0.1]},"extensions":{"KHR_materials_transmission":{"transmissionFactor":1}}})");
+    const std::string murky = write("murky.glb", R"({"name":"Material.005","pbrMetallicRoughness":{},)"
+        R"("extensions":{"KHR_materials_transmission":{"transmissionFactor":0.2}}})");
     const std::string glow = write("glow.glb", R"({"name":"glow","emissiveFactor":[1,1,1],"emissiveTexture":{"index":0},)"
                                                R"("pbrMetallicRoughness":{}})");
+    // (Its map the missing n.png: the map is left out.)
+    const std::string lost_glow = write("lost_glow.glb", R"({"name":"glow","emissiveFactor":[1,1,1],"emissiveTexture":{"index":1},)"
+                                                         R"("pbrMetallicRoughness":{}})");
     const std::string solid = write("solid.glb", R"({"name":"hair","pbrMetallicRoughness":{"baseColorTexture":{"index":0}}})");
 
     rhi::DeviceDesc desc;
@@ -1701,6 +1821,35 @@ GIANT_TEST("textures: a character file's hair comes in as hair cards: a cut-out 
         const MeshLibrary::Mesh* t = meshes.find(tinted);
         GIANT_CHECK(tint != nullptr && t != nullptr && !t->parts[1].hidden && warned(tinted));
     }
+    // Glass by KHR_materials_transmission, whatever its name or alpha mode: a solid one bends what is behind
+    // as a bottle, a thin one as a pane; a little light through is not glass. On the renderer with glass's wear.
+    {
+        const world::Material* cup = part_of(tumbler);
+        GIANT_CHECK(cup != nullptr && cup->glass && cup->two_sided && std::abs(cup->refraction - 0.2f) < 1e-6f && cup->roughness == 0.05f &&
+                    cup->surface == world::Surface::glass && cup->metallic == 0.0f);
+        if (cup != nullptr) GIANT_CHECK(std::abs(cup->base_color.x - 0.9f) < 1e-5f && cup->base_color.y == 1.0f);
+        const world::Material* thin = part_of(sheet);
+        GIANT_CHECK(thin != nullptr && thin->glass && thin->refraction == 0.05f && thin->roughness == 0.2f);
+        const world::Material* clear_glass = part_of(faint);
+        const MeshLibrary::Mesh* faint_mesh = meshes.find(faint);
+        GIANT_CHECK(clear_glass != nullptr && clear_glass->glass && faint_mesh != nullptr && !faint_mesh->parts[1].hidden);
+        const world::Material* not_glass = part_of(murky);
+        GIANT_CHECK(not_glass != nullptr && !not_glass->glass);
+        const MeshLibrary::Mesh* m = meshes.find(tumbler);
+        const auto placed = run("create_entity", {{"mesh", tumbler}});
+        GIANT_CHECK(placed.ok && m != nullptr);
+        if (placed.ok && m != nullptr) {
+            SceneFrame glazed;
+            scene_frame(state.scene, *renderer, meshes, glazed);
+            const render::Material* drawn = nullptr;
+            for (const render::Instance& i : glazed.instances) {
+                if (i.mesh == m->parts[1].id) drawn = &glazed.materials[i.material];
+            }
+            GIANT_CHECK(drawn != nullptr && drawn->glass && std::abs(drawn->refraction - 0.2f) < 1e-6f && drawn->glass_prints == world::k_glass_prints &&
+                        drawn->glass_spots == world::k_glass_spots && drawn->copy_tone == 0.0f);
+            GIANT_CHECK(run("delete_entities", {{"ids", {placed.value["id"]}}}).ok);
+        }
+    }
     // A clear shell named as glass is glass: drawn, seen through, tinted half as far as a fifth clear says.
     {
         const auto r = run("import_mesh", {{"path", pane}});
@@ -1743,15 +1892,22 @@ GIANT_TEST("textures: a character file's hair comes in as hair cards: a cut-out 
         take_file_look(MeshLibrary::Mesh{}, taken, Json::object());
         GIANT_CHECK(!taken.glass);
     }
-    // A glow that only its map (not drawn) places is no glow.
+    // A glow placed by its map: the map kept (drawn), its factor with it. One whose map cannot be
+    // had is no glow (all over would be wrong), and said so.
     {
+        const auto told = [&](const std::string& path) {
+            const MeshLibrary::Mesh* m = meshes.find(path);
+            bool said = false;
+            if (m != nullptr) {
+                for (const std::string& w : m->warnings) said = said || w.find("gives off no light") != std::string::npos;
+            }
+            return said;
+        };
         const world::Material* lit = part_of(glow);
-        const MeshLibrary::Mesh* m = meshes.find(glow);
-        bool told = false;
-        if (m != nullptr) {
-            for (const std::string& w : m->warnings) told = told || w.find("gives off no light") != std::string::npos;
-        }
-        GIANT_CHECK(lit != nullptr && lit->emissive.x == 0.0f && lit->emissive.y == 0.0f && lit->emissive.z == 0.0f && told);
+        GIANT_CHECK(lit != nullptr && lit->emissive.x == 1.0f && lit->maps.emissive == glow + "#image0" && !told(glow));
+        const world::Material* lost = part_of(lost_glow);
+        GIANT_CHECK(lost != nullptr && lost->emissive.x == 0.0f && lost->emissive.y == 0.0f && lost->emissive.z == 0.0f &&
+                    lost->maps.emissive.empty() && told(lost_glow));
     }
     const world::Material* opaque = part_of(solid);
     GIANT_CHECK(opaque != nullptr && !opaque->hair_cards && !warned(solid) && !warned(head) && !warned(lashes));
@@ -2156,7 +2312,7 @@ GIANT_TEST("mesh parts: waiting for textures asks for every part's maps; a scatt
             continue;
         }
         GIANT_CHECK(i.mesh == mesh->parts[0].id);
-        const std::array<u32, 4>& refs = frame.material_textures[i.material];
+        const TextureLibrary::MaterialRefs& refs = frame.material_textures[i.material];
         if (frame.materials[i.material].roughness == 0.9f) {
             ++own;
             GIANT_CHECK(refs[0] != TextureLibrary::k_no_ref); // a map given to the piece itself stays
@@ -2506,7 +2662,7 @@ GIANT_TEST("textures: grey roughness and metalness images cook as one; an opacit
     maps.base_color = write_png(dir / "colour.png", 16, 16, 200, 100, 50);
     maps.opacity = write_png(dir / "holes.png", 16, 16, 0, 0, 0);
     TextureLibrary textures(nullptr, dir / "cache");
-    const std::array<TextureLibrary::Ref, 4> refs = textures.request(maps);
+    const TextureLibrary::MaterialRefs refs = textures.request(maps);
     GIANT_CHECK(refs[0] != TextureLibrary::k_no_ref && refs[2] != TextureLibrary::k_no_ref && refs[1] == TextureLibrary::k_no_ref);
     GIANT_CHECK(textures.request(maps) == refs);
     textures.finish();
@@ -2531,7 +2687,7 @@ GIANT_TEST("textures: grey roughness and metalness images cook as one; an opacit
     // Without it, all of it; and that is another texture.
     world::MaterialMaps solid = maps;
     solid.opacity.clear();
-    const std::array<TextureLibrary::Ref, 4> plain = textures.request(solid);
+    const TextureLibrary::MaterialRefs plain = textures.request(solid);
     textures.finish();
     GIANT_CHECK(plain[0] != refs[0] && plain[2] == refs[2] && textures.entry(plain[0])->summary.coverage[8] > 0.99f);
     // A packed image wins over the two; a metalness image alone is taken; one that is missing is said.

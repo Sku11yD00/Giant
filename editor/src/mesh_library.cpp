@@ -360,6 +360,15 @@ world::Material file_material(const geometry::ImportedMaterial& m, const std::st
             if (!out.maps.metallic.empty()) out.metallic = 1.0f;
         }
         if (!out.maps.base_color.empty()) out.maps.opacity = image_path(m.opacity_image, mesh_path, warnings);
+        out.maps.emissive = image_path(m.emissive_image, mesh_path, warnings);
+    }
+    // The colour of the light through it, where the file says one (glTF's diffuse transmission):
+    // all the light the colour says comes through (translucency 1), tinted by it and its map.
+    // (A colour of none lets none through: no light from behind to look up.)
+    if (m.through_tinted && std::max({m.through_color.x, m.through_color.y, m.through_color.z}) > 0.0f) {
+        out.through_color = m.through_color;
+        out.translucency = 1.0f;
+        if (maps) out.maps.through = image_path(m.through_image, mesh_path, warnings);
     }
     // glTF's metallic factor defaults to 1 and exporters leave it so when
     // the map says where the metal is: without the map, all of it would be.
@@ -368,10 +377,25 @@ world::Material file_material(const geometry::ImportedMaterial& m, const std::st
         warnings.push_back("\"" + m.name + "\"'s metallic-roughness map was left out, so it is drawn as a non-metal");
     }
     // An emissive map says where it glows: without the map, all of it would.
-    if (m.names_emissive && (out.emissive.x > 0.0f || out.emissive.y > 0.0f || out.emissive.z > 0.0f)) {
+    if (m.names_emissive && out.maps.emissive.empty() && (out.emissive.x > 0.0f || out.emissive.y > 0.0f || out.emissive.z > 0.0f)) {
         out.emissive = {};
-        warnings.push_back("\"" + m.name + "\"'s emissive map is not drawn, so it gives off no light: give the "
-                           "entity or its part an emissive for an even glow");
+        warnings.push_back("\"" + m.name + "\"'s emissive map " + (maps ? "could not be read" : "is left out of this look") +
+                           ", so it gives off no light: give the entity or its part maps.emissive, or an emissive for "
+                           "an even glow");
+    }
+    // Glass by the file's own word (KHR_materials_transmission, as Blender writes glass, whatever its
+    // alpha mode or name): tinted by its colour (and map), bending what is behind as a solid one does
+    // (KHR_materials_volume) or as a pane.
+    if (maps && m.transmission >= 0.5f) {
+        out.glass = true;
+        out.two_sided = true;
+        out.metallic = 0.0f;
+        out.emissive = {};
+        // Bent by how thick it is: a 2.5 mm tumbler wall barely (0.05), a 2.5 cm glass block or
+        // a solid paperweight fully (0.5). A cup's walls are thin, so it must not lens like a ball.
+        out.refraction = std::clamp(m.thickness * 20.0f, 0.05f, 0.5f);
+        out.surface = world::Surface::glass;
+        return out; // (its colour map, if any, tints what shows through: stained glass)
     }
     if (maps && clear_shell(m) && named_as_glass(m.name)) {
         const float tint = std::clamp(m.alpha * 2.5f, 0.0f, 1.0f);
@@ -379,6 +403,10 @@ world::Material file_material(const geometry::ImportedMaterial& m, const std::st
         out.two_sided = true;
         out.metallic = 0.0f;
         out.emissive = {};
+        out.maps.emissive.clear(); // (glass draws neither: kept, they would only cost cooking)
+        out.maps.through.clear();
+        out.through_color.reset();
+        out.translucency = 0.0f;
         out.base_color = {1.0f + (m.base_color.x - 1.0f) * tint, 1.0f + (m.base_color.y - 1.0f) * tint,
                           1.0f + (m.base_color.z - 1.0f) * tint};
         out.maps.base_color.clear(); // (its alpha is the file's clearness, not a tint)
@@ -426,7 +454,8 @@ world::Material file_material(const geometry::ImportedMaterial& m, const std::st
     // and darkens a tuft's foot and the far rim of a flat ground cover.
     if (part && !shell && !out.hair_cards && (m.leaves || (out.alpha_cutoff > 0.0f && named_as_leaves(m.name)))) {
         out.two_sided = true;
-        out.translucency = m.through > 0.0f ? m.through : 0.35f;
+        // (The file's own colour of the light through it says how much too, none included: above.)
+        if (!m.through_tinted) out.translucency = m.through > 0.0f ? m.through : 0.35f;
         out.canopy = 0.05f;
         out.roughness = std::max(out.roughness, 0.6f);
         if (m.leaves) out.surface = world::Surface::foliage; // (whatever its name was taken for: "Maple" is no wood here)
@@ -877,7 +906,7 @@ std::optional<AssemblySource> read_assembly(const std::string& path, std::string
             const geometry::ImportedMaterial& file_look = imported.materials[own];
             if ((named_as_leaves(file_look.name) || file_look.leaves) && !source.look->glass && !source.look->hair_cards) {
                 source.look->two_sided = true;
-                if (source.look->translucency <= 0.0f) source.look->translucency = file_look.through > 0.0f ? file_look.through : 0.35f;
+                if (source.look->translucency <= 0.0f && !file_look.through_tinted) source.look->translucency = file_look.through > 0.0f ? file_look.through : 0.35f;
                 source.look->canopy = 0.5f;
                 // And no leaf is a mirror: an Unreal leaf's "roughness amount" (0.34 on that maple)
                 // scales a map it does not carry here, and read as its roughness it gave every
@@ -2330,7 +2359,7 @@ std::unique_ptr<MeshLibrary::Prepared> MeshLibrary::prepare(const std::string& p
                 m.name = part.name;
                 // (A character's own look is its body's: never cut out.)
                 const bool keeps = (p > 0 || !imported.skinned) && imported.has_uvs;
-                part.hidden = p > 0 && clear_shell(m) && !named_as_glass(m.name);
+                part.hidden = p > 0 && clear_shell(m) && !named_as_glass(m.name) && m.transmission < 0.5f; // (glass by its word: drawn)
                 part.material = file_material(m, look_path, true, mesh->warnings, keeps, &part.cut_out, part.hidden, p == 0);
             }
         }
@@ -2650,6 +2679,7 @@ MeshLibrary::Loaded MeshLibrary::commit(Prepared& prepared, Mesh* replace, bool 
     }
     const float handing = prepared.handing;
     mesh->import_seconds = prepared.seconds + handing;
+    mesh->serial = ++m_serial;
     char upload[32];
     std::snprintf(upload, sizeof(upload), ", upload %.2f", static_cast<double>(handing));
     const std::string steps = prepared.steps + upload;
@@ -2738,6 +2768,7 @@ MeshLibrary::Loading MeshLibrary::load_later(std::string_view path, bool again) 
     made->path = file;
     made->again = again;
     m_jobs.push_back(std::move(made));
+    ++m_loading_serial;
     return how_far(*m_jobs.back());
 }
 
@@ -2754,6 +2785,10 @@ std::vector<std::pair<std::string, MeshLibrary::Loading>> MeshLibrary::loading()
     return out;
 }
 
+bool MeshLibrary::is_loading(std::string_view path) const {
+    return std::any_of(m_jobs.begin(), m_jobs.end(), [&](const std::unique_ptr<Job>& j) { return !j->done && j->path == path; });
+}
+
 void MeshLibrary::let_go(const std::string& path) {
     for (std::unique_ptr<Job>& j : m_jobs) {
         if (j->path != path) continue;
@@ -2763,6 +2798,7 @@ void MeshLibrary::let_go(const std::string& path) {
         if (j->making.valid()) m_ending.push_back(std::move(j));
     }
     std::erase_if(m_jobs, [&](const std::unique_ptr<Job>& j) { return j == nullptr || j->path == path; });
+    ++m_loading_serial;
 }
 
 MeshLibrary::Loaded MeshLibrary::finish(Job& job) {
@@ -2774,6 +2810,7 @@ MeshLibrary::Loaded MeshLibrary::finish(Job& job) {
     job.loaded = commit(*job.prepared, const_cast<Mesh*>(find_normalized(job.path)));
     job.prepared.reset();
     job.done = true;
+    ++m_loading_serial;
     job.ended = std::chrono::steady_clock::now();
     job.seconds = std::chrono::duration<float>(job.ended - job.asked).count();
     return job.loaded;

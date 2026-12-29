@@ -8,7 +8,6 @@
 
 #include "giant/core/text_files.h"
 
-#include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <string>
@@ -142,9 +141,9 @@ GIANT_TEST("profiler: an hour of frames, each with 48 GPU passes, kept cheap") {
     for (int k = 0; k < 48; ++k) gpu.push_back({"pass" + std::to_string(k), 0.1f});
     FramePhaseMs phases = phases_of(4.0f, 1.0f);
     const int n = 60 * 60 * 10; // ten minutes at 60 (an hour's cost is six times this)
-    const auto start = std::chrono::steady_clock::now();
+    const giant::test::Work start;
     for (int k = 0; k < n; ++k) p.record(k % 997 == 0 ? 50.0f : 8.0f, phases, 7.0f, {}, false, 6.0f, gpu);
-    const double us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count() / n;
+    const double us = start.us() / n;
     std::printf("    a frame recorded in %.2f us (48 GPU passes), %llu hitches\n", us, static_cast<unsigned long long>(p.hitches()));
     GIANT_CHECK(p.hitches() >= 30 && p.capture_count() == Profiler::k_captures && p.size() == Profiler::k_frames);
     GIANT_CHECK(us < 200.0); // (debug and sanitizers; a release build is a few microseconds)

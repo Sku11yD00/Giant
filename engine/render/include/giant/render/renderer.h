@@ -55,6 +55,8 @@ struct AssemblyPlacement;
 struct Material;
 struct MaterialWind;
 struct MaterialGrime;
+struct MaterialGlow;
+struct MaterialRoad;
 struct WaterBed;
 struct GpuOccluder;
 struct GpuCoverBody;
@@ -448,6 +450,13 @@ struct Material {
     // builds the voxels of its instances again.
     Vec3 base_color_average{1.0f, 1.0f, 1.0f};
     float coverage = 1.0f;
+    // A road's (Instance::laid, its uv's u in repeats from its middle): how the weather lies on it.
+    // Metres a repeat of its uv spans (0: not a road; its width is its mesh's: geometry::pack_laid);
+    // how much water gathers in its wheel tracks and along its sides (0 to 2); how packed the snow
+    // is where wheels run (0: as beside the road, 1).
+    float road_repeat = 0.0f;
+    float road_puddles = 1.0f;
+    float road_tracks = 1.0f;
     // Skin: an index into FrameInput::skin_looks (k_no_skin_look, or past
     // them: not skin). Light under skin spreads out before it leaves
     // (subsurface scattering) and its highlight has two lobes.
@@ -491,6 +500,30 @@ struct Material {
     // set_foliage_heights holds them, within k_grime_ground_reach of the camera.
     float grime_ground = 0.0f;
     float grime_ground_height = 0.6f;
+    // Where it glows (sRGB, over the mesh's uvs as the base colour's): `emissive` times this
+    // map's colour; none: `emissive` all over.
+    TextureId emissive_texture = k_no_texture;
+    // It has a glow map, drawn or not yet (still cooking, streaming or failed): while
+    // emissive_texture is none it gives off no light (`emissive` all over would be wrong).
+    bool emissive_mapped = false;
+    // The colour of the sun's light through a thin surface (`translucency`'s), in the base
+    // colour's place when `through_tinted`: through_color times through_texture (sRGB, the
+    // base colour's uvs; none: through_color alone). A leaf's light through it is yellower than
+    // its face (glTF's KHR_materials_diffuse_transmission colour).
+    bool through_tinted = false;
+    Vec3 through_color{1.0f, 1.0f, 1.0f}; // linear
+    TextureId through_texture = k_no_texture;
+    // The ground's own look (its layers') creeps this many metres (0 to 0.5) up what stands on it, with a
+    // ragged edge, where grime_ground would show: no hard line where a mesh meets the ground.
+    float grime_seam = 0.0f;
+    // Glass's own wear (0 to 1 each; world::Grime::smudges, prints, dust, spots), with glass alone:
+    // greasy smears, fingerprints, a dry dust film heaviest on faces turned up, dried water spots;
+    // laid in the instance's own space (copies of one thing differ by Instance::seed). Each hazes
+    // and lightens the glass's own reflections and lays a faint lit film over what shows through it.
+    float glass_smudges = 0.0f;
+    float glass_prints = 0.0f;
+    float glass_dust = 0.0f;
+    float glass_spots = 0.0f;
 };
 
 // One of the ground's layers (FrameInput::terrain_layers), for materials
@@ -540,6 +573,8 @@ struct TerrainLayer {
     // No larger size nearer than this many metres (0: wherever the rule says): for a layer whose
     // relief stands near the camera at the layer's own tiling, so its stones keep their own picture.
     float far_from = 0.0f;
+    float mud = 0.0f;       // 0 to 1: how dark and slick it turns where the ground is soaked
+    bool mud_painted = false; // that only where the layer is painted, not where its bands lay it
     float min_slope = 0.0f; // degrees from level (0 to 90)
     float max_slope = 90.0f;
     float slope_blend = 5.0f;   // degrees
@@ -551,8 +586,9 @@ struct TerrainLayer {
 // Where an instance's blotches of grime lie: in the `world` (a row of pieces runs on with no seam);
 // in its `own` space, moved by its seed (what can move, a physics body or a swinging sign: they
 // ride with it); or on `none` of it (what bends out of shape, a character or cloth: they would
-// slide over it in either).
-enum class Blotches : u8 { world, own, none };
+// slide over it in either). `paved`: in the world, for what stands on something laid over the ground (a
+// road): the ground under that does not creep up it (Material::grime_seam).
+enum class Blotches : u8 { world, own, none, paved };
 
 struct Instance {
     DVec3 position{};
@@ -870,6 +906,12 @@ struct Sky {
     float ice = 0.0f;   // 0 to 1: still water frozen over (out from the shallows first)
     float sea_ice = 0.0f;   // 0 to 1: how much of the seas is ice (scattered floes to closed; thicker on their shores)
     float sea_smoke = 0.0f; // 0 to 1: the fog that stands off open water in a hard frost
+    // What the weather has done to what stands in the open (world::Ground's, 0 to 1 each): rinsed
+    // by rain, spotted by its drops drying, frosted. Grime follows them (glass's wear first), one
+    // value for the whole view (gpu::ResolveExtras::grime_weather).
+    float rinsed = 0.0f;
+    float spotted = 0.0f;
+    float frost = 0.0f;
     double time = 0.0; // seconds: what falls moves with it
     float fog_floor = 0.0f;  // metres above 0 the fog and snow in the air are measured up from (Weather::ground_level)
     DVec3 billow_offset{};   // metres the wind has carried the clouds' billows (x and z; as cloud_offset, never rescaled
@@ -1168,6 +1210,7 @@ struct LocalLight {
     // within. The same frame to frame, unique among the frame's lights (and their shadow ids).
     u32 room_id = 0;
     float shadow_near = 0.1f;   // metres: nothing nearer the light than this casts (its own lamp's shade)
+    u32 mark = 0;               // the caller's own (not read here)
     // Its housing: an instance the light is well inside of (its mesh's box and sphere), itself no
     // larger than this (metres, its bounding sphere's radius), casts none of its shadows, whatever
     // its shape: a bulb's glass, a lantern's box. Walls round it, which it is not inside of, do.
@@ -2801,6 +2844,8 @@ public:
     u32 far_tiles() const;
     // Null for an unknown or removed id.
     const geometry::ClusterMesh* mesh(MeshId mesh) const;
+    // The same, held for as long as it is wanted (by a worker, past its removal here).
+    std::shared_ptr<const geometry::ClusterMesh> shared_mesh(MeshId mesh) const;
     float mesh_top(MeshId mesh) const; // the height it bends in the wind by (prepare_mesh's `top`); 0: no such mesh
 
     // Records the frame into `target`: an rgba8_srgb render target (the
@@ -3293,6 +3338,11 @@ private:
     bool m_bounce_ready = false;
     // The sun's shadows in a pass of their own (resolve.slang's cs_sun).
     rhi::PipelineHandle m_sun_pass;
+    rhi::PipelineHandle m_sun_view_pass; // (the shadow views')
+    // The far field's light in a pass of its own (resolve.slang's cs_far).
+    rhi::PipelineHandle m_far_pass;
+    rhi::TextureHandle m_far_light;
+    bool m_far_failed = false; // no memory for it at this size
     rhi::TextureHandle m_sun_shadow;
     // The edge pass (RenderSettings::edge_pass): resolve.slang's cs_edge_* and cs_edges, their
     // buffer (gpu::ResolveExtras::edges; made when first wanted, by the frame's size) and the
@@ -3889,6 +3939,8 @@ private:
     std::vector<gpu::Material> m_gpu_materials;
     std::vector<gpu::MaterialWind> m_gpu_wind; // per material, the default last
     std::vector<gpu::MaterialGrime> m_gpu_grime; // per material, the default last
+    std::vector<gpu::MaterialGlow> m_gpu_glow;   // per material, the default last
+    std::vector<gpu::MaterialRoad> m_gpu_roads;  // per material
     std::vector<float> m_gpu_relief_reach;     // skin relief's per material, the default last (FrameData::relief_reach)
     std::vector<u8> m_material_sways;          // per material (the default last): 1 if it sways
     struct SwayBox {

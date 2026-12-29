@@ -129,6 +129,8 @@ public:
     void note_change() { ++m_changes; }
 
     bool can_undo() const { return !m_undo.empty(); }
+    // The step undo takes back next, 0: none. Later steps have higher numbers.
+    u64 undo_step() const { return m_undo.empty() ? 0 : m_undo.back().step; }
     bool can_redo() const { return !m_redo.empty(); }
     // Undoes or redoes the newest entry. False if there is nothing to do (or
     // the change threw, which clears the history).
@@ -151,6 +153,7 @@ private:
         HistoryEntry what;
         std::vector<Change> changes;
         u64 merge_group = 0;
+        u64 step = 0;
     };
 
     void drop_history();
@@ -158,6 +161,7 @@ private:
     std::vector<CommandDesc> m_commands;
     std::deque<Entry> m_undo; // newest at the back
     u64 m_changes = 0;
+    u64 m_steps = 0; // undo steps ever made
     std::deque<Entry> m_redo; // next to redo at the back
     bool m_running = false;   // a command is executing (no nesting)
 };

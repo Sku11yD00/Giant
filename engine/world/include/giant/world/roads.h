@@ -53,6 +53,17 @@ std::vector<SurfacedPath> surfaced_paths(const GroundRecipe& recipe);
 bool has_surfaced_paths(const GroundRecipe& recipe);
 // Whether `paths` is what surfaced_paths(recipe) gives: allocates nothing, cheap each frame.
 bool same_surfaced_paths(std::span<const SurfacedPath> paths, const GroundRecipe& recipe);
+// Brings `paths` to what surfaced_paths(recipe) gives, working out only those that are new (one road of
+// hundreds edited is one road's work), and says what it did: `changed` are the places in the list
+// that hold another path now, and `was` what each held; `renumbered`: paths came or went, so any place may.
+// With `painted_only`, just the paths with a layer.
+struct PathsChange {
+    bool any = false;
+    bool renumbered = false;
+    std::vector<u32> changed;
+    std::vector<SurfacedPath> was;
+};
+PathsChange follow_surfaced_paths(std::vector<SurfacedPath>& paths, const GroundRecipe& recipe, bool painted_only = false);
 
 // How much of a path's surface lies at (x, z), 0 to 1: 1 within half its width of its line,
 // fading to 0 over `edge` past it (a trail's side wandering by up to a third of the edge). The
@@ -86,6 +97,8 @@ struct PathTile {
 };
 using PathTiles = std::unordered_map<CellCoord, PathTile, CellCoordHash>;
 PathTiles path_tiles(std::span<const SurfacedPath> paths, double tile_size);
+// Brings `tiles` (path_tiles of the list before `change`) to path_tiles(paths, tile_size); the tiles whose key differs.
+std::vector<CellCoord> follow_path_tiles(PathTiles& tiles, std::span<const SurfacedPath> paths, const PathsChange& change, double tile_size);
 // The tiles whose key differs between two lists (in either, or in one alone), as squares.
 std::vector<CellCoord> changed_path_tiles(const PathTiles& before, const PathTiles& after);
 

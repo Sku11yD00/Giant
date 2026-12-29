@@ -7,6 +7,7 @@
 #include "material_maps.h"
 #include "mesh_library.h"
 #include "scatter_biomes.h"
+#include "scatter_by_kind.h"
 #include "scatter_placer.h"
 
 #include "giant/core/assert.h"
@@ -48,7 +49,7 @@ Json triple(double minimum, double maximum, const char* description) {
             {"description", description}};
 }
 
-Json item_schema() {
+Json item_schema_listed() {
     return {{"type", "object"},
             {"additionalProperties", false},
             {"properties",
@@ -99,6 +100,19 @@ Json item_schema() {
                         {"description", "A tree: while simulating its trunk stands as a body, and struck hard "
                                         "enough (or by impact) it snaps and topples onto what is there. "
                                         "Null or left out: it never falls."}}}}}};
+}
+
+Json item_schema() {
+    // (Added after: a longer nested list costs MSVC much more to read.)
+    Json j = item_schema_listed();
+    j["properties"]["through_color"] = {
+        {"type", {"array", "null"}},
+        {"items", {{"type", "number"}, {"minimum", 0}, {"maximum", 4}}},
+        {"minItems", 3},
+        {"maxItems", 3},
+        {"description", "Linear RGB colour of the sun through it (set_entity's through_color), times maps.through. "
+                        "Default: the file's, else none (its base colour's)."}};
+    return j;
 }
 
 // A scatter graph: nodes wired by id (world/scatter_graph.h).
@@ -278,6 +292,81 @@ Json layer_properties() {
 
 Vec3 vec3_from(const Json& j) { return {j[0].get<float>(), j[1].get<float>(), j[2].get<float>()}; }
 
+// Sets the fields `j` gives (an item_schema) on `i`, a new item or one there is; returns what is wrong, or "".
+// A mesh given brings its file's look under the look fields given.
+std::string apply_item(const Json& j, ScatterItem& i, EditorState& state) {
+    if (j.contains("mesh")) {
+        std::string mesh = MeshLibrary::normalize(j["mesh"].get<std::string>());
+        if (!i.mesh.empty() && mesh != i.mesh) i.material = {}; // (another file: its own look, not the last one's)
+        i.mesh = std::move(mesh);
+        i.shape = world::Shape::mesh;
+    }
+    if (j.contains("kit")) {
+        i.kit = j["kit"].get<std::string>();
+        i.shape = world::Shape::kit;
+    }
+    // (One it was before gives way; both given at once is refused.)
+    if (j.contains("mesh") && !j.contains("kit")) i.kit.clear();
+    if (j.contains("kit") && !j.contains("mesh")) i.mesh.clear();
+    if (j.contains("shape")) i.shape = world::shape_from_string(j["shape"].get<std::string>()).value_or(i.shape);
+    if (j.contains("base_color")) i.material.base_color = vec3_from(j["base_color"]);
+    i.material.roughness = j.value("roughness", i.material.roughness);
+    i.material.metallic = j.value("metallic", i.material.metallic);
+    if (j.contains("emissive")) i.material.emissive = vec3_from(j["emissive"]);
+    if (j.contains("surface")) {
+        i.material.surface =
+            world::surface_from_string(j["surface"].get<std::string>()).value_or(i.material.surface);
+    }
+    i.material.sway = j.value("sway", i.material.sway);
+    i.material.flutter = j.value("flutter", i.material.flutter);
+    i.material.two_sided = j.value("two_sided", i.material.two_sided);
+    i.material.casts_shadow = j.value("casts_shadow", i.material.casts_shadow);
+    i.material.translucency = j.value("translucency", i.material.translucency);
+    if (j.contains("through_color")) {
+        if (j["through_color"].is_null()) {
+            i.material.through_color.reset();
+        } else {
+            i.material.through_color = vec3_from(j["through_color"]);
+        }
+    }
+    i.material.glass = j.value("glass", i.material.glass);
+    i.material.refraction = j.value("refraction", i.material.refraction);
+    i.material.alpha_cutoff = j.value("alpha_cutoff", i.material.alpha_cutoff);
+    i.material.canopy = j.value("canopy", i.material.canopy);
+    if (j.contains("grime")) apply_grime(j["grime"], i.material.grime);
+    if (j.contains("maps")) {
+        if (std::string bad = apply_maps(j["maps"], i.material.maps); !bad.empty()) return bad;
+    }
+    if (std::string bad = apply_skin_and_eye(j, i.material); !bad.empty()) return bad;
+    i.weight = j.value("weight", i.weight);
+    if (j.contains("scale")) {
+        i.scale_min = j["scale"][0].get<float>();
+        i.scale_max = j["scale"][1].get<float>();
+    }
+    i.align = j.value("align", i.align);
+    i.sink = j.value("sink", i.sink);
+    if (j.contains("tree") && j["tree"].is_null()) i.tree.reset();
+    if (j.contains("tree") && !j["tree"].is_null()) {
+        const Json& t = j["tree"];
+        world::ScatterTree tree = i.tree.value_or(world::ScatterTree{});
+        tree.trunk_radius = t.value("trunk_radius", tree.trunk_radius);
+        tree.height = t.value("height", tree.height);
+        tree.strength = t.value("strength", tree.strength);
+        i.tree = tree;
+    }
+    if (i.shape == world::Shape::kit && state.scene.find_kit(i.kit) == nullptr) {
+        return "no kit named \"" + i.kit + "\"; list_kits shows them, create_kit makes one";
+    }
+    if (i.shape == world::Shape::mesh && (j.contains("mesh") || j.contains("shape"))) {
+        if (i.mesh.empty()) return "a mesh item needs its file: give mesh, e.g. \"assets/tree.glb\"";
+        if (state.meshes == nullptr) return "meshes cannot be imported in this editor";
+        const MeshLibrary::Loaded loaded = state.meshes->load(i.mesh);
+        if (loaded.mesh == nullptr) return loaded.error;
+        take_file_look(*loaded.mesh, i.material, j, true);
+    }
+    return {};
+}
+
 // Sets the fields `args` gives; returns what is wrong, or "".
 std::string apply_layer(const Json& args, ScatterLayer& l, EditorState& state) {
     if (args.contains("name")) l.name = args["name"].get<std::string>();
@@ -285,62 +374,7 @@ std::string apply_layer(const Json& args, ScatterLayer& l, EditorState& state) {
         l.items.clear();
         for (const Json& j : args["items"]) {
             ScatterItem i;
-            if (j.contains("mesh")) {
-                i.mesh = MeshLibrary::normalize(j["mesh"].get<std::string>());
-                i.shape = world::Shape::mesh;
-            }
-            if (j.contains("kit")) {
-                i.kit = j["kit"].get<std::string>();
-                i.shape = world::Shape::kit;
-            }
-            if (j.contains("shape")) i.shape = world::shape_from_string(j["shape"].get<std::string>()).value_or(i.shape);
-            if (j.contains("base_color")) i.material.base_color = vec3_from(j["base_color"]);
-            i.material.roughness = j.value("roughness", i.material.roughness);
-            i.material.metallic = j.value("metallic", i.material.metallic);
-            if (j.contains("emissive")) i.material.emissive = vec3_from(j["emissive"]);
-            if (j.contains("surface")) {
-                i.material.surface =
-                    world::surface_from_string(j["surface"].get<std::string>()).value_or(i.material.surface);
-            }
-            i.material.sway = j.value("sway", i.material.sway);
-            i.material.flutter = j.value("flutter", i.material.flutter);
-            i.material.two_sided = j.value("two_sided", i.material.two_sided);
-            i.material.casts_shadow = j.value("casts_shadow", i.material.casts_shadow);
-            i.material.translucency = j.value("translucency", i.material.translucency);
-            i.material.glass = j.value("glass", i.material.glass);
-            i.material.refraction = j.value("refraction", i.material.refraction);
-            i.material.alpha_cutoff = j.value("alpha_cutoff", i.material.alpha_cutoff);
-            i.material.canopy = j.value("canopy", i.material.canopy);
-            if (j.contains("grime")) apply_grime(j["grime"], i.material.grime);
-            if (j.contains("maps")) {
-                if (std::string bad = apply_maps(j["maps"], i.material.maps); !bad.empty()) return bad;
-            }
-            if (std::string bad = apply_skin_and_eye(j, i.material); !bad.empty()) return bad;
-            i.weight = j.value("weight", i.weight);
-            if (j.contains("scale")) {
-                i.scale_min = j["scale"][0].get<float>();
-                i.scale_max = j["scale"][1].get<float>();
-            }
-            i.align = j.value("align", i.align);
-            i.sink = j.value("sink", i.sink);
-            if (j.contains("tree") && !j["tree"].is_null()) {
-                const Json& t = j["tree"];
-                world::ScatterTree tree;
-                tree.trunk_radius = t.value("trunk_radius", tree.trunk_radius);
-                tree.height = t.value("height", tree.height);
-                tree.strength = t.value("strength", tree.strength);
-                i.tree = tree;
-            }
-            if (i.shape == world::Shape::kit && state.scene.find_kit(i.kit) == nullptr) {
-                return "no kit named \"" + i.kit + "\"; list_kits shows them, create_kit makes one";
-            }
-            if (i.shape == world::Shape::mesh) {
-                if (i.mesh.empty()) return "a mesh item needs its file: give mesh, e.g. \"assets/tree.glb\"";
-                if (state.meshes == nullptr) return "meshes cannot be imported in this editor";
-                const MeshLibrary::Loaded loaded = state.meshes->load(i.mesh);
-                if (loaded.mesh == nullptr) return loaded.error;
-                take_file_look(*loaded.mesh, i.material, j, true);
-            }
+            if (std::string bad = apply_item(j, i, state); !bad.empty()) return bad;
             l.items.push_back(std::move(i));
         }
     }
@@ -411,6 +445,9 @@ Json layer_json(const ScatterLayer& l) {
         if (i.material.two_sided) j["two_sided"] = true;
         if (!i.material.casts_shadow) j["casts_shadow"] = false;
         if (i.material.translucency != 0.0f) j["translucency"] = i.material.translucency;
+        if (i.material.through_color) {
+            j["through_color"] = {i.material.through_color->x, i.material.through_color->y, i.material.through_color->z};
+        }
         if (i.material.glass) j["glass"] = true;
         if (i.material.refraction != 0.05f) j["refraction"] = i.material.refraction;
         if (i.material.alpha_cutoff != 0.0f) j["alpha_cutoff"] = i.material.alpha_cutoff;
@@ -464,25 +501,62 @@ Json layer_json(const ScatterLayer& l) {
 using Layers = std::vector<ScatterLayer>;
 
 // Records `before` -> `after` (the whole list: layers are few).
-void record(EditorState& state, CommandContext& context, Layers before, Layers after) {
-    context.record(scene_change(
-        state, [&state, before = std::move(before)] { state.scene.scatter = before; },
-        [&state, after = std::move(after)] { state.scene.scatter = after; }));
+// The layers `to` in place of `from`, by an undo or a redo. Files land in layers when they have been read, outside the
+// order of the steps (scatter_asset): what the scene has over `from` landed since, and is kept.
+void put_layers(world::Scene& scene, const Layers& from, const Layers& to) {
+    Layers next = to;
+    if (!(scene.scatter == from)) {
+        for (const ScatterLayer& now : scene.scatter) {
+            const auto was = std::find_if(from.begin(), from.end(), [&](const ScatterLayer& l) { return l.name == now.name; });
+            const auto in_next = [&next](const std::string& name) {
+                return std::find_if(next.begin(), next.end(), [&](const ScatterLayer& l) { return l.name == name; });
+            };
+            if (was == from.end()) {
+                if (in_next(now.name) == next.end() && next.size() < world::k_max_scatter_layers) next.push_back(now);
+                continue;
+            }
+            if (now.items.size() <= was->items.size()) continue;
+            auto into = in_next(now.name);
+            // (Renamed by the step: the layer in its place.)
+            if (into == next.end() && from.size() == to.size()) into = next.begin() + (was - from.begin());
+            if (into == next.end()) continue;
+            for (usize i = was->items.size(); i < now.items.size() && into->items.size() < world::k_max_scatter_items; ++i) {
+                into->items.push_back(now.items[i]);
+            }
+        }
+    }
+    scene.scatter = std::move(next);
 }
+
+void record(EditorState& state, CommandContext& context, Layers before, Layers after) {
+    const auto step = std::make_shared<const std::pair<Layers, Layers>>(std::move(before), std::move(after));
+    context.record(scene_change(
+        state, [&state, step] { put_layers(state.scene, step->second, step->first); },
+        [&state, step] { put_layers(state.scene, step->first, step->second); }));
+}
+
+// set_scatter_item_grime's newest undo step: its merge group, whose grime, and what it redoes to.
+struct GrimeStep {
+    u64 group = 0;
+    std::string layer;
+    usize item = 0;
+    world::Grime after;
+};
 
 using Graphs = std::vector<world::ScatterSubgraph>;
 
 // Records the layers and the library of graphs, `before` -> `after`.
 void record_all(EditorState& state, CommandContext& context, Layers layers_before, Graphs graphs_before, Layers layers_after,
                 Graphs graphs_after) {
+    const auto step = std::make_shared<const std::pair<Layers, Layers>>(std::move(layers_before), std::move(layers_after));
     context.record(scene_change(
         state,
-        [&state, layers = std::move(layers_before), graphs = std::move(graphs_before)] {
-            state.scene.scatter = layers;
+        [&state, step, graphs = std::move(graphs_before)] {
+            put_layers(state.scene, step->second, step->first);
             state.scene.scatter_graphs = graphs;
         },
-        [&state, layers = std::move(layers_after), graphs = std::move(graphs_after)] {
-            state.scene.scatter = layers;
+        [&state, step, graphs = std::move(graphs_after)] {
+            put_layers(state.scene, step->first, step->second);
             state.scene.scatter_graphs = graphs;
         }));
 }
@@ -533,7 +607,162 @@ Json far_json(const FarScatter& canopies) {
     return out;
 }
 
+// Takes item `index` out of a layer's items: its graph's items nodes follow the ones after it. What is wrong, or "".
+std::string take_out_item(ScatterLayer& l, usize index, const Graphs& graphs) {
+    if (l.items.size() == 1) return "it is the layer's only item: remove_scatter_layer removes the layer";
+    if (l.graph) {
+        // The library graphs it runs, through others too: their items nodes name any calling layer's items by number,
+        // not this layer's to change.
+        std::vector<const world::ScatterGraph*> runs{&*l.graph};
+        for (usize k = 0; k < runs.size(); ++k) {
+            for (const world::ScatterSubgraph& g : graphs) {
+                if (!world::scatter_graph_runs(*runs[k], g.name) || std::find(runs.begin(), runs.end(), &g.graph) != runs.end()) continue;
+                for (const world::ScatterNode& n : g.graph.nodes) {
+                    if (n.op == world::ScatterOp::items && std::any_of(n.items.begin(), n.items.end(), [&](u32 i) { return i >= index; })) {
+                        return "the layer's graph runs library graph \"" + g.name + "\", whose node \"" + n.id +
+                               "\" picks items by their number: change that first (set_scatter_subgraph)";
+                    }
+                }
+                runs.push_back(&g.graph);
+            }
+        }
+        for (world::ScatterNode& n : l.graph->nodes) {
+            if (n.op != world::ScatterOp::items) continue;
+            std::erase(n.items, static_cast<u32>(index));
+            if (n.items.empty()) return "the graph's node \"" + n.id + "\" places only this item: take that node out first";
+            for (u32& k : n.items) k -= k > index ? 1 : 0;
+        }
+    }
+    l.items.erase(l.items.begin() + static_cast<std::ptrdiff_t>(index));
+    return {};
+}
+
+// The tree a file is: a trunk an axe can cut as it is, else a trunk as thick as one its height has (none: no box).
+std::optional<world::ScatterTree> tree_of(std::span<const MeshLibrary::Mesh* const> meshes) {
+    float top = 0.0f, radius = 0.0f;
+    for (const MeshLibrary::Mesh* m : meshes) {
+        if (m == nullptr) continue;
+        if (m->chop != nullptr) radius = m->chop->radius;
+        if (m->box_min.x <= m->box_max.x) top = std::max(top, m->box_max.y);
+    }
+    if (top <= 0.0f) return std::nullopt;
+    world::ScatterTree tree;
+    tree.trunk_radius = std::clamp(radius > 0.0f ? radius : top / 40.0f, 0.01f, 100.0f);
+    tree.height = std::clamp(top, std::max(0.1f, 2.0f * tree.trunk_radius), 1000.0f);
+    return tree;
+}
+
+// The meshes an item draws that are there (a kit's pieces').
+std::vector<const MeshLibrary::Mesh*> meshes_of(const ScatterItem& item, const EditorState& state) {
+    std::vector<const MeshLibrary::Mesh*> out;
+    if (state.meshes == nullptr) return out;
+    if (item.shape == world::Shape::mesh) out.push_back(state.meshes->find(item.mesh));
+    const world::Kit* const kit = item.shape == world::Shape::kit ? state.scene.find_kit(item.kit) : nullptr;
+    for (const world::KitPiece& p : kit != nullptr ? kit->pieces : std::vector<world::KitPiece>{}) {
+        // (Where a file is a kit whole its pieces stand at its foot: a kit put together of things has no one trunk.)
+        if (p.shape != world::Shape::mesh || !(p.transform == world::Transform{})) return {};
+        out.push_back(state.meshes->find(p.mesh));
+    }
+    return out;
+}
+
 } // namespace
+
+std::string ScatterAdded::apply(world::Scene& scene, bool forward) const {
+    Layers after = scene.scatter;
+    ScatterLayer* const l = find(after, layer);
+    if (forward) {
+        if (l != nullptr) {
+            l->items.push_back(item);
+        } else if (made) {
+            if (after.size() >= world::k_max_scatter_layers) {
+                return "a scene has at most " + std::to_string(world::k_max_scatter_layers) + " scatter layers";
+            }
+            after.push_back(*made);
+            after.back().items = {item};
+        } else {
+            return "no scatter layer named \"" + layer + "\"";
+        }
+        if (auto bad = check_with_library(after, scene.scatter_graphs)) return *bad;
+    } else {
+        if (l == nullptr) return {};
+        // The last one like it: what was added after it stays.
+        usize at = l->items.size();
+        while (at > 0 && !(l->items[at - 1] == item)) --at;
+        if (at == 0) return {};
+        if (l->items.size() == 1) {
+            if (!made) return {};
+            after.erase(after.begin() + (l - after.data()));
+        } else {
+            // (No graph picks what was not there when it was added: only the items after it are renumbered.)
+            if (std::string bad = take_out_item(*l, at - 1, scene.scatter_graphs); !bad.empty()) l->items.erase(l->items.begin() + static_cast<std::ptrdiff_t>(at - 1));
+            if (check_with_library(after, scene.scatter_graphs)) return "a graph picks the item";
+        }
+    }
+    scene.scatter = std::move(after);
+    return {};
+}
+
+void scatter_by_kind(std::span<const MeshLibrary::Mesh* const> meshes, ScatterItem& item, ScatterLayer* layer) {
+    Vec3 lo{}, hi{};
+    bool boxed = false, stone = false, chop = false;
+    // A plant: leaves by its files' word, or cut out over most of it (not a hut with ivy, nor a person's hair).
+    u64 leaves = 0, all = 0, copies = 0; // triangles; what one scattered copy draws
+    bool foliage = false;
+    const auto count = [&](u64 triangles, bool cut_out, const world::Material* look) {
+        all += triangles;
+        if (cut_out || (look != nullptr && look->alpha_cutoff > 0.0f)) leaves += triangles;
+    };
+    for (const MeshLibrary::Mesh* m : meshes) {
+        if (m == nullptr) continue;
+        chop |= m->chop != nullptr;
+        copies += std::max(1u, m->scattered_parts);
+        if (m->skinned == nullptr) {
+            if (m->material) {
+                stone |= m->material->surface == world::Surface::stone;
+                foliage |= m->material->surface == world::Surface::foliage;
+            }
+            if (m->parts.empty()) count(std::max(1u, m->triangles), false, m->material ? &*m->material : nullptr);
+            for (const MeshLibrary::Part& part : m->parts) {
+                count(part.triangles, part.cut_out, part.material ? &*part.material : nullptr);
+            }
+        }
+        if (m->box_min.x > m->box_max.x) continue;
+        const Vec3 a = m->box_min, b = m->box_max;
+        lo = boxed ? Vec3{std::min(lo.x, a.x), std::min(lo.y, a.y), std::min(lo.z, a.z)} : a;
+        hi = boxed ? Vec3{std::max(hi.x, b.x), std::max(hi.y, b.y), std::max(hi.z, b.z)} : b;
+        boxed = true;
+    }
+    const float wide = boxed ? std::max({hi.x - lo.x, hi.z - lo.z, 0.05f}) : 1.0f;
+    const float tall = boxed ? std::max(hi.y - lo.y, 0.01f) : 1.0f;
+    const bool plant = foliage || 2 * leaves > all;
+    if (chop) {
+        item.tree = tree_of(meshes);
+    } else if (plant && item.shape != world::Shape::kit) {
+        // (A kit's pieces carry their own.)
+        if (item.material.sway == 0.0f) item.material.sway = 1.0f;
+        if (item.material.flutter == 0.0f) item.material.flutter = 0.3f;
+    } else if (stone) {
+        item.align = 0.7f;
+        item.sink = std::min(0.1f * tall, 1000.0f);
+    }
+    if (chop || plant || stone) {
+        item.scale_min = 0.85f;
+        item.scale_max = 1.15f;
+    }
+    if (layer == nullptr) return;
+    // Trees' crowns just meet (the far woods stand in for those past the budget); other things stand clear of each
+    // other, at least 2 m apart until told closer.
+    layer->spacing = std::clamp(chop ? 0.9f * wide : 1.5f * wide, chop ? 3.0f : 2.0f, world::k_max_scatter_spacing);
+    layer->slope_max = chop ? 40.0f : 50.0f;
+    if (chop) return;
+    // Not drawn where it is a few pixels tall (1 m of height, 100 m of distance), nor so far that this layer alone
+    // would take more than a quarter of what all layers may draw (ScatterPlacer::max_instances).
+    constexpr float k_share = 131072.0f;
+    const float each = layer->spacing * layer->spacing / static_cast<float>(std::max<u64>(copies, 1));
+    const float far = std::max(std::min(100.0f * tall, std::sqrt(k_share * each / 3.14159f)), 2.0f * world::k_min_scatter_draw_distance);
+    if (far < 2000.0f) layer->draw_distance = far; // (else as far as things are placed)
+}
 
 void register_scatter_commands(ai::CommandRegistry& registry, EditorState& state) {
     Json add_props = layer_properties();
@@ -641,6 +870,98 @@ void register_scatter_commands(ai::CommandRegistry& registry, EditorState& state
                  record(state, context, std::move(before), layers);
              }
              return CommandResult::success(layer_json(changed));
+         }});
+
+    Json item_props = item_schema()["properties"];
+    item_props["layer"] = {{"type", "string"}, {"minLength", 1}, {"maxLength", world::k_max_name_bytes}};
+    item_props["index"] = {{"type", "integer"}, {"minimum", 0}, {"maximum", world::k_max_scatter_items - 1},
+                           {"description", "Which of the layer's items, from 0. Left out: a new item is added."}};
+    item_props["remove"] = {{"type", "boolean"}, {"description", "Take the item out (the graph's items nodes follow)."}};
+    add(registry,
+        {"set_scatter_item",
+         "Changes one item of a scatter layer (`layer`, `index`), only the fields given, the others staying as they are: "
+         "its mesh or kit (another file brings its own look), weight, scale, align, sink, look, wind and `tree` (its fields "
+         "one by one; null: it never falls). Without `index` it adds an item; remove true takes one out. scatter_asset "
+         "adds a file with its settings worked out. Undoable.",
+         Json{{"type", "object"}, {"additionalProperties", false}, {"required", {"layer"}}, {"properties", item_props}},
+         false,
+         [&state](const Json& args, CommandContext& context) {
+             const std::string name = args["layer"].get<std::string>();
+             Layers after = state.scene.scatter;
+             ScatterLayer* const layer = find(after, name);
+             if (layer == nullptr) return CommandResult::failure("no scatter layer named \"" + name + "\"");
+             const bool remove = args.value("remove", false);
+             if (remove && !args.contains("index")) return CommandResult::failure("remove needs the item's index");
+             usize index = layer->items.size();
+             if (args.contains("index")) {
+                 index = args["index"].get<usize>();
+                 if (index >= layer->items.size()) {
+                     return CommandResult::failure("the layer has " + std::to_string(layer->items.size()) + " items, from 0");
+                 }
+             } else {
+                 layer->items.emplace_back();
+             }
+             // A tree from now on: its file's trunk and height under what is given.
+             ScatterItem& item = layer->items[index];
+             if (!remove && args.contains("tree") && !args["tree"].is_null() && !item.tree && args.contains("index")) {
+                 item.tree = tree_of(meshes_of(item, state));
+             }
+             const std::string bad = remove ? take_out_item(*layer, index, state.scene.scatter_graphs)
+                                            : apply_item(args, item, state);
+             if (!bad.empty()) return CommandResult::failure(bad);
+             if (const auto wrong = check_with_library(after, state.scene.scatter_graphs)) return CommandResult::failure(*wrong);
+             const Json out = layer_json(*layer);
+             Layers before = std::move(state.scene.scatter);
+             state.scene.scatter = after;
+             record(state, context, std::move(before), std::move(after));
+             return CommandResult::success(out);
+         }});
+
+    add(registry,
+        {"set_scatter_item_grime",
+         "Changes the grime of one thing a scatter layer spreads (`item`: its index in the layer's items, from 0): "
+         "only the values given, null puts one back to automatic; its other settings and the layer's other items "
+         "stay. A kit item is refused: its pieces have their own. Returns its `grime` and `grime_drawn` (automatic values and all). Undoable.",
+         Json{{"type", "object"},
+              {"additionalProperties", false},
+              {"required", {"layer", "item", "grime"}},
+              {"properties",
+               {{"layer", {{"type", "string"}}},
+                {"item", {{"type", "integer"}, {"minimum", 0}, {"maximum", world::k_max_scatter_items - 1}}},
+                {"grime", grime_schema()}}}},
+         false,
+         [&state, step = std::make_shared<std::shared_ptr<GrimeStep>>()](const Json& args, CommandContext& context) {
+             Layers& layers = state.scene.scatter;
+             const std::string name = args["layer"].get<std::string>();
+             ScatterLayer* layer = find(layers, name);
+             if (layer == nullptr) return CommandResult::failure("no scatter layer named \"" + name + "\"");
+             const usize index = args["item"].get<usize>();
+             if (index >= layer->items.size()) {
+                 return CommandResult::failure("the layer \"" + name + "\" has " + std::to_string(layer->items.size()) +
+                                               " items (item counts from 0)");
+             }
+             if (layer->items[index].shape == world::Shape::kit) {
+                 return CommandResult::failure("a kit's pieces have their own grime: create_kit with replace changes them");
+             }
+             world::Material changed = layer->items[index].material;
+             const world::Grime before = changed.grime;
+             apply_grime(args["grime"], changed.grime);
+             if (changed.grime != before) {
+                 layer->items[index].material.grime = changed.grime;
+                 std::shared_ptr<GrimeStep>& last = *step;
+                 if (context.merging() && last != nullptr && last->group == context.merge_group() && last->layer == name &&
+                     last->item == index) {
+                     last->after = changed.grime; // (a drag: the step's undo still puts back where it began)
+                 } else {
+                     const auto set = [&state, name, index](const world::Grime& grime) {
+                         ScatterLayer* l = find(state.scene.scatter, name);
+                         if (l != nullptr && index < l->items.size()) l->items[index].material.grime = grime;
+                     };
+                     last = std::make_shared<GrimeStep>(GrimeStep{context.merge_group(), name, index, changed.grime});
+                     context.record(scene_change(state, [set, before] { set(before); }, [set, made = last] { set(made->after); }));
+                 }
+             }
+             return CommandResult::success({{"grime", grime_json(changed.grime)}, {"grime_drawn", grime_drawn_json(changed)}});
          }});
 
     add(registry,

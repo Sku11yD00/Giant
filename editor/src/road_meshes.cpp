@@ -6,6 +6,7 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <unordered_map>
 #include <cstring>
 #include <limits>
 
@@ -18,7 +19,10 @@ bool is_road(const world::RecipeStep& s) {
            s.path.size() >= 2;
 }
 
-RoadLook look_of(const world::RecipeStep& s) { return {s.road_color, s.road_roughness, s.road_maps}; }
+RoadLook look_of(const world::RecipeStep& s) {
+    return {s.road_color, s.road_roughness, s.road_maps, std::max(s.road_tiling, world::k_min_road_tiling), s.road_puddles,
+            s.road_snow_tracks};
+}
 
 u64 mix(u64 h, u64 v) {
     h ^= v + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
@@ -35,6 +39,10 @@ world::CellCoord cell_of(double x, double z) {
     return {static_cast<i32>(std::floor(x / world::k_cell_size)), static_cast<i32>(std::floor(z / world::k_cell_size))};
 }
 
+// Whether a strip's rows r and r + 1 are the two sides of one cut, a centimetre apart (strips_of: where
+// a side meets another road): one place, as far as slopes, heights and fades go.
+bool one_cut(const RoadStrip& s, usize r) { return s.along[r + 1] - s.along[r] < 0.02f; }
+
 } // namespace
 
 geometry::TriangleMesh road_mesh(const std::vector<RoadStrip>& strips, float tiling, float skirt,
@@ -50,6 +58,7 @@ geometry::TriangleMesh road_mesh(const std::vector<RoadStrip>& strips, float til
         // edge points again, with the wall's own normal).
         const u32 top = static_cast<u32>(mesh.vertices.size());
         const bool soft = s.soft.size() == usize{rows} * 2;
+        const bool feet = s.feet.size() == usize{rows} * 2;
         for (u32 r = 0; r < rows; ++r) {
             for (u32 c = 0; c < n; ++c) {
                 geometry::Vertex v;
@@ -87,6 +96,8 @@ geometry::TriangleMesh road_mesh(const std::vector<RoadStrip>& strips, float til
         float up = 0.0f;
         const usize first_index = mesh.indices.size() - usize{rows - 1} * (n - 1) * 6;
         for (usize k = first_index; k < mesh.indices.size(); k += 3) {
+            // (Not a cut's own: the few millimetres its side dips there, over a centimetre, are no slope to light.)
+            if (one_cut(s, (k - first_index) / (usize{n - 1} * 6))) continue;
             geometry::Vertex& a = mesh.vertices[mesh.indices[k]];
             geometry::Vertex& b = mesh.vertices[mesh.indices[k + 1]];
             geometry::Vertex& c = mesh.vertices[mesh.indices[k + 2]];
@@ -99,6 +110,13 @@ geometry::TriangleMesh road_mesh(const std::vector<RoadStrip>& strips, float til
         if (up < 0.0f) {
             for (usize k = first_index; k < mesh.indices.size(); k += 3) std::swap(mesh.indices[k + 1], mesh.indices[k + 2]);
         }
+        // (A row with a cut on both sides has no slope of its own: its neighbour's, not level.)
+        for (u32 k = top + n; k < mesh.vertices.size(); ++k) {
+            if (length(mesh.vertices[k].normal) <= 1e-12f) mesh.vertices[k].normal = mesh.vertices[k - n].normal;
+        }
+        for (u32 k = static_cast<u32>(mesh.vertices.size()) - n; k-- > top;) {
+            if (length(mesh.vertices[k].normal) <= 1e-12f) mesh.vertices[k].normal = mesh.vertices[k + n].normal;
+        }
         const float sign = up < 0.0f ? -1.0f : 1.0f;
         for (u32 k = top; k < mesh.vertices.size(); ++k) {
             const Vec3 nrm = mesh.vertices[k].normal * sign;
@@ -110,6 +128,7 @@ geometry::TriangleMesh road_mesh(const std::vector<RoadStrip>& strips, float til
         for (const u32 edge : {0u, n - 1}) {
             const float out = edge == 0 ? -1.0f : 1.0f;
             const u32 wall = static_cast<u32>(mesh.vertices.size());
+            const auto soft_row = [&](u32 r) { return soft && s.soft[usize{r} * 2 + (edge == 0 ? 0 : 1)] != 0; };
             for (u32 r = 0; r < rows; ++r) {
                 const geometry::Vertex& e = mesh.vertices[top + r * n + edge];
                 geometry::Vertex hi;
@@ -118,7 +137,28 @@ geometry::TriangleMesh road_mesh(const std::vector<RoadStrip>& strips, float til
                 hi.uv = e.uv;
                 geometry::Vertex lo = hi;
                 lo.position.y -= skirt;
-                lo.uv.u += out * skirt * per;
+                if (feet) lo.position = s.feet[usize{r} * 2 + (edge == 0 ? 0 : 1)];
+                lo.uv.u += out * length(lo.position - hi.position) * per;
+                // (A bank lies as the road's edge does, so wet, snow and light run on over it to the
+                // ground beside: by its own few degrees of slope a downpour drew it as a dark strip,
+                // without the ground's film of water; the owner's PC, 2026-12-25. A steep one, over
+                // a crater, is lit by its slope: between out and up.)
+                const float run = dot(lo.position - hi.position, hi.normal), fall = hi.position.y - lo.position.y;
+                if (run > 0.0f && fall > 0.0f) {
+                    const Vec3 lean = hi.normal * fall + Vec3{0.0f, run, 0.0f};
+                    const float steep = std::clamp(2.0f * fall / run - 1.0f, 0.0f, 1.0f); // (0 to 27 degrees, 1 from 45)
+                    const Vec3 as = e.normal * (1.0f - steep) + lean * (steep / length(lean));
+                    hi.normal = as * (1.0f / length(as));
+                    lo.normal = hi.normal;
+                } else if (feet && ((r > 0 && soft_row(r - 1)) || soft_row(r) || (r + 1 < rows && soft_row(r + 1)))) {
+                    // (A bank narrowing to nothing at a sharp corner between two roads, and a soft edge
+                    // too near another road to have one: under the ground, but drawn a little over it
+                    // from afar, so lit as the road beside. Lit as an upright wall it was a black and
+                    // a white fleck in the corner, and a coarser level drew that out along the whole
+                    // bank; the owner's PC, 2026-12-25 and 26.)
+                    hi.normal = e.normal;
+                    lo.normal = hi.normal;
+                }
                 mesh.vertices.push_back(hi);
                 mesh.vertices.push_back(lo);
                 const u8 end = r == 0 || r + 1 == rows ? 1 : 0;
@@ -135,13 +175,14 @@ geometry::TriangleMesh road_mesh(const std::vector<RoadStrip>& strips, float til
                 mesh.indices.insert(mesh.indices.end(), {a, b, d, d, b, e});
             }
             // Wound to face out (as above: the whole wall's faces summed, so a row repeated, a
-            // triangle with no area, cannot turn it).
+            // triangle with no area, cannot turn it.
+            // Against the strip's own side: a soft edge's wall is lit as the road, straight up.)
             float outward = 0.0f;
             for (usize k = first_wall; k < mesh.indices.size(); k += 3) {
                 const geometry::Vertex& a = mesh.vertices[mesh.indices[k]];
                 const Vec3 f = cross(mesh.vertices[mesh.indices[k + 1]].position - a.position,
                                      mesh.vertices[mesh.indices[k + 2]].position - a.position);
-                outward += dot(f, a.normal);
+                outward += dot(f, s.side[(mesh.indices[k] - wall) / 2]) * out;
             }
             if (outward < 0.0f) {
                 for (usize k = first_wall; k < mesh.indices.size(); k += 3) {
@@ -160,6 +201,41 @@ geometry::TriangleMesh road_mesh(const std::vector<RoadStrip>& strips, float til
         for (usize k = 0; k < ends.size(); ++k) (*locked)[k] = ends[k] != 0 ? geometry::k_vertex_locked : u8{0};
     }
     return mesh;
+}
+
+std::vector<u32> road_words(const std::vector<RoadStrip>& strips, const std::vector<geometry::Vertex>& vertices) {
+    // (By place: the clusters keep the strips' points as they are, whatever their order, and a
+    // wall's lower points are its feet, or have their height alone changed.)
+    const auto place = [](const Vec3& p) {
+        u32 x = 0, z = 0;
+        std::memcpy(&x, &p.x, 4);
+        std::memcpy(&z, &p.z, 4);
+        return (static_cast<u64>(x) << 32) | z;
+    };
+    std::unordered_map<u64, u32> words;
+    for (const RoadStrip& s : strips) {
+        const usize n = s.across;
+        if (n < 2 || s.points.size() != s.along.size() * n) continue;
+        words.reserve(words.size() + s.points.size());
+        const bool dips = s.under.size() == s.points.size();
+        for (usize r = 0; r < s.along.size(); ++r) {
+            // (A cut's outer row with its inner one: what the tracks and puddles do fades out over the
+            // road before it, instead of stopping in a line across it.)
+            const auto dipped = [&](usize row) { return s.under[row * n] != 0 || s.under[row * n + n - 1] != 0; };
+            bool joined = dips && dipped(r);
+            for (usize q = r; dips && !joined && q > 0 && one_cut(s, q - 1); --q) joined = dipped(q - 1);
+            for (usize q = r; dips && !joined && q + 1 < s.along.size() && one_cut(s, q); ++q) joined = dipped(q + 1);
+            const u32 word = geometry::pack_laid(s.half[r], joined);
+            for (usize c = 0; c < n; ++c) words[place(s.points[r * n + c])] = word;
+            if (s.feet.size() == s.along.size() * 2) words[place(s.feet[r * 2])] = words[place(s.feet[r * 2 + 1])] = word;
+        }
+    }
+    std::vector<u32> out(vertices.size(), 0);
+    for (usize k = 0; k < vertices.size(); ++k) {
+        const auto w = words.find(place(vertices[k].position));
+        if (w != words.end()) out[k] = w->second;
+    }
+    return out;
 }
 
 RoadMeshes::RoadMeshes(render::Renderer* renderer) : m_renderer(renderer) {}
@@ -253,7 +329,7 @@ void RoadMeshes::follow(const world::GroundRecipe& recipe) {
                     key = mix(mix(mix(mix(key, bits_of(q.x)), bits_of(q.z)), bits_of(q.width)), bits_of(q.along));
                 }
                 for (u32 i = first; i <= last + 1; ++i) {
-                    const double half = 0.5 * static_cast<double>(sp[i].width);
+                    const double half = 0.5 * static_cast<double>(sp[i].width) + (r.soft > 0.0f ? k_bank : 0.0);
                     st.x0 = std::min(st.x0, sp[i].x - half);
                     st.z0 = std::min(st.z0, sp[i].z - half);
                     st.x1 = std::max(st.x1, sp[i].x + half);
@@ -361,6 +437,23 @@ void RoadMeshes::follow(const world::GroundRecipe& recipe) {
     }
 }
 
+namespace {
+
+// (Both strips_of's own; inside it MSVC's compiler crashed on them.)
+// A piece of a road near a run.
+struct Near {
+    u32 road = 0, at = 0;
+    double x0 = 0.0, z0 = 0.0, x1 = 0.0, z1 = 0.0; // the box round its surface
+};
+
+// A row's middle, the way across it, half its width and how far along the road it lies: at a
+// sample of the spline, or at `t` of the way from one to the next (its points on the lines between theirs).
+struct Row {
+    double x = 0.0, z = 0.0, sx = 0.0, sz = 0.0, half = 0.0, along = 0.0;
+};
+
+} // namespace
+
 std::vector<RoadStrip> RoadMeshes::strips_of(const world::Terrain& terrain, world::CellCoord cell, const Run& run) const {
     std::vector<RoadStrip> out;
     const Road& road = m_roads[run.road];
@@ -441,6 +534,15 @@ std::vector<RoadStrip> RoadMeshes::strips_of(const world::Terrain& terrain, worl
                 }
             }
         }
+        // (A cut's two rows alike, or each raised by its own side's squares they stood a step apart.)
+        for (usize r = 0; r + 1 < rows; ++r) {
+            if (!one_cut(made, r)) continue;
+            for (usize k = r * across; k < (r + 1) * across; ++k) raise[k] = raise[k + across] = std::max(raise[k], raise[k + across]);
+        }
+        for (usize r = rows - 1; r-- > 0;) {
+            if (!one_cut(made, r)) continue;
+            for (usize k = r * across; k < (r + 1) * across; ++k) raise[k] = raise[k + across];
+        }
         for (usize k = 0; k < raise.size(); ++k) made.points[k].y += static_cast<float>(std::min(raise[k], static_cast<double>(k_most_raise)));
     };
     // (A row past each end of the run is read too, then dropped: a row's raise comes from the
@@ -455,6 +557,7 @@ std::vector<RoadStrip> RoadMeshes::strips_of(const world::Terrain& terrain, worl
         strip.half.erase(strip.half.begin() + static_cast<std::ptrdiff_t>(r));
         strip.side.erase(strip.side.begin() + static_cast<std::ptrdiff_t>(r));
         strip.soft.erase(strip.soft.begin() + static_cast<std::ptrdiff_t>(r * 2), strip.soft.begin() + static_cast<std::ptrdiff_t>(r * 2 + 2));
+        strip.feet.erase(strip.feet.begin() + static_cast<std::ptrdiff_t>(r * 2), strip.feet.begin() + static_cast<std::ptrdiff_t>(r * 2 + 2));
         at.erase(at.begin() + static_cast<std::ptrdiff_t>(r * across), at.begin() + static_cast<std::ptrdiff_t>((r + 1) * across));
         strip.under.erase(strip.under.begin() + static_cast<std::ptrdiff_t>(r * across),
                           strip.under.begin() + static_cast<std::ptrdiff_t>((r + 1) * across));
@@ -472,8 +575,13 @@ std::vector<RoadStrip> RoadMeshes::strips_of(const world::Terrain& terrain, worl
         for (usize k = 0; k < strip.points.size(); ++k) {
             strip.points[k].y += strip.under[k] != 0 ? -k_under : static_cast<float>(stacked);
         }
-        if (!which.empty() && which.back() > run.last + 1) drop_row(which.size() - 1);
-        if (!which.empty() && which.front() < run.first) drop_row(0);
+        // (The feet: at least the skirt under the edge as it came to lie.)
+        for (usize k = 0; k < strip.feet.size(); ++k) {
+            const Vec3& e = strip.points[k / 2 * across + (k % 2 == 0 ? 0 : across - 1)];
+            strip.feet[k].y = std::min(strip.feet[k].y, e.y - k_skirt);
+        }
+        while (!which.empty() && which.back() > run.last + 1) drop_row(which.size() - 1);
+        while (!which.empty() && which.front() < run.first) drop_row(0);
         if (strip.along.size() >= 2) out.push_back(std::move(strip));
         strip = RoadStrip{};
         strip.across = across;
@@ -487,14 +595,11 @@ std::vector<RoadStrip> RoadMeshes::strips_of(const world::Terrain& terrain, worl
     const u8 soft_level = static_cast<u8>(std::lround(std::clamp(road.soft, 0.0f, 1.0f) * static_cast<float>(k_road_soft_levels)));
     // The other roads' pieces near this run (and this road's own), found once: those of the tiles
     // around whose box comes within the run's.
-    struct Near {
-        u32 road = 0, at = 0;
-    };
     std::vector<Near> about;
     {
         double x0 = std::numeric_limits<double>::max(), z0 = x0, x1 = std::numeric_limits<double>::lowest(), z1 = x1;
         for (u32 i = from; i <= to; ++i) {
-            const double half = 0.5 * static_cast<double>(sp[i].width);
+            const double half = 0.5 * static_cast<double>(sp[i].width) + k_bank; // (its banks' feet with it)
             x0 = std::min(x0, sp[i].x - half), x1 = std::max(x1, sp[i].x + half);
             z0 = std::min(z0, sp[i].z - half), z1 = std::max(z1, sp[i].z + half);
         }
@@ -506,11 +611,11 @@ std::vector<RoadStrip> RoadMeshes::strips_of(const world::Terrain& terrain, worl
                     const std::vector<world::RecipePathSample>& os = m_roads[other.road].spline;
                     for (u32 k = other.first; k <= other.last && k + 1 < os.size(); ++k) {
                         const double reach = 0.5 * static_cast<double>(std::max(os[k].width, os[k + 1].width));
-                        if (std::max(os[k].x, os[k + 1].x) + reach < x0 || std::min(os[k].x, os[k + 1].x) - reach > x1 ||
-                            std::max(os[k].z, os[k + 1].z) + reach < z0 || std::min(os[k].z, os[k + 1].z) - reach > z1) {
-                            continue;
-                        }
-                        about.push_back({other.road, k});
+                        const Near piece{other.road, k,
+                                         std::min(os[k].x, os[k + 1].x) - reach, std::min(os[k].z, os[k + 1].z) - reach,
+                                         std::max(os[k].x, os[k + 1].x) + reach, std::max(os[k].z, os[k + 1].z) + reach};
+                        if (piece.x1 < x0 || piece.x0 > x1 || piece.z1 < z0 || piece.z0 > z1) continue;
+                        about.push_back(piece);
                     }
                 }
             }
@@ -518,6 +623,7 @@ std::vector<RoadStrip> RoadMeshes::strips_of(const world::Terrain& terrain, worl
     }
     const auto on_another = [&](double x, double z, double along, double width) {
         for (const Near& piece : about) {
+            if (x < piece.x0 || x > piece.x1 || z < piece.z0 || z > piece.z1) continue;
             const std::vector<world::RecipePathSample>& os = m_roads[piece.road].spline;
             const world::RecipePathSample &p = os[piece.at], &q = os[piece.at + 1];
             const double reach = 0.5 * static_cast<double>(std::max(p.width, q.width));
@@ -535,49 +641,115 @@ std::vector<RoadStrip> RoadMeshes::strips_of(const world::Terrain& terrain, worl
         }
         return false;
     };
-    for (u32 i = from; i <= to; ++i) {
-        // The way along at the sample (from its neighbours), and across it.
+    const auto row_of = [&](u32 i) -> std::optional<Row> {
+        // (The way along at the sample from its neighbours.)
         const u32 a = i > 0 ? i - 1 : i, b = i + 1 < sp.size() ? i + 1 : i;
-        double dx = sp[b].x - sp[a].x, dz = sp[b].z - sp[a].z;
+        const double dx = sp[b].x - sp[a].x, dz = sp[b].z - sp[a].z;
         const double len = std::sqrt(dx * dx + dz * dz);
-        if (!(len > 1e-9)) {
-            close();
-            continue;
-        }
-        dx /= len;
-        dz /= len;
-        const double sx = -dz, sz = dx;
-        const double half = 0.5 * static_cast<double>(sp[i].width);
-        bool whole = true;
+        if (!(len > 1e-9)) return std::nullopt;
+        return Row{sp[i].x, sp[i].z, -dz / len, dx / len, 0.5 * static_cast<double>(sp[i].width), sp[i].along};
+    };
+    const auto between = [](const Row& a, const Row& b, double t) {
+        const auto mix = [t](double u, double v) { return u + (v - u) * t; };
+        Row o{mix(a.x, b.x), mix(a.z, b.z), mix(a.sx * a.half, b.sx * b.half), mix(a.sz * a.half, b.sz * b.half), 0.0, mix(a.along, b.along)};
+        o.half = std::max(std::sqrt(o.sx * o.sx + o.sz * o.sz), 1e-6);
+        o.sx /= o.half;
+        o.sz /= o.half;
+        return o;
+    };
+    const auto edge_joined = [&](const Row& r, double side) {
+        return on_another(r.x + r.sx * side * r.half, r.z + r.sz * side * r.half, r.along, 2.0 * r.half);
+    };
+    // Puts a row down (`i`: the sample it counts as, for the run's ends); false where there is no ground.
+    // `joined`: whether its two sides lie on another road.
+    const auto add_row = [&](const Row& r, u32 i, bool road_end, std::array<bool, 2> joined_sides) {
         for (u32 c = 0; c < across; ++c) {
             const double t = static_cast<double>(c) / static_cast<double>(across - 1) * 2.0 - 1.0;
-            const double x = sp[i].x + sx * t * half, z = sp[i].z + sz * t * half;
+            const double x = r.x + r.sx * t * r.half, z = r.z + r.sz * t * r.half;
             const std::optional<double> h = terrain.height_at(x, z);
-            if (!h) {
-                whole = false;
-                break;
-            }
+            if (!h) return false;
             row[c] = {static_cast<float>(x - ox), static_cast<float>(*h + k_lift), static_cast<float>(z - oz)};
             row_at[c] = {x, z};
-        }
-        if (!whole) {
-            close(); // (no ground under it: the road breaks there)
-            continue;
         }
         strip.points.insert(strip.points.end(), row.begin(), row.end());
         at.insert(at.end(), row_at.begin(), row_at.end());
         which.push_back(i);
-        strip.along.push_back(static_cast<float>(sp[i].along));
+        strip.along.push_back(static_cast<float>(r.along));
         // (A road's very end lying on another road: the whole row, which has no wall to hide.)
-        const bool road_end = i == 0 || usize{i} + 1 == sp.size();
         for (u32 c = 0; c < across; ++c) {
             const bool edge_point = c == 0 || c + 1 == across;
-            const bool joined = (edge_point || road_end) && on_another(row_at[c][0], row_at[c][1], sp[i].along, static_cast<double>(sp[i].width));
-            if (edge_point) strip.soft.push_back(!joined ? soft_level : u8{0});
+            const bool joined = edge_point ? joined_sides[c == 0 ? 0 : 1]
+                                           : road_end && on_another(row_at[c][0], row_at[c][1], r.along, 2.0 * r.half);
+            if (edge_point) {
+                strip.soft.push_back(!joined ? soft_level : u8{0});
+                // A soft edge's foot stands out from it, under the ground there; straight down
+                // where it would come to lie on a road, or past the ground's end.
+                Vec3 foot = row[c];
+                if (!joined && soft_level > 0) {
+                    const double bank = c == 0 ? -k_bank : k_bank;
+                    const double x = row_at[c][0] + r.sx * bank, z = row_at[c][1] + r.sz * bank;
+                    const std::optional<double> h = terrain.height_at(x, z);
+                    if (h && !on_another(x, z, r.along, 2.0 * r.half)) {
+                        foot = {static_cast<float>(x - ox), static_cast<float>(*h - k_bank_under), static_cast<float>(z - oz)};
+                    }
+                }
+                strip.feet.push_back(foot);
+            }
             strip.under.push_back(joined ? 1 : 0);
         }
-        strip.half.push_back(static_cast<float>(half));
-        strip.side.push_back({static_cast<float>(sx), 0.0f, static_cast<float>(sz)});
+        strip.half.push_back(static_cast<float>(r.half));
+        strip.side.push_back({static_cast<float>(r.sx), 0.0f, static_cast<float>(r.sz)});
+        return true;
+    };
+    std::optional<Row> last;
+    std::array<bool, 2> last_joined{}; // its two sides (as the first and last points of its row)
+    for (u32 i = from; i <= to; ++i) {
+        const std::optional<Row> here = row_of(i);
+        if (!here) {
+            close();
+            last.reset();
+            continue;
+        }
+        // Where a side comes onto another road, or off it, between two samples: a row either side of
+        // that place, so it dips at the other road's edge. From one sample to the next (metres) the
+        // side's own verge lay across the other road's surface, a pale strip with dark flecks in it.
+        std::array<bool, 2> joined{};
+        if (!about.empty()) joined = {edge_joined(*here, -1.0), edge_joined(*here, 1.0)};
+        if (last && joined != last_joined) {
+            std::array<double, 4> cuts{};
+            usize count = 0;
+            for (const usize e : {usize{0}, usize{1}}) {
+                const bool was = last_joined[e];
+                if (was == joined[e]) continue;
+                const double side = e == 0 ? -1.0 : 1.0;
+                double lo = 0.0, hi = 1.0;
+                const double fine = 0.01 / std::max(here->along - last->along, 0.01); // to a centimetre
+                while (hi - lo > fine) {
+                    const double mid = 0.5 * (lo + hi);
+                    (edge_joined(between(*last, *here, mid), side) == was ? lo : hi) = mid;
+                }
+                cuts[count++] = lo;
+                cuts[count++] = hi;
+            }
+            // (In order, four at most. std::sort's code for longer lists is an error to GCC here.)
+            for (usize k = 1; k < count; ++k) {
+                for (usize j = k; j > 0 && cuts[j] < cuts[j - 1]; --j) std::swap(cuts[j], cuts[j - 1]);
+            }
+            // (They count as the sample outside the run, if one of the two is.)
+            const u32 as = i > run.last + 1 ? i : i - 1;
+            for (usize k = 0; k < count; ++k) {
+                if (cuts[k] <= 0.0 || cuts[k] >= 1.0 || (k > 0 && cuts[k] - cuts[k - 1] < 1e-6)) continue;
+                const Row cut = between(*last, *here, cuts[k]);
+                if (!add_row(cut, as, false, {edge_joined(cut, -1.0), edge_joined(cut, 1.0)})) close();
+            }
+        }
+        if (!add_row(*here, i, i == 0 || usize{i} + 1 == sp.size(), joined)) {
+            close(); // (no ground under it: the road breaks there)
+            last.reset();
+            continue;
+        }
+        last = here;
+        last_joined = joined;
     }
     close();
     return out;
@@ -716,8 +888,9 @@ void RoadMeshes::start(const world::Terrain& terrain, const DVec3& camera) {
                 const geometry::TriangleMesh mesh = road_mesh(item.strips[k], item.tiling[k], k_skirt, &locked);
                 if (mesh.indices.empty()) continue;
                 item.triangles[k] = static_cast<u32>(mesh.indices.size() / 3);
-                item.prepared[k] =
-                    render::Renderer::prepare_mesh(geometry::build_clusters(mesh, locked, geometry::Growing{false, {}}));
+                geometry::ClusterMesh clusters = geometry::build_clusters(mesh, locked, geometry::Growing{false, {}});
+                clusters.grow = road_words(item.strips[k], clusters.vertices);
+                item.prepared[k] = render::Renderer::prepare_mesh(std::move(clusters));
             }
             item.strips.clear();
         }
@@ -802,6 +975,35 @@ void RoadMeshes::pieces(world::CellCoord cell, std::vector<Piece>& out) const {
         if (m_renderer != nullptr && d.mesh == render::k_no_mesh) continue;
         out.push_back({d.mesh, &d.look});
     }
+}
+
+bool RoadMeshes::covers(double x, double z) const {
+    if (m_tiles.empty()) return false;
+    // (A piece belongs to the tile its middle is over: one beside this tile may reach over its edge.)
+    const world::CellCoord here = world::cell_of({x, 0.0, z});
+    for (i32 dz = -1; dz <= 1; ++dz) {
+        for (i32 dx = -1; dx <= 1; ++dx) {
+            const auto t = m_tiles.find(world::CellCoord{here.x + dx, here.z + dz});
+            if (t == m_tiles.end()) continue;
+            const Tile& tile = t->second;
+            if (x < tile.x0 || x > tile.x1 || z < tile.z0 || z > tile.z1) continue;
+            for (const Run& run : tile.runs) {
+                if (run.road >= m_roads.size()) continue;
+                const std::vector<world::RecipePathSample>& line = m_roads[run.road].spline;
+                for (usize i = run.first; i <= run.last && i + 1 < line.size(); ++i) {
+                    const world::RecipePathSample& a = line[i];
+                    const world::RecipePathSample& b = line[i + 1];
+                    const double ux = b.x - a.x, uz = b.z - a.z;
+                    const double length2 = ux * ux + uz * uz;
+                    const double k = length2 > 0.0 ? std::clamp(((x - a.x) * ux + (z - a.z) * uz) / length2, 0.0, 1.0) : 0.0;
+                    const double half = 0.5 * (double{a.width} + (double{b.width} - double{a.width}) * k);
+                    const double ox = a.x + ux * k - x, oz = a.z + uz * k - z;
+                    if (ox * ox + oz * oz <= half * half) return true;
+                }
+            }
+        }
+    }
+    return false;
 }
 
 std::vector<world::CellCoord> RoadMeshes::take_changed() {

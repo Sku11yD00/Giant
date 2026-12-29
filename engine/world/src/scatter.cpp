@@ -594,8 +594,8 @@ std::optional<std::string> check_scatter_layer(const ScatterLayer& l, std::span<
         const Material& m = i.material;
         const auto colour = [&](const Vec3& c, float hi) { return range(c.x, 0, hi) && range(c.y, 0, hi) && range(c.z, 0, hi); };
         if (!colour(m.base_color, 1.0f) || !range(m.roughness, 0, 1) || !range(m.metallic, 0, 1) ||
-            !colour(m.emissive, 1000.0f)) {
-            return "an item's material: base_color, roughness, metallic 0 to 1; emissive 0 to 1000";
+            !colour(m.emissive, 1000.0f) || (m.through_color && !colour(*m.through_color, 4.0f))) {
+            return "an item's material: base_color, roughness, metallic 0 to 1; emissive 0 to 1000; through_color 0 to 4";
         }
     }
     return std::nullopt;
@@ -840,15 +840,41 @@ bool same_but_graph(const ScatterLayer& a, const ScatterLayer& b) {
                                   b_height_max, b_slope_min, b_slope_max, b_area, b_outline, b_avoid, b_erase, b_graph,
                                   b_dense, b_reach, b_draw, b_keep_dry, b_keep_bare, b_seed,
                                   b_visible] = b;
-    return std::tie(a_name, a_items, a_spacing, a_density, a_jitter, a_clump_size, a_clumping, a_height_min, a_height_max,
+    if (!same_but_grime(a_items, b_items)) return false;
+    return std::tie(a_name, a_spacing, a_density, a_jitter, a_clump_size, a_clumping, a_height_min, a_height_max,
                     a_slope_min, a_slope_max, a_area, a_outline, a_avoid, a_erase, a_dense, a_reach, a_draw, a_keep_dry, a_keep_bare,
                     a_seed, a_visible) ==
-           std::tie(b_name, b_items, b_spacing, b_density, b_jitter, b_clump_size, b_clumping, b_height_min, b_height_max,
+           std::tie(b_name, b_spacing, b_density, b_jitter, b_clump_size, b_clumping, b_height_min, b_height_max,
                     b_slope_min, b_slope_max, b_area, b_outline, b_avoid, b_erase, b_dense, b_reach, b_draw, b_keep_dry, b_keep_bare,
                     b_seed, b_visible);
 }
 
 } // namespace
+
+bool same_but_grime(const std::vector<ScatterItem>& a, const std::vector<ScatterItem>& b) {
+    if (a.size() != b.size()) return false;
+    for (usize k = 0; k < a.size(); ++k) {
+        if (a[k].material.grime == b[k].material.grime) {
+            if (!(a[k] == b[k])) return false;
+            continue;
+        }
+        ScatterItem alike = b[k]; // (copied only while they differ: until what was placed takes the new grime)
+        alike.material.grime = a[k].material.grime;
+        if (!(a[k] == alike)) return false;
+    }
+    return true;
+}
+
+bool same_scatter_grime(std::span<const ScatterLayer> layers, std::span<const ScatterLayer> placed) {
+    for (usize i = 0; i < std::min(layers.size(), placed.size()); ++i) {
+        if (layers[i].dense) continue;
+        const std::vector<ScatterItem>&a = layers[i].items, &b = placed[i].items;
+        for (usize k = 0; k < std::min(a.size(), b.size()); ++k) {
+            if (a[k].material.grime != b[k].material.grime) return false;
+        }
+    }
+    return true;
+}
 
 bool same_placed_layers(std::span<const ScatterLayer> layers, std::span<const ScatterSubgraph> graphs,
                         std::span<const ScatterLayer> placed) {

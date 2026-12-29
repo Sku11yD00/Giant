@@ -2,8 +2,11 @@
 
 #include "../mesh_library.h"
 #include "../path_draw_tool.h"
+#include "../road_edit.h"
 #include "../terrain_brush_tool.h"
 #include "../viewport_pick.h"
+#include "../mesh_collision.h"
+#include "../photo_mode.h"
 #include "../physics_state.h"
 #include "../rope_state.h"
 #include "../play_state.h"
@@ -25,19 +28,20 @@
 #include "giant/world/water.h"
 #include "giant/world/effects.h"
 #include "../effects_state.h"
-#include "../water_falls.h"
-#include "../water_rocks.h"
-#include "../water_wake.h"
 #include "../hair_state.h"
 
 #include "bars.h"
 #include "command_section.h"
+#include "water_things.h"
 #include "weather_zone_things.h"
 #include "cards.h"
 #include "destruction_panel.h"
 #include "entity_kinds.h"
+#include "foliage_card.h"
 #include "icons.h"
+#include "light_sections.h"
 #include "look.h"
+#include "scatter_items.h"
 #include "setting_tips.h"
 
 #include <imgui.h>
@@ -65,7 +69,6 @@ constexpr const char* k_outliner = "Outliner";
 constexpr const char* k_details = "Details";
 constexpr const char* k_lighting = "Lighting";
 constexpr const char* k_terrain = "Terrain";
-constexpr const char* k_scatter = "Scatter";
 constexpr const char* k_water = "Water";
 constexpr const char* k_effects = "Effects";
 constexpr const char* k_people = "People";
@@ -128,13 +131,14 @@ bool contains_ignoring_case(const std::string& text, const std::string& needle) 
 } // namespace
 
 EditorPanels::EditorPanels(ai::CommandRegistry& commands, EditorState& state, const LogHistory& log)
-    : m_commands(commands), m_state(state), m_log(log), m_viewport(commands, state), m_scatter_graph(commands, state), m_timeline(commands, state), m_destruction(commands, state), m_assets(commands, state), m_quick(commands, state),
-      m_profiler(commands, state), m_weather(commands, state), m_building(commands, state), m_commands_panel(commands, state),
+    : m_commands(commands), m_state(state), m_log(log), m_viewport(commands, state), m_scatter_graph(commands, state), m_scatter(commands, state, m_scatter_graph), m_timeline(commands, state), m_destruction(commands, state), m_assets(commands, state), m_quick(commands, state),
+      m_leaks(commands), m_profiler(commands, state), m_weather(commands, state), m_building(commands, state), m_commands_panel(commands, state),
       m_file_menu(commands, state,
                   {[this] { return work_unsaved(); }, [this] { return m_commands.execute("save_world", ai::Json::object(), {0, true}).ok; },
                    [this] { return in_world(); }, [this] { m_save_as = true; }}) {
     // Every panel, in one list (editor_layout.h): a new one is one more line here (or an add_panel from
     // its own file), and it is in the Window menu, the layouts and list_panels/show_panel by itself.
+    add_foliage_card(m_state);
     EditorLayout& layout = m_state.layout;
     const auto add = [&layout](const char* name, const char* menu, DockSlot slot, const char* about, std::function<void()> draw,
                                bool open = true) {
@@ -151,19 +155,20 @@ EditorPanels::EditorPanels(ai::CommandRegistry& commands, EditorState& state, co
     };
     add(k_outliner, "Scene", DockSlot::left, "Everything in the scene: pick one to edit it.", [this] { draw_outliner(); });
     add(k_details, "Scene", DockSlot::right, "The picked thing's settings.", [this] { draw_properties(); });
-    add(k_lighting, "World", DockSlot::left_bottom, "Sun, sky and the time of day.", [this] {
+    add(k_lighting, "World", DockSlot::left_bottom, "Sun, sky and the time of day, bounce light, shadows and light shafts.", [this] {
         draw_lighting();
         draw_clock();
     });
     add(WeatherPanel::k_name, "World", DockSlot::left_bottom, "Clouds, wind, fog, rain, snow and storms, and places with a weather of their own.",
         [this] { m_weather.draw(); });
-    add(k_picture, "World", DockSlot::left_bottom, "How the picture is made: tone, bloom, colour grading, HDR and depth of field.", [this] { draw_picture(); });
+    add(k_picture, "World", DockSlot::left_bottom, "How the picture is made: tone, bloom, colour grading, HDR, depth of field and grime.", [this] { draw_picture(); });
     add(k_terrain, "World", DockSlot::left_bottom, "The ground: brush, layers and the ground recipe.", [this] {
         draw_terrain_brush();
         draw_terrain_layers();
         draw_ground_recipe();
     });
-    add(k_scatter, "World", DockSlot::left_bottom, "Plants and rocks spread over the ground.", [this] { draw_scatter(); });
+    add(ScatterPanel::k_name, "World", DockSlot::left_bottom, "Plants and rocks spread over the ground: the layers and what each places.",
+        [this] { m_scatter.draw(); });
     add(ScatterGraphPanel::k_name, "World", DockSlot::bottom,
         "A scatter layer's graph as wired boxes, its points shown live, and the scatter brush.",
         [this] { m_scatter_graph.draw(); }, false);
@@ -190,6 +195,25 @@ EditorPanels::EditorPanels(ai::CommandRegistry& commands, EditorState& state, co
     add(ProfilerPanel::k_name, "Debug", DockSlot::bottom,
         "The last 600 frames as bars split by what each was spent on, hitches caught, a frame's phases and GPU passes.",
         [this] { m_profiler.draw(); }, false);
+    add(LeakPanel::k_name, "Debug", DockSlot::bottom, "Memory made and never let go: snapshots of what is held, and what grew between them.",
+        [this] { m_leaks.draw(); }, false);
+    m_file_menu.add({"Snapshots", "What the editor holds in memory, noted down and compared: finds what is never let go.", {}, [this] {
+        // (Each shows its answer in the Leak finder panel.)
+        const auto show = [this] { run("show_panel", {{"name", LeakPanel::k_name}, {"open", true}}); };
+        if (ImGui::IsWindowAppearing()) m_leaks.refresh();
+        if (ImGui::MenuItem("Take a snapshot")) {
+            m_leaks.take();
+            show();
+        }
+        item_help("Take a snapshot", "Notes everything the editor holds in memory now. To find a leak, take one, do something, take another.");
+        if (ImGui::MenuItem("Compare", nullptr, false, m_leaks.kept() >= 2)) {
+            m_leaks.compare();
+            show();
+        }
+        item_help("Compare", m_leaks.kept() >= 2 ? "What grew from the first snapshot to the last." : "Take two snapshots first.");
+        if (ImGui::MenuItem("Forget all", nullptr, false, m_leaks.kept() > 0)) m_leaks.clear();
+        item_help("Forget all", "Empties the list, to start on something else.");
+    }});
     // (Not every frame: whenever it is next looked at, the chat's box takes the keys only when asked.)
     layout.find(k_chat)->hidden = [this] { m_chat_focus = false; };
     layout.find(ScatterGraphPanel::k_name)->hidden = [this] { m_scatter_graph.hidden(); };
@@ -200,10 +224,12 @@ EditorPanels::EditorPanels(ai::CommandRegistry& commands, EditorState& state, co
     layout.add_preset({"Big viewport", "Only the outliner, the details and the assets: the most room for the scene.", {k_outliner, k_details, k_assets}});
     layout.add_preset({"World building",
                        "The ground, plants, water and light beside the scene.",
-                       {k_outliner, k_details, k_lighting, WeatherPanel::k_name, k_picture, k_terrain, k_scatter, k_water, k_assets, k_log}});
+                       {k_outliner, k_details, k_lighting, WeatherPanel::k_name, k_picture, k_terrain, ScatterPanel::k_name, k_water, k_assets, k_log}});
     layout.add_preset({"Debug", "The log, commands and engine numbers.", {k_outliner, k_details, k_log, k_commands, k_engine}});
     for (Placeable& p : default_placeables()) (void)layout.add_placeable(std::move(p));
     add_engine_sections(m_commands, m_state);
+    add_water_things(m_state);
+    add_light_sections(m_state);
     add_engine_placed_cards(m_commands, m_state);
     for (PlacedCard& card : weather_zone_cards(m_state)) (void)m_state.placed.add_card("weather_zone", std::move(card));
 
@@ -244,7 +270,7 @@ u64 EditorPanels::layout_signature() const {
 }
 
 void EditorPanels::run(const char* command, const ai::Json& args, u64 merge_group) {
-    const ai::CommandResult result = m_commands.execute(command, args, {merge_group, true});
+    const ai::CommandResult result = m_state.ground_wait.run(m_state, m_commands, command, args, {merge_group, true});
     if (!result.ok) {
         log_warning("editor", std::string(command) + ": " + result.error);
     }
@@ -783,6 +809,21 @@ void EditorPanels::draw_menu_bar() {
         item_help("Room round every button and row: easy to hit.");
         if (ImGui::MenuItem("Compact", nullptr, theme.density == Density::compact)) run("set_editor_theme", {{"density", "compact"}});
         item_help("Less padding, more rows on screen. The text stays the same size.");
+        ImGui::SeparatorText("In the viewport");
+        {
+            const NavLinkView& nav = m_state.nav_view;
+            if (ImGui::MenuItem("Walking links", nullptr, nav.links)) run("set_nav_view", {{"links", !nav.links}});
+            item_help("Walking links", "The jumps, drops and climbs people may take, drawn as arrows: yellow jumps, orange drops, blue "
+                                       "climbs, grey ones switched off. Not drawn while playing.");
+            ImGui::BeginDisabled(!nav.links);
+            float distance = nav.distance;
+            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6.0f);
+            if (ImGui::DragFloat("Shown within", &distance, 2.0f, 1.0f, NavLinkView::k_max_distance, "%.0f m", ImGuiSliderFlags_AlwaysClamp)) {
+                run("set_nav_view", {{"distance", distance}});
+            }
+            ImGui::EndDisabled();
+            item_help("Shown within", "How far from the camera walking links are drawn. They fade over the last third.");
+        }
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Window")) {
@@ -1274,9 +1315,12 @@ void EditorPanels::draw_toolbar() {
         const bool simulating = m_state.physics != nullptr && m_state.physics->simulating();
         const char* play_label = playing ? "Stop" : "Play";
         const char* sim_label = simulating ? "Stop" : "Simulate";
+        const bool words = m_bar_words; // (dropped in a narrow window or at a large UI size: the icons and tips stay)
         // (Play and Stop one width, so the group stays put as it changes.)
-        const float play_w = std::max(bar_button_width(icons::play, "Play"), bar_button_width(icons::square, "Stop"));
-        const float sim_w = std::max(bar_button_width(icons::atom, "Simulate"), bar_button_width(icons::square, "Stop"));
+        const float play_words = std::max(bar_button_width(icons::play, "Play"), bar_button_width(icons::square, "Stop"));
+        const float sim_words = std::max(bar_button_width(icons::atom, "Simulate"), bar_button_width(icons::square, "Stop"));
+        const float play_w = words ? play_words : bar_button_width(icons::play, nullptr);
+        const float sim_w = words ? sim_words : bar_button_width(icons::atom, nullptr);
         float middle = 0.0f;
         if (m_state.play != nullptr) middle += play_w + tight;
         if (m_state.physics != nullptr) middle += sim_w + tight;
@@ -1284,10 +1328,18 @@ void EditorPanels::draw_toolbar() {
         // The right group: undo, redo, sound, save, then the layout.
         EditorLayout& layout = m_state.layout;
         const float combo = ImGui::CalcTextSize("World building").x + ImGui::GetFrameHeight() + style.FramePadding.x * 2.0f;
-        // (Undo, Redo | Mute, Save | the layout: what is drawn below, in order.)
-        const float right = ImGui::GetFrameHeight() * 4.0f + tight * 2.0f + bar_divider_width() * 2.0f + combo;
+        // (Undo, Redo | Photo, Mute, Save | the layout: what is drawn below, in order.)
+        const float right = ImGui::GetFrameHeight() * 5.0f + tight * 3.0f + bar_divider_width() * 2.0f + combo;
         const BarPlaces places = place_bar_groups(ImGui::GetWindowWidth() * 0.5f, ImGui::GetWindowContentRegionMax().x, left_end, middle,
                                                   right, style.ItemSpacing.x * 3.0f);
+
+        {
+            // Whether the words fit, told from what the groups take with them (so it does not flicker between the two).
+            float full = middle;
+            if (!words && m_state.play != nullptr) full += play_words - play_w;
+            if (!words && m_state.physics != nullptr) full += sim_words - sim_w;
+            m_bar_words = left_end + full + right + style.ItemSpacing.x * 6.0f <= ImGui::GetWindowContentRegionMax().x;
+        }
 
         ImGui::SameLine(places.middle);
         bool first = true;
@@ -1297,7 +1349,7 @@ void EditorPanels::draw_toolbar() {
         };
         if (m_state.play != nullptr) {
             next();
-            if (bar_button(playing ? icons::square : icons::play, play_label, "play", playing, playing ? "Stop playing" : "Play",
+            if (bar_button(playing ? icons::square : icons::play, words ? play_label : nullptr, "play", playing, playing ? "Stop playing" : "Play",
                            playing ? "Back to editing: the player is taken away, the camera put back." :
                                      "Walk the scene as the player, from where the camera is. Changes made in play are not kept.",
                            playing ? "Esc" : "", playing ? nullptr : &k_ok, play_w)) {
@@ -1306,7 +1358,7 @@ void EditorPanels::draw_toolbar() {
         }
         if (m_state.physics != nullptr) {
             next();
-            if (bar_button(simulating ? icons::square : icons::atom, sim_label, "simulate", simulating, simulating ? "Stop simulating" : "Simulate",
+            if (bar_button(simulating ? icons::square : icons::atom, words ? sim_label : nullptr, "simulate", simulating, simulating ? "Stop simulating" : "Simulate",
                            simulating ? "Things go back to where they were." : "Things fall and move, without a player. Stopping puts them back.",
                            {}, nullptr, sim_w)) {
                 run("simulate", {{"on", !simulating}});
@@ -1342,6 +1394,21 @@ void EditorPanels::draw_toolbar() {
         if (bar_button(icons::redo_2, nullptr, "redo", false, "Redo", "Do again what Undo took back.", "Ctrl+Y")) run("redo");
         ImGui::EndDisabled();
         bar_divider();
+        {
+            const bool photo = m_state.photo != nullptr && m_state.photo->on();
+            const std::string refused = photo || !playing ? std::string() : photo_mode_refusal(m_state);
+            ImGui::BeginDisabled(!photo && (!playing || !refused.empty()));
+            if (bar_button(icons::camera, nullptr, "photo", photo, "Photo mode",
+                           photo              ? "On: fly round and take pictures. Enter takes one, Esc leaves."
+                           : !playing         ? "Fly round a moment of the game and take its picture. Press Play first, then F9."
+                           : !refused.empty() ? "Not now: " + refused + "."
+                                              : "Stops the game to fly round the moment and take its picture. Enter takes one, Esc leaves.",
+                           "F9")) {
+                run("set_photo_mode", {{"on", !photo}});
+            }
+            ImGui::EndDisabled();
+        }
+        ImGui::SameLine(0.0f, tight);
         {
             // Lit while every sound is muted, so a muted editor is seen at a glance.
             const bool muted = layout.muted();
@@ -1552,216 +1619,6 @@ bool near(float a, float b) { return std::abs(a - b) <= 1e-4f; }
 bool same3(const Vec3& a, const Vec3& b) { return near(a.x, b.x) && near(a.y, b.y) && near(a.z, b.z); }
 } // namespace
 
-void EditorPanels::draw_scatter() {
-    if (ImGui::SmallButton("+ Layer")) run("show_command", {{"name", "add_scatter_layer"}});
-    item_help("A new layer of plants or stones: its mesh, how close together, and where it grows.");
-    ImGui::SameLine();
-    if (ImGui::SmallButton("+ Biome")) run("show_command", {{"name", "add_scatter_biome"}});
-    item_help("Ready-made layers for a forest, meadow, riverbank or rocky slope.");
-    if (m_state.scene.scatter.empty()) {
-        hint("Nothing is scattered yet. A layer covers the ground with plants or stones by itself.");
-        return;
-    }
-    for (const world::ScatterLayer& l : m_state.scene.scatter) {
-        ImGui::PushID(l.name.c_str());
-        const std::string name = l.name; // set_scatter_layer replaces the layer (the list keeps its size)
-        const auto set = [&](const char* field, ai::Json value) {
-            run("set_scatter_layer", {{"name", name}, {field, std::move(value)}}, edit_group());
-        };
-        bool visible = l.visible;
-        if (ImGui::Checkbox(name.c_str(), &visible)) set("visible", visible);
-        item_help("Draws this layer. Off: kept, but nothing of it is seen or planted.");
-        {
-            if (!l.dense) {
-                ImGui::SameLine();
-                if (ImGui::SmallButton(l.graph ? "Edit graph" : "Graph...")) {
-                    m_scatter_graph.show_layer(name);
-                    m_state.layout.set_open(ScatterGraphPanel::k_name, true);
-                    ImGui::SetWindowFocus(ScatterGraphPanel::k_name);
-                }
-            }
-            ImGui::SameLine();
-            // On and off; on brings up the Scatter graph panel (its settings), and closing it turns it off.
-            const bool brushing = m_state.scatter_brush.enabled && m_state.scatter_brush.layer == name;
-            if (brushing) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
-            if (ImGui::SmallButton(brushing ? "Brush: on###brush" : "Brush: off###brush")) {
-                if (brushing) {
-                    m_state.scatter_brush.enabled = false;
-                    m_state.scatter_brush.ring_at.reset();
-                } else {
-                    m_scatter_graph.brush_layer(name);
-                    m_state.layout.set_open(ScatterGraphPanel::k_name, true);
-                    ImGui::SetWindowFocus(ScatterGraphPanel::k_name);
-                }
-            }
-            if (brushing) ImGui::PopStyleColor();
-            item_help(l.dense ? "Erase or restore it by dragging over the ground (Scatter graph panel: its "
-                                            "settings; closing that panel turns the brush off)"
-                                          : "Erase, paint or restore it by dragging over the ground (Scatter graph panel: its "
-                                            "settings; closing that panel turns the brush off)");
-        }
-        if (!l.dense) {
-            bool limited = l.draw_distance > 0.0f;
-            if (ImGui::Checkbox("Limit draw distance", &limited)) set("draw_distance", limited ? 300.0f : 0.0f);
-            item_help("Cells farther away draw none of this layer: small things stop near");
-            if (limited) {
-                float far = l.draw_distance;
-                if (ImGui::SliderFloat("Draw distance (m)", &far, world::k_min_scatter_draw_distance, world::k_max_scatter_draw_distance, "%.0f",
-                                       ImGuiSliderFlags_Logarithmic)) {
-                    set("draw_distance", std::clamp(far, world::k_min_scatter_draw_distance, world::k_max_scatter_draw_distance));
-                }
-            }
-        }
-        if (l.graph) { // its nodes say where (set_scatter_layer graph; inspect_scatter_graph)
-            ImGui::TextDisabled("Placed by a graph of %zu nodes", l.graph->nodes.size());
-            ImGui::PopID();
-            continue;
-        }
-        // Layers that avoid this one keep it at least a quarter of their distance apart.
-        float fewest = world::k_min_scatter_spacing;
-        for (const world::ScatterLayer& other : m_state.scene.scatter) {
-            for (const world::ScatterAvoid& a : other.avoid) {
-                if (a.layer == name) fewest = std::max(fewest, a.distance / world::k_scatter_avoid_reach);
-            }
-        }
-        float spacing = l.spacing;
-        // (A dense layer, grass and pebbles grown by the GPU, stands far closer.)
-        if (ImGui::SliderFloat("Spacing (m)", &spacing, l.dense ? fewest : std::max(1.0f, fewest), l.dense ? 8.0f : 64.0f,
-                               "%.2f", ImGuiSliderFlags_Logarithmic)) {
-            set("spacing", std::clamp(spacing, fewest, world::k_max_scatter_spacing));
-        }
-        bool bare = l.keep_off_paths;
-        if (ImGui::Checkbox("Keep off trails and roads", &bare)) set("keep_off_paths", bare);
-        item_help("Off the ground recipe's trails and roads, and off the poles and wires along them (a graph that looks at paths itself is left alone)");
-        if (l.dense) {
-            hint("Dense: grown by the GPU round the camera");
-            bool dry = l.keep_out_of_water;
-            if (ImGui::Checkbox("Keep out of water", &dry)) set("keep_out_of_water", dry);
-            item_help("Off ground under lakes, rivers and the sea (no cost without water)");
-            const bool outlined = l.outline.size() >= 3;
-            if (l.area || outlined || !l.erase.empty()) {
-                hint("%s%s%zu erased dabs", l.area ? "Inside an area; " : "", outlined ? "inside an outline; " : "",
-                                    l.erase.size());
-            }
-            float reach = l.reach;
-            if (ImGui::SliderFloat("Reach (m)", &reach, world::k_min_dense_reach, world::k_max_dense_reach, "%.0f",
-                                   ImGuiSliderFlags_Logarithmic)) {
-                set("reach", std::clamp(reach, world::k_min_dense_reach, world::k_max_dense_reach));
-            }
-        }
-        float density = l.density;
-        if (ImGui::SliderFloat("Density", &density, 0.0f, 1.0f, "%.2f")) set("density", std::clamp(density, 0.0f, 1.0f));
-        float slope = l.slope_max;
-        if (ImGui::SliderFloat("Steepest (deg)", &slope, l.slope_min, 90.0f, "%.0f")) {
-            set("slope_max", std::clamp(slope, l.slope_min, 90.0f));
-        }
-        if (!l.outline.empty()) ImGui::TextDisabled("Inside an outline of %zu points", l.outline.size());
-        // Its avoid rules' distances (set_scatter_layer's avoid adds or takes them out).
-        for (usize k = 0; k < l.avoid.size(); ++k) {
-            const world::ScatterAvoid& a = l.avoid[k];
-            float most = world::k_max_scatter_avoid_distance;
-            for (const world::ScatterLayer& other : m_state.scene.scatter) {
-                if (other.name == a.layer) {
-                    most = std::min(most, world::k_scatter_avoid_reach * world::scatter_layer_spacing(other));
-                }
-            }
-            float distance = a.distance;
-            ImGui::PushID(static_cast<int>(k));
-            const std::string label = "Clear of " + a.layer + " (m)";
-            if (ImGui::SliderFloat(label.c_str(), &distance, 0.01f, std::max(most, 0.01f), "%.2f")) {
-                ai::Json rules = ai::Json::array();
-                for (usize n = 0; n < l.avoid.size(); ++n) {
-                    rules.push_back({{"layer", l.avoid[n].layer},
-                                     {"distance", n == k ? std::clamp(distance, 0.01f, std::max(most, 0.01f)) : l.avoid[n].distance}});
-                }
-                set("avoid", std::move(rules));
-            }
-            item_help("Metres this layer keeps away from the plants of that one.");
-            ImGui::PopID();
-        }
-        ImGui::PopID();
-    }
-}
-
-void EditorPanels::draw_water() {
-    if (m_state.water_wake != nullptr) {
-        // Live water: an edit moves the water to its new shape, then it bakes (set_live_water, settle_water).
-        const WaterWake& wake = *m_state.water_wake;
-        bool live = wake.settings().on && wake.settings().live_edits;
-        if (ImGui::Checkbox("Live water (edits flow, then bake)", &live)) run("set_live_water", {{"on", live}}, 0);
-        if (wake.editing()) {
-            ImGui::SameLine();
-            if (wake.ready_to_bake()) {
-                ImGui::TextDisabled("baking");
-            } else {
-                // (Still for the water's own seconds, which run edit_speed times as fast.)
-                hint("water moving (still %.1f s)",
-                                    wake.still_for() / static_cast<double>(std::max(wake.settings().edit_speed, 1.0f)));
-            }
-        } else if (wake.bakes() > 0) {
-            ImGui::SameLine();
-            ImGui::TextDisabled("baked");
-        }
-        if (live) {
-            float speed = wake.settings().edit_speed;
-            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 11.0f);
-            if (ImGui::SliderFloat("Settle speed", &speed, 1.0f, 16.0f, "%.0fx")) {
-                run("set_live_water", {{"edit_speed", speed}}, 0);
-            }
-            item_help("How many times real time an edit's water runs before it bakes");
-        }
-    }
-    if (m_state.water_rocks != nullptr) {
-        bool on = m_state.water_rocks->settings().on;
-        if (ImGui::Checkbox("Flow round rocks", &on)) run("set_water_rocks", {{"on", on}}, 0);
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Water parts round rocks and posts standing in it: bow wave, eddies, foam");
-        }
-        if (on) {
-            const WaterRocks::Stats& r = m_state.water_rocks->stats();
-            ImGui::SameLine();
-            ImGui::TextDisabled("%u near (%u drawn)", r.found, r.given);
-        }
-    }
-    if (ImGui::SmallButton("+ Water")) run("show_command", {{"name", "create_water"}});
-    item_help("A new lake, river or sea: its kind, where it lies and how deep it is.");
-    if (m_state.scene.water.empty()) {
-        hint("No water yet: a lake, a river or the sea.");
-        return;
-    }
-    for (const world::Water& w : m_state.scene.water) {
-        ImGui::PushID(w.name.c_str());
-        const std::string name = w.name; // set_water replaces the body (the list keeps its size)
-        const auto set = [&](const char* field, ai::Json value) {
-            run("set_water", {{"name", name}, {field, std::move(value)}}, edit_group());
-        };
-        bool visible = w.visible;
-        if (ImGui::Checkbox(name.c_str(), &visible)) set("visible", visible);
-        item_help("Draws this water. Off: kept, but not seen.");
-        ImGui::SameLine();
-        ImGui::TextDisabled("%s", std::string(world::water_kind_name(w.kind)).c_str());
-        if (w.kind != world::WaterKind::river) {
-            float level = w.level;
-            if (ImGui::DragFloat("Level (m)", &level, 0.05f, -world::k_max_terrain_height, world::k_max_terrain_height)) {
-                set("level", std::clamp(level, -world::k_max_terrain_height, world::k_max_terrain_height));
-            }
-        } else {
-            float flow = w.flow;
-            if (ImGui::SliderFloat("Flow (m/s)", &flow, 0.0f, 20.0f, "%.1f")) set("flow", std::clamp(flow, 0.0f, 20.0f));
-        }
-        float waves = w.waves;
-        if (ImGui::SliderFloat("Waves", &waves, 0.0f, 4.0f, "%.2f")) set("waves", std::clamp(waves, 0.0f, 4.0f));
-        float turbidity = w.turbidity;
-        if (ImGui::SliderFloat("Murk", &turbidity, 0.0f, 1.0f, "%.2f")) set("turbidity", std::clamp(turbidity, 0.0f, 1.0f));
-        float color[3] = {w.color.x, w.color.y, w.color.z};
-        room_for_numbers("Colour");
-        if (ImGui::ColorEdit3("Colour", color)) {
-            set("color", {std::clamp(color[0], 0.0f, 1.0f), std::clamp(color[1], 0.0f, 1.0f), std::clamp(color[2], 0.0f, 1.0f)});
-        }
-        ImGui::PopID();
-    }
-}
-
 void EditorPanels::draw_effects() {
     if (m_state.effects != nullptr) {
         const EffectsState::Stats& st = m_state.effects->stats();
@@ -1769,13 +1626,6 @@ void EditorPanels::draw_effects() {
         hint("%u effect lights (%u past the nearest %u)", st.lights, st.lights_cut,
                             EffectsState::k_max_effect_lights);
         hint("Weather: %u particles, %u cut", st.weather, st.weather_cut);
-        if (m_state.water_falls != nullptr && m_state.water_falls->stats().falls > 0) {
-            const WaterFalls::Stats& f = m_state.water_falls->stats();
-            hint("Waterfalls: %u (%u near), mist %u, spray %u, %u cut", f.falls, f.near, f.mist,
-                                f.spray, f.cut);
-            bool on = m_state.water_falls->settings().on;
-            if (ImGui::Checkbox("Waterfall mist and spray", &on)) run("set_water_falls", {{"on", on}}, 0);
-        }
         const EffectsState::EventCounts& ev = m_state.effects->events;
         hint("From events: %llu hits, %llu splashes, %llu dust, %llu steps, %llu refused",
                             static_cast<unsigned long long>(ev.hits), static_cast<unsigned long long>(ev.splashes),
@@ -1879,6 +1729,7 @@ void EditorPanels::draw_terrain_layers() {
                            {"tiling", l.tiling},
                            {"far_tiling", l.far_tiling},
                            {"patches", l.patches},
+                           {"mud", l.mud >= 0.0f ? ai::Json(l.mud) : ai::Json(nullptr)},
                            {"min_slope", l.min_slope},
                            {"max_slope", l.max_slope},
                            {"slope_blend", l.slope_blend},
@@ -1935,6 +1786,13 @@ void EditorPanels::draw_terrain_layers() {
                 ImGui::SetTooltip("Far off the images are shown this many times larger (2 or more), turned, so their\n"
                                   "repeats do not show as a grid. 1: off (for paving, cobbles and other ground whose\n"
                                   "pieces have a size the eye knows).");
+            }
+            bool auto_mud = l.mud < 0.0f;
+            if (ImGui::Checkbox("Mud when wet: automatic", &auto_mud)) field("mud", auto_mud ? ai::Json(nullptr) : ai::Json(0.0f));
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Automatic: a layer a trail is painted with turns to mud in rain, others do not.");
+            if (!auto_mud) {
+                float mud = std::max(l.mud, 0.0f);
+                if (ImGui::SliderFloat("Mud", &mud, 0.0f, 1.0f)) field("mud", std::clamp(mud, 0.0f, 1.0f));
             }
             bool patches = l.patches;
             if (ImGui::Checkbox("Patches near by", &patches)) field("patches", patches);
@@ -2045,76 +1903,51 @@ void EditorPanels::draw_ground_recipe() {
         m_recipe_step = -1;
         m_recipe_key.clear();
     }
-    if (m_road_color_step >= 0 && (ImGui::GetFrameCount() - m_road_color_frame > 1 ||
-                                   m_road_color_step >= static_cast<int>(m_state.scene.recipe.steps.size()))) {
-        m_road_color_step = -1; // (as a number let go of unseen)
-    }
-    // A copy: an edit replaces the scene's recipe at once, mid-draw.
-    const world::GroundRecipe recipe = m_state.scene.recipe;
-    // All steps as set_ground_recipe takes them (it takes the whole list).
-    // (A path's baked stretches named by their step, not sent as text: set_ground_recipe's baked_from.)
-    const auto all = [&recipe] {
-        ai::Json list = ai::Json::parse(world::save_ground_recipe(recipe, false));
-        for (usize k = 0; k < recipe.steps.size() && k < list.size(); ++k) {
-            if (!recipe.steps[k].baked.empty()) list[k]["baked_from"] = k;
+    // (Read where it stands, hundreds of roads and their baked things: what is asked for is given once all is drawn.)
+    const world::GroundRecipe& recipe = m_state.scene.recipe;
+    std::string asked;
+    ai::Json asked_args;
+    const auto ask = [&](const char* command, ai::Json args) {
+        asked = command;
+        asked_args = std::move(args);
+    };
+    // All steps as set_ground_recipe takes them (it takes the whole list), each by its index but for `i`, which is
+    // to be changed. (A path's baked stretches are named by their step too: set_ground_recipe's baked_from.)
+    const auto all = [&recipe](usize i = ~usize{0}) {
+        ai::Json list = kept_steps_json(recipe);
+        if (i < recipe.steps.size()) {
+            world::GroundRecipe one;
+            one.steps.push_back(recipe.steps[i]);
+            list[i] = std::move(ai::Json::parse(world::save_ground_recipe(one, false))[0]);
+            if (!recipe.steps[i].baked.empty()) list[i]["baked_from"] = i;
         }
         return list;
     };
-    // In an open world the ground the steps reach may have to be loaded first: the command says
-    // so ("loading ground") and the same steps are given again, a few times a second, until taken.
-    const auto give = [this](const ai::Json& list) {
-        const ai::CommandResult result = m_commands.execute("set_ground_recipe", {{"steps", list}}, {0, true});
-        if (result.ok) {
-            m_recipe_waiting = nullptr;
-        } else if (result.error.rfind("loading ground", 0) == 0) {
-            if (m_recipe_waiting.is_null()) {
-                m_recipe_waiting_scene = m_state.scene_generation;
-                m_recipe_waiting_on = m_state.scene.recipe;
-            }
-            m_recipe_waiting = list;
-        } else {
-            m_recipe_waiting = nullptr;
-            log_warning("editor", "set_ground_recipe: " + result.error);
-        }
-    };
-    const auto set = [&give](ai::Json list) { give(list); };
-    const auto give_up = [this] {
-        m_recipe_waiting = nullptr;
-        if (m_state.world != nullptr && m_state.world->active(m_state.scene_generation)) m_state.world->bring({});
-    };
-    // Steps waiting for their ground are dropped once the scene, or its recipe, is no longer what
-    // they were made from (another scene, an undo, a command from elsewhere): given late, they
-    // would undo what came since.
-    if (!m_recipe_waiting.is_null() &&
-        (m_recipe_waiting_scene != m_state.scene_generation || !(m_recipe_waiting_on == m_state.scene.recipe))) {
-        give_up();
-    }
-    if (!m_recipe_waiting.is_null()) {
-        hint("Loading the ground the steps reach...");
+    const auto set = [&ask](ai::Json list) { ask("set_ground_recipe", {{"steps", std::move(list)}}); };
+    // (In an open world the ground the steps reach may have to be loaded first: they wait for it, ground_wait.h.)
+    const bool waiting = m_state.ground_wait.waiting();
+    if (waiting) {
+        hint("Loading the ground this reaches...");
         ImGui::SameLine();
-        if (ImGui::SmallButton("Give up")) {
-            give_up();
-        } else if (ImGui::GetFrameCount() % 20 == 0) {
-            // Given again only once the ground asked for is in (each try reads the maps again).
-            bool coming = false;
-            if (m_state.world != nullptr && m_state.world->active(m_state.scene_generation)) {
-                for (const world::CellCoord c : m_state.world->brought()) coming = coming || m_state.world->ground_coming(c);
-            }
-            if (!coming) {
-                const ai::Json again = m_recipe_waiting;
-                give(again);
-            }
-        }
+        if (ImGui::SmallButton("Give up")) m_state.ground_wait.give_up(m_state);
     }
+    ImGui::BeginDisabled(waiting); // (one change at a time)
     if (recipe.steps.empty()) {
         hint("No steps: the ground is as sculpted. Steps shape it without changing a file.");
     }
     for (usize i = 0; i < recipe.steps.size(); ++i) {
         const world::RecipeStep& s = recipe.steps[i];
         ImGui::PushID(static_cast<int>(i));
+        // (A folded one out of sight is only its room in the list: there may be hundreds.)
+        const ImVec2 room(ImGui::GetContentRegionAvail().x, ImGui::GetFrameHeight());
+        if (ImGui::GetStateStorage()->GetInt(ImGui::GetID("step")) == 0 && !ImGui::IsRectVisible(room)) {
+            ImGui::Dummy(room);
+            ImGui::PopID();
+            continue;
+        }
         bool enabled = s.enabled;
         if (ImGui::Checkbox("##on", &enabled)) {
-            ai::Json list = all();
+            ai::Json list = all(i);
             if (enabled) list[i].erase("enabled"); else list[i]["enabled"] = false;
             set(std::move(list));
         }
@@ -2164,7 +1997,7 @@ void EditorPanels::draw_ground_recipe() {
                     m_recipe_frame = ImGui::GetFrameCount();
                 }
                 if (ImGui::IsItemDeactivated() && m_recipe_step == static_cast<int>(i) && m_recipe_key == key) {
-                    ai::Json list = all();
+                    ai::Json list = all(i);
                     // ("road.tiling": a field of the step's road look, made whole if it had none.)
                     const std::string k = key;
                     const usize dot = k.find('.');
@@ -2179,7 +2012,7 @@ void EditorPanels::draw_ground_recipe() {
                 }
             };
             number("Strength", "strength", s.strength, 0.01f, 0.0f, 1.0f, "%.2f");
-            number("Falloff (m)", "falloff", s.falloff, 0.5f, 0.0f, world::k_max_recipe_falloff, "%.1f");
+            if (s.kind != world::RecipeStepKind::path) number("Falloff (m)", "falloff", s.falloff, 0.5f, 0.0f, world::k_max_recipe_falloff, "%.1f");
             switch (s.kind) {
             case world::RecipeStepKind::import:
             case world::RecipeStepKind::stamp:
@@ -2211,7 +2044,7 @@ void EditorPanels::draw_ground_recipe() {
                 }
                 if (ImGui::IsItemDeactivated() && m_recipe_step == static_cast<int>(i) && m_recipe_key == "octaves") {
                     const int to = std::clamp(static_cast<int>(m_recipe_value), 1, static_cast<int>(world::k_max_recipe_octaves));
-                    ai::Json list = all();
+                    ai::Json list = all(i);
                     list[i]["octaves"] = to;
                     m_recipe_step = -1;
                     m_recipe_key.clear();
@@ -2219,13 +2052,13 @@ void EditorPanels::draw_ground_recipe() {
                 }
                 bool ridged = s.ridged;
                 if (ImGui::Checkbox("Ridged", &ridged)) {
-                    ai::Json list = all();
+                    ai::Json list = all(i);
                     list[i]["ridged"] = ridged;
                     set(std::move(list));
                 }
                 ImGui::SameLine();
                 if (ImGui::SmallButton("Another seed")) {
-                    ai::Json list = all();
+                    ai::Json list = all(i);
                     list[i]["seed"] = (s.seed * 1664525u + 1013904223u) & world::k_max_recipe_seed;
                     set(std::move(list));
                 }
@@ -2245,90 +2078,18 @@ void EditorPanels::draw_ground_recipe() {
                 ImGui::Text("Along %u points", static_cast<unsigned>(s.path.size()));
                 number("Water depth (m)", "amount", s.amount, 0.05f, 0.1f, 50.0f, "%.2f");
                 break;
-            case world::RecipeStepKind::path: {
+            case world::RecipeStepKind::path:
+                // (Its settings are the road's own, in Details: road_cards.h.)
                 ImGui::Text("Along %u points", static_cast<unsigned>(s.path.size()));
-                number("Steepest grade", "amount", s.amount, 0.005f, 0.01f, 1.0f, "%.3f");
-                // What lies on it: plain shaped ground, a trail worn in, or a road.
-                int surface = static_cast<int>(s.surface);
-                if (ImGui::Combo("Surface", &surface, "Plain\0Trail\0Road\0")) {
-                    ai::Json list = all();
-                    list[i]["surface"] = world::path_surface_name(static_cast<world::PathSurface>(surface));
-                    if (surface == static_cast<int>(world::PathSurface::plain)) { // (a plain path takes no roadside)
-                        list[i].erase("props");
-                        list[i].erase("prop_changes");
-                    }
-                    set(std::move(list));
+                if (ImGui::SmallButton(s.surface == world::PathSurface::road ? "Edit road" : s.surface == world::PathSurface::trail ? "Edit trail" : "Edit path")) {
+                    run("select_placed", {{"kind", "road"}, {"name", path_names(recipe)[i]}});
                 }
-                if (s.surface != world::PathSurface::plain) {
-                    int layer = static_cast<int>(s.layer);
-                    if (ImGui::Combo("Ground layer", &layer, "none\0layer 1\0layer 2\0layer 3\0layer 4\0layer 5\0layer 6\0layer 7\0") &&
-                        layer != static_cast<int>(s.layer)) {
-                        ai::Json list = all();
-                        list[i]["layer"] = layer;
-                        set(std::move(list));
-                    }
-                    item_help("The terrain layer painted over it (drawn, not stored)");
-                    number("Edge (m)", "edge", s.edge, 0.05f, 0.0f, world::k_max_path_edge, "%.2f");
-                    if (s.surface == world::PathSurface::trail) {
-                        number("Worn dip (m)", "dip", s.dip, 0.01f, 0.0f, world::k_max_path_dip, "%.2f");
-                    }
-                    if (s.surface != world::PathSurface::plain) {
-                        number("Wear", "wear", s.wear, 0.01f, 0.0f, 1.0f, "%.2f");
-                        // Its roadside: a ready-made one put on (dress_road), or what its rules make.
-                        int style = 0;
-                        const std::string shown = s.props.empty() ? "Roadside: bare" : "Roadside: " + std::to_string(s.props.size()) + " rules";
-                        ImGui::TextUnformatted(shown.c_str());
-                        if (ImGui::Combo("Dress", &style, "Choose...\0Bare\0Country\0Town\0Highway\0Trail\0") && style > 0) {
-                            static constexpr const char* k_styles[] = {"", "none", "country", "town", "highway", "trail"};
-                            run("dress_road", {{"step", i}, {"style", k_styles[style]}}, 0);
-                        }
-                        item_help("Poles and wires, signs, guard rails on bends and drops, street lamps: placed along it by themselves");
-                    }
-                    if (s.surface == world::PathSurface::road) {
-                        // The road mesh's look (its maps: the set_ground_recipe command's road.maps).
-                        const Vec3 shown = m_road_color_step == static_cast<int>(i) ? m_road_color : s.road_color;
-                        float color[3] = {shown.x, shown.y, shown.z};
-                        room_for_numbers("Road colour");
-                        if (ImGui::ColorEdit3("Road colour", color, ImGuiColorEditFlags_Float)) {
-                            m_road_color = {color[0], color[1], color[2]};
-                            m_road_color_step = static_cast<int>(i);
-                        }
-                        if (m_road_color_step == static_cast<int>(i)) m_road_color_frame = ImGui::GetFrameCount();
-                        if (ImGui::IsItemDeactivatedAfterEdit() && m_road_color_step == static_cast<int>(i)) {
-                            ai::Json list = all();
-                            list[i]["road"]["color"] = {m_road_color.x, m_road_color.y, m_road_color.z};
-                            m_road_color_step = -1;
-                            set(std::move(list));
-                        }
-                        number("Road roughness", "road.roughness", s.road_roughness, 0.01f, 0.0f, 1.0f, "%.2f");
-                        number("Texture size (m)", "road.tiling", s.road_tiling, 0.05f, world::k_min_road_tiling, world::k_max_road_tiling, "%.2f");
-                        number("Soft edge", "road.soft_edge", s.road_soft_edge, 0.01f, 0.0f, 1.0f, "%.2f");
-                    }
-                }
-                // Baking: its wear and the things its along-path scatter places, frozen (bake_path).
-                if (s.baked.empty()) {
-                    ImGui::TextDisabled("Procedural all along");
-                } else {
-                    usize things = 0;
-                    for (const world::BakedStretch& b : s.baked) things += b.items.size() + b.decals.size();
-                    ImGui::Text("Baked: %u stretches to %.0f m, %u things", static_cast<unsigned>(s.baked.size()),
-                                s.baked.back().to, static_cast<unsigned>(things));
-                }
-                if (ImGui::SmallButton("Bake next 64 m")) run("bake_path", {{"step", i}, {"mode", "next"}, {"length", 64}}, 0);
-                item_help("Freeze its wear and scatter on from where the last baked stretch ends");
-                ImGui::SameLine();
-                if (ImGui::SmallButton("Bake whole")) run("bake_path", {{"step", i}, {"mode", "whole"}}, 0);
-                if (!s.baked.empty()) {
-                    ImGui::SameLine();
-                    if (ImGui::SmallButton("Unbake")) run("unbake_path", {{"step", i}}, 0);
-                    item_help("Hand every baked stretch back to the rules");
-                }
+                item_help("Picks it: its points in the view, and its look, wear, roadside and baking in Details.");
                 break;
-            }
             case world::RecipeStepKind::erode:
                 number("Rain (drops a square metre)", "amount", s.amount, 0.01f, 0.05f, 4.0f, "%.2f");
                 if (ImGui::SmallButton("Other drops")) {
-                    ai::Json list = all();
+                    ai::Json list = all(i);
                     list[i]["seed"] = (s.seed * 1664525u + 1013904223u) & world::k_max_recipe_seed;
                     set(std::move(list));
                 }
@@ -2342,13 +2103,13 @@ void EditorPanels::draw_ground_recipe() {
                 ImGui::SameLine();
                 // (Rain falls only inside an outline: an erode step keeps its own.)
                 if (s.kind != world::RecipeStepKind::erode && ImGui::SmallButton("Everywhere")) {
-                    ai::Json list = all();
+                    ai::Json list = all(i);
                     list[i].erase("outline");
                     set(std::move(list));
                 }
             } else if (ImGui::SmallButton("Only round the camera (128 m)")) {
                 const DVec3 c = m_state.camera.position;
-                ai::Json list = all();
+                ai::Json list = all(i);
                 list[i]["outline"] = {{c.x - 64.0, c.z - 64.0}, {c.x + 64.0, c.z - 64.0}, {c.x + 64.0, c.z + 64.0}, {c.x - 64.0, c.z + 64.0}};
                 if (!(s.falloff > 0.0f)) list[i]["falloff"] = 16.0;
                 set(std::move(list));
@@ -2444,7 +2205,9 @@ void EditorPanels::draw_ground_recipe() {
     if (ImGui::SmallButton("+ Stamp")) map("stamp");
     ImGui::EndDisabled();
     ImGui::EndDisabled();
+    ImGui::EndDisabled();
     ImGui::PopID();
+    if (!asked.empty()) run(asked.c_str(), asked_args, 0);
 }
 
 void EditorPanels::create_ahead(ai::Json args, const std::string& command) {
@@ -2821,15 +2584,26 @@ void EditorPanels::draw_properties() {
                     ImGui::TextDisabled("not loaded (see the log)");
                 }
                 ImGui::SameLine();
-                if (ImGui::SmallButton("Reload")) {
+                if (ImGui::SmallButton("Reimport")) {
                     run("import_mesh", {{"path", e->mesh}, {"reload", true}});
+                }
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Read the file again (after it changed on disk).");
+                // What the import kept apart or left out, and why (import_mesh's warnings).
+                if (const MeshLibrary::Mesh* m = m_state.meshes->find(e->mesh); m != nullptr && !m->warnings.empty()) {
+                    if (ImGui::TreeNode("import_notes", "Import notes (%zu)", m->warnings.size())) {
+                        ImGui::PushTextWrapPos(0.0f);
+                        for (const std::string& w : m->warnings) ImGui::TextDisabled("%s", w.c_str());
+                        ImGui::PopTextWrapPos();
+                        ImGui::TreePop();
+                    }
                 }
             }
         }
         cards.end();
     }
-    if (cards.begin("Look", icons::palette, {"Base colour", "Colour", "Roughness", "Metallic", "Emissive", "Glass", "Glass bends", "Visible",
-                                              "Mirror", "Mirror faces", "Mirror size", "Mirror offset"})) {
+    if (cards.begin("Look", icons::palette, {"Base colour", "Colour", "Roughness", "Metallic", "Emissive", "Glow", "Glow map", "Glass",
+                                              "Glass bends", "Two-sided", "Cut-out", "Light through", "Light through colour",
+                                              "Light through map", "Visible", "Mirror", "Mirror faces", "Mirror size", "Mirror offset"})) {
         const world::Material plain{};
         float color[3] = {e->material.base_color.x, e->material.base_color.y, e->material.base_color.z};
         if (Cards::reset_dot(!same3(e->material.base_color, plain.base_color), "Base colour")) set("base_color", triple_json(plain.base_color));
@@ -2859,6 +2633,22 @@ void EditorPanels::draw_properties() {
             }
             set("emissive", triple_json(emissive));
         }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Light it gives off (Glow). With a glow map: the map's colour times this,\n"
+                              "so [1, 1, 1] shows the map as painted.");
+        }
+        // A map's file by name, with a button to take it off (set from a file's own look or by command).
+        const auto map_line = [&](const char* label, const std::string& path, const char* field, const char* tip) {
+            if (path.empty()) return;
+            const usize slash = path.find_last_of("/\\");
+            ImGui::TextDisabled("%s: %s", label, slash == std::string::npos ? path.c_str() : path.c_str() + slash + 1);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s\n%s", tip, path.c_str());
+            ImGui::SameLine();
+            ImGui::PushID(field);
+            if (ImGui::SmallButton("Remove")) set("maps", {{field, ""}});
+            ImGui::PopID();
+        };
+        map_line("Glow map", e->material.maps.emissive, "emissive", "Where it glows and in what colour (times Emissive).");
         bool glass = e->material.glass;
         if (Cards::reset_dot(glass, "Glass")) set("glass", false);
         if (ImGui::Checkbox("Glass", &glass)) {
@@ -2872,6 +2662,52 @@ void EditorPanels::draw_properties() {
             float refraction = e->material.refraction;
             if (ImGui::SliderFloat("Glass bends", &refraction, 0.0f, 1.0f)) {
                 set("refraction", std::clamp(refraction, 0.0f, 1.0f));
+            }
+        }
+        bool two_sided = e->material.two_sided;
+        if (Cards::reset_dot(two_sided, "Two-sided")) set("two_sided", false);
+        if (ImGui::Checkbox("Two-sided", &two_sided)) set("two_sided", two_sided);
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Drawn from both sides, the back lit as the front\n(leaves, grass, cloth, thin sheets).");
+        }
+        float cut = e->material.alpha_cutoff;
+        if (Cards::reset_dot(cut != 0.0f, "Cut-out")) set("alpha_cutoff", 0.0f);
+        if (ImGui::SliderFloat("Cut-out", &cut, 0.0f, 1.0f, cut == 0.0f ? "off" : "%.2f")) {
+            set("alpha_cutoff", std::clamp(cut, 0.0f, 1.0f));
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Nothing is drawn where the colour map's alpha is under this\n(leaves on cards, fences). 0: solid.");
+        }
+        if (!glass) {
+            float through = e->material.translucency;
+            if (Cards::reset_dot(through != 0.0f, "Light through")) set("translucency", 0.0f);
+            if (ImGui::SliderFloat("Light through", &through, 0.0f, 1.0f)) {
+                set("translucency", std::clamp(through, 0.0f, 1.0f));
+            }
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("How much sun shines through it to the side away from the sun\n"
+                                  "(leaves 0.3 to 0.6; 1 with a colour of its own below).");
+            }
+            if (through > 0.0f) {
+                bool own = e->material.through_color.has_value();
+                if (Cards::reset_dot(own, "Light through colour")) set("through_color", nullptr);
+                if (ImGui::Checkbox("Own colour", &own)) {
+                    set("through_color", own ? triple_json(Vec3{1.0f, 1.0f, 1.0f}) : ai::Json(nullptr));
+                }
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip("Off: the light through it takes its base colour.\n"
+                                      "On: a colour of its own (a leaf's is yellower than its face).");
+                }
+                if (own) {
+                    const Vec3 c = *e->material.through_color;
+                    float tint[3] = {c.x, c.y, c.z};
+                    room_for_numbers("Light through colour");
+                    if (ImGui::ColorEdit3("Light through colour", tint, ImGuiColorEditFlags_Float | ImGuiColorEditFlags_HDR)) {
+                        for (float& v : tint) v = std::clamp(v, 0.0f, 4.0f);
+                        set("through_color", triple_json(tint));
+                    }
+                    map_line("Light through map", e->material.maps.through, "through", "The light through it, times its colour.");
+                }
             }
         }
         bool visible = e->visible;
@@ -2982,6 +2818,10 @@ void EditorPanels::draw_properties() {
                         set("lamp", {{"source_radius", std::clamp(radius, 0.0f, 10.0f)}});
                     }
                 }
+                bool at_night = e->lamp.at_night;
+                if (ImGui::Checkbox("Only at night", &at_night)) {
+                    set("lamp", {{"at_night", at_night}});
+                }
                 bool shadows = e->lamp.shadows;
                 if (ImGui::Checkbox("Casts shadows", &shadows)) {
                     set("lamp", {{"shadows", shadows}});
@@ -2997,7 +2837,7 @@ void EditorPanels::draw_properties() {
         }
         cards.end();
     }
-    if (cards.begin("Physics", icons::atom, {"Body", "Swings", "Hangs below", "Hinge", "Swing weight", "Swing limit"})) {
+    if (cards.begin("Physics", icons::atom, {"Body", "Collision", "Swings", "Hangs below", "Hinge", "Swing weight", "Swing limit"})) {
         {
             // How it collides: fixed, falls (while simulating), or not at all.
             const char* bodies[] = {"fixed", "dynamic", "none"};
@@ -3005,6 +2845,12 @@ void EditorPanels::draw_properties() {
             if (Cards::reset_dot(e->body != world::BodyKind::fixed, "Body")) set("body", "fixed");
             if (ImGui::Combo("Body", &body, bodies, IM_ARRAYSIZE(bodies))) {
                 set("body", std::string(bodies[body]));
+            }
+            if (e->shape == world::Shape::mesh && e->body != world::BodyKind::none) {
+                const char* ways[] = {"automatic", "exact", "hulls", "hull", "box"};
+                int way = static_cast<int>(e->collision);
+                if (Cards::reset_dot(e->collision != world::Collision::automatic, "Collision")) set("collision", "automatic");
+                if (ImGui::Combo("Collision", &way, ways, IM_ARRAYSIZE(ways))) set("collision", std::string(ways[way]));
             }
         }
         if (sim::can_swing(e->shape)) {
@@ -3197,7 +3043,10 @@ void EditorPanels::draw_properties() {
             if (card.shows && !card.shows(*e)) continue;
             ImGui::PushID(card.title.c_str());
             if (cards.begin(card.title, card.icon, std::span<const std::string>(card.settings), card.about)) {
+                // (Its controls are this thing's: one typed in or dragged as another is picked is let go, not carried over.)
+                ImGui::PushID(reinterpret_cast<const void*>(static_cast<std::uintptr_t>(picked)));
                 card.draw(*e, edit);
+                ImGui::PopID();
                 cards.end();
             }
             ImGui::PopID();
@@ -3858,7 +3707,7 @@ void EditorPanels::draw_sections(const std::string& panel) {
     const std::vector<const PanelSection*> sections = m_state.sections.of(panel);
     if (sections.empty()) return;
     Cards& cards = m_section_cards[panel];
-    cards.find_box();
+    if (sections.size() > 1) cards.find_box(); // (one card needs no finding: the Picture panel's Grime)
     // (What a control changed runs once the sections are drawn: a command may add or take one away.)
     std::vector<std::tuple<std::string, ai::Json, u64>> todo;
     DetailsEdit edit;
@@ -3993,6 +3842,22 @@ void EditorPanels::draw_engine(const FrameInfo& frame) {
         ImGui::Text("UI draw calls: %u", frame.ui_draw_calls);
         ImGui::Text("Window: %u x %u pixels", m_state.window->pixel_width(),
                     m_state.window->pixel_height());
+        if (const MeshCollision* shapes = m_state.physics != nullptr ? m_state.physics->mesh_shapes() : nullptr; shapes != nullptr) {
+            const MeshCollision::Stats s = shapes->stats();
+            ImGui::SeparatorText("Solid models");
+            ImGui::Text("Models: %u, solid shapes ready: %u", s.meshes, s.shapes);
+            item_help("Solid models", "Models people and things bump into, stand on and are hit by, in the shape they are drawn. "
+                                    "Each is worked out once, beside the game.");
+            if (s.waiting > 0) {
+                ImGui::TextColored(to_imvec(k_warn), "Still being made solid: %u", s.waiting);
+                item_help("Still being made solid", "Things on it wait until it is ready, so nothing falls through.");
+            }
+            if (s.failed > 0) {
+                ImGui::TextColored(to_imvec(k_warn), "Could not be made solid: %u", s.failed);
+                item_help("Could not be made solid", "Their triangles are all slivers with no surface.");
+            }
+            ImGui::Text("Triangles in them: %llu", static_cast<unsigned long long>(s.triangles));
+        }
         ImGui::SeparatorText("Geometry");
         const render::RenderSettings& r = m_state.render_settings;
         int view = static_cast<int>(r.debug_view);
@@ -4081,20 +3946,12 @@ void EditorPanels::draw_engine(const FrameInfo& frame) {
             run("set_render_settings", {{"far_field_distance", far_distance}});
         }
         ImGui::BeginDisabled(!r.gpu_culling);
-        bool shadows = r.shadows;
-        if (ImGui::Checkbox("Sun shadows", &shadows)) {
-            run("set_render_settings", {{"shadows", shadows}});
-        }
         int pages = static_cast<int>(r.shadow_pages_per_frame);
         if (ImGui::SliderInt("Shadow pages a frame", &pages, 1, 512, "%d", ImGuiSliderFlags_Logarithmic)) {
             run("set_render_settings", {{"shadow_pages_per_frame", std::clamp(pages, 1, 4096)}});
         }
         ImGui::EndDisabled();
         ImGui::BeginDisabled(!r.voxel_world);
-        bool gi = r.gi;
-        if (ImGui::Checkbox("Global illumination", &gi)) {
-            run("set_render_settings", {{"gi", gi}});
-        }
         int gi_bricks = static_cast<int>(r.gi_bricks_per_frame);
         if (ImGui::SliderInt("GI bricks a frame", &gi_bricks, 1, 4096, "%d", ImGuiSliderFlags_Logarithmic)) {
             run("set_render_settings", {{"gi_bricks_per_frame", std::clamp(gi_bricks, 1, 4096)}});
@@ -4121,18 +3978,6 @@ void EditorPanels::draw_engine(const FrameInfo& frame) {
         }
         ImGui::EndDisabled();
         ImGui::EndDisabled();
-        bool ao = r.ambient_occlusion;
-        if (ImGui::Checkbox("Ambient occlusion", &ao)) {
-            run("set_render_settings", {{"ambient_occlusion", ao}});
-        }
-        bool contact = r.contact_shadows;
-        if (ImGui::Checkbox("Contact shadows", &contact)) {
-            run("set_render_settings", {{"contact_shadows", contact}});
-        }
-        float softness = r.shadow_softness;
-        if (ImGui::SliderFloat("Shadow softness", &softness, 0.0f, 4.0f, "%.2f")) {
-            run("set_render_settings", {{"shadow_softness", std::clamp(softness, 0.0f, 4.0f)}});
-        }
         bool mirrors = r.planar_reflections;
         if (ImGui::Checkbox("Mirrors", &mirrors)) {
             run("set_render_settings", {{"planar_reflections", mirrors}});
@@ -4207,31 +4052,6 @@ void EditorPanels::draw_engine(const FrameInfo& frame) {
         if (ImGui::IsItemHovered()) {
             ImGui::SetTooltip("Glass materials are seen through. Off: drawn solid.");
         }
-        bool air_light = r.air_light;
-        if (ImGui::Checkbox("Light shafts and lamps in fog", &air_light)) {
-            run("set_render_settings", {{"air_light", air_light}});
-        }
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("The sun cuts shafts through fog and dust where shadows fall,\n"
-                              "and lamps light the fog round them. Needs a weather.");
-        }
-        if (r.air_light) {
-            float air_distance = r.air_light_distance;
-            if (ImGui::SliderFloat("Shafts reach", &air_distance, 50.0f, 2000.0f, "%.0f m")) {
-                run("set_render_settings", {{"air_light_distance", std::clamp(air_distance, 50.0f, 2000.0f)}});
-            }
-            if (ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("How far from the camera shafts and lamps in fog are worked out.\nShorter: finer near the camera.");
-            }
-            float dust = r.air_dust * 10000.0f;
-            if (ImGui::SliderFloat("Dust in the air", &dust, 0.0f, 100.0f, "%.1f")) {
-                run("set_render_settings", {{"air_dust", std::clamp(dust, 0.0f, 100.0f) / 10000.0f}});
-            }
-            if (ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("Dust shows shafts and the lamps' glow on a clear day too. 0: only fog does.\n"
-                                  "(What it scatters in ten kilometres; 1 is a clear day.)");
-            }
-        }
         bool cover = r.weather_cover;
         if (ImGui::Checkbox("Roofs keep the weather out", &cover)) {
             run("set_render_settings", {{"weather_cover", cover}});
@@ -4242,15 +4062,6 @@ void EditorPanels::draw_engine(const FrameInfo& frame) {
         bool characters = r.character_occlusion;
         if (ImGui::Checkbox("Characters shade the light round them", &characters)) {
             run("set_render_settings", {{"character_occlusion", characters}});
-        }
-        bool gi_characters = r.gi_characters;
-        if (ImGui::Checkbox("Characters in the bounce light", &gi_characters)) {
-            run("set_render_settings", {{"gi_characters", gi_characters}});
-        }
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Characters shade and tint the light bounced round them:\n"
-                              "the ground in their shadow bounces none, a sunlit one\n"
-                              "colours what is near. A giant dims what it stands over.");
         }
         bool skin = r.subsurface_scattering;
         if (ImGui::Checkbox("Skin light spreads under its surface", &skin)) {

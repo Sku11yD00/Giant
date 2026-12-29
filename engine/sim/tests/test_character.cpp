@@ -71,6 +71,91 @@ GIANT_TEST("character: stands, walks at its speed, stops; bad descriptions are r
     run(physics, 0.1); // no character left to step
 }
 
+GIANT_TEST("character: one told to slip goes through another who lets it (told to get out of others: any), not through one who does not, one far bigger, or a wall") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    physics.add(ground());
+    physics.add(box({8.5, 1.0, 0.0}, {0.5f, 1.0f, 5.0f})); // a wall at x = 8
+    CharacterDesc desc;
+    desc.position = {0.0, 0.0, 0.0};
+    const CharacterId walker = physics.add_character(desc);
+    desc.position = {1.5, 0.0, 0.0};
+    const CharacterId stands = physics.add_character(desc);
+    run(physics, 0.5);
+    const auto walk = [&](bool slips, double seconds) {
+        CharacterInput in;
+        in.velocity = {1.5f, 0.0f, 0.0f};
+        in.slips = slips;
+        physics.set_character_input(walker, in);
+        run(physics, seconds);
+        return state(physics, walker).position.x;
+    };
+    const auto let = [&](CharacterId who, bool lets) {
+        CharacterInput in;
+        in.lets_slip = lets;
+        physics.set_character_input(who, in);
+    };
+    // Nobody told anything: stopped by the one standing, who stays.
+    GIANT_CHECK(walk(false, 2.0) < 1.1);
+    // Told to slip, the other not letting it: stopped still. Letting it, the walker not told: stopped too.
+    GIANT_CHECK(walk(true, 1.0) < 1.1);
+    let(stands, true);
+    GIANT_CHECK(walk(false, 1.0) < 1.1);
+    // Both: through, at its pace, the other where it stood.
+    const double from = state(physics, walker).position.x;
+    const double through = walk(true, 2.0);
+    GIANT_CHECK(through > from + 2.7 && std::fabs(state(physics, stands).position.x - 1.5) < 0.05);
+    // ... but not through a wall,
+    GIANT_CHECK(walk(true, 4.0) < 7.8);
+    // ... nor through one far bigger than itself (more than twice as wide).
+    physics.set_character_position(walker, {0.0, 0.0, 3.0});
+    desc.position = {2.0, 0.0, 3.0};
+    desc.radius = 0.7f;
+    desc.height = 3.0f;
+    const CharacterId big = physics.add_character(desc);
+    let(big, true);
+    run(physics, 0.5);
+    GIANT_CHECK(walk(true, 2.0) < 1.2);
+    // Told to get out of others too, it goes through one who does not let it; not through the far bigger one.
+    CharacterInput out;
+    out.velocity = {1.5f, 0.0f, 0.0f};
+    out.slips = out.gets_out = true;
+    physics.set_character_input(walker, out);
+    run(physics, 2.0);
+    GIANT_CHECK(state(physics, walker).position.x < 1.2);
+    let(stands, false);
+    physics.set_character_position(walker, {0.0, 0.0, 0.0});
+    run(physics, 2.0);
+    GIANT_CHECK(state(physics, walker).position.x > 2.7 && std::fabs(state(physics, stands).position.x - 1.5) < 0.05);
+    let(stands, true);
+    // Told no more while inside another, the two are put apart at once (the caller ends it once clear).
+    physics.set_character_position(walker, {1.5, 0.0, 0.3});
+    GIANT_CHECK(std::fabs(walk(true, 0.0) - 1.5) < 1e-6);
+    CharacterInput stand;
+    physics.set_character_input(walker, stand);
+    run(physics, 1.0);
+    const CharacterState a = state(physics, walker), b = state(physics, stands);
+    GIANT_CHECK(std::hypot(a.position.x - b.position.x, a.position.z - b.position.z) > 0.55);
+    // One that slips taken away, or the world cleared: the rest meet as before.
+    CharacterInput slipping;
+    slipping.slips = true;
+    physics.set_character_input(walker, slipping);
+    physics.remove_character(walker);
+    desc = CharacterDesc();
+    desc.position = {0.0, 0.0, 0.0};
+    const CharacterId other = physics.add_character(desc);
+    run(physics, 0.5);
+    physics.set_character_input(other, {{1.5f, 0.0f, 0.0f}});
+    run(physics, 2.0);
+    GIANT_CHECK(state(physics, other).position.x < 1.1);
+    slipping.velocity = {1.5f, 0.0f, 0.0f};
+    physics.set_character_input(other, slipping);
+    physics.clear(); // (characters carry on, the one that slips still slipping)
+    physics.add(ground());
+    run(physics, 2.0);
+    GIANT_CHECK(state(physics, other).position.x > 2.5);
+}
+
 GIANT_TEST("character: walks up a step, not up a wall; down a step without leaving the ground") {
     JobSystem jobs(2);
     PhysicsWorld physics(jobs);

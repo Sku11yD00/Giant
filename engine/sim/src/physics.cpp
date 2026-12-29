@@ -33,6 +33,7 @@
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
 #include <Jolt/Physics/Collision/Shape/HeightFieldShape.h>
+#include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
 #include <Jolt/Physics/Collision/Shape/ScaledShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
@@ -131,10 +132,15 @@ public:
 
 // --- Jolt's jobs on our job system --------------------------------------------
 
+u32 awake(const JPH::PhysicsSystem& system) {
+    return system.GetNumActiveBodies(JPH::EBodyType::RigidBody) + system.GetNumActiveBodies(JPH::EBodyType::SoftBody);
+}
+
 class JoltJobs final : public JPH::JobSystemWithBarrier {
 public:
     explicit JoltJobs(giant::JobSystem& jobs) : JPH::JobSystemWithBarrier(JPH::cMaxPhysicsBarriers), m_jobs(jobs) {
         m_free.Init(JPH::cMaxPhysicsJobs, JPH::cMaxPhysicsJobs);
+        m_held.reserve(JPH::cMaxPhysicsJobs);
     }
     ~JoltJobs() override { m_jobs.wait(m_group); }
     giant::JobSystem& jobs() const { return m_jobs; }
@@ -146,6 +152,33 @@ public:
     // to it. Called after each step, so busy workers can never let those
     // pile up across steps and run the free list out.
     void drain() { m_jobs.wait(m_group); }
+
+    // The next step begins on the calling thread alone: its jobs are not handed out but run by the barrier as
+    // it waits for them.
+    void begin_alone(const JPH::PhysicsSystem& system, u32 at_most) {
+        m_system = &system;
+        m_at_most = at_most;
+        m_alone.store(true, std::memory_order_relaxed);
+    }
+    // A body was woken during a step. With more than `at_most` awake (what a blow wakes, a whole heap, is met
+    // and solved in that same step) it is shared out after all: the jobs to come, and those held so far, as
+    // Jolt counts them as at work and makes no others in their place.
+    void woke() {
+        // (Alone, only the calling thread is here; shared out, the workers are, and find it so.)
+        if (!m_alone.load(std::memory_order_relaxed) || awake(*m_system) <= m_at_most) return;
+        m_alone.store(false, std::memory_order_relaxed);
+        for (Job* const held : m_held) {
+            submit(held);
+            held->Release();
+        }
+        m_held.clear();
+    }
+    // Whether the step stayed on the calling thread. The next is shared out unless begun alone.
+    bool end_alone() {
+        for (Job* const held : m_held) held->Release();
+        m_held.clear();
+        return m_alone.exchange(false, std::memory_order_relaxed);
+    }
 
     int GetMaxConcurrency() const override { return static_cast<int>(m_jobs.worker_count()) + 1; }
 
@@ -162,6 +195,14 @@ public:
 
 protected:
     void QueueJob(Job* job) override {
+        if (!m_alone.load(std::memory_order_relaxed)) {
+            submit(job);
+            return;
+        }
+        job->AddRef(); // (its barrier has it too, and runs it once all it waits for is done)
+        m_held.push_back(job);
+    }
+    void submit(Job* job) {
         job->AddRef();
         m_jobs.submit(m_group, [job] {
             job->Execute(); // a job already run (by a barrier's waiting thread) runs nothing
@@ -178,6 +219,10 @@ private:
     giant::JobSystem& m_jobs;
     WaitGroup m_group;
     Free m_free;
+    const JPH::PhysicsSystem* m_system = nullptr; // while a step runs alone
+    u32 m_at_most = 0;
+    std::vector<Job*> m_held; // so far this step, while it is alone
+    std::atomic<bool> m_alone{false};
 };
 
 // --- Conversions --------------------------------------------------------------
@@ -207,7 +252,72 @@ bool finite(const Quat& q) {
 // Smallest size a shape may have (metres): Jolt needs some volume.
 constexpr float k_min_size = 1e-3f;
 
+// Triangles as Jolt's mesh: points in one place are one (else every seam in how it is drawn would be an
+// edge to catch on), and those solid from both sides twice over, the second time turned round with points
+// of their own (an edge four triangles share would count as a sharp one). Null: none with any area.
+JPH::RefConst<JPH::Shape> make_triangles(const TriangleShape& shape) {
+    if (shape.corners.size() < 3 || shape.points.empty() || shape.points.size() > 0x3fffffffu) return nullptr;
+    // (Sorted, not hashed: the same body from the same triangles on every machine.)
+    std::vector<u32> order(shape.points.size());
+    for (u32 i = 0; i < static_cast<u32>(order.size()); ++i) order[i] = i;
+    const auto key = [&](u32 i) {
+        const Vec3& p = shape.points[i];
+        return std::make_tuple(p.x, p.y, p.z);
+    };
+    for (const Vec3& p : shape.points) {
+        if (!finite(p)) return nullptr;
+    }
+    std::sort(order.begin(), order.end(), [&](u32 a, u32 b) { return key(a) < key(b); });
+    std::vector<u32> one(order.size());
+    JPH::VertexList points;
+    points.reserve(shape.points.size());
+    for (usize k = 0; k < order.size(); ++k) {
+        const Vec3& p = shape.points[order[k]];
+        if (k == 0 || key(order[k]) != key(order[k - 1])) points.push_back(JPH::Float3(p.x, p.y, p.z));
+        one[order[k]] = static_cast<u32>(points.size() - 1);
+    }
+    JPH::IndexedTriangleList triangles;
+    triangles.reserve(shape.corners.size() / 3);
+    std::vector<u64> edges; // each way once: a closed mesh has every one both ways
+    if (!shape.both_sides) edges.reserve(shape.corners.size());
+    for (usize t = 0; t + 2 < shape.corners.size(); t += 3) {
+        u32 c[3];
+        for (u32 k = 0; k < 3; ++k) {
+            if (shape.corners[t + k] >= one.size()) return nullptr;
+            c[k] = one[shape.corners[t + k]];
+        }
+        if (c[0] == c[1] || c[1] == c[2] || c[2] == c[0]) continue;
+        triangles.push_back(JPH::IndexedTriangle(c[0], c[1], c[2]));
+        if (shape.both_sides) continue;
+        for (u32 k = 0; k < 3; ++k) edges.push_back(u64{c[k]} << 32 | c[(k + 1) % 3]);
+    }
+    if (triangles.empty()) return nullptr;
+    bool both = shape.both_sides.value_or(false);
+    if (!shape.both_sides) {
+        std::sort(edges.begin(), edges.end());
+        for (usize k = 0; k < edges.size() && !both; ++k) {
+            both = !std::binary_search(edges.begin(), edges.end(), edges[k] << 32 | edges[k] >> 32);
+        }
+    }
+    if (both) {
+        const u32 behind = static_cast<u32>(points.size());
+        const usize front = triangles.size();
+        points.reserve(usize{behind} * 2);
+        for (u32 k = 0; k < behind; ++k) points.push_back(JPH::Float3(points[k]));
+        triangles.reserve(front * 2);
+        for (usize k = 0; k < front; ++k) {
+            const JPH::IndexedTriangle t = triangles[k];
+            triangles.push_back(JPH::IndexedTriangle(t.mIdx[0] + behind, t.mIdx[2] + behind, t.mIdx[1] + behind));
+        }
+    }
+    // (The settings leave out what has no area and what is there twice.)
+    const JPH::MeshShapeSettings settings(std::move(points), std::move(triangles));
+    const JPH::ShapeSettings::ShapeResult made = settings.Create();
+    return made.HasError() ? nullptr : made.Get();
+}
+
 JPH::RefConst<JPH::Shape> make_shape(const Shape& shape, bool moving) {
+    if (const auto* triangles = std::get_if<TriangleShape>(&shape)) return moving ? nullptr : make_triangles(*triangles);
     JPH::ShapeSettings::ShapeResult result;
     if (const auto* box = std::get_if<BoxShape>(&shape)) {
         if (!finite(box->half_extents) || box->half_extents.x < 0.0f || box->half_extents.y < 0.0f ||
@@ -297,7 +407,7 @@ u32 part_of(const JPH::Body& body, const JPH::SubShapeID& id) {
     return static_cast<const JPH::CompoundShape*>(shape)->GetSubShapeIndexFromID(id, rest);
 }
 
-// Collects hard new contacts during a step (on the physics workers).
+// Collects hard new contacts during a step (on any of the threads it runs on).
 class HitListener final : public JPH::ContactListener {
 public:
     float min_impulse = 50.0f;
@@ -515,6 +625,11 @@ float swim_depth(const CharacterDesc& d) { return std::min(d.swim_depth, 0.75f *
 
 // --- The world ----------------------------------------------------------------
 
+// So many steps in a row the calling thread ran alone took longer than PhysicsSettings::alone_ms: few things
+// are awake, but costly ones, so the next steps are shared out among the workers, then it is tried alone
+// again. (A single long one is a world's first, or a thread put aside for a moment by the system.)
+constexpr u32 k_long_alone = 3;
+constexpr u32 k_shared_steps = 120;
 constexpr JPH::uint k_tether_rounds = 20; // solver rounds where one pulls (heavy things hung from light ones)
 constexpr float k_tether_swing_loss = 0.25f; // a second
 constexpr float k_tether_turn_loss = 1.0f;
@@ -991,6 +1106,24 @@ struct PhysicsWorld::Impl {
     JPH::PhysicsSystem system;
     double carried = 0.0; // time not yet stepped
     u64 steps = 0;
+    u64 alone_steps = 0;
+    u32 shared_steps = 0; // steps still to be shared out whatever is awake: some were long alone
+    u32 long_alone = 0;   // how many in a row were
+    void alone_took(std::chrono::steady_clock::duration took) {
+        ++alone_steps;
+        long_alone = settings.alone_ms > 0.0 && std::chrono::duration<double, std::milli>(took).count() > settings.alone_ms ? long_alone + 1 : 0;
+        if (long_alone < k_long_alone) return;
+        long_alone = 0;
+        shared_steps = k_shared_steps;
+    }
+    // Whether the step about to run begins as the calling thread's alone. (What it works out is the same either way.)
+    bool step_alone() {
+        if (shared_steps > 0) {
+            --shared_steps;
+            return false;
+        }
+        return settings.alone_up_to > 0 && awake(system) <= settings.alone_up_to;
+    }
     u32 dropped = 0;
     double last_step_ms = 0.0;
     double per_step_ms = 0.0; // the time a step, smoothed over the calls that stepped (step_budget_ms's)
@@ -1028,12 +1161,15 @@ struct PhysicsWorld::Impl {
     std::vector<Touch> striker_now; // scratch
     std::unordered_map<u32, u64> part_of_user; // set_part_of, by body
 
-    // What a character moves among: everything but what is a part of itself.
+    struct Character;
+    // What a character moves among: everything but what is a part of itself, and those it slips through.
     struct NotItsOwn final : JPH::BodyFilter {
         const Impl& impl;
         u64 user;
-        NotItsOwn(const Impl& i, u64 u) : impl(i), user(u) {}
+        const Character* self; // (null: slips through nobody)
+        NotItsOwn(const Impl& i, u64 u, const Character* me = nullptr) : impl(i), user(u), self(me) {}
         bool ShouldCollide(const JPH::BodyID& id) const override {
+            if (impl.slipping > 0 && self != nullptr && impl.slip_past(*self, id)) return false;
             if (user == 0 || impl.part_of_user.empty()) return true;
             const auto it = impl.part_of_user.find(to_id(id));
             return it == impl.part_of_user.end() || it->second != user;
@@ -1284,7 +1420,7 @@ struct PhysicsWorld::Impl {
         some.most = std::min(PhysicsWorld::k_most_met, looks);
         struct Struck final : JPH::BodyFilter {
             bool ShouldCollideLocked(const JPH::Body& body) const override {
-                return body.IsStatic() && body.GetShape()->GetSubType() != JPH::EShapeSubType::HeightField;
+                return body.IsStatic() && !body.GetShape()->MustBeStatic(); // (not the ground, nor a cliff's triangles)
             }
         } filter;
         const JPH::RVec3 base = at.GetTranslation();
@@ -1601,6 +1737,38 @@ struct PhysicsWorld::Impl {
         wake_ends(t);
     }
 
+    // Whether what a shape holds weighs next to nothing for its size (sheets with no thickness): `sheet` is then
+    // what one of its size does, a kilogram a square metre. (No weight at all would be thrown without end.)
+    static bool weighs_nothing(const JPH::Shape& shape, JPH::MassProperties& sheet) {
+        const JPH::Vec3 size = JPH::Vec3::sMax(shape.GetLocalBounds().GetSize(), JPH::Vec3::sReplicate(0.01f));
+        const float area = std::max({size.GetX() * size.GetY(), size.GetY() * size.GetZ(), size.GetZ() * size.GetX()});
+        if (shape.GetMassProperties().mMass >= 0.05f * area) return false;
+        sheet.SetMassAndInertiaOfSolidBox(size, 1000.0f);
+        sheet.ScaleToMass(area);
+        return true;
+    }
+
+    // Whether a body of this shape rolls: some of it a ball, a drum or a pebble of many faces.
+    static bool rolls(const JPH::Shape& shape) {
+        switch (shape.GetSubType()) {
+        case JPH::EShapeSubType::Sphere:
+        case JPH::EShapeSubType::Capsule:
+        case JPH::EShapeSubType::TaperedCapsule:
+        case JPH::EShapeSubType::Cylinder:
+        case JPH::EShapeSubType::TaperedCylinder: return true;
+        case JPH::EShapeSubType::ConvexHull: return static_cast<const JPH::ConvexHullShape&>(shape).GetNumFaces() >= 16;
+        case JPH::EShapeSubType::Scaled:
+        case JPH::EShapeSubType::RotatedTranslated:
+        case JPH::EShapeSubType::OffsetCenterOfMass: return rolls(*static_cast<const JPH::DecoratedShape&>(shape).GetInnerShape());
+        case JPH::EShapeSubType::StaticCompound:
+        case JPH::EShapeSubType::MutableCompound: {
+            const auto& parts = static_cast<const JPH::CompoundShape&>(shape).GetSubShapes();
+            return parts.size() <= 16 && std::any_of(parts.begin(), parts.end(), [](const auto& part) { return rolls(*part.mShape); });
+        }
+        default: return false;
+        }
+    }
+
     // Room for a body made (grown as bodies are made, by doubling: never in a step).
     void room_for(JPH::BodyID b) {
         const usize i = b.GetIndex();
@@ -1683,11 +1851,12 @@ struct PhysicsWorld::Impl {
             middle_kept[w.id.GetIndex()] = static_cast<u32>(middles.size());
         }
     }
-    // Hears of each body woken, on the physics workers, before the step moves it.
+    // Hears of each body woken, on any of the step's threads, before the step moves it.
     struct Woken final : JPH::BodyActivationListener {
-        explicit Woken(const JPH::PhysicsSystem& s) : system(s) {}
+        Woken(const JPH::PhysicsSystem& s, JoltJobs& j) : system(s), jobs(j) {}
         void OnBodyActivated(const JPH::BodyID& id, JPH::uint64) override {
             if (!listening) return;
+            jobs.woke();
             const JPH::Body* b = system.GetBodyLockInterfaceNoLock().TryGetBody(id);
             if (b == nullptr) return;
             const std::lock_guard lock(mutex);
@@ -1696,11 +1865,12 @@ struct PhysicsWorld::Impl {
         }
         void OnBodyDeactivated(const JPH::BodyID&, JPH::uint64) override {}
         const JPH::PhysicsSystem& system;
+        JoltJobs& jobs;
         std::mutex mutex;
         std::vector<Middle> found; // (scratch: a step's)
         bool listening = false;    // (while a step runs)
     };
-    Woken woken{system};
+    Woken woken{system, jobs};
     // What moves as it is told (a giant's hand, a foot, a lift), where it was as the step began.
     struct Mover {
         JPH::BodyID id;
@@ -2235,10 +2405,21 @@ struct PhysicsWorld::Impl {
     std::map<CharacterId, Character> characters; // in id order: the same steps every run
 
     // A character's own body: moved with it, never by the body calls.
-    // (Asked for every body a character's ray meets: a set, not a scan.)
-    std::unordered_set<JPH::uint32> character_bodies;
+    // (Asked for every body a character's ray meets: looked up, not scanned for.)
+    std::unordered_map<JPH::uint32, const Character*> character_bodies;
+    u32 slipping = 0; // characters told to slip (none: nothing is looked up as they move)
+    // Whether one of the two slips through the other (CharacterInput::slips).
+    bool slip_past(const Character& me, const JPH::BodyID& id) const {
+        const auto it = character_bodies.find(id.GetIndexAndSequenceNumber());
+        if (it == character_bodies.end()) return false;
+        const Character& other = *it->second;
+        const bool mine = me.input.slips && (other.input.lets_slip || me.input.gets_out);
+        const bool its = other.input.slips && (me.input.lets_slip || other.input.gets_out);
+        if (!mine && !its) return false;
+        return std::max(me.desc.radius, other.desc.radius) <= 2.0f * std::min(me.desc.radius, other.desc.radius);
+    }
     bool is_character_body(JPH::BodyID b) const { return character_bodies.contains(b.GetIndexAndSequenceNumber()); }
-    void index_character(const Character& c) { character_bodies.insert(c.body->GetInnerBodyID().GetIndexAndSequenceNumber()); }
+    void index_character(const Character& c) { character_bodies.insert_or_assign(c.body->GetInnerBodyID().GetIndexAndSequenceNumber(), &c); }
     CharacterId next_character = 1;
 
     // The water (set_water), cut into parts (a lake's shore, the sea, a
@@ -2765,7 +2946,7 @@ struct PhysicsWorld::Impl {
     JPH::Body* create(const BodyDesc& d, const JPH::RefConst<JPH::Shape>& shape,
                       const JPH::CollisionGroup* group = nullptr) {
         if (shape == nullptr || !valid_desc(d)) return nullptr;
-        if (d.motion != Motion::fixed && shape->GetSubType() == JPH::EShapeSubType::HeightField) return nullptr;
+        if (d.motion != Motion::fixed && shape->MustBeStatic()) return nullptr; // (a height field, triangles)
         const bool moving = d.motion != Motion::fixed;
         any_kinematic = any_kinematic || d.motion == Motion::kinematic;
         const JPH::EMotionType motion = d.motion == Motion::fixed       ? JPH::EMotionType::Static
@@ -2780,6 +2961,11 @@ struct PhysicsWorld::Impl {
         s.mAngularVelocity = to_jolt(d.angular_velocity);
         s.mUserData = d.user;
         s.mUseManifoldReduction = !d.report_parts; // merged manifolds keep one part's id
+        // What rolls must not catch on the seams between the ground's triangles (a ball hopped half its height on
+        // level ground, and lost a third of its speed). Not for all: rubble with edges of its own keeps
+        // rocking on them then (up to 8 of 1,000 bits still awake after 15 s; else 2), and a ragdoll's bones
+        // wedged in a gully hang still at speed (10 steps; else 1).
+        s.mEnhancedInternalEdgeRemoval = d.motion == Motion::dynamic && group == nullptr && rolls(*shape);
         if (group != nullptr) {
             s.mCollisionGroup = *group;
         }
@@ -2791,14 +2977,19 @@ struct PhysicsWorld::Impl {
             s.mMotionQuality = JPH::EMotionQuality::LinearCast;
         }
         if (d.motion == Motion::dynamic) {
+            JPH::MassProperties sheet;
+            const bool hollow = d.mass <= 0.0f && weighs_nothing(*shape, sheet);
             if (d.mass > 0.0f) {
                 s.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
                 s.mMassPropertiesOverride.mMass = d.mass;
+            } else if (hollow) {
+                s.mOverrideMassProperties = JPH::EOverrideMassProperties::MassAndInertiaProvided;
+                s.mMassPropertiesOverride = sheet;
             }
             const Vec3 more = d.extra_inertia;
             if (std::isfinite(more.x) && std::isfinite(more.y) && std::isfinite(more.z) &&
                 (more.x > 0.0f || more.y > 0.0f || more.z > 0.0f)) {
-                JPH::MassProperties given = shape->GetMassProperties();
+                JPH::MassProperties given = hollow ? sheet : shape->GetMassProperties();
                 if (d.mass > 0.0f) given.ScaleToMass(d.mass);
                 given.mInertia(0, 0) += std::max(more.x, 0.0f);
                 given.mInertia(1, 1) += std::max(more.y, 0.0f);
@@ -3339,9 +3530,9 @@ struct PhysicsWorld::Impl {
         c.vertical = v.GetY();
     }
 
-    void refresh(JPH::CharacterVirtual& c) {
+    void refresh(JPH::CharacterVirtual& c, const Character* self = nullptr) { // (self: those it slips through are not touched)
         c.RefreshContacts(system.GetDefaultBroadPhaseLayerFilter(layers::moving),
-                          system.GetDefaultLayerFilter(layers::moving), NotItsOwn(*this, c.GetUserData()), {}, temp);
+                          system.GetDefaultLayerFilter(layers::moving), NotItsOwn(*this, c.GetUserData(), self), {}, temp);
     }
 
     std::vector<ContactHit> bumps;                     // this step's
@@ -3514,7 +3705,7 @@ struct PhysicsWorld::Impl {
         update.mWalkStairsStepUp = JPH::Vec3(0.0f, c.desc.step_height, 0.0f);
         const JPH::RVec3 from = cv.GetPosition();
         cv.ExtendedUpdate(dt, gravity, update, system.GetDefaultBroadPhaseLayerFilter(layers::moving),
-                          system.GetDefaultLayerFilter(layers::moving), NotItsOwn(*this, c.desc.user), {}, temp);
+                          system.GetDefaultLayerFilter(layers::moving), NotItsOwn(*this, c.desc.user, &c), {}, temp);
         c.velocity = from_jolt(JPH::Vec3(cv.GetPosition() - from) / dt);
         if (calm) { // (pushed out of what it grew into: no run into it)
             c.against.clear();
@@ -3551,7 +3742,7 @@ struct PhysicsWorld::Impl {
         update.mWalkStairsStepUp = JPH::Vec3(0.0f, c.desc.step_height, 0.0f);
         const JPH::RVec3 from = cv.GetPosition();
         cv.ExtendedUpdate(dt, system.GetGravity(), update, system.GetDefaultBroadPhaseLayerFilter(layers::moving),
-                          system.GetDefaultLayerFilter(layers::moving), NotItsOwn(*this, c.desc.user), {}, temp);
+                          system.GetDefaultLayerFilter(layers::moving), NotItsOwn(*this, c.desc.user, &c), {}, temp);
         c.velocity = from_jolt(JPH::Vec3(cv.GetPosition() - from) / dt);
     }
 
@@ -3599,7 +3790,7 @@ bool valid_ragdoll(const RagdollDesc& d) {
             return false;
         }
         if (!(b.mass >= 1.0e-3f && b.mass <= 1.0e6f)) return false;
-        if (std::holds_alternative<HeightShape>(b.part.shape)) return false;
+        if (std::holds_alternative<HeightShape>(b.part.shape) || std::holds_alternative<TriangleShape>(b.part.shape)) return false;
         if (!(length(b.twist_axis) >= 1e-3f && length(b.twist_axis) <= 1e3f)) return false;
         if (!(b.swing_degrees >= 0.0f && b.swing_degrees <= 179.0f) ||
             !(b.twist_degrees >= 0.0f && b.twist_degrees <= 179.0f)) {
@@ -3894,6 +4085,7 @@ PhysicsWorld::~PhysicsWorld() {
 void PhysicsWorld::clear() {
     auto fresh = std::make_unique<Impl>(m_impl->jobs.jobs(), m_impl->settings);
     fresh->steps = m_impl->steps;
+    fresh->alone_steps = m_impl->alone_steps;
     fresh->dropped = m_impl->dropped;
     fresh->next_character = m_impl->next_character;
     fresh->next_ragdoll = m_impl->next_ragdoll; // (ragdolls themselves go with the old world)
@@ -3913,8 +4105,8 @@ void PhysicsWorld::clear() {
         moved.mantling = false;
         moved.body = fresh->make_character(c.desc, from_jolt_r(c.body->GetPosition()), c.velocity);
         if (moved.body != nullptr) {
-            fresh->index_character(moved);
-            fresh->characters.emplace(id, std::move(moved));
+            fresh->slipping += moved.input.slips ? 1u : 0u;
+            fresh->index_character(fresh->characters.emplace(id, std::move(moved)).first->second); // (where it is kept)
         }
     }
     m_impl->characters.clear(); // their bodies out of the old world here, not on its thread
@@ -4667,9 +4859,12 @@ u32 PhysicsWorld::step(double seconds) {
         m_impl->let_ride();
         m_impl->woken.found.clear();
         m_impl->woken.listening = true;
+        if (m_impl->step_alone()) m_impl->jobs.begin_alone(m_impl->system, m_impl->settings.alone_up_to);
+        const auto began = std::chrono::steady_clock::now();
         const JPH::EPhysicsUpdateError error =
             m_impl->system.Update(static_cast<float>(k_step_seconds), 1, &m_impl->temp, &m_impl->jobs);
         m_impl->jobs.drain();
+        if (m_impl->jobs.end_alone()) m_impl->alone_took(std::chrono::steady_clock::now() - began);
         m_impl->woken.listening = false;
         m_impl->keep_middles_woken();
         m_impl->end_ride();
@@ -4710,7 +4905,9 @@ u32 PhysicsWorld::step(double seconds) {
     }
     m_impl->steps += run;
     std::sort(m_hits.begin(), m_hits.end(), [](const ContactHit& x, const ContactHit& y) {
-        return std::tie(x.a, x.b, x.part_a, x.part_b, x.impulse) < std::tie(y.a, y.b, y.part_a, y.part_b, y.impulse);
+        // (To the point: two of one pair may be as hard, and the workers find them in any order.)
+        return std::tie(x.a, x.b, x.part_a, x.part_b, x.impulse, x.point.x, x.point.y, x.point.z) <
+               std::tie(y.a, y.b, y.part_a, y.part_b, y.impulse, y.point.x, y.point.y, y.point.z);
     });
     std::sort(m_moved.begin(), m_moved.end()); // the same order every run
     m_moved.erase(std::unique(m_moved.begin(), m_moved.end()), m_moved.end());
@@ -4841,7 +5038,7 @@ Ahead PhysicsWorld::pressed_ahead(BodyId body, float steps, usize& looks) const 
             bool fixed = false;
             bool ShouldCollideLocked(const JPH::Body& b) const override {
                 if (b.GetID() == self || b.IsSensor() || b.IsKinematic()) return false;
-                return b.IsDynamic() || (fixed && b.GetShape()->GetSubType() != JPH::EShapeSubType::HeightField);
+                return b.IsDynamic() || (fixed && !b.GetShape()->MustBeStatic());
             }
         } filter;
         filter.self = by->GetID();
@@ -4887,8 +5084,7 @@ CharacterId PhysicsWorld::add_character(const CharacterDesc& desc) {
     if (c.body == nullptr || c.body->GetInnerBodyID().IsInvalid()) return k_no_character; // full
     m_impl->refresh(*c.body); // standing (or not) from the start
     const CharacterId id = m_impl->next_character++;
-    m_impl->index_character(c);
-    m_impl->characters.emplace(id, std::move(c));
+    m_impl->index_character(m_impl->characters.emplace(id, std::move(c)).first->second); // (where it is kept)
     return id;
 }
 
@@ -4898,6 +5094,7 @@ void PhysicsWorld::remove_character(CharacterId id) {
     m_impl->wake_in(it->second.body->GetShape()->GetWorldSpaceBounds(it->second.body->GetCenterOfMassTransform(),
                                                                       JPH::Vec3::sOne()));
     m_impl->character_bodies.erase(it->second.body->GetInnerBodyID().GetIndexAndSequenceNumber());
+    m_impl->slipping -= it->second.input.slips ? 1u : 0u;
     m_impl->characters.erase(it);
 }
 
@@ -4936,6 +5133,7 @@ bool PhysicsWorld::contains_character(CharacterId id) const { return m_impl->cha
 void PhysicsWorld::set_character_input(CharacterId id, const CharacterInput& input) {
     const auto it = m_impl->characters.find(id);
     if (it == m_impl->characters.end() || !valid_input(input)) return;
+    m_impl->slipping += (input.slips ? 1u : 0u) - (it->second.input.slips ? 1u : 0u); // (unsigned: wraps back)
     it->second.input = input;
 }
 
@@ -4959,7 +5157,7 @@ void PhysicsWorld::set_character_position(CharacterId id, const DVec3& position)
     it->second.climbing = false;
     it->second.mantling = false;
     it->second.carrier = JPH::BodyID();
-    m_impl->refresh(*it->second.body);
+    m_impl->refresh(*it->second.body, &it->second);
 }
 
 void PhysicsWorld::set_character_velocity(CharacterId id, const Vec3& velocity) {
@@ -5022,7 +5220,7 @@ void PhysicsWorld::release_character(CharacterId id) {
     const auto it = m_impl->characters.find(id);
     if (it == m_impl->characters.end() || it->second.carrier.IsInvalid()) return;
     it->second.carrier = JPH::BodyID();
-    m_impl->refresh(*it->second.body); // falls on as it was carried (its speed kept)
+    m_impl->refresh(*it->second.body, &it->second); // falls on as it was carried (its speed kept)
 }
 
 void PhysicsWorld::hold_character(CharacterId id, bool held) {
@@ -5381,6 +5579,7 @@ PhysicsStats PhysicsWorld::stats() const {
     const u32 active = m_impl->system.GetNumActiveBodies(JPH::EBodyType::RigidBody);
     s.active = active - std::min(active, s.characters);
     s.steps = m_impl->steps;
+    s.alone_steps = m_impl->alone_steps;
     s.dropped = m_impl->dropped;
     s.last_step_ms = m_impl->last_step_ms;
     s.fallen = m_impl->fallen;

@@ -5,18 +5,24 @@
 #include "../src/path_draw_tool.h"
 #include "../src/road_meshes.h"
 #include "../src/road_bake.h"
+#include "../src/road_edit.h"
 #include "../src/road_props.h"
 #include "../src/road_scars.h"
 #include "../src/road_wear.h"
 #include "../src/scene_render.h"
 #include "../src/terrain_meshes.h"
+#include "../src/ui/cards.h"
+#include "../src/ui/road_cards.h"
 #include "../src/world_streaming.h"
 
 #include "giant_test.h"
 
 #include "giant/world/roads.h"
 
+#include <imgui.h>
+
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <thread>
 
@@ -153,6 +159,110 @@ GIANT_TEST("road mesh: a strip lies face up with walls facing out, uvs in metres
         lowest = std::min({lowest, a.y, b.y, c.y});
     }
     GIANT_CHECK(std::abs(lowest - 0.5f) < 1e-6f);
+    // Banked out under the ground: a gentle bank is lit as the road's edge is, a steep one by its slope.
+    for (const float fall : {0.15f, 2.0f}) {
+        RoadStrip banked = s;
+        for (u32 r = 0; r < 4; ++r) {
+            const float z = static_cast<float>(r) * 2.0f;
+            banked.feet.push_back({-3.8f, 1.0f - fall, z});
+            banked.feet.push_back({3.8f, 1.0f - fall, z});
+        }
+        const geometry::TriangleMesh m = road_mesh({banked}, 2.0f, 0.5f);
+        GIANT_CHECK(m.indices.size() == walled.indices.size());
+        for (usize k = flat.indices.size(); k < m.indices.size(); k += 3) {
+            const geometry::Vertex &a = m.vertices[m.indices[k]], &b = m.vertices[m.indices[k + 1]], &c = m.vertices[m.indices[k + 2]];
+            const Vec3 n = cross(b.position - a.position, c.position - a.position);
+            GIANT_CHECK(n.x * a.position.x > 0.0f && n.y > 0.0f); // out and up
+            GIANT_CHECK(fall < 1.0f ? a.normal.y > 0.999f : dot(a.normal, n) > 0.999f * length(n));
+        }
+    }
+}
+
+GIANT_TEST("road mesh: its width and where it lies on another road at every vertex the clusters keep") {
+    RoadStrip s;
+    s.across = 3;
+    for (u32 r = 0; r < 4; ++r) {
+        const float z = static_cast<float>(r) * 2.0f, half = 2.0f + static_cast<float>(r); // widening
+        for (const float t : {-1.0f, 0.0f, 1.0f}) s.points.push_back({t * half, 1.0f, z});
+        for (const u32 c : {0u, 1u, 2u}) s.under.push_back(r == 3 && c == 2 ? 1 : 0); // its last row's right edge on another
+        s.along.push_back(z);
+        s.half.push_back(half);
+        s.side.push_back({1.0f, 0.0f, 0.0f});
+    }
+    const geometry::ClusterMesh mesh = geometry::build_clusters(road_mesh({s}, 2.0f, 0.5f));
+    const std::vector<u32> words = road_words({s}, mesh.vertices);
+    GIANT_CHECK(words.size() == mesh.vertices.size() && !words.empty());
+    for (usize k = 0; k < words.size(); ++k) {
+        const u32 row = static_cast<u32>(std::lround(mesh.vertices[k].position.z / 2.0f));
+        GIANT_CHECK(words[k] == geometry::pack_laid(2.0f + static_cast<float>(row), row == 3)); // (walls' lower points too)
+        GIANT_CHECK(geometry::unpack_grow(words[k]) == Vec3{} && (words[k] & geometry::k_relief_vertex) == 0);
+    }
+    GIANT_CHECK(geometry::pack_laid(3.5f, false) == 350u << 8 && geometry::pack_laid(0.0f, true) == 0);
+}
+
+GIANT_TEST("road meshes: a road's puddles, snow tracks and tiling reach what is drawn, a change of them alone remaking no mesh") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::null;
+    auto device = rhi::create_device(desc);
+    auto renderer = render::Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    MeshLibrary meshes(renderer.get());
+    Fixture f;
+    GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {63, 63}}, {"samples", 64}, {"height", 5}}).ok);
+    world::Scene& scene = f.state.scene;
+    world::RecipeStep road;
+    road.kind = world::RecipeStepKind::path;
+    road.surface = world::PathSurface::road;
+    road.path = {{4.0, 20.0, 6.0f}, {60.0, 20.0, 6.0f}};
+    road.road_tiling = 3.0f;
+    road.road_puddles = 0.5f;
+    road.road_snow_tracks = 0.25f;
+    scene.recipe.steps.push_back(road);
+    road.path = {{4.0, 40.0, 6.0f}, {60.0, 40.0, 6.0f}};
+    road.road_puddles = 2.0f;
+    scene.recipe.steps.push_back(road);
+    TerrainMeshes terrain(renderer.get());
+    RoadMeshes roads(renderer.get());
+    SceneFrame frame;
+    frame.roads = &roads;
+    rhi::TextureDesc target_desc;
+    target_desc.width = 64;
+    target_desc.height = 64;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    // The puddles of the roads drawn, in order. (A few frames drawn: a mesh is swapped in once it is loaded.)
+    const auto drawn = [&] {
+        for (int i = 0; i < 6; ++i) {
+            terrain.finish(scene.terrain);
+            roads.finish(scene.terrain, scene.recipe);
+            scene_frame(scene, *renderer, meshes, frame, &terrain);
+            render::FrameInput input;
+            input.view.position = {32.0, 12.0, 60.0};
+            input.instances = frame.instances;
+            input.cells = frame.cells;
+            input.materials = frame.materials;
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, input);
+                device->end_frame();
+            }
+        }
+        std::vector<float> puddles;
+        for (const render::Instance& i : frame.instances) {
+            if (i.mesh == render::k_no_mesh || !i.laid) continue;
+            const render::Material& m = frame.materials[i.material];
+            GIANT_CHECK(m.road_repeat == 3.0f && m.road_tracks == 0.25f);
+            puddles.push_back(m.road_puddles);
+        }
+        std::sort(puddles.begin(), puddles.end());
+        return puddles;
+    };
+    GIANT_CHECK(drawn() == (std::vector<float>{0.5f, 2.0f}));
+    const u64 built = roads.stats().built;
+    scene.recipe.steps[0].road_puddles = 0.0f;
+    GIANT_CHECK(drawn() == (std::vector<float>{0.0f, 2.0f}) && roads.stats().built == built);
 }
 
 GIANT_TEST("road meshes: a road's tiles made, moved, recoloured without a rebuild, following the ground, gone") {
@@ -174,6 +284,11 @@ GIANT_TEST("road meshes: a road's tiles made, moved, recoloured without a rebuil
     std::vector<RoadMeshes::Piece> pieces;
     roads.pieces({0, 0}, pieces);
     GIANT_CHECK(pieces.size() == 1 && pieces[0].look->roughness == road.road_roughness);
+    // What lies on it: within half its 7 m (its line bends a little between its points), all along and
+    // over the tiles' edge; past its end and beside it not.
+    for (double x = 60.0; x <= 68.0; x += 0.25) GIANT_CHECK(roads.covers(x, 20.5));
+    GIANT_CHECK(roads.covers(30.0, 20.0) && roads.covers(30.0, 22.0) && roads.covers(110.0, 30.0));
+    GIANT_CHECK(!roads.covers(30.0, 25.0) && !roads.covers(3.0, 20.0) && !roads.covers(30.0, -500.0));
     // Recoloured: no mesh made again, the tiles told.
     const u64 built = s.built;
     recipe.steps[0].road_color = {0.3f, 0.3f, 0.3f};
@@ -197,7 +312,7 @@ GIANT_TEST("road meshes: a road's tiles made, moved, recoloured without a rebuil
     recipe.steps[0].surface = world::PathSurface::trail;
     roads.finish(terrain, recipe);
     s = roads.stats();
-    GIANT_CHECK(s.tiles == 0 && s.meshes == 0);
+    GIANT_CHECK(s.tiles == 0 && s.meshes == 0 && !roads.covers(30.0, 20.0));
     pieces.clear();
     roads.pieces({0, 0}, pieces);
     GIANT_CHECK(pieces.empty());
@@ -228,6 +343,27 @@ GIANT_TEST("road mesh: a repeated row turns no wall inward; a strip's first and 
         if (z == 2.0f) GIANT_CHECK(locked[k] == 0);
     }
     GIANT_CHECK(std::count(locked.begin(), locked.end(), geometry::k_vertex_locked) == 2 * (3 + 2 * 2));
+}
+
+GIANT_TEST("road mesh: rows a centimetre apart (cuts), at an end or between two, are lit by the slope they lie on") {
+    RoadStrip s;
+    s.across = 3;
+    for (const float z : {0.0f, 0.01f, 5.0f, 5.01f, 5.02f, 10.0f, 10.01f}) {
+        for (const float x : {-3.0f, 0.0f, 3.0f}) s.points.push_back({x, z * 0.5f, z});
+        s.along.push_back(z);
+        s.half.push_back(3.0f);
+        s.side.push_back({1.0f, 0.0f, 0.0f});
+        s.under.insert(s.under.end(), {0, 0, z == 5.0f ? u8{1} : u8{0}});
+    }
+    const Vec3 slope = normalize_or_zero(Vec3{0.0f, 1.0f, -0.5f});
+    const geometry::TriangleMesh m = road_mesh({s}, 2.0f, 0.0f);
+    for (const geometry::Vertex& v : m.vertices) GIANT_CHECK(dot(v.normal, slope) > 0.9999f);
+    // And the whole chain counts as on the other road, as the row in it that is.
+    std::vector<geometry::Vertex> points(s.points.size());
+    for (usize k = 0; k < points.size(); ++k) points[k].position = s.points[k];
+    const std::vector<u32> words = road_words({s}, points);
+    GIANT_CHECK(words[6] == geometry::pack_laid(3.0f, true) && words[9] == words[6] && words[12] == words[6]);
+    GIANT_CHECK(words[3] != words[6] && words[15] != words[6]);
 }
 
 GIANT_TEST("road meshes: nearest tiles first, a few a frame; none where there is no ground or it is not wanted; one road changed leaves the others") {
@@ -348,6 +484,16 @@ GIANT_TEST("road meshes: a road clears the ground anywhere under it, in a footpr
                 const std::optional<double> h = terrain.height_at(tile * 64.0 + static_cast<double>(s.points[k].x), static_cast<double>(s.points[k].z));
                 if (h) most_lift = std::max(most_lift, static_cast<double>(s.points[k].y) - *h);
             }
+            // A soft edge's foot: out from the road and under the ground there, and under its edge.
+            GIANT_CHECK(s.feet.size() == rows * 2);
+            for (usize k = 0; k < s.feet.size(); ++k) {
+                const Vec3 foot = s.feet[k], edge = s.points[k / 2 * n + (k % 2 == 0 ? 0 : n - 1)];
+                const float out = dot(foot - edge, s.side[k / 2]) * (k % 2 == 0 ? -1.0f : 1.0f);
+                const std::optional<double> h = terrain.height_at(tile * 64.0 + static_cast<double>(foot.x), static_cast<double>(foot.z));
+                GIANT_CHECK(std::fabs(out - static_cast<float>(RoadMeshes::k_bank)) < 1e-3f);
+                GIANT_CHECK(h && static_cast<double>(foot.y) <= *h - RoadMeshes::k_bank_under + 1e-3);
+                GIANT_CHECK(foot.y <= edge.y - RoadMeshes::k_skirt + 1e-3f);
+            }
             const usize row = tile == 0 ? rows - 1 : 0;
             for (usize c = 0; c < n; ++c) {
                 const Vec3 p = s.points[row * n + c];
@@ -435,6 +581,37 @@ GIANT_TEST("road mesh: a soft edge's vertices and its wall's carry its mark, a w
     for (const geometry::Vertex& v : road_mesh({s}, 2.0f, 0.35f).vertices) GIANT_CHECK(std::abs(v.uv.u) < 3.0f);
 }
 
+GIANT_TEST("road meshes: roads crossing on dented ground have no step across them where a side meets the other") {
+    Fixture f;
+    GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {63, 63}}, {"samples", 64}, {"height", 5}}).ok);
+    for (const double k : {0.0, 1.0, 2.0, 3.0, 4.0, 5.0}) {
+        GIANT_CHECK(f.run("sculpt_terrain", {{"op", "lower"}, {"points", {{25.0 + k * 2.1, 25.0 + k * 1.7}}}, {"radius", 1.6}, {"strength", 0.3}}).ok);
+    }
+    world::GroundRecipe recipe;
+    for (const auto& path : {std::vector<world::RecipePathPoint>{{4.0, 30.0, 6.0f}, {60.0, 30.0, 6.0f}},
+                             std::vector<world::RecipePathPoint>{{12.0, 4.0, 6.0f}, {52.0, 60.0, 6.0f}}}) {
+        world::RecipeStep s;
+        s.kind = world::RecipeStepKind::path;
+        s.surface = world::PathSurface::road;
+        s.path = path;
+        recipe.steps.push_back(s);
+    }
+    RoadMeshes roads(nullptr);
+    roads.finish(f.state.scene.terrain, recipe);
+    usize cuts = 0;
+    float most = 0.0f;
+    for (const RoadStrip& s : roads.strips(f.state.scene.terrain, {0, 0})) {
+        const usize n = s.across;
+        for (usize r = 0; r + 1 < s.along.size(); ++r) {
+            if (!(s.along[r + 1] - s.along[r] < 0.02f)) continue;
+            ++cuts;
+            for (usize c = 1; c + 1 < n; ++c) most = std::max(most, std::abs(s.points[(r + 1) * n + c].y - s.points[r * n + c].y));
+        }
+    }
+    std::printf("road cuts: %zu, the highest step across one %.4f m\n", cuts, static_cast<double>(most));
+    GIANT_CHECK(cuts >= 8 && most < 0.012f); // (a centimetre along a dent's own slope)
+}
+
 GIANT_TEST("road meshes: a road's edges are soft by its setting, hard where they lie on another road; a road moved on the next tile makes this one again") {
     Fixture f;
     GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {191, 127}}, {"samples", 32}, {"height", 5}}).ok);
@@ -508,6 +685,126 @@ GIANT_TEST("road meshes: a road's edges are soft by its setting, hard where they
             }
         }
         GIANT_CHECK(dipped >= 8 && end_dipped >= 1 && raised > 20);
+    }
+    // Two soft roads side by side, 0.3 m apart: no bank's foot comes to lie on the other road, and
+    // where two tiles meet both put a row's feet in the same places.
+    {
+        world::GroundRecipe beside;
+        beside.steps = {road({{4.0, 30.0, 6.0f}, {120.0, 30.0, 6.0f}}, 1.0f), road({{4.0, 36.3, 6.0f}, {120.0, 36.3, 6.0f}}, 1.0f)};
+        RoadMeshes pair(nullptr);
+        pair.finish(terrain, beside);
+        usize out = 0, straight = 0, shared = 0;
+        std::vector<std::array<Vec3, 2>> first; // tile (0, 0)'s edge points and feet, from its own corner
+        for (const i32 tile : {0, 1}) {
+            for (const RoadStrip& s : pair.strips(terrain, {tile, 0})) {
+                const usize rows = s.along.size(), n = s.across;
+                GIANT_CHECK(s.feet.size() == rows * 2);
+                if (s.feet.size() != rows * 2) continue;
+                for (usize k = 0; k < rows * 2; ++k) {
+                    const Vec3 shift{static_cast<float>(tile * world::k_cell_size), 0.0f, 0.0f};
+                    const Vec3 edge = s.points[k / 2 * n + (k % 2 == 0 ? 0 : n - 1)] + shift, foot = s.feet[k] + shift;
+                    GIANT_CHECK(foot.z < 33.01f || foot.z > 33.29f); // (neither road's edge strip crossed)
+                    const bool inner = edge.z > 32.9f && edge.z < 33.4f;
+                    GIANT_CHECK((std::abs(foot.z - edge.z) < 0.01f) == inner);
+                    ++(inner ? straight : out);
+                    if (tile == 0) {
+                        first.push_back({edge, foot});
+                        continue;
+                    }
+                    for (const std::array<Vec3, 2>& was : first) {
+                        if (length(was[0] - edge) > 1e-3f) continue;
+                        GIANT_CHECK(length(was[1] - foot) < 1e-3f);
+                        ++shared;
+                    }
+                }
+            }
+        }
+        GIANT_CHECK(out > 20 && straight > 20 && shared >= 4);
+    }
+    // An edge's upright walls the whole strip long, on level ground: soft, lit as the road; hard, from
+    // the side; and facing out either way.
+    for (const u8 level : {u8{7}, u8{0}}) {
+        RoadStrip s;
+        s.across = 2;
+        for (const float z : {0.0f, 5.0f, 10.0f}) {
+            for (const float x : {-3.0f, 3.0f}) {
+                s.points.push_back({x, 1.0f, z});
+                s.feet.push_back({x, 0.65f, z});
+                s.soft.push_back(level);
+                s.under.push_back(0);
+            }
+            s.along.push_back(z);
+            s.half.push_back(3.0f);
+            s.side.push_back({1.0f, 0.0f, 0.0f});
+        }
+        const geometry::TriangleMesh mesh = road_mesh({s}, 4.0f, 0.35f);
+        usize walls = 0;
+        for (usize k = 0; k + 2 < mesh.indices.size(); k += 3) {
+            const geometry::Vertex &v0 = mesh.vertices[mesh.indices[k]], &v1 = mesh.vertices[mesh.indices[k + 1]],
+                                   &v2 = mesh.vertices[mesh.indices[k + 2]];
+            const Vec3 face = cross(v1.position - v0.position, v2.position - v0.position);
+            if (std::abs(face.x) < 0.5f * length(face)) continue; // (the road itself)
+            ++walls;
+            const float side = v0.position.x > 0.0f ? 1.0f : -1.0f;
+            GIANT_CHECK(face.x * side > 0.0f);
+            for (const geometry::Vertex* v : {&v0, &v1, &v2}) GIANT_CHECK(level != 0 ? v->normal.y > 0.99f : v->normal.x * side > 0.99f);
+        }
+        GIANT_CHECK(walls == 8);
+    }
+    // Roads crossing at a slant: a side stops being its road's own edge where the other road's
+    // begins, not at the next sample along (its verge lay in a strip over the other's surface).
+    {
+        world::GroundRecipe slant;
+        slant.steps = {road({{4.0, 30.0, 6.0f}, {60.0, 30.0, 6.0f}}, 1.0f), road({{12.0, 4.0, 6.0f}, {52.0, 60.0, 6.0f}}, 1.0f)};
+        RoadMeshes crossing(nullptr);
+        crossing.finish(terrain, slant);
+        const double len = std::hypot(40.0, 56.0);
+        usize changes = 0;
+        for (const RoadStrip& s : crossing.strips(terrain, {0, 0})) {
+            const usize rows = s.along.size(), n = s.across;
+            const bool level = std::abs(s.side[0].z) > 0.99f; // the first road's
+            for (const usize edge : {usize{0}, usize{n - 1}}) {
+                for (usize r = 0; r + 1 < rows; ++r) {
+                    const bool a = s.under[r * n + edge] != 0, b = s.under[(r + 1) * n + edge] != 0;
+                    if (a == b) continue;
+                    ++changes;
+                    // Both points within 2 cm of the other road's edge.
+                    for (const usize k : {r, r + 1}) {
+                        const Vec3 p = s.points[k * n + edge];
+                        const double off = level ? std::abs((static_cast<double>(p.x) - 12.0) * 56.0 - (static_cast<double>(p.z) - 4.0) * 40.0) / len
+                                                 : std::abs(static_cast<double>(p.z) - 30.0);
+                        GIANT_CHECK(std::abs(off - 3.0) < 0.02);
+                    }
+                }
+            }
+        }
+        GIANT_CHECK(changes == 8); // (each road's two sides, onto the other and off it)
+        // Level ground: the cuts tip no normal, and the tracks' fade starts before them.
+        for (const RoadStrip& s : crossing.strips(terrain, {0, 0})) {
+            const geometry::TriangleMesh mesh = road_mesh({s}, 4.0f, 0.0f);
+            for (const geometry::Vertex& v : mesh.vertices) GIANT_CHECK(v.normal.y > 0.998f); // (3.6 degrees)
+            // Nor is a bank that narrows to nothing in the sharp corner lit as an upright wall.
+            const geometry::TriangleMesh banked = road_mesh({s}, 4.0f, 0.35f);
+            usize sloped = 0;
+            for (usize k = 0; k + 2 < banked.indices.size(); k += 3) {
+                const geometry::Vertex &v0 = banked.vertices[banked.indices[k]], &v1 = banked.vertices[banked.indices[k + 1]],
+                                       &v2 = banked.vertices[banked.indices[k + 2]];
+                const Vec3 face = cross(v1.position - v0.position, v2.position - v0.position);
+                if (length(face) < 1e-6f) continue;
+                // (Straight down too: several rows of them follow one another in the corner, and a
+                // coarser level drew their light out along the whole bank.)
+                if (std::abs(face.y) >= 0.02f * length(face)) ++sloped;
+                GIANT_CHECK(std::min({v0.normal.y, v1.normal.y, v2.normal.y}) > 0.9f);
+            }
+            GIANT_CHECK(sloped > 100);
+            std::vector<geometry::Vertex> points(s.points.size());
+            for (usize k = 0; k < points.size(); ++k) points[k].position = s.points[k];
+            const std::vector<u32> words = road_words({s}, points);
+            const usize n = s.across;
+            for (usize r = 0; r + 1 < s.along.size(); ++r) {
+                if (s.along[r + 1] - s.along[r] < 0.02f) GIANT_CHECK(words[r * n] == words[(r + 1) * n]);
+            }
+        }
     }
     // A hard-edged road: no flag set.
     for (const RoadStrip& s : roads.strips(terrain, {2, 1})) {
@@ -1496,4 +1793,559 @@ GIANT_TEST("road props: rails at a drop stand when its ground comes in, playing 
     const u64 again = props.stats().makes;
     props.update(recipe, terrain, none, false);
     GIANT_CHECK(props.stats().makes == again);
+}
+
+namespace {
+
+// A flat ground with one road over it, dressed: poles every 40 m, rails on its bend.
+struct RoadFixture : Fixture {
+    RoadProps props;
+    RoadFixture() {
+        register_road_commands(commands, state);
+        register_road_edit_commands(commands, state);
+        GIANT_CHECK(run("create_terrain", {{"from", {0, 0}}, {"to", {511, 255}}, {"samples", 64}, {"height", 5}}).ok);
+        const Json path = {{{"x", 10}, {"z", 60}, {"width", 7}}, {{"x", 200}, {"z", 60}, {"width", 7}}, {{"x", 480}, {"z", 60}, {"width", 7}}};
+        const ai::CommandResult r = run("set_ground_recipe", {{"steps", {{{"kind", "path"}, {"name", "main"}, {"surface", "road"}, {"falloff", 6}, {"path", path}}}}});
+        GIANT_CHECK(r.ok);
+        GIANT_CHECK(run("dress_road", {{"step", 0}, {"style", "country"}}).ok);
+        stand();
+    }
+    void stand() { props.update(state.scene.recipe, state.scene.terrain, {}, false); }
+    const world::RecipeStep& road() const { return state.scene.recipe.steps[0]; }
+    std::vector<RoadProp> poles() const {
+        std::vector<RoadProp> out = props.of_step(0);
+        std::erase_if(out, [](const RoadProp& p) { return p.rule != 0; });
+        return out;
+    }
+};
+
+bool near(float a, float b, float tolerance = 1e-4f) { return std::fabs(a - b) <= tolerance; }
+
+Ray down_at(double x, double z) { return {{x, 60.0, z}, {0.0f, -1.0f, 0.0f}}; }
+
+} // namespace
+
+GIANT_TEST("set_path: only the settings named change, null puts one back, refused as a recipe is, one undo step") {
+    RoadFixture f;
+    const world::RecipeStep before = f.road();
+    GIANT_CHECK(f.run("set_path", {{"name", "main"}, {"wear", 0.6}, {"road", {{"puddles", 1.5}, {"roughness", 0.4}}}}).ok);
+    GIANT_CHECK(near(f.road().wear, 0.6f) && near(f.road().road_puddles, 1.5f) && near(f.road().road_roughness, 0.4f));
+    GIANT_CHECK(f.road().path == before.path && f.road().props == before.props && f.road().road_color == before.road_color);
+    GIANT_CHECK(f.run("set_path", {{"step", 0}, {"road", {{"puddles", nullptr}}}}).ok);
+    GIANT_CHECK(f.road().road_puddles == 1.0f && near(f.road().road_roughness, 0.4f)); // (its default; the rest kept)
+    GIANT_CHECK(f.run("undo").ok && near(f.road().road_puddles, 1.5f));
+    GIANT_CHECK(f.run("undo").ok && f.road() == before);
+    GIANT_CHECK(!f.run("set_path", {{"step", 0}, {"wear", 7}}).ok);
+    GIANT_CHECK(!f.run("set_path", {{"step", 0}, {"kind", "river"}}).ok);
+    GIANT_CHECK(!f.run("set_path", {{"step", 0}}).ok);
+    GIANT_CHECK(!f.run("set_path", {{"step", 3}, {"wear", 0.1}}).ok);
+    GIANT_CHECK(!f.run("set_path", {{"name", "none such"}, {"wear", 0.1}}).ok && !f.run("set_path", {{"name", ""}, {"wear", 0.1}}).ok);
+    GIANT_CHECK(f.road() == before);
+    // A plain path stands no props.
+    GIANT_CHECK(f.run("set_path", {{"step", 0}, {"surface", "plain"}}).ok && f.road().props.empty());
+    // Baked stretches stay with it, and with the others when a path before it goes.
+    GIANT_CHECK(f.run("undo").ok && f.run("set_path", {{"step", 0}, {"wear", 0.8}}).ok);
+    GIANT_CHECK(f.run("bake_path", {{"step", 0}, {"mode", "next"}, {"length", 64}}).ok);
+    const world::BakedStretches baked = f.road().baked;
+    GIANT_CHECK(!baked.empty() && f.run("set_path", {{"step", 0}, {"new_name", "old road"}}).ok);
+    GIANT_CHECK(f.road().baked == baked && f.road().name == "old road");
+}
+
+GIANT_TEST("change_path_point: a point moved, added, taken out; the ground follows; remove_path puts it back") {
+    RoadFixture f;
+    const auto ground = [&f](double x, double z) { return f.state.scene.terrain.height_at(x, z).value(); };
+    GIANT_CHECK(f.run("change_path_point", {{"step", 0}, {"point", 1}, {"x", 200}, {"z", 120}}).ok);
+    GIANT_CHECK(f.road().path.size() == 3 && f.road().path[1].z == 120.0 && f.road().path[1].width == 7.0f);
+    // (A trail's worn dip: there now, and where the road lay no more.)
+    GIANT_CHECK(f.run("set_path", {{"step", 0}, {"surface", "trail"}, {"dip", 0.3}}).ok);
+    GIANT_CHECK(ground(200.0, 120.0) < 4.8 && ground(200.0, 60.0) > 4.99);
+    const ai::CommandResult added = f.run("change_path_point", {{"step", 0}, {"do", "add"}, {"point", 3}, {"x", 490}, {"z", 200}});
+    GIANT_CHECK(added.ok && added.value["points"] == 4 && f.road().path[3].z == 200.0 && f.road().path[3].width == 7.0f);
+    GIANT_CHECK(f.run("change_path_point", {{"step", 0}, {"do", "add"}, {"point", 0}, {"x", 5}, {"z", 40}, {"width", 5}}).ok);
+    GIANT_CHECK(f.road().path[0].width == 5.0f && f.road().path[1].x == 10.0);
+    GIANT_CHECK(f.run("change_path_point", {{"step", 0}, {"point", 2}, {"width", 9}}).ok && f.road().path[2].width == 9.0f);
+    for (int i = 0; i < 3; ++i) GIANT_CHECK(f.run("change_path_point", {{"step", 0}, {"do", "remove"}, {"point", 0}}).ok);
+    GIANT_CHECK(!f.run("change_path_point", {{"step", 0}, {"do", "remove"}, {"point", 0}}).ok);
+    GIANT_CHECK(!f.run("change_path_point", {{"step", 0}, {"point", 2}, {"x", 1}, {"z", 1}}).ok);
+    GIANT_CHECK(!f.run("change_path_point", {{"step", 0}, {"point", 1}, {"x", 1}}).ok);
+    GIANT_CHECK(!f.run("change_path_point", {{"step", 0}, {"point", 1}}).ok);
+    GIANT_CHECK(f.run("remove_path", {{"step", 0}}).ok && f.state.scene.recipe.steps.empty());
+    for (const double x : {60.0, 200.0, 400.0}) GIANT_CHECK(near(static_cast<float>(ground(x, 120.0)), 5.0f, 1e-3f));
+    GIANT_CHECK(f.run("undo").ok && f.road().path.size() == 2 && !f.road().props.empty());
+}
+
+GIANT_TEST("props changed by hand stay with the props nearest where they were when a road's line changes") {
+    RoadFixture f;
+    std::vector<RoadProp> poles = f.poles();
+    GIANT_CHECK(poles.size() >= 8);
+    const RoadProp out = poles[poles.size() - 2], moved = poles[2];
+    GIANT_CHECK(f.run("change_road_prop", {{"step", 0}, {"rule", 0}, {"slot", out.slot}, {"removed", true}}).ok);
+    GIANT_CHECK(f.run("change_road_prop", {{"step", 0}, {"rule", 0}, {"slot", moved.slot}, {"turn", 0.5}}).ok);
+    // The road is made to begin 80 m further back... its slots count from there now.
+    GIANT_CHECK(f.run("change_path_point", {{"step", 0}, {"do", "add"}, {"point", 0}, {"x", 10}, {"z", 150}}).ok);
+    GIANT_CHECK(f.road().prop_changes.size() == 2);
+    f.stand();
+    // The gap is still where it was: nothing stands within 12 m, and the poles beside it do.
+    double nearest = 1e9;
+    for (const RoadProp& p : f.poles()) nearest = std::min(nearest, std::hypot(p.x - out.x, p.z - out.z));
+    GIANT_CHECK(nearest > 12.0);
+    usize turned = 0;
+    for (const RoadProp& p : f.poles()) {
+        if (!p.changed) continue;
+        ++turned;
+        GIANT_CHECK(std::hypot(p.x - moved.x, p.z - moved.z) <= 20.5);
+    }
+    GIANT_CHECK(turned == 1);
+    // One undo brings the road and the changes back as they were.
+    GIANT_CHECK(f.run("undo").ok && f.road().prop_changes.size() == 2 && f.road().prop_changes[0].slot == out.slot);
+    // A road moved far away has none of its old props: their changes go.
+    GIANT_CHECK(f.run("set_path", {{"step", 0}, {"path", {{{"x", 10}, {"z", 240}, {"width", 7}}, {{"x", 480}, {"z", 240}, {"width", 7}}}}}).ok);
+    GIANT_CHECK(f.road().prop_changes.empty() && !f.road().props.empty());
+}
+
+GIANT_TEST("props changed by hand follow their rule when the rules change, and stay where the ground that made them is not loaded") {
+    const auto gap = [](u32 rule, u32 slot) {
+        world::RoadPropChange c;
+        c.rule = rule;
+        c.slot = slot;
+        c.removed = true;
+        return c;
+    };
+    RoadFixture f;
+    const u32 out = f.poles()[4].slot;
+    GIANT_CHECK(f.run("change_road_prop", {{"step", 0}, {"rule", 0}, {"slot", out}, {"removed", true}}).ok);
+    // Another rule put before the poles', then the poles' own offset changed: the gap is the poles' still.
+    const auto rules = [&f] { return Json::parse(world::save_ground_recipe(f.state.scene.recipe))[0]["props"]; };
+    Json list = rules();
+    const std::string kit = list[0]["kit"];
+    list.insert(list.begin(), Json{{"kit", kit}, {"placing", "spaced"}, {"spacing", 100}, {"side", "left"}});
+    GIANT_CHECK(f.run("set_path", {{"step", 0}, {"props", list}}).ok);
+    GIANT_CHECK(f.road().prop_changes == std::vector<world::RoadPropChange>{gap(1, out)});
+    list = rules();
+    list[1]["offset"] = 3.0;
+    GIANT_CHECK(f.run("set_path", {{"step", 0}, {"props", list}}).ok);
+    GIANT_CHECK(f.road().prop_changes == std::vector<world::RoadPropChange>{gap(1, out)});
+    // Its rule taken out: its changes go too, and are not another rule's.
+    list.erase(1);
+    GIANT_CHECK(f.run("set_path", {{"step", 0}, {"props", list}}).ok && f.road().prop_changes.empty());
+
+    // Rails at a drop on ground that is not there: their change is kept through a change of the line.
+    world::RecipeStep was;
+    was.kind = world::RecipeStepKind::path;
+    was.surface = world::PathSurface::road;
+    was.path = {{0.0, 0.0, 6.0f}, {300.0, 0.0, 6.0f}};
+    world::RoadPropRule rail;
+    rail.kit = "Rail";
+    rail.placing = world::RoadPropPlacing::drops;
+    rail.spacing = 4.0f;
+    was.props = {rail};
+    was.prop_changes = {gap(0, 21)};
+    world::RecipeStep now = was;
+    now.path[1].z = 5.0;
+    GIANT_CHECK(carry_prop_changes(was, now, world::Terrain{}) == was.prop_changes);
+}
+
+GIANT_TEST("a prop put back where its rule has it is automatic again, beside a road that crosses too; a drag of a look keeps one undo step") {
+    RoadFixture f;
+    // A road across the poles' line, over the place of one of them: that one stands aside.
+    const RoadProp near_cross = f.poles()[3];
+    Json steps = kept_steps_json(f.state.scene.recipe);
+    steps.push_back({{"kind", "path"}, {"name", "cross"}, {"surface", "road"},
+                     {"path", {{{"x", near_cross.x}, {"z", 5}, {"width", 8}}, {{"x", near_cross.x}, {"z", 200}, {"width", 8}}}}});
+    GIANT_CHECK(f.run("set_ground_recipe", {{"steps", steps}}).ok);
+    f.stand();
+    const auto pole = [&](u32 slot) -> std::optional<RoadProp> {
+        for (const RoadProp& p : f.poles()) {
+            if (p.slot == slot) return p;
+        }
+        return std::nullopt;
+    };
+    const std::optional<RoadProp> aside = pole(near_cross.slot);
+    GIANT_CHECK(aside && std::fabs(aside->x - near_cross.x) > 4.0);
+    // What stands there by the recipe alone is what is drawn, for every one of them.
+    for (const RoadProp& p : f.props.of_step(0)) {
+        const std::optional<world::RoadPropPlace> stands = road_prop_stands(f.state.scene, 0, p.rule, p.slot);
+        GIANT_CHECK(stands && std::hypot(stands->x - p.x, stands->z - p.z) < 1e-3 && near(stands->yaw, p.yaw, 1e-3f));
+    }
+    const std::string name = road_prop_name("main", 0, near_cross.slot);
+    GIANT_CHECK(f.run("place_road_prop", {{"prop", name}, {"position", {aside->x + 2.0, 0, aside->z + 1.0}}}).ok);
+    f.stand();
+    GIANT_CHECK(near(static_cast<float>(pole(near_cross.slot)->x - aside->x), 2.0f, 1e-3f));
+    GIANT_CHECK(f.road().prop_changes.size() == 1);
+    GIANT_CHECK(f.run("place_road_prop", {{"prop", name}, {"position", {aside->x, 0, aside->z}}}).ok && f.road().prop_changes.empty());
+    // One taken out has no place until it is put somewhere.
+    GIANT_CHECK(f.run("remove_road_prop", {{"prop", name}}).ok && !road_prop_stands(f.state.scene, 0, 0, near_cross.slot));
+    // A look dragged: one undo step, the road as it was after it, redone as it ended.
+    const world::RecipeStep before = f.road();
+    for (int i = 1; i <= 200; ++i) GIANT_CHECK(f.commands.execute("set_path", {{"name", "main"}, {"wear", 0.004 * i}}, {91, true}).ok);
+    GIANT_CHECK(near(f.road().wear, 0.8f) && f.road().prop_changes == before.prop_changes);
+    GIANT_CHECK(f.run("undo").ok && f.road() == before);
+    GIANT_CHECK(f.run("redo").ok && near(f.road().wear, 0.8f));
+    GIANT_CHECK(f.run("undo").ok && f.road() == before);
+}
+
+GIANT_TEST("roads given no name keep the one they go by when others are taken out; the longest names still get their number") {
+    Fixture f;
+    register_road_commands(f.commands, f.state);
+    register_road_edit_commands(f.commands, f.state);
+    Json steps = Json::array();
+    for (int i = 0; i < 4; ++i) {
+        steps.push_back({{"kind", "path"}, {"surface", "road"}, {"path", {{{"x", 0}, {"z", 50 * i}, {"width", 6}}, {{"x", 200}, {"z", 50 * i}, {"width", 6}}}}});
+    }
+    std::string longest; // 128 bytes, a letter of two bytes across the place it is cut at
+    while (longest.size() < world::k_max_recipe_name) longest += "\xc3\xa9";
+    steps[2]["name"] = steps[3]["name"] = longest;
+    GIANT_CHECK(f.run("set_ground_recipe", {{"steps", steps}}).ok);
+    const std::vector<std::string> names = path_names(f.state.scene.recipe);
+    GIANT_CHECK(names[0] == "Road 1" && names[1] == "Road 2" && names[2] == longest);
+    GIANT_CHECK(names[3].size() <= world::k_max_recipe_name && names[3] != longest && names[3].ends_with("\xc3\xa9 2"));
+    // What they are called is what they are told by, and stays theirs.
+    const ai::CommandResult told = f.run("get_ground_recipe");
+    for (usize i = 0; i < 4; ++i) GIANT_CHECK(told.value["steps"][i]["name"] == names[i]);
+    GIANT_CHECK(f.run("set_path", {{"name", names[3]}, {"wear", 0.25}}).ok && f.state.scene.recipe.steps[3].name == names[3]);
+    GIANT_CHECK(f.run("remove_path", {{"name", "Road 1"}}).ok);
+    GIANT_CHECK((path_names(f.state.scene.recipe) == std::vector<std::string>{names[1], names[2], names[3]}));
+    GIANT_CHECK(f.run("change_path_point", {{"name", "Road 2"}, {"point", 1}, {"x", 210}, {"z", 60}}).ok);
+    // The props of one: each by its name, as place_road_prop takes it.
+    world::Kit post;
+    post.name = "Post";
+    post.pieces.emplace_back().name = "post";
+    f.state.scene.kits.push_back(post);
+    GIANT_CHECK(f.run("set_path", {{"name", "Road 2"}, {"props", {{{"kit", "Post"}, {"placing", "spaced"}, {"spacing", 40}}}}}).ok);
+    const ai::CommandResult props = f.run("get_road_props", {{"name", "Road 2"}});
+    GIANT_CHECK(props.ok && props.value["props"].size() > 2);
+    if (props.ok && props.value["props"].size() > 2) {
+        const Json& one = props.value["props"][2];
+        GIANT_CHECK(one["yaw"].is_number());
+        GIANT_CHECK(f.run("place_road_prop", {{"prop", one["name"]}, {"yaw", one["yaw"].get<double>() + 10.0}}).ok);
+        const Json again = f.run("get_road_props", {{"name", "Road 2"}}).value["props"][2];
+        GIANT_CHECK(near(std::remainder(again["yaw"].get<float>() - one["yaw"].get<float>() - 10.0f, 360.0f), 0.0f, 0.01f));
+    }
+}
+
+GIANT_TEST("roads under the pointer: the road, the nearer of two, a prop beside it") {
+    RoadFixture f;
+    PathPicker picker;
+    const std::optional<PathHit> on = picker.pick(f.state.scene, down_at(120.0, 62.0));
+    GIANT_CHECK(on && on->step == 0 && near(static_cast<float>(on->aside), 2.0f, 0.05f) && near(static_cast<float>(on->along), 110.0f, 1.0f));
+    GIANT_CHECK(!picker.pick(f.state.scene, down_at(120.0, 70.0)));
+    GIANT_CHECK(!picker.pick(f.state.scene, {{120.0, 60.0, 62.0}, {0.0f, 1.0f, 0.0f}}));
+    // A trail beside it, wide enough to lie under its edge: the one whose middle is nearer.
+    Json steps = Json::parse(world::save_ground_recipe(f.state.scene.recipe));
+    steps.push_back({{"kind", "path"}, {"surface", "trail"}, {"path", {{{"x", 10}, {"z", 65}, {"width", 5}}, {{"x", 480}, {"z", 65}, {"width", 5}}}}});
+    GIANT_CHECK(f.run("set_ground_recipe", {{"steps", steps}}).ok);
+    GIANT_CHECK(picker.pick(f.state.scene, down_at(120.0, 63.2))->step == 1 && picker.pick(f.state.scene, down_at(120.0, 61.0))->step == 0);
+    GIANT_CHECK(f.run("set_path", {{"step", 1}, {"enabled", false}}).ok);
+    GIANT_CHECK(picker.pick(f.state.scene, down_at(120.0, 63.2))->step == 0);
+    // A pole, from the side; past it, and behind a hill of ground, nothing.
+    f.stand();
+    const RoadProp pole = f.poles()[3];
+    const double y = f.state.scene.terrain.height_at(pole.x, pole.z).value() + 3.0;
+    const std::optional<RoadPropHit> hit = pick_road_prop(f.state.scene, nullptr, f.props, {{pole.x, y, pole.z + 30.0}, {0.0f, 0.0f, -1.0f}});
+    GIANT_CHECK(hit && hit->step == 0 && hit->rule == pole.rule && hit->slot == pole.slot && std::fabs(hit->distance - 30.0) < 1.0);
+    GIANT_CHECK(!pick_road_prop(f.state.scene, nullptr, f.props, {{pole.x + 8.0, y, pole.z + 30.0}, {0.0f, 0.0f, -1.0f}}));
+    GIANT_CHECK(!pick_road_prop(f.state.scene, nullptr, f.props, {{pole.x, y, pole.z + 30.0}, {0.0f, 0.0f, 1.0f}}));
+}
+
+GIANT_TEST("a road's look changed among many long roads takes that road's work, not the recipe's") {
+    Fixture f;
+    register_road_edit_commands(f.commands, f.state);
+    world::GroundRecipe& recipe = f.state.scene.recipe;
+    for (int r = 0; r < 60; ++r) {
+        world::RecipeStep s;
+        s.kind = world::RecipeStepKind::path;
+        s.surface = world::PathSurface::road;
+        for (int i = 0; i < 200; ++i) s.path.push_back({i * 40.0, r * 50.0 + 10.0 * std::sin(i * 0.3), 7.0f});
+        recipe.steps.push_back(std::move(s));
+    }
+    const auto start = std::chrono::steady_clock::now();
+    for (int i = 0; i < 20; ++i) {
+        const ai::CommandResult r = f.commands.execute("set_path", {{"step", 57}, {"road", {{"roughness", 0.3 + 0.01 * i}}}}, {5, true});
+        if (!r.ok) log_warning("test", r.error);
+        GIANT_CHECK(r.ok);
+    }
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() / 20.0;
+    // (Its own text only: the whole recipe's, written and read, is over a hundred times that. Far over the 1 ms it takes.)
+    const auto whole = std::chrono::steady_clock::now();
+    world::GroundRecipe again;
+    GIANT_CHECK(!world::load_ground_recipe(world::save_ground_recipe(recipe), again).has_value());
+    const double whole_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - whole).count();
+    GIANT_CHECK(ms < 0.5 * whole_ms);
+    log_info("test", "a road's look among 60 roads of 200 points: " + std::to_string(ms) + " ms a change");
+    GIANT_CHECK(near(recipe.steps[57].road_roughness, 0.49f) && recipe.steps[56].road_roughness == 0.75f);
+    GIANT_CHECK(f.run("undo").ok && recipe.steps[57].road_roughness == 0.75f); // (one drag, one step)
+    // Asking what is under the pointer each frame: the lines are kept.
+    GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {255, 255}}, {"samples", 64}, {"height", 5}}).ok);
+    PathPicker picker;
+    const auto first = std::chrono::steady_clock::now();
+    GIANT_CHECK(picker.pick(f.state.scene, down_at(100.0, 105.0)).has_value());
+    const double first_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - first).count();
+    const auto then = std::chrono::steady_clock::now();
+    for (int i = 0; i < 100; ++i) (void)picker.pick(f.state.scene, down_at(100.0 + i, 105.0));
+    const double pick_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - then).count() / 100.0;
+    GIANT_CHECK(pick_ms < 0.5 * first_ms); // (the first one laid the lines)
+    log_info("test", "the road under the pointer among them: " + std::to_string(pick_ms) + " ms");
+}
+
+GIANT_TEST("paths are called by names no two share, whatever the recipe says") {
+    Fixture f;
+    register_road_commands(f.commands, f.state);
+    register_road_edit_commands(f.commands, f.state);
+    world::GroundRecipe& recipe = f.state.scene.recipe;
+    const auto lay = [&recipe](const char* name, world::PathSurface surface, world::RecipeStepKind kind = world::RecipeStepKind::path) {
+        world::RecipeStep s;
+        s.kind = kind;
+        s.name = name;
+        s.surface = surface;
+        const double z = 50.0 * static_cast<double>(recipe.steps.size());
+        s.path = {{0.0, z, 6.0f}, {100.0, z, 6.0f}};
+        recipe.steps.push_back(std::move(s));
+    };
+    using world::PathSurface;
+    lay("", PathSurface::road);
+    lay("High Street", PathSurface::road);
+    lay("High Street", PathSurface::road);
+    lay("High Street", PathSurface::plain, world::RecipeStepKind::river);
+    lay("Road 1", PathSurface::road);
+    lay("", PathSurface::trail);
+    lay("High Street 2", PathSurface::road);
+    const std::vector<std::string> names = path_names(recipe);
+    GIANT_CHECK((names == std::vector<std::string>{"Road 2", "High Street", "High Street 3", "", "Road 1", "Trail 1", "High Street 2"}));
+    GIANT_CHECK(new_path_name(recipe, PathSurface::road) == "Road 3" && new_path_name(recipe, PathSurface::plain) == "Path 1");
+    // Each is found by it; one renamed keeps the others' names theirs.
+    GIANT_CHECK(f.run("set_path", {{"name", "High Street 3"}, {"wear", 0.5}}).ok && recipe.steps[2].wear == 0.5f);
+    GIANT_CHECK(!f.run("set_path", {{"name", "Road 2"}, {"new_name", "High Street 3"}}).ok);
+    GIANT_CHECK(f.run("set_path", {{"name", "Road 2"}, {"new_name", "Mill Lane"}}).ok && recipe.steps[0].name == "Mill Lane");
+}
+
+GIANT_TEST("a road's cards: nothing asked for untouched; every control dragged, clicked and typed in is a command taken") {
+    ImGuiContext* ctx = ImGui::CreateContext();
+    ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+    ImGui::GetIO().IniFilename = nullptr;
+    for (const char* surface : {"road", "trail", "plain"}) {
+        RoadFixture f;
+        GIANT_CHECK(f.run("set_path", {{"step", 0}, {"surface", surface}, {"wear", 0.5}, {"wear_pictures", {{{"size", 1.0}}}}}).ok);
+        if (std::string_view(surface) == "road") {
+            const RoadProp pole = f.poles()[2];
+            GIANT_CHECK(f.run("change_road_prop", {{"step", 0}, {"rule", 0}, {"slot", pole.slot}, {"turn", 0.2}}).ok);
+        }
+        const world::GroundRecipe start = f.state.scene.recipe;
+        RoadCards cards;
+        Cards frames;
+        usize given = 0;
+        std::vector<std::string> refused;
+        // A frame of all the cards, each fold open, the commands run as the Details panel runs them.
+        const auto frame = [&](ImVec2 mouse, bool down) {
+            ImGuiIO& io = ImGui::GetIO();
+            io.DisplaySize = ImVec2(400, 2400);
+            io.DeltaTime = 1.0f / 60.0f;
+            io.AddMousePosEvent(mouse.x, mouse.y);
+            io.AddMouseButtonEvent(0, down);
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(0, 0));
+            ImGui::SetNextWindowSize(ImVec2(400, 2400));
+            ImGui::Begin("Details", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoMove);
+            ImGui::GetStateStorage()->SetAllInt(1);
+            const std::string name = "main";
+            DetailsEdit edit;
+            const auto run = [&](std::string_view command, Json args) {
+                ++given;
+                const ai::CommandResult r = f.commands.execute(command, args, {});
+                if (!r.ok) refused.push_back(std::string(command) + " " + args.dump() + ": " + r.error);
+            };
+            edit.run = run;
+            edit.set = [&](std::string_view field, Json value) { run("set_path", {{"name", name}, {std::string(field), std::move(value)}}); };
+            // (A copy: a command changes the recipe while the card is drawn, as the panel's fields are.)
+            const auto card = [&](auto&& draw) {
+                const world::RecipeStep step = f.road();
+                draw(RoadCards::Item{step, name, usize{1}});
+            };
+            // (In cards, as the Details panel draws them: the reset dots stand in a card's margin.)
+            const auto in_card = [&](const char* title, auto&& draw) {
+                if (!frames.begin(title, "", {title})) return;
+                card(draw);
+                frames.end();
+            };
+            in_card("Road", [&](const RoadCards::Item& it) { cards.road(it, edit); });
+            in_card("Look", [&](const RoadCards::Item& it) { cards.look(it, edit); });
+            in_card("Wear and weather", [&](const RoadCards::Item& it) { cards.wear(it, edit); });
+            in_card("Roadside", [&](const RoadCards::Item& it) { cards.roadside(it, f.state.scene, edit); });
+            in_card("Bake", [&](const RoadCards::Item& it) { cards.bake(it, edit); });
+            if (!f.road().prop_changes.empty()) {
+                const world::RoadPropChange change = f.road().prop_changes[0];
+                world::RoadPropPlace place;
+                place.rule = change.rule;
+                place.slot = change.slot;
+                const std::string kit = f.road().props[place.rule].kit;
+                place.kit = kit;
+                in_card("Roadside prop", [&](const RoadCards::Item& it) {
+                    ImGui::PushID("prop");
+                    cards.prop(it, place, &change, f.state.scene, edit);
+                    ImGui::PopID();
+                });
+            }
+            ImGui::End();
+            ImGui::Render();
+        };
+        for (int i = 0; i < 4; ++i) frame({-100, -100}, false);
+        GIANT_CHECK(given == 0);
+        GIANT_CHECK(f.state.scene.recipe.steps[0] == start.steps[0]);
+        // Each row: a press, a drag to the right and back a little, let go; Escape closes what it opened. The road is
+        // put back each time, so every control is met as it was.
+        const float row = ImGui::GetFrameHeight() * 0.8f;
+        usize rows = 0;
+        for (float y = row; y < 2390.0f; y += row) {
+            for (const float x : {13.0f, 32.0f, 170.0f}) {
+                const usize before = given;
+                frame({x, y}, false);
+                frame({x, y}, true);
+                frame({x + 9.0f, y}, true);
+                frame({x + 30.0f, y}, true);
+                frame({x + 21.0f, y}, false);
+                ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, true);
+                frame({-100, -100}, false);
+                ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, false);
+                frame({-100, -100}, false);
+                rows += given != before ? 1 : 0;
+                f.state.scene.recipe = start;
+            }
+        }
+        if (std::string_view(surface) == "road") {
+            // Every dot pressed: all of it is as it comes.
+            const world::RecipeStep usual;
+            GIANT_CHECK(f.run("set_path", {{"step", 0}, {"amount", 0.3}, {"layer", 2}, {"edge", 3.0}, {"wear", 0.7},
+                                           {"road", {{"color", {0.9, 0.1, 0.1}}, {"roughness", 0.1}, {"soft_edge", 0.77}, {"tiling", 9.0}, {"puddles", 0.2},
+                                                     {"snow_tracks", 0.123}, {"maps", {{"base_color", "a.png"}, {"normal", "b.png"}}}}}}).ok);
+            for (float y = row; y < 2390.0f; y += row) {
+                frame({13.0f, y}, false);
+                frame({13.0f, y}, true);
+                frame({13.0f, y}, false);
+                frame({-100, -100}, false);
+            }
+            const world::RecipeStep& s = f.road();
+            GIANT_CHECK(near(s.amount, 0.1f) && s.layer == 0 && s.edge == usual.edge && s.wear == usual.wear && s.road_color == usual.road_color);
+            GIANT_CHECK(s.road_roughness == usual.road_roughness && s.road_soft_edge == usual.road_soft_edge && s.road_tiling == usual.road_tiling);
+            GIANT_CHECK(s.road_puddles == usual.road_puddles && s.road_snow_tracks == usual.road_snow_tracks && s.road_maps.base_color.empty() &&
+                        s.road_maps.normal.empty() && s.prop_changes.empty());
+            GIANT_CHECK(s.path == start.steps[0].path);
+        }
+        for (const std::string& r : refused) log_warning("test", r.substr(0, 400));
+        log_info("test", std::string(surface) + ": " + std::to_string(rows) + " places changed something, " + std::to_string(given) + " commands");
+        GIANT_CHECK(refused.empty());
+        GIANT_CHECK(rows >= (std::string_view(surface) == "plain" ? 6u : 20u));
+    }
+    ImGui::DestroyContext(ctx);
+}
+
+GIANT_TEST("a roadside prop by its name: stood elsewhere, turned, taken away; names read back, bad ones refused") {
+    RoadFixture f;
+    GIANT_CHECK(f.run("set_path", {{"step", 0}, {"new_name", "A / 3 / 4"}}).ok); // (a road's name may look like a prop's)
+    const std::string name = road_prop_name("A / 3 / 4", 0, f.poles()[2].slot);
+    const std::optional<RoadPropName> read = read_road_prop_name(name);
+    GIANT_CHECK(read && read->road == "A / 3 / 4" && read->rule == 0 && read->slot == f.poles()[2].slot);
+    for (const char* bad : {"", "Road", "Road / 1", " / 1 / 2", "Road / 1 / x", "Road / -1 / 2", "Road / 1 / 2 ", "Road / 99999999999 / 1"}) {
+        GIANT_CHECK(!read_road_prop_name(bad));
+    }
+    const RoadProp was = f.poles()[2];
+    GIANT_CHECK(f.run("place_road_prop", {{"prop", name}, {"position", {was.x + 3.0, 0, was.z - 2.0}}, {"yaw", 30}}).ok);
+    f.stand();
+    RoadProp now = f.poles()[2];
+    GIANT_CHECK(near(static_cast<float>(now.x - was.x), 3.0f, 1e-3f) && near(static_cast<float>(now.z - was.z), -2.0f, 1e-3f) && now.changed);
+    // As the view's handles read it: 30 degrees about up.
+    GIANT_CHECK(near(std::remainder(-now.yaw * 57.29578f - 30.0f, 360.0f), 0.0f, 0.01f));
+    // Moved again it keeps its turn; put where it was it is its rule's place again, still turned.
+    GIANT_CHECK(f.run("place_road_prop", {{"prop", name}, {"position", {was.x, 0, was.z}}}).ok);
+    f.stand();
+    now = f.poles()[2];
+    GIANT_CHECK(near(static_cast<float>(now.x - was.x), 0.0f, 1e-3f) && near(std::remainder(-now.yaw * 57.29578f - 30.0f, 360.0f), 0.0f, 0.01f));
+    GIANT_CHECK(!f.run("place_road_prop", {{"prop", name}, {"position", {was.x + 100.0, 0, was.z}}}).ok);
+    GIANT_CHECK(!f.run("place_road_prop", {{"prop", name}}).ok && !f.run("place_road_prop", {{"prop", "A / 3 / 4 / 0 / 99999"}, {"yaw", 1}}).ok);
+    const usize poles = f.poles().size();
+    GIANT_CHECK(f.run("remove_road_prop", {{"prop", name}}).ok);
+    f.stand();
+    GIANT_CHECK(f.poles().size() == poles - 1);
+    GIANT_CHECK(f.run("set_path", {{"step", 0}, {"prop_changes", nullptr}}).ok && f.road().prop_changes.empty());
+    f.stand();
+    GIANT_CHECK(f.poles().size() == poles);
+}
+
+GIANT_TEST("roads stress: 500 dressed and worn roads in a county: what a still frame, a moved point and a look cost the frame") {
+    Fixture f;
+    register_road_commands(f.commands, f.state);
+    register_road_edit_commands(f.commands, f.state);
+    world::Kit post;
+    post.name = "Post";
+    post.pieces.emplace_back().name = "post";
+    f.state.scene.kits.push_back(post);
+    GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {4095, 4095}}, {"samples", 16}, {"height", 5}}).ok);
+    Json steps = Json::array();
+    const Json rules = Json::array({{{"kit", "Post"}, {"placing", "spaced"}, {"spacing", 45}, {"side", "right"}, {"offset", 1.5}}});
+    for (int k = 0; k < 500; ++k) {
+        const double x = 60.0 + 165.0 * (k % 23), z = 60.0 + 180.0 * (k / 23);
+        Json path = Json::array();
+        for (int i = 0; i < 9; ++i) {
+            const double along = 50.0 * i, side = 14.0 * std::sin(i * 0.9 + k);
+            path.push_back({{"x", std::min(4090.0, k % 2 == 0 ? x + along : x + side)}, {"z", std::min(4090.0, k % 2 == 0 ? z + side : z + along)}, {"width", 6}});
+        }
+        steps.push_back({{"kind", "path"}, {"name", "R" + std::to_string(k)}, {"surface", k % 3 == 0 ? "trail" : "road"}, {"layer", 1},
+                         {"wear", 0.6}, {"falloff", 5}, {"path", path}, {"props", rules}});
+    }
+    GIANT_CHECK(f.run("set_ground_recipe", {{"steps", steps}}).ok);
+    RoadMeshes meshes(nullptr);
+    RoadWear wear;
+    RoadScars scars;
+    RoadProps props;
+    PathPicker picker;
+    const DVec3 camera{2000.0, 8.0, 2000.0};
+    const Ray down{{2000.0, 60.0, 2000.0}, Vec3{0.0995f, -0.9950f, 0.0f}};
+    const auto frame = [&](bool loading) { // each system's milliseconds
+        const world::Terrain& t = f.state.scene.terrain;
+        const world::GroundRecipe& r = f.state.scene.recipe;
+        std::array<double, 5> out{};
+        const auto timed = [&out](usize k, auto&& work) {
+            const auto start = std::chrono::steady_clock::now();
+            work();
+            out[k] = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+        };
+        meshes.set_budgets(loading);
+        wear.set_budgets(loading);
+        timed(0, [&] { meshes.update(t, r, {}, camera); });
+        timed(1, [&] { scars.update({}, r, t, false); });
+        timed(2, [&] { wear.update(r, t, {}, {}, false, 0, 0, camera); });
+        timed(3, [&] { props.update(r, t, {}, false, camera, loading ? 0.0 : 0.3); });
+        timed(4, [&] { (void)picker.pick(f.state.scene, down); });
+        return out;
+    };
+    const auto say = [](const char* what, const std::array<double, 5>& ms) {
+        double sum = 0.0;
+        for (const double v : ms) sum += v;
+        log_info("test", std::string(what) + ": " + std::to_string(sum) + " ms (meshes " + std::to_string(ms[0]) + ", scars " + std::to_string(ms[1]) +
+                             ", wear " + std::to_string(ms[2]) + ", props " + std::to_string(ms[3]) + ", pointer " + std::to_string(ms[4]) + ")");
+    };
+    const auto worst_of = [&](int frames) {
+        std::array<double, 5> worst{};
+        for (int i = 0; i < frames; ++i) {
+            const std::array<double, 5> ms = frame(false);
+            for (usize k = 0; k < 5; ++k) worst[k] = std::max(worst[k], ms[k]);
+        }
+        return worst;
+    };
+    say("500 roads, loading", frame(true));
+    (void)frame(true);
+    GIANT_CHECK(props.stats().props > 1000 && wear.stats().decals > 100);
+    const usize standing = props.stats().props;
+    say("a still frame, worst of 30", worst_of(30));
+    Json moved = {{"name", "R210"}, {"point", 4}, {"x", steps[210]["path"][4]["x"].get<double>() + 9.0}, {"z", steps[210]["path"][4]["z"]}};
+    auto start = std::chrono::steady_clock::now();
+    const auto since = [&start] { return std::to_string(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count()) + " ms"; };
+    GIANT_CHECK(f.run("change_path_point", moved).ok);
+    log_info("test", "change_path_point among 500: " + since());
+    say("the frame after a point moved", frame(false));
+    say("the 200 after it, worst", worst_of(200));
+    start = std::chrono::steady_clock::now();
+    GIANT_CHECK(f.run("set_path", {{"name", "R211"}, {"wear", 0.9}}).ok);
+    log_info("test", "a look among 500: " + since());
+    say("the frame after a look", frame(false));
+    say("the 200 after it, worst", worst_of(200));
+    GIANT_CHECK(props.stats().props + 5 > standing && props.stats().props < standing + 5);
 }

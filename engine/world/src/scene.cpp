@@ -311,6 +311,17 @@ std::optional<LampKind> lamp_kind_from_string(std::string_view name) {
     return std::nullopt;
 }
 
+const char* to_string(Collision collision) {
+    switch (collision) {
+    case Collision::automatic: return "automatic";
+    case Collision::exact: return "exact";
+    case Collision::hulls: return "hulls";
+    case Collision::hull: return "hull";
+    case Collision::box: return "box";
+    }
+    return "automatic";
+}
+
 const char* to_string(BodyKind body) {
     switch (body) {
     case BodyKind::fixed: return "fixed";
@@ -322,7 +333,17 @@ const char* to_string(BodyKind body) {
 
 GrimeValues grime_of(const Material& m) {
     GrimeValues g;
-    if (m.skin || m.eye || m.hair_cards || m.glass) return g; // (shaded by their own looks)
+    const auto given = [](const std::optional<float>& v, float automatic, float lo, float hi) {
+        return v && std::isfinite(*v) ? std::clamp(*v, lo, hi) : automatic;
+    };
+    if (m.skin || m.eye || m.hair_cards) return g; // (shaded by their own looks)
+    if (m.glass) { // (its own wear alone)
+        g.smudges = given(m.grime.smudges, k_glass_smudges, 0.0f, 1.0f);
+        g.prints = given(m.grime.prints, k_glass_prints, 0.0f, 1.0f);
+        g.dust = given(m.grime.dust, k_glass_dust, 0.0f, 1.0f);
+        g.spots = given(m.grime.spots, k_glass_spots, 0.0f, 1.0f);
+        return g;
+    }
     // Each surface's: loose things (wood, dirt) vary most from copy to copy; what is laid edge to edge
     // (brick walls, concrete slabs, plaster) hardly, or each joint shows as a step, their dirt in the blotches instead.
     // Concrete and dirt take the most blotches, foliage the fewest.
@@ -331,27 +352,26 @@ GrimeValues grime_of(const Material& m) {
     float size = 3.0f;
     float ground = 0.0f;
     float up = 0.6f;
+    float seam = 0.0f;
     switch (m.surface) {
-    case Surface::standard: tone = 0.1f; noise = 0.2f; size = 3.0f; ground = 0.3f; up = 0.6f; break;
+    case Surface::standard: tone = 0.1f; noise = 0.2f; size = 3.0f; ground = 0.3f; up = 0.6f; seam = 0.08f; break;
     case Surface::flesh: tone = 0.0f; noise = 0.0f; break;
-    case Surface::wood: tone = 0.14f; noise = 0.15f; size = 1.5f; ground = 0.4f; up = 0.6f; break;
+    case Surface::wood: tone = 0.14f; noise = 0.15f; size = 1.5f; ground = 0.4f; up = 0.6f; seam = 0.08f; break;
     case Surface::glass: tone = 0.0f; noise = 0.0f; break;
-    case Surface::dirt: tone = 0.22f; noise = 0.3f; size = 4.0f; break;
+    case Surface::dirt: tone = 0.22f; noise = 0.3f; size = 4.0f; seam = 0.15f; break;
     case Surface::foliage: tone = 0.16f; noise = 0.1f; size = 2.0f; break;
-    case Surface::brick: tone = 0.03f; noise = 0.25f; size = 3.0f; ground = 0.5f; up = 0.8f; break;
-    case Surface::concrete: tone = 0.03f; noise = 0.25f; size = 4.0f; ground = 0.5f; up = 0.8f; break;
-    case Surface::metal: tone = 0.08f; noise = 0.2f; size = 2.0f; ground = 0.25f; up = 0.4f; break;
-    case Surface::stone: tone = 0.1f; noise = 0.3f; size = 4.0f; ground = 0.5f; up = 0.8f; break;
-    case Surface::plaster: tone = 0.02f; noise = 0.2f; size = 4.0f; ground = 0.4f; up = 0.8f; break;
+    case Surface::brick: tone = 0.03f; noise = 0.25f; size = 3.0f; ground = 0.5f; up = 0.8f; seam = 0.1f; break;
+    case Surface::concrete: tone = 0.03f; noise = 0.25f; size = 4.0f; ground = 0.5f; up = 0.8f; seam = 0.1f; break;
+    case Surface::metal: tone = 0.08f; noise = 0.2f; size = 2.0f; ground = 0.25f; up = 0.4f; seam = 0.05f; break;
+    case Surface::stone: tone = 0.1f; noise = 0.3f; size = 4.0f; ground = 0.5f; up = 0.8f; seam = 0.1f; break;
+    case Surface::plaster: tone = 0.02f; noise = 0.2f; size = 4.0f; ground = 0.4f; up = 0.8f; seam = 0.1f; break;
     case Surface::drywall: tone = 0.02f; noise = 0.08f; size = 3.0f; break;
     }
-    const auto given = [](const std::optional<float>& v, float automatic, float lo, float hi) {
-        return v && std::isfinite(*v) ? std::clamp(*v, lo, hi) : automatic;
-    };
     g.copy_tone = given(m.grime.copy_tone, tone, 0.0f, 1.0f);
     g.noise = given(m.grime.noise, noise, 0.0f, 1.0f);
     g.ground = given(m.grime.ground, ground, 0.0f, 1.0f);
     g.ground_height = given(m.grime.ground_height, up, k_grime_ground_height_min, k_grime_ground_height_max);
+    g.seam = given(m.grime.seam, seam, 0.0f, k_grime_seam_max);
     g.noise_size = given(m.grime.noise_size, size, k_grime_noise_size_min, k_grime_noise_size_max);
     return g;
 }
@@ -501,6 +521,13 @@ Surface guess_surface(std::string_view material_name, std::span<const std::strin
     if (glass) return Surface::glass;
     if (metallic >= 0.5f) return Surface::metal;
     return Surface::standard;
+}
+
+std::optional<Collision> collision_from_string(std::string_view name) {
+    for (const Collision c : {Collision::automatic, Collision::exact, Collision::hulls, Collision::hull, Collision::box}) {
+        if (name == to_string(c)) return c;
+    }
+    return std::nullopt;
 }
 
 std::optional<BodyKind> body_from_string(std::string_view name) {
@@ -655,6 +682,7 @@ Scene& Scene::operator=(const Scene& other) {
 
 Scene& Scene::operator=(Scene&& other) noexcept {
     if (this != &other) {
+        m_guests.clear(); // (what stood in the scene there was is none of this one's)
         lighting = other.lighting;
         kits = std::move(other.kits);
         prefabs = std::move(other.prefabs);
@@ -868,9 +896,27 @@ void Scene::restore_many(std::vector<Removed> removed) {
     reindex(0);
 }
 
+const Entity* Scene::find_here(EntityId id) const {
+    if (!is_guest(id)) return find(id);
+    const auto guest = m_guests.find(id);
+    return guest == m_guests.end() ? nullptr : &guest->second;
+}
+
 const Entity* Scene::find(EntityId id) const {
     const auto it = m_index.find(id);
     return it == m_index.end() ? nullptr : &m_entities[it->second];
+}
+
+void Scene::put_guest(Entity guest) {
+    GIANT_ASSERT(is_guest(guest.id), "a guest's id is one of theirs");
+    changed(guest.id);
+    m_guests.insert_or_assign(guest.id, std::move(guest));
+}
+
+bool Scene::remove_guest(EntityId id) {
+    if (m_guests.erase(id) == 0) return false;
+    changed(id);
+    return true;
 }
 
 Entity* Scene::modify(EntityId id) {
@@ -884,6 +930,7 @@ Entity* Scene::modify(EntityId id) {
 
 void Scene::clear() {
     m_entities.clear();
+    m_guests.clear();
     ++m_list_edits;
     m_index.clear();
     m_changes = {{}, true};
@@ -1051,6 +1098,8 @@ void write_maps(Json& material, const MaterialMaps& maps) {
     if (!maps.roughness.empty()) out["roughness"] = maps.roughness;
     if (!maps.metallic.empty()) out["metallic"] = maps.metallic;
     if (!maps.opacity.empty()) out["opacity"] = maps.opacity;
+    if (!maps.emissive.empty()) out["emissive"] = maps.emissive;
+    if (!maps.through.empty()) out["through"] = maps.through;
     if (maps.normal_green_down) out["normal_green_down"] = true;
     material["maps"] = std::move(out);
 }
@@ -1062,6 +1111,7 @@ void write_wind(Json& material, const Material& m) {
     if (m.two_sided) material["two_sided"] = true;
     if (!m.casts_shadow) material["casts_shadow"] = false;
     if (m.translucency != 0.0f) material["translucency"] = m.translucency;
+    if (m.through_color) material["through_color"] = vec3_json(*m.through_color);
     if (m.glass) material["glass"] = true;
     if (m.refraction != 0.05f) material["refraction"] = m.refraction;
     if (m.alpha_cutoff != 0.0f) material["alpha_cutoff"] = m.alpha_cutoff;
@@ -1073,6 +1123,11 @@ void write_wind(Json& material, const Material& m) {
         if (m.grime.noise_size) grime["noise_size"] = *m.grime.noise_size;
         if (m.grime.ground) grime["ground"] = *m.grime.ground;
         if (m.grime.ground_height) grime["ground_height"] = *m.grime.ground_height;
+        if (m.grime.seam) grime["seam"] = *m.grime.seam;
+        if (m.grime.smudges) grime["smudges"] = *m.grime.smudges;
+        if (m.grime.prints) grime["prints"] = *m.grime.prints;
+        if (m.grime.dust) grime["dust"] = *m.grime.dust;
+        if (m.grime.spots) grime["spots"] = *m.grime.spots;
         material["grime"] = std::move(grime);
     }
     write_maps(material, m.maps);
@@ -1252,6 +1307,7 @@ Json lamp_json(const Lamp& l) {
                 {"source_radius", l.source_radius},
                 {"shadows", l.shadows},
                 {"shadow_near", l.shadow_near}};
+    if (l.at_night) out["at_night"] = true;
     if (l.kind == LampKind::rect || l.width != Lamp{}.width || l.height != Lamp{}.height) {
         out["width"] = l.width; // (left out where unused: older scenes read the same)
         out["height"] = l.height;
@@ -1352,6 +1408,7 @@ Json water_json(std::span<const Water> waters) {
         }
         if (!w.visible) o["visible"] = false;
         if (w.from_recipe) o["from_recipe"] = true;
+        if (w.bed_depth > 0.0f) o["bed_depth"] = w.bed_depth;
         list.push_back(std::move(o));
     }
     return list;
@@ -1935,9 +1992,12 @@ Json recipe_json(const GroundRecipe& recipe, bool with_baked = true) {
                 // (A road's look, when not the default.)
                 if (!(s.road_color == none.road_color) || s.road_roughness != none.road_roughness ||
                     !(s.road_maps == none.road_maps) || s.road_tiling != none.road_tiling ||
-                    s.road_soft_edge != none.road_soft_edge) {
+                    s.road_soft_edge != none.road_soft_edge || s.road_puddles != none.road_puddles ||
+                    s.road_snow_tracks != none.road_snow_tracks) {
                     Json road = {{"color", vec3_json(s.road_color)}, {"roughness", s.road_roughness}, {"tiling", s.road_tiling}};
                     if (s.road_soft_edge != none.road_soft_edge) road["soft_edge"] = s.road_soft_edge;
+                    if (s.road_puddles != none.road_puddles) road["puddles"] = s.road_puddles;
+                    if (s.road_snow_tracks != none.road_snow_tracks) road["snow_tracks"] = s.road_snow_tracks;
                     write_maps(road, s.road_maps);
                     step["road"] = std::move(road);
                 }
@@ -2266,6 +2326,7 @@ Json terrain_material_json(const TerrainMaterial& m) {
             if (!l.relief_map.empty()) j["relief_map"] = l.relief_map;
             if (l.relief != 0.0f) j["relief"] = l.relief;
             if (!l.patches) j["patches"] = false;
+            if (l.mud >= 0.0f) j["mud"] = l.mud;
             if (l.ground != GroundKind::automatic) j["ground"] = to_string(l.ground);
             layers.push_back(std::move(j));
         }
@@ -2476,6 +2537,7 @@ Json entity_json(const Entity& e) {
     // Only when not the default, so older scenes read and write the same.
     if (e.body != BodyKind::fixed) entity["body"] = to_string(e.body);
     if (e.mass != 0.0f) entity["mass"] = e.mass;
+    if (e.collision != Collision::automatic) entity["collision"] = to_string(e.collision);
     if (!(e.animation == EntityAnimation{})) {
         entity["animation"] = {{"clip", e.animation.clip}, {"speed", e.animation.speed}, {"loop", e.animation.loop}};
         if (!e.animation.matched.empty()) entity["animation"]["matched"] = e.animation.matched;
@@ -3077,7 +3139,7 @@ public:
             if (!v->is_number_unsigned() || v->get<u64>() == 0 ||
                 v->get<u64>() > maximum) {
                 fail(key, "must be a whole number from 1 to " +
-                              std::string(maximum == k_max_entity_id ? "2^52 - 1" : "2^52"));
+                              std::string(maximum == k_max_entity_id + 1 ? "2^52" : "2^52 - 1"));
                 return;
             }
             out = v->get<u64>();
@@ -3605,6 +3667,7 @@ void read_water(Reader& root, std::vector<Water>& out, std::string& error) {
         r.number("waves", w.waves, 0, 4);
         r.boolean("visible", w.visible);
         r.boolean("from_recipe", w.from_recipe);
+        r.number("bed_depth", w.bed_depth, 0, k_most_water_bed);
         if (const Json* outline = r.get("outline", false); outline != nullptr && r.ok()) {
             if (!outline->is_array() || outline->size() > k_max_water_points) {
                 r.fail("outline", "must be an array of at most " + std::to_string(k_max_water_points) + " [x, z] points");
@@ -4153,6 +4216,15 @@ void read_surface(Reader& r, Surface& out) {
     }
 }
 
+// A material's "through_color", if given.
+void read_through_color(Reader& r, Material& material) {
+    if (r.get("through_color", false) != nullptr) {
+        Vec3 through = material.through_color.value_or(Vec3{1.0f, 1.0f, 1.0f});
+        r.vec3("through_color", through, 0, 4);
+        material.through_color = through;
+    }
+}
+
 // A material's "maps" (its image files), if given.
 void read_maps(Reader& r, const std::string& path, MaterialMaps& out, std::string& error) {
     if (const Json* m = r.get("maps", false); m != nullptr && r.ok()) {
@@ -4164,6 +4236,8 @@ void read_maps(Reader& r, const std::string& path, MaterialMaps& out, std::strin
         mr.string("roughness", out.roughness, false, k_max_mesh_path_bytes);
         mr.string("metallic", out.metallic, false, k_max_mesh_path_bytes);
         mr.string("opacity", out.opacity, false, k_max_mesh_path_bytes);
+        mr.string("emissive", out.emissive, false, k_max_mesh_path_bytes);
+        mr.string("through", out.through, false, k_max_mesh_path_bytes);
         mr.boolean("normal_green_down", out.normal_green_down);
         mr.finish();
     }
@@ -4186,7 +4260,12 @@ void read_grime(Reader& r, const std::string& path, Grime& out, std::string& err
         optional("noise", out.noise, 0, 1);
         optional("noise_size", out.noise_size, k_grime_noise_size_min, k_grime_noise_size_max);
         optional("ground", out.ground, 0, 1);
+        optional("seam", out.seam, 0, k_grime_seam_max);
         optional("ground_height", out.ground_height, k_grime_ground_height_min, k_grime_ground_height_max);
+        optional("smudges", out.smudges, 0, 1);
+        optional("prints", out.prints, 0, 1);
+        optional("dust", out.dust, 0, 1);
+        optional("spots", out.spots, 0, 1);
         gr.finish();
     }
 }
@@ -4366,6 +4445,7 @@ void read_material(const Json& json, const std::string& path, Material& material
     mr.boolean("two_sided", material.two_sided);
     mr.boolean("casts_shadow", material.casts_shadow);
     mr.number("translucency", material.translucency, 0, 1);
+    read_through_color(mr, material);
     mr.boolean("glass", material.glass);
     mr.number("refraction", material.refraction, 0, 1);
     mr.number("alpha_cutoff", material.alpha_cutoff, 0, 1);
@@ -4467,6 +4547,7 @@ void read_lamp(Reader& r, const std::string& path, Lamp& l, std::string& error) 
         lr.number("height", l.height, 0.01, 100);
         lr.boolean("shadows", l.shadows);
         lr.number("shadow_near", l.shadow_near, 0.01, 10);
+        lr.boolean("at_night", l.at_night);
         lr.finish();
     }
 }
@@ -4706,6 +4787,14 @@ void read_entity(const Json& json, const std::string& path, Entity& e, std::stri
         }
     }
     r.number("mass", e.mass, 0, k_max_body_mass);
+    if (const Json* v = r.get("collision", false); v != nullptr && r.ok()) {
+        const std::optional<Collision> collision = v->is_string() ? collision_from_string(v->get<std::string>()) : std::nullopt;
+        if (collision) {
+            e.collision = *collision;
+        } else {
+            r.fail("collision", "must be automatic, exact, hulls, hull or box");
+        }
+    }
     if (const Json* a = r.get("animation", false); a != nullptr && r.ok()) {
         Reader ar(*a, path + ".animation", error);
         ar.string("clip", e.animation.clip, false, k_max_name_bytes);
@@ -5350,7 +5439,8 @@ void read_damage(Reader& r, const std::string& path, CellCoord cell, CellDamage&
             const std::string kit_path = path + "kits[" + std::to_string(i) + "]";
             KeptKit k;
             Reader kr((*kits)[i], kit_path, error);
-            kr.id("entity", k.entity, true);
+            kr.id("entity", k.entity, true, k_max_any_entity_id); // (a guest's: a prop along a road)
+            if (k.entity > k_max_entity_id && !is_guest(k.entity)) kr.fail("entity", "must be a whole number from 1 to 2^52 - 1");
             kr.string("kit", k.kit, true, k_max_name_bytes);
             if (u64 cut = 0; kr.get("cut", false) != nullptr) {
                 kr.id("cut", cut, false, std::numeric_limits<u32>::max());
@@ -5424,6 +5514,7 @@ void read_terrain_layer(Reader& r, const std::string& path, TerrainLayer& l, std
     r.number("tiling", l.tiling, k_min_terrain_tiling, k_max_terrain_tiling);
     r.number("far_tiling", l.far_tiling, 1, k_max_terrain_far_tiling);
     r.boolean("patches", l.patches);
+    r.number("mud", l.mud, 0, 1);
     r.number("min_slope", l.min_slope, 0, 90);
     r.number("max_slope", l.max_slope, 0, 90);
     r.number("slope_blend", l.slope_blend, 0, 90);
@@ -5442,8 +5533,8 @@ void read_terrain_layer(Reader& r, const std::string& path, TerrainLayer& l, std
         }
     }
     read_maps(r, path, l.maps, error);
-    if (r.ok() && (!l.maps.metallic.empty() || !l.maps.opacity.empty())) {
-        r.fail("maps", "metallic and opacity images have no place on the ground's layers");
+    if (r.ok() && (!l.maps.metallic.empty() || !l.maps.opacity.empty() || !l.maps.emissive.empty() || !l.maps.through.empty())) {
+        r.fail("maps", "metallic, opacity, emissive and through images have no place on the ground's layers");
     }
 }
 
@@ -6066,6 +6157,7 @@ void read_scatter_layer(const Json& json, const std::string& path, ScatterLayer&
                 mr.boolean("two_sided", item.material.two_sided);
                 mr.boolean("casts_shadow", item.material.casts_shadow);
                 mr.number("translucency", item.material.translucency, 0, 1);
+                read_through_color(mr, item.material);
                 mr.boolean("glass", item.material.glass);
                 mr.number("refraction", item.material.refraction, 0, 1);
                 mr.number("alpha_cutoff", item.material.alpha_cutoff, 0, 1);
@@ -6437,6 +6529,8 @@ void read_recipe(Reader& root, GroundRecipe& out, std::string& error) {
                     rr.number("roughness", s.road_roughness, 0.0, 1.0);
                     rr.number("tiling", s.road_tiling, k_min_road_tiling, k_max_road_tiling);
                     rr.number("soft_edge", s.road_soft_edge, 0.0, 1.0);
+                    rr.number("puddles", s.road_puddles, 0.0, k_max_road_puddles);
+                    rr.number("snow_tracks", s.road_snow_tracks, 0.0, 1.0);
                     read_maps(rr, path + ".road", s.road_maps, error);
                     rr.finish();
                     if (!error.empty()) return;

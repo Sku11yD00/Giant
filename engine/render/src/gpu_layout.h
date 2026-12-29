@@ -85,7 +85,7 @@ static_assert(sizeof(Instance) == 64);
 inline constexpr u32 k_always_mesh_bit = 0x8000'0000u;
 inline constexpr u32 k_laid_bit = 0x4000'0000u; // Instance::material: Instance::laid
 inline constexpr u32 k_blotches_own_bit = 0x2000'0000u;  // Instance::material: render::Blotches::own
-inline constexpr u32 k_blotches_none_bit = 0x1000'0000u; // and Blotches::none
+inline constexpr u32 k_blotches_none_bit = 0x1000'0000u; // and Blotches::none; both: Blotches::paved
 // Instance::material: the material's index is its low 20 bits; over them, 8 bits of the copy's tone
 // (render::Instance::seed hashed, 0 to k_copy_tones - 1: Material::copy_tone), then the four flags.
 inline constexpr u32 k_material_index_mask = 0x000F'FFFFu;
@@ -122,6 +122,10 @@ inline constexpr u32 k_material_blades = 1u << 16;
 inline constexpr u32 k_material_no_shadow = 1u << 17;
 // Material::flags: the ground itself (render::Material::ground or terrain): what a print is laid on.
 inline constexpr u32 k_material_ground = 1u << 18;
+// Material::flags: how far up what stands on the ground it creeps (render::Material::grime_seam), 8 bits,
+// 255 of them k_seam_most metres; 0: not at all.
+inline constexpr u32 k_material_seam_shift = 19; // (bits 19 to 26)
+inline constexpr float k_seam_most = 0.5f;
 // RasterPush::kinds: the pass draws a shadow (its materials with k_material_no_shadow left out).
 inline constexpr u32 k_kinds_shadow = 1u << 8;
 // A material's kind, as the visibility raster draws it in its own pass
@@ -140,7 +144,8 @@ inline constexpr u32 material_kind(u32 flags) {
 struct TerrainLayer {
     float color_rough[4];
     u32 textures[4]; // read descriptors: base colour, normal, roughness and metallic; then flags (1: the
-                     // third's second channel is ambient occlusion)
+                     // third's second channel is ambient occlusion; 2: patches; 4: its mud only where
+                     // it is painted; bits 8 to 15: how muddy it gets, of 255)
     float tiling;    // metres a texture repeat covers
     float min_slope; // degrees
     float max_slope;
@@ -170,10 +175,35 @@ struct MaterialGrime {
     u32 noise_period; // cells across k_grime_wrap (the larger layer's; the finer one has twice)
     float ground;            // 0 to 1: dirt splashed up from the ground
     float ground_height;     // metres up it reaches
-    float pad[2];
+    // Glass's own wear (render::Material::glass_smudges and on), 8 bits each from the lowest:
+    // smudges, prints, dust, spots (0 to 255 for 0 to 1). Read by ps_glass alone.
+    u32 glass_wear;
+    float pad;
 };
+// A road's section by material (render::Material::road_repeat and the rest): resolve.slang's
+// road_shape. All 0: not a road.
+struct MaterialRoad {
+    float repeat;  // metres a repeat of its uv (0: not a road)
+    float puddles; // how much water gathers on it, times
+    float tracks;  // 0 to 1: how packed the snow is where wheels run
+    float pad;
+};
+static_assert(sizeof(MaterialRoad) == 16);
 inline constexpr double k_grime_wrap = 4096.0; // metres: ResolveExtras::grime_place wraps at it
 static_assert(sizeof(MaterialGrime) == 32);
+
+// A material's glow map and light-through tint (ResolveExtras::glow), one per material, the
+// default last (render::Material's emissive_texture, through_tinted, through_color and
+// through_texture).
+struct MaterialGlow {
+    float through_color[3];
+    u32 through_tinted; // 1: the light through it is through_color (times through_map), not its base colour
+    u32 emissive_map;   // read descriptors (rhi::k_no_descriptor: none)
+    u32 through_map;
+    u32 emissive_dark; // 1: its glow map is not here (yet): no glow at all, not emissive all over
+    u32 pad;
+};
+static_assert(sizeof(MaterialGlow) == 32);
 
 // A material's wind (FrameConstants::wind_table), one per material.
 struct MaterialWind {
@@ -840,10 +870,26 @@ struct ResolveExtras {
     // The camera's place wrapped at k_grime_wrap metres (each axis 0 to k_grime_wrap): grime's
     // blotches laid in the world (camera-relative + this) stay put as the camera moves.
     float grime_place[3];
-    float grime_pad;
+    // What the weather did to what stands in the open (render::Sky's rinsed, spotted, frost), 8 bits
+    // each from the lowest, one value for the whole view (0: nothing, or no weather on surfaces).
+    u32 grime_weather;
     WaterBed grime_ground; // the ground's heights, for dirt splashed up from it (on 0: none)
+    // Glow maps and light-through tints by material (MaterialGlow each, glow_count of them then the
+    // default; glow_on 0: no material has either this frame, and none is read).
+    u32 glow;
+    u32 glow_offset;
+    u32 glow_count;
+    u32 glow_on;
+    // Roads by material (MaterialRoad each, road_count of them; 0: none this frame, and none is read).
+    u32 roads;
+    u32 roads_offset;
+    u32 road_count;
+    // The far field's light from its own pass (resolve.slang's cs_far), the frame's size (far_on 0: none).
+    u32 far_light;
 };
-static_assert(sizeof(ResolveExtras) == 680);
+static_assert(sizeof(ResolveExtras) == 712);
+static_assert(offsetof(ResolveExtras, roads) == 696); // (shading_extras.slang's load; far_light its fourth)
+static_assert(offsetof(ResolveExtras, glow) == 680); // (shading_extras.slang's load)
 static_assert(offsetof(ResolveExtras, grime_ground) == 632); // (resolve.slang's k_grime_ground_at)
 static_assert(offsetof(ResolveExtras, shore_on) == 568);
 // The edge pass's buffer (ResolveExtras::edges): a header (the count asked for, the count listed),
@@ -1330,11 +1376,15 @@ struct AoPush {
     u32 target;
     u32 width;
     u32 height;
-    u32 pad0;
+    u32 vis; // cs_contact alone reads this and the next four
     float radius;
-    float pad1[3];
+    u32 visible;
+    u32 visible_offset;
+    u32 instances;
+    u32 instance_offset;
+    u32 pad[3];
 };
-static_assert(sizeof(AoPush) == 48);
+static_assert(sizeof(AoPush) == 64);
 
 // terrain.slang's TerrainPush.
 struct TerrainPush {
@@ -1373,6 +1423,15 @@ struct TerrainPush {
     float paint_origin[2]; // the camera from that tile's corner, metres
 };
 static_assert(sizeof(TerrainPush) == 128);
+// Right after the layers at TerrainPush::layers: what the ground creeping up things needs (terrain.slang's
+// seam_share).
+struct TerrainSeam {
+    u32 depth; // read descriptor: the scene's depth
+    u32 on;    // 1: some material has it, and the ground's heights are there
+    u32 pad[2];
+    WaterBed heights;
+};
+static_assert(sizeof(TerrainSeam) == 64);
 
 // smaa.slang's SmaaPush (all three passes).
 struct SmaaPush {

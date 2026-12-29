@@ -231,7 +231,7 @@ CommandResult CommandRegistry::execute(std::string_view name, const Json& args_i
             entry.what.args = args;
             return result;
         }
-        m_undo.push_back({{command_name, args}, std::move(context.changes()), merge_group});
+        m_undo.push_back({{command_name, args}, std::move(context.changes()), merge_group, ++m_steps});
         if (m_undo.size() > k_max_history) {
             m_undo.pop_front();
         }

@@ -1,5 +1,7 @@
 #include "road_props.h"
 
+#include "road_edit.h"
+
 #include <algorithm>
 #include <bit>
 #include <chrono>
@@ -153,6 +155,7 @@ void RoadProps::make(Chunk& chunk, const world::Terrain& terrain) {
         prop.path = path.id;
         prop.rule = p.rule;
         prop.slot = p.slot;
+        prop.id = road_prop_id(path.name, p.rule, p.slot);
         prop.along = p.along;
         prop.left = p.left;
         prop.changed = p.changed;
@@ -175,6 +178,11 @@ void RoadProps::make(Chunk& chunk, const world::Terrain& terrain) {
         for (const world::RoadPropWire& w : world::road_prop_wires(places, path.rules)) {
             const world::RoadPropPlace& a = places[w.from];
             const world::RoadPropPlace& b = places[w.to];
+            for (const world::RoadPropPlace* of : {&a, &b}) {
+                const u32 k = kit_index(of->kit);
+                if (m_wired_kits.size() <= k) m_wired_kits.resize(k + 1, 0);
+                m_wired_kits[k] = 1;
+            }
             if (static_cast<double>(rule.start) + static_cast<double>(a.slot / 2) * spacing >= chunk.to - 1e-6) continue;
             // Side by side along each prop's z (an arm across the road's way); props facing opposite
             // ways (sides alternating) have theirs the other way round, so no two wires cross.
@@ -184,7 +192,8 @@ void RoadProps::make(Chunk& chunk, const world::Terrain& terrain) {
                                                       : rule.wire_spread * (static_cast<float>(k) / static_cast<float>(rule.wire_count - 1) - 0.5f);
                 RoadPropWire& wire = chunk.wires.emplace_back();
                 wire = {a.x, a.z, b.x, b.z, -std::sin(a.yaw) * off, std::cos(a.yaw) * off, -std::sin(b.yaw) * off * flip,
-                        std::cos(b.yaw) * off * flip, rule.wire_height, rule.wire_sag};
+                        std::cos(b.yaw) * off * flip, rule.wire_height, rule.wire_sag,
+                        road_prop_id(path.name, r, a.slot), road_prop_id(path.name, r, b.slot)};
             }
         }
     }
@@ -232,7 +241,7 @@ bool RoadProps::follow(const world::GroundRecipe& recipe, const world::Terrain& 
             differ = true;
         } else if (!differ) {
             const Path& p = *m_paths[count];
-            differ = p.step != k || p.points != s.path || p.rules != s.props || p.changes != s.prop_changes;
+            differ = p.step != k || p.points != s.path || p.rules != s.props || p.changes != s.prop_changes || p.called != s.name;
         }
         ++count;
     }
@@ -244,20 +253,33 @@ bool RoadProps::follow(const world::GroundRecipe& recipe, const world::Terrain& 
     // keep off it). (A road's paint or edge alone is no other road.)
     std::vector<Box> passed;
     if (roads_differ) {
-        std::vector<world::SurfacedPath> roads = world::surfaced_paths(recipe);
+        const auto pass = [&](const world::SurfacedPath& p) {
+            Box& b = passed.emplace_back();
+            for (const world::RecipePathSample& s : p.line) b.add(s.x, s.z, 0.5 * static_cast<double>(s.width) + 2.0);
+        };
         const auto not_in = [&](const std::vector<world::SurfacedPath>& those, const std::vector<world::SurfacedPath>& these) {
             for (const world::SurfacedPath& p : those) {
                 if (std::any_of(these.begin(), these.end(), [&](const world::SurfacedPath& o) { return o.points == p.points; })) continue;
-                Box& b = passed.emplace_back();
-                for (const world::RecipePathSample& s : p.line) b.add(s.x, s.z, 0.5 * static_cast<double>(s.width) + 2.0);
+                pass(p);
             }
         };
-        not_in(m_roads, roads);
-        not_in(roads, m_roads);
-        m_roads = std::move(roads);
-        m_taken.emplace(m_roads);
+        std::vector<world::SurfacedPath> before = m_roads;
+        const world::PathsChange change = world::follow_surfaced_paths(m_roads, recipe);
+        if (change.renumbered) {
+            not_in(before, m_roads);
+            not_in(m_roads, before);
+        } else {
+            for (usize i = 0; i < change.changed.size(); ++i) {
+                const world::SurfacedPath& now = m_roads[change.changed[i]];
+                if (now.points == change.was[i].points) continue;
+                pass(change.was[i]);
+                pass(now);
+            }
+        }
+        if (m_taken) m_taken->follow(m_roads, change); else m_taken.emplace(m_roads);
     }
     if (differ) {
+        const std::vector<std::string> names = path_names(recipe);
         std::vector<std::unique_ptr<Path>> old = std::move(m_paths);
         m_paths.clear();
         for (u32 k = 0; k < recipe.steps.size(); ++k) {
@@ -270,6 +292,8 @@ bool RoadProps::follow(const world::GroundRecipe& recipe, const world::Terrain& 
                 Path& p = *m_paths.emplace_back(std::make_unique<Path>());
                 p.id = m_next_id++;
                 p.step = k;
+                p.name = road_name_key(names[k]);
+                p.called = s.name;
                 p.points = s.path;
                 p.rules = s.props;
                 p.changes = s.prop_changes;
@@ -279,6 +303,11 @@ bool RoadProps::follow(const world::GroundRecipe& recipe, const world::Terrain& 
             }
             Path& p = *m_paths.emplace_back(std::move(*same));
             p.step = k;
+            p.called = s.name;
+            if (const u64 name = road_name_key(names[k]); name != p.name) { // (its props go by other ids)
+                p.name = name;
+                for (const std::unique_ptr<Chunk>& c : p.chunks) queue(*c);
+            }
             const bool rules = p.rules != s.props;
             if (!rules && p.changes == s.prop_changes) continue;
             if (rules) {
@@ -460,6 +489,28 @@ void RoadProps::on(world::CellCoord cell, std::vector<const RoadProp*>& props, s
     }
 }
 
+void RoadProps::wired_from(world::CellCoord cell, world::EntityId id, std::vector<world::CellCoord>& out) const {
+    // (A rule's props are under a cell apart, one missing between: two cells round.)
+    for (i32 dz = -2; dz <= 2; ++dz) {
+        for (i32 dx = -2; dx <= 2; ++dx) {
+            const world::CellCoord from{cell.x + dx, cell.z + dz};
+            const auto it = m_cells.find(from);
+            if (it == m_cells.end()) continue;
+            const bool any = std::any_of(it->second.chunks.begin(), it->second.chunks.end(), [&](const Chunk* c) {
+                return std::any_of(c->wires.begin(), c->wires.end(), [&](const RoadPropWire& w) { return w.b == id && cell_at(w.ax, w.az) == from; });
+            });
+            if (any) out.push_back(from);
+        }
+    }
+}
+
+bool RoadProps::carries_wires(const std::string& kit) const {
+    for (usize k = 0; k < m_wired_kits.size(); ++k) {
+        if (m_wired_kits[k] != 0 && m_kits[k] == kit) return true;
+    }
+    return false;
+}
+
 bool RoadProps::uses(std::span<const std::string> kits) const {
     // (Kits a prop stood once count too: asked again by cell.)
     return std::any_of(m_kits.begin(), m_kits.end(), [&](const std::string& k) { return std::find(kits.begin(), kits.end(), k) != kits.end(); }) &&
@@ -483,6 +534,50 @@ std::vector<world::CellCoord> RoadProps::take_changed() {
     std::sort(out.begin(), out.end(), [](world::CellCoord a, world::CellCoord b) { return a.x != b.x ? a.x < b.x : a.z < b.z; });
     out.erase(std::unique(out.begin(), out.end()), out.end());
     return out;
+}
+
+u64 road_name_key(std::string_view name) {
+    u64 h = 14695981039346656037ull;
+    for (const char c : name) h = (h ^ static_cast<unsigned char>(c)) * 1099511628211ull;
+    return h;
+}
+
+world::EntityId road_prop_id(u64 road, u32 rule, u32 slot) {
+    // (splitmix64's last steps: slots one apart end far apart.)
+    u64 h = road ^ ((u64{rule} << 32 | slot) * 0x9e3779b97f4a7c15ull);
+    h = (h ^ (h >> 30)) * 0xbf58476d1ce4e5b9ull;
+    h = (h ^ (h >> 27)) * 0x94d049bb133111ebull;
+    h ^= h >> 31;
+    return world::k_guest_entity_base + (h & ((u64{1} << 51) - 1));
+}
+
+std::optional<world::Transform> road_prop_transform(const RoadProp& prop, const world::Terrain& terrain) {
+    const std::optional<double> ground = terrain.height_at(prop.x, prop.z);
+    if (!ground) return std::nullopt;
+    world::Transform at;
+    at.position = {prop.x, *ground, prop.z};
+    at.rotation = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, -prop.yaw);
+    if (prop.span > 0.0f) {
+        // (A guard: tipped with the ground under its two ends.)
+        at.scale.x = prop.stretch;
+        const double e = 0.5 * static_cast<double>(prop.span * prop.stretch), ux = std::cos(static_cast<double>(prop.yaw)) * e,
+                     uz = std::sin(static_cast<double>(prop.yaw)) * e;
+        const std::optional<double> back = terrain.height_at(prop.x - ux, prop.z - uz),
+                                    fore = terrain.height_at(prop.x + ux, prop.z + uz);
+        if (back && fore) {
+            const double tip = std::clamp(std::atan2(*fore - *back, 2.0 * e), -0.6, 0.6);
+            at.rotation = normalize(at.rotation * quat_from_axis_angle({0.0f, 0.0f, 1.0f}, static_cast<float>(tip)));
+            at.position.y = 0.5 * (*back + *fore);
+        }
+    }
+    return at;
+}
+
+std::optional<u32> RoadProps::step_of(u32 path) const {
+    for (const std::unique_ptr<Path>& p : m_paths) {
+        if (p->id == path) return p->step;
+    }
+    return std::nullopt;
 }
 
 std::vector<RoadProp> RoadProps::of_step(u32 step) const {

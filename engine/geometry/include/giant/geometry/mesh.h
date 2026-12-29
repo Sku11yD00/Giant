@@ -96,6 +96,10 @@ std::vector<u32> grow_directions(std::span<const Vertex> vertices, std::span<con
 inline constexpr u32 k_relief_vertex = 1;
 inline constexpr u32 k_relief_fixed = 2;
 inline constexpr u32 k_relief_flat = 4;
+// A road's vertices do not grow either: their word (length 0, no relief) says how far the road's
+// edge lies from its middle there (`half`, metres, to a centimetre) and whether it lies on another
+// road (`joined`: its gutters and wheel tracks end there). Read by resolve.slang; 0: not told.
+u32 pack_laid(float half, bool joined);
 Vertex unpack_vertex(const PackedVertex& packed);
 
 struct TriangleMesh {

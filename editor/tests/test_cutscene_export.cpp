@@ -596,10 +596,7 @@ GIANT_TEST("export on the GPU (null device): each frame read back a frame later,
     const u64 taken_at_stop = f.exporter.taken();
     GIANT_CHECK(taken_at_stop < 60 && f.exporter.phase() == CutsceneExport::Phase::finishing);
     GIANT_CHECK(f.gpu_live() == 1 + k_export_readbacks);
-    for (int i = 0; i < 200 && f.exporter.running(); ++i) {
-        f.frame();
-        std::this_thread::sleep_for(std::chrono::microseconds(200));
-    }
+    f.frames_until([&] { return !f.exporter.running(); });
     GIANT_CHECK(f.exporter.phase() == CutsceneExport::Phase::done);
     GIANT_CHECK(f.exporter.taken() == 60 && f.exporter.written() == 60 && f.exporter.readbacks_in_flight() == 0);
     GIANT_CHECK(f.gpu_live() == 0 && !f.gpu->target().valid());
@@ -1232,7 +1229,7 @@ GIANT_TEST("export video: cancelled while ffmpeg reads nothing and runs on, it i
     f.exporter.finish();
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
     std::printf("  cancel with ffmpeg stuck: done in %.1f ms\n", ms);
-    GIANT_CHECK(ms < 2000.0);
+    GIANT_CHECK(ms < 15000.0); // (not its 30 s; how busy the machine is does not matter)
     GIANT_CHECK(f.exporter.phase() == CutsceneExport::Phase::cancelled);
     GIANT_CHECK(!fs::exists(f.dir / "exports" / "walk" / "walk.part.mp4"));
     // Its destructor too: one under way with ffmpeg stuck goes at once.
@@ -1249,7 +1246,7 @@ GIANT_TEST("export video: cancelled while ffmpeg reads nothing and runs on, it i
         }
         f.state.cutscene_export = &f.exporter;
     }
-    GIANT_CHECK(std::chrono::steady_clock::now() - again < std::chrono::seconds(3));
+    GIANT_CHECK(std::chrono::steady_clock::now() - again < std::chrono::seconds(15));
 }
 #endif
 

@@ -4,6 +4,8 @@
 #include "../src/ui/command_form.h"
 #include "../src/ui/command_section.h"
 #include "../src/ui/file_menu.h"
+#include "../src/ui/light_sections.h"
+#include "../src/ui/setting_tips.h"
 
 #include "giant_test.h"
 
@@ -63,6 +65,16 @@ GIANT_TEST("command form: an argument's words come from what the command says of
     const Json schema = Json::parse(R"({"required":["name"],"properties":{"wet":{},"name":{},"position":{},"enabled":{}}})");
     const std::vector<std::string> order = field_order(schema);
     GIANT_CHECK(order.size() == 4 && order[0] == "name" && order[1] == "enabled" && order[2] == "position" && order[3] == "wet");
+}
+
+GIANT_TEST("command form: a from-and-to starts where its numbers may be, a scale at 1") {
+    const auto pair = [](double lo, double hi) {
+        return Json{{"type", "array"}, {"minItems", 2}, {"maxItems", 2}, {"items", {{"type", "number"}, {"minimum", lo}, {"maximum", hi}}}};
+    };
+    GIANT_CHECK(field_kind("scale", pair(0.0001, 10)) == FieldKind::pair);
+    GIANT_CHECK(field_start("scale", pair(0.0001, 10), Json(), 0) == Json::array({1.0, 1.0}));
+    GIANT_CHECK(field_start("heights", pair(-5, 5), Json(), 0) == Json::array({0.0, 0.0}));
+    GIANT_CHECK(field_start("heights", pair(2, 5), Json(), 0) == Json::array({2.0, 2.0}));
 }
 
 GIANT_TEST("command form: every command of the editor has a form whose starting values it takes") {
@@ -166,7 +178,7 @@ GIANT_TEST("engine sections: each settings card's command, and each test's argum
     add_engine_sections(commands, state);
     add_engine_placed_cards(commands, state);
     std::printf("engine sections: %zu cards on the Game panel, %zu tests\n", state.sections.of("Game").size(), state.tests.actions().size());
-    GIANT_CHECK(state.sections.of("Game").size() == 10 && state.tests.actions().size() == 19);
+    GIANT_CHECK(state.sections.of("Game").size() == 11 && state.tests.actions().size() == 19);
     GIANT_CHECK(state.placed.cards("trigger").size() == 1 && state.placed.cards("camera_rig").size() == 1);
     for (const TestAction& a : state.tests.actions()) {
         const ai::CommandDesc* c = commands.find(a.command);
@@ -177,11 +189,30 @@ GIANT_TEST("engine sections: each settings card's command, and each test's argum
         if (!wrong.empty()) std::printf("%s: %s\n", a.name.c_str(), wrong.c_str());
         GIANT_CHECK(wrong.empty());
     }
+    // The footprints' settings each say what they are when pointed at.
+    const ai::CommandDesc* prints = commands.find("set_footprints");
+    GIANT_CHECK(prints != nullptr);
+    for (const char* field : {"on", "depth", "reach", "most"}) {
+        const Json& schema = prints->input_schema["properties"][field];
+        GIANT_CHECK(schema.contains("description") && !schema["description"].get<std::string>().empty());
+    }
     PanelSpec panel;
     panel.name = "Commands";
     GIANT_CHECK(state.layout.add_panel(std::move(panel)));
     GIANT_CHECK(commands.execute("show_command", {{"name", "grow"}}, {}).ok && state.command_form == "grow");
     GIANT_CHECK(!commands.execute("show_command", {{"name", "no_such"}}, {}).ok);
+}
+
+GIANT_TEST("light sections: the Lighting panel has bounce light, shadows and shafts, each setting with its tip") {
+    EditorState state;
+    add_light_sections(state);
+    const std::vector<const PanelSection*> sections = state.sections.of("Lighting");
+    GIANT_CHECK(sections.size() == 3 && sections[0]->title == "Bounce light" && sections[1]->title == "Shadows" && sections[2]->title == "Light shafts");
+    for (const PanelSection* s : sections) {
+        for (const std::string& setting : s->settings) GIANT_CHECK(!setting_tip("Lighting", setting).empty());
+    }
+    add_light_sections(state); // (twice adds nothing)
+    GIANT_CHECK(state.sections.of("Lighting").size() == 3);
 }
 
 GIANT_TEST("file menu: work not saved is asked about before it could be lost, and what was asked for goes on after") {

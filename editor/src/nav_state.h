@@ -13,8 +13,10 @@
 // built again; the oldest unused go past max_tiles.
 //
 // Obstacles: entities with a fixed body (shown or not, as the physics has them) (cube, sphere, plane,
-// mesh, kit pieces: boxes of their size, turned as they are; spheres and
-// meshes the box around them; a kit's pieces knocked loose left out), and
+// kit pieces: boxes of their size, turned as they are; spheres the box
+// around them; a kit's pieces knocked loose left out), meshes as they are,
+// but for their leaves (mesh_collision.h: their doorways are gone through and
+// their floors and stairs walked; `Entity::collision` box or hull: a box), and
 // scatter trees' trunks. Dynamic bodies, swinging things, animated meshes,
 // cloth and decals are not obstacles (what moves is avoided by what walks,
 // not by the map). Where there is no terrain, the lowest obstacle top with
@@ -25,6 +27,7 @@
 // View state: nothing of it is saved.
 #pragma once
 
+#include "mesh_collision.h"
 #include "mesh_library.h"
 #include "scatter_placer.h"
 
@@ -51,10 +54,12 @@ class LiveReport;
 // Kit placements' pieces knocked loose while simulating, by placement (ScenePhysics::piece_poses).
 using LoosePieces = std::unordered_map<world::EntityId, std::vector<sim::PiecePose>>;
 
-// The boxes an entity stands in the way with (none for those that do not). `live`: pieces knocked
+// What an entity stands in the way with (none for those that do not): boxes, and of a mesh what of it is
+// solid (`solids`; null: a box of about its size). `live`: pieces knocked
 // loose while simulating (left out, as the scene's kept damage's are).
 void nav_obstacles(const world::Scene& scene, const world::Entity& e, const render::Renderer* renderer,
-                   const MeshLibrary* meshes, std::vector<nav::Obstacle>& out, const LoosePieces* live = nullptr);
+                   const MeshLibrary* meshes, std::vector<nav::Obstacle>& out, const LoosePieces* live = nullptr,
+                   MeshSolids* solids = nullptr);
 
 // More cells than this under an entity's footprint: kept apart (m_large).
 inline constexpr usize k_large_cells = 64;
@@ -171,6 +176,7 @@ private:
 
     const render::Renderer* m_renderer;
     const MeshLibrary* m_meshes;
+    std::optional<MeshSolids> m_solids; // (with both of them)
     const ScatterPlacer* m_scatter;
     JobSystem m_jobs{2};
     nav::NavMap m_map;

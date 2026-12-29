@@ -127,6 +127,10 @@ public:
     world::EntityId owner(sim::BodyId body) const;
     // How many bodies an entity has now.
     u32 bodies_of(world::EntityId id) const;
+    // Every giant there now: where she stands and about how tall she is (her joints' height), metres.
+    template <typename F> void each_giant(F&& f) const {
+        for (const auto& [id, her] : m_giants) f(her.drawn, her.tall);
+    }
     // The limbs with bodies, as this frame's update sent them (none while not simulating).
     const std::vector<LimbSweep>& sweeps() const { return m_sweeps; }
 
@@ -149,6 +153,7 @@ private:
         std::vector<float> thick;   // by hull: its bone's capsule radius (what decides if it gets a body), -1 a foot's
         bool seen = false;
         DVec3 drawn{};           // where she is drawn (this frame)
+        double tall = 0.0;       // and how tall
     };
     void drop(PhysicsState& physics, Giant& her);
     void forget(PhysicsState& physics, Limb& limb, bool remove);
@@ -160,6 +165,7 @@ private:
     struct Thickest {
         std::weak_ptr<const MeshLibrary::Skinned> of;
         float radius = 0.0f;
+        float tall = 0.0f; // its highest joint at rest
     };
     std::unordered_map<const MeshLibrary::Skinned*, Thickest> m_thickest;
     u64 m_clears = 0;           // the physics world's, as the bodies were made

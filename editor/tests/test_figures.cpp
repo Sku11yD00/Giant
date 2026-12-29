@@ -468,7 +468,10 @@ GIANT_TEST("figures: settings by command; another pose, or the poses forgotten, 
     f.poses->update();
     f.figures.update(f.state.scene, f.camera);
     f.draw();
-    GIANT_CHECK(f.drawn() == 0 && f.renderer->mesh(old) == nullptr);
+    // (None drawn, or all with the new meshes: a quick worker has them baked again within that very update.)
+    const bool baked = !f.poses->poses().empty() && f.poses->poses()[0].state == PoseBakes::State::ready;
+    GIANT_CHECK(f.drawn() == (baked ? 30u : 0u) && f.renderer->mesh(old) == nullptr);
+    GIANT_CHECK(std::none_of(f.frame.instances.begin(), f.frame.instances.end(), [old](const render::Instance& i) { return i.mesh == old; }));
     f.frames(4);
     f.draw();
     GIANT_CHECK(f.drawn() == 30);

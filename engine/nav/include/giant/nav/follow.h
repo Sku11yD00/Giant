@@ -48,20 +48,26 @@ double gather_radius(double room, float radius, float speed, double waited);
 
 // Whether the ground falls away on the straight way from one point to another: off a ledge (more than
 // the map's step down), into water that is swum, or where there is none. (Walls do not count, nor
-// ground whose tiles are not built yet.)
+// ground whose tiles are not built yet. `into_water`: whether it was that.)
 class NavMap;
-bool drops_away(const NavMap& map, const DVec3& from, const DVec3& to);
+bool drops_away(const NavMap& map, const DVec3& from, const DVec3& to, bool* into_water = nullptr);
 
 // What walkers stand on, for the follower to ask: whether it falls away on the straight way from `from`
 // (where one stands) to `to`, or within `round` metres of `to`.
 struct Ground {
     virtual ~Ground() = default;
     virtual bool falls_away(const DVec3& from, const DVec3& to, double round) const = 0;
+    // Whether something stands in that way (a door's jamb).
+    virtual bool in_the_way(const DVec3&, const DVec3&) const { return false; }
 };
-// ... as a map has it (which may have ground a little past the edge of what is stood on: looked at that much wider).
+// Whether the straight way from `from` (where one stands, near a wall perhaps) to `to` leads over a sample one does
+// not stand on, or up more than a step.
+bool walled(const NavMap& map, const DVec3& from, const DVec3& to);
+// What it stands on as a map has it (which may have ground a little past the edge of what is stood on: looked at that much wider).
 struct MapGround final : Ground {
     explicit MapGround(const NavMap& m) : map(m) {}
     bool falls_away(const DVec3& from, const DVec3& to, double round) const override;
+    bool in_the_way(const DVec3& from, const DVec3& to) const override { return walled(map, from, to); }
     const NavMap& map;
 };
 
@@ -91,8 +97,9 @@ struct Steering {
 
 class PathFollower {
 public:
-    // Corners (PathSearch::path): the first where it starts.
-    void set_path(std::vector<DVec3> path);
+    // Corners (PathSearch::path): the first where it starts. `from_first`: walked up to first as well, not
+    // straight on from where it stands (for one caught on something beside it: the first is clear of all).
+    void set_path(std::vector<DVec3> path, bool from_first = false);
     void clear() { m_path.clear(); m_corner = 0; m_side = 0; m_round = false; }
     // The velocity to walk at, from `at` (its feet), keeping clear of `near`
     // (at most the few nearest are looked at: rule 9).

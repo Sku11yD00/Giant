@@ -172,7 +172,7 @@ bool KickState::find_place(const Around& around, Kick& k, const world::Transform
         float size = 1.0f;
         if (!HandState::stands(around.base, k.target, there, size)) return false;
         at = there.position;
-        const world::Entity* e = around.base.scene.find(k.target);
+        const world::Entity* e = around.base.scene.find_here(k.target);
         const bool by_middle = e != nullptr && (e->shape == world::Shape::cube || e->shape == world::Shape::sphere);
         if (!by_middle) over = {0.45 * hip, 0.2 * hip, 0.05 * hip};
         // (Somebody: their near side, not the middle of them.)
