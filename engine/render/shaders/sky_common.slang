@@ -1194,7 +1194,7 @@ float4 high_clouds(Sky s, float3 dir, float mu) {
     }
     // Hairs finer than the map's texels, for a close look: some 100 metres apart, whole to ten texels a pixel.
     const float hair = map.SampleLevel(wrap, float2(bent.x * 33.0, bent.y * 331.0 - bent.x * 33.0) + float2(0.83, 0.41), 0.0).r - 0.5;
-    dense *= max(1.0 + 0.9 * hair * saturate(2.0 - spans * 331.0 * 512.0 / k_high_cloud_across / 10.0), 0.0);
+    dense *= max(1.0 + 1.2 * hair * saturate(2.0 - spans * 331.0 * 512.0 / k_high_cloud_across / 10.0), 0.0);
     const float cover = 1.0 - exp(-max(dense - 0.12 * (1.0 - s.high_clouds), 0.0) * field * 3.2 * (0.8 + 0.9 * s.high_clouds));
     if (cover <= 0.0) {
         return float4(0.0, 0.0, 0.0, 0.0);
@@ -1206,7 +1206,8 @@ float4 high_clouds(Sky s, float3 dir, float mu) {
     // (The moon's `sun_top` is its colour alone: its light at the ground is the measure.)
     const float3 sun = s.moon > 0.5 ? s.sun_light : s.sun_top * sun_transmittance(k_high_cloud_height, s.sun_direction, s.haze);
     const float3 lit = sun * (0.2 + 0.35 * min(hg_phase(mu, 0.75), 2.0)) + sky_light_of(s) * 0.15;
-    return float4(lit, cover * seen * under_deck * k_high_cloud_most);
+    // (By night as the rods see it, as the low clouds are: the moon's warm light drew them tan.)
+    return float4(night_seen_by(s.night, lit), cover * seen * under_deck * k_high_cloud_most);
 }
 
 // The billows' noise at a point given in repeats of it (each of x, y, z
@@ -2020,6 +2021,32 @@ float3 fog_horizon(Sky s, float3 level) {
     return lerp(sky, deck, smoothstep(0.6, 0.95, s.cloud_cover) * (0.5 + 0.5 * saturate(s.cloud_density)) * under);
 }
 
+// A storm's sky through its rain: not one even grey. The deck's base shows through in darker and
+// paler patches a kilometre or two across, carried on the wind, and the rain's haze is palest low
+// down, where the light comes in under the deck from beyond the storm. 1 where there is no such
+// deck over the camera (shut, dense, raining) or `dir` is far from it.
+float storm_sky(Sky s, float3 dir) {
+    const float deck = (s.flags & 1u) == 0u ? 0.0
+                     : smoothstep(0.85, 1.0, s.cloud_cover) * smoothstep(0.6, 1.0, s.cloud_density) * saturate(s.rain * 2.0) *
+                       saturate((s.cloud_base - s.cam_alt) / 200.0);
+    [branch] if (deck <= 0.0) {
+        return 1.0;
+    }
+    float patches = 1.0;
+    [branch] if (dir.y > 0.02) {
+        const float wind = length(s.wind);
+        const float2 along = wind > 0.1 ? s.wind / wind : float2(1.0, 0.0);
+        const float2 p = dir.xz * (max(s.cloud_base - s.cam_alt, 100.0) / dir.y);
+        // (1280 and 512 m cells: whole numbers of them in the 40960 m the drifting place wraps at.)
+        const float2 q = s.drift_place + float2(dot(p, along), dot(p, float2(-along.y, along.x))) + 81920.0;
+        const float n = weather_noise(q / 1280.0, 1.0, 307u) * 0.6 + weather_noise(q / 512.0 + 37.0, 1.0, 311u) * 0.4;
+        const float far = dot(p, p);
+        patches = lerp(lerp(0.7, 1.2, smoothstep(0.25, 0.75, n)), 1.0, max(smoothstep(6.0e3 * 6.0e3, 25.0e3 * 25.0e3, far), 1.0 - smoothstep(0.02, 0.1, dir.y)));
+    }
+    const float low = 1.0 + 0.35 * exp(-abs(dir.y) * 9.0);
+    return lerp(1.0, patches * low, deck);
+}
+
 // The colour fog fades towards, looking along `dir`: the horizon's (`dust`: fog_dust's x).
 float3 fog_color(Sky s, float3 dir, float dust) {
     const float3 level = normalize(float3(dir.x, max(dir.y, 0.03), dir.z));
@@ -2045,7 +2072,7 @@ float3 fog_color(Sky s, float3 dir, float dust) {
         fog = lerp(fog, white * lerp(0.9, 1.1, saturate(dir.y)), thick);
     }
     // (By night as the clouds it stands before are seen: left as it was, they showed blue in it.)
-    return night_seen_by(s.night, dusty(s, fog, dust));
+    return night_seen_by(s.night, dusty(s, fog * storm_sky(s, dir), dust));
 }
 
 // The share of its light the fog in a storm's shade keeps (cs_clouds finds the shade).
