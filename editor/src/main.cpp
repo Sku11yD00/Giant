@@ -759,6 +759,7 @@ int run(const Options& options) {
     state.far_ground = &far_ground;
     road_meshes.wanted = [&far_ground](world::CellCoord c) { return far_ground.draws_tile(c); }; // (drawn with its ground)
     editor::ScatterPlacer scatter;
+    scatter.meshes = &meshes;
     u64 scatter_crush_runs = 0, scatter_crush_scene = 0; // as the crushed scatter was last for
     state.scatter = &scatter;
     editor::FarScatter far_scatter(renderer.get()); // after the renderer: released first
@@ -1766,7 +1767,15 @@ int run(const Options& options) {
     double cpu_mark = thread_cpu_ms(); // (on Windows its first call calibrates: 5 ms)
     phase_mark = clock::now();         // setup is no frame's
     last_frame = phase_mark;
-    while (window->poll_events() && !state.quit_requested) {
+    // The window's X with work not saved: the panels ask first (never where nobody could answer).
+    const auto going_on = [&] {
+        if (window->poll_events()) return true;
+        if (nobody_to_ask || state.game_mode || !panels.ask_to_close()) return false;
+        window->forget_close_request();
+        if (window->minimized()) window->request_restore();
+        return true;
+    };
+    while (going_on() && !state.quit_requested) {
         mark(editor::FramePhase::events);
         const bool window_handled = window->take_handled();
         if (mcp_reader != nullptr) {

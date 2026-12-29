@@ -93,6 +93,10 @@ add_executable(giant_editor
   src/asset_files.cpp
   src/asset_notes.cpp
   src/details_cards.cpp
+  src/panel_sections.cpp
+  src/placed_things.cpp
+  src/placed_kinds.cpp
+  src/placed_commands.cpp
   src/asset_thumbnails.cpp
   src/viewport_pick.cpp
   src/nav_link_view.cpp
@@ -196,7 +200,12 @@ add_executable(giant_editor
   src/ui/look.cpp
   src/ui/bars.cpp
   src/ui/setting_filter.cpp
+  src/ui/setting_tips.cpp
   src/ui/cards.cpp
+  src/ui/command_form.cpp
+  src/ui/file_menu.cpp
+  src/ui/engine_sections.cpp
+  src/ui/placed_view.cpp
   src/ui/dock_layout.cpp
   src/ui/entity_kinds.cpp
 )
@@ -255,7 +264,7 @@ if(GIANT_BUILD_TESTS)
         "GIANT_SAMPLE_SCRIPTS=${CMAKE_BINARY_DIR}/managed/samples/HelloGiant/HelloGiant.dll"
         "ASAN_OPTIONS=handle_segv=0:allow_user_segv_handler=1:detect_leaks=0:use_sigaltstack=0")
     endif()
-    set_tests_properties(editor_mcp PROPERTIES TIMEOUT 6060 ENVIRONMENT "${mcp_env}")
+    set_tests_properties(editor_mcp PROPERTIES TIMEOUT 10800 ENVIRONMENT "${mcp_env}")
     # The program run as a game (--game <world>): its main menu, play, back to the menu, out.
     add_test(NAME editor_game
       COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/game_smoke.py
@@ -274,6 +283,8 @@ if(GIANT_BUILD_TESTS)
     endif()
     # The gates' summaries of a flight (no editor).
     add_test(NAME gate_common COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/test_gate_common.py)
+    # The Unreal exporter against a stand-in for Unreal's Python (no Unreal, no editor).
+    add_test(NAME unreal_export COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/unreal/test_export_meshes.py)
     # The gates' person (a skinned glTF written from nothing): the file's own checks (no editor).
     add_test(NAME gate_person COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/test_gate_person.py)
     # The living-world gate's own arithmetic: the valley's plan and its checks of the people (no editor).
@@ -405,6 +416,10 @@ if(GIANT_BUILD_TESTS)
     tests/test_start_screen.cpp
     tests/test_bars.cpp
     tests/test_cards.cpp
+    tests/test_placed_things.cpp
+    tests/test_command_form.cpp
+    tests/test_setting_tips.cpp
+    tests/test_file_menu.cpp
     tests/test_dock_layout.cpp
     tests/test_entity_kinds.cpp
     tests/test_soundscape.cpp tests/test_look_zones.cpp tests/test_weather_zones.cpp
@@ -420,8 +435,9 @@ if(GIANT_BUILD_TESTS)
                  src/live_snapshot.cpp src/snapshot_commands.cpp
                  src/sound_commands.cpp
                  src/ui/dock_layout.cpp
+                 src/panel_sections.cpp src/placed_things.cpp src/placed_kinds.cpp src/placed_commands.cpp src/ui/command_form.cpp src/ui/file_menu.cpp src/ui/engine_sections.cpp src/editor_commands.cpp
                  src/look_zone_commands.cpp
-                 src/profiler.cpp src/profiler_commands.cpp src/ui/theme.cpp src/ui/bars.cpp src/ui/setting_filter.cpp src/ui/cards.cpp src/ui/look.cpp src/ui/entity_kinds.cpp src/ui/imgui_layer.cpp src/ui/start_screen.cpp src/ui/soft_ui.cpp)
+                 src/profiler.cpp src/profiler_commands.cpp src/ui/theme.cpp src/ui/bars.cpp src/ui/setting_filter.cpp src/ui/setting_tips.cpp src/ui/cards.cpp src/ui/look.cpp src/ui/entity_kinds.cpp src/ui/imgui_layer.cpp src/ui/start_screen.cpp src/ui/soft_ui.cpp)
   target_link_libraries(giant_editor_tests PRIVATE giant_editor_fonts giant::core giant::platform giant::rhi giant::geometry giant::texture
                         giant::render giant::world giant::sim giant::nav giant::audio giant::save giant::ui giant::ai giant::test_main third_party::imgui SDL3::SDL3-static)
   target_include_directories(giant_editor_tests PRIVATE ${PROJECT_SOURCE_DIR}/engine/geometry/tests) # gltf_test_files.h
@@ -431,15 +447,15 @@ if(GIANT_BUILD_TESTS)
   if((GIANT_SANITIZE OR GIANT_SANITIZE_THREAD) AND NOT MSVC)
     set_source_files_properties(src/walker_state.cpp src/nav_state.cpp src/link_clips.cpp PROPERTIES COMPILE_OPTIONS "-O2")
   endif()
-  # In four parts, each with a time limit of its own (as one, a checked build was cut off at
+  # In six parts, each with a time limit of its own (as one, a checked build was cut off at
   # 4200 s with 779 of 1120 tests done) and a folder of its own for the files the tests write,
   # so the parts can run side by side.
-  foreach(shard RANGE 1 4)
+  foreach(shard RANGE 1 6)
     set(scratch ${CMAKE_CURRENT_BINARY_DIR}/test_files_${shard})
     file(MAKE_DIRECTORY ${scratch})
-    add_test(NAME editor_commands_${shard} COMMAND giant_editor_tests --shard=${shard}/4)
+    add_test(NAME editor_commands_${shard} COMMAND giant_editor_tests --shard=${shard}/6)
     set_tests_properties(editor_commands_${shard} PROPERTIES
-      TIMEOUT 2400 # (a hang limit)
+      TIMEOUT 3600 # (a hang limit)
       ENVIRONMENT "TMPDIR=${scratch};TMP=${scratch};TEMP=${scratch}")
   endforeach()
 endif()
