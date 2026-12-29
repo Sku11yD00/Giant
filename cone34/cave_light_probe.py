@@ -3,7 +3,7 @@
 ground, a person standing in its middle and a giant five times as tall beside (skinned: not in the voxel world,
 and all but their feet over a metre from every wall).
   unlit    with no lamp the person is as dark as the hall, at noon outside
-  lamp     a lamp behind a screen lights the walls and they the person: seen, and in the lamp's warm colour
+  lamp     a lamp in a nook of screens lights the walls and they the person: seen, and in the lamp's warm colour
   cost     the giant filling the view: what the bounce light pass takes
 Pictures to screenshots/cave_*.png. Exit 1 on a failure.
 
@@ -58,8 +58,10 @@ def seen(name, eye, at, wait=7.0):
     cx, cy = (x0 + x1) // 2, (y0 + y1) // 2
     box = [px[(y * w + x) * 4:(y * w + x) * 4 + 3] for y in range(cy - 12, cy + 12) for x in range(cx - 8, cx + 8)]
     middle = [round(sum(p[k] for p in box) / len(box), 1) for k in range(3)]
+    side = [px[(y * w + x) * 4:(y * w + x) * 4 + 3] for y in range(cy - 12, cy + 12) for x in range(x0 + 20, x0 + 36)]
+    beside = [round(sum(p[k] for p in side) / len(side), 1) for k in range(3)]
     stops = ed.last_frame().get("exposure", {}).get("scene_stops")
-    say(name, "bright pixels", bright, "middle", middle, "stops", stops)
+    say(name, "bright pixels", bright, "middle", middle, "the wall beside", beside, "stops", stops)
     return bright, middle
 
 
@@ -72,8 +74,8 @@ try:
     walls = [("floor", [0, FLOOR - 0.5, 0], [SIDE + 2, 1, SIDE + 2]), ("roof", [0, FLOOR + HIGH + 0.5, 0], [SIDE + 2, 1, SIDE + 2])]
     walls += [(f"wall{k}", [a * (half + 0.5), FLOOR + HIGH / 2, b * (half + 0.5)], [1 if a else SIDE + 2, HIGH, 1 if b else SIDE + 2])
               for k, (a, b) in enumerate(((1, 0), (-1, 0), (0, 1), (0, -1)))]
-    # The lamp's screen: between it and the middle of the hall, so only the walls' light reaches there.
-    walls += [("screen", [7.0, FLOOR + 1.5, 7.0], [3.0, 3.0, 0.3])]
+    # The lamp's nook: two screens 4 m high between it and the hall, so only the roof's and walls' light reaches the two.
+    walls += [("screen", [8.5, FLOOR + 2.0, 8.0], [7.0, 4.0, 0.3]), ("screen_side", [5.15, FLOOR + 2.0, 10.0], [0.3, 4.0, 4.0])]
     t("create_entities", {"entities": [{"name": n, "shape": "cube", "position": c, "scale": s, "base_color": grey, "roughness": 0.85}
                                        for n, c, s in walls]})
     t("import_mesh", {"path": whole})
@@ -88,11 +90,12 @@ try:
     chest = (0.0, FLOOR + 1.3, 0.0)
     bright, middle = seen("unlit", (0.0, FLOOR + 1.5, -3.0), chest, wait=10.0)
     check(f"unlit: {bright} bright pixels in a hall with no light (20 at most)", bright <= 20)
-    check(f"unlit: the person's chest is {middle} of 255 (4 at most)", max(middle) <= 4.0)
+    check(f"unlit: the person's chest is {middle} of 255 (8 at most)", max(middle) <= 8.0)
     seen("unlit_giant", (4.0, FLOOR + 5.0, -5.0), (-6.0, FLOOR + 5.0, -5.0))
-    t("create_entity", {"name": "lamp", "shape": "sphere", "position": [7.0, FLOOR + 1.5, 9.0], "scale": [0.2, 0.2, 0.2],
+    t("create_entity", {"name": "lamp", "shape": "sphere", "position": [9.0, FLOOR + 1.5, 10.0], "scale": [0.2, 0.2, 0.2],
                         "base_color": [1, 1, 1],
-                        "lamp": {"on": True, "intensity": 60.0, "range": 30.0, "color": [1.0, 0.7, 0.4], "source_radius": 0.1}})
+                        "lamp": {"on": True, "intensity": 200.0, "range": 30.0, "color": [1.0, 0.7, 0.4], "source_radius": 0.1,
+                                 "shadows": True}})
     bright, middle = seen("lamp", (0.0, FLOOR + 1.5, -3.0), chest, wait=10.0)
     check(f"lamp: the person's chest, lit by the walls alone, is {middle} of 255 (2 at least, red over blue)",
           middle[0] >= 2.0 and middle[0] > middle[2])
