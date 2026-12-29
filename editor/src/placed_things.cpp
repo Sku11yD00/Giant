@@ -108,7 +108,7 @@ std::string PlacedThings::new_name(const PlacedKind& kind, std::string_view titl
         if (all && number < taken.size()) taken[number] = true;
     }
     usize free = first;
-    while (free < taken.size() && taken[free]) ++free;
+    while ((free < taken.size() && taken[free]) || (kind.name_taken && kind.name_taken(start + std::to_string(free)))) ++free;
     return start + std::to_string(free);
 }
 

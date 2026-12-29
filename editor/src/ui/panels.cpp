@@ -26,14 +26,12 @@
 #include "giant/world/water.h"
 #include "giant/world/effects.h"
 #include "../effects_state.h"
-#include "../water_falls.h"
-#include "../water_rocks.h"
-#include "../water_wake.h"
 #include "../hair_state.h"
 #include "giant/world/weather.h"
 
 #include "bars.h"
 #include "command_section.h"
+#include "water_things.h"
 #include "cards.h"
 #include "entity_kinds.h"
 #include "icons.h"
@@ -196,6 +194,7 @@ EditorPanels::EditorPanels(ai::CommandRegistry& commands, EditorState& state, co
     layout.add_preset({"Debug", "The log, commands and engine numbers.", {k_outliner, k_details, k_log, k_commands, k_engine}});
     for (Placeable& p : default_placeables()) (void)layout.add_placeable(std::move(p));
     add_engine_sections(m_commands, m_state);
+    add_water_things(m_state);
     add_engine_placed_cards(m_commands, m_state);
 
     // Which panels are open, the layout and the UI's size, kept in the layout's file.
@@ -1581,85 +1580,6 @@ void EditorPanels::draw_scatter() {
     }
 }
 
-void EditorPanels::draw_water() {
-    if (m_state.water_wake != nullptr) {
-        // Live water: an edit moves the water to its new shape, then it bakes (set_live_water, settle_water).
-        const WaterWake& wake = *m_state.water_wake;
-        bool live = wake.settings().on && wake.settings().live_edits;
-        if (ImGui::Checkbox("Live water (edits flow, then bake)", &live)) run("set_live_water", {{"on", live}}, 0);
-        if (wake.editing()) {
-            ImGui::SameLine();
-            if (wake.ready_to_bake()) {
-                ImGui::TextDisabled("baking");
-            } else {
-                // (Still for the water's own seconds, which run edit_speed times as fast.)
-                hint("water moving (still %.1f s)",
-                                    wake.still_for() / static_cast<double>(std::max(wake.settings().edit_speed, 1.0f)));
-            }
-        } else if (wake.bakes() > 0) {
-            ImGui::SameLine();
-            ImGui::TextDisabled("baked");
-        }
-        if (live) {
-            float speed = wake.settings().edit_speed;
-            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 11.0f);
-            if (ImGui::SliderFloat("Settle speed", &speed, 1.0f, 16.0f, "%.0fx")) {
-                run("set_live_water", {{"edit_speed", speed}}, 0);
-            }
-            item_help("How many times real time an edit's water runs before it bakes");
-        }
-    }
-    if (m_state.water_rocks != nullptr) {
-        bool on = m_state.water_rocks->settings().on;
-        if (ImGui::Checkbox("Flow round rocks", &on)) run("set_water_rocks", {{"on", on}}, 0);
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Water parts round rocks and posts standing in it: bow wave, eddies, foam");
-        }
-        if (on) {
-            const WaterRocks::Stats& r = m_state.water_rocks->stats();
-            ImGui::SameLine();
-            ImGui::TextDisabled("%u near (%u drawn)", r.found, r.given);
-        }
-    }
-    if (ImGui::SmallButton("+ Water")) run("show_command", {{"name", "create_water"}});
-    item_help("A new lake, river or sea: its kind, where it lies and how deep it is.");
-    if (m_state.scene.water.empty()) {
-        hint("No water yet: a lake, a river or the sea.");
-        return;
-    }
-    for (const world::Water& w : m_state.scene.water) {
-        ImGui::PushID(w.name.c_str());
-        const std::string name = w.name; // set_water replaces the body (the list keeps its size)
-        const auto set = [&](const char* field, ai::Json value) {
-            run("set_water", {{"name", name}, {field, std::move(value)}}, edit_group());
-        };
-        bool visible = w.visible;
-        if (ImGui::Checkbox(name.c_str(), &visible)) set("visible", visible);
-        item_help("Draws this water. Off: kept, but not seen.");
-        ImGui::SameLine();
-        ImGui::TextDisabled("%s", std::string(world::water_kind_name(w.kind)).c_str());
-        if (w.kind != world::WaterKind::river) {
-            float level = w.level;
-            if (ImGui::DragFloat("Level (m)", &level, 0.05f, -world::k_max_terrain_height, world::k_max_terrain_height)) {
-                set("level", std::clamp(level, -world::k_max_terrain_height, world::k_max_terrain_height));
-            }
-        } else {
-            float flow = w.flow;
-            if (ImGui::SliderFloat("Flow (m/s)", &flow, 0.0f, 20.0f, "%.1f")) set("flow", std::clamp(flow, 0.0f, 20.0f));
-        }
-        float waves = w.waves;
-        if (ImGui::SliderFloat("Waves", &waves, 0.0f, 4.0f, "%.2f")) set("waves", std::clamp(waves, 0.0f, 4.0f));
-        float turbidity = w.turbidity;
-        if (ImGui::SliderFloat("Murk", &turbidity, 0.0f, 1.0f, "%.2f")) set("turbidity", std::clamp(turbidity, 0.0f, 1.0f));
-        float color[3] = {w.color.x, w.color.y, w.color.z};
-        room_for_numbers("Colour");
-        if (ImGui::ColorEdit3("Colour", color)) {
-            set("color", {std::clamp(color[0], 0.0f, 1.0f), std::clamp(color[1], 0.0f, 1.0f), std::clamp(color[2], 0.0f, 1.0f)});
-        }
-        ImGui::PopID();
-    }
-}
-
 void EditorPanels::draw_effects() {
     if (m_state.effects != nullptr) {
         const EffectsState::Stats& st = m_state.effects->stats();
@@ -1667,13 +1587,6 @@ void EditorPanels::draw_effects() {
         hint("%u effect lights (%u past the nearest %u)", st.lights, st.lights_cut,
                             EffectsState::k_max_effect_lights);
         hint("Weather: %u particles, %u cut", st.weather, st.weather_cut);
-        if (m_state.water_falls != nullptr && m_state.water_falls->stats().falls > 0) {
-            const WaterFalls::Stats& f = m_state.water_falls->stats();
-            hint("Waterfalls: %u (%u near), mist %u, spray %u, %u cut", f.falls, f.near, f.mist,
-                                f.spray, f.cut);
-            bool on = m_state.water_falls->settings().on;
-            if (ImGui::Checkbox("Waterfall mist and spray", &on)) run("set_water_falls", {{"on", on}}, 0);
-        }
         const EffectsState::EventCounts& ev = m_state.effects->events;
         hint("From events: %llu hits, %llu splashes, %llu dust, %llu steps, %llu refused",
                             static_cast<unsigned long long>(ev.hits), static_cast<unsigned long long>(ev.splashes),

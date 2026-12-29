@@ -78,7 +78,7 @@ private:
     void draw_ground_recipe();  // the ground recipe's steps (set_ground_recipe)
     void draw_path_pen();       // the path pen's points over the viewport
     void draw_scatter();       // the scatter layers' main settings
-    void draw_water();         // the lakes, rivers and sea: level, waves, shown
+    void draw_water();         // all water: moving water, sea and surf, waterfalls (water_panel.cpp)
     void draw_effects();       // effects running, and buttons playing each once
     void draw_people();        // the People panel: list, filter, follow one, what it does and why
     void draw_chat();          // the Chat panel: the conversation with Claude, and a box to write in
