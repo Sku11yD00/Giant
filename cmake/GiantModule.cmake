@@ -20,6 +20,11 @@ function(giant_apply_sanitizers target)
   if((GIANT_SANITIZE OR GIANT_SANITIZE_THREAD) AND NOT MSVC)
     target_compile_definitions(${target} PRIVATE _GLIBCXX_ASSERTIONS)
   endif()
+  # gcc's own manual: with the sanitizers this warning has false alarms (their checks hide from it which member
+  # of a std::variant is in use, so moving one reads as reading the others). The release build keeps it.
+  if((GIANT_SANITIZE OR GIANT_SANITIZE_THREAD) AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    target_compile_options(${target} PRIVATE -Wno-maybe-uninitialized)
+  endif()
   if(GIANT_SANITIZE_THREAD AND NOT MSVC)
     target_compile_options(${target} PRIVATE -fsanitize=thread -fno-omit-frame-pointer)
     target_link_options(${target} PRIVATE -fsanitize=thread)
