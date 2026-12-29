@@ -19,11 +19,11 @@ enum class GrimeRows { brightness, blotches, all };
 // Given what one row changed: {field: value}, null for automatic (apply_grime).
 using SetGrime = std::function<void(ai::Json)>;
 
-// False for what has no grime of its own (a kit's pieces and decals have their own looks; glass, skin,
+// False for what has no grime of its own (a kit's pieces and decals have their own looks; skin,
 // eyes and hair take none).
 bool takes_grime(world::Shape shape, const world::Material& m);
 
-// The rows, inside a card (ui/cards.h: their reset dots go in its margin).
+// The rows, inside a card (ui/cards.h: their reset dots go in its margin). Glass has its own wear's, whatever `rows`.
 void grime_rows(const world::Material& material, GrimeRows rows, const SetGrime& set);
 // In their place on a kit: where its pieces' grime comes from.
 void kit_grime_line();

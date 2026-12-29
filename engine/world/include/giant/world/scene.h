@@ -549,6 +549,19 @@ struct Grime {
     // From the terrain's own heights: relief under 0.1 m or so. Automatic by surface: dirt 0.15, brick and concrete
     // 0.1, wood and standard 0.08, metal 0.05, foliage and flesh 0.
     std::optional<float> seam;
+    // Glass's own wear (0 to 1 each; only on glass, Material::glass: the values above leave it clean),
+    // laid in its own space so it rides with it, each copy of one thing its own:
+    // `smudges`: greasy wipes and smears, hazing its reflections and a little of what shows through;
+    // `prints`: fingerprints, ridged up close and a faint oval haze further off, many more on what is
+    // held (a cup, a bottle: under a metre across) than on a window;
+    // `dust`: a pale dry film, heaviest on faces turned up, dimming what shows through;
+    // `spots`: dried water drops, rings of chalky white a few millimetres across.
+    // Each catches the light as the real ones do: plain against a dark ground, bright in the sun.
+    // Automatic on glass: smudges 0.3, prints 0.25, dust 0.15, spots 0.15.
+    std::optional<float> smudges;
+    std::optional<float> prints;
+    std::optional<float> dust;
+    std::optional<float> spots;
     bool operator==(const Grime&) const = default;
 };
 // Grime::noise_size's range, metres.
@@ -558,6 +571,11 @@ inline constexpr float k_grime_noise_size_max = 64.0f;
 inline constexpr float k_grime_ground_height_min = 0.05f;
 inline constexpr float k_grime_ground_height_max = 10.0f;
 inline constexpr float k_grime_seam_max = 0.5f; // Grime::seam's most
+// Glass's automatic wear (Grime::smudges, prints, dust, spots).
+inline constexpr float k_glass_smudges = 0.3f;
+inline constexpr float k_glass_prints = 0.25f;
+inline constexpr float k_glass_dust = 0.15f;
+inline constexpr float k_glass_spots = 0.15f;
 // A material's grime as drawn: each value the material gives, else its surface's.
 struct GrimeValues {
     float copy_tone = 0.0f;
@@ -566,6 +584,10 @@ struct GrimeValues {
     float ground = 0.0f;
     float ground_height = 0.6f;
     float seam = 0.0f;
+    float smudges = 0.0f; // glass's (Grime::smudges and on)
+    float prints = 0.0f;
+    float dust = 0.0f;
+    float spots = 0.0f;
 };
 // A physically based material (metal/roughness, as artists know it).
 struct Material {
@@ -611,7 +633,7 @@ struct Material {
 };
 
 // What `m` lays over its colour (Grime): its own values where given, else its surface's (skin,
-// eyes, hair cards and glass: none). The ground is not given any (render: its layers have theirs).
+// eyes and hair cards: none; glass its own wear alone, k_glass_smudges and on). The ground is not given any (render: its layers have theirs).
 GrimeValues grime_of(const Material& m);
 
 // How an entity takes part in physics (giant/sim): fixed collides and

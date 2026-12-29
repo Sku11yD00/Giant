@@ -109,6 +109,14 @@ struct Ground {
     float snow_cover = 0.0f;
     float ice = 0.0f; // still water frozen over: 0 open, 1 all of it
     float sea_ice = 0.0f; // the sea's: 0 open, floes between, 1 closed
+    // What the weather has done to what stands out in it, for grime to follow (glass first): how
+    // much rain has rinsed off its dust and grease (whole after about 10 minutes of hard rain; the
+    // dust settles again over about two dry days), the water spots its drops leave as they dry
+    // (laid as a wet surface dries in the open, rinsed off by the next rain, gone in about a week),
+    // and frost (below 0 degrees: about 10 minutes at -5, melting in about a minute at 10).
+    float rinsed = 0.0f;
+    float spotted = 0.0f;
+    float frost = 0.0f;
     bool operator==(const Ground&) const = default;
 };
 // `seconds` later (any step size gives about the same result): rain wets

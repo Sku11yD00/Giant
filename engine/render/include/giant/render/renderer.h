@@ -490,6 +490,14 @@ struct Material {
     // The ground's own look (its layers') creeps this many metres (0 to 0.5) up what stands on it, with a
     // ragged edge, where grime_ground would show: no hard line where a mesh meets the ground.
     float grime_seam = 0.0f;
+    // Glass's own wear (0 to 1 each; world::Grime::smudges, prints, dust, spots), with glass alone:
+    // greasy smears, fingerprints, a dry dust film heaviest on faces turned up, dried water spots;
+    // laid in the instance's own space (copies of one thing differ by Instance::seed). Each hazes
+    // and lightens the glass's own reflections and lays a faint lit film over what shows through it.
+    float glass_smudges = 0.0f;
+    float glass_prints = 0.0f;
+    float glass_dust = 0.0f;
+    float glass_spots = 0.0f;
 };
 
 // One of the ground's layers (FrameInput::terrain_layers), for materials
@@ -851,6 +859,12 @@ struct Sky {
     float ice = 0.0f;   // 0 to 1: still water frozen over (out from the shallows first)
     float sea_ice = 0.0f;   // 0 to 1: how much of the seas is ice (scattered floes to closed; thicker on their shores)
     float sea_smoke = 0.0f; // 0 to 1: the fog that stands off open water in a hard frost
+    // What the weather has done to what stands in the open (world::Ground's, 0 to 1 each): rinsed
+    // by rain, spotted by its drops drying, frosted. Grime follows them (glass's wear first), one
+    // value for the whole view (gpu::ResolveExtras::grime_weather).
+    float rinsed = 0.0f;
+    float spotted = 0.0f;
+    float frost = 0.0f;
     double time = 0.0; // seconds: what falls moves with it
     float fog_floor = 0.0f;  // metres above 0 the fog and snow in the air are measured up from (Weather::ground_level)
     DVec3 billow_offset{};   // metres the wind has carried the clouds' billows (x and z; as cloud_offset, never rescaled

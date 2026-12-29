@@ -322,7 +322,17 @@ const char* to_string(BodyKind body) {
 
 GrimeValues grime_of(const Material& m) {
     GrimeValues g;
-    if (m.skin || m.eye || m.hair_cards || m.glass) return g; // (shaded by their own looks)
+    const auto given = [](const std::optional<float>& v, float automatic, float lo, float hi) {
+        return v && std::isfinite(*v) ? std::clamp(*v, lo, hi) : automatic;
+    };
+    if (m.skin || m.eye || m.hair_cards) return g; // (shaded by their own looks)
+    if (m.glass) { // (its own wear alone)
+        g.smudges = given(m.grime.smudges, k_glass_smudges, 0.0f, 1.0f);
+        g.prints = given(m.grime.prints, k_glass_prints, 0.0f, 1.0f);
+        g.dust = given(m.grime.dust, k_glass_dust, 0.0f, 1.0f);
+        g.spots = given(m.grime.spots, k_glass_spots, 0.0f, 1.0f);
+        return g;
+    }
     // Each surface's: loose things (wood, dirt) vary most from copy to copy; what is laid edge to edge
     // (brick walls, concrete slabs, plaster) hardly, or each joint shows as a step, their dirt in the blotches instead.
     // Concrete and dirt take the most blotches, foliage the fewest.
@@ -346,9 +356,6 @@ GrimeValues grime_of(const Material& m) {
     case Surface::plaster: tone = 0.02f; noise = 0.2f; size = 4.0f; ground = 0.4f; up = 0.8f; seam = 0.1f; break;
     case Surface::drywall: tone = 0.02f; noise = 0.08f; size = 3.0f; break;
     }
-    const auto given = [](const std::optional<float>& v, float automatic, float lo, float hi) {
-        return v && std::isfinite(*v) ? std::clamp(*v, lo, hi) : automatic;
-    };
     g.copy_tone = given(m.grime.copy_tone, tone, 0.0f, 1.0f);
     g.noise = given(m.grime.noise, noise, 0.0f, 1.0f);
     g.ground = given(m.grime.ground, ground, 0.0f, 1.0f);
@@ -1074,6 +1081,10 @@ void write_wind(Json& material, const Material& m) {
         if (m.grime.ground) grime["ground"] = *m.grime.ground;
         if (m.grime.ground_height) grime["ground_height"] = *m.grime.ground_height;
         if (m.grime.seam) grime["seam"] = *m.grime.seam;
+        if (m.grime.smudges) grime["smudges"] = *m.grime.smudges;
+        if (m.grime.prints) grime["prints"] = *m.grime.prints;
+        if (m.grime.dust) grime["dust"] = *m.grime.dust;
+        if (m.grime.spots) grime["spots"] = *m.grime.spots;
         material["grime"] = std::move(grime);
     }
     write_maps(material, m.maps);
@@ -4069,6 +4080,10 @@ void read_grime(Reader& r, const std::string& path, Grime& out, std::string& err
         optional("ground", out.ground, 0, 1);
         optional("seam", out.seam, 0, k_grime_seam_max);
         optional("ground_height", out.ground_height, k_grime_ground_height_min, k_grime_ground_height_max);
+        optional("smudges", out.smudges, 0, 1);
+        optional("prints", out.prints, 0, 1);
+        optional("dust", out.dust, 0, 1);
+        optional("spots", out.spots, 0, 1);
         gr.finish();
     }
 }
