@@ -5953,34 +5953,69 @@ GIANT_TEST("render: d3d12 a storm's sky through its rain is no even grey: the de
         p.resize(usize{k_w} * k_h * 4);
         return p;
     };
-    // (The spread of the green over the picture: its highest less its lowest.)
-    const auto spread = [&](const std::vector<u8>& p) {
-        int low = 255, high = 0;
-        for (usize i = 0; i < p.size(); i += 4) {
-            low = std::min<int>(low, p[i + 1]);
-            high = std::max<int>(high, p[i + 1]);
-        }
-        return high - low;
-    };
     const auto apart = [&](const std::vector<u8>& a, const std::vector<u8>& b) {
         long n = 0;
         for (usize i = 0; i < a.size() && i < b.size(); i += 4) n += std::abs(a[i + 1] - b[i + 1]) > 3 ? 1 : 0;
         return n;
     };
+    const long pixels = static_cast<long>(k_w) * k_h;
     const std::vector<u8> storm = draw();
     const std::vector<u8> again = draw();
-    // A dull day's thinner deck in the same haze, and a snowstorm's: even, as they were.
+    // The same deck and haze with no rain: the even grey the storm's sky is measured against.
+    frame.sky.rain = 0.0f;
+    const std::vector<u8> even = draw();
+    frame.sky.rain = 1.0f;
+    // Against it: darker and paler places side by side high up (the upper half, 30 degrees up and
+    // more), and the lowest rows paler than the highest.
+    long darker = 0, paler = 0;
+    double low = 0.0, high = 0.0;
+    for (u32 y = 0; y < k_h; ++y) {
+        for (u32 x = 0; x < k_w; ++x) {
+            const double ratio = (storm[(y * k_w + x) * 4 + 1] + 1.0) / (even[(y * k_w + x) * 4 + 1] + 1.0);
+            if (y < k_h / 2) {
+                darker += ratio < 0.94 ? 1 : 0;
+                paler += ratio > 1.04 ? 1 : 0;
+            }
+            if (y < 8) high += ratio / (8.0 * k_w);
+            if (y >= k_h - 8) low += ratio / (8.0 * k_w);
+        }
+    }
+    // A dull day's thinner deck in the same rain: as it was, to the pixel.
     frame.sky.cloud_density = 0.55f;
     const std::vector<u8> dull = draw();
-    frame.sky.cloud_density = 1.0f;
     frame.sky.rain = 0.0f;
-    frame.sky.snow = 1.0f;
-    const std::vector<u8> snow = draw();
-    std::printf("storm sky: green spread %d in the storm, %d under a dull deck, %d in snow; %ld pixels other drawn again\n", spread(storm),
-                spread(dull), spread(snow), apart(storm, again));
-    GIANT_CHECK(spread(storm) > spread(dull) + 12);
-    GIANT_CHECK(spread(storm) > spread(snow) + 12);
+    const std::vector<u8> dull_even = draw();
+    frame.sky.rain = 1.0f;
+    frame.sky.cloud_density = 1.0f;
+    // The patches stand in the world: no other picture a step across where the camera's place wraps
+    // (the world's origin along the wind), and another one 600 m on.
+    frame.view.position = {-0.05, 2.0, 0.0};
+    const std::vector<u8> before = draw();
+    frame.view.position = {0.05, 2.0, 0.0};
+    const std::vector<u8> after = draw();
+    frame.view.position = {600.0, 2.0, 0.0};
+    const std::vector<u8> moved = draw();
+    // And none in still air.
+    frame.sky.wind = {};
+    long calm_darker = 0;
+    {
+        const std::vector<u8> calm = draw();
+        for (u32 y = 0; y < k_h / 2; ++y)
+            for (u32 x = 0; x < k_w; ++x) calm_darker += (calm[(y * k_w + x) * 4 + 1] + 1.0) / (even[(y * k_w + x) * 4 + 1] + 1.0) < 0.94 ? 1 : 0;
+    }
+    std::printf("storm sky: %ld darker, %ld paler of %ld high pixels; low rows %.2f, high %.2f of the even sky; %ld other under a dull deck, %ld across the wrap, "
+                "%ld 600 m on, %ld drawn again, %ld darker in still air\n",
+                darker, paler, pixels / 2, low, high, apart(dull, dull_even), apart(before, after), apart(moved, after), apart(storm, again), calm_darker);
+    GIANT_CHECK(darker * 20 > pixels / 2 && paler * 20 > pixels / 2);
+    GIANT_CHECK(low > high * 1.06);
+    GIANT_CHECK(apart(dull, dull_even) == 0);
+    GIANT_CHECK(apart(before, after) * 50 < pixels);
+    GIANT_CHECK(apart(moved, after) * 20 > pixels);
     GIANT_CHECK(apart(storm, again) == 0);
+    GIANT_CHECK(calm_darker == 0);
+    GIANT_CHECK(!device->device_lost());
+    GIANT_CHECK(device->validation_errors() == 0);
+    device->destroy(target);
 }
 
 GIANT_TEST("render: d3d12 a sandstorm is no even fog: sand streams by on the wind, and a wall of dust has billows") {
