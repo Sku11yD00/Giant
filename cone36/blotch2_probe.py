@@ -34,6 +34,20 @@ try:
         t("capture_screenshot", {"max_width": 3840, "file_name": "blotch2_" + name + "_bounce2"})
         time.sleep(0.5)
         t("set_render_settings", {"debug_view": "lit"})
+    # How fast the room follows the day: 9 in the morning settled, then 3 in the afternoon at once.
+    t("set_camera", {"position": VIEWS["inside"][0], "look_at": VIEWS["inside"][1]})
+    t("set_render_settings", {"debug_view": "bounce_light"})
+    t("set_time", {"on": True, "hours": 9.0, "day": 172, "latitude": 45, "north_degrees": 0, "speed": 0})
+    time.sleep(12.0)
+    t("capture_screenshot", {"max_width": 3840, "file_name": "blotch2_day_before"})
+    time.sleep(0.5)
+    began = time.time()
+    t("set_time", {"on": True, "hours": 15.0, "day": 172, "latitude": 45, "north_degrees": 0, "speed": 0})
+    for at in (0.5, 2.0, 5.0, 12.0):
+        time.sleep(max(0.0, began + at - time.time()))
+        t("capture_screenshot", {"max_width": 3840, "file_name": "blotch2_day_%04.1f" % at})
+    time.sleep(0.5)
+    t("set_render_settings", {"debug_view": "lit"})
     gi = ed.last_frame().get("gi")
     print("blotch2: gi", gi, flush=True)
 finally:
