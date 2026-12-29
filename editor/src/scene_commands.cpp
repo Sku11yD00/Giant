@@ -263,7 +263,8 @@ Json entity_json(const Entity& e) {
                      {"width", l.width},
                      {"height", l.height},
                      {"shadows", l.shadows},
-                     {"shadow_near", l.shadow_near}};
+                     {"shadow_near", l.shadow_near},
+                     {"at_night", l.at_night}};
     }
     if (!(e.mirror == world::Mirror{})) {
         const world::Mirror& m = e.mirror; // kept while off
@@ -551,6 +552,9 @@ Json entity_properties_listed() {
                          {"description", "It casts shadows (the nearest lamps in view that cast do: 128, or about "
                                          "100 where all are points; a point or rect lamp costs six times a spot). "
                                          "Default on; off, nothing in its room shades it."}}},
+            {"at_night", {{"type", "boolean"},
+                          {"description", "Lit only while it is dark out: on at dusk (sooner under a dark sky), off at "
+                                          "dawn, by the scene's clock or its sun. Default false."}}},
             {"shadow_near", number(0.01, 10, "Metres from the light within which nothing casts (so its own "
                                              "lantern glass or shade does not darken everything). The cube or "
                                              "sphere carrying it, and any lantern up to about 1 m across "
@@ -1078,6 +1082,7 @@ std::string apply_fields(const Json& args, Entity& e, EditorState& state) {
         e.lamp.height = l.value("height", e.lamp.height);
         e.lamp.shadows = l.value("shadows", e.lamp.shadows);
         e.lamp.shadow_near = l.value("shadow_near", e.lamp.shadow_near);
+        e.lamp.at_night = l.value("at_night", e.lamp.at_night);
     }
     if (args.contains("mirror")) {
         const Json& m = args["mirror"];
@@ -3692,7 +3697,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          true,
          [&state](const Json& args, CommandContext&) {
              const EntityId id = args["id"].get<EntityId>();
-             const Entity* e = state.scene.find(id);
+             const Entity* e = state.scene.find_here(id);
              if (e == nullptr) {
                  return CommandResult::failure("no entity with id " + std::to_string(id));
              }

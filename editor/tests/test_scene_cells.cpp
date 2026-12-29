@@ -1,6 +1,7 @@
 // The scene handed to the renderer by world cell: only what changed is rebuilt.
 #include "../src/mesh_library.h"
 #include "../src/road_meshes.h"
+#include "../src/road_dress.h"
 #include "../src/road_props.h"
 #include "../src/scene_render.h"
 
@@ -9,10 +10,14 @@
 #include "giant/rhi/rhi.h"
 #include "gltf_test_files.h"
 
+#include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <limits>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -850,6 +855,96 @@ GIANT_TEST("scene cells: a placed kit with a piece in parts moves in place, each
     GIANT_CHECK(now[0].position.x == 12.0 && now[1].position.x == 12.0 && now[2].position.x == 15.0 &&
                 now[3].position.x == 20.0);
     GIANT_CHECK(now[0].mesh == loaded.mesh->parts[0].id && now[1].mesh == loaded.mesh->parts[1].id);
+}
+
+GIANT_TEST("scene cells: a lamp lit only at night comes on at dusk with the glow of what carries it, others burn on") {
+    Cells c;
+    if (c.renderer == nullptr) return;
+    constexpr int k_lamps = 40;
+    const auto lamp = [&](double x, bool at_night) {
+        world::Entity e;
+        e.transform.position = {x, 3.0, 5.0};
+        e.material.emissive = {2.0f, 1.0f, 0.5f};
+        e.lamp.on = true;
+        e.lamp.intensity = 8.0f;
+        e.lamp.at_night = at_night;
+        return c.scene.add(e);
+    };
+    for (int i = 0; i < k_lamps; ++i) lamp(1.0 + i, true);
+    lamp(50.0, false);
+    // How many lamps the frame has at a darkness, their light in all, and the glows of the two materials.
+    const auto at = [&](float darkness) {
+        c.build();
+        const std::span<const render::LocalLight> lights = lit_at_night(c.frame, darkness);
+        float light = 0.0f, least = 1e9f, most = 0.0f;
+        for (const render::LocalLight& l : lights) light += l.intensity;
+        for (const render::Instance& i : c.live()) {
+            const float glow = c.frame.materials[i.material].emissive.x;
+            least = std::min(least, glow);
+            most = std::max(most, glow);
+        }
+        return std::array<float, 4>{static_cast<float>(lights.size()), light, least, most};
+    };
+    const std::array<float, 4> day = at(-30.0f), before = at(-0.1f), dusk = at(0.3f), night = at(20.0f), again = at(-30.0f);
+    GIANT_CHECK(day[0] == 1.0f && day[1] == 8.0f && day[2] == 0.0f && day[3] == 2.0f);
+    GIANT_CHECK(night[0] == k_lamps + 1.0f && night[1] == 8.0f * (k_lamps + 1) && night[2] == 2.0f);
+    // At dusk each is part way up, its light and the glow of what carries it alike.
+    GIANT_CHECK(before == day);
+    GIANT_CHECK(dusk[0] == k_lamps + 1.0f && std::abs(dusk[1] - (8.0f + k_lamps * 4.0f)) < 0.01f);
+    GIANT_CHECK(std::abs(dusk[2] - 1.0f) < 0.001f && dusk[3] == 2.0f);
+    GIANT_CHECK(again == day);
+    // A placed kit's lamp too (a street lamp): by day its glass is dark and gives no light.
+    const std::optional<world::Kit> street = roadside_kit("roadside street lamp");
+    GIANT_CHECK(street.has_value());
+    if (!street) return;
+    c.scene.kits.push_back(*street);
+    world::Entity stands;
+    stands.shape = world::Shape::kit;
+    stands.kit = street->name;
+    stands.transform.position = {20.0, 0.0, 20.0};
+    c.scene.add(stands);
+    GIANT_CHECK(at(-30.0f)[0] == 1.0f && at(20.0f)[0] == k_lamps + 2.0f);
+    const auto glows = [&](float darkness) {
+        c.build();
+        lit_at_night(c.frame, darkness);
+        int n = 0;
+        for (const render::Instance& i : c.live()) n += i.position.x > 15.0 && i.position.z > 15.0 && !(c.frame.materials[i.material].emissive == Vec3{}) ? 1 : 0;
+        return n;
+    };
+    GIANT_CHECK(glows(-30.0f) == 0 && glows(20.0f) >= 1);
+    // By the sun and the cloud: day at noon, dark after sunset, sooner under an overcast sky.
+    GIANT_CHECK(darkness_out(60.0f, 0.0f) < -10.0f && darkness_out(-5.0f, 0.0f) > 5.0f);
+    GIANT_CHECK(darkness_out(8.0f, 0.2f) < -2.0f && darkness_out(8.0f, 1.0f) > 2.0f);
+    GIANT_CHECK(darkness_out(std::numeric_limits<float>::quiet_NaN(), 2.0f) < 0.0f);
+    // Kept in the scene's file.
+    world::Scene back;
+    GIANT_CHECK(!world::load_scene(world::save_scene(c.scene), back).has_value());
+    int kept = 0;
+    for (const world::Entity& e : back.entities()) kept += e.lamp.at_night ? 1 : 0;
+    GIANT_CHECK(kept == k_lamps);
+}
+
+GIANT_TEST("scene cells: a ground layer a trail is painted with turns to mud in rain by itself, or as it is told") {
+    Cells c;
+    if (c.renderer == nullptr) return;
+    c.scene.terrain.material.layers.resize(3);
+    const auto mud = [&](usize layer) {
+        c.build();
+        return layer < c.frame.terrain_layers.size() ? c.frame.terrain_layers[layer].mud : -1.0f;
+    };
+    GIANT_CHECK(mud(0) == 0.0f && mud(1) == 0.0f && mud(2) == 0.0f);
+    world::RecipeStep trail;
+    trail.kind = world::RecipeStepKind::path;
+    trail.surface = world::PathSurface::trail;
+    trail.layer = 2;
+    c.scene.recipe.steps = {trail};
+    GIANT_CHECK(mud(0) == 0.0f && mud(1) == 0.0f && mud(2) == 1.0f);
+    c.scene.terrain.material.layers[2].mud = 0.0f; // (a gravel path)
+    c.scene.terrain.material.layers[1].mud = 0.6f;
+    GIANT_CHECK(mud(1) == 0.6f && mud(2) == 0.0f);
+    c.scene.recipe.steps[0].enabled = false;
+    c.scene.terrain.material.layers[2].mud = -1.0f;
+    GIANT_CHECK(mud(2) == 0.0f);
 }
 
 GIANT_TEST("mesh parts: triangles with no material are a part of their own; more than thirty-two materials draw whole") {

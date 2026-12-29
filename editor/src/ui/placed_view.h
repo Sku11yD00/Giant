@@ -47,6 +47,21 @@ public:
 private:
     bool run(const PlacedCommand& command, u64 merge_group = 0);
     void run(const char* command, const ai::Json& args) { (void)run(PlacedCommand{command, args}); }
+    // Picks what the last command made or renamed: once it is there, when it waits for its ground (ground_wait.h).
+    void pick_made(ai::Json args);
+    void pick_made(const std::string& kind, const std::string& name) { pick_made(ai::Json{{"kind", kind}, {"name", name}}); }
+    bool m_waits = false; // the last command does
+    // What to pick once it is there, and what was picked when it was asked for: something else by then, it is left.
+    struct ToPick {
+        ai::Json args;
+        std::optional<PlacedPick> was;
+        u64 entity = 0;
+        usize parts = 0; // it had then: a point asked for is there once it has more
+    };
+    std::optional<ToPick> m_to_pick;
+    // The picked thing's points last frame: another number of them, and the picked one is no longer known to be the same.
+    std::optional<PlacedPick> m_parts_of;
+    usize m_parts = 0;
     void draw_handle(const PlacedFound& found);
 
     ai::CommandRegistry& m_commands;

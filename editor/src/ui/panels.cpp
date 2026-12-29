@@ -2,6 +2,7 @@
 
 #include "../mesh_library.h"
 #include "../path_draw_tool.h"
+#include "../road_edit.h"
 #include "../terrain_brush_tool.h"
 #include "../viewport_pick.h"
 #include "../mesh_collision.h"
@@ -269,7 +270,7 @@ u64 EditorPanels::layout_signature() const {
 }
 
 void EditorPanels::run(const char* command, const ai::Json& args, u64 merge_group) {
-    const ai::CommandResult result = m_commands.execute(command, args, {merge_group, true});
+    const ai::CommandResult result = m_state.ground_wait.run(m_state, m_commands, command, args, {merge_group, true});
     if (!result.ok) {
         log_warning("editor", std::string(command) + ": " + result.error);
     }
@@ -1728,6 +1729,7 @@ void EditorPanels::draw_terrain_layers() {
                            {"tiling", l.tiling},
                            {"far_tiling", l.far_tiling},
                            {"patches", l.patches},
+                           {"mud", l.mud >= 0.0f ? ai::Json(l.mud) : ai::Json(nullptr)},
                            {"min_slope", l.min_slope},
                            {"max_slope", l.max_slope},
                            {"slope_blend", l.slope_blend},
@@ -1784,6 +1786,13 @@ void EditorPanels::draw_terrain_layers() {
                 ImGui::SetTooltip("Far off the images are shown this many times larger (2 or more), turned, so their\n"
                                   "repeats do not show as a grid. 1: off (for paving, cobbles and other ground whose\n"
                                   "pieces have a size the eye knows).");
+            }
+            bool auto_mud = l.mud < 0.0f;
+            if (ImGui::Checkbox("Mud when wet: automatic", &auto_mud)) field("mud", auto_mud ? ai::Json(nullptr) : ai::Json(0.0f));
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Automatic: a layer a trail is painted with turns to mud in rain, others do not.");
+            if (!auto_mud) {
+                float mud = std::max(l.mud, 0.0f);
+                if (ImGui::SliderFloat("Mud", &mud, 0.0f, 1.0f)) field("mud", std::clamp(mud, 0.0f, 1.0f));
             }
             bool patches = l.patches;
             if (ImGui::Checkbox("Patches near by", &patches)) field("patches", patches);
@@ -1894,76 +1903,51 @@ void EditorPanels::draw_ground_recipe() {
         m_recipe_step = -1;
         m_recipe_key.clear();
     }
-    if (m_road_color_step >= 0 && (ImGui::GetFrameCount() - m_road_color_frame > 1 ||
-                                   m_road_color_step >= static_cast<int>(m_state.scene.recipe.steps.size()))) {
-        m_road_color_step = -1; // (as a number let go of unseen)
-    }
-    // A copy: an edit replaces the scene's recipe at once, mid-draw.
-    const world::GroundRecipe recipe = m_state.scene.recipe;
-    // All steps as set_ground_recipe takes them (it takes the whole list).
-    // (A path's baked stretches named by their step, not sent as text: set_ground_recipe's baked_from.)
-    const auto all = [&recipe] {
-        ai::Json list = ai::Json::parse(world::save_ground_recipe(recipe, false));
-        for (usize k = 0; k < recipe.steps.size() && k < list.size(); ++k) {
-            if (!recipe.steps[k].baked.empty()) list[k]["baked_from"] = k;
+    // (Read where it stands, hundreds of roads and their baked things: what is asked for is given once all is drawn.)
+    const world::GroundRecipe& recipe = m_state.scene.recipe;
+    std::string asked;
+    ai::Json asked_args;
+    const auto ask = [&](const char* command, ai::Json args) {
+        asked = command;
+        asked_args = std::move(args);
+    };
+    // All steps as set_ground_recipe takes them (it takes the whole list), each by its index but for `i`, which is
+    // to be changed. (A path's baked stretches are named by their step too: set_ground_recipe's baked_from.)
+    const auto all = [&recipe](usize i = ~usize{0}) {
+        ai::Json list = kept_steps_json(recipe);
+        if (i < recipe.steps.size()) {
+            world::GroundRecipe one;
+            one.steps.push_back(recipe.steps[i]);
+            list[i] = std::move(ai::Json::parse(world::save_ground_recipe(one, false))[0]);
+            if (!recipe.steps[i].baked.empty()) list[i]["baked_from"] = i;
         }
         return list;
     };
-    // In an open world the ground the steps reach may have to be loaded first: the command says
-    // so ("loading ground") and the same steps are given again, a few times a second, until taken.
-    const auto give = [this](const ai::Json& list) {
-        const ai::CommandResult result = m_commands.execute("set_ground_recipe", {{"steps", list}}, {0, true});
-        if (result.ok) {
-            m_recipe_waiting = nullptr;
-        } else if (result.error.rfind("loading ground", 0) == 0) {
-            if (m_recipe_waiting.is_null()) {
-                m_recipe_waiting_scene = m_state.scene_generation;
-                m_recipe_waiting_on = m_state.scene.recipe;
-            }
-            m_recipe_waiting = list;
-        } else {
-            m_recipe_waiting = nullptr;
-            log_warning("editor", "set_ground_recipe: " + result.error);
-        }
-    };
-    const auto set = [&give](ai::Json list) { give(list); };
-    const auto give_up = [this] {
-        m_recipe_waiting = nullptr;
-        if (m_state.world != nullptr && m_state.world->active(m_state.scene_generation)) m_state.world->bring({});
-    };
-    // Steps waiting for their ground are dropped once the scene, or its recipe, is no longer what
-    // they were made from (another scene, an undo, a command from elsewhere): given late, they
-    // would undo what came since.
-    if (!m_recipe_waiting.is_null() &&
-        (m_recipe_waiting_scene != m_state.scene_generation || !(m_recipe_waiting_on == m_state.scene.recipe))) {
-        give_up();
-    }
-    if (!m_recipe_waiting.is_null()) {
-        hint("Loading the ground the steps reach...");
+    const auto set = [&ask](ai::Json list) { ask("set_ground_recipe", {{"steps", std::move(list)}}); };
+    // (In an open world the ground the steps reach may have to be loaded first: they wait for it, ground_wait.h.)
+    const bool waiting = m_state.ground_wait.waiting();
+    if (waiting) {
+        hint("Loading the ground this reaches...");
         ImGui::SameLine();
-        if (ImGui::SmallButton("Give up")) {
-            give_up();
-        } else if (ImGui::GetFrameCount() % 20 == 0) {
-            // Given again only once the ground asked for is in (each try reads the maps again).
-            bool coming = false;
-            if (m_state.world != nullptr && m_state.world->active(m_state.scene_generation)) {
-                for (const world::CellCoord c : m_state.world->brought()) coming = coming || m_state.world->ground_coming(c);
-            }
-            if (!coming) {
-                const ai::Json again = m_recipe_waiting;
-                give(again);
-            }
-        }
+        if (ImGui::SmallButton("Give up")) m_state.ground_wait.give_up(m_state);
     }
+    ImGui::BeginDisabled(waiting); // (one change at a time)
     if (recipe.steps.empty()) {
         hint("No steps: the ground is as sculpted. Steps shape it without changing a file.");
     }
     for (usize i = 0; i < recipe.steps.size(); ++i) {
         const world::RecipeStep& s = recipe.steps[i];
         ImGui::PushID(static_cast<int>(i));
+        // (A folded one out of sight is only its room in the list: there may be hundreds.)
+        const ImVec2 room(ImGui::GetContentRegionAvail().x, ImGui::GetFrameHeight());
+        if (ImGui::GetStateStorage()->GetInt(ImGui::GetID("step")) == 0 && !ImGui::IsRectVisible(room)) {
+            ImGui::Dummy(room);
+            ImGui::PopID();
+            continue;
+        }
         bool enabled = s.enabled;
         if (ImGui::Checkbox("##on", &enabled)) {
-            ai::Json list = all();
+            ai::Json list = all(i);
             if (enabled) list[i].erase("enabled"); else list[i]["enabled"] = false;
             set(std::move(list));
         }
@@ -2013,7 +1997,7 @@ void EditorPanels::draw_ground_recipe() {
                     m_recipe_frame = ImGui::GetFrameCount();
                 }
                 if (ImGui::IsItemDeactivated() && m_recipe_step == static_cast<int>(i) && m_recipe_key == key) {
-                    ai::Json list = all();
+                    ai::Json list = all(i);
                     // ("road.tiling": a field of the step's road look, made whole if it had none.)
                     const std::string k = key;
                     const usize dot = k.find('.');
@@ -2028,7 +2012,7 @@ void EditorPanels::draw_ground_recipe() {
                 }
             };
             number("Strength", "strength", s.strength, 0.01f, 0.0f, 1.0f, "%.2f");
-            number("Falloff (m)", "falloff", s.falloff, 0.5f, 0.0f, world::k_max_recipe_falloff, "%.1f");
+            if (s.kind != world::RecipeStepKind::path) number("Falloff (m)", "falloff", s.falloff, 0.5f, 0.0f, world::k_max_recipe_falloff, "%.1f");
             switch (s.kind) {
             case world::RecipeStepKind::import:
             case world::RecipeStepKind::stamp:
@@ -2060,7 +2044,7 @@ void EditorPanels::draw_ground_recipe() {
                 }
                 if (ImGui::IsItemDeactivated() && m_recipe_step == static_cast<int>(i) && m_recipe_key == "octaves") {
                     const int to = std::clamp(static_cast<int>(m_recipe_value), 1, static_cast<int>(world::k_max_recipe_octaves));
-                    ai::Json list = all();
+                    ai::Json list = all(i);
                     list[i]["octaves"] = to;
                     m_recipe_step = -1;
                     m_recipe_key.clear();
@@ -2068,13 +2052,13 @@ void EditorPanels::draw_ground_recipe() {
                 }
                 bool ridged = s.ridged;
                 if (ImGui::Checkbox("Ridged", &ridged)) {
-                    ai::Json list = all();
+                    ai::Json list = all(i);
                     list[i]["ridged"] = ridged;
                     set(std::move(list));
                 }
                 ImGui::SameLine();
                 if (ImGui::SmallButton("Another seed")) {
-                    ai::Json list = all();
+                    ai::Json list = all(i);
                     list[i]["seed"] = (s.seed * 1664525u + 1013904223u) & world::k_max_recipe_seed;
                     set(std::move(list));
                 }
@@ -2094,90 +2078,18 @@ void EditorPanels::draw_ground_recipe() {
                 ImGui::Text("Along %u points", static_cast<unsigned>(s.path.size()));
                 number("Water depth (m)", "amount", s.amount, 0.05f, 0.1f, 50.0f, "%.2f");
                 break;
-            case world::RecipeStepKind::path: {
+            case world::RecipeStepKind::path:
+                // (Its settings are the road's own, in Details: road_cards.h.)
                 ImGui::Text("Along %u points", static_cast<unsigned>(s.path.size()));
-                number("Steepest grade", "amount", s.amount, 0.005f, 0.01f, 1.0f, "%.3f");
-                // What lies on it: plain shaped ground, a trail worn in, or a road.
-                int surface = static_cast<int>(s.surface);
-                if (ImGui::Combo("Surface", &surface, "Plain\0Trail\0Road\0")) {
-                    ai::Json list = all();
-                    list[i]["surface"] = world::path_surface_name(static_cast<world::PathSurface>(surface));
-                    if (surface == static_cast<int>(world::PathSurface::plain)) { // (a plain path takes no roadside)
-                        list[i].erase("props");
-                        list[i].erase("prop_changes");
-                    }
-                    set(std::move(list));
+                if (ImGui::SmallButton(s.surface == world::PathSurface::road ? "Edit road" : s.surface == world::PathSurface::trail ? "Edit trail" : "Edit path")) {
+                    run("select_placed", {{"kind", "road"}, {"name", path_names(recipe)[i]}});
                 }
-                if (s.surface != world::PathSurface::plain) {
-                    int layer = static_cast<int>(s.layer);
-                    if (ImGui::Combo("Ground layer", &layer, "none\0layer 1\0layer 2\0layer 3\0layer 4\0layer 5\0layer 6\0layer 7\0") &&
-                        layer != static_cast<int>(s.layer)) {
-                        ai::Json list = all();
-                        list[i]["layer"] = layer;
-                        set(std::move(list));
-                    }
-                    item_help("The terrain layer painted over it (drawn, not stored)");
-                    number("Edge (m)", "edge", s.edge, 0.05f, 0.0f, world::k_max_path_edge, "%.2f");
-                    if (s.surface == world::PathSurface::trail) {
-                        number("Worn dip (m)", "dip", s.dip, 0.01f, 0.0f, world::k_max_path_dip, "%.2f");
-                    }
-                    if (s.surface != world::PathSurface::plain) {
-                        number("Wear", "wear", s.wear, 0.01f, 0.0f, 1.0f, "%.2f");
-                        // Its roadside: a ready-made one put on (dress_road), or what its rules make.
-                        int style = 0;
-                        const std::string shown = s.props.empty() ? "Roadside: bare" : "Roadside: " + std::to_string(s.props.size()) + " rules";
-                        ImGui::TextUnformatted(shown.c_str());
-                        if (ImGui::Combo("Dress", &style, "Choose...\0Bare\0Country\0Town\0Highway\0Trail\0") && style > 0) {
-                            static constexpr const char* k_styles[] = {"", "none", "country", "town", "highway", "trail"};
-                            run("dress_road", {{"step", i}, {"style", k_styles[style]}}, 0);
-                        }
-                        item_help("Poles and wires, signs, guard rails on bends and drops, street lamps: placed along it by themselves");
-                    }
-                    if (s.surface == world::PathSurface::road) {
-                        // The road mesh's look (its maps: the set_ground_recipe command's road.maps).
-                        const Vec3 shown = m_road_color_step == static_cast<int>(i) ? m_road_color : s.road_color;
-                        float color[3] = {shown.x, shown.y, shown.z};
-                        room_for_numbers("Road colour");
-                        if (ImGui::ColorEdit3("Road colour", color, ImGuiColorEditFlags_Float)) {
-                            m_road_color = {color[0], color[1], color[2]};
-                            m_road_color_step = static_cast<int>(i);
-                        }
-                        if (m_road_color_step == static_cast<int>(i)) m_road_color_frame = ImGui::GetFrameCount();
-                        if (ImGui::IsItemDeactivatedAfterEdit() && m_road_color_step == static_cast<int>(i)) {
-                            ai::Json list = all();
-                            list[i]["road"]["color"] = {m_road_color.x, m_road_color.y, m_road_color.z};
-                            m_road_color_step = -1;
-                            set(std::move(list));
-                        }
-                        number("Road roughness", "road.roughness", s.road_roughness, 0.01f, 0.0f, 1.0f, "%.2f");
-                        number("Texture size (m)", "road.tiling", s.road_tiling, 0.05f, world::k_min_road_tiling, world::k_max_road_tiling, "%.2f");
-                        number("Soft edge", "road.soft_edge", s.road_soft_edge, 0.01f, 0.0f, 1.0f, "%.2f");
-                    }
-                }
-                // Baking: its wear and the things its along-path scatter places, frozen (bake_path).
-                if (s.baked.empty()) {
-                    ImGui::TextDisabled("Procedural all along");
-                } else {
-                    usize things = 0;
-                    for (const world::BakedStretch& b : s.baked) things += b.items.size() + b.decals.size();
-                    ImGui::Text("Baked: %u stretches to %.0f m, %u things", static_cast<unsigned>(s.baked.size()),
-                                s.baked.back().to, static_cast<unsigned>(things));
-                }
-                if (ImGui::SmallButton("Bake next 64 m")) run("bake_path", {{"step", i}, {"mode", "next"}, {"length", 64}}, 0);
-                item_help("Freeze its wear and scatter on from where the last baked stretch ends");
-                ImGui::SameLine();
-                if (ImGui::SmallButton("Bake whole")) run("bake_path", {{"step", i}, {"mode", "whole"}}, 0);
-                if (!s.baked.empty()) {
-                    ImGui::SameLine();
-                    if (ImGui::SmallButton("Unbake")) run("unbake_path", {{"step", i}}, 0);
-                    item_help("Hand every baked stretch back to the rules");
-                }
+                item_help("Picks it: its points in the view, and its look, wear, roadside and baking in Details.");
                 break;
-            }
             case world::RecipeStepKind::erode:
                 number("Rain (drops a square metre)", "amount", s.amount, 0.01f, 0.05f, 4.0f, "%.2f");
                 if (ImGui::SmallButton("Other drops")) {
-                    ai::Json list = all();
+                    ai::Json list = all(i);
                     list[i]["seed"] = (s.seed * 1664525u + 1013904223u) & world::k_max_recipe_seed;
                     set(std::move(list));
                 }
@@ -2191,13 +2103,13 @@ void EditorPanels::draw_ground_recipe() {
                 ImGui::SameLine();
                 // (Rain falls only inside an outline: an erode step keeps its own.)
                 if (s.kind != world::RecipeStepKind::erode && ImGui::SmallButton("Everywhere")) {
-                    ai::Json list = all();
+                    ai::Json list = all(i);
                     list[i].erase("outline");
                     set(std::move(list));
                 }
             } else if (ImGui::SmallButton("Only round the camera (128 m)")) {
                 const DVec3 c = m_state.camera.position;
-                ai::Json list = all();
+                ai::Json list = all(i);
                 list[i]["outline"] = {{c.x - 64.0, c.z - 64.0}, {c.x + 64.0, c.z - 64.0}, {c.x + 64.0, c.z + 64.0}, {c.x - 64.0, c.z + 64.0}};
                 if (!(s.falloff > 0.0f)) list[i]["falloff"] = 16.0;
                 set(std::move(list));
@@ -2293,7 +2205,9 @@ void EditorPanels::draw_ground_recipe() {
     if (ImGui::SmallButton("+ Stamp")) map("stamp");
     ImGui::EndDisabled();
     ImGui::EndDisabled();
+    ImGui::EndDisabled();
     ImGui::PopID();
+    if (!asked.empty()) run(asked.c_str(), asked_args, 0);
 }
 
 void EditorPanels::create_ahead(ai::Json args, const std::string& command) {
@@ -2903,6 +2817,10 @@ void EditorPanels::draw_properties() {
                     if (ImGui::SliderFloat("Bulb size", &radius, 0.0f, 10.0f, "%.2f m", ImGuiSliderFlags_Logarithmic)) {
                         set("lamp", {{"source_radius", std::clamp(radius, 0.0f, 10.0f)}});
                     }
+                }
+                bool at_night = e->lamp.at_night;
+                if (ImGui::Checkbox("Only at night", &at_night)) {
+                    set("lamp", {{"at_night", at_night}});
                 }
                 bool shadows = e->lamp.shadows;
                 if (ImGui::Checkbox("Casts shadows", &shadows)) {

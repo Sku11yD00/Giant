@@ -70,6 +70,7 @@
 #include "scatter_placer.h"
 #include "animation_state.h"
 #include "cloth_state.h"
+#include "road_bodies.h"
 #include "rope_state.h"
 #include "hair_state.h"
 #include "pose_bakes.h"
@@ -749,6 +750,8 @@ int run(const Options& options) {
     state.road_wear = &road_wear;
     editor::RoadProps road_props; // the kits rules stand along roads and trails (poles and wires, signs, guard rails)
     state.road_props = &road_props;
+    editor::RoadBodies road_bodies; // those near enough to be struck, solid and breakable
+    std::vector<editor::RoadBodies::Near> prop_near;
     bool road_props_all = false; // behind a loading screen: every chunk at once
     state.terrain_meshes = &terrain_meshes;
     state.machine_memory = platform::physical_memory();
@@ -1358,6 +1361,13 @@ int run(const Options& options) {
         input.view.orientation = shown_photo.tilted(input.view.orientation); // (photo mode's tilt: the picture's alone)
         // The sun (or at night the moon) where the clock puts it.
         const editor::ClockLight lit = editor::clock_light(state.scene.lighting, time_of_day.shown());
+        // Lamps lit only at night, by the clock's sun (or the scene's, where no clock runs) and the cloud over it.
+        const world::Clock& hour = time_of_day.shown();
+        const float sun_degrees =
+            hour.on ? static_cast<float>(std::asin(std::clamp(static_cast<double>(world::sky_bodies(hour).sun.y), -1.0, 1.0)) * 57.29577951308232)
+                     : state.scene.lighting.sun_elevation_degrees;
+        const float cover = weather.shown() ? weather.shown()->cloud_cover : 0.0f;
+        const std::span<const render::LocalLight> scene_lights = editor::lit_at_night(scene_frame, editor::darkness_out(sun_degrees, cover));
         input.lighting = editor::weather_lighting(lit.lighting, weather.shown(), lit.daylight,
             editor::snow_in_view(weather.ground().snow_cover, weather_cover, state.render_settings.wet_surfaces),
             weather.shown() ? static_cast<float>(input.view.position.y) - weather.shown()->ground_level : 0.0f,
@@ -1480,10 +1490,10 @@ int run(const Options& options) {
         fire.decals(state, 2.0f * std::tan(0.5f * degrees_to_radians(state.camera.vertical_fov_degrees)) / static_cast<float>(std::max(view_height, 1u)), wet_decals);
         physics.wet().decals(physics.world(), wet_decals);
         input.decals_over = wet_decals; // (after the scene's: wet over a stain)
-        input.lights = scene_frame.lights;
+        input.lights = scene_lights;
         input.reflectors = scene_frame.reflectors;
         if (!effects.lights().empty() || !pulses.pulsing().empty()) { // (a fire's glow: last update's, as its particles)
-            frame_lights.assign(scene_frame.lights.begin(), scene_frame.lights.end());
+            frame_lights.assign(scene_lights.begin(), scene_lights.end());
             frame_lights.insert(frame_lights.end(), effects.lights().begin(), effects.lights().end());
             input.lights = frame_lights;
         }
@@ -2120,6 +2130,7 @@ int run(const Options& options) {
                 path_draw.update(input, ui->wants_mouse(), ui->wants_keyboard(), static_cast<float>(window->point_width()),
                                  static_cast<float>(window->point_height()), state, commands);
             }
+            state.ground_wait.update(state, commands);
             if (!cutscenes.drives_camera()) viewport_camera.update(state.camera, delta);
         }
         if (!state.game_mode) panels.draw(frame_info);
@@ -2452,10 +2463,16 @@ int run(const Options& options) {
             road_wear.set_tints(road_tints, road_tints_known);
             road_scars.update(dents, state.scene.recipe, state.scene.terrain, physics.simulating(), physics.runs(),
                               state.scene.identity());
+            if (const auto knocks = physics.take_knocks(); physics.simulating()) road_scars.knock(knocks, state.scene.terrain);
             road_wear.update(state.scene.recipe, state.scene.terrain, terrain_meshes.last_changes(), dents,
                              physics.simulating(), physics.runs(), state.scene.identity(), state.camera.position);
             road_props.update(state.scene.recipe, state.scene.terrain, terrain_meshes.last_changes(), physics.simulating(),
                               state.camera.position, road_props_all ? 0.0 : editor::RoadProps::k_budget_ms);
+            // Those near the camera, and near every giant (whoever has limbs that strike), are solid.
+            prop_near.clear();
+            prop_near.push_back({state.camera.position, editor::RoadBodies::k_near_camera});
+            limbs.each_giant([&](const DVec3& at, double height) { prop_near.push_back({at, editor::RoadBodies::reach(height)}); });
+            road_bodies.update(state.scene, road_props, prop_near, physics.simulating(), physics.piece_poses());
             // Scatter under deep dents crushed (rocks and roots along a stomped road); stopping
             // (or a new run or scene) brings it back.
             if (!physics.simulating() || physics.runs() != scatter_crush_runs || state.scene.identity() != scatter_crush_scene) {

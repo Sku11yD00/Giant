@@ -85,6 +85,7 @@ static const float k_far_graze = 2.0;
 // A larger size's normal map bends the light this much (lumps metres wide have no shadows to match).
 static const float k_far_bump_1 = 0.6;
 static const float k_far_bump_2 = 0.35;
+static const uint k_layer_mud_painted = 4u; // and its mud (bits 8 to 15) lies only where it is painted
 static const uint k_layer_occlusion = 1u; // TerrainLayer::textures.w: the roughness texture's second channel is occlusion
 static const uint k_layer_patches = 2u;   // and: its images lie in patches near by
 // A larger size's occlusion keeps this much of its pattern (hollows metres wide have no stones to
@@ -791,7 +792,8 @@ void cs_terrain(uint3 id : SV_DispatchThreadID) {
     const bool seam = own == 3u && laid_ground > 0.0;
     // A road's wall is the ground beside it, not a cliff's layers: shaded as level ground, the wall
     // laid out flat from its top (else its layers, laid from above, run down it in streaks).
-    const bool wall = !seam && laid_ground > 0.0 && geo.y < 0.5;
+    // (Upright ones only: a bank down over a crater, however steep, is lit by its own slope.)
+    const bool wall = !seam && laid_ground > 0.0 && geo.y < 0.1;
     float3 seen_n = geo; // the plane the footprint is taken on
     float2 out_of_wall = float2(0.0, 0.0);
     if (seam) {
@@ -849,6 +851,7 @@ void cs_terrain(uint3 id : SV_DispatchThreadID) {
     // or as far as it is painted (the larger), its edge sharpened by its
     // texture's height.
     float w[k_max_terrain_layers];
+    float soil = 0.0; // how much of it is bare soil that rain turns to mud
     [unroll]
     for (uint i = 0; i < k_max_terrain_layers; ++i) {
         w[i] = 0.0;
@@ -887,6 +890,9 @@ void cs_terrain(uint3 id : SV_DispatchThreadID) {
             [unroll]
             for (uint j = 0; j < i; ++j) w[j] *= 1.0 - c;
             w[i] = c;
+            const float mud = float((l.textures.w >> 8) & 0xffu) / 255.0;
+            const float laid = (l.textures.w & k_layer_mud_painted) == 0u ? c : (i > 0u ? min(c, (i <= 4u ? paint_lo : paint_hi)[(i - 1u) & 3u]) : 0.0);
+            soil = soil * (1.0 - c) + mud * laid;
         }
     }
     // Triplanar weights: |n|^4, small ones dropped (flat ground: one plane).
@@ -1070,7 +1076,7 @@ void cs_terrain(uint3 id : SV_DispatchThreadID) {
     // Brightness drifting slowly over tens and hundreds of metres.
     const float2 xz = world.xz + push.camera_xz;
     const float macro = terrain_noise(xz, 128.0) * 0.6 + terrain_noise(xz, 32.0) * 0.4; // 32 m and 128 m cells
-    write_texture(push.surface)[id.xy] = float4(color * lerp(0.82, 1.18, macro), saturate(roughness));
+    write_texture(push.surface)[id.xy] = float4(color * lerp(0.82, 1.18, macro), terrain_rough_soil(saturate(roughness), soil));
     write_texture(push.normal)[id.xy] =
         float4(terrain_fold(safe_normalize(geo + bump, geo)), saturate(1.0 - shade), laid_ground > 0.0 ? -laid_ground : light);
 }

@@ -62,9 +62,24 @@ DVec3 after(const std::vector<DVec3>& points, usize p) {
 
 bool PlacedView::run(const PlacedCommand& command, u64 merge_group) {
     if (command.command.empty()) return false;
-    const ai::CommandResult result = m_commands.execute(command.command, command.args, {merge_group, true});
+    // (A road's may have to wait for its ground, and then goes by itself once that is in.)
+    const ai::CommandResult result = m_state.ground_wait.run(m_state, m_commands, command.command, command.args, {merge_group, true});
+    m_waits = result.ok && result.value.is_object() && result.value.value("waiting", false);
     if (!result.ok) log_warning("editor", command.command + ": " + result.error);
     return result.ok;
+}
+
+void PlacedView::pick_made(ai::Json args) {
+    if (m_waits) {
+        usize parts = 0;
+        if (args.contains("part")) {
+            if (const std::optional<PlacedFound> now = picked_placed(m_state); now && now->kind->parts) parts = now->kind->parts(now->index).size();
+        }
+        m_to_pick = ToPick{std::move(args), m_state.placed_pick, m_state.selected, parts};
+    } else {
+        run("select_placed", args);
+        m_parts_of.reset();
+    }
 }
 
 void PlacedView::add_new(const PlacedKind& kind, const PlacedKind::Ready* ready) {
@@ -79,7 +94,7 @@ void PlacedView::add_new(const PlacedKind& kind, const PlacedKind::Ready* ready)
     if (!make) return;
     const std::string name = make->args.value(kind.name_field, std::string());
     const std::string id = kind.kind; // (a command could add kinds)
-    if (run(*make)) run("select_placed", {{"kind", id}, {"name", name}});
+    if (run(*make)) pick_made(id, name);
 }
 
 void PlacedView::draw_add_entries() {
@@ -211,8 +226,10 @@ void PlacedView::delete_picked() {
     // A point picked: that alone, when its kind lets one go.
     if (m_state.placed_pick->part && k.remove_part) {
         const PlacedCommand one = k.remove_part(found->index, *m_state.placed_pick->part);
-        m_state.placed_pick->part.reset();
-        (void)run(one);
+        if (run(one) && m_state.placed_pick) { // (refused, it stays: not all of it at the next Delete)
+            m_state.placed_pick->part.reset();
+            m_parts_of.reset();
+        }
         return;
     }
     (void)run(PlacedThings::take_away(k, m_state.placed_pick->name));
@@ -232,7 +249,7 @@ void PlacedView::copy_picked() {
     if (!copy) return;
     const std::string kind = found->kind->kind;
     const std::string name = copy->args.value(found->kind->name_field, std::string());
-    if (run(*copy)) run("select_placed", {{"kind", kind}, {"name", name}});
+    if (run(*copy)) pick_made(kind, name);
 }
 
 const Json& PlacedView::fields_of(const PlacedFound& found) {
@@ -292,7 +309,7 @@ bool PlacedView::draw_details(Cards& cards) {
         } else if (!k.rename_field.empty()) {
             const std::string to = m_new_name, kind = k.kind;
             if (run(PlacedThings::change(k, name, k.rename_field, to))) {
-                run("select_placed", {{"kind", kind}, {"name", to}});
+                pick_made(kind, to);
             } else {
                 m_new_name = name;
             }
@@ -384,8 +401,33 @@ bool PlacedView::draw_details(Cards& cards) {
 }
 
 void PlacedView::begin_frame() {
+    if (m_to_pick && !m_state.ground_wait.waiting()) {
+        const ToPick to = std::move(*m_to_pick);
+        m_to_pick.reset();
+        const PlacedKind* kind = m_state.placed.find(to.args.value("kind", ""));
+        const std::optional<usize> index = kind != nullptr ? PlacedThings::index_of(*kind, to.args.value("name", "")) : std::nullopt;
+        // (Not when it was dropped, something else was picked meanwhile, or a handle is held.)
+        if (!m_dragging && to.was == m_state.placed_pick && to.entity == m_state.selected &&
+            index && (!to.args.contains("part") || (kind->parts && kind->parts(*index).size() > to.parts))) {
+            run("select_placed", to.args);
+            m_parts_of.reset();
+        }
+    }
     if (!m_state.placed_pick) return;
-    if (m_state.selected != 0 || !picked_placed(m_state)) m_state.placed_pick.reset();
+    const std::optional<PlacedFound> found = m_state.selected == 0 ? picked_placed(m_state) : std::nullopt;
+    if (!found) {
+        m_state.placed_pick.reset();
+        return;
+    }
+    if (!m_state.placed_pick->part || !found->kind->parts) {
+        m_parts_of.reset();
+        return;
+    }
+    const usize parts = found->kind->parts(found->index).size();
+    // (Or past the last: picked and undone within one frame.)
+    if (*m_state.placed_pick->part >= parts || (m_parts_of && *m_parts_of == *m_state.placed_pick && m_parts != parts)) m_state.placed_pick->part.reset();
+    m_parts_of = *m_state.placed_pick;
+    m_parts = parts;
 }
 
 void PlacedView::look_near(const EditorCamera& camera) {
@@ -540,7 +582,7 @@ bool PlacedView::pick_marker(double than) {
         const usize p = *m_hovered->part;
         if (p >= parts.size() || (p + 1 == parts.size() && !k.closed) || !run(k.insert_part(m_hovered->index, p, after(parts, p)))) return true;
         args["part"] = p + 1; // (the new one, to drag at once)
-        run("select_placed", args);
+        pick_made(std::move(args));
         return true;
     }
     if (m_hovered->part) args["part"] = *m_hovered->part;

@@ -144,7 +144,8 @@ inline constexpr u32 material_kind(u32 flags) {
 struct TerrainLayer {
     float color_rough[4];
     u32 textures[4]; // read descriptors: base colour, normal, roughness and metallic; then flags (1: the
-                     // third's second channel is ambient occlusion)
+                     // third's second channel is ambient occlusion; 2: patches; 4: its mud only where
+                     // it is painted; bits 8 to 15: how muddy it gets, of 255)
     float tiling;    // metres a texture repeat covers
     float min_slope; // degrees
     float max_slope;
@@ -179,6 +180,15 @@ struct MaterialGrime {
     u32 glass_wear;
     float pad;
 };
+// A road's section by material (render::Material::road_repeat and the rest): resolve.slang's
+// road_shape. All 0: not a road.
+struct MaterialRoad {
+    float repeat;  // metres a repeat of its uv (0: not a road)
+    float puddles; // how much water gathers on it, times
+    float tracks;  // 0 to 1: how packed the snow is where wheels run
+    float pad;
+};
+static_assert(sizeof(MaterialRoad) == 16);
 inline constexpr double k_grime_wrap = 4096.0; // metres: ResolveExtras::grime_place wraps at it
 static_assert(sizeof(MaterialGrime) == 32);
 
@@ -870,8 +880,15 @@ struct ResolveExtras {
     u32 glow_offset;
     u32 glow_count;
     u32 glow_on;
+    // Roads by material (MaterialRoad each, road_count of them; 0: none this frame, and none is read).
+    u32 roads;
+    u32 roads_offset;
+    u32 road_count;
+    // The far field's light from its own pass (resolve.slang's cs_far), the frame's size (far_on 0: none).
+    u32 far_light;
 };
-static_assert(sizeof(ResolveExtras) == 696);
+static_assert(sizeof(ResolveExtras) == 712);
+static_assert(offsetof(ResolveExtras, roads) == 696); // (shading_extras.slang's load; far_light its fourth)
 static_assert(offsetof(ResolveExtras, glow) == 680); // (shading_extras.slang's load)
 static_assert(offsetof(ResolveExtras, grime_ground) == 632); // (resolve.slang's k_grime_ground_at)
 static_assert(offsetof(ResolveExtras, shore_on) == 568);
@@ -1359,11 +1376,15 @@ struct AoPush {
     u32 target;
     u32 width;
     u32 height;
-    u32 pad0;
+    u32 vis; // cs_contact alone reads this and the next four
     float radius;
-    float pad1[3];
+    u32 visible;
+    u32 visible_offset;
+    u32 instances;
+    u32 instance_offset;
+    u32 pad[3];
 };
-static_assert(sizeof(AoPush) == 48);
+static_assert(sizeof(AoPush) == 64);
 
 // terrain.slang's TerrainPush.
 struct TerrainPush {

@@ -14,12 +14,13 @@
 #include "asset_index.h"
 #include "chat.h"
 #include "details_cards.h"
+#include "ground_wait.h"
+#include "placed_things.h"
 #include "editor_layout.h"
 #include "find_anything.h"
 #include "grid_snap.h"
 #include "mods.h"
 #include "panel_sections.h"
-#include "placed_things.h"
 
 #include <algorithm>
 #include <array>
@@ -494,6 +495,15 @@ struct EditorState {
     BrushSettings brush;
     ScatterBrushSettings scatter_brush;
     PathDrawSettings path_draw;
+    // What people did to ground not loaded yet (ground_wait.h): done once it is in.
+    GroundWait ground_wait;
+    // The path step put in last (put_path_step), as its undo step holds it.
+    struct PathStepPut {
+        std::weak_ptr<world::RecipeStep> step;
+        usize index = 0;
+        u64 scene = 0;
+    };
+    PathStepPut path_step_put;
     // What the Scatter graph panel shows (show_scatter_graph): view state.
     ScatterGraphView scatter_graph_view;
     // What the Timeline panel shows (show_timeline): view state.

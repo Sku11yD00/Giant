@@ -495,6 +495,21 @@ an offline cooker can use it without a device.
   doubled the software renderer's frame time (the Windows CI gates). No history; timed as
   "contact shadows"; `RenderStats::contact_shadows`; MCP
   `set_render_settings`.
+- **The far field's pass.** Past `far_field_distance` the voxel world
+  stands in for the meshes left out (`march_voxels_woods`). A compute
+  pass (`resolve.slang`'s `cs_far`, timed as "far field", after "air
+  light"; only while a far field is marched) marches it once a pixel, to
+  the surface drawn there or, with multisampling, the furthest of the
+  pixel's, lights and fogs what it meets (`far_light`), and writes that
+  light and its distance to an rgba16_float target the frame's size (66 MB
+  at 4K). Shading, the edge pass and glass show it where it stands in front
+  of their surface (`far_covers`). Inside shading it was 88 KB of 464.
+- **Shader sizes.** WARP, the software card Windows CI draws with, loses
+  its device on a shader of about 592,000 bytes of DXIL, without saying
+  why. The build stops at any over 524,288 (`cmake/embed_file.cmake`), with
+  its name and size. The way out is a pass of its own for a part that needs
+  little from the rest: the sun's shadows (`cs_sun`), bounce light
+  (`cs_bounce`), the terrain's layers, the far field (`cs_far`).
 - **Terrain layers (photoreal part 5a).** A material with
   `Material::terrain` is shaded from `FrameInput::terrain_layers` (up to
   8; `gpu::Material` grew to 64 bytes for its flags). A full-size compute
@@ -3714,7 +3729,9 @@ moved, turned off or given other numbers, and the ground follows.
   with clicks on the ground and adds the step with set_ground_recipe.
 - **Road meshes (roads piece 2).** A road step also lays a mesh along its
   spline (`editor/src/road_meshes.h`): one a road a terrain tile, made of
-  the spline pieces whose middle lies over the tile, each sample a row of
+  the spline pieces whose middle lies over the tile, each sample (and,
+  a centimetre apart, each side of where one of its sides comes onto
+  another road) a row of
   points across (about a ground sample apart, 3 to 33) on the ground the
   recipe flattened and crowned (`Terrain::height_at`, lifted 4 cm), a
   0.35 m wall down each side so the edge meets ground falling away, uvs in
@@ -3745,10 +3762,14 @@ moved, turned off or given other numbers, and the ground follows.
   depth as if slid towards the eye by that height over the eye's height
   above it, a quarter of the way at most), since past where
   its lift is a pixel the ground's far triangles would otherwise show
-  through. Where it is drawn does not move; shadows take its own depth. Contact shadows,
+  through. Where it is drawn does not move; shadows take its own depth, but
+  its bank, which runs in under the ground, looks its own up as high as it is
+  drawn (Hit::shadow_world), or it stood in the ground's. Contact shadows,
   found in the drawn depth, are left off a laid mesh's own surface (seen
   low along it, the raised depth shadowed the road with itself in a dark
-  stippled streak); the sun's shadow pages still fall on it.
+  stippled streak), and it casts none of them (the ground beside a far
+  road stood in the shadow of the raised edge); the sun's shadow pages
+  still fall on it.
   A laid mesh whose material has no base colour image (a road given no
   `road.maps`) gets tarmac's grain from resolve.slang (common.slang's
   `laid_grain`): stones set in bitumen at two sizes (a 256th and a 96th
@@ -3757,6 +3778,21 @@ moved, turned off or given other numbers, and the ground follows.
   of older and newer surface seen from far, on its colour
   and roughness, each fading to its mean as its cells near a pixel's
   width, so nothing finer than a pixel shimmers. No texture, no memory.
+  The weather lies on a road by its own section (`gpu::MaterialRoad`, a
+  row a material, uploaded only while some material is a road;
+  resolve.slang's `road_shape`, read off the mesh's uv): rain gathers in
+  its wheel tracks (a pair a lane) and a little in from its sides and
+  leaves its crown first, by its width at each vertex (`geometry::pack_laid`,
+  in the word other meshes grow by) and not where it lies on another road, and snow is packed thin and grey in the tracks. Potholes,
+  ruts and mud holes (sunk decals, on roads and trails alike) hand
+  `weather_surface` how deep they are, so they fill before level ground
+  does and are the last to dry, and snow fills them level (`GroundShape::settled`,
+  `deep`: 0.3 m of it where its cover is whole; a deeper crater is only lined). Puddles freeze to a pale sheet with no
+  rain rings. A trail's ground layer turns to mud (`TerrainLayer::mud`, automatic for a
+  layer a trail is painted with, and then only where it is painted): terrain.slang
+  gives how much of the ground is such soil (with its roughness, `terrain_rough_soil`)
+  and `weather_surface` makes it darker and slicker by the wetness there. All of it follows the weather's own wetness, snow and ice,
+  a weather zone's too; `road.puddles` and `road.snow_tracks` override it.
   A road's side frays into the ground (`road.soft_edge`, 0 to 1): the
   mesh's edge vertices, and its wall's, carry a mark in their u, a whole
   4096 texture repeats out for each of up to 7 levels (`k_road_soft_shift`;
@@ -3865,6 +3901,36 @@ moved, turned off or given other numbers, and the ground follows.
   it all back. Drawn with
   the cell's ground as its decals, as the scars are. `get_terrain`'s
   `roads.wear` counts the tiles, decals and those cleared.
+- **Changing one road (roads piece 13).** `set_path`, `change_path_point`
+  and `remove_path` (`editor/src/road_edit.h`) change one path step (`copy_path`
+  lays another like it); a look
+  alone (`recipe_steps_alike`) is put in without reading the rest of the
+  recipe, anything else runs set_ground_recipe's work. Every path has a name
+  no other has (`path_names`), and so has each prop beside it ("Road 2 / 0 /
+  14"). A prop changed by hand is kept by its slot, which counts along the
+  path: when the line or the rules change, `carry_prop_changes` gives each
+  change to the place of its rule nearest where it was, and leaves alone one
+  whose ground is not loaded. `PathPicker` and `pick_road_prop` find what is
+  under the pointer; `editor/src/ui/road_cards.h` draws the settings.
+  `editor/src/road_kinds.h` makes roads, trails and single roadside props
+  placed things (Outliner, + Add, handles, Details). What
+  moves the ground is taken when a control is let go, a look while it is
+  dragged.
+- **What a road's edit works through.** A recipe holds up to 512 steps. A
+  river's or path's footprint (`giant/world/recipe_footprint.h`) is the 64 m
+  cells along its line, not the square round it: set_ground_recipe loads,
+  counts and reworks those alone, so a road from corner to corner of a wide
+  map is taken. `RecipeFootprints` works out a step's cells only when its box
+  meets the change, and the commands above name the other steps
+  (`{same_as: k}`) instead of sending them as text.
+- **Edits waiting for their ground.** In an open world an edit that reaches
+  ground not loaded fails with "loading ground". Everything people do in the
+  panels, the viewport and the quick find goes through `GroundWait::run`
+  (`editor/src/ground_wait.h`), which keeps such an edit, with what goes with it
+  (a new road's roadside), and gives it again once the ground is in. One waits
+  at a time: another edit of the recipe meanwhile is refused (the road cards
+  are greyed), the same drag's next value takes its place, undo drops it, and
+  so does another scene.
 - **Roadside props (roads piece 10).** A trail or road step's `props`
   (`giant/world/road_prop_rules.h`, at most 16 rules) stand kits along it by
   themselves: one every so many metres, along the outside of bends too tight
@@ -3888,11 +3954,49 @@ moved, turned off or given other numbers, and the ground follows.
   big pieces. Guard rails tip with the ground under their ends and stretch to
   meet round a bend. `editor/src/road_dress.h` has ready-made kits and styles
   (`dress_road`, and every road the path pen lays); the kits are marked
-  breakable, but a prop has no body yet: it joins the destruction system once
-  that is in. Limits: a prop is known by its step, rule and slot (steps
-  reordered, it is another; it needs an id of its own before it can break);
+  breakable (the next point). Limits:
   a prop cannot be picked in the viewport; props end where the loaded ground does; a dent draws its
-  whole cell's props again; wires do not sway; street lamps burn by day too.
+  whole cell's props again; wires do not sway. Street lamps light at dusk
+  (`Lamp::at_night`, any entity's or kit piece's lamp): `lit_at_night` leaves
+  those that are off out of the frame's lights, by the clock's or the scene's
+  sun and the cloud over it, all together, and turns the glow
+  of the surface that carries one with it.
+- **Roadside props break (roads piece 14).** While simulating, the props
+  within 96 m of the camera and 32 m plus 1.5 heights of every giant
+  (`LimbState::each_giant`: whoever has limbs that strike) are put in the
+  scene as its guests (`editor/src/road_bodies.h`, `world::Scene::put_guest`).
+  Physics, marks, fire and drawing ask `Scene::find_here`, which answers for
+  guests too, so a prop breaks, scars and burns as any breakable kit;
+  `Scene::find` and `entities()` do not know them, so no command, copy or save
+  takes one for an entity. At most 1,500, the nearest by their share of the
+  circle they are in (a giant's far ones never take the place of those beside
+  the player); one goes 32 m further out than it came; one that broke stays
+  while the run lasts and over that count. They are looked for when somebody
+  went 8 m or a quarter of their circle, and no more than every eighth frame
+  for ground dented or roads streaming in, only in the cells round them.
+  A whole guest is drawn with its road's other props as before, so its coming
+  and going draws nothing again. A broken one is drawn after everything else in
+  its cell, and holes are left where it and its wires were in the cell's list:
+  shadows and voxels of the rest stay (as for felled trees). A wire to a prop
+  that lost its top is not drawn. Stopping stands them all up. A prop's id is a
+  hash of its road's name (its number among the unnamed), its rule and its
+  slot, from 2^52 + 2^51 on (whole in a JSON number, clear of the scene's own):
+  what a game's save keeps of a broken one finds it again, unless the road was
+  renamed or the rule moved since; renamed while simulating, a broken one goes
+  and a whole one of the new name stands there. Guests never join what they
+  touch into one building. Measured (development build, checks on): 0.31 ms a
+  frame for a giantess running down 8 km of dressed road; 535 props solid and
+  1,697 pieces loose by one blast, 26 ms a frame with all the physics. Limits:
+  what is thrown further than 96 m from the camera and no giant near goes
+  through props there; a road's props are not in the walkers' ground
+  (`nav_state.cpp`); a broken wire is gone, it does not hang.
+- **What lands on a road cracks it (roads piece 14).** A blow on the open
+  ground of 10,000 N s or more (`PhysicsState::take_knocks`: 1.5 t let fall
+  from 2 m) by a body, not a giant's limb (that dents: above), lays one
+  cracks decal on a road, 0.25 to 1.5 m in radius by the cube root of the
+  blow, unless a scar at least about its size is there already
+  (`RoadScars::knock`). The ground keeps its shape and nothing is thrown out;
+  a trail shows nothing. They count among the 1,024 scars and go with them.
 - **Baked stretches (roads piece 7).** `bake_path` freezes a stretch of a
   path step (`[from, to)` metres along its spline; `next` bakes on from
   where the last stretch ends, `whole` all of it; parts already baked are
@@ -4602,8 +4706,8 @@ before a blow, so a town at rest costs what it did.
   nothing shows until it breaks. Whoever goes by a placement's piece indices
   asks `Scene::kit_of(entity)`, never `find_kit(entity.kit)`; the simulation
   names the cut its bodies are made of ("wall\x1f3", `name_of_kit` gives
-  "wall"), which no list or file shows. Scatter and roadside props use the
-  first cut only. A file pre-cut by hand has the one way it was cut.
+  "wall"), which no list or file shows. Scatter uses the
+  first cut only; a roadside prop is drawn whole by the first and breaks by its own. A file pre-cut by hand has the one way it was cut.
 - A cube of glass, and a mirror (`Mirror` on; glass unless its surface says
   otherwise), is cut into shards, not blocks: from a box of its real size
   (`MeshLibrary::k_box_prefix`, "@box/<mm>x<mm>x<mm>", no file), about 24 a
@@ -14522,8 +14626,10 @@ registries carry it, so a system never edits the panels:
 
 - **Placed things** (`placed_things.h`): what has a place but is no entity
   (triggers, use points, sounds, echo and look zones, camera rigs, walking
-  links, people's places; roads, water and weather zones are still on their
-  panels, and move here with their own systems' next changes).
+  links, people's places, roads, trails and what stands beside them; water
+  and weather zones are still on their panels, and move here with their own
+  systems' next changes). What people do to them goes through
+  `EditorState::ground_wait`: a road's edit may wait for its ground.
   A `PlacedKind` says how many there are, their names and places, their
   settings (the fields of its `set` command) and the commands that make,
   change and take one away. From that come the Outliner's rows (only those

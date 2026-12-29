@@ -56,6 +56,7 @@ struct Material;
 struct MaterialWind;
 struct MaterialGrime;
 struct MaterialGlow;
+struct MaterialRoad;
 struct WaterBed;
 struct GpuOccluder;
 struct GpuCoverBody;
@@ -449,6 +450,13 @@ struct Material {
     // builds the voxels of its instances again.
     Vec3 base_color_average{1.0f, 1.0f, 1.0f};
     float coverage = 1.0f;
+    // A road's (Instance::laid, its uv's u in repeats from its middle): how the weather lies on it.
+    // Metres a repeat of its uv spans (0: not a road; its width is its mesh's: geometry::pack_laid);
+    // how much water gathers in its wheel tracks and along its sides (0 to 2); how packed the snow
+    // is where wheels run (0: as beside the road, 1).
+    float road_repeat = 0.0f;
+    float road_puddles = 1.0f;
+    float road_tracks = 1.0f;
     // Skin: an index into FrameInput::skin_looks (k_no_skin_look, or past
     // them: not skin). Light under skin spreads out before it leaves
     // (subsurface scattering) and its highlight has two lobes.
@@ -565,6 +573,8 @@ struct TerrainLayer {
     // No larger size nearer than this many metres (0: wherever the rule says): for a layer whose
     // relief stands near the camera at the layer's own tiling, so its stones keep their own picture.
     float far_from = 0.0f;
+    float mud = 0.0f;       // 0 to 1: how dark and slick it turns where the ground is soaked
+    bool mud_painted = false; // that only where the layer is painted, not where its bands lay it
     float min_slope = 0.0f; // degrees from level (0 to 90)
     float max_slope = 90.0f;
     float slope_blend = 5.0f;   // degrees
@@ -1200,6 +1210,7 @@ struct LocalLight {
     // within. The same frame to frame, unique among the frame's lights (and their shadow ids).
     u32 room_id = 0;
     float shadow_near = 0.1f;   // metres: nothing nearer the light than this casts (its own lamp's shade)
+    u32 mark = 0;               // the caller's own (not read here)
     // Its housing: an instance the light is well inside of (its mesh's box and sphere), itself no
     // larger than this (metres, its bounding sphere's radius), casts none of its shadows, whatever
     // its shape: a bulb's glass, a lantern's box. Walls round it, which it is not inside of, do.
@@ -3327,6 +3338,11 @@ private:
     bool m_bounce_ready = false;
     // The sun's shadows in a pass of their own (resolve.slang's cs_sun).
     rhi::PipelineHandle m_sun_pass;
+    rhi::PipelineHandle m_sun_view_pass; // (the shadow views')
+    // The far field's light in a pass of its own (resolve.slang's cs_far).
+    rhi::PipelineHandle m_far_pass;
+    rhi::TextureHandle m_far_light;
+    bool m_far_failed = false; // no memory for it at this size
     rhi::TextureHandle m_sun_shadow;
     // The edge pass (RenderSettings::edge_pass): resolve.slang's cs_edge_* and cs_edges, their
     // buffer (gpu::ResolveExtras::edges; made when first wanted, by the frame's size) and the
@@ -3924,6 +3940,7 @@ private:
     std::vector<gpu::MaterialWind> m_gpu_wind; // per material, the default last
     std::vector<gpu::MaterialGrime> m_gpu_grime; // per material, the default last
     std::vector<gpu::MaterialGlow> m_gpu_glow;   // per material, the default last
+    std::vector<gpu::MaterialRoad> m_gpu_roads;  // per material
     std::vector<float> m_gpu_relief_reach;     // skin relief's per material, the default last (FrameData::relief_reach)
     std::vector<u8> m_material_sways;          // per material (the default last): 1 if it sways
     struct SwayBox {

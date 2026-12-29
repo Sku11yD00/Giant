@@ -126,6 +126,11 @@ struct Extras {
     uint glow_offset;
     uint glow_count;
     uint glow_on;
+    // Roads by material (gpu::MaterialRoad, road_count of them; road_count 0: none this frame).
+    uint roads;
+    uint roads_offset;
+    uint road_count;
+    uint far_light; // resolve.slang's cs_far: rgb the far field's light, a how far (far_on 0: not made)
 };
 
 Extras load_extras(uint descriptor, uint offset) {
@@ -297,6 +302,11 @@ Extras load_extras(uint descriptor, uint offset) {
     o.glow_offset = glow.y;
     o.glow_count = glow.z;
     o.glow_on = glow.w;
+    const uint4 rd = b.Load4(at + 696);
+    o.roads = rd.x;
+    o.roads_offset = rd.y;
+    o.road_count = rd.z;
+    o.far_light = rd.w;
     return o;
 }
 

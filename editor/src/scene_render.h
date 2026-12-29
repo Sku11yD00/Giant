@@ -249,6 +249,17 @@ struct SceneFrame {
     bool eye_refused = false; // (the same, for eyes)
     bool hair_cards_refused = false; // (and for hair cards)
 
+    // Lamps lit only at night (world::Lamp::at_night): marked k_night_lamp in `lights`, and the
+    // materials of what carries them, with the glow they were given (lit_at_night).
+    static constexpr u32 k_night_lamp = 1;
+    struct NightGlow {
+        u32 material = 0;
+        Vec3 emissive{};
+    };
+    std::vector<NightGlow> night_glows;
+    std::vector<render::LocalLight> lit_lights; // (lit_at_night's, when there are any such lamps)
+    bool carries_night_lamp = false; // (while what carries one is emitted)
+
     struct MaterialKey {
         // The values, the texture refs, 1 for the ground's terrain material,
         // then two-sided, translucency, alpha cutoff and canopy; then skin:
@@ -262,8 +273,8 @@ struct SceneFrame {
         // and the limbal ring's reach and a painted iris's soft edge (k_eye_more_word);
         // then skin's transmission map's ref (k_skin_through_word); then its grime's
         // (world::Grime, k_grime_word on); then its glow and light-through maps' refs, whether it
-        // has a through_color, and that colour (k_glow_word on).
-        u32 bits[95 + k_hair_key_more_words];
+        // has a through_color, and that colour (k_glow_word on); then a road's section (k_road_word on).
+        u32 bits[98 + k_hair_key_more_words];
         bool operator==(const MaterialKey&) const = default;
     };
     struct MaterialHash {
@@ -305,6 +316,8 @@ struct SceneFrame {
         bool fallen_dirty = false;
         u32 fallen_first = 0;
         u32 fallen_decals = 0;          // its decals before the fallen trees'
+        u32 fallen_end = 0;             // past its last fallen tree's instance: broken roadside props come after
+        u32 fallen_decals_end = 0;
         // The points drawn there, in order: the fallen, then the notched (k_notched_point set).
         std::vector<u32> fallen_points;
         // Its entities by id, as last built, and those only moved since
@@ -347,6 +360,13 @@ struct SceneFrame {
     std::vector<render::MeshId> figure_rest; // scratch: a figure's meshes after its first
     std::vector<u32> figure_materials_before, figure_materials; // scratch: the materials a chunk drew with, and draws with
     std::unordered_map<world::EntityId, world::CellCoord> where; // entity -> its cell
+    // Roadside props broken (guests of the scene, drawn as entities; `where` has them too).
+    struct BrokenProp {
+        world::CellCoord cell{};
+        bool down = false;                   // its top is off, its wires with it
+        std::vector<world::CellCoord> wired; // then: the cells its wires are drawn with
+    };
+    std::unordered_map<world::EntityId, BrokenProp> props_broken;
     std::vector<world::CellCoord> order;                          // cells by z, then x (decals go so)
     // Holes in `instances` no cell has (first -> size), joined, to find
     // room in; and the same holes as sent to the renderer, as cells of
@@ -460,6 +480,14 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
 world::Transform place(const world::Transform& parent, const world::Transform& child);
 
 render::Lighting scene_lighting(const world::Lighting& lighting, std::optional<float> daylight = std::nullopt);
+
+// How dark it is out, in degrees the sun lies under where lamps come on (negative: day). They come on
+// with the sun a little over the horizon, sooner under a sky full of cloud (0 to 1).
+float darkness_out(float sun_elevation_degrees, float cloud_cover);
+// The frame's lights with the lamps lit only at night (world::Lamp::at_night) by that: left out by
+// day, coming up together at dusk, and the glow of what carries them with them. Called
+// once a frame, after scene_frame; good until the next call of either.
+std::span<const render::LocalLight> lit_at_night(SceneFrame& frame, float darkness);
 
 // Keeps the renderer's painted terrain tiles (Renderer::set_terrain_paint)
 // the terrain's, with the ground recipe's trails and roads painted over

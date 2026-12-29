@@ -353,6 +353,8 @@ std::optional<std::string> check_recipe_step(const RecipeStep& step) {
                 }
             }
             if (!(step.road_soft_edge >= 0.0f && step.road_soft_edge <= 1.0f)) return "a road's soft edge must be 0 to 1";
+            if (!(step.road_puddles >= 0.0f && step.road_puddles <= k_max_road_puddles)) return "a road's puddles must be 0 to 2";
+            if (!(step.road_snow_tracks >= 0.0f && step.road_snow_tracks <= 1.0f)) return "a road's snow tracks must be 0 to 1";
             if (!step.props.empty() || !step.prop_changes.empty()) {
                 if (step.surface == PathSurface::plain) return "only a trail or road takes roadside props";
                 if (std::string problem = road_props_problem(step.props, step.prop_changes); !problem.empty()) return problem;
@@ -494,7 +496,8 @@ bool RecipeStep::operator==(const RecipeStep& other) const {
            (kind != RecipeStepKind::path ||
             (surface == other.surface && layer == other.layer && edge == other.edge && dip == other.dip &&
              road_color == other.road_color && road_roughness == other.road_roughness && road_maps == other.road_maps &&
-             road_tiling == other.road_tiling && road_soft_edge == other.road_soft_edge && wear == other.wear && wear_pictures == other.wear_pictures &&
+             road_tiling == other.road_tiling && road_soft_edge == other.road_soft_edge &&
+             road_puddles == other.road_puddles && road_snow_tracks == other.road_snow_tracks && wear == other.wear && wear_pictures == other.wear_pictures &&
              baked == other.baked && props == other.props && prop_changes == other.prop_changes)) &&
            recipe_steps_alike(*this, other);
 }
@@ -700,7 +703,10 @@ void shape_channel(const RecipeStep& step, RecipeChannel& c) {
     std::vector<RecipeChannel::Sample>& s = c.samples;
     const usize n = s.size();
     std::vector<double> ground(n);
-    for (usize i = 0; i < n; ++i) ground[i] = s[i].ground;
+    // (Heights in whole 2^-20 m, a millionth: their running sums are then exact, so an average is of its own window
+    // alone, and ground changed at one end of a road leaves the levels at the other as they were, to the last bit.)
+    const auto whole = [](double v) { return std::floor(v * 1048576.0 + 0.5) / 1048576.0; };
+    for (usize i = 0; i < n; ++i) ground[i] = whole(s[i].ground);
     // The level along it, averaged over `half` samples either side (prefix sums).
     const auto averaged = [n](const std::vector<double>& v, usize half) {
         std::vector<double> sums(n + 1, 0.0), out(n);
@@ -820,7 +826,7 @@ void shape_channel(const RecipeStep& step, RecipeChannel& c) {
     {
         std::vector<double> bed(n), sums(n + 1, 0.0);
         for (usize i = 0; i < n; ++i) bed[i] = s[i].bed;
-        for (usize i = 0; i < n; ++i) sums[i + 1] = sums[i] + bed[i];
+        for (usize i = 0; i < n; ++i) sums[i + 1] = sums[i] + whole(bed[i]);
         for (usize k = 1; k < c.stretches.size(); ++k) {
             const RecipeChannel::Stretch &up = c.stretches[k - 1], &down = c.stretches[k];
             if (up.type == ChannelType::falls || down.type == ChannelType::falls) continue;
@@ -1268,51 +1274,71 @@ usize recipe_step_rain(const RecipeStep& step) {
     return erode_drops(step, erode_grid(step).size()) * static_cast<usize>(k_drop_steps);
 }
 
-RecipePrepared prepare_recipe(const GroundRecipe& recipe, RecipeMaps maps, std::span<const u8> only) {
-    RecipePrepared out;
-    out.channels.resize(recipe.steps.size());
-    // Each step's area, so a place reads only the steps that reach it.
+RecipeChannel recipe_channel(const GroundRecipe& recipe, RecipeMaps maps, usize i, std::span<const usize> before,
+                             std::span<const RecipeChannel* const> channels) {
+    RecipeChannel c;
+    const RecipeStep& step = recipe.steps[i];
+    if (!reads_ground(step.kind) || !step.enabled || !(step.strength > 0.0f)) return c;
     std::vector<RecipeArea> areas;
-    areas.reserve(recipe.steps.size());
-    for (const RecipeStep& s : recipe.steps) areas.push_back(recipe_step_area(s));
-    // The ground the steps before `i` leave at (x, z).
-    const auto ground_before = [&](usize i, double x, double z) {
+    areas.reserve(before.size());
+    for (const usize k : before) areas.push_back(recipe_step_area(recipe.steps[k]));
+    // The ground the steps before leave at (x, z).
+    const auto ground_before = [&](double x, double z) {
         float g = 0.0f;
-        for (usize k = 0; k < i; ++k) {
-            if (!areas[k].touches(x, z, x, z)) continue;
-            g = recipe_step_height(recipe.steps[k], k < maps.size() ? maps[k] : nullptr, x, z, g,
-                                   out.channels[k].empty() ? nullptr : &out.channels[k]);
+        for (usize b = 0; b < before.size(); ++b) {
+            if (!areas[b].touches(x, z, x, z)) continue;
+            const usize k = before[b];
+            g = recipe_step_height(recipe.steps[k], k < maps.size() ? maps[k] : nullptr, x, z, g, channels[b]);
         }
         return g;
     };
+    if (step.kind == RecipeStepKind::erode) {
+        c.change = worn_ground(step, ground_before);
+        return c;
+    }
+    const std::vector<SplinePoint> spline = spline_of(step.path);
+    if (spline.size() < 2) return c;
+    c.samples.reserve(spline.size());
+    float widest = 0.0f;
+    for (const SplinePoint& p : spline) {
+        // The ground the steps before leave here (their rivers and paths too).
+        const float g = ground_before(p.x, p.z);
+        RecipeChannel::Sample sample;
+        sample.x = p.x;
+        sample.z = p.z;
+        sample.along = p.along;
+        sample.width = p.width;
+        sample.ground = g;
+        c.samples.push_back(sample);
+        widest = std::max(widest, p.width);
+    }
+    c.reach = 0.5 * static_cast<double>(widest) + static_cast<double>(step.falloff);
+    shape_channel(step, c);
+    index_channel(c);
+    return c;
+}
+
+RecipePrepared prepare_recipe(const GroundRecipe& recipe, RecipeMaps maps, std::span<const u8> only) {
+    RecipePrepared out;
+    out.channels.resize(recipe.steps.size());
+    std::vector<RecipeArea> areas;
+    areas.reserve(recipe.steps.size());
+    for (const RecipeStep& s : recipe.steps) areas.push_back(recipe_step_area(s));
+    std::vector<usize> before;
+    std::vector<const RecipeChannel*> channels;
     for (usize i = 0; i < recipe.steps.size(); ++i) {
         const RecipeStep& step = recipe.steps[i];
-        if (!reads_ground(step.kind) || !step.enabled || !(step.strength > 0.0f)) continue;
-        if (!only.empty() && (i >= only.size() || only[i] == 0)) continue;
-        if (step.kind == RecipeStepKind::erode) {
-            out.channels[i].change = worn_ground(step, [&](double x, double z) { return ground_before(i, x, z); });
-            continue;
+        if (!reads_ground(step.kind) || (!only.empty() && (i >= only.size() || only[i] == 0))) continue;
+        // (The steps before it that share its box.)
+        before.clear();
+        channels.clear();
+        const RecipeArea reads = recipe_step_reads(step);
+        for (usize k = 0; k < i; ++k) {
+            if (!areas[k].touches(reads.x0, reads.z0, reads.x1, reads.z1)) continue;
+            before.push_back(k);
+            channels.push_back(out.channels[k].empty() ? nullptr : &out.channels[k]);
         }
-        const std::vector<SplinePoint> spline = spline_of(step.path);
-        if (spline.size() < 2) continue;
-        RecipeChannel& c = out.channels[i];
-        c.samples.reserve(spline.size());
-        float widest = 0.0f;
-        for (const SplinePoint& p : spline) {
-            // The ground the steps before leave here (their rivers and paths too).
-            const float g = ground_before(i, p.x, p.z);
-            RecipeChannel::Sample sample;
-            sample.x = p.x;
-            sample.z = p.z;
-            sample.along = p.along;
-            sample.width = p.width;
-            sample.ground = g;
-            c.samples.push_back(sample);
-            widest = std::max(widest, p.width);
-        }
-        c.reach = 0.5 * static_cast<double>(widest) + static_cast<double>(step.falloff);
-        shape_channel(step, c);
-        index_channel(c);
+        out.channels[i] = recipe_channel(recipe, maps, i, before, channels);
     }
     return out;
 }

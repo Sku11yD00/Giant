@@ -11,7 +11,7 @@
 // dented while simulating is looked at again when the run is over: a stomp
 // does not make a guard rail appear.
 //
-// Placement and drawing only: a prop has no body of its own.
+// Placement and drawing only: those something may strike are made solid by road_bodies.h.
 #pragma once
 
 #include "giant/core/math.h"
@@ -20,12 +20,14 @@
 #include "giant/world/ground_recipe.h"
 #include "giant/world/road_props.h"
 #include "giant/world/roads.h"
+#include "giant/world/scene.h"
 #include "giant/world/terrain.h"
 
 #include <memory>
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -38,6 +40,7 @@ struct RoadProp {
     u32 kit = 0;       // RoadProps::kit_name
     u32 path = 0;      // its path, a number kept while the path is (not the step's index)
     u32 rule = 0, slot = 0;
+    world::EntityId id = 0; // road_prop_id
     float along = 0.0f;
     bool left = false;
     bool changed = false; // by hand
@@ -47,6 +50,9 @@ struct RoadProp {
     float stretch = 1.0f; // its kit along x, so rails meet round a bend
 };
 
+// Where a prop's kit stands on the ground as it is (a guard tipped with it); none: no ground there.
+std::optional<world::Transform> road_prop_transform(const RoadProp& prop, const world::Terrain& terrain);
+
 // A wire from one prop to the next: the props' places, and how far from each it hangs (across
 // the road, along the prop's arm), `height` metres over the ground at the prop, sagging `sag` of
 // the span.
@@ -54,7 +60,13 @@ struct RoadPropWire {
     double ax = 0.0, az = 0.0, bx = 0.0, bz = 0.0;
     float aox = 0.0f, aoz = 0.0f, box = 0.0f, boz = 0.0f;
     float height = 8.0f, sag = 0.03f;
+    world::EntityId a = 0, b = 0; // the props it hangs from
 };
+
+// A prop's id as a guest of the scene (world::Scene::put_guest): from its road's name (road_edit.h path_names), its
+// rule and its slot, so it is the same one after a save and a load.
+world::EntityId road_prop_id(u64 road, u32 rule, u32 slot);
+u64 road_name_key(std::string_view name);
 
 struct RoadPropsStats {
     u64 props = 0, wires = 0, cells = 0;
@@ -73,6 +85,7 @@ public:
     // A cell's props and the wires starting in it (appended).
     void on(world::CellCoord cell, std::vector<const RoadProp*>& props, std::vector<const RoadPropWire*>& wires) const;
     bool any(world::CellCoord cell) const { return m_cells.count(cell) != 0; }
+    usize cells() const { return m_cells.size(); }
     // How a cell's props are drawn: 0 whole; 1 (past k_near) without the pieces too thin to see
     // there; 2 (past k_middle) only the big ones, and no wires.
     u32 level(world::CellCoord cell) const;
@@ -87,8 +100,14 @@ public:
     // Cells whose props changed since the last call.
     std::vector<world::CellCoord> take_changed();
     const RoadPropsStats& stats() const { return m_stats; }
+    // The cells wires come to the prop `id`, standing in `cell`, from (appended): a wire is drawn with the cell it starts in.
+    void wired_from(world::CellCoord cell, world::EntityId id, std::vector<world::CellCoord>& out) const;
+    // Whether any rule hangs wires from props of this kit (or did).
+    bool carries_wires(const std::string& kit) const;
     // The props of a recipe step, along it, as made so far.
     std::vector<RoadProp> of_step(u32 step) const;
+    // The recipe step a prop's path is (RoadProp::path).
+    std::optional<u32> step_of(u32 path) const;
 
     static constexpr u32 k_wire_points = 9;      // a wire's line: 8 straight pieces
     static constexpr float k_wire_width = 0.03f; // metres
@@ -119,6 +138,8 @@ private:
     struct Path {
         u32 id = 0;
         u32 step = 0;
+        u64 name = 0;       // road_name_key
+        std::string called; // the step's own name
         std::vector<world::RecipePathPoint> points;
         std::vector<world::RoadPropRule> rules;
         std::vector<world::RoadPropChange> changes;
@@ -149,6 +170,7 @@ private:
     u32 m_next_id = 1;
     std::vector<Chunk*> m_queue;
     std::vector<std::string> m_kits;
+    std::vector<u8> m_wired_kits; // by kit: carries_wires
     std::unordered_map<world::CellCoord, Cell, world::CellCoordHash> m_cells;
     std::unordered_set<world::CellCoord, world::CellCoordHash> m_present; // ground there when last looked, near chunks
     std::vector<world::CellCoord> m_changed;

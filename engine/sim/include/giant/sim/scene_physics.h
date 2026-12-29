@@ -254,6 +254,8 @@ public:
         std::optional<u32> piece; // a kit placement's piece, as its index in the kit
     };
     Owner owner_of(BodyId body, u32 part) const;
+    // Whether the body is anything's here (else the ground's, or made by someone else).
+    bool owns(BodyId body) const { return m_by_body.contains(body) || m_piece_bodies.contains(body); }
     // Whether the body is what stands of a breakable kit: it gives way to a blow hard enough.
     bool breaks(BodyId body) const;
     // Bullets' blows (N s) on breakable kit placements' standing pieces:

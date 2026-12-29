@@ -1400,16 +1400,16 @@ GIANT_TEST("render: d3d12 lights a scene on the software adapter") {
         GIANT_CHECK(differing(culled) <= pixels.size() / 200); // nothing visible lost
         // The GPU timed each pass of the newest frame (read after the wait).
         const auto timings = device->gpu_timings();
-        GIANT_CHECK(timings.size() == 15); // streaming, voxels, 2 x (culling, raster, HZB), multisampling, AO, contact shadows, shading, screen reflections, post, AA
+        GIANT_CHECK(timings.size() == 16); // streaming, voxels, 2 x (culling, raster, HZB), multisampling, AO, contact shadows, far field, shading, screen reflections, post, AA
         bool timed = true;
         for (const rhi::GpuTiming& t : timings) {
             timed = timed && t.ms >= 0.0f && t.ms <= device->gpu_frame_ms() + 1e-4f;
         }
         GIANT_CHECK(timed && device->gpu_frame_ms() > 0.0f);
-        GIANT_CHECK(timings.size() == 15 && timings[2].name == "culling" && timings[8].name == "multisampling" &&
+        GIANT_CHECK(timings.size() == 16 && timings[2].name == "culling" && timings[8].name == "multisampling" &&
                     timings[9].name == "ambient occlusion" && timings[10].name == "contact shadows" &&
-                    timings[11].name == "shading" && timings[12].name == "screen reflections" &&
-                    timings[13].name == "post");
+                    timings[11].name == "far field" && timings[12].name == "shading" && timings[13].name == "screen reflections" &&
+                    timings[14].name == "post");
     }
     // A glowing red decal stamped on the sphere's front, facing the camera
     // (its +Y turned to +Z), on the CPU and GPU paths alike.
@@ -3918,6 +3918,82 @@ GIANT_TEST("render: d3d12 a far wood, met from above, through its side or from i
         std::printf("far wood under its top in the far_woods view, from z %.0f: red %d, green %d\n", from, red, green);
         GIANT_CHECK(from > 10.0 ? red > green && green > red / 4 : green > red);
     }
+    // A post close by, before the wood (multisampled: at its edges the pixel's own surface or another of
+    // its is the far field's, whose light comes from one march a pixel): nowhere lighter or darker than
+    // the picture without multisampling is right around, so no hole and no ring along the post.
+    // (With it a bar across where the far field begins, so drawn, and in the voxels too: they do not cover it.)
+    std::vector<Instance> post(2);
+    post[1].mesh = renderer->builtin(BuiltinMesh::cube);
+    post[1].position = DVec3{32.6, 6.2, 7.7};
+    post[1].rotation = quat_from_axis_angle({0.0f, 0.0f, 1.0f}, 0.4f);
+    post[1].scale = {1.0f, 0.3f, 0.1f};
+    post[0].mesh = renderer->builtin(BuiltinMesh::cube);
+    post[0].position = DVec3{32.05, 6.4, 14.0};
+    post[0].rotation = quat_from_axis_angle({0.0f, 0.0f, 1.0f}, 0.3f);
+    post[0].scale = {0.2f, 0.9f, 0.2f};
+    std::vector<Material> materials(1);
+    materials[0].base_color = {0.7f, 0.1f, 0.1f};
+    frame.instances = post;
+    frame.materials = materials;
+    draw(2);
+    for (int i = 0; i < 40 && renderer->last_stats().voxel_pending > 0; ++i) draw(2);
+    const auto single = draw(4);
+    GIANT_CHECK(renderer->last_stats().far_culled == 0);
+    frame.settings.multisampling = true;
+    for (const bool edges : {true, false}) { // (the others shaded in the edge pass, then in shading itself)
+        frame.settings.edge_pass = edges;
+        const auto smooth = draw(4);
+        GIANT_CHECK(single.size() == size && smooth.size() == size);
+        int mixed = 0, worst = 0;
+        for (u32 y = 1; y + 1 < k_h && smooth.size() == size && single.size() == size; ++y) {
+            for (u32 x = 1; x + 1 < k_w; ++x) {
+                for (usize c = 0; c < 3; ++c) {
+                    int least = 255, most = 0;
+                    for (u32 k = 0; k < 9; ++k) {
+                        const int v = single[(usize{y + k / 3 - 1} * k_w + x + k % 3 - 1) * 4 + c];
+                        least = std::min(least, v);
+                        most = std::max(most, v);
+                    }
+                    const usize at = (usize{y} * k_w + x) * 4 + c;
+                    worst = std::max({worst, least - int{smooth[at]}, int{smooth[at]} - most});
+                    if (c == 0 && std::abs(int{smooth[at]} - int{single[at]}) > 12) ++mixed;
+                }
+            }
+        }
+        std::printf("far wood behind a post, edge pass %s: %d mixed pixels, at most %d outside what is around them\n",
+                    edges ? "on" : "off", mixed, worst);
+        GIANT_CHECK(renderer->last_stats().edge_pass == edges);
+        GIANT_CHECK(renderer->last_stats().far_field && mixed > 10 && worst <= 16); // (8 as measured; a hole, the background, some 100)
+    }
+    // A pane of glass on a wall that is left to the voxels: the wall's voxels, half a metre and more,
+    // reach out over the pane, but do not hide it.
+    std::vector<Instance> house(2);
+    house[0].mesh = renderer->builtin(BuiltinMesh::cube);
+    house[0].position = DVec3{32.0, 6.2, 4.0};
+    house[0].scale = {1.2f, 1.2f, 1.2f};
+    house[1] = house[0];
+    house[1].position = DVec3{32.0, 6.2, 4.65};
+    house[1].scale = {0.8f, 0.8f, 0.02f};
+    house[1].material = 1;
+    materials.push_back({});
+    materials[1].base_color = {0.05f, 0.05f, 0.9f};
+    materials[1].glass = true;
+    frame.materials = materials;
+    const auto at_the_wall = [&](usize things) {
+        frame.instances = std::span<const Instance>{house.data(), things};
+        draw(4);
+        for (int i = 0; i < 40 && renderer->last_stats().voxel_pending > 0; ++i) draw(2);
+        const auto image = draw(4);
+        GIANT_CHECK(renderer->last_stats().far_culled == 1);
+        long red = 0;
+        for (u32 y = 28; y < 40 && image.size() == size; ++y) {
+            for (u32 x = 42; x < 54; ++x) red += image[(usize{y} * k_w + x) * 4];
+        }
+        return red;
+    };
+    const long bare = at_the_wall(1), paned = at_the_wall(2);
+    std::printf("far wood: a wall left to the voxels, red %ld, behind blue glass %ld\n", bare, paned);
+    GIANT_CHECK(bare > 1000 && paned * 10 < bare * 8); // (0.68 as measured; 1 with the pane lost)
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);
     device->destroy(target);
@@ -5353,6 +5429,333 @@ GIANT_TEST("render: d3d12 after rain the flat ground holds mirror puddles that g
     GIANT_CHECK(damp_level > 30);
     GIANT_CHECK(differ > 50); // (the pools are there)
     GIANT_CHECK(holes == 0);
+    GIANT_CHECK(!device->device_lost());
+    GIANT_CHECK(device->validation_errors() == 0);
+    device->destroy(target);
+}
+
+GIANT_TEST("render: d3d12 on a road rain gathers in its tracks, sides and holes, freezes there, and snow is packed where wheels run") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) return; // not on Windows
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    constexpr u32 k_w = 192, k_h = 128;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    // A road 8 m wide along z (two lanes: wheels 1.2 m and 2.8 m from its middle), a repeat of its
+    // texture 4 m, seen from 7.5 m straight above: a pixel is 5.5 cm.
+    constexpr float k_side = 4.0f;
+    constexpr double k_height = 7.5;
+    geometry::TriangleMesh slab;
+    for (const float z : {-40.0f, 40.0f}) {
+        for (const float x : {-k_side, k_side}) {
+            geometry::Vertex v;
+            v.position = {x, 0.0f, z};
+            v.normal = {0.0f, 1.0f, 0.0f};
+            v.uv = {x * 0.25f, z * 0.25f};
+            slab.vertices.push_back(v);
+        }
+    }
+    slab.indices = {0, 2, 1, 1, 2, 3};
+    geometry::ClusterMesh road = geometry::build_clusters(slab);
+    road.grow.assign(road.vertices.size(), geometry::pack_laid(k_side, false));
+    const MeshId mesh = renderer->add_mesh(road);
+    GIANT_CHECK(mesh != k_no_mesh);
+    std::vector<Instance> instances(1);
+    instances[0].mesh = mesh;
+    instances[0].laid = true;
+    instances[0].always_mesh = true;
+    std::vector<Material> materials(1);
+    materials[0].base_color = {0.12f, 0.12f, 0.12f};
+    materials[0].roughness = 0.85f;
+    materials[0].road_repeat = 4.0f;
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.gi = false;
+    frame.settings.voxel_world = false;
+    frame.settings.shadows = false;
+    frame.settings.antialiasing = false;
+    frame.settings.physical_sky = false;
+    frame.settings.tone_mapper = ToneMapper::linear;
+    frame.view.position = {0.0, k_height, 0.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -1.5707963f);
+    frame.view.vertical_fov_degrees = 50.0f;
+    frame.instances = instances;
+    frame.materials = materials;
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{0.0f, 0.5f, 0.8f});
+    frame.lighting.sun_light = {1.0f, 1.0f, 1.0f};
+    frame.lighting.sky_light = {0.3f, 0.3f, 0.3f};
+    frame.lighting.ground_light = {0.1f, 0.1f, 0.1f};
+    frame.sky.on = true;
+    const auto draw = [&](float wet, float snow, float ice, float puddles, float tracks) {
+        frame.sky.wetness = wet;
+        frame.sky.snow_cover = snow;
+        frame.sky.ice = ice;
+        materials[0].road_puddles = puddles;
+        materials[0].road_tracks = tracks;
+        for (int i = 0; i < 4; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        auto pixels = device->read_texture(target);
+        GIANT_CHECK(pixels.size() == usize{k_w} * k_h * 4);
+        pixels.resize(usize{k_w} * k_h * 4);
+        return pixels;
+    };
+    const auto level = [&](const std::vector<u8>& p, u32 x, u32 y) {
+        const usize i = (usize{y} * k_w + x) * 4;
+        return int{p[i]} + int{p[i + 1]} + int{p[i + 2]};
+    };
+    // Metres from the road's middle at a column, and the mean over the columns `from` to `to` of it.
+    const double metre = 2.0 * k_height * std::tan(degrees_to_radians(25.0f)) / k_h;
+    const auto over = [&](double from, double to, const auto& value) {
+        double sum = 0.0;
+        int n = 0;
+        for (u32 x = 0; x < k_w; ++x) {
+            const double off = std::abs((static_cast<double>(x) + 0.5 - 0.5 * k_w) * metre);
+            if (off < from || off > to) continue;
+            for (u32 y = 0; y < k_h; ++y) {
+                sum += value(x, y);
+                ++n;
+            }
+        }
+        return n > 0 ? sum / n : 0.0;
+    };
+    // Snow. Deep, the four tracks are only pressed: a little darker than between them, nearly white.
+    // Light, they are worn to the road, in streaks along it (not blots). With no tracks, even.
+    const auto shade_of = [&](const std::vector<u8>& p) { return [&p, &level](u32 x, u32 y) { return level(p, x, y); }; };
+    const auto in_tracks_of = [&](const std::vector<u8>& p) {
+        return 0.5 * (over(1.1, 1.3, shade_of(p)) + over(2.7, 2.9, shade_of(p)));
+    };
+    const auto between_of = [&](const std::vector<u8>& p) {
+        return 0.5 * (over(0.0, 0.3, shade_of(p)) + over(1.9, 2.1, shade_of(p)));
+    };
+    const auto deep = draw(0.0f, 0.9f, 0.0f, 1.0f, 1.0f);
+    const auto untouched = draw(0.0f, 0.9f, 0.0f, 1.0f, 0.0f);
+    const auto light = draw(0.0f, 0.35f, 0.0f, 1.0f, 1.0f);
+    std::printf("road snow: deep: tracks %.0f, between %.0f, no tracks there %.0f; light: tracks %.0f, between %.0f\n",
+                in_tracks_of(deep), between_of(deep), in_tracks_of(untouched), in_tracks_of(light), between_of(light));
+    GIANT_CHECK(in_tracks_of(deep) < between_of(deep) * 0.97 && in_tracks_of(deep) > between_of(deep) * 0.7);
+    GIANT_CHECK(std::abs(in_tracks_of(untouched) - between_of(deep)) < between_of(deep) * 0.08);
+    GIANT_CHECK(in_tracks_of(light) < between_of(light) * 0.85);
+    // (How much a track changes a third of a metre further along it, beside what sets it off from the snow.)
+    const double broken = over(1.1, 1.3, [&](u32 x, u32 y) { return std::abs(level(light, x, y) - level(light, x, y + 6 < k_h ? y + 6 : y - 6)); });
+    std::printf("road snow: a track changes by %.1f along it\n", broken);
+    GIANT_CHECK(broken < 0.1 * (between_of(light) - in_tracks_of(light))); // (round blots: about 0.2)
+    // Seen low along a road of many rows of points, an edge pixel's other triangles lie on the road where
+    // the pixel does: its tracks look the same with multisampling as without (pale ticks crossed them).
+    {
+        geometry::TriangleMesh rows;
+        for (int r = 0; r <= 40; ++r) {
+            for (int c = 0; c <= 4; ++c) {
+                geometry::Vertex v;
+                v.position = {(static_cast<float>(c) - 2.0f) * 2.0f, 0.0f, (static_cast<float>(r) - 20.0f) * 2.0f};
+                v.normal = {0.0f, 1.0f, 0.0f};
+                v.uv = {v.position.x * 0.25f, v.position.z * 0.25f};
+                rows.vertices.push_back(v);
+            }
+        }
+        for (u32 r = 0; r < 40; ++r) {
+            for (u32 c = 0; c < 4; ++c) {
+                const u32 k = r * 5 + c;
+                rows.indices.insert(rows.indices.end(), {k, k + 5, k + 1, k + 1, k + 5, k + 6});
+            }
+        }
+        geometry::ClusterMesh in_rows = geometry::build_clusters(rows);
+        in_rows.grow.assign(in_rows.vertices.size(), geometry::pack_laid(k_side, false));
+        const View above = frame.view;
+        instances[0].mesh = renderer->add_mesh(in_rows);
+        GIANT_CHECK(instances[0].mesh != k_no_mesh);
+        frame.view.position = {0.0, 1.7, 36.0};
+        frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -0.12f);
+        frame.view.vertical_fov_degrees = 20.0f;
+        for (const float snow : {0.35f, 0.9f}) {
+            frame.settings.multisampling = false;
+            const auto plain = draw(0.0f, snow, 0.0f, 0.0f, 1.0f);
+            frame.settings.multisampling = true;
+            const auto sampled = draw(0.0f, snow, 0.0f, 0.0f, 1.0f);
+            // (Paler than the brightest beside it without: a tick, not a softened side of a track.)
+            int ticks = 0;
+            for (u32 y = k_h / 5; y + 1 < k_h; ++y) { // (from some 100 m off, metres of road a pixel, to right below)
+                for (u32 x = 1; x + 1 < k_w; ++x) {
+                    int brightest = 0;
+                    for (u32 q = y - 1; q <= y + 1; ++q) {
+                        for (u32 w = x - 1; w <= x + 1; ++w) brightest = std::max(brightest, level(plain, w, q));
+                    }
+                    ticks += level(sampled, x, y) > brightest + 12 ? 1 : 0;
+                }
+            }
+            std::printf("road rows: snow %.2f: %d pale ticks with multisampling\n", static_cast<double>(snow), ticks);
+            GIANT_CHECK(ticks < (snow < 0.5f ? 16 : 5)); // (9 and 0; 23 and 9 with the texture coordinates of a pixel off its triangle)
+        }
+        frame.view = above;
+        instances[0].mesh = mesh;
+    }
+    // A tyre's print close up, the sun along the road: the same road with its texture run the other way along
+    // it, and the sun from the other end, is the mirrored picture (its cuts were lit from the wrong end on
+    // a mesh whose +v lies on +u's other side, as a road's own does).
+    {
+        const View above = frame.view;
+        const Vec3 sun = frame.lighting.sun_direction;
+        geometry::TriangleMesh turned = slab;
+        for (geometry::Vertex& v : turned.vertices) v.uv.v = -v.uv.v;
+        geometry::generate_tangents(turned);
+        geometry::ClusterMesh turned_road = geometry::build_clusters(turned);
+        turned_road.grow.assign(turned_road.vertices.size(), geometry::pack_laid(k_side, false));
+        const MeshId turned_mesh = renderer->add_mesh(turned_road);
+        GIANT_CHECK(turned_mesh != k_no_mesh);
+        frame.view.position = {1.2, 0.7, 0.0};
+        const auto print = draw(0.0f, 1.0f, 0.0f, 0.0f, 1.0f);
+        instances[0].mesh = turned_mesh;
+        const auto wrong_end = draw(0.0f, 1.0f, 0.0f, 0.0f, 1.0f);
+        frame.lighting.sun_direction = {sun.x, sun.y, -sun.z};
+        const auto mirrored = draw(0.0f, 1.0f, 0.0f, 0.0f, 1.0f);
+        const auto apart = [&](const std::vector<u8>& other) {
+            long sum = 0;
+            for (u32 y = 0; y < k_h; ++y) {
+                for (u32 x = 0; x < k_w; ++x) sum += std::abs(level(print, x, y) - level(other, x, k_h - 1 - y));
+            }
+            return static_cast<double>(sum) / (k_w * k_h);
+        };
+        const double same = apart(mirrored), lit_wrong = apart(wrong_end);
+        std::printf("tyre print: %.2f from its mirrored picture, %.2f lit from the other end\n", same, lit_wrong);
+        GIANT_CHECK(lit_wrong > 1.0 && same * 4.0 < lit_wrong);
+        frame.view = above;
+        frame.lighting.sun_direction = sun;
+        instances[0].mesh = mesh;
+    }
+    // Rain, just before level ground has any puddle (the same road with no section to gather it): water
+    // stands along its sides and in its tracks, none on its crown.
+    const auto gathered = draw(0.34f, 0.0f, 0.0f, 2.0f, 1.0f);
+    const auto level_road = draw(0.34f, 0.0f, 0.0f, 0.0f, 1.0f);
+    const auto more = [&](u32 x, u32 y) { return std::abs(level(gathered, x, y) - level(level_road, x, y)) > 4 ? 1.0 : 0.0; };
+    const double sides = over(3.4, 3.8, more), in_tracks = 0.5 * (over(1.1, 1.3, more) + over(2.7, 2.9, more)), crown = over(0.0, 0.4, more);
+    std::printf("road rain: share changed by its section: sides %.3f, tracks %.3f, crown %.3f\n", sides, in_tracks, crown);
+    // (By the shader's own numbers: about 0.48, 0.25 and 0.)
+    GIANT_CHECK(sides > 0.2 && in_tracks > 0.08 && crown < 0.02);
+    // A hole holds water while the road round it has none (a little wet), seen as it freezes: pale
+    // ice in the hole, and nothing changed on the road.
+    std::vector<Decal> decals(1);
+    decals[0].position = {0.0, 0.0, 0.0};
+    decals[0].size = {2.0f, 1.0f, 2.0f};
+    decals[0].shape = DecalShape::disc;
+    decals[0].base_color = {0.05f, 0.05f, 0.05f};
+    decals[0].softness = 0.3f;
+    decals[0].depth = 0.12f;
+    frame.decals = decals;
+    const auto pool = draw(0.25f, 0.0f, 0.0f, 0.0f, 1.0f);
+    const auto frozen = draw(0.25f, 0.0f, 1.0f, 0.0f, 1.0f);
+    int iced = 0, elsewhere = 0;
+    for (u32 y = 0; y < k_h; ++y) {
+        for (u32 x = 0; x < k_w; ++x) {
+            const double dx = (x + 0.5 - 0.5 * k_w) * metre, dy = (y + 0.5 - 0.5 * k_h) * metre;
+            const double r = std::sqrt(dx * dx + dy * dy);
+            const bool paler = level(frozen, x, y) > level(pool, x, y) + 20;
+            iced += r < 0.6 && paler ? 1 : 0;
+            elsewhere += r > 1.3 && std::abs(level(frozen, x, y) - level(pool, x, y)) > 4 ? 1 : 0;
+        }
+    }
+    const int hole_pixels = static_cast<int>(3.14159 * 0.36 / (metre * metre));
+    std::printf("road hole: iced %d of %d, on the road %d\n", iced, hole_pixels, elsewhere);
+    GIANT_CHECK(iced > hole_pixels / 2);
+    GIANT_CHECK(elsewhere < 20);
+    // From so high that a pixel is a metre across, a broad deep hole in dry ground holds none (a dusting of
+    // snow keeps the weather on): nothing there to freeze. Damp, it does.
+    {
+        const View near_view = frame.view;
+        frame.view.position.y = 137.0;
+        decals[0].size = {7.0f, 1.0f, 7.0f};
+        decals[0].depth = 0.15f;
+        const auto freezes = [&](float wet) {
+            const auto thawed = draw(wet, 0.001f, 0.0f, 0.0f, 0.0f);
+            const auto iced_over = draw(wet, 0.001f, 1.0f, 0.0f, 0.0f);
+            int most = 0;
+            for (u32 y = 0; y < k_h; ++y) {
+                for (u32 x = 0; x < k_w; ++x) most = std::max(most, std::abs(level(iced_over, x, y) - level(thawed, x, y)));
+            }
+            return most;
+        };
+        const int dry_hole = freezes(0.0f), damp_hole = freezes(0.3f);
+        std::printf("road hole from high up: ice changes it by %d when dry, %d when damp\n", dry_hole, damp_hole);
+        GIANT_CHECK(dry_hole <= 3 && damp_hole > 15);
+        decals[0].size = {2.0f, 1.0f, 2.0f};
+        frame.view = near_view;
+    }
+    // A hole with steep walls, seen shallowly towards the sun, where only its far wall shows, in its own
+    // shade: dark on the bare road, and buried in deep snow (it stayed a black speck there).
+    const View above = frame.view;
+    decals[0].depth = 0.18f;
+    decals[0].softness = 0.15f;
+    frame.view.position = {0.0, 1.5, -7.0};
+    frame.view.orientation = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, 3.1415927f) * quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -0.21f);
+    frame.view.vertical_fov_degrees = 25.0f;
+    long shade = 0; // how much darker the hole made the picture, all told
+    const auto darker = [&](float wet, float snow) {
+        frame.decals = decals;
+        const auto holed = draw(wet, snow, 0.0f, 0.0f, 0.0f);
+        frame.decals = {};
+        const auto whole = draw(wet, snow, 0.0f, 0.0f, 0.0f);
+        int n = 0;
+        shade = 0;
+        for (u32 y = 0; y < k_h; ++y) {
+            for (u32 x = 0; x < k_w; ++x) {
+                n += level(holed, x, y) * 10 < level(whole, x, y) * 7 ? 1 : 0;
+                shade += std::max(level(whole, x, y) - level(holed, x, y), 0);
+            }
+        }
+        return n;
+    };
+    // (The same where the snow fell on soaked ground, the hole full of water.)
+    const int bare_dark = darker(0.0f, 0.0f), buried_dark = darker(0.0f, 1.0f), soaked_dark = darker(1.0f, 1.0f);
+    frame.view = above;
+    // A crater 2 m deep the snow only lines: its walls still shade its floor.
+    decals[0].depth = 2.0f;
+    const int crater_dark = darker(0.0f, 1.0f);
+    std::printf("road hole seen shallowly: dark on the bare road %d pixels, under deep snow %d, on soaked ground %d; a crater from above %d, %ld darker\n",
+                bare_dark, buried_dark, soaked_dark, crater_dark, shade);
+    GIANT_CHECK(bare_dark > 100);
+    GIANT_CHECK(buried_dark < 5 && soaked_dark < 5);
+    GIANT_CHECK(crater_dark > 100 && shade > 145'000); // (164,564; 126,354 with its floor in the sun, as if filled)
+    // A ground layer that turns to mud (seen in place of the road, level ground under 0.35 wet: no
+    // puddles): darker than the same ground only wetted, not when dry or frozen, nor where a layer
+    // muddy only where it is painted is not.
+    frame.decals = {};
+    materials.assign(1, Material{});
+    materials[0].terrain = true;
+    frame.materials = materials;
+    instances[0] = Instance{};
+    instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
+    instances[0].scale = {200.0f, 1.0f, 200.0f};
+    std::vector<TerrainLayer> layers(1);
+    layers[0].base_color = {0.4f, 0.4f, 0.4f};
+    layers[0].roughness = 0.9f;
+    frame.terrain_layers = layers;
+    const auto ground = [&](float wet, float ice, float mud, bool painted) {
+        layers[0].mud = mud;
+        layers[0].mud_painted = painted;
+        return over(0.0, 4.0, shade_of(draw(wet, 0.0f, ice, 1.0f, 1.0f)));
+    };
+    const double wetted = ground(0.34f, 0.0f, 0.0f, false), muddy = ground(0.34f, 0.0f, 1.0f, false);
+    const double unpainted = ground(0.34f, 0.0f, 1.0f, true), firm = ground(0.34f, 1.0f, 1.0f, false);
+    const double dry = ground(0.0f, 0.0f, 0.0f, false), dry_soil = ground(0.0f, 0.0f, 1.0f, false);
+    std::printf("mud: wetted %.0f, muddy %.0f, unpainted %.0f, frozen %.0f, dry %.0f and %.0f\n", wetted, muddy, unpainted, firm, dry, dry_soil);
+    GIANT_CHECK(muddy < wetted * 0.95);
+    GIANT_CHECK(std::abs(unpainted - wetted) < 2.0 && std::abs(firm - wetted) < 2.0 && std::abs(dry_soil - dry) < 2.0);
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);
     device->destroy(target);
@@ -9653,8 +10056,136 @@ GIANT_TEST("render: d3d12 a laid instance a few centimetres under the ground's t
         std::printf("laid: red pixels of %zu: laid %zu, not %zu, deep %zu\n", half, red_laid, red_plain, red_deep);
         GIANT_CHECK(red_laid == half && red_plain == 0 && red_deep == 0);
     }
+    // A road's bank (its u marked as a soft edge's: laid_uv) as it goes in under the ground, with the sun's
+    // shadows on: as bright as with none, not in the shadow of the ground it shows over, however soft
+    // the road's edge is set.
+    for (const float soft : {7.0f, 2.0f}) {
+        geometry::TriangleMesh bank;
+        for (const float z : {-200.0f, 200.0f}) {
+            for (const float x : {-200.0f, 200.0f}) {
+                geometry::Vertex v;
+                v.position = {x, 0.0f, z};
+                v.normal = {0.0f, 1.0f, 0.0f};
+                v.uv = {4096.0f * soft + x * 0.25f, z * 0.25f};
+                bank.vertices.push_back(v);
+            }
+        }
+        bank.indices = {0, 2, 1, 1, 2, 3};
+        instances[1].mesh = renderer->add_mesh(geometry::build_clusters(bank));
+        GIANT_CHECK(instances[1].mesh != k_no_mesh);
+        instances[1].scale = {1.0f, 1.0f, 1.0f};
+        // (15 cm under: drawn over the ground from some way off, and well in its shadow.)
+        instances[1].position = {0.0, -0.15, 0.0};
+        frame.settings.shadows = false;
+        const auto lit = draw();
+        frame.settings.shadows = true;
+        for (int i = 0; i < 12; ++i) draw(); // (the shadows' pages are asked for, read back and drawn)
+        const auto shadowed = draw();
+        GIANT_CHECK(renderer->last_stats().shadows && renderer->last_stats().shadow_waiting == 0);
+        GIANT_CHECK(lit.size() == size && shadowed.size() == size);
+        if (lit.size() != size || shadowed.size() != size) continue;
+        long with = 0, without = 0;
+        int seen = 0;
+        for (usize i = size / 2; i < size; i += 4) {
+            if (int{lit[i]} <= int{lit[i + 1]} * 3 / 2 + 10) continue; // (the ground over it)
+            ++seen;
+            without += lit[i];
+            with += shadowed[i];
+        }
+        std::printf("laid: a bank under the ground's edge, softness %.0f of 7: %d pixels of it, red %ld lit, %ld with shadows on\n",
+                    static_cast<double>(soft), seen, without, with);
+        GIANT_CHECK(seen > 100 && with * 1000 > without * 997); // (the same; 1 in 100 less in the ground's shadow)
+    }
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);
+    device->destroy(target);
+}
+
+GIANT_TEST("render: d3d12 a low sun's shadow runs straight on from the ground onto a laid road") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) return; // not on Windows
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    constexpr u32 k_w = 128, k_h = 96;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    // A road 1 cm over the ground, from 8 m ahead on, and a wall a metre high along both, to the right,
+    // the sun low beyond it: its shadow's edge runs away from the camera, over the ground and the road.
+    std::vector<Instance> instances(3);
+    instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
+    instances[0].scale = {80.0f, 1.0f, 80.0f};
+    instances[1] = instances[0];
+    instances[1].position = {0.0, 0.01, -28.0};
+    instances[1].scale = {40.0f, 1.0f, 40.0f};
+    instances[2].mesh = renderer->builtin(BuiltinMesh::cube);
+    instances[2].position = {5.0, 0.5, -15.0};
+    instances[2].scale = {0.3f, 1.0f, 40.0f};
+    std::vector<Material> materials(1);
+    materials[0].base_color = {0.5f, 0.5f, 0.5f};
+    materials[0].roughness = 0.9f;
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.gi = false;
+    frame.settings.voxel_world = false;
+    frame.settings.physical_sky = false;
+    frame.settings.reflections = false;
+    frame.settings.screen_space_reflections = false;
+    frame.settings.ambient_occlusion = false;
+    frame.settings.contact_shadows = false;
+    frame.settings.antialiasing = false;
+    frame.view.position = {0.0, 2.0, 0.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, degrees_to_radians(-10.0f));
+    frame.instances = instances;
+    frame.materials = materials;
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{1.0f, 0.27f, 0.0f}); // some 15 degrees up
+    frame.lighting.sun_light = {3.0f, 3.0f, 3.0f};
+    frame.lighting.sky_light = {0.1f, 0.1f, 0.1f};
+    frame.lighting.ground_light = {0.1f, 0.1f, 0.1f};
+    const auto draw = [&](bool laid, bool shadows) {
+        instances[1].laid = laid;
+        frame.settings.shadows = shadows;
+        for (int i = 0; i < (shadows ? 16 : 3); ++i) { // (the shadows' pages are asked for, read back and drawn)
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        GIANT_CHECK(!shadows || renderer->last_stats().shadow_waiting == 0);
+        device->wait_idle();
+        return device->read_texture(target);
+    };
+    // How many of a row's pixels are in shadow, against the same picture without shadows.
+    const auto shade = [&](const std::vector<u8>& with, const std::vector<u8>& without, u32 y) {
+        int dark = 0;
+        for (u32 x = 0; x < k_w; ++x) {
+            const usize i = (static_cast<usize>(y) * k_w + x) * 4 + 1;
+            if (i < with.size() && i < without.size() && int{with[i]} * 10 < int{without[i]} * 7) ++dark;
+        }
+        return dark;
+    };
+    const std::vector<u8> plain_lit = draw(false, false), plain = draw(false, true);
+    const std::vector<u8> road_lit = draw(true, false), road = draw(true, true);
+    int most = 0, least = static_cast<int>(k_w);
+    for (u32 y = 42; y < 90; y += 4) { // (from some 20 m ahead to the ground before the road)
+        const int as = shade(plain, plain_lit, y), is = shade(road, road_lit, y);
+        std::printf("    road in a low sun's shadow, row %u: %d pixels, not laid %d\n", y, is, as);
+        most = std::max(most, std::abs(is - as));
+        least = std::min(least, as);
+    }
+    GIANT_CHECK(least > 4 && most <= 2);
+    GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
     device->destroy(target);
 }
 
@@ -12061,6 +12592,22 @@ GIANT_TEST("render: d3d12 contact shadows darken the floor by a low block toward
     // The open floor and the block's own face (turned from the sun: unlit
     // by it either way) stay as they were.
     GIANT_CHECK(std::abs(green(on, 10, 98) - green(off, 10, 98)) <= 3);
+    // A road there instead (laid 1 cm over the floor, but drawn raised toward the eye, some 15 cm of
+    // depth nearer): the floor before its edge is in no shadow. Not laid it would be in none either, being so low.
+    instances[1].mesh = renderer->builtin(BuiltinMesh::plane);
+    instances[1].position = DVec3{500.0, 0.01, -6.9};
+    instances[1].scale = {20.0f, 1.0f, 10.0f};
+    instances[1].laid = true;
+    const std::vector<u8> road_off = draw(false);
+    const std::vector<u8> road_on = draw(true);
+    int most = 0;
+    for (u32 y = 86; y < 106; ++y) {
+        const int drop = green(road_off, 64, y) - green(road_on, 64, y);
+        most = std::max(most, drop);
+        std::printf("    before a road's edge, row %u: %d -> %d\n", y, green(road_off, 64, y), green(road_on, 64, y));
+    }
+    GIANT_CHECK(green(road_off, 64, 98) > 60 && most <= 3);
+    instances[1].laid = false;
     GIANT_CHECK(std::abs(green(on, 64, 88) - green(off, 64, 88)) <= 3);
     // By the block the sun is shut out.
     GIANT_CHECK(green(on, 64, 98) * 100 < green(off, 64, 98) * 70);

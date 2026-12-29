@@ -986,7 +986,7 @@ BodyDesc ScenePhysics::entity_body(const world::Kit* kit, const world::Entity& e
 void ScenePhysics::enqueue(const world::Scene& scene, world::EntityId id) {
     // Moved by an edit: drawn where it was put now, though its body may wait.
     if (m_poses.count(id) != 0) {
-        const world::Entity* e = scene.find(id);
+        const world::Entity* e = scene.find_here(id);
         const auto it = m_entities.find(id);
         if (e == nullptr || it == m_entities.end() || !(e->transform.position == it->second.look.transform.position) ||
             !(e->transform.rotation == it->second.look.transform.rotation)) {
@@ -997,7 +997,7 @@ void ScenePhysics::enqueue(const world::Scene& scene, world::EntityId id) {
     // A dynamic one (now, or as its body was made) goes to its own queue,
     // with its share of each sync: an edit to it never waits behind a
     // stream of fixed ones.
-    const world::Entity* e = scene.find(id);
+    const world::Entity* e = scene.find_here(id);
     const auto it = m_entities.find(id);
     const bool dynamic = (e != nullptr && e->body == world::BodyKind::dynamic && e->shape != world::Shape::kit) ||
                          (it != m_entities.end() && it->second.dynamic);
@@ -1017,7 +1017,7 @@ u32 ScenePhysics::sync_entity(const world::Scene& scene, world::EntityId id, std
                               std::vector<BodyId>& gone) {
     if (is_joined(id)) return 0;
     m_edited.erase(id);
-    const world::Entity* e = scene.find(id);
+    const world::Entity* e = scene.find_here(id);
     const world::KeptKit* kept = e != nullptr ? kept_of(scene, *e) : nullptr;
     u32 others = 0; // (its building's, made again with it)
     if (const auto joined = m_entities.find(id); joined != m_entities.end() && joined->second.in != 0) {
@@ -1085,9 +1085,12 @@ u32 ScenePhysics::sync_entity(const world::Scene& scene, world::EntityId id, std
         move_wait(id, e->transform.position);
         put_near(id, t);
         if (!t.cells.empty() && !m_joined.empty()) m_moved[id] = m_physics.stats().steps;
-        t.wear.clear();
+        // (A guest went with its ground, a dent under it: worn as it was.)
+        if (!world::is_guest(id)) {
+            t.wear.clear();
+            m_worn.erase(id);
+        }
         m_strains.erase(id); // (weighed whole, a giant pushing it where it was)
-        m_worn.erase(id);
         drop_pose(id);
         return 1;
     }
@@ -1227,7 +1230,7 @@ void ScenePhysics::sync_entities(const world::Scene& scene, u32 budget) {
     };
     world::EntityId id = 0;
     while (fixed_budget > 0 && next_fixed(id)) {
-        const world::Entity* e = scene.find(id);
+        const world::Entity* e = scene.find_here(id);
         if (is_new_dynamic(id, e)) {
             if (m_dynamic_queued.insert(id).second) m_dynamic_queue.push_back(id);
             --fixed_budget;
@@ -1244,7 +1247,7 @@ void ScenePhysics::sync_entities(const world::Scene& scene, u32 budget) {
         ++looked;
         id = m_dynamic_queue.front();
         m_dynamic_queue.pop_front();
-        const world::Entity* e = scene.find(id);
+        const world::Entity* e = scene.find_here(id);
         if (is_new_dynamic(id, e) && (fixed_waiting || ground_waiting(scene.terrain, e->transform.position, true))) {
             m_dynamic_queue.push_back(id); // later
             --budget;
@@ -1440,9 +1443,10 @@ void ScenePhysics::sync(world::Scene& scene, std::span<const world::EntityId> ch
         m_scan.clear();
         m_scan.reserve(scene.entities().size());
         for (const world::Entity& e : scene.entities()) m_scan.push_back(e.id);
+        for (const auto& [id, guest] : scene.guests()) m_scan.push_back(id);
         m_scan_at = 0;
         for (const auto& [id, t] : m_entities) {
-            if (!is_joined(id) && scene.find(id) == nullptr) enqueue(scene, id);
+            if (!is_joined(id) && scene.find_here(id) == nullptr) enqueue(scene, id);
         }
         // Drawn where they were put until their bodies catch up.
         std::vector<world::EntityId> moved;
@@ -2427,7 +2431,7 @@ void ScenePhysics::set_driven(const world::Scene& scene, std::span<const world::
         enqueue(scene, id);
     };
     const auto is_kit = [&](world::EntityId id) {
-        const world::Entity* e = scene.find(id);
+        const world::Entity* e = scene.find_here(id);
         return e != nullptr && e->shape == world::Shape::kit;
     };
     m_driven_scratch.clear();
@@ -2437,7 +2441,7 @@ void ScenePhysics::set_driven(const world::Scene& scene, std::span<const world::
     for (const world::EntityId id : m_driven_scratch) {
         m_driven.erase(id);
         // Let go: made again as the scene has it; a dynamic one where it was last driven.
-        const world::Entity* e = scene.find(id);
+        const world::Entity* e = scene.find_here(id);
         const auto tracked = m_entities.find(id);
         if (e != nullptr && e->body == world::BodyKind::dynamic && tracked != m_entities.end() && tracked->second.kinematic) {
             if (const std::optional<BodyState> s = m_physics.state(tracked->second.body)) {
@@ -3203,7 +3207,7 @@ ScenePhysics::Box ScenePhysics::turned(const Vec3& middle, const Vec3& half, con
 }
 
 bool ScenePhysics::may_join(world::EntityId id) const {
-    if (is_joined(id) || m_edited.contains(id)) return false;
+    if (is_joined(id) || world::is_guest(id) || m_edited.contains(id)) return false;
     const auto it = m_entities.find(id);
     if (it == m_entities.end()) return false;
     const Tracked& t = it->second;

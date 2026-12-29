@@ -173,16 +173,10 @@ private:
     int m_recipe_step = -1;
     std::string m_recipe_key;
     float m_recipe_value = 0.0f;
-    int m_road_color_step = -1; // the path step whose road colour is being picked (-1: none)
-    Vec3 m_road_color{};
-    int m_road_color_frame = 0;
     float m_recipe_from = 0.0f; // what the number was when taken hold of (another since: not this step's)
     int m_recipe_frame = 0; // the last frame its widget was held
     std::array<char, 512> m_recipe_file{};
     std::array<char, 1024> m_scan_folder{}; // "+ From a scan's folder"
-    ai::Json m_recipe_waiting; // steps given while their ground was still loading (an open world): given again until taken
-    u64 m_recipe_waiting_scene = 0;      // the scene they were given for (scene_generation)
-    world::GroundRecipe m_recipe_waiting_on; // the recipe they were made from: changed since, they are dropped
 
     int m_log_level = 1; // index into trace, info, warning, error
     bool m_log_follow = true;

@@ -682,6 +682,7 @@ Scene& Scene::operator=(const Scene& other) {
 
 Scene& Scene::operator=(Scene&& other) noexcept {
     if (this != &other) {
+        m_guests.clear(); // (what stood in the scene there was is none of this one's)
         lighting = other.lighting;
         kits = std::move(other.kits);
         prefabs = std::move(other.prefabs);
@@ -895,9 +896,27 @@ void Scene::restore_many(std::vector<Removed> removed) {
     reindex(0);
 }
 
+const Entity* Scene::find_here(EntityId id) const {
+    if (!is_guest(id)) return find(id);
+    const auto guest = m_guests.find(id);
+    return guest == m_guests.end() ? nullptr : &guest->second;
+}
+
 const Entity* Scene::find(EntityId id) const {
     const auto it = m_index.find(id);
     return it == m_index.end() ? nullptr : &m_entities[it->second];
+}
+
+void Scene::put_guest(Entity guest) {
+    GIANT_ASSERT(is_guest(guest.id), "a guest's id is one of theirs");
+    changed(guest.id);
+    m_guests.insert_or_assign(guest.id, std::move(guest));
+}
+
+bool Scene::remove_guest(EntityId id) {
+    if (m_guests.erase(id) == 0) return false;
+    changed(id);
+    return true;
 }
 
 Entity* Scene::modify(EntityId id) {
@@ -911,6 +930,7 @@ Entity* Scene::modify(EntityId id) {
 
 void Scene::clear() {
     m_entities.clear();
+    m_guests.clear();
     ++m_list_edits;
     m_index.clear();
     m_changes = {{}, true};
@@ -1287,6 +1307,7 @@ Json lamp_json(const Lamp& l) {
                 {"source_radius", l.source_radius},
                 {"shadows", l.shadows},
                 {"shadow_near", l.shadow_near}};
+    if (l.at_night) out["at_night"] = true;
     if (l.kind == LampKind::rect || l.width != Lamp{}.width || l.height != Lamp{}.height) {
         out["width"] = l.width; // (left out where unused: older scenes read the same)
         out["height"] = l.height;
@@ -1971,9 +1992,12 @@ Json recipe_json(const GroundRecipe& recipe, bool with_baked = true) {
                 // (A road's look, when not the default.)
                 if (!(s.road_color == none.road_color) || s.road_roughness != none.road_roughness ||
                     !(s.road_maps == none.road_maps) || s.road_tiling != none.road_tiling ||
-                    s.road_soft_edge != none.road_soft_edge) {
+                    s.road_soft_edge != none.road_soft_edge || s.road_puddles != none.road_puddles ||
+                    s.road_snow_tracks != none.road_snow_tracks) {
                     Json road = {{"color", vec3_json(s.road_color)}, {"roughness", s.road_roughness}, {"tiling", s.road_tiling}};
                     if (s.road_soft_edge != none.road_soft_edge) road["soft_edge"] = s.road_soft_edge;
+                    if (s.road_puddles != none.road_puddles) road["puddles"] = s.road_puddles;
+                    if (s.road_snow_tracks != none.road_snow_tracks) road["snow_tracks"] = s.road_snow_tracks;
                     write_maps(road, s.road_maps);
                     step["road"] = std::move(road);
                 }
@@ -2302,6 +2326,7 @@ Json terrain_material_json(const TerrainMaterial& m) {
             if (!l.relief_map.empty()) j["relief_map"] = l.relief_map;
             if (l.relief != 0.0f) j["relief"] = l.relief;
             if (!l.patches) j["patches"] = false;
+            if (l.mud >= 0.0f) j["mud"] = l.mud;
             if (l.ground != GroundKind::automatic) j["ground"] = to_string(l.ground);
             layers.push_back(std::move(j));
         }
@@ -3114,7 +3139,7 @@ public:
             if (!v->is_number_unsigned() || v->get<u64>() == 0 ||
                 v->get<u64>() > maximum) {
                 fail(key, "must be a whole number from 1 to " +
-                              std::string(maximum == k_max_entity_id ? "2^52 - 1" : "2^52"));
+                              std::string(maximum == k_max_entity_id + 1 ? "2^52" : "2^52 - 1"));
                 return;
             }
             out = v->get<u64>();
@@ -4522,6 +4547,7 @@ void read_lamp(Reader& r, const std::string& path, Lamp& l, std::string& error) 
         lr.number("height", l.height, 0.01, 100);
         lr.boolean("shadows", l.shadows);
         lr.number("shadow_near", l.shadow_near, 0.01, 10);
+        lr.boolean("at_night", l.at_night);
         lr.finish();
     }
 }
@@ -5413,7 +5439,8 @@ void read_damage(Reader& r, const std::string& path, CellCoord cell, CellDamage&
             const std::string kit_path = path + "kits[" + std::to_string(i) + "]";
             KeptKit k;
             Reader kr((*kits)[i], kit_path, error);
-            kr.id("entity", k.entity, true);
+            kr.id("entity", k.entity, true, k_max_any_entity_id); // (a guest's: a prop along a road)
+            if (k.entity > k_max_entity_id && !is_guest(k.entity)) kr.fail("entity", "must be a whole number from 1 to 2^52 - 1");
             kr.string("kit", k.kit, true, k_max_name_bytes);
             if (u64 cut = 0; kr.get("cut", false) != nullptr) {
                 kr.id("cut", cut, false, std::numeric_limits<u32>::max());
@@ -5487,6 +5514,7 @@ void read_terrain_layer(Reader& r, const std::string& path, TerrainLayer& l, std
     r.number("tiling", l.tiling, k_min_terrain_tiling, k_max_terrain_tiling);
     r.number("far_tiling", l.far_tiling, 1, k_max_terrain_far_tiling);
     r.boolean("patches", l.patches);
+    r.number("mud", l.mud, 0, 1);
     r.number("min_slope", l.min_slope, 0, 90);
     r.number("max_slope", l.max_slope, 0, 90);
     r.number("slope_blend", l.slope_blend, 0, 90);
@@ -6501,6 +6529,8 @@ void read_recipe(Reader& root, GroundRecipe& out, std::string& error) {
                     rr.number("roughness", s.road_roughness, 0.0, 1.0);
                     rr.number("tiling", s.road_tiling, k_min_road_tiling, k_max_road_tiling);
                     rr.number("soft_edge", s.road_soft_edge, 0.0, 1.0);
+                    rr.number("puddles", s.road_puddles, 0.0, k_max_road_puddles);
+                    rr.number("snow_tracks", s.road_snow_tracks, 0.0, 1.0);
                     read_maps(rr, path + ".road", s.road_maps, error);
                     rr.finish();
                     if (!error.empty()) return;

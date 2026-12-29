@@ -1053,3 +1053,29 @@ GIANT_TEST("joined: rubble on the roof next door, chips a save has there too, co
         GIANT_CHECK(lay > 20 && on_roof(2.0) == 0);
     }
 }
+
+GIANT_TEST("joined: a guest of the scene is solid and breaks as a placed kit does, and by itself") {
+    Town t;
+    const auto guest = [&](u64 n, const DVec3& at) {
+        Entity e;
+        e.id = world::k_guest_entity_base + n;
+        e.shape = world::Shape::kit;
+        e.kit = "wall";
+        e.transform.position = at;
+        t.scene.put_guest(e);
+        return e.id;
+    };
+    const EntityId placed = t.place("wall", {-4.0, 0.0, 0.0});
+    const EntityId a = guest(1, {0.0, 0.0, 0.0}), b = guest(2, {4.0, 0.0, 0.0});
+    (void)t.scene.take_changes();
+    t.follow.sync(t.scene, {}, true); // (a full look finds them)
+    t.run(3);
+    GIANT_CHECK(t.top({0.0, 0.0, 0.0}) > 2.9 && t.top({4.0, 0.0, 0.0}) > 2.9);
+    t.out({a});
+    t.settle();
+    // (Side by side and touching, they would be one building, were they placed.)
+    GIANT_CHECK(t.down(a) == 8 && t.down(b) == 0 && t.down(placed) == 0 && t.follow.stats().joined == 0);
+    GIANT_CHECK(t.scene.remove_guest(b));
+    t.run(3);
+    GIANT_CHECK(t.top({4.0, 0.0, 0.0}) < 1.0 && t.down(a) == 8);
+}
