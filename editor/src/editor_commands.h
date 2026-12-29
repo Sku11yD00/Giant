@@ -172,6 +172,7 @@ class LinkClips;
 class WalkerState;
 class FollowerState;
 class HandState;
+class KickState;
 class LimbState;
 class OrderState;
 class KeyBinds;
@@ -634,6 +635,7 @@ struct EditorState {
     // Characters reaching down, offering a hand, carrying the player (hand_state.h); set by main
     // (and tests). Null: none reach.
     HandState* hands = nullptr;
+    KickState* kicks = nullptr;
     LimbState* limbs = nullptr; // a giant's limbs as bodies (limb_state.h); set by main
     RideState* rides = nullptr;   // the player on a giant's shoulder (ride_state.h); set by main
     OrderState* orders = nullptr; // what giants are told to do (order_state.h); set by main
@@ -881,6 +883,8 @@ void register_follower_commands(ai::CommandRegistry& registry, EditorState& stat
 void connect_followers(EditorState& state);
 // offer_hand, pick_up, put_down, withdraw_hand, get_hands (hand_commands.cpp).
 void register_hand_commands(ai::CommandRegistry& registry, EditorState& state);
+// kick, get_kicks (kick_commands.cpp).
+void register_kick_commands(ai::CommandRegistry& registry, EditorState& state);
 // set_limbs, get_limbs (limb_commands.cpp).
 void register_limb_commands(ai::CommandRegistry& registry, EditorState& state);
 // ride, dismount, get_ride, order, get_orders (ride_commands.cpp).

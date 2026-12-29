@@ -166,7 +166,7 @@ GIANT_TEST("engine sections: each settings card's command, and each test's argum
     add_engine_sections(commands, state);
     add_engine_placed_cards(commands, state);
     std::printf("engine sections: %zu cards on the Game panel, %zu tests\n", state.sections.of("Game").size(), state.tests.actions().size());
-    GIANT_CHECK(state.sections.of("Game").size() == 10 && state.tests.actions().size() == 18);
+    GIANT_CHECK(state.sections.of("Game").size() == 10 && state.tests.actions().size() == 19);
     GIANT_CHECK(state.placed.cards("trigger").size() == 1 && state.placed.cards("camera_rig").size() == 1);
     for (const TestAction& a : state.tests.actions()) {
         const ai::CommandDesc* c = commands.find(a.command);

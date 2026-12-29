@@ -132,6 +132,8 @@ void add_engine_sections(ai::CommandRegistry& commands, EditorState& state) {
           .args = picked, .needs_run = true, .needs_pick = true});
     test({.name = "Walk to the camera", .group = "Picked thing", .icon = icons::footprints, .about = "The character walks to the ground under the view.", .command = "walk_to",
           .args = {{"id", "{picked}"}, {"to", "{camera}"}}, .needs_run = true, .needs_pick = true});
+    test({.name = "Kick", .group = "Picked thing", .icon = icons::footprints, .about = "The character kicks what is before it, as hard as its size makes it.",
+          .command = "kick", .args = picked, .needs_run = true, .needs_pick = true});
     test({.name = "Stop walking", .group = "Picked thing", .icon = icons::hand, .about = "It stands where it is.", .command = "stop_walker", .args = picked, .needs_run = true,
           .needs_pick = true});
     test({.name = "Fire a shot", .group = "World", .icon = icons::crosshair, .about = "One rifle round from the view, along where it looks.", .command = "fire",
