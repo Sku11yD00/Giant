@@ -1,0 +1,44 @@
+name: snow-probe
+on:
+  push:
+    branches: [claude/snow-probe-1798581600]
+jobs:
+  one:
+    runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        ref: [fb9e0324, b865419e]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: ilammy/msvc-dev-cmd@v1
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Install the D3D12 validation layer (Graphics Tools)
+        shell: pwsh
+        run: Add-WindowsCapability -Online -Name "Tools.Graphics.DirectX~~~~0.0.1.0"
+      - uses: actions/cache/restore@v4
+        with:
+          path: .downloads
+          key: downloads-${{ runner.os }}-${{ hashFiles('third_party/CMakeLists.txt') }}
+          restore-keys: downloads-${{ runner.os }}-
+      - shell: bash
+        run: |
+          cp tools/snow_variant.py ../snow_variant.py
+          git checkout -q ${{ matrix.ref }}
+          git log --oneline -1
+      - run: cmake --preset msvc -DGIANT_OPTIMIZE_DEBUG=ON -DGIANT_REQUIRE_VALIDATION=ON
+      - shell: bash
+        run: |
+          d=$(ls -d build/*/ | head -1); echo "dir $d"
+          for v in base even oldsnow nomoves nodust even+nodust ground nogrime noglow even+nogrime+noglow; do
+            git checkout -q engine/render/shaders; python ../snow_variant.py $v
+            if ninja -C $d giant_render_tests > out.txt 2>&1; then
+              exe=$(find $d -name giant_render_tests.exe | head -1)
+              "$exe" "d3d12 on a road rain" > run.txt 2>&1; echo "RESULT $v exit $?"
+              grep -a -E "road snow|tyre print|road rows|road rain|road hole|FAILED|tests," run.txt | sed "s/^/  $v: /"
+            else echo "RESULT $v BUILD FAILED"; grep -E "error" out.txt | head -5; fi
+          done
