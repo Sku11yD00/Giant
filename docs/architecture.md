@@ -14227,7 +14227,8 @@ decals, only the brightness on cloth, ropes and anything with bones, and
 nothing from the ground on what can move (a dynamic body, a swing). On a kit
 it says where its pieces' grime comes from. The Scatter panel has the same
 rows (`grime_rows`) for each thing a layer spreads, in a folded list
-(ui/scatter_items.h) whose changes are set_scatter_item_grime. Such a change
+(ui/scatter_items.h) whose changes are set_scatter_item_grime, and the Picture
+panel has a switch for the whole view (set_render_settings' `grime`). Such a change
 places nothing again: ScatterPlacer hands the cells the new grime where they
 stand (`repaint`), nearest first, a few thousand instances a frame.
 

@@ -439,3 +439,42 @@ GIANT_TEST("editor cards: each thing a scatter layer spreads has the grime rows 
     GIANT_CHECK(height < row * 45.0f);
     ImGui::DestroyContext(ctx);
 }
+
+GIANT_TEST("editor cards: the Picture panel's Grime section turns the whole view's off and on") {
+    ai::CommandRegistry commands;
+    MeshLibrary meshes{nullptr};
+    EditorState state;
+    state.meshes = &meshes;
+    register_scene_commands(commands, state);
+    const std::vector<const PanelSection*> sections = state.sections.of("Picture");
+    const auto found = std::find_if(sections.begin(), sections.end(), [](const PanelSection* s) { return s->title == "Grime"; });
+    GIANT_CHECK(found != sections.end() && state.render_settings.grime);
+    if (found == sections.end()) return;
+    ImGuiContext* ctx = ImGui::CreateContext();
+    ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+    ImGui::GetIO().IniFilename = nullptr;
+    DetailsEdit edit;
+    int runs = 0;
+    edit.run = [&](std::string_view command, ai::Json args) {
+        ++runs;
+        GIANT_CHECK(commands.execute(std::string(command), args, {}).ok);
+    };
+    ImVec2 box{};
+    const auto draw = [&] {
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        box = ImVec2(at.x + 6.0f, at.y + ImGui::GetFrameHeight() * 0.5f);
+        (*found)->draw(edit);
+    };
+    const auto click = [&] {
+        imgui_frame(box, false, draw);
+        imgui_frame(box, true, draw);
+        imgui_frame(box, false, draw);
+    };
+    for (int i = 0; i < 2; ++i) imgui_frame(ImVec2(-100, -100), false, draw);
+    GIANT_CHECK(runs == 0);
+    click();
+    GIANT_CHECK(runs == 1 && !state.render_settings.grime);
+    click();
+    GIANT_CHECK(runs == 2 && state.render_settings.grime);
+    ImGui::DestroyContext(ctx);
+}

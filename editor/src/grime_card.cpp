@@ -4,6 +4,7 @@
 #include "mesh_library.h"
 #include "ui/cards.h"
 #include "ui/icons.h"
+#include "ui/look.h"
 
 #include <imgui.h>
 
@@ -89,6 +90,22 @@ void add_grime_card(EditorState& state) {
         grime_rows(e.material, rows, [&edit](ai::Json values) { edit.set("grime", std::move(values)); });
     };
     state.details_cards.add(std::move(card));
+
+    // The whole view's switch, on the Picture panel.
+    PanelSection whole;
+    whole.title = "Grime";
+    whole.icon = icons::layers;
+    whole.about = "Dirt and wear laid over everything in the view. Each thing's own is on its Details.";
+    whole.settings = {"Show grime"};
+    whole.order = 300;
+    whole.draw = [&state](DetailsEdit& edit) {
+        bool on = state.render_settings.grime;
+        if (Cards::reset_dot(!on, "Show grime")) edit.run("set_render_settings", {{"grime", true}});
+        if (ImGui::Checkbox("Show grime", &on)) edit.run("set_render_settings", {{"grime", on}});
+        item_help("Show grime", "Blotches, dirt near the ground and brightness differences between copies. Off shows every surface clean, "
+                                "to compare, and saves a little graphics time. Each thing keeps its values.");
+    };
+    state.sections.add("Picture", std::move(whole));
 }
 
 } // namespace giant::editor
