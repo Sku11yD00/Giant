@@ -96,9 +96,9 @@ def main() -> int:
     kick("tower", figure(1.8, -5.5 - 0.62 * SIZE, SIZE), [-22, 7, -24], [1, 4, -2], at=[1.8, min(1.4, 0.45 * SIZE), -4.0])
 
     def fronts():
-        tool("create_kit", {"name": "front", "breakable": True, "pieces": [
-            {"shape": "cube", "position": [x - 1.5, 1.5, 0], "scale": [1, 3, 0.02], "surface": "glass", "glass": True} for x in range(4)]})
-        tool("create_entity", {"kit": "front", "position": [0, 0, 0]})
+        # (Plain glass boxes, cut by the auto cut: what a window nobody modelled is.)
+        made = tool("create_entities", {"entities": [{"shape": "cube", "position": [x - 1.5, 1.5, 0], "scale": [1, 3, 0.02], "surface": "glass"} for x in range(4)]})
+        tool("make_breakable", {"ids": [e["id"] if isinstance(e, dict) else e for e in made.get("entities", made.get("ids", []))]})
         tool("create_entity", {"kit": "wall_brick", "position": [12, 0, 0]})
 
     scene(fronts)
