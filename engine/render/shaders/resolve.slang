@@ -2346,7 +2346,7 @@ float4 far_light(Frame f, Extras extras, uint2 pixel, float3 dir, float mesh_t, 
         float far_covered;
         float far_film;
         float far_buried;
-        weather_surface(sky, world, 0.0, {}, albedo, far_rough, far_metal, far_n, vn, far_pixel, far_puddle, far_covered, far_buried, far_film);
+        weather_surface(sky, world, 0.0, {}, albedo, far_rough, far_metal, far_n, vn, far_pixel, false, far_puddle, far_covered, far_buried, far_film);
         // (No normal map's spread out here to widen a wet film's highlight: on the
         // voxels' stepped tops it would be a hard glint that crawls.)
         far_rough = max(far_rough, 0.3);
