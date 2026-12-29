@@ -20,7 +20,7 @@ try:
     t("set_render_settings", ALL_ON)
     t("add_grey_box_building", {"position": [0.0, 6.0, -16.0]})
     t("set_camera", {"position": VIEWS["inside"][0], "look_at": VIEWS["inside"][1]})
-    time.sleep(8.0)
+    time.sleep(14.0)
     for name, (eye, at) in VIEWS.items():
         t("set_camera", {"position": eye, "look_at": at})
         time.sleep(3.0)
@@ -29,6 +29,9 @@ try:
         t("set_render_settings", {"debug_view": "bounce_light"})
         time.sleep(1.0)
         t("capture_screenshot", {"max_width": 3840, "file_name": "blotch2_" + name + "_bounce"})
+        time.sleep(0.5)
+        time.sleep(1.5)
+        t("capture_screenshot", {"max_width": 3840, "file_name": "blotch2_" + name + "_bounce2"})
         time.sleep(0.5)
         t("set_render_settings", {"debug_view": "lit"})
     gi = ed.last_frame().get("gi")
