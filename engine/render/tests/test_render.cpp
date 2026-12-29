@@ -2014,6 +2014,99 @@ GIANT_TEST("render: d3d12 grime's blotches lie in the world without a seam at it
     device->destroy(target);
 }
 
+GIANT_TEST("render: d3d12 dirt splashed up from the ground darkens the foot of what stands on it, over the ground's own heights") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) {
+        return; // not on Windows
+    }
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) {
+        return;
+    }
+    constexpr u32 k_w = 64, k_h = 96;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    // Ground 100 m up over the tiles round the place (none drawn: only its heights).
+    const DVec3 foot{-6'400.0 + 20.0, 100.0, 640.0 + 20.0};
+    renderer->set_foliage_ground_grid(64.0, 64);
+    const auto ground = [&](float height) {
+        for (i32 z = 9; z <= 11; ++z) {
+            for (i32 x = -101; x <= -99; ++x) {
+                GIANT_CHECK(renderer->set_foliage_heights(x, z, std::vector<float>(usize{64} * 64, height)));
+            }
+        }
+    };
+    ground(100.0f);
+    std::vector<Material> materials(1);
+    materials[0].base_color = {0.5f, 0.5f, 0.5f};
+    materials[0].roughness = 0.8f;
+    materials[0].grime_ground_height = 1.0f;
+    // A wall 4 m high, its foot on the ground, seen square on.
+    std::vector<Instance> instances(1);
+    instances[0].mesh = renderer->builtin(BuiltinMesh::cube);
+    instances[0].position = foot + DVec3{0.0, 2.0, 0.0};
+    instances[0].scale = {6.0f, 4.0f, 0.4f};
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.antialiasing = false;
+    frame.settings.gi = false;
+    frame.settings.shadows = false;
+    frame.settings.contact_shadows = false;
+    frame.settings.ambient_occlusion = false;
+    frame.view.position = foot + DVec3{0.0, 2.0, 5.0};
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{0.0f, 0.3f, 1.0f});
+    frame.lighting.sun_light = {2.0f, 2.0f, 2.0f};
+    frame.lighting.sky_light = {0.1f, 0.1f, 0.1f};
+    frame.lighting.ground_light = {0.1f, 0.1f, 0.1f};
+    const auto draw = [&](float amount, Blotches blotches) {
+        materials[0].grime_ground = amount;
+        instances[0].blotches = blotches;
+        frame.materials = materials;
+        frame.instances = instances;
+        for (int i = 0; i < 12; ++i) { // (the heights' tiles uploaded within the frames' budget)
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        return device->read_texture(target);
+    };
+    // The wall's red `up` metres over its foot, in the middle of the view.
+    const auto at = [&](const std::vector<u8>& p, double up) {
+        const double across = std::tan(degrees_to_radians(frame.view.vertical_fov_degrees) * 0.5);
+        const double y = (0.5 - 0.5 * (up - 2.0) / (4.8 * across)) * k_h; // (its face 0.2 m nearer than its middle)
+        const usize row = static_cast<usize>(std::clamp(y, 0.0, k_h - 1.0));
+        return p.size() == usize{k_w} * k_h * 4 ? int{p[(row * k_w + k_w / 2) * 4]} : -1;
+    };
+    const auto off = draw(0.0f, Blotches::world);
+    const auto on = draw(1.0f, Blotches::world);
+    const auto rides = draw(1.0f, Blotches::own); // (what can move takes none)
+    ground(98.0f);
+    const auto high = draw(1.0f, Blotches::world); // (the ground 2 m under its foot: clean)
+    std::printf("ground dirt: foot off %d on %d own %d high %d; 2.5 m up off %d on %d\n", at(off, 0.1), at(on, 0.1), at(rides, 0.1),
+                at(high, 0.1), at(off, 2.5), at(on, 2.5));
+    GIANT_CHECK(at(off, 0.1) > 40 && at(on, 0.1) >= 0 && at(on, 0.1) < at(off, 0.1) - 20);
+    GIANT_CHECK(std::abs(at(on, 2.5) - at(off, 2.5)) <= 2);
+    GIANT_CHECK(std::abs(at(rides, 0.1) - at(off, 0.1)) <= 2);
+    GIANT_CHECK(std::abs(at(high, 0.1) - at(off, 0.1)) <= 2);
+    GIANT_CHECK(!device->device_lost());
+    GIANT_CHECK(device->validation_errors() == 0);
+    device->destroy(target);
+}
+
 GIANT_TEST("render: d3d12 a material that casts no shadow (eyelashes) leaves none; made to cast, it does") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::d3d12;

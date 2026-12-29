@@ -338,7 +338,7 @@ GIANT_TEST("weather: the wind near the ground follows it, gusting harder in a st
     auto read = f.run("get_entity", {{"id", id}}).value;
     GIANT_CHECK(read["grime_drawn"]["copy_tone"].get<float>() == 0.1f && read["grime"]["copy_tone"].is_null());
     GIANT_CHECK(f.run("set_entity", {{"id", id}, {"surface", "brick"}}).ok);
-    GIANT_CHECK(f.run("get_entity", {{"id", id}}).value["grime_drawn"]["copy_tone"].get<float>() == 0.08f);
+    GIANT_CHECK(f.run("get_entity", {{"id", id}}).value["grime_drawn"]["copy_tone"].get<float>() == 0.03f);
     GIANT_CHECK(f.run("set_entity", {{"id", id}, {"grime", {{"copy_tone", 0.4}}}}).ok);
     GIANT_CHECK(f.state.scene.find(id)->material.grime.copy_tone == 0.4f);
     read = f.run("get_entity", {{"id", id}}).value;
@@ -352,14 +352,22 @@ GIANT_TEST("weather: the wind near the ground follows it, gusting harder in a st
     GIANT_CHECK(!f.run("set_entity", {{"id", id}, {"grime", {{"tone", 0.1}}}}).ok);
     // Its blotches: automatic by surface (brick), given and read back, checked.
     read = f.run("get_entity", {{"id", id}}).value;
-    GIANT_CHECK(read["grime"]["noise"].is_null() && read["grime_drawn"]["noise"].get<float>() == 0.35f &&
+    GIANT_CHECK(read["grime"]["noise"].is_null() && read["grime_drawn"]["noise"].get<float>() == 0.25f &&
                 read["grime_drawn"]["noise_size"].get<float>() == 3.0f);
     GIANT_CHECK(f.run("set_entity", {{"id", id}, {"grime", {{"noise", 0.6}, {"noise_size", 10}}}}).ok);
     GIANT_CHECK(f.state.scene.find(id)->material.grime.noise == 0.6f && f.state.scene.find(id)->material.grime.noise_size == 10.0f);
     GIANT_CHECK(f.run("set_entity", {{"id", id}, {"grime", {{"noise", nullptr}}}}).ok);
-    GIANT_CHECK(f.run("get_entity", {{"id", id}}).value["grime_drawn"]["noise"].get<float>() == 0.35f);
+    GIANT_CHECK(f.run("get_entity", {{"id", id}}).value["grime_drawn"]["noise"].get<float>() == 0.25f);
     GIANT_CHECK(!f.run("set_entity", {{"id", id}, {"grime", {{"noise_size", 0.1}}}}).ok);
     GIANT_CHECK(!f.run("set_entity", {{"id", id}, {"grime", {{"noise", 2}}}}).ok);
+    // Dirt from the ground: the same.
+    GIANT_CHECK(read["grime_drawn"]["ground"].get<float>() == 0.5f && read["grime_drawn"]["ground_height"].get<float>() == 0.8f);
+    GIANT_CHECK(f.run("set_entity", {{"id", id}, {"grime", {{"ground", 0.9}, {"ground_height", 2}}}}).ok);
+    read = f.run("get_entity", {{"id", id}}).value;
+    GIANT_CHECK(read["grime"]["ground"].get<float>() == 0.9f && read["grime"]["ground_height"].get<float>() == 2.0f);
+    GIANT_CHECK(f.run("set_entity", {{"id", id}, {"grime", {{"ground", nullptr}}}}).ok);
+    GIANT_CHECK(!f.state.scene.find(id)->material.grime.ground.has_value());
+    GIANT_CHECK(!f.run("set_entity", {{"id", id}, {"grime", {{"ground_height", 11}}}}).ok);
     // How far out things sway, and the shadow pages kept up for them.
     GIANT_CHECK(f.run("set_render_settings", {{"wind_distance", 80}, {"wind_shadow_pages_per_frame", 0}}).ok);
     GIANT_CHECK(f.state.render_settings.wind_distance == 80.0f && f.state.render_settings.wind_shadow_pages_per_frame == 0);

@@ -803,8 +803,8 @@ inline ai::Json grime_schema() {
                 {"description", "How much copies of it differ in brightness: each placed copy (entity, kit "
                                 "piece, scattered item) keeps a tone of its own, its colour times 1 - v/2 to "
                                 "1 + v/2, so repeated walls, curbs, crates and rocks do not look cloned. "
-                                "Automatic by surface (brick and metal 0.08, concrete 0.07, stone 0.1, "
-                                "plaster 0.06, drywall 0.05, wood 0.14, dirt "
+                                "Automatic by surface (metal 0.08, stone 0.1, wood 0.14; what is laid edge "
+                                "to edge little: brick and concrete 0.03, plaster and drywall 0.02; dirt "
                                 "0.22, foliage 0.16, standard 0.1, flesh 0; skin, eyes, hair cards and glass "
                                 "none); 0 turns it off; null: automatic again. On a mesh in parts, every part "
                                 "takes the entity's."}}},
@@ -817,7 +817,7 @@ inline ai::Json grime_schema() {
                                 "little rougher where dirtier, colour times 1 - 0.6v to 1 + 0.6v at the "
                                 "extremes. Things that can move (not a fixed body, or swinging) carry theirs "
                                 "with them; characters, cloth, ropes and very smooth things (roughness under 0.1) "
-                                "take none. Automatic by surface (concrete, brick and stone 0.35, dirt 0.3, metal, "
+                                "take none. Automatic by surface (stone and dirt 0.3, concrete and brick 0.25, metal, "
                                 "plaster and standard 0.2, drywall 0.08, wood 0.15, foliage 0.1, flesh 0); 0 turns it off; null: automatic again."}}},
               {"noise_size",
                {{"type", {"number", "null"}},
@@ -826,7 +826,23 @@ inline ai::Json grime_schema() {
                 {"description", "Metres across the largest blotches (a finer layer half as large over them). "
                                 "Automatic by surface (concrete, dirt, stone and plaster 4, brick, drywall and "
                                 "standard 3, metal and "
-                                "foliage 2, wood 1.5); null: automatic again."}}}}},
+                                "foliage 2, wood 1.5); null: automatic again."}}},
+              {"ground",
+               {{"type", {"number", "null"}},
+                {"minimum", 0},
+                {"maximum", 1},
+                {"description", "Dirt splashed up from the terrain: the foot of what stands on it is browner, darker "
+                                "and rougher, fading out ground_height metres up with a ragged edge. On sides, "
+                                "not tops or undersides; not on what can move, characters, cloth, ropes, roads or very "
+                                "smooth things. A ground floor's inside walls take it too: give those 0. "
+                                "Automatic by surface (brick, concrete and stone 0.5, wood and plaster 0.4, standard 0.3, "
+                                "metal 0.25, dirt, foliage, drywall and flesh 0); 0 turns it off; null: automatic again."}}},
+              {"ground_height",
+               {{"type", {"number", "null"}},
+                {"minimum", world::k_grime_ground_height_min},
+                {"maximum", world::k_grime_ground_height_max},
+                {"description", "How far up that dirt reaches, metres. Automatic by surface (brick, concrete, "
+                                "stone and plaster 0.8, wood and standard 0.6, metal 0.4); null: automatic again."}}}}},
             {"description", "Grime laid over the material where it is drawn, automatic by its surface "
                             "until a value is given. Under decals; not on the ground (its layers have "
                             "their own drift), skin, eyes, hair cards or glass."}};
@@ -843,19 +859,23 @@ inline void apply_grime(const ai::Json& json, world::Grime& grime) {
     apply("copy_tone", grime.copy_tone);
     apply("noise", grime.noise);
     apply("noise_size", grime.noise_size);
+    apply("ground", grime.ground);
+    apply("ground_height", grime.ground_height);
 }
 
 // How it reads back (grime_schema's shape, so it can be given back as it is): the values given, null
 // for those left automatic.
 inline ai::Json grime_json(const world::Grime& grime) {
     const auto value = [](const std::optional<float>& v) { return v ? ai::Json(*v) : ai::Json(nullptr); };
-    return {{"copy_tone", value(grime.copy_tone)}, {"noise", value(grime.noise)}, {"noise_size", value(grime.noise_size)}};
+    return {{"copy_tone", value(grime.copy_tone)}, {"noise", value(grime.noise)}, {"noise_size", value(grime.noise_size)},
+            {"ground", value(grime.ground)}, {"ground_height", value(grime.ground_height)}};
 }
 
 // What is drawn, automatic values and all (get_entity's `grime_drawn`).
 inline ai::Json grime_drawn_json(const world::Material& m) {
     const world::GrimeValues drawn = world::grime_of(m);
-    return {{"copy_tone", drawn.copy_tone}, {"noise", drawn.noise}, {"noise_size", drawn.noise_size}};
+    return {{"copy_tone", drawn.copy_tone}, {"noise", drawn.noise}, {"noise_size", drawn.noise_size},
+            {"ground", drawn.ground}, {"ground_height", drawn.ground_height}};
 }
 
 } // namespace giant::editor

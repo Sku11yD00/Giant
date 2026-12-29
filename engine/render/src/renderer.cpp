@@ -313,6 +313,8 @@ gpu::MaterialGrime grime_of(const Material& m, u32 flags) {
     const float size = std::isfinite(m.grime_noise_size) ? std::clamp(m.grime_noise_size, 0.25f, 64.0f) : 3.0f;
     g.noise_period = std::max(1u, static_cast<u32>(std::lround(gpu::k_grime_wrap / size)));
     g.noise_frequency = static_cast<float>(g.noise_period / gpu::k_grime_wrap);
+    g.ground = std::isfinite(m.grime_ground) ? std::clamp(m.grime_ground, 0.0f, 1.0f) : 0.0f;
+    g.ground_height = std::isfinite(m.grime_ground_height) ? std::clamp(m.grime_ground_height, 0.05f, 10.0f) : 0.6f;
     return g;
 }
 
@@ -398,6 +400,7 @@ struct Renderer::FrameData {
     bool skin = false;              // a skin material this frame (with its looks)
     bool spread = false;            // one whose look spreads its light (strength over 0)
     bool relief = false;            // skin relief's lists made and drawn this frame (main view, GPU culling)
+    bool grime_ground = false; // some material has dirt splashed up from the ground
     rhi::TransientMemory grime; // a gpu::MaterialGrime per material, the default last (none: no grime anywhere)
     rhi::TransientMemory relief_reach; // with relief: a float per material, the default last (gpu::CullPush::relief_reach)
     rhi::TransientMemory skin_looks; // gpu::SkinLook each
@@ -523,7 +526,7 @@ Renderer::~Renderer() {
           m_shadow_clear_pages, m_shadow_clear_words, m_lamp_bounds_faces, m_light_clear, m_light_voxels, m_sky_view_pass,
           m_cloud_map_pass, m_cloud_shadow_pass, m_cloud_stir_pass, m_clouds_pass, m_cloud_filter_pass, m_cover_pass, m_sky_multi_pass, m_sky_aerial_pass,
           m_air_light_pass, m_zone_fog_pass, m_sky_ambient_pass, m_aurora_pass, m_skin, m_histogram_clear, m_histogram, m_bloom_down, m_dof_pass, m_bloom_up, m_post,
-          m_ao_gtao, m_ao_denoise, m_bounce_pass, m_sun_pass, m_edge_reset, m_edge_args, m_edge_shade, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy, m_water, m_water_sea, m_water_lip, m_particle_prepare, m_particle_draw, m_particle_composite,
+          m_ao_gtao, m_ao_denoise, m_bounce_pass, m_sun_pass, m_edge_reset, m_edge_args, m_edge_shade, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy, m_water, m_water_sea, m_water_lip, m_water_over, m_particle_prepare, m_particle_draw, m_particle_composite,
           m_resolve_spread, m_resolve_direct_spread, m_mirror_pass, m_subsurface_pass, m_hair_pose, m_hair_shadow_front,
           m_hair_shadow_sums, m_hair_light_pass, m_hair_front, m_hair_draw, m_hair_composite, m_hair_depth_pass,
           m_relief_step, m_relief_pick, m_relief_need, m_relief_emit, m_raster_relief[0], m_raster_relief[1],
@@ -983,6 +986,11 @@ bool Renderer::init() {
     water.depth = rhi::DepthMode::test_only;
     water.name = "water: a sea's lips";
     pipelines.add(m_water_lip, water);
+    // (Where other water will cover the seas: nothing seen, only in their depth.)
+    water.pixel = shaders::water_over_ps();
+    water.depth = rhi::DepthMode::test_write;
+    water.name = "water: over the seas";
+    pipelines.add(m_water_over, water);
     rhi::GraphicsPipelineDesc particles;
     particles.vertex = shaders::particles_vs();
     particles.pixel = shaders::particles_ps();
@@ -1161,7 +1169,7 @@ bool Renderer::init() {
           m_light_voxels, m_sky_view_pass, m_cloud_map_pass, m_cloud_shadow_pass, m_cloud_stir_pass, m_clouds_pass, m_cloud_filter_pass, m_cover_pass,
           m_sky_multi_pass, m_sky_aerial_pass, m_air_light_pass, m_zone_fog_pass, m_sky_ambient_pass, m_aurora_pass, m_skin, m_histogram_clear, m_histogram,
           m_bloom_down, m_dof_pass, m_bloom_up, m_post, m_ao_gtao, m_ao_denoise, m_bounce_pass, m_sun_pass, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy,
-          m_water, m_water_sea, m_water_lip, m_particle_prepare, m_particle_draw, m_particle_composite, m_resolve_spread,
+          m_water, m_water_sea, m_water_lip, m_water_over, m_particle_prepare, m_particle_draw, m_particle_composite, m_resolve_spread,
           m_resolve_direct_spread, m_mirror_pass, m_subsurface_pass, m_hair_pose, m_hair_shadow_front, m_hair_shadow_sums,
           m_hair_light_pass, m_hair_front, m_hair_draw, m_hair_composite, m_hair_depth_pass, m_glass}) {
         if (!p.valid()) {
@@ -3713,6 +3721,39 @@ void Renderer::cull_walk(rhi::CommandList& cmd, const CullBuffers& c, const gpu:
     }
 }
 
+// The ground's heights moved on (uploads within the budget) and their table made, in a frame the foliage
+// pass did not run.
+void Renderer::take_ground_heights(rhi::CommandList& cmd) {
+    GroundTileStore::Frame heights;
+    m_bed_on = m_foliage_heights->update(cmd, std::max<u64>(m_desc.foliage_ground_bytes_per_frame, 1), true, heights);
+    m_bed_asked = true;
+    m_bed_table = heights.table.descriptor;
+    m_bed_table_offset = heights.table.offset;
+    m_bed_mask = heights.table_mask;
+    m_bed_pool = heights.pool;
+}
+
+// Where a shader finds them from `view` (m_bed_on and a grid set; `on` 1).
+gpu::WaterBed Renderer::ground_heights_of(const View& view) const {
+    const double tile = m_foliage_heights->tile_size();
+    const double tx = std::clamp(std::floor(view.position.x / tile), -2147483648.0, 2147483647.0);
+    const double tz = std::clamp(std::floor(view.position.z / tile), -2147483648.0, 2147483647.0);
+    gpu::WaterBed bed;
+    bed.table = m_bed_table;
+    bed.table_offset = m_bed_table_offset;
+    bed.mask = m_bed_mask;
+    bed.pool = m_device.read_descriptor(m_bed_pool);
+    bed.samples = m_foliage_heights->samples();
+    bed.spacing = static_cast<float>(tile / m_foliage_heights->samples());
+    bed.tile_x = static_cast<i32>(tx);
+    bed.tile_z = static_cast<i32>(tz);
+    bed.corner_x = static_cast<float>(tx * tile - view.position.x);
+    bed.corner_z = static_cast<float>(tz * tile - view.position.z);
+    bed.eye_y = static_cast<float>(view.position.y);
+    bed.on = 1;
+    return bed;
+}
+
 // GPU foliage (foliage.slang): the ground's heights and crush uploaded within the budget (every frame,
 // grown or not), then a dispatch a kind writes what grows into the instance buffer's room after the
 // scene's (their not-drawn bits cleared), before culling.
@@ -3725,9 +3766,11 @@ void Renderer::grow_foliage(rhi::CommandList& cmd, const FrameData& data, const 
     // (The table also for a sea with no foliage grown: its swell reads the bed from it.)
     const bool bed = !frame.seas.empty() && m_foliage_heights->tiles() > 0 && frame.settings.water &&
                      (frame.settings.water_shoaling || frame.settings.water_breakers);
-    const bool have_heights = m_foliage_heights->update(cmd, budget, growing || bed, heights);
+    // (And for dirt splashed up from the ground, shading's.)
+    const bool grimy = data.grime_ground && frame.settings.grime && m_foliage_heights->tiles() > 0;
+    const bool have_heights = m_foliage_heights->update(cmd, budget, growing || bed || grimy, heights);
     m_bed_asked = true;
-    m_bed_on = have_heights && (growing || bed);
+    m_bed_on = have_heights && (growing || bed || grimy);
     m_bed_table = heights.table.descriptor;
     m_bed_table_offset = heights.table.offset;
     m_bed_mask = heights.table_mask;
@@ -6612,9 +6655,11 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     // Grime: only uploaded when some material has any (its table is read by no shader otherwise).
     m_gpu_grime.clear();
     bool any_grime = false;
+    data.grime_ground = false;
     for (usize i = 0; i < material_limit; ++i) {
         m_gpu_grime.push_back(grime_of(frame.materials[i], m_gpu_materials[i].flags));
-        any_grime = any_grime || m_gpu_grime.back().copy_tone > 0.0f || m_gpu_grime.back().noise > 0.0f;
+        any_grime = any_grime || m_gpu_grime.back().copy_tone > 0.0f || m_gpu_grime.back().noise > 0.0f || m_gpu_grime.back().ground > 0.0f;
+        data.grime_ground = data.grime_ground || m_gpu_grime.back().ground > 0.0f;
     }
     m_gpu_grime.push_back(gpu::MaterialGrime{});
     data.grime = any_grime ? cmd.upload(bytes_of(m_gpu_grime)) : rhi::TransientMemory{};
@@ -7555,6 +7600,10 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         extras.grime_place[0] = wrap(frame.view.position.x);
         extras.grime_place[1] = wrap(frame.view.position.y);
         extras.grime_place[2] = wrap(frame.view.position.z);
+        if (data.grime_ground && m_foliage_heights->tiles() > 0) {
+            if (!m_bed_asked) take_ground_heights(cmd); // (nothing culled on the GPU this frame: no foliage pass)
+            if (m_bed_on && m_foliage_heights->samples() > 0) extras.grime_ground = ground_heights_of(frame.view);
+        }
     }
     const bool shadows = m_shadows_on && data.shadow_table.data != nullptr && data.shadow_levels.data != nullptr;
     // Nothing the far field could show (no level has stand-ins): no march.
@@ -8451,13 +8500,7 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
     // on the GPU's own path.)
     if (!m_bed_asked && !frame.seas.empty() && (frame.settings.water_shoaling || frame.settings.water_breakers) &&
         m_foliage_heights->tiles() > 0) {
-        GroundTileStore::Frame heights;
-        m_bed_on = m_foliage_heights->update(cmd, std::max<u64>(m_desc.foliage_ground_bytes_per_frame, 1), true, heights);
-        m_bed_asked = true;
-        m_bed_table = heights.table.descriptor;
-        m_bed_table_offset = heights.table.offset;
-        m_bed_mask = heights.table_mask;
-        m_bed_pool = heights.pool;
+        take_ground_heights(cmd);
     }
     // The sea's swell, as the GPU takes it.
     u32 swell_count = 0;
@@ -8597,21 +8640,7 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
     }
     const bool breakers = m_bed_on && m_foliage_heights->samples() > 0 && frame.settings.water_breakers;
     if (m_bed_on && m_foliage_heights->samples() > 0 && (frame.settings.water_shoaling || frame.settings.water_breakers)) {
-        const double tile = m_foliage_heights->tile_size();
-        const double tx = std::clamp(std::floor(frame.view.position.x / tile), -2147483648.0, 2147483647.0);
-        const double tz = std::clamp(std::floor(frame.view.position.z / tile), -2147483648.0, 2147483647.0);
-        gpu::WaterBed bed;
-        bed.table = m_bed_table;
-        bed.table_offset = m_bed_table_offset;
-        bed.mask = m_bed_mask;
-        bed.pool = m_device.read_descriptor(m_bed_pool);
-        bed.samples = m_foliage_heights->samples();
-        bed.spacing = static_cast<float>(tile / m_foliage_heights->samples());
-        bed.tile_x = static_cast<i32>(tx);
-        bed.tile_z = static_cast<i32>(tz);
-        bed.corner_x = static_cast<float>(tx * tile - frame.view.position.x);
-        bed.corner_z = static_cast<float>(tz * tile - frame.view.position.z);
-        bed.eye_y = static_cast<float>(frame.view.position.y);
+        gpu::WaterBed bed = ground_heights_of(frame.view);
         bed.on = (frame.settings.water_shoaling ? 1u : 0u) | (frame.settings.water_breakers ? 2u : 0u);
         std::memcpy(bytes + bed_at, &bed, sizeof bed);
         m_stats.water_bed = true;
@@ -8718,6 +8747,35 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
         m_stats.post_draws += 1;
     };
     draw_indices(0, under_seas);
+    // The water over the seas (`seen`; not: only where it covers them, below).
+    const auto draw_rest = [&](bool seen) {
+        const u32 before = triangles;
+        draw_indices(under_seas, static_cast<u32>(batch.indices.size()) - under_seas);
+        if (!seen) triangles = before; // (each counted once)
+        if (sim_mesh.index_count > 0) {
+            gpu::WaterPush sim = push;
+            sim.sea_on = 0u;
+            sim.data = m_device.read_descriptor(sim_mesh.buffer);
+            sim.vertices_offset = 0;
+            sim.indices_offset = sim_mesh.indices_offset;
+            const u32 shift = sim_mesh.extras_offset - static_cast<u32>(looks_at);
+            sim.looks_offset = static_cast<u32>(looks_at) + shift;
+            sim.waves_offset = static_cast<u32>(waves_at) + shift;
+            sim.swell_offset = static_cast<u32>(swell_at) + shift;
+            sim.sea_radii_offset = static_cast<u32>(radii_at) + shift;
+            cmd.push(sim);
+            cmd.draw(sim_mesh.index_count);
+            if (seen) triangles += sim_mesh.index_count / 3;
+            m_stats.post_draws += 1;
+        }
+    };
+    // (First, in the seas' depth, where that water will cover them: none of a sea is shaded there.)
+    const bool hiding = sea_count > 0 && (static_cast<u32>(batch.indices.size()) > under_seas || sim_mesh.index_count > 0) &&
+                        (frame.settings.water_parts_off & k_water_part_hiding) == 0u;
+    if (hiding) {
+        cmd.set_pipeline(m_water_over);
+        draw_rest(false);
+    }
     // (Of several seas the nearest shows at a pixel, whichever was given first; of two at one place, the
     // first.)
     if (sea_count > 0) cmd.set_pipeline(m_water_sea);
@@ -8756,23 +8814,7 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
     push.whitecaps = open_water.whitecaps;
     push.whitecap_z = open_water.whitecap_z;
     if (sea_count > 0) cmd.set_pipeline(m_water);
-    draw_indices(under_seas, static_cast<u32>(batch.indices.size()) - under_seas);
-    if (sim_mesh.index_count > 0) {
-        gpu::WaterPush sim = push;
-        sim.sea_on = 0u;
-        sim.data = m_device.read_descriptor(sim_mesh.buffer);
-        sim.vertices_offset = 0;
-        sim.indices_offset = sim_mesh.indices_offset;
-        const u32 shift = sim_mesh.extras_offset - static_cast<u32>(looks_at);
-        sim.looks_offset = static_cast<u32>(looks_at) + shift;
-        sim.waves_offset = static_cast<u32>(waves_at) + shift;
-        sim.swell_offset = static_cast<u32>(swell_at) + shift;
-        sim.sea_radii_offset = static_cast<u32>(radii_at) + shift;
-        cmd.push(sim);
-        cmd.draw(sim_mesh.index_count);
-        triangles += sim_mesh.index_count / 3;
-        m_stats.post_draws += 1;
-    }
+    draw_rest(true);
     m_stats.underwater = under_on;
     m_stats.water_triangles = triangles;
     cmd.end_render_pass();
