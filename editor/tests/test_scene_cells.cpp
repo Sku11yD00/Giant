@@ -739,7 +739,7 @@ GIANT_TEST("scene cells: a mesh in parts draws one instance a part, and all of t
     if (c.renderer == nullptr) return;
     const std::filesystem::path dir = std::filesystem::temp_directory_path() / "giant_scene_cells_tests";
     std::filesystem::create_directories(dir);
-    const std::vector<u8> glb = geometry::testing::two_material_quad("n.png");
+    const std::vector<u8> glb = geometry::testing::two_material_quad("n.png", "PNGDATA1", R"({"name":"paint","pbrMetallicRoughness":{"metallicFactor":0}})"); // ("paint" plain: white, no metal)
     std::ofstream(dir / "quad.glb", std::ios::binary)
         .write(reinterpret_cast<const char*>(glb.data()), static_cast<std::streamsize>(glb.size()));
     const MeshLibrary::Loaded loaded = c.meshes->load((dir / "quad.glb").generic_string());
