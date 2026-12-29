@@ -223,7 +223,7 @@ struct SceneFrame {
     render::MeshId wire_mesh = render::k_no_mesh;
     std::vector<const RoadProp*> prop_scratch;
     std::vector<const RoadPropWire*> wire_scratch;
-    std::vector<std::array<u32, 4>> material_textures; // per material
+    std::vector<TextureLibrary::MaterialRefs> material_textures; // per material
     // Each material's own two_sided and alpha_cutoff (materials[i] has them
     // only while the material is used: each kind is a raster pass).
     struct MaterialKind {
@@ -238,7 +238,7 @@ struct SceneFrame {
     std::vector<MaterialKind> material_kind;
     u64 textures_version = ~u64{0};
     // Each material's maps' refs, by address, within one scene_frame call.
-    std::unordered_map<const world::MaterialMaps*, std::array<u32, 4>> maps_seen;
+    std::unordered_map<const world::MaterialMaps*, TextureLibrary::MaterialRefs> maps_seen;
     // Each skin's detail, displacement and transmission maps' refs, by address, the same way.
     std::unordered_map<const world::SkinLook*, std::array<u32, 3>> skin_seen;
     // Each hair card look's maps' refs (flow, root, ID), by address, the same way.
@@ -261,8 +261,9 @@ struct SceneFrame {
         // white's and iris's brightness, the shade's reach and the upper lid's shade
         // and the limbal ring's reach and a painted iris's soft edge (k_eye_more_word);
         // then skin's transmission map's ref (k_skin_through_word); then its grime's
-        // (world::Grime, k_grime_word on).
-        u32 bits[82 + k_hair_key_more_words];
+        // (world::Grime, k_grime_word); then its glow and light-through maps' refs, whether it
+        // has a through_color, and that colour (k_glow_word on).
+        u32 bits[88 + k_hair_key_more_words];
         bool operator==(const MaterialKey&) const = default;
     };
     struct MaterialHash {

@@ -30,7 +30,7 @@ usize rename_one(std::string& path, const std::string& from, const std::string& 
 
 // Whether a look names it (read only: an entity is copied and sent again only when it does).
 bool names_in(const world::MaterialMaps& m, const std::string& from) {
-    for (const std::string* p : {&m.base_color, &m.normal, &m.roughness_metal, &m.occlusion, &m.roughness, &m.metallic, &m.opacity}) {
+    for (const std::string* p : {&m.base_color, &m.normal, &m.roughness_metal, &m.occlusion, &m.roughness, &m.metallic, &m.opacity, &m.emissive, &m.through}) {
         if (renamed_path(*p, from, from)) return true;
     }
     return false;
@@ -50,7 +50,7 @@ bool names_in(const world::Entity& e, const std::string& from) {
 
 usize rename_maps(world::MaterialMaps& m, const std::string& from, const std::string& to) {
     usize n = 0;
-    for (std::string* p : {&m.base_color, &m.normal, &m.roughness_metal, &m.occlusion, &m.roughness, &m.metallic, &m.opacity}) {
+    for (std::string* p : {&m.base_color, &m.normal, &m.roughness_metal, &m.occlusion, &m.roughness, &m.metallic, &m.opacity, &m.emissive, &m.through}) {
         n += rename_one(*p, from, to);
     }
     return n;

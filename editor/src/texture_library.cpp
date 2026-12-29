@@ -700,7 +700,7 @@ std::array<TextureLibrary::Ref, 3> TextureLibrary::request(const world::HairCard
     return {request(flow), request(root), request(id)};
 }
 
-std::array<TextureLibrary::Ref, 4> TextureLibrary::request(const world::MaterialMaps& maps, const world::SkinLook* skin) {
+TextureLibrary::MaterialRefs TextureLibrary::request(const world::MaterialMaps& maps, const world::SkinLook* skin, bool through) {
     const bool green_down = maps.normal_green_down && !maps.normal.empty();
     const auto key = [](const std::string& path, Slot slot, bool down) {
         Key k;
@@ -722,8 +722,12 @@ std::array<TextureLibrary::Ref, 4> TextureLibrary::request(const world::Material
     if (skin != nullptr && !surface.path.empty()) surface.shine = skin->shine;
     Key color = key(maps.base_color, Slot::base_color, false);
     if (!maps.base_color.empty() && maps.opacity != maps.base_color) color.second = maps.opacity; // (the same file: its own alpha)
-    return {request(color), request(key(maps.normal, Slot::normal, green_down)),
-            request(surface), request(key(maps.occlusion, Slot::occlusion, false))};
+    return {request(color),
+            request(key(maps.normal, Slot::normal, green_down)),
+            request(surface),
+            request(key(maps.occlusion, Slot::occlusion, false)),
+            request(key(maps.emissive, Slot::base_color, false)),
+            through ? request(key(maps.through, Slot::base_color, false)) : k_no_ref};
 }
 
 std::array<TextureLibrary::Ref, 4> TextureLibrary::request_ground(const world::MaterialMaps& maps, bool& occlusion_packed) {

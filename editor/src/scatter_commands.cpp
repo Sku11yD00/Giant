@@ -49,7 +49,7 @@ Json triple(double minimum, double maximum, const char* description) {
             {"description", description}};
 }
 
-Json item_schema() {
+Json item_schema_listed() {
     return {{"type", "object"},
             {"additionalProperties", false},
             {"properties",
@@ -100,6 +100,19 @@ Json item_schema() {
                         {"description", "A tree: while simulating its trunk stands as a body, and struck hard "
                                         "enough (or by impact) it snaps and topples onto what is there. "
                                         "Null or left out: it never falls."}}}}}};
+}
+
+Json item_schema() {
+    // (Added after: a longer nested list costs MSVC much more to read.)
+    Json j = item_schema_listed();
+    j["properties"]["through_color"] = {
+        {"type", {"array", "null"}},
+        {"items", {{"type", "number"}, {"minimum", 0}, {"maximum", 4}}},
+        {"minItems", 3},
+        {"maxItems", 3},
+        {"description", "Linear RGB colour of the sun through it (set_entity's through_color), times maps.through. "
+                        "Default: the file's, else none (its base colour's)."}};
+    return j;
 }
 
 // A scatter graph: nodes wired by id (world/scatter_graph.h).
@@ -309,6 +322,13 @@ std::string apply_item(const Json& j, ScatterItem& i, EditorState& state) {
     i.material.two_sided = j.value("two_sided", i.material.two_sided);
     i.material.casts_shadow = j.value("casts_shadow", i.material.casts_shadow);
     i.material.translucency = j.value("translucency", i.material.translucency);
+    if (j.contains("through_color")) {
+        if (j["through_color"].is_null()) {
+            i.material.through_color.reset();
+        } else {
+            i.material.through_color = vec3_from(j["through_color"]);
+        }
+    }
     i.material.glass = j.value("glass", i.material.glass);
     i.material.refraction = j.value("refraction", i.material.refraction);
     i.material.alpha_cutoff = j.value("alpha_cutoff", i.material.alpha_cutoff);
@@ -425,6 +445,9 @@ Json layer_json(const ScatterLayer& l) {
         if (i.material.two_sided) j["two_sided"] = true;
         if (!i.material.casts_shadow) j["casts_shadow"] = false;
         if (i.material.translucency != 0.0f) j["translucency"] = i.material.translucency;
+        if (i.material.through_color) {
+            j["through_color"] = {i.material.through_color->x, i.material.through_color->y, i.material.through_color->z};
+        }
         if (i.material.glass) j["glass"] = true;
         if (i.material.refraction != 0.05f) j["refraction"] = i.material.refraction;
         if (i.material.alpha_cutoff != 0.0f) j["alpha_cutoff"] = i.material.alpha_cutoff;

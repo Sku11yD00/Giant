@@ -24,8 +24,12 @@ constexpr usize k_max_mesh_path_bytes = 1024;
 // texture with them: read only where there is no roughness_metal.
 // `opacity` is a grey image (white: there) that becomes the colour map's
 // alpha (times its own), for cut-outs whose file keeps it apart: read only
-// with a base_color map. The ground's layers have none of the three. Drawn on built-in shapes and on meshes
-// whose file has uvs; others draw the plain values.
+// with a base_color map. The ground's layers have none of the three.
+// `emissive` (sRGB) is where it glows: Material::emissive times its colour
+// (none: emissive all over). `through` (sRGB) is the colour of the light
+// through a thin surface, times Material::through_color: read only where
+// that is given. The ground's layers have neither. Drawn on built-in
+// shapes and on meshes whose file has uvs; others draw the plain values.
 struct MaterialMaps {
     std::string base_color;
     std::string normal;
@@ -34,10 +38,12 @@ struct MaterialMaps {
     std::string roughness;
     std::string metallic;
     std::string opacity;
+    std::string emissive;
+    std::string through;
     bool normal_green_down = false;
     bool empty() const {
         return base_color.empty() && normal.empty() && roughness_metal.empty() && occlusion.empty() && roughness.empty() &&
-               metallic.empty() && opacity.empty();
+               metallic.empty() && opacity.empty() && emissive.empty() && through.empty();
     }
     bool operator==(const MaterialMaps&) const = default;
 };
