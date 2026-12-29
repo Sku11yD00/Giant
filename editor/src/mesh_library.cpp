@@ -754,6 +754,27 @@ geometry::ImportResult box_import(const Vec3& size) {
     return out;
 }
 
+// A wedge as an import (MeshLibrary::k_wedge_prefix): a cube's corners moved, its top's normals tipped.
+geometry::ImportResult wedge_import(const MeshLibrary::Wedge& w) {
+    geometry::ImportResult out;
+    out.mesh = geometry::make_cube();
+    // (A point's height is a hair, not nothing: no triangle of it is without area.)
+    const float from = std::max(w.from, 0.0005f);
+    const float to = std::max(w.to, 0.0005f);
+    const Vec3 up = normalize_or_zero(Vec3{from - to, w.width, 0.0f});
+    for (geometry::Vertex& v : out.mesh.vertices) {
+        const float along = v.position.x + 0.5f;
+        const float high = v.position.y > 0.0f ? from + (to - from) * along : 0.0f;
+        if (v.normal.y > 0.5f) v.normal = up;
+        v.position = {along * w.width, high, v.position.z * w.depth};
+    }
+    out.has_uvs = true;
+    out.triangle_materials.assign(out.mesh.indices.size() / 3, 0);
+    out.materials.emplace_back();
+    out.materials.back().triangles = out.triangle_materials.size();
+    return out;
+}
+
 std::optional<TreeName> tree_name(std::string_view path) {
     if (!path.starts_with(MeshLibrary::k_tree_prefix)) return std::nullopt;
     std::string_view rest = path.substr(MeshLibrary::k_tree_prefix.size());
@@ -1160,6 +1181,29 @@ std::optional<Vec3> MeshLibrary::box_size(std::string_view path) {
     return Vec3{static_cast<float>(mm[0]) * 0.001f, static_cast<float>(mm[1]) * 0.001f, static_cast<float>(mm[2]) * 0.001f};
 }
 
+std::string MeshLibrary::wedge_path(const Wedge& w) {
+    const auto mm = [](float side, float least) { return std::to_string(static_cast<u32>(std::clamp(std::round(std::fabs(side) * 1000.0f), least, k_most_box_mm))); };
+    return std::string(k_wedge_prefix) + mm(w.width, 1.0f) + "x" + mm(w.from, 0.0f) + "x" + mm(w.to, 0.0f) + "x" + mm(w.depth, 1.0f);
+}
+
+std::optional<MeshLibrary::Wedge> MeshLibrary::wedge_size(std::string_view path) {
+    if (!path.starts_with(k_wedge_prefix)) return std::nullopt;
+    const char* at = path.data() + k_wedge_prefix.size();
+    const char* const end = path.data() + path.size();
+    std::array<u32, 4> mm{};
+    for (usize i = 0; i < 4; ++i) {
+        if (i > 0 && (at == end || *at++ != 'x')) return std::nullopt;
+        if (at == end || (*at == '0' && at + 1 != end && at[1] != 'x')) return std::nullopt; // (one name a wedge: no "0012")
+        const auto [next, failed] = std::from_chars(at, end, mm[i]);
+        if (failed != std::errc{} || static_cast<float>(mm[i]) > k_most_box_mm) return std::nullopt;
+        at = next;
+    }
+    // (A width and a depth, and a height at one end at least.)
+    if (at != end || mm[0] == 0 || mm[3] == 0 || (mm[1] == 0 && mm[2] == 0)) return std::nullopt;
+    return Wedge{static_cast<float>(mm[0]) * 0.001f, static_cast<float>(mm[1]) * 0.001f, static_cast<float>(mm[2]) * 0.001f,
+                 static_cast<float>(mm[3]) * 0.001f};
+}
+
 bool MeshLibrary::is_assembly_file(std::string_view path) {
     const std::string_view file = path.substr(0, path.find('|'));
     return file.size() > k_assembly_extension.size() &&
@@ -1170,7 +1214,7 @@ std::vector<std::string> MeshLibrary::whole_file_paths(std::string_view path, st
     error.clear();
     const std::string file = normalize(path.substr(0, path.find('|')));
     if (path.find('|') != std::string_view::npos || tree_name(path) || path.starts_with(k_assembly_prefix) ||
-        path.starts_with(k_box_prefix) || !is_assembly_file(file)) {
+        path.starts_with(k_box_prefix) || path.starts_with(k_wedge_prefix) || !is_assembly_file(file)) {
         return {normalize(path)};
     }
     std::ifstream in(from_utf8(file), std::ios::binary);
@@ -1973,7 +2017,13 @@ std::unique_ptr<MeshLibrary::Prepared> MeshLibrary::prepare(const std::string& p
         } else {
             const std::optional<Vec3> box = box_size(path);
             if (!box && path.starts_with(k_box_prefix)) return fail(path + ": not a box's name (\"@box/<width>x<height>x<depth>\", whole millimetres)");
-            imported = box ? box_import(*box) : geometry::is_fbx_path(file) ? geometry::import_fbx_file(file) : geometry::import_gltf_file(file);
+            const std::optional<Wedge> wedge = wedge_size(path);
+            if (!wedge && path.starts_with(k_wedge_prefix)) {
+                return fail(path + ": not a wedge's name (\"@wedge/<width>x<height>x<height>x<depth>\", whole millimetres)");
+            }
+            imported = box     ? box_import(*box)
+                       : wedge ? wedge_import(*wedge)
+                       : geometry::is_fbx_path(file) ? geometry::import_fbx_file(file) : geometry::import_gltf_file(file);
             if (imported.ok()) stamp = stamp_of(imported.mesh, imported.triangle_materials);
         }
     }

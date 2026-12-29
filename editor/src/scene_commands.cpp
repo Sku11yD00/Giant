@@ -4215,7 +4215,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              if (state.meshes != nullptr) {
                  for (const auto& m : state.meshes->meshes()) {
                      // (A choppable tree's own cut meshes are part of it: not listed.)
-                     if (m->path.find(MeshLibrary::k_chop_marker) == std::string::npos && m->path.find(MeshLibrary::k_cut_marker) == std::string::npos && !m->path.starts_with(MeshLibrary::k_box_prefix)) list.push_back(mesh_json(*m));
+                     if (m->path.find(MeshLibrary::k_chop_marker) == std::string::npos && m->path.find(MeshLibrary::k_cut_marker) == std::string::npos && !m->path.starts_with(MeshLibrary::k_box_prefix) && !m->path.starts_with(MeshLibrary::k_wedge_prefix)) list.push_back(mesh_json(*m));
                  }
              }
              Json on_the_way = Json::array();

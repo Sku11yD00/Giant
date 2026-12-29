@@ -237,7 +237,13 @@ void BuildingPanel::draw_pieces(const world::BuildingSet& set) {
         for (const world::BuildingPiece& p : pieces) list.push_back(piece_json(p));
         run("set_building_set", {{"name", name}, {"pieces", list}});
     };
-    if (ImGui::BeginTable("##pieces", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
+    // (At most eight rows high, scrolling past that: a set of fifty pieces does not push the new buildings'
+    // options, drawn under it, off the panel.)
+    const float row = ImGui::GetFrameHeightWithSpacing();
+    const float rows = static_cast<float>(std::min<usize>(set.pieces.size(), 8)) + 1.25f;
+    if (ImGui::BeginTable("##pieces", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_ScrollY,
+                          ImVec2(0.0f, row * rows))) {
+        ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn("Piece");
         ImGui::TableSetupColumn("Role");
         ImGui::TableSetupColumn("Weight");
