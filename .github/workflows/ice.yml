@@ -1,0 +1,27 @@
+name: ice-probe
+on:
+  push:
+    branches: [claude/ice-probe-17985314207778]
+jobs:
+  one:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/cache/restore@v4
+        with:
+          path: .downloads
+          key: downloads-${{ runner.os }}-${{ hashFiles('third_party/CMakeLists.txt') }}
+          restore-keys: downloads-${{ runner.os }}-
+      - run: cmake --preset msvc -DGIANT_OPTIMIZE_DEBUG=ON
+      - shell: bash
+        run: |
+          d=$(ls -d build/*/ | head -1); echo "dir $d"
+          o=$(ninja -C $d -t targets all | tr -d '\r' | grep 'giant_editor.dir.*road_meshes.cpp.obj' | head -1 | sed 's/: CXX.*//'); echo "obj $o"
+          for v in base slots strips ternary pair mix rest braces all base; do
+            git checkout -q editor/src/road_meshes.cpp; python tools/ice_variant.py $v; touch editor/src/road_meshes.cpp
+            if ninja -C $d "$o" > out.txt 2>&1; then echo "RESULT $v ok"; else echo "RESULT $v FAILED"; grep -E "error|warning" out.txt | head -4; fi
+          done
