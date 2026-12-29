@@ -129,9 +129,8 @@ void ScatterPanel::draw_layer(const ScatterLayer& l) {
                                     "settings; closing that panel turns the brush off)");
     draw_items(l);
     // The dirt and wear on each thing (scatter_items.h: set_scatter_item_grime).
-    const std::string name = l.name; // (the command replaces the layer)
     draw_scatter_items(l, [&](usize item, ai::Json grime) {
-        run("set_scatter_item_grime", {{"layer", name}, {"item", item}, {"grime", std::move(grime)}}, edit_group());
+        run("set_scatter_item_grime", {{"layer", l.name}, {"item", item}, {"grime", std::move(grime)}}, edit_group());
     });
     draw_rules(l);
 }
