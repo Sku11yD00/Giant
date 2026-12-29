@@ -290,11 +290,11 @@ Extras load_extras(uint descriptor, uint offset) {
     o.grime_count = gm.z;
     o.grime_on = gm.w;
     o.grime_place = asfloat(b.Load3(at + 616));
-    const uint4 gl = b.Load4(at + 632);
-    o.glow = gl.x;
-    o.glow_offset = gl.y;
-    o.glow_count = gl.z;
-    o.glow_on = gl.w;
+    const uint4 glow = b.Load4(at + 632);
+    o.glow = glow.x;
+    o.glow_offset = glow.y;
+    o.glow_count = glow.z;
+    o.glow_on = glow.w;
     return o;
 }
 
