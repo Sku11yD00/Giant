@@ -2028,7 +2028,10 @@ float3 fog_color(Sky s, float3 dir, float dust) {
     // A thick fog is a cloud on the ground, and lit as one from within: white by day, the sun and
     // the sky scattered through it many times (the horizon's colour, under a sky blue over it, made
     // it a deep blue).
-    const float thick = smoothstep(0.004, 0.03, s.fog_density);
+    // (Dust sooner than mist: half as thick it is a cloud already, lit by what comes down through
+    // it. Lit by the open horizon, a sandstorm at sunrise had the low sun's white glare in it, the
+    // one bright thing in a storm the sun itself does not get through.)
+    const float thick = saturate(smoothstep(0.004, 0.03, s.fog_density) + saturate(dust) * smoothstep(0.001, 0.008, s.fog_density));
     if (thick > 0.0) {
         const float3 open = sky_light_of(s);
         const float grey = dot(open, float3(0.2126, 0.7152, 0.0722));
