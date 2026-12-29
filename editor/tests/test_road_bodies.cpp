@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <thread>
 
 using namespace giant;
 using namespace giant::editor;
@@ -161,8 +162,15 @@ GIANT_TEST("road bodies: what lands hard on a road cracks it once, a light thing
         Fixture f;
         f.lay();
         RoadScars scars;
-        GIANT_CHECK(f.run("create_entity", {{"name", "slab"}, {"position", {235.0, 12.0, z}}, {"body", "dynamic"}, {"mass", mass}}).ok);
         GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
+        // (The ground's body is made on other threads: on a busy machine the slab would wait for it past the end.)
+        f.turn(1);
+        for (int i = 0; i < 20000 && f.physics.bodies().grounds_waiting(); ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            f.turn(1);
+        }
+        GIANT_CHECK(!f.physics.bodies().grounds_waiting());
+        GIANT_CHECK(f.run("create_entity", {{"name", "slab"}, {"position", {235.0, 12.0, z}}, {"body", "dynamic"}, {"mass", mass}}).ok);
         usize knocks = 0;
         for (int i = 0; i < 240; ++i) {
             f.turn(1);
