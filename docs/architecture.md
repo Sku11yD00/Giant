@@ -3257,7 +3257,16 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
     for more than that is left `exposure_dark`, 2.5, stops under at
     most, so a moonless night, 11 stops under day, is not black; but no
     further than the dark outside asks, `outside_stops` from the sun and
-    sky, so an unlit tunnel by day stays dark to eyes used to the day). The exposure eases there at `exposure_speed_up` stops a second
+    sky, so an unlit tunnel by day stays dark to eyes used to the day). By day the
+    view's bright part, its 85th to 95th pixels of a hundred, is read too
+    (`exposure_bright`, `bright_part_kept`): where it would come out over a
+    stop above middle grey and is daylight, as bright as open ground in
+    this light (`outside_stops`; less down to 1.5 stops under it, none
+    below, and none with the sun near the horizon), the exposure is held
+    down by up to 2 stops: sunlit ground between a wood's trunks, most of
+    the view in shade, stays ground coloured. A room's walls by a window
+    and a lamp's pool are far under the open, so rooms are metered as they
+    were. The exposure eases there at `exposure_speed_up` stops a second
     brightening (default 3) and `exposure_speed_down` darkening (1.5), over
     `FrameInput::delta_seconds` (the editor passes its real frame time, so
     eyes adapt while paused too; a screenshot's extra frame passes 0). The

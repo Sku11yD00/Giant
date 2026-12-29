@@ -9519,15 +9519,23 @@ float Renderer::update_exposure(const FrameInput& frame, bool lit_view) {
             if (histogram_stops(bins, 0.1f, 0.9f, stops, day ? 9.0f : 0.0f)) {
                 m_scene_stops = stops;
                 m_scene_measured = true;
+                m_scene_bins = bins;
+                // By day the view's bright part too: sunlit ground under a wood's dark crowns is kept from
+                // burning (bright_part_kept). By night a lamp's pool of light is the bright part: as it was.
+                float bright = 0.0f;
+                m_bright_stops = day && histogram_stops(bins, 0.85f, 0.95f, bright, 9.0f)
+                                     ? bright
+                                     : std::numeric_limits<float>::quiet_NaN();
             }
         }
     }
     if (m_scene_measured) {
         // From the last measurement, with this frame's settings.
         const float gloom = std::isfinite(frame.lighting.gloom) ? std::clamp(frame.lighting.gloom, -4.0f, 4.0f) : 0.0f;
+        m_outside_stops = outside_stops(frame.lighting.sun_direction, frame.lighting.sun_light, frame.lighting.sky_light);
         // (Gloom over 0 darkens as a compensation; under 0, over snow, it lifts, never past the limit.)
         const float target = exposure_lifted(
-            exposure_target(m_scene_stops, std::clamp(settings.exposure_compensation, -10.0f, 10.0f) - std::max(gloom, 0.0f),
+            exposure_target(settings.exposure_bright ? bright_part_kept(m_scene_stops, m_bright_stops, m_outside_stops, frame.lighting.sun_direction.y) : m_scene_stops, std::clamp(settings.exposure_compensation, -10.0f, 10.0f) - std::max(gloom, 0.0f),
                             std::clamp(settings.exposure_min, -20.0f, 20.0f),
                             std::clamp(settings.exposure_max, -20.0f, 20.0f), settings.exposure_dark,
                             // (Under water the deep is dark, not the eye's fault: lifted without end, as ever.)
@@ -9822,6 +9830,9 @@ void Renderer::finish_stats(const FrameData& data) {
     m_stats.exposure = m_frame_exposure;
     m_stats.exposure_measured = m_auto_on && m_exposure_known;
     m_stats.scene_stops = m_scene_stops;
+    m_stats.bright_stops = m_scene_measured ? m_bright_stops : std::numeric_limits<float>::quiet_NaN();
+    m_stats.exposure_bins = m_scene_bins; // (k_exposure_bins of them)
+    m_stats.outside_stops = m_outside_stops;
     m_stats.bloom = m_bloom_on;
     m_stats.materials = data.material_count;
     m_stats.cells = m_cells_count;

@@ -60,6 +60,23 @@ inline constexpr float k_outside_cloud = 0.1f;
 inline constexpr float k_outside_low = 0.13f; // of it at a sun on the horizon
 float outside_stops(const Vec3& sun_direction, const Vec3& sun_light, const Vec3& sky_light);
 
+// `scene_stops` (the view's metered brightness) raised, so that the exposure comes out lower, where the
+// view's bright part (`bright_stops`: its 85th to 95th pixels of a hundred) would come out more than
+// k_bright_over stops over middle grey: by what it is over, at most k_bright_most stops. In a wood the
+// shade between the trunks is most of what is metered, and the sunlit ground in it came out near white
+// (203/214/166 of 255 where open ground gives 101/113/92; the owner's machine, 2026-12-29: the ground 2 to
+// 2.6 stops over the mean). Only a bright part that is daylight counts: one as bright as open ground in
+// this light (`outside`: outside_stops) in full, less down to k_bright_under stops under that, and none
+// below. A room's walls by a window, a lamp's pool and a tunnel's lit end are far under the open (rooms by
+// day measured 3.8 to 6.7 stops under it) and never darken the room; sun on the floor of a room does, as
+// it does on a porch. `sun_height` (the sun's direction, y): in full from 0.35, none at 0.1 and under,
+// as outside_stops takes the sky: at dusk a lamp is as bright as the land. (The gap to the mean was tried
+// as the test and dropped: a denser wood is as far apart as a window, and the fade swung the exposure.)
+inline constexpr float k_bright_over = 1.0f;
+inline constexpr float k_bright_most = 2.0f;
+inline constexpr float k_bright_under = 1.5f;
+float bright_part_kept(float scene_stops, float bright_stops, float outside, float sun_height);
+
 // A target held `lift` stops lighter (a snowfield, metered down to mid grey), never past
 // `max_stops` by it: a view the limit already holds back (a wood, a room) gets none. A lift
 // under 0 or no number: none.
