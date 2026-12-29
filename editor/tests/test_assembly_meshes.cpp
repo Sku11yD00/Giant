@@ -463,11 +463,11 @@ GIANT_TEST("assembly meshes: a file strewn over the ground becomes a layer, or a
     fs::copy_file(dir / "quad.glb", dir / "too.glb");
     GIANT_CHECK(run("scatter_asset", {{"path", (dir / "after.glb").string()}}).ok);
     GIANT_CHECK(run("scatter_asset", {{"path", (dir / "too.glb").string()}, {"layer", "maple"}}).ok);
-    GIANT_CHECK(run("set_scatter_layer", {{"name", "maple"}, {"density", 0.5}}).ok);
+    GIANT_CHECK(run("set_scatter_layer", {{"name", "maple"}, {"density", 0.25}}).ok);
     wait();
-    GIANT_CHECK(layers.size() == 2 && layers[0].items.size() == 3 && layers[0].density == 0.5f);
-    GIANT_CHECK(run("undo", none).ok && layers.size() == 2 && layers[0].items.size() == 3 && layers[0].density == 1.0f);
-    GIANT_CHECK(run("redo", none).ok && layers.size() == 2 && layers[0].items.size() == 3 && layers[0].density == 0.5f);
+    GIANT_CHECK(layers.size() == 2 && layers[0].items.size() == 3 && layers[0].density == 0.25f);
+    GIANT_CHECK(run("undo", none).ok && layers.size() == 2 && layers[0].items.size() == 3 && layers[0].density == 0.5f);
+    GIANT_CHECK(run("redo", none).ok && layers.size() == 2 && layers[0].items.size() == 3 && layers[0].density == 0.25f);
     GIANT_CHECK(run("undo", none).ok && run("undo", none).ok && layers[0].items.size() == 2 && run("undo", none).ok && layers.size() == 1);
     GIANT_CHECK(run("redo", none).ok && run("redo", none).ok && run("redo", none).ok && layers.size() == 2 && layers[0].items.size() == 3);
     GIANT_CHECK(run("undo", none).ok && run("undo", none).ok && run("undo", none).ok && layers.size() == 1 && layers[0].items.size() == 2);
@@ -507,7 +507,9 @@ GIANT_TEST("assembly meshes: a file strewn over the ground becomes a layer, or a
     world::ScatterLayer herbs;
     const MeshLibrary::Mesh* const one[] = {&plant};
     scatter_by_kind(one, herb, &herbs);
-    GIANT_CHECK(herb.material.sway > 0.0f && herb.material.flutter > 0.0f && !herb.tree && herbs.spacing == 2.0f);
+    GIANT_CHECK(herb.material.sway > 0.0f && herb.material.flutter > 0.0f && !herb.tree);
+    // No rows: half the squares of a finer grid, each point anywhere in its square, as many as one each 2 m.
+    GIANT_CHECK(herbs.jitter == 1.0f && herbs.density == 0.5f && std::abs(herbs.spacing * herbs.spacing / herbs.density - 4.0f) < 1e-3f);
     GIANT_CHECK(herbs.draw_distance >= world::k_min_scatter_draw_distance && herbs.draw_distance <= 100.0f);
     // A hut with some ivy cut out is no plant; a tall thing of little width stays within its share of the budget.
     MeshLibrary::Mesh hut = plant;
@@ -523,7 +525,7 @@ GIANT_TEST("assembly meshes: a file strewn over the ground becomes a layer, or a
     const MeshLibrary::Mesh* const built[] = {&hut};
     scatter_by_kind(built, shed, &sheds);
     GIANT_CHECK(shed.material.sway == 0.0f && sheds.draw_distance > 100.0f);
-    GIANT_CHECK(3.15f * sheds.draw_distance * sheds.draw_distance / (sheds.spacing * sheds.spacing) < 140000.0f);
+    GIANT_CHECK(3.15f * sheds.draw_distance * sheds.draw_distance * sheds.density / (sheds.spacing * sheds.spacing) < 140000.0f);
     world::ScatterItem crate;
     const MeshLibrary::Mesh* const nothing[] = {nullptr};
     const world::ScatterItem plain;

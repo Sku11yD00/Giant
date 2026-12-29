@@ -759,12 +759,17 @@ void scatter_by_kind(std::span<const MeshLibrary::Mesh* const> meshes, ScatterIt
     // Trees' crowns just meet (the far woods stand in for those past the budget); other things stand clear of each
     // other, at least 2 m apart until told closer.
     layer->spacing = std::clamp(chop ? 0.9f * wide : 1.5f * wide, chop ? 3.0f : 2.0f, world::k_max_scatter_spacing);
+    // No rows: half the squares of a finer grid are filled, each anywhere in its square, so as many stand on the same
+    // ground as one in every square of the spacing above would, without the grid showing on open ground.
+    layer->spacing = std::max(layer->spacing * 0.70710678f, world::k_min_scatter_spacing);
+    layer->density = 0.5f;
+    layer->jitter = 1.0f;
     layer->slope_max = chop ? 40.0f : 50.0f;
     if (chop) return;
     // Not drawn where it is a few pixels tall (1 m of height, 100 m of distance), nor so far that this layer alone
     // would take more than a quarter of what all layers may draw (ScatterPlacer::max_instances).
     constexpr float k_share = 131072.0f;
-    const float each = layer->spacing * layer->spacing / static_cast<float>(std::max<u64>(copies, 1));
+    const float each = layer->spacing * layer->spacing / layer->density / static_cast<float>(std::max<u64>(copies, 1));
     const float far = std::max(std::min(100.0f * tall, std::sqrt(k_share * each / 3.14159f)), 2.0f * world::k_min_scatter_draw_distance);
     if (far < 2000.0f) layer->draw_distance = far; // (else as far as things are placed)
 }
