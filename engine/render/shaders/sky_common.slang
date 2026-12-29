@@ -58,6 +58,7 @@ static const uint k_cold_at = k_rainbow_at + 16u;
 // place has, then the zones, 80 bytes each.
 static const uint k_zones_at = k_cold_at + 16u;
 static const uint k_max_sky_zones = 8u;
+static const uint k_under_at = k_zones_at + 48u + k_max_sky_zones * 80u; // (past the zones)
 // A zone's clouds reach this many metres past its rim (seen from under them they are kilometres
 // up: no wider than the zone, it rained out of a blue sky with one cloud in it), thinning out over
 // so many more than its edge.
@@ -157,6 +158,8 @@ struct Sky {
     float bolt_near;      // metres to its nearest point
     uint bolt_buffer;     // its points and balls (bolt_glow): the params' buffer
     uint bolt_offset;     // and where in it
+    float under;          // how far under the ground the camera is, 0 to 1 (negative: no fog_light.slang to tell its air from the open air: air_unlit)
+    float4 shelter;       // xyz: the frame's camera in air_shelter.slang's cells, metres; w: their read descriptor (negative: none)
     float rainbow;        // 0 to 1: how plain the rainbow is where rain falls in the sun
     float aurora;         // 0 to 1: the northern lights' strength (0: none)
     float aurora_soft;    // 0 to 1: the share of its soft map in what is seen (src/aurora_map.h)
@@ -189,6 +192,13 @@ struct Sky {
 static const uint k_fog_light_width = 160;
 static const uint k_fog_light_height = 90;
 static const uint k_fog_light_slices = 64;
+// How open the air round the camera is to the sky (air_shelter.slang): metre cells, a side and up,
+// the layers side by side (renderer.cpp's of the same names).
+static const uint k_shelter_cells = 32;
+static const uint k_shelter_layers = 12;
+// Where in its cell each is asked: the middle of a voxel of 0.25 m and of 0.5 m (on a voxel's face,
+// rounding would pick the side, another as the camera moves).
+static const float k_shelter_at = 0.625;
 // The weather zones' fog over the view (sky.slang cs_zone_fog): rays across and up, marks along
 // each, side by side as the slices above (gpu: renderer.cpp's of the same names).
 static const uint k_zone_fog_width = 256;
@@ -354,6 +364,8 @@ Sky load_sky(uint descriptor, uint offset) {
     s.outside_fog = outside_fog.xy;
     s.fall_near = outside_fog.z;
     s.zone_fog = b.Load(offset + k_zones_at + 44u);
+    s.under = load4(b, offset + k_under_at).x;
+    s.shelter = load4(b, offset + k_under_at + 16u);
     return s;
 }
 
@@ -1691,10 +1703,11 @@ float3 zone_fog_at(Sky s, float2 uv, float3 dir, float distance) {
 
 // One slice of the light in the air at `uv` on the screen (kept half a
 // froxel inside the slice, so none bleeds into the next).
-float4 fog_light_slice(Sky s, float2 uv, uint k) {
+// `lower`: 0 the light, 1 the lower half: what fog is in closed rooms.
+float4 fog_light_slice(Sky s, float2 uv, uint k, uint lower) {
     const float2 size = float2(k_fog_light_width, k_fog_light_height);
     const float2 inside = clamp(uv * size, float2(0.5, 0.5), size - 0.5);
-    const float2 at = float2((float(k) * size.x + inside.x) / (size.x * float(k_fog_light_slices)), inside.y / size.y);
+    const float2 at = float2((float(k) * size.x + inside.x) / (size.x * float(k_fog_light_slices)), (float(lower) + inside.y / size.y) * 0.5);
     return read_texture(s.fog_light).SampleLevel(get_sampler(k_sampler_linear_clamp), at, 0.0);
 }
 
@@ -1710,13 +1723,84 @@ float4 fog_light_at(Sky s, uint2 pixel, float distance) {
     const float2 uv = saturate((float2(pixel) + 0.5) / max(s.full_size, float2(1.0, 1.0)));
     const float k = clamp(sqrt(min(distance / s.fog_light_far, 1.0)) * n - 1.0, -1.0, n - 1.0);
     const float k0 = floor(k);
-    const float4 b = fog_light_slice(s, uv, uint(min(k0 + 1.0, n - 1.0)));
+    const float4 b = fog_light_slice(s, uv, uint(min(k0 + 1.0, n - 1.0)), 0u);
     // (Nearer than the first slice: from no light at the camera.)
     float4 a = float4(0.0, 0.0, 0.0, b.a);
     if (k0 >= 0.0) {
-        a = fog_light_slice(s, uv, uint(k0));
+        a = fog_light_slice(s, uv, uint(k0), 0u);
     }
     return lerp(a, b, k - k0);
+}
+
+// How open to the sky the air is, 0 to 1, `rel` metres from the frame's camera (air_shelter.slang's
+// cells). Past what the cells are sure to reach (k_shelter_far across, k_shelter_up, k_shelter_down;
+// from the camera, not from the cells, which move a metre at a time): open, with the camera in the
+// open; with it under a roof, as where the ray left them, for a hall goes on (to four times as far).
+static const float k_shelter_far = 15.0;
+static const float k_shelter_up = 6.5;
+static const float k_shelter_down = 3.3;
+float air_open(Sky s, float3 rel, float camera_open) {
+    if (s.shelter.w < 0.0) {
+        return 1.0;
+    }
+    const float side = float(k_shelter_cells);
+    const float layers = float(k_shelter_layers);
+    const float beside = max(abs(rel.x), abs(rel.z));
+    const float out_there = max(saturate((beside - (k_shelter_far - 4.0)) / 4.0),
+                                max(saturate((rel.y - (k_shelter_up - 2.5)) / 2.5), saturate((-rel.y - (k_shelter_down - 1.5)) / 1.5)));
+    const float past = max(beside / k_shelter_far, max(rel.y / k_shelter_up, -rel.y / k_shelter_down));
+    const float gone = lerp(saturate((past - 2.0) * 0.5), out_there, camera_open);
+    if (gone >= 1.0) {
+        return 1.0;
+    }
+    // (The cells are asked about k_shelter_at of the way across each.)
+    const float3 at = clamp(s.shelter.xyz + rel / max(past, 1.0) - k_shelter_at, float3(0.0, 0.0, 0.0),
+                            float3(side, layers, side) - 1.0);
+    const float low = min(floor(at.y), layers - 2.0);
+    Texture2D<float4> cells = read_texture(uint(s.shelter.w));
+    const SamplerState filter = get_sampler(k_sampler_linear_clamp);
+    const float v = (at.z + 0.5) / side;
+    const float2 a = cells.SampleLevel(filter, float2((low * side + at.x + 0.5) / (side * layers), v), 0.0).rg;
+    const float2 b = cells.SampleLevel(filter, float2(((low + 1.0) * side + at.x + 0.5) / (side * layers), v), 0.0).rg;
+    const float2 both = lerp(a, b, at.y - low);
+    // (Only cells in walls or the ground about it, nothing to go by: as at the camera.)
+    const float open = both.g > 0.02 ? saturate(both.r / both.g) : camera_open;
+    return lerp(open, 1.0, gone);
+}
+
+// The fog on the way to a pixel `distance` off that is in closed rooms, where the weather's does not
+// come: how much more light comes through without it (1: none; at most 1 over what the way lets
+// through). `reach_t`: what comes through the fog as far as it is known (`reach` metres: fog_light.slang's; in a
+// mirror's view, which has none, a room's length about the camera).
+float shelter_reach(Sky s) { return s.fog_light_far > 0.0 ? s.fog_light_far : 12.0; }
+float sheltered_fog(Sky s, uint2 pixel, float distance, float reach_t) {
+    if (s.shelter.w < 0.0 || !(distance > 0.0)) {
+        return 1.0;
+    }
+    float share; // of that fog, in closed rooms
+    if (s.fog_light_far > 0.0) {
+        const float n = float(k_fog_light_slices);
+        const float2 uv = saturate((float2(pixel) + 0.5) / max(s.full_size, float2(1.0, 1.0)));
+        const float k = clamp(sqrt(min(distance / s.fog_light_far, 1.0)) * n - 1.0, 0.0, n - 1.0);
+        const float k0 = min(floor(k), n - 2.0);
+        share = lerp(fog_light_slice(s, uv, uint(k0), 1u).r, fog_light_slice(s, uv, uint(k0) + 1u, 1u).r, k - k0);
+    } else {
+        share = 1.0 - air_open(s, float3(0.0, 0.0, 0.0), 1.0);
+    }
+    return pow(max(reach_t, 1e-30), -saturate(share));
+}
+
+// The share of the haze's (or the clear air's) light on the way to a pixel `distance` off that never gets
+// there: with the camera under the ground (Sky::under), the sky lights only the air over the land, out of a
+// tunnel's mouth, not that in the tunnel (`share`: fog_light_at's a, over the land). In a storm it glowed
+// in the dark 6 times brighter than the walls. `near`: how much of that haze is within the reach of
+// fog_light.slang; past it, it is lit once any of the way was over the land. With none of that to go by
+// (Sky::under negative: a mirror, `air_light` off) the first hundred metres are taken for the tunnel's.
+float air_unlit(Sky s, float share, float near, float distance) {
+    if (s.under >= 0.0) {
+        return s.under * lerp(saturate(1.0 - 20.0 * share), 1.0 - share, near);
+    }
+    return -s.under * saturate(100.0 / max(distance, 1.0));
 }
 
 // The share of the fog's light that is the sun's own (what a shadow

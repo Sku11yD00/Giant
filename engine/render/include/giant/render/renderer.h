@@ -75,6 +75,8 @@ class GroundTileStore; // src/terrain_paint.h
 class ShadowPages;      // src/shadow_pages.h
 class VoxelLight;       // src/voxel_light.h
 class VoxelLightBudget; // src/voxel_light.h
+class VoxelGround; // src/voxel_ground.h
+class LandMap;
 struct ShadowWindows;
 struct DecalBins;       // src/decals.h
 struct LightBins;       // src/lights.h
@@ -1018,6 +1020,22 @@ public:
     virtual bool cast(const DVec3& from, const DVec3& to, ParticleHit& hit) const = 0;
 };
 
+// The land's height (FrameInput::ground), for the light and the haze under it: a tunnel's cones that
+// leave the voxel world find no sky there, and the haze in it is not the open air's.
+class GroundHeights {
+public:
+    virtual ~GroundHeights() = default;
+    enum class At : u8 {
+        none, // no land there (past its edge)
+        land,
+        hole, // a hole cut in the land (a cave's mouth)
+    };
+    // The land at (x, z), and its height (land only). Asked during render() on the calling thread.
+    virtual At height(double x, double z, double& height) const = 0;
+    // Another each time any height changes (heights are kept until it does).
+    virtual u64 version() const = 0;
+};
+
 // Particles born together: `count` from around `position` (within
 // `spread` metres), going `direction` (within `cone_degrees` of it; 180:
 // any way) at speed_min to speed_max metres a second, plus `velocity` (what
@@ -1511,7 +1529,9 @@ struct RenderSettings {
     // gives way where holding it would leave the image black: a moonless night asks for some 11
     // stops, and at 3.6 it would sit 7 under, nothing to be seen; with 2.5 it is a dark night
     // (the wood, asking 5.7, and the moonlit town, 6.3, stay at or near the limit). Negative:
-    // exposure_max is the end.
+    // exposure_max is the end. It gives way only as far as the dark outside asks: eyes used to
+    // the day do not see in an unlit tunnel (one 15 m down, 9 stops under the day outside, was
+    // lifted to look like an overcast day), those used to a moonless night do.
     bool auto_exposure = true;
     float exposure_compensation = 0.0f; // stops, -10 to 10
     float exposure_min = -16.0f;        // stops, -20 to 20
@@ -1612,7 +1632,8 @@ struct RenderSettings {
     // Rain and snow (with FrameInput::sky on): falling (`precipitation`),
     // on surfaces (`wet_surfaces`: the weather's only; wet decals, what
     // went in the water, are decals), and kept off what is sheltered
-    // (`weather_cover`: a map from above made from the voxel world).
+    // (`weather_cover`: a map from above made from the voxel world; and
+    // the weather's fog and snow haze kept out of closed rooms, `air_light` on).
     bool precipitation = true;
     bool wet_surfaces = true;
     bool weather_cover = true;
@@ -2095,6 +2116,8 @@ struct FrameInput {
     // What colliding styles' particles meet (null: they go through, as `none`). Asked at birth only,
     // during render() on the calling thread.
     const ParticleWorld* particle_world = nullptr;
+    // The land's heights (null: nothing is taken for under the ground).
+    const GroundHeights* ground = nullptr;
     // Hair (see HairDraw; the nearest k_max_hair_draws in view).
     std::span<const HairDraw> hair;
     // What swaying materials move in (WindClock::state).
@@ -2295,6 +2318,7 @@ struct RenderStats {
     bool falling = false;       // rain or snow drawn falling
     bool wet_surfaces = false;  // wet or snowy surfaces
     bool weather_cover = false; // the cover map made (sheltered places stay dry)
+    bool air_shelter = false;   // how open the air is worked out (the weather's haze kept out of closed rooms)
     bool water_shore = false;   // the shore map read by shading this frame (the ground wet by the water)
     bool water_bed = false;     // the sea read the ground's heights this frame (its shoaling, its breakers)
     bool water_chop = false;    // the seas were drawn with the chop's fields this frame
@@ -3049,6 +3073,8 @@ private:
     bool ensure_voxel_light();
     // Global illumination's voxel lighting. False: the light pool may hold
     // stale words this frame (out of memory), so nothing may read it.
+    // The land's heights round the camera for a pass this frame (copied up once); no data: none.
+    rhi::TransientMemory land_heights(rhi::CommandList& cmd, const FrameInput& frame);
     bool light_voxels(rhi::CommandList& cmd, const FrameData& data, const FrameInput& frame);
     // (Until a frame first has lamps the words are all zero, as made: not
     // written or read.)
@@ -3562,6 +3588,9 @@ private:
     std::vector<gpu::ShadowLevel> m_shadow_levels;
     // Global illumination.
     std::unique_ptr<VoxelLight> m_light_plan;
+    std::unique_ptr<VoxelGround> m_voxel_ground; // the land's height over the bricks lit
+    std::unique_ptr<LandMap> m_land_map;         // and round the camera
+    rhi::TransientMemory m_land_memory;          // this frame's copy of it (land_heights)
     std::unique_ptr<VoxelLightBudget> m_gi_budget; // bricks a frame held to gi_ms_per_frame
     Lighting m_gi_light_before{};   // the last frame's light outside, with m_gi_light_known (VoxelLight::jumped)
     bool m_gi_light_known = false;
@@ -3588,6 +3617,7 @@ private:
     rhi::PipelineHandle m_cloud_shadow_pass;
     rhi::PipelineHandle m_cloud_stir_pass;
     rhi::PipelineHandle m_cover_pass;
+    rhi::PipelineHandle m_shelter_pass;
     rhi::PipelineHandle m_clouds_pass;
     rhi::PipelineHandle m_cloud_filter_pass; // the march's light and distances over 3x3 texels of like depth (its dither's pattern gone)
     rhi::PipelineHandle m_sky_multi_pass;
@@ -3634,6 +3664,13 @@ private:
     bool m_stir_kept = false;
     double m_stir_until = -1.0;
     rhi::TextureHandle m_cloud_shadow; // rgba16_float, sunlight through the clouds over the ground
+    // rgba16_float, how open the air round the camera is (air_shelter.slang): this frame's (m_shelter_now) and the last's.
+    std::array<rhi::TextureHandle, 2> m_shelter;
+    u32 m_shelter_now = 0;
+    u32 m_shelter_turn = 0;            // of the cells asked again a frame
+    std::array<double, 3> m_shelter_corner{}; // the last frame's cells' lowest corner (whole metres)
+    bool m_shelter_held = false;       // the last frame's are there to go on from
+    bool m_shelter_on = false;         // made this frame
     rhi::TextureHandle m_cover;        // r32_float, camera-relative height of what is on top (rain and snow)
     rhi::TextureHandle m_cover_falling; // the same with big bodies in it (what falls stops at a giant overhead too)
     rhi::TextureHandle m_clouds_a;     // rgba16_float, half resolution: the clouds' light and transmittance

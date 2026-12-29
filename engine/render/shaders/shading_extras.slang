@@ -459,36 +459,47 @@ AirOver clouds_and_fog(Sky s, float3 dir, float distance, uint2 pixel, out float
     // darker by the share of it the sun does not reach (light shafts), and
     // the lamps' and the dust's light is added over it all.
     const float4 shaft = fog_light_at(s, pixel, distance);
+    const float3 air_light = air.light * (1.0 - air_unlit(s, shaft.a, saturate(s.fog_light_far / max(distance, 1.0)), distance));
     const bool shaded = shaft.a < 0.9999;
     const float shade = shaded ? fog_sun_share(s) * (1.0 - shaft.a) : 0.0;
     float fog_lit; // (the share of the fog's light that is not in a storm's shade)
     const float4 cloud = clouds_at(s, pixel, distance, first, cloud_end, fog_lit);
     const float near_reach = min(min(first, distance), s.fog_light_far);
-    const float reach = min(distance, s.fog_light_far);
+    const float reach = min(distance, shelter_reach(s)); // (fog_light_far's, where there is one)
     const bool before = shaded && cloud.a < 0.9999;
+    const bool reached = shaded || s.shelter.w >= 0.0 || s.under != 0.0;
     float near_reach_t = 1.0;
     float reach_t = 1.0;
     float t = 1.0;
     float3 fog_light;
     [branch] if (s.zone_count == 0u) {
         near_reach_t = before ? fog_plain(s, dir, near_reach) : 1.0;
-        reach_t = shaded ? fog_plain(s, dir, reach) : 1.0;
+        reach_t = reached ? fog_plain(s, dir, reach) : 1.0;
         t = fog_plain(s, dir, min(distance, 30000.0));
         fog_light = fog * (1.0 - t);
     } else {
         const float2 uv = (float2(pixel) + 0.5) / max(s.full_size, float2(1.0, 1.0));
         near_reach_t = before ? zone_fog_at(s, uv, dir, near_reach).x : 1.0;
-        reach_t = shaded ? zone_fog_at(s, uv, dir, reach).x : 1.0;
+        reach_t = reached ? zone_fog_at(s, uv, dir, reach).x : 1.0;
         const float3 seen = zone_fog_at(s, uv, dir, distance);
         t = seen.x;
         fog_light = fog_light_to(s, dir, seen, fog);
     }
+    // (Without the fog that would be in closed rooms, the scene's or a weather zone's: they are clear.)
+    const float cleared = sheltered_fog(s, pixel, distance, reach_t);
+    const float clear_t = min(t * cleared, 1.0);
+    fog_light *= t < 1.0 ? saturate((1.0 - clear_t) / max(1.0 - t, 1e-6)) : 1.0;
+    t = clear_t;
+    reach_t = min(reach_t * cleared, 1.0);
+    near_reach_t = min(near_reach_t * cleared, 1.0);
+    // (Under the ground: how much of the haze's light there is.)
+    const float air_lit = s.under != 0.0 ? 1.0 - air_unlit(s, shaft.a, saturate((1.0 - reach_t) / max(1.0 - t, 1e-5)), distance) : 1.0;
     AirOver o;
     o.tint = air.through * t;
-    o.light = air.light * t + max(fog_light - fog * (shade * (1.0 - reach_t)), float3(0.0, 0.0, 0.0)) * fog_lit;
+    o.light = air_light * t + max(fog_light - fog * (shade * (1.0 - reach_t)), float3(0.0, 0.0, 0.0)) * (air_lit * fog_lit);
     o.after = shaft.rgb;
     if (fog_lit < 0.9999 && t < 0.9999) {
-        o.light += fog_shade_color(s, dir) * ((1.0 - t) * (1.0 - fog_lit));
+        o.light += fog_shade_color(s, dir) * (air_lit * (1.0 - t) * (1.0 - fog_lit));
     }
     through = air_through * t;
     cloud_through = cloud.a;
@@ -505,7 +516,7 @@ AirOver clouds_and_fog(Sky s, float3 dir, float distance, uint2 pixel, out float
     if (shaded) {
         // (The fog before the clouds darker by the share of it the sun does not reach, as the
         // fog over the scene beside them is: the light shafts.)
-        o.light -= fog * (shade * (1.0 - near_reach_t) * (1.0 - cloud.a) * fog_lit);
+        o.light -= fog * (shade * (1.0 - near_reach_t) * (1.0 - cloud.a) * (air_lit * fog_lit));
     }
     return o;
 }
