@@ -2,6 +2,7 @@
 #include "../src/details_cards.h"
 #include "../src/editor_commands.h"
 #include "../src/mesh_library.h"
+#include "../src/ui/building_panel.h"
 #include "../src/ui/cards.h"
 #include "../src/ui/scatter_items.h"
 #include "../src/ui/setting_filter.h"
@@ -78,6 +79,8 @@ GIANT_TEST("editor cards: other parts add Details cards by title once, in order,
     GIANT_CHECK(cards.cards()[0].title == "Breaking" && cards.cards()[1].title == "Road" && cards.cards()[2].title == "Surface detail");
     GIANT_CHECK(cards.find("Road") != nullptr && std::string(cards.find("Road")->icon).empty());
     GIANT_CHECK(cards.find("Nope") == nullptr);
+    // One of a low order says what the thing is and comes right under Transform; the rest follow the built-in cards.
+    GIANT_CHECK(cards.find("Breaking")->order < k_first_details_order && cards.find("Surface detail")->order >= k_first_details_order);
 
     // Listed: all, or only those a thing shows.
     world::Entity wall;
@@ -89,6 +92,14 @@ GIANT_TEST("editor cards: other parts add Details cards by title once, in order,
     GIANT_CHECK(cards.to_json(&rock)["cards"].size() == 2);
     GIANT_CHECK(cards.to_json()["built_in"].size() == DetailsCards::built_in_titles().size());
     GIANT_CHECK(cards.to_json()["cards"][2]["settings"][0] == "Brightness spread");
+}
+
+GIANT_TEST("editor cards: the Building piece card comes right under Transform, where it is seen without scrolling") {
+    ai::CommandRegistry commands;
+    EditorState state;
+    const BuildingPanel panel(commands, state);
+    const DetailsCardSpec* card = state.details_cards.find("Building piece");
+    GIANT_CHECK(card != nullptr && card->order < k_first_details_order);
 }
 
 namespace {
