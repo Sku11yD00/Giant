@@ -1082,16 +1082,22 @@ PhysicsState::Kick PhysicsState::kick(world::EntityId from, const DVec3& origin,
             m_bodies.tell(told);
         }
         if (mass > 0.0f) {
+            // (It had its blow, and is in the way still, whichever part of the foot met it first.)
+            if (std::find(kicked.heavy.begin(), kicked.heavy.end(), hit->body) != kicked.heavy.end()) {
+                out.held = true;
+                return out;
+            }
             // Loose: sent off no faster than the foot goes, whatever is behind it, and gone by.
             const std::optional<sim::BodyState> at = m_physics.state(hit->body);
             const float has = at ? dot(at->linear_velocity, along) : 0.0f;
             const float gives = std::min(impulse, mass * std::max(speed - has, 0.0f));
             if (gives > 0.0f) m_physics.add_impulse(hit->body, along * gives, hit->point);
-            if (kicked.loose.size() >= k_most_sent) return out;
-            kicked.loose.push_back(hit->body);
-            out.loosened += m_bodies.knock(hit->body, hit->part, impulse, along);
+            if (kicked.loose.size() + kicked.heavy.size() >= k_most_sent) return out;
             // (Far heavier than what is behind the foot: a car stops it. Not what it broke out itself.)
-            if (!kicked.gave && mass * speed > k_stops * impulse) {
+            const bool stops = !kicked.gave && mass * speed > k_stops * impulse;
+            (stops ? kicked.heavy : kicked.loose).push_back(hit->body);
+            out.loosened += m_bodies.knock(hit->body, hit->part, impulse, along);
+            if (stops) {
                 out.held = true;
                 return out;
             }
@@ -1112,8 +1118,12 @@ PhysicsState::Kick PhysicsState::kick(world::EntityId from, const DVec3& origin,
         if (m_bodies.breaks(hit->body) && owner.piece) {
             const sim::ScenePhysics::Strike strike{owner.entity, *owner.piece, impulse, along, speed, sim::ScenePhysics::k_least_wear_share};
             loosened = m_bodies.strike(std::span<const sim::ScenePhysics::Strike>(&strike, 1)).front();
-        } else if (m_forest.tree_of(hit->body)) {
+        } else if (const auto tree = m_forest.tree_of(hit->body)) {
             loosened = m_forest.strike(hit->body, hit->point, along, impulse) ? 1 : 0;
+            // (Falling as the blow tipped it: its trunk is gone by, not struck again at her foot's height.)
+            if (loosened != 0) {
+                if (const sim::BodyId falls = m_forest.body_of(tree->cell, tree->point); falls != sim::k_no_body) kicked.loose.push_back(falls);
+            }
         }
         out.loosened += loosened;
         if (loosened == 0) {

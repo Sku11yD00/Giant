@@ -11,6 +11,7 @@ be run alone: python kick_stress_probe.py exe A C):
      deleted, the simulation off, kicks at other giants, at people, at the ground, at the sky, at places far away
   E  KICK_ROUNDS (default 60; KICK_SEED) of everything at random: nothing fails, nothing is left kicking
   F  the player walks (4 m/s) and runs into windows and walls: windows go, walls stand, however often
+  G  a wood: a person's kick fells no tree and stops at it, a giantess's fells the one she kicks, each kick, and none is flung about
 
 One JSON object a step is printed; a failed check makes the exit code 1.
     python kick_stress_probe.py giant_editor [sections] [--backend null --hidden ...]"""
@@ -46,7 +47,7 @@ def main() -> int:
             options.append(a)
         else:
             letters.append(a)
-    sections = set("".join(letters).upper()) or set("ABCDEF")
+    sections = set("".join(letters).upper()) or set("ABCDEFG")
     folder = tempfile.mkdtemp(prefix="giant_kicks_")
     editor = Editor(sys.argv[1], options, "kick_stress_probe", timeout=3600, cwd=os.path.dirname(os.path.abspath(__file__)))
     tool = editor.tool
@@ -358,6 +359,56 @@ def main() -> int:
             report({"step": "F", "into": name, "run": sprint, "broke": broke, "z": round(z, 1)})
             tool("simulate", {"on": True})
             check((broke > 0) == (name == "front"), f"F: {'running' if sprint else 'walking'} into {name} broke {broke}")
+
+    if "G" in sections:
+        fresh()
+        tool("add_scatter_layer", {"name": "kicked_wood", "spacing": 5, "density": 0.9, "seed": 3, "area": {"from": [-60, 0], "to": [60, 80]},
+                                   "items": [{"shape": "cube", "scale": [0.8, 1.3], "base_color": [0.3, 0.22, 0.12], "tree": {"trunk_radius": 0.3, "height": 14}}]})
+        tool("set_camera", {"position": [0, 30, -50], "look_at": [0, 0, 30]})
+        for _ in range(300):
+            editor.hover(10)
+            sc = tool("get_scatter")
+            if not sc.get("building") and sc.get("instances", 0) > 0:
+                break
+        tool("simulate", {"on": True})
+        settle()
+        editor.hover(120)
+
+        def trees():
+            return tool("get_physics").get("trees", {})
+
+        def nearest(x, z, y, clear):
+            """The nearest trunk round a place, looked for from `clear` metres out (past whoever stands there)."""
+            best = None
+            for n in range(72):
+                a = n * math.tau / 72
+                hit = tool("raycast", {"origin": [x + clear * math.sin(a), y, z + clear * math.cos(a)], "direction": [math.sin(a), 0, math.cos(a)]})
+                if hit["hit"] and hit.get("surface") != "flesh" and (best is None or hit["distance"] < best["distance"]):
+                    best = hit
+            return best
+
+        check(trees().get("trunks", 0) > 20, f"G: no wood to kick ({trees()})")
+        small, big = giant((-20, -6), 1), giant((20, -14), 10)
+        editor.hover(30)
+        for who, size, at in ((small, 1, (-20, -6)), (big, 10, (20, -14))):
+            for n in range(1 if size == 1 else 6):
+                before = trees().get("fallen", 0)
+                feet = tool("get_walker", {"id": who}).get("walker", {}).get("feet") if n else None
+                here = (feet[0], feet[2]) if feet else at
+                trunk = nearest(here[0], here[1], 0.3 * size, 0.6 * size)
+                check(trunk is not None, f"G: no trunk near the one of {size}")
+                if trunk is None:
+                    break
+                k = kick(who, at=trunk["point"])
+                rest(8)
+                fell = trees().get("fallen", 0) - before
+                report({"step": "G", "size": size, "kick": n, "fell": fell, **{f: k.get(f) for f in ("hit", "held", "speed", "why")}})
+                check(k["hit"], f"G: one of {size} missed a trunk ({k.get('why')})")
+                check(fell == 0 and k.get("held") if size == 1 else fell >= 1, f"G: one of {size} kicking a tree felled {fell}")
+        p = rest()
+        report({"step": "G_wood", **{n: round(v, 2) if isinstance(v, float) else v for n, v in trees().items()}, **frame_times()})
+        # (A trunk struck again at her foot's height as it tips spins at 10 rad/s and more.)
+        check(p["refused"] == 0 and trees().get("spin_peak", 0) < 6 and trees().get("falling", 0) <= 2, f"G: trees flung about, or bodies refused ({trees()})")
 
     print("kick:", "FAILED " + "; ".join(failures) if failures else "0 failures", flush=True)
     editor.close()

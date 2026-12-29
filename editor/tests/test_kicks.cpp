@@ -327,6 +327,33 @@ GIANT_TEST("kicks: one blow a thing whatever the frame rate; heavy things stop t
     GIANT_CHECK(car_speed[0] > 0.0f && car_speed[1] > 0.0f && std::fabs(car_speed[0] - car_speed[1]) < 0.35f * std::max(car_speed[0], car_speed[1]));
 }
 
+GIANT_TEST("kicks: what is heavy stops a giant's foot though her sole met it first; one coming to meet her is not walked past") {
+    Fixture f;
+    const world::EntityId id = f.figure(0.0, 0.0, 6.0f);
+    // A low heavy step before a heavy block: the sole's looks meet the step first.
+    const auto block = [&](double y, double z, double high, double deep) {
+        const ai::CommandResult r =
+            f.run("create_entity", {{"shape", "cube"}, {"position", {-0.5, y, z}}, {"scale", {3.0, high, deep}}, {"body", "dynamic"}, {"mass", 60000.0}});
+        GIANT_CHECK(r.ok);
+        return r.ok ? r.value["id"].get<world::EntityId>() : 0;
+    };
+    const world::EntityId step = block(0.1, 4.2, 0.2, 1.6);
+    const world::EntityId above = block(1.5, 5.2, 2.6, 1.6);
+    static_cast<void>(step);
+    f.simulate();
+    const KickState::Kick k = f.kick(id, {{"at", {-0.5, 1.5, 4.4}}});
+    GIANT_CHECK(k.hit && k.held && k.entity_hit != 0);
+    static_cast<void>(above);
+    // Somebody walking to her: she waits where she is and kicks when they are in reach.
+    const world::EntityId small = f.figure(40.0, 0.0);
+    const world::EntityId other = f.figure(40.0, 12.0);
+    f.frames(0.2);
+    GIANT_CHECK(f.run("walk_to", {{"id", other}, {"to", {40.0, 0.0, 1.0}}}).ok);
+    const KickState::Kick met = f.kick(small, {{"target", other}});
+    const DVec3 stood = f.walkers.find(small) != nullptr ? f.walkers.find(small)->feet : DVec3{40.0, 0.0, 99.0};
+    GIANT_CHECK(met.why.empty() && stood.z < 9.0);
+}
+
 GIANT_TEST("kicks: a walk under way stops for it; one who has walked off is gone after, not where they were put") {
     Fixture f;
     const world::EntityId id = f.figure();

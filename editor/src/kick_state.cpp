@@ -90,7 +90,7 @@ std::optional<DVec3> first_met(const KickState::Around& around, world::EntityId 
         if (whose == id || physics.world().is_character_body(body)) return false;
         const world::EntityId is = whose != 0 ? whose : physics.entity_of(body);
         // (A building of many parts is one body, no one of them: what stands before the part aimed at is the building.)
-        return on != 0 ? is == on || (is == 0 && physics.bodies().breaks(body)) : is != 0 || physics.world().mass(body) > 0.0f || physics.forest().tree_of(body).has_value();
+        return on != 0 ? is == on || (is == 0 && body == physics.bodies().body_of(on)) : is != 0 || physics.world().mass(body) > 0.0f || physics.forest().tree_of(body).has_value();
     };
     const auto hit = physics.world().raycast(from, narrow(d * (1.0 / far)), far, filter);
     if (!hit) return std::nullopt;
@@ -388,15 +388,24 @@ void KickState::update(const Around& around, double seconds) {
                     if (!find_place(around, k, root, std::hypot(k.at.x - root.position.x, k.at.z - root.position.z) < 6.0 * static_cast<double>(k.build.hip * scale))) {
                         k.why = "what it was to kick went";
                         gone = true;
+                        if (w != nullptr && !stands) around.walkers->halt(k.entity);
                         break;
                     }
                     const Reach reach = reach_of(k, scale, to_model(root, k.at).y);
+                    const double off = std::hypot(k.at.x - root.position.x, k.at.z - root.position.z);
+                    if (k.target != 0 && w != nullptr && !stands && off <= static_cast<double>(reach.far)) {
+                        // (It came to meet her: no farther.)
+                        around.walkers->halt(k.entity);
+                        k.stage = Stage::turning;
+                        break;
+                    }
                     if (k.target != 0 && w != nullptr && k.waited < k_approach_seconds &&
                         std::hypot(k.at.x - k.sent.x, k.at.z - k.sent.z) > static_cast<double>(0.5f * reach.stand) &&
-                        std::hypot(k.at.x - root.position.x, k.at.z - root.position.z) > static_cast<double>(reach.far)) {
+                        off > static_cast<double>(reach.far)) {
                         k.sent = k.at;
                         k.steps_in = 0;
-                        if (around.walkers->walk_to(around.base.scene, k.entity, stand_at(around.base.physics, root.position, k.at, reach, size), k_walk_speed).empty()) break;
+                        // (Keeping to the way it has until the new one is found.)
+                        if (around.walkers->head_for(around.base.scene, k.entity, stand_at(around.base.physics, root.position, k.at, reach, size), k_walk_speed).empty()) break;
                     }
                 }
                 if (stands || k.waited > k_approach_seconds) {

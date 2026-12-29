@@ -174,6 +174,7 @@ public:
     // many looks (and frames) its foot takes to go by.
     struct Kicked {
         std::vector<sim::BodyId> loose;                              // sent off: gone through
+        std::vector<sim::BodyId> heavy;                              // sent off, and too heavy to go through
         std::vector<std::pair<world::EntityId, u32>> stood;          // struck and still standing
         u32 blows = 0;                                               // given what stands
         bool gave = false;                                           // something that stood gave way
