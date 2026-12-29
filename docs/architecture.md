@@ -8237,7 +8237,7 @@ weather's and the effects'), on the game clock (paused: none),
 deterministic; the falls found again only when the drawn water changes
 (`WaterMeshes::version`). `set_water_falls` (`on`, `amount`),
 `get_water_falls` (the falls found, what they gave), `get_effects`
-`emitting.water_falls` and the Effects panel.
+`emitting.water_falls` and the Water panel.
 
 Water parts round what stands in it (W4e: rocks, piers, posts, a boulder
 just covered; `editor/src/water_rocks.h`, `world::obstacle_flow`). Found
@@ -9791,6 +9791,23 @@ lakes) follows that water down the loaded ground and makes the river,
 its speed by Manning's rule, plus a lake in each basin it fills on the
 way. Both read the loaded ground within their radius once (about a
 second at 1 m samples over 1 km: an authoring command, never in play).
+
+**Water with a bed of its own** (`world/water_bed.h`,
+`editor/src/water_place.h`). `place_water` and `edit_water_points` give a
+lake or a river its level from the ground (`lay_river`, `lay_lake`: never
+rising downstream) and a `Water::bed_depth`: from then on every command
+that changes it goes through `WaterShaping`, which puts the ground its bed
+lay in back, digs the bed and banks where it lies now (`dig_water_bed`,
+sides 0.6 and banks 0.7 metres a metre, a rim of 0.25 m), and digs again
+the beds of others that lay in the same tiles. The ground without beds and
+the ground as digging left it are kept a tile each while the scene is open
+(not saved): a height that differs from what digging left was changed
+since, and is the ground; after a change of the ground recipe the
+difference is added to the ground under the bed. `bed_depth` 0 lets go: the
+ground stays as it is. One command, or one drag, is one undo step of water
+and ground; tiles that come out the same keep their version, so nothing
+that follows the ground is made again for them. Ground of an open world
+that is not loaded refuses it.
 
 **Water that moves (piece 3a).** Where something disturbs water (a stomp
 in a river, a dam let go) it is simulated: the shallow-water equations on

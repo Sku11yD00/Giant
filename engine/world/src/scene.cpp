@@ -1348,6 +1348,7 @@ Json water_json(std::span<const Water> waters) {
         }
         if (!w.visible) o["visible"] = false;
         if (w.from_recipe) o["from_recipe"] = true;
+        if (w.bed_depth > 0.0f) o["bed_depth"] = w.bed_depth;
         list.push_back(std::move(o));
     }
     return list;
@@ -3521,6 +3522,7 @@ void read_water(Reader& root, std::vector<Water>& out, std::string& error) {
         r.number("waves", w.waves, 0, 4);
         r.boolean("visible", w.visible);
         r.boolean("from_recipe", w.from_recipe);
+        r.number("bed_depth", w.bed_depth, 0, k_most_water_bed);
         if (const Json* outline = r.get("outline", false); outline != nullptr && r.ok()) {
             if (!outline->is_array() || outline->size() > k_max_water_points) {
                 r.fail("outline", "must be an array of at most " + std::to_string(k_max_water_points) + " [x, z] points");
