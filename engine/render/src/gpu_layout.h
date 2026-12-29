@@ -166,9 +166,12 @@ struct MaterialGrime {
     // k_grime_wrap metres: the world's wrapped place, ResolveExtras::grime_place, shows no seam).
     float noise_frequency;
     u32 noise_period; // cells across k_grime_wrap (the larger layer's; the finer one has twice)
+    float ground;            // 0 to 1: dirt splashed up from the ground
+    float ground_height;     // metres up it reaches
+    float pad[2];
 };
 inline constexpr double k_grime_wrap = 4096.0; // metres: ResolveExtras::grime_place wraps at it
-static_assert(sizeof(MaterialGrime) == 16);
+static_assert(sizeof(MaterialGrime) == 32);
 
 // A material's glow map and light-through tint (ResolveExtras::glow), one per material, the
 // default last (render::Material's emissive_texture, through_tinted, through_color and
@@ -634,6 +637,25 @@ struct ResolvePush {
 };
 static_assert(sizeof(ResolvePush) == 116);
 
+// Where the ground's heights are (ground_heights.slang's WaterBed): the foliage's tiles, a hashed table of
+// them and their pool, GroundTileStore. For the sea's bed, right before the swell in the water's upload; for
+// grime near the ground, ResolveExtras::grime_ground. All 0: none.
+struct WaterBed {
+    u32 table;        // descriptor
+    u32 table_offset; // bytes into it
+    u32 mask;         // its entries - 1
+    u32 pool;         // descriptor
+    u32 samples;      // a tile's side
+    float spacing;    // metres between samples
+    i32 tile_x;       // the camera's tile
+    i32 tile_z;
+    float corner_x;   // that tile's corner, camera-relative
+    float corner_z;
+    float eye_y;      // the camera's height (the heights are the world's)
+    u32 on;
+};
+static_assert(sizeof(WaterBed) == 48);
+
 // The rest of what shading needs, in the frame's transient memory.
 struct ResolveExtras {
     // The voxel world (voxel_march.slang), for the far field (beyond
@@ -830,6 +852,7 @@ struct ResolveExtras {
     // blotches laid in the world (camera-relative + this) stay put as the camera moves.
     float grime_place[3];
     float grime_pad;
+    WaterBed grime_ground; // the ground's heights, for dirt splashed up from it (on 0: none)
     // Glow maps and light-through tints by material (MaterialGlow each, glow_count of them then the
     // default; glow_on 0: no material has either this frame, and none is read).
     u32 glow;
@@ -837,8 +860,9 @@ struct ResolveExtras {
     u32 glow_count;
     u32 glow_on;
 };
-static_assert(sizeof(ResolveExtras) == 648);
-static_assert(offsetof(ResolveExtras, glow) == 632);
+static_assert(sizeof(ResolveExtras) == 696);
+static_assert(offsetof(ResolveExtras, glow) == 680); // (shading_extras.slang's load)
+static_assert(offsetof(ResolveExtras, grime_ground) == 632); // (resolve.slang's k_grime_ground_at)
 static_assert(offsetof(ResolveExtras, shore_on) == 568);
 // The edge pass's buffer (ResolveExtras::edges): a header (the count asked for, the count listed),
 // then a word a pixel, then the list (a word a surface: pixel x, y and which other), then each
@@ -1173,10 +1197,13 @@ struct SkyParams {
     float fall_near; // metres from the camera what falls in the zones is fog
     u32 zone_fog;    // the zones' fog over the view (sky.slang cs_zone_fog): its read descriptor and 1 (0: none made)
     GpuSkyZone zones[8]; // render::k_max_sky_zones
+    float under[4];            // x: how far under the ground the camera is, 0 to 1 (its haze is lit over the land only; negative: no fog_light.slang to tell where)
+    float shelter[4];          // xyz: the frame's camera in air_shelter.slang's cells (metres from their lowest corner); w: their read descriptor, as a number (-1: none)
 };
-static_assert(sizeof(SkyParams) == 432 + 12 * sizeof(GpuStormCell) + 16 + 172 * 16 + 28 * 16 + 16 + 16 + 16 + 48 + 8 * sizeof(GpuSkyZone));
+static_assert(sizeof(SkyParams) == 432 + 12 * sizeof(GpuStormCell) + 16 + 172 * 16 + 28 * 16 + 16 + 16 + 16 + 48 + 8 * sizeof(GpuSkyZone) + 16 + 16);
 static_assert(offsetof(SkyParams, cold) == offsetof(SkyParams, rainbow) + 16); // sky_common.slang k_cold_at
 static_assert(offsetof(SkyParams, zone_count) == offsetof(SkyParams, cold) + 16); // sky_common.slang k_zones_at
+static_assert(offsetof(SkyParams, under) == offsetof(SkyParams, zone_count) + 48 + 8 * 80 && offsetof(SkyParams, shelter) == offsetof(SkyParams, under) + 16); // sky_common.slang k_under_at
 static_assert(offsetof(SkyParams, rainbow) == 432 + 12 * sizeof(GpuStormCell) + 16 + 172 * 16 + 28 * 16 + 16); // sky_common.slang k_rainbow_at
 static_assert(offsetof(SkyParams, bolt_light) == 432 + 12 * sizeof(GpuStormCell)); // sky_common.slang k_bolt_at
 static_assert(offsetof(SkyParams, storms) == 432); // sky_common.slang k_storms_at
@@ -1200,8 +1227,29 @@ struct FogLightPush {
     float dust; // what the dust in the air scatters, per metre
     u32 sun_on;
     u32 depth;  // read descriptor: the frame's depth
+    u32 land;   // read descriptor: the land's heights round the camera (land_on 0: none)
+    u32 land_offset;
+    float land_x;
+    float land_z;
+    u32 land_on; // 1: the camera is under the ground (only the fog over the land is lit)
 };
-static_assert(sizeof(FogLightPush) == 32);
+static_assert(sizeof(FogLightPush) == 52);
+
+// air_shelter.slang's push.
+struct ShelterPush {
+    u32 params;
+    u32 params_offset;
+    u32 target; // write descriptor
+    float x;    // the cells' lowest corner, camera-relative
+    float y;
+    float z;
+    u32 before; // read descriptor: the cells as the last frame left them
+    i32 moved_x; // their corner now less their corner then, in cells
+    i32 moved_y;
+    i32 moved_z;
+    u32 turn;   // which of k_shelter_turns groups of cells is asked again this frame (k_shelter_turns: all)
+};
+static_assert(sizeof(ShelterPush) == 44);
 
 // sky.slang's SkyPush (all its passes).
 struct SkyPush {
@@ -1408,14 +1456,17 @@ struct VoxelPush {
 static_assert(sizeof(VoxelPush) == 64);
 
 // voxel_light.slang: lighting voxel bricks (src/voxel_light.h).
+inline constexpr u32 k_light_job_holes = 1u << 31;
 struct LightJob {
     u32 index;    // the brick's pool index
-    u32 level;
+    u32 level;    // | k_light_job_holes: holes in the land over it (levels of 8 m voxels and more: src/voxel_ground.h)
     u32 lamp_first; // its lamps (src/voxel_lamps.h): u32 entries in LightPush's list
     u32 lamp_count;
     i32 brick[4]; // xyz: its brick coordinate on the level; w: its bodies (src/voxel_bodies.h): first entry << 4 | count
+    float ground[4]; // the land's height over the brick's lowest corners (-x-z, +x-z, -x+z, +x+z), metres over its lowest y (src/voxel_ground.h)
 };
-static_assert(sizeof(LightJob) == 32);
+static_assert(sizeof(LightJob) == 48);
+inline constexpr u32 light_job_level(const LightJob& j) { return j.level & ~k_light_job_holes; }
 
 // A character's capsule in the voxel world's light (src/voxel_bodies.h), camera-relative.
 struct VoxelBody {
@@ -1455,8 +1506,13 @@ struct LightPush {
     u32 bodies_offset;
     u32 body_entries_offset;
     u32 smooth_cones; // RenderSettings::gi_smooth_cones
+    u32 land;         // read descriptor: the land's heights round the camera (land_map.slang; land_on 0: none)
+    u32 land_offset;
+    float land_x;     // its corner, camera-relative
+    float land_z;
+    u32 land_on;
 };
-static_assert(sizeof(LightPush) == 84);
+static_assert(sizeof(LightPush) == 104);
 inline constexpr u32 k_no_brick = ~0u;  // a slot with nothing in it
 inline constexpr u32 k_unbuilt = ~1u;   // a slot not built yet: use the next coarser level
 
@@ -1517,23 +1573,6 @@ static_assert(sizeof(WaterObstacle) == 32);
 // r + k_obstacle_carry * 2 r / k_obstacle_strouhal * k_obstacle_eddies + 3 r = 36 r; to its sides k_obstacle_reach, 6 r:
 // that box's corner 36.5 r off).
 inline constexpr float k_water_obstacle_reach = 37.0f;
-// The sea's bed (water.slang's WaterBed): where the ground's heights are (the foliage's tiles: a hashed
-// table of tiles and their pool, GroundTileStore), right before the swell in the water's upload. All 0: none.
-struct WaterBed {
-    u32 table;        // descriptor
-    u32 table_offset; // bytes into it
-    u32 mask;         // its entries - 1
-    u32 pool;         // descriptor
-    u32 samples;      // a tile's side
-    float spacing;    // metres between samples
-    i32 tile_x;       // the camera's tile
-    i32 tile_z;
-    float corner_x;   // that tile's corner, camera-relative
-    float corner_z;
-    float eye_y;      // the camera's height (the heights are the world's)
-    u32 on;
-};
-static_assert(sizeof(WaterBed) == 48);
 inline constexpr u32 k_water_bed_bytes = 48;
 // The seas' chop (water.slang's WaterChop): its fields' textures, right before the bed in the water's
 // upload. `on` 0: none.

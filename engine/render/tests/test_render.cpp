@@ -2014,6 +2014,99 @@ GIANT_TEST("render: d3d12 grime's blotches lie in the world without a seam at it
     device->destroy(target);
 }
 
+GIANT_TEST("render: d3d12 dirt splashed up from the ground darkens the foot of what stands on it, over the ground's own heights") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) {
+        return; // not on Windows
+    }
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) {
+        return;
+    }
+    constexpr u32 k_w = 64, k_h = 96;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    // Ground 100 m up over the tiles round the place (none drawn: only its heights).
+    const DVec3 foot{-6'400.0 + 20.0, 100.0, 640.0 + 20.0};
+    renderer->set_foliage_ground_grid(64.0, 64);
+    const auto ground = [&](float height) {
+        for (i32 z = 9; z <= 11; ++z) {
+            for (i32 x = -101; x <= -99; ++x) {
+                GIANT_CHECK(renderer->set_foliage_heights(x, z, std::vector<float>(usize{64} * 64, height)));
+            }
+        }
+    };
+    ground(100.0f);
+    std::vector<Material> materials(1);
+    materials[0].base_color = {0.5f, 0.5f, 0.5f};
+    materials[0].roughness = 0.8f;
+    materials[0].grime_ground_height = 1.0f;
+    // A wall 4 m high, its foot on the ground, seen square on.
+    std::vector<Instance> instances(1);
+    instances[0].mesh = renderer->builtin(BuiltinMesh::cube);
+    instances[0].position = foot + DVec3{0.0, 2.0, 0.0};
+    instances[0].scale = {6.0f, 4.0f, 0.4f};
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.antialiasing = false;
+    frame.settings.gi = false;
+    frame.settings.shadows = false;
+    frame.settings.contact_shadows = false;
+    frame.settings.ambient_occlusion = false;
+    frame.view.position = foot + DVec3{0.0, 2.0, 5.0};
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{0.0f, 0.3f, 1.0f});
+    frame.lighting.sun_light = {2.0f, 2.0f, 2.0f};
+    frame.lighting.sky_light = {0.1f, 0.1f, 0.1f};
+    frame.lighting.ground_light = {0.1f, 0.1f, 0.1f};
+    const auto draw = [&](float amount, Blotches blotches) {
+        materials[0].grime_ground = amount;
+        instances[0].blotches = blotches;
+        frame.materials = materials;
+        frame.instances = instances;
+        for (int i = 0; i < 12; ++i) { // (the heights' tiles uploaded within the frames' budget)
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        return device->read_texture(target);
+    };
+    // The wall's red `up` metres over its foot, in the middle of the view.
+    const auto at = [&](const std::vector<u8>& p, double up) {
+        const double across = std::tan(degrees_to_radians(frame.view.vertical_fov_degrees) * 0.5);
+        const double y = (0.5 - 0.5 * (up - 2.0) / (4.8 * across)) * k_h; // (its face 0.2 m nearer than its middle)
+        const usize row = static_cast<usize>(std::clamp(y, 0.0, k_h - 1.0));
+        return p.size() == usize{k_w} * k_h * 4 ? int{p[(row * k_w + k_w / 2) * 4]} : -1;
+    };
+    const auto off = draw(0.0f, Blotches::world);
+    const auto on = draw(1.0f, Blotches::world);
+    const auto rides = draw(1.0f, Blotches::own); // (what can move takes none)
+    ground(98.0f);
+    const auto high = draw(1.0f, Blotches::world); // (the ground 2 m under its foot: clean)
+    std::printf("ground dirt: foot off %d on %d own %d high %d; 2.5 m up off %d on %d\n", at(off, 0.1), at(on, 0.1), at(rides, 0.1),
+                at(high, 0.1), at(off, 2.5), at(on, 2.5));
+    GIANT_CHECK(at(off, 0.1) > 40 && at(on, 0.1) >= 0 && at(on, 0.1) < at(off, 0.1) - 20);
+    GIANT_CHECK(std::abs(at(on, 2.5) - at(off, 2.5)) <= 2);
+    GIANT_CHECK(std::abs(at(rides, 0.1) - at(off, 0.1)) <= 2);
+    GIANT_CHECK(std::abs(at(high, 0.1) - at(off, 0.1)) <= 2);
+    GIANT_CHECK(!device->device_lost());
+    GIANT_CHECK(device->validation_errors() == 0);
+    device->destroy(target);
+}
+
 GIANT_TEST("render: d3d12 a material that casts no shadow (eyelashes) leaves none; made to cast, it does") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::d3d12;
@@ -3054,6 +3147,45 @@ GIANT_TEST("render: d3d12 a shut room is dark inside by day, an open one lit") {
     instances.erase(instances.begin() + 5);
     const double hole = middle(draw(inside, at_wall));
     instances.insert(instances.begin() + 5, behind);
+    // Thick fog outside: none of it in the shut room (its glow filled one, lit by the sky outside, on
+    // the owner's machine, 2026-12-25), and as it was in the open and under a roof on two posts of wall.
+    frame.settings.debug_view = DebugView::lit;
+    frame.settings.clouds = false;
+    frame.sky.on = true;
+    const auto fogged = [&](const DVec3& eye, const EulerDegrees& look, bool sheltered) {
+        frame.sky.fog_density = 0.1f;
+        frame.settings.weather_cover = sheltered;
+        return middle(draw(eye, look));
+    };
+    frame.sky.fog_density = 0.0f;
+    const double no_fog = middle(draw(inside, at_wall));
+    const double fog_in = fogged(inside, at_wall, true);
+    const double fog_in_was = fogged(inside, at_wall, false);
+    frame.settings.shadows = false; // (the room is told by its voxels, not by its shadow)
+    const double unshadowed_no_fog = [&] { frame.sky.fog_density = 0.0f; return middle(draw(inside, at_wall)); }();
+    const double unshadowed = fogged(inside, at_wall, true);
+    frame.settings.shadows = true;
+    const DVec3 on_ground = origin + DVec3{8.0, 1.6, 8.0};
+    const double fog_out = fogged(on_ground, EulerDegrees{}, true);
+    const double fog_out_was = fogged(on_ground, EulerDegrees{}, false);
+    const std::vector<Instance> room = instances;
+    instances.erase(instances.begin() + 4, instances.begin() + 6); // (the walls across Z gone: a roofed passage)
+    const double fog_porch = fogged(inside, EulerDegrees{}, true);
+    const double fog_porch_was = fogged(inside, EulerDegrees{}, false);
+    instances = room;
+    std::printf("fog: the shut room %.4f (without fog %.4f, let in %.4f), the open ground %.4f (%.4f), a roofed passage %.4f (%.4f)\n",
+                fog_in, no_fog, fog_in_was, fog_out, fog_out_was, fog_porch, fog_porch_was);
+    GIANT_CHECK(fog_in >= 0.0 && no_fog >= 0.0 && fog_out > 0.02 && fog_porch > 0.02);
+    std::printf("without shadows: the shut room %.4f (without fog %.4f)\n", unshadowed, unshadowed_no_fog);
+    GIANT_CHECK(std::abs(unshadowed - unshadowed_no_fog) < 0.15 * unshadowed_no_fog + 0.002);
+    // (Let in, two stops more than the room has: 0.0026 over 0.0006 here, 2.3 stops on an RTX 5090. Else nothing is tested.)
+    GIANT_CHECK(fog_in_was > 2.5 * no_fog);
+    GIANT_CHECK(std::abs(fog_in - no_fog) < 0.25 * (fog_in_was - no_fog));
+    GIANT_CHECK(std::abs(fog_out - fog_out_was) < 0.02 * fog_out_was);
+    GIANT_CHECK(fog_porch > 0.75 * fog_porch_was);
+    frame.sky = {};
+    frame.settings.weather_cover = true;
+    frame.settings.debug_view = DebugView::lighting;
     instances.pop_back(); // no roof
     const double open = middle(draw(inside, at_wall));
     std::printf("shut room's far wall under the roof %.4f, lower down %.4f\n", edge, below);
@@ -3072,6 +3204,49 @@ GIANT_TEST("render: d3d12 a shut room is dark inside by day, an open one lit") {
     // lights it, half again as much at least (1.9 times there).
     GIANT_CHECK(shut * 8.0 < outside);
     GIANT_CHECK(shut * 1.5 < open);
+
+    // A tunnel 5 m high and 6.4 m wide, 15 m under the ground, no lamp in it, its far part in voxels as
+    // coarse as its walls are thick: their cones start in the void round it. The land's heights given,
+    // no sky's light is there; without, the open sky's was (the owner's machine, 2026-12-25).
+    struct Level final : GroundHeights {
+        double y = 0.0;
+        double drop_from = -1.0e30; // z before which the land lies 20 m lower
+        At height(double, double z, double& h) const override {
+            h = z < drop_from ? y - 20.0 : y;
+            return At::land;
+        }
+        u64 version() const override { return drop_from > -1.0e29 ? 2 : 1; }
+    } level;
+    level.y = origin.y;
+    instances.resize(1);
+    instances[0].scale = {300.0f, 1.0f, 300.0f};
+    const float half_long = 70.0f;
+    const double floor_at = -15.0;
+    cube(0.0, floor_at - 0.5, 0.0, 8.2f, 1.0f, 2.0f * half_long);
+    cube(-3.5, floor_at + 2.5, 0.0, 0.6f, 5.0f, 2.0f * half_long);
+    cube(3.5, floor_at + 2.5, 0.0, 0.6f, 5.0f, 2.0f * half_long);
+    cube(0.0, floor_at + 5.3, 0.0, 8.2f, 0.6f, 2.0f * half_long);
+    cube(0.0, floor_at + 2.5, -half_long, 8.2f, 6.2f, 0.6f);
+    cube(0.0, floor_at + 2.5, half_long, 8.2f, 6.2f, 0.6f);
+    const DVec3 below_ground = origin + DVec3{0.0, floor_at + 1.7, 60.0};
+    frame.settings.air_light = false;
+    frame.lighting.exposure = 16.0f; // (the picture's 8 bits hold a 16th of the light)
+    const double void_sky = middle(draw(below_ground, EulerDegrees{})) / 16.0;
+    frame.ground = &level;
+    const double dark = middle(draw(below_ground, EulerDegrees{})) / 16.0;
+    frame.lighting.exposure = 1.0f;
+    const double land = middle(draw(origin + DVec3{0.0, 1.6, 60.0}, EulerDegrees{-60.0f, 0.0f, 0.0f}));
+    // Its far end open in a hillside, the land beyond 20 m lower: daylight comes in level through the mouth.
+    instances.erase(instances.end() - 2);
+    level.drop_from = origin.z - half_long - 2.0;
+    frame.lighting.exposure = 16.0f;
+    const double mouth = middle(draw(origin + DVec3{0.0, floor_at + 1.7, -half_long + 6.0}, EulerDegrees{-60.0f, 180.0f, 0.0f})) / 16.0;
+    std::printf("the floor in its mouth in a hillside %.5f\n", mouth);
+    GIANT_CHECK(mouth > dark * 4.0 + 0.002);
+    std::printf("tunnel 15 m under the ground %.5f, the land not given %.5f, the ground over it %.4f\n", dark, void_sky, land);
+    GIANT_CHECK(dark >= 0.0 && land > 0.12); // (the open land as light as ever)
+    GIANT_CHECK(dark * 100.0 < land);
+    GIANT_CHECK(dark <= void_sky + 1e-4);
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);
     device->destroy(target);
@@ -13637,10 +13812,17 @@ GIANT_TEST("render: the light in the air is worked out before shading, with fog 
     // Fog, and the sun's shadows to fall through it; without them the sun alone changes nothing.
     frame.sky.fog_density = 0.02f;
     st = s.draw(frame);
-    GIANT_CHECK(st.shadows && st.air_light);
+    GIANT_CHECK(st.shadows && st.air_light && st.air_shelter);
     frame.settings.shadows = false;
     st = s.draw(frame);
-    GIANT_CHECK(!st.air_light);
+    GIANT_CHECK(st.air_light && st.air_shelter); // (fog is dark in a closed room, whatever the sun)
+    frame.settings.voxel_world = false; // (nothing to tell a room by)
+    st = s.draw(frame);
+    GIANT_CHECK(!st.air_light && !st.air_shelter);
+    frame.settings.voxel_world = true;
+    frame.settings.weather_cover = false;
+    st = s.draw(frame);
+    GIANT_CHECK(!st.air_light && !st.air_shelter);
     frame.settings.shadows = true;
     st = s.draw(frame);
     GIANT_CHECK(st.air_light);

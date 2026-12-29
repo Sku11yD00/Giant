@@ -853,7 +853,8 @@ GIANT_TEST("game menus: run as a game the main menu leads: new game, quit to men
         settle();
         GIANT_CHECK(stage.run("ui_click", {{"screen", "menu.saves"}, {"id", "slot.0"}}).ok);
         stage.frame();
-        GIANT_CHECK(menus.menu() == GameMenus::Menu::loading && menus.paused()); // (the game played is held still under it)
+        // (The game played is held still under it, until the load is in and has stopped it: within this frame, if read that fast.)
+        GIANT_CHECK(menus.menu() == GameMenus::Menu::loading && (menus.paused() || !stage.saves.busy()));
         stage.frame();
         stage.saves.wait();
         for (int i = 0; i < 64 && (stage.saves.busy() || !play.playing()); ++i) {
