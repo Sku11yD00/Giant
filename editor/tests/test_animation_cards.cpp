@@ -235,6 +235,11 @@ GIANT_TEST("editor animation cards: words typed with commas, and names for sound
     GIANT_CHECK(sound_name_for("a" + longest + ".wav", {}).size() == 63);
 }
 
+GIANT_TEST("editor animation cards: the foot soles line says what was found") {
+    GIANT_CHECK(soles_line(0) == "Foot soles: none found (prints take a shoe's shape)");
+    GIANT_CHECK(soles_line(1) == "Foot soles: one foot" && soles_line(2) == "Foot soles: both feet" && soles_line(4) == "Foot soles: 4");
+}
+
 GIANT_TEST("editor animation cards: they show on characters only, and the find box knows their settings") {
     Stage s;
     if (s.entity() == nullptr) return;

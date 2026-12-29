@@ -30,5 +30,7 @@ std::string words_line(const std::vector<std::string>& words);
 // The name a sound file is loaded under: its file name without the ending, 64 bytes at most (never
 // cut inside a letter), numbered on when one of `taken` has it ("" for a path that names no file).
 std::string sound_name_for(std::string_view path, const std::vector<std::string>& taken);
+// What the Animation card says of the foot soles found in a character's file (get_animation's `soles`).
+std::string soles_line(usize soles);
 
 } // namespace giant::editor

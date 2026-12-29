@@ -273,6 +273,9 @@ struct AnimationCard {
         draw_files(edit);
         draw_try(visible, edit, *skinned, set);
         draw_line(edit, name, visible, skinned);
+        // (Read only: found in its file when it was brought in. Footprints take their shape.)
+        ImGui::TextDisabled("%s", soles_line(skinned->soles.size()).c_str());
+        item_help("Foot soles", "The undersides of its feet, found in its file. Its footprints are pressed in their shape; with none found they take a shoe's.");
     }
 
     template <typename Set>
@@ -714,6 +717,12 @@ std::vector<std::string> words_of(std::string_view typed) {
         if (std::find(out.begin(), out.end(), word) == out.end()) out.emplace_back(word);
     }
     return out;
+}
+
+std::string soles_line(usize soles) {
+    if (soles == 0) return "Foot soles: none found (prints take a shoe's shape)";
+    if (soles == 1) return "Foot soles: one foot";
+    return soles == 2 ? "Foot soles: both feet" : "Foot soles: " + std::to_string(soles);
 }
 
 std::string words_line(const std::vector<std::string>& words) {
