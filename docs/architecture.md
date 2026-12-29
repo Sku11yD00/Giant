@@ -14536,7 +14536,11 @@ them (`stairs_have_landings`: its stairs kit has a "landing") every
 storey's stairs stand alike, one over the other, and need floor on the one
 side they are stepped onto and off from: every house of two tiles or more
 is reached, one row deep too. A grey box saved before has one straight
-flight and switches back as above.
+flight and switches back as above; made anew while buildings stand with
+those stairs it keeps them straight (make_grey_box_set says which in
+`stairs`, and takes `stairs` to choose). A one-tile house, with no floor
+beside its well, gets no stairs (`no_stairs`), as does a set with the
+landing stairs and another flight beside them.
 
 *In the editor.* As the editor map places them: the toolbar's Snap and
 Build each have an arrow beside them opening their options (a right-click

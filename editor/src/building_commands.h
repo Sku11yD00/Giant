@@ -22,9 +22,10 @@ namespace giant::editor {
 // on it, standing on it; anything else standing on it from its low corner.
 world::Transform fit_building_piece(world::BuildingRole role, const Vec3& lo, const Vec3& hi);
 
-// The grey-box set's kits ("<set>: <role>"), breakable, of blocks about a metre each.
+// The grey-box set's kits ("<set>: <role>"), breakable, of blocks about a metre each. Its stairs: two
+// flights and a half landing in one module, or (`straight_stairs`, as sets made before landings) one flight.
 std::vector<std::pair<world::BuildingRole, world::Kit>> grey_box_kits(const std::string& set, double width, double height,
-                                                                      double thickness);
+                                                                      double thickness, bool straight_stairs = false);
 
 // One piece to put down: its role at a place, turned `yaw` degrees about up (then `pitch` about its
 // own x: a roof's slope, its +z going down), stretched along its run (x) by `stretch` (a wall cut to
@@ -109,6 +110,7 @@ struct BuildingPlan {
     std::vector<PiecePlace> places;
     usize cut = 0;
     RoofKind roof = RoofKind::none; // what it got
+    bool no_stair_side = false;     // stairs with a landing left out: no floor beside any tile to step from
     std::string problem;
 };
 // `gable_height`: the set's gable piece's own height (0: unknown, not raised).
