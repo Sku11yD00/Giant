@@ -407,8 +407,8 @@ def main() -> int:
                 check(fell == 0 and k.get("held") if size == 1 else fell >= 1, f"G: one of {size} kicking a tree felled {fell}")
         p = rest()
         report({"step": "G_wood", **{n: round(v, 2) if isinstance(v, float) else v for n, v in trees().items()}, **frame_times()})
-        # (A trunk struck again at her foot's height as it tips spins at 10 rad/s and more.)
-        check(p["refused"] == 0 and trees().get("spin_peak", 0) < 6 and trees().get("falling", 0) <= 2, f"G: trees flung about, or bodies refused ({trees()})")
+        # (A trunk struck again at her foot's height as it tips spins at 12 rad/s and more; one her leg knocks as it falls at up to 7.)
+        check(p["refused"] == 0 and trees().get("spin_peak", 0) < 10 and trees().get("falling", 0) <= 2, f"G: trees flung about, or bodies refused ({trees()})")
 
     print("kick:", "FAILED " + "; ".join(failures) if failures else "0 failures", flush=True)
     editor.close()
