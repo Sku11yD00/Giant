@@ -14576,7 +14576,20 @@ farthest from the door among those; a stress test of 200 houses of every
 size from 8 x 4 to 24 x 20 m, 2 to 5 storeys and both windings checks that
 every top storey is reached (choosing by distance alone stranded 80 of
 them). A set's mesh stairs must climb along x within a module and be half
-a module wide, else build_building leaves them out and says so.
+a module wide, else build_building leaves them out and says so. The grey
+box's stairs are two flights and a half landing in one module (up the
+near half to a landing across the far end at half a storey, back on the
+other half; treads 0.19 m up for 0.375 m along in the default module, slabs
+with a storey's headroom less a tread under the flight over them), so with
+them (`stairs_have_landings`: its stairs kit has a "landing") every
+storey's stairs stand alike, one over the other, and need floor on the one
+side they are stepped onto and off from: every house of two tiles or more
+is reached, one row deep too. A grey box saved before has one straight
+flight and switches back as above; made anew while buildings stand with
+those stairs it keeps them straight (make_grey_box_set says which in
+`stairs`, and takes `stairs` to choose). A one-tile house, with no floor
+beside its well, gets no stairs (`no_stairs`), as does a set with the
+landing stairs and another flight beside them.
 
 *In the editor.* As the editor map places them: the toolbar's Snap and
 Build each have an arrow beside them opening their options (a right-click
