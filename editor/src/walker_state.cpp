@@ -131,7 +131,7 @@ struct WalkerState::Underfoot final : nav::Ground {
         // farther out than the real one: looked for that much farther, as the ledge itself is.)
         if (!(way > 1e-6)) return false;
         const DVec3 past{to.x + dx / way * nav::k_nav_spacing, to.y, to.z + dz / way * nav::k_nav_spacing};
-        return nav::drops_away(map, from, past, &water) && !water && ledge(from, to);
+        return nav::drops_away(map, from, past, &water) && ledge(from, to); // (a quay over deep water as well; a shore is no ledge)
     }
     // Where the map says so, half a metre at a time: whether there is a ledge indeed, more than a step down, and
     // not the ground on the other side of a door's jamb, or a flight of stairs come down aslant.
@@ -670,9 +670,11 @@ WalkerState::Underfoot WalkerState::underfoot(Walker& w) const {
     // no drop from there: it went over. Its own floor is the map's a sample away (a crate in a yard is not: one
     // steps off that as before).
     if (!on_map && !w.striding && here.built && static_cast<double>(here.height) < w.feet.y - (step + 0.36)) {
-        for (int k = 0; k < 4 && !ground.over_lip; ++k) {
-            const nav::NavMap::Sample by = map.at(w.feet.x + (k == 0 ? nav::k_nav_spacing : k == 1 ? -nav::k_nav_spacing : 0.0), w.feet.z + (k == 2 ? nav::k_nav_spacing : k == 3 ? -nav::k_nav_spacing : 0.0));
-            ground.over_lip = by.built && by.walkable && std::fabs(static_cast<double>(by.height) - w.feet.y) < step + 0.36;
+        // (All eight round it: over a bank's corner its floor is the one cornerwise. Walked on or not: a post by the lip.)
+        for (int k = 0; k < 9 && !ground.over_lip; ++k) {
+            if (k == 4) continue;
+            const nav::NavMap::Sample by = map.at(w.feet.x + (k % 3 - 1) * nav::k_nav_spacing, w.feet.z + (k / 3 - 1) * nav::k_nav_spacing);
+            ground.over_lip = by.built && std::fabs(static_cast<double>(by.height) - w.feet.y) < step + 0.36;
         }
     }
     return ground;
