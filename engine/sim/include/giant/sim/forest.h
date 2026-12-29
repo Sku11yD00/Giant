@@ -214,6 +214,9 @@ public:
     // would fall, its top on what is there, with no body (at most
     // lays_per_impact, the hardest struck first).
     usize impact(const DVec3& point, float radius, float impulse);
+    // A blow (N s) on the standing tree whose trunk this is, at `point` along `way`: whether it
+    // topples (false: too weak for it, not a standing tree, or as many fall as may).
+    bool strike(BodyId trunk, const DVec3& point, const Vec3& way, float impulse);
     // An axe's blow on a standing tree at `at` (world), struck along `from` (the way the blade
     // travels): `damage` deepens its notch, cut where the first blow landed (kept between
     // chop_low and chop_high) and opening toward where that blow came from. Once the damage

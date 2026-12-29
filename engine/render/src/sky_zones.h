@@ -25,6 +25,7 @@ inline void fill_sky_zones(gpu::SkyParams& p, const Sky& sky, const DVec3& camer
         s.wetness = held(s.wetness, 0.0f, 1.0f, 0.0f);
         s.snow_cover = held(s.snow_cover, 0.0f, 1.0f, 0.0f);
         s.ice = held(s.ice, 0.0f, 1.0f, 0.0f);
+        s.dust = s.fog_density > 0.0f ? held(s.dust, 0.0f, 1.0f, 0.0f) : 0.0f;
         s.falling_snow = held(s.falling_snow, 0.0f, 1.0f, 0.0f);
         s.falling_rain = held(s.falling_rain, 0.0f, 1.0f, 0.0f);
         s.rest_density = held(s.rest_density, 0.0f, 1.0f, 0.0f);
@@ -33,10 +34,12 @@ inline void fill_sky_zones(gpu::SkyParams& p, const Sky& sky, const DVec3& camer
     };
     p.zone_count = 0;
     p.zone_clouds = 0;
+    p.zone_dust = 0;
     if (sky.zone_count == 0) return;
     const SkyPlace outside = place(sky.outside);
     const auto cloudy = [](const SkyPlace& s) { return s.cloud_cover > 0.0f && s.cloud_density > 0.0f; };
     bool clouds = cloudy(outside);
+    p.zone_dust = outside.dust > 0.0f ? 1u : 0u;
     float in_one = 0.0f; // how far the camera is into one where something falls
     for (u32 i = 0; i < std::min(sky.zone_count, k_max_sky_zones); ++i) {
         const SkyZone& z = sky.zones[i];
@@ -60,6 +63,8 @@ inline void fill_sky_zones(gpu::SkyParams& p, const Sky& sky, const DVec3& camer
         g.fog_density = here.fog_density;
         g.fog_falloff = here.fog_falloff;
         g.ice = here.ice;
+        g.dust = here.dust;
+        if (g.dust > 0.0f) p.zone_dust = 1u;
         g.strength = std::min(z.strength, 1.0f);
         g.cloud_strength = z.cloud_strength >= 0.0f ? std::min(z.cloud_strength, 1.0f) : g.strength;
         g.bank = held(z.bank, 0.0f, 1.0f, 0.0f);
@@ -79,7 +84,11 @@ inline void fill_sky_zones(gpu::SkyParams& p, const Sky& sky, const DVec3& camer
         }
         ++p.zone_count;
     }
-    if (p.zone_count == 0) return;
+    if (p.zone_count == 0) {
+        p.zone_dust = 0;
+        return;
+    }
+    p.zone_dust |= static_cast<u32>(std::lround(outside.dust * 255.0f)) << 8u;
     p.zone_clouds = clouds ? 1u : 0u;
     p.outside_cloud_cover = outside.cloud_cover;
     p.outside_cloud_density = outside.cloud_density;

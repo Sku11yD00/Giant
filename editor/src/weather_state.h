@@ -52,6 +52,8 @@ public:
     // The zone of that name is made anew: whatever one of that name was (removed since the
     // last update, or before) is forgotten. (One brought back by an undo has its ground again.)
     void new_zone(const world::WeatherZone& zone);
+    // The zone of that name goes on under another (`renamed`: the scene's, with it), as it is: its ground, a change under way.
+    void rename_zone(const std::string& from, const world::WeatherZone& renamed);
     // Some of a zone's ground set from now on, the rest as it is (also of one made since the last update).
     void change_zone_ground(const std::string& name, std::optional<float> wetness, std::optional<float> snow_cover, std::optional<float> ice);
     // A loaded game's: the ground of its zones that the scene has not (an undo may bring them back).
@@ -184,9 +186,10 @@ float snow_in_view(float snow_cover, float shelter, bool drawn);
 // The renderer's lighting for a scene: its own, or under its weather (the
 // sun through the air, the sky's light greyed by clouds). `daylight`: the
 // sky's light against the day's (a clock's, ClockLight); none: by the sun.
-// (`snow_cover`: the ground's, which holds the picture lighter by day.)
+// (`snow_cover`: the ground's, which holds the picture lighter by day; `stars_out`: ClockLight's.)
 render::Lighting weather_lighting(const world::Lighting& lighting, const std::optional<world::Weather>& weather,
-                                  std::optional<float> daylight = std::nullopt, float snow_cover = 0.0f);
+                                  std::optional<float> daylight = std::nullopt, float snow_cover = 0.0f, float height = 0.0f,
+                                  float stars_out = 0.0f);
 // The renderer's sky for a weather (off without one), with what falls
 // and the ground (`ground`, `time`: WeatherState's).
 render::Sky weather_sky(const world::Lighting& lighting, const std::optional<world::Weather>& weather,

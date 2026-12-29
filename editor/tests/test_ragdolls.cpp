@@ -590,6 +590,22 @@ GIANT_TEST("ragdolls: a shot hard enough drops a standing character, pushed on t
     GIANT_CHECK(f.ragdolls.waiting() == 0 && f.ragdolls.size() == 0 && f.ragdolls.find(third) == nullptr);
 }
 
+GIANT_TEST("ragdolls: what fells a person does not fell a giant, who weighs a thousand times as much") {
+    Fixture f;
+    f.floor();
+    const world::EntityId person = f.person(0.0, 0.0, 0.0);
+    const world::EntityId giant = f.person(3.0, 0.0, 0.0);
+    GIANT_CHECK(f.run("set_entity", {{"id", giant}, {"scale", {10.0, 10.0, 10.0}}}).ok);
+    GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
+    f.frames(0.2);
+    GIANT_CHECK(f.run("impact", {{"point", {1.5, 1.0, 0.0}}, {"radius", 6.0}, {"impulse", 2000.0}}).ok);
+    f.frames(0.1);
+    GIANT_CHECK(f.ragdolls.find(person) != nullptr && f.ragdolls.find(giant) == nullptr);
+    GIANT_CHECK(f.run("impact", {{"point", {1.5, 1.0, 0.0}}, {"radius", 6.0}, {"impulse", 2e6}}).ok);
+    f.frames(0.1);
+    GIANT_CHECK(f.ragdolls.find(giant) != nullptr);
+}
+
 GIANT_TEST("ragdolls: a blast drops those standing in its reach, a few a step, and throws them and those lying") {
     Fixture f;
     f.floor();

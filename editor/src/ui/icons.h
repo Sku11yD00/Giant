@@ -87,6 +87,7 @@ inline constexpr const char maximize_2[] = "\xee\x84\x93"; // maximize-2, U+E113
 inline constexpr const char monitor[] = "\xee\x84\x9d"; // monitor, U+E11D
 inline constexpr const char palette[] = "\xee\x87\x9d"; // palette, U+E1DD
 inline constexpr const char zap[] = "\xee\x86\xb4"; // zap, U+E1B4
+inline constexpr const char hammer[] = "\xee\x83\xac"; // hammer, U+E0EC
 inline constexpr const char flame[] = "\xee\x83\x92"; // flame, U+E0D2
 inline constexpr const char audio_waveform[] = "\xee\x95\x9b"; // audio-waveform, U+E55B
 inline constexpr const char copy[] = "\xee\x82\x9e"; // copy, U+E09E
@@ -117,7 +118,7 @@ struct Entry {
     std::string_view name;
     u32 code;
 };
-inline constexpr std::array<Entry, 98> all{{
+inline constexpr std::array<Entry, 99> all{{
     {"mouse-pointer-2", 0xE1C3},
     {"move", 0xE121},
     {"rotate-cw", 0xE149},
@@ -193,6 +194,7 @@ inline constexpr std::array<Entry, 98> all{{
     {"palette", 0xE1DD},
     {"zap", 0xE1B4},
     {"flame", 0xE0D2},
+    {"hammer", 0xE0EC},
     {"audio-waveform", 0xE55B},
     {"copy", 0xE09E},
     {"trash-2", 0xE18E},

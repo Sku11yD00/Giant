@@ -15,6 +15,7 @@
 #include "giant/world/effects.h"
 #include "giant/world/material_maps.h"
 #include "giant/world/look_zone.h"
+#include "giant/world/building_set.h"
 #include "giant/world/soundscape.h"
 #include "giant/world/ground_recipe.h"
 #include "giant/world/terrain.h"
@@ -225,7 +226,8 @@ struct Lamp {
 // shows the mirrored world (give it a metallic material with roughness under
 // 0.1); this says only where the mirror is. Kept while off. Cube, plane and
 // mesh entities (a flat face to show it), and a breakable kit placed (what
-// make_breakable made of one) until something comes loose.
+// make_breakable made of one) until something comes loose. (create_entity sets
+// it by itself for a file that is one flat pane of polished metal named a mirror.)
 enum class MirrorFacing : u8 { front, up };
 const char* to_string(MirrorFacing facing);
 std::optional<MirrorFacing> mirror_facing_from_string(std::string_view name);
@@ -636,6 +638,28 @@ struct EntityAnimation {
     bool operator==(const EntityAnimation&) const = default;
 };
 
+// What sets one character apart from another that draws the same file, saved with the entity
+// (a skinned mesh's; kept, doing nothing, on others):
+// - `shapes`: weights its morph targets (blend shapes: a face's, a body's) hold, by name, over
+//   what its clips and rest weights give. What a command holds (the editor's set_morphs) and a
+//   line being said go over them. Names the file lacks do nothing.
+// - its soft parts' jiggle: each setting its own, or none for the editor's (set_jiggle).
+constexpr float k_max_shape_weight = 10.0f;
+constexpr usize k_max_entity_shapes = 1024;
+struct ShapeWeight {
+    std::string name; // the morph target's
+    float weight = 0.0f; // within +-k_max_shape_weight
+    bool operator==(const ShapeWeight&) const = default;
+};
+struct EntityCharacter {
+    std::vector<ShapeWeight> shapes; // by name, each once (sorted): at most k_max_entity_shapes
+    std::optional<bool> jiggle;
+    std::optional<float> jiggle_hz;      // 0.5 to 8: swings a second (a person-sized one)
+    std::optional<float> jiggle_damping; // 0.05 to 1: 1 does not bounce
+    std::optional<float> jiggle_amount;  // 0 to 3: times how far it strays
+    bool operator==(const EntityCharacter&) const = default;
+};
+
 // A look of its own for one part of a mesh drawn in parts (a file using
 // several materials: each material's triangles are a part, named as the
 // material is; the editor's MeshLibrary makes them). The part with the
@@ -692,6 +716,7 @@ struct Entity {
     BodyKind body = BodyKind::fixed;
     float mass = 0.0f; // kilograms, when dynamic; 0: from its size (as water)
     EntityAnimation animation; // when shape is `mesh` and the file is skinned (kept otherwise)
+    EntityCharacter character; // likewise
     // Not 0: it stands for this person (people.h) while the person is near:
     // made and taken away by the editor as the camera moves, so never saved
     // (not in a scene's text, not in a cell's file): the person is. Its id
@@ -1175,6 +1200,22 @@ struct FallLimit {
     bool operator==(const FallLimit&) const = default;
 };
 
+// How much of a show breaking, blasts and fire make in this world, over what each material and building
+// does by itself (set_break_effects, set_damage_marks, set_smoke, set_fire). How much of it a PC can carry
+// at once is that PC's own (the editor's DestructionQuality), not the world's.
+constexpr float k_max_destruction_times = 4.0f; // dust, chips, sound, shake, smoke
+constexpr float k_max_fire_spread = 10.0f;
+constexpr u32 k_max_damage_marks = 16384;
+struct Destruction {
+    float dust = 1.0f, chips = 1.0f, sound = 1.0f, shake = 1.0f; // times what what breaks makes (0: none)
+    float smoke = 1.0f;        // times the smoke and dust that hang where it blew up or came down
+    bool fire = true;          // explosions set things alight
+    float fire_spread = 1.0f;  // times how fast it goes from one thing to the next (0: it does not)
+    bool marks = true;         // blows leave cracks, dents and gouges
+    u32 most_marks = 2048;     // kept at once; the oldest make way
+    bool operator==(const Destruction&) const = default;
+};
+
 // A camera rig (Cinemachine's virtual cameras, s&box's camera components):
 // how the view is set while the world is played, once use_camera_rig turns
 // to it (a game's logic: a key, a trigger zone, a cutscene's event), in
@@ -1435,6 +1476,9 @@ struct Weather {
     float fog_density = 0.0f;       // 0 to 1: at 1 a dense ground fog hides things about 15 m away (0.6: about 85 m)
     float fog_height = 200.0f;      // metres, 1 to 10000: the fog thins by half each this much higher
     float haze = 1.0f;              // 0 to 10: dust and moisture in the air (paler sky, redder sun)
+    // 0 to 1: dust or sand blown through the air: 0.2 hides things about 2.9 km away, 0.5 about 460 m, 1
+    // (a sandstorm's heart) about 115 m; it dims and reddens the sun. Rain washes most of it out.
+    float dust = 0.0f;
     float precipitation = 0.0f;     // 0 to 1: how hard it rains or snows
     float temperature = 10.0f;      // degrees Celsius, -50 to 50: snow below about 0, rain above 2
     // 0 to 1: thunderstorms standing round the horizon (towers with anvils,
@@ -1455,6 +1499,8 @@ struct Weather {
     // 0 to 1: a deep freeze over whatever weather it is (a switch: 1 on; between, blending in): the air at
     // k_extreme_cold or below, so what falls is snow, and water freezing over in minutes, not hours.
     float extreme_cold = 0.0f;
+    // What the land's dust looks like (linear, 0 to 1 each): sand here; red earth, grey ash.
+    Vec3 dust_color{0.72f, 0.5f, 0.29f};
     // Metres above 0 the weather stands on, -10000 to 10000: its clouds,
     // thunderstorms, fog and snow in the air are measured up from here, not
     // from 0 (a mountain pass at 2000 m: 2000, or its fog, drifts and
@@ -1783,6 +1829,7 @@ public:
     std::optional<PlayerStart> player_start;
     // How far down the player may fall while playing (none: no end; not tracked: compare).
     std::optional<FallLimit> fall_limit;
+    Destruction destruction; // (not tracked: compare)
     // Camera rigs, by name in the order made (not tracked: compare).
     std::vector<CameraRig> camera_rigs;
     // Keys that run commands while playing, by key (sorted), one a key, at
@@ -1837,6 +1884,9 @@ public:
     // Places with a look of their own (look_zone.h), by name in creation order, at most
     // k_max_look_zones (not tracked: compare).
     std::vector<LookZone> look_zones;
+    // Modular building sets (building_set.h), by name in creation order, at most
+    // k_max_building_sets (not tracked: compare).
+    std::vector<BuildingSet> building_sets;
     // Places with a weather of their own (weather_zone.h), by name in creation order (a later one
     // over an earlier where they meet), at most k_max_weather_zones (not tracked: compare).
     std::vector<WeatherZone> weather_zones;
@@ -1972,6 +2022,7 @@ struct WorldIndex {
     Clock clock;
     std::optional<PlayerStart> player_start;
     std::optional<FallLimit> fall_limit;
+    Destruction destruction; // (not tracked: compare)
     std::vector<CameraRig> camera_rigs;
     std::vector<KeyBind> key_binds;
     std::vector<Language> languages;
@@ -1997,6 +2048,7 @@ struct WorldIndex {
     std::vector<SoundEmitter> sound_emitters;
     std::vector<ReverbZone> reverb_zones;
     std::vector<LookZone> look_zones;
+    std::vector<BuildingSet> building_sets;
     std::vector<WeatherZone> weather_zones;
     bool weather_everywhere = false; // as Scene::weather_everywhere
     std::vector<std::string> meshes; // imported when the world opens
