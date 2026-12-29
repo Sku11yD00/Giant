@@ -13,6 +13,9 @@ from n2_gate import set_resolution
 
 LAND = ["mountain_lake", "calm_pond", "swamp", "glacier_lake", "mountain_brook", "wide_river", "muddy_river"]
 SEAS = ["open_ocean", "tropical_sea", "northern_sea"]
+if os.environ.get("PL_ONLY"):  # (a short run: these alone)
+    LAND = [n for n in LAND if n in os.environ["PL_ONLY"].split(",")]
+    SEAS = [n for n in SEAS if n in os.environ["PL_ONLY"].split(",")]
 
 
 def main():
