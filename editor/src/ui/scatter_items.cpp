@@ -47,7 +47,7 @@ void draw_scatter_items(const world::ScatterLayer& layer, const std::function<vo
             if (item.shape == world::Shape::kit) {
                 kit_grime_line();
             } else if (!takes_grime(item.shape, item.material)) {
-                ImGui::TextDisabled("Glass, skin and hair take no grime.");
+                ImGui::TextDisabled("Skin and hair take no grime.");
             } else {
                 // (Grass grown by the GPU: its blades differ in brightness, nothing else is laid on them.)
                 // (A file with bones stands in its rest pose here: it takes all of it.)

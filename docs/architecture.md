@@ -14466,8 +14466,8 @@ changed; a changed one gets the reset dot, which puts it back to automatic.
 The hover tip says the automatic value either way. The command's field
 takes the value, or null for automatic. The Grime card (grime_card.cpp) is
 one: what a thing's surface lays over its look, each value changeable on it.
-It shows only what the thing takes: nothing on glass, skin, eyes, hair and
-decals, only the brightness on cloth, ropes and anything with bones, and
+It shows only what the thing takes: nothing on skin, eyes, hair and decals,
+glass's own wear on glass (smudges, fingerprints, dust, water spots), only the brightness on cloth, ropes and anything with bones, and
 nothing from the ground on what can move (a dynamic body, a swing). On a kit
 it says where its pieces' grime comes from. The Scatter panel has the same
 rows (`grime_rows`) for each thing a layer spreads, in a folded list
