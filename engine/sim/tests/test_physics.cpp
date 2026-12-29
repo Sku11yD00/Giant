@@ -9,6 +9,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <limits>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -117,6 +118,27 @@ GIANT_TEST("physics: a crate falls onto the ground and comes to rest on it") {
     const BodyState rest = *physics.state(id);
     GIANT_CHECK(std::fabs(rest.position.y - 0.5) < 0.02 && std::fabs(rest.linear_velocity.y) < 0.05f);
     GIANT_CHECK(physics.stats().steps > 200 && physics.stats().bodies == 2);
+}
+
+GIANT_TEST("physics: a body made spinning or flying faster than any may, or at no number, is made at the most") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    BodyDesc fast = crate({0.0, 5.0, 0.0});
+    fast.linear_velocity = {0.0f, 0.0f, 9000.0f};
+    fast.angular_velocity = {300.0f, 0.0f, 400.0f};
+    const BodyId id = physics.add(fast);
+    GIANT_CHECK(id != k_no_body);
+    const BodyState made = *physics.state(id);
+    GIANT_CHECK(length(made.linear_velocity) <= 500.0f && length(made.linear_velocity) > 400.0f);
+    GIANT_CHECK(length(made.angular_velocity) <= 47.2f && length(made.angular_velocity) > 40.0f && made.angular_velocity.z > made.angular_velocity.x);
+    BodyDesc none = crate({3.0, 5.0, 0.0});
+    none.linear_velocity = {std::nanf(""), 0.0f, 0.0f};
+    none.angular_velocity = {0.0f, std::numeric_limits<float>::infinity(), 0.0f};
+    const BodyId other = physics.add(none);
+    // (Refused, or made at rest.)
+    GIANT_CHECK(other == k_no_body || (length(physics.state(other)->linear_velocity) == 0.0f && length(physics.state(other)->angular_velocity) == 0.0f));
+    for (int i = 0; i < 10; ++i) physics.step(1.0 / 60.0);
+    GIANT_CHECK(std::isfinite(physics.state(id)->position.z) && (other == k_no_body || std::isfinite(physics.state(other)->position.y)));
 }
 
 GIANT_TEST("physics: fixed steps: one long call or many short ones run the same world") {

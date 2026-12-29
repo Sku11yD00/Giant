@@ -287,6 +287,7 @@ constexpr float k_hull_fill = 0.5f;
 constexpr u64 k_strain_steps = 5;
 // A bond carrying this many times what it takes is no creak: the weighing goes on at once, so many times at most.
 constexpr float k_give_at_once = 2.0f;
+constexpr float k_hang_slack = 0.25f; // metres over what it may hang (stress.h) before it is let go
 constexpr u32 k_give_passes = 6;
 // Fewer for a large building, by its pieces (so many pieces' worth of weighing in all: the answer is waited
 // for at its step, and a later weighing starts where the last ended, a fraction of the first's work): 6 up
@@ -462,6 +463,11 @@ struct ScenePhysics::Frame {
         });
         return m_capacity;
     }
+    // How far out each block may hang (stress.h), from how it stands whole and upright.
+    const std::vector<float>& may_hang(float hold) const {
+        std::call_once(m_hangs_once, [&] { m_hangs = sim::may_hang(blocks, bonds, overhang(blocks, bonds), hold, holds); });
+        return m_hangs;
+    }
     // Likewise, from what they carry (0: never gives).
     std::vector<float> taking(std::span<const BondStress> intact, float hold) const {
         std::vector<float> out = bond_capacity(bonds, intact, hold);
@@ -472,6 +478,8 @@ struct ScenePhysics::Frame {
 private:
     mutable std::once_flag m_once;
     mutable std::vector<float> m_capacity; // empty: not to be had
+    mutable std::once_flag m_hangs_once;
+    mutable std::vector<float> m_hangs;
 };
 
 // A placement's bonds being weighed on a worker.
@@ -490,6 +498,8 @@ struct ScenePhysics::Strain {
     u64 pushed = 0;
     struct Job {
         std::vector<u32> gives; // the bonds overloaded
+        std::vector<u32> lets;  // bonds given before, where what hung out too far is let go now: no steel holds there either
+        usize let_go = ~usize{0}; // and from this one on, those of what hung out too far: no steel holds it (k_let_go)
         std::shared_ptr<const Broken> of; // what was weighed
         std::atomic<bool> done{false};
     };
@@ -519,7 +529,8 @@ struct ScenePhysics::Broken {
     std::vector<float> bends; // by piece, its own kit's Kit::bend (a joined building; empty: the kit's)
     float bend_of(const world::Kit& kit, u32 piece) const { return piece < bends.size() ? bends[piece] : kit.bend; }
     std::shared_ptr<const Frame> frame;
-    std::vector<u8> cut; // bonds given way, by bond (empty: none)
+    std::vector<u8> cut; // bonds given way, by bond (empty: none); k_let_go: and nothing hangs by it
+    static constexpr u8 k_let_go = 2;
     std::vector<u32> standing_parts; // the standing body's parts: which piece each is
     BodyId lies = k_no_body;         // the kept and resting pieces', till something touches them (ScenePhysics::lay_kept)
     std::vector<u32> lying_parts;    // its parts, likewise
@@ -4222,9 +4233,13 @@ usize ScenePhysics::settle_strains() {
                 // above do not stand in the air half a second, a few bonds going each time they are weighed.
                 std::vector<u8> cuts = cut;
                 const u32 passes = static_cast<u32>(std::clamp<usize>(k_give_work / std::max<usize>(frame->blocks.size(), 1), 1, k_give_passes));
+                bool calm = true; // nothing far overloaded was left to give next time
                 for (u32 pass = 0; pass < passes; ++pass) {
                     const StressSolver::Result r = solver.solve(alive, cuts);
-                    if (takes.empty() || !r.settled()) break; // (no sure answer: nothing gives)
+                    if (takes.empty() || !r.settled()) { // (no sure answer: nothing gives, nothing is let go)
+                        calm = false;
+                        break;
+                    }
                     float worst = 1.0f;
                     const auto over = [&](usize k) { return takes[k] > 0.0f ? r.bonds[k].most() / takes[k] : 0.0f; };
                     for (usize k = 0; k < takes.size(); ++k) worst = std::max(worst, over(k));
@@ -4240,6 +4255,30 @@ usize ScenePhysics::settle_strains() {
                     // (Never under a hand: a grip is weighed as it squeezes, time after time, and what it
                     // cannot crush must hold.)
                     if (worst < k_give_at_once || !pushes.empty()) break;
+                    calm = pass + 1 < passes;
+                }
+                // And what the weighing leaves hanging out too far over nothing: let go where it meets what may stay, whatever
+                // its joints would bear (stress.h, overhang). Not under a hand: what a grip bends stays weighed.
+                if (pushes.empty() && !takes.empty() && calm) {
+                    std::vector<float> own_may;
+                    if (!upright) own_may = sim::may_hang(frame->blocks, frame->bonds, overhang(frame->blocks, frame->bonds, {}, {}, down), hold, frame->holds);
+                    const std::vector<float>& may = upright ? frame->may_hang(hold) : own_may;
+                    // (Upright within a degree or two: measured as the whole was, straight down.)
+                    const std::vector<float> hangs = overhang(frame->blocks, frame->bonds, alive, cuts, upright ? Vec3{0.0f, -1.0f, 0.0f} : down);
+                    job->let_go = job->gives.size();
+                    // (k_hang_slack over: a room one module wide must not go by the last bit of a float.)
+                    const auto far = [&](u32 i) { return hangs[i] < k_hangs_free && hangs[i] > may[i] + k_hang_slack; };
+                    for (usize k = 0; k < frame->bonds.size(); ++k) {
+                        const StressBond& b = frame->bonds[k];
+                        if (alive[b.a] == 0 || alive[b.b] == 0 || far(b.a) == far(b.b)) continue;
+                        if (k < cuts.size() && cuts[k] != 0) {
+                            job->lets.push_back(static_cast<u32>(k)); // (gave under its load before: the rest of the seam goes now)
+                            continue;
+                        }
+                        if (cuts.empty()) cuts.assign(frame->bonds.size(), 0);
+                        job->gives.push_back(static_cast<u32>(k));
+                        cuts[k] = 1;
+                    }
                 }
                 job->done.store(true, std::memory_order_release);
             });
@@ -4250,7 +4289,12 @@ usize ScenePhysics::settle_strains() {
         // (Never another's: its bonds are numbered by the pieces it was weighed as.)
         const std::shared_ptr<const Broken> of = s.job->of;
         std::vector<u32> gives = std::move(s.job->gives);
-        if (it->second.broken != nullptr && it->second.broken->frame->bonds.size() != of->frame->bonds.size()) gives.clear();
+        const usize let_go = s.job->let_go;
+        std::vector<u32> lets = std::move(s.job->lets);
+        if (it->second.broken != nullptr && it->second.broken->frame->bonds.size() != of->frame->bonds.size()) {
+            gives.clear();
+            lets.clear();
+        }
         const bool again = s.again || !gives.empty() || pushed;
         s.asked = false;
         s.again = false;
@@ -4264,9 +4308,13 @@ usize ScenePhysics::settle_strains() {
         if (it->second.broken == nullptr) it->second.broken = std::make_shared<Broken>(*of);
         Broken& b = *it->second.broken;
         if (b.cut.empty()) b.cut.assign(b.frame->bonds.size(), 0);
-        for (const u32 k : gives) {
-            b.cut[k] = 1;
+        for (usize n = 0; n < gives.size(); ++n) {
+            const u32 k = gives[n];
+            b.cut[k] = std::max<u8>(b.cut[k], n >= let_go ? Broken::k_let_go : 1);
             tell_seam(BreakKind::gave, id, b, k, it->second.look.transform);
+        }
+        for (const u32 k : lets) {
+            if (k < b.cut.size() && b.cut[k] != 0) b.cut[k] = Broken::k_let_go; // (not told again, not counted again)
         }
         m_broken.insert(id); // (cracked, though nothing may have come down: mended as what has)
         m_gave += static_cast<u32>(gives.size());
@@ -5694,6 +5742,8 @@ void ScenePhysics::bend(world::EntityId id, Tracked& t, const world::Kit& kit, s
             const BodyId other = body_of_piece(j);
             const StressBond& k = b.frame->bonds[bond];
             if (other == k_no_body || other == own || !(bending_at(kit, k).stiff > 0.0f)) continue;
+            // (Let go for hanging out too far: it is to come down, not to hang on by its steel where it did.)
+            if (bond < b.cut.size() && b.cut[bond] == Broken::k_let_go) continue;
             if (fell && k.surface != world::Surface::metal) continue; // (what else lands hard enough to break is rubble)
             const float area = k.size[(k.axis + 1u) % 3u] * k.size[(k.axis + 2u) % 3u];
             if (area > 1.0e-3f) seams.push_back({std::min(own, other), std::max(own, other), k.axis, bond, area});

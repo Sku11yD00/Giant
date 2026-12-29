@@ -72,6 +72,10 @@ struct MaterialStrength {
     // neighbours then carry some five times their own, a fortieth). Timber and steel frames, far
     // stronger than what they carry, go by what they carry.
     float bears = 0.02f;
+    // Metres of it that hang out level with nothing under them, whatever the weighing says (a slab's
+    // edge past its last column, the masonry over a gap arching to both sides): what hangs further, and
+    // over a quarter further than when the thing was whole, comes down (overhang, may_hang).
+    float hangs = 4.0f;
 };
 MaterialStrength strength_of(world::Surface surface);
 // The one that gives first.
@@ -112,5 +116,19 @@ private:
 // where it carries less: a wall that bears nothing now takes its share when its neighbour goes. And
 // never less than MaterialStrength::bears (times `safety`).
 std::vector<float> bond_capacity(std::span<const StressBond> bonds, std::span<const BondStress> intact, float safety = 1.0f);
+
+// How far out each block hangs, metres measured level (across `down`): 0 where it stands, on the ground
+// (fixed) or on a block under it that stands, through a contact that lies level; else the shortest way
+// through the contacts to one that stands. k_hangs_free with no way there (it falls anyway), or not
+// `alive`. The weighing lets a storey hang by its floors from the house beside it where enough
+// joints share the pull; nothing built does, so the storeys over a blown-out corner are let go by this.
+constexpr float k_hangs_free = 1.0e30f;
+std::vector<float> overhang(std::span<const StressBlock> blocks, std::span<const StressBond> bonds, std::span<const u8> alive = {},
+                             std::span<const u8> cut = {}, const Vec3& down = {0.0f, -1.0f, 0.0f});
+// And how far each may: k_hangs_more times what it does in the whole thing (`whole`, from overhang), or
+// `safety` times what its joints' material does (MaterialStrength::hangs, the most of them) where that is more.
+constexpr float k_hangs_more = 1.25f;
+std::vector<float> may_hang(std::span<const StressBlock> blocks, std::span<const StressBond> bonds, std::span<const float> whole,
+                            float safety = 1.0f, std::span<const float> holds = {});
 
 } // namespace giant::sim

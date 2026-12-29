@@ -4854,7 +4854,29 @@ bond carries twice what it takes or more (`k_give_at_once`: a ground floor
 blown out), the same answer weighs on with what gave cut, up to
 `k_give_passes` times (6 up to 1,000 pieces, fewer for more, one from 3,000:
 `k_give_work`), so the storeys above start down with the first answer
-and do not hang there weighing after weighing; never under a hand's push. A
+and do not hang there weighing after weighing; never under a hand's push.
+
+The weighing alone lets too much hang: storeys over a blown-out corner of a large
+block share their pull over hundreds of floor joints to the wings, and each joint
+is allowed what the hardest worked tenth of the whole building's carry. So an
+answer that leaves nothing far overloaded also measures how far out each piece
+hangs (`sim::overhang`): 0 where it stands on the ground or on a piece under it
+that does (through a contact lying level, 3 cm wide or more), else the shortest
+way, measured level, through the contacts to one that stands. A piece may hang
+`MaterialStrength::hangs` metres (concrete 4, stone and brick 3, drywall 2.5,
+plaster and glass 2, wood 5, steel 8; the most among its joints, each the weaker
+material of its two pieces; times the kit's `hold`), or a quarter more than it
+does in the whole building where that is more (`sim::may_hang`: a bridge's
+deck, a balcony, a wide hall's floor stay as built). What hangs further by
+`k_hang_slack` (25 cm) is let go where it meets what may stay
+(`Broken::k_let_go` on those bonds: no hinge of bent steel holds it there, it
+comes down), and the rest stands as a ragged stub: a layer each weighing,
+where what is behind it then hangs too far in its turn. Not under a hand's push
+either, nor on an answer that did not settle. Known limits: over a gap wider
+than twice the limit the strip above its middle goes on every storey, a shaft
+and not the arch real masonry leaves; one long uncut piece with an end on a
+support counts as standing whole; a single kit on a slope has only its lowest
+pieces on the ground (a building joined from placements has each on its own). A
 giant's limb pushing on a piece is a load on it. An answer that did
 not settle gives nothing.
 
