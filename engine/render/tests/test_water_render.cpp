@@ -1408,6 +1408,43 @@ GIANT_TEST("water render: d3d12 the sea rises with the swell over the horizon; t
         GIANT_CHECK(chop_change > 6 && off_change <= 2);
         frame.swell[0] = wave;
     }
+    // What other water covers of a sea is not drawn (k_water_part_hiding: drawn after all): the picture is the same,
+    // over water that lies over it whole, half thinned out, under it at one side, behind the ground, and in the
+    // swell's own troughs, from over the sea and level with it.
+    {
+        std::vector<WaterVertex> v;
+        std::vector<u32> idx;
+        square(v, idx, {-6.0, 0.3, -14.0}, 6.0);
+        square(v, idx, {6.0, 0.3, -14.0}, 5.0);
+        for (usize i = 4; i < 8; ++i) v[i].thinned = i % 2 == 0 ? 0.0f : 0.8f;
+        square(v, idx, {2.0, -20.0, -30.0}, 6.0); // (under the floor)
+        square(v, idx, {0.0, 4.0, -40.0}, 9.0);
+        const auto view = frame.view;
+        for (const double up : {0.5, 3.0, 14.0}) {
+            frame.view.position = {0.0, up, 0.0};
+            frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, up > 10.0 ? -0.7f : 0.0f);
+            const auto alone = draw();
+            frame.water_vertices = v;
+            frame.water_indices = idx;
+            const auto hidden = draw();
+            const u32 draws = renderer->last_stats().post_draws;
+            frame.settings.water_parts_off = k_water_part_hiding;
+            const auto all = draw();
+            GIANT_CHECK(renderer->last_stats().post_draws + 1 == draws);
+            frame.settings.water_parts_off = 0;
+            frame.water_vertices = {};
+            frame.water_indices = {};
+            int most = 0;
+            usize over = 0;
+            for (usize i = 0; i < std::min(hidden.size(), all.size()); ++i) {
+                most = std::max(most, std::abs(static_cast<int>(hidden[i]) - static_cast<int>(all[i])));
+                over += i < alone.size() && std::abs(static_cast<int>(alone[i]) - static_cast<int>(all[i])) > 4 ? 1u : 0u;
+            }
+            std::printf("    covered sea left out, from %.1f m up: differs by %d at most (other water over %zu bytes)\n", up, most, over);
+            GIANT_CHECK(!hidden.empty() && hidden.size() == all.size() && most <= 1 && over > 100); // (156 bytes of it from 0.5 m up, nearly edge on)
+        }
+        frame.view = view;
+    }
     // Shoaling: with the ground's heights given (the foliage's tiles) and standing over the sea's level all
     // round, the swell has died away there and the sea lies as flat as with no swell; with water_shoaling
     // off it swells as over deep water again.
@@ -1553,13 +1590,17 @@ GIANT_TEST("water render: the sea's rings are fine out to 2 km and reach past th
     frame.water_vertices = v;
     frame.water_indices = idx;
     draw();
-    GIANT_CHECK(renderer->last_stats().post_draws == bare + 3);
+    // (And first the square once more, where it covers the sea.)
+    GIANT_CHECK(renderer->last_stats().post_draws == bare + 4);
     GIANT_CHECK(renderer->last_stats().water_triangles == sea_triangles() + 2 && !renderer->last_stats().water_overflow);
     // Water lower than the sea (its first triangle): drawn before it, the rest after.
     frame.water_indices_under_seas = 3;
     draw();
-    GIANT_CHECK(renderer->last_stats().post_draws == bare + 4);
+    GIANT_CHECK(renderer->last_stats().post_draws == bare + 5);
     GIANT_CHECK(renderer->last_stats().water_triangles == sea_triangles() + 2);
+    frame.water_indices_under_seas = 6; // (all of it under: nothing covers the sea)
+    draw();
+    GIANT_CHECK(renderer->last_stats().post_draws == bare + 3);
     frame.water_indices_under_seas = 0;
     // The swash's run up a beach: 0.35 of a breaking wave's height (0.7 of 1.5 m in a strong wind), none
     // on a sea without waves or surf.
