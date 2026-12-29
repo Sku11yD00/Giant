@@ -140,7 +140,7 @@ world::Transform fit_building_piece(BuildingRole role, const Vec3& lo, const Vec
     const DVec3 mid = (b.lo + b.hi) * 0.5;
     DVec3 to{};
     if (runs(role)) to = {-b.lo.x, -b.lo.y, -mid.z};
-    else if (role == BuildingRole::floor || role == BuildingRole::ceiling || role == BuildingRole::roof) to = {-b.lo.x, -b.hi.y, -b.lo.z};
+    else if (role == BuildingRole::floor || role == BuildingRole::ceiling || role == BuildingRole::roof || role == BuildingRole::roof_hip) to = {-b.lo.x, -b.hi.y, -b.lo.z};
     else if (stands(role)) to = {-mid.x, -b.lo.y, -mid.z};
     else to = {-b.lo.x, -b.lo.y, -b.lo.z};
     t.position = to;
@@ -354,6 +354,40 @@ std::vector<std::pair<BuildingRole, world::Kit>> grey_box_kits(const std::string
         wedge_piece(0.0, width * 0.5, true);
         wedge_piece(width * 0.5, width, true);
         for (usize i = 0; i < n; ++i) wedge_piece(step * static_cast<double>(i), step * static_cast<double>(i + 1), false);
+    }
+    {
+        // A hip's triangle of roof: lying as the floor slab does (its top at the origin's height, the slab
+        // under it), its right angle at the origin, a module along x and along z. Strips along z, each a wedge
+        // on its side (sixteen at most; drawn whole as one triangle).
+        world::Kit& k = make(BuildingRole::roof_hip);
+        const usize n = std::clamp<usize>(static_cast<usize>(std::lround(width)), 1, 16);
+        const double step = width / static_cast<double>(n);
+        const Quat flat = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, 1.57079632679489661923f); // (a wedge's y along z, its depth down)
+        const auto strip = [&](double from, double to, bool whole) {
+            const MeshLibrary::Wedge wedge{static_cast<float>(to - from), static_cast<float>(width - from), static_cast<float>(width - to),
+                                           static_cast<float>(t)};
+            world::KitPiece p;
+            p.name = std::string(whole ? "hip whole " : "hip ") + std::to_string(k.pieces.size() + 1);
+            p.shape = world::Shape::mesh;
+            p.whole = whole;
+            p.mesh = MeshLibrary::wedge_path(wedge);
+            p.transform.position = {from, -t * 0.5, 0.0};
+            p.transform.rotation = flat;
+            p.material.surface = world::Surface::concrete;
+            p.material.base_color = k_floor_grey;
+            p.material.roughness = 0.85f;
+            const float z = wedge.depth * 0.5f;
+            for (const float side : {-z, z}) {
+                if (whole) break;
+                p.hull.push_back({0.0f, 0.0f, side});
+                p.hull.push_back({wedge.width, 0.0f, side});
+                if (wedge.from > 0.001f) p.hull.push_back({0.0f, wedge.from, side});
+                if (wedge.to > 0.001f) p.hull.push_back({wedge.width, wedge.to, side});
+            }
+            k.pieces.push_back(std::move(p));
+        };
+        strip(0.0, width, true);
+        for (usize i = 0; i < n; ++i) strip(step * static_cast<double>(i), step * static_cast<double>(i + 1), false);
     }
     return out;
 }
@@ -718,6 +752,14 @@ BuildingPlan plan_building(const BuildingSet& set, std::span<const DVec3> points
         plan.problem = "a gable roof takes a four-sided outline with right angles (roof: flat for others)";
         return plan;
     }
+    if (roof == RoofKind::hip && !rectangle(points)) {
+        plan.problem = "a hip roof takes a four-sided outline with right angles (roof: flat for others)";
+        return plan;
+    }
+    if (roof == RoofKind::hip && !has_role(set, BuildingRole::roof_hip)) {
+        plan.problem = "the set has no roof_hip piece (a triangle of roof for a hip's slanting ends; the grey box has one) (roof: gable)";
+        return plan;
+    }
     const BuildingRole slab = has_role(set, BuildingRole::roof) ? BuildingRole::roof : BuildingRole::floor;
     if (roof != RoofKind::none && !has_role(set, slab)) {
         plan.problem = "the set has no roof or floor piece for a roof (roof: none)";
@@ -731,7 +773,7 @@ BuildingPlan plan_building(const BuildingSet& set, std::span<const DVec3> points
         if (over) return too_many();
         return plan;
     }
-    if (roof != RoofKind::gable) return plan;
+    if (roof != RoofKind::gable && roof != RoofKind::hip) return plan;
 
     // The gable: the ridge along the middle of the long sides, from q0 along u for `length`, the slopes
     // down to the long sides `span` apart.
@@ -759,6 +801,80 @@ BuildingPlan plan_building(const BuildingSet& set, std::span<const DVec3> points
     const auto count = [&](double d) { return std::max<usize>(1, static_cast<usize>(std::ceil(d / w - 1.0 / 16.0))); };
     const usize along = count(length);
     const usize down = count(run);
+    if (roof == RoofKind::hip) {
+        // The hip: four slopes at one pitch, so in plan each hip runs at 45 degrees from a corner to the ridge,
+        // which is the span shorter than the house at each end (a square's is a point: a pyramid). Each slope
+        // is laid in rows a module deep from the ridge down (the last cut to sixteenths, a little eave all
+        // round): slabs along the row's middle, the last cut to end at the hip, and at each end a triangle
+        // (the set's roof_hip piece) whose slanting side is the hip, turned in the slope's plane and cut to
+        // the row's depth and the pitch.
+        const double c = std::cos(slope);
+        const double ridge = std::max(0.0, length - span);
+        const DVec3 h0 = r0 + u * half;
+        const DVec3 h1 = h0 + u * ridge;
+        const float pitch_degrees = static_cast<float>(slope * 180.0 / 3.14159265358979323846);
+        struct Face {
+            DVec3 d;      // down the slope, flat
+            double along; // its ridge's length
+        };
+        const Face faces[4] = {{v * -1.0, ridge}, {v, ridge}, {u * -1.0, 0.0}, {u, 0.0}};
+        for (const Face& face : faces) {
+            const DVec3 d = face.d;
+            const DVec3 e{d.z, 0.0, -d.x};
+            // (Its ridge end to lay from: the one its rows run on from, along e; an end's own.)
+            const bool long_side = &face < &faces[2];
+            const double toward = long_side ? e.x * u.x + e.z * u.z : -(d.x * u.x + d.z * u.z);
+            const DVec3 start = toward > 0.0 ? h0 : h1;
+            const DVec3 down_slope{d.x * c, -std::sin(slope), d.z * c};
+            const float yaw = yaw_along(e.x, e.z);
+            const Quat lies = normalize(quat_from_euler({pitch_degrees, yaw, 0.0f}));
+            for (usize k = 0; k < down; ++k) {
+                const double s0 = w * static_cast<double>(k);
+                const double deep = k + 1 == down ? static_cast<double>(sixteenths_up((run - s0) / w)) * w : w;
+                const double left = -s0 * c;
+                const double across = face.along + 2.0 * s0 * c;
+                if (across > 1e-3) {
+                    const usize n = std::max<usize>(1, static_cast<usize>(std::ceil(across / w - 1e-3)));
+                    if (plan.places.size() + n + 2 > most) return too_many();
+                    for (usize i = 0; i < n; ++i) {
+                        PiecePlace p;
+                        p.role = slab;
+                        p.at = start + e * (left + w * static_cast<double>(i)) + down_slope * s0;
+                        p.yaw = yaw;
+                        p.pitch = pitch_degrees;
+                        if (i + 1 == n) p.stretch = static_cast<float>((across - w * static_cast<double>(n - 1)) / w);
+                        p.stretch_z = static_cast<float>(deep / w);
+                        plan.places.push_back(p);
+                    }
+                }
+                if (plan.places.size() + 2 > most) return too_many();
+                // The triangles: their right angle at the row's low edge, where the slabs end; one side up the
+                // slope (the row's depth), one along the eave outwards (the depth times the pitch's cosine).
+                PiecePlace low;
+                low.role = BuildingRole::roof_hip;
+                low.at = start + e * left + down_slope * (s0 + deep);
+                low.turn = normalize(lies * quat_from_axis_angle({0.0f, 1.0f, 0.0f}, 3.14159265358979323846f)); // x back along the eave, z up the slope
+                low.stretch = static_cast<float>(deep * c / w);
+                low.stretch_z = static_cast<float>(deep / w);
+                plan.places.push_back(low);
+                PiecePlace high = low;
+                high.at = start + e * (left + across) + down_slope * (s0 + deep);
+                high.turn = normalize(lies * quat_from_axis_angle({0.0f, 1.0f, 0.0f}, 1.57079632679489661923f)); // x up the slope, z on along the eave
+                high.stretch = static_cast<float>(deep / w);
+                high.stretch_z = static_cast<float>(deep * c / w);
+                plan.places.push_back(high);
+            }
+        }
+        if (has_role(set, BuildingRole::roof_ridge) && ridge > 1e-3) {
+            const usize n = count(ridge);
+            for (usize i = 0; i < n; ++i) {
+                PiecePlace p{BuildingRole::roof_ridge, h0 + u * (w * static_cast<double>(i)), yaw_along(u.x, u.z), 1.0f, {}};
+                if (i + 1 == n) p.stretch = sixteenths_up((ridge - w * static_cast<double>(n - 1)) / w);
+                plan.places.push_back(p);
+            }
+        }
+        return plan;
+    }
     if (along * down * 2 + plan.places.size() > most) return too_many();
     for (const double side : {-1.0, 1.0}) {
         const DVec3 d = v * side; // down the slope, flat
@@ -1146,7 +1262,7 @@ CommandResult place_pieces(EditorState& state, CommandContext& context, const st
              e.shape = world::Shape::kit;
              e.kit = *kit;
              e.transform.position = at;
-             e.transform.rotation = normalize(quat_from_euler({place.pitch, place.yaw, 0.0f}));
+             e.transform.rotation = place.turn ? *place.turn : normalize(quat_from_euler({place.pitch, place.yaw, 0.0f}));
              const Vec3 by{place.stretch, place.stretch_y, place.stretch_z};
              if (std::abs(by.x - 1.0f) > 1e-4f || std::abs(by.y - 1.0f) > 1e-4f || std::abs(by.z - 1.0f) > 1e-4f) {
                  const std::optional<std::string> cut = stretched_kit_for(*kit, by, why);
@@ -1819,6 +1935,7 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
         const std::string roof_name = args.value("roof", std::string("auto"));
         const RoofKind roof = roof_name == "none" ? RoofKind::none : roof_name == "flat" ? RoofKind::flat
                               : roof_name == "gable"                       ? RoofKind::gable
+                              : roof_name == "hip"                         ? RoofKind::hip
                                                                            : RoofKind::automatic;
         // A gable piece's own height (the first one's, when it is a mesh file), to raise it to the roof.
         double gable_height = 0.0;
@@ -1866,7 +1983,7 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
         if (plan.places.empty()) return CommandResult::failure("the outline makes nothing (too small, or all in one place)");
         CommandResult r = result(place_pieces(state, context, set->name, plan.places), plan.cut);
         if (r.ok) {
-            r.value["roof"] = plan.roof == RoofKind::gable ? "gable" : plan.roof == RoofKind::flat ? "flat" : "none";
+            r.value["roof"] = plan.roof == RoofKind::gable ? "gable" : plan.roof == RoofKind::hip ? "hip" : plan.roof == RoofKind::flat ? "flat" : "none";
             r.value["storeys"] = storeys;
             if (plan.no_stair_side) no_stairs = "no floor beside a stairwell to step onto the stairs from (one tile of floor)";
             if (!no_stairs.empty()) r.value["no_stairs"] = no_stairs;
@@ -1881,7 +1998,9 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
          "a gable roof on a four-sided outline with right angles, else flat), gable (two slopes at `pitch` degrees, "
          "5 to 75, default 35, rising from the long sides to a ridge along the middle, a ridge piece along it if "
          "the set has one, the short ends closed by its gable pieces or by rows of wall cut to a stepped "
-         "triangle), flat (the set's roof pieces, else its floors, on top) or none. A roof's last row and column are "
+         "triangle), hip (four slopes at `pitch` on a four-sided outline with right angles, meeting along hips "
+         "from the corners to a ridge the span shorter than the house, a square's a pyramid; rows of roof pieces "
+         "with the set's roof_hip triangle at each end, which the grey box has), flat (the set's roof pieces, else its floors, on top) or none. A roof's last row and column are "
          "cut up to whole sixteenths of the module (a little eave and gable overhang), so buildings share their cut "
          "pieces; walls cut to fit are counted in walls_cut. Windows and a door by rule (when the set has them): "
          "on each side, from its middle wall out, every `windows`th wall a window (default 2, 0 none; a side's end "
@@ -1902,7 +2021,7 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
                 {"points", building_points},
                 {"storeys", {{"type", "integer"}, {"minimum", 1}, {"maximum", 50}}},
                 {"floors", {{"type", "boolean"}}},
-                {"roof", {{"type", "string"}, {"enum", {"auto", "none", "flat", "gable"}}}},
+                {"roof", {{"type", "string"}, {"enum", {"auto", "none", "flat", "gable", "hip"}}}},
                 {"pitch", number_schema(5, 75)},
                 {"windows", {{"type", "integer"}, {"minimum", 0}, {"maximum", 16}}},
                 {"door", {{"type", "boolean"}}},

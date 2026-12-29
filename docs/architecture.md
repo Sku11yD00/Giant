@@ -14539,7 +14539,21 @@ depth, in steps of a 32nd of its height (so a town's roofs of any pitch
 share a bounded set of gable cuts a span), so its slope lies inside the
 slabs from eave to ridge (no
 teeth, no gap, no two faces in one plane). A kit's made meshes are loaded
-when the kit is made, so picking and snapping know their boxes at once. Cutting in sixteenths bounds the cut kits a whole town
+when the kit is made, so picking and snapping know their boxes at once.
+A `hip` roof slopes all four sides of such an outline at one pitch, so in
+plan each hip runs at 45 degrees from a corner to a ridge the span shorter
+than the house (a square's is a point: a pyramid). Each slope is rows a
+module deep from the ridge down: roof pieces along the row's middle, the
+last cut to end at the hip, and at each end the set's `roof_hip` piece, a
+triangle of roof with its right angle at its low corner (a module along x
+and z), turned whole in the slope's plane (`PiecePlace::turn`) and cut to
+the row's depth and to the pitch's cosine along the eave, so its slanting
+side is the hip and the slopes' tops meet there with no gap or step. The
+grey box has that piece (strips of wedges on their side, drawn whole as
+one triangle); a set without one is told so. Rows' end cuts are exact, so
+hip roofs share cut kits by footprint and pitch (300 houses of 12
+footprints at 7 pitches: the count the stress test prints), not one a
+house. Cutting in sixteenths bounds the cut kits a whole town
 makes (a few hundred at most a set, whatever its buildings) where exact
 cuts made one or more a building; only walls off the module's grid are cut
 exactly, to close. Cutting a kit to a size (`stretched_kit_for`, inside

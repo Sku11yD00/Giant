@@ -11,7 +11,8 @@ namespace {
 
 constexpr std::array<const char*, k_building_role_count> k_role_names = {
     "wall",  "window",  "door",      "corner",     "inner_corner", "half_wall", "floor", "ceiling",
-    "roof",  "roof_edge", "roof_ridge", "gable",   "stairs",       "pillar",    "trim"};
+    "roof",  "roof_edge", "roof_ridge", "gable",   "stairs",       "pillar",    "trim",
+    "roof_hip"};
 
 // A file name's words, lower case: split at anything not a letter or digit, and where a capital follows a small
 // letter ("InnerCorner": inner, corner) or digits meet letters. The ending (".glb") is not a word.
@@ -67,6 +68,7 @@ std::optional<BuildingRole> role_from_file_name(std::string_view file_name) {
     if (any({"stair", "stairs", "staircase", "steps", "stairway"})) return BuildingRole::stairs;
     if (any({"gable"})) return BuildingRole::gable;
     if (any({"ridge"})) return BuildingRole::roof_ridge;
+    if (any({"hip"})) return BuildingRole::roof_hip;
     if (any({"roof", "roofing", "rooftop"})) {
         return any({"edge", "eave", "eaves", "trim", "end", "side", "corner"}) ? BuildingRole::roof_edge : BuildingRole::roof;
     }
