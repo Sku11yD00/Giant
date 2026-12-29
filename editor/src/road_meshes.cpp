@@ -437,6 +437,23 @@ void RoadMeshes::follow(const world::GroundRecipe& recipe) {
     }
 }
 
+namespace {
+
+// (Both strips_of's own; inside it MSVC's compiler crashed on them.)
+// A piece of a road near a run.
+struct Near {
+    u32 road = 0, at = 0;
+    double x0 = 0.0, z0 = 0.0, x1 = 0.0, z1 = 0.0; // the box round its surface
+};
+
+// A row's middle, the way across it, half its width and how far along the road it lies: at a
+// sample of the spline, or at `t` of the way from one to the next (its points on the lines between theirs).
+struct Row {
+    double x = 0.0, z = 0.0, sx = 0.0, sz = 0.0, half = 0.0, along = 0.0;
+};
+
+} // namespace
+
 std::vector<RoadStrip> RoadMeshes::strips_of(const world::Terrain& terrain, world::CellCoord cell, const Run& run) const {
     std::vector<RoadStrip> out;
     const Road& road = m_roads[run.road];
@@ -578,10 +595,6 @@ std::vector<RoadStrip> RoadMeshes::strips_of(const world::Terrain& terrain, worl
     const u8 soft_level = static_cast<u8>(std::lround(std::clamp(road.soft, 0.0f, 1.0f) * static_cast<float>(k_road_soft_levels)));
     // The other roads' pieces near this run (and this road's own), found once: those of the tiles
     // around whose box comes within the run's.
-    struct Near {
-        u32 road = 0, at = 0;
-        double x0 = 0.0, z0 = 0.0, x1 = 0.0, z1 = 0.0; // the box round its surface
-    };
     std::vector<Near> about;
     {
         double x0 = std::numeric_limits<double>::max(), z0 = x0, x1 = std::numeric_limits<double>::lowest(), z1 = x1;
@@ -627,11 +640,6 @@ std::vector<RoadStrip> RoadMeshes::strips_of(const world::Terrain& terrain, worl
             if (hx * hx + hz * hz < half_there * half_there) return true;
         }
         return false;
-    };
-    // A row's middle, the way across it, half its width and how far along the road it lies: at a
-    // sample of the spline, or at `t` of the way from one to the next (its points on the lines between theirs).
-    struct Row {
-        double x = 0.0, z = 0.0, sx = 0.0, sz = 0.0, half = 0.0, along = 0.0;
     };
     const auto row_of = [&](u32 i) -> std::optional<Row> {
         // (The way along at the sample from its neighbours.)
