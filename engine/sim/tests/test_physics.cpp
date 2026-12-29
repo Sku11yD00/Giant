@@ -120,7 +120,7 @@ GIANT_TEST("physics: a crate falls onto the ground and comes to rest on it") {
     GIANT_CHECK(physics.stats().steps > 200 && physics.stats().bodies == 2);
 }
 
-GIANT_TEST("physics: a body made spinning or flying faster than any may, or at no number, is made at the most") {
+GIANT_TEST("physics: a body made spinning or flying faster than any may is made at the most, at no number not at all") {
     JobSystem jobs(2);
     PhysicsWorld physics(jobs);
     BodyDesc fast = crate({0.0, 5.0, 0.0});
@@ -135,10 +135,18 @@ GIANT_TEST("physics: a body made spinning or flying faster than any may, or at n
     none.linear_velocity = {std::nanf(""), 0.0f, 0.0f};
     none.angular_velocity = {0.0f, std::numeric_limits<float>::infinity(), 0.0f};
     const BodyId other = physics.add(none);
-    // (Refused, or made at rest.)
-    GIANT_CHECK(other == k_no_body || (length(physics.state(other)->linear_velocity) == 0.0f && length(physics.state(other)->angular_velocity) == 0.0f));
+    GIANT_CHECK(other == k_no_body);
+    // One too fast to square (its length would be no number): at the most too, the way it went.
+    BodyDesc huge = crate({6.0, 5.0, 0.0});
+    huge.linear_velocity = {1.0e25f, 0.0f, -1.0e25f};
+    huge.angular_velocity = {0.0f, 3.0e30f, 0.0f};
+    const BodyId third = physics.add(huge);
+    GIANT_CHECK(third != k_no_body);
+    const BodyState big = *physics.state(third);
+    GIANT_CHECK(length(big.linear_velocity) <= 500.0f && big.linear_velocity.x > 300.0f && big.linear_velocity.z < -300.0f);
+    GIANT_CHECK(length(big.angular_velocity) <= 47.2f && big.angular_velocity.y > 40.0f);
     for (int i = 0; i < 10; ++i) physics.step(1.0 / 60.0);
-    GIANT_CHECK(std::isfinite(physics.state(id)->position.z) && (other == k_no_body || std::isfinite(physics.state(other)->position.y)));
+    GIANT_CHECK(std::isfinite(physics.state(id)->position.z) && std::isfinite(physics.state(third)->position.x));
 }
 
 GIANT_TEST("physics: fixed steps: one long call or many short ones run the same world") {

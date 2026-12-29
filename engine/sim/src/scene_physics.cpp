@@ -285,13 +285,14 @@ constexpr float k_hull_fill = 0.5f;
 // pieces being weighed (about 3 ms of a worker), k_strain_late at most: the answer is taken at that
 // step whether the worker was quick or not, or a collapse would not come down the same twice.
 constexpr u64 k_strain_steps = 5;
-// A bond carrying this many times what it takes is no creak: the weighing goes on at once, so many times at most.
+// A bond carrying this many times what it takes is no creak: the next weighing's answer is taken sooner,
+// up to k_give_passes of them in the steps of one (k_quick_steps each at least).
 constexpr float k_give_at_once = 2.0f;
+constexpr u64 k_quick_steps = 2;
 constexpr float k_hang_slack = 0.25f; // metres over what it may hang (stress.h) before it is let go
 constexpr u32 k_give_passes = 6;
-// Fewer for a large building, by its pieces (so many pieces' worth of weighing in all: the answer is waited
-// for at its step, and a later weighing starts where the last ended, a fraction of the first's work): 6 up
-// to 1,000 pieces, 3 at 2,000, and from 3,000 one as before, its collapse running on weighing after weighing.
+// Fewer for a large building, by its pieces (the answer is waited for at its step): 6 up to 1,000 pieces,
+// 3 at 2,000, 2 at 3,000 and one over that, as before.
 constexpr usize k_give_work = 6000;
 constexpr usize k_strain_work = 100;
 constexpr u64 k_strain_late = 60;
@@ -501,9 +502,11 @@ struct ScenePhysics::Strain {
         std::vector<u32> lets;  // bonds given before, where what hung out too far is let go now: no steel holds there either
         usize let_go = ~usize{0}; // and from this one on, those of what hung out too far: no steel holds it (k_let_go)
         std::shared_ptr<const Broken> of; // what was weighed
+        bool far = false; // something carried k_give_at_once times what it takes
         std::atomic<bool> done{false};
     };
     std::shared_ptr<Job> job;
+    bool quick = false; // the last answer was far overloaded: this one is taken sooner (k_give_passes)
 };
 
 // A breakable kit placement with pieces loose.
@@ -4202,6 +4205,14 @@ usize ScenePhysics::settle_strains() {
             s.work = as->pieces.size();
             work += s.work;
             s.due = now + k_strain_steps + std::min<u64>(work / k_strain_work, k_strain_late);
+            if (s.quick && !pushed) {
+                // (As many weighings in the time of one as the building is small: 6 up to 1,000 pieces, 2 at
+                // 3,000, one over that. And never sooner than the one worker gets through all that is being
+                // weighed, a third of the usual wait: the answer is waited for at its step.)
+                const u64 sooner = std::clamp<usize>(k_give_work / std::max<usize>(s.work, 1), 1, k_give_passes);
+                s.due = now + std::max<u64>((s.due - now) / sooner, k_quick_steps + work / (3 * k_strain_work));
+            }
+            s.quick = false;
             s.job = std::make_shared<Strain::Job>();
             s.job->of = as;
             std::vector<u8> alive(as->pieces.size(), 0);
@@ -4227,35 +4238,37 @@ usize ScenePhysics::settle_strains() {
                     }
                     solver.set_load(pushes[k].piece, sum);
                 }
-                // What is a little overloaded gives bond after bond, a weighing each: it creaks. What carries
-                // far more than it can (k_give_at_once: a ground floor blown out from under five storeys) is
-                // weighed on here with what gave cut, so all that must go goes in this answer and the storeys
-                // above do not stand in the air half a second, a few bonds going each time they are weighed.
+                // What is overloaded gives bond after bond, a weighing each, and what lost its hold falls
+                // before the next (weighing on in one answer with what gave cut, the fallen still hanging
+                // on, ran away: a house beside a blast came down whole). What carries far more than it can
+                // (k_give_at_once: a ground floor blown out from under five storeys) only says so, and is
+                // weighed again sooner (Strain::quick).
                 std::vector<u8> cuts = cut;
-                const u32 passes = static_cast<u32>(std::clamp<usize>(k_give_work / std::max<usize>(frame->blocks.size(), 1), 1, k_give_passes));
-                bool calm = true; // nothing far overloaded was left to give next time
-                for (u32 pass = 0; pass < passes; ++pass) {
+                bool calm = true; // nothing far overloaded is left to give next time, and the answer is sure
+                {
                     const StressSolver::Result r = solver.solve(alive, cuts);
-                    if (takes.empty() || !r.settled()) { // (no sure answer: nothing gives, nothing is let go)
-                        calm = false;
-                        break;
-                    }
                     float worst = 1.0f;
                     const auto over = [&](usize k) { return takes[k] > 0.0f ? r.bonds[k].most() / takes[k] : 0.0f; };
-                    for (usize k = 0; k < takes.size(); ++k) worst = std::max(worst, over(k));
-                    if (!(worst > 1.0f)) break;
-                    const float gives = std::max(1.0f, k_give_together * worst);
-                    if (cuts.empty()) cuts.assign(takes.size(), 0);
-                    for (usize k = 0; k < takes.size(); ++k) {
-                        if (cuts[k] == 0 && over(k) >= gives) {
-                            job->gives.push_back(static_cast<u32>(k));
-                            cuts[k] = 1;
+                    if (takes.empty() || !r.settled()) { // (no sure answer: nothing gives, nothing is let go)
+                        calm = false;
+                    } else {
+                        for (usize k = 0; k < takes.size(); ++k) worst = std::max(worst, over(k));
+                    }
+                    if (worst > 1.0f) {
+                        const float gives = std::max(1.0f, k_give_together * worst);
+                        if (cuts.empty()) cuts.assign(takes.size(), 0);
+                        for (usize k = 0; k < takes.size(); ++k) {
+                            if (cuts[k] == 0 && over(k) >= gives) {
+                                job->gives.push_back(static_cast<u32>(k));
+                                cuts[k] = 1;
+                            }
+                        }
+                        // (Never under a hand: a grip is weighed as it squeezes, time after time.)
+                        if (worst >= k_give_at_once && pushes.empty()) {
+                            job->far = true;
+                            calm = false;
                         }
                     }
-                    // (Never under a hand: a grip is weighed as it squeezes, time after time, and what it
-                    // cannot crush must hold.)
-                    if (worst < k_give_at_once || !pushes.empty()) break;
-                    calm = pass + 1 < passes;
                 }
                 // And what the weighing leaves hanging out too far over nothing: let go where it meets what may stay, whatever
                 // its joints would bear (stress.h, overhang). Not under a hand: what a grip bends stays weighed.
@@ -4291,6 +4304,7 @@ usize ScenePhysics::settle_strains() {
         std::vector<u32> gives = std::move(s.job->gives);
         const usize let_go = s.job->let_go;
         std::vector<u32> lets = std::move(s.job->lets);
+        const bool far = s.job->far;
         if (it->second.broken != nullptr && it->second.broken->frame->bonds.size() != of->frame->bonds.size()) {
             gives.clear();
             lets.clear();
@@ -4305,12 +4319,13 @@ usize ScenePhysics::settle_strains() {
             continue;
         }
         if (gives.empty()) continue; // (more came loose since: weighed again next update)
+        s.quick = far;
         if (it->second.broken == nullptr) it->second.broken = std::make_shared<Broken>(*of);
         Broken& b = *it->second.broken;
         if (b.cut.empty()) b.cut.assign(b.frame->bonds.size(), 0);
         for (usize n = 0; n < gives.size(); ++n) {
             const u32 k = gives[n];
-            b.cut[k] = std::max<u8>(b.cut[k], n >= let_go ? Broken::k_let_go : 1);
+            b.cut[k] = std::max<u8>(b.cut[k], n >= let_go ? Broken::k_let_go : u8{1});
             tell_seam(BreakKind::gave, id, b, k, it->second.look.transform);
         }
         for (const u32 k : lets) {

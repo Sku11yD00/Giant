@@ -4848,10 +4848,15 @@ neither sooner nor later whatever the frame rate or the workers, so a collapse i
 the same every run; the most overloaded bonds give, what loses its hold falls
 and the rest is weighed again, so a collapse runs through a building. Where a
 bond carries twice what it takes or more (`k_give_at_once`: a ground floor
-blown out), the same answer weighs on with what gave cut, up to
-`k_give_passes` times (6 up to 1,000 pieces, fewer for more, one from 3,000:
-`k_give_work`), so the storeys above start down with the first answer
-and do not hang there weighing after weighing; never under a hand's push.
+blown out), the next answer is taken sooner: up to `k_give_passes` weighings in
+the steps of one (6 up to 1,000 pieces, fewer for more, one over 3,000:
+`k_give_work`; `k_quick_steps` each at least and a third of the usual wait for
+all that is being weighed; what falls in between adds its own `k_strain_steps`),
+so the storeys above do not hang
+there weighing after weighing; never under a hand's push. Each answer still
+gives one round of bonds, and what lost its hold falls before the next: weighing
+on in one answer with what gave cut (tried) ran away, the fallen still hanging on
+in the sums, and brought a steel frame house beside a blast down whole.
 
 The weighing alone lets too much hang: storeys over a blown-out corner of a large
 block share their pull over hundreds of floor joints to the wings, and each joint
