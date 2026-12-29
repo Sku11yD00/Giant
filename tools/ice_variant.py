@@ -2,23 +2,34 @@ import sys
 f='editor/src/road_meshes.cpp'; s=open(f,encoding='utf-8').read()
 def r(a,b):
     global s
-    assert s.count(a)==1,a; s=s.replace(a,b)
-def slots(): r("void RoadMeshes::take_made() {\n    for (Slot& slot : m_slots) {","void RoadMeshes::take_made() {\n    for (usize n = 0; n < m_slots.size(); ++n) {\n        Slot& slot = m_slots[n];")
-def strips(): r("        for (RoadStrip& one : strips_of(terrain, cell, run)) out.push_back(std::move(one));\n","        std::vector<RoadStrip> made = strips_of(terrain, cell, run);\n        for (RoadStrip& one : made) out.push_back(std::move(one));\n")
-def ternary(): r("                    (edge_joined(between(*last, *here, mid), side) == was ? lo : hi) = mid;\n","                    if (edge_joined(between(*last, *here, mid), side) == was) lo = mid; else hi = mid;\n")
-def pair(): r("for (const usize e : {usize{0}, usize{1}}) {","for (usize e = 0; e < 2; ++e) {")
-def mix2():
+    assert s.count(a)==1,(a,s.count(a)); s=s.replace(a,b)
+def body(sig,new):
+    """Replaces a function's (or lambda's) braces by `new`."""
     global s
-    r("        const auto mix = [t](double u, double v) { return u + (v - u) * t; };\n","")
-    import re
-    r("Row o{mix(a.x, b.x), mix(a.z, b.z), mix(a.sx * a.half, b.sx * b.half), mix(a.sz * a.half, b.sz * b.half), 0.0, mix(a.along, b.along)};",
-      "const double u = 1.0 - t;\n        Row o{a.x * u + b.x * t, a.z * u + b.z * t, a.sx * a.half * u + b.sx * b.half * t, a.sz * a.half * u + b.sz * b.half * t, 0.0, a.along * u + b.along * t};")
-def rest():
-    r("            const bool joined = edge_point ? joined_sides[c == 0 ? 0 : 1]\n                                           : road_end && on_another(row_at[c][0], row_at[c][1], r.along, 2.0 * r.half);\n",
-      "            bool joined = false;\n            if (edge_point) joined = joined_sides[c == 0 ? 0 : 1]; else joined = road_end && on_another(row_at[c][0], row_at[c][1], r.along, 2.0 * r.half);\n")
-def braces():
-    r("if (!about.empty()) joined = {edge_joined(*here, -1.0), edge_joined(*here, 1.0)};","if (!about.empty()) {\n            joined[0] = edge_joined(*here, -1.0);\n            joined[1] = edge_joined(*here, 1.0);\n        }")
-    r("                if (!add_row(cut, as, false, {edge_joined(cut, -1.0), edge_joined(cut, 1.0)})) close();","                std::array<bool, 2> sides{};\n                sides[0] = edge_joined(cut, -1.0);\n                sides[1] = edge_joined(cut, 1.0);\n                if (!add_row(cut, as, false, sides)) close();")
-v={'base':[],'slots':[slots],'strips':[strips],'ternary':[ternary],'pair':[pair],'mix':[mix2],'rest':[rest],'braces':[braces],'all':[slots,strips,ternary,pair,mix2,rest,braces]}
-for g in v[sys.argv[1]]: g()
+    i=s.index(sig); i=s.index('{',i+len(sig)-1); d=0; j=i
+    while True:
+        d+=(s[j]=='{')-(s[j]=='}')
+        j+=1
+        if d==0: break
+    s=s[:i]+new+s[j:]
+def local():
+    global s
+    a=s.index("    struct Near {\n        u32 road = 0, at = 0;"); b=s.index("    };\n",a)+7; near=s[a:b]; s=s[:a]+s[b:]
+    a=s.index("    struct Row {\n"); b=s.index("    };\n",a)+7; row=s[a:b]; s=s[:a]+s[b:]
+    i=s.index("std::vector<RoadStrip> RoadMeshes::strips_of("); s=s[:i]+"namespace {\n"+near+row+"} // namespace\n\n"+s[i:]
+v={
+'base':lambda:None,
+'no_strips_of':lambda:body("std::vector<RoadStrip> RoadMeshes::strips_of(","{ (void)terrain; (void)cell; (void)run; return {}; }"),
+'no_take':lambda:body("void RoadMeshes::take_made() ","{}"),
+'no_strips':lambda:body("std::vector<RoadStrip> RoadMeshes::strips(","{ (void)terrain; (void)cell; return {}; }"),
+'no_cut':lambda:body("if (last && joined != last_joined) ","{}"),
+'no_about':lambda:body("    std::vector<Near> about;\n    ","{}"),
+'no_on':lambda:body("const auto on_another = [&](double x, double z, double along, double width) ","{ (void)x; (void)z; (void)along; (void)width; return false; }"),
+'no_add':lambda:body("const auto add_row = [&](const Row& r, u32 i, bool road_end, std::array<bool, 2> joined_sides) ","{ (void)r; (void)i; (void)road_end; (void)joined_sides; return true; }"),
+'no_between':lambda:body("const auto between = [](const Row& a, const Row& b, double t) ","{ (void)b; (void)t; return a; }"),
+'no_clear':lambda:body("const auto clear_ground = [&]","{}") if "const auto clear_ground = [&]" in s else None,
+'no_close':lambda:body("const auto close = [&] ","{}"),
+'local':local,
+}
+v[sys.argv[1]]()
 open(f,'w',encoding='utf-8',newline='\n').write(s)

@@ -21,7 +21,9 @@ jobs:
         run: |
           d=$(ls -d build/*/ | head -1); echo "dir $d"
           o=$(ninja -C $d -t targets all | tr -d '\r' | grep 'giant_editor.dir.*road_meshes.cpp.obj' | head -1 | sed 's/: CXX.*//'); echo "obj $o"
-          for v in base slots strips ternary pair mix rest braces all base; do
+          for v in base no_strips_of no_take no_strips no_cut no_about no_on no_add no_between no_clear no_close local; do
             git checkout -q editor/src/road_meshes.cpp; python tools/ice_variant.py $v; touch editor/src/road_meshes.cpp
-            if ninja -C $d "$o" > out.txt 2>&1; then echo "RESULT $v ok"; else echo "RESULT $v FAILED"; grep -E "error|warning" out.txt | head -4; fi
+            if ninja -C $d "$o" > out.txt 2>&1; then echo "RESULT $v ok"; else echo "RESULT $v FAILED"; grep -E "error|warning|INTERNAL" out.txt | head -4; fi
           done
+          git checkout -q editor/src/road_meshes.cpp
+          ninja -C $d -t commands "$o" | tail -1 | tr -d "\r" > cmd.txt; sed -i "s# /O2# /Od#; s# /Ob2##" cmd.txt; cat cmd.txt | tr " " "\n" | grep "^/" | sort -u | tr "\n" " "; cd $d; cmd //c "$(cat ../../cmd.txt)" 2>&1 | grep -E "error|C1001" && echo "RESULT Od FAILED" || echo "RESULT Od ok"
