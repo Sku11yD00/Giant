@@ -464,7 +464,10 @@ void cs_grow(uint3 id : SV_DispatchThreadID) {
     b.Store4(base + 32u, asuint(float4(ax.z, ay.z, az.z, at.z)));
     // (Its tone a copy's own, as a placed thing's: the same wherever it grows again.)
     const uint tone = min(uint(foliage_unit(seed, i, j, k_salt_tone) * float(k_copy_tones)), k_copy_tones - 1u);
-    b.Store4(base + 48u, uint4(push.mesh, (push.material & k_material_index_mask) | (tone << k_copy_tone_shift), asuint(size), push.anchor));
+    // (No blotches nor dirt from the ground: blades are too small to show either, stand in the splash
+    // whole, and are where a pixel costs most.)
+    const uint word = (push.material & k_material_index_mask) | (tone << k_copy_tone_shift) | k_blotches_none_bit;
+    b.Store4(base + 48u, uint4(push.mesh, word, asuint(size), push.anchor));
     // Drawn: its not-drawn bit cleared.
     b.InterlockedAnd(f.skip_offset + (index >> 5) * 4u, ~(1u << (index & 31u)));
 }

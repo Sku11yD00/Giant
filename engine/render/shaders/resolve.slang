@@ -38,6 +38,7 @@
 #include "shading_extras.slang"
 #include "sample_groups.slang"
 #include "relief.slang"
+#include "ground_heights.slang"
 
 struct ResolvePush {
     float4 background; // linear; where nothing was drawn
@@ -78,6 +79,7 @@ static const uint k_material_hair_cards = 32u; // gpu::k_material_hair_cards (it
 static const uint k_material_skin_sized = 128u; // gpu::k_material_skin_sized (its scatter times the instance's largest scale)
 static const uint k_material_glass = 64u;     // gpu::k_material_glass (how far it bends what is behind it in translucency's place)
 static const uint k_material_look_shift = 8u;
+static const uint k_material_ground = 0x40000u; // gpu::k_material_ground (the ground itself: what a print is laid on)
 static const uint k_material_blades = 0x10000u; // gpu::k_material_blades (GPU foliage's two-sided: shaded as leaves)
 static const uint k_no_texture = 0xFFFFFFFFu; // rhi::k_no_descriptor
 
@@ -480,16 +482,16 @@ Hit surface_at(Frame f, Extras e, float4 position, uint2 vis) {
 
 // A value noise over cells `period` to a wrap (lattice corners taken modulo it, so the wrapped
 // place gpu::k_grime_wrap metres on shows no seam), 0 to 1, smooth.
-float grime_hash(float3 corner, uint salt) {
-    uint3 v = uint3(corner) * 1664525u + (1013904223u ^ (salt * 0x9E3779B9u));
-    v.x += v.y * v.z;
-    v.y += v.z * v.x;
-    v.z += v.x * v.y;
-    v ^= v >> 16u;
-    v.x += v.y * v.z;
-    return float(v.x >> 8u) * (1.0 / 16777216.0);
+// `period` for each axis: one may run slower. (Each corner's number: its three cells' products
+// mixed at once, the eight of them in two vectors.)
+uint4 grime_mix(uint4 h) {
+    h ^= h >> 15u;
+    h *= 0x2C1B3C6Du;
+    h ^= h >> 12u;
+    h *= 0x297A2D39u;
+    return h ^ (h >> 15u);
 }
-float grime_noise(float3 p, float period, uint salt) {
+float grime_noise(float3 p, float3 period, uint salt) {
     const float3 lattice = floor(p);
     const float3 f = p - lattice;
     const float3 u = f * f * (3.0 - 2.0 * f);
@@ -497,34 +499,96 @@ float grime_noise(float3 p, float period, uint salt) {
     // leave a cell at `period` itself.)
     const float3 i0 = lattice - period * floor((lattice + 0.5) / period);
     float3 i1 = i0 + 1.0;
-    i1 = float3(i1.x >= period ? 0.0 : i1.x, i1.y >= period ? 0.0 : i1.y, i1.z >= period ? 0.0 : i1.z);
-    const float a = lerp(lerp(grime_hash(i0, salt), grime_hash(float3(i1.x, i0.y, i0.z), salt), u.x),
-                         lerp(grime_hash(float3(i0.x, i1.y, i0.z), salt), grime_hash(float3(i1.x, i1.y, i0.z), salt), u.x), u.y);
-    const float b = lerp(lerp(grime_hash(float3(i0.x, i0.y, i1.z), salt), grime_hash(float3(i1.x, i0.y, i1.z), salt), u.x),
-                         lerp(grime_hash(float3(i0.x, i1.y, i1.z), salt), grime_hash(i1, salt), u.x), u.y);
-    return lerp(a, b, u.z);
+    i1 = float3(i1.x >= period.x ? 0.0 : i1.x, i1.y >= period.y ? 0.0 : i1.y, i1.z >= period.z ? 0.0 : i1.z);
+    const uint3 k = uint3(0x9E3779B1u, 0x85EBCA77u, 0xC2B2AE3Du);
+    const uint3 c0 = uint3(i0) * k;
+    const uint3 c1 = uint3(i1) * k;
+    const uint4 xy = uint4(c0.x ^ c0.y, c1.x ^ c0.y, c0.x ^ c1.y, c1.x ^ c1.y) ^ (salt * 0x27D4EB2Fu);
+    const float4 near = float4(grime_mix(xy ^ c0.z) >> 8u);
+    const float4 far = float4(grime_mix(xy ^ c1.z) >> 8u);
+    const float4 z = lerp(near, far, u.z);
+    const float2 y = lerp(z.xy, z.zw, u.y);
+    return lerp(y.x, y.y, u.x) * (1.0 / 16777216.0);
 }
 
-// What grime lays over this copy of its thing (gpu::MaterialGrime): x, what its colour is times;
-// y, what its roughness gains. The copy's tone: 1 - copy_tone / 2 to 1 + copy_tone / 2 (each
+// Two such noises about their middle (-1/2 to 1/2), each times its weight (0: not read), a loop so
+// that shaders hold its code once: `p` and `period` the first's, the second at `finer` times the detail.
+float grime_layers(float3 p, float3 period, float finer, float2 weights, uint salt) {
+    float sum = 0.0;
+    [loop] for (uint k = 0u; k < 2u; ++k) {
+        const float weight = k == 0u ? weights.x : weights.y;
+        const float times = k == 0u ? 1.0 : finer;
+        if (weight > 0.0) {
+            sum += (grime_noise(p * times, period * times, salt + k) - 0.5) * weight;
+        }
+    }
+    return sum;
+}
+
+// Dirt splashed up from the ground: within k_grime_ground_reach of the camera (renderer.h's), what its
+// colour is times at its worst (a brown darkening, not a grey one).
+static const float k_grime_ground_reach = 128.0;
+static const float3 k_grime_ground_tint = float3(0.42, 0.34, 0.26);
+static const float k_grime_wrap = 4096.0;   // gpu::k_grime_wrap
+static const uint k_grime_ground_at = 632u; // gpu::ResolveExtras::grime_ground
+
+// How dirty a side of something is from the ground under it, 0 to 1: all at the ground, none `reach`
+// metres up it, higher and lower along it by splashes of its own (a noise of tufts 0.4 m and
+// 0.14 m across, at `place`: metres in the world, wrapped at k_grime_wrap; fading to its
+// middle where they near a pixel, `footprint`) and by `ragged` (-1 to 1, the blotches' noise). Tops take none (what falls on them is
+// not splashed up; a pavement stays as it is), nor undersides, nor what lies under the ground (a cellar),
+// nor what is laid on it (a road, however steep).
+float ground_dirt(Hit s, float reach, float ragged, float3 place, float footprint) {
+    const float far = length(s.blotch_at);
+    const float near = 1.0 - smoothstep(k_grime_ground_reach * (2.0 / 3.0), k_grime_ground_reach, far);
+    // (By the smoothed normal: by the triangle's own a round rock would show its facets.)
+    const float side = (1.0 - smoothstep(0.35, 0.8, s.n.y)) * smoothstep(-0.8, -0.35, s.n.y);
+    if (s.laid || near * side <= 0.0) {
+        return 0.0;
+    }
+    const WaterBed heights = load_ground_heights(read_buffer(push.extras), push.extras_offset + k_grime_ground_at);
+    float ground;
+    float2 rise;
+    if (heights.on == 0u || !bed_ground(heights, s.blotch_at.xz, ground, rise)) {
+        return 0.0;
+    }
+    const float up = s.blotch_at.y - ground;
+    if (up >= reach * 1.9) {
+        return 0.0; // (most of what stands there: no noise read)
+    }
+    const float wide = saturate(0.125 / max(footprint, 1e-6) - 0.5);
+    const float thin = saturate(0.0375 / max(footprint, 1e-6) - 0.5);
+    // (Its cells turned across all three axes, or along a wall they line up as a comb. By whole numbers,
+    // so what is a wrap apart still reads the same.)
+    const float3 p = float3(2.0 * place.x + place.y - place.z, 2.0 * place.y - place.x - place.z, place.x + place.y + 2.0 * place.z);
+    const float tufts = grime_layers(p, k_grime_wrap.xxx, 3.0, float2(wide, 0.5 * thin), 3u);
+    const float left = saturate(1.0 - max(up, 0.0) / (reach * (1.0 + clamp(tufts * 1.1, -0.7, 0.7) + 0.2 * ragged)));
+    return near * side * left * left * (3.0 - 2.0 * left) * smoothstep(-0.7, -0.2, up);
+}
+
+// What grime lays over this copy of its thing (gpu::MaterialGrime): xyz, what its colour is times;
+// w, what its roughness gains. The copy's tone: 1 - copy_tone / 2 to 1 + copy_tone / 2 (each
 // placed copy its own, render::Instance::seed), so a kit's walls and curbs do not look cloned.
 // Its blotches: a noise of two layers (the second half as large) in the world, or in its own space
 // for what can move, darker and rougher where dirtier; each layer fades to its middle where its
 // cells come near a pixel (`footprint`: metres a pixel covers here, its longer way along a surface
 // seen edge-on), so far off nothing sparkles. The smoother it is (`rough`) the fainter they are, none
 // under 0.1: mirrors and polished things stay clean.
-// (1, 0) where its material has none (or no material has any grime this frame).
-float2 grime_over(Extras e, Hit s, float footprint, float rough) {
+// Over both, dirt splashed up from the ground (ground_dirt) on what stands in the world.
+// (1, 1, 1, 0) where its material has none (or no material has any grime this frame).
+float4 grime_over(Extras e, Hit s, float footprint, float rough) {
     if (e.grime_on == 0u) {
-        return float2(1.0, 0.0);
+        return float4(1.0, 1.0, 1.0, 0.0);
     }
-    const uint at = e.grime_offset + min(s.material, e.grime_count) * 16u;
+    const uint at = e.grime_offset + min(s.material, e.grime_count) * 32u;
     const uint4 g = read_buffer(e.grime).Load4(at);
     const float copy_tone = asfloat(g.x);
-    const float noise = s.blotches_none ? 0.0 : asfloat(g.y) * smoothstep(0.1, 0.35, rough);
+    const float takes = s.blotches_none ? 0.0 : smoothstep(0.1, 0.35, rough);
+    const float noise = asfloat(g.y) * takes;
     // (Evenly from -1/2 to just under 1/2; the middle tone, a copy with no seed, exactly 0.)
     const float tone = (float(s.copy_tone) - float(k_copy_tones / 2u)) / float(k_copy_tones);
-    float2 over = float2(1.0 + copy_tone * tone, 0.0);
+    float4 over = float4((1.0 + copy_tone * tone).xxx, 0.0);
+    float dirt = 0.0; // (the blotches: -1 dirtiest to 1 cleanest)
     if (noise > 0.0) {
         const float frequency = asfloat(g.z);
         const float period = float(g.w);
@@ -532,17 +596,17 @@ float2 grime_over(Extras e, Hit s, float footprint, float rough) {
         const float cell = 1.0 / max(frequency, 1e-6); // metres across the larger layer's cells
         const float big = saturate(cell / max(footprint, 1e-6) * 0.25 - 0.5);
         const float fine = saturate(cell * 0.5 / max(footprint, 1e-6) * 0.25 - 0.5);
-        float n = 0.0;
-        if (big > 0.0) {
-            n += (grime_noise(p, period, 1u) - 0.5) * 0.7 * big;
-        }
-        if (fine > 0.0) {
-            n += (grime_noise(p * 2.0, period * 2.0, 2u) - 0.5) * 0.3 * fine;
-        }
+        const float n = grime_layers(p, period.xxx, 2.0, float2(0.7 * big, 0.3 * fine), 1u);
         // (Value noise keeps near its middle: stretched so the dirtiest and cleanest reach the ends.)
-        const float dirt = clamp(n * 2.8, -1.0, 1.0);
-        over.x *= 1.0 + noise * 0.6 * dirt;
-        over.y = noise * 0.25 * max(-dirt, 0.0);
+        dirt = clamp(n * 2.8, -1.0, 1.0);
+        over.xyz *= 1.0 + noise * 0.6 * dirt;
+        over.w = noise * 0.25 * max(-dirt, 0.0);
+    }
+    const float2 splashed = asfloat(read_buffer(e.grime).Load2(at + 16u)); // how much, metres up
+    if (splashed.x * takes > 0.0 && !s.blotches_own) {
+        const float d = splashed.x * takes * ground_dirt(s, splashed.y, -dirt, s.blotch_at + e.grime_place, footprint);
+        over.xyz *= lerp(float3(1.0, 1.0, 1.0), k_grime_ground_tint, d);
+        over.w += 0.3 * d;
     }
     return over;
 }
@@ -2410,9 +2474,9 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     }
     const float eye_far = length(from_eye);
     const float edge_on = abs(dot(s.face_n, from_eye)) / max(eye_far, 1e-6); // (1 seen face on, 0 along it)
-    const float2 grime = grime_over(extras, s, eye_far * 2.0 / max(f.p11 * f.height * max(edge_on, 1e-3), 1e-6), rough);
-    base *= grime.x;
-    rough = saturate(rough + grime.y);
+    const float4 grime = grime_over(extras, s, eye_far * 2.0 / max(f.p11 * f.height * max(edge_on, 1e-3), 1e-6), rough);
+    base *= grime.xyz;
+    rough = saturate(rough + grime.w);
     if (s.laid && s.textures.x == k_no_texture) {
         // A road given no images of its own: tarmac's grain, not one flat colour.
         const float2 grain = laid_grain(s.uv, sqrt(dot(s.uv_dx, s.uv_dx) + dot(s.uv_dy, s.uv_dy))); // (the footprint's diagonal)
@@ -2464,7 +2528,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     float decal_covers;
     apply_decals(push.decals, push.decal_offset, push.tile_offset, push.entry_offset, g_mirror ? 0u : push.tile_columns,
                  g_mirror ? 0u : push.tile_rows, pixel, world, from_eye, n, pixel_size, base, rough, metal, emissive,
-                 f.sun_direction.xyz, decal_wet, decal_sun, decal_covers);
+                 f.sun_direction.xyz, (material_flags & k_material_ground) != 0u, decal_wet, decal_sun, decal_covers);
     const float3 on_glass = base; // (what is stamped on it, by its share: glass has no colour of its own)
     if (glass) g_glass_covered = decal_covers;
     // The water beside it: the ground under it and in a band over its edge wet (shore_wet; by what the
@@ -3274,6 +3338,53 @@ VoxelWorld bounce_world(Extras e) {
     return w;
 }
 
+// How deep under the land `p` is, 0 to 1: from k_deep_from metres down (the land's heights here are 4 m apart: a
+// ditch between them is not under it) to twice that.
+static const float k_deep_from = 2.0;
+float under_land(LandMap land, float3 p) {
+    float over;
+    if (land_hole(land, p)) {
+        return 0.0;
+    }
+    if (over_land(land, p, over)) {
+        return saturate(-over / k_deep_from - 1.0);
+    }
+    // Past the map, for an eye under the land itself (it sees the same tunnel go on): as at the map's edge.
+    float eye;
+    if (!over_land(land, float3(0.0, 0.0, 0.0), eye) || eye >= 0.0) {
+        return 0.0;
+    }
+    const float2 last = land.corner + (float(k_land_side) - 1.01) * k_land_cell;
+    const float2 edge = clamp(p.xz, land.corner + 0.01 * k_land_cell, last);
+    return over_land(land, float3(edge.x, p.y, edge.y), over) ? saturate(-over / k_deep_from - 1.0) * saturate(-eye / k_deep_from - 1.0) : 0.0;
+}
+
+// The bounce light a pixel is given, `deep` under the land (under_land). What trust it lacks, shading fills with
+// the flat sky colours, and they are not to be had down there: at the foot of a tunnel's wall, in voxels as coarse
+// as the wall 60 m on, the floor shone in patches as under open sky, and its roof in bars (the owner's machine,
+// 2026-12-26). So a tenth of it is enough. (Nothing found at all, a thing far from every wall: as before.)
+float4 bounce_given(float4 bounce, float deep) {
+    return float4(min(bounce.rgb, float3(60000.0, 60000.0, 60000.0)), lerp(bounce.w, saturate(bounce.w * 10.0), deep));
+}
+
+// What the points about one near `at` found, by their trust; for one under the land that found nothing itself, which is
+// not to have the sky's colours: lone pixels of a dark tunnel's roof shone in them (where two of its pieces meet, their
+// ends seen through the seam, facing along it). None near: nothing.
+float4 points_beside(uint2 home, float3 at) {
+    float4 sum = float4(0.0, 0.0, 0.0, 0.0);
+    for (int k = 0; k < 9; ++k) {
+        const int2 by = int2(home) + int2(k % 3, k / 3) - 1;
+        if (any(by < int2(0, 0)) || any(by > int2(4, 4))) {
+            continue;
+        }
+        const uint o = uint(by.y * 5 + by.x);
+        if (asuint(gs_bounce_at[o].w) != 0u && length(gs_bounce_at[o].xyz - at) < 0.03 * length(at)) {
+            sum += float4(gs_bounce_light[o].rgb, 1.0) * gs_bounce_light[o].w;
+        }
+    }
+    return sum.w > 0.0 ? float4(sum.rgb / sum.w, min(sum.w, 1.0)) : sum;
+}
+
 // How much point k of the four about a pixel (k & 1 a step across, k >> 1 one down) counts for it: as
 // far between them as it lies (a pixel in line with two points takes only those, half each), so
 // light across flat ground changes evenly from point to point, with no steps.
@@ -3289,6 +3400,12 @@ void cs_bounce(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint i
     const Frame f = load_frame(push.frame, push.frame_offset);
     const Extras extras = load_extras(push.extras, push.extras_offset);
     const VoxelWorld w = bounce_world(extras);
+    // (In this pass's push the land's heights stand in fields it has no other use for: renderer.cpp.)
+    LandMap land;
+    land.buffer = push.depth;
+    land.offset = push.specular_aa;
+    land.corner = push.background.xy;
+    land.on = push.background.z > 0.0;
     const uint2 first = group.xy * 8u;
     // The points: 25 of the group's lanes, one each.
     if (index < 25u) {
@@ -3305,6 +3422,7 @@ void cs_bounce(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint i
         }
         gs_bounce_vis[index] = vis;
         if (vis.x != 0u && bounce_surface(f, extras, at, p, pn, unused, solid)) {
+            g_deep = under_land(land, p);
             light = voxel_bounce(w, write_buffer(extras.gi_light), f, p, pn, solid);
             where = float4(p, asfloat(pack_vertex_normal(pn) | 1u)); // (never 0)
         }
@@ -3324,8 +3442,10 @@ void cs_bounce(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint i
         // An even pixel is its own point: nothing to look up again.
         const uint i = home.y * 5u + home.x;
         if (asuint(gs_bounce_at[i].w) != 0u) {
-            const float4 own = gs_bounce_light[i];
-            target[pixel] = float4(min(own.rgb, float3(60000.0, 60000.0, 60000.0)), own.w);
+            const float deep = under_land(land, gs_bounce_at[i].xyz);
+            const float4 found = gs_bounce_light[i];
+            const float4 own = found.w <= 0.0 && deep > 0.0 ? points_beside(home, gs_bounce_at[i].xyz) : found;
+            target[pixel] = bounce_given(own, deep);
         }
     } else if (on_screen) {
         // First the points on its own triangle: one plane, its side, a pixel or two away; the
@@ -3359,7 +3479,7 @@ void cs_bounce(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint i
         bool solid;
         if (same_count > 0.0) {
             const float4 bounce = float4(same_sum / same_trust, same_trust / same_count);
-            target[pixel] = float4(min(bounce.rgb, float3(60000.0, 60000.0, 60000.0)), bounce.w);
+            target[pixel] = bounce_given(bounce, under_land(land, low)); // (its points lie centimetres apart)
         } else if (vis.x != 0u && bounce_surface(f, extras, pixel, world, n, leaf, solid)) {
             // The four points about it, those close enough and facing the same way, by their trust.
             const float most = max(k_bounce_near, k_bounce_far * length(world));
@@ -3388,7 +3508,7 @@ void cs_bounce(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint i
             }
             if (count > 0.0) {
                 const float4 bounce = float4(sum / trust, trust / count);
-                target[pixel] = float4(min(bounce.rgb, float3(60000.0, 60000.0, 60000.0)), bounce.w);
+                target[pixel] = bounce_given(bounce, under_land(land, world));
             } else {
                 // No point fits: queued, so the group's lookups run packed in as few waves as can be.
                 uint slot;
@@ -3403,10 +3523,15 @@ void cs_bounce(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint i
         const float4 at = gs_bounce_miss_at[index];
         const uint who = gs_bounce_miss_pixel[index] & 63u;
         const bool solid = (gs_bounce_miss_pixel[index] & 64u) != 0u;
-        const float4 bounce =
+        const float deep = under_land(land, at.xyz);
+        g_deep = deep;
+        const uint2 to = uint2(who % 8u, who / 8u);
+        float4 bounce =
             voxel_bounce(w, write_buffer(extras.gi_light), f, at.xyz, unpack_vertex_normal(asuint(at.w)), solid);
-        const uint2 to = first + uint2(who % 8u, who / 8u);
-        target[to] = float4(min(bounce.rgb, float3(60000.0, 60000.0, 60000.0)), bounce.w);
+        if (bounce.w <= 0.0 && deep > 0.0) {
+            bounce = points_beside(to >> 1u, at.xyz);
+        }
+        target[first + to] = bounce_given(bounce, deep);
     }
 }
 

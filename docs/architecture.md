@@ -3148,7 +3148,7 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   light" in the GPU's timings), in froxels over the view: 160 x 90 rays
   through the screen, each marched over 64 slices (slice k ends
   `air_light_distance` * ((k + 1) / 64)^2 away, default 300 m), the
-  slices side by side in one rgba16 float texture (10240 x 90) as the air
+  slices side by side in one rgba16 float texture (10240 x 180, the lower half for what is in closed rooms, below) as the air
   over the view's are. Each froxel looks up:
   - the sun's shadow (`sun_in_air`, shadow_pages.slang: four taps on the
     finest drawn level no finer than the froxel is wide or half as long,
@@ -3180,7 +3180,29 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   light goes over it all. A ray stops at the furthest thing its froxel
   shows (nine pixels of the frame's depth) and where no fog lets
   anything back through; the slices past there hold what it had, so
-  nothing is looked up under the ground or behind a wall. Where nothing shades the fog the share is 1, so open ground in fog
+  nothing is looked up under the ground or behind a wall. With the
+  camera under the ground (`under_ground`: 1 m down to 4 m) the haze and
+  the clear air are lit only where they are over the land (`air_unlit`;
+  the share the pass keeps is that one then, from the same heights), so a
+  storm's haze does not glow in a tunnel and the land outside its mouth
+  keeps its own. In a closed room there is none of the
+  weather's fog or snow haze (`shaders/air_shelter.slang`, `weather_cover`
+  on, the voxel world on, and fog over 0.0001 a metre): each frame 32 x 32
+  x 12 cells a metre wide round the camera, fixed to the world, are asked
+  how open they are to the sky. A cell with nothing over it is open; one
+  under a roof is as open as the ways out of it (up to 12 rays, 8 of them
+  7 degrees up and 4 at 45, free for 40 m: one free is still a closed
+  room, three and a half open air), so porches, eaves and awnings keep
+  their haze and a room with a window does not. Leaves are no roof (a
+  voxel's `k_leaf_bit`), so woods keep theirs. A cell in the ground or a
+  wall says nothing. The pass keeps the share of the fog on the way that
+  is in closed rooms in its texture's lower half, and `clouds_and_fog`
+  leaves that much out (`sheltered_fog`); a mirror's view goes by the
+  camera's own cell for its first 12 m. Known limit: a roofed hall over
+  80 m long, 16 m wide and 5 m tall is open in its middle, and a tree too
+  big for a stand-in (`far_field_max_radius`) with leaves made as
+  triangles counts as a roof.
+  Where nothing shades the fog the share is 1, so open ground in fog
   is exactly as without the pass. Every frame from that frame alone
   (AGENTS.md rule 2): no history and no dither, so nothing smears or
   crawls; the price is soft shafts (a froxel is 12 pixels wide at 1080
@@ -3215,7 +3237,9 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
     are left darker than day, where with no limit a wood's sunlit leaves
     went pale mint and the night a grey twilight; and a place that asks
     for more than that is left `exposure_dark`, 2.5, stops under at
-    most, so a moonless night, 11 stops under day, is not black). The exposure eases there at `exposure_speed_up` stops a second
+    most, so a moonless night, 11 stops under day, is not black; but no
+    further than the dark outside asks, `outside_stops` from the sun and
+    sky, so an unlit tunnel by day stays dark to eyes used to the day). The exposure eases there at `exposure_speed_up` stops a second
     brightening (default 3) and `exposure_speed_down` darkening (1.5), over
     `FrameInput::delta_seconds` (the editor passes its real frame time, so
     eyes adapt while paused too; a screenshot's extra frame passes 0). The
@@ -6714,8 +6738,65 @@ sole reaching past 300 m (a person's oval at a thousand times reaches
 that far) presses a person's oval times its size as before, given by the
 ground the same way. A print still needs a sole two of the terrain's
 spacings wide, so at the default 1 m spacing prints show from a foot 2 m
-wide (about seven times a person's); finer prints, for people and small
-giants, are another part. Cost: a sole is at most 40 by 40 points (1,600;
+wide (about seven times a person's). Finer prints, for people, the
+player and small giants, are drawn instead
+(editor/src/footprint_trail.h, `set_footprints`): each a pressed image
+decal (`render::Decal::press`: sunk by parallax through its height
+picture as any image decal's hole, but the surface keeps its own colour
+and roughness, multiplied by the print's tint, darker deeper, where it
+is pressed; its depth kept to the millimetre, 65 m at most). The
+renderer lays a press on terrain surfaces alone (the material's terrain
+flag: never a road's mesh, a rock, or a shoe standing in its own fresh
+print), and where prints overlap the deepest one's tint is taken once
+(a trodden path does not darken print over print). A press whose
+picture is gone shows nothing (not a grey card) and is not binned. Its
+picture is the sole's own print (`press_sole` with no rim, black the
+deepest, a full chain of levels averaged two by two so a far print is
+calm), one picture a sole, depth step (half powers of two of the sink
+over the sole's cell), edge slump and posed length step (a swelled foot,
+a heel landing first), shared by every print of it, so a crowd of one
+file makes a few: 48 kept (the least lately used that no print draws
+goes first; with none free the print is dropped and counted), one made a
+frame (prints waiting for theirs, 64 at most), and sent to the GPU
+inside the frame (`make_pictures`, in main's frame recording: staged
+with the frame's uploads, never waited for). On another scene a picture
+whose file nothing else holds goes with it. Every animated character
+with foot joints and a sole within `reach` (30 m, at most 150) of the
+camera puts its feet down as the footfalls find them (`put_down`),
+unless it is grown and the footfalls press that foot into the terrain
+(to `least_size` and two spacings wide), where it is drawn (its
+walker's, body's or ragdoll's pose while simulating: the scene keeps
+where it started); the player within reach leaves
+a shoe's print every 0.7 m when their figure does not walk on its own
+soles. A print is made only where its sole's lowest point is within
+half its length of the terrain, at least 2 mm deep (a person's 1.5 cm
+on dirt, times its foot's length over 26 cm and the ground's give, wet
+and snow included; painted roads, whose layer reads as rock, take
+none), its box laid on the ground's slope and tall enough for the
+ground as drawn (40 cm and half its length), drawn to `reach` fading;
+`most` (512, to 4096) are kept, the oldest go first, and those left
+past reach are dropped every 30 frames. Played at Medium graphics, half
+as many within three quarters of reach; at Low, a quarter within half
+(each print over a pixel is shaded there: the cost goes with how many
+overlap in view). The GPU's cost at 4K on an RTX 5090 was 0.9 ms with
+2,900 prints in view (4096 kept, 60 m), all on screen at once; the
+shader passes a pixel outside a print's stamp before its march. Cost: a landing poses its sole
+and looks its picture up (a few microseconds); a new picture is one
+`press_sole` (at most 96 by 96) of the sole laid flat (its tilt as it came down taken out: a heel-first step would press only its heel's sliver a centimetre deep), its relief squeezed into half the depth (a sole curving up at heel and toes still prints whole, as soft ground takes the rolling foot) and its points spread over the gaps between them (a coarse mesh's lattice of points pressed a grid of pits) on the main thread, once a frame at
+most, and some 48 KB with its levels; a frame copies the prints into its
+decal list (4096 prints: under 5 ms a frame with sanitizers on in the
+stress test, a fraction of that in release) and bins those in view;
+each print's pixels march its height picture (up to 12 reads, 6 more
+for the sun's shade of its walls, 2 for its slope), and overlapping
+prints each march, so a trail seen end on is the worst case (to be
+measured on the GPU; capped by `most` and `reach`). Left open: no rim is
+drawn (a picture only sinks); the ground's own textures are not shifted
+by the parallax (the print is its shading and tint); prints are not
+saved and fresh snow does not fill them; crowd figures drawn as baked
+meshes (people far off) leave none, only characters with a pose; a
+grown giant the trail leaves to the footfalls gets none when the
+footfalls skip its print (too soon after another, too many tiles
+dented). Cost of the terrain prints:Cost of the terrain prints: a sole is at most 40 by 40 points (1,600;
 some 25 KB a foot at import), posed once a footfall put down (two matrix
 products a point), and pressed only when a print is due (after the cheap
 checks: depth, how soon, tiles dented) into a grid of at most 96 by 96
@@ -8138,7 +8219,13 @@ comes down to a sea's level, at a lake's level from there on, brought down
 over its last two widths from up to 1 m over (over a sea only where the
 ground is under it, and never where it ends in another river), nothing drawn
 of one all under it; physics keeps the river's own levels, at most that metre
-off), the river's mouth (W4c,
+off; and where a river goes from wide to narrow in a step, as a recipe's does
+where it runs into its lake, it is drawn narrowing 0.35 m a metre, as far as
+the ground beside it stands over the water and hides it (looked at again a
+part a frame, so digging a bank away takes the water back) and never from a
+waterfall's lip to where its sheet comes down nor about a sharp bend,
+`ease_widths`: its current's streaks were drawn out into a line
+from bank to bank), the river's mouth (W4c,
 `WaterMeshes::river_plume`): from its last point that runs (below a fall
 into the water, the fall's foot: the fall is drawn as one) its current is
 carried out into the still water as a plume, fastest down its middle and
@@ -8582,7 +8669,9 @@ the GPU already holds as tiles for dense foliage (`GroundTileStore`,
 `Renderer::set_foliage_heights`) are bound to the water pass too (a 48
 byte block before the swell's in the water's data, `gpu::WaterBed`), the
 editor feeding tiles out to `k_water_bed_reach` (192 m) round the camera
-while a visible sea swells, with or without foliage. The sea's vertex
+while a visible sea swells, with or without foliage (and to
+`k_grime_ground_reach`, 128 m, for shading's dirt splashed up from the
+ground, `ResolveExtras::grime_ground`; the crush only with foliage). The sea's vertex
 shader reads the ground under each corner (`shoaling` in water.slang):
 the swell's height fades to nothing over the last `k_shoal_depth` (2.5 m,
 times the sea's `waves`) of water and on dry ground, rising a little
@@ -15403,7 +15492,14 @@ voxels, in the world), so the image is as sharp moving as standing still.
   filled plus how far what it meets faces it (`most_stopped`: the street
   under a cone that climbs slowly takes its share once, not again at every
   step; adding them up shut out most of the low sky). A cone 95% stopped ends and sees no sky (the few
-  hundredths left lit shut rooms). A sample on the lit voxel's own level
+  hundredths left lit shut rooms). Under the ground (`FrameInput::ground`,
+  the land's heights, over each brick lit: `src/voxel_ground.h`) a cone
+  sees the sky only going up, or where its way comes out over the land
+  within 256 m (`LandMap`, heights each 4 m round the camera: a tunnel's
+  mouth in a hillside), and the land's sheet from below stops it
+  whole: the voxel world is a void under that sheet, and a tunnel's walls
+  far off, as thin as their voxels, took the open sky's light from it. A
+  sample on the lit voxel's own level
   is the voxel it falls in (its neighbours' samples sit in the grid as its
   own do, a voxel over); on a coarser level it is the 2 x 2 x 2 voxels
   around the point, weighted by distance (`voxels_around`; the nearest

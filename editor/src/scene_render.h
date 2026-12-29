@@ -262,7 +262,7 @@ struct SceneFrame {
         // and the limbal ring's reach and a painted iris's soft edge (k_eye_more_word);
         // then skin's transmission map's ref (k_skin_through_word); then its grime's
         // (world::Grime, k_grime_word on).
-        u32 bits[82 + k_hair_key_more_words];
+        u32 bits[84 + k_hair_key_more_words];
         bool operator==(const MaterialKey&) const = default;
     };
     struct MaterialHash {
@@ -542,11 +542,13 @@ private:
 // or changed, the crushed tiles among them (`crushed`: CrushMap tiles
 // changed since last frame, PhysicsState::take_crushed), and those tiles
 // left two tiles behind taken away. Reach 0: all taken away. Crush only
-// with the terrain on world cells (its tiles k_cell_size square).
+// with the terrain on world cells (its tiles k_cell_size square), and only
+// where foliage grows to be crushed (`foliage`; the sea's bed and grime
+// near the ground read the heights alone, and a crush tile is 256 KB).
 class FoliageGroundSync {
 public:
     void update(const world::Terrain& terrain, const world::CrushMap& crush, std::span<const world::CellCoord> crushed,
-                const DVec3& around, double reach, render::Renderer& renderer);
+                const DVec3& around, double reach, render::Renderer& renderer, bool foliage = true);
     usize tiles() const { return m_heights.size(); } // tiles whose heights it gave
     usize sent() const { return m_sent; }             // heights and crush tiles handed over by the last update
 
@@ -558,6 +560,7 @@ private:
     u32 m_samples = 0;
     std::unordered_map<world::CellCoord, u64, world::CellCoordHash> m_heights; // given: their version
     std::unordered_set<world::CellCoord, world::CellCoordHash> m_crush;         // given
+    bool m_crushes = false; // the crush was sent, last update
     usize m_sent = 0;
 };
 
