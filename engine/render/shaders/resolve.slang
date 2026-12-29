@@ -475,7 +475,8 @@ Hit surface_at(Frame f, Extras e, float4 position, uint2 vis) {
         h.uv_dy = uv_step(plane_barycentrics(dir - f.ray_y.xyz * (2.0 / f.height), a - eye, b - eye, c - eye), uv_here, uv0, uv1, uv2,
                           float2(0.0, 1.0));
     }
-    if (h.textures.y != k_no_texture || skin) {
+    // (A laid mesh too: a road's section goes by its tangent, road_shape, with or without a normal map.)
+    if (h.textures.y != k_no_texture || skin || inst.laid) {
         // The tangent turns with the mesh (not as a normal does); a
         // mirroring instance flips the bitangent.
         const float3 object_tangent = t0.xyz * w.x + t1.xyz * w.y + t2.xyz * w.z;
