@@ -463,6 +463,7 @@ void EditorPanels::draw(const FrameInfo& frame) {
             return false;
         });
     }
+    (void)tidy_tab_strips(dockspace); // (after the tabs brought forward above: where they rest)
     ++m_frame_number;
     if (m_show_demo) ImGui::ShowDemoWindow(&m_show_demo);
     // Open panels, the layout and the UI's size are kept with the layout.
@@ -2411,6 +2412,37 @@ void EditorPanels::draw_properties() {
     }
     Cards& cards = m_details_cards;
     cards.find_box();
+    // Cards other parts of the editor added (details_cards.h), for the things they show on: those that say what
+    // the thing is right under Transform (`first`), the rest after the built-in ones. False once the picked
+    // thing is gone (a card's command took it away).
+    const world::EntityId picked = e->id;
+    const auto added_cards = [this, &cards, &id, &e, picked](bool first) {
+        DetailsEdit edit;
+        edit.set = [this, &id](std::string_view field, ai::Json value) {
+            run("set_entity", {{"id", id}, {std::string(field), std::move(value)}}, edit_group());
+        };
+        edit.run = [this](std::string_view command, ai::Json args) { run(std::string(command).c_str(), args, edit_group()); };
+        // (By index, the picked thing found again after each card: a card's command may add or remove things,
+        // or a card, which moves them.)
+        for (usize i = 0; i < m_state.details_cards.cards().size(); ++i) {
+            e = m_state.scene.find(picked);
+            if (e == nullptr) return false;
+            const DetailsCardSpec& card = m_state.details_cards.cards()[i];
+            if ((card.order < k_first_details_order) != first) continue;
+            if (card.shows && !card.shows(*e)) continue;
+            ImGui::PushID(card.title.c_str());
+            if (cards.begin(card.title, card.icon, std::span<const std::string>(card.settings), card.about)) {
+                // (Its controls are this thing's: one typed in or dragged as another is picked is let go, not carried over.)
+                ImGui::PushID(reinterpret_cast<const void*>(static_cast<std::uintptr_t>(picked)));
+                card.draw(*e, edit);
+                ImGui::PopID();
+                cards.end();
+            }
+            ImGui::PopID();
+        }
+        e = m_state.scene.find(picked);
+        return e != nullptr;
+    };
     if (cards.begin("Transform", icons::move, {"Position", "Rotation", "Scale"})) {
         double position[3] = {e->transform.position.x, e->transform.position.y,
                               e->transform.position.z};
@@ -2438,6 +2470,10 @@ void EditorPanels::draw_properties() {
             set("scale", triple_json(scale));
         }
         cards.end();
+    }
+    if (!added_cards(true)) {
+        cards.finish();
+        return;
     }
     if (cards.begin("Shape", icons::box, {"Shape", "Kit", "Stamp", "Opacity", "Softness", "Seed", "Hole depth", "Width", "Height",
                                            "Held by", "Weight", "Stiffness", "Other end", "Slack", "Thickness", "Drawn as", "Mesh",
@@ -3033,32 +3069,7 @@ void EditorPanels::draw_properties() {
             cards.end();
         }
     }
-    // Cards other parts of the editor added (details_cards.h), for the things they show on.
-    if (!m_state.details_cards.cards().empty()) {
-        DetailsEdit edit;
-        edit.set = [this, &id](std::string_view field, ai::Json value) {
-            run("set_entity", {{"id", id}, {std::string(field), std::move(value)}}, edit_group());
-        };
-        edit.run = [this](std::string_view command, ai::Json args) { run(std::string(command).c_str(), args, edit_group()); };
-        const world::EntityId picked = e->id;
-        // (By index, the picked thing found again after each card: a card's command may add or remove things,
-        // or a card, which moves them.)
-        for (usize i = 0; i < m_state.details_cards.cards().size(); ++i) {
-            e = m_state.scene.find(picked);
-            if (e == nullptr) break;
-            const DetailsCardSpec& card = m_state.details_cards.cards()[i];
-            if (card.shows && !card.shows(*e)) continue;
-            ImGui::PushID(card.title.c_str());
-            if (cards.begin(card.title, card.icon, std::span<const std::string>(card.settings), card.about)) {
-                // (Its controls are this thing's: one typed in or dragged as another is picked is let go, not carried over.)
-                ImGui::PushID(reinterpret_cast<const void*>(static_cast<std::uintptr_t>(picked)));
-                card.draw(*e, edit);
-                ImGui::PopID();
-                cards.end();
-            }
-            ImGui::PopID();
-        }
-    }
+    (void)added_cards(false);
     cards.finish();
 }
 

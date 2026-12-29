@@ -53,7 +53,7 @@ BuildingPanel::BuildingPanel(ai::CommandRegistry& commands, EditorState& state) 
          .icon = icons::house,
          .about = "A piece placed from a building set: its role and variant, swapped where it stands (V: the next variant).",
          .settings = {"Role", "Variant", "Next variant"},
-         .order = 400,
+         .order = 50,
          .shows = [s](const world::Entity& e) { return building_piece_of(s->scene, e).has_value(); },
          .draw = [s](const world::Entity& e, DetailsEdit& edit) {
              const std::optional<PlacedPiece> of = building_piece_of(s->scene, e);

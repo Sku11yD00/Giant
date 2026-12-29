@@ -48,6 +48,56 @@ DockSizes smallest_dock_sizes(const DockFrame& f) {
     return {std::min(f.em * 15.0f, usual.left), std::min(f.em * 15.0f, usual.right), std::min(f.em * 12.0f, usual.bottom)};
 }
 
+float tab_strip_rest(float scroll, const float* starts, int count, float most, float picked) {
+    if (scroll <= 0.5f || scroll >= most - 0.5f) return scroll; // (at an end: its own edge is whole)
+    for (int i = 0; i < count; ++i) {
+        if (starts[i] < scroll - 0.5f) continue;
+        return starts[i] <= most && starts[i] <= picked + 0.5f ? starts[i] : scroll;
+    }
+    return scroll;
+}
+
+namespace {
+
+int tidy_strips_of(ImGuiDockNode* node) {
+    if (node == nullptr) return 0;
+    if (node->IsSplitNode()) return tidy_strips_of(node->ChildNodes[0]) + tidy_strips_of(node->ChildNodes[1]);
+    ImGuiTabBar* bar = node->TabBar;
+    if (bar == nullptr || node->HostWindow == nullptr || !node->IsVisible || bar->Tabs.Size < 2) return 0;
+    const float most = bar->WidthAllTabs - bar->BarRect.GetWidth();
+    if (most <= 0.5f) return 0;
+    // (Docked tabs have no leading or trailing ones: an offset is a place in what scrolls.)
+    ImVector<float> starts;
+    float picked = 0.0f;
+    for (const ImGuiTabItem& tab : bar->Tabs) {
+        starts.push_back(tab.Offset);
+        if (tab.ID == bar->SelectedTabId) picked = tab.Offset;
+    }
+    std::sort(starts.begin(), starts.end());
+    bar->ScrollingTarget = tab_strip_rest(bar->ScrollingTarget, starts.Data, starts.Size, most, picked);
+    // An edge that cuts a tab fades into the strip's own colour (one where a tab begins or ends is left clear).
+    const float from = bar->ScrollingAnim, to = from + bar->BarRect.GetWidth();
+    bool cut_left = false, cut_right = false;
+    for (const ImGuiTabItem& tab : bar->Tabs) {
+        cut_left = cut_left || (tab.Offset < from - 1.0f && tab.Offset + tab.Width > from + 1.0f);
+        cut_right = cut_right || (tab.Offset < to - 1.0f && tab.Offset + tab.Width > to + 1.0f);
+    }
+    const ImU32 solid = ImGui::GetColorU32(node->IsFocused ? ImGuiCol_TitleBgActive : ImGuiCol_TitleBg);
+    const ImU32 clear = solid & ~IM_COL32_A_MASK;
+    const float fade = ImGui::GetFontSize() * 1.5f;
+    const ImRect& r = bar->BarRect;
+    ImDrawList* draw = node->HostWindow->DrawList;
+    draw->PushClipRect(r.Min, r.Max, false);
+    if (cut_left) draw->AddRectFilledMultiColor(r.Min, ImVec2(r.Min.x + fade, r.Max.y), solid, clear, clear, solid);
+    if (cut_right) draw->AddRectFilledMultiColor(ImVec2(r.Max.x - fade, r.Min.y), r.Max, clear, solid, solid, clear);
+    draw->PopClipRect();
+    return 1;
+}
+
+} // namespace
+
+int tidy_tab_strips(unsigned int dockspace_id) { return tidy_strips_of(ImGui::DockBuilderGetNode(dockspace_id)); }
+
 void fit_docks(unsigned int dockspace_id, const DockFrame& from, const DockFrame& to) {
     if (!from.valid() || !to.valid() || from == to) return;
     const DockSizes was = default_dock_sizes(from);
