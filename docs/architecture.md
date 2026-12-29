@@ -4712,7 +4712,10 @@ before a blow, so a town at rest costs what it did.
   otherwise), is cut into shards, not blocks: from a box of its real size
   (`MeshLibrary::k_box_prefix`, "@box/<mm>x<mm>x<mm>", no file), about 24 a
   square metre (24 to 96 asked for; fewer where they would be under 12 cm
-  across), all of its one look. A breakable placement keeps the
+  across). A shard's faces are of the pane's look; its edges, where it broke,
+  are a part of their own named "Inside Glass", clear glass whatever the pane
+  was given (a mirror's silver is on its face), so shards lying on the ground
+  show their edges; a sliver under 5 cm has one part. A breakable placement keeps the
   entity's mirror: its image shows until something comes loose, then each
   shard reflects by its own material (screen and voxel reflections).
   `tools/glass_shatter_stress_probe.py`.
@@ -4764,7 +4767,10 @@ What a blow leaves on what it did not break is a mark (`DamageMarks`,
 editor): cracks, a dent, a web in glass or a gouge along wood's grain, by the
 surface, sized by the cube root of the blow. A mark is kept in the frame of
 its entity or kit piece, so it moves with a loose piece or a driven thing,
-and when a piece splits it goes to the child that had its place. Marks are
+and when a piece splits it goes to the child that had its place. A piece loose
+by itself carries only the marks that fit on it: one wider than 1.5 times its
+length goes (`DamageMarks::k_most_of_loose`), so a pane's web is not laid on
+the floor round one of its shards; pieces come down still joined keep theirs. Marks are
 decals (`FrameInput::decals_over`, after the scene's own, which are not
 copied for them), 2,048 kept by default (`set_damage_marks`), 64 made a step
 at most, the oldest let go. They go when the simulation stops.
@@ -4840,7 +4846,12 @@ more (a wall that bears little still takes its share when its neighbour goes).
 `k_strain_steps` fixed steps later (one more for every 100 pieces being weighed),
 neither sooner nor later whatever the frame rate or the workers, so a collapse is
 the same every run; the most overloaded bonds give, what loses its hold falls
-and the rest is weighed again, so a collapse runs through a building. A
+and the rest is weighed again, so a collapse runs through a building. Where a
+bond carries twice what it takes or more (`k_give_at_once`: a ground floor
+blown out), the same answer weighs on with what gave cut, up to
+`k_give_passes` times (6 up to 1,000 pieces, fewer for more, one from 3,000:
+`k_give_work`), so the storeys above start down with the first answer
+and do not hang there weighing after weighing; never under a hand's push. A
 giant's limb pushing on a piece is a load on it. An answer that did
 not settle gives nothing.
 

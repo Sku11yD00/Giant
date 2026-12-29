@@ -216,11 +216,24 @@ GIANT_TEST("mirrors: made breakable, one shows its image till it breaks, and its
     // (The pane of that look and size breaks as the mirror does.) Shards, not blocks: many, of the mirror's look, glass, and together the size it was.
     GIANT_CHECK(kit->pieces.size() > 35 && kit->pieces[0].whole && kit->pieces[0].shape == world::Shape::cube);
     Vec3 low{9, 9, 9}, high{-9, -9, -9};
+    u32 edged = 0;
     for (const world::KitPiece& p : kit->pieces) {
         GIANT_CHECK(p.material.surface == world::Surface::glass && p.material.metallic == 1.0f && p.material.roughness == 0.03f && p.material.base_color.x == 0.9f);
         if (p.whole) continue;
         const MeshLibrary::Loaded m = f.meshes->load(p.mesh);
-        GIANT_CHECK(m.mesh != nullptr && m.mesh->parts.empty()); // (one look all round)
+        // Its faces the mirror's look; its edges, where it broke, a part of their own of clear glass (a sliver has none).
+        GIANT_CHECK(m.mesh != nullptr && (m.mesh->parts.empty() || m.mesh->parts.size() == 2));
+        if (m.mesh == nullptr) continue;
+        const Vec3 size = m.mesh->box_max - m.mesh->box_min;
+        const bool sliver = std::max({size.x, size.y, size.z}) < 0.05f;
+        GIANT_CHECK(m.mesh->parts.empty() == sliver);
+        edged += m.mesh->parts.empty() ? 0u : 1u;
+        if (m.mesh->parts.size() == 2) {
+            const MeshLibrary::Part& faces = m.mesh->parts[0];
+            const MeshLibrary::Part& edge = m.mesh->parts[1];
+            GIANT_CHECK(edge.name == "Inside Glass" && !edge.hidden && edge.triangles > 0 && faces.triangles > 0);
+            GIANT_CHECK(edge.material && edge.material->glass && edge.material->metallic == 0.0f && edge.material->two_sided);
+        }
         for (const Vec3& q : p.hull) {
             const Vec3 at{static_cast<float>(p.transform.position.x) + q.x * p.transform.scale.x, static_cast<float>(p.transform.position.y) + q.y * p.transform.scale.y,
                           static_cast<float>(p.transform.position.z) + q.z * p.transform.scale.z};
@@ -229,6 +242,7 @@ GIANT_TEST("mirrors: made breakable, one shows its image till it breaks, and its
         }
     }
     GIANT_CHECK(about(low, {-0.5f, -0.5f, -0.5f}, 0.01f) && about(high, {0.5f, 0.5f, 0.5f}, 0.01f));
+    GIANT_CHECK(edged * 2 > kit->pieces.size()); // (most of a mirror's shards are large enough to show an edge)
     // Whole: its image, where it was. A shard loose: none any more; and none while they fall. Mended: again.
     f.frame_step();
     GIANT_CHECK(f.frame.reflectors.size() == 1 && about(f.frame.reflectors[0].center, {0.0, 1.5, 0.02}) && about(f.frame.reflectors[0].up, {0.0f, 0.9f, 0.0f}));
