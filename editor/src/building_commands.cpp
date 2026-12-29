@@ -891,6 +891,10 @@ struct KitMaker {
     std::vector<world::Kit> made;
     std::unordered_map<const BuildingPiece*, std::string> kit_of;
     std::unordered_set<std::string> cuts_done; // cut kits checked or made in this step
+    bool any_cut = false; // a file was cut to break in this step (its cuts are let go with the maker)
+    ~KitMaker() {
+        if (any_cut) MeshLibrary::forget_cuts();
+    }
 
     std::optional<std::string> kit_for(const BuildingPiece& piece, std::string& why) {
         if (const auto k = kit_of.find(&piece); k != kit_of.end()) return k->second;
@@ -921,10 +925,14 @@ struct KitMaker {
         // (A kit of this file fitted the same and breaking the same, made before or in this
         // step, is shared: another role's fit or another breakable is another kit.)
         const world::Transform fit = fit_building_piece(piece.role, m.mesh->box_min, m.mesh->box_max);
+        const std::string role_stem = clipped(kit_name(set.name, std::string(world::to_string(piece.role)) + " " + stem_of(piece.mesh)),
+                                              world::k_max_name_bytes - 4);
         const auto same = [&](const world::Kit& k) {
             // (Of this set, solid or open as its role is: a wall and a window of one file are two.)
-            return k.name.starts_with(kit_name(set.name, "")) && k.pieces.size() == 1 && k.pieces[0].mesh == piece.mesh &&
-                   k.breakable == set.breakable && k.pieces[0].transform == fit && k.pieces[0].hull.empty() == holed(piece.role);
+            // (Cut to break, it is solid by its pieces' own shapes: one kit a role and file, named for both.)
+            return k.name.starts_with(kit_name(set.name, "")) && !k.pieces.empty() && k.pieces[0].mesh == piece.mesh &&
+                   k.breakable == set.breakable && k.pieces[0].transform == fit &&
+                   (k.pieces.size() > 1 ? k.pieces[0].whole && k.name.starts_with(role_stem) : k.pieces[0].hull.empty() == holed(piece.role));
         };
         for (const std::vector<world::Kit>* list : {&made, &state.scene.kits}) {
             const auto had = std::find_if(list->begin(), list->end(), same);
@@ -944,6 +952,21 @@ struct KitMaker {
         world::Kit kit;
         kit.name = name;
         kit.breakable = set.breakable;
+        // Breakable: cut as what it is made of, so it breaks in pieces of its own shape and a window or a door
+        // is solid round its hole. (What cannot be cut is placed as one piece, as below.)
+        if (set.breakable) {
+            std::string not_cut;
+            // (The files as they are now, not as a step before read them.)
+            if (!any_cut) MeshLibrary::forget_cuts();
+            any_cut = true;
+            if (std::optional<std::vector<world::KitPiece>> pieces = cut_building_piece(*state.meshes, piece.mesh, fit, not_cut)) {
+                kit.pieces = std::move(*pieces);
+                made.push_back(std::move(kit));
+                return kit_of[&piece] = name;
+            }
+            log_warning("editor", "building piece " + piece.mesh + " is not cut, it breaks whole" +
+                                      (holed(piece.role) ? " and is not solid" : "") + ": " + not_cut);
+        }
         world::KitPiece p;
         p.name = clipped(stem_of(piece.mesh), world::k_max_name_bytes);
         p.shape = world::Shape::mesh;
@@ -1008,7 +1031,18 @@ struct KitMaker {
             }
         }
         if (const world::Kit* had = state.scene.find_kit(cut_name)) {
-            if (*had != cut) {
+            // (Its pieces' places to a tenth of a millimetre: a kit cut again from its file anew was placed
+            // by another sum.)
+            world::Kit like = cut;
+            if (like.pieces.size() == had->pieces.size()) {
+                for (usize i = 0; i < like.pieces.size(); ++i) {
+                    const DVec3 off = like.pieces[i].transform.position - had->pieces[i].transform.position;
+                    if (std::abs(off.x) < 1e-4 && std::abs(off.y) < 1e-4 && std::abs(off.z) < 1e-4) {
+                        like.pieces[i].transform.position = had->pieces[i].transform.position;
+                    }
+                }
+            }
+            if (*had != like) {
                 why = "a kit named \"" + cut_name + "\" is something else: rename it";
                 return std::nullopt;
             }
@@ -1160,8 +1194,9 @@ std::optional<PlacedPiece> building_piece_of(const world::Scene& scene, const wo
     PieceLookup own;
     PieceLookup& l = lookup != nullptr ? *lookup : own;
     const world::Kit* kit = scene.find_kit(e.kit);
-    // (A cut kit is a copy: its mesh is the piece's.)
-    const std::string mesh = kit != nullptr && kit->pieces.size() == 1 ? kit->pieces[0].mesh : std::string();
+    // (A cut kit is a copy: its mesh is the piece's. One cut to break names the file in its whole piece.)
+    const std::string mesh = kit != nullptr && !kit->pieces.empty() && (kit->pieces.size() == 1 || kit->pieces[0].whole) ? kit->pieces[0].mesh
+                                                                                                                         : std::string();
     // The whole name first; else a cut of a piece's kit, read back only when it names itself again.
     std::optional<PlacedPiece> of = find_piece(scene, l, e.kit, mesh, e.name);
     if (of) return of;
@@ -1542,8 +1577,10 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
          "on the line; a floor or ceiling lies from `at` along x and z with its top at it; a corner, inner_corner or "
          "pillar stands centred on `at`; the rest stand on `at` from their low corner. A mesh piece is made once "
          "into a kit of its own, \"<set>: <role> <file>\", fitted that way (a wall made along z turned) and breakable as "
-         "the set says, solid by the hull round its shape (a window, door or gable piece is not solid until it is "
-         "cut); every placement shares it. At most 20,000 a step. Returns the new entities' ids in order and the "
+         "the set says; every placement shares it. In a breakable set the file is cut once as what it is made of, "
+         "so it breaks in pieces of its own shape and a window or doorway is solid round its hole and open through "
+         "it; what cannot be cut, or does not break, is one piece, solid by the hull round its shape (a window, "
+         "door or gable then not solid). At most 20,000 a step. Returns the new entities' ids in order and the "
          "kits made.",
          Json{{"type", "object"},
               {"additionalProperties", false},

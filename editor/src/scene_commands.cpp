@@ -1988,6 +1988,21 @@ std::optional<std::vector<world::KitPiece>> cut_kit_pieces(MeshLibrary& meshes, 
     return out;
 }
 
+// Pieces just cut from a file (each about its own middle, unturned), moved as the file is to stand: `fit`,
+// a place, a turn and a size (a building piece fitted to its role, a cut one scaled).
+void place_cut_pieces(std::vector<world::KitPiece>& pieces, const world::Transform& fit) {
+    if (fit == world::Transform{}) return;
+    for (world::KitPiece& p : pieces) {
+        const Vec3 at{static_cast<float>(p.transform.position.x), static_cast<float>(p.transform.position.y),
+                      static_cast<float>(p.transform.position.z)};
+        // (And sized as it is: a wall cut short to fill a gap is the file scaled along its own axes.)
+        const Vec3 turned = rotate(fit.rotation, Vec3{at.x * fit.scale.x, at.y * fit.scale.y, at.z * fit.scale.z});
+        p.transform.position = fit.position + DVec3{static_cast<double>(turned.x), static_cast<double>(turned.y), static_cast<double>(turned.z)};
+        p.transform.rotation = fit.rotation;
+        p.transform.scale = fit.scale;
+    }
+}
+
 // A kit just cut (or whose pieces were just made by `make`, given a seed over 0) in as many other ways as it is to
 // have, so placements side by side do not break alike: `make` gives the pieces of another, none where it cannot.
 void cut_other_ways(world::Kit& kit, const std::function<std::optional<std::vector<world::KitPiece>>(u32 seed)>& make) {
@@ -2058,9 +2073,12 @@ Recut recut_kits(MeshLibrary& meshes, std::vector<world::Kit>& kits,
         const bool cube = kit.pieces.front().whole && kit.pieces.front().shape == world::Shape::cube;
         const float sway = kit.pieces.front().material.sway;
         const world::Material look = kit.pieces.front().material;
+        // (A building piece's kit: its pieces stay fitted to their role, as the whole one was.)
+        const world::Transform fit = !cube && kit.pieces.front().whole ? kit.pieces.front().transform : world::Transform{};
         const auto cut = [&](const MeshLibrary::CutAsk& how) {
             std::optional<std::vector<world::KitPiece>> made = cut_kit_pieces(meshes, how, one ? std::optional(first) : std::nullopt, false, problems, why, cube);
             if (!made) return made;
+            place_cut_pieces(*made, fit);
             for (world::KitPiece& p : *made) p.material.sway = sway;
             if (kit.own_look) {
                 const world::Material of = made->front().material;
@@ -3169,6 +3187,36 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
 }
 
 } // namespace
+
+std::optional<std::vector<world::KitPiece>> cut_building_piece(MeshLibrary& meshes, const std::string& file, const world::Transform& fit,
+                                                               std::string& why) {
+    const MeshLibrary::Loaded whole = meshes.load(file);
+    if (whole.mesh == nullptr) {
+        why = whole.error;
+        return std::nullopt;
+    }
+    MeshLibrary::CutAsk ask;
+    ask.file = MeshLibrary::normalize(file);
+    ask.style = break_style_for(whole.mesh->material ? whole.mesh->material->surface : world::Surface::standard);
+    geometry::default_cut_counts(ask.style, whole.mesh->box_max - whole.mesh->box_min, ask.pieces, ask.under);
+    // (A dozen at most and one level, as a grey box's wall of blocks: a building is hundreds of pieces, and
+    // what joins as one building is weighed by its pieces.)
+    ask.pieces = std::min<u32>(ask.pieces, 12);
+    ask.under = 0;
+    ask.seed = 1;
+    Json problems = Json::array();
+    std::optional<std::vector<world::KitPiece>> pieces = cut_kit_pieces(meshes, ask, std::nullopt, false, problems, why);
+    if (!pieces) return std::nullopt;
+    // (A piece with no hull would fall through the world: the file is then placed uncut.)
+    for (const world::KitPiece& p : *pieces) {
+        if (!p.whole && p.hull.empty()) {
+            why = "a cut piece has no collision hull";
+            return std::nullopt;
+        }
+    }
+    place_cut_pieces(*pieces, fit);
+    return pieces;
+}
 
 void KitChange::apply(world::Scene& scene, bool forward) const {
     const std::optional<world::Kit>& to = forward ? after : before;

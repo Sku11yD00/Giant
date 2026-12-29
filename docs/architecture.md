@@ -14461,12 +14461,20 @@ break in blocks, each wall part also a `whole` box drawn until the
 placement breaks (a few draws a piece, not one a block). Its module is
 fixed by its kits: a new size is a new grey box. `place_building_pieces`
 puts pieces down by role in one undo step: each mesh file becomes once a
-one-piece kit, "<set>: <role> <file>", that every placement with the same
+kit, "<set>: <role> <file>", that every placement with the same
 fit and breakable flag shares, fitted to its role (`fit_building_piece`:
 a wall runs from its place along x, a wall made along z is turned; a floor
-lies under its place; a post stands centred), solid by the hull round its
-shape except windows, doors and gables, whose hull would fill their hole
-(they are solid once cut). Variants of a role are picked by weight from a
+lies under its place; a post stands centred). In a breakable set the file
+is cut as what it is made of (`cut_building_piece`: brick in courses,
+glass in shards..., a wall's worth of pieces, one level), so the kit is the
+file whole, drawn until it breaks, and its pieces, each solid by its own
+hulls: a window or a doorway is solid round its hole and open through it,
+and a building of mesh pieces comes down by them. A file is cut once (its
+kit is shared; ~0.4 s a wall under the debug build) and cut again where it
+stood, turned and scaled as it was, when its file is exported anew
+(`place_cut_pieces`). What cannot be cut, and a set that does not break,
+is one piece, solid by the hull round its shape except windows, doors and
+gables, whose hull would fill their hole. Variants of a role are picked by weight from a
 hash of the place, so placing again picks the same. Undo keeps only the
 ids; what it takes away is what redo puts back.
 

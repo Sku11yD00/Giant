@@ -1,7 +1,14 @@
 // Building sets (world/building_set.h, building_commands.cpp): roles from file
 // names, sets made from a folder with the module measured, the grey-box set,
 // and pieces placed by role, fitted and shared.
+#include "../src/audio_state.h"
+#include "../src/break_effects.h"
 #include "../src/building_commands.h"
+#include "../src/editor_commands.h"
+#include "../src/effects_state.h"
+#include "../src/explosives.h"
+#include "../src/physics_state.h"
+#include "../src/play_state.h"
 #include "../src/mesh_library.h"
 #include "../src/scene_render.h"
 #include "../src/viewport_pick.h"
@@ -30,27 +37,42 @@ namespace fs = std::filesystem;
 
 Json at(double x, double y, double z) { return Json::array({x, y, z}); }
 
-// A box mesh file from lo to hi (12 triangles).
-void write_box(const fs::path& file, Vec3 lo, Vec3 hi) {
+// A mesh file of boxes, each from lo to hi (12 triangles a box, one mesh).
+void write_boxes(const fs::path& file, const std::vector<std::pair<Vec3, Vec3>>& boxes) {
     std::vector<float> p;
-    for (int i = 0; i < 8; ++i) {
-        p.push_back((i & 1) ? hi.x : lo.x);
-        p.push_back((i & 2) ? hi.y : lo.y);
-        p.push_back((i & 4) ? hi.z : lo.z);
+    std::vector<u16> idx;
+    Vec3 low = boxes.front().first;
+    Vec3 high = boxes.front().second;
+    for (const auto& [lo, hi] : boxes) {
+        const u16 first = static_cast<u16>(p.size() / 3);
+        for (int i = 0; i < 8; ++i) {
+            p.push_back((i & 1) ? hi.x : lo.x);
+            p.push_back((i & 2) ? hi.y : lo.y);
+            p.push_back((i & 4) ? hi.z : lo.z);
+        }
+        for (const int k : {0, 1, 3, 0, 3, 2, 4, 6, 7, 4, 7, 5, 0, 4, 5, 0, 5, 1, 2, 3, 7, 2, 7, 6, 0, 2, 6, 0, 6, 4, 1, 5, 7, 1, 7, 3}) {
+            idx.push_back(static_cast<u16>(first + k));
+        }
+        low = {std::min(low.x, lo.x), std::min(low.y, lo.y), std::min(low.z, lo.z)};
+        high = {std::max(high.x, hi.x), std::max(high.y, hi.y), std::max(high.z, hi.z)};
     }
-    const std::vector<u16> idx{0, 1, 3, 0, 3, 2, 4, 6, 7, 4, 7, 5, 0, 4, 5, 0, 5, 1, 2, 3, 7, 2, 7, 6, 0, 2, 6, 0, 6, 4, 1, 5, 7, 1, 7, 3};
     std::vector<u8> bin;
     geometry::testing::append(bin, p);
     geometry::testing::append(bin, idx);
+    const usize points = p.size() * sizeof(float);
+    const usize indices = idx.size() * sizeof(u16);
     char json[1024];
     std::snprintf(json, sizeof json,
-                  R"({"asset":{"version":"2.0"},"buffers":[{"byteLength":%zu}],"bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":96},{"buffer":0,"byteOffset":96,"byteLength":72}],"accessors":[{"bufferView":0,"componentType":5126,"count":8,"type":"VEC3","min":[%g,%g,%g],"max":[%g,%g,%g]},{"bufferView":1,"componentType":5123,"count":36,"type":"SCALAR"}],"meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1}]}],"nodes":[{"mesh":0}],"scenes":[{"nodes":[0]}],"scene":0})",
-                  static_cast<size_t>(168), static_cast<double>(lo.x), static_cast<double>(lo.y), static_cast<double>(lo.z),
-                  static_cast<double>(hi.x), static_cast<double>(hi.y), static_cast<double>(hi.z));
+                  R"({"asset":{"version":"2.0"},"buffers":[{"byteLength":%zu}],"bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":%zu},{"buffer":0,"byteOffset":%zu,"byteLength":%zu}],"accessors":[{"bufferView":0,"componentType":5126,"count":%zu,"type":"VEC3","min":[%g,%g,%g],"max":[%g,%g,%g]},{"bufferView":1,"componentType":5123,"count":%zu,"type":"SCALAR"}],"meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1}]}],"nodes":[{"mesh":0}],"scenes":[{"nodes":[0]}],"scene":0})",
+                  points + indices, points, points, indices, p.size() / 3, static_cast<double>(low.x), static_cast<double>(low.y),
+                  static_cast<double>(low.z), static_cast<double>(high.x), static_cast<double>(high.y), static_cast<double>(high.z), idx.size());
     const std::vector<u8> glb = geometry::testing::make_glb(json, bin);
     std::ofstream out(file, std::ios::binary);
     out.write(reinterpret_cast<const char*>(glb.data()), static_cast<std::streamsize>(glb.size()));
 }
+
+// A box mesh file from lo to hi (12 triangles).
+void write_box(const fs::path& file, Vec3 lo, Vec3 hi) { write_boxes(file, {{lo, hi}}); }
 
 struct Fixture {
     ai::CommandRegistry commands;
@@ -72,7 +94,204 @@ struct Fixture {
     std::string file(const char* name) const { return path_to_utf8(folder / name); }
 };
 
+// With physics, to break what is built: a ground plane, a set "art" of a wall, a wall round a window
+// (a 1.2 m hole from 0.9 to 2.1 m up), a wall round a doorway (1.2 m wide, 2.1 m high) and a floor.
+struct BreakFixture : Fixture {
+    PhysicsState physics;
+    PlayState play{physics};
+    EffectsState effects;
+    AudioState audio;
+    BreakEffects breaking;
+    Explosives explosives;
+    BreakFixture() {
+        state.physics = &physics;
+        state.play = &play;
+        state.effects = &effects;
+        state.audio = &audio;
+        state.break_effects = &breaking;
+        state.explosives = &explosives;
+        register_physics_commands(commands, state);
+        GIANT_CHECK(run("create_entity", {{"shape", "plane"}, {"scale", {400, 1, 400}}}).ok);
+        const float a = -0.1f, b = 0.1f;
+        write_boxes(folder / "Wall.glb", {{{0, 0, a}, {4, 3, b}}});
+        write_boxes(folder / "Wall_Window.glb", {{{0, 0, a}, {4, 0.9f, b}}, {{0, 2.1f, a}, {4, 3, b}}, {{0, 0.9f, a}, {1.4f, 2.1f, b}}, {{2.6f, 0.9f, a}, {4, 2.1f, b}}});
+        write_boxes(folder / "Wall_Door.glb", {{{0, 2.1f, a}, {4, 3, b}}, {{0, 0, a}, {1.4f, 2.1f, b}}, {{2.6f, 0, a}, {4, 2.1f, b}}});
+        write_boxes(folder / "Floor.glb", {{{0, -0.2f, 0}, {4, 0, 4}}});
+        GIANT_CHECK(run("make_building_set", {{"name", "art"}, {"folder", path_to_utf8(folder)}}).ok);
+    }
+    void frames(int n) {
+        for (int i = 0; i < n; ++i) {
+            (void)run("step_physics", {{"seconds", 1.0 / 60.0}});
+            effects.update(state.scene, state.camera.position, 1.0 / 60.0, [](double, double) { return std::optional<double>(0.0); });
+            breaking.update(state, 1.0 / 60.0);
+            (void)effects.take();
+        }
+    }
+    usize down(world::EntityId id) {
+        const auto it = physics.piece_poses().find(id);
+        return it == physics.piece_poses().end() ? 0 : it->second.size();
+    }
+    // What a charge thrown from `from` along +z sticks to (0: nothing in 10 m).
+    world::EntityId hit(const DVec3& from) {
+        const ai::CommandResult r = run("plant_explosive", {{"origin", {from.x, from.y, from.z}}, {"direction", {0, 0, 1}}, {"reach", 10.0}, {"kilograms", 0.01}, {"fuse", 1000.0}});
+        if (!r.ok) return 0;
+        const world::EntityId on = r.value.value("on", world::EntityId{0});
+        (void)run("detonate", {{"ids", {r.value["id"]}}, {"disarm", true}});
+        return on;
+    }
+};
+
 } // namespace
+
+GIANT_TEST("building pieces break: a mesh window and door are solid round their holes and open through them") {
+    BreakFixture f;
+    const ai::CommandResult r = f.run("place_building_pieces", {{"set", "art"},
+                                                                {"pieces", {{{"role", "wall"}, {"at", at(0, 0, 0)}},
+                                                                            {{"role", "window"}, {"at", at(10, 0, 0)}},
+                                                                            {{"role", "door"}, {"at", at(20, 0, 0)}}}}});
+    GIANT_CHECK(r.ok);
+    if (!r.ok) return;
+    const world::EntityId wall = r.value["ids"][0].get<world::EntityId>();
+    const world::EntityId window = r.value["ids"][1].get<world::EntityId>();
+    const world::EntityId door = r.value["ids"][2].get<world::EntityId>();
+    for (const world::EntityId id : {wall, window, door}) {
+        const world::Kit* k = f.state.scene.find_kit(f.state.scene.find(id)->kit);
+        GIANT_CHECK(k != nullptr && k->breakable && k->pieces.size() >= 3 && k->pieces[0].whole);
+        std::printf("  %s: %zu pieces\n", k != nullptr ? k->name.c_str() : "?", k != nullptr ? k->pieces.size() - 1 : 0);
+    }
+    GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
+    f.frames(5);
+    // Through the middle of each, 1.5 m up: the wall stops it; the window's and the doorway's holes do not.
+    GIANT_CHECK(f.hit({2.0, 1.5, -3.0}) == wall);
+    GIANT_CHECK(f.hit({12.0, 1.5, -3.0}) == 0);
+    GIANT_CHECK(f.hit({22.0, 1.0, -3.0}) == 0);
+    // Their walls round the holes do: the sill, the head, each side.
+    GIANT_CHECK(f.hit({12.0, 0.4, -3.0}) == window);
+    GIANT_CHECK(f.hit({12.0, 2.6, -3.0}) == window);
+    GIANT_CHECK(f.hit({10.6, 1.5, -3.0}) == window);
+    GIANT_CHECK(f.hit({13.4, 1.5, -3.0}) == window);
+    GIANT_CHECK(f.hit({22.0, 2.6, -3.0}) == door);
+    GIANT_CHECK(f.hit({20.6, 1.0, -3.0}) == door);
+    // A blast at the window breaks it in its own pieces; the wall 6 m off stands.
+    GIANT_CHECK(f.run("explode", {{"position", {12.0, 1.5, -0.6}}, {"kilograms", 5}}).ok);
+    f.frames(240);
+    std::printf("  window pieces down: %zu, wall: %zu\n", f.down(window), f.down(wall));
+    GIANT_CHECK(f.down(window) >= 2 && f.down(wall) == 0);
+}
+
+GIANT_TEST("building pieces break: a house of mesh pieces is cut once a file, shares its kits, and comes down by its pieces") {
+    BreakFixture f;
+    const auto began = std::chrono::steady_clock::now();
+    const ai::CommandResult r = f.run("build_building", {{"set", "art"}, {"points", {at(40, 0, 0), at(52, 0, 0), at(52, 0, 8), at(40, 0, 8)}}, {"storeys", 3}, {"roof", "flat"}});
+    const double first = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+    GIANT_CHECK(r.ok);
+    if (!r.ok) return;
+    const usize kits = f.state.scene.kits.size();
+    const auto again_began = std::chrono::steady_clock::now();
+    GIANT_CHECK(f.run("build_building", {{"set", "art"}, {"points", {at(140, 0, 0), at(152, 0, 0), at(152, 0, 8), at(140, 0, 8)}}, {"storeys", 3}, {"roof", "flat"}}).ok);
+    const double second = std::chrono::duration<double>(std::chrono::steady_clock::now() - again_began).count();
+    std::printf("  a house of %zu mesh pieces: %.2f s with its %zu files cut, %.2f s again\n", r.value["ids"].size(), first, r.value["kits_made"].size(), second);
+    GIANT_CHECK(f.state.scene.kits.size() == kits); // (the second house's kits are the first's)
+    usize cut = 0;
+    for (const world::Kit& k : f.state.scene.kits) cut += k.pieces.size() > 1 && k.pieces[0].whole ? usize{1} : usize{0};
+    GIANT_CHECK(cut >= 4);
+    GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
+    f.frames(10);
+    GIANT_CHECK(f.run("explode", {{"position", {46.0, 1.0, 4.0}}, {"kilograms", 40}}).ok);
+    f.frames(360);
+    usize broken = 0, loose = 0;
+    for (const Json& id : r.value["ids"]) {
+        const usize d = f.down(id.get<world::EntityId>());
+        broken += d > 0 ? usize{1} : usize{0};
+        loose += d;
+    }
+    std::printf("  a 40 kg charge inside: %zu of %zu placements broken, %zu pieces loose\n", broken, r.value["ids"].size(), loose);
+    GIANT_CHECK(broken >= 4 && loose >= 20);
+    const auto poses = f.physics.piece_poses();
+    for (const auto& [id, list] : poses) {
+        for (const sim::PiecePose& pose : list) {
+            GIANT_CHECK(std::isfinite(pose.at.position.x) && std::isfinite(pose.at.position.y) && std::isfinite(pose.at.position.z));
+            GIANT_CHECK(pose.at.position.y > -2.0);
+        }
+    }
+    GIANT_CHECK(f.run("simulate", {{"on", false}}).ok);
+}
+
+GIANT_TEST("building pieces break: a piece's file exported anew is cut again where it stood, turned and cut short as it was") {
+    BreakFixture f;
+    // A wall made along z: fitted with a quarter turn. One whole, one cut to half its length.
+    fs::create_directories(f.folder / "side");
+    write_boxes(f.folder / "side" / "Wall_Side.glb", {{{-0.1f, 0, 0}, {0.1f, 3, 4}}});
+    GIANT_CHECK(f.run("make_building_set", {{"name", "side"}, {"files", {f.file("side/Wall_Side.glb")}}, {"width", 4}, {"height", 3}, {"thickness", 0.2}}).ok);
+    const ai::CommandResult r = f.run("build_walls", {{"set", "side"}, {"points", {at(0, 0, 50), at(6, 0, 50)}}, {"corners", false}});
+    if (!r.ok) std::printf("  build_walls: %s\n", r.error.c_str());
+    GIANT_CHECK(r.ok);
+    if (!r.ok) return;
+    const auto kits_now = [&] {
+        std::vector<world::Kit> out;
+        for (const world::Kit& k : f.state.scene.kits) {
+            if (k.name.starts_with("side: ")) out.push_back(k);
+        }
+        return out;
+    };
+    const std::vector<world::Kit> before = kits_now();
+    GIANT_CHECK(before.size() == 2);
+    for (const world::Kit& k : before) {
+        GIANT_CHECK(k.pieces.size() >= 3 && !(k.pieces[0].transform.rotation == Quat{}));
+        for (const world::KitPiece& p : k.pieces) GIANT_CHECK(p.transform.rotation == k.pieces[0].transform.rotation && p.transform.scale == k.pieces[0].transform.scale);
+    }
+    const std::string scene = f.file("kept.giantscene");
+    GIANT_CHECK(f.run("save_scene", {{"path", scene}}).ok);
+    // Unchanged, loaded: nothing is cut again, the kits are as they were.
+    {
+        const ai::CommandResult same = f.run("load_scene", {{"path", scene}});
+        GIANT_CHECK(same.ok && !same.value.contains("kits_cut_again"));
+        const std::vector<world::Kit> kept = kits_now();
+        GIANT_CHECK(kept.size() == 2 && kept[0] == before[0] && kept[1] == before[1]);
+    }
+    // Exported anew, a little taller.
+    write_boxes(f.folder / "side" / "Wall_Side.glb", {{{-0.1f, 0, 0}, {0.1f, 3.2f, 4}}});
+    const ai::CommandResult loaded = f.run("load_scene", {{"path", scene}});
+    GIANT_CHECK(loaded.ok);
+    GIANT_CHECK(loaded.ok && loaded.value.contains("kits_cut_again") && loaded.value["kits_cut_again"].size() == 2);
+    const std::vector<world::Kit> after = kits_now();
+    GIANT_CHECK(after.size() == 2);
+    for (usize i = 0; i < after.size() && i < before.size(); ++i) {
+        const world::Kit& k = after[i];
+        GIANT_CHECK(k.pieces.size() >= 3 && k.pieces[0].whole);
+        GIANT_CHECK(k.pieces[0].transform == before[i].pieces[0].transform);
+        double far_along = 0.0;
+        const double length = k.name.find(" cut ") != std::string::npos ? 2.0 : 4.0;
+        for (const world::KitPiece& p : k.pieces) {
+            GIANT_CHECK(p.transform.rotation == k.pieces[0].transform.rotation && p.transform.scale == k.pieces[0].transform.scale);
+            // (Along the wall's run, x, within its length; not out along z as the file lies.)
+            GIANT_CHECK(std::abs(p.transform.position.z) < 0.11);
+            if (p.whole) continue;
+            GIANT_CHECK(p.transform.position.x > 0.0 && p.transform.position.x < length);
+            far_along = std::max(far_along, p.transform.position.x);
+        }
+        GIANT_CHECK(far_along > length * 0.6);
+    }
+    // Solid as it stands: the whole wall over its 4 m, the cut one over its 2 m and no further.
+    GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
+    f.frames(5);
+    const world::EntityId whole_wall = r.value["ids"][0].get<world::EntityId>();
+    const world::EntityId short_wall = r.value["ids"][1].get<world::EntityId>();
+    GIANT_CHECK(f.hit({3.5, 1.5, 47.0}) == whole_wall);
+    GIANT_CHECK(f.hit({4.5, 1.5, 47.0}) == short_wall);
+    GIANT_CHECK(f.hit({5.7, 1.5, 47.0}) == short_wall);
+    GIANT_CHECK(f.hit({6.3, 1.5, 47.0}) == 0);
+    GIANT_CHECK(f.hit({5.0, 3.1, 47.0}) == short_wall); // (taller now)
+    GIANT_CHECK(f.run("simulate", {{"on", false}}).ok);
+    // Another wall cut to the same length shares the kit cut again (its places differ in the last bit).
+    GIANT_CHECK(f.run("build_walls", {{"set", "side"}, {"points", {at(0, 0, 60), at(6, 0, 60)}}, {"corners", false}}).ok);
+    GIANT_CHECK(f.run("build_walls", {{"set", "side"}, {"points", {at(0, 0, 70), at(7, 0, 70)}}, {"corners", false}}).ok);
+    GIANT_CHECK(f.run("save_scene", {{"path", scene}}).ok);
+    write_boxes(f.folder / "side" / "Wall_Side.glb", {{{-0.1f, 0, 0}, {0.1f, 3.3f, 4}}});
+    GIANT_CHECK(f.run("load_scene", {{"path", scene}}).ok);
+    GIANT_CHECK(f.run("build_walls", {{"set", "side"}, {"points", {at(0, 0, 80), at(7, 0, 80)}}, {"corners", false}}).ok);
+    GIANT_CHECK(kits_now().size() == 3);
+}
 
 GIANT_TEST("building sets: roles are guessed from file names, the most telling word winning") {
     using world::role_from_file_name;
@@ -229,9 +448,9 @@ GIANT_TEST("building sets: placed pieces share one kit a file, walls meet end to
     GIANT_CHECK((r.value["kits_made"].size()) == (usize{4})); // both wall variants were picked over 8 places
     for (const world::Kit& k : f.state.scene.kits) {
         GIANT_CHECK(k.breakable);
-        GIANT_CHECK((k.pieces.size()) == (usize{1}));
-        if (k.name == "t: window Window") GIANT_CHECK(k.pieces[0].hull.empty()); // (a hull would fill its hole)
-        else GIANT_CHECK(k.pieces[0].hull.size() >= 4);
+        // Cut to break: the file whole first (drawn until it breaks), then its pieces, each solid by its own shape.
+        GIANT_CHECK(k.pieces.size() >= 3 && k.pieces[0].whole && k.pieces[0].hull.empty());
+        for (usize i = 1; i < k.pieces.size(); ++i) GIANT_CHECK(!k.pieces[i].whole && k.pieces[i].hull.size() >= 4);
     }
     // Walls end to end: each one's box from its place 4 m along x.
     KitBoxes boxes;
@@ -350,16 +569,18 @@ GIANT_TEST("building sets: kits are told apart by file, fit and breaking, howeve
                                                                             {{"role", "floor"}, {"at", at(0, 0, 0)}},
                                                                             {{"role", "window"}, {"at", at(0, 0, 0)}}}}});
     GIANT_CHECK(r.ok);
-    // A wall and a window of one file fit alike but are two kits: the wall solid, the window open.
+    // A wall and a window of one file fit alike but are two kits, each named for its role.
     GIANT_CHECK(r.value["kits_made"].size() == usize{4});
     const world::Kit* wall_kit = f.state.scene.find_kit(f.state.scene.find(r.value["ids"][0].get<world::EntityId>())->kit);
     const world::Kit* window_kit = f.state.scene.find_kit(f.state.scene.find(r.value["ids"][3].get<world::EntityId>())->kit);
-    GIANT_CHECK(wall_kit != window_kit && !wall_kit->pieces[0].hull.empty() && window_kit->pieces[0].hull.empty());
+    GIANT_CHECK(wall_kit != window_kit && wall_kit->pieces.size() > 1 && window_kit->pieces.size() > 1);
+    GIANT_CHECK(wall_kit->name.starts_with("s: wall ") && window_kit->name.starts_with("s: window "));
     // Not breakable any more: placed again, another kit (the old placements keep theirs).
     GIANT_CHECK(f.run("set_building_set", {{"name", "s"}, {"breakable", false}}).ok);
     const ai::CommandResult again = f.run("place_building_pieces", {{"set", "s"}, {"pieces", {{{"role", "wall"}, {"at", at(0, 0, 0)}, {"variant", 0}}}}});
     GIANT_CHECK(again.ok && again.value["kits_made"].size() == usize{1});
     GIANT_CHECK(!f.state.scene.find_kit(again.value["kits_made"][0].get<std::string>())->breakable);
+    GIANT_CHECK(f.state.scene.find_kit(again.value["kits_made"][0].get<std::string>())->pieces.size() == usize{1}); // (not cut)
     GIANT_CHECK(f.state.scene.kits.size() == kits_before + 5);
     // Another set whose long name differs only past the cut cannot take the first one's kits.
     GIANT_CHECK(!f.run("make_grey_box_set", {{"name", long_name + "x"}}).ok);
