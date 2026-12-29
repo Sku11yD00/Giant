@@ -4742,7 +4742,12 @@ more (a wall that bears little still takes its share when its neighbour goes).
 `k_strain_steps` fixed steps later (one more for every 100 pieces being weighed),
 neither sooner nor later whatever the frame rate or the workers, so a collapse is
 the same every run; the most overloaded bonds give, what loses its hold falls
-and the rest is weighed again, so a collapse runs through a building. A
+and the rest is weighed again, so a collapse runs through a building. Where a
+bond carries twice what it takes or more (`k_give_at_once`: a ground floor
+blown out), the same answer weighs on with what gave cut, up to
+`k_give_passes` times (6 up to 1,000 pieces, fewer for more, one from 3,000:
+`k_give_work`), so the storeys above start down with the first answer
+and do not hang there weighing after weighing; never under a hand's push. A
 giant's limb pushing on a piece is a load on it. An answer that did
 not settle gives nothing.
 
