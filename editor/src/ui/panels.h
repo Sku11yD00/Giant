@@ -13,6 +13,7 @@
 #include "../people_list.h"
 #include "../steady_passes.h"
 #include "scatter_graph_panel.h"
+#include "destruction_panel.h"
 #include "timeline_panel.h"
 #include "profiler_panel.h"
 #include "weather_panel.h"
@@ -108,6 +109,7 @@ private:
     ViewportTools m_viewport; // click to pick, the handles, the viewport's keys
     ScatterGraphPanel m_scatter_graph; // the Scatter graph panel, its preview and the scatter brush's circle
     TimelinePanel m_timeline;          // the Timeline panel: a cutscene's keys and events, its playhead
+    DestructionPanel m_destruction;    // the Destruction panel: how much breaking makes, in this world and on this PC
     AssetBrowser m_assets;    // the Assets panel
     QuickFind m_quick;        // Ctrl+P's find box and Ctrl+Space's asset drawer
     ProfilerPanel m_profiler; // the Profiler panel: frames as bars, hitches caught

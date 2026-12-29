@@ -1,5 +1,7 @@
 #include "texture_library.h"
 
+#include "broken_images.h"
+
 #include "giant/geometry/chop.h"
 
 #include "live_snapshot.h"
@@ -569,10 +571,12 @@ TextureLibrary::~TextureLibrary() {
 }
 
 bool TextureLibrary::built_in_image(std::string_view path, texture::Image& out) {
-    if (path != k_end_grain) return false;
+    if (path != k_end_grain) return broken_image(path, out);
     end_grain(out);
     return true;
 }
+
+bool TextureLibrary::built_in_image_there(std::string_view path) { return path == k_end_grain || broken_image_there(path); }
 
 namespace {
 // Every image a skin's shine names.

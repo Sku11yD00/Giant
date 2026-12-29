@@ -812,7 +812,8 @@ GIANT_TEST("skin: joint balls, which joints share triangles, and which balls mov
     GIANT_CHECK(skin_ball(broken.data(), sphere, {}, {}, {1.0f, 1.0f, 1.0f}).radius < 0.0);
     std::vector<SkinBall> balls;
     std::vector<float> two = rows(Mat4{});
-    two.insert(two.end(), two.begin(), two.begin() + 12);
+    const std::vector<float> one = two; // (a list may not be put into itself)
+    two.insert(two.end(), one.begin(), one.begin() + 12);
     const std::vector<float> spheres = {0.0f, 3.0f, 0.0f, 0.5f, 0.0f, 0.0f, 0.0f, -1.0f};
     skin_balls(two, spheres, {}, {}, {}, {1.0f, 1.0f, 1.0f}, balls);
     GIANT_CHECK(balls.size() == 2 && balls[0].radius > 0.0 && balls[1].radius < 0.0);

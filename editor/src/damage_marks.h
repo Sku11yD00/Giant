@@ -38,10 +38,11 @@ public:
         bool on = true;
         u32 most = 2048; // kept at once (the oldest make way)
     };
-    static constexpr u32 k_most_marks = 16384;
+    static constexpr u32 k_most_marks = world::k_max_damage_marks;
     static constexpr u32 k_most_a_frame = 64;      // new ones (or deepened) between two begin_frame calls
     static constexpr float k_least_share = 0.1f;   // of what a breakable piece takes: a blow under it leaves none
     static constexpr float k_least_blow = 60.0f;   // N s, on what does not break
+    static constexpr float k_least_cracked = 3.0f; // metres: a smaller piece lying loose does not crack from a fall
     static constexpr float k_max_size = 40.0f;     // metres across
 
     struct Blow {

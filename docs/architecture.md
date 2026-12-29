@@ -4741,9 +4741,21 @@ chips out of the seam both ways by the material (`break_look`; their own share
 of the births, `EffectsState::Share::breaks`), 48 a frame, the most seen first;
 3 sounds a frame, the loudest at the listener first and none of a kind within
 about 0.08 s unless twice as loud, slower for something bigger; a shake for a
-player near a heavy landing. `Kit::break_effects` scales one building's,
+player near a heavy landing. The more dust hangs in a place (6 m cells, gone in
+seconds) the less a new seam adds, so a fall is seen through it. `Kit::break_effects` scales one building's,
 `set_break_effects` all of them. 24 breaking sounds play at once (8 more for the loudest),
 of the mixer's 64 voices.
+
+How much of a show it all makes is the world's (`world::Destruction`: dust, chips,
+sound, shake, smoke, fires, marks; saved with the scene, only what differs from the
+default). The four commands change that, one undo step, and `follow_destruction`
+hands it to `BreakEffects`, `SmokeState`, `FireState` and `DamageMarks` at once and
+each frame, so set those there and not in the states' own `settings`. How much a PC
+shows at once (`DestructionQuality`) is the run's. In the editor both are the
+**Destruction** panel, and one thing's own is the Details card **Breaking**
+(`ui/destruction_panel.cpp`): a mesh or a cube made breakable, a kit's strength and
+the rest. "Make everything breakable" cuts a file at a time for 20 ms a frame, runs
+of `make_breakable` joined into one undo step.
 
 Smoke and dust fill rooms (`sim::Smoke`): each cloud a sparse grid of cells
 (0.4 to 16 m, by its size), ten steps a second, a sixth of the clouds each 60th.
@@ -4907,11 +4919,17 @@ along its own hollows' faces until each part fills its hull, so a wall
 round a doorway leaves the doorway open.
 
 The mesh library makes a cut piece from its name alone,
-"<file>#cut/<style>/<pieces>/<under>/<seed>/<stamp>/<piece>"
+"<file>#cut/<style>[+<surface>]/<pieces>/<under>/<seed>/<stamp>/<piece>"
+(the surface where a person said what it is made of: its inside shows that)
 (`MeshLibrary::cut` keeps the last few cuts until `forget_cuts`, so a
 kit's pieces cut the file once): its triangles about its own middle, the
-cut faces a part of their own named "Inside <material>" (a copy of the look
-most of the piece's outside has). The stamp hashes the file's triangles
+cut faces a part of their own named "Inside <material>": what such a thing
+shows broken (`broken_look`: gravel in concrete, clay and mortar in brick, a
+split face in stone, crumb in plaster and what is not known, torn fibres
+along the grain in wood), images the editor makes itself ("@image/broken_...",
+`broken_images.cpp`, 1,024 texels a metre, made once and cooked like a file's),
+tinted by the outside's own plain colour; of glass, metal, plants and flesh a
+copy of the look most of the piece's outside has. The stamp hashes the file's triangles
 and the cutter's version (`k_cut_version`: raise it when cuts come out
 otherwise), so pieces of two different cuts never mix; a scene or world
 loading a kit whose file has another stamp now cuts it again the same way

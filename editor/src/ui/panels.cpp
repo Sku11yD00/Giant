@@ -34,6 +34,7 @@
 #include "command_section.h"
 #include "weather_zone_things.h"
 #include "cards.h"
+#include "destruction_panel.h"
 #include "entity_kinds.h"
 #include "icons.h"
 #include "look.h"
@@ -89,6 +90,7 @@ const char* panel_icon(std::string_view name) {
         {"People", icons::users},           {"Chat", icons::message_square},        {"Commands", icons::terminal},
         {"Assets", icons::folder},          {"Log", icons::file},                   {"Engine", icons::gauge},
         {"Profiler", icons::activity},      {"Weather", icons::cloud},                {"Picture", icons::image},                  {"Game", icons::gamepad_2},
+        {"Destruction", icons::hammer},
     };
     for (const Named& n : k_icons) {
         if (n.name == name) return n.icon;
@@ -126,7 +128,7 @@ bool contains_ignoring_case(const std::string& text, const std::string& needle) 
 } // namespace
 
 EditorPanels::EditorPanels(ai::CommandRegistry& commands, EditorState& state, const LogHistory& log)
-    : m_commands(commands), m_state(state), m_log(log), m_viewport(commands, state), m_scatter_graph(commands, state), m_timeline(commands, state), m_assets(commands, state), m_quick(commands, state),
+    : m_commands(commands), m_state(state), m_log(log), m_viewport(commands, state), m_scatter_graph(commands, state), m_timeline(commands, state), m_destruction(commands, state), m_assets(commands, state), m_quick(commands, state),
       m_profiler(commands, state), m_weather(commands, state), m_commands_panel(commands, state),
       m_file_menu(commands, state,
                   {[this] { return work_unsaved(); }, [this] { return m_commands.execute("save_world", ai::Json::object(), {0, true}).ok; },
@@ -170,6 +172,9 @@ EditorPanels::EditorPanels(ai::CommandRegistry& commands, EditorState& state, co
         [this] { m_timeline.draw(); }, false);
     add(k_water, "World", DockSlot::left_bottom, "Lakes, rivers and the sea.", [this] { draw_water(); });
     add(k_effects, "World", DockSlot::left_bottom, "Effects running, and buttons to play each once.", [this] { draw_effects(); });
+    add(DestructionPanel::k_name, "World", DockSlot::left_bottom, "Breaking, blasts and fire: how much at once, dust, marks and smoke.",
+        [this] { m_destruction.draw(); }, false);
+    add_breaking_card(commands, state);
     add(k_people, "World", DockSlot::right_bottom, "The people: who they are, what they do and why.", [this] { draw_people(); });
     add(k_game, "World", DockSlot::right_bottom, "The game's own rules: falling, subtitles, bullets, footsteps, what people notice, crowds.",
         {}, false);
@@ -2627,7 +2632,6 @@ void EditorPanels::draw_properties() {
             }
             if (const world::Kit* kit = m_state.scene.find_kit(e->kit)) {
                 ImGui::TextDisabled("%zu pieces (their own materials)", kit->pieces.size());
-                if (!kit->other_cuts.empty()) ImGui::TextDisabled("Breaks in one of %zu ways", kit->other_cuts.size() + 1);
             }
         }
         if (e->shape == world::Shape::decal) {

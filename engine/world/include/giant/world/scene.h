@@ -225,7 +225,8 @@ struct Lamp {
 // shows the mirrored world (give it a metallic material with roughness under
 // 0.1); this says only where the mirror is. Kept while off. Cube, plane and
 // mesh entities (a flat face to show it), and a breakable kit placed (what
-// make_breakable made of one) until something comes loose.
+// make_breakable made of one) until something comes loose. (create_entity sets
+// it by itself for a file that is one flat pane of polished metal named a mirror.)
 enum class MirrorFacing : u8 { front, up };
 const char* to_string(MirrorFacing facing);
 std::optional<MirrorFacing> mirror_facing_from_string(std::string_view name);
@@ -1175,6 +1176,22 @@ struct FallLimit {
     bool operator==(const FallLimit&) const = default;
 };
 
+// How much of a show breaking, blasts and fire make in this world, over what each material and building
+// does by itself (set_break_effects, set_damage_marks, set_smoke, set_fire). How much of it a PC can carry
+// at once is that PC's own (the editor's DestructionQuality), not the world's.
+constexpr float k_max_destruction_times = 4.0f; // dust, chips, sound, shake, smoke
+constexpr float k_max_fire_spread = 10.0f;
+constexpr u32 k_max_damage_marks = 16384;
+struct Destruction {
+    float dust = 1.0f, chips = 1.0f, sound = 1.0f, shake = 1.0f; // times what what breaks makes (0: none)
+    float smoke = 1.0f;        // times the smoke and dust that hang where it blew up or came down
+    bool fire = true;          // explosions set things alight
+    float fire_spread = 1.0f;  // times how fast it goes from one thing to the next (0: it does not)
+    bool marks = true;         // blows leave cracks, dents and gouges
+    u32 most_marks = 2048;     // kept at once; the oldest make way
+    bool operator==(const Destruction&) const = default;
+};
+
 // A camera rig (Cinemachine's virtual cameras, s&box's camera components):
 // how the view is set while the world is played, once use_camera_rig turns
 // to it (a game's logic: a key, a trigger zone, a cutscene's event), in
@@ -1788,6 +1805,7 @@ public:
     std::optional<PlayerStart> player_start;
     // How far down the player may fall while playing (none: no end; not tracked: compare).
     std::optional<FallLimit> fall_limit;
+    Destruction destruction; // (not tracked: compare)
     // Camera rigs, by name in the order made (not tracked: compare).
     std::vector<CameraRig> camera_rigs;
     // Keys that run commands while playing, by key (sorted), one a key, at
@@ -1977,6 +1995,7 @@ struct WorldIndex {
     Clock clock;
     std::optional<PlayerStart> player_start;
     std::optional<FallLimit> fall_limit;
+    Destruction destruction; // (not tracked: compare)
     std::vector<CameraRig> camera_rigs;
     std::vector<KeyBind> key_binds;
     std::vector<Language> languages;
