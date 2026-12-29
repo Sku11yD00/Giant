@@ -223,6 +223,7 @@ add_executable(giant_editor
   src/ui/command_form.cpp
   src/ui/file_menu.cpp
   src/ui/engine_sections.cpp
+  src/ui/light_sections.cpp
   src/ui/placed_view.cpp
   src/ui/scatter_items.cpp
   src/ui/dock_layout.cpp
@@ -461,7 +462,7 @@ if(GIANT_BUILD_TESTS)
                  src/sound_commands.cpp
                  src/ui/dock_layout.cpp
                  src/panel_sections.cpp src/placed_things.cpp src/placed_kinds.cpp src/placed_commands.cpp src/ui/command_form.cpp src/ui/file_menu.cpp src/ui/engine_sections.cpp src/editor_commands.cpp
-                 src/look_zone_commands.cpp src/building_commands.cpp src/ui/animation_cards.cpp src/ui/leak_panel.cpp src/ui/water_things.cpp
+                 src/look_zone_commands.cpp src/building_commands.cpp src/ui/animation_cards.cpp src/ui/leak_panel.cpp src/ui/water_things.cpp src/ui/light_sections.cpp
                  src/profiler.cpp src/profiler_commands.cpp src/ui/theme.cpp src/ui/bars.cpp src/ui/setting_filter.cpp src/ui/setting_tips.cpp src/ui/weather_controls.cpp src/ui/weather_panel.cpp src/ui/weather_zone_things.cpp src/ui/cards.cpp src/ui/character_cards.cpp src/ui/destruction_panel.cpp src/ui/look.cpp src/ui/entity_kinds.cpp src/ui/imgui_layer.cpp src/ui/start_screen.cpp src/ui/soft_ui.cpp)
   target_link_libraries(giant_editor_tests PRIVATE giant_editor_fonts giant::core giant::platform giant::rhi giant::geometry giant::texture
                         giant::render giant::world giant::sim giant::nav giant::audio giant::save giant::ui giant::ai giant::test_main third_party::imgui SDL3::SDL3-static)

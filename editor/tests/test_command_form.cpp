@@ -4,6 +4,8 @@
 #include "../src/ui/command_form.h"
 #include "../src/ui/command_section.h"
 #include "../src/ui/file_menu.h"
+#include "../src/ui/light_sections.h"
+#include "../src/ui/setting_tips.h"
 
 #include "giant_test.h"
 
@@ -182,6 +184,18 @@ GIANT_TEST("engine sections: each settings card's command, and each test's argum
     GIANT_CHECK(state.layout.add_panel(std::move(panel)));
     GIANT_CHECK(commands.execute("show_command", {{"name", "grow"}}, {}).ok && state.command_form == "grow");
     GIANT_CHECK(!commands.execute("show_command", {{"name", "no_such"}}, {}).ok);
+}
+
+GIANT_TEST("light sections: the Lighting panel has bounce light, shadows and shafts, each setting with its tip") {
+    EditorState state;
+    add_light_sections(state);
+    const std::vector<const PanelSection*> sections = state.sections.of("Lighting");
+    GIANT_CHECK(sections.size() == 3 && sections[0]->title == "Bounce light" && sections[1]->title == "Shadows" && sections[2]->title == "Light shafts");
+    for (const PanelSection* s : sections) {
+        for (const std::string& setting : s->settings) GIANT_CHECK(!setting_tip("Lighting", setting).empty());
+    }
+    add_light_sections(state); // (twice adds nothing)
+    GIANT_CHECK(state.sections.of("Lighting").size() == 3);
 }
 
 GIANT_TEST("file menu: work not saved is asked about before it could be lost, and what was asked for goes on after") {

@@ -37,6 +37,7 @@
 #include "destruction_panel.h"
 #include "entity_kinds.h"
 #include "icons.h"
+#include "light_sections.h"
 #include "look.h"
 #include "scatter_items.h"
 #include "setting_tips.h"
@@ -152,7 +153,7 @@ EditorPanels::EditorPanels(ai::CommandRegistry& commands, EditorState& state, co
     };
     add(k_outliner, "Scene", DockSlot::left, "Everything in the scene: pick one to edit it.", [this] { draw_outliner(); });
     add(k_details, "Scene", DockSlot::right, "The picked thing's settings.", [this] { draw_properties(); });
-    add(k_lighting, "World", DockSlot::left_bottom, "Sun, sky and the time of day.", [this] {
+    add(k_lighting, "World", DockSlot::left_bottom, "Sun, sky and the time of day, bounce light, shadows and light shafts.", [this] {
         draw_lighting();
         draw_clock();
     });
@@ -225,6 +226,7 @@ EditorPanels::EditorPanels(ai::CommandRegistry& commands, EditorState& state, co
     for (Placeable& p : default_placeables()) (void)layout.add_placeable(std::move(p));
     add_engine_sections(m_commands, m_state);
     add_water_things(m_state);
+    add_light_sections(m_state);
     add_engine_placed_cards(m_commands, m_state);
     for (PlacedCard& card : weather_zone_cards(m_state)) (void)m_state.placed.add_card("weather_zone", std::move(card));
 
@@ -4162,20 +4164,12 @@ void EditorPanels::draw_engine(const FrameInfo& frame) {
             run("set_render_settings", {{"far_field_distance", far_distance}});
         }
         ImGui::BeginDisabled(!r.gpu_culling);
-        bool shadows = r.shadows;
-        if (ImGui::Checkbox("Sun shadows", &shadows)) {
-            run("set_render_settings", {{"shadows", shadows}});
-        }
         int pages = static_cast<int>(r.shadow_pages_per_frame);
         if (ImGui::SliderInt("Shadow pages a frame", &pages, 1, 512, "%d", ImGuiSliderFlags_Logarithmic)) {
             run("set_render_settings", {{"shadow_pages_per_frame", std::clamp(pages, 1, 4096)}});
         }
         ImGui::EndDisabled();
         ImGui::BeginDisabled(!r.voxel_world);
-        bool gi = r.gi;
-        if (ImGui::Checkbox("Global illumination", &gi)) {
-            run("set_render_settings", {{"gi", gi}});
-        }
         int gi_bricks = static_cast<int>(r.gi_bricks_per_frame);
         if (ImGui::SliderInt("GI bricks a frame", &gi_bricks, 1, 4096, "%d", ImGuiSliderFlags_Logarithmic)) {
             run("set_render_settings", {{"gi_bricks_per_frame", std::clamp(gi_bricks, 1, 4096)}});
@@ -4202,18 +4196,6 @@ void EditorPanels::draw_engine(const FrameInfo& frame) {
         }
         ImGui::EndDisabled();
         ImGui::EndDisabled();
-        bool ao = r.ambient_occlusion;
-        if (ImGui::Checkbox("Ambient occlusion", &ao)) {
-            run("set_render_settings", {{"ambient_occlusion", ao}});
-        }
-        bool contact = r.contact_shadows;
-        if (ImGui::Checkbox("Contact shadows", &contact)) {
-            run("set_render_settings", {{"contact_shadows", contact}});
-        }
-        float softness = r.shadow_softness;
-        if (ImGui::SliderFloat("Shadow softness", &softness, 0.0f, 4.0f, "%.2f")) {
-            run("set_render_settings", {{"shadow_softness", std::clamp(softness, 0.0f, 4.0f)}});
-        }
         bool mirrors = r.planar_reflections;
         if (ImGui::Checkbox("Mirrors", &mirrors)) {
             run("set_render_settings", {{"planar_reflections", mirrors}});
@@ -4288,31 +4270,6 @@ void EditorPanels::draw_engine(const FrameInfo& frame) {
         if (ImGui::IsItemHovered()) {
             ImGui::SetTooltip("Glass materials are seen through. Off: drawn solid.");
         }
-        bool air_light = r.air_light;
-        if (ImGui::Checkbox("Light shafts and lamps in fog", &air_light)) {
-            run("set_render_settings", {{"air_light", air_light}});
-        }
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("The sun cuts shafts through fog and dust where shadows fall,\n"
-                              "and lamps light the fog round them. Needs a weather.");
-        }
-        if (r.air_light) {
-            float air_distance = r.air_light_distance;
-            if (ImGui::SliderFloat("Shafts reach", &air_distance, 50.0f, 2000.0f, "%.0f m")) {
-                run("set_render_settings", {{"air_light_distance", std::clamp(air_distance, 50.0f, 2000.0f)}});
-            }
-            if (ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("How far from the camera shafts and lamps in fog are worked out.\nShorter: finer near the camera.");
-            }
-            float dust = r.air_dust * 10000.0f;
-            if (ImGui::SliderFloat("Dust in the air", &dust, 0.0f, 100.0f, "%.1f")) {
-                run("set_render_settings", {{"air_dust", std::clamp(dust, 0.0f, 100.0f) / 10000.0f}});
-            }
-            if (ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("Dust shows shafts and the lamps' glow on a clear day too. 0: only fog does.\n"
-                                  "(What it scatters in ten kilometres; 1 is a clear day.)");
-            }
-        }
         bool cover = r.weather_cover;
         if (ImGui::Checkbox("Roofs keep the weather out", &cover)) {
             run("set_render_settings", {{"weather_cover", cover}});
@@ -4323,15 +4280,6 @@ void EditorPanels::draw_engine(const FrameInfo& frame) {
         bool characters = r.character_occlusion;
         if (ImGui::Checkbox("Characters shade the light round them", &characters)) {
             run("set_render_settings", {{"character_occlusion", characters}});
-        }
-        bool gi_characters = r.gi_characters;
-        if (ImGui::Checkbox("Characters in the bounce light", &gi_characters)) {
-            run("set_render_settings", {{"gi_characters", gi_characters}});
-        }
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Characters shade and tint the light bounced round them:\n"
-                              "the ground in their shadow bounces none, a sunlit one\n"
-                              "colours what is near. A giant dims what it stands over.");
         }
         bool skin = r.subsurface_scattering;
         if (ImGui::Checkbox("Skin light spreads under its surface", &skin)) {
