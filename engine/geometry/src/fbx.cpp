@@ -488,9 +488,18 @@ private:
                             ufbx_vec2 uv = ufbx_get_vertex_vec2(&part_uv, ix);
                             if (tiled) {
                                 const ufbx_transform& by = lead->uv_transform;
-                                const ufbx_quat back{-by.rotation.x, -by.rotation.y, -by.rotation.z, by.rotation.w};
-                                const ufbx_vec3 turned = ufbx_quat_rotate_vec3(back, ufbx_vec3{uv.x - by.translation.x, uv.y - by.translation.y, 0.0});
-                                const ufbx_vec2 moved{turned.x * by.scale.x, turned.y * by.scale.y};
+                                // (Set by name: ufbx's vectors are unions, and clang wants braces round a list.)
+                                ufbx_quat back = by.rotation;
+                                back.x = -back.x;
+                                back.y = -back.y;
+                                back.z = -back.z;
+                                ufbx_vec3 from{};
+                                from.x = uv.x - by.translation.x;
+                                from.y = uv.y - by.translation.y;
+                                const ufbx_vec3 turned = ufbx_quat_rotate_vec3(back, from);
+                                ufbx_vec2 moved{};
+                                moved.x = turned.x * by.scale.x;
+                                moved.y = turned.y * by.scale.y;
                                 if (std::isfinite(static_cast<double>(moved.x)) && std::isfinite(static_cast<double>(moved.y))) uv = moved;
                             }
                             key.values[3] = to_float(uv.x);
