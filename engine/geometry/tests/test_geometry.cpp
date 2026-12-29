@@ -1663,7 +1663,8 @@ GIANT_TEST("geometry: tiny and empty meshes") {
     // Degenerate triangles and duplicate vertices are fine.
     TriangleMesh messy = make_cube();
     const usize n = messy.vertices.size();
-    messy.vertices.insert(messy.vertices.end(), messy.vertices.begin(), messy.vertices.end());
+    const std::vector<Vertex> again = messy.vertices; // (a list may not be put into itself)
+    messy.vertices.insert(messy.vertices.end(), again.begin(), again.end());
     for (usize i = 0; i < 6; ++i) messy.indices.push_back(static_cast<u32>(n + i % 2));
     const ClusterMesh cube = build_clusters(messy);
     GIANT_CHECK(!cube.empty());

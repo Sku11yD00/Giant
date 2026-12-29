@@ -56,6 +56,7 @@ struct Material;
 struct MaterialWind;
 struct MaterialGrime;
 struct MaterialGlow;
+struct WaterBed;
 struct GpuOccluder;
 struct GpuCoverBody;
 struct VoxelLevel;
@@ -75,6 +76,8 @@ class GroundTileStore; // src/terrain_paint.h
 class ShadowPages;      // src/shadow_pages.h
 class VoxelLight;       // src/voxel_light.h
 class VoxelLightBudget; // src/voxel_light.h
+class VoxelGround; // src/voxel_ground.h
+class LandMap;
 struct ShadowWindows;
 struct DecalBins;       // src/decals.h
 struct LightBins;       // src/lights.h
@@ -412,6 +415,8 @@ struct Material {
     // theirs by world position). The voxel world (GI's bounce, the far
     // field) still takes base_color: set it near the layers' average.
     bool terrain = false;
+    // The ground itself (terrain tiles, layered or not): what a print (Decal::press) is laid on.
+    bool ground = false;
     // Leaves, grass, cloth: seen from both sides (no back-face culling; the
     // back's normal is turned to the viewer). Each kind of material
     // in a frame (one- or two-sided, solid or cut out) is a visibility pass.
@@ -482,6 +487,11 @@ struct Material {
     // smoother the material the fainter (none under roughness 0.1: mirrors and polish stay clean).
     float grime_noise = 0.0f;
     float grime_noise_size = 3.0f;
+    // Dirt splashed up from the ground (0 to 1; world::Grime::ground) grime_ground_height metres
+    // (0.05 to 10), on what stands on it with Blotches::world, over the ground's heights as
+    // set_foliage_heights holds them, within k_grime_ground_reach of the camera.
+    float grime_ground = 0.0f;
+    float grime_ground_height = 0.6f;
     // Where it glows (sRGB, over the mesh's uvs as the base colour's): `emissive` times this
     // map's colour; none: `emissive` all over.
     TextureId emissive_texture = k_no_texture;
@@ -724,8 +734,17 @@ struct Decal {
     // Metres from the camera it is drawn to (0: any distance): it fades out over the last
     // quarter before that, so it never pops in or out, and past it costs nothing.
     float reach = 0.0f;
+    // A print pressed into the surface (an image decal with a height map: a footprint in snow,
+    // mud or sand): sunk by its height map as above, but the surface keeps its own look, its
+    // colour only multiplied by base_color (and darker deeper, as a hole's floor) and its
+    // roughness by `roughness`, its metal and glow as they are. It takes terrain surfaces alone
+    // (not a road's mesh, a rock, or a foot standing in it), and where presses overlap only the
+    // deepest tints. One whose height map is none or gone shows nothing. Its depth is kept to the
+    // millimetre (up to k_max_press_depth), a hole's to the centimetre.
+    bool press = false;
 };
 inline constexpr float k_max_decal_depth = 100.0f;
+inline constexpr float k_max_press_depth = 65.0f; // metres
 // How much of a decal shows at `distance` metres from the camera with that `reach` (1 to 0).
 inline float decal_fade(float reach, float distance) {
     if (!(reach > 0.0f)) return 1.0f;
@@ -751,6 +770,9 @@ struct Lighting {
     // mid-grey surface a little under mid-grey at the frame's exposure (so a
     // night's flash lights the land without whiting the screen out).
     float flash = 0.0f;
+    // The share of sky_light that is the northern lights' (0 to 1): left out of the night
+    // sky's own glow (they are drawn in it), and night vision takes less colour by it.
+    float aurora = 0.0f;
 };
 
 // A thunderstorm in the sky (world/weather.h StormCell): a tower of cloud
@@ -782,6 +804,7 @@ struct SkyPlace {
     float wetness = 0.0f;
     float snow_cover = 0.0f;
     float ice = 0.0f;
+    float dust = 0.0f; // as Sky's
     // A zone's alone: the part of its fog that is falling snow and rain (optical depth a metre), and
     // the rest (fog, haze, snow off the ground) as a fog of its own. What falls, further off than
     // the first 150 m, is then drawn as curtains under its clouds, and only the rest as fog. Both 0:
@@ -828,6 +851,7 @@ struct Sky {
     float high_clouds = 0.0f;    // 0 to 1: thin ice cloud at 9 km, long wisps (one flat layer behind the rest)
     float rainbow = 0.0f;        // 0 to 1: how plain the rainbow is where rain falls in the sun's light
     float aurora = 0.0f;         // 0 to 1: the northern lights' strength (seen by night, where the stars are)
+    float aurora_share = 1.0f;   // 0 to 1: how bright they are against the stars as drawn (`stars` is raised under a moon; they pale in its sky)
     // Weather zones (zone_count 0: none, the sky is the same everywhere). With
     // them the values below and above are the camera's place's; `outside` is
     // every other place's, with the zones over it in their order (the later
@@ -843,6 +867,11 @@ struct Sky {
     // Height fog: per metre at y = 0, thinning by exp(-falloff * height).
     float fog_density = 0.0f;
     float fog_falloff = 1.0f / 200.0f;
+    // Dust in it: the share of the fog that is (0 to 1), its colour (one for every zone), and how much of it
+    // the wind drives over the ground in streaks (0 to 1).
+    float dust = 0.0f;
+    Vec3 dust_color{0.72f, 0.5f, 0.29f};
+    float dust_blown = 0.0f;
     // What falls (0 to 1 each), blown by the wind (metres a second), and
     // the ground under it: wet (darker, glossier, puddles on the flat) and
     // snow on what faces up, except where something above shelters it.
@@ -1013,6 +1042,22 @@ public:
     // The first thing met going from `from` to `to`, if any. Called at birth only (the CPU traces
     // each colliding particle's path once, k_particle_world_segments segments a leg at most).
     virtual bool cast(const DVec3& from, const DVec3& to, ParticleHit& hit) const = 0;
+};
+
+// The land's height (FrameInput::ground), for the light and the haze under it: a tunnel's cones that
+// leave the voxel world find no sky there, and the haze in it is not the open air's.
+class GroundHeights {
+public:
+    virtual ~GroundHeights() = default;
+    enum class At : u8 {
+        none, // no land there (past its edge)
+        land,
+        hole, // a hole cut in the land (a cave's mouth)
+    };
+    // The land at (x, z), and its height (land only). Asked during render() on the calling thread.
+    virtual At height(double x, double z, double& height) const = 0;
+    // Another each time any height changes (heights are kept until it does).
+    virtual u64 version() const = 0;
 };
 
 // Particles born together: `count` from around `position` (within
@@ -1508,7 +1553,9 @@ struct RenderSettings {
     // gives way where holding it would leave the image black: a moonless night asks for some 11
     // stops, and at 3.6 it would sit 7 under, nothing to be seen; with 2.5 it is a dark night
     // (the wood, asking 5.7, and the moonlit town, 6.3, stay at or near the limit). Negative:
-    // exposure_max is the end.
+    // exposure_max is the end. It gives way only as far as the dark outside asks: eyes used to
+    // the day do not see in an unlit tunnel (one 15 m down, 9 stops under the day outside, was
+    // lifted to look like an overcast day), those used to a moonless night do.
     bool auto_exposure = true;
     float exposure_compensation = 0.0f; // stops, -10 to 10
     float exposure_min = -16.0f;        // stops, -20 to 20
@@ -1609,7 +1656,8 @@ struct RenderSettings {
     // Rain and snow (with FrameInput::sky on): falling (`precipitation`),
     // on surfaces (`wet_surfaces`: the weather's only; wet decals, what
     // went in the water, are decals), and kept off what is sheltered
-    // (`weather_cover`: a map from above made from the voxel world).
+    // (`weather_cover`: a map from above made from the voxel world; and
+    // the weather's fog and snow haze kept out of closed rooms, `air_light` on).
     bool precipitation = true;
     bool wet_surfaces = true;
     bool weather_cover = true;
@@ -1854,7 +1902,8 @@ WaterBreakers water_breakers(float waves, float surf, const Vec3& wind_velocity,
 // fields have changed (they are copied to the GPU that frame, k_water_chop_bytes_a_frame).
 // RenderSettings::water_parts_off's bits: what stands in the water parting it, the made-up waves, the chop's
 // slopes, the sun's and clouds' shadows on it, caustics, the water's own colour, lumps of froth, the chop's
-// whitecaps, the sky in the mirror, the lamps' highlights, the air in front of it.
+// whitecaps, the sky in the mirror, the lamps' highlights, the air in front of it; and `hiding`, of a sea what other
+// water covers, not left out of its drawing (the same picture, but for what is counted as seen of each: Renderer::water_seen).
 inline constexpr u32 k_water_part_obstacles = 1u << 0;
 inline constexpr u32 k_water_part_waves = 1u << 1;
 inline constexpr u32 k_water_part_chop = 1u << 2;
@@ -1866,7 +1915,8 @@ inline constexpr u32 k_water_part_whitecaps = 1u << 7;
 inline constexpr u32 k_water_part_sky = 1u << 8;
 inline constexpr u32 k_water_part_lamps = 1u << 9;
 inline constexpr u32 k_water_part_air = 1u << 10;
-inline constexpr u32 k_water_parts = (1u << 11) - 1u;
+inline constexpr u32 k_water_part_hiding = 1u << 11;
+inline constexpr u32 k_water_parts = (1u << 12) - 1u;
 inline constexpr u32 k_water_chop_cascades = 3;
 inline constexpr u32 k_water_chop_size = 128;
 inline constexpr u64 k_water_chop_bytes_a_frame =
@@ -1946,6 +1996,9 @@ inline constexpr u32 k_max_seas = 4;
 // scene with a sea), and dies away over shallows and on dry ground (water.slang's shoaling); past it, as
 // over deep water.
 inline constexpr float k_water_bed_reach = 192.0f;
+// Dirt splashed up from the ground (Material::grime_ground) shows within this many metres of the camera
+// (fading over the last third), where set_foliage_heights has given the ground's heights.
+inline constexpr float k_grime_ground_reach = 128.0f;
 // Something standing in running water (world::WaterObstacle, the same
 // numbers): the water's flow parts round it, piles at its nose, dips at its
 // sides, runs slow behind it with eddies shed from either side in turn,
@@ -2087,6 +2140,8 @@ struct FrameInput {
     // What colliding styles' particles meet (null: they go through, as `none`). Asked at birth only,
     // during render() on the calling thread.
     const ParticleWorld* particle_world = nullptr;
+    // The land's heights (null: nothing is taken for under the ground).
+    const GroundHeights* ground = nullptr;
     // Hair (see HairDraw; the nearest k_max_hair_draws in view).
     std::span<const HairDraw> hair;
     // What swaying materials move in (WindClock::state).
@@ -2287,6 +2342,7 @@ struct RenderStats {
     bool falling = false;       // rain or snow drawn falling
     bool wet_surfaces = false;  // wet or snowy surfaces
     bool weather_cover = false; // the cover map made (sheltered places stay dry)
+    bool air_shelter = false;   // how open the air is worked out (the weather's haze kept out of closed rooms)
     bool water_shore = false;   // the shore map read by shading this frame (the ground wet by the water)
     bool water_bed = false;     // the sea read the ground's heights this frame (its shoaling, its breakers)
     bool water_chop = false;    // the seas were drawn with the chop's fields this frame
@@ -3041,6 +3097,8 @@ private:
     bool ensure_voxel_light();
     // Global illumination's voxel lighting. False: the light pool may hold
     // stale words this frame (out of memory), so nothing may read it.
+    // The land's heights round the camera for a pass this frame (copied up once); no data: none.
+    rhi::TransientMemory land_heights(rhi::CommandList& cmd, const FrameInput& frame);
     bool light_voxels(rhi::CommandList& cmd, const FrameData& data, const FrameInput& frame);
     // (Until a frame first has lamps the words are all zero, as made: not
     // written or read.)
@@ -3219,6 +3277,7 @@ private:
     rhi::PipelineHandle m_water;      // the surfaces, into m_water_light
     rhi::PipelineHandle m_water_sea;  // a sea's surface: tested against and written to m_water_depth
     rhi::PipelineHandle m_water_lip;  // its breakers' lips: tested against it, not written
+    rhi::PipelineHandle m_water_over; // where other water will cover the seas: only their depth
     rhi::PipelineHandle m_particle_prepare;   // particles (shaders/particles.slang): each lit once,
     rhi::PipelineHandle m_particle_draw;      // their quads into the half-size sums,
     rhi::PipelineHandle m_particle_composite; // and the sums over the light
@@ -3478,7 +3537,10 @@ private:
     std::vector<float> m_reflector_cover; // the most of the screen each counts for (mirror.h's `cover`)
     bool m_mirror_sea = false;            // this frame's reflector is a sea's surface
     // The shore map (FrameInput::water_shore): two, the one not in use written when a new map comes.
-    // The ground's heights as the foliage pass left them this frame, for the sea's bed (draw_water).
+    // The ground's heights this frame, for the sea's bed (draw_water) and grime near the ground (shading).
+    // take_ground_heights: moves their store on, where the foliage pass has not this frame.
+    void take_ground_heights(rhi::CommandList& cmd);
+    gpu::WaterBed ground_heights_of(const View& view) const;
     u32 m_bed_table = 0, m_bed_table_offset = 0, m_bed_mask = 0;
     rhi::BufferHandle m_bed_pool;
     bool m_bed_on = false;
@@ -3550,6 +3612,9 @@ private:
     std::vector<gpu::ShadowLevel> m_shadow_levels;
     // Global illumination.
     std::unique_ptr<VoxelLight> m_light_plan;
+    std::unique_ptr<VoxelGround> m_voxel_ground; // the land's height over the bricks lit
+    std::unique_ptr<LandMap> m_land_map;         // and round the camera
+    rhi::TransientMemory m_land_memory;          // this frame's copy of it (land_heights)
     std::unique_ptr<VoxelLightBudget> m_gi_budget; // bricks a frame held to gi_ms_per_frame
     Lighting m_gi_light_before{};   // the last frame's light outside, with m_gi_light_known (VoxelLight::jumped)
     bool m_gi_light_known = false;
@@ -3573,9 +3638,11 @@ private:
     // The sky.
     rhi::PipelineHandle m_sky_view_pass;
     rhi::PipelineHandle m_cloud_map_pass;
+    rhi::PipelineHandle m_high_cloud_map_pass;
     rhi::PipelineHandle m_cloud_shadow_pass;
     rhi::PipelineHandle m_cloud_stir_pass;
     rhi::PipelineHandle m_cover_pass;
+    rhi::PipelineHandle m_shelter_pass;
     rhi::PipelineHandle m_clouds_pass;
     rhi::PipelineHandle m_cloud_filter_pass; // the march's light and distances over 3x3 texels of like depth (its dither's pattern gone)
     rhi::PipelineHandle m_sky_multi_pass;
@@ -3595,6 +3662,7 @@ private:
     bool m_air_light_on = false;    // this frame's sky reads it: filled before shading
     rhi::TextureHandle m_sky_ambient;  // rgba16_float, 9 by 1: the sky's light from all round (spherical harmonics)
     rhi::TextureHandle m_cloud_map;    // rgba8_unorm, the clouds' pattern (made once)
+    rhi::TextureHandle m_high_cloud_map; // rgba8_unorm, the high clouds' heads and tails (made once, in rows)
     rhi::TextureHandle m_cloud_noise;  // rgba8_unorm, the clouds' billows: a 3D noise's slices (made with the pattern)
     // The cloud stir map, two kept in turn (each frame's made from the last):
     // rgba16_float, r cleared, g piled up, b and a the heights reached; the
@@ -3622,6 +3690,13 @@ private:
     bool m_stir_kept = false;
     double m_stir_until = -1.0;
     rhi::TextureHandle m_cloud_shadow; // rgba16_float, sunlight through the clouds over the ground
+    // rgba16_float, how open the air round the camera is (air_shelter.slang): this frame's (m_shelter_now) and the last's.
+    std::array<rhi::TextureHandle, 2> m_shelter;
+    u32 m_shelter_now = 0;
+    u32 m_shelter_turn = 0;            // of the cells asked again a frame
+    std::array<double, 3> m_shelter_corner{}; // the last frame's cells' lowest corner (whole metres)
+    bool m_shelter_held = false;       // the last frame's are there to go on from
+    bool m_shelter_on = false;         // made this frame
     rhi::TextureHandle m_cover;        // r32_float, camera-relative height of what is on top (rain and snow)
     rhi::TextureHandle m_cover_falling; // the same with big bodies in it (what falls stops at a giant overhead too)
     rhi::TextureHandle m_clouds_a;     // rgba16_float, half resolution: the clouds' light and transmittance
@@ -3629,6 +3704,7 @@ private:
     rhi::TextureHandle m_clouds_raw_b; // the same of m_clouds_b (the distances)
     rhi::TextureHandle m_clouds_b;     // rgba16_float, half resolution: their distance and the scene's
     bool m_cloud_map_made = false;
+    u32 m_high_cloud_rows = 0; // of m_high_cloud_map, made so far
     bool m_sky_ambient_made = false; // filled by a frame before (global illumination reads it before the sky's passes)
     float m_sky_multi_haze = -1.0f;  // the haze the multiple-scattering table was made for (-1: none; it depends on nothing else)
     bool m_sky_failed = false; // its textures could not be made: tried again when the frame's targets are remade

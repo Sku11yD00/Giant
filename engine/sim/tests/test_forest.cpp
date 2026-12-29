@@ -118,6 +118,28 @@ GIANT_TEST("forest: at most max_trunks stand, the nearest cells' first") {
     GIANT_CHECK(forest.body_of({0, 0}, 0) != k_no_body && forest.body_of({0, 0}, 1) == k_no_body);
 }
 
+GIANT_TEST("forest: a blow on one trunk fells it along the blow if it is hard enough, and no other") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    ground(physics);
+    Forest forest(physics);
+    forest.set_cell({0, 0}, 1, {tree(0, {10.0, 0.0, 10.0}, 8000.0f), tree(1, {11.0, 0.0, 10.0}, 8000.0f)});
+    forest.flush({0.0, 0.0, 0.0});
+    const BodyId trunk = forest.body_of({0, 0}, 0);
+    GIANT_CHECK(!forest.strike(trunk, {10.0, 1.0, 9.8}, {0.0f, 0.0f, 1.0f}, 7000.0f));
+    GIANT_CHECK(!forest.strike(trunk, {10.0, 1.0, 9.8}, {0.0f, 0.0f, 1.0f}, NAN) && !forest.strike(k_no_body, {}, {0.0f, 0.0f, 1.0f}, 1e6f));
+    GIANT_CHECK(forest.strike(trunk, {10.0, 1.0, 9.8}, {0.0f, 0.0f, 1.0f}, 20000.0f));
+    GIANT_CHECK(!forest.strike(trunk, {10.0, 1.0, 9.8}, {0.0f, 0.0f, 1.0f}, 20000.0f)); // down already
+    const BodyId falling = forest.body_of({0, 0}, 0);
+    for (int i = 0; i < 120; ++i) {
+        physics.step(1.0 / 60.0);
+        forest.after_step();
+    }
+    const auto at = physics.state(falling);
+    GIANT_CHECK(at.has_value() && at->position.z > 10.5);
+    GIANT_CHECK(forest.stats().trunks == 1 && forest.body_of({0, 0}, 1) != k_no_body);
+}
+
 GIANT_TEST("forest: a tree resting on another falls on when that one is felled") {
     JobSystem jobs(2);
     PhysicsWorld physics(jobs);

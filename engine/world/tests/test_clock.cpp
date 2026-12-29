@@ -157,6 +157,9 @@ GIANT_TEST("clock: the light by day is the sun, by night the moon by its phase; 
     GIANT_CHECK(ambient_scale(full) < 0.05f);
     GIANT_CHECK(star_brightness(full) > 4.0f && star_brightness(full) <= 5.0f); // (brighter under a full moon)
     GIANT_CHECK(near(star_brightness(dark), 1.0f, 0.05f));
+    // The northern lights pale under a moon, against the sky it lights, but never go out.
+    GIANT_CHECK(near(aurora_share(dark), 1.0f, 0.05f) && stars_out(dark) == 1.0f && stars_out(full) == 1.0f && stars_out(noon) == 0.0f);
+    GIANT_CHECK(near(aurora_share(full) * star_brightness(full), 2.5f, 0.1f));
     // The handover: the moon's light starts at nothing (the sun gave none from 2 degrees under).
     for (double h = 17.0; h < 21.0; h += 1.0 / 120.0) {
         const Clock c = at(h, 16, 45.0f);

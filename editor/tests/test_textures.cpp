@@ -2667,3 +2667,41 @@ GIANT_TEST("textures: grey roughness and metalness images cook as one; an opacit
     GIANT_CHECK(textures.entry(gone_ref)->status == TextureLibrary::Status::ready &&
                 textures.entry(gone_ref)->warning.find("gone.png") != std::string::npos);
 }
+
+GIANT_TEST("textures: what broken things show inside: every image repeats without a seam, is not flat, and tints no colour") {
+    for (const char* what : {"concrete", "brick", "stone", "plaster", "wood", "wood_across"}) {
+        for (const bool normal : {false, true}) {
+            const std::string path = std::string("@image/broken_") + what + (normal ? "_normal" : "");
+            texture::Image image;
+            GIANT_CHECK(TextureLibrary::built_in_image_there(path) && TextureLibrary::built_in_image(path, image));
+            GIANT_CHECK(image.width == 1024 && image.height == 1024 && image.rgba.size() == 1024u * 1024u * 4u);
+            if (image.rgba.size() != 1024u * 1024u * 4u) continue;
+            // (A normal of wood leans across the grain alone: red one way it lies, green the other.)
+            const usize channel = normal && std::string_view(what) == "wood" ? 0 : 1;
+            const auto green = [&](u32 x, u32 y) { return static_cast<int>(image.rgba[(usize{y} * 1024 + x) * 4 + channel]); };
+            // Its edges meet as well as any two rows and columns inside it do.
+            double across = 0.0, along = 0.0, inside_x = 0.0, inside_y = 0.0, mean = 0.0, square = 0.0;
+            for (u32 k = 0; k < 1024; ++k) {
+                across += std::abs(green(1023, k) - green(0, k));
+                along += std::abs(green(k, 1023) - green(k, 0));
+                for (u32 at = 100; at < 1000; at += 100) {
+                    inside_x += std::abs(green(at, k) - green(at + 1, k)) / 9.0;
+                    inside_y += std::abs(green(k, at) - green(k, at + 1)) / 9.0;
+                }
+                for (u32 x = 0; x < 1024; x += 8) {
+                    mean += green(x, k) / (128.0 * 1024.0);
+                    square += green(x, k) * static_cast<double>(green(x, k)) / (128.0 * 1024.0);
+                }
+            }
+            const double spread = std::sqrt(std::max(square - mean * mean, 0.0));
+            std::printf("  %s: seams %.1f and %.1f of %.1f and %.1f, mean %.0f, spread %.1f\n", path.c_str(), across / 1024.0, along / 1024.0,
+                        inside_x / 1024.0, inside_y / 1024.0, mean, spread);
+            GIANT_CHECK(across < 2.0 * inside_x + 2048.0 && along < 2.0 * inside_y + 2048.0 && spread > 2.5);
+            if (normal) GIANT_CHECK(mean > 118.0 && mean < 137.0); // (it leans no way)
+        }
+    }
+    texture::Image image;
+    for (const char* none : {"@image/broken_", "@image/broken_glass", "@image/broken_brick_", "broken_brick", "@image/broken_brick_normal_normal"}) {
+        GIANT_CHECK(!TextureLibrary::built_in_image_there(none) && !TextureLibrary::built_in_image(none, image));
+    }
+}

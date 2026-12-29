@@ -274,3 +274,41 @@ GIANT_TEST("explosives: bad numbers are refused, no more than the most, and a hu
     std::printf("  256 charges in a town of 16: worst frame of blasts %.1f ms, %llu went off\n", worst, static_cast<unsigned long long>(f.explosives.blasts()));
     GIANT_CHECK(f.explosives.blasts() == Explosives::k_most_charges && giant::test::in_time(worst < 60.0));
 }
+
+GIANT_TEST("explosives: no two blasts look alike: each throws its own tongues of fire") {
+    Fixture f;
+    (void)f.ok("simulate", {{"on", true}});
+    f.frames(2);
+    const auto update = [&f] { f.effects.update(f.state.scene, f.state.camera.position, 1.0 / 60.0, [](double, double) { return std::optional<double>(0.0); }); };
+    std::vector<std::vector<Vec3>> ways;
+    for (int k = 0; k < 6; ++k) {
+        (void)f.ok("explode", {{"position", {20.0 * k, 2.0, 0}}, {"kilograms", 1.0}});
+        update();
+        f.breaking.update(f.state, 1.0 / 60.0);
+        std::vector<Vec3> way;
+        for (const render::ParticleBurst& b : f.effects.take()) {
+            if (b.style == *f.effects.style_index("explosion") && b.cone_degrees < 40.0f) {
+                way.push_back(b.direction);
+                GIANT_CHECK(b.speed_max > b.speed_min && b.size_scale > 0.0f && std::fabs(length(b.direction) - 1.0f) < 1e-3f);
+            }
+        }
+        GIANT_CHECK(way.size() >= 3 && way.size() <= 6);
+        for (const std::vector<Vec3>& other : ways) GIANT_CHECK(!way.empty() && !other.empty() && length(way[0] - other[0]) > 1e-3f);
+        ways.push_back(way);
+    }
+}
+
+GIANT_TEST("explosives: a big one keeps its fireball among many small ones at once, and leaves room for dust") {
+    Fixture f;
+    (void)f.ok("simulate", {{"on", true}});
+    f.frames(2);
+    for (int k = 0; k < 40; ++k) (void)f.ok("explode", {{"position", {10.0 * k, 2.0, 0}}, {"kilograms", 0.5}});
+    (void)f.ok("explode", {{"position", {0, 2.0, 60}}, {"kilograms", 1000}});
+    f.effects.update(f.state.scene, f.state.camera.position, 1.0 / 60.0, [](double, double) { return std::optional<double>(0.0); });
+    f.breaking.update(f.state, 1.0 / 60.0);
+    float biggest = 0.0f;
+    for (const render::ParticleBurst& b : f.effects.take()) {
+        if (b.style == *f.effects.style_index("explosion")) biggest = std::max(biggest, b.size_scale);
+    }
+    GIANT_CHECK(biggest > 9.0f && f.effects.stats().breaks <= f.effects.break_births_per_frame / 2);
+}

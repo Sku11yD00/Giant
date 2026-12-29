@@ -52,6 +52,7 @@
 
 #include "giant/anim/matcher.h"
 #include "giant/anim/player.h"
+#include "giant/anim/kick.h"
 #include "giant/anim/reach.h"
 #include "giant/core/jobs.h"
 #include "giant/render/renderer.h"
@@ -218,6 +219,11 @@ public:
                           const anim::ReachJoints& joints, const anim::ReachGoal& goal);
     void clear_reach(const world::Scene& scene, const MeshLibrary& meshes, world::EntityId id);
     bool reaches(world::EntityId id) const { return m_reaching.contains(id); }
+    // A kick laid over that (anim/kick.h), as set_reach is: over a reach, if it has one.
+    std::string set_kick(const world::Scene& scene, const MeshLibrary& meshes, world::EntityId id, const anim::ReachJoints& joints,
+                         const anim::KickBuild& build, const anim::KickGoal& goal);
+    void clear_kick(const world::Scene& scene, const MeshLibrary& meshes, world::EntityId id);
+    bool kicks(world::EntityId id) const { return m_kicking.contains(id); }
     // The skinned file the entity draws now (null: none, hidden, or not read yet).
     static std::shared_ptr<const MeshLibrary::Skinned> skinned_of(const world::Scene& scene, const MeshLibrary& meshes,
                                                                   world::EntityId id);
@@ -305,6 +311,11 @@ public:
         std::vector<float> held;      // set_morphs' weights
         std::vector<u8> holding;      // per target: held
         std::vector<float> sent_morphs;
+        // The entity's own shapes and jiggle (world::EntityCharacter, saved with the scene): per
+        // target, a weight over its clips' (under a command's and a said line's).
+        world::EntityCharacter character;
+        std::vector<float> shape;
+        std::vector<u8> shaped; // per target: has one
         // A line being said (speak): its lip sync, how far into it (its
         // sound's time) and how fast that moves; the face's mouth shapes
         // (found at its first line).
@@ -347,6 +358,11 @@ public:
         bool reaching = false;
         anim::ReachJoints reach_joints;
         anim::ReachGoal reach;
+        // A kick over it (set_kick).
+        bool kicking = false;
+        anim::ReachJoints kick_joints;
+        anim::KickBuild kick_build;
+        anim::KickGoal kick;
         // Let go with a fade (release_pose): the pose it fades from, joint
         // by joint in its parent's space, and the seconds left of how many.
         std::vector<anim::JointTransform> rise_from;
@@ -368,6 +384,8 @@ public:
     };
     // The animated entity, or null (frozen, or not animated at all).
     const Animated* find(world::EntityId id) const;
+    // Every animated entity, by id (footprints look for feet coming down near the camera).
+    const std::map<world::EntityId, std::unique_ptr<Animated>>& all() const { return m_animated; }
     // What draws each animated entity instead of its file's mesh (the
     // scene frame's skinned meshes); and which to draw again (taken by the frame).
     const std::unordered_map<world::EntityId, render::MeshId>& copies() const { return m_copies; }
@@ -409,8 +427,10 @@ public:
     // animated even with nothing to play while relief can reach it (relief_wanted):
     // posed once, in its rest pose.
     static bool draws_skin_relief(const world::Entity& e, const MeshLibrary::Mesh& mesh);
-    // The soft parts' jiggle (jiggle.h; get_jiggle, set_jiggle): view state, not saved.
+    // The soft parts' jiggle (jiggle.h; get_jiggle, set_jiggle): view state, not saved. What a
+    // character has of its own (world::EntityCharacter) goes over it, but off here is off for all.
     JiggleSettings jiggle_settings;
+    static JiggleSettings jiggle_of(const JiggleSettings& all, const world::EntityCharacter& own);
     // Whether skin relief runs (RenderSettings::skin_relief, with GPU culling): set each
     // frame before update, as main does. Off, no one is posed for relief alone.
     bool skin_relief = true;
@@ -426,6 +446,8 @@ public:
     // relief on and near). Those with something to play come first for places: one only
     // posed for relief gives its place up to one of them (max_animated).
     bool relief_wanted(world::EntityId id) const;
+    // Whether the entity has something to play or shapes of its own to wear (animating or not).
+    bool would_play(const world::Entity& e, const MeshLibrary& meshes) const { return plays(e, meshes); }
 
 private:
     // The skinned file an entity draws, or null.
@@ -435,6 +457,10 @@ private:
     bool plays(const world::Entity& e, const MeshLibrary& meshes) const;
     // Whether the entity should animate now: plays, or its skin's relief (relief_wanted).
     bool wants(const world::Entity& e, const MeshLibrary& meshes) const;
+    // Whether it has a shape of its own off its rest weight (what plays() asks of the entity).
+    static bool wears_shapes(const Animated& a);
+    // Takes the entity's own shapes and jiggle (posed again if they changed).
+    static void take_character(Animated& a, const world::EntityCharacter& character);
     // Wanted (m_wanted) if it wants to be, else let go of (its copy dropped).
     void want_or_stop(const world::Scene& scene, const MeshLibrary& meshes, world::EntityId id);
     // Its size on screen: pixels of a sphere's radius `r` at `centre` (the view's).
@@ -493,6 +519,7 @@ private:
     std::set<world::EntityId> m_commanded; // playing by command (kept wanted)
     std::set<world::EntityId> m_held;      // posed from outside (kept wanted)
     std::set<world::EntityId> m_reaching;  // reaching (kept wanted)
+    std::set<world::EntityId> m_kicking;   // kicking (kept wanted)
     // Visible entities drawing skin with relief on a skinned file (draws_skin_relief): near
     // (relief_near, as last told) and wanted for it (relief_wanted).
     struct ReliefSkin {

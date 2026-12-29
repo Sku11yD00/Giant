@@ -30,9 +30,9 @@ constexpr usize k_eye_more_words = 21;
 constexpr usize k_eye_key_words = 12 + k_eye_more_words;
 // Skin's transmission map's ref (then the grime's words, k_grime_word).
 constexpr usize k_skin_through_word = k_eye_more_word + k_eye_more_words;
-// The material's grime (world::Grime: its copy tone, noise and noise size), from here to the key's end.
+// The material's grime (world::Grime: its copy tone, noise and its size, dirt from the ground and its height), from here to the key's end.
 constexpr usize k_grime_word = k_skin_through_word + 1;
-constexpr usize k_grime_words = 3;
+constexpr usize k_grime_words = 5;
 // Its glow and light-through maps' refs, 1 if it has a through_color, and that colour, to the key's end.
 constexpr usize k_glow_word = k_grime_word + k_grime_words;
 constexpr usize k_glow_words = 6;
@@ -174,7 +174,7 @@ float skin_scatter(const world::SkinLook& s) { return std::clamp(s.scatter, 0.00
 // keep the look's own.)
 u32 material_index(const world::Material& m, SceneFrame& out, bool textured = false, bool terrain = false,
                    const world::Material* wind = nullptr, const world::Material* surface = nullptr,
-                   u32 face = k_no_face, bool skin_sized = false, u32 glow = k_no_face) {
+                   u32 face = k_no_face, bool skin_sized = false, u32 glow = k_no_face, bool ground = false) {
     const world::Material& bends = wind != nullptr ? *wind : m;
     const world::Material& w = surface != nullptr ? *surface : m;
     SceneFrame::MaterialKey key{};
@@ -183,7 +183,7 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
     std::memcpy(key.bits, values, sizeof(values));
     const TextureLibrary::MaterialRefs refs = texture_refs(m, textured, out);
     std::copy(refs.begin(), refs.begin() + 4, key.bits + 10);
-    key.bits[14] = terrain ? 1u : 0u;
+    key.bits[14] = (terrain ? 1u : 0u) | (ground ? 8u : 0u);
     key.bits[15] = (w.two_sided ? 1u : 0u) | (w.casts_shadow ? 0u : 2u);
     std::memcpy(&key.bits[16], &w.translucency, 4);
     std::memcpy(&key.bits[17], &w.alpha_cutoff, 4);
@@ -196,6 +196,8 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
     std::memcpy(&key.bits[k_grime_word], &grime.copy_tone, 4);
     std::memcpy(&key.bits[k_grime_word + 1], &grime.noise, 4);
     std::memcpy(&key.bits[k_grime_word + 2], &grime.noise_size, 4);
+    std::memcpy(&key.bits[k_grime_word + 3], &grime.ground, 4);
+    std::memcpy(&key.bits[k_grime_word + 4], &grime.ground_height, 4);
     // Its glow map and its own colour of the light through it (none on the ground: its layers').
     const bool through_tinted = m.through_color.has_value() && !terrain;
     const Vec3 through_color = through_tinted ? *m.through_color : Vec3{1.0f, 1.0f, 1.0f};
@@ -302,6 +304,7 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
         r.sway = bends.sway;
         r.flutter = bends.flutter;
         r.terrain = terrain;
+        r.ground = ground;
         r.skin_sized = (key.bits[14] & 4u) != 0u;
         r.two_sided = w.two_sided;
         r.casts_shadow = w.casts_shadow;
@@ -313,6 +316,8 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
         r.copy_tone = grime.copy_tone;
         r.grime_noise = grime.noise;
         r.grime_noise_size = grime.noise_size;
+        r.grime_ground = grime.ground;
+        r.grime_ground_height = grime.ground_height;
         // Skin: a look alike (values and detail map) is shared, so a crowd
         // of one look in many colours takes one.
         u32 look_index = render::k_no_skin_look;
@@ -1118,11 +1123,12 @@ void emit_ground(const world::Scene& scene, const TerrainMeshes* terrain, const 
     m.roughness = scene.terrain.material.roughness;
     m.grime.copy_tone = 0.0f; // (none on the ground, layered or not)
     m.grime.noise = 0.0f;
+    m.grime.ground = 0.0f;
     const auto put = [&](render::MeshId mesh, double x, double z) {
         render::Instance i;
         i.position = {x, 0.0, z};
         i.mesh = mesh;
-        i.material = material_index(m, out, false, ground_layered(scene));
+        i.material = material_index(m, out, false, ground_layered(scene), nullptr, nullptr, k_no_face, false, k_no_face, true);
         i.always_mesh = true;
         i.ground = true;
         cell.instances.push_back(i);
@@ -1278,6 +1284,20 @@ const KitMade& kit_made(const world::Kit& kit, std::unordered_map<const world::K
         emit(p.shape, p.mesh, p.transform, p.material, p.decal, renderer, meshes, out, scratch);
         m.instances = static_cast<u32>(scratch.instances.size()) - m.first_instance;
         m.decals = static_cast<u32>(scratch.decals.size()) - m.first_decal;
+    }
+    // What its cut faces show is asked for now, whole as it stands, to be there when it breaks.
+    if (whole_kit && kit.breakable && out.textures != nullptr) {
+        std::vector<std::string_view> asked;
+        for (const world::KitPiece& p : kit.pieces) {
+            const MeshLibrary::Mesh* mesh = p.whole || p.shape != world::Shape::mesh ? nullptr : meshes.find_normalized(p.mesh);
+            if (mesh == nullptr) continue;
+            for (const MeshLibrary::Part& part : mesh->parts) {
+                if (!part.material || !part.material->maps.base_color.starts_with(TextureLibrary::k_built_in_prefix)) continue;
+                if (std::find(asked.begin(), asked.end(), part.material->maps.base_color) != asked.end()) continue;
+                asked.push_back(part.material->maps.base_color);
+                (void)out.textures->request(part.material->maps);
+            }
+        }
     }
     // (Made, not drawn: their materials' users are counted as they are placed.)
     for (const render::Instance& inst : scratch.instances) {
@@ -3045,7 +3065,7 @@ void FoliageGroundSync::drop(render::Renderer& renderer) {
 
 void FoliageGroundSync::update(const world::Terrain& terrain, const world::CrushMap& crush,
                                std::span<const world::CellCoord> crushed, const DVec3& around, double reach,
-                               render::Renderer& renderer) {
+                               render::Renderer& renderer, bool foliage) {
     m_sent = 0;
     reach = std::min(reach, static_cast<double>(render::k_max_foliage_reach));
     if (!(reach > 0.0) || terrain.empty() || !std::isfinite(around.x) || !std::isfinite(around.z)) {
@@ -3060,7 +3080,9 @@ void FoliageGroundSync::update(const world::Terrain& terrain, const world::Crush
         renderer.set_foliage_ground_grid(m_tile_size, m_samples); // drops what it had
     }
     const double size = m_tile_size;
-    const bool crushes = size == world::k_cell_size;
+    const bool crushes = foliage && size == world::k_cell_size;
+    const bool crush_starts = crushes && !m_crushes; // (foliage come since: every tile it has not been sent)
+    m_crushes = crushes;
     const auto span = [&](double margin, double v, i64& lo, i64& hi) {
         lo = static_cast<i64>(std::floor((v - reach - margin) / size));
         hi = static_cast<i64>(std::floor((v + reach + margin) / size));
@@ -3131,6 +3153,12 @@ void FoliageGroundSync::update(const world::Terrain& terrain, const world::Crush
         }
     }
     if (!crushes) return;
+    if (crush_starts) {
+        for (const auto& [c, version] : m_heights) {
+            if (m_crush.contains(c) || crush.find(c) != nullptr) send_crush(c);
+        }
+        return;
+    }
     for (const world::CellCoord c : crushed) {
         if (m_heights.contains(c)) send_crush(c); // (the rest: sent when they come into the window)
     }

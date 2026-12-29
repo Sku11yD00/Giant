@@ -87,6 +87,39 @@ GIANT_TEST("exposure: the target brings the scene to middle grey, compensated, w
     GIANT_CHECK(exposure_target(40.0f, 0.0f, -4.0f, 6.0f, 2.5f) == -4.0f); // (bright scenes: as without)
 }
 
+GIANT_TEST("exposure: a dark place is lifted past the limit only as far as the dark outside asks") {
+    const float day = std::log2(k_middle_grey);
+    const float none = -std::numeric_limits<float>::infinity();
+    // An unlit tunnel, 9 stops under the day outside: held at the limit by day, black to eyes used to it.
+    GIANT_CHECK(std::abs(exposure_target(day - 9.0f, 0.0f, -16.0f, 3.6f, 2.5f, day - 0.5f) - 3.6f) < 1e-4f);
+    // The same light by a moonless night: lifted as without knowing the outside, and so is the land.
+    GIANT_CHECK(std::abs(exposure_target(day - 9.0f, 0.0f, -16.0f, 3.6f, 2.5f, day - 10.7f) - 6.5f) < 1e-4f);
+    GIANT_CHECK(std::abs(exposure_target(day - 10.7f, 0.0f, -16.0f, 3.6f, 2.5f, day - 10.7f) - 8.2f) < 1e-4f);
+    // A place far darker still that night: as far as that night's land is and the limit more, no further.
+    GIANT_CHECK(std::abs(exposure_target(day - 20.0f, 0.0f, -16.0f, 3.6f, 2.5f, day - 10.7f) - 11.8f) < 1e-4f);
+    // Nothing known of the outside, or no light there at all: as before.
+    GIANT_CHECK(exposure_target(day - 9.0f, 0.0f, -16.0f, 3.6f, 2.5f, none) == exposure_target(day - 9.0f, 0.0f, -16.0f, 3.6f, 2.5f));
+    GIANT_CHECK(exposure_target(day - 9.0f, 0.0f, -16.0f, 3.6f, 2.5f, std::nanf("")) == exposure_target(day - 9.0f, 0.0f, -16.0f, 3.6f, 2.5f));
+    // From dusk to night the place comes up without a step.
+    float before = exposure_target(day - 9.0f, 0.0f, -16.0f, 3.6f, 2.5f, day);
+    for (float dusk = 0.0f; dusk <= 11.0f; dusk += 0.1f) {
+        const float now = exposure_target(day - 9.0f, 0.0f, -16.0f, 3.6f, 2.5f, day - dusk);
+        GIANT_CHECK(now >= before - 1e-4f && now - before < 0.11f);
+        before = now;
+    }
+}
+
+GIANT_TEST("exposure: the brightness outside follows the sun and the sky") {
+    const float noon = outside_stops({0.0f, 0.77f, 0.64f}, {3.0f, 3.0f, 3.0f}, {0.2f, 0.3f, 0.5f});
+    GIANT_CHECK(noon > -5.0f && noon < -2.5f); // (under the measured -2.57: the sun as through cloud)
+    // A sun under the horizon gives nothing, however strong; half the light is a stop.
+    GIANT_CHECK(outside_stops({0.0f, -0.5f, 0.8f}, {9.0f, 9.0f, 9.0f}, {}) == -std::numeric_limits<float>::infinity());
+    GIANT_CHECK(std::abs(outside_stops({0.0f, 0.77f, 0.64f}, {1.5f, 1.5f, 1.5f}, {0.1f, 0.15f, 0.25f}) - (noon - 1.0f)) < 1e-4f);
+    // A sun on the horizon: the ground is lit far less than sky_light says.
+    GIANT_CHECK(outside_stops({1.0f, 0.0f, 0.0f}, {}, {0.2f, 0.3f, 0.5f}) < outside_stops({0.0f, 1.0f, 0.0f}, {}, {0.2f, 0.3f, 0.5f}) - 2.5f);
+    GIANT_CHECK(!std::isfinite(outside_stops({}, {std::nanf(""), 0.0f, 0.0f}, {})));
+}
+
 GIANT_TEST("exposure: easing moves at most the speed given, faster brightening than darkening") {
     GIANT_CHECK(std::abs(ease_exposure(0.0f, 10.0f, 3.0f, 1.0f, 0.5f) - 1.5f) < 1e-5f);
     GIANT_CHECK(std::abs(ease_exposure(0.0f, -10.0f, 3.0f, 1.0f, 0.5f) + 0.5f) < 1e-5f);

@@ -226,14 +226,16 @@ public:
     static bool split_image_ref(std::string_view path, std::string& file, u32& image);
     // Images the editor makes itself, named where a material names an image file ("@image/...").
     // k_end_grain: a trunk's end grain, for the wood a cut shows. True with the image for one.
+    // Others: what broken things show inside (broken_images.h).
     // (k_built_in_version: raised when a recipe changes, so cached cooks are made again.)
     static constexpr std::string_view k_built_in_prefix = "@image/";
     static constexpr std::string_view k_end_grain = "@image/end_grain";
-    static constexpr u32 k_built_in_version = 2;
+    static constexpr u32 k_built_in_version = 3;
     // The plain colour of cut wood (linear): the end grain image is a tint of it, so a cut drawn
     // before its image is on the GPU is this colour, not white.
     static constexpr std::array<float, 3> k_cut_wood{0.52f, 0.38f, 0.21f};
     static bool built_in_image(std::string_view path, texture::Image& out);
+    static bool built_in_image_there(std::string_view path); // whether there is one of that name (nothing made)
 
     // Grey images of roughness and of metalness made one glTF metallic-roughness image in
     // `image` (roughness G, metallic B): `image` is the roughness one, or with `is_metal` the

@@ -172,6 +172,7 @@ class LinkClips;
 class WalkerState;
 class FollowerState;
 class HandState;
+class KickState;
 class LimbState;
 class OrderState;
 class KeyBinds;
@@ -186,6 +187,7 @@ class UseState;
 class CheckpointState;
 class RideState;
 class FootfallState;
+class FootprintTrail;
 class GrowthState;
 class GrowthPulses;
 class PeopleState;
@@ -377,11 +379,11 @@ struct FreeInShares {
     }
 };
 
-// The viewport's tool (the toolbar's Pick, Position, Rotation and Scale; Q, W, E, R) and its steps
+// The viewport's tool (the toolbar's Pick, Position, Rotation, Scale and Build; Q, W, E, R, B) and its steps
 // (set_viewport_tool). View state, not undoable.
 struct ViewportTool {
-    enum class Kind : u8 { pick, position, rotation, scale };
-    Kind kind = Kind::position;  // pick: a click picks, no handles shown
+    enum class Kind : u8 { pick, position, rotation, scale, build };
+    Kind kind = Kind::position;  // pick: a click picks, no handles shown; build: clicks draw walls (below)
     bool local = false;      // the handles along the thing's own axes (else the world's)
     bool snap = false;       // moves in steps (Ctrl held while dragging does the other)
     float snap_position = 0.5f;  // metres: the world grid's spacing (moves and drops land on it, world axes)
@@ -394,6 +396,20 @@ struct ViewportTool {
     bool snap_pieces = true;
     float snap_reach = 0.25f;
     bool show_grid = true;
+    // The build tool: clicks on the ground put down points on the set's module grid, and finishing
+    // builds walls along them (build_walls) or, in building mode, a building round them
+    // (build_building: `build_storeys` storeys, floors, and a `build_roof_shape` roof at `build_pitch`
+    // unless `build_roof` is off, windows every `build_windows`th wall (0 none), a door and stairs).
+    enum class BuildMode : u8 { walls, building };
+    std::string build_set;
+    BuildMode build_mode = BuildMode::walls;
+    u32 build_storeys = 1;
+    bool build_roof = true;
+    float build_pitch = 35.0f;
+    std::string build_roof_shape = "auto"; // auto, flat or gable (build_building's roof)
+    u32 build_windows = 2;
+    bool build_door = true;
+    bool build_stairs = true;
 };
 const char* tool_name(ViewportTool::Kind kind);
 
@@ -627,11 +643,14 @@ struct EditorState {
     GrowthPulses* pulses = nullptr;
     // What the steps of those grown do (footfall_state.h); set by main (and tests).
     FootfallState* footfalls = nullptr;
+    // Footprints too small for the terrain, drawn near the camera (footprint_trail.h); set by main (and tests).
+    FootprintTrail* footprints = nullptr;
     // Entities that follow the player or another (follow); set by main (and tests). Null: none follow.
     FollowerState* followers = nullptr;
     // Characters reaching down, offering a hand, carrying the player (hand_state.h); set by main
     // (and tests). Null: none reach.
     HandState* hands = nullptr;
+    KickState* kicks = nullptr;
     LimbState* limbs = nullptr; // a giant's limbs as bodies (limb_state.h); set by main
     RideState* rides = nullptr;   // the player on a giant's shoulder (ride_state.h); set by main
     OrderState* orders = nullptr; // what giants are told to do (order_state.h); set by main
@@ -800,6 +819,9 @@ ai::Change scene_change(EditorState& state, std::function<void()> undo,
 void register_editor_commands(ai::CommandRegistry& registry, EditorState& state);
 // The scene, lighting and camera commands (scene_commands.cpp).
 void register_scene_commands(ai::CommandRegistry& registry, EditorState& state);
+// What breaks, burns and is marked takes the scene's amounts (world::Destruction): each frame, and at once
+// where a command changes them (physics_commands.cpp).
+void follow_destruction(EditorState& state);
 // The terrain commands (terrain_commands.cpp).
 void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state);
 // Baking trails' and roads' stretches (road_bake.cpp).
@@ -844,8 +866,10 @@ void register_swing_commands(ai::CommandRegistry& registry, EditorState& state);
 void register_nav_commands(ai::CommandRegistry& registry, EditorState& state);
 // The walker commands (walker_commands.cpp).
 void register_walker_commands(ai::CommandRegistry& registry, EditorState& state);
+// The Details panel's cards for characters (ui/character_cards.h).
+void add_character_cards(EditorState& state);
 void register_growth_commands(ai::CommandRegistry& registry, EditorState& state);
-// The footfall commands (footfall_commands.cpp).
+// The footfall commands, and set_footprints and get_footprints (footfall_commands.cpp).
 void register_footfall_commands(ai::CommandRegistry& registry, EditorState& state);
 // The sound commands (audio_commands.cpp).
 void register_audio_commands(ai::CommandRegistry& registry, EditorState& state);
@@ -874,6 +898,8 @@ void register_follower_commands(ai::CommandRegistry& registry, EditorState& stat
 void connect_followers(EditorState& state);
 // offer_hand, pick_up, put_down, withdraw_hand, get_hands (hand_commands.cpp).
 void register_hand_commands(ai::CommandRegistry& registry, EditorState& state);
+// kick, get_kicks (kick_commands.cpp).
+void register_kick_commands(ai::CommandRegistry& registry, EditorState& state);
 // set_limbs, get_limbs (limb_commands.cpp).
 void register_limb_commands(ai::CommandRegistry& registry, EditorState& state);
 // ride, dismount, get_ride, order, get_orders (ride_commands.cpp).
@@ -972,8 +998,13 @@ void register_profiler_commands(ai::CommandRegistry& registry, EditorState& stat
 void register_sound_commands(ai::CommandRegistry& registry, EditorState& state);
 // set_look_zone, remove_look_zone, get_look_zones: places with a picture look of their own.
 void register_look_zone_commands(ai::CommandRegistry& registry, EditorState& state);
+// Building sets and placing their pieces by role (building_commands.cpp).
+void register_building_commands(ai::CommandRegistry& registry, EditorState& state);
 // set_weather_zone, remove_weather_zone, use_weather_zones, get_weather_zones (weather_zone_commands.cpp): places with a weather of their own.
 void register_weather_zone_commands(ai::CommandRegistry& registry, EditorState& state);
+// Whether the zones are there, or the scene's weather everywhere; and the weather they stand in (a loaded game's over the scene's, both).
+bool weather_zones_on(const EditorState& state);
+const std::optional<world::Weather>& weather_round_zones(const EditorState& state);
 // list_placed, select_placed, focus_placed, set_placed_markers; and the engine's kinds of placed things
 // (placed_things.h) put in state.placed.
 void register_placed_commands(ai::CommandRegistry& registry, EditorState& state);

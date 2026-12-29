@@ -267,7 +267,9 @@ ai::Json EditorLayout::to_json() const {
         presets.push_back({{"name", p.name}, {"about", p.about}, {"panels", p.panels.empty() ? ai::Json(m_default_open) : ai::Json(p.panels)}});
     }
     ai::Json placeables = ai::Json::array();
-    for (const Placeable& p : m_placeables) placeables.push_back({{"name", p.name}, {"group", p.group}, {"args", p.args}});
+    for (const Placeable& p : m_placeables) {
+        placeables.push_back({{"name", p.name}, {"group", p.group}, {"args", p.args}, {"command", p.command.empty() ? "create_entity" : p.command}});
+    }
     return {{"panels", panels},
             {"presets", presets},
             {"preset", m_preset},
@@ -321,6 +323,8 @@ std::vector<Placeable> default_placeables() {
           {"scale", {0.18, 0.22, 0.2}},
           {"base_color", {0.8, 0.6, 0.5}},
           {"hair", {{"on", true}, {"strands", 40000}, {"top", 0.55}, {"length", 0.3}, {"clump", 0.2}, {"melanin", 0.6}}}}},
+        // A two-storey grey-box house (the grey-box building set made first if there is none).
+        {"Grey-box building", "Buildings", Json::object(), "add_grey_box_building"},
     };
 }
 

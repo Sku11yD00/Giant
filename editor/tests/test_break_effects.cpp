@@ -196,3 +196,23 @@ GIANT_TEST("breaking: other sounds by material, and by what happens; what is not
     GIANT_CHECK(r.ok && r.value["sounds"].size() == 2);
     GIANT_CHECK(f.run("set_break_effects", {{"sounds", {{"wood", ""}}}}).value["sounds"].size() == 1);
 }
+
+GIANT_TEST("breaking: the more dust hangs in a place the less more of it adds; it clears") {
+    Fixture f;
+    GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
+    (void)f.frame();
+    const DVec3 at{0.0, 1.0, -8.0}, elsewhere{60.0, 1.0, -8.0};
+    float all = 0.0f, last = 100.0f;
+    for (int k = 0; k < 100; ++k) { // a building's worth in one place
+        const float given = f.breaking.thinned(at, 40.0f);
+        GIANT_CHECK(given > 0.0f && given <= last && given <= 40.0f);
+        last = given;
+        all += given;
+    }
+    std::printf("  dust: %.0f puffs of 4000, the last %.1f of 40\n", static_cast<double>(all), static_cast<double>(last));
+    GIANT_CHECK(all < 1000.0f && last < 6.0f && f.breaking.thinned(elsewhere, 40.0f) == 40.0f);
+    for (int k = 0; k < 1200; ++k) (void)f.frame();
+    GIANT_CHECK(f.breaking.thinned(at, 40.0f) == 40.0f);
+    // (Far off, beside a cell's edge, or no place at all: still a number.)
+    for (const DVec3& far_off : {DVec3{1.0e300, -1.0e300, 0.0}, DVec3{-6.0, 0.0, 6.0}}) GIANT_CHECK(f.breaking.thinned(far_off, 1.0f) > 0.0f);
+}

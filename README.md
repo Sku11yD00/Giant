@@ -253,8 +253,8 @@ Milestone **N3, weather, landscape and scatter** (done in code; gate: a storm ro
   in haze), a layer of volumetric clouds that drift on the wind and shade
   the ground, and height fog. Presets (clear, fair, cloudy, overcast, storm,
   fog) or any mix of cover, density, base, thickness, size, wind, fog and
-  haze; `over_seconds` blends from one weather to the next. The Scene
-  panel's Weather section has the settings.
+  haze; `over_seconds` blends from one weather to the next. The Weather
+  panel has the settings.
 - Part 8: rain, snow and wet ground. The weather's `precipitation` falls as
   rain or snow by its `temperature` (sleet between), drawn falling and
   blown by the wind. Rain wets the ground (darker where it is porous,

@@ -324,30 +324,34 @@ GrimeValues grime_of(const Material& m) {
     GrimeValues g;
     if (m.skin || m.eye || m.hair_cards || m.glass) return g; // (shaded by their own looks)
     // Each surface's: loose things (wood, dirt) vary most from copy to copy; what is laid edge to edge
-    // (brick walls, concrete slabs) little, or each joint shows as a step, their dirt in the blotches instead.
+    // (brick walls, concrete slabs, plaster) hardly, or each joint shows as a step, their dirt in the blotches instead.
     // Concrete and dirt take the most blotches, foliage the fewest.
     float tone = 0.1f;
     float noise = 0.2f;
     float size = 3.0f;
+    float ground = 0.0f;
+    float up = 0.6f;
     switch (m.surface) {
-    case Surface::standard: tone = 0.1f; noise = 0.2f; size = 3.0f; break;
+    case Surface::standard: tone = 0.1f; noise = 0.2f; size = 3.0f; ground = 0.3f; up = 0.6f; break;
     case Surface::flesh: tone = 0.0f; noise = 0.0f; break;
-    case Surface::wood: tone = 0.14f; noise = 0.15f; size = 1.5f; break;
+    case Surface::wood: tone = 0.14f; noise = 0.15f; size = 1.5f; ground = 0.4f; up = 0.6f; break;
     case Surface::glass: tone = 0.0f; noise = 0.0f; break;
     case Surface::dirt: tone = 0.22f; noise = 0.3f; size = 4.0f; break;
     case Surface::foliage: tone = 0.16f; noise = 0.1f; size = 2.0f; break;
-    case Surface::brick: tone = 0.08f; noise = 0.35f; size = 3.0f; break;
-    case Surface::concrete: tone = 0.07f; noise = 0.35f; size = 4.0f; break;
-    case Surface::metal: tone = 0.08f; noise = 0.2f; size = 2.0f; break;
-    case Surface::stone: tone = 0.1f; noise = 0.35f; size = 4.0f; break;
-    case Surface::plaster: tone = 0.06f; noise = 0.2f; size = 4.0f; break;
-    case Surface::drywall: tone = 0.05f; noise = 0.08f; size = 3.0f; break;
+    case Surface::brick: tone = 0.03f; noise = 0.25f; size = 3.0f; ground = 0.5f; up = 0.8f; break;
+    case Surface::concrete: tone = 0.03f; noise = 0.25f; size = 4.0f; ground = 0.5f; up = 0.8f; break;
+    case Surface::metal: tone = 0.08f; noise = 0.2f; size = 2.0f; ground = 0.25f; up = 0.4f; break;
+    case Surface::stone: tone = 0.1f; noise = 0.3f; size = 4.0f; ground = 0.5f; up = 0.8f; break;
+    case Surface::plaster: tone = 0.02f; noise = 0.2f; size = 4.0f; ground = 0.4f; up = 0.8f; break;
+    case Surface::drywall: tone = 0.02f; noise = 0.08f; size = 3.0f; break;
     }
     const auto given = [](const std::optional<float>& v, float automatic, float lo, float hi) {
         return v && std::isfinite(*v) ? std::clamp(*v, lo, hi) : automatic;
     };
     g.copy_tone = given(m.grime.copy_tone, tone, 0.0f, 1.0f);
     g.noise = given(m.grime.noise, noise, 0.0f, 1.0f);
+    g.ground = given(m.grime.ground, ground, 0.0f, 1.0f);
+    g.ground_height = given(m.grime.ground_height, up, k_grime_ground_height_min, k_grime_ground_height_max);
     g.noise_size = given(m.grime.noise_size, size, k_grime_noise_size_min, k_grime_noise_size_max);
     return g;
 }
@@ -599,13 +603,13 @@ Scene::Identity& Scene::Identity::operator=(const Identity&) {
 Scene::Scene(const Scene& other)
     : lighting(other.lighting), kits(other.kits), prefabs(other.prefabs), terrain(other.terrain), scatter(other.scatter), scatter_graphs(other.scatter_graphs),
       recipe(other.recipe),
-      weather(other.weather), clock(other.clock), player_start(other.player_start), fall_limit(other.fall_limit), camera_rigs(other.camera_rigs), key_binds(other.key_binds),
+      weather(other.weather), clock(other.clock), player_start(other.player_start), fall_limit(other.fall_limit), destruction(other.destruction), camera_rigs(other.camera_rigs), key_binds(other.key_binds),
       languages(other.languages), languages_revision(other.languages_revision), ui_fonts(other.ui_fonts), ui_fonts_revision(other.ui_fonts_revision), triggers(other.triggers), uses(other.uses), nav_links(other.nav_links),
       water(other.water), places(other.places),
       person_looks(other.person_looks), people(other.people), next_person_id(other.next_person_id),
       routines(other.routines), behaviours(other.behaviours), routes(other.routes),
       particle_looks(other.particle_looks), effects(other.effects), cutscenes(other.cutscenes),
-      sound_emitters(other.sound_emitters), reverb_zones(other.reverb_zones), look_zones(other.look_zones), weather_zones(other.weather_zones), weather_everywhere(other.weather_everywhere),
+      sound_emitters(other.sound_emitters), reverb_zones(other.reverb_zones), look_zones(other.look_zones), building_sets(other.building_sets), weather_zones(other.weather_zones), weather_everywhere(other.weather_everywhere),
       m_character_animations(other.m_character_animations),
       m_character_animations_stamp(other.m_character_animations_stamp), m_entities(other.m_entities),
       m_index(other.m_index),
@@ -614,14 +618,14 @@ Scene::Scene(const Scene& other)
 
 Scene::Scene(Scene&& other) noexcept
     : lighting(other.lighting), kits(std::move(other.kits)), prefabs(std::move(other.prefabs)), terrain(std::move(other.terrain)),
-      scatter(std::move(other.scatter)), scatter_graphs(std::move(other.scatter_graphs)), recipe(std::move(other.recipe)), weather(other.weather), clock(other.clock), player_start(other.player_start), fall_limit(other.fall_limit),
+      scatter(std::move(other.scatter)), scatter_graphs(std::move(other.scatter_graphs)), recipe(std::move(other.recipe)), weather(other.weather), clock(other.clock), player_start(other.player_start), fall_limit(other.fall_limit), destruction(other.destruction),
       camera_rigs(std::move(other.camera_rigs)), key_binds(std::move(other.key_binds)), languages(std::move(other.languages)), languages_revision(other.languages_revision), ui_fonts(std::move(other.ui_fonts)), ui_fonts_revision(other.ui_fonts_revision), triggers(std::move(other.triggers)), uses(std::move(other.uses)), nav_links(std::move(other.nav_links)),
       water(std::move(other.water)), places(std::move(other.places)), person_looks(std::move(other.person_looks)),
       people(std::move(other.people)), next_person_id(other.next_person_id),
       routines(std::move(other.routines)), behaviours(std::move(other.behaviours)), routes(std::move(other.routes)),
       particle_looks(std::move(other.particle_looks)),
       effects(std::move(other.effects)), cutscenes(std::move(other.cutscenes)),
-      sound_emitters(std::move(other.sound_emitters)), reverb_zones(std::move(other.reverb_zones)), look_zones(std::move(other.look_zones)), weather_zones(std::move(other.weather_zones)), weather_everywhere(other.weather_everywhere), m_character_animations(std::move(other.m_character_animations)),
+      sound_emitters(std::move(other.sound_emitters)), reverb_zones(std::move(other.reverb_zones)), look_zones(std::move(other.look_zones)), building_sets(std::move(other.building_sets)), weather_zones(std::move(other.weather_zones)), weather_everywhere(other.weather_everywhere), m_character_animations(std::move(other.m_character_animations)),
       m_character_animations_stamp(other.m_character_animations_stamp), m_entities(std::move(other.m_entities)),
       m_index(std::move(other.m_index)), m_next_id(other.m_next_id), m_damage(std::move(other.m_damage)),
       m_kept_kits(std::move(other.m_kept_kits)), m_game(std::move(other.m_game)),
@@ -662,6 +666,7 @@ Scene& Scene::operator=(Scene&& other) noexcept {
         clock = other.clock;
         player_start = other.player_start;
         fall_limit = other.fall_limit;
+        destruction = other.destruction;
         camera_rigs = std::move(other.camera_rigs);
         key_binds = std::move(other.key_binds);
         languages = std::move(other.languages);
@@ -689,6 +694,7 @@ Scene& Scene::operator=(Scene&& other) noexcept {
         sound_emitters = std::move(other.sound_emitters);
         reverb_zones = std::move(other.reverb_zones);
         look_zones = std::move(other.look_zones);
+        building_sets = std::move(other.building_sets);
         weather_zones = std::move(other.weather_zones);
         weather_everywhere = other.weather_everywhere;
         m_entities = std::move(other.m_entities);
@@ -1068,6 +1074,8 @@ void write_wind(Json& material, const Material& m) {
         if (m.grime.copy_tone) grime["copy_tone"] = *m.grime.copy_tone;
         if (m.grime.noise) grime["noise"] = *m.grime.noise;
         if (m.grime.noise_size) grime["noise_size"] = *m.grime.noise_size;
+        if (m.grime.ground) grime["ground"] = *m.grime.ground;
+        if (m.grime.ground_height) grime["ground_height"] = *m.grime.ground_height;
         material["grime"] = std::move(grime);
     }
     write_maps(material, m.maps);
@@ -1307,6 +1315,7 @@ Json weather_json(const Weather& w) {
         {"fog_density", w.fog_density},
         {"fog_height", w.fog_height},
         {"haze", w.haze},
+        {"dust", w.dust},
         {"precipitation", w.precipitation},
         {"temperature", w.temperature},
         {"storms", w.storms},
@@ -1316,6 +1325,7 @@ Json weather_json(const Weather& w) {
         {"ice", w.ice},
         {"sea_ice", w.sea_ice},
         {"extreme_cold", w.extreme_cold},
+        {"dust_color", vec3_json(w.dust_color)},
         {"ground_level", w.ground_level},
     };
 }
@@ -1556,6 +1566,27 @@ Json look_zones_json(std::span<const LookZone> zones) {
     return list;
 }
 
+// (The module always written, so a set reads plainly; the rest only where not its default.)
+Json building_sets_json(std::span<const BuildingSet> sets) {
+    Json list = Json::array();
+    const BuildingSet d;
+    for (const BuildingSet& b : sets) {
+        Json one{{"name", b.name}, {"width", b.width}, {"height", b.height}, {"thickness", b.thickness}};
+        if (b.breakable != d.breakable) one["breakable"] = b.breakable;
+        Json pieces = Json::array();
+        for (const BuildingPiece& p : b.pieces) {
+            Json piece{{"role", to_string(p.role)}};
+            if (!p.mesh.empty()) piece["mesh"] = p.mesh;
+            if (!p.kit.empty()) piece["kit"] = p.kit;
+            if (p.weight != 1.0f) piece["weight"] = p.weight;
+            pieces.push_back(std::move(piece));
+        }
+        one["pieces"] = std::move(pieces);
+        list.push_back(std::move(one));
+    }
+    return list;
+}
+
 Json weather_zones_json(std::span<const WeatherZone> zones) {
     Json list = Json::array();
     for (const WeatherZone& z : zones) {
@@ -1573,6 +1604,7 @@ Json weather_zones_json(std::span<const WeatherZone> zones) {
                    {"fog_density", w.fog_density},
                    {"fog_height", w.fog_height},
                    {"haze", w.haze},
+                   {"dust", w.dust},
                    {"precipitation", w.precipitation},
                    {"temperature", w.temperature},
                    {"wetness", w.wetness},
@@ -1591,6 +1623,25 @@ Json player_start_json(const PlayerStart& s) {
 
 Json fall_limit_json(const FallLimit& f) {
     return {{"height", f.height}, {"fade", f.fade_seconds}};
+}
+
+Json destruction_json(const Destruction& d) {
+    // (Every field not at its default.)
+    const Destruction plain;
+    Json out = Json::object();
+    const auto put = [&out](const char* key, const auto& value, const auto& usual) {
+        if (!(value == usual)) out[key] = value;
+    };
+    put("dust", d.dust, plain.dust);
+    put("chips", d.chips, plain.chips);
+    put("sound", d.sound, plain.sound);
+    put("shake", d.shake, plain.shake);
+    put("smoke", d.smoke, plain.smoke);
+    put("fire", d.fire, plain.fire);
+    put("fire_spread", d.fire_spread, plain.fire_spread);
+    put("marks", d.marks, plain.marks);
+    put("most_marks", d.most_marks, plain.most_marks);
+    return out;
 }
 
 Json camera_rigs_json(const std::vector<CameraRig>& rigs) {
@@ -1717,6 +1768,16 @@ Json ui_fonts_json(const std::vector<UiFont>& list) {
     Json out = Json::array();
     for (const UiFont& f : list) out.push_back({{"name", f.name}, {"path", f.path}});
     return out;
+}
+
+Json character_json(const EntityCharacter& c) {
+    Json j = Json::object();
+    for (const ShapeWeight& s : c.shapes) j["shapes"][s.name] = s.weight;
+    if (c.jiggle) j["jiggle"] = *c.jiggle;
+    if (c.jiggle_hz) j["jiggle_hz"] = *c.jiggle_hz;
+    if (c.jiggle_damping) j["jiggle_damping"] = *c.jiggle_damping;
+    if (c.jiggle_amount) j["jiggle_amount"] = *c.jiggle_amount;
+    return j;
 }
 
 Json character_animations_json(const std::vector<CharacterAnimations>& list) {
@@ -2422,6 +2483,7 @@ Json entity_json(const Entity& e) {
         entity["animation"] = {{"clip", e.animation.clip}, {"speed", e.animation.speed}, {"loop", e.animation.loop}};
         if (!e.animation.matched.empty()) entity["animation"]["matched"] = e.animation.matched;
     }
+    if (!(e.character == EntityCharacter{})) entity["character"] = character_json(e.character);
     if (!e.prefab.name.empty()) {
         const Transform& o = e.prefab.origin;
         const Quat& q = o.rotation;
@@ -2782,6 +2844,7 @@ std::string save_scene(const Scene& scene) {
         out["player_start"] = player_start_json(*scene.player_start);
     }
     if (scene.fall_limit) out["fall_limit"] = fall_limit_json(*scene.fall_limit);
+    if (!(scene.destruction == Destruction{})) out["destruction"] = destruction_json(scene.destruction);
     if (!scene.languages.empty()) out["languages"] = languages_json(scene.languages);
     if (!scene.ui_fonts.empty()) out["ui_fonts"] = ui_fonts_json(scene.ui_fonts);
     if (!scene.camera_rigs.empty()) out["camera_rigs"] = camera_rigs_json(scene.camera_rigs);
@@ -2810,6 +2873,7 @@ std::string save_scene(const Scene& scene) {
     if (!scene.sound_emitters.empty()) out["sound_emitters"] = sound_emitters_json(scene.sound_emitters);
     if (!scene.reverb_zones.empty()) out["reverb_zones"] = reverb_zones_json(scene.reverb_zones);
     if (!scene.look_zones.empty()) out["look_zones"] = look_zones_json(scene.look_zones);
+    if (!scene.building_sets.empty()) out["building_sets"] = building_sets_json(scene.building_sets);
     if (!scene.weather_zones.empty()) out["weather_zones"] = weather_zones_json(scene.weather_zones);
     if (scene.weather_everywhere) out["weather_everywhere"] = true;
     if (const Terrain& t = scene.terrain;
@@ -3099,6 +3163,32 @@ void read_fall_limit(const Json& json, std::optional<FallLimit>& out, std::strin
     r.number("fade", f.fade_seconds, 0, 10);
     r.finish();
     if (r.ok()) out = f;
+}
+
+void read_destruction(Reader& root, Destruction& out, std::string& error) {
+    const Json* json = root.get("destruction", false);
+    if (json == nullptr || !root.ok()) return;
+    Reader r(*json, "destruction", error);
+    Destruction d;
+    const auto flag = [&r](const char* key, bool& to) {
+        const Json* v = r.get(key, false);
+        if (v == nullptr) return;
+        if (v->is_boolean()) to = v->get<bool>();
+        else r.fail(key, "must be true or false");
+    };
+    r.number("dust", d.dust, 0, k_max_destruction_times);
+    r.number("chips", d.chips, 0, k_max_destruction_times);
+    r.number("sound", d.sound, 0, k_max_destruction_times);
+    r.number("shake", d.shake, 0, k_max_destruction_times);
+    r.number("smoke", d.smoke, 0, k_max_destruction_times);
+    flag("fire", d.fire);
+    r.number("fire_spread", d.fire_spread, 0, k_max_fire_spread);
+    flag("marks", d.marks);
+    i32 most = static_cast<i32>(d.most_marks);
+    r.integer("most_marks", most, 0, static_cast<i32>(k_max_damage_marks));
+    d.most_marks = static_cast<u32>(most);
+    r.finish();
+    if (r.ok()) out = d;
 }
 
 void read_languages(Reader& root, std::vector<Language>& out, std::string& error) {
@@ -3943,6 +4033,41 @@ void read_look_zones(Reader& root, std::vector<LookZone>& out, std::string& erro
     });
 }
 
+void read_building_sets(Reader& root, std::vector<BuildingSet>& out, std::string& error) {
+    read_named_list(root, "building_sets", k_max_building_sets, out, error, [&](Reader& r, const std::string& path, BuildingSet& b) {
+        r.string("name", b.name, true, k_max_name_bytes);
+        r.number("width", b.width, 0.1, 100);
+        r.number("height", b.height, 0.1, 100);
+        r.number("thickness", b.thickness, 0, 10);
+        r.boolean("breakable", b.breakable);
+        const Json* pieces = r.get("pieces", false);
+        if (pieces != nullptr && r.ok()) {
+            if (!pieces->is_array() || pieces->size() > k_max_building_pieces) {
+                r.fail("pieces", "must be an array of at most " + std::to_string(k_max_building_pieces));
+            } else {
+                for (usize i = 0; i < pieces->size() && error.empty(); ++i) {
+                    Reader p((*pieces)[i], path + ".pieces[" + std::to_string(i) + "]", error);
+                    BuildingPiece piece;
+                    std::string role;
+                    p.string("role", role, true, 32);
+                    if (p.ok()) {
+                        if (const std::optional<BuildingRole> known = building_role_from_string(role)) piece.role = *known;
+                        else p.fail("role", "is not a building role");
+                    }
+                    p.string("mesh", piece.mesh, false, k_max_mesh_path_bytes);
+                    p.string("kit", piece.kit, false, k_max_name_bytes);
+                    p.number("weight", piece.weight, 0, 100);
+                    p.finish();
+                    b.pieces.push_back(std::move(piece));
+                }
+            }
+        }
+        if (r.ok()) {
+            if (const std::string bad = building_set_problem(b); !bad.empty()) r.fail("", bad);
+        }
+    });
+}
+
 void read_weather_zones(Reader& root, std::vector<WeatherZone>& out, std::string& error) {
     read_named_list(root, "weather_zones", k_max_weather_zones, out, error, [&](Reader& r, const std::string& path, WeatherZone& z) {
         r.string("name", z.name, true, k_max_name_bytes);
@@ -3964,6 +4089,7 @@ void read_weather_zones(Reader& root, std::vector<WeatherZone>& out, std::string
             wr.number("fog_density", w.fog_density, 0, 1);
             wr.number("fog_height", w.fog_height, 1, 10000);
             wr.number("haze", w.haze, 0, 10);
+            wr.number("dust", w.dust, 0, 1);
             wr.number("precipitation", w.precipitation, 0, 1);
             wr.number("temperature", w.temperature, -50, 50);
             wr.number("wetness", w.wetness, 0, 1);
@@ -4002,6 +4128,7 @@ void read_weather(const Json& json, std::optional<Weather>& out, std::string& er
     r.number("fog_density", w.fog_density, 0, 1);
     r.number("fog_height", w.fog_height, 1, 10000);
     r.number("haze", w.haze, 0, 10);
+    r.number("dust", w.dust, 0, 1);
     r.number("precipitation", w.precipitation, 0, 1);
     r.number("temperature", w.temperature, -50, 50);
     r.number("storms", w.storms, 0, 1);
@@ -4011,6 +4138,7 @@ void read_weather(const Json& json, std::optional<Weather>& out, std::string& er
     r.number("ice", w.ice, 0, 1);
     r.number("sea_ice", w.sea_ice, 0, 1);
     r.number("extreme_cold", w.extreme_cold, 0, 1);
+    r.vec3("dust_color", w.dust_color, 0, 1);
     r.number("ground_level", w.ground_level, -10000, 10000);
     r.finish();
     if (error.empty()) out = w;
@@ -4071,6 +4199,8 @@ void read_grime(Reader& r, const std::string& path, Grime& out, std::string& err
         optional("copy_tone", out.copy_tone, 0, 1);
         optional("noise", out.noise, 0, 1);
         optional("noise_size", out.noise_size, k_grime_noise_size_min, k_grime_noise_size_max);
+        optional("ground", out.ground, 0, 1);
+        optional("ground_height", out.ground_height, k_grime_ground_height_min, k_grime_ground_height_max);
         gr.finish();
     }
 }
@@ -4419,6 +4549,43 @@ void read_hair(Reader& r, const std::string& path, Hair& h, std::string& error) 
 }
 
 // The clips a character is motion matched among (key "matched").
+void read_character(Reader& r, const std::string& path, EntityCharacter& out, std::string& error) {
+    const Json* c = r.get("character", false);
+    if (c == nullptr || !r.ok()) return;
+    Reader cr(*c, path + ".character", error);
+    if (const Json* shapes = cr.get("shapes", false); shapes != nullptr && cr.ok()) {
+        if (!shapes->is_object() || shapes->size() > k_max_entity_shapes) {
+            cr.fail("shapes", "must be an object of at most " + std::to_string(k_max_entity_shapes) + " weights by name");
+            return;
+        }
+        for (const auto& [name, weight] : shapes->items()) { // (each once, in the file's order)
+            if (name.empty() || name.size() > k_max_name_bytes || !weight.is_number() ||
+                !(std::fabs(weight.get<double>()) <= static_cast<double>(k_max_shape_weight))) {
+                cr.fail("shapes", "must hold weights within +-" + std::to_string(static_cast<int>(k_max_shape_weight)) +
+                                      " by names of 1 to " + std::to_string(k_max_name_bytes) + " bytes");
+                return;
+            }
+            out.shapes.push_back({name, weight.get<float>()});
+        }
+        std::sort(out.shapes.begin(), out.shapes.end(), [](const ShapeWeight& a, const ShapeWeight& b) { return a.name < b.name; });
+    }
+    const auto own = [&cr](const char* key, std::optional<float>& to, float lo, float hi) {
+        if (cr.get(key, false) == nullptr) return;
+        float v = lo;
+        cr.number(key, v, lo, hi);
+        to = v;
+    };
+    if (cr.get("jiggle", false) != nullptr) {
+        bool on = true;
+        cr.boolean("jiggle", on);
+        out.jiggle = on;
+    }
+    own("jiggle_hz", out.jiggle_hz, 0.5f, 8.0f);
+    own("jiggle_damping", out.jiggle_damping, 0.05f, 1.0f);
+    own("jiggle_amount", out.jiggle_amount, 0.0f, 3.0f);
+    cr.finish();
+}
+
 void read_matched(Reader& r, std::vector<std::string>& out) {
     const Json* matched = r.get("matched", false);
     if (matched == nullptr || !r.ok()) return;
@@ -4562,6 +4729,7 @@ void read_entity(const Json& json, const std::string& path, Entity& e, std::stri
         read_matched(ar, e.animation.matched);
         ar.finish();
     }
+    read_character(r, path, e.character, error);
     read_parts(r, path, e.parts, error);
     read_lamp(r, path, e.lamp, error);
     read_mirror(r, path, e.mirror, error);
@@ -6478,6 +6646,7 @@ std::optional<LoadError> load_scene(std::string_view text, Scene& out) {
     if (const Json* fall = root.get("fall_limit", false); fall != nullptr && root.ok()) {
         read_fall_limit(*fall, scene.fall_limit, error);
     }
+    read_destruction(root, scene.destruction, error);
     read_key_binds(root, scene.key_binds, error);
     read_languages(root, scene.languages, error);
     read_ui_fonts(root, scene.ui_fonts, error);
@@ -6503,6 +6672,7 @@ std::optional<LoadError> load_scene(std::string_view text, Scene& out) {
     read_sound_emitters(root, scene.sound_emitters, error);
     read_reverb_zones(root, scene.reverb_zones, error);
     read_look_zones(root, scene.look_zones, error);
+    read_building_sets(root, scene.building_sets, error);
     read_weather_zones(root, scene.weather_zones, error);
     root.boolean("weather_everywhere", scene.weather_everywhere);
     if (const Json* terrain = root.get("terrain", false); terrain != nullptr && root.ok()) {
@@ -6641,6 +6811,7 @@ std::string save_world_index(const WorldIndex& world) {
         out["player_start"] = player_start_json(*world.player_start);
     }
     if (world.fall_limit) out["fall_limit"] = fall_limit_json(*world.fall_limit);
+    if (!(world.destruction == Destruction{})) out["destruction"] = destruction_json(world.destruction);
     if (!world.languages.empty()) out["languages"] = languages_json(world.languages);
     if (!world.ui_fonts.empty()) out["ui_fonts"] = ui_fonts_json(world.ui_fonts);
     if (!world.camera_rigs.empty()) out["camera_rigs"] = camera_rigs_json(world.camera_rigs);
@@ -6669,6 +6840,7 @@ std::string save_world_index(const WorldIndex& world) {
     if (!world.sound_emitters.empty()) out["sound_emitters"] = sound_emitters_json(world.sound_emitters);
     if (!world.reverb_zones.empty()) out["reverb_zones"] = reverb_zones_json(world.reverb_zones);
     if (!world.look_zones.empty()) out["look_zones"] = look_zones_json(world.look_zones);
+    if (!world.building_sets.empty()) out["building_sets"] = building_sets_json(world.building_sets);
     if (!world.weather_zones.empty()) out["weather_zones"] = weather_zones_json(world.weather_zones);
     if (world.weather_everywhere) out["weather_everywhere"] = true;
     std::vector<std::string> meshes = world.meshes;
@@ -6741,6 +6913,7 @@ std::optional<LoadError> load_world_index(std::string_view text, WorldIndex& out
     if (const Json* fall = root.get("fall_limit", false); fall != nullptr && root.ok()) {
         read_fall_limit(*fall, world.fall_limit, error);
     }
+    read_destruction(root, world.destruction, error);
     read_key_binds(root, world.key_binds, error);
     read_languages(root, world.languages, error);
     read_ui_fonts(root, world.ui_fonts, error);
@@ -6764,6 +6937,7 @@ std::optional<LoadError> load_world_index(std::string_view text, WorldIndex& out
     read_sound_emitters(root, world.sound_emitters, error);
     read_reverb_zones(root, world.reverb_zones, error);
     read_look_zones(root, world.look_zones, error);
+    read_building_sets(root, world.building_sets, error);
     read_weather_zones(root, world.weather_zones, error);
     root.boolean("weather_everywhere", world.weather_everywhere);
     if (const Json* meshes = root.get("meshes", false); meshes != nullptr && root.ok()) {
