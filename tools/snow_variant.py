@@ -22,3 +22,5 @@ for v in sys.argv[1].split("+"):
     elif v == "oldsnow":
         sub("sky_common.slang", "snow = snow_lies(at, lying.y, tilt, moves ? 4.0 : pixel) * facing;",
             "snow = saturate(lying.y * 1.4 - lumps * 0.4) * facing;")
+    elif v == "tangent":
+        sub("resolve.slang", "if (h.textures.y != k_no_texture || skin) {", "if (h.textures.y != k_no_texture || skin || inst.laid) {")
