@@ -1340,6 +1340,7 @@ bool WalkerState::lets_by(const Walker& w) { return w.phase == Phase::arrived; }
 // Whether another stands on `at` (so that `w` there would stand in it).
 bool WalkerState::stood_on(world::EntityId id, const Walker& w, const DVec3& at, bool* lets) const {
     const world::CellCoord c = square_of(at);
+    bool taken = false;
     for (i32 dz = -1; dz <= 1; ++dz) {
         for (i32 dx = -1; dx <= 1; ++dx) {
             const auto in = m_grid.find({c.x + dx, c.z + dz});
@@ -1349,8 +1350,10 @@ bool WalkerState::stood_on(world::EntityId id, const Walker& w, const DVec3& at,
                 const Walker& o = m_walkers.at(other);
                 if (std::fabs(at.y - o.feet.y) > static_cast<double>(w.height * w.size)) continue;
                 if (std::hypot(at.x - o.feet.x, at.z - o.feet.z) < static_cast<double>(w.radius() + o.radius())) {
-                    if (lets != nullptr) *lets = lets_by(o);
-                    return true;
+                    // (Whoever is found first: with `lets` all of them are looked at.)
+                    taken = true;
+                    if (lets == nullptr) return true;
+                    *lets = *lets || lets_by(o);
                 }
             }
         }
@@ -1361,11 +1364,12 @@ bool WalkerState::stood_on(world::EntityId id, const Walker& w, const DVec3& at,
         // (Not one on another floor: under its feet, or over its head.)
         if (at.y + static_cast<double>(w.height * w.size) < o.feet.y || at.y > o.feet.y + static_cast<double>(o.height * o.size)) continue;
         if (std::hypot(at.x - o.feet.x, at.z - o.feet.z) < static_cast<double>(w.radius() + o.radius())) {
-            if (lets != nullptr) *lets = lets_by(o);
-            return true;
+            taken = true;
+            if (lets == nullptr) return true;
+            *lets = *lets || lets_by(o);
         }
     }
-    return false;
+    return taken;
 }
 
 // Whether there is room to slip to: a place on its way, within a few steps, where nobody stands, nothing
