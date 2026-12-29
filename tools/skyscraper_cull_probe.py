@@ -666,7 +666,10 @@ def main() -> int:
                                "arctic", "fog")]
                 conditions += [("morning", 7.0, {"preset": "clear"}), ("evening", 18.5, {"preset": "clear"}),
                                ("night", 23.0, {"preset": "clear"}), ("storm_night", 23.0, {"preset": "storm"})]
+                only = [c for c in os.environ.get("E_ONLY", "").split(",") if c]
                 for name, hours, weather in conditions:
+                    if only and name not in only:
+                        continue
                     try:
                         tool("set_weather", {**weather, "weather_seconds": 1000})
                     except Exception as e:  # noqa: BLE001
