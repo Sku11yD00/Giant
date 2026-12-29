@@ -285,3 +285,21 @@ GIANT_TEST("mirrors: made breakable, one shows its image till it breaks, and its
         GIANT_CHECK(!MeshLibrary::box_size(bad) && f.meshes->load(bad).mesh == nullptr);
     }
 }
+
+GIANT_TEST("glass: a broken piece's cut faces are a pale green, ground edge; its faces and other things stay as they are") {
+    world::Material pane;
+    pane.glass = true;
+    pane.base_color = {1.0f, 1.0f, 1.0f};
+    pane.roughness = 0.05f;
+    pane.refraction = 0.05f;
+    world::Material edge;
+    GIANT_CHECK(glass_cut_edge(pane, "Inside Glass_Clear", edge) && edge.glass && edge.roughness == 0.45f && edge.refraction == 0.0f);
+    GIANT_CHECK(edge.base_color.y > edge.base_color.z && edge.base_color.z > edge.base_color.x && edge.base_color.x == 0.5f);
+    // Frosted already: no smoother. Its faces, and a wall's cut faces: untouched.
+    pane.roughness = 0.8f;
+    GIANT_CHECK(glass_cut_edge(pane, "Inside", edge) && edge.roughness == 0.8f);
+    world::Material kept = edge;
+    GIANT_CHECK(!glass_cut_edge(pane, "Glass_Clear", edge) && edge.roughness == kept.roughness);
+    pane.glass = false;
+    GIANT_CHECK(!glass_cut_edge(pane, "Inside M_RedBrick_01", edge));
+}
