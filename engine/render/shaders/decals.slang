@@ -21,6 +21,7 @@ static const uint k_decal_image = 6;
 static const uint k_decal_dent = 7;
 static const uint k_decal_web = 8;
 static const uint k_decal_fracture = 9;
+static const uint k_decal_press = 0x100u; // src/decals.h k_decal_press_bit
 static const uint k_decal_no_map = 0xFFFFFFFFu; // rhi::k_no_descriptor
 static const uint k_decal_tile = 16;
 
@@ -36,7 +37,7 @@ Decal load_decal(ByteAddressBuffer b, uint at) {
     d.seed = tail.w;
     [unroll] for (uint m = 0; m < 4; ++m) { d.maps[m] = k_decal_no_map; }
     d.height_surface = 0.5;
-    if ((tail.z & 0xffffu) == k_decal_image) {
+    if ((tail.z & 0xffu) == k_decal_image) {
         const uint4 maps = b.Load4(at + 96);
         d.maps[0] = maps.x;
         d.maps[1] = maps.y;
@@ -70,6 +71,16 @@ float image_profile(uint height, float surface, float2 q, float walls, float mip
     }
     const float h = read_texture_nonuniform(height).SampleLevel(get_sampler(k_sampler_linear_wrap), q * 0.5 + 0.5, mip).r;
     return saturate((surface - h) / surface) * saturate(edge / walls);
+}
+
+// A print's height map's level: by the pixel's footprint across the view alone (seen low, a
+// pixel runs long along it, and the even blend of that length smeared the sole over its box: a
+// dark slab far off), and never so coarse that its sole's outline is gone (8 texels across).
+float press_mip(uint height, float2 dy) {
+    uint w, h;
+    read_texture_nonuniform(height).GetDimensions(w, h);
+    const float finest = max(log2(max(length(dy) * float(max(w, h)), 1e-12)), 0.0);
+    return min(finest, max(log2(float(min(w, h))) - 3.0, 0.0));
 }
 
 uint hash_uint(uint x) {
@@ -285,14 +296,19 @@ float3 sunk_normal(Decal d, float3 n, float hole, float2 grad) {
 // Blends every decal over `pixel` into the surface's material; `wet`
 // (0 to 1) takes the most of the wet decals there. A hole decal (Decal::depth) also bends
 // `n` to its walls and floor where it is seen, and `sun_open` (0 to 1) is how much of the sun
-// (its direction `sun`) its own walls let in there.
+// (its direction `sun`) its own walls let in there. A print (press) takes only the terrain
+// (`ground`: not a road, a rock or a shoe standing in it), the deepest of those over the pixel
+// tinting it once (prints walked over each other do not darken it again and again).
 void apply_decals(uint buffer, uint decal_offset, uint tile_offset, uint entry_offset, uint columns,
                   uint rows, uint2 pixel, float3 world, float3 from_eye, inout float3 n, float pixel_size, inout float3 base,
-                  inout float roughness, inout float metallic, inout float3 emissive, float3 sun, out float wet,
+                  inout float roughness, inout float metallic, inout float3 emissive, float3 sun, bool ground, out float wet,
                   out float sun_open, out float covered) {
     covered = 0.0; // the share of the surface under what is stamped on it
     wet = 0.0;
     sun_open = 1.0;
+    float pressed_most = 0.0;            // the deepest print's share over the pixel
+    float3 press_tint = float3(1.0, 1.0, 1.0);
+    float press_rough = 1.0;
     if (columns == 0) {
         return;
     }
@@ -309,8 +325,12 @@ void apply_decals(uint buffer, uint decal_offset, uint tile_offset, uint entry_o
         if (any(abs(p) > 0.5)) {
             continue;
         }
-        const uint shape = d.shape & 0xffffu;
-        const float hole = float(d.shape >> 16) * 0.01; // metres deep (0: flat)
+        const uint shape = d.shape & 0xffu;
+        const bool press = (d.shape & k_decal_press) != 0u; // (a print: the surface keeps its look)
+        const float hole = float(d.shape >> 16) * (press ? 0.001 : 0.01); // metres deep (0: flat)
+        if (press && !ground) {
+            continue;
+        }
         if (shape == 5) {
             // Wet: all of the box, its top edge (the waterline) soft; how
             // wet is handed on (weather_surface wets the surface with it,
@@ -343,6 +363,10 @@ void apply_decals(uint buffer, uint decal_offset, uint tile_offset, uint entry_o
             if (fade <= 0.0) {
                 continue;
             }
+            // (A print outside its stamp: the ground there is at its surface, so nothing of it shows.)
+            if (press && max(abs(at.x), abs(at.y)) >= 1.0) {
+                continue;
+            }
             if (hole > 0.0 && d.maps[3] != k_decal_no_map && sink > 0.0) {
                 // Sunk by its height map: where the view ray first meets the map's surface
                 // (as a hole's march, the profile read from the picture).
@@ -352,10 +376,11 @@ void apply_decals(uint buffer, uint decal_offset, uint tile_offset, uint entry_o
                 const float leave = (-bq + sqrt(max(bq * bq - run2 * (dot(at, at) - 2.0), 0.0))) / run2;
                 const float reach = min(hole / max(sink, 1e-4), leave);
                 const float across = reach * run / aa;
-                const float mip = height_mip(d.maps[3], dx, dy);
+                const float mip = press ? press_mip(d.maps[3], dy) : height_mip(d.maps[3], dx, dy);
                 if (across > 1.0) {
                     // Even steps until it is under the surface (or out of the stamp), then three halvings.
-                    const uint steps = uint(clamp(ceil(across), 2.0, 8.0));
+                    // (A print's walls, seen low: more steps, or they show in bands.)
+                    const uint steps = uint(clamp(ceil(across), 2.0, press ? 16.0 : 8.0));
                     float lo = 0.0;
                     float hi = reach;
                     uint halvings = 0;
@@ -373,14 +398,31 @@ void apply_decals(uint buffer, uint decal_offset, uint tile_offset, uint entry_o
                 }
                 deep = image_profile(d.maps[3], d.height_surface, at, walls, mip);
                 if (deep > 0.0) {
-                    open = hole_sun(true, d, shape, 0.0, walls, hole, at, deep, sun, up, aa, mip);
+                    // (A print's walls are too low to shade its floor from the sun: not looked up.)
+                    open = press ? 1.0 : hole_sun(true, d, shape, 0.0, walls, hole, at, deep, sun, up, aa, mip);
                     if (d.maps[1] == k_decal_no_map) {
                         // No normal map of its own: its walls are lit by the height map's slope.
-                        const float e = max(aa, 0.015);
-                        [loop] for (uint c = 0; c < 2; ++c) {
-                            const float2 off = c == 0 ? float2(e, 0.0) : float2(0.0, e);
-                            const float to = image_profile(d.maps[3], d.height_surface, at + off, walls, mip);
-                            sunk += c == 0 ? float2((to - deep) / e, 0.0) : float2(0.0, (to - deep) / e);
+                        if (press) {
+                            // A print's: either side over a texel each way (a texel is a centimetre of
+                            // sole: its slope from one sample on, a step from texel to texel, lit its
+                            // walls in squares seen close).
+                            uint w, h;
+                            read_texture_nonuniform(d.maps[3]).GetDimensions(w, h);
+                            const float2 e = max(float2(aa, aa), 2.0 / float2(max(w, 1u), max(h, 1u)));
+                            [loop] for (uint c = 0; c < 2; ++c) {
+                                const float2 off = c == 0 ? float2(e.x, 0.0) : float2(0.0, e.y);
+                                const float slope = (image_profile(d.maps[3], d.height_surface, at + off, walls, mip) -
+                                                     image_profile(d.maps[3], d.height_surface, at - off, walls, mip)) /
+                                                    (2.0 * (c == 0 ? e.x : e.y));
+                                sunk += c == 0 ? float2(slope, 0.0) : float2(0.0, slope);
+                            }
+                        } else {
+                            const float e = max(aa, 0.015);
+                            [loop] for (uint c = 0; c < 2; ++c) {
+                                const float2 off = c == 0 ? float2(e, 0.0) : float2(0.0, e);
+                                const float to = image_profile(d.maps[3], d.height_surface, at + off, walls, mip);
+                                sunk += c == 0 ? float2((to - deep) / e, 0.0) : float2(0.0, (to - deep) / e);
+                            }
                         }
                     }
                 }
@@ -413,6 +455,18 @@ void apply_decals(uint buffer, uint decal_offset, uint tile_offset, uint entry_o
                 n = safe_normalize(lerp(n, bent, a), n);
             } else if (any(sunk != float2(0.0, 0.0))) {
                 n = safe_normalize(lerp(n, sunk_normal(d, n, hole, sunk), a), n);
+            }
+            if (press) {
+                // A print: the surface's own look, tinted and shaded where it is pressed (its
+                // flat margin untouched), its roughness scaled: the deepest print's, after the loop.
+                const float pressed = a * smoothstep(0.0, 0.15, deep);
+                sun_open = min(sun_open, lerp(1.0, open, pressed));
+                if (pressed * (0.5 + deep) > pressed_most) {
+                    pressed_most = pressed * (0.5 + deep);
+                    press_tint = lerp(float3(1.0, 1.0, 1.0), d.color_opacity.rgb * lerp(1.0, 0.85, deep), pressed);
+                    press_rough = lerp(1.0, d.emissive_roughness.a, pressed);
+                }
+                continue;
             }
             sun_open = lerp(sun_open, open, a);
             const float shade = lerp(1.0, 0.5, deep); // (a hole's floor sees less sky)
@@ -504,4 +558,6 @@ void apply_decals(uint buffer, uint decal_offset, uint tile_offset, uint entry_o
         covered = lerp(covered, 1.0, a);
         emissive = lerp(emissive, d.emissive_roughness.rgb, a);
     }
+    base *= press_tint;
+    roughness *= press_rough;
 }
