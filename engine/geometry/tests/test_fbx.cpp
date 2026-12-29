@@ -346,7 +346,28 @@ GIANT_TEST("fbx: an opacity map of its own is handed on beside the colour map; a
     text = fbx_with(text, "\t\tTextureName: \"Texture::Colour\"\n",
                     "\t\tTextureName: \"Texture::Colour\"\n\t\tProperties70:  {\n\t\t\tP: \"UVSet\", \"KString\", \"\", \"\", \"map2\"\n\t\t}\n");
     r = import_fbx_memory(bytes_of(text));
-    GIANT_CHECK(r.ok() && warned(r, "second set of texture coordinates"));
+    // The colour map laid on it: the part's uvs are that set's (all 0 here; v runs down). The
+    // normal map is still on the first: said.
+    GIANT_CHECK(r.ok() && r.skinned.has_value() && warned(r, "another set of texture coordinates"));
+    if (!r.ok() || !r.skinned) return;
+    const u32 on_second = vertex_at(r.skinned->mesh.mesh, {2, 0.5f, 0});
+    GIANT_CHECK(on_second != ~0u && std::fabs(r.skinned->mesh.mesh.vertices[on_second].uv.u) < 1e-5f &&
+                std::fabs(r.skinned->mesh.mesh.vertices[on_second].uv.v - 1.0f) < 1e-5f);
+
+    // The colour map's texture moved and scaled (Maya's frame offset and repeat): worked into the uvs. The normal map is not tiled so: said.
+    text = fbx_with(skinned_strip_fbx(), "\t\tTextureName: \"Texture::Colour\"\n",
+                    "\t\tTextureName: \"Texture::Colour\"\n\t\tProperties70:  {\n\t\t\tP: \"Scaling\", \"Vector\", \"\", \"A\",4,2,1\n"
+                    "\t\t\tP: \"Translation\", \"Vector\", \"\", \"A\",0.5,0,0\n\t\t}\n");
+    r = import_fbx_memory(bytes_of(text));
+    GIANT_CHECK(r.ok() && r.skinned.has_value() && warned(r, "tiled"));
+    // (Before the tiling, with every map on the first set, nothing was said: the plain file above.)
+    if (!r.ok() || !r.skinned) return;
+    const u32 tiled = vertex_at(r.skinned->mesh.mesh, {2, 0.5f, 0});
+    GIANT_CHECK(tiled != ~0u);
+    if (tiled == ~0u) return;
+    // (The corner's uv is (1, 1) in the file, v up: (1 - 0.5) * 4 along u, 1 * 2 along v.)
+    GIANT_CHECK(std::fabs(r.skinned->mesh.mesh.vertices[tiled].uv.u - 2.0f) < 1e-5f &&
+                std::fabs(r.skinned->mesh.mesh.vertices[tiled].uv.v - (1.0f - 2.0f)) < 1e-5f);
 }
 
 GIANT_TEST("fbx: an image kept inside the file is its map, read back from the file; its glow is kept") {

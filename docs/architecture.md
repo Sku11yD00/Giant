@@ -320,7 +320,7 @@ an offline cooker can use it without a device.
   perpendicular; the uv stays put.
 - **Cooked textures (photoreal part 3a-3a, `engine/texture`).** Material
   textures are cooked offline: `decode_image` reads PNG, JPEG, TGA or BMP
-  (stb_image), `make_mips` filters a full chain the way each kind's data
+  (stb_image) or WebP (libwebp), `make_mips` filters a full chain the way each kind's data
   means, and `cook` block compresses it (rgbcx, bc7enc), spread over the
   job system when given one. Colour is filtered in linear light and
   weighted by alpha, so cut-out edges keep their colour; BC7 sRGB, or BC1
@@ -894,8 +894,11 @@ an offline cooker can use it without a device.
   portable. A metallic-roughness map that is left out makes the material
   a non-metal (glTF's metallic factor defaults to 1). An entity or scatter
   item given the mesh takes it under the look fields given (also when its
-  mesh changes). Not read yet: other uv sets (dropped with a warning),
-  texture transforms, alpha, emissive maps, WebP/KTX2 images.
+  mesh changes). A part's uvs are the set its material's colour map is laid on,
+  with that map's tiling (KHR_texture_transform; an FBX texture's scaling, turn
+  and offset) worked in: a map on another set is left out with a warning, one
+  tiled another way drawn with the colour map's tiling. WebP images are read
+  (EXT_texture_webp). Not read yet: KTX2 images.
 - **Streaming (N1 part 4, `src/streaming.h`).** Cluster metadata (clusters,
   groups, LOD tree) stays on the GPU for every mesh, but the geometry
   (vertices, triangles) lives group by group in one fixed GPU pool

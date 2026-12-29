@@ -65,8 +65,8 @@ struct Image {
     std::vector<u8> rgba; // width * height * 4 bytes
 };
 
-// Decodes a PNG, JPEG, TGA, BMP (any channel count, 8 or 16 bits) or DDS
-// file (as decode_dds) into RGBA8. Images over 16384 texels a side are
+// Decodes a PNG, JPEG, TGA, BMP (any channel count, 8 or 16 bits), WebP (its
+// picture; an animation is refused) or DDS file (as decode_dds) into RGBA8. Images over 16384 texels a side are
 // refused. False with a reason in `error` if the file cannot be read.
 bool decode_image(std::span<const u8> file, Image& out, std::string& error);
 

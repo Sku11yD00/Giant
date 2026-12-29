@@ -6,6 +6,7 @@
 #include <bc7enc.h>
 #include <rgbcx.h>
 #include <stb_image.h>
+#include <webp/decode.h>
 #define ZSTD_STATIC_LINKING_ONLY // (ZSTD_getFrameHeader: zstd is linked in, never a shared library)
 #include <zstd.h>
 
@@ -132,6 +133,37 @@ u64 get64(const u8* p) {
 
 constexpr u8 k_magic[4] = {'G', 'T', 'E', 'X'};
 
+// A WebP file (glTF's EXT_texture_webp) by its first bytes.
+bool is_webp_image(std::span<const u8> file) {
+    return file.size() >= 12 && std::memcmp(file.data(), "RIFF", 4) == 0 && std::memcmp(file.data() + 8, "WEBP", 4) == 0;
+}
+
+// Its first picture (an animation's first frame is not read: refused), as RGBA8.
+bool decode_webp(std::span<const u8> file, Image& out, std::string& error) {
+    WebPBitstreamFeatures features;
+    if (WebPGetFeatures(file.data(), file.size(), &features) != VP8_STATUS_OK) {
+        error = "the WebP image could not be read";
+        return false;
+    }
+    if (features.has_animation != 0) {
+        error = "an animated WebP is not an image a material takes";
+        return false;
+    }
+    if (features.width <= 0 || features.height <= 0 || features.width > 16384 || features.height > 16384) {
+        error = "an image is 1 to 16384 texels a side";
+        return false;
+    }
+    out.width = static_cast<u32>(features.width);
+    out.height = static_cast<u32>(features.height);
+    out.rgba.resize(usize{out.width} * out.height * 4);
+    if (WebPDecodeRGBAInto(file.data(), file.size(), out.rgba.data(), out.rgba.size(), static_cast<int>(out.width * 4)) == nullptr) {
+        out = {};
+        error = "the WebP image could not be decoded";
+        return false;
+    }
+    return true;
+}
+
 } // namespace
 
 bool decode_image(std::span<const u8> file, Image& out, std::string& error) {
@@ -149,8 +181,9 @@ bool decode_image(std::span<const u8> file, Image& out, std::string& error) {
     int w = 0;
     int h = 0;
     int channels = 0;
+    if (is_webp_image(file)) return decode_webp(file, out, error);
     if (stbi_info_from_memory(file.data(), length, &w, &h, &channels) == 0) {
-        error = std::string("not a PNG, JPEG, TGA or BMP image this reads: ") + stbi_failure_reason();
+        error = std::string("not a PNG, JPEG, WebP, TGA or BMP image this reads: ") + stbi_failure_reason();
         return false;
     }
     if (w <= 0 || h <= 0 || w > 16384 || h > 16384) {
@@ -183,8 +216,21 @@ bool decode_grey16(std::span<const u8> file, Grey16& out, std::string& error) {
     int w = 0;
     int h = 0;
     int channels = 0;
+    if (is_webp_image(file)) {
+        // (WebP holds 8 bits a channel: its grey, spread over the 16.)
+        Image image;
+        if (!decode_webp(file, image, error)) return false;
+        out.width = image.width;
+        out.height = image.height;
+        out.levels.resize(usize{image.width} * image.height);
+        for (usize i = 0; i < out.levels.size(); ++i) {
+            const u8* p = &image.rgba[i * 4];
+            out.levels[i] = static_cast<u16>(((p[0] * 77u + p[1] * 150u + p[2] * 29u) >> 8) * 257u);
+        }
+        return true;
+    }
     if (stbi_info_from_memory(file.data(), length, &w, &h, &channels) == 0) {
-        error = std::string("not a PNG, JPEG, TGA or BMP image this reads: ") + stbi_failure_reason();
+        error = std::string("not a PNG, JPEG, WebP, TGA or BMP image this reads: ") + stbi_failure_reason();
         return false;
     }
     if (w <= 0 || h <= 0 || w > 16384 || h > 16384) {
