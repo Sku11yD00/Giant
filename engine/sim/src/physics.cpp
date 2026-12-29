@@ -2957,8 +2957,16 @@ struct PhysicsWorld::Impl {
         s.mFriction = std::max(d.friction, 0.0f);
         s.mRestitution = std::clamp(d.restitution, 0.0f, 1.0f);
         s.mAngularDamping = std::isfinite(d.angular_damping) ? std::clamp(d.angular_damping, 0.0f, 1.0f) : 0.05f;
-        s.mLinearVelocity = to_jolt(d.linear_velocity);
-        s.mAngularVelocity = to_jolt(d.angular_velocity);
+        // Never faster than a body may go (a piece knocked off a chunk already spinning as it falls takes
+        // the chunk's spin and the blow's: over the most, Jolt asserts, and steps it down anyway), and
+        // never a number that is none.
+        const auto within = [](const Vec3& v, float most) {
+            const float l = length(v);
+            if (!std::isfinite(l)) return Vec3{};
+            return l > most ? v * (0.999f * most / l) : v;
+        };
+        s.mLinearVelocity = to_jolt(within(d.linear_velocity, s.mMaxLinearVelocity));
+        s.mAngularVelocity = to_jolt(within(d.angular_velocity, s.mMaxAngularVelocity));
         s.mUserData = d.user;
         s.mUseManifoldReduction = !d.report_parts; // merged manifolds keep one part's id
         // What rolls must not catch on the seams between the ground's triangles (a ball hopped half its height on

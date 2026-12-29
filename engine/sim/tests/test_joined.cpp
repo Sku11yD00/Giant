@@ -718,6 +718,59 @@ GIANT_TEST("joined: a wall upstairs askew by a cupboard, or a cupboard under the
     GIANT_CHECK(t.down(a) >= 155);
 }
 
+GIANT_TEST("joined: storeys left hanging over a blown-out corner of a block of separate pieces come down, the rest stands") {
+    // An L of three rooms 8 m square, four storeys, walls round the outside only: the floors run
+    // through. (The weighing by itself lets the corner hang by them from the two wings.)
+    Town t;
+    const int storeys = 4;
+    std::vector<EntityId> all, corner_low, corner_far, wings;
+    for (int s = 0; s < storeys; ++s) {
+        const double y = 3.2 * s;
+        const auto wall = [&](double x, double z, bool along_z) { return t.place("wall", {x, y, z}, along_z ? 0.5f * k_pi : 0.0f); };
+        for (const double u : {-2.0, 2.0}) {
+            // The corner room about 0,0; a wing about 8,0 and one about 0,8.
+            const EntityId south = wall(u, -3.9, false), west = wall(-3.9, u, true);
+            if (s < 2) corner_low.insert(corner_low.end(), {south, west});
+            if (s >= 2 && u < 0.0) corner_far.insert(corner_far.end(), {south, west});
+            all.insert(all.end(), {south, west});
+            for (const EntityId id : {wall(8.0 + u, -3.9, false), wall(8.0 + u, 3.9, false), wall(11.9, u, true), wall(-3.9, 8.0 + u, true),
+                                      wall(3.9, 8.0 + u, true), wall(u, 11.9, false)}) {
+                wings.push_back(id);
+                all.push_back(id);
+            }
+            for (const double v : {-2.0, 2.0}) {
+                for (const DVec3& room : {DVec3{0.0, 0.0, 0.0}, DVec3{8.0, 0.0, 0.0}, DVec3{0.0, 0.0, 8.0}}) {
+                    all.push_back(t.place("floor", {room.x + u, y + 3.0, room.z + v}));
+                }
+            }
+        }
+    }
+    t.run(5);
+    t.out(corner_low); // (the corner's outer walls, two storeys of them)
+    t.run(20);
+    GIANT_CHECK(t.follow.stats().joined == all.size());
+    t.settle();
+    t.run(200);
+    const ScenePhysicsStats s = t.follow.stats();
+    std::printf("  %zu of the far corner's 32 down, %zu of the wings' %zu, %u joints gave\n", t.down(corner_far), t.down(wings), wings.size() * 8,
+                s.bonds_gave);
+    GIANT_CHECK(t.down(corner_far) == corner_far.size() * 8);
+    // (Down: each well under where it hung; what fell may lean on the wings or stand on end.)
+    double least = 1.0e9;
+    usize seen = 0;
+    for (const EntityId id : corner_far) {
+        const auto poses = t.follow.piece_poses().find(id);
+        if (poses == t.follow.piece_poses().end()) continue;
+        seen += poses->second.size();
+        for (const PiecePose& p : poses->second) least = std::min(least, t.scene.find(id)->transform.position.y - p.at.position.y);
+    }
+    std::printf("  the least of them fell %.1f m\n", least);
+    GIANT_CHECK(seen == corner_far.size() * 8 && least > 2.0); // (one may lie on the stub of the floor below)
+    // The wings stand to their roofs, and nothing is left weighing.
+    GIANT_CHECK(t.down(wings) == 0 && s.straining == 0);
+    GIANT_CHECK(t.top({10.0, 0.0, 0.0}) > 12.5 && t.top({0.0, 0.0, 10.0}) > 12.5);
+}
+
 GIANT_TEST("joined: what is made after the first blow is of the building too, and falls with it") {
     Town t;
     std::vector<EntityId> a = t.tower(2);
