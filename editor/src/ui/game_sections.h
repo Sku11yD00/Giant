@@ -36,6 +36,7 @@ private:
     bool cell(const char* id, platform::Key now, bool mine);
 
     bool m_listening = false;
+    int m_frame = 0;         // the frame it was last drawn in
     bool m_fresh = false;    // begun this frame: the click's own key is not the answer
     bool m_bind = false;     // what listens: a bind (m_what its authored key), else a move (m_what its name)
     std::string m_what;

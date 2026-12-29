@@ -88,9 +88,10 @@ struct LanguageTable {
     std::string problem;
     // The rows, made again when the languages, the picked one or the filter change.
     LanguageRows rows;
-    u64 seen_revision = ~u64{0};
+    u64 seen_revision = ~u64{0}, seen_generation = ~u64{0};
     usize seen_count = ~usize{0};
     std::string seen_picked, seen_filter;
+    std::vector<std::pair<const char*, Json>> todo; // this frame's changes
 
     void draw(EditorState& state, DetailsEdit& edit) {
         const std::vector<world::Language>& languages = state.scene.languages;
@@ -134,6 +135,7 @@ struct LanguageTable {
 
     void one(EditorState& state, const world::Language& l, bool first, DetailsEdit& edit) {
         ImGui::PushID(l.code.c_str());
+        if (named != l.code) editing.clear(); // (what was being typed was another language's)
         if (named != l.code || (!ImGui::IsAnyItemActive() && l.name != name)) {
             named = l.code;
             put(name, l.name);
@@ -154,8 +156,9 @@ struct LanguageTable {
         ImGui::SetNextItemWidth(-1.0f);
         ImGui::InputTextWithHint("##filter", "Find a key or a text", filter, sizeof filter);
         const usize index = static_cast<usize>(&l - state.scene.languages.data());
-        if (seen_revision != state.scene.languages_revision || seen_count != state.scene.languages.size() || seen_picked != l.code || seen_filter != filter) {
+        if (seen_revision != state.scene.languages_revision || seen_generation != state.scene_generation || seen_count != state.scene.languages.size() || seen_picked != l.code || seen_filter != filter) {
             seen_revision = state.scene.languages_revision;
+            seen_generation = state.scene_generation;
             seen_count = state.scene.languages.size();
             seen_picked = l.code;
             seen_filter = filter;
@@ -164,8 +167,7 @@ struct LanguageTable {
         if (rows.keys.size() > rows.missing) ImGui::TextDisabled("%zu of the game's own are not in it yet (greyed: type one to add it)", rows.keys.size() - rows.missing);
         const float line = ImGui::GetFrameHeightWithSpacing();
         const float height = line * static_cast<float>(std::clamp<usize>(rows.keys.size(), 1, 10)) + 4.0f;
-        std::string run_key;       // (one change a frame, run after the table: it replaces the language)
-        Json run_args;
+        todo.clear(); // (run after the table: each replaces the language, and `l` with it)
         if (!rows.keys.empty() && ImGui::BeginTable("strings", 3, ImGuiTableFlags_ScrollY | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp, ImVec2(0.0f, height))) {
             ImGui::TableSetupColumn("key", ImGuiTableColumnFlags_WidthStretch, 2.0f);
             ImGui::TableSetupColumn("text", ImGuiTableColumnFlags_WidthStretch, 3.0f);
@@ -197,16 +199,14 @@ struct LanguageTable {
                         if (!same) {
                             problem = world::string_text_problem(text);
                             if (problem.empty()) {
-                                run_key = "set_language";
-                                run_args = {{"code", l.code}, {"strings", {{key, text}}}};
+                                todo.emplace_back("set_language", Json{{"code", l.code}, {"strings", {{key, text}}}});
                             }
                         }
                         editing.clear();
                     }
                     ImGui::TableNextColumn();
                     if (!lacks && ImGui::SmallButton("x")) {
-                        run_key = "set_language";
-                        run_args = {{"code", l.code}, {"remove", Json::array({key})}};
+                        todo.emplace_back("set_language", Json{{"code", l.code}, {"remove", Json::array({key})}});
                     }
                     if (!lacks) item_help("Take this string out of the language.");
                     ImGui::PopID();
@@ -225,16 +225,13 @@ struct LanguageTable {
             if (problem.empty()) problem = world::string_text_problem(new_text);
             if (problem.empty() && !l.strings.contains(new_key) && l.strings.size() >= world::k_max_language_strings) problem = "no more strings fit";
             if (problem.empty()) {
-                run_key = "set_language";
-                run_args = {{"code", l.code}, {"strings", {{new_key, new_text}}}};
+                todo.emplace_back("set_language", Json{{"code", l.code}, {"strings", {{new_key, new_text}}}});
                 new_key[0] = new_text[0] = '\0';
             }
         }
         item_help("Add string", "The game UI shows it where a text holds {#key}.");
-        const std::string code_now = l.code;
         ImGui::PopID();
-        if (!run_key.empty()) edit.run(run_key, std::move(run_args)); // (`l` may be gone after it)
-        (void)code_now;
+        for (auto& [command, args] : todo) edit.run(command, std::move(args)); // (`l` may be gone after the first)
     }
 };
 
@@ -288,6 +285,12 @@ std::optional<Json> KeyList::change(const PlayerKeys& keys, std::span<const worl
 
 std::optional<Json> KeyList::draw(const PlayerKeys& keys, std::span<const world::KeyBind> binds) {
     std::optional<Json> out;
+    // (Not left listening behind the user's back: the list was not drawn for a while, its section folded or
+    // its panel hidden, and the next key pressed would be for something else.)
+    const int frame = ImGui::GetFrameCount();
+    if (m_listening && frame > m_frame + 1) m_listening = false;
+    m_frame = frame;
+    bool over_none = false;
     if (m_listening && !m_fresh) {
         if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
             m_listening = false;
@@ -318,6 +321,7 @@ std::optional<Json> KeyList::draw(const PlayerKeys& keys, std::span<const world:
             out = change(keys, binds, Key::unknown);
             m_listening = false;
         }
+        over_none = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
     };
     if (ImGui::BeginTable("moves", 4, ImGuiTableFlags_SizingStretchProp)) {
         ImGui::TableSetupColumn("Move");
@@ -341,8 +345,9 @@ std::optional<Json> KeyList::draw(const PlayerKeys& keys, std::span<const world:
             ImGui::TableNextColumn();
             const Key pad = keys.actions[a][2];
             ImGui::SetNextItemWidth(-1.0f);
-            const std::string preview(shown(pad));
-            if (ImGui::BeginCombo("##pad", preview.c_str())) {
+            char preview[32];
+            std::snprintf(preview, sizeof preview, "%.*s", static_cast<int>(shown(pad).size()), shown(pad).data());
+            if (ImGui::BeginCombo("##pad", preview)) {
                 for (u16 k = static_cast<u16>(Key::pad_a) - 1; k <= static_cast<u16>(Key::pad_right); ++k) {
                     const Key key = k < static_cast<u16>(Key::pad_a) ? Key::unknown : static_cast<Key>(k);
                     const std::string item(shown(key));
@@ -378,7 +383,9 @@ std::optional<Json> KeyList::draw(const PlayerKeys& keys, std::span<const world:
         }
         ImGui::EndTable();
     }
-    if (m_listening) wrapped_hint("Press the key for it. Esc leaves it as it was.");
+    // (A click anywhere else, a text box of another section: the keys typed there are not for it.)
+    if (m_listening && !m_fresh && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !over_none) m_listening = false;
+    if (m_listening) wrapped_hint("Press the key for it. Esc or a click elsewhere leaves it as it was.");
     warn(m_refused);
     if (!(keys == PlayerKeys::defaults())) {
         if (ImGui::SmallButton("Every key as the game made it")) {

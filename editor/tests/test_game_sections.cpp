@@ -12,6 +12,7 @@
 
 #include <cstdio>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -131,8 +132,45 @@ GIANT_TEST("game sections: a key clicked listens, and the key pressed is asked f
     GIANT_CHECK(forward == Key::w);
     GIANT_CHECK(k.set_by_clicking(ImGuiKey_W, {{"move", "jump"}, {"slot", 0}, {"key", "w"}}));
     GIANT_CHECK(k.keys.actions[static_cast<usize>(PlayerAction::jump)][0] == Key::w && k.keys.actions[static_cast<usize>(PlayerAction::forward)][0] == Key::f);
-    // Every key back.
+    // Every key back: the button under the list (shown only while a key differs).
     GIANT_CHECK(!(k.keys == PlayerKeys::defaults()));
+    bool reset = false;
+    k.draw();
+    for (float y = k.window.bottom - 4.0f; y > 4.0f && !reset; y -= 4.0f) {
+        k.click(ImVec2(60.0f, y));
+        if (k.list.listening()) k.press(ImGuiKey_Escape);
+        reset = !k.asked.empty() && k.asked.back() == Json{{"reset", true}};
+    }
+    GIANT_CHECK(reset && k.keys == PlayerKeys::defaults());
+}
+
+GIANT_TEST("game sections: a key list left alone stops listening: a click elsewhere, or not drawn for a while") {
+    Keys k;
+    const auto listen = [&k] {
+        k.draw();
+        for (float y = 4.0f; y < k.window.bottom; y += 6.0f) {
+            for (float x = 40.0f; x < 415.0f; x += 5.0f) {
+                k.click(ImVec2(x, y));
+                if (k.list.listening()) return true;
+            }
+        }
+        return false;
+    };
+    GIANT_CHECK(listen());
+    k.click(ImVec2(10.0f, k.window.bottom + 200.0f)); // (on nothing)
+    GIANT_CHECK(!k.list.listening());
+    k.press(ImGuiKey_M);
+    GIANT_CHECK(k.asked.empty() && k.keys == PlayerKeys::defaults());
+    // Its section folded for a few frames: the key pressed on coming back is not taken.
+    GIANT_CHECK(listen());
+    for (int i = 0; i < 3; ++i) k.window.frame([] {});
+    k.press(ImGuiKey_M);
+    GIANT_CHECK(!k.list.listening() && k.asked.empty() && k.keys == PlayerKeys::defaults());
+    // Still listening a frame on, it takes the key.
+    GIANT_CHECK(listen());
+    k.draw();
+    k.press(ImGuiKey_M);
+    GIANT_CHECK(k.asked.size() == 1 && k.asked[0]["key"] == "m");
 }
 
 GIANT_TEST("game sections: Esc leaves a key as it was, the same key asks for nothing, a refusal is said") {
@@ -226,4 +264,74 @@ GIANT_TEST("game sections: all three are on the Game panel once, and drawing the
     std::printf("game sections: 32 languages, 16,384 strings shown: %.3f ms a frame\n", each);
     GIANT_CHECK(giant::test::in_time(each < 1.0));
     GIANT_CHECK(ran == 0);
+}
+
+GIANT_TEST("game sections stress: the languages clicked and typed at random over the real commands, each run at once") {
+    // (At once, not after the frame as the panel runs them: the table must not read a language a command replaced.)
+    for (const u32 seed : {1u, 2u, 3u}) {
+        ai::CommandRegistry commands;
+        EditorState state;
+        register_language_commands(commands, state);
+        GIANT_CHECK(add_game_sections(state));
+        const std::vector<const PanelSection*> sections = state.sections.of("Game");
+        const PanelSection* languages = sections.back();
+        GIANT_CHECK(languages->title == "Languages");
+        Json strings = Json::object();
+        for (int i = 0; i < 40; ++i) strings["line." + std::to_string(i)] = "Text " + std::to_string(i);
+        GIANT_CHECK(commands.execute("set_language", {{"code", "en"}, {"name", "English"}, {"strings", strings}}, {0, true}).ok);
+        GIANT_CHECK(commands.execute("set_language", {{"code", "fr"}, {"name", "Fran"}, {"strings", {{"line.1", "Un"}, {"autre", "x"}}}}, {0, true}).ok);
+        GIANT_CHECK(commands.execute("set_language", {{"code", "de"}}, {0, true}).ok);
+        Window window;
+        usize ran = 0, refused = 0;
+        std::set<std::string> kinds;
+        DetailsEdit edit;
+        edit.set = [](std::string_view, Json) {};
+        edit.run = [&](std::string_view command, Json args) {
+            ++ran;
+            const ai::CommandResult r = commands.execute(std::string(command), args, {0, true});
+            refused += r.ok ? 0u : 1u;
+            for (const auto& [field, value] : args.items()) kinds.insert(std::string(command) + " " + field);
+        };
+        const auto draw = [&] {
+            window.frame([&] {
+                ImGui::PushID("Languages");
+                languages->draw(edit);
+                ImGui::PopID();
+            });
+        };
+        u32 rng = seed * 2654435761u;
+        const auto next = [&rng] {
+            rng = rng * 1664525u + 1013904223u;
+            return rng >> 8;
+        };
+        draw();
+        for (int i = 0; i < 6000; ++i) {
+            const u32 what = next() % 16;
+            if (what < 9) {
+                window.mouse = ImVec2(static_cast<float>(next() % 420), static_cast<float>(next() % static_cast<u32>(window.bottom + 20.0f)));
+                draw();
+                window.down = true;
+                draw();
+                window.down = false;
+                draw();
+            } else if (what < 13) {
+                const char typed[2] = {static_cast<char>('a' + next() % 6), '\0'};
+                ImGui::GetIO().AddInputCharactersUTF8(typed);
+                draw();
+            } else {
+                const ImGuiKey key = what == 13 ? ImGuiKey_Enter : what == 14 ? ImGuiKey_Tab : ImGuiKey_Backspace;
+                ImGui::GetIO().AddKeyEvent(key, true);
+                draw();
+                ImGui::GetIO().AddKeyEvent(key, false);
+                draw();
+            }
+            if (i % 500 == 499 && state.scene.languages.size() < 2) {
+                GIANT_CHECK(commands.execute("set_language", {{"code", "x" + std::to_string(i)}, {"strings", strings}}, {0, true}).ok);
+            }
+        }
+        std::printf("languages stress seed %u: %zu commands run (%zu refused), %zu kinds, %zu languages left\n", seed, ran, refused, kinds.size(),
+                    state.scene.languages.size());
+        // (It asks the world's own rules first: what it runs is taken.)
+        GIANT_CHECK(ran > 20 && refused == 0 && kinds.size() >= 4);
+    }
 }
