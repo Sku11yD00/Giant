@@ -3147,6 +3147,45 @@ GIANT_TEST("render: d3d12 a shut room is dark inside by day, an open one lit") {
     instances.erase(instances.begin() + 5);
     const double hole = middle(draw(inside, at_wall));
     instances.insert(instances.begin() + 5, behind);
+    // Thick fog outside: none of it in the shut room (its glow filled one, lit by the sky outside, on
+    // the owner's machine, 2026-12-25), and as it was in the open and under a roof on two posts of wall.
+    frame.settings.debug_view = DebugView::lit;
+    frame.settings.clouds = false;
+    frame.sky.on = true;
+    const auto fogged = [&](const DVec3& eye, const EulerDegrees& look, bool sheltered) {
+        frame.sky.fog_density = 0.1f;
+        frame.settings.weather_cover = sheltered;
+        return middle(draw(eye, look));
+    };
+    frame.sky.fog_density = 0.0f;
+    const double no_fog = middle(draw(inside, at_wall));
+    const double fog_in = fogged(inside, at_wall, true);
+    const double fog_in_was = fogged(inside, at_wall, false);
+    frame.settings.shadows = false; // (the room is told by its voxels, not by its shadow)
+    const double unshadowed_no_fog = [&] { frame.sky.fog_density = 0.0f; return middle(draw(inside, at_wall)); }();
+    const double unshadowed = fogged(inside, at_wall, true);
+    frame.settings.shadows = true;
+    const DVec3 on_ground = origin + DVec3{8.0, 1.6, 8.0};
+    const double fog_out = fogged(on_ground, EulerDegrees{}, true);
+    const double fog_out_was = fogged(on_ground, EulerDegrees{}, false);
+    const std::vector<Instance> room = instances;
+    instances.erase(instances.begin() + 4, instances.begin() + 6); // (the walls across Z gone: a roofed passage)
+    const double fog_porch = fogged(inside, EulerDegrees{}, true);
+    const double fog_porch_was = fogged(inside, EulerDegrees{}, false);
+    instances = room;
+    std::printf("fog: the shut room %.4f (without fog %.4f, let in %.4f), the open ground %.4f (%.4f), a roofed passage %.4f (%.4f)\n",
+                fog_in, no_fog, fog_in_was, fog_out, fog_out_was, fog_porch, fog_porch_was);
+    GIANT_CHECK(fog_in >= 0.0 && no_fog >= 0.0 && fog_out > 0.02 && fog_porch > 0.02);
+    std::printf("without shadows: the shut room %.4f (without fog %.4f)\n", unshadowed, unshadowed_no_fog);
+    GIANT_CHECK(std::abs(unshadowed - unshadowed_no_fog) < 0.15 * unshadowed_no_fog + 0.002);
+    // (Let in, two stops more than the room has: 0.0026 over 0.0006 here, 2.3 stops on an RTX 5090. Else nothing is tested.)
+    GIANT_CHECK(fog_in_was > 2.5 * no_fog);
+    GIANT_CHECK(std::abs(fog_in - no_fog) < 0.25 * (fog_in_was - no_fog));
+    GIANT_CHECK(std::abs(fog_out - fog_out_was) < 0.02 * fog_out_was);
+    GIANT_CHECK(fog_porch > 0.75 * fog_porch_was);
+    frame.sky = {};
+    frame.settings.weather_cover = true;
+    frame.settings.debug_view = DebugView::lighting;
     instances.pop_back(); // no roof
     const double open = middle(draw(inside, at_wall));
     std::printf("shut room's far wall under the roof %.4f, lower down %.4f\n", edge, below);
@@ -3165,6 +3204,49 @@ GIANT_TEST("render: d3d12 a shut room is dark inside by day, an open one lit") {
     // lights it, half again as much at least (1.9 times there).
     GIANT_CHECK(shut * 8.0 < outside);
     GIANT_CHECK(shut * 1.5 < open);
+
+    // A tunnel 5 m high and 6.4 m wide, 15 m under the ground, no lamp in it, its far part in voxels as
+    // coarse as its walls are thick: their cones start in the void round it. The land's heights given,
+    // no sky's light is there; without, the open sky's was (the owner's machine, 2026-12-25).
+    struct Level final : GroundHeights {
+        double y = 0.0;
+        double drop_from = -1.0e30; // z before which the land lies 20 m lower
+        At height(double, double z, double& h) const override {
+            h = z < drop_from ? y - 20.0 : y;
+            return At::land;
+        }
+        u64 version() const override { return drop_from > -1.0e29 ? 2 : 1; }
+    } level;
+    level.y = origin.y;
+    instances.resize(1);
+    instances[0].scale = {300.0f, 1.0f, 300.0f};
+    const float half_long = 70.0f;
+    const double floor_at = -15.0;
+    cube(0.0, floor_at - 0.5, 0.0, 8.2f, 1.0f, 2.0f * half_long);
+    cube(-3.5, floor_at + 2.5, 0.0, 0.6f, 5.0f, 2.0f * half_long);
+    cube(3.5, floor_at + 2.5, 0.0, 0.6f, 5.0f, 2.0f * half_long);
+    cube(0.0, floor_at + 5.3, 0.0, 8.2f, 0.6f, 2.0f * half_long);
+    cube(0.0, floor_at + 2.5, -half_long, 8.2f, 6.2f, 0.6f);
+    cube(0.0, floor_at + 2.5, half_long, 8.2f, 6.2f, 0.6f);
+    const DVec3 below_ground = origin + DVec3{0.0, floor_at + 1.7, 60.0};
+    frame.settings.air_light = false;
+    frame.lighting.exposure = 16.0f; // (the picture's 8 bits hold a 16th of the light)
+    const double void_sky = middle(draw(below_ground, EulerDegrees{})) / 16.0;
+    frame.ground = &level;
+    const double dark = middle(draw(below_ground, EulerDegrees{})) / 16.0;
+    frame.lighting.exposure = 1.0f;
+    const double land = middle(draw(origin + DVec3{0.0, 1.6, 60.0}, EulerDegrees{-60.0f, 0.0f, 0.0f}));
+    // Its far end open in a hillside, the land beyond 20 m lower: daylight comes in level through the mouth.
+    instances.erase(instances.end() - 2);
+    level.drop_from = origin.z - half_long - 2.0;
+    frame.lighting.exposure = 16.0f;
+    const double mouth = middle(draw(origin + DVec3{0.0, floor_at + 1.7, -half_long + 6.0}, EulerDegrees{-60.0f, 180.0f, 0.0f})) / 16.0;
+    std::printf("the floor in its mouth in a hillside %.5f\n", mouth);
+    GIANT_CHECK(mouth > dark * 4.0 + 0.002);
+    std::printf("tunnel 15 m under the ground %.5f, the land not given %.5f, the ground over it %.4f\n", dark, void_sky, land);
+    GIANT_CHECK(dark >= 0.0 && land > 0.12); // (the open land as light as ever)
+    GIANT_CHECK(dark * 100.0 < land);
+    GIANT_CHECK(dark <= void_sky + 1e-4);
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);
     device->destroy(target);
@@ -13694,10 +13776,17 @@ GIANT_TEST("render: the light in the air is worked out before shading, with fog 
     // Fog, and the sun's shadows to fall through it; without them the sun alone changes nothing.
     frame.sky.fog_density = 0.02f;
     st = s.draw(frame);
-    GIANT_CHECK(st.shadows && st.air_light);
+    GIANT_CHECK(st.shadows && st.air_light && st.air_shelter);
     frame.settings.shadows = false;
     st = s.draw(frame);
-    GIANT_CHECK(!st.air_light);
+    GIANT_CHECK(st.air_light && st.air_shelter); // (fog is dark in a closed room, whatever the sun)
+    frame.settings.voxel_world = false; // (nothing to tell a room by)
+    st = s.draw(frame);
+    GIANT_CHECK(!st.air_light && !st.air_shelter);
+    frame.settings.voxel_world = true;
+    frame.settings.weather_cover = false;
+    st = s.draw(frame);
+    GIANT_CHECK(!st.air_light && !st.air_shelter);
     frame.settings.shadows = true;
     st = s.draw(frame);
     GIANT_CHECK(st.air_light);
