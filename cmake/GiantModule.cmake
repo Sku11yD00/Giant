@@ -88,7 +88,7 @@ function(giant_module_tests name)
   giant_apply_sanitizers(${target})
   giant_d3d12_app(${target}) # any test may open a GPU device
   # A hung test fails instead of stalling CI for hours. (Under a sanitizer a suite takes up to twenty times as long.)
-  set(limit 120)
+  set(limit 600) # (the world suite takes 80 s alone and passed 120 s beside others; what is too slow, the tests themselves say)
   if(GIANT_SANITIZE OR GIANT_SANITIZE_THREAD)
     set(limit 1200)
   endif()

@@ -897,9 +897,9 @@ GIANT_TEST("physics stress: 64 tracks growing every frame rescale their bodies, 
             pose.position.x = 4.0 * (frame + 1) / 240.0;
             pose.scale = {0.5f * grown, 2.0f, 2.0f};
         }
-        const auto start = std::chrono::steady_clock::now();
+        const giant::test::Work start; // (its own work: not what else the machine does meanwhile)
         f.physics.drive_posed(f.state.scene, posed, 1.0 / 60.0);
-        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+        const double ms = start.ms();
         if (frame > 0) { // (the first: their kinematic bodies queued, made where sent)
             most = std::max(most, ms);
             all += ms;
