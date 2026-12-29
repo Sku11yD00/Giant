@@ -182,10 +182,10 @@ void register_footfall_commands(ai::CommandRegistry& registry, EditorState& stat
          Json{{"type", "object"},
               {"additionalProperties", false},
               {"properties",
-               {{"on", {{"type", "boolean"}}},
+               {{"on", {{"type", "boolean"}, {"description", "Off: nobody leaves small footprints."}}},
                 {"depth", {{"type", "number"}, {"minimum", 0}, {"maximum", 0.5}, {"description", "Metres, a person's foot on dirt."}}},
-                {"reach", {{"type", "number"}, {"minimum", 5}, {"maximum", 150}}},
-                {"most", {{"type", "integer"}, {"minimum", 0}, {"maximum", 4096}}}}}},
+                {"reach", {{"type", "number"}, {"minimum", 5}, {"maximum", 150}, {"description", "Metres from the camera within which prints are left and drawn; they fade over the last quarter."}}},
+                {"most", {{"type", "integer"}, {"minimum", 0}, {"maximum", 4096}, {"description", "How many prints are kept; the oldest go first. 0: none."}}}}}},
          false,
          [&state](const Json& args, CommandContext&) {
              if (state.footprints == nullptr) return CommandResult::failure("footprints are not available");
