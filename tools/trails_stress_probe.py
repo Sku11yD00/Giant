@@ -982,6 +982,46 @@ def main() -> int:
             row(f"P {name}", gpu_ms=gpu(), frames=frames(60))
         tool("set_time", {"on": True, "hours": 15, "day": 172, "latitude": 48, "speed": 1.0})
         names = sorted(looks)
+        if os.environ.get("TRAILS_P") == "diag":  # why a textured road looks pale and shiny: weather, light parts, maps
+            dry = {"precipitation": 0, "wetness": 0, "snow_cover": 0, "ice": 0, "temperature": 15, "cloud_cover": 0.3}
+            for call in ("get_weather", "get_render_settings", "get_lighting"):
+                try:
+                    row(f"P diag {call}", got=tool(call, {}))
+                except Exception as error:
+                    row(f"P diag {call} refused", why=str(error)[:200])
+            for name in [n for n in names if n in ("asphalt1", "cobble")] or names[:1]:
+                tool("set_ground_recipe", {"steps": roads(name, name, third=name)})
+                time.sleep(9.0)
+                shot(f"diag_{name}_asis_above", [5, 22, -50], [5.5, 0, -49])
+                shot(f"diag_{name}_asis_feet", [1, 1.2, -55], [6, 0, -49])
+                tool("set_weather", dry)
+                time.sleep(4.0)
+                shot(f"diag_{name}_dry_above", [5, 22, -50], [5.5, 0, -49])
+                shot(f"diag_{name}_dry_feet", [1, 1.2, -55], [6, 0, -49])
+                for view in ("diffuse_light", "specular_light", "lighting"):
+                    try:
+                        tool("set_render_settings", {"debug_view": view})
+                        shot(f"diag_{name}_view_{view}", [5, 22, -50], [5.5, 0, -49])
+                    except Exception as error:
+                        row(f"P diag view {view} refused", why=str(error)[:200])
+                tool("set_render_settings", {"debug_view": "lit"})
+                plain = [dict(s2, road=dict(s2["road"], maps={k: v for k, v in s2["road"]["maps"].items()
+                                                              if k in ("base_color", "normal")}))
+                         for s2 in roads(name, name, third=name)]
+                tool("set_ground_recipe", {"steps": plain})
+                time.sleep(6.0)
+                shot(f"diag_{name}_plainrough_above", [5, 22, -50], [5.5, 0, -49])
+                shot(f"diag_{name}_plainrough_feet", [1, 1.2, -55], [6, 0, -49])
+                only = [dict(s2, road=dict(s2["road"], maps={"base_color": s2["road"]["maps"]["base_color"]}))
+                        for s2 in roads(name, name, third=name)]
+                tool("set_ground_recipe", {"steps": only})
+                time.sleep(6.0)
+                shot(f"diag_{name}_coloronly_above", [5, 22, -50], [5.5, 0, -49])
+                tool("set_time", {"on": True, "hours": 12, "day": 172, "latitude": 48, "speed": 0.0})
+                time.sleep(3.0)
+                shot(f"diag_{name}_coloronly_noon_feet", [1, 1.2, -55], [6, 0, -49])
+                tool("set_time", {"on": True, "hours": 15, "day": 172, "latitude": 48, "speed": 1.0})
+            return
         first_set = True
         for at, name in enumerate(names):
             try:
