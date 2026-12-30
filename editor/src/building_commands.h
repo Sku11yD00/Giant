@@ -44,6 +44,8 @@ struct PiecePlace {
     u32 side = k_no_side;
     u32 along = 0;
     static constexpr u32 k_no_side = ~u32{0};
+    // Its turn whole, instead of yaw and pitch (a hip's triangles, turned in the slope's plane).
+    std::optional<Quat> turn = std::nullopt;
 };
 
 // Walls along `points` (a line through them; `closed`: back to the first), each stretch from one
@@ -99,7 +101,7 @@ std::string building_set_name_for(const std::vector<world::BuildingSet>& sets, c
 
 // How a building is topped (build_building): `automatic` a gable roof on a four-sided outline with
 // right angles, else flat.
-enum class RoofKind : u8 { automatic, none, flat, gable };
+enum class RoofKind : u8 { automatic, none, flat, gable, hip };
 
 // A building on the closed outline `points`: `storeys` of walls (as plan_walls), a floor on each
 // (`floors`), and its roof: flat (the set's roof pieces, else its floors, at the top) or gable (a

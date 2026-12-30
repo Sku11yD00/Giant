@@ -309,8 +309,8 @@ void BuildingPanel::draw_new_buildings() {
     if (ImGui::Checkbox("Roof", &roofed)) run("set_viewport_tool", {{"build_roof", roofed}});
     item_help("Roof", "Put a roof on top.");
     ImGui::BeginDisabled(!tool.build_roof);
-    constexpr const char* k_shapes[] = {"auto", "flat", "gable"};
-    constexpr const char* k_shape_labels[] = {"Automatic (a gable on rectangles, else flat)", "Flat", "Gable"};
+    constexpr const char* k_shapes[] = {"auto", "flat", "gable", "hip"};
+    constexpr const char* k_shape_labels[] = {"Automatic (a gable on rectangles, else flat)", "Flat", "Gable", "Hip"};
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 12.0f);
     usize shape = 0;
     for (usize i = 0; i < std::size(k_shapes); ++i) {
@@ -322,12 +322,12 @@ void BuildingPanel::draw_new_buildings() {
         }
         ImGui::EndCombo();
     }
-    item_help("Roof shape", "Automatic and Gable give a gable on four-sided footprints with right angles, else a flat roof.");
+    item_help("Roof shape", "Automatic and Gable give a gable on four-sided footprints with right angles, else a flat roof. Hip slopes all four sides (a set with a hip triangle piece, as the grey box).");
     ImGui::BeginDisabled(tool.build_roof_shape == "flat");
     float pitch = tool.build_pitch;
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 7.0f);
     if (ImGui::SliderFloat("Roof pitch", &pitch, 5.0f, 75.0f, "%.0f deg")) run("set_viewport_tool", {{"build_pitch", pitch}});
-    item_help("Roof pitch", "How steep a gable roof is.");
+    item_help("Roof pitch", "How steep a gable or hip roof is.");
     ImGui::EndDisabled();
     ImGui::EndDisabled();
     int windows = static_cast<int>(tool.build_windows);

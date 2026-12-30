@@ -49,6 +49,8 @@ constexpr Tip k_tips[] = {
     {"Metallic", "1 for bare metal, 0 for everything else: paint, wood, stone, skin."},
     {"Emissive", "Light the surface gives off by itself: a screen, a sign, embers."},
     {"Glass bends", "How far it bends what is seen through it: 0 not at all, 0.05 a window pane, 0.5 a bottle."},
+    {"Glass tint", "The colour it gives what is seen through it: white is clear, green a bottle, grey smoked glass."},
+    {"Coating", "A reflective film on the glass: 0 bare glass, 0.3 an office tower's glazing, 1 nearly a mirror from outside. What it mirrors it does not let through."},
     {"Visible", "Off: not drawn and not solid, but kept."},
     {"Mirror", "It shows a true reflection of the scene. Each mirror in view costs a second drawing of it."},
     {"Mirror faces", "Which of its sides is the mirror."},

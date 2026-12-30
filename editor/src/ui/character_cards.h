@@ -23,8 +23,10 @@ namespace giant::editor {
 
 struct EditorState;
 
-enum class CharacterLook : u8 { skin, eye, hair_cards };
-const char* look_key(CharacterLook look); // its name in set_entity: "skin", "eye", "hair_cards"
+// (colour_shade: a part whose colour texture has shading worked into it, world::ColourShade: a
+// mouth's teeth and tongue, a head's hollows.)
+enum class CharacterLook : u8 { skin, eye, hair_cards, colour_shade };
+const char* look_key(CharacterLook look); // its name in set_entity: "skin", "eye", "hair_cards", "maps"
 
 // One part of an entity drawn with a look of a kind.
 struct CharacterPart {

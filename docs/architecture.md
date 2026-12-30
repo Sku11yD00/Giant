@@ -3136,7 +3136,9 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   glass is nearer than the solid world, the surface is rebuilt from its
   triangle as shading does and shown as its own light (highlights of the
   sun and lamps with their shadows, the sky's and voxel world's
-  reflection by its Fresnel term: 4% face on, all of it at a glance)
+  reflection by its Fresnel term: 4% face on, all of it at a glance;
+  with a coating, the material's metallic, up to 60% face on: `glass_f0`,
+  the same in ps_glass and in shade_surface's lobe)
   over what is behind, times its colour (and colour map: stained
   glass) and what the Fresnel term lets through. What is behind is the
   lit frame itself, looked up to the side the glass bends the view
@@ -5683,9 +5685,22 @@ parts):
   blur the lid's edge: a highlight-only shell is a follow-up.) What is no
   part is not built, posed or counted;
 - skin's gloss: see "Skin at giant sizes";
-- teeth (`RLTeethGum`): non-metal, dimmed by the JSON's "Teeth
-  Brightness" as its shader dims them, as rough as its "Front Roughness";
-  the tongue (`RLTongue`): flesh, a skin look with less scatter;
+- teeth (`RLTeethGum`): non-metal, as rough as its "Front Roughness"; the
+  tongue (`RLTongue`): flesh, a skin look with less scatter. What their
+  shaders do to the colour is a `maps.shade` (world::ColourShade) worked
+  into the colour texture as it is cooked: teeth and gums apart by "Gums
+  Mask" (each its brightness, and a saturation of 1 less its
+  "Desaturation"), times "Back AO" to "Front AO" along "Gradient AO" (red
+  for the lower teeth, green for the upper, blue for the tongue). Teeth
+  with no colour map are dimmed by "Teeth Brightness" alone, as before;
+- the head: its colour times "Mouth Cavity Mask and AO"'s green, blue and
+  alpha raised to "Inner Mouth Ao", "Nostril Ao" and "Lips Gap Ao"; its
+  "BaseColor Blend2" an overlay by its strength (both in `maps.shade`);
+  its "NormalMap Blend" `maps.normal_second`, added to the normal texture.
+  A face's wrinkle maps take the same shade and second normal map (they
+  lie over the skin's own). A part an entity already has a look of its
+  own for (set before these were read) keeps that look: put it back to
+  the file's, or place the character again, for the new shading;
 - hair (`RLHair`), and lashes, brows and a hairstyle's scalp and base
   layers by their names or the JSON's "Node Type" (Hair, Eyelash, Brow,
   Beard): hair on cards, cut out by the opacity image at a low cutoff
@@ -5741,8 +5756,9 @@ vertex's moves only, so the cost is by what moves a vertex, not by the
 count). Not read yet: each
 map's "Strength", the materials' "Diffuse Color", the sclera's own image
 and brightness, the masks that vary roughness and scatter over the face,
-the cavity and specular masks, the teeth and tongue's gradient occlusion
-and masks, hair's vertex colour tint and specular maps. The expression wrinkle maps are
+the teeth's back roughness, the skin's "MicroNormalMask", "SSS Map" and
+"Blend Mask", the eye's sclera and iris normal maps, "EyeBlendMap2" and
+"Inner Iris Mask", hair's vertex colour tint and specular maps. The expression wrinkle maps are
 "Expression wrinkles" below.
 Two meshes of one character that share a material's name draw alike (the
 JSON is read by material name).
@@ -14493,7 +14509,7 @@ found again only when it or the scene changes.
 **Building sets** (`world/building_set.h`, `editor/src/building_commands.cpp`).
 A set names a modular kit's pieces by role (wall, window, door, corner,
 inner_corner, half_wall, floor, ceiling, roof, roof_edge, roof_ridge,
-gable, stairs, pillar, trim) and its module (a wall piece's width, a
+gable, stairs, pillar, trim, roof_hip) and its module (a wall piece's width, a
 storey's height, a wall's thickness). `make_building_set` takes a folder:
 each file's role comes from the words of its name (`role_from_file_name`,
 the most telling word winning: a window wall is a window), files no word
@@ -14557,7 +14573,27 @@ depth, in steps of a 32nd of its height (so a town's roofs of any pitch
 share a bounded set of gable cuts a span), so its slope lies inside the
 slabs from eave to ridge (no
 teeth, no gap, no two faces in one plane). A kit's made meshes are loaded
-when the kit is made, so picking and snapping know their boxes at once. Cutting in sixteenths bounds the cut kits a whole town
+when the kit is made, so picking and snapping know their boxes at once.
+A `hip` roof slopes all four sides of such an outline at one pitch, so in
+plan each hip runs at 45 degrees from a corner to a ridge the span shorter
+than the house (a square's is a point: a pyramid). Each slope is rows a
+module deep from the ridge down: roof pieces along the row's middle, the
+last cut to end at the hip, and at each end the set's `roof_hip` piece, a
+triangle of roof with its right angle at its low corner (a module along x
+and z), turned whole in the slope's plane (`PiecePlace::turn`) and cut to
+the row's depth and to the pitch's cosine along the eave, so its slanting
+side is the hip and the slopes' tops meet there with no gap or step. The
+grey box has that piece (strips of wedges on their side, drawn whole as
+one triangle); a set without one is told so, an older grey box how to get
+it (made anew, a grey box keeps its module). A mesh set's `roof_hip` is
+set by hand (no file name is guessed to be one: packs' hips are corner
+pieces of their own pitch) and is laid a quarter turn round at each row's
+far end, so a pattern on it runs up the slope there. The pitch is taken to
+half a degree and rows' end cuts are exact (the last slab reaching up to a
+sixteenth further rather than leaving a sliver), so hip roofs share cut
+kits by footprint and pitch (300 houses of 12 footprints at 7 pitches: 94
+kits), not by sixteenths as gables do: a town of many odd footprints makes
+about a dozen a footprint and pitch. Cutting in sixteenths bounds the cut kits a whole town
 makes (a few hundred at most a set, whatever its buildings) where exact
 cuts made one or more a building; only walls off the module's grid are cut
 exactly, to close. Cutting a kit to a size (`stretched_kit_for`, inside
@@ -14664,7 +14700,8 @@ Look, Light, Physics, Effect and Hair (for what can wear it), each a
 raised, rounded group with its icon and title in bold, folding when the
 title is clicked. A "Find a setting" box over them keeps only the cards
 whose title or settings hold every word typed, any case
-(`setting_matches`, tested), shown open; Esc empties it. A setting that
+(`setting_matches`, tested), shown open; Esc empties it, and
+`find_setting` sets it from a script. A setting that
 differs from its default (rotation, scale, colour, roughness, metallic,
 emissive, glass, visible, body) has a dot in its card's margin: a click
 puts the default back, one undo step through `set_entity`. Any panel can
@@ -14702,8 +14739,14 @@ stand (`repaint`), nearest first, a few thousand instances a frame.
 
 ## A character's cards (skin, eyes, hair cards, shapes, jiggle)
 
-`editor/src/ui/character_cards.*` adds four Details cards: Skin, Eyes and
-hair cards, Face and body shapes, Jiggle and growth. The look settings are
+`editor/src/ui/character_cards.*` adds five Details cards: Skin, Eyes and
+hair cards, Mouth and face shading, Face and body shapes, Jiggle and growth.
+(Mouth and face shading sets a part's `maps.shade`, world::ColourShade: what
+Character Creator's teeth, tongue and head shaders do to the colour map,
+worked into the colour texture when it is cooked, TextureLibrary::pack_shade,
+so drawing it costs nothing; each value cooks that one texture again. A
+head's "NormalMap Blend" is `maps.normal_second`, added to the normal
+texture the same way, TextureLibrary::add_normals.) The look settings are
 tables (name, the look's json field, limits, which are the command's own
 schema's in double: 0.02f widened is under 0.02 and refused), drawn as
 automatic settings whose automatic value is the file's look. One control
@@ -14982,7 +15025,9 @@ with it; links are not followed and build trees are left out; a drop stops at
 copied. When a copy finishes (`take_imports`, once a frame) the list is
 looked at again and the first file picked.
 
-File > Import from Unreal project (`import_unreal`, `UnrealImport`) brings
+File > Import from Unreal project (`import_unreal`, `UnrealImport`;
+`show_unreal_import` opens the window, which starts on the project
+opened last in Unreal) brings
 assets out of an Unreal project on this computer: `tools/unreal/giant_export.py`,
 which the package holds in `unreal/`, runs the project's own Unreal without a
 window and writes .glb, .assembly and .png files into `assets/unreal/<project>`.

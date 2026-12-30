@@ -39,8 +39,9 @@ enum class BuildingRole : u8 {
     stairs,
     pillar,
     trim,
+    roof_hip, // a triangle of roof for a hip's slanting ends: its right angle at its low corner, a module along x and z
 };
-inline constexpr usize k_building_role_count = 15;
+inline constexpr usize k_building_role_count = 16;
 const char* to_string(BuildingRole role);
 std::optional<BuildingRole> building_role_from_string(std::string_view name);
 

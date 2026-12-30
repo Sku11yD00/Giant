@@ -181,12 +181,14 @@ def main() -> int:
         block = run("build_building", {"set": "grey box", "points": ell, "storeys": 5})
         probe.look("block", [20.0, 14.0, 10.0], [52.0, 7.0, -28.0])
         probe.look("block_far", [-60.0, 30.0, 80.0], [52.0, 7.0, -28.0])
-        for n, (roof, storeys) in enumerate((("gable", 1), ("flat", 2), ("gable", 3), ("auto", 2), ("none", 1))):
+        for n, (roof, storeys) in enumerate((("gable", 1), ("flat", 2), ("gable", 3), ("hip", 2), ("none", 1))):
             x = -70.0 + 16.0 * n
             pts = [[x, 0, 40], [x + 3 * w, 0, 40], [x + 3 * w, 0, 40 + 2 * w], [x, 0, 40 + 2 * w]]
             run("build_building", {"set": "grey box", "points": pts, "storeys": storeys, "roof": roof, "pitch": 30 + 5 * n,
                                    "windows": n % 3})
-        probe.look("row", [-40.0, 12.0, 80.0], [-38.0, 3.0, 44.0])
+        probe.look("row", [-32.0, 20.0, 104.0], [-32.0, 3.0, 44.0])
+        probe.look("hip_roof", [-34.0, 16.0, 62.0], [-16.0, 6.0, 44.0])
+        probe.look("hip_roof_from_above", [-16.0, 30.0, 44.5], [-16.0, 6.0, 44.0])
 
         # 3. Swaps on the first house: a wall made a window, a door, a wall again.
         if house:

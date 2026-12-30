@@ -1101,6 +1101,26 @@ void write_maps(Json& material, const MaterialMaps& maps) {
     if (!maps.emissive.empty()) out["emissive"] = maps.emissive;
     if (!maps.through.empty()) out["through"] = maps.through;
     if (maps.normal_green_down) out["normal_green_down"] = true;
+    if (const ColourShade& s = maps.shade; s.kept()) {
+        // (Every number, whether or not its image is named: read back, it is the same shade.)
+        Json shade = Json::object();
+        if (!s.gradient.empty()) shade["gradient"] = s.gradient;
+        shade["gradient_channel"] = s.gradient_channel;
+        shade["front"] = s.front;
+        shade["back"] = s.back;
+        if (!s.kinds.empty()) shade["kinds"] = s.kinds;
+        shade["brightness"] = s.brightness[0];
+        shade["saturation"] = s.saturation[0];
+        shade["second_brightness"] = s.brightness[1];
+        shade["second_saturation"] = s.saturation[1];
+        if (!s.hollows.empty()) shade["hollows"] = s.hollows;
+        shade["hollow_power"] = Json::array({s.hollow_power[0], s.hollow_power[1], s.hollow_power[2]});
+        if (!s.overlay.empty()) shade["overlay"] = s.overlay;
+        shade["overlay_strength"] = s.overlay_strength;
+        out["shade"] = std::move(shade);
+    }
+    if (!maps.normal_second.empty()) out["normal_second"] = maps.normal_second;
+    if (!maps.normal_second.empty() || maps.normal_second_strength != 1.0f) out["normal_second_strength"] = maps.normal_second_strength;
     material["maps"] = std::move(out);
 }
 
@@ -4241,6 +4261,30 @@ void read_maps(Reader& r, const std::string& path, MaterialMaps& out, std::strin
         mr.string("emissive", out.emissive, false, k_max_mesh_path_bytes);
         mr.string("through", out.through, false, k_max_mesh_path_bytes);
         mr.boolean("normal_green_down", out.normal_green_down);
+        if (const Json* shade = mr.get("shade", false); shade != nullptr && mr.ok()) {
+            Reader sr(*shade, path + ".maps.shade", error);
+            ColourShade& s = out.shade;
+            sr.string("gradient", s.gradient, false, k_max_mesh_path_bytes);
+            i32 channel = static_cast<i32>(s.gradient_channel);
+            sr.integer("gradient_channel", channel, 0, 2);
+            s.gradient_channel = static_cast<u32>(channel);
+            sr.number("front", s.front, 0, 4);
+            sr.number("back", s.back, 0, 4);
+            sr.string("kinds", s.kinds, false, k_max_mesh_path_bytes);
+            sr.number("brightness", s.brightness[0], 0, 4);
+            sr.number("saturation", s.saturation[0], 0, 4);
+            sr.number("second_brightness", s.brightness[1], 0, 4);
+            sr.number("second_saturation", s.saturation[1], 0, 4);
+            sr.string("hollows", s.hollows, false, k_max_mesh_path_bytes);
+            Vec3 power{s.hollow_power[0], s.hollow_power[1], s.hollow_power[2]};
+            sr.vec3("hollow_power", power, 0, 8);
+            s.hollow_power[0] = power.x, s.hollow_power[1] = power.y, s.hollow_power[2] = power.z;
+            sr.string("overlay", s.overlay, false, k_max_mesh_path_bytes);
+            sr.number("overlay_strength", s.overlay_strength, 0, 1);
+            sr.finish();
+        }
+        mr.string("normal_second", out.normal_second, false, k_max_mesh_path_bytes);
+        mr.number("normal_second_strength", out.normal_second_strength, 0, 2);
         mr.finish();
     }
 }
@@ -5536,8 +5580,9 @@ void read_terrain_layer(Reader& r, const std::string& path, TerrainLayer& l, std
         }
     }
     read_maps(r, path, l.maps, error);
-    if (r.ok() && (!l.maps.metallic.empty() || !l.maps.opacity.empty() || !l.maps.emissive.empty() || !l.maps.through.empty())) {
-        r.fail("maps", "metallic, opacity, emissive and through images have no place on the ground's layers");
+    if (r.ok() && (!l.maps.metallic.empty() || !l.maps.opacity.empty() || !l.maps.emissive.empty() || !l.maps.through.empty() ||
+                   !l.maps.shade.empty() || !l.maps.normal_second.empty())) {
+        r.fail("maps", "metallic, opacity, emissive and through images, a shade and a second normal map have no place on the ground's layers");
     }
 }
 

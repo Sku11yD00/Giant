@@ -2288,6 +2288,13 @@ Sky of_view(Sky s) {
     s.bolt_light = 0.0;
     return s;
 }
+// What glass mirrors seen face on: 4% bare, up to 60% with a coating (its material's metallic, 0 to 1:
+// the thin metal film of a tower's or a shop front's reflective glazing, of sunglasses, of a one-way
+// mirror). What it mirrors it does not let through: ps_glass dims the view by the same Fresnel.
+float glass_f0(float coating) {
+    return lerp(0.04, 0.6, saturate(coating));
+}
+
 // Set by ps_glass (a constant false everywhere else, so no other shader holds the code it guards):
 // the wear's film over the glass at this pixel (glass_wear), rgb its colour, a the roughness it takes.
 static bool g_glass_pass = false;
@@ -2600,6 +2607,8 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     // Glass (ps_glass shades it): its highlights and reflections alone; its
     // colour tints what shows through it there.
     const bool glass = (material_flags & k_material_glass) != 0u;
+    // (Its metallic is its coating: glass_f0.)
+    const float glass_coat = glass ? saturate(metal) : 0.0;
     if (glass) {
         base = float3(0.0, 0.0, 0.0);
         metal = 0.0;
@@ -2615,6 +2624,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     // Skin: its look (two lobes; its spread with `spread`; light through
     // its thin parts).
     Lobes lobes = one_lobe();
+    if (glass) lobes.f0 = glass_f0(glass_coat);
     float scatter = 0.0;
     float scatter_strength = 0.0;
     float4 skin_through = float4(0.0, 0.0, 0.0, -1.0); // how much passes, mm of the profile per metre, least metres, the map's (through_skin)
@@ -3700,7 +3710,7 @@ float4 ps_glass(float4 position : SV_Position) : SV_Target {
     const float4 base_roughness = load4(materials, material_at);
     float3 tint = base_roughness.rgb;
     float rough = base_roughness.a;
-    float metal = 0.0;
+    float metal = asfloat(materials.Load(material_at + 28)); // (its coating: glass_f0)
     float occlusion = 1.0;
     float second;
     apply_textures(s, tint, rough, metal, occlusion, second);
@@ -3711,7 +3721,9 @@ float4 ps_glass(float4 position : SV_Position) : SV_Target {
         n = -n; // seen from behind
     }
     const float n_dot_v = saturate(-dot(n, v));
-    const float fresnel = 0.04 + 0.96 * pow(1.0 - n_dot_v, 5.0);
+    // (Its coating: its metallic, a map's too; shade_surface's own lobe mirrors as much.)
+    const float coat_f0 = glass_f0(metal);
+    const float fresnel = coat_f0 + (1.0 - coat_f0) * pow(1.0 - n_dot_v, 5.0);
     // Its wear (glass_wear): a film shade_surface lights (g_glass_film), the view through it dimmed and blurred.
     // The weather on it: by how openly each face stands under the sky (a window's outside; not a
     // glass wall deep indoors), what falls now and what lies, and what the weather did to it.

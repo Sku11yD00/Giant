@@ -256,6 +256,20 @@ void register_layout_commands(ai::CommandRegistry& registry, EditorState& state)
          }});
 
     add(registry,
+        {"find_setting",
+         "Sets the Details panel's \"Find a setting\" box to `text` (part of a setting's or a card's name: only the cards "
+         "holding it stay, so a card far down the panel comes into view; empty: every card again) and brings the panel "
+         "to the front. View state: not undoable.",
+         Json::parse(R"({"type": "object", "additionalProperties": false, "required": ["text"],
+             "properties": {"text": {"type": "string", "maxLength": 63}}})"),
+         false,
+         [&state](const Json& args, CommandContext&) {
+             if (!state.layout.show("Details")) return CommandResult::failure("there is no Details panel here");
+             state.find_setting = args["text"].get<std::string>();
+             return CommandResult::success({{"text", *state.find_setting}});
+         }});
+
+    add(registry,
         {"show_command",
          "Opens the Commands panel on one command's form (`name`): its arguments as controls, a Run button and its answer. "
          "View state: not undoable.",

@@ -320,6 +320,81 @@ GIANT_TEST("character creator: skin, eyes, teeth, tongue and hair take the engin
     apply_cc_material(of("Std_Upper_Teeth"), "Std_Upper_Teeth", folder.name, false, false, teeth, warnings);
     GIANT_CHECK(teeth.roughness == 0.4f && teeth.metallic == 0.0f && !teeth.skin);
     GIANT_CHECK(std::abs(teeth.base_color.x - world::Material{}.base_color.x * 0.7f) < 1e-6f); // (dimmed as its shader dims it)
+    // With a colour map its shader's shading is worked into that: teeth and gums apart, darker to
+    // the back (the upper teeth by the gradient's green), and the plain colour left alone.
+    {
+        for (const char* file : {"teeth.png", "gums.png", "grad.png", "head.png", "head_MNAO.png"}) folder.put(file);
+        std::vector<std::string> said; // (the body's own missing maps are said again: not this check's)
+        CcMaterial upper = of("Std_Upper_Teeth");
+        upper.base_color = "textures/teeth.png";
+        upper.gums_mask = "textures/gums.png";
+        upper.gradient_ao = "textures/grad.png";
+        upper.numbers = {{"Is Upper Teeth", 1.0}, {"Teeth Brightness", 0.659}, {"Teeth Desaturation", -0.213}, {"Gums Brightness", 0.616},
+                         {"Gums Desaturation", 0.25},  {"Front AO", 1.5},          {"Back AO", 0.5}};
+        world::Material shaded;
+        apply_cc_material(upper, "Std_Upper_Teeth", folder.name, false, false, shaded, said);
+        const world::ColourShade& s = shaded.maps.shade;
+        GIANT_CHECK(shaded.base_color.x == 1.0f && s.kinds.ends_with("textures/gums.png") && s.gradient.ends_with("textures/grad.png"));
+        GIANT_CHECK(s.gradient_channel == 1 && s.front == 1.5f && s.back == 0.5f);
+        // (A saturation is 1 less its desaturation: over 1 for one under 0.)
+        GIANT_CHECK(std::abs(s.brightness[0] - 0.659f) < 1e-6f && std::abs(s.saturation[0] - 1.213f) < 1e-6f && std::abs(s.brightness[1] - 0.616f) < 1e-6f &&
+                    s.saturation[1] == 0.75f);
+        // The lower teeth by its red; without the gradient image the front all over, and no gums.
+        upper.numbers["Is Upper Teeth"] = 0.0;
+        upper.gradient_ao.clear();
+        upper.gums_mask.clear();
+        world::Material lower;
+        apply_cc_material(upper, "Std_Lower_Teeth", folder.name, false, false, lower, said);
+        GIANT_CHECK(lower.maps.shade.gradient_channel == 0 && lower.maps.shade.back == 1.5f && lower.maps.shade.kinds.empty() &&
+                    lower.maps.shade.brightness[1] == lower.maps.shade.brightness[0]);
+        // A tongue by the gradient's blue; a head's mouth, nostrils and lips by their numbers.
+        CcMaterial wet = of("Std_Tongue");
+        wet.base_color = "textures/teeth.png";
+        wet.gradient_ao = "textures/grad.png";
+        wet.numbers["_Desaturation"] = 0.05;
+        wet.numbers["Front AO"] = 1.0;
+        wet.numbers["Back AO"] = 0.0;
+        world::Material licked;
+        apply_cc_material(wet, "Std_Tongue", folder.name, false, false, licked, said);
+        GIANT_CHECK(licked.maps.shade.gradient_channel == 2 && licked.maps.shade.back == 0.0f && licked.maps.shade.front == 1.0f &&
+                    std::abs(licked.maps.shade.saturation[0] - 0.95f) < 1e-6f && licked.skin.has_value());
+        CcMaterial head = of("Std_Skin_Body");
+        head.shader = CcShader::skin;
+        head.base_color = "textures/head.png";
+        head.mouth_cavity = "textures/head_MNAO.png";
+        head.numbers = {{"Inner Mouth Ao", 2.5}, {"Nostril Ao", 3.5}, {"Lips Gap Ao", 0.0}};
+        world::Material face;
+        apply_cc_material(head, "Std_Skin_Head", folder.name, false, false, face, said);
+        GIANT_CHECK(face.maps.shade.hollows.ends_with("textures/head_MNAO.png") && face.maps.shade.hollow_power[0] == 2.5f &&
+                    face.maps.shade.hollow_power[1] == 3.5f && face.maps.shade.hollow_power[2] == 0.0f);
+        // Its second layers: the colour's kept though its strength is 0 (the card can turn it up),
+        // the normal's only over a normal map.
+        folder.put("head_BCB.png");
+        folder.put("head_NB.png");
+        head.color_blend = "textures/head_BCB.png";
+        head.normal_blend = "textures/head_NB.png";
+        head.numbers["NormalMap Blend Strength"] = 0.5;
+        world::Material layered;
+        layered.maps.normal = "from_the_fbx_N.png";
+        apply_cc_material(head, "Std_Skin_Head", folder.name, false, false, layered, said);
+        GIANT_CHECK(layered.maps.shade.overlay.ends_with("textures/head_BCB.png") && layered.maps.shade.overlay_strength == 0.0f &&
+                    layered.maps.normal_second.ends_with("textures/head_NB.png") && layered.maps.normal_second_strength == 0.5f);
+        head.color_blend.clear();
+        head.normal_blend.clear();
+        // (All three at 0: nothing to work in, so no shade and the image not asked for.)
+        head.numbers = {{"Inner Mouth Ao", 0.0}, {"Nostril Ao", 0.0}, {"Lips Gap Ao", 0.0}};
+        world::Material unshaded;
+        apply_cc_material(head, "Std_Skin_Head", folder.name, false, false, unshaded, said);
+        GIANT_CHECK(!unshaded.maps.shade.kept());
+        // The export's images are copied along with the character.
+        CcCharacter mouth;
+        mouth.materials["Std_Upper_Teeth"] = upper;
+        mouth.materials["Std_Upper_Teeth"].gums_mask = "textures/gums.png";
+        mouth.materials["Std_Skin_Head"] = head;
+        const std::vector<std::string> named = cc_image_names(mouth);
+        GIANT_CHECK(std::find(named.begin(), named.end(), "textures/gums.png") != named.end() &&
+                    std::find(named.begin(), named.end(), "textures/head_MNAO.png") != named.end());
+    }
     world::Material tongue;
     apply_cc_material(of("Std_Tongue"), "Std_Tongue", folder.name, false, false, tongue, warnings);
     GIANT_CHECK(tongue.skin.has_value() && tongue.skin->strength == 0.6f && tongue.roughness == 0.3f);
