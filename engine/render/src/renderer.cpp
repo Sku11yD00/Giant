@@ -8617,7 +8617,7 @@ std::vector<float> foam_pictures() {
             const float fx = std::floor(x), fy = std::floor(y);
             const u32 x0 = static_cast<u32>(static_cast<int>(fx) + static_cast<int>(m)) % m, x1 = (x0 + 1u) % m;
             const u32 y0 = static_cast<u32>(static_cast<int>(fy) + static_cast<int>(m)) % m, y1 = (y0 + 1u) % m;
-            const auto body = [&pattern, m](u32 px, u32 py) { return pattern[(static_cast<usize>(py) * m + px) * 4 + 1]; };
+            const auto body = [&pattern](u32 px, u32 py) { return pattern[(static_cast<usize>(py) * k_water_chop_size + px) * 4 + 1]; };
             const float low = body(x0, y0) + (body(x1, y0) - body(x0, y0)) * (x - fx);
             const float high = body(x0, y1) + (body(x1, y1) - body(x0, y1)) * (x - fx);
             float* o = out.data() + (static_cast<usize>(j) * n + i) * 4;

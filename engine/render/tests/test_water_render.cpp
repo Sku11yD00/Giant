@@ -2254,7 +2254,7 @@ GIANT_TEST("water render: the foam's pictures: whole, tiling, a sea's lace thin 
     const u32 n = k_foam_pictures_size;
     GIANT_CHECK(p.size() == static_cast<usize>(n) * n * 4);
     if (p.size() != static_cast<usize>(n) * n * 4) return;
-    const auto at = [&p, n](u32 x, u32 y, u32 c) { return p[(static_cast<usize>(y % n) * n + x % n) * 4 + c]; };
+    const auto at = [&p](u32 x, u32 y, u32 c) { return p[(static_cast<usize>(y % k_foam_pictures_size) * k_foam_pictures_size + x % k_foam_pictures_size) * 4 + c]; };
     double mean[4] = {};
     bool in_range = true;
     for (u32 y = 0; y < n; ++y) {
