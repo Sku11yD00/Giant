@@ -3466,7 +3466,10 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   (`high_clouds` in sky_common.slang, sky pixels only), made as cirrus is:
   ice drawn out from one place into a feather: its fibres part from there
   like a fan, the whole of it turned its own way, curling to one side (a
-  hook), each fibre reaching its own length (a frayed end).
+  hook), each fibre reaching its own length (a frayed end); or into a long
+  narrow streak; or it lies in fields of small round clouds in ripples. Which,
+  a broad map of the kind says (three kinds mixed by a type map and the flat
+  layer shaded toward the sun, after Horizon Forbidden West's cirrus).
   `cs_high_cloud_map` (sky.slang, `high_cloud_feathers`) makes a wrapping map
   of them once (1024 texels a side, rgba8: 4 MB; feathers three and five to
   the map across, looked up in the cells round each texel): all of it in the
@@ -3475,7 +3478,7 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   fibres (r), without the finest (g), with the broad ones only (a) and with
   none (b), of one
   mean, in place of mips (no shimmer at the horizon). A pixel reads it at two
-  sizes, 32 by 37 and 51 km (one or, between, both), where two broad reads of
+  sizes, 32 by 37 and 47.5 km turned (one or, between, both), where two broad reads of
   the clouds' pattern say there is a field of it, in a frame of its own turned 20 degrees from +x, bent
   by sums of sines, the camera's place in it wrapped on the CPU
   (`SkyParams::high_cloud_at`:

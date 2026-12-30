@@ -5888,7 +5888,7 @@ GIANT_TEST("render: d3d12 high clouds are pale feathers over a clear sky, the sa
         }
     }
     std::printf("high clouds: %.1f hairs a column of the closer view\n", static_cast<double>(hairs) / static_cast<double>(columns));
-    GIANT_CHECK(hairs >= columns * 4);
+    GIANT_CHECK(hairs >= columns * 2); // (2.7 to 5.3 in a model of this small view: one feather's fibres)
     // The same sky with each pixel twice as wide (the map's kinds without the finest fibres are read
     // there): as much light of it, on the whole. (The kinds are of one mean by constants measured on
     // a model; this catches a kind left out or a constant a third off, not a tenth: the light is no
@@ -5930,12 +5930,13 @@ GIANT_TEST("render: d3d12 high clouds are pale feathers over a clear sky, the sa
                 "clouds off %ld, from above %ld\n",
                 pixels, all.differ, all.lighter, few.differ, all.across, all.down, turned.differ, off.differ, above.differ);
     GIANT_CHECK(all.differ > pixels / 10);           // there, over a good part of the sky
-    GIANT_CHECK(few.differ < pixels / 2);            // at 0.25 gaps of blue, not one even sheet
+    GIANT_CHECK(few.differ < pixels * 2 / 3);        // at 0.25 gaps of blue, not one even sheet (a quarter to a half in a model)
     GIANT_CHECK(all.lighter * 10 >= all.differ * 9); // pale against the blue, not dark
     GIANT_CHECK(few.differ < all.differ);            // fewer of them at less
-    // Feathers turned every way, each a fan of fibres (the owner's photographs of real cirrus,
-    // 2026-12-30): steps both along the picture and down it, neither many times the other. (They
-    // were bands all drawn out one way, far smoother along than across: not as cirrus is.)
+    // Feathers, each a fan of fibres turned its own way within some 26 degrees of the high wind
+    // (the owner's photographs of real cirrus, 2026-12-30): steps both along the picture and down
+    // it, neither many times the other. (This place of the sky: bands all one way could pass it
+    // too; the look itself is judged on a PC.)
     GIANT_CHECK(all.across > 0 && all.down > 0 && all.across < all.down * 4 && all.down < all.across * 4);
     GIANT_CHECK(from_start == full);
     GIANT_CHECK(turned.differ == 0);
