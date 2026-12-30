@@ -3463,26 +3463,27 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   places let through is taken as cloud light (no sun's disc through them). High clouds
   (`Weather::high_clouds`, 0.3 by default) are one flat
   layer at `k_high_cloud_height` (9 km) behind everything else in the sky
-  (`high_clouds` in sky_common.slang, sky pixels only), made as cirrus is:
-  ice drawn out from one place into a feather: its fibres part from there
-  like a fan, the whole of it turned its own way, curling to one side (a
-  hook), each fibre reaching its own length (a frayed end); or into a long
-  narrow streak; or it lies in fields of small round clouds in ripples. Which,
-  a broad map of the kind says (three kinds mixed by a type map and the flat
-  layer shaded toward the sun, after Horizon Forbidden West's cirrus).
-  `cs_high_cloud_map` (sky.slang, `high_cloud_feathers`) makes a wrapping map
-  of them once (1024 texels a side, rgba8: 4 MB; feathers three and five to
-  the map across, looked up in the cells round each texel): all of it in the
+  (`high_clouds` in sky_common.slang, sky pixels only) of three kinds, as
+  cirrus is: feathers (mares' tails), long narrow streaks, and fields of small
+  round clouds. Each kind is a texture made from a picture of the real thing
+  seen from below (`engine/render/assets/cirrus_*.bc4`, 2048 a side, BC4 with
+  mips, 2.8 MB each, built into the renderer;
+  `tools/make_cirrus_textures.py` makes them: black floor off, edges
+  cross-faded to repeat, square roots of the density kept, a smaller copy
+  the root of the mean so there is as much ice far off as near), mixed by a
+  map of where each is (three kinds mixed by a type map and the flat layer
+  shaded toward the sun, after Horizon Forbidden West's cirrus).
+  `cs_high_cloud_map` (sky.slang) makes that wrapping map once (1024 texels
+  a side, rgba8: the kind, how much, and a push of some hundred metres so a
+  texture does not lie the same in each repeat): all of it in the
   first sky if that has high clouds, else 8 rows a frame (64 once they are
-  wanted; they show when it is whole). The map keeps the clouds with all
-  fibres (r), without the finest (g), with the broad ones only (a) and with
-  none (b), of one
-  mean, in place of mips (no shimmer at the horizon). A pixel reads it at two
-  sizes, 32 by 37 and 47.5 km turned (one or, between, both), where two broad reads of
+  wanted; they show when it is whole). A pixel reads the map (32 by 37 km)
+  and one kind's texture at the mip of its width (two where kinds meet; the
+  textures 15.8 km turned, 21 by 18 km and 9.3 km turned), where two broad reads of
   the clouds' pattern say there is a field of it, in a frame of its own turned 20 degrees from +x, bent
   by sums of sines, the camera's place in it wrapped on the CPU
   (`SkyParams::high_cloud_at`:
-  no seam, carried by the wind with the rest); smears of the clouds' pattern were
+  no seam, carried by the wind with the rest); kinds drawn by rule looked painted beside photographs; smears of the clouds' pattern were
   brush strokes, bundles of hair without heads all of one kind, and ice summed
   back along lanes parallel bands from end to end, beside photographs. A lower
   amount takes the thin ice first (a power of it, gentle), and from 0.6 up a
