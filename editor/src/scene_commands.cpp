@@ -3471,6 +3471,21 @@ std::string land(EditorState& state, Placing& p) {
     Entity e;
     std::string error = new_entity(fields, state, e);
     EntityId id = 0;
+    if (error.empty() && e.shape == world::Shape::mesh) {
+        // A plant moves in the wind by itself, as one strewn from the same file does (scatter_by_kind says which files
+        // are plants and how they move); set_entity or the Foliage card changes it for this one.
+        world::ScatterItem as_strewn;
+        as_strewn.shape = world::Shape::mesh;
+        as_strewn.material = e.material;
+        as_strewn.material.sway = as_strewn.material.flutter = 0.0f;
+        scatter_by_kind(meshes, as_strewn, nullptr);
+        // (Not what is cut out as leaves are but made of metal or glass: a grate, a fence, a window's bars.)
+        const bool hard = e.material.metallic >= 0.5f || e.material.surface == world::Surface::metal || e.material.surface == world::Surface::glass;
+        if (!hard && e.material.sway == 0.0f && e.material.flutter == 0.0f) {
+            e.material.sway = as_strewn.material.sway;
+            e.material.flutter = as_strewn.material.flutter;
+        }
+    }
     if (error.empty()) {
         if (p.args.value("stand", false)) e.transform.position.y += standing_lift(e, state);
         id = state.scene.add(e);
