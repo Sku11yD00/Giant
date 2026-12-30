@@ -476,6 +476,23 @@ void cs_cloud_map(uint3 id : SV_DispatchThreadID) {
 // curves more the further it has gone, differently from place to place; the heads' own grain, drawn out
 // that way, is the tails' fibres. r: all of it, g: with the broad fibres only, b: with none, of one mean
 // (measured on the finished map), as square roots. Made once, in rows (push.bodies_offset: the first).
+// Value noise that repeats every `period` cells each way across the unit square (the two ways apart).
+float lane_noise(float2 uv, uint2 period, uint seed) {
+    const float2 x = uv * float2(period);
+    const float2 i = floor(x);
+    const float2 f = x - i;
+    const float2 w = f * f * (3.0 - 2.0 * f);
+    const uint2 c = uint2(int2(i)) % period;
+    const uint2 n = (c + 1u) % period;
+    return lerp(lerp(hash_unit(c, seed), hash_unit(uint2(n.x, c.y), seed), w.x),
+                lerp(hash_unit(uint2(c.x, n.y), seed), hash_unit(n, seed), w.x), w.y);
+}
+
+// How far the high clouds' lanes are bent aside at `p` (of the map, wrapping).
+float high_cloud_bend(Texture2D<float4> map, SamplerState wrap, float2 p) {
+    return 0.1 * (map.SampleLevel(wrap, p, 0.0).a - 0.5) + 0.035 * (map.SampleLevel(wrap, p * 2.0 + float2(0.37, 0.71), 0.0).a - 0.5);
+}
+
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void cs_high_cloud_map(uint3 id : SV_DispatchThreadID) {
@@ -484,27 +501,43 @@ void cs_high_cloud_map(uint3 id : SV_DispatchThreadID) {
     const SamplerState wrap = get_sampler(k_sampler_linear_wrap);
     const uint2 texel = uint2(id.x, id.y + push.bodies_offset);
     const float2 uv = (float2(texel) + 0.5) / float(k_high_cloud_map_size);
-    const float lean = map.SampleLevel(wrap, uv, 0.0).a - 0.5;
-    const float curl = map.SampleLevel(wrap, uv + float2(0.37, 0.71), 0.0).a - 0.4;
+    // The fibres lie along the lines of one `lane` (the way across, bent broadly from place to
+    // place): the ice is summed back along the texel's own lane, and the fibres' grain is taken by
+    // the lane, so a fibre is one fine line from its head to where it thins away, curving with
+    // its neighbours, as real cirrus is in footage (long parallel hairs that fan and hook). (The
+    // grain was taken at the place up the wind before, on a path of the texel's own: neighbours'
+    // paths crossed, and the fibres came out as thick smears, the owner's and my read of 12-29.)
+    const float lane = uv.y + high_cloud_bend(map, wrap, uv);
     const uint taps = 96; // (64 left a ripple in the tails: three texels apart at the far end)
     float3 ice = float3(0.0, 0.0, 0.0);
     for (uint k = 0; k < taps; ++k) {
         const float f = (float(k) + 0.5) / float(taps);
         const float back = pow(f, 1.2); // 0 to 1: a quarter of the map (closer together near the head)
         const float left = exp(-3.4 * back) * 3.4 * 1.2 * pow(f, 0.2) / float(taps);
-        const float2 from = uv - float2(back, (lean * 0.55 + curl * 2.0 * back) * back) * 0.25;
+        const float x = uv.x - back * 0.3;
+        // (Where the lane is at x: a first guess and one step closer.)
+        float y = lane - high_cloud_bend(map, wrap, float2(x, uv.y));
+        y = lane - high_cloud_bend(map, wrap, float2(x, y));
+        const float2 from = float2(x, y);
         const float2 push_off = float2(map.SampleLevel(wrap, from + float2(0.13, 0.61), 0.0).a, map.SampleLevel(wrap, from + float2(0.71, 0.27), 0.0).a);
         const float2 p = from + (push_off - 0.5) * 0.5;
         // (Whole numbers of repeats, turned: it wraps, and stands in no rows.)
         const float head = left * smoothstep(0.5, 0.92, map.SampleLevel(wrap, float2(p.x + p.y + 0.13, p.y - p.x + 0.61), 0.0).r * 0.45 +
                                                             map.SampleLevel(wrap, float2(p.x * 3.0 - p.y * 2.0 + 0.7, p.y * 3.0 + p.x * 2.0 + 0.2), 0.0).r * 0.55);
         if (head > 0.0) {
-            const float broad = 1.7 * (map.SampleLevel(wrap, from * float2(2.0, 14.0) + float2(0.3, 0.9), 0.0).r - 0.42);
-            const float fine = 1.2 * (map.SampleLevel(wrap, from * float2(3.0, 31.0) + float2(0.2, 0.4), 0.0).r - 0.45);
-            ice += head * float3(clamp(0.2 + broad + fine, 0.0, 2.5), clamp(0.25 + broad, 0.0, 2.5) * 1.145, 0.523);
+            // The fibres' grain by the lane, three sizes of it (96, 200 and 330 to the map across: the finest three texels a hair, some 100 m,
+            // three to five along: each hair some fifty times as long as wide), the finest plainer
+            // down the tail, where the head's ice has sorted itself into hairs.
+            const float2 on_lane = frac(float2(x, lane));
+            const float broad = 1.2 * (lane_noise(on_lane, uint2(3u, 96u), 131u) - 0.42);
+            const float fine = 2.0 * (lane_noise(on_lane, uint2(4u, 200u), 137u) - 0.45);
+            const float hair = (0.8 + 1.2 * back) * (lane_noise(on_lane, uint2(5u, 330u), 139u) - 0.5);
+            ice += head * float3(clamp(0.15 + broad + fine + hair, 0.0, 2.5), clamp(0.25 + broad, 0.0, 2.5) * 1.195, 0.4195);
         }
     }
-    write_texture(push.target)[texel] = float4(sqrt(saturate(ice)), 1.0);
+    // (Thinner than it was summed: at full weight the heads and thick tails were flat white with no
+    // hair to be seen in them, and real cirrus is seen through nearly everywhere.)
+    write_texture(push.target)[texel] = float4(sqrt(saturate(ice * 0.8)), 1.0);
 }
 
 // --- Cloud shadows: the sunlight through the layer, from above the ground -------
