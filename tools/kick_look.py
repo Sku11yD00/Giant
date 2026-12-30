@@ -50,14 +50,18 @@ def main() -> int:
             if p["waiting"] == 0 and p["ground_waiting"] == 0:
                 break
 
-    def kick(case, who, eye, look_at, **args):
+    def kick(case, who, eye, look_at, size=1, **args):
         tool("set_camera", {"position": eye, "look_at": look_at})
         editor.hover(30)
         shot(f"{case}_0_before")
         first = tool("kick", {"id": who, **args})
         seen, done, stage, frames = [], None, None, 0
-        # (Each stage a few frames in: wound back, the foot on its way, the foot where it landed.)
-        after = {"winding": 14, "striking": 3, "recovering": 2}
+        # (Wound back: as the swing begins. The foot on its way: most of a swing in, which takes a giant
+        # longer. The foot where it landed.)
+        tall = 1.8 * size
+        after = {"striking": 0, "recovering": 2}
+        names = {"striking": "winding", "recovering": "recovering"}
+        swing = max(2, int(0.6 * 0.2 * tall ** 0.5 * 60))
         for _ in range(2000):
             editor.hover(1)
             now = tool("get_kicks")
@@ -67,16 +71,21 @@ def main() -> int:
                 stage = mine[0]["stage"]
                 if stage in after and stage not in seen and frames >= after[stage]:
                     seen.append(stage)
-                    shot(f"{case}_{len(seen)}_{stage}")
+                    shot(f"{case}_{1 if stage == 'striking' else 3}_{names[stage]}")
+                if stage == "striking" and "swing" not in seen and frames >= swing:
+                    seen.append("swing")
+                    shot(f"{case}_2_striking")
             done = next((k for k in now["done"] if k["number"] == first["number"]), None)
             if done:
                 break
         editor.hover(20)
+        peak = tool("get_smoke")["amount"]
         shot(f"{case}_4_just_after")
         editor.hover(240)
         shot(f"{case}_5_settled")
         p = tool("get_physics")
-        print("kick_look:", json.dumps({"case": case, **{n: (done or {}).get(n) for n in ("hit", "held", "surface", "speed", "loosened", "why")},
+        smoke = tool("get_smoke")
+        print("kick_look:", json.dumps({"case": case, "dust_m3": round(smoke["amount"]), "puffs": p["dust"], "dust_peak_m3": round(peak), **{n: (done or {}).get(n) for n in ("hit", "held", "surface", "speed", "loosened", "why")},
                                         "loose": p["loose_pieces"], "rubble": p["rubble"], "step_ms": round(p["last_step_ms"], 1)}), flush=True)
 
     def figure(x, z, size):
@@ -91,9 +100,9 @@ def main() -> int:
                                               for kit, x, y, z, turn, _ in layout("brick", 3, random.Random(5))]})
 
     scene(modular)
-    kick("modular", figure(1.8, -5.5 - 0.62 * SIZE, SIZE), [-22, 7, -24], [1, 4, -2], at=[1.8, min(1.4, 0.45 * SIZE), -4.0])
+    kick("modular", figure(1.8, -5.5 - 0.62 * SIZE, SIZE), [-22, 7, -24], [1, 4, -2], size=SIZE, at=[1.8, min(1.4, 0.45 * SIZE), -4.0])
     scene(lambda: tool("create_entity", {"kit": "tower", "position": [0, 0, 0]}))
-    kick("tower", figure(1.8, -5.5 - 0.62 * SIZE, SIZE), [-22, 7, -24], [1, 4, -2], at=[1.8, min(1.4, 0.45 * SIZE), -4.0])
+    kick("tower", figure(1.8, -5.5 - 0.62 * SIZE, SIZE), [-22, 7, -24], [1, 4, -2], size=SIZE, at=[1.8, min(1.4, 0.45 * SIZE), -4.0])
 
     def fronts():
         # (Plain glass boxes, cut by the auto cut: what a window nobody modelled is.)

@@ -3816,6 +3816,18 @@ moved, turned off or given other numbers, and the ground follows.
   gives how much of the ground is such soil (with its roughness, `terrain_rough_soil`)
   and `weather_surface` makes it darker and slicker by the wetness there. All of it follows the weather's own wetness, snow and ice,
   a weather zone's too; `road.puddles` and `road.snow_tracks` override it.
+  A road's roughness image is brought to a dry road's on the way (`road_dry_rough` in
+  resolve.slang, `RecipeStep::road_dry_roughness`, `gpu::MaterialRoad::dry`): some texture
+  sets ship the roughness of a wet or polished surface (a mean of 0.3 on tarmac), and a dry
+  road drawn with it shines like one after rain. The image's plain mean is measured when it
+  is cooked (`texture::mean_roughness`, on its finest level: the coarser ones are rougher by
+  the normal map's bumps and say nothing of the mean; `TextureLibrary::Entry::roughness_mean`),
+  the editor turns it into one shift for the road's material (`world::road_dry_shift`,
+  `render::Material::road_dry_shift`) and every pixel is shifted by it, so the image's
+  detail stays; automatic only for an image whose mean is under a half (to 0.8), 0 leaves any
+  image as it is, a number names the mean. It is done before `weather_surface`, so rain,
+  puddles and ice shine as on any road, and a slab a stomp throws off the road takes it too.
+  The pictures road wear lays (`wear_pictures`) keep their own roughness.
   A road's side frays into the ground (`road.soft_edge`, 0 to 1): the
   mesh's edge vertices, and its wall's, carry a mark in their u, a whole
   4096 texture repeats out for each of up to 7 levels (`k_road_soft_shift`;
@@ -14538,6 +14550,29 @@ is one piece, solid by the hull round its shape except windows, doors and
 gables, whose hull would fill their hole. Variants of a role are picked by weight from a
 hash of the place, so placing again picks the same. Undo keeps only the
 ids; what it takes away is what redo puts back.
+
+**What a folder lacks is made, what does not fit is left out.**
+`make_building_set` gives a set whose files have no gable or no `roof_hip`
+the grey box's made ones as kits of its own ("<set>: gable", "<set>:
+roof_hip": wedges at its module, in the look of its first wall or roof
+file, its pictures too, a whole one a wedge; breakable as the set), so a
+mesh set's gable ends are true triangles, not rows of cut wall, and it can
+have a hip roof (`fill` false leaves them out; returned as `made`, with
+`not_made` and why). A made kit that buildings stand with, or that has cut
+kits, is never changed under them: made anew (the set made again, or
+`set_building_set` changing its module or breakable) it is numbered on
+beside it ("<set>: gable 2"). A made gable's top is kept inside the roof
+files' own thickness (the thinnest's), not the walls'. The module is
+measured from the whole walls alone where there are any. A file whose name
+made it a wall, a window, a door or a half wall but whose box is not the
+module's as given or measured (three or more wall files measured; over 15%
+off the module's width or a storey's height) is left out and listed as
+`misfits`, for pieces are placed at their own size: a crate named Panel
+would stand in a wall as a hole with a box in it. A wall half as wide is a
+`half_wall` instead, a half wall a module wide a `wall`; a set is never
+left with no wall this way (then the names are trusted); `roles` by hand
+always wins. The Building panel's note and the log name the files left
+out.
 
 *Drawing walls and rooms.* `build_walls` fills a line of points with a
 set's walls end to end from each side's first point (`plan_walls`): a

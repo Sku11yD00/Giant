@@ -313,6 +313,11 @@ GIANT_TEST("breakage: far from the camera loose pieces come down at once as rubb
         GIANT_CHECK(std::fabs(std::fabs(up.y) - 1.0f) < 1e-3f);
     }
     GIANT_CHECK(dust.puffs().size() == 1);
+    // A small house's dust is thin (a whole block's hides what is behind it: density times radius 1.5).
+    if (dust.puffs().size() == 1) {
+        const float thick = dust.puffs()[0].density * dust.puffs()[0].radius;
+        GIANT_CHECK(thick >= 0.29f && thick < 0.9f);
+    }
     // Rubble lies still: steps move nothing of it.
     const PiecePose before = *loose(follow, h, 4);
     run(physics, follow, scene, 30);

@@ -221,6 +221,7 @@ void RoadScars::scar(const PhysicsState::DentMark& d, bool road, const world::Te
                         const world::RecipeStep& step = m_recipe->steps[m_steps[run.path]];
                         s.chunk_color = step.road_color;
                         s.maps = step.road_maps;
+                        s.dry_roughness = step.road_dry_roughness;
                     }
                 }
             }

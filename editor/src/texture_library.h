@@ -112,6 +112,9 @@ public:
         // Ready base colour textures: their average colours and alpha
         // coverage by cutoff, for the voxel world (default: white, solid).
         texture::ColorSummary summary;
+        // Ready roughness and metal textures: the plain mean of their roughness (under 0: not
+        // known), for a road that dulls an image that reads as wet (world::road_dry_shift).
+        float roughness_mean = -1.0f;
         float seconds = 0.0f;    // ready or failed: decoding, cooking or reading it
         u32 generation = 0;      // which request a finished job answers (reload asks again)
         bool queued = false;     // waiting to start cooking

@@ -337,8 +337,12 @@ u32 glass_wear_bits(const Material& m) {
 gpu::MaterialRoad road_of(const Material& m) {
     const auto within = [](float v, float lo, float hi, float bad) { return std::isfinite(v) ? std::clamp(v, lo, hi) : bad; };
     gpu::MaterialRoad r{};
+    r.dry = within(m.road_dry_shift, -1.0f, 1.0f, 0.0f);
     r.repeat = within(m.road_repeat, 0.0f, 1000.0f, 0.0f);
-    if (r.repeat <= 0.0f) return gpu::MaterialRoad{};
+    if (r.repeat <= 0.0f) {
+        r.repeat = 0.0f;
+        return r;
+    }
     r.puddles = within(m.road_puddles, 0.0f, 2.0f, 1.0f);
     r.tracks = within(m.road_tracks, 0.0f, 1.0f, 1.0f);
     return r;
@@ -6807,7 +6811,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     bool any_road = false;
     for (usize i = 0; i < material_limit; ++i) {
         m_gpu_roads.push_back(road_of(frame.materials[i]));
-        any_road = any_road || m_gpu_roads.back().repeat > 0.0f;
+        any_road = any_road || m_gpu_roads.back().repeat > 0.0f || m_gpu_roads.back().dry != 0.0f;
     }
     data.roads = any_road ? cmd.upload(bytes_of(m_gpu_roads)) : rhi::TransientMemory{};
     data.kinds = 0;

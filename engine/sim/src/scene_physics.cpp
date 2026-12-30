@@ -18,6 +18,8 @@
 namespace giant::sim {
 
 namespace {
+constexpr float k_dust_whole = 10.0f; // metres across of what comes down with a collapse's full dust
+
 
 // Shape, kit, size and body (and mass, for a dynamic one): what a body is
 // made from (not where it is, what it is called or how it looks).
@@ -3077,7 +3079,10 @@ usize ScenePhysics::loosen(world::EntityId id, Tracked& t, const std::vector<std
         const double across = std::max({hi.x - lo.x, hi.y - lo.y, hi.z - lo.z});
         const float r = std::clamp(static_cast<float>(0.6 * across) + 1.5f, 2.0f, 60.0f);
         const DVec3 at{0.5 * (lo.x + hi.x), lo.y + 0.4 * r, 0.5 * (lo.z + hi.z)};
-        m_dust->emit(at, r, 1.5f / r, k_dust_rubble, DustSource::rubble, 0.4f * r);
+        // (As thick as it is big: a house coming down hides what is behind it, one panel of it does not,
+        // and a building of twenty panels throws up twenty of these.)
+        const float thick = 1.5f * std::clamp(static_cast<float>(across) / k_dust_whole, 0.2f, 1.0f);
+        m_dust->emit(at, r, thick / r, k_dust_rubble, DustSource::rubble, 0.4f * r);
     }
     m_broken.insert(id);
     m_redraw.push_back(id);

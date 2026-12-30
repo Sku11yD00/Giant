@@ -811,6 +811,46 @@ GIANT_TEST("texture: colour summaries give the average colour and what cutoffs l
     GIANT_CHECK(summarize_color(cooked).coverage_at(0.5f) == 1.0f);
 }
 
+GIANT_TEST("texture: a roughness image's plain mean is measured on its finest level, whatever its normal map makes of the coarser ones") {
+    // Roughness 0.1 and 0.5 in 8 texel squares (a mean of 0.3), under a normal map of sharp bumps.
+    const Image rough = filled(256, 256, [](u32 x, u32 y, u8* t) {
+        t[0] = 255;
+        t[1] = ((x / 8 + y / 8) % 2 == 0) ? 26 : 128; // (roughness is an image's green)
+        t[2] = 0;
+        t[3] = 255;
+    });
+    const Image bumps = filled(256, 256, [](u32 x, u32 y, u8* t) {
+        const bool tilted = (x + y) % 2 == 0;
+        t[0] = tilted ? 218 : 38; // (leaning 45 degrees one way, then the other)
+        t[1] = 128;
+        t[2] = 218;
+        t[3] = 255;
+    });
+    std::string error;
+    CookOptions options;
+    options.kind = Kind::roughness_metal;
+    Cooked plain;
+    GIANT_CHECK(cook(rough, options, plain, error));
+    options.normal = &bumps;
+    Cooked bumpy;
+    GIANT_CHECK(cook(rough, options, bumpy, error));
+    const float mean = (26.0f + 128.0f) / (2.0f * 255.0f);
+    GIANT_CHECK(std::abs(mean_roughness(plain) - mean) < 0.02f);
+    GIANT_CHECK(std::abs(mean_roughness(bumpy) - mean) < 0.02f);
+    GIANT_CHECK(std::abs(mean_roughness(bumpy, 7) - mean) < 0.06f); // (from few blocks: near)
+    // Its coarsest level is no mean: far rougher under the bumps.
+    const std::vector<u8> last = decode_blocks(bumpy.desc.format, 4, 4, std::span<const u8>(bumpy.contents).last(16));
+    GIANT_CHECK(last.size() == 64 && last[0] / 255.0f > mean + 0.2f);
+    std::printf("roughness mean %.3f: measured %.3f plain, %.3f under bumps, coarsest level %.3f\n", mean, mean_roughness(plain),
+                mean_roughness(bumpy), last.empty() ? 0.0f : last[0] / 255.0f);
+    // Not of another kind, nor of what does not decode.
+    Cooked colour;
+    GIANT_CHECK(cook(rough, {}, colour, error) && mean_roughness(colour) < 0.0f);
+    Cooked cut = plain;
+    cut.contents.resize(100);
+    GIANT_CHECK(mean_roughness(cut) < 0.0f && mean_roughness(plain, 0) < 0.0f);
+}
+
 GIANT_TEST("texture: colour summaries are exact at any cutoff up to 512 texels, and at 0.5 above") {
     // Alphas of 32, 96, 160 and 255 in equal shares (well between the
     // steps, so block compression does not move them across one).

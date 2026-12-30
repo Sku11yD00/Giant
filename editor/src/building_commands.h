@@ -122,10 +122,11 @@ inline constexpr float k_default_roof_pitch = 35.0f;
 // well on the floor tile farthest from the door (else from the first point), the tile left open on every
 // storey over the ground; flights switch back, rising along the tile's x on even storeys and back on odd
 // ones from its far corner. `landings`: the set's stairs turn back at a half landing within their module
-// (stairs_have_landings), so each stands as the one under it, by a side that has floor.
+// (stairs_have_landings), so each stands as the one under it, by a side that has floor. `roof_thickness`: the
+// roof files' own (0: the set's thickness), which a made gable's top is kept inside.
 BuildingPlan plan_building(const world::BuildingSet& set, std::span<const DVec3> points, usize storeys, bool floors, RoofKind roof,
                            float pitch, usize most, double gable_height = 0.0, usize window_every = 0, bool door = false,
-                           bool stairs = false, bool landings = false);
+                           bool stairs = false, bool landings = false, double roof_thickness = 0.0);
 // Whether the set's stairs are a grey box's two flights and a half landing in one module (made since
 // landings were; a set saved before has one straight flight): they come back to the side they left, so
 // `landings` stands every storey's alike instead of switching back.
