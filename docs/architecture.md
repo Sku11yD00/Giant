@@ -14646,7 +14646,8 @@ Look, Light, Physics, Effect and Hair (for what can wear it), each a
 raised, rounded group with its icon and title in bold, folding when the
 title is clicked. A "Find a setting" box over them keeps only the cards
 whose title or settings hold every word typed, any case
-(`setting_matches`, tested), shown open; Esc empties it. A setting that
+(`setting_matches`, tested), shown open; Esc empties it, and
+`find_setting` sets it from a script. A setting that
 differs from its default (rotation, scale, colour, roughness, metallic,
 emissive, glass, visible, body) has a dot in its card's margin: a click
 puts the default back, one undo step through `set_entity`. Any panel can
@@ -14964,7 +14965,8 @@ with it; links are not followed and build trees are left out; a drop stops at
 copied. When a copy finishes (`take_imports`, once a frame) the list is
 looked at again and the first file picked.
 
-File > Import from Unreal project (`import_unreal`, `UnrealImport`) brings
+File > Import from Unreal project (`import_unreal`, `UnrealImport`;
+`show_unreal_import` opens the window) brings
 assets out of an Unreal project on this computer: `tools/unreal/giant_export.py`,
 which the package holds in `unreal/`, runs the project's own Unreal without a
 window and writes .glb, .assembly and .png files into `assets/unreal/<project>`.
