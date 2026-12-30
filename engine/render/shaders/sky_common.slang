@@ -1224,10 +1224,7 @@ float4 high_clouds(Sky s, float3 dir, float mu) {
     if (other > 0.0) {
         dense += other * high_cloud_ice(ice, bent * float2(5.0, 5.0) + float2(0.4, 0.7), spans / texel * 0.7);
     }
-    // Hairs finer than the map's texels, for a close look: some 100 metres apart, whole to ten texels a pixel.
-    const float hair = map.SampleLevel(wrap, float2(bent.x * 33.0, bent.y * 331.0 - bent.x * 33.0) + float2(0.83, 0.41), 0.0).r - 0.5;
-    dense *= max(1.0 + 1.2 * hair * saturate(2.0 - spans * 331.0 * 512.0 / k_high_cloud_across / 10.0), 0.0);
-    const float cover = 1.0 - exp(-max(dense - 0.12 * (1.0 - s.high_clouds), 0.0) * field * 2.0 * (0.8 + 0.9 * s.high_clouds)); // (thin: 3.2 was solid white)
+    const float cover = 1.0 - exp(-max(dense - 0.03 * (1.0 - s.high_clouds), 0.0) * field * 2.0 * (0.8 + 0.9 * s.high_clouds)); // (thin: 3.2 was solid white)
     if (cover <= 0.0) {
         return float4(0.0, 0.0, 0.0, 0.0);
     }
