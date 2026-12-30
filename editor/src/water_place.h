@@ -114,6 +114,9 @@ struct WaterPreset {
 };
 std::span<const WaterPreset> water_presets();
 const WaterPreset* water_preset(std::string_view name);
+// A river's path with its bends rounded, as edit_water_points' `round` leaves it: the same number of points where
+// no corner is left to cut (water_place.cpp `rounded`).
+std::vector<world::RiverPoint> rounded_river(const std::vector<world::RiverPoint>& path);
 // The preset whose look this is (its colour, clearness and waves), or null.
 const WaterPreset* water_preset_of(const world::Water& water);
 // Its look as set_water takes it (color, absorption, turbidity, waves; a river's flow).

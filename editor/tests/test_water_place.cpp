@@ -172,6 +172,51 @@ GIANT_TEST("water place: points put in and taken out, a lake shifted; too few po
     GIANT_CHECK(!f.run("edit_water_points", {{"name", "brook"}, {"op", "remove"}, {"point", 0}}).ok);
     f.state.scene.water[1].from_recipe = true;
     GIANT_CHECK(!f.run("edit_water_points", {{"name", "brook"}, {"op", "shift"}, {"x", 1}, {"z", 0}}).ok);
+    GIANT_CHECK(!f.run("edit_water_points", {{"name", "brook"}, {"op", "round"}}).ok && !f.run("edit_water_points", {{"name", "lake"}, {"op", "round"}}).ok);
+}
+
+GIANT_TEST("water place: a river's bends rounded: each corner cut in two, its levels and its waterfall kept, until its stretches are as short as it is wide") {
+    Fixture f;
+    // Two bends, a waterfall of 4 m between them (points 2 and 3), two bends more.
+    const double xs[] = {-60, -20, 20, 24, 64, 104}, zs[] = {0, 0, 30, 30, 30, 60}, levels[] = {-30, -30.5, -31, -35, -35.2, -35.5};
+    Json path = Json::array();
+    for (int i = 0; i < 6; ++i) path.push_back({{"x", xs[i]}, {"z", zs[i]}, {"width", 6}, {"level", levels[i]}});
+    GIANT_CHECK(f.run("create_water", {{"name", "r"}, {"kind", "river"}, {"path", path}}).ok);
+    GIANT_CHECK(!f.run("edit_water_points", {{"name", "r"}, {"op", "round"}, {"width", 3.0}}).ok);
+    const std::vector<world::RiverPoint> before = f.state.scene.water[0].path;
+    GIANT_CHECK(f.run("edit_water_points", {{"name", "r"}, {"op", "round"}}).ok);
+    {
+        // (Dug, as the editor's button does it: the levels are still its own, not the ground's.)
+        const std::vector<world::RiverPoint>& p = f.state.scene.water[0].path;
+        GIANT_CHECK(p.size() == 8 && f.state.scene.water[0].bed_depth > 0.0f);
+        if (p.size() == 8) {
+            const auto at = [&](usize i, usize from, double t) {
+                const world::RiverPoint &a = before[from], &b = before[from + 1];
+                return std::abs(p[i].x - (a.x + (b.x - a.x) * t)) < 1e-9 && std::abs(p[i].z - (a.z + (b.z - a.z) * t)) < 1e-9 &&
+                       std::abs(static_cast<double>(p[i].level) - (static_cast<double>(a.level) + (static_cast<double>(b.level) - static_cast<double>(a.level)) * t)) < 1e-4;
+            };
+            GIANT_CHECK(at(0, 0, 0.0) && at(1, 0, 0.75) && at(2, 1, 0.25) && at(3, 1, 1.0) && at(4, 3, 0.0) && at(5, 3, 0.75) && at(6, 4, 0.25) && at(7, 4, 1.0));
+            GIANT_CHECK(p[3].level == before[2].level && p[4].level == before[3].level);
+        }
+    }
+    // Again and again: it ends, the fall whole, no stretch shorter than a metre, never uphill.
+    int presses = 1;
+    while (presses < 12 && f.run("edit_water_points", {{"name", "r"}, {"op", "round"}}).ok) ++presses;
+    const std::vector<world::RiverPoint> round = f.state.scene.water[0].path;
+    bool fall = false, down = true;
+    double shortest = 1e9;
+    for (usize i = 0; i + 1 < round.size(); ++i) {
+        fall = fall || (round[i].x == 20.0 && round[i + 1].x == 24.0 && round[i].level == before[2].level && round[i + 1].level == before[3].level);
+        down = down && round[i + 1].level <= round[i].level;
+        shortest = std::min(shortest, std::hypot(round[i + 1].x - round[i].x, round[i + 1].z - round[i].z));
+    }
+    std::printf("    %d presses, %zu points, the shortest stretch %.2f m\n", presses, round.size(), shortest);
+    GIANT_CHECK(presses >= 2 && presses < 12 && fall && down && shortest > 1.0 && round.size() < 64);
+    GIANT_CHECK(rounded_river(round).size() == round.size());
+    // One undo step a press; a path that doubles back on itself has no point twice.
+    GIANT_CHECK(f.commands.undo() && f.state.scene.water[0].path.size() < round.size());
+    const std::vector<world::RiverPoint> back = rounded_river({{0, 0, 2, 5}, {40, 0, 2, 5}, {0, 0, 2, 5}});
+    for (usize i = 0; i + 1 < back.size(); ++i) GIANT_CHECK(back[i].x != back[i + 1].x || back[i].z != back[i + 1].z);
 }
 
 GIANT_TEST("water place: a bed_depth set on water made by create_water fits the ground to it; again it does nothing; 0 lets it go") {
@@ -381,10 +426,11 @@ GIANT_TEST("water place: a ready-made river falls no faster than its kind does, 
                 GIANT_CHECK(r.ok);
                 if (!r.ok) continue;
                 const world::Water w = f.state.scene.water[0];
-                GIANT_CHECK(w.path.size() == 9 && w.path[0].x == x && w.path[0].z == z);
-                // It winds: no stretch turns more than 60 degrees from the last (it ran in zigzags of sharp
-                // corners, a canal's: PC water_place4), and none turns back on the first (hooked round on itself).
-                bool winds = w.path.size() == 9;
+                GIANT_CHECK(w.path.size() == 16 && w.path[0].x == x && w.path[0].z == z);
+                // It winds: no stretch turns more than 30 degrees from the last (it ran in zigzags of sharp
+                // corners, a canal's: PC water_place4; its way's 60 at most, halved by the rounding), and none turns
+                // back on the first (hooked round on itself).
+                bool winds = w.path.size() == 16;
                 for (usize i = 2; winds && i < w.path.size(); ++i) {
                     const auto way = [&w](usize k, double& dx, double& dz) {
                         dx = w.path[k].x - w.path[k - 1].x;
@@ -397,7 +443,7 @@ GIANT_TEST("water place: a ready-made river falls no faster than its kind does, 
                     way(i - 1, ax, az);
                     way(i, bx, bz);
                     way(1, fx, fz);
-                    winds = ax * bx + az * bz > 0.5 - 1e-6 && bx * fx + bz * fz > -1e-6;
+                    winds = ax * bx + az * bz > 0.866 - 1e-6 && bx * fx + bz * fz > -1e-6;
                 }
                 GIANT_CHECK(winds);
                 // (As the ground alone would have laid it, on ground not dug yet.)
