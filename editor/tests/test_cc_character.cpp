@@ -367,6 +367,20 @@ GIANT_TEST("character creator: skin, eyes, teeth, tongue and hair take the engin
         apply_cc_material(head, "Std_Skin_Head", folder.name, false, false, face, said);
         GIANT_CHECK(face.maps.shade.hollows.ends_with("textures/head_MNAO.png") && face.maps.shade.hollow_power[0] == 2.5f &&
                     face.maps.shade.hollow_power[1] == 3.5f && face.maps.shade.hollow_power[2] == 0.0f);
+        // Its second layers: the colour's kept though its strength is 0 (the card can turn it up),
+        // the normal's only over a normal map.
+        folder.put("head_BCB.png");
+        folder.put("head_NB.png");
+        head.color_blend = "textures/head_BCB.png";
+        head.normal_blend = "textures/head_NB.png";
+        head.numbers["NormalMap Blend Strength"] = 0.5;
+        world::Material layered;
+        layered.maps.normal = "from_the_fbx_N.png";
+        apply_cc_material(head, "Std_Skin_Head", folder.name, false, false, layered, said);
+        GIANT_CHECK(layered.maps.shade.overlay.ends_with("textures/head_BCB.png") && layered.maps.shade.overlay_strength == 0.0f &&
+                    layered.maps.normal_second.ends_with("textures/head_NB.png") && layered.maps.normal_second_strength == 0.5f);
+        head.color_blend.clear();
+        head.normal_blend.clear();
         // (All three at 0: nothing to work in, so no shade and the image not asked for.)
         head.numbers = {{"Inner Mouth Ao", 0.0}, {"Nostril Ao", 0.0}, {"Lips Gap Ao", 0.0}};
         world::Material unshaded;

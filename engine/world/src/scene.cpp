@@ -1120,7 +1120,15 @@ void write_maps(Json& material, const MaterialMaps& maps) {
             shade["hollows"] = s.hollows;
             shade["hollow_power"] = Json::array({s.hollow_power[0], s.hollow_power[1], s.hollow_power[2]});
         }
+        if (!s.overlay.empty()) {
+            shade["overlay"] = s.overlay;
+            shade["overlay_strength"] = s.overlay_strength;
+        }
         out["shade"] = std::move(shade);
+    }
+    if (!maps.normal_second.empty()) {
+        out["normal_second"] = maps.normal_second;
+        out["normal_second_strength"] = maps.normal_second_strength;
     }
     material["maps"] = std::move(out);
 }
@@ -4280,8 +4288,12 @@ void read_maps(Reader& r, const std::string& path, MaterialMaps& out, std::strin
             Vec3 power{s.hollow_power[0], s.hollow_power[1], s.hollow_power[2]};
             sr.vec3("hollow_power", power, 0, 8);
             s.hollow_power[0] = power.x, s.hollow_power[1] = power.y, s.hollow_power[2] = power.z;
+            sr.string("overlay", s.overlay, false, k_max_mesh_path_bytes);
+            sr.number("overlay_strength", s.overlay_strength, 0, 1);
             sr.finish();
         }
+        mr.string("normal_second", out.normal_second, false, k_max_mesh_path_bytes);
+        mr.number("normal_second_strength", out.normal_second_strength, 0, 2);
         mr.finish();
     }
 }
@@ -5578,8 +5590,8 @@ void read_terrain_layer(Reader& r, const std::string& path, TerrainLayer& l, std
     }
     read_maps(r, path, l.maps, error);
     if (r.ok() && (!l.maps.metallic.empty() || !l.maps.opacity.empty() || !l.maps.emissive.empty() || !l.maps.through.empty() ||
-                   !l.maps.shade.empty())) {
-        r.fail("maps", "metallic, opacity, emissive and through images and a shade have no place on the ground's layers");
+                   !l.maps.shade.empty() || !l.maps.normal_second.empty())) {
+        r.fail("maps", "metallic, opacity, emissive and through images, a shade and a second normal map have no place on the ground's layers");
     }
 }
 

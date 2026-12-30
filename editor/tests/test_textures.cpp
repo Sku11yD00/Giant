@@ -2684,8 +2684,67 @@ GIANT_TEST("textures: a colour's shade is worked into its texture: kinds apart, 
     GIANT_CHECK(is(out, 0, expect(paint, 1.0, 1.0, std::pow(204.0 / 255.0, 2.5) * std::pow(128.0 / 255.0, 3.5))));
     // Nothing set: not a bit of it changes.
     out = plain;
-    TextureLibrary::pack_shade(out, world::ColourShade{}, &gradient, &kinds, &hollows);
+    TextureLibrary::pack_shade(out, world::ColourShade{}, &gradient, &kinds, &hollows, &hollows);
     GIANT_CHECK(out.rgba == plain.rgba);
+    // A second colour layer, laid over by half: an overlay on the colours as painted (a dark colour
+    // times twice the layer's, a light one screened), mid grey (byte 128) changing next to nothing.
+    {
+        world::ColourShade layered;
+        layered.overlay_strength = 0.5f;
+        const texture::Image layer = flat(1, 1, {64, 230, 128, 255});
+        out = plain;
+        TextureLibrary::pack_shade(out, layered, nullptr, nullptr, nullptr, &layer);
+        std::array<int, 3> want{};
+        for (usize i = 0; i < 3; ++i) {
+            const double b = paint[i] / 255.0, o = layer.rgba[i] / 255.0;
+            const double blended = b <= 0.5 ? 2.0 * b * o : 1.0 - 2.0 * (1.0 - b) * (1.0 - o);
+            want[i] = static_cast<int>(std::lround((b + (blended - b) * 0.5) * 255.0));
+        }
+        GIANT_CHECK(is(out, 0, want) && std::abs(int{out.rgba[2]} - int{paint[2]}) <= 1 && out.rgba[0] < paint[0] && out.rgba[1] > paint[1]);
+        layered.overlay_strength = 0.0f; // (none of it: as painted, and nothing to cook)
+        GIANT_CHECK(layered.empty() && !layered.kept());
+        layered.overlay = "x";
+        GIANT_CHECK(layered.empty() && layered.kept());
+    }
+    // A second normal map added to the first: its slopes times the strength, the length put right.
+    {
+        const auto normal_of = [](float x, float y) {
+            const float z = std::sqrt(1.0f - x * x - y * y);
+            return std::array<u8, 4>{static_cast<u8>(x * 127.5f + 128.0f), static_cast<u8>(y * 127.5f + 128.0f), static_cast<u8>(z * 127.5f + 128.0f), 255};
+        };
+        texture::Image first = flat(2, 2, normal_of(0.3f, 0.0f));
+        const texture::Image second = flat(1, 1, normal_of(0.0f, 0.4f));
+        TextureLibrary::add_normals(first, second, 0.5f);
+        // (0.3, 0.2, z) made a unit: z = sqrt(0.91) * (1 + (sqrt(0.84) - 1) * 0.5).
+        const float z = std::sqrt(0.91f) * (1.0f + (std::sqrt(0.84f) - 1.0f) * 0.5f);
+        const float length = std::sqrt(0.09f + 0.04f + z * z);
+        for (usize i = 0; i < 4; ++i) {
+            GIANT_CHECK(std::abs(int{first.rgba[i * 4]} - static_cast<int>(0.3f / length * 127.5f + 128.0f)) <= 1 &&
+                        std::abs(int{first.rgba[i * 4 + 1]} - static_cast<int>(0.2f / length * 127.5f + 128.0f)) <= 1 &&
+                        std::abs(int{first.rgba[i * 4 + 2]} - static_cast<int>(z / length * 127.5f + 128.0f)) <= 1);
+        }
+        // Texels that are no direction (the white outside a map's islands), in either: left alone.
+        texture::Image white = flat(2, 2, {255, 255, 255, 255});
+        TextureLibrary::add_normals(white, second, 1.0f);
+        GIANT_CHECK(white.rgba[0] == 255 && white.rgba[1] == 255 && white.rgba[2] == 255);
+        texture::Image kept = flat(2, 2, normal_of(0.3f, 0.0f));
+        const texture::Image as_was = kept;
+        TextureLibrary::add_normals(kept, flat(1, 1, {255, 255, 255, 255}), 1.0f);
+        GIANT_CHECK(kept.rgba == as_was.rgba);
+        // A flat second map, or none of it: as it was. Odd ones: nothing read past an end.
+        texture::Image same = flat(2, 2, normal_of(0.3f, 0.0f));
+        const texture::Image before = same;
+        TextureLibrary::add_normals(same, second, 0.0f);
+        TextureLibrary::add_normals(same, second, std::nanf(""));
+        GIANT_CHECK(same.rgba == before.rgba);
+        TextureLibrary::add_normals(same, flat(3, 1, {128, 128, 255, 255}), 2.0f);
+        for (usize i = 0; i < same.rgba.size(); ++i) GIANT_CHECK(std::abs(int{same.rgba[i]} - int{before.rgba[i]}) <= 1);
+        texture::Image short_one = flat(3, 5, {255, 255, 255, 255});
+        short_one.rgba.resize(7);
+        TextureLibrary::add_normals(same, short_one, 1e9f);
+        TextureLibrary::add_normals(short_one, second, 1.0f);
+        GIANT_CHECK(short_one.rgba.size() == 7);
+    }
     // Odd numbers and images cut short: in range, nothing read past an end.
     world::ColourShade odd;
     odd.front = std::nanf(""), odd.back = -3.0f, odd.brightness[0] = 1e9f, odd.saturation[1] = -1e9f, odd.gradient_channel = 99;
@@ -2733,6 +2792,28 @@ GIANT_TEST("textures: a colour's shade is worked into its texture: kinds apart, 
     GIANT_CHECK(before != textures.cache_file(textures.entry(bare)->key));
     write_png(dir / "grad.png", 8, 8, 9, 9, 9);
     GIANT_CHECK(textures.cache_file(textures.entry(teeth)->key) != before);
+    // A second normal map: a normal texture of its own by it and its strength; none of it, the
+    // plain one; a missing one left out and said.
+    {
+        world::MaterialMaps bumpy;
+        bumpy.normal = write_png(dir / "normal.png", 16, 16, 128, 128, 255);
+        const TextureLibrary::Ref one = textures.request(bumpy)[1];
+        bumpy.normal_second = write_png(dir / "blend.png", 8, 8, 160, 128, 250);
+        const TextureLibrary::Ref two = textures.request(bumpy)[1];
+        GIANT_CHECK(two != one && textures.request(bumpy)[1] == two);
+        bumpy.normal_second_strength = 0.5f;
+        const TextureLibrary::Ref half = textures.request(bumpy)[1];
+        GIANT_CHECK(half != two && half != one);
+        bumpy.normal_second_strength = 0.0f;
+        GIANT_CHECK(textures.request(bumpy)[1] == one);
+        bumpy.normal_second_strength = 1.0f;
+        bumpy.normal_second = (dir / "gone_normal.png").generic_string();
+        const TextureLibrary::Ref lost = textures.request(bumpy)[1];
+        textures.finish();
+        GIANT_CHECK(textures.entry(two)->status == TextureLibrary::Status::ready && textures.entry(two)->warning.empty());
+        GIANT_CHECK(textures.entry(lost)->status == TextureLibrary::Status::ready &&
+                    textures.entry(lost)->warning.find("gone_normal.png") != std::string::npos);
+    }
     // A missing image leaves its part out and says so.
     other.shade.kinds = (dir / "gone.png").generic_string();
     const TextureLibrary::Ref lacking = textures.request(other)[0];
@@ -2757,11 +2838,21 @@ GIANT_TEST("textures: a colour's shade is worked into its texture: kinds apart, 
     e.material.maps = shaded;
     e.material.maps.shade.hollows = shaded.shade.kinds;
     e.material.maps.shade.hollow_power[2] = 1.25f;
+    e.material.maps.shade.overlay = shaded.shade.kinds;
+    e.material.maps.shade.overlay_strength = 0.75f;
+    e.material.maps.normal = shaded.shade.kinds;
+    e.material.maps.normal_second = shaded.shade.gradient;
+    e.material.maps.normal_second_strength = 0.5f;
     const world::EntityId id = scene.add(e);
     world::Scene loaded;
     GIANT_CHECK(!world::load_scene(world::save_scene(scene), loaded));
     const world::Entity* back = loaded.find(id);
-    GIANT_CHECK(back != nullptr && back->material.maps.shade == e.material.maps.shade);
+    GIANT_CHECK(back != nullptr && back->material.maps.shade == e.material.maps.shade &&
+                back->material.maps.normal_second == e.material.maps.normal_second && back->material.maps.normal_second_strength == 0.5f);
+    // (And as set_entity reads the whole of it back.)
+    world::MaterialMaps again;
+    GIANT_CHECK(apply_maps(maps_json(e.material.maps), again).empty() && again.shade == e.material.maps.shade &&
+                again.normal_second == e.material.maps.normal_second && again.normal_second_strength == 0.5f);
 }
 
 GIANT_TEST("textures: grey roughness and metalness images cook as one; an opacity image becomes the colour's alpha") {

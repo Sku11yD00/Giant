@@ -97,7 +97,13 @@ inline ai::Json maps_schema() {
                                                         "channel raised to this. Default 0: not darkened.");
     shade["properties"]["hollow_blue"] = number(0, 8, "The same for the hollow in blue (nostrils). Default 0.");
     shade["properties"]["hollow_alpha"] = number(0, 8, "The same for the hollow in alpha (the gap of the lips). Default 0.");
+    shade["properties"]["overlay"] = path("A second colour layer laid over the colour as an overlay (dark darkens, light lightens, mid "
+                                          "grey leaves it); \"\" for none.");
+    shade["properties"]["overlay_strength"] = number(0, 1, "How much of the overlay is laid on. Default 0: none.");
     j["properties"]["shade"] = std::move(shade);
+    j["properties"]["normal_second"] = path("A second normal map over normal's (the same uvs and green): its slopes are added, worked "
+                                            "into the normal texture as it is cooked. Nothing without normal. \"\" for none.");
+    j["properties"]["normal_second_strength"] = number(0, 2, "How deep the second normal map's bumps are. Default 1.");
     return j;
 }
 
@@ -136,9 +142,11 @@ inline std::string apply_maps(const ai::Json& json, world::MaterialMaps& maps) {
                                    {"metallic", &maps.metallic},
                                    {"opacity", &maps.opacity},
                                    {"emissive", &maps.emissive},
-                                   {"through", &maps.through}}) {
+                                   {"through", &maps.through},
+                                   {"normal_second", &maps.normal_second}}) {
         if (std::string bad = field(key, *out); !bad.empty()) return bad;
     }
+    maps.normal_second_strength = json.value("normal_second_strength", maps.normal_second_strength);
     maps.normal_green_down = json.value("normal_green_down", maps.normal_green_down);
     if (const auto shade = json.find("shade"); shade != json.end()) {
         world::ColourShade& s = maps.shade;
@@ -157,6 +165,8 @@ inline std::string apply_maps(const ai::Json& json, world::MaterialMaps& maps) {
         if (std::string bad = image("gradient", s.gradient); !bad.empty()) return bad;
         if (std::string bad = image("kinds", s.kinds); !bad.empty()) return bad;
         if (std::string bad = image("hollows", s.hollows); !bad.empty()) return bad;
+        if (std::string bad = image("overlay", s.overlay); !bad.empty()) return bad;
+        s.overlay_strength = shade->value("overlay_strength", s.overlay_strength);
         s.gradient_channel = shade->value("gradient_channel", s.gradient_channel);
         s.front = shade->value("front", s.front);
         s.back = shade->value("back", s.back);
@@ -884,7 +894,13 @@ inline ai::Json maps_json(const world::MaterialMaps& maps) {
         shade["hollow_green"] = s.hollow_power[0];
         shade["hollow_blue"] = s.hollow_power[1];
         shade["hollow_alpha"] = s.hollow_power[2];
+        if (!s.overlay.empty()) shade["overlay"] = s.overlay;
+        shade["overlay_strength"] = s.overlay_strength;
         j["shade"] = std::move(shade);
+    }
+    if (!maps.normal_second.empty()) {
+        j["normal_second"] = maps.normal_second;
+        j["normal_second_strength"] = maps.normal_second_strength;
     }
     return j;
 }

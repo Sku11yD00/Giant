@@ -38,7 +38,8 @@ bool has_look(const world::Material& m, CharacterLook look) {
     switch (look) {
     case CharacterLook::skin: return m.skin.has_value();
     case CharacterLook::eye: return m.eye.has_value();
-    case CharacterLook::colour_shade: return !m.maps.base_color.empty() && m.maps.shade.kept();
+    case CharacterLook::colour_shade:
+        return (!m.maps.base_color.empty() && m.maps.shade.kept()) || (!m.maps.normal.empty() && !m.maps.normal_second.empty());
     case CharacterLook::hair_cards: break;
     }
     return m.hair_cards.has_value();
@@ -52,7 +53,11 @@ Json look_json(const world::Material* m, CharacterLook look) {
     case CharacterLook::colour_shade: {
         // (Only the shade: the card sets nothing else of the maps.)
         Json j = Json::object();
-        if (m != nullptr && m->maps.shade.kept()) j["shade"] = maps_json(m->maps)["shade"];
+        if (m == nullptr) return j;
+        const Json all = maps_json(m->maps);
+        for (const char* key : {"shade", "normal_second", "normal_second_strength"}) {
+            if (const auto it = all.find(key); it != all.end()) j[key] = *it;
+        }
         return j;
     }
     case CharacterLook::hair_cards: break;
@@ -174,6 +179,11 @@ constexpr std::array k_shade{
             "shade.hollows", true},
     Setting{"shade.hollow_alpha", "Gap of the lips", 0.0, 8.0, "%.1f", "How dark the line where the lips meet is; 0 is not at all.", 1.0,
             Kind::number, false, "shade.hollows", true},
+    Setting{"shade.overlay_strength", "Second colour layer", 0.0, 1.0, "%.2f",
+            "How much of the second colour picture is laid over the first: its darks darken, its lights lighten.", 1.0, Kind::number, false,
+            "shade.overlay", true},
+    Setting{"normal_second_strength", "Second bump layer", 0.0, 2.0, "%.2f", "How deep the second normal map's bumps are, added to the first's.",
+            1.0, Kind::number, false, "normal_second", true},
 };
 
 std::span<const Setting> settings_of(CharacterLook look) {
@@ -214,6 +224,7 @@ const Json& defaults_of(CharacterLook look) {
         Json j = Json::object();
         j["shade"] = maps_json(maps)["shade"];
         j["shade"].erase("gradient");
+        j["normal_second_strength"] = maps.normal_second_strength;
         return j;
     }();
     if (look == CharacterLook::colour_shade) return shade;
@@ -684,9 +695,11 @@ void draw_mouth(EditorState& state, CharacterCardsState& keep, const world::Enti
     ImGui::PushID("mouth");
     const auto parts = choose_part("Part", all, keep.part[3]);
     draw_settings(keep, e, edit, parts, CharacterLook::colour_shade);
-    static constexpr std::array<std::pair<const char*, const char*>, 3> maps{{{"shade.gradient", "Front to back"},
+    static constexpr std::array<std::pair<const char*, const char*>, 5> maps{{{"shade.gradient", "Front to back"},
                                                                               {"shade.kinds", "Teeth and gums"},
-                                                                              {"shade.hollows", "Hollows"}}};
+                                                                              {"shade.hollows", "Hollows"},
+                                                                              {"shade.overlay", "Second colour layer"},
+                                                                              {"normal_second", "Second bump layer"}}};
     draw_maps(look_now(parts.front(), CharacterLook::colour_shade), maps);
     ImGui::PopID();
 }
@@ -845,10 +858,11 @@ void add_character_cards(EditorState& state) {
     state.details_cards.add(std::move(eyes));
 
     DetailsCardSpec mouth;
-    mouth.title = "Mouth and nostrils";
+    mouth.title = "Mouth and face layers";
     mouth.icon = icons::droplet;
-    mouth.about = "How bright the teeth, gums and tongue are, how dark the back of the mouth is, and the shade inside the nostrils and "
-                  "between the lips. Worked into each part's colour picture, so drawing it costs nothing more.";
+    mouth.about = "How bright the teeth, gums and tongue are, how dark the back of the mouth is, the shade inside the nostrils and "
+                  "between the lips, and a face's second colour and bump layers. Worked into each part's own pictures, so drawing "
+                  "it costs nothing more.";
     mouth.settings = labels_of({k_shade}, {"Part", "Teeth", "Gums", "Tongue", "Pictures"});
     mouth.order = 115;
     mouth.shows = [&state](const world::Entity& e) { return !character_parts(e, mesh_of(state, e), CharacterLook::colour_shade).empty(); };

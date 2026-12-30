@@ -827,6 +827,7 @@ bool each_mod_file(World& world, const Each& each) {
                each(m.maps.opacity, where + "maps.opacity") && each(m.maps.emissive, where + "maps.emissive") &&
                each(m.maps.through, where + "maps.through") && each(m.maps.shade.gradient, where + "maps.shade.gradient") &&
                each(m.maps.shade.kinds, where + "maps.shade.kinds") && each(m.maps.shade.hollows, where + "maps.shade.hollows") &&
+               each(m.maps.shade.overlay, where + "maps.shade.overlay") && each(m.maps.normal_second, where + "maps.normal_second") &&
                (!m.skin || (each(m.skin->detail_normal, where + "skin.detail_normal") &&
                             each(m.skin->displacement, where + "skin.displacement") &&
                             each(m.skin->transmission_map, where + "skin.transmission_map") &&

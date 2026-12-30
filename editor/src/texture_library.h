@@ -67,6 +67,8 @@ public:
         // `path` is the roughness image and `second` the metalness one ("" for none); 2,
         // `path` is the metalness image and there is no roughness one. 0: a packed image.
         u8 grey = 0;
+        // (normal: a second normal map added to it, by `strength`.)
+        float strength = 1.0f;
         std::string second; // roughness_metal: the metalness image; base_color: an opacity image (grey) that becomes its alpha;
                         // flow: what says where strands are (grey 1: an opacity image; 2: a colour image's alpha)
         // roughness_metal for a ground layer: an occlusion image (its red) that takes the metal's
@@ -259,7 +261,10 @@ public:
     // saturation and brightness, times the front-to-back gradient's, times the hollows'. An
     // image that is null (not there, or not read) leaves its part out.
     static void pack_shade(texture::Image& image, const world::ColourShade& shade, const texture::Image* gradient,
-                           const texture::Image* kinds, const texture::Image* hollows);
+                           const texture::Image* kinds, const texture::Image* hollows, const texture::Image* overlay = nullptr);
+    // A normal map with a second one's slopes, times `strength`, added to its own (both as
+    // painted, the same green; the second drawn to the first's size).
+    static void add_normals(texture::Image& image, const texture::Image& second, float strength);
     static void pack_shine(texture::Image& image, const world::SkinShine& shine, const texture::Image* mask,
                            const texture::Image* cavity, std::span<const texture::Image* const> areas);
     // A colour image's alpha made its own times a grey opacity image's (white: there; any size).

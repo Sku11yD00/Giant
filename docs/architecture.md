@@ -14685,11 +14685,13 @@ stand (`repaint`), nearest first, a few thousand instances a frame.
 ## A character's cards (skin, eyes, hair cards, shapes, jiggle)
 
 `editor/src/ui/character_cards.*` adds five Details cards: Skin, Eyes and
-hair cards, Mouth and nostrils, Face and body shapes, Jiggle and growth.
-(Mouth and nostrils sets a part's `maps.shade`, world::ColourShade: what
+hair cards, Mouth and face layers, Face and body shapes, Jiggle and growth.
+(Mouth and face layers sets a part's `maps.shade`, world::ColourShade: what
 Character Creator's teeth, tongue and head shaders do to the colour map,
 worked into the colour texture when it is cooked, TextureLibrary::pack_shade,
-so drawing it costs nothing; each value cooks that one texture again.) The look settings are
+so drawing it costs nothing; each value cooks that one texture again. A
+head's "NormalMap Blend" is `maps.normal_second`, added to the normal
+texture the same way, TextureLibrary::add_normals.) The look settings are
 tables (name, the look's json field, limits, which are the command's own
 schema's in double: 0.02f widened is under 0.02 and refused), drawn as
 automatic settings whose automatic value is the file's look. One control

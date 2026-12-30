@@ -138,6 +138,8 @@ CcMaterial read_material(const Json& m) {
             out.gradient_ao = inside(member(*images, "Gradient AO"));
             out.gums_mask = inside(member(*images, "Gums Mask"));
             out.mouth_cavity = inside(member(*images, "Mouth Cavity Mask and AO"));
+            out.color_blend = inside(member(*images, "BaseColor Blend2"));
+            out.normal_blend = inside(member(*images, "NormalMap Blend"));
             for (usize i = 0; i < k_shine_areas.size(); ++i) out.areas[i] = inside(member(*images, k_shine_areas[i].image));
             out.hair_flow = inside(member(*images, "Hair Flow Map"));
             out.hair_root = inside(member(*images, "Hair Root Map"));
@@ -431,7 +433,7 @@ std::vector<std::string> cc_image_names(const CcCharacter& character) {
         }
         // (A mouth's and a head's shading maps where they are worked into the colour.)
         if (const CcShader as = drawn_as(m.shader, name); as == CcShader::teeth || as == CcShader::tongue || as == CcShader::skin) {
-            for (const std::string* image : {&m.gradient_ao, &m.gums_mask, &m.mouth_cavity}) {
+            for (const std::string* image : {&m.gradient_ao, &m.gums_mask, &m.mouth_cavity, &m.color_blend, &m.normal_blend}) {
                 if (!image->empty() && std::find(names.begin(), names.end(), *image) == names.end()) names.push_back(*image);
             }
         }
@@ -723,15 +725,27 @@ CcPart apply_cc_material(const CcMaterial& cc, std::string_view name, const std:
         // A head's mouth, nostrils and the gap of its lips, darkened as Character Creator's shader
         // does (its colour times each channel raised to "Inner Mouth Ao", "Nostril Ao", "Lips Gap
         // Ao"): worked into the colour texture.
-        if (!maps.base_color.empty() && !cc.mouth_cavity.empty()) {
+        // And its second layers: "BaseColor Blend2" laid over the colour by its strength (kept
+        // at 0 too, so its card can turn it up), "NormalMap Blend" added to the normal map.
+        if (!maps.base_color.empty()) {
             world::ColourShade shade;
-            shade.hollow_power[0] = unit(cc.number("Inner Mouth Ao", 2.5), 0.0, 8.0);
-            shade.hollow_power[1] = unit(cc.number("Nostril Ao", 2.5), 0.0, 8.0);
-            shade.hollow_power[2] = unit(cc.number("Lips Gap Ao", 2.5), 0.0, 8.0);
-            if (shade.hollow_power[0] > 0.0f || shade.hollow_power[1] > 0.0f || shade.hollow_power[2] > 0.0f) {
-                shade.hollows = file(cc.mouth_cavity);
-                if (!shade.hollows.empty()) maps.shade = shade;
+            if (!cc.mouth_cavity.empty()) {
+                shade.hollow_power[0] = unit(cc.number("Inner Mouth Ao", 2.5), 0.0, 8.0);
+                shade.hollow_power[1] = unit(cc.number("Nostril Ao", 2.5), 0.0, 8.0);
+                shade.hollow_power[2] = unit(cc.number("Lips Gap Ao", 2.5), 0.0, 8.0);
+                if (shade.hollow_power[0] > 0.0f || shade.hollow_power[1] > 0.0f || shade.hollow_power[2] > 0.0f) {
+                    shade.hollows = file(cc.mouth_cavity);
+                }
             }
+            if (!cc.color_blend.empty()) {
+                shade.overlay = file(cc.color_blend);
+                if (!shade.overlay.empty()) shade.overlay_strength = unit(cc.number("BaseColor Blend2 Strength", 0.0), 0.0, 1.0);
+            }
+            if (shade.kept()) maps.shade = shade;
+        }
+        if (!maps.normal.empty() && maps.normal_second.empty() && !cc.normal_blend.empty()) {
+            maps.normal_second = file(cc.normal_blend);
+            if (!maps.normal_second.empty()) maps.normal_second_strength = unit(cc.number("NormalMap Blend Strength", 0.0), 0.0, 2.0);
         }
         break;
     case CcShader::flesh:
