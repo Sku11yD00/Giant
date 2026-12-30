@@ -5889,6 +5889,31 @@ GIANT_TEST("render: d3d12 high clouds are pale wisps over a clear sky, drawn out
     }
     std::printf("high clouds: %.1f hairs a column of the closer view\n", static_cast<double>(hairs) / static_cast<double>(columns));
     GIANT_CHECK(hairs >= columns * 4);
+    // The same sky with each pixel twice as wide (the map's kinds without the finest fibres are read
+    // there): as much light of it, on the whole. (The kinds are of one mean by constants measured on
+    // a model; this catches a kind left out or a constant a third off, not a tenth: the light is no
+    // straight sum of the ice.)
+    frame.view.vertical_fov_degrees = 98.2f; // (twice the tangent of 30 degrees)
+    const std::vector<u8> wide_with = draw();
+    frame.sky.high_clouds = 0.0f;
+    const std::vector<u8> wide_bare = draw();
+    frame.view.vertical_fov_degrees = 60.0f;
+    frame.sky.high_clouds = 1.0f;
+    double light_near = 0.0, light_wide = 0.0;
+    if (wide_with.size() == full.size() && wide_bare.size() == full.size() && bare.size() == full.size()) {
+        for (u32 y = 0; y < k_h; ++y) {
+            for (u32 x = 0; x < k_w; ++x) {
+                light_near += at(full, x, y) - at(bare, x, y);
+            }
+        }
+        for (u32 y = k_h / 4; y < k_h - k_h / 4; ++y) {
+            for (u32 x = k_w / 4; x < k_w - k_w / 4; ++x) {
+                light_wide += 4.0 * (at(wide_with, x, y) - at(wide_bare, x, y));
+            }
+        }
+    }
+    std::printf("high clouds: the light they add %.0f, the same sky at twice the pixel %.0f\n", light_near, light_wide);
+    GIANT_CHECK(light_near > 0.0 && light_wide > light_near * 0.7 && light_wide < light_near * 1.3);
     // Off with the clouds; nothing of them from above their height.
     frame.settings.clouds = false;
     const std::vector<u8> with_off = draw();

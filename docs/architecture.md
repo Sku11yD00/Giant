@@ -3467,8 +3467,12 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   ice falls out of small dense heads and is drawn out behind them in curving
   tails. `cs_high_cloud_map` (sky.slang) sums that once into a wrapping map
   (1024 texels a side, rgba8: 4 MB): 96 steps back up the wind from every
-  texel, all of it in the first sky if that has high clouds, else 8 rows a
-  frame (64 once they are wanted; they show when it is whole). The map keeps the clouds with all fibres, broad ones and none, of one
+  texel along the texel's own lane (the way across, bent broadly from place
+  to place), the fibres' grain taken by the lane, so a fibre is one long fine
+  line that curves with its neighbours; all of it in the first sky if that
+  has high clouds, else 8 rows a frame (64 once they are wanted; they show
+  when it is whole). The map keeps the clouds with all fibres (r), without
+  the finest (g), with the broad ones only (a) and with none (b), of one
   mean, in place of mips (no shimmer at the horizon). A pixel reads it at two
   sizes, 32 by 37 and 51 km (one or, between, both), where two broad reads of
   the clouds' pattern say there is a field of it, with hairs of the pattern on
