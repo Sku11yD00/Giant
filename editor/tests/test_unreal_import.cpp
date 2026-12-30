@@ -150,6 +150,12 @@ GIANT_TEST("unreal import: a failure says the exporter's last words, a stop ends
     GIANT_CHECK(!b.run("import_unreal", ask).ok); // one at a time
     for (int i = 0; i < 3000 && b.unreal.files_written() == 0; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(20));
     GIANT_CHECK(b.unreal.files_written() == 1 && b.run("unreal_import_status").value["running"] == true);
+    // Counted once more (every two seconds) it is still that one file: not the project's mark, nor what the imports before
+    // left a moment ago. (A slow machine used to see two here.)
+    const u32 counted = b.unreal.counts();
+    for (int i = 0; i < 3000 && b.unreal.counts() == counted; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    GIANT_CHECK(b.unreal.counts() > counted);
+    GIANT_CHECK(b.unreal.files_written() == 1);
     GIANT_CHECK(b.run("stop_unreal_import").ok);
     b.unreal.finish();
     take_unreal_import(b.state);

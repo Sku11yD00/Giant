@@ -166,7 +166,8 @@ public:
     struct Kick {
         bool hit = false;
         bool held = false;
-        DVec3 point{};
+        DVec3 point{};   // where it first met something
+        DVec3 held_at{}; // held: where what held it did (it may have gone through a pane first)
         Vec3 normal{};
         world::Surface surface = world::Surface::standard;
         world::EntityId entity = 0;

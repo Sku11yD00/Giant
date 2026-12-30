@@ -2107,7 +2107,7 @@ GIANT_TEST("render: d3d12 dirt splashed up from the ground darkens the foot of w
     device->destroy(target);
 }
 
-GIANT_TEST("render: d3d12 the ground's own layers creep up the foot of what stands on it, frayed; not up a flat top, nor what can move") {
+GIANT_TEST("render: d3d12 the ground lies at the foot of what stands on it as dirt does, soil, specks and a film; not on a flat top, nor what can move") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::d3d12;
     desc.software_adapter = true;
@@ -2209,21 +2209,85 @@ GIANT_TEST("render: d3d12 the ground's own layers creep up the foot of what stan
     const auto off = draw(0.0f, Blotches::world);
     const auto on = draw(0.5f, Blotches::world);
     const auto rides = draw(0.5f, Blotches::own); // (what can move takes none)
-    std::printf("ground creeping up: off %d; on, foot %d middle %d over it %d; own %d\n", greens(off, 0.0, 0.5), greens(on, 0.0, 0.12),
-                greens(on, 0.12, 0.38), greens(on, 0.55, 1.5), greens(rides, 0.0, 0.5));
+    // How many of them differ from the bare wall's at all (a film or a speck of the ground on them), in hundredths;
+    // and by how much they do, the mean of their red.
+    const auto rows_of = [&](double low, double high, auto&& each) {
+        const double across = std::tan(degrees_to_radians(frame.view.vertical_fov_degrees) * 0.5);
+        const auto row = [&](double up) { return (0.5 - 0.5 * (up - 1.0) / (2.8 * across)) * k_h; };
+        for (u32 y = 0; y < k_h; ++y) {
+            if (y < row(high) || y + 1.0 > row(low)) continue;
+            for (u32 x = 0; x < k_w; ++x) each((usize{y} * k_w + x) * 4);
+        }
+    };
+    const auto touched = [&](const std::vector<u8>& p, const std::vector<u8>& bare_wall, double low, double high) {
+        if (p.size() != usize{k_w} * k_h * 4 || bare_wall.size() != p.size()) return -1;
+        int seen = 0, other = 0;
+        rows_of(low, high, [&](usize i) {
+            ++seen;
+            other += std::abs(int{p[i]} - int{bare_wall[i]}) > 4 || std::abs(int{p[i + 1]} - int{bare_wall[i + 1]}) > 4 ? 1 : 0;
+        });
+        return seen > 0 ? other * 100 / seen : -1;
+    };
+    const auto strength = [&](const std::vector<u8>& p, const std::vector<u8>& bare_wall, double low, double high) {
+        if (p.size() != usize{k_w} * k_h * 4 || bare_wall.size() != p.size()) return -1.0;
+        int seen = 0, sum = 0;
+        rows_of(low, high, [&](usize i) {
+            ++seen;
+            sum += std::abs(int{p[i]} - int{bare_wall[i]});
+        });
+        return seen > 0 ? double(sum) / seen : -1.0;
+    };
+    std::printf("ground at its foot: off %d; on, the join %d, over it touched %d, middle green %d touched %d, strength low %.1f high %.1f, "
+                "past the lip %d; own %d\n",
+                greens(off, 0.0, 0.5), greens(on, -0.02, 0.03), touched(on, off, 0.0, 0.07), greens(on, 0.12, 0.38),
+                touched(on, off, 0.12, 0.38), strength(on, off, 0.02, 0.2), strength(on, off, 0.3, 0.5), touched(on, off, 0.55, 1.5),
+                greens(rides, 0.0, 0.5));
     GIANT_CHECK(greens(off, 0.0, 0.5) == 0);
-    GIANT_CHECK(greens(on, 0.0, 0.12) >= 80);
-    GIANT_CHECK(greens(on, 0.12, 0.38) >= 15 && greens(on, 0.12, 0.38) <= 90); // (ragged: neither all nor none)
-    GIANT_CHECK(greens(on, 0.55, 1.5) == 0);
+    // Where they meet it is the ground's (soil against it); just over that all of it has the ground on it.
+    GIANT_CHECK(greens(on, -0.02, 0.03) >= 80 && touched(on, off, 0.0, 0.07) >= 80);
+    // Not a band: higher the wall shows through, the ground a film and specks on it, less and less upwards, and
+    // none at all from the lip up.
+    GIANT_CHECK(greens(on, 0.12, 0.38) <= 25 && touched(on, off, 0.12, 0.38) >= 10);
+    GIANT_CHECK(strength(on, off, 0.3, 0.5) < strength(on, off, 0.02, 0.2) * 0.5);
+    GIANT_CHECK(greens(on, 0.55, 1.5) == 0 && touched(on, off, 0.45, 1.5) == 0);
     GIANT_CHECK(greens(rides, 0.0, 0.5) == 0);
     frame.settings.grime = false;
     GIANT_CHECK(greens(draw(0.5f, Blotches::world), 0.0, 0.5) == 0);
     frame.settings.grime = true;
+    // From a pace off (7 mm a pixel) its specks are drawn: along a row the wall is not one colour, as bare it is.
+    {
+        const DVec3 back = frame.view.position;
+        frame.view.position = foot + DVec3{0.0, 0.3, 0.8};
+        const auto near_on = draw(0.5f, Blotches::world);
+        const auto near_bare = draw(0.0f, Blotches::world);
+        const auto spread = [&](const std::vector<u8>& p) { // (the widest a row's red is apart, rows 0.05 to 0.3 m up)
+            if (p.size() != usize{k_w} * k_h * 4) return -1;
+            const double across = std::tan(degrees_to_radians(frame.view.vertical_fov_degrees) * 0.5);
+            int widest = 0;
+            for (u32 y = 0; y < k_h; ++y) {
+                const double up = 0.3 + (0.5 - (y + 0.5) / k_h) * 2.0 * 0.6 * across;
+                if (up < 0.05 || up > 0.3) continue;
+                int low = 255, high = 0;
+                for (u32 x = 0; x < k_w; ++x) {
+                    low = std::min(low, int{p[(usize{y} * k_w + x) * 4]});
+                    high = std::max(high, int{p[(usize{y} * k_w + x) * 4]});
+                }
+                widest = std::max(widest, high - low);
+            }
+            return widest;
+        };
+        std::printf("from a pace off: a row's red apart by %d on, %d bare\n", spread(near_on), spread(near_bare));
+        GIANT_CHECK(spread(near_bare) >= 0 && spread(near_bare) <= 3 && spread(near_on) >= 10);
+        frame.view.position = back;
+    }
     // Multisampled, no dotted line of bare wall where the two meet (pixels most of the ground's).
     frame.settings.multisampling = true;
     const auto smooth = draw(0.5f, Blotches::world);
-    std::printf("multisampled: foot %d over it %d\n", greens(smooth, -0.04, 0.12), greens(smooth, 0.55, 1.5));
-    GIANT_CHECK(greens(smooth, -0.04, 0.12) >= 80 && greens(smooth, 0.55, 1.5) == 0);
+    const auto smooth_bare = draw(0.0f, Blotches::world);
+    std::printf("multisampled: the join %d, over it touched %d, past the lip %d\n", greens(smooth, -0.02, 0.03),
+                touched(smooth, smooth_bare, 0.0, 0.07), touched(smooth, smooth_bare, 0.55, 1.5));
+    GIANT_CHECK(greens(smooth, -0.02, 0.03) >= 80 && touched(smooth, smooth_bare, 0.0, 0.07) >= 80 &&
+                touched(smooth, smooth_bare, 0.55, 1.5) == 0);
     // Then up at the wall's top edge against the sky, where its foot was in the picture: nothing left of that.
     const Quat level = frame.view.orientation;
     frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, 1.08f);
@@ -5905,7 +5969,7 @@ GIANT_TEST("render: d3d12 a road's roughness image shifted to a dry road's is as
     device->destroy(target);
 }
 
-GIANT_TEST("render: d3d12 high clouds are pale wisps over a clear sky, drawn out one way, the same whatever the wind, off with the clouds and from above them") {
+GIANT_TEST("render: d3d12 high clouds are pale feathers over a clear sky, the same whatever the wind, off with the clouds and from above them") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::d3d12;
     desc.software_adapter = true;
@@ -5963,6 +6027,7 @@ GIANT_TEST("render: d3d12 high clouds are pale wisps over a clear sky, drawn out
     struct Seen {
         long differ = 0;  // pixels plainly not the bare sky's
         long lighter = 0; // of them, lighter than it
+        long plain = 0;   // plainly cloud: 30 levels over it
         long across = 0;  // the steps between neighbours along the picture's x
         long down = 0;    // and along its y
     };
@@ -5974,6 +6039,7 @@ GIANT_TEST("render: d3d12 high clouds are pale wisps over a clear sky, drawn out
                 const int d = at(with, x, y) - at(bare, x, y);
                 seen.differ += std::abs(d) > 6 ? 1 : 0;
                 seen.lighter += d > 6 ? 1 : 0;
+                seen.plain += d > 30 ? 1 : 0;
                 // (Of what the clouds add, less two levels: the bare sky's own grain, a level
                 // a pixel on the first run, was most of both sums.)
                 const int right = at(with, x + 1, y) - at(bare, x + 1, y);
@@ -6003,12 +6069,23 @@ GIANT_TEST("render: d3d12 high clouds are pale wisps over a clear sky, drawn out
     const long pixels = long{k_w - 1} * (k_h - 1); // (those compared)
     const Seen all = compare(full, bare);
     const Seen few = compare(some, bare);
-    // The ground's wind turned a quarter: the wisps keep their lie (the high winds' own).
+    // At the full amount no place is darker than the bare sky (the erosion took a power of nothing
+    // to the nothing where no feather lay, and those places drew black: seen on the owner's card).
+    long darker = 0;
+    int worst = 0;
+    for (usize i = 0; i + 3 < full.size() && i + 3 < bare.size(); i += 4) {
+        const int d = full[i] + full[i + 1] + full[i + 2] - (bare[i] + bare[i + 1] + bare[i + 2]);
+        darker += d < -12 ? 1 : 0;
+        worst = std::min(worst, d);
+    }
+    std::printf("high clouds: %ld pixels at the full amount darker than the bare sky, by %d levels at most\n", darker, -worst);
+    GIANT_CHECK(darker == 0);
+    // The ground's wind turned a quarter: the feathers keep their lie (the high winds' own).
     frame.sky.high_clouds = 1.0f;
     frame.sky.wind = {0.0f, 0.0f, 12.0f};
     const Seen turned = compare(draw(), full);
     frame.sky.wind = {12.0f, 0.0f, 0.0f};
-    // Closer, heads and tails with their fibres, not a few smooth bodies: lighter and darker again
+    // Closer, feathers with their fibres, not a few smooth bodies: lighter and darker again
     // many times over down a column (8 in a model of the pattern; smears of the clouds' pattern, 2).
     frame.view.vertical_fov_degrees = 30.0f;
     const std::vector<u8> near_hairs = draw();
@@ -6032,7 +6109,60 @@ GIANT_TEST("render: d3d12 high clouds are pale wisps over a clear sky, drawn out
         }
     }
     std::printf("high clouds: %.1f hairs a column of the closer view\n", static_cast<double>(hairs) / static_cast<double>(columns));
-    GIANT_CHECK(hairs >= columns * 4);
+    GIANT_CHECK(hairs >= columns * 2); // (2.7 to 3.9 in a model of feathers alone in this small view, 8.6 with the round fields that fill half of it)
+    // And as much light of them closer still (the map with all its fibres is read here, a texel a
+    // pixel; the wide view below reads the broad kinds only): the four kinds are of one mean.
+    double light_close = 0.0, light_centre = 0.0;
+    if (near_hairs.size() == full.size() && near_bare.size() == full.size() && bare.size() == full.size()) {
+        for (u32 y = 0; y < k_h; ++y) {
+            for (u32 x = 0; x < k_w; ++x) light_close += at(near_hairs, x, y) - at(near_bare, x, y);
+        }
+        for (u32 y = k_h / 4; y < k_h - k_h / 4; ++y) {
+            for (u32 x = k_w / 4; x < k_w - k_w / 4; ++x) light_centre += 4.0 * (at(full, x, y) - at(bare, x, y));
+        }
+    }
+    std::printf("high clouds: the light they add in the middle %.0f, the same sky at half the pixel %.0f\n", light_centre, light_close);
+    GIANT_CHECK(light_centre > 0.0 && light_close > light_centre * 0.6 && light_close < light_centre * 1.5); // (0.98 of it in a model)
+    // Their own shade: the sun low on one side and then on the other, the middle of the picture is
+    // as far from both (the same sky behind, the same glow): what differs is the ice lying toward
+    // the sun. (212 of the 256 pixels in a model; none without the shade.)
+    const Vec3 sun_before = frame.lighting.sun_direction;
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{0.995f, 0.1f, 0.0f});
+    const std::vector<u8> sun_east = draw();
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{-0.995f, 0.1f, 0.0f});
+    const std::vector<u8> sun_west = draw();
+    frame.lighting.sun_direction = sun_before;
+    long shaded = 0;
+    for (u32 y = 0; y < k_h; ++y) {
+        for (u32 x = k_w / 2 - 1; x <= k_w / 2; ++x) shaded += std::abs(at(sun_east, x, y) - at(sun_west, x, y)) > 6 ? 1 : 0;
+    }
+    std::printf("high clouds: %ld of %u pixels of the middle columns differ with the low sun on the other side\n", shaded, k_h * 2);
+    GIANT_CHECK(shaded > long{k_h} * 2 / 8);
+    // The same sky with each pixel twice as wide (the map's kinds without the finest fibres are read
+    // there): as much light of it, on the whole. (The kinds are of one mean by constants measured on
+    // a model; this catches a kind left out or a constant a third off, not a tenth: the light is no
+    // straight sum of the ice.)
+    frame.view.vertical_fov_degrees = 98.2f; // (twice the tangent of 30 degrees)
+    const std::vector<u8> wide_with = draw();
+    frame.sky.high_clouds = 0.0f;
+    const std::vector<u8> wide_bare = draw();
+    frame.view.vertical_fov_degrees = 60.0f;
+    frame.sky.high_clouds = 1.0f;
+    double light_near = 0.0, light_wide = 0.0;
+    if (wide_with.size() == full.size() && wide_bare.size() == full.size() && bare.size() == full.size()) {
+        for (u32 y = 0; y < k_h; ++y) {
+            for (u32 x = 0; x < k_w; ++x) {
+                light_near += at(full, x, y) - at(bare, x, y);
+            }
+        }
+        for (u32 y = k_h / 4; y < k_h - k_h / 4; ++y) {
+            for (u32 x = k_w / 4; x < k_w - k_w / 4; ++x) {
+                light_wide += 4.0 * (at(wide_with, x, y) - at(wide_bare, x, y));
+            }
+        }
+    }
+    std::printf("high clouds: the light they add %.0f, the same sky at twice the pixel %.0f\n", light_near, light_wide);
+    GIANT_CHECK(light_near > 0.0 && light_wide > light_near * 0.7 && light_wide < light_near * 1.3);
     // Off with the clouds; nothing of them from above their height.
     frame.settings.clouds = false;
     const std::vector<u8> with_off = draw();
@@ -6049,12 +6179,21 @@ GIANT_TEST("render: d3d12 high clouds are pale wisps over a clear sky, drawn out
                 "clouds off %ld, from above %ld\n",
                 pixels, all.differ, all.lighter, few.differ, all.across, all.down, turned.differ, off.differ, above.differ);
     GIANT_CHECK(all.differ > pixels / 10);           // there, over a good part of the sky
-    GIANT_CHECK(few.differ < pixels / 2);            // at 0.25 gaps of blue, not one even sheet
+    std::printf("high clouds: at 0.25 plainly cloud %ld pixels (at 1: %ld)\n", few.plain, all.plain);
+    // At 0.25 gaps of blue, not one even sheet, and not nothing either. (Plainly cloud a quarter in
+    // a model; counting every faint trace it was 0.4 to 0.55 against a mark of two thirds: review.)
+    GIANT_CHECK(few.plain < pixels / 2);
+    GIANT_CHECK(few.differ > pixels / 50); // (a twelfth in a model of the textures)
     GIANT_CHECK(all.lighter * 10 >= all.differ * 9); // pale against the blue, not dark
     GIANT_CHECK(few.differ < all.differ);            // fewer of them at less
-    // Drawn out one way (20 degrees off the picture's x, looking up): far smoother along it
-    // than across it (over twice in a model of the pattern at this size), not round puffs.
-    GIANT_CHECK(all.across > 0 && all.across * 5 < all.down * 4);
+    // Feathers, each a fan of fibres turned its own way within some 26 degrees of the high wind
+    // (the owner's photographs of real cirrus, 2026-12-30): steps both along the picture and down
+    // it, neither many times the other. (This place of the sky: bands all one way could pass it
+    // too; the look itself is judged on a PC.)
+    GIANT_CHECK(all.across > 0 && all.down > 0 && all.across < all.down * 4 && all.down < all.across * 4);
+    long started_apart = 0;
+    for (usize i = 0; i < from_start.size() && i < full.size(); ++i) started_apart += from_start[i] != full[i] ? 1 : 0;
+    std::printf("high clouds: %ld bytes apart in a renderer that starts with them\n", started_apart);
     GIANT_CHECK(from_start == full);
     GIANT_CHECK(turned.differ == 0);
     GIANT_CHECK(off.differ == 0);

@@ -34,6 +34,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace giant::editor {
@@ -109,6 +110,7 @@ public:
         PhysicsState::Kicked kicked;
         u32 blows = 0;
         bool stirred = false;  // (people and hanging things about its foot told)
+        bool swung = false;    // (its swing's sound told)
     };
 
     // Begins one. Empty: done; else why not (not simulating, no such entity, no legs, too far and it
@@ -133,7 +135,23 @@ public:
     // One whose feet are another's to send (it carries out an order): it does not kick meanwhile.
     std::function<bool(world::EntityId)> busy;
 
+    // The legs that began to rush through the air since clear_sounds (at most k_most_sounds: the
+    // oldest go). Each is told early enough that the sound, played as slow as its size has it, is
+    // loudest as the foot arrives (k_swing_peak seconds into it at a person's size). What the foot
+    // meets is heard by what it does there (break_effects.h: it lands, or what breaks breaks).
+    struct Sound {
+        DVec3 at{};
+        float tall = 1.0f;  // times a person's height
+        float speed = 0.0f; // m/s: what its foot comes to
+    };
+    static constexpr usize k_most_sounds = 32;
+    static constexpr float k_swing_peak = 0.33f;
+    static float swing_rate(float tall); // how fast its sound is played (AudioState::size_rate's)
+    const std::vector<Sound>& sounds() const { return m_sounds; }
+    void clear_sounds() { m_sounds.clear(); }
+
 private:
+    void sounded(const Sound& sound);
     // Where what it kicks is now, as it stands (`near_it`: its near side, no lower nor higher than its
     // foot comes). False: what it was to kick is gone.
     bool find_place(const Around& around, Kick& kick, const world::Transform& root, bool near_it) const;
@@ -145,10 +163,16 @@ private:
     u64 m_number = 0;
     u64 m_scene = 0;
     u64 m_run = 0;
+    std::vector<Sound> m_sounds;
 };
 
 struct EditorState;
 // What a kick works with, from the editor's state (none: not all of it is there).
 std::optional<KickState::Around> kicks_around(EditorState& state);
+// Plays what the kicks sounded like this frame (after KickState::update), lower and longer for the big.
+// Returns how many were heard.
+usize sound_kicks(EditorState& state);
+// How loud a leg's rush is at 1 m: a person's about as its step, a giant's as hers.
+float swing_loudness(float tall, float speed);
 
 } // namespace giant::editor

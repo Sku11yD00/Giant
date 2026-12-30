@@ -2418,6 +2418,7 @@ int run(const Options& options) {
         // Those reaching: each hand's goal for the pose to come, then its palm where that pose has it.
         hands.update(hands_around, game_delta);
         kicks.update({hands_around, &walkers}, game_delta); // (over a reach: its foot's blows, then its pose)
+        (void)editor::sound_kicks(state);
         animation.update(state.scene, meshes, scene_frame.take_for_animation(), game_delta);
         hands.follow(hands_around, game_delta);
         rides.update(rides_around, game_delta); // who rides: the seat where this pose has her shoulder

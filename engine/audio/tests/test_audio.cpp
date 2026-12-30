@@ -720,6 +720,22 @@ GIANT_TEST("audio sounds: what breaks: each starts and ends quiet, peaks at 1, a
     }
     GIANT_CHECK(bright["shatter"] > 1.5f * bright["crumble"] && bright["shatter"] > 3000.0f && bright["thud"] < 600.0f && bright["explosion"] < 1500.0f && bright["creak"] < 1500.0f);
     GIANT_CHECK(synth_crumble().samples == synth_crumble().samples); // (the same every time)
+    // A swing: a rush of air, no knock: quiet at both ends, loudest past its middle, neither a rumble nor a hiss.
+    const Sound swing = synth_swing();
+    GIANT_CHECK(std::fabs(static_cast<float>(swing.samples.size()) / static_cast<float>(k_sample_rate) - 0.45f) < 0.001f);
+    usize loudest = 0;
+    float sum = 0.0f, change = 0.0f;
+    for (usize i = 0; i < swing.samples.size(); ++i) {
+        GIANT_CHECK(std::isfinite(swing.samples[i]));
+        if (std::fabs(swing.samples[i]) > std::fabs(swing.samples[loudest])) loudest = i;
+        sum += swing.samples[i] * swing.samples[i];
+        if (i > 0) change += (swing.samples[i] - swing.samples[i - 1]) * (swing.samples[i] - swing.samples[i - 1]);
+    }
+    const float middle = std::sqrt(change / sum) * static_cast<float>(k_sample_rate) / 6.2831853f;
+    std::printf("    swing: about %.0f Hz, loudest at %.2f\n", static_cast<double>(middle), static_cast<double>(loudest) / static_cast<double>(swing.samples.size()));
+    GIANT_CHECK(std::fabs(std::fabs(swing.samples[loudest]) - 1.0f) < 1e-4f && std::fabs(swing.samples.front()) < 0.01f && std::fabs(swing.samples.back()) < 0.01f);
+    GIANT_CHECK(loudest > swing.samples.size() * 2 / 5 && loudest < swing.samples.size() * 9 / 10);
+    GIANT_CHECK(middle > 300.0f && middle < 2500.0f);
 }
 
 GIANT_TEST("audio sounds: a splash is long and low with bubbles after, a plop short; both start and end quiet") {

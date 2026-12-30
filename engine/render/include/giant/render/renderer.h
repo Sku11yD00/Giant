@@ -519,8 +519,9 @@ struct Material {
     bool through_tinted = false;
     Vec3 through_color{1.0f, 1.0f, 1.0f}; // linear
     TextureId through_texture = k_no_texture;
-    // The ground's own look (its layers') creeps this many metres (0 to 0.5) up what stands on it, with a
-    // ragged edge, where grime_ground would show: no hard line where a mesh meets the ground.
+    // The ground reaches this many metres (0 to 0.5) up what stands on it, where grime_ground would show: its own
+    // look as soil against its foot, specks of earth and a film above (ground_heights.slang's seam_cover): no hard
+    // line where a mesh meets the ground.
     float grime_seam = 0.0f;
     // Glass's own wear (0 to 1 each; world::Grime::smudges, prints, dust, spots), with glass alone:
     // greasy smears, fingerprints, a dry dust film heaviest on faces turned up, dried water spots;
@@ -3740,7 +3741,8 @@ private:
     bool m_air_light_on = false;    // this frame's sky reads it: filled before shading
     rhi::TextureHandle m_sky_ambient;  // rgba16_float, 9 by 1: the sky's light from all round (spherical harmonics)
     rhi::TextureHandle m_cloud_map;    // rgba8_unorm, the clouds' pattern (made once)
-    rhi::TextureHandle m_high_cloud_map; // rgba8_unorm, the high clouds' heads and tails (made once, in rows)
+    rhi::TextureHandle m_high_cloud_map; // rgba8_unorm, where the high clouds are of which kind (made once, in rows)
+    rhi::TextureHandle m_high_cloud_kinds[3]; // bc4, with mips: ice seen from below, wispy, streaky and round (built in: assets/cirrus_*.bc4)
     rhi::TextureHandle m_cloud_noise;  // rgba8_unorm, the clouds' billows: a 3D noise's slices (made with the pattern)
     // The cloud stir map, two kept in turn (each frame's made from the last):
     // rgba16_float, r cleared, g piled up, b and a the heights reached; the
