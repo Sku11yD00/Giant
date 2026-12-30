@@ -3471,13 +3471,17 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   crosses over a line between the curtains' foot and top is found, not
   stepped through (no bands): the stretch is cut in 24, the waves taken once
   at the cuts for all five lines, and each change of side closed in on with
-  three Illinois steps and one of Newton's, so a curtain folded back along the view shows each of
+  three Illinois steps; over those broad waves the line ripples (three shorter
+  waves, 31 to 226 km, running at 2.5 to 4 km a second, livelier in some
+  stretches than others, so its shape changes from second to second as a real
+  one's does) and two of Newton's steps move the crossing onto the rippled
+  line, so a curtain folded back along the view shows each of
   its faces (a first version took one crossing a curtain and lost the folds'
   bright edges looking along them; a second took eight cuts, and the pairs
   of folds missed between them drew every edge as a row of even scallops, a
   twisted rope). The light is taken by the ray's height
   there: green from the foot, a violet hem in a strong display, red far
-  above, brighter where the ray runs along the curtain, in fine rays with
+  above, brighter where the ray runs along the curtain, in fine rays (in stretches of it, smooth between) with
   ragged feet, fading out just over the horizon. Flat mirrors show it as they
   show the stars, and water as it does the sky (`aurora_seen` along the mirror
   direction, hidden by the clouds' cover). It lights the land green by the
