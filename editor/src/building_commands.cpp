@@ -1212,6 +1212,34 @@ struct KitMaker {
                 const float ax = std::abs(axes[a].x), ay = std::abs(axes[a].y), az = std::abs(axes[a].z);
                 *sizes[a] *= ax >= ay && ax >= az ? by.x : ay >= az ? by.y : by.z;
             }
+            // A file's mesh that carries a picture is stretched with the picture kept its size (a mesh of its
+            // own, not a scale, which would squeeze the picture with it): the whole look of a piece, what is
+            // drawn of it until it breaks. (Its pieces cut to break are scaled as before: MeshLibrary stretches
+            // no cut piece.)
+            const world::KitPiece& before = source->pieces[static_cast<usize>(&p - cut.pieces.data())];
+            const Vec3 factors{p.transform.scale.x / before.transform.scale.x, p.transform.scale.y / before.transform.scale.y, p.transform.scale.z / before.transform.scale.z};
+            const bool of_file = p.shape == world::Shape::mesh && !p.mesh.empty() && p.mesh[0] != '@' && p.mesh.find('#') == std::string::npos;
+            if (of_file && state.meshes != nullptr && std::isfinite(factors.x) && std::isfinite(factors.y) && std::isfinite(factors.z) &&
+                (std::abs(factors.x - 1.0f) > 1e-4f || std::abs(factors.y - 1.0f) > 1e-4f || std::abs(factors.z - 1.0f) > 1e-4f)) {
+                const MeshLibrary::Mesh* file = state.meshes->find(p.mesh);
+                if (file != nullptr && file->has_uvs) {
+                    // (What the kit's own origin shows stays: the point of the mesh that lies there.)
+                    const Vec3 to_origin = rotate(conjugate(before.transform.rotation), Vec3{static_cast<float>(-before.transform.position.x), static_cast<float>(-before.transform.position.y),
+                                                                                           static_cast<float>(-before.transform.position.z)});
+                    const Vec3 about{to_origin.x / before.transform.scale.x, to_origin.y / before.transform.scale.y, to_origin.z / before.transform.scale.z};
+                    if (const std::optional<std::string> stretched = MeshLibrary::stretched_path(p.mesh, factors, about)) {
+                        const MeshLibrary::Loaded made_mesh = state.meshes->load(*stretched);
+                        if (made_mesh.mesh != nullptr) {
+                            p.mesh = *stretched;
+                            for (Vec3& point : p.hull) point = {point.x * factors.x, point.y * factors.y, point.z * factors.z};
+                            p.transform.scale = before.transform.scale;
+                        } else {
+                            log_warning("editor", "building piece " + p.mesh + " is scaled to its cut, its picture with it: " + made_mesh.error);
+                        }
+                    }
+                }
+                continue;
+            }
             // A wedge that maps its picture by the metre is made at its new size, not scaled to it (scaled, its
             // picture would stretch with it): the same picture a metre, starting where its new place in the kit
             // puts it (the kit's picture stays where it was at the kit's origin).
@@ -1434,8 +1462,9 @@ std::optional<PlacedPiece> building_piece_of(const world::Scene& scene, const wo
     PieceLookup& l = lookup != nullptr ? *lookup : own;
     const world::Kit* kit = scene.find_kit(e.kit);
     // (A cut kit is a copy: its mesh is the piece's. One cut to break names the file in its whole piece.)
-    const std::string mesh = kit != nullptr && !kit->pieces.empty() && (kit->pieces.size() == 1 || kit->pieces[0].whole) ? kit->pieces[0].mesh
-                                                                                                                         : std::string();
+    std::string mesh = kit != nullptr && !kit->pieces.empty() && (kit->pieces.size() == 1 || kit->pieces[0].whole) ? kit->pieces[0].mesh : std::string();
+    // (A cut piece's whole look stretched with its picture kept is the piece's file.)
+    if (const std::optional<MeshLibrary::Stretched> stretched = MeshLibrary::stretched_name(mesh)) mesh = stretched->mesh;
     // The whole name first; else a cut of a piece's kit, read back only when it names itself again.
     std::optional<PlacedPiece> of = find_piece(scene, l, e.kit, mesh, e.name);
     if (of) return of;

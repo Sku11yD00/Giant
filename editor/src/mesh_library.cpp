@@ -1244,9 +1244,128 @@ std::optional<MeshLibrary::Wedge> MeshLibrary::wedge_size(std::string_view path)
     return wedge;
 }
 
+std::optional<std::string> MeshLibrary::stretched_path(std::string_view mesh, Vec3 by, Vec3 about) {
+    if (mesh.find(k_stretch_marker) != std::string_view::npos) return std::nullopt;
+    u32 parts[3];
+    const float factors[3] = {by.x, by.y, by.z};
+    for (usize i = 0; i < 3; ++i) {
+        const float f = std::isfinite(factors[i]) ? std::clamp(std::fabs(factors[i]), 0.0001f, 10000.0f) : 1.0f;
+        parts[i] = static_cast<u32>(std::lround(static_cast<double>(f) * 10000.0));
+    }
+    if (parts[0] == 10000 && parts[1] == 10000 && parts[2] == 10000) return std::string(mesh);
+    std::string path = std::string(mesh) + std::string(k_stretch_marker) + std::to_string(parts[0]) + "x" + std::to_string(parts[1]) + "x" + std::to_string(parts[2]);
+    i32 mm[3];
+    const float point[3] = {about.x, about.y, about.z};
+    for (usize i = 0; i < 3; ++i) mm[i] = std::isfinite(point[i]) ? static_cast<i32>(std::lround(static_cast<double>(std::clamp(point[i], -100000.0f, 100000.0f)) * 1000.0)) : 0;
+    if (mm[0] != 0 || mm[1] != 0 || mm[2] != 0) path += "@" + std::to_string(mm[0]) + "_" + std::to_string(mm[1]) + "_" + std::to_string(mm[2]);
+    return path;
+}
+
+std::optional<MeshLibrary::Stretched> MeshLibrary::stretched_name(std::string_view path) {
+    const usize at = path.rfind(k_stretch_marker);
+    if (at == std::string_view::npos || at == 0) return std::nullopt;
+    const char* from = path.data() + at + k_stretch_marker.size();
+    const char* const end = path.data() + path.size();
+    u32 parts[3] = {};
+    for (usize i = 0; i < 3; ++i) {
+        if (i > 0 && (from == end || *from++ != 'x')) return std::nullopt;
+        if (from == end || *from == '0') return std::nullopt; // (one name a stretch: no "0012", and none by nothing)
+        const auto [next, failed] = std::from_chars(from, end, parts[i]);
+        if (failed != std::errc{} || parts[i] == 0 || parts[i] > 100000000u) return std::nullopt;
+        from = next;
+    }
+    if (parts[0] == 10000 && parts[1] == 10000 && parts[2] == 10000) return std::nullopt;
+    i32 mm[3] = {};
+    if (from != end) {
+        if (*from++ != '@') return std::nullopt;
+        for (usize i = 0; i < 3; ++i) {
+            if (i > 0 && (from == end || *from++ != '_')) return std::nullopt;
+            if (from == end || *from == '+') return std::nullopt;
+            const char* const digits = *from == '-' ? from + 1 : from;
+            if (digits == end || (*digits == '0' && (digits != from || (digits + 1 != end && digits[1] != '_')))) return std::nullopt;
+            const auto [next, failed] = std::from_chars(from, end, mm[i]);
+            if (failed != std::errc{} || mm[i] < -100000000 || mm[i] > 100000000) return std::nullopt;
+            from = next;
+        }
+        if (from != end || (mm[0] == 0 && mm[1] == 0 && mm[2] == 0)) return std::nullopt;
+    }
+    return Stretched{std::string(path.substr(0, at)),
+                     {static_cast<float>(parts[0]) * 0.0001f, static_cast<float>(parts[1]) * 0.0001f, static_cast<float>(parts[2]) * 0.0001f},
+                     {static_cast<float>(mm[0]) * 0.001f, static_cast<float>(mm[1]) * 0.001f, static_cast<float>(mm[2]) * 0.001f}};
+}
+
+namespace {
+// Stretches `mesh` by `by` along its axes, its picture kept its size and what `about` shows kept (MeshLibrary::k_stretch_marker).
+void stretch_keeping_picture(geometry::TriangleMesh& mesh, Vec3 by, Vec3 about) {
+    // The picture's run across each corner's faces: how u and v change a metre along x, y and z there (the
+    // faces' own, weighed by their size; a corner on a seam is the file's two corners, each with its side's).
+    struct Run {
+        double u[3] = {}, v[3] = {}, weight = 0.0;
+    };
+    std::vector<Run> runs(mesh.vertices.size());
+    for (usize t = 0; t + 2 < mesh.indices.size(); t += 3) {
+        const u32 i0 = mesh.indices[t], i1 = mesh.indices[t + 1], i2 = mesh.indices[t + 2];
+        if (i0 >= mesh.vertices.size() || i1 >= mesh.vertices.size() || i2 >= mesh.vertices.size()) continue;
+        const geometry::Vertex& a = mesh.vertices[i0];
+        const geometry::Vertex& b = mesh.vertices[i1];
+        const geometry::Vertex& c = mesh.vertices[i2];
+        const double e1[3] = {static_cast<double>(b.position.x) - static_cast<double>(a.position.x), static_cast<double>(b.position.y) - static_cast<double>(a.position.y),
+                              static_cast<double>(b.position.z) - static_cast<double>(a.position.z)};
+        const double e2[3] = {static_cast<double>(c.position.x) - static_cast<double>(a.position.x), static_cast<double>(c.position.y) - static_cast<double>(a.position.y),
+                              static_cast<double>(c.position.z) - static_cast<double>(a.position.z)};
+        const double g11 = e1[0] * e1[0] + e1[1] * e1[1] + e1[2] * e1[2], g12 = e1[0] * e2[0] + e1[1] * e2[1] + e1[2] * e2[2],
+                     g22 = e2[0] * e2[0] + e2[1] * e2[1] + e2[2] * e2[2];
+        const double det = g11 * g22 - g12 * g12; // (four times its area, squared)
+        if (!(det > 1e-24) || !std::isfinite(det)) continue;
+        const double area = std::sqrt(det);
+        const double du1 = static_cast<double>(b.uv.u) - static_cast<double>(a.uv.u), du2 = static_cast<double>(c.uv.u) - static_cast<double>(a.uv.u);
+        const double dv1 = static_cast<double>(b.uv.v) - static_cast<double>(a.uv.v), dv2 = static_cast<double>(c.uv.v) - static_cast<double>(a.uv.v);
+        // (The run in the triangle's plane: e1 and e2 weighed so that it gives du1 along e1 and du2 along e2.)
+        const double au = (g22 * du1 - g12 * du2) / det, bu = (g11 * du2 - g12 * du1) / det;
+        const double av = (g22 * dv1 - g12 * dv2) / det, bv = (g11 * dv2 - g12 * dv1) / det;
+        for (const u32 i : {i0, i1, i2}) {
+            Run& run = runs[i];
+            for (usize k = 0; k < 3; ++k) {
+                run.u[k] += area * (au * e1[k] + bu * e2[k]);
+                run.v[k] += area * (av * e1[k] + bv * e2[k]);
+            }
+            run.weight += area;
+        }
+    }
+    const double factors[3] = {static_cast<double>(by.x), static_cast<double>(by.y), static_cast<double>(by.z)};
+    for (usize i = 0; i < mesh.vertices.size(); ++i) {
+        geometry::Vertex& v = mesh.vertices[i];
+        const double at[3] = {static_cast<double>(v.position.x) - static_cast<double>(about.x), static_cast<double>(v.position.y) - static_cast<double>(about.y),
+                              static_cast<double>(v.position.z) - static_cast<double>(about.z)};
+        if (runs[i].weight > 0.0) {
+            double du = 0.0, dv = 0.0;
+            for (usize k = 0; k < 3; ++k) {
+                const double moved = at[k] * (factors[k] - 1.0);
+                du += runs[i].u[k] / runs[i].weight * moved;
+                dv += runs[i].v[k] / runs[i].weight * moved;
+            }
+            if (std::isfinite(du) && std::isfinite(dv)) v.uv = {static_cast<float>(static_cast<double>(v.uv.u) + du), static_cast<float>(static_cast<double>(v.uv.v) + dv)};
+        }
+        v.position = {v.position.x * by.x, v.position.y * by.y, v.position.z * by.z};
+        // (A face's normal by the stretch's inverse, what lies along it by the stretch.)
+        const Vec3 normal = normalize_or_zero(Vec3{v.normal.x / by.x, v.normal.y / by.y, v.normal.z / by.z});
+        if (length(normal) > 0.5f) v.normal = normal;
+        const Vec3 tangent = normalize_or_zero(Vec3{v.tangent.x * by.x, v.tangent.y * by.y, v.tangent.z * by.z});
+        if (length(tangent) > 0.5f) v.tangent = tangent;
+    }
+}
+} // namespace
+
 std::optional<geometry::ImportResult> MeshLibrary::made_import(std::string_view path) {
     if (const std::optional<Vec3> box = box_size(path)) return box_import(*box);
     if (const std::optional<Wedge> wedge = wedge_size(path)) return wedge_import(*wedge);
+    if (const std::optional<Stretched> stretched = stretched_name(path)) {
+        const std::filesystem::path file = from_utf8(stretched->mesh);
+        geometry::ImportResult read = geometry::is_fbx_path(file) ? geometry::import_fbx_file(file) : geometry::import_gltf_file(file);
+        if (!read.ok() || read.skinned) return std::nullopt;
+        stretch_keeping_picture(read.mesh, stretched->by, stretched->about);
+        return read;
+    }
     return std::nullopt;
 }
 
@@ -1917,10 +2036,13 @@ std::optional<geometry::ImportResult> MeshLibrary::take_read(const std::string& 
     return out;
 }
 
-std::unique_ptr<MeshLibrary::Prepared> MeshLibrary::prepare(const std::string& path, const ChopWork* work, Job* job,
+std::unique_ptr<MeshLibrary::Prepared> MeshLibrary::prepare(const std::string& asked, const ChopWork* work, Job* job,
                                                                 std::optional<geometry::ImportResult> object) {
     auto out = std::make_unique<Prepared>();
-    out->path = path;
+    out->path = asked;
+    // A mesh stretched with its picture kept its size: read as the mesh itself (`path` from here), then stretched.
+    const std::optional<Stretched> stretched = stretched_name(asked);
+    const std::string& path = stretched ? stretched->mesh : asked;
     const auto fail = [&](std::string why) {
         out->error = std::move(why);
         out->mesh.reset();
@@ -2075,6 +2197,13 @@ std::unique_ptr<MeshLibrary::Prepared> MeshLibrary::prepare(const std::string& p
     }
     if (!imported.ok()) {
         return fail(path + ": " + imported.error);
+    }
+    if (stretched) {
+        if (imported.skinned || assembly != nullptr || tree || chop || cut_ask) {
+            return fail(asked + ": only a still mesh of a file is stretched with its picture kept (not a character, a tree, an assembly or a cut piece)");
+        }
+        stretch_keeping_picture(imported.mesh, stretched->by, stretched->about);
+        stamp = 0;
     }
     step("read");
     // Its parts: with two or more materials in use, each one's triangles as a mesh of its own.
@@ -2394,7 +2523,7 @@ std::unique_ptr<MeshLibrary::Prepared> MeshLibrary::prepare(const std::string& p
         skinned->rest_radius = std::isfinite(radius) && radius > 0.0f ? radius : 0.0f;
     }
     auto mesh = std::make_unique<Mesh>();
-    mesh->path = path;
+    mesh->path = asked;
     mesh->stamp = stamp;
     mesh->triangles = clusters.source_triangles;
     mesh->clusters = static_cast<u32>(clusters.clusters.size());
