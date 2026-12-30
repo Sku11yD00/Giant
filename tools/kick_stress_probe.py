@@ -47,7 +47,7 @@ def main() -> int:
             options.append(a)
         else:
             letters.append(a)
-    sections = set("".join(letters).upper()) or set("ABCDEFG")
+    sections = set("".join(letters).upper()) or set("ABCDEFGH")
     folder = tempfile.mkdtemp(prefix="giant_kicks_")
     editor = Editor(sys.argv[1], options, "kick_stress_probe", timeout=3600, cwd=os.path.dirname(os.path.abspath(__file__)))
     tool = editor.tool
@@ -409,6 +409,82 @@ def main() -> int:
         report({"step": "G_wood", **{n: round(v, 2) if isinstance(v, float) else v for n, v in trees().items()}, **frame_times()})
         # (A trunk struck again at her foot's height as it tips spins at 12 rad/s and more; one her leg knocks as it falls at up to 7.)
         check(p["refused"] == 0 and trees().get("spin_peak", 0) < 10 and trees().get("falling", 0) <= 2, f"G: trees flung about, or bodies refused ({trees()})")
+
+    if "H" in sections:
+        # What a kick broke is still broken after a game is saved and loaded, and after the scene is.
+        fresh()
+        ids = building("brick", 3, (0, 0))
+        world = os.path.join(folder, "kicked_world")
+        tool("save_world", {"folder": world})
+        tool("simulate", {"on": True})
+        settle()
+        big = giant((1.8, -5.5 - 6.2), 10)
+        editor.hover(30)
+        places = [(x, z) for x in range(-9, 10, 2) for z in range(-9, 10, 2)]
+
+        def heights():
+            out = []
+            for x, z in places:
+                hit = tool("raycast", {"origin": [x + 0.13, 200, z + 0.17], "direction": [0, -1, 0]})
+                out.append(200 - hit["distance"] if hit["hit"] and hit.get("surface") != "flesh" else 0.0)
+            return out
+
+        whole = heights()
+        for n in range(3):
+            k = kick(big, at=[1.8, 4.0, -4.0 + n])
+            rest(10)
+        tool("delete_entities", {"ids": [big]})  # (she is not what is measured)
+        p = rest()
+        broken = heights()
+        went = sum(1 for a, b in zip(whole, broken) if abs(a - b) > 1.0)
+        report({"step": "H_kicked", "broken_kits": p["broken_kits"], "loose": p["loose_pieces"], "rubble": p["rubble"], "places_changed": went, "highest": round(max(broken), 1)})
+        check(p["broken_kits"] > 0 and went >= 3, f"H: three kicks of a giant broke little ({went} places, {p['broken_kits']} kits)")
+        tool("save_game", {"slot": "kicked", "wait": True})
+        # More comes down after the save: the load must bring back the save's, not this.
+        tool("impact", {"point": [0, 3, 0], "radius": 30, "impulse": 3e6})
+        rest(10)
+        flat = heights()
+        tool("load_game", {"slot": "kicked", "wait": True})
+        editor.hover(120)
+        settle()
+        tool("step_physics", {"seconds": 0.5})
+        p = tool("get_physics")
+        loaded = heights()
+        other = [(places[i], round(a, 1), round(b, 1)) for i, (a, b) in enumerate(zip(broken, loaded)) if abs(a - b) > 1.0]
+        mended = sum(1 for a, b, c in zip(whole, broken, loaded) if abs(a - b) > 1.0 and abs(c - a) < 0.5)
+        report({"step": "H_loaded", "broken_kits": p["broken_kits"], "places": len(places), "otherwise": len(other), "mended": mended,
+                "flattened_between": sum(1 for a, b in zip(broken, flat) if abs(a - b) > 1.0), "which": other[:6]})
+        check(p["broken_kits"] > 0, "H: nothing is broken after loading the save")
+        check(mended <= 1, f"H: {mended} places a kick broke stand whole again after loading")
+        check(len(other) <= len(places) // 8, f"H: {len(other)} of {len(places)} places stand otherwise after loading: {other[:5]}")
+        # And kept with the scene (a scene of its own: a loaded game's damage is not the scene's to keep).
+        tool("close_game")
+        fresh()
+        building("brick", 3, (0, 0))
+        tool("simulate", {"on": True})
+        settle()
+        big = giant((1.8, -5.5 - 6.2), 10)
+        editor.hover(30)
+        for n in range(3):
+            kick(big, at=[1.8, 4.0, -4.0 + n])
+            rest(10)
+        tool("delete_entities", {"ids": [big]})
+        rest()
+        loaded = heights()
+        check(sum(1 for a, b in zip(whole, loaded) if abs(a - b) > 1.0) >= 3, "H: the second three kicks broke little")
+        tool("keep_damage")
+        editor.hover(5)
+        path = os.path.join(folder, "kicked.giantscene")
+        tool("save_scene", {"path": path})
+        tool("load_scene", {"path": path})
+        settle()
+        tool("simulate", {"on": True})
+        settle()
+        tool("step_physics", {"seconds": 0.5})
+        again = heights()
+        other = [(places[i], round(a, 1), round(b, 1)) for i, (a, b) in enumerate(zip(loaded, again)) if abs(a - b) > 1.0]
+        report({"step": "H_scene", "otherwise": len(other), "broken_kits": tool("get_physics")["broken_kits"], "which": other[:6]})
+        check(tool("get_physics")["broken_kits"] > 0 and len(other) <= len(places) // 8, f"H: {len(other)} places stand otherwise after the scene was saved and loaded: {other[:5]}")
 
     print("kick:", "FAILED " + "; ".join(failures) if failures else "0 failures", flush=True)
     editor.close()

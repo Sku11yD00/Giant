@@ -169,7 +169,28 @@ GIANT_TEST("kicks: a person's kick breaks a pane; brick and concrete hold howeve
         GIANT_CHECK(held.point.z > 0.7 && held.point.z < 0.8);
     }
     GIANT_CHECK(f.run("get_physics").value["marks"]["count"] == 0);
+    // Its ankle never comes nearer the wall than its foot is long: the toe on the wall, not in it.
+    // And it was heard: the rush of its leg, then its foot on the wall.
+    (void)f.kicks.take_sounds();
+    GIANT_CHECK(f.run("kick", {{"id", mason}}).ok);
+    double nearest = 1e9, wall = 0.0;
+    while (f.kicks.find(mason) != nullptr) {
+        f.frame();
+        if (f.kicks.find(mason) != nullptr) nearest = std::min(nearest, 0.75 - f.joint(mason, "CC_Base_R_Foot").z);
+    }
+    wall = f.kicks.done().back().point.z;
+    std::printf("    ankle came to %.3f m of the wall at %.3f\n", nearest, wall);
+    GIANT_CHECK(nearest > 0.08 && nearest < 0.45);
+    const std::vector<KickState::Sound> heard = f.kicks.take_sounds();
+    GIANT_CHECK(heard.size() == 2);
+    if (heard.size() == 2) {
+        GIANT_CHECK(!heard[0].landed && heard[0].speed > 8.0f && heard[0].tall > 0.8f && heard[0].tall < 1.2f);
+        GIANT_CHECK(heard[1].landed && heard[1].surface == world::Surface::concrete && std::fabs(heard[1].at.z - wall) < 1e-6);
+    }
+    GIANT_CHECK(f.kicks.take_sounds().empty());
     const KickState::Kick through = f.kick(glazier);
+    const std::vector<KickState::Sound> swung = f.kicks.take_sounds();
+    GIANT_CHECK(swung.size() == 1 && !swung[0].landed); // (what breaks is heard breaking, not as a knock)
     GIANT_CHECK(through.hit && !through.held && through.loosened >= 1 && through.entity_hit == pane);
     GIANT_CHECK(through.surface == world::Surface::glass);
     GIANT_CHECK(through.speed > 8.0f && through.speed < 25.0f && through.impulse > 60.0f && through.impulse < 300.0f);
