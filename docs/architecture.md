@@ -4800,6 +4800,29 @@ before a blow, so a town at rest costs what it did.
   `k_max_kit_pieces` keeps its pane whole and says so in the log; a pane's
   decal is not on its shards.
 
+- A pane of glass standing by itself (a placement all of glass, at most 10 cm
+  thick and four times as wide and high: a window, a mirror, joined to no
+  building) stands as any kit does until shards are out of it. From then on
+  it is held by its rim and its face, not by being the lowest of its kit
+  (`ScenePhysics::hold_pane`, at each loosening, with or without a blow): a
+  shard of the rim has footing where something fixed that is not the pane
+  is within 4 cm past the pane's edge (a frame, the sides of an opening in a
+  plain wall, a sill, the floor), found by rays from the shards of the rim.
+  What is left in one piece and held along two sides or more stays (a pane
+  with a hole in it), and so does what hangs on a piece marked `anchor`, or
+  lies with half or more of its shards against something fixed within 4 cm
+  of its face (a mirror on a wall; a kerb beside one shard holds nothing).
+  Held along one side only, the shards whose middle is within 30 cm of that
+  side (a quarter of the pane, if that is less) stay as jagged glass and the
+  rest comes down; held nowhere, all of it comes down. What a pane lets go
+  falls shard by shard, never as a slab of glass in one piece. The weighing goes by
+  the same footing. Limits: it is asked when the pane loosens, not when
+  what held it goes (a pane whose wall is taken away comes down at its next
+  blow); a game loaded with a broken pane keeps the old footing until then;
+  the rim is the pane's box, so a round pane is held where it touches that
+  box. Not panes: blocks of glass, thin walls of other stuff, glass in a
+  joined building (which stands by the building's own footing).
+
 ### Limbs that strike, and the marks blows leave (destruction PR 2)
 
 A kinematic body can be a striker (`PhysicsWorld::set_striker`: a giant's
