@@ -1183,9 +1183,9 @@ struct KitMaker {
             return std::nullopt;
         }
         char tail[64];
-        if (by.y == 1.0f && by.z == 1.0f) std::snprintf(tail, sizeof tail, " cut %.4f", static_cast<double>(by.x));
-        else std::snprintf(tail, sizeof tail, " cut %.4f %.4f %.4f", static_cast<double>(by.x), static_cast<double>(by.y), static_cast<double>(by.z));
-        if (far_end) std::strncat(tail, " far", sizeof tail - std::strlen(tail) - 1);
+        const char* const end_of_row = far_end ? " far" : "";
+        if (by.y == 1.0f && by.z == 1.0f) std::snprintf(tail, sizeof tail, " cut %.4f%s", static_cast<double>(by.x), end_of_row);
+        else std::snprintf(tail, sizeof tail, " cut %.4f %.4f %.4f%s", static_cast<double>(by.x), static_cast<double>(by.y), static_cast<double>(by.z), end_of_row);
         const std::string cut_name = clipped(name, world::k_max_name_bytes - std::strlen(tail)) + tail;
         if (cuts_done.contains(cut_name)) return cut_name;
         const world::Kit* source = state.scene.find_kit(name);
