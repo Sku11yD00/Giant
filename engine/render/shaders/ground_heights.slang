@@ -154,11 +154,12 @@ float seam_noise(float3 p, float period) {
 // More of all three where the soil is heaped. `pixel`: metres a pixel covers there: each size of grain is given as
 // its mean once a pixel is as large as it (nothing blends frames: they would sparkle), the specks as their mean
 // cover.
-// `snow`: how much snow lies on the ground there, 0 to 1 (open to the sky). `white`: what of it is on the thing:
-// x, a drift banked against its foot, smooth and rounded, a couple of centimetres under a dusting to 30 under
-// deep snow (never over 0.85 of the lip), higher where the wind heaps it; y, powder clinging above it where
-// rain would have splashed. Both none without snow (nothing more is read).
-float3 seam_cover(float up, float lip, float pixel, float2 xz, float snow, out float2 white) {
+// `snow`: how much snow lies on the ground there, 0 to 1. `white`: what of it is on the thing, within `snow_lip`
+// metres of the ground (higher than the soil's lip: `up` may be over `lip`, the earth's parts are none there):
+// x, a drift banked against its foot, smooth and rounded, a couple of centimetres under a dusting to 0.7 of
+// snow_lip under deep snow, higher where the wind heaps it; y, snow clinging to the side over it in clumps.
+// Both none without snow (nothing more is read).
+float3 seam_cover(float up, float lip, float pixel, float2 xz, float snow, float snow_lip, out float2 white) {
     const float t = saturate(up / lip);
     const float heap = laid_noise(xz * 0.625, 2560.0) * 0.6 + laid_noise(xz * 2.5, 10240.0) * 0.4;
     const float much = 0.3 + 0.7 * heap;
@@ -187,16 +188,18 @@ float3 seam_cover(float up, float lip, float pixel, float2 xz, float snow, out f
     const float film = saturate(0.9 * exp(-4.0 * t) * (1.0 - t) * much * (0.4 + 1.2 * grit));
     white = float2(0.0, 0.0);
     if (snow > 0.0) {
-        // (A share of the lip, so the deepest is as uneven as the rest: capped at it, its top ran level.)
-        const float bank = 0.6 * lip * saturate((0.06 + 0.94 * snow) * (0.25 + 0.75 * smoothstep(0.2, 0.8, heap)) * (0.8 + 0.4 * lump));
-        const float soft = 0.004 + 0.12 * bank;
+        // (A share of what it may reach, so the deepest is as uneven as the rest: capped, its top ran level. In
+        // long swells along the wall, as the wind leaves it.)
+        const float bank = 0.7 * snow_lip * saturate((0.05 + 0.95 * snow) * (0.2 + 0.8 * smoothstep(0.2, 0.8, heap)) * (0.85 + 0.3 * lump));
+        const float soft = 0.004 + 0.08 * bank;
         white.x = (1.0 - smoothstep(bank - 0.3 * soft, bank + soft, up + (grit - 0.5) * 0.012)) * saturate(snow * 8.0);
-        // (Powder: fine grains of it, soft-edged and white, thick over the drift and thinning to none at the lip.
-        // As the earth's specks it read as white paint, in larger mottles as grey camouflage, as an even faint
-        // bloom as grey dust: thin white over a dark wall is grey.)
-        const float thins = 1.0 - saturate((up - bank) / max(lip - bank, 1e-4));
+        // Over it snow clings to the side in clumps, white and whole, many just over the drift and none by the
+        // top of its reach. (As the earth's specks it read as white paint, in soft mottles as grey camouflage, as
+        // an even faint bloom as grey dust: thin white over a dark wall is grey.) Far off, their mean cover.
+        const float thins = 1.0 - saturate((up - bank) / max(snow_lip - bank, 1e-4));
         const float near_it = thins * thins;
-        white.y = saturate(snow * 2.0) * near_it * 0.9 * smoothstep(0.62 - 0.35 * near_it, 0.9 - 0.35 * near_it, speck);
+        const float clumps = smoothstep(0.7 - 0.4 * near_it, 0.76 - 0.4 * near_it, 0.55 * grit + 0.45 * speck);
+        white.y = saturate(snow * 2.0) * lerp(0.6 * near_it * near_it, clumps, see_grit) * (1.0 - smoothstep(0.85, 1.0, up / snow_lip));
     }
     // (Under snow nothing splashes: the earth's specks and film go as it deepens, or they rimmed the drift brown.)
     const float earth = 1.0 - saturate(snow * 1.5);
@@ -236,20 +239,27 @@ float seam_reach(WaterBed heights, float3 world, float n_y, inout float lip, flo
     return seen * smoothstep(-0.3, -0.1, over);
 }
 // `soil`: how much of it is soil lying against the thing (the rest: specks and a film on it, seam_cover).
-// `snow`, `white`: seam_cover's (what of the snow is on it there; counted in what is returned).
+// `snow`: how much snow lies on the ground there (0 to 1, whatever is over it); `white`: seam_cover's, what of that
+// snow is on it, reaching three times as high as the soil (to 0.75 m, and on a small thing to a third of its
+// size): a real drift stands knee high against a wall. Not counted in what is returned.
 float seam_share(WaterBed heights, float3 world, float n_y, float lip, float radius, float pixel, float2 wrapped,
                  float snow, out float4 foot, out float soil, out float shade, out float2 white) {
     soil = 0.0;
     shade = 1.0;
     white = float2(0.0, 0.0);
     float up;
+    float snow_lip = min(lip * 3.0, 0.75);
+    float4 snow_foot;
+    float snow_up = 0.0;
+    const float snow_reach = snow > 0.0 ? seam_reach(heights, world, n_y, snow_lip, radius * 1.75, pixel, snow_foot, snow_up) : 0.0;
     const float reach = seam_reach(heights, world, n_y, lip, radius, pixel, foot, up);
-    if (reach <= 0.0) {
+    if (reach <= 0.0 && snow_reach <= 0.0) {
         return 0.0;
     }
-    const float3 cover = seam_cover(up, lip, pixel, world.xz + wrapped, snow, white);
+    const float3 cover = seam_cover(snow_reach > 0.0 ? snow_up : up, lip, pixel, world.xz + wrapped, snow_reach > 0.0 ? snow : 0.0,
+                                    snow_lip, white);
     soil = cover.x * reach;
     shade = cover.z;
-    white *= reach;
-    return max(max(cover.x, cover.y) * reach, max(white.x, white.y));
+    white *= snow_reach;
+    return max(cover.x, cover.y) * reach;
 }

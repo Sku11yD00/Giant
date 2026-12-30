@@ -2254,7 +2254,7 @@ GIANT_TEST("render: d3d12 the ground lies at the foot of what stands on it as di
     frame.settings.grime = false;
     GIANT_CHECK(greens(draw(0.5f, Blotches::world), 0.0, 0.5) == 0);
     frame.settings.grime = true;
-    // Under snow a drift lies banked against its foot, white where the bare wall is red, and none past the lip;
+    // Under snow a drift lies banked against its foot, white where the bare wall is red, and none past its reach;
     // none without the ground at its foot (grime_seam 0), nor on what can move.
     {
         const auto whites = [&](const std::vector<u8>& p, double low, double high) {
@@ -2279,14 +2279,16 @@ GIANT_TEST("render: d3d12 the ground lies at the foot of what stands on it as di
         const auto dusted = draw(0.5f, Blotches::world);
         std::printf("under snow: at its foot white %d, bare %d, own %d, past the lip %d touched %d; a dusting: low %d, a hand up %d\n",
                     whites(snowed, 0.01, 0.06), whites(snowed_bare, 0.01, 0.5), whites(snowed_rides, 0.01, 0.5),
-                    whites(snowed, 0.55, 1.5), touched(snowed, snowed_bare, 0.55, 1.5), whites(dusted, 0.0, 0.012),
-                    whites(dusted, 0.1, 0.5));
+                    whites(snowed, 0.8, 1.5), touched(snowed, snowed_bare, 0.8, 1.5), whites(dusted, 0.0, 0.012),
+                    whites(dusted, 0.15, 0.5));
         GIANT_CHECK(st.sky);
         GIANT_CHECK(whites(snowed, 0.01, 0.06) >= 90);
         GIANT_CHECK(whites(snowed_bare, 0.01, 0.5) == 0 && whites(snowed_rides, 0.01, 0.5) == 0);
-        GIANT_CHECK(whites(snowed, 0.55, 1.5) == 0 && touched(snowed, snowed_bare, 0.55, 1.5) == 0);
+        // (It reaches higher than the soil does, to three quarters of a metre here, and no higher.)
+        GIANT_CHECK(whites(snowed, 0.8, 1.5) == 0 && touched(snowed, snowed_bare, 0.8, 1.5) == 0);
+        GIANT_CHECK(touched(snowed, snowed_bare, 0.5, 0.7) > 0);
         // (A dusting: a couple of centimetres of it, not the wall a hand up.)
-        GIANT_CHECK(whites(dusted, 0.1, 0.5) <= 5);
+        GIANT_CHECK(whites(dusted, 0.15, 0.5) <= 10);
         frame.sky = {};
         frame.settings.physical_sky = FrameInput{}.settings.physical_sky;
     }

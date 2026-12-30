@@ -2749,26 +2749,30 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         float lies = ground; // how much of it lies as the ground does (a road's edge: all of it)
         float shade = 1.0;   // (its soil's own lighter and darker lumps)
         bool heaped = false; // (soil against what stands, not a road's edge)
-        if (!s.laid && tn.a <= 1.5) {
+        // (Where snow lies it drifts against the foot too, higher than the soil reaches: also where the ground's
+        // own look was not shaded.)
+        const float snowed = !s.laid && (sky.weather_flags & 2u) != 0u ? saturate(ground_here(sky, s.world.xz).y) : 0.0;
+        if (!s.laid && (tn.a <= 1.5 || snowed > 0.0)) {
             // What stands on the ground: how much of it creeps up it here, worked out for this surface
             // itself (a pixel at an edge has others: the ground at its foot, a wall far behind it).
             const WaterBed heights = load_ground_heights(read_buffer(push.extras), push.extras_offset + k_grime_ground_at);
             float4 foot;
-            // (Where snow lies on the ground under an open sky it drifts against the foot too.)
-            float snowed = 0.0;
-            if ((sky.weather_flags & 2u) != 0u) {
-                snowed = saturate(ground_here(sky, s.world.xz).y);
-                // (The sky a metre out from its side: over its own foot the cover map has the thing itself, a crate's roof.)
-                const float2 out_from = s.n.xz / max(length(s.n.xz), 1e-3);
-                // (Or at the foot itself: a metre out from one crate may be under the next.)
-                snowed = snowed > 0.0 ? snowed * max(open_sky(sky, s.world + float3(out_from.x, 0.5, out_from.y), float3(0.0, 1.0, 0.0)),
-                                                     open_sky(sky, s.world, float3(0.0, 1.0, 0.0)))
-                                      : 0.0;
+            float soil_part;
+            const float share = seam_share(heights, s.world, s.n.y, seam_lip(s.flags), s.radius,
+                                           length(s.world) * 2.0 / max(f.p11 * f.height, 1e-6), extras.grime_place.xz, snowed, foot,
+                                           soil_part, shade, seam_white);
+            if (tn.a <= 1.5) {
+                ground = share;
+                lies = soil_part;
+                heaped = true;
             }
-            ground = seam_share(heights, s.world, s.n.y, seam_lip(s.flags), s.radius,
-                                length(s.world) * 2.0 / max(f.p11 * f.height, 1e-6), extras.grime_place.xz, snowed, foot, lies,
-                                shade, seam_white);
-            heaped = true;
+            if (seam_white.x + seam_white.y > 0.0) {
+                // Under an open sky only: a metre out from its side (over its own foot the cover map has the thing
+                // itself, a crate's roof), or at the foot itself (a metre out from one crate may be under the next).
+                const float2 out_from = s.n.xz / max(length(s.n.xz), 1e-3);
+                seam_white *= max(open_sky(sky, s.world + float3(out_from.x, 0.5, out_from.y), float3(0.0, 1.0, 0.0)),
+                                  open_sky(sky, s.world, float3(0.0, 1.0, 0.0)));
+            }
         }
         if (ground > 0.0) {
             const float4 sr = read_texture(extras.terrain_surface).Load(int3(int2(pixel), 0));
