@@ -381,7 +381,25 @@ GIANT_TEST("water place: a ready-made river falls no faster than its kind does, 
                 GIANT_CHECK(r.ok);
                 if (!r.ok) continue;
                 const world::Water w = f.state.scene.water[0];
-                GIANT_CHECK(w.path.size() == 5 && w.path[0].x == x && w.path[0].z == z);
+                GIANT_CHECK(w.path.size() == 9 && w.path[0].x == x && w.path[0].z == z);
+                // It winds: no stretch turns more than 60 degrees from the last (it ran in zigzags of sharp
+                // corners, a canal's: PC water_place4), and none turns back on the first (hooked round on itself).
+                bool winds = w.path.size() == 9;
+                for (usize i = 2; winds && i < w.path.size(); ++i) {
+                    const auto way = [&w](usize k, double& dx, double& dz) {
+                        dx = w.path[k].x - w.path[k - 1].x;
+                        dz = w.path[k].z - w.path[k - 1].z;
+                        const double l = std::hypot(dx, dz);
+                        dx /= l;
+                        dz /= l;
+                    };
+                    double ax, az, bx, bz, fx, fz;
+                    way(i - 1, ax, az);
+                    way(i, bx, bz);
+                    way(1, fx, fz);
+                    winds = ax * bx + az * bz > 0.5 - 1e-6 && bx * fx + bz * fz > -1e-6;
+                }
+                GIANT_CHECK(winds);
                 // (As the ground alone would have laid it, on ground not dug yet.)
                 Fixture bare(amplitude);
                 std::vector<world::RiverPoint> laid = w.path;

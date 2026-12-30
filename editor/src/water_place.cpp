@@ -119,8 +119,12 @@ Json answer(const Water& w, const WaterShaping& shaping) {
 // river winds round a hill, it does not run straight down it; on a steep one that is along its side); with none
 // (every way falls faster, or rises), the one that falls least: its bed is cut into the rise it comes down
 // (ease_fall), where water run up a rise would lie under the ground. With `on` (the way it came: not both 0), only
-// ways that go on with it, never back. Level ground: along x, or on as it came.
-void downhill(const Terrain& t, double x, double z, double reach, double most_fall, double on_x, double on_z, double& way_x, double& way_z) {
+// ways that go on with it, never back, and of the ways that fall within `most_fall` the one that turns least: a
+// river that took the most fall it may at every stretch ran in zigzags of sharp corners, a canal's (PC
+// water_place4), where one that goes on as it came winds. Level ground: along x, or on as it came.
+// And none that turn back on `first` (the way its first stretch ran: not both 0): it ends up hooked round on itself else.
+void downhill(const Terrain& t, double x, double z, double reach, double most_fall, double on_x, double on_z, double first_x, double first_z,
+              double& way_x, double& way_z) {
     const bool on = on_x != 0.0 || on_z != 0.0;
     way_x = on ? on_x : 1.0;
     way_z = on ? on_z : 0.0;
@@ -132,13 +136,16 @@ void downhill(const Terrain& t, double x, double z, double reach, double most_fa
     double gentle = 0.0, gentle_x = 0.0, gentle_z = 0.0; // the most fall within most_fall
     double fast = 0.0, fast_x = 0.0, fast_z = 0.0;       // the least fall over it
     bool some_gentle = false, some_fast = false;
+    double straight = -2.0; // with `on`: how far the gentle way found goes on as it came
     // (A river that keeps to a fall is looked for four times as finely: on a hillside the ways that fall little
     // lie within a few degrees of level.)
     const int ways = most < 0.0 ? 64 : 16;
     for (int k = 0; k < ways; ++k) {
         const double a = k * (6.283185307179586 / ways);
         const double dx = std::cos(a), dz = std::sin(a);
-        if (on && dx * on_x + dz * on_z < 0.3) continue;
+        const double onward = on ? dx * on_x + dz * on_z : 1.0;
+        if (on && onward < 0.5) continue;
+        if (dx * first_x + dz * first_z < 0.0) continue;
         double sum = 0.0;
         bool whole = true;
         for (const double share : {0.5, 1.0}) {
@@ -153,8 +160,9 @@ void downhill(const Terrain& t, double x, double z, double reach, double most_fa
             steep_z = dz;
         }
         if (most < 0.0 && sum < -1e-6) {
-            if (sum >= most && (!some_gentle || sum < gentle)) {
+            if (sum >= most && (!some_gentle || (on ? onward > straight : sum < gentle))) {
                 some_gentle = true;
+                straight = onward;
                 gentle = sum;
                 gentle_x = dx;
                 gentle_z = dz;
@@ -177,15 +185,18 @@ void downhill(const Terrain& t, double x, double z, double reach, double most_fa
 // A new river `length` metres long from (x, z): each stretch down the ground from the last (falling `most_fall` a
 // metre at most, where the ground lets it: downhill), bending a little.
 std::vector<RiverPoint> new_path(const Terrain& t, double x, double z, double length, float width, float level, double most_fall) {
-    constexpr int k_points = 5;
+    // (A river that keeps to a fall has twice the stretches: its bends are found, and round with more of them.)
+    const int k_points = most_fall > 0.0 ? 9 : 5;
     const double step = length / (k_points - 1);
     std::vector<RiverPoint> path;
     double way_x = 0.0, way_z = 0.0;
+    double first_x = 0.0, first_z = 0.0;
     for (int k = 0; k < k_points; ++k) {
         path.push_back({x, z, width, level});
         double to_x, to_z;
         const bool keeps = most_fall > 0.0 && k > 0; // (a river of no kind: the ground's way, as ever)
-        downhill(t, x, z, step, most_fall, keeps ? way_x : 0.0, keeps ? way_z : 0.0, to_x, to_z);
+        downhill(t, x, z, step, most_fall, keeps ? way_x : 0.0, keeps ? way_z : 0.0, keeps ? first_x : 0.0, keeps ? first_z : 0.0, to_x, to_z);
+        if (k == 0) first_x = to_x, first_z = to_z;
         if (k > 0 && !keeps) {
             // (Never back on itself: the ground's way counts half the river's own. One that keeps to a fall goes
             // the way found, which is never back: turned from it, it would run up the next rise or down the hill.)
