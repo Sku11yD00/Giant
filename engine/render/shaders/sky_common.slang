@@ -984,9 +984,9 @@ float3 aurora_light(Sky s, float3 dir) {
                     d = better > min(d0, d1) && better < max(d0, d1) ? better : d;
                 }
                 const float alive = aurora_noise_round((e * d + 3000.0) / 90.0 + float(k) * 13.0 + way * s.time * aurora_drift(1.0, 64.0) + 256.0, 103u, 64u);
-                const float lively = (0.4 + 0.6 * strength) * (0.2 + 0.9 * alive);
+                const float lively = (0.4 + 0.6 * strength) * (0.1 + 1.2 * alive);
                 const float3 ripple_wave = float3(1.0 / 36.0, 1.0 / 11.9, 1.0 / 4.9);
-                const float3 ripple_size = float3(16.0, 4.0, 1.5) * lively;
+                const float3 ripple_size = float3(28.0, 5.0, 1.5) * lively;
                 const float3 ripple = ripple_wave * (e * d) + way * turn * float3(40.0, -120.0, 231.0) + phase * float3(2.3, 4.3, 7.1);
                 const float rippled = dot(ripple_size, sin(ripple));
                 const float line_at = at + dot(size, sin(wave * (e * d) + run + turned)) + rippled;
@@ -1002,14 +1002,16 @@ float3 aurora_light(Sky s, float3 dir) {
                 // the pattern never just slides by. (They swung to and fro about one place before:
                 // not what any aurora does.)
                 const float along = x + 3000.0; // km, never under 0 (a ray meets a curtain within 2100 km)
-                const float fine = along / 5.0 + float(k) * 17.0 + way * s.time * aurora_drift(2.0 + float(k % 3), 448.0) + 2048.0;
+                const float fine = along / 9.0 + float(k) * 17.0 + way * s.time * aurora_drift(2.0 + float(k % 3), 448.0) + 2048.0;
                 const float ray = aurora_noise_round(fine, 79u, 448u);
                 const float coarse = along / 13.0 + float(k) * 31.0 - way * s.time * aurora_drift(1.0, 256.0) + 512.0;
-                // Not rayed from end to end: stretches 100 to 200 km long are a smooth, even band (as
-                // most of a real arc is) and the rays stand in the stretches between, which travel
-                // too. (All of it rayed, it was a comb of ruled lines: part of what looked stiff.)
-                const float rayed = smoothstep(0.3, 0.7, aurora_noise_round(along / 110.0 + float(k) * 19.0 - way * s.time * aurora_drift(1.0, 64.0) + 256.0, 107u, 64u));
-                const float rays = lerp(0.55, 0.3 + 0.7 * ray * ray * (0.5 + aurora_noise_round(coarse, 83u, 256u)), rayed);
+                // Not rayed from end to end: most of it is a smooth, even band, as most of a real
+                // arc is in footage (soft ribbons of light, bright along the lower edge, with rays
+                // only here and there, and those soft and broad), and the rayed stretches travel.
+                // (All of it rayed fine and hard, it was a comb of ruled lines across the sky: the
+                // greater part of what looked stiff.)
+                const float rayed = smoothstep(0.45, 0.8, aurora_noise_round(along / 110.0 + float(k) * 19.0 - way * s.time * aurora_drift(1.0, 64.0) + 256.0, 107u, 64u));
+                const float rays = lerp(0.6, 0.4 + 0.6 * ray * (0.5 + aurora_noise_round(coarse, 83u, 256u)), rayed);
                 const float feet = along / 37.0 + float(k) * 5.0 + way * s.time * aurora_drift(1.0, 128.0) + 256.0;
                 const float h = d * rise + d * d / (2.0 * earth) - rag * aurora_noise_round(feet, 89u, 128u);
                 // Some stretches of it stand taller than others, and that too streams along.
