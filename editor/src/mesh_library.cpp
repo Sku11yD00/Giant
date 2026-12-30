@@ -768,12 +768,13 @@ geometry::ImportResult wedge_import(const MeshLibrary::Wedge& w) {
         if (v.normal.y > 0.5f) v.normal = up;
         v.position = {along * w.width, high, v.position.z * w.depth};
         if (!w.mapped) continue;
-        v.uv = {w.uv[0] * v.position.x + w.uv[1] * v.position.y + w.uv[2], w.uv[3] * v.position.x + w.uv[4] * v.position.y + w.uv[5]};
+        const double px = static_cast<double>(v.position.x), py = static_cast<double>(v.position.y);
+        v.uv = {static_cast<float>(w.uv[0] * px + w.uv[1] * py + w.uv[2]), static_cast<float>(w.uv[3] * px + w.uv[4] * py + w.uv[5])};
         // (The way u grows across the face, for a normal map; mirrored where the picture is.)
-        const float det = w.uv[0] * w.uv[4] - w.uv[1] * w.uv[3];
-        if (std::abs(det) < 1e-12f) continue;
-        const Vec3 du = normalize_or_zero(Vec3{w.uv[4], -w.uv[3], 0.0f} * (1.0f / det));
-        const Vec3 dv = Vec3{-w.uv[1], w.uv[0], 0.0f} * (1.0f / det);
+        const double det = w.uv[0] * w.uv[4] - w.uv[1] * w.uv[3];
+        if (std::abs(det) < 1e-12) continue;
+        const Vec3 du = normalize_or_zero(Vec3{static_cast<float>(w.uv[4] / det), static_cast<float>(-w.uv[3] / det), 0.0f});
+        const Vec3 dv = Vec3{static_cast<float>(-w.uv[1] / det), static_cast<float>(w.uv[0] / det), 0.0f};
         const Vec3 along_face = normalize_or_zero(du - v.normal * dot(du, v.normal));
         if (length(along_face) < 0.5f) continue; // (a face end on to the picture: the cube's own)
         v.tangent = along_face;
@@ -1194,12 +1195,14 @@ std::optional<Vec3> MeshLibrary::box_size(std::string_view path) {
 
 std::string MeshLibrary::wedge_path(const Wedge& w) {
     const auto mm = [](float side, float least) { return std::to_string(static_cast<u32>(std::clamp(std::round(std::fabs(side) * 1000.0f), least, k_most_box_mm))); };
-    std::string path = std::string(k_wedge_prefix) + mm(w.width, 1.0f) + "x" + mm(w.from, 0.0f) + "x" + mm(w.to, 0.0f) + "x" + mm(w.depth, 1.0f);
+    // (A height at one end at least: a sliver rounds to a millimetre there, not to no wedge.)
+    const bool sliver = std::round(std::fabs(w.from) * 1000.0f) < 1.0f && std::round(std::fabs(w.to) * 1000.0f) < 1.0f;
+    std::string path = std::string(k_wedge_prefix) + mm(w.width, 1.0f) + "x" + mm(w.from, 0.0f) + "x" + mm(w.to, sliver ? 1.0f : 0.0f) + "x" + mm(w.depth, 1.0f);
     if (!w.mapped) return path;
     for (usize i = 0; i < 6; ++i) {
-        // (Ten-thousandths; where the picture starts, c and f, within one repeat.)
-        double v = std::round(static_cast<double>(std::clamp(w.uv[i], -1000.0f, 1000.0f)) * 10000.0);
-        if (i == 2 || i == 5) v = v - std::floor(v / 10000.0) * 10000.0;
+        // (Millionths; where the picture starts, c and f, within one repeat; no number: none.)
+        double v = std::isfinite(w.uv[i]) ? std::round(std::clamp(w.uv[i], -1000.0, 1000.0) * 1000000.0) : 0.0;
+        if (i == 2 || i == 5) v = v - std::floor(v / 1000000.0) * 1000000.0;
         path += (i == 0 ? "~" : "_") + std::to_string(static_cast<i32>(v));
     }
     return path;
@@ -1231,9 +1234,9 @@ std::optional<MeshLibrary::Wedge> MeshLibrary::wedge_size(std::string_view path)
         if (digits == end || (*digits == '0' && (digits != at || (digits + 1 != end && digits[1] != '_')))) return std::nullopt;
         i32 value = 0;
         const auto [next, failed] = std::from_chars(at, end, value);
-        if (failed != std::errc{} || value < -10000000 || value > 10000000) return std::nullopt;
-        if ((i == 2 || i == 5) && (value < 0 || value > 9999)) return std::nullopt;
-        wedge.uv[i] = static_cast<float>(value) * 0.0001f;
+        if (failed != std::errc{} || value < -1000000000 || value > 1000000000) return std::nullopt;
+        if ((i == 2 || i == 5) && (value < 0 || value > 999999)) return std::nullopt;
+        wedge.uv[i] = static_cast<double>(value) * 0.000001;
         at = next;
     }
     if (at != end) return std::nullopt;

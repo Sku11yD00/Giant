@@ -75,7 +75,9 @@ void write_boxes(const fs::path& file, const std::vector<std::pair<Vec3, Vec3>>&
 // A mesh file of a piece's two faces with a picture mapped on them: a wall's (at lo.z and hi.z, the picture
 // `repeat_u` metres wide along x and `repeat_v` high, its top at the wall's top) or, `flat`, a slab's (at lo.y and
 // hi.y, the picture along x and z from the origin).
-void write_mapped(const fs::path& file, Vec3 lo, Vec3 hi, bool flat, float repeat_u, float repeat_v) {
+// `far_side`: 1 the far face (at hi) mapped mirrored and facing the other way, as a wall read from behind; 2 the
+// picture not laid flat (one corner of each face pulled a third of a repeat along).
+void write_mapped(const fs::path& file, Vec3 lo, Vec3 hi, bool flat, float repeat_u, float repeat_v, int far_side = 0) {
     std::vector<float> p, uv;
     std::vector<u16> idx;
     for (int face = 0; face < 2; ++face) {
@@ -87,10 +89,14 @@ void write_mapped(const fs::path& file, Vec3 lo, Vec3 hi, bool flat, float repea
             p.push_back(x);
             p.push_back(flat ? fixed : other);
             p.push_back(flat ? other : fixed);
-            uv.push_back(x / repeat_u);
+            uv.push_back((far_side == 1 && face == 1 ? hi.x - x : x) / repeat_u + (far_side == 2 && i == 3 ? 0.37f : 0.0f));
             uv.push_back(flat ? other / repeat_v : (hi.y - other) / repeat_v);
         }
-        for (const int k : {0, 1, 3, 0, 3, 2}) idx.push_back(static_cast<u16>(first + k));
+        if (far_side == 1 && face == 1) {
+            for (const int k : {0, 3, 1, 0, 2, 3}) idx.push_back(static_cast<u16>(first + k));
+        } else {
+            for (const int k : {0, 1, 3, 0, 3, 2}) idx.push_back(static_cast<u16>(first + k));
+        }
     }
     std::vector<u8> bin;
     geometry::testing::append(bin, p);
@@ -133,6 +139,35 @@ Mapped mapped_by(const world::Kit& kit, bool flat, const U& u_of, const V& v_of)
         }
     }
     return out;
+}
+
+// A built piece's wedges against the picture a piece from a file beside it shows: every corner of `made`'s wedges,
+// where it stands in the world, as `beside` counts it in its own frame (x and, `flat`, z, else y: the frame its
+// file's picture was fitted in), off from `u_of` and `v_of` there by this much of a repeat at most.
+template <typename U, typename V>
+double off_beside(const world::Scene& scene, const world::Entity& made, const world::Entity& beside, bool flat, const U& u_of, const V& v_of) {
+    double worst = 0.0;
+    for (const world::KitPiece& p : scene.find_kit(made.kit)->pieces) {
+        const std::optional<geometry::ImportResult> mesh = MeshLibrary::made_import(p.mesh);
+        if (!mesh || !MeshLibrary::wedge_size(p.mesh)) continue;
+        for (const geometry::Vertex& v : mesh->mesh.vertices) {
+            const Vec3 in_kit = rotate(p.transform.rotation, v.position);
+            const Vec3 turned = rotate(made.transform.rotation, Vec3{static_cast<float>(p.transform.position.x) + in_kit.x, static_cast<float>(p.transform.position.y) + in_kit.y,
+                                                                    static_cast<float>(p.transform.position.z) + in_kit.z});
+            const DVec3 world_at = made.transform.position + DVec3{turned.x, turned.y, turned.z};
+            const DVec3 from = world_at - beside.transform.position;
+            const Vec3 there = rotate(conjugate(beside.transform.rotation), Vec3{static_cast<float>(from.x), static_cast<float>(from.y), static_cast<float>(from.z)});
+            const double x = static_cast<double>(there.x), y = static_cast<double>(flat ? there.z : there.y);
+            const double du = static_cast<double>(v.uv.u) - u_of(x, y), dv = static_cast<double>(v.uv.v) - v_of(x, y);
+            worst = std::max({worst, std::abs(du - std::round(du)), std::abs(dv - std::round(dv))});
+        }
+    }
+    return worst;
+}
+// Where `e` stands as `beside` counts it.
+Vec3 seen_from(const world::Entity& e, const world::Entity& beside) {
+    const DVec3 from = e.transform.position - beside.transform.position;
+    return rotate(conjugate(beside.transform.rotation), Vec3{static_cast<float>(from.x), static_cast<float>(from.y), static_cast<float>(from.z)});
 }
 
 // A box mesh file from lo to hi (12 triangles).
@@ -958,18 +993,18 @@ GIANT_TEST("wedges: a mapping in the name lays the picture by the metre, one nam
     Fixture f;
     MeshLibrary::Wedge wedge{2.0f, 0.5f, 1.5f, 0.2f};
     wedge.mapped = true;
-    wedge.uv = {0.5f, 0.0f, 2.25f, 0.0f, -0.6667f, -0.25f};
+    wedge.uv = {0.5, 0.0, 2.25, 0.0, -0.6667, -0.25};
     const std::string path = MeshLibrary::wedge_path(wedge);
-    GIANT_CHECK(path == "@wedge/2000x500x1500x200~5000_0_2500_0_-6667_7500"); // (where it starts: within a repeat)
+    GIANT_CHECK(path == "@wedge/2000x500x1500x200~500000_0_250000_0_-666700_750000"); // (where it starts: within a repeat)
     const std::optional<MeshLibrary::Wedge> back = MeshLibrary::wedge_size(path);
     GIANT_CHECK(back && back->mapped && MeshLibrary::wedge_path(*back) == path && MeshLibrary::normalize(path) == path);
-    GIANT_CHECK_NEAR(back->uv[4], -0.6667f, 1e-6f);
+    GIANT_CHECK_NEAR(back->uv[4], -0.6667, 1e-9);
     for (const char* bad : {"@wedge/1x1x1x1~", "@wedge/1x1x1x1~1_2_3_4_5", "@wedge/1x1x1x1~1_2_3_4_5_6_7", "@wedge/1x1x1x1~01_0_0_0_1_0",
-                            "@wedge/1x1x1x1~+1_0_0_0_1_0", "@wedge/1x1x1x1~1_0_10000_0_1_0", "@wedge/1x1x1x1~1_0_-1_0_1_0", "@wedge/1x1x1x1~-0_0_0_0_1_0",
-                            "@wedge/1x1x1x1~1_0_0_0_1_0x", "@wedge/1x1x1x1_1_0_0_0_1_0", "@wedge/1x1x1x1~99999999_0_0_0_1_0", "@wedge/1x1x1x1~1__0_0_1_0"}) {
+                            "@wedge/1x1x1x1~+1_0_0_0_1_0", "@wedge/1x1x1x1~1_0_1000000_0_1_0", "@wedge/1x1x1x1~1_0_-1_0_1_0", "@wedge/1x1x1x1~-0_0_0_0_1_0",
+                            "@wedge/1x1x1x1~1_0_0_0_1_0x", "@wedge/1x1x1x1_1_0_0_0_1_0", "@wedge/1x1x1x1~1000000001_0_0_0_1_0", "@wedge/1x1x1x1~1__0_0_1_0"}) {
         GIANT_CHECK(!MeshLibrary::wedge_size(bad) && f.meshes.load(bad).mesh == nullptr);
     }
-    GIANT_CHECK(MeshLibrary::wedge_size("@wedge/1x1x1x1~-5_0_0_0_10000000_9999").has_value());
+    GIANT_CHECK(MeshLibrary::wedge_size("@wedge/1x1x1x1~-5_0_0_0_1000000000_999999").has_value());
     const std::optional<geometry::ImportResult> made = MeshLibrary::made_import(path);
     GIANT_CHECK(made && made->has_uvs && f.meshes.load(path).mesh != nullptr);
     usize faces = 0;
@@ -988,6 +1023,24 @@ GIANT_TEST("wedges: a mapping in the name lays the picture by the metre, one nam
     GIANT_CHECK(plain.has_value());
     for (const geometry::Vertex& v : plain->mesh.vertices) GIANT_CHECK(v.uv.u >= 0.0f && v.uv.u <= 1.0f && v.uv.v >= 0.0f && v.uv.v <= 1.0f);
     GIANT_CHECK(!MeshLibrary::made_import("Wall.glb").has_value());
+    // A sliver, and a mapping that is no number: still a name that is a wedge.
+    MeshLibrary::Wedge thin{0.5f, 0.0001f, 0.0002f, 0.2f};
+    thin.mapped = true;
+    thin.uv = {std::nan(""), 1e9, 0.0, 0.0, 1.0, -1e-9};
+    GIANT_CHECK(MeshLibrary::wedge_size(MeshLibrary::wedge_path(thin)).has_value());
+    // Every mapping reads back as it was written.
+    u64 seed = 7;
+    for (int i = 0; i < 2000; ++i) {
+        MeshLibrary::Wedge w{1.0f, 0.0f, 1.0f, 0.2f};
+        w.mapped = true;
+        for (double& c : w.uv) {
+            seed = seed * 6364136223846793005ULL + 1442695040888963407ULL;
+            c = (static_cast<double>(seed >> 11) / 9007199254740992.0 - 0.5) * (i % 3 == 0 ? 2000.0 : 4.0);
+        }
+        const std::string name = MeshLibrary::wedge_path(w);
+        const std::optional<MeshLibrary::Wedge> read = MeshLibrary::wedge_size(name);
+        GIANT_CHECK(read && MeshLibrary::wedge_path(*read) == name);
+    }
 }
 
 GIANT_TEST("building sets: a made gable and hip piece carry the wall's and roof's picture at its size, on from the pieces below") {
@@ -1006,7 +1059,13 @@ GIANT_TEST("building sets: a made gable and hip piece carry the wall's and roof'
     const auto roof_v = [](double, double z) { return z / 2.0; };
     const Mapped gable = mapped_by(*f.state.scene.find_kit("s: gable"), false, wall_u, wall_v);
     GIANT_CHECK(gable.wedges >= usize{3} && gable.mapped == gable.wedges && gable.worst < 2e-3);
-    const Mapped hip = mapped_by(*f.state.scene.find_kit("s: roof_hip"), true, roof_u, roof_v);
+    // (A hip's near triangle lies half a turn round from the slabs, its corner on their low edge; the far one a
+    // quarter turn, past their last edge.)
+    const auto near_u = [](double x, double) { return -x / 2.0; };
+    const auto near_v = [](double, double z) { return (4.0 - z) / 2.0; };
+    const auto far_u = [](double, double z) { return (4.0 + z) / 2.0; };
+    const auto far_v = [](double x, double) { return (4.0 - x) / 2.0; };
+    const Mapped hip = mapped_by(*f.state.scene.find_kit("s: roof_hip"), true, near_u, near_v);
     GIANT_CHECK(hip.wedges >= usize{3} && hip.mapped == hip.wedges && hip.worst < 2e-3);
     // Built: a gable stretched to the roof's span and rise is made at that size (not scaled: its picture would
     // stretch), the same picture a metre, still on from its own low corner.
@@ -1022,6 +1081,20 @@ GIANT_TEST("building sets: a made gable and hip piece carry the wall's and roof'
         GIANT_CHECK(e.kit.find(" cut ") != std::string::npos);
         const Mapped cut = mapped_by(*f.state.scene.find_kit(e.kit), false, wall_u, wall_v);
         GIANT_CHECK(cut.wedges >= usize{3} && cut.mapped == cut.wedges && cut.scaled == usize{0} && cut.worst < 3e-3);
+        // Where it stands: the picture of the wall under it, carried on up (the walls in its plane, whose top it
+        // stands on; a wall is 2 pictures wide, so any of them counts the same).
+        usize under = 0;
+        for (const Json& other : house.value["ids"]) {
+            const world::Entity& w = *f.state.scene.find(other.get<world::EntityId>());
+            if (w.name != "wall" || w.kit.find(" cut ") != std::string::npos) continue;
+            const Vec3 there = seen_from(e, w);
+            if (std::abs(there.z) > 0.01f || std::abs(there.y - 3.0f) > 0.01f) continue;
+            if (dot(rotate(e.transform.rotation, Vec3{1, 0, 0}), rotate(w.transform.rotation, Vec3{1, 0, 0})) < 0.99f) continue; // (a wall round the corner)
+            ++under;
+            const double off = off_beside(f.state.scene, e, w, false, [](double x, double) { return x / 2.0; }, [](double, double y) { return (3.0 - y) / 1.5; });
+            GIANT_CHECK(off < 3e-3);
+        }
+        GIANT_CHECK(under == usize{2});
         const std::optional<WorldBox> b = entity_box(f.state.scene, &f.meshes, e, &boxes);
         GIANT_CHECK(b.has_value());
         const double rise = 4.0 * std::tan(pitch * 3.14159265358979323846 / 180.0);
@@ -1037,15 +1110,30 @@ GIANT_TEST("building sets: a made gable and hip piece carry the wall's and roof'
     // A hip roof: its triangles cut to each row are made at their size too.
     const ai::CommandResult hipped = f.run("build_building", {{"set", "s"}, {"points", Json{at(40, 0, 0), at(52, 0, 0), at(52, 0, 8), at(40, 0, 8)}}, {"roof", "hip"}});
     GIANT_CHECK(hipped.ok);
-    usize triangles = 0;
+    usize triangles = 0, far_ends = 0, beside_near = 0, beside_far = 0;
     for (const Json& id : hipped.value["ids"]) {
         const world::Entity& e = *f.state.scene.find(id.get<world::EntityId>());
         if (e.name != "roof_hip" || e.kit.find(" cut ") == std::string::npos) continue;
         ++triangles;
-        const Mapped cut = mapped_by(*f.state.scene.find_kit(e.kit), true, roof_u, roof_v);
+        const bool far_end = e.kit.ends_with(" far");
+        far_ends += far_end ? usize{1} : usize{0};
+        const Mapped cut = far_end ? mapped_by(*f.state.scene.find_kit(e.kit), true, far_u, far_v) : mapped_by(*f.state.scene.find_kit(e.kit), true, near_u, near_v);
         GIANT_CHECK(cut.mapped == cut.wedges && cut.scaled == usize{0} && cut.worst < 3e-3);
+        // (Still a piece of the set, swapped and told as one.)
+        const std::optional<PlacedPiece> piece = building_piece_of(f.state.scene, e);
+        GIANT_CHECK(piece && piece->role == world::BuildingRole::roof_hip && piece->far_end == far_end);
+        // Where it lies: the picture of the whole slabs of its row (those in its slope's plane whose low edge
+        // its corner is on; a slab is 2 pictures wide and deep, so any of the row counts the same).
+        for (const Json& other : hipped.value["ids"]) {
+            const world::Entity& slab = *f.state.scene.find(other.get<world::EntityId>());
+            if (slab.name != "roof" || slab.kit.find(" cut ") != std::string::npos) continue;
+            const Vec3 there = seen_from(e, slab);
+            if (std::abs(there.y) > 0.01f || std::abs(there.z - 4.0f) > 0.01f) continue;
+            (far_end ? beside_far : beside_near) += 1;
+            GIANT_CHECK(off_beside(f.state.scene, e, slab, true, roof_u, roof_v) < 3e-3);
+        }
     }
-    GIANT_CHECK(triangles > usize{0});
+    GIANT_CHECK(triangles > usize{0} && far_ends * 2 == triangles && beside_near > usize{0} && beside_far > usize{0});
     // The same houses again make no kit and no mesh more; undo takes them whole.
     const usize kits = f.state.scene.kits.size();
     GIANT_CHECK(f.run("build_building", {{"set", "s"}, {"points", Json{at(80, 0, 0), at(92, 0, 0), at(92, 0, 8), at(80, 0, 8)}}, {"roof", "gable"}, {"pitch", pitch}}).ok);
@@ -1057,6 +1145,19 @@ GIANT_TEST("building sets: a made gable and hip piece carry the wall's and roof'
     write_box(plain.folder / "Floor.glb", {0, -0.2f, 0}, {4, 0, 4});
     GIANT_CHECK(plain.run("make_building_set", {{"name", "s"}, {"folder", path_to_utf8(plain.folder)}}).ok);
     for (const world::KitPiece& p : plain.state.scene.find_kit("s: gable")->pieces) GIANT_CHECK(p.mesh.find('~') == std::string::npos);
+    // A wall read right from behind too (its far side mirrored): one side's picture, at its size, not the two mixed.
+    Fixture two_sided;
+    write_mapped(two_sided.folder / "Wall.glb", {0, 0, -0.1f}, {4, 3, 0.1f}, false, 2.0f, 1.5f, 1);
+    write_box(two_sided.folder / "Floor.glb", {0, -0.2f, 0}, {4, 0, 4});
+    GIANT_CHECK(two_sided.run("make_building_set", {{"name", "s"}, {"folder", path_to_utf8(two_sided.folder)}}).ok);
+    const Mapped one_side = mapped_by(*two_sided.state.scene.find_kit("s: gable"), false, wall_u, wall_v);
+    GIANT_CHECK(one_side.wedges >= usize{3} && one_side.mapped == one_side.wedges && one_side.worst < 2e-3);
+    // A picture not laid flat on the wall: no size to carry, the gable as a grey box's.
+    Fixture bent;
+    write_mapped(bent.folder / "Wall.glb", {0, 0, -0.1f}, {4, 3, 0.1f}, false, 2.0f, 1.5f, 2);
+    write_box(bent.folder / "Floor.glb", {0, -0.2f, 0}, {4, 0, 4});
+    GIANT_CHECK(bent.run("make_building_set", {{"name", "s"}, {"folder", path_to_utf8(bent.folder)}}).ok);
+    for (const world::KitPiece& p : bent.state.scene.find_kit("s: gable")->pieces) GIANT_CHECK(p.mesh.find('~') == std::string::npos);
 }
 
 GIANT_TEST("building sets stress: 200 roofs of a pictured set keep the picture's size on every cut gable, their meshes bounded") {
@@ -1067,14 +1168,19 @@ GIANT_TEST("building sets stress: 200 roofs of a pictured set keep the picture's
     GIANT_CHECK(f.run("make_building_set", {{"name", "s"}, {"folder", path_to_utf8(f.folder)}}).ok);
     const auto wall_u = [](double x, double) { return x / 1.6; };
     const auto wall_v = [](double, double y) { return -y / 1.2; };
-    const auto roof_u = [](double x, double) { return x / 1.0; };
-    const auto roof_v = [](double, double z) { return z / 2.5; };
+    const auto near_u = [](double x, double) { return -x / 1.0; };
+    const auto near_v = [](double, double z) { return (4.0 - z) / 2.5; };
+    const auto far_u = [](double, double z) { return (4.0 + z) / 1.0; };
+    const auto far_v = [](double x, double) { return (4.0 - x) / 2.5; };
+    const auto build_all = [&] {
     for (int i = 0; i < 200; ++i) {
         const double x = 30.0 * (i % 20), z = 30.0 * (i / 20);
         const double wide = 4.0 * (1 + i % 3), deep = 4.0 * (1 + (i / 3) % 3);
         const Json rect = {at(x, 0, z), at(x + wide + 4.0, 0, z), at(x + wide + 4.0, 0, z + deep), at(x, 0, z + deep)};
         GIANT_CHECK(f.run("build_building", {{"set", "s"}, {"points", rect}, {"roof", i % 2 == 0 ? "gable" : "hip"}, {"pitch", 20.0 + 0.5 * (i % 60)}, {"floors", false}}).ok);
     }
+    };
+    build_all();
     std::unordered_set<std::string> meshes;
     usize cut_kits = 0;
     double worst = 0.0;
@@ -1082,14 +1188,23 @@ GIANT_TEST("building sets stress: 200 roofs of a pictured set keep the picture's
         const bool gable = k.name.starts_with("s: gable cut "), hip = k.name.starts_with("s: roof_hip cut ");
         if (!gable && !hip) continue;
         ++cut_kits;
-        const Mapped cut = hip ? mapped_by(k, true, roof_u, roof_v) : mapped_by(k, false, wall_u, wall_v);
+        const Mapped cut = !hip ? mapped_by(k, false, wall_u, wall_v) : k.name.ends_with(" far") ? mapped_by(k, true, far_u, far_v) : mapped_by(k, true, near_u, near_v);
         GIANT_CHECK(cut.wedges > usize{0} && cut.mapped == cut.wedges && cut.scaled == usize{0});
         worst = std::max(worst, cut.worst);
         for (const world::KitPiece& p : k.pieces) meshes.insert(p.mesh);
     }
     std::printf("    200 roofs: %zu cut gable and hip kits of %zu wedge meshes, the picture off by %.5f of a repeat at most\n", cut_kits, meshes.size(), worst);
     GIANT_CHECK(cut_kits > usize{20} && worst < 4e-3);
-    GIANT_CHECK(meshes.size() < cut_kits * 20);
+    // Bounded by the roofs' kinds, not their number: 3 spans by 60 pitches of each roof at most (a handful of
+    // 12-triangle meshes a kit), and the same 200 roofs again make no kit and no mesh more.
+    GIANT_CHECK(cut_kits <= usize{600} && meshes.size() <= usize{3000});
+    const usize kits_before = f.state.scene.kits.size();
+    build_all();
+    GIANT_CHECK(f.state.scene.kits.size() == kits_before);
+    for (const world::Kit& k : f.state.scene.kits) {
+        if (!k.name.starts_with("s: gable cut ") && !k.name.starts_with("s: roof_hip cut ")) continue;
+        for (const world::KitPiece& p : k.pieces) GIANT_CHECK(meshes.contains(p.mesh));
+    }
 }
 
 GIANT_TEST("building storeys and roofs: walls a storey apart, a floor on each, a gable over a rectangle, flat over others") {
