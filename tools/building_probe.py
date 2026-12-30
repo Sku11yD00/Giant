@@ -174,6 +174,20 @@ def main() -> int:
         probe.look("house_upstairs", [-5.0, 4.7, -13.5], [5.0, 4.5, -19.0])
         probe.look("house_under_roof", [0.0, 4.2, -16.0], [-6.0, 7.0, -16.0])
 
+        # (Its stairs in daylight: the same house of two storeys with no roof, looked into from above.)
+        open_pts = [[100, 0, 40], [112, 0, 40], [112, 0, 48], [100, 0, 48]]
+        open_house = run("build_building", {"set": "grey box", "points": open_pts, "storeys": 2, "roof": "none"})
+        if open_house:
+            flights = [tool("get_entity", {"id": i}) for i in open_house["ids"]]
+            flights = [e for e in flights if e.get("name") == "stairs"]
+            say(f"the open house: {len(flights)} flights of stairs" + (f", left out: {open_house['no_stairs']}" if open_house.get("no_stairs") else ""))
+            if len(flights) != 1:
+                probe.bad("the open house of two storeys should have 1 flight of stairs")
+            for e in flights:
+                x, _, z = e["position"]
+                probe.look("stairs_from_above", [x + 2.0, 13.0, z + 9.0], [x + 2.0, 1.5, z + 1.0])
+                probe.look("stairs_from_the_side", [x - 7.0, 9.0, z - 7.0], [x + 2.0, 2.0, z + 2.0])
+
         # 2. A block of five storeys round an L, and a row of houses of every roof.
         w = 4.0
         ell = [[40, 0, -40], [40 + 6 * w, 0, -40], [40 + 6 * w, 0, -40 + 3 * w], [40 + 3 * w, 0, -40 + 3 * w],
@@ -206,6 +220,11 @@ def main() -> int:
         count = write_kit_folder(folder)
         made = run("make_building_set", {"name": "brick kit", "folder": folder.replace("\\", "/")})
         if made:
+            say(f"made for it: {made.get('made')}; misfits: {made.get('misfits')}")
+            if "gable" not in (made.get("made") or []):
+                probe.bad("the kit's set has no gable made for it")
+            if not any("Panel_Unknown" in m.get("file", "") for m in (made.get("misfits") or [])):
+                probe.bad("the 1 m crate named Panel was not left out of the kit's set")
             say(f"of {count} files: {len(made.get('pieces', []))} pieces, unsorted {made.get('unsorted')}, "
                 f"module {made.get('width')} x {made.get('height')} x {made.get('thickness')} m")
             if abs(made.get("width", 0) - 3.0) > 0.01:
