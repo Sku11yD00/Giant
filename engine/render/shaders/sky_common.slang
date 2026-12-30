@@ -861,7 +861,7 @@ float3 aurora_glow(float h, float strength) {
 // is found (no steps through the sky to show as bands): the ray's stretch is cut in 24, the
 // waves taken at each cut once for all five lines (a curtain's own phase is a constant turn of
 // them), and each cut-to-cut change of side closed in on (the Illinois rule, three steps, and
-// one of Newton's), so a curtain folded back along the view shows each of its faces. Pairs of
+// one of Newton's; the curtain's quick ripples then push the crossing along the ray), so a curtain folded back along the view shows each of its faces. Pairs of
 // crossings closer than a cut are missed: under 1% of the light, looking along the curtains
 // (with eight cuts it was 5 to 7%, and it showed: a fold's edge came out as a row of even
 // scallops, one a cut, a twisted rope). Dear for a pixel, so only the map's texels do it.
@@ -965,31 +965,35 @@ float3 aurora_light(Sky s, float3 dir) {
                 const float3 angle = wave * (e * d) + run + turned;
                 const float way = (k & 1) == 0 ? 1.0 : -1.0;
                 // Over the broad folds the curtain ripples as a drape does in a draught: folds 226,
-                // 75 and 31 km long run along it at 2.5 to 4 km a second, one passing in ten seconds
-                // or so, stronger in some stretches than others (a stretch comes alive, kinks, and
-                // settles) and in a strong display. (With the broad folds alone, the nearest 300 km
-                // long and four minutes in passing, its shape hardly changed while the rays slid
-                // along it: stiff, the owner's word, and in real-time footage a second apart the
-                // line itself kinks and the kinks travel, a bright knot riding each.) Found on the
-                // broad line, the crossing is moved onto the rippled one by two of Newton's steps.
+                // 75 and 31 km long run along it at 2 to 2.5 km a second (the shortest passes in a
+                // quarter of a minute), stronger in some stretches than others (a stretch comes
+                // alive, kinks, and settles) and in a strong display. (With the broad folds alone,
+                // the nearest 300 km long and minutes in passing, its shape hardly changed while the
+                // rays slid along it: stiff, the owner's word, and in real-time footage a second
+                // apart the line itself kinks and the kinks travel.)
+                // The crossing is found on the broad line and then moved along the ray by what the
+                // ripple shifts the line there, to the first order: ripple over `fall`, how fast the
+                // ray leaves the line, eased to nothing where the ray runs along it (there a step
+                // of Newton's onto the rippled line threw the crossing 12 km either way from one
+                // texel or frame to the next: torn edges, a review's find). So it is where the
+                // broad one is, pushed about smoothly in place and time, and never jumps.
+                const float fall_broad = n - e * dot(size * wave, cos(angle));
+                const float found = saturate(1.0 - abs(n * d - (at + dot(size, sin(angle)))) / 3.0);
+                {
+                    const float better = d - (n * d - (at + dot(size, sin(angle)))) / (abs(fall_broad) > 1.0e-3 ? fall_broad : 1.0e-3);
+                    d = better > min(d0, d1) && better < max(d0, d1) ? better : d;
+                }
                 const float alive = aurora_noise_round((e * d + 3000.0) / 90.0 + float(k) * 13.0 + way * s.time * aurora_drift(1.0, 64.0) + 256.0, 103u, 64u);
                 const float lively = (0.4 + 0.6 * strength) * (0.2 + 0.9 * alive);
                 const float3 ripple_wave = float3(1.0 / 36.0, 1.0 / 11.9, 1.0 / 4.9);
                 const float3 ripple_size = float3(16.0, 4.0, 1.5) * lively;
-                const float3 ripple_run = way * turn * float3(90.0, -120.0, 462.0) + phase * float3(2.3, 4.3, 7.1);
-                const float found = saturate(1.0 - abs(n * d - (at + dot(size, sin(angle)))) / 3.0);
-                float line_at = 0.0;
-                float slope = 0.0;
-                [unroll] for (int closer = 0; closer < 3; ++closer) {
-                    const float3 broad = wave * (e * d) + run + turned;
-                    const float3 ripple = ripple_wave * (e * d) + ripple_run;
-                    line_at = at + dot(size, sin(broad)) + dot(ripple_size, sin(ripple));
-                    slope = dot(size * wave, cos(broad)) + dot(ripple_size * ripple_wave, cos(ripple));
-                    if (closer < 2) {
-                        const float fall = n - e * slope;
-                        d = max(d - clamp((n * d - line_at) / (abs(fall) > 0.05 ? fall : (fall < 0.0 ? -0.05 : 0.05)), -12.0, 12.0), 0.0);
-                    }
-                }
+                const float3 ripple = ripple_wave * (e * d) + way * turn * float3(40.0, -120.0, 231.0) + phase * float3(2.3, 4.3, 7.1);
+                const float rippled = dot(ripple_size, sin(ripple));
+                const float line_at = at + dot(size, sin(wave * (e * d) + run + turned)) + rippled;
+                // (Half the ripples' slope in how far the ray runs inside the curtain: a kink seen
+                // edge on brightens, as a fold does, without every ripple flaring.)
+                const float slope = dot(size * wave, cos(wave * (e * d) + run + turned)) + 0.5 * dot(ripple_size * ripple_wave, cos(ripple));
+                d = max(d + rippled * fall_broad / (fall_broad * fall_broad + 0.0225), 0.0);
                 const float x = e * d;
                 // Its rays: fine upright streaks, some taller, their feet ragged. They stream along
                 // the curtain one way (the next curtain's the other way), 1.2 to 2.5 km a second,
