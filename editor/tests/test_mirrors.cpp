@@ -409,6 +409,16 @@ GIANT_TEST("mirrors: the windows of a modular wall and a file's pane of glass mi
     }
     GIANT_CHECK(turned == 4);
 
+    // A kit whose pane is too small as made: none, and its two faces once a placement is large enough.
+    GIANT_CHECK(f.run("create_kit", {{"name", "hatch"}, {"pieces", {Json{{"shape", "cube"}, {"scale", {0.3, 0.3, 0.01}}, {"glass", true}, {"roughness", 0.02}}}}}).ok);
+    const usize small = f.frame.reflectors.size();
+    const world::EntityId hatch = f.create({{"kit", "hatch"}, {"position", {40.0, 1.0, 0.0}}});
+    f.frame_step();
+    GIANT_CHECK(f.frame.reflectors.size() == small);
+    GIANT_CHECK(f.run("set_entity", {{"id", hatch}, {"scale", {2.0, 2.0, 2.0}}}).ok);
+    f.frame_step();
+    GIANT_CHECK(f.frame.reflectors.size() == small + 2);
+
     // A file's flat pane given a glass look: its box's two faces.
     const fs::path dir = fs::temp_directory_path() / ("giant_autoglass_" + std::to_string(std::random_device{}()));
     fs::create_directories(dir);

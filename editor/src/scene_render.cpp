@@ -790,6 +790,20 @@ void emit_glass(world::Shape shape, const std::string& mesh_path, const world::M
         if (used != nullptr && glass_look(*used)) emit_glass_plate(part.box_min, part.box_max, t, cell);
     }
 }
+// Whether a drawn thing has a glass look at all, whatever its size (a kit's piece: what a placement's
+// scale makes of it is asked where it is placed).
+bool glass_any(world::Shape shape, const std::string& mesh_path, const world::Material& m, const MeshLibrary& meshes) {
+    if (shape == world::Shape::cube) return glass_look(m);
+    if (shape != world::Shape::mesh) return false;
+    const MeshLibrary::Mesh* file = meshes.find_normalized(mesh_path);
+    if (file == nullptr || file->skinned != nullptr) return false;
+    if (glass_look(m)) return true;
+    for (usize p = 1; p < file->parts.size(); ++p) {
+        const MeshLibrary::Part& part = file->parts[p];
+        if (!part.hidden && part.material && glass_look(*part.material)) return true;
+    }
+    return false;
+}
 // Whether an entity's glass mirrors by itself (not one that carries a mirror, or was told not to).
 bool glass_mirrors(const world::Entity& e) { return e.mirror.glass && !e.mirror.on; }
 
@@ -1442,9 +1456,8 @@ const KitMade& kit_made(const world::Kit& kit, std::unordered_map<const world::K
         out.carries_night_lamp = false;
         m.instances = static_cast<u32>(scratch.instances.size()) - m.first_instance;
         m.decals = static_cast<u32>(scratch.decals.size()) - m.first_decal;
-        emit_glass(p.shape, p.mesh, p.material, nullptr, p.transform, meshes, scratch);
+        k.glass = k.glass || glass_any(p.shape, p.mesh, p.material, meshes);
     }
-    k.glass = !scratch.reflectors.empty();
     // What its cut faces show is asked for now, whole as it stands, to be there when it breaks.
     if (whole_kit && kit.breakable && out.textures != nullptr) {
         std::vector<std::string_view> asked;
@@ -1673,10 +1686,10 @@ bool rebuild(const world::Scene& scene, const render::Renderer& renderer, const 
         const usize decals = cell.decals.size();
         const usize lights = cell.lights.size();
         const usize reflectors = cell.reflectors.size();
-        const auto slot = [&] {
+        const auto slot = [&](bool glass = false) {
             cell.slots.push_back({id, first, static_cast<u32>(cell.instances.size()) - first, static_cast<u32>(decals),
                                   static_cast<u32>(cell.decals.size() - decals), static_cast<u32>(lights),
-                                  static_cast<u32>(cell.lights.size() - lights), cell.reflectors.size() > reflectors});
+                                  static_cast<u32>(cell.lights.size() - lights), cell.reflectors.size() > reflectors, glass});
         };
         if (e->shape != world::Shape::kit) {
             render::MeshId own = render::k_no_mesh;
@@ -1748,14 +1761,17 @@ bool rebuild(const world::Scene& scene, const render::Renderer& renderer, const 
                     cell.decals.push_back(decal);
                 }
                 emit_lamp(p.lamp, t, cell, lamp_shadow_id(p.lamp, id, i + 1), p.shape);
-                if (made.glass && glass_mirrors(*e)) emit_glass(p.shape, p.mesh, p.material, nullptr, t, meshes, cell);
+                if (made.glass && e->mirror.glass && !(e->mirror.on && kit->breakable)) emit_glass(p.shape, p.mesh, p.material, nullptr, t, meshes, cell);
             }
             slot();
             return;
         }
+        // (Broken, from here on: its glass has no reflectors while its pieces move in place each frame, with
+        // no cell gathered again; the slot remembers it has glass, for when it stands mended.)
         usize next = 0;
         const bool whole_kit = world::has_whole(*kit);
-        const bool broken = loose != nullptr && !loose->empty();
+        const bool broken = true;
+        bool glassy = false;
         for (u32 i = 0; i < kit->pieces.size(); ++i) {
             const world::KitPiece& p = kit->pieces[i];
             while (loose != nullptr && next < loose->size() && (*loose)[next].piece < i) ++next;
@@ -1769,10 +1785,9 @@ bool rebuild(const world::Scene& scene, const render::Renderer& renderer, const 
                  fell ? render::Blotches::own : blotches);
             out.carries_night_lamp = false;
             emit_lamp(p.lamp, t, cell, lamp_shadow_id(p.lamp, id, i + 1), p.shape);
-            // (None once it breaks: its pieces then move in place each frame, with no cell gathered again.)
-            if (!broken && glass_mirrors(*e)) emit_glass(p.shape, p.mesh, p.material, nullptr, t, meshes, cell);
+            glassy = glassy || (e->mirror.glass && !(e->mirror.on && kit->breakable) && glass_any(p.shape, p.mesh, p.material, meshes));
         }
-        slot();
+        slot(glassy);
     };
     for (usize n = 0; n < entities; ++n) draw(cell.ids[n]);
     cell.propped = false;
@@ -1995,7 +2010,7 @@ bool rebuild_moved(const world::Scene& scene, const MeshLibrary& meshes, SceneFr
             const bool whole_kit = world::has_whole(*kit);
             const bool broken = loose != nullptr && !loose->empty();
             // (A mirror moves with it, goes as it breaks and is there again mended; one that lies broken shows none.)
-            if (slot->mirrors || (e->mirror.on && kit->breakable && !broken)) return false;
+            if (slot->mirrors || (slot->glass && !broken) || (e->mirror.on && kit->breakable && !broken)) return false;
             std::vector<u8>& drawn = out.piece_drawn;
             drawn.assign(kit->pieces.size(), 1);
             if (whole_kit || broken) {
