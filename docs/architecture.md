@@ -8972,7 +8972,11 @@ while a visible sea swells, with or without foliage (and to
 `k_grime_ground_reach`, 128 m, for shading's dirt splashed up from the
 ground, `ResolveExtras::grime_ground`, and for the terrain's layers
 creeping up the foot of what stands on it, `gpu::TerrainSeam` and
-`seam_share` in terrain.slang; the crush only with foliage). The sea's vertex
+`seam_share` in terrain.slang, laid as dirt lies at a real wall's foot
+by `seam_cover`: a crumbled crust of soil, specks of earth splashed
+higher and a film under them, lit as the wall they are on, each grain
+size given as its mean once a pixel is as large (`seam_reach` is the
+part without noise, for terrain.slang's "any here"); the crush only with foliage). The sea's vertex
 shader reads the ground under each corner (`shoaling` in water.slang):
 the swell's height fades to nothing over the last `k_shoal_depth` (2.5 m,
 times the sea's `waves`) of water and on dry ground, rising a little

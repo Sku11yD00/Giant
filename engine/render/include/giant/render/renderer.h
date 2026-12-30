@@ -519,8 +519,9 @@ struct Material {
     bool through_tinted = false;
     Vec3 through_color{1.0f, 1.0f, 1.0f}; // linear
     TextureId through_texture = k_no_texture;
-    // The ground's own look (its layers') creeps this many metres (0 to 0.5) up what stands on it, with a
-    // ragged edge, where grime_ground would show: no hard line where a mesh meets the ground.
+    // The ground reaches this many metres (0 to 0.5) up what stands on it, where grime_ground would show: its own
+    // look as soil against its foot, specks of earth and a film above (ground_heights.slang's seam_cover): no hard
+    // line where a mesh meets the ground.
     float grime_seam = 0.0f;
     // Glass's own wear (0 to 1 each; world::Grime::smudges, prints, dust, spots), with glass alone:
     // greasy smears, fingerprints, a dry dust film heaviest on faces turned up, dried water spots;

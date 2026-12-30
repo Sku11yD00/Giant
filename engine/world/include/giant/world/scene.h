@@ -550,12 +550,14 @@ struct Grime {
     // How far up it reaches: metres (0.05 to 10). Automatic by surface: brick and concrete 0.8, wood
     // and standard 0.6, metal 0.4.
     std::optional<float> ground_height;
-    // The ground's own look (its layers: grass, sand, snow) creeps up the foot of what stands on it, metres
-    // (0 to 0.5) with a ragged edge, so nothing meets the terrain in a hard line. Where `ground` shows,
+    // The ground reaches up the foot of what stands on it, metres (0 to 0.5: where its specks end, not its
+    // soil), so nothing meets the terrain in a hard line. Where `ground` shows,
     // and on a rock's shoulders; not on flat tops, on a small thing at most a tenth of its size, on what
     // stands on a road none. Inside walls whose floor lies flush with the terrain take it too: 0 on those.
-    // From the terrain's own heights: relief under 0.1 m or so. Automatic by surface: dirt 0.15, brick and concrete
-    // 0.1, wood and standard 0.08, metal 0.05, foliage and flesh 0.
+    // From the terrain's own heights: relief under 0.1 m or so. Automatic by surface: dirt 0.25, brick, concrete,
+    // stone and plaster 0.22, wood and standard 0.18, metal 0.12, foliage and flesh 0. Not a band: the terrain's own
+    // look as soil against it (a crust centimetres high), specks of earth splashed higher and a film under them, none
+    // from this height up (seam_cover).
     std::optional<float> seam;
     // Glass's own wear (0 to 1 each; only on glass, Material::glass: the values above leave it clean),
     // laid in its own space so it rides with it, each copy of one thing its own:
