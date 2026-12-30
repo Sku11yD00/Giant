@@ -1163,11 +1163,14 @@ static const float k_high_cloud_along = 256000.0;  // metres the frame repeats a
 static const float k_high_cloud_across = 256000.0; // and across them (at 64 km the same cloud stood twice in one view)
 
 // How dense the ice is at `at` (repeats of the baked map, sky.slang cs_high_cloud_map), a pixel `spans`
-// texels of it wide: the map keeps the same clouds with all their fibres (r), their broad ones (g) and
-// none (b), of one mean, in place of smaller copies of itself. (Kept as square roots: 8 bits.)
+// texels of it wide: the map keeps the same clouds with all their fibres (r), without the finest (g),
+// with the broad ones only (a) and with none (b), of one mean, in place of smaller copies of itself:
+// each is left before a pixel is half a cycle of its finest fibres wide (3.1, 5.1 and 10.7 texels a
+// cycle), so none shimmers as the wind carries it. (Kept as square roots: 8 bits.)
 float high_cloud_ice(Texture2D<float4> ice, float2 at, float spans) {
-    const float3 kept = ice.SampleLevel(get_sampler(k_sampler_linear_wrap), at, 0.0).rgb;
-    const float root = lerp(lerp(kept.r, kept.g, smoothstep(1.3, 3.5, spans)), kept.b, smoothstep(3.8, 12.8, spans));
+    const float4 kept = ice.SampleLevel(get_sampler(k_sampler_linear_wrap), at, 0.0);
+    const float fibred = lerp(lerp(kept.r, kept.g, smoothstep(0.8, 1.5, spans)), kept.a, smoothstep(1.6, 2.5, spans));
+    const float root = lerp(fibred, kept.b, smoothstep(3.8, 12.8, spans));
     return root * root;
 }
 
@@ -1201,8 +1204,8 @@ float4 high_clouds(Sky s, float3 dir, float mu) {
     const float2 bends = sin((2.0 * k_pi_sky) * (float2(3.0, 7.0) * uv.x + float2(4.0, -9.0) * uv.y + float2(0.1, 0.4)));
     const float2 bent = float2(uv.x, uv.y + dot(bends, float2(0.003, 0.0015)));
     // Fields tens of kilometres wide. More of it: they widen, then thicken, and the thin veils between
-    // the heads, which go first, come back. Of the sky an eighth plainly at 0.15, a quarter at 0.3, under
-    // half at 0.5, nearly all at 1: modelled. (The first little of it comes in
+    // the heads, which go first, come back. Of the sky a tenth plainly at 0.15, under a quarter at 0.3, over
+    // a third at 0.5, most at 1: modelled (a little less than before the fibres were redrawn finer). (The first little of it comes in
     // from nothing.)
     const float broad = map.SampleLevel(wrap, uv * float2(3.0, 5.0) + float2(0.77, 0.45), 0.0).a * 0.55 +
                         map.SampleLevel(wrap, uv * float2(4.0, 3.0) + float2(0.2, 0.9), 0.0).r * 0.45;
