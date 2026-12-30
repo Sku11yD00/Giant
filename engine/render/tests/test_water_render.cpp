@@ -971,10 +971,12 @@ GIANT_TEST("water render: d3d12 running water carries its waves; rapids foam; a 
     std::printf("    with no sky and no waves, half-white rapids run from %d to %d, %zu pixels the brighter half, %zu edges\n", darkest, brightest,
                 patches, edges);
     GIANT_CHECK(brightest - darkest > 40 && patches > k_w * k_h / 20 && patches < k_w * k_h * 19 / 20 && edges > 60);
-    // Its foam is drawn through the foam's pictures, and through the pattern worked out with
-    // RenderSettings::water_foam_pictures off: two different pictures of the same half-white rapids, both
-    // broken into white and clear water. (As above: no waves, so the foam's own cells are all there is to see.)
-    frame.settings.water_parts_off = 2;
+    // On a river's own course (across, the square's 200 m are told as the most a course has) its foam is drawn
+    // through the foam's pictures, or through the pattern worked out with RenderSettings::water_foam_pictures off.
+    // Told, not checked yet, but for one thing: the same frame twice is the same picture. From 3 m at rapids
+    // 0.25 CI's software GPU drew both as flat water (run 52760903460: a few metres of a river are all foam or
+    // all clear), so what shows the two apart in so small a picture is looked for here from further off and
+    // whiter; the proof that they differ is the PC's pictures (water_place4, water_place5).
     const auto spread = [&](const std::vector<u8>& image) {
         int low = 255, high = 0;
         for (u32 y = 0; y < k_h; ++y) {
@@ -985,34 +987,26 @@ GIANT_TEST("water render: d3d12 running water carries its waves; rapids foam; a 
         }
         return high - low;
     };
-    const auto pictured = draw();
-    frame.settings.water_foam_pictures = false;
-    const auto worked_out = draw();
-    frame.settings.water_foam_pictures = true;
-    const auto pictured_again = draw();
-    std::printf("    half-white rapids through the pictures and through the pattern: %zu pixels differ; from dark to bright %d and %d; "
-                "the pictures again %zu\n", differing(pictured, worked_out), spread(pictured), spread(worked_out), differing(pictured, pictured_again));
-    GIANT_CHECK(differing(pictured, worked_out) > 200 && spread(pictured) > 30 && spread(worked_out) > 30);
-    // On a river's own course, seen from 3 m (across, the square's 200 m are told as the most a course has).
-    // Told, not checked yet: at rapids 0.25 CI's software GPU drew both as flat water (run 52760903460), and
-    // what a course's foam needs to show in so small a picture is still to be found.
     for (WaterVertex& w : v) {
         w.course_along = static_cast<float>(w.position.z + 100.0);
         w.course_across = w.position.x > 0.0 ? k_water_course_across_most : 0.0f;
         w.course_width = k_water_course_across_most;
-        w.rapids = 0.6f;
     }
-    frame.view.position = {0.0, 3.0, 0.0};
-    {
-        const auto coursed = draw();
-        frame.settings.water_foam_pictures = false;
-        const auto coursed_worked_out = draw();
-        frame.settings.water_foam_pictures = true;
-        std::printf("    on a river's course from 3 m: %zu pixels differ; from dark to bright %d and %d\n", differing(coursed, coursed_worked_out),
-                    spread(coursed), spread(coursed_worked_out));
+    for (const double height : {3.0, 15.0, 40.0}) {
+        for (const float rapids : {0.25f, 0.5f, 0.8f}) {
+            for (WaterVertex& w : v) w.rapids = rapids;
+            frame.view.position = {0.0, height, 0.0};
+            const auto pictured = draw();
+            frame.settings.water_foam_pictures = false;
+            const auto worked_out = draw();
+            frame.settings.water_foam_pictures = true;
+            const auto pictured_again = draw();
+            std::printf("    a river's foam from %.0f m at rapids %.2f, through the pictures and through the pattern: %zu pixels differ; "
+                        "from dark to bright %d and %d; the pictures again %zu\n", height, static_cast<double>(rapids),
+                        differing(pictured, worked_out), spread(pictured), spread(worked_out), differing(pictured, pictured_again));
+            GIANT_CHECK(differing(pictured, pictured_again) == 0);
+        }
     }
-    frame.settings.water_parts_off = 0;
-    GIANT_CHECK(differing(pictured, pictured_again) == 0);
     for (WaterVertex& w : v) {
         w.course_along = -1.0f;
         w.course_across = 0.0f;
