@@ -1419,6 +1419,7 @@ struct KitMade {
     std::vector<Piece> pieces;
     std::vector<render::Instance> instances;
     std::vector<render::Decal> decals;
+    bool glass = false; // some piece of it is a pane of glass that mirrors (emit_glass): looked for per placement only then
 };
 
 const KitMade& kit_made(const world::Kit& kit, std::unordered_map<const world::Kit*, KitMade>& made,
@@ -1441,7 +1442,9 @@ const KitMade& kit_made(const world::Kit& kit, std::unordered_map<const world::K
         out.carries_night_lamp = false;
         m.instances = static_cast<u32>(scratch.instances.size()) - m.first_instance;
         m.decals = static_cast<u32>(scratch.decals.size()) - m.first_decal;
+        emit_glass(p.shape, p.mesh, p.material, nullptr, p.transform, meshes, scratch);
     }
+    k.glass = !scratch.reflectors.empty();
     // What its cut faces show is asked for now, whole as it stands, to be there when it breaks.
     if (whole_kit && kit.breakable && out.textures != nullptr) {
         std::vector<std::string_view> asked;
@@ -1745,7 +1748,7 @@ bool rebuild(const world::Scene& scene, const render::Renderer& renderer, const 
                     cell.decals.push_back(decal);
                 }
                 emit_lamp(p.lamp, t, cell, lamp_shadow_id(p.lamp, id, i + 1), p.shape);
-                if (glass_mirrors(*e)) emit_glass(p.shape, p.mesh, p.material, nullptr, t, meshes, cell);
+                if (made.glass && glass_mirrors(*e)) emit_glass(p.shape, p.mesh, p.material, nullptr, t, meshes, cell);
             }
             slot();
             return;
@@ -1766,8 +1769,8 @@ bool rebuild(const world::Scene& scene, const render::Renderer& renderer, const 
                  fell ? render::Blotches::own : blotches);
             out.carries_night_lamp = false;
             emit_lamp(p.lamp, t, cell, lamp_shadow_id(p.lamp, id, i + 1), p.shape);
-            // (Standing pieces alone: a fallen shard's pane turns every frame.)
-            if (!fell && glass_mirrors(*e)) emit_glass(p.shape, p.mesh, p.material, nullptr, t, meshes, cell);
+            // (None once it breaks: its pieces then move in place each frame, with no cell gathered again.)
+            if (!broken && glass_mirrors(*e)) emit_glass(p.shape, p.mesh, p.material, nullptr, t, meshes, cell);
         }
         slot();
     };
