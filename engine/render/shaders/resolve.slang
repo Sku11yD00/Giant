@@ -3803,7 +3803,8 @@ float4 ps_glass(float4 position : SV_Position) : SV_Target {
     // screen does not show: the cone's stays there.
     float3 own_light = own.radiance.rgb;
     if ((extras.reflect_on & 34u) == 34u && own.gloss.x != 0u) {
-        const float sharp = saturate((k_glass_sharp_rough - rough) / k_glass_sharp_fade);
+        // (The roughness the reflection was shaded with: the film's, which hazes it more than it blurs the view.)
+        const float sharp = saturate((k_glass_sharp_rough - float(own.gloss.y >> 26) / 63.0) / k_glass_sharp_fade);
         if (sharp > 0.0) {
             const float3 gloss_weight = float3(float(own.gloss.x & 1023u), float((own.gloss.x >> 10) & 1023u), float((own.gloss.x >> 20) & 1023u)) / 1023.0;
             const float pixel_size = distance * 2.0 / max(f.p11 * f.height, 1e-6);
