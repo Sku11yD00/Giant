@@ -4028,8 +4028,7 @@ void EditorPanels::draw_engine(const FrameInfo& frame) {
         }
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
             ImGui::SetTooltip("A cup, a bottle or a vase shows its far wall through\n"
-                              "its near one. Off: its nearest glass alone.\n"
-                              "Low graphics turn it off.");
+                              "its near one. Off (the default for now): its nearest glass alone.");
         }
         bool mirrors = r.planar_reflections;
         if (ImGui::Checkbox("Mirrors", &mirrors)) {

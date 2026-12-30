@@ -7056,11 +7056,16 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     usize own_reflectors = 0; // the frame's own (its glass joined), before the seas'
     if (!settings.planar_reflections && m_mirror_targets[0].width != 0) drop_mirror_targets(0);
     if (!water_mirrors && m_mirror_targets[1].width != 0) drop_mirror_targets(1); // (made again with the setting)
+    // (A window gives back a few hundredths of the light: its image at half a mirror's size each way.)
+    const bool glass_mirrors = settings.planar_reflections && settings.glass_reflections && settings.glass;
+    if (!glass_mirrors && m_mirror_targets[2].width != 0) drop_mirror_targets(2);
     if (settings.planar_reflections && gpu && lit_view) {
         // (Both sets of targets before anything else is asked: neither waits for its first reflector.)
         const bool mirrors = ensure_mirror_targets(0, settings.planar_reflection_scale);
         const bool waters = water_mirrors &&
                             ensure_mirror_targets(1, std::isfinite(settings.planar_water_scale) ? settings.planar_water_scale : 0.5f);
+        const bool glasses = glass_mirrors && mirrors &&
+                             ensure_mirror_targets(2, 0.5f * (std::isfinite(settings.planar_reflection_scale) ? settings.planar_reflection_scale : 1.0f));
         const bool lists = (!m_valid.empty() || m_foliage_grown > 0) &&
                            ensure_cull_buffers(m_mirror_cull, static_cast<u32>(m_valid.size()) + m_assembly_room + m_foliage_grown);
         if (lists && (mirrors || waters)) {
@@ -7074,7 +7079,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
             // Glass panes' own (Reflector::glass): none with the setting off; the panes of one
             // face (a shop front's, a tower's side) as one reflector, so all of them show the image.
             join_glass(m_reflectors, frame.view,
-                       mirrors && settings.glass_reflections && settings.glass ? metres(settings.planar_reflection_distance) : 0.0f);
+                       glasses ? metres(settings.planar_reflection_distance) : 0.0f);
             own_reflectors = m_reflectors.size();
             for (const Reflector& r : m_reflectors) {
                 m_reflector_cover.push_back(r.water ? seen[1] : 4.0f);
@@ -7107,7 +7112,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     m_mirror_kept = m_mirror->on;
     if (m_mirror->on) {
         m_mirror_last = m_reflectors[m_mirror->reflector].center;
-        m_mirror_set = m_mirror->water ? 1u : 0u;
+        m_mirror_set = m_mirror->water ? 1u : m_reflectors[m_mirror->reflector].glass ? 2u : 0u;
         m_mirror_sea = m_mirror->reflector >= own_reflectors;
     }
     // Lamps' lit boxes (every frame, lamps or not): what changed since grows them (casters

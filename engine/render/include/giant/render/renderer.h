@@ -1434,8 +1434,9 @@ struct RenderSettings {
     // A small glass thing's far wall shows through its near one (a cup, a bottle, a vase: under 0.6 m
     // in radius): glass is drawn a second time, the farthest surface in each pixel kept, and where
     // that is another face of the same thing its tint and its mirror's share dim what shows through,
-    // bent once more. Off: the nearest glass alone, a cup a single film.
-    bool glass_back_walls = true;
+    // bent once more. Off (the default until the outline it leaves in a glass is gone): the nearest
+    // glass alone, a cup a single film.
+    bool glass_back_walls = false;
     // Ambient occlusion (lit views): creases, corners and contact darken
     // the ambient light and reflections, from this frame's depth (GTAO at
     // half resolution, a spatial denoise, no history), out to
@@ -3125,6 +3126,7 @@ private:
     void drop_mirror_targets() {
         drop_mirror_targets(0);
         drop_mirror_targets(1);
+        drop_mirror_targets(2);
     }
     bool raster_mirror(rhi::CommandList& cmd, const FrameData& data, const FrameInput& frame,
                        const gpu::FrameConstants& base);
@@ -3630,7 +3632,7 @@ private:
     rhi::BufferHandle m_water_seen;       // two u32: water pixels the water pass drew (one in 64), seas' and the rest's
     rhi::BufferHandle m_water_seen_readback[3];
     u64 m_water_seen_frame[3] = {~u64{0}, ~u64{0}, ~u64{0}};
-    MirrorTargets m_mirror_targets[2]; // a mirror's, and water's (smaller: planar_water_scale)
+    MirrorTargets m_mirror_targets[3]; // a mirror's, water's (smaller: planar_water_scale), and glass panes' (half a mirror's)
     u32 m_mirror_set = 0;              // which of them this frame's view draws into
     std::unique_ptr<gpu::SkyParams> m_sky_params; // this frame's (the mirror's view takes a copy)
     rhi::TransientMemory m_mirror_frame;      // its frame constants, this frame's

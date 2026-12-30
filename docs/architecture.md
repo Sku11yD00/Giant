@@ -16093,8 +16093,7 @@ reflections are as sharp moving as standing still.
   Fresnel weight. Rays from the screen were tried first and dropped: where
   a ray missed, the voxel cone's blocky copy stayed beside the sharp one.
   Kit pieces and file meshes of glass get no reflector yet.
-- Glass's far walls (`glass_back_walls`, on by default, off at Low
-  graphics): after glass is drawn into its own visibility buffer (the
+- Glass's far walls (`glass_back_walls`, off by default for now): after glass is drawn into its own visibility buffer (the
   nearest in each pixel), it is drawn once more with
   `rhi::DepthMode::test_write_far` into a second one over a depth
   cleared to 1, small things alone (`gpu::k_kinds_small`: no facade is
