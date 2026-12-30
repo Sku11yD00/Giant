@@ -2629,7 +2629,7 @@ void ScenePhysics::mend(world::EntityId id, Tracked& t, std::vector<BodyId>& gon
 // down; held nowhere, all of it does. Sets the pieces' footing, for loosen (which lets go what none
 // holds) and for the weighing, and gives the pieces past a single side's strip. Asked at each
 // loosening, not when what held it goes: a pane whose frame is taken away comes down at its next blow.
-std::vector<u32> ScenePhysics::hold_pane(Tracked& t, const world::Kit& kit) {
+std::optional<std::vector<u32>> ScenePhysics::hold_pane(Tracked& t, const world::Kit& kit) {
     constexpr float k_thin = 0.1f;        // m: thicker is a block of glass, standing as blocks do
     constexpr float k_rim = 0.02f;        // m: a shard this near the pane's edge is of its rim
     constexpr double k_frame = 0.04;      // m: how far past the rim what holds it may be
@@ -2641,17 +2641,17 @@ std::vector<u32> ScenePhysics::hold_pane(Tracked& t, const world::Kit& kit) {
     for (usize i = 0; i < b.pieces.size(); ++i) {
         const Broken::Piece& p = b.pieces[i];
         if (!p.collides) continue;
-        if (stuff_of(kit.pieces[i].material) != world::Surface::glass) return let_go;
+        if (stuff_of(kit.pieces[i].material) != world::Surface::glass) return std::nullopt;
         lo = any ? Vec3{std::min(lo.x, p.lo.x), std::min(lo.y, p.lo.y), std::min(lo.z, p.lo.z)} : p.lo;
         hi = any ? Vec3{std::max(hi.x, p.hi.x), std::max(hi.y, p.hi.y), std::max(hi.z, p.hi.z)} : p.hi;
         any = true;
     }
-    if (!any) return let_go;
+    if (!any) return std::nullopt;
     const Vec3 size = hi - lo;
     const usize thin = size.x <= size.y && size.x <= size.z ? 0 : size.y <= size.z ? 1 : 2;
     const std::array<usize, 2> along{(thin + 1) % 3, (thin + 2) % 3};
     const auto of = [](const Vec3& v, usize axis) { return axis == 0 ? v.x : axis == 1 ? v.y : v.z; };
-    if (of(size, thin) > k_thin || of(size, thin) * 4.0f > std::min(of(size, along[0]), of(size, along[1]))) return let_go;
+    if (of(size, thin) > k_thin || of(size, thin) * 4.0f > std::min(of(size, along[0]), of(size, along[1]))) return std::nullopt;
     PhysicsWorld::RayFilter not_own;
     not_own.fixed_only = true;
     not_own.accept = [mine = t.body, lies = b.lies](BodyId body, u64) { return body != mine && body != lies; };
@@ -2830,10 +2830,14 @@ usize ScenePhysics::loosen(world::EntityId id, Tracked& t, const std::vector<std
     }
     for (const u32 i : newly) b.pieces[i].loose = true;
     // (Also as bonds give with no blow, and for what a kept game left broken: any of it out.)
+    bool pane = false; // (what a pane lets go falls shard by shard, not as a slab of glass in one piece)
     if (!is_joined(id) && (!newly.empty() || std::any_of(b.pieces.begin(), b.pieces.end(), [](const Broken::Piece& p) { return p.loose; }))) {
-        for (const u32 i : hold_pane(t, *kit)) {
-            b.pieces[i].loose = true;
-            newly.push_back(i);
+        if (const std::optional<std::vector<u32>> let_go = hold_pane(t, *kit)) {
+            pane = true;
+            for (const u32 i : *let_go) {
+                b.pieces[i].loose = true;
+                newly.push_back(i);
+            }
         }
     }
     // What still stands on the ground through touching pieces; the rest falls.
@@ -2884,7 +2888,7 @@ usize ScenePhysics::loosen(world::EntityId id, Tracked& t, const std::vector<std
         std::vector<u32> fell;
         const Vec3 down = rotate(conjugate(t.look.transform.rotation), Vec3{0.0f, -1.0f, 0.0f});
         for (const u32 i : newly) {
-            if (named[i] == 0) fell.push_back(i);
+            if (named[i] == 0 && !pane) fell.push_back(i);
         }
         std::sort(fell.begin(), fell.end());
         // (A steel post knocked over, not away, bends over with what it carries, if that is little: one

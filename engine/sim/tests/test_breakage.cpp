@@ -1680,6 +1680,7 @@ GIANT_TEST("breakage: a broken pane keeps glass only where its edge or its face 
     // A pane of 8 x 8 shards of 25 cm, 1 cm thick, its foot at `foot`; `frame`: fixed boxes about it.
     struct Held {
         usize down = 0, low = 0, high = 0; // loose in all, of the lowest row, of the top row
+        u32 slabs = 0;                     // bodies of several shards still in one piece
     };
     const auto broke = [](double foot, const std::vector<std::pair<DVec3, Vec3>>& frame, u32 struck, world::Surface of = world::Surface::glass, float thick = 0.01f,
                          bool weighed = false, float yaw = 0.0f, int anchor = -1) {
@@ -1724,6 +1725,7 @@ GIANT_TEST("breakage: a broken pane keeps glass only where its edge or its face 
         follow.strike(blow);
         run(physics, follow, scene, weighed ? 180 : 2);
         Held h;
+        h.slabs = follow.stats().chunks;
         const auto it = follow.piece_poses().find(id);
         if (it == follow.piece_poses().end()) return h;
         for (const PiecePose& p : it->second) {
@@ -1737,11 +1739,13 @@ GIANT_TEST("breakage: a broken pane keeps glass only where its edge or its face 
     // Standing on the floor with nothing else: struck at the top, all goes but the jagged row at the floor.
     const Held on_floor = broke(0.0, {}, top);
     GIANT_CHECK(on_floor.down == 56 && on_floor.low == 0 && on_floor.high == 8);
+    // What it lets go falls shard by shard: no slab of glass comes down in one piece.
+    GIANT_CHECK(on_floor.slabs == 0);
     // In the air, held by nothing (a pane left where its wall was taken away): all of it.
     GIANT_CHECK(broke(5.0, {}, middle).down == 64);
     // Hung from a beam above only: the row at the beam stays.
     const Held hung = broke(3.0, {{{0.0, 5.1, 0.0}, {2.4f, 0.2f, 0.2f}}}, middle);
-    GIANT_CHECK(hung.down == 56 && hung.high == 0 && hung.low == 8);
+    GIANT_CHECK(hung.down == 56 && hung.high == 0 && hung.low == 8 && hung.slabs == 0);
     // In an opening, held all round: the hole of the blow and no more; what is left bridges it.
     const std::vector<std::pair<DVec3, Vec3>> opening{{{0.0, 2.9, 0.0}, {2.4f, 0.2f, 0.2f}}, {{0.0, 5.1, 0.0}, {2.4f, 0.2f, 0.2f}},
                                                       {{-1.1, 4.0, 0.0}, {0.2f, 2.0f, 0.2f}}, {{1.1, 4.0, 0.0}, {0.2f, 2.0f, 0.2f}}};

@@ -4801,7 +4801,8 @@ before a blow, so a town at rest costs what it did.
   of its face (a mirror on a wall; a kerb beside one shard holds nothing).
   Held along one side only, the shards whose middle is within 30 cm of that
   side (a quarter of the pane, if that is less) stay as jagged glass and the
-  rest comes down; held nowhere, all of it comes down. The weighing goes by
+  rest comes down; held nowhere, all of it comes down. What a pane lets go
+  falls shard by shard, never as a slab of glass in one piece. The weighing goes by
   the same footing. Limits: it is asked when the pane loosens, not when
   what held it goes (a pane whose wall is taken away comes down at its next
   blow); a game loaded with a broken pane keeps the old footing until then;
