@@ -748,13 +748,14 @@ an offline cooker can use it without a device.
   from the sun, new on day 1, twelve times a 365-day year so its phase
   carries over the year's end) and the sky's own
   (equatorial) frame; `clock_lighting` puts Lighting's light where the
-  sun is, or, once the sun is 6 degrees under the horizon, where the moon
+  sun is, or, once the sun is 10 degrees under the horizon, where the moon
   is (k_moon_light of the sun's intensity, by the share of its disc lit,
-  fading in to 12 degrees under so the handover shows no jump: the sun's
+  fading in to 16 degrees under so the handover shows no jump: the sun's
   light fades out from the horizon to 2 under, `world::sun_share`), so
   shadows follow whichever leads. The sky's sun above the air
-  (`Sky::sun_top`) lasts longer, `world::twilight_share`: all of it to 4
-  degrees under and none from 6, so the dusk's sky is lit (the sky's
+  (`Sky::sun_top`) lasts longer, `world::twilight_share`: raised as the sun sinks
+  (as real dusk's glow is, against a model that darkens too soon), eased
+  out from 6 degrees under to none at 10, so the dusk's sky is lit (the sky's
   model darkens it as the earth's shadow climbs) where it used to be
   drawn black from 2 degrees under.
   `ambient_scale` (the day sky's light from the sun's and moon's heights
@@ -762,7 +763,7 @@ an offline cooker can use it without a device.
   and `scene_lighting`'s `daylight`), and the sky ambient pass takes the
   flat night colours while the moon leads. Under the horizon the sun's
   share of it falls by an even ratio a degree, down to as much as the
-  stars' at `k_dusk_ends` (3 degrees under, where the sky ambient pass
+  stars' at `k_dusk_ends` (9 degrees under; from 7 the sky ambient pass
   starts to go over to the flat colours: by then they are the night's
   own, and about what the sky's model has fallen to, so the hand-over
   neither jumps nor brightens); the moon's share starts a degree before
@@ -771,7 +772,7 @@ an offline cooker can use it without a device.
   and `k_night_glow` in sky_common.slang; a third under clouds), so the
   land under the horizon, lit by it, is the darker of the two and the
   stars still stand out. The renderer's `Sky` gets
-  `stars` (their brightness, out from 4 to 12 degrees under), `celestial`
+  `stars` (their brightness, out from 6 to 13 degrees under), `celestial`
   (world to the sky's frame) and `moon` / `moon_sun`: `sky_background`
   draws a fixed hashed star field in the sky's frame (about 7000 above the
   horizon, each kept in one grid cell and a pixel or so wide by
@@ -3081,7 +3082,7 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
       takes out;
     - the lower half is the ground (albedo 0.2), lit by the sun through
       the clouds' mean shade and by that sky above;
-    - in the dusk (the sun 3 to 6 degrees under the horizon) it goes
+    - in the dusk (the sun 7 to 10 degrees under the horizon) it goes
       over to the flat `sky_light`/`ground_light` (the night's; no moon
       or stars yet).
 
@@ -3490,13 +3491,17 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   crosses over a line between the curtains' foot and top is found, not
   stepped through (no bands): the stretch is cut in 24, the waves taken once
   at the cuts for all five lines, and each change of side closed in on with
-  three Illinois steps and one of Newton's, so a curtain folded back along the view shows each of
+  three Illinois steps and one of Newton's; over those broad waves the line
+  ripples (three shorter waves, 31 to 226 km, running at 2 to 2.5 km a second,
+  livelier in some stretches than others, so its shape changes from second to
+  second as a real one's does: the crossing is pushed along the ray by the
+  ripple there, eased out where the ray runs along the line), so a curtain folded back along the view shows each of
   its faces (a first version took one crossing a curtain and lost the folds'
   bright edges looking along them; a second took eight cuts, and the pairs
   of folds missed between them drew every edge as a row of even scallops, a
   twisted rope). The light is taken by the ray's height
   there: green from the foot, a violet hem in a strong display, red far
-  above, brighter where the ray runs along the curtain, in fine rays with
+  above, brighter where the ray runs along the curtain, in fine rays (in stretches of it, smooth between) with
   ragged feet, fading out just over the horizon. Flat mirrors show it as they
   show the stars, and water as it does the sky (`aurora_seen` along the mirror
   direction, hidden by the clouds' cover). It lights the land green by the
@@ -3798,6 +3803,18 @@ moved, turned off or given other numbers, and the ground follows.
   gives how much of the ground is such soil (with its roughness, `terrain_rough_soil`)
   and `weather_surface` makes it darker and slicker by the wetness there. All of it follows the weather's own wetness, snow and ice,
   a weather zone's too; `road.puddles` and `road.snow_tracks` override it.
+  A road's roughness image is brought to a dry road's on the way (`road_dry_rough` in
+  resolve.slang, `RecipeStep::road_dry_roughness`, `gpu::MaterialRoad::dry`): some texture
+  sets ship the roughness of a wet or polished surface (a mean of 0.3 on tarmac), and a dry
+  road drawn with it shines like one after rain. The image's plain mean is measured when it
+  is cooked (`texture::mean_roughness`, on its finest level: the coarser ones are rougher by
+  the normal map's bumps and say nothing of the mean; `TextureLibrary::Entry::roughness_mean`),
+  the editor turns it into one shift for the road's material (`world::road_dry_shift`,
+  `render::Material::road_dry_shift`) and every pixel is shifted by it, so the image's
+  detail stays; automatic only for an image whose mean is under a half (to 0.8), 0 leaves any
+  image as it is, a number names the mean. It is done before `weather_surface`, so rain,
+  puddles and ice shine as on any road, and a slab a stomp throws off the road takes it too.
+  The pictures road wear lays (`wear_pictures`) keep their own roughness.
   A road's side frays into the ground (`road.soft_edge`, 0 to 1): the
   mesh's edge vertices, and its wall's, carry a mark in their u, a whole
   4096 texture repeats out for each of up to 7 levels (`k_road_soft_shift`;
@@ -5667,9 +5684,22 @@ parts):
   blur the lid's edge: a highlight-only shell is a follow-up.) What is no
   part is not built, posed or counted;
 - skin's gloss: see "Skin at giant sizes";
-- teeth (`RLTeethGum`): non-metal, dimmed by the JSON's "Teeth
-  Brightness" as its shader dims them, as rough as its "Front Roughness";
-  the tongue (`RLTongue`): flesh, a skin look with less scatter;
+- teeth (`RLTeethGum`): non-metal, as rough as its "Front Roughness"; the
+  tongue (`RLTongue`): flesh, a skin look with less scatter. What their
+  shaders do to the colour is a `maps.shade` (world::ColourShade) worked
+  into the colour texture as it is cooked: teeth and gums apart by "Gums
+  Mask" (each its brightness, and a saturation of 1 less its
+  "Desaturation"), times "Back AO" to "Front AO" along "Gradient AO" (red
+  for the lower teeth, green for the upper, blue for the tongue). Teeth
+  with no colour map are dimmed by "Teeth Brightness" alone, as before;
+- the head: its colour times "Mouth Cavity Mask and AO"'s green, blue and
+  alpha raised to "Inner Mouth Ao", "Nostril Ao" and "Lips Gap Ao"; its
+  "BaseColor Blend2" an overlay by its strength (both in `maps.shade`);
+  its "NormalMap Blend" `maps.normal_second`, added to the normal texture.
+  A face's wrinkle maps take the same shade and second normal map (they
+  lie over the skin's own). A part an entity already has a look of its
+  own for (set before these were read) keeps that look: put it back to
+  the file's, or place the character again, for the new shading;
 - hair (`RLHair`), and lashes, brows and a hairstyle's scalp and base
   layers by their names or the JSON's "Node Type" (Hair, Eyelash, Brow,
   Beard): hair on cards, cut out by the opacity image at a low cutoff
@@ -5725,8 +5755,9 @@ vertex's moves only, so the cost is by what moves a vertex, not by the
 count). Not read yet: each
 map's "Strength", the materials' "Diffuse Color", the sclera's own image
 and brightness, the masks that vary roughness and scatter over the face,
-the cavity and specular masks, the teeth and tongue's gradient occlusion
-and masks, hair's vertex colour tint and specular maps. The expression wrinkle maps are
+the teeth's back roughness, the skin's "MicroNormalMask", "SSS Map" and
+"Blend Mask", the eye's sclera and iris normal maps, "EyeBlendMap2" and
+"Inner Iris Mask", hair's vertex colour tint and specular maps. The expression wrinkle maps are
 "Expression wrinkles" below.
 Two meshes of one character that share a material's name draw alike (the
 JSON is read by material name).
@@ -14511,6 +14542,29 @@ gables, whose hull would fill their hole. Variants of a role are picked by weigh
 hash of the place, so placing again picks the same. Undo keeps only the
 ids; what it takes away is what redo puts back.
 
+**What a folder lacks is made, what does not fit is left out.**
+`make_building_set` gives a set whose files have no gable or no `roof_hip`
+the grey box's made ones as kits of its own ("<set>: gable", "<set>:
+roof_hip": wedges at its module, in the look of its first wall or roof
+file, its pictures too, a whole one a wedge; breakable as the set), so a
+mesh set's gable ends are true triangles, not rows of cut wall, and it can
+have a hip roof (`fill` false leaves them out; returned as `made`, with
+`not_made` and why). A made kit that buildings stand with, or that has cut
+kits, is never changed under them: made anew (the set made again, or
+`set_building_set` changing its module or breakable) it is numbered on
+beside it ("<set>: gable 2"). A made gable's top is kept inside the roof
+files' own thickness (the thinnest's), not the walls'. The module is
+measured from the whole walls alone where there are any. A file whose name
+made it a wall, a window, a door or a half wall but whose box is not the
+module's as given or measured (three or more wall files measured; over 15%
+off the module's width or a storey's height) is left out and listed as
+`misfits`, for pieces are placed at their own size: a crate named Panel
+would stand in a wall as a hole with a box in it. A wall half as wide is a
+`half_wall` instead, a half wall a module wide a `wall`; a set is never
+left with no wall this way (then the names are trusted); `roles` by hand
+always wins. The Building panel's note and the log name the files left
+out.
+
 *Drawing walls and rooms.* `build_walls` fills a line of points with a
 set's walls end to end from each side's first point (`plan_walls`): a
 leftover about half the module is a half_wall, any other a wall cut to it
@@ -14672,7 +14726,8 @@ Look, Light, Physics, Effect and Hair (for what can wear it), each a
 raised, rounded group with its icon and title in bold, folding when the
 title is clicked. A "Find a setting" box over them keeps only the cards
 whose title or settings hold every word typed, any case
-(`setting_matches`, tested), shown open; Esc empties it. A setting that
+(`setting_matches`, tested), shown open; Esc empties it, and
+`find_setting` sets it from a script. A setting that
 differs from its default (rotation, scale, colour, roughness, metallic,
 emissive, glass, visible, body) has a dot in its card's margin: a click
 puts the default back, one undo step through `set_entity`. Any panel can
@@ -14710,8 +14765,14 @@ stand (`repaint`), nearest first, a few thousand instances a frame.
 
 ## A character's cards (skin, eyes, hair cards, shapes, jiggle)
 
-`editor/src/ui/character_cards.*` adds four Details cards: Skin, Eyes and
-hair cards, Face and body shapes, Jiggle and growth. The look settings are
+`editor/src/ui/character_cards.*` adds five Details cards: Skin, Eyes and
+hair cards, Mouth and face shading, Face and body shapes, Jiggle and growth.
+(Mouth and face shading sets a part's `maps.shade`, world::ColourShade: what
+Character Creator's teeth, tongue and head shaders do to the colour map,
+worked into the colour texture when it is cooked, TextureLibrary::pack_shade,
+so drawing it costs nothing; each value cooks that one texture again. A
+head's "NormalMap Blend" is `maps.normal_second`, added to the normal
+texture the same way, TextureLibrary::add_normals.) The look settings are
 tables (name, the look's json field, limits, which are the command's own
 schema's in double: 0.02f widened is under 0.02 and refused), drawn as
 automatic settings whose automatic value is the file's look. One control
@@ -14990,7 +15051,9 @@ with it; links are not followed and build trees are left out; a drop stops at
 copied. When a copy finishes (`take_imports`, once a frame) the list is
 looked at again and the first file picked.
 
-File > Import from Unreal project (`import_unreal`, `UnrealImport`) brings
+File > Import from Unreal project (`import_unreal`, `UnrealImport`;
+`show_unreal_import` opens the window, which starts on the project
+opened last in Unreal) brings
 assets out of an Unreal project on this computer: `tools/unreal/giant_export.py`,
 which the package holds in `unreal/`, runs the project's own Unreal without a
 window and writes .glb, .assembly and .png files into `assets/unreal/<project>`.

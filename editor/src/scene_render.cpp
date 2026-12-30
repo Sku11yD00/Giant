@@ -46,9 +46,9 @@ constexpr usize k_grime_words = 10;
 // Its glow and light-through maps' refs, 1 if it has a through_color, and that colour.
 constexpr usize k_glow_word = k_grime_word + k_grime_words;
 constexpr usize k_glow_words = 6;
-// Then a road's section (RoadLook's tiling, puddles and tracks; 0 for what is none), to the key's end.
+// Then a road's section (RoadLook's tiling, puddles, tracks and dry roughness; 0 for what is none), to the key's end.
 constexpr usize k_road_word = k_glow_word + k_glow_words;
-constexpr usize k_road_words = 3;
+constexpr usize k_road_words = 4;
 static_assert(k_road_word + k_road_words == std::size(SceneFrame::MaterialKey{}.bits), "the material key's words");
 // A hair card look's key words: MaterialKey bits 42 to 51, then from k_hair_key_more on
 // (SceneFrame::k_hair_key_more_words of them: Character Creator's numbers and maps).
@@ -97,8 +97,12 @@ bool has_uvs(world::Shape shape, const MeshLibrary::Mesh* mesh) {
 }
 
 // `alpha_cutoff`: the material's own (the row's may be 0 while unused).
+// `road_dry`: SceneFrame::MaterialKind's.
 void set_textures(render::Material& r, const TextureLibrary::MaterialRefs& refs, const TextureLibrary& textures,
-                  float alpha_cutoff) {
+                  float alpha_cutoff, float road_dry) {
+    // (A road's roughness image, shifted on a dry road by its own mean: known once the image is read.)
+    const TextureLibrary::Entry* rough = road_dry != SceneFrame::k_not_a_road ? textures.entry(refs[2]) : nullptr;
+    r.road_dry_shift = rough != nullptr ? world::road_dry_shift(road_dry, rough->roughness_mean) : 0.0f;
     r.base_color_texture = textures.id(refs[0]);
     r.normal_texture = textures.id(refs[1]);
     r.roughness_metal_texture = textures.id(refs[2]);
@@ -122,10 +126,18 @@ void set_textures(render::Material& r, const TextureLibrary::MaterialRefs& refs,
 constexpr u32 k_no_face = ~0u;
 
 // The slot of an entity's face (k_no_face when they are all taken), its maps asked for.
-u32 face_slot(SceneFrame& out, world::EntityId entity, const std::shared_ptr<const FaceWrinkles>& wrinkles, const world::SkinLook& skin) {
+u32 face_slot(SceneFrame& out, world::EntityId entity, const std::shared_ptr<const FaceWrinkles>& wrinkles, const world::SkinLook& skin,
+              const world::MaterialMaps& maps) {
     u32 free_slot = k_no_face;
+    const world::ColourShade shade = maps.base_color.empty() ? world::ColourShade{} : maps.shade.drawn();
+    const TextureLibrary::Key over = TextureLibrary::normal_key(maps); // (its second normal map, if one is drawn)
+    const float over_strength = over.second.empty() ? 0.0f : over.strength;
     for (usize i = 0; i < out.faces.size(); ++i) {
-        if (out.faces[i].entity == entity && out.faces[i].wrinkles == wrinkles && out.faces[i].areas == skin.shine.areas) return static_cast<u32>(i);
+        const SceneFrame::Face& f = out.faces[i];
+        if (f.entity == entity && f.wrinkles == wrinkles && f.areas == skin.shine.areas && f.shade == shade && f.normal_second == over.second &&
+            f.normal_second_strength == over_strength) {
+            return static_cast<u32>(i);
+        }
         // (The entity's mesh or its skin's areas changed: its slot goes on to the new one's, as nothing drawn
         // names the old any more.)
         if (out.faces[i].entity == entity) {
@@ -144,18 +156,25 @@ u32 face_slot(SceneFrame& out, world::EntityId entity, const std::shared_ptr<con
     face.entity = entity;
     face.wrinkles = wrinkles;
     face.areas = skin.shine.areas;
+    face.shade = shade;
+    face.normal_second = over.second;
+    face.normal_second_strength = over_strength;
     face.maps.fill(TextureLibrary::k_no_ref);
     if (out.textures != nullptr) {
         for (u32 set = 0; set < render::k_wrinkle_sets; ++set) {
-            face.maps[set] = out.textures->request(
-                TextureLibrary::Key(wrinkles->normal[set], TextureLibrary::Slot::normal, wrinkles->normal_green_down));
+            TextureLibrary::Key normal(wrinkles->normal[set], TextureLibrary::Slot::normal, wrinkles->normal_green_down);
+            // (The skin's second normal map under the creases too, where both are of one green.)
+            if (!normal.path.empty() && !over.second.empty() && wrinkles->normal_green_down == over.green_down) {
+                normal.second = over.second;
+                normal.strength = over.strength;
+            }
+            face.maps[set] = out.textures->request(normal);
             TextureLibrary::Key rough(wrinkles->roughness[set], TextureLibrary::Slot::roughness_metal);
             rough.grey = 1;
             rough.shine.areas = skin.shine.areas; // (as glossy by area as the skin it lies over)
             rough.normal = wrinkles->normal[set]; // (rougher far off by its own creases, as a material's is by its normal map)
             face.maps[3 + set] = out.textures->request(rough);
-            face.maps[6 + set] = out.textures->request(
-                TextureLibrary::Key(wrinkles->base_color[set], TextureLibrary::Slot::base_color));
+            face.maps[6 + set] = out.textures->request(TextureLibrary::colour_key(wrinkles->base_color[set], shade));
         }
     }
     return free_slot;
@@ -228,7 +247,7 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
     std::memcpy(&key.bits[k_glow_word + 4], &through_color.y, 4);
     std::memcpy(&key.bits[k_glow_word + 5], &through_color.z, 4);
     if (road != nullptr) {
-        const float section[k_road_words] = {road->tiling, road->puddles, road->tracks};
+        const float section[k_road_words] = {road->tiling, road->puddles, road->tracks, road->dry_roughness};
         std::memcpy(&key.bits[k_road_word], section, sizeof(section));
     }
     u32 detail = TextureLibrary::k_no_ref;
@@ -354,6 +373,7 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
             r.road_repeat = road->tiling;
             r.road_puddles = road->puddles;
             r.road_tracks = road->tracks;
+            // (road_dry_shift: set_textures, from road->dry_roughness.)
         }
         // Skin: a look alike (values and detail map) is shared, so a crowd
         // of one look in many colours takes one.
@@ -509,11 +529,12 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
                 out.hair_card_maps.push_back(hair_maps);
             }
         }
-        if (out.textures != nullptr) set_textures(r, refs, *out.textures, w.alpha_cutoff);
+        const float road_dry = road != nullptr ? road->dry_roughness : SceneFrame::k_not_a_road;
+        if (out.textures != nullptr) set_textures(r, refs, *out.textures, w.alpha_cutoff, road_dry);
         if (night_glow) out.night_glows.push_back({static_cast<u32>(out.materials.size()), r.emissive});
         out.materials.push_back(r);
         out.material_textures.push_back(refs);
-        out.material_kind.push_back({w.two_sided, w.alpha_cutoff, w.casts_shadow, r.skin_look, r.eye_look, r.hair_card_look, r.glass});
+        out.material_kind.push_back({w.two_sided, w.alpha_cutoff, w.casts_shadow, r.skin_look, r.eye_look, r.hair_card_look, r.glass, road_dry});
         out.users.push_back(0);
     }
     ++out.users[it->second];
@@ -799,7 +820,7 @@ void emit(world::Shape shape, const std::string& mesh_path, const world::Transfo
             // (Its slot taken only for a look that will name it: skin, on a mesh with uvs.)
             const auto face_of = [&](const world::Material& used) {
                 return wrinkles != nullptr && part.name == wrinkles->part && file->has_uvs && used.skin.has_value()
-                           ? face_slot(out, entity, file->skinned->wrinkles, *used.skin)
+                           ? face_slot(out, entity, file->skinned->wrinkles, *used.skin, used.maps)
                            : k_no_face;
             };
             // An animated character's skin can glow (a growth pulse): its skin looks are its own.
@@ -1249,7 +1270,11 @@ void emit_ground(const world::Scene& scene, const TerrainMeshes* terrain, const 
             look.base_color = s->chunk_color;
             look.roughness = s->roughness;
             look.maps = s->maps; // (a slab of a textured road wears its images)
-            const u32 material = material_index(look, out, true);
+            // (And is as dull as the road it came off: its roughness image's shift, no road's section.)
+            RoadLook off_road;
+            off_road.tiling = 0.0f;
+            off_road.dry_roughness = s->dry_roughness;
+            const u32 material = material_index(look, out, true, false, nullptr, nullptr, k_no_face, false, k_no_face, &off_road);
             for (const RoadChunk& c : s->chunks) {
                 render::Instance i;
                 i.position = c.position;
@@ -2902,7 +2927,8 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
     if (out.textures != nullptr && out.textures->version() != out.textures_version) {
         out.textures_version = out.textures->version();
         for (usize i = 0; i < out.materials.size(); ++i) {
-            set_textures(out.materials[i], out.material_textures[i], *out.textures, out.material_kind[i].alpha_cutoff);
+            set_textures(out.materials[i], out.material_textures[i], *out.textures, out.material_kind[i].alpha_cutoff,
+                         out.material_kind[i].road_dry);
         }
         for (usize i = 0; i < out.skin_looks.size(); ++i) {
             out.skin_looks[i].detail_normal = out.textures->id(out.skin_detail[i]);

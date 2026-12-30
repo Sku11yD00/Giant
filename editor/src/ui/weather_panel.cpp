@@ -80,6 +80,7 @@ void WeatherPanel::draw_groups(const world::Weather& w) {
             run("set_weather", {{"dust_color", {std::clamp(rgb[0], 0.0f, 1.0f), std::clamp(rgb[1], 0.0f, 1.0f), std::clamp(rgb[2], 0.0f, 1.0f)}}},
                 edit_group());
         }
+        if (w.dust > 0.0f) item_note("The colour of the dust in the air and of what it leaves on the ground: sand, red earth, grey ash.");
         slider("Ground level", "ground_level", w.ground_level, -10000.0f, 10000.0f, "The land's own height: clouds, storms, fog and dust are measured from it.", "%.0f m");
     }
     if (ImGui::CollapsingHeader("Rain and snow", ImGuiTreeNodeFlags_DefaultOpen)) {
@@ -87,6 +88,10 @@ void WeatherPanel::draw_groups(const world::Weather& w) {
         slider("Temperature", "temperature", w.temperature, -50.0f, 50.0f, "Rain above 2, sleet about 0, snow below. Water freezes in the cold too, the sea later than ponds.", "%.0f C");
         if (bool deep = w.extreme_cold > 0.5f; ImGui::Checkbox("Extreme cold", &deep)) set("extreme_cold", deep ? 1.0f : 0.0f);
         item_note("Arctic cold: the sea smokes and freezes.");
+        if (bool cover = m_state.render_settings.weather_cover; ImGui::Checkbox("Roofs keep the weather out", &cover)) {
+            run("set_render_settings", {{"weather_cover", cover}});
+        }
+        item_note("Rain, snow, puddles and the haze of fog stay out of closed rooms. Off: they come in everywhere.");
     }
     if (ImGui::CollapsingHeader("Storms###storms_group")) {
         slider("Storms", "storms", w.storms, 0.0f, 1.0f, "Thunderstorms that drift by, each with its own rain and lightning.");

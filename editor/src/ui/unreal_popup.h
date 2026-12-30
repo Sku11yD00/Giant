@@ -36,6 +36,7 @@ private:
     bool m_open = false;
     bool m_escape_taken = false; // last frame a box was typed in or the list of projects was open
     bool m_list_open = false;
+    bool m_first_picked = false; // the project opened last in Unreal was put in the empty box (once)
     std::array<char, 1024> m_project{};
     std::array<char, 128> m_filter{};
     std::set<std::string> m_picked; // folders ticked, by content path

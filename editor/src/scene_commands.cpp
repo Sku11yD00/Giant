@@ -4309,6 +4309,12 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                                {"status", TextureLibrary::to_string(e.status)}};
                      if (e.key.green_down) j["normal_green_down"] = true;
                      if (!e.key.normal.empty()) j["normal"] = e.key.normal;
+                     // (Cooked with a shade worked in, or a second normal map: not the plain one of that file.)
+                     if (!e.key.shade.empty()) j["shaded"] = true;
+                     if (e.key.slot == TextureLibrary::Slot::normal && !e.key.second.empty()) {
+                         j["normal_second"] = e.key.second;
+                         j["normal_second_strength"] = e.key.strength;
+                     }
                      // (A ground layer's: occlusion beside the roughness, or alone.)
                      if (!e.key.occlusion.empty()) j["occlusion"] = e.key.occlusion;
                      if (e.key.slot == TextureLibrary::Slot::roughness_metal && e.key.grey == 3) j["occlusion"] = e.key.path;

@@ -1445,6 +1445,7 @@ void EditorPanels::draw_toolbar() {
         }
         item_help("Layout", "Which panels show and where, made for a kind of work. Window > Layout puts panels back.");
         draw_save_as();
+        if (std::exchange(m_state.show_unreal_import, false)) m_unreal.open();
         m_unreal.draw();
     }
     ImGui::End();
@@ -2393,6 +2394,8 @@ void EditorPanels::draw_outliner() {
 
 void EditorPanels::draw_properties() {
     const world::Entity* e = m_state.scene.find(m_state.selected);
+    // (find_setting: taken here, so a placed thing's cards and the next thing picked are found in as well)
+    if (m_state.find_setting) m_details_cards.set_filter(*std::exchange(m_state.find_setting, std::nullopt));
     if (e == nullptr && m_viewport.placed().draw_details(m_details_cards)) return; // (a zone, a sound, a place...)
     if (e == nullptr) {
         ImGui::PushTextWrapPos(0.0f);
@@ -4077,13 +4080,6 @@ void EditorPanels::draw_engine(const FrameInfo& frame) {
         }
         if (ImGui::IsItemHovered()) {
             ImGui::SetTooltip("Glass materials are seen through. Off: drawn solid.");
-        }
-        bool cover = r.weather_cover;
-        if (ImGui::Checkbox("Roofs keep the weather out", &cover)) {
-            run("set_render_settings", {{"weather_cover", cover}});
-        }
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Rain, snow, puddles and the haze of fog stay out of closed rooms.\nOff: they come in everywhere.");
         }
         bool characters = r.character_occlusion;
         if (ImGui::Checkbox("Characters shade the light round them", &characters)) {

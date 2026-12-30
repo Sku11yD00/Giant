@@ -153,20 +153,30 @@ GIANT_TEST("weather: the renderer's sky and light follow it, and stay flat witho
     GIANT_CHECK(snow_in_view(std::numeric_limits<float>::quiet_NaN(), 0.0f, true) == 0.0f);
     GIANT_CHECK(snow_in_view(1.0f, std::numeric_limits<float>::quiet_NaN(), true) == 0.0f);
     // Dusk: the sun 3 degrees under the horizon lights the ground no more, the air overhead still
-    // (the sky is not black between sunset and the night's light); 6 under, neither.
+    // (the sky is not black between sunset and the night's light), and more than all of it,
+    // as the dusk's glow is drawn against a night far lighter than a real one (weather.h); it
+    // lasts as a real dusk's does, to 10 under, and is none from there.
     w = *world::weather_preset("fair");
     l.sun_elevation_degrees = -3.0f;
     GIANT_CHECK(weather_lighting(l, w).sun_light.x == 0.0f);
     // (Above the air: the scene's colour is the sun's on the ground, the air's share put back.)
     const float top = world::sun_above_air(l).x * l.sun_intensity;
     GIANT_CHECK(top > l.sun_color.x * l.sun_intensity);
-    GIANT_CHECK(weather_sky(l, w, {}).sun_top.x == top);
-    l.sun_elevation_degrees = -5.0f;
+    const float at3 = weather_sky(l, w, {}).sun_top.x;
+    GIANT_CHECK(at3 > top * 2.5f && at3 < top * 3.2f);
+    l.sun_elevation_degrees = -6.0f; // (the old end of it: a real dusk is still light enough to see by)
+    GIANT_CHECK(weather_sky(l, w, {}).sun_top.x > at3);
+    l.sun_elevation_degrees = -9.5f;
     const float dusk = weather_sky(l, w, {}).sun_top.x;
-    GIANT_CHECK(dusk > 0.0f && dusk < top);
-    l.sun_elevation_degrees = -6.0f;
+    GIANT_CHECK(dusk > 0.0f);
+    l.sun_elevation_degrees = -10.0f;
     GIANT_CHECK(weather_sky(l, w, {}).sun_top.x == 0.0f);
-    GIANT_CHECK(world::twilight_share(10.0f) == 1.0f && world::twilight_share(-90.0f) == 0.0f);
+    GIANT_CHECK(world::twilight_share(10.0f) == 1.0f && world::twilight_share(0.0f) == 1.0f && world::twilight_share(-90.0f) == 0.0f);
+    // Never a jump on the way down.
+    for (float e = 0.0f; e > -12.0f; e -= 0.05f) {
+        GIANT_CHECK(std::fabs(world::twilight_share(e) - world::twilight_share(e - 0.05f)) < 0.35f);
+    }
+    GIANT_CHECK(world::twilight_share(std::numeric_limits<float>::quiet_NaN()) == 0.0f);
 }
 
 GIANT_TEST("weather state: a change of cloud size keeps the clouds over the camera where they are") {
