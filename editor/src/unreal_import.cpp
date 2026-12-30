@@ -326,6 +326,7 @@ std::string UnrealImport::start(const std::string& project, const std::vector<st
     }
     m_stop.store(false);
     m_written.store(0);
+    m_counts.store(0);
     m_running.store(true);
     m_jobs->submit(m_group, [this, project, paths, root, folder, engine] {
         UnrealReport report;
@@ -372,13 +373,13 @@ UnrealReport UnrealImport::work(const std::string& project, const std::vector<st
 
     // What lies there already, so only what this export writes is counted: not the mark above, nor files of an import
     // a moment ago. (By name and time, not by the clock: a file system's times are coarse and a file written again counts.)
-    std::unordered_map<std::string, fs::file_time_type> before;
+    std::unordered_map<fs::path::string_type, fs::file_time_type> before; // (names as the file system gives them)
     {
         std::error_code ec;
         for (fs::directory_iterator it(out, ec), end; !ec && it != end; it.increment(ec)) {
             std::error_code none;
             const fs::file_time_type time = it->last_write_time(none);
-            if (!none) before.emplace(path_to_utf8(it->path().filename()), time);
+            if (!none) before.emplace(it->path().filename().native(), time);
         }
     }
     platform::Process process;
@@ -405,10 +406,11 @@ UnrealReport UnrealImport::work(const std::string& project, const std::vector<st
                     std::error_code none;
                     const fs::file_time_type time = it->last_write_time(none);
                     if (none || it->path().filename() == k_export_record) continue;
-                    const auto was = before.find(path_to_utf8(it->path().filename()));
+                    const auto was = before.find(it->path().filename().native());
                     if (was == before.end() || was->second != time) ++n;
                 }
                 m_written.store(n);
+                m_counts.fetch_add(1);
                 count_at = clock::now() + std::chrono::seconds(2);
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
