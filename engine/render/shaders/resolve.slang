@@ -4000,7 +4000,7 @@ float4 ps_glass(float4 position : SV_Position) : SV_Target {
     // (raster.slang's k_kinds_small), so a window behind a cup does not stand in for its far wall;
     // another cup behind it does, and there the near wall is all there is.
     float3 back_tint = float3(1.0, 1.0, 1.0);
-    float2 back_lean = float2(0.0, 0.0);
+    bool back_found = false;
     if (push.far_vis != k_no_texture && s.radius < k_held) {
         const uint2 last_vis = read_texture_uint2(push.far_vis).Load(int3(pixel, 0));
         // (Another small glass thing behind it: its instance read first, the surface only for its own.)
@@ -4014,10 +4014,7 @@ float4 ps_glass(float4 position : SV_Position) : SV_Target {
                 // (Bare glass's share: a coating is on one face, and the near one has taken it.)
                 const float back_mirror = 0.04 + 0.96 * pow(1.0 - saturate(-dot(back_n, v)), 5.0);
                 back_tint = load4(materials, back_at).rgb * (1.0 - back_mirror);
-                // (Turned to the viewer it leans against the near wall on a hollow thing, right of a cup's
-                // middle the near one to the right and this one to the left: the two bends undo each
-                // other, as a thin-walled cup's do. A solid ball, which is a lens, loses its bend with it.)
-                back_lean = float2(dot(f.view_rows[0].xyz, back_n), dot(f.view_rows[1].xyz, back_n));
+                back_found = true;
             }
         }
     }
@@ -4028,7 +4025,10 @@ float4 ps_glass(float4 position : SV_Position) : SV_Target {
     // all of it, and adds none of its own: seen from above the last glass is a cup's base, flat to the
     // table, whose lean bent the view by half the cup's height.)
     const float2 near_lean = float2(dot(f.view_rows[0].xyz, n), dot(f.view_rows[1].xyz, n));
-    const float2 lean = near_lean * saturate(1.0 + dot(near_lean, back_lean) / max(dot(near_lean, near_lean), 1e-4));
+    // (All of it wherever a far wall was found, wall or base alike: taken off by how far the two lean
+    // against each other, the bend jumped where the far surface changed from the wall to the base, and
+    // drew the base's outline through the cup.)
+    const float2 lean = back_found ? float2(0.0, 0.0) : near_lean;
     const float2 shift = float2(-lean.x, lean.y) * (refraction * k_glass_bend * per_metre);
     const float radius = rough * rough * k_glass_blur * (f.height / 1080.0);
     const uint taps = radius > 0.5 ? k_glass_taps : 1u;
