@@ -154,7 +154,7 @@ float seam_noise(float3 p, float period) {
 // More of all three where the soil is heaped. `pixel`: metres a pixel covers there: each size of grain is given as
 // its mean once a pixel is as large as it (nothing blends frames: they would sparkle), the specks as their mean
 // cover.
-float2 seam_cover(float up, float lip, float pixel, float2 xz) {
+float3 seam_cover(float up, float lip, float pixel, float2 xz) {
     const float t = saturate(up / lip);
     const float heap = laid_noise(xz * 0.625, 2560.0) * 0.6 + laid_noise(xz * 2.5, 10240.0) * 0.4;
     const float much = 0.3 + 0.7 * heap;
@@ -170,18 +170,19 @@ float2 seam_cover(float up, float lip, float pixel, float2 xz) {
     float speck = 0.5;
     if (see_speck > 0.0) speck += 0.5 * (seam_noise(p * 34.0, 139264.0) - 0.5) * see_speck;
     if (see_fine > 0.0) speck += 0.5 * (seam_noise(p * 95.0, 389120.0) - 0.5) * see_fine;
-    const float top = min((0.012 + 0.07 * smoothstep(0.45, 0.85, heap)) * (0.4 + 0.9 * lump), 0.6 * lip);
+    const float top = min((0.004 + 0.09 * smoothstep(0.35, 0.85, heap)) * (0.25 + 1.3 * lump), 0.6 * lip);
     const float crumbs = min(0.03, 0.15 * lip);
     const float edge = up + (speck - 0.5) * crumbs + (grit - 0.5) * crumbs;
-    const float soil = max(1.0 - smoothstep(top, top + 0.012 + 0.05 * lip, edge), 1.0 - smoothstep(0.002, 0.006, up));
+    const float soil = max(1.0 - smoothstep(top, top + 0.02 + 0.08 * lip, edge), 1.0 - smoothstep(0.002, 0.006, up));
     const float bar = 0.8 - 0.36 * pow(1.0 - t, 1.6) * much; // a speck where the noise is over this
     // (Without its finest grain the noise keeps nearer its middle: the bar nearer too, so as much is specked.)
     const float bar_seen = 0.5 + (bar - 0.5) * lerp(0.707, 1.0, see_fine);
-    const float specks = smoothstep(bar_seen - 0.035, bar_seen + 0.035, speck) * (0.35 + 0.6 * grit);
+    const float specks = smoothstep(bar_seen - 0.13, bar_seen + 0.13, speck) * (0.3 + 0.5 * grit);
     const float mean = 0.65 * pow(saturate((0.83 - bar) / 0.5), 2.0);
     const float splash = lerp(mean, specks, see_speck) * (1.0 - smoothstep(0.8, 1.0, t));
     const float film = saturate(0.9 * exp(-4.0 * t) * (1.0 - t) * much * (0.4 + 1.2 * grit));
-    return float2(soil, 1.0 - (1.0 - splash) * (1.0 - film));
+    // (Soil is not one flat colour: its lumps and grit lighter and darker, evening out with distance as they do.)
+    return float3(soil, 1.0 - (1.0 - splash) * (1.0 - film), 1.0 + 0.5 * (lump - 0.5) + 0.7 * (grit - 0.5) + 0.8 * (speck - 0.5));
 }
 
 // How much of the ground shows at `world` (camera-relative) on something standing on it, 0 to 1: its soil
@@ -217,14 +218,16 @@ float seam_reach(WaterBed heights, float3 world, float n_y, inout float lip, flo
 }
 // `soil`: how much of it is soil lying against the thing (the rest: specks and a film on it, seam_cover).
 float seam_share(WaterBed heights, float3 world, float n_y, float lip, float radius, float pixel, float2 wrapped,
-                 out float4 foot, out float soil) {
+                 out float4 foot, out float soil, out float shade) {
     soil = 0.0;
+    shade = 1.0;
     float up;
     const float reach = seam_reach(heights, world, n_y, lip, radius, pixel, foot, up);
     if (reach <= 0.0) {
         return 0.0;
     }
-    const float2 cover = seam_cover(up, lip, pixel, world.xz + wrapped) * reach;
-    soil = cover.x;
-    return max(cover.x, cover.y);
+    const float3 cover = seam_cover(up, lip, pixel, world.xz + wrapped);
+    soil = cover.x * reach;
+    shade = cover.z;
+    return max(cover.x, cover.y) * reach;
 }
