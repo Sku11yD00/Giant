@@ -645,7 +645,7 @@ def main():
                 editor.hover(60)
                 timed(editor, tool, "tower up from the street, sharp reflections", rounds, "glass_reflections")
             if not only or "frost" in only:
-                # Frost's feathers: a clean pane in the open before a dark board, frosted 0.45, 0.7 and 1
+                # Frost's feathers (a tile grown once, src/frost_map.h): a clean pane in the open before a dark board, frosted 0.45, 0.7 and 1
                 # (set by hand), seen at 30 cm, 1.5 m and 6 m, and the cost of a frosted pane close up.
                 fresh(tool, 11.0)
                 tool("create_entities", {"entities": [cube("ground", (0, GROUND + 0.05, 0), (12.0, 0.1, 12.0), [0.3, 0.3, 0.3], 0.8, "stone"),

@@ -35,6 +35,7 @@
 #include "skin_lod.h"
 #include "sky_zones.h"
 #include "smaa.h"
+#include "frost_map.h"
 #include "streaming.h"
 #include "relief.h"
 #include "subsurface.h"
@@ -663,6 +664,7 @@ Renderer::~Renderer() {
     m_device.destroy(m_voxel_light);
     m_device.destroy(m_voxel_lamps);
     m_device.destroy(m_smaa_area);
+    m_device.destroy(m_frost_map);
     m_device.destroy(m_smaa_search);
     for (Mesh& mesh : m_meshes) {
         destroy(mesh);
@@ -1279,6 +1281,21 @@ bool Renderer::init() {
     }
     m_smaa_area = tables.area;
     m_smaa_search = tables.search;
+    {
+        // Frost's feathers on glass: grown once (a few milliseconds), read by ps_glass where a pane is frosted.
+        rhi::TextureDesc feathers;
+        feathers.width = k_frost_map_size;
+        feathers.height = k_frost_map_size;
+        feathers.format = rhi::Format::r8_unorm;
+        feathers.usage = rhi::TextureUsage::sampled;
+        feathers.name = "frost feathers";
+        const std::vector<u8> grown = frost_feathers(k_frost_map_size, feathers.mips);
+        m_frost_map = m_device.create_texture(feathers, grown);
+        if (!m_frost_map.valid()) {
+            log_error("render", "could not create frost's feather texture");
+            return false;
+        }
+    }
     // Auto exposure's histogram and its read-back copies (small: made once).
     {
         rhi::BufferDesc bins;
@@ -8112,6 +8129,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     const bool far_pass = (extras.far_on & 1u) != 0u && m_far_light.valid();
     if (!far_pass) extras.far_on = 0u;
     extras.far_light = far_pass ? m_device.read_descriptor(m_far_light) : data.frame.descriptor;
+    extras.frost_map = m_device.read_descriptor(m_frost_map);
     // Edge pixels' other surfaces in a pass of their own (resolve.slang's cs_edges): with the
     // own surface's sun and bounce light from their passes, which it lends them.
     if (!m_multisampled && m_edge_surfaces.valid()) {

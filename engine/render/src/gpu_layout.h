@@ -888,8 +888,11 @@ struct ResolveExtras {
     u32 road_count;
     // The far field's light from its own pass (resolve.slang's cs_far), the frame's size (far_on 0: none).
     u32 far_light;
+    // Frost's feathers on glass (frost_map.h): r8_unorm, wrapped, with its levels.
+    u32 frost_map;
 };
-static_assert(sizeof(ResolveExtras) == 712);
+static_assert(sizeof(ResolveExtras) == 716);
+static_assert(offsetof(ResolveExtras, frost_map) == 712); // (shading_extras.slang's load)
 static_assert(offsetof(ResolveExtras, roads) == 696); // (shading_extras.slang's load; far_light its fourth)
 static_assert(offsetof(ResolveExtras, glow) == 680); // (shading_extras.slang's load)
 static_assert(offsetof(ResolveExtras, grime_ground) == 632); // (resolve.slang's k_grime_ground_at)
