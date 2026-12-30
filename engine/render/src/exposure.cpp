@@ -84,6 +84,21 @@ bool histogram_stops(std::span<const u32> bins, float low, float high, float& st
     return true;
 }
 
+float bright_part_kept(float scene_stops, float bright_stops, float outside, float sun_height) {
+    if (!std::isfinite(scene_stops) || !std::isfinite(bright_stops) || !std::isfinite(outside) || !std::isfinite(sun_height)) {
+        return scene_stops;
+    }
+    const float over = bright_stops - scene_stops - k_bright_over;
+    if (!(over > 0.0f)) return scene_stops;
+    const auto smooth = [](float t) {
+        t = std::clamp(t, 0.0f, 1.0f);
+        return t * t * (3.0f - 2.0f * t);
+    };
+    const float daylight = smooth((bright_stops - outside) / k_bright_under + 1.0f);
+    const float day = smooth((sun_height - 0.1f) / 0.25f);
+    return scene_stops + std::min(over, k_bright_most) * daylight * day;
+}
+
 float exposure_lifted(float target, float lift, float max_stops) {
     if (!std::isfinite(target) || !std::isfinite(lift) || lift <= 0.0f) return target;
     const float hi = std::isfinite(max_stops) ? max_stops : 16.0f;

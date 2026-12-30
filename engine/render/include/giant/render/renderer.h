@@ -38,6 +38,7 @@
 #include <array>
 #include <deque>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <span>
@@ -1595,6 +1596,9 @@ struct RenderSettings {
     float exposure_min = -16.0f;        // stops, -20 to 20
     float exposure_max = 3.6f;
     float exposure_dark = 2.5f;         // stops, 0 to 20; negative: none
+    // By day the view's bright part is kept from burning where the mean was metered from the dark round it:
+    // sunlit ground under a wood's crowns (src/exposure.h, bright_part_kept). Off: the mean alone, as before.
+    bool exposure_bright = true;
     float exposure_speed_up = 3.0f;     // stops a second, 0 (held) to 100
     float exposure_speed_down = 1.5f;
     // Bloom (lit views): light spread round bright things as a lens does,
@@ -2363,7 +2367,12 @@ struct RenderStats {
     bool auto_exposure = false;   // the scene's brightness measured this frame
     float exposure = 0.0f;        // the light's multiplier before tone mapping (Lighting::exposure included)
     float scene_stops = 0.0f;     // the brightness auto exposure last read (log2 of the light, before exposure)
+    float bright_stops = 0.0f;    // and of the view's bright part (its 90th to 98th pixels of a hundred), by day; no number: not read
+    float outside_stops = 0.0f;   // about how bright open ground is in this light (exposure.h); -infinity: no light
     bool exposure_measured = false; // a measurement has been read back (scene_stops holds it)
+    // That measurement's counts: lit pixels by brightness, 64 bins (bin 0: black; bins 1 to 63 even in stops from
+    // -16 to 8, exposure.h). For tuning the metering from a script; all 0 before the first.
+    std::array<u32, 64> exposure_bins{};
     bool bloom = false;
     // HDR output (this frame): drawn into an HDR10 target, with the peak
     // and paper white used (nits).
@@ -3527,6 +3536,9 @@ private:
     float m_exposure_stops = 0.0f; // auto exposure's (log2 of its multiplier)
     float m_exposure_target = 0.0f;
     float m_scene_stops = 0.0f;    // the last measurement
+    float m_bright_stops = std::numeric_limits<float>::quiet_NaN(); // and of the view's bright part, by day
+    std::array<u32, 64> m_scene_bins{}; // the counts both were read from
+    float m_outside_stops = 0.0f;      // open ground in the frame's light (outside_stops), as of the last target
     bool m_scene_measured = false; // m_scene_stops holds one
     bool m_auto_on = false;        // auto exposure on this frame
     bool m_bloom_ready = false;    // bloom's levels made for this size

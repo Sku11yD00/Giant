@@ -3260,7 +3260,16 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
     for more than that is left `exposure_dark`, 2.5, stops under at
     most, so a moonless night, 11 stops under day, is not black; but no
     further than the dark outside asks, `outside_stops` from the sun and
-    sky, so an unlit tunnel by day stays dark to eyes used to the day). The exposure eases there at `exposure_speed_up` stops a second
+    sky, so an unlit tunnel by day stays dark to eyes used to the day). By day the
+    view's bright part, its 90th to 98th pixels of a hundred, is read too
+    (`exposure_bright`, `bright_part_kept`): where it would come out over a
+    stop above middle grey and is daylight, as bright as open ground in
+    this light (`outside_stops`; less down to 1.5 stops under it, none
+    below, and none with the sun near the horizon), the exposure is held
+    down by up to 2.5 stops: sunlit ground between a wood's trunks, most of
+    the view in shade, stays ground coloured. A room's walls by a window
+    and a lamp's pool are far under the open, so rooms are metered as they
+    were. The exposure eases there at `exposure_speed_up` stops a second
     brightening (default 3) and `exposure_speed_down` darkening (1.5), over
     `FrameInput::delta_seconds` (the editor passes its real frame time, so
     eyes adapt while paused too; a screenshot's extra frame passes 0). The
@@ -4741,6 +4750,42 @@ before a blow, so a town at rest costs what it did.
   entity's mirror: its image shows until something comes loose, then each
   shard reflects by its own material (screen and voxel reflections).
   `tools/glass_shatter_stress_probe.py`.
+- Glass shatters by itself (`world::Destruction::glass_shatters`, on as a
+  world is made; `set_break_effects`, the Destruction panel's "Glass
+  shatters by itself"): nobody has to ask for a pane to be made breakable.
+  As simulating starts (`simulate`, `play`, a game's start, a saved game's
+  load: `shatter_glass_by_default`, editor), every cube entity that is of
+  glass (its surface, its material drawn as glass, or a mirror), stands
+  still and collides is made a placement of a kit of its shards exactly as
+  `make_breakable` would, and every cube of glass among a breakable kit's
+  own pieces (a window written into a wall by hand, `create_kit`) gets the
+  shards it breaks into after the kit's pieces, each with the pane as its
+  `KitPiece::parent`: the pane stands and is drawn as the one box it is
+  till it is struck, then its shards fall in its place (64 at most, what
+  may be cut from one piece). Left as they are: kits that are cut already
+  (a whole look, other cuts), what moves (dynamic, swinging, moved by a
+  cutscene), what is hidden, a prefab's part, glass under 10 cm or over
+  60 m, a slab over 20 m each way (a sheet of ice). In the editor it is one
+  undo step of the command that starts simulating (which so marks the scene
+  changed and clears what could be redone, the first time there is glass to
+  cut); a saved game loaded in the editor, or its menus' own start, cuts
+  nothing, since no step would know of it. A game cuts as it starts and as
+  a saved game loads. Started again there is nothing more to do: a walk over
+  the scene's own entities and kits. A pane that is to stand whole: its
+  kit's `breakable` off once it is cut (every pane of that size and look
+  shares the kit), or the switch off before. Limits: each size and look is
+  cut on the main thread the first time (four ways of up to 96 shards;
+  kept on disk after, `giant_cache`), so a scene of many sizes of pane
+  starts simulating slowly once, and a game whose world was saved before
+  its glass was cut does so at its first start: simulate once in the
+  editor and save the world, and the game has them cut. In an open world
+  only what is loaded as simulating starts is cut (cells that come in
+  later during that play, and boxes a script makes while it runs, keep
+  their boxes; saved from the editor after simulating there, they are cut
+  for good), and saving the world with new kits makes it another world to
+  the game saves made before (`load_game`'s `force`). A kit that would pass
+  `k_max_kit_pieces` keeps its pane whole and says so in the log; a pane's
+  decal is not on its shards.
 
 ### Limbs that strike, and the marks blows leave (destruction PR 2)
 

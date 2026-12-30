@@ -1443,6 +1443,7 @@ Json render_settings_json(const EditorState& state) {
             {"exposure_min", state.render_settings.exposure_min},
             {"exposure_max", state.render_settings.exposure_max},
             {"exposure_dark", state.render_settings.exposure_dark},
+            {"exposure_bright", state.render_settings.exposure_bright},
             {"exposure_speed_up", state.render_settings.exposure_speed_up},
             {"exposure_speed_down", state.render_settings.exposure_speed_down},
             {"bloom", state.render_settings.bloom},
@@ -1577,6 +1578,9 @@ Json render_settings_json(const EditorState& state) {
                 {"multiplier", s.exposure},
                 {"measured", s.exposure_measured},
                 {"scene_stops", s.scene_stops},
+                {"bright_stops", std::isfinite(s.bright_stops) ? Json(s.bright_stops) : Json(nullptr)},
+                {"outside_stops", std::isfinite(s.outside_stops) ? Json(s.outside_stops) : Json(nullptr)},
+                {"bins", s.exposure_bins},
                 {"bloom", s.bloom}}},
               {"hdr",
                {{"on", s.hdr},
@@ -1904,6 +1908,8 @@ geometry::BreakStyle break_style_for(world::Surface surface) {
 
 // How a kit was cut from its file, if it was (its pieces' paths say).
 std::optional<MeshLibrary::CutAsk> cut_of(const world::Kit& kit) {
+    // (A kit made by hand whose panes of glass have their shards, shatter_glass_by_default, is not one.)
+    if (kit.pieces.empty() || !kit.pieces.front().whole) return std::nullopt;
     for (const world::KitPiece& p : kit.pieces)
         if (p.shape == world::Shape::mesh && !p.whole) return MeshLibrary::cut_ask(p.mesh);
     return std::nullopt;
@@ -2114,6 +2120,22 @@ struct ForgetCuts {
     ForgetCuts& operator=(const ForgetCuts&) = delete;
 };
 
+// What is drawn or said to be glass (a mirror too), whatever else it says of its look.
+bool of_glass(const world::Material& m, bool mirror) {
+    return m.surface == world::Surface::glass || ((m.glass || mirror) && m.surface == world::Surface::standard);
+}
+
+// Glass smaller than this each way is left as it is by shatter_glass_by_default: a bead, not a pane.
+constexpr float k_least_pane = 0.1f;
+// And glass longer than this: a dome, a sea of ice (make_breakable's `all` leaves what is over 60 m too).
+constexpr float k_most_pane = 60.0f;
+
+// How many shards a box of glass of this size breaks into (about 24 a square metre of its largest face).
+u32 glass_shards(const Vec3& size) {
+    const float face = std::max({size.x * size.y, size.y * size.z, size.z * size.x});
+    return static_cast<u32>(std::clamp(face * 24.0f, 24.0f, 96.0f));
+}
+
 constexpr u64 k_most_blocks = 512;
 
 // A cube entity's pieces: blocks of about a metre each way, as many as a kit holds at most.
@@ -2225,8 +2247,7 @@ CommandResult make_breakable(const Json& args, EditorState& state, CommandContex
             ask.file = MeshLibrary::box_path(size);
             ask.style = break_style_for(world::Surface::glass);
             // (All pane, no wall: slivers among the big ones, about 24 a square metre; a facade of small panes stays cheap.)
-            const float face = std::max({size.x * size.y, size.y * size.z, size.z * size.x});
-            ask.pieces = static_cast<u32>(std::clamp(face * 24.0f, 24.0f, 96.0f));
+            ask.pieces = glass_shards(size);
             ask.seed = 1;
             const auto cut = [&](const MeshLibrary::CutAsk& how) {
                 Json notes = Json::array();
@@ -2431,6 +2452,129 @@ CommandResult make_breakable(const Json& args, EditorState& state, CommandContex
         }));
     return CommandResult::success(result);
 }
+
+} // namespace
+
+// (see editor_commands.h)
+usize shatter_glass_by_default(EditorState& state, CommandContext* context) {
+    if (!state.scene.destruction.glass_shatters || state.meshes == nullptr) return 0;
+    if (state.play != nullptr && state.play->playing()) return 0;
+    // (In the editor only a command cuts, as a step of its own: a change no step knows of would be lost, or
+    // half undone, by the steps before it. A game has none.)
+    if (context == nullptr && !state.game_mode) return 0;
+    CommandContext unkept;
+    CommandContext& into = context != nullptr ? *context : unkept;
+    usize made = 0;
+    std::set<world::EntityId> driven; // (a door a cutscene opens: make_breakable leaves it too)
+    for (const world::Cutscene& c : state.scene.cutscenes) {
+        for (const world::EntityTrack& t : c.tracks) driven.insert(t.entity);
+    }
+    // Plain boxes of glass that stand still and collide: as make_breakable makes them, shards of their size.
+    Json ids = Json::array();
+    const std::span<const Entity> own(state.scene.entities().data(), state.scene.authored());
+    for (const Entity& e : own) {
+        if (e.shape != world::Shape::cube || e.body != world::BodyKind::fixed || !of_glass(e.material, e.mirror.on)) continue;
+        if (e.person != 0 || e.swing.on || e.hair.on || e.material.sway > 0.0f) continue;
+        // (Not what is hidden, a barrier or a trigger's box; nor a part of a prefab, which its prefab makes again.)
+        if (!e.visible || !e.prefab.name.empty() || driven.contains(e.id)) continue;
+        const Vec3 size{std::abs(e.transform.scale.x), std::abs(e.transform.scale.y), std::abs(e.transform.scale.z)};
+        const float longest = std::max({size.x, size.y, size.z});
+        // (Not a bead; not a sheet of ice or a glass floor, as make_breakable's `all` leaves the ground.)
+        if (!(longest >= k_least_pane) || longest > k_most_pane) continue;
+        if (std::min(size.x, size.z) > 20.0f && size.y < 0.25f * std::min(size.x, size.z)) continue;
+        ids.push_back(e.id);
+    }
+    if (!ids.empty()) {
+        std::shared_ptr<MakeBreakableStep> step;
+        const CommandResult cut = make_breakable({{"ids", std::move(ids)}, {"most_kits", 1000}}, state, into, step);
+        if (cut.ok) {
+            made += cut.value.value("made", usize{0});
+        } else {
+            log_warning("editor", "glass left whole: " + cut.error);
+        }
+    }
+    // A breakable kit's own boxes of glass (a window written into a wall by hand): each gets the shards it
+    // breaks into, cut from it (KitPiece::parent), and stands as the one box it is till it is struck.
+    // (Which of a kit's pieces: none in a kit cut from a file or made by make_breakable, whose pieces are its cut.)
+    const auto panes = [](const world::Kit& kit) {
+        std::vector<u32> out;
+        if (!kit.breakable || !kit.other_cuts.empty()) return out;
+        if (std::any_of(kit.pieces.begin(), kit.pieces.end(), [](const world::KitPiece& p) { return p.whole; })) return out;
+        std::vector<bool> cut_already(kit.pieces.size(), false);
+        for (const world::KitPiece& p : kit.pieces) {
+            if (p.parent < cut_already.size()) cut_already[p.parent] = true;
+        }
+        for (u32 i = 0; i < kit.pieces.size(); ++i) {
+            const world::KitPiece& p = kit.pieces[i];
+            if (p.shape != world::Shape::cube || cut_already[i] || p.parent != world::k_no_parent || !of_glass(p.material, false)) continue;
+            if (p.lamp.on || p.material.sway > 0.0f) continue;
+            // (A bead comes loose as it is.)
+            const float longest = std::max({std::abs(p.transform.scale.x), std::abs(p.transform.scale.y), std::abs(p.transform.scale.z)});
+            if (!(longest >= k_least_pane) || longest > k_most_pane) continue;
+            out.push_back(i);
+        }
+        return out;
+    };
+    std::vector<world::Kit> kits; // (the scene's, copied once one of them has a pane to cut)
+    bool changed = false;
+    const ForgetCuts forget;
+    for (usize at = 0; at < state.scene.kits.size(); ++at) {
+        const std::vector<u32> to_cut = panes(state.scene.kits[at]);
+        if (to_cut.empty()) continue;
+        if (kits.empty()) kits = state.scene.kits;
+        world::Kit& kit = kits[at];
+        for (const u32 i : to_cut) {
+            const world::KitPiece p = kit.pieces[i]; // (a copy: the kit grows)
+            const Vec3 size{std::abs(p.transform.scale.x), std::abs(p.transform.scale.y), std::abs(p.transform.scale.z)};
+            MeshLibrary::CutAsk ask;
+            ask.file = MeshLibrary::box_path(size);
+            ask.style = break_style_for(world::Surface::glass);
+            // (No more than may be cut from one piece: a scene with more does not load.)
+            ask.pieces = std::min(glass_shards(size), static_cast<u32>(world::k_max_piece_children));
+            ask.seed = 1;
+            Json notes = Json::array();
+            std::string why;
+            std::optional<std::vector<world::KitPiece>> shards = cut_kit_pieces(*state.meshes, ask, std::nullopt, false, notes, why);
+            if (!shards || shards->size() < 3 || shards->size() - 1 > world::k_max_piece_children) {
+                if (!shards) log_warning("editor", "kit \"" + kit.name + "\": its glass \"" + p.name + "\" is left whole: " + why);
+                continue;
+            }
+            if (kit.pieces.size() + shards->size() - 1 > world::k_max_kit_pieces) {
+                log_warning("editor", "kit \"" + kit.name + "\": its glass \"" + p.name + "\" is left whole: the kit would hold more than " +
+                                          std::to_string(world::k_max_kit_pieces) + " pieces");
+                continue;
+            }
+            const world::Material plain = shards->front().material;
+            (void)give_look(*shards, plain, p.material);
+            // (Cut at the size it is: put where it stands and turned as it is, mirrored where it is.)
+            world::Transform fit = p.transform;
+            fit.scale = {std::copysign(1.0f, fit.scale.x), std::copysign(1.0f, fit.scale.y), std::copysign(1.0f, fit.scale.z)};
+            place_cut_pieces(*shards, fit);
+            for (usize k = 1; k < shards->size(); ++k) {
+                world::KitPiece& shard = (*shards)[k];
+                shard.material.surface = world::Surface::glass;
+                shard.name = (p.name.empty() ? std::string("glass") : p.name) + " " + std::to_string(k);
+                if (shard.name.size() > world::k_max_name_bytes) shard.name = "shard " + std::to_string(k);
+                shard.parent = i;
+                shard.level = p.level != 0 && p.level < world::k_max_piece_level ? p.level + 1 : 0;
+                shard.strength = p.strength;
+                kit.pieces.push_back(std::move(shard));
+            }
+            changed = true;
+            ++made;
+        }
+    }
+    if (made > 0) log_info("editor", "glass shatters by itself: " + std::to_string(made) + " boxes of glass cut into their shards");
+    if (changed) {
+        const auto put = [&state](const std::vector<world::Kit>& to) { state.scene.kits = to; };
+        std::vector<world::Kit> before = state.scene.kits;
+        state.scene.kits = kits;
+        into.record(scene_change(state, [put, before = std::move(before)] { put(before); }, [put, kits] { put(kits); }));
+    }
+    return made;
+}
+
+namespace {
 
 world::KitPiece piece_from(const Entity& e) {
     world::KitPiece p;
@@ -4519,7 +4663,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "auto_exposure: the image's brightness follows the scene's as eyes adapt (default on; lit views): "
          "measured every frame (read back a frame or two later), its middle brought to middle grey, raised "
          "by exposure_compensation stops (default 0), kept within exposure_min to exposure_max stops "
-         "(default -16 to 3.6: a dark place is brightened no further, unless that leaves it more than exposure_dark stops, default 2.5, under: a moonless night is not left black), eased at exposure_speed_up stops a second brightening (default 3) and "
+         "(default -16 to 3.6: a dark place is brightened no further, unless that leaves it more than exposure_dark stops, default 2.5, under: a moonless night is not left black; with exposure_bright, default on, the view's bright part by day is kept from burning under a dark wood's crowns), eased at exposure_speed_up stops a second brightening (default 3) and "
          "exposure_speed_down darkening (default 1.5); set_lighting's exposure multiplies it (alone when "
          "off). bloom: light spread round bright things (default on), bloom_strength of each pixel's light "
          "(default 0.04). night_vision: light too dim for colour (moonlight, starlight) goes a cool grey as eyes see it in the dark, lamplit and daylit things keep theirs (0 to 1, default 1). tone_mapper, changed freely while the game runs at no cost: pbr_neutral (default: base colours true), agx (Blender's: "
@@ -4647,6 +4791,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"exposure_min", number(-20, 20, "Stops: the least auto exposure goes to. Default -16.")},
                 {"exposure_max", number(-20, 20, "Stops: the most auto exposure goes to. Default 3.6: deep shade and night stay darker than day.")},
                 {"exposure_dark", number(-1, 20, "Stops under middle grey a place that asks for more than exposure_max is left at most. Default 2.5; negative: exposure_max is the end.")},
+                {"exposure_bright", {{"type", "boolean"}, {"description", "By day the view's bright part, where it is daylight (about as bright as open ground), is kept from burning though most of the view is shade: sunlit ground under a wood's crowns stays ground coloured. A room's walls by a window and a lamp's light, far under the open, change nothing. Default on."}}},
                 {"exposure_speed_up", number(0, 100, "Stops a second brightening. Default 3.")},
                 {"exposure_speed_down", number(0, 100, "Stops a second darkening. Default 1.5.")},
                 {"bloom", {{"type", "boolean"}}},
@@ -4826,6 +4971,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.exposure_min = args.value("exposure_min", r.exposure_min);
              r.exposure_max = args.value("exposure_max", r.exposure_max);
              r.exposure_dark = args.value("exposure_dark", r.exposure_dark);
+             r.exposure_bright = args.value("exposure_bright", r.exposure_bright);
              r.exposure_speed_up = args.value("exposure_speed_up", r.exposure_speed_up);
              r.exposure_speed_down = args.value("exposure_speed_down", r.exposure_speed_down);
              r.bloom = args.value("bloom", r.bloom);

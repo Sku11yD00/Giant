@@ -1,6 +1,7 @@
 // Game saves in the editor: gathered at once, written and read on a job,
 // applied over frames.
 #include "game_saves.h"
+#include "editor_commands.h"
 #include "audio_state.h"
 #include "checkpoint_state.h"
 #include "trigger_state.h"
@@ -1555,6 +1556,8 @@ void GameSaves::finish_load(EditorState& state) {
         }
     }
     if (s.time && state.clock != nullptr) state.clock->set_time(s.time->first, s.time->second); // until the scene's clock changes
+    // (Glass that shatters by itself is cut as it was when the game saved began: before its bodies are made.)
+    if ((s.playing || s.simulating) && state.physics != nullptr) (void)shatter_glass_by_default(state);
     if (s.playing && state.play != nullptr && state.physics != nullptr) {
         if (!state.play->start(state.scene, state.camera, state.scene_generation,
                                s.player ? &*s.player : nullptr)) {
