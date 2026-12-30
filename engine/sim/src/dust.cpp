@@ -16,6 +16,10 @@ float strength(const DustPuff& p) {
 
 } // namespace
 
+namespace {
+constexpr float k_most_merged = 2.0f; // density times radius of a puff swelled by others (about 3 hides its middle)
+} // namespace
+
 void Dust::emit(const DVec3& at, float radius, float density, const Vec3& color, DustSource source, float raised) {
     if (!finite(at) || !std::isfinite(radius) || !std::isfinite(density) || radius <= 0.0f || density <= 0.0f) return;
     if (m_settings.max_puffs == 0) return;
@@ -37,7 +41,10 @@ void Dust::emit(const DVec3& at, float radius, float density, const Vec3& color,
         // As much dust as both, spread over the bigger ball (by its cross-section).
         const float r2 = reach * reach;
         const float dust = p.density * p.radius * p.radius + density * radius * radius;
-        p.density = std::min(10.0f, std::max(p.density, dust / r2));
+        // (No more than half hides what is behind it, though: a building of many parts coming down throws up
+        // a puff for each, and they are one cloud, not a wall. What the puff had is spread over the bigger ball.)
+        const float own = p.density * p.radius * p.radius / r2;
+        p.density = std::min(10.0f, std::clamp(dust / r2, own, std::max(own, k_most_merged / reach)));
         p.radius = reach;
         // Its growth goes on from here: as if it had started as big as
         // this needs at its age (not grown again on top of it).
