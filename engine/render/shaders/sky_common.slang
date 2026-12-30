@@ -1157,7 +1157,7 @@ float4 cloud_pattern(Sky s, float2 xz, float scale) {
 // haze. Sky pixels only: the sky's light tables and the far reflections go
 // without (it is thin), a planar mirror and the screen's reflections show it.
 static const float k_high_cloud_height = 9000.0;   // metres above y = 0
-static const float k_high_cloud_most = 0.88;       // of what is behind, hidden where it is thickest
+static const float k_high_cloud_most = 0.8;        // of what is behind, hidden where it is thickest
 static const float2 k_high_cloud_way = float2(0.9396926, 0.3420201); // the wisps' lie (renderer.cpp's k_high_cloud_*)
 static const float k_high_cloud_along = 256000.0;  // metres the frame repeats at along the wisps
 static const float k_high_cloud_across = 256000.0; // and across them (at 64 km the same cloud stood twice in one view)
@@ -1227,7 +1227,7 @@ float4 high_clouds(Sky s, float3 dir, float mu) {
     // Hairs finer than the map's texels, for a close look: some 100 metres apart, whole to ten texels a pixel.
     const float hair = map.SampleLevel(wrap, float2(bent.x * 33.0, bent.y * 331.0 - bent.x * 33.0) + float2(0.83, 0.41), 0.0).r - 0.5;
     dense *= max(1.0 + 1.2 * hair * saturate(2.0 - spans * 331.0 * 512.0 / k_high_cloud_across / 10.0), 0.0);
-    const float cover = 1.0 - exp(-max(dense - 0.12 * (1.0 - s.high_clouds), 0.0) * field * 3.2 * (0.8 + 0.9 * s.high_clouds));
+    const float cover = 1.0 - exp(-max(dense - 0.12 * (1.0 - s.high_clouds), 0.0) * field * 2.0 * (0.8 + 0.9 * s.high_clouds)); // (thin: 3.2 was solid white)
     if (cover <= 0.0) {
         return float4(0.0, 0.0, 0.0, 0.0);
     }
