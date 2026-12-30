@@ -652,7 +652,7 @@ float wall_drop(float3 a, float3 b, float3 c, float3 at) {
 }
 
 // Whether the ground creeps up what stands on it at a pixel (gpu::TerrainSeam; ground_heights.slang's
-// seam_share, whose share resolve.slang works out for each surface it shades: here, only whether any).
+// seam_share, whose share resolve.slang works out for each surface it shades: here, only whether any, seam_reach).
 // `foot`: seam_share's. Cheapest first: most of what is in view is higher than a lip up.
 bool seam_shows(Frame f, uint2 vis, uint flags, uint2 pixel, float2 position, out float4 foot) {
     foot = float4(0.0, 1.0, 0.0, 0.0);
@@ -671,7 +671,9 @@ bool seam_shows(Frame f, uint2 vis, uint flags, uint2 pixel, float2 position, ou
     const float metres = length(world) * 2.0 / max(f.p11 * f.height, 1e-6);
     const float lip = seam_lip(flags);
     const WaterBed heights = load_ground_heights(extra, at + 16u);
-    if (!(seam_share(heights, world, 0.0, lip, 1.0e6, metres, push.camera_xz, foot) > 0.0)) {
+    float up_there;
+    float lip_any = lip;
+    if (!(seam_reach(heights, world, 0.0, lip_any, 1.0e6, metres, foot, up_there) > 0.0)) {
         return false;
     }
     // (Near its foot: now by its size, and by its flattest corner, as much as any place on the triangle has.)
@@ -686,7 +688,9 @@ bool seam_shows(Frame f, uint2 vis, uint flags, uint2 pixel, float2 position, ou
     const float n_y = min(min(safe_normalize(to_world_normal(inst, cluster_normal(pool, geometry, cluster, corners.x)), up).y,
                               safe_normalize(to_world_normal(inst, cluster_normal(pool, geometry, cluster, corners.y)), up).y),
                           safe_normalize(to_world_normal(inst, cluster_normal(pool, geometry, cluster, corners.z)), up).y);
-    return seam_share(heights, world, n_y, lip, mesh.bounds.w * inst.max_scale, metres, push.camera_xz, foot) > 0.0;
+    // (Any at all: its soil, specks or film, resolve.slang's to work out. The join itself is always the ground's.)
+    float lip_own = lip;
+    return seam_reach(heights, world, n_y, lip_own, mesh.bounds.w * inst.max_scale, metres, foot, up_there) > 0.0;
 }
 
 // How much of the ground shows through a laid mesh at a pixel (common.slang's laid_ground_share

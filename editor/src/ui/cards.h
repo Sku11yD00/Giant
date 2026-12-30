@@ -28,6 +28,7 @@
 //   if (w.changed) edit.run("set_road", {{"road", road.name}, {"wetness", w.value ? Json(*w.value) : Json(nullptr)}});
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <initializer_list>
 #include <optional>
@@ -59,6 +60,12 @@ public:
     // After the last card.
     void finish();
     bool filtering() const { return m_filter[0] != '\0'; }
+    // The find box set from outside (find_setting): what does not fit the box is cut off.
+    void set_filter(std::string_view text) {
+        m_filter.fill('\0');
+        std::copy_n(text.begin(), std::min(text.size(), m_filter.size() - 1), m_filter.begin());
+        m_filter_set = true;
+    }
 
     // Before a setting's widget, inside a card: when `differs`, a dot in the card's margin on this row; true
     // when it is clicked (put `what`'s default back). Its card says so. Draws nothing otherwise.
@@ -81,6 +88,7 @@ public:
 private:
     bool begin_found(std::string_view title, const char* icon, std::string_view about);
     std::array<char, 64> m_filter{};
+    bool m_filter_set = false; // set_filter since the box was last drawn: a box being typed in lets go of its own text
     int m_shown = 0; // cards shown this frame
     bool m_in_card = false;
 };

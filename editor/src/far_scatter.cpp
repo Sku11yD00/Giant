@@ -110,7 +110,9 @@ ScatterShapes ScatterShapeMaker::shapes(const world::Scene& scene, const render:
     const auto color_of = [&](const world::Material& m) -> Vec3 {
         Vec3 average{1.0f, 1.0f, 1.0f};
         if (textures != nullptr && !m.maps.base_color.empty()) {
-            const std::string key = m.maps.base_color + '|' + m.maps.opacity + '|' + std::to_string(m.alpha_cutoff);
+            // (By its shade too: the same image shaded otherwise is another colour.)
+            const std::string key = m.maps.base_color + '|' + m.maps.opacity + '|' + std::to_string(m.alpha_cutoff) + '|' +
+                                    std::to_string(TextureLibrary::KeyHash{}(TextureLibrary::colour_key(m.maps)));
             if (const auto it = m_averages.find(key); it != m_averages.end()) {
                 average = it->second;
             } else {

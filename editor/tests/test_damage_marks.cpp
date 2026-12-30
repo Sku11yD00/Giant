@@ -66,6 +66,7 @@ GIANT_TEST("damage marks: what falls marks what it lands on, by its material, fa
                  {"foliage", nullptr}};
     for (const auto& c : cases) {
         Fixture f;
+        f.state.scene.destruction.glass_shatters = false; // (the slab of glass is to be marked, not to shatter under the ball)
         const world::EntityId slab = f.create({{"shape", "cube"}, {"position", {0, 0.5, 0}}, {"scale", {6, 1, 6}}, {"surface", c.surface}});
         f.create({{"shape", "sphere"}, {"position", {0.5, 4, 0.25}}, {"scale", {0.6, 0.6, 0.6}}, {"body", "dynamic"}, {"surface", "dirt"}});
         GIANT_CHECK(f.marks()["count"] == 0);
@@ -341,6 +342,7 @@ GIANT_TEST("damage marks: rubble does not crack again as it tumbles, a bullet st
 GIANT_TEST("damage marks: a mark wider than the loose piece it is on goes with the fall, one that fits stays") {
     Fixture f;
     f.create({{"shape", "cube"}, {"position", {0, -0.5, 0}}, {"scale", {60, 1, 60}}, {"surface", "dirt"}});
+    f.state.scene.destruction.glass_shatters = false; // (the one piece of glass is to come loose as it is)
     // (A shard's worth of glass, and a slab that carries its marks.)
     const Json small = {{"shape", "cube"}, {"position", {0, 3, 0}}, {"scale", {0.3, 0.3, 0.02}}, {"surface", "glass"}};
     const Json large = {{"shape", "cube"}, {"position", {0, 3, 0}}, {"scale", {4, 4, 0.3}}, {"surface", "concrete"}};

@@ -21,7 +21,7 @@ bool is_road(const world::RecipeStep& s) {
 
 RoadLook look_of(const world::RecipeStep& s) {
     return {s.road_color, s.road_roughness, s.road_maps, std::max(s.road_tiling, world::k_min_road_tiling), s.road_puddles,
-            s.road_snow_tracks};
+            s.road_snow_tracks, s.road_dry_roughness};
 }
 
 u64 mix(u64 h, u64 v) {

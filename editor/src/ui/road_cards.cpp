@@ -191,6 +191,16 @@ void RoadCards::wear(const Item& item, DetailsEdit& edit) {
                                   "How much water stands in its wheel tracks and along its sides while it rains. The weather makes and dries them.")) {
             edit.set("road", {{"puddles", *v}});
         }
+        // (Only with a roughness image to shift; a value given stays in reach so it can be taken back.)
+        if (!s.road_maps.roughness_metal.empty() || !s.road_maps.roughness.empty() || s.road_dry_roughness >= 0.0f) {
+            // (Automatic shows the mean it brings a glossy image to: what a dry road gets unless the image is right already.)
+            const AutoEdit<float> dry = Cards::auto_float(
+                "Dry roughness", world::k_road_dry_roughness,
+                s.road_dry_roughness >= 0.0f ? std::optional<float>(s.road_dry_roughness) : std::nullopt, 0.0f, 1.0f, "%.2f",
+                "What its roughness image comes to on a dry day. Automatic: an image that looks wet or polished is made dull as dry "
+                "tarmac, a right one is left alone. 0: exactly as the image has it. Rain and ice still make the road shine.");
+            if (dry.changed) edit.set("road", {{"dry_roughness", dry.value ? Json(*dry.value) : Json(nullptr)}});
+        }
         if (const auto v = slider("Tracks in snow", s.road_snow_tracks, usual.road_snow_tracks, 0.0f, 1.0f, "%.2f",
                                   "How far wheels have packed the snow down. 0: nobody has driven here.")) {
             edit.set("road", {{"snow_tracks", *v}});

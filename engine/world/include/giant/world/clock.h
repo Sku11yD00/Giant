@@ -34,13 +34,16 @@ inline constexpr float k_star_light = 0.004f;
 // down to as much as the stars' (it falls by an even ratio a degree from
 // the horizon, and on below this): where the renderer's sky starts to go
 // over to this light from its own (sky_common.slang's sky_night), which
-// by then has fallen about as far.
-inline constexpr float k_dusk_ends = -3.0f;
+// by then has fallen about as far. (A real dusk is light enough to see by
+// until the sun is 6 degrees under and glows along the horizon until 12 or
+// more. At 3 here, night fell a quarter of an hour after sunset: seen
+// beside photographs and videos of dusk, 2026-12-29.)
+inline constexpr float k_dusk_ends = -9.0f;
 // The moon's month in this model: twelve to the 365-day year (the real
 // 29.53 days would make its phase jump where the year wraps).
 inline constexpr float k_lunar_month_days = 365.0f / 12.0f;
 // The sun's elevation (degrees) under which the moon is the light.
-inline constexpr float k_moon_leads_below = -6.0f;
+inline constexpr float k_moon_leads_below = -10.0f;
 
 // Where the sun and moon are now, and the sky's turn.
 struct SkyBodies {
@@ -74,27 +77,27 @@ std::optional<std::string> check_clock(const Clock& clock);
 bool moon_leads(const SkyBodies& bodies);
 
 // The scene's lighting with its light source placed by the clock: the
-// sun while it is up or near (down to 6 degrees under the horizon), else
-// the moon, lit by its phase and fading in as the dusk deepens (to 12
+// sun while it is up or near (down to 10 degrees under the horizon), else
+// the moon, lit by its phase and fading in as the dusk deepens (to 16
 // degrees under), in the moon's colour. Clock off: unchanged.
 Lighting clock_lighting(const Lighting& lighting, const Clock& clock);
 
 // How bright the stars are drawn (0 by day, 1 on a moonless night): coming
-// out from the sun 4 degrees under the horizon to 12 under, up to 5 times
+// out from the sun 6 degrees under the horizon to 13 under, up to 5 times
 // brighter under a full moon up (its sky would hide them).
 float star_brightness(const SkyBodies& bodies);
 // The northern lights' brightness against star_brightness: 1 on a moonless night, half under a full
 // moon up (they pale in the sky it lights, where the stars are raised to stand out as before).
 float aurora_share(const SkyBodies& bodies);
-// How far the stars and the northern lights are out, whatever the moon: 0 with the sun 4 degrees under, 1 from 12.
+// How far the stars and the northern lights are out, whatever the moon: 0 with the sun 6 degrees under, 1 from 13.
 float stars_out(const SkyBodies& bodies);
 
 // The sky's ambient light at this time, against the day's (0 to 1): the
 // sun's sky up to 10 degrees above the horizon and, under it, falling by
 // an even ratio a degree (to as much as the stars' at k_dusk_ends, and on); the
 // moon's (k_moon_light by its phase) from a degree under the horizon to
-// 10 above, coming in as the dusk deepens (the sun from k_dusk_ends to 12
-// degrees under); and the stars' (k_star_light).
+// 10 above, coming in as the dusk deepens (the sun from k_moon_leads_below to 6
+// degrees further under); and the stars' (k_star_light).
 float ambient_scale(const SkyBodies& bodies);
 
 } // namespace giant::world

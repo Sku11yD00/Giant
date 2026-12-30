@@ -826,6 +826,20 @@ void apply_textures(Hit s, inout float3 base, inout float rough, inout float met
     }
 }
 
+// A road's roughness on a dry day (gpu::MaterialRoad::dry; world::road_dry_shift). Some texture
+// sets ship a roughness image of a wet or polished surface (a mean of 0.3 on tarmac): drawn as
+// it is, a dry road shines like one after rain. Every texel of the image is shifted by the same
+// amount, found from the image's own mean when it is cooked, so its detail stays. `rough` is
+// the material's roughness `plain` times the image's. Also on a slab thrown off the road (not
+// laid). The weather wets the road after this (weather_surface): rain, puddles and ice still shine.
+float road_dry_rough(Extras e, Hit s, float rough, float plain) {
+    if (s.material >= e.road_count || s.textures.z == k_no_texture) {
+        return rough;
+    }
+    const float shift = asfloat(read_buffer(e.roads).Load(e.roads_offset + s.material * 16u + 12u));
+    return shift == 0.0 ? rough : saturate(rough + plain * shift);
+}
+
 // --- Glow maps and light-through tints (gpu::MaterialGlow) -------------------
 
 // A material's glow map and the colour of the sun through it (render::Material's
@@ -2284,10 +2298,17 @@ Sky of_view(Sky s) {
     s.flags &= ~1u;
     s.atmosphere &= ~2u;
     s.fog_light_far = 0.0;
-    s.weather_flags &= ~1u;
+    s.weather_flags &= ~9u;
     s.bolt_light = 0.0;
     return s;
 }
+// What glass mirrors seen face on: 4% bare, up to 60% with a coating (its material's metallic, 0 to 1:
+// the thin metal film of a tower's or a shop front's reflective glazing, of sunglasses, of a one-way
+// mirror). What it mirrors it does not let through: ps_glass dims the view by the same Fresnel.
+float glass_f0(float coating) {
+    return lerp(0.04, 0.6, saturate(coating));
+}
+
 // Set by ps_glass (a constant false everywhere else, so no other shader holds the code it guards):
 // the wear's film over the glass at this pixel (glass_wear), rgb its colour, a the roughness it takes.
 static bool g_glass_pass = false;
@@ -2584,6 +2605,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     const Eye eye = eye_surface(extras, textured, safe_normalize(-from_eye, n), n);
     float skin_shine = 1.0; // how much of its highlights and reflections skin keeps here
     apply_textures(textured, base, rough, metal, occlusion, skin_shine);
+    rough = road_dry_rough(extras, s, rough, base_roughness.a);
     const Glow glow = glow_of(extras, textured);
     emissive *= glow.glow;
     skin_wrinkle_colors(extras, textured, base_roughness, base, rough);
@@ -2600,6 +2622,8 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     // Glass (ps_glass shades it): its highlights and reflections alone; its
     // colour tints what shows through it there.
     const bool glass = (material_flags & k_material_glass) != 0u;
+    // (Its metallic is its coating: glass_f0.)
+    const float glass_coat = glass ? saturate(metal) : 0.0;
     if (glass) {
         base = float3(0.0, 0.0, 0.0);
         metal = 0.0;
@@ -2615,6 +2639,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     // Skin: its look (two lobes; its spread with `spread`; light through
     // its thin parts).
     Lobes lobes = one_lobe();
+    if (glass) lobes.f0 = glass_f0(glass_coat);
     float scatter = 0.0;
     float scatter_strength = 0.0;
     float4 skin_through = float4(0.0, 0.0, 0.0, -1.0); // how much passes, mm of the profile per metre, least metres, the map's (through_skin)
@@ -2720,17 +2745,25 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         // the edge shows as a dotted dark line.)
         // (Under -1: shaded there as the ground creeping up something, not under a road.)
         float ground = tn.a > 1.5 ? 0.0 : (tn.a < 0.0 && tn.a >= -1.0 ? -tn.a : s.laid_soft);
+        float lies = ground; // how much of it lies as the ground does (a road's edge: all of it)
+        float shade = 1.0;   // (its soil's own lighter and darker lumps)
+        bool heaped = false; // (soil against what stands, not a road's edge)
         if (!s.laid && tn.a <= 1.5) {
             // What stands on the ground: how much of it creeps up it here, worked out for this surface
             // itself (a pixel at an edge has others: the ground at its foot, a wall far behind it).
             const WaterBed heights = load_ground_heights(read_buffer(push.extras), push.extras_offset + k_grime_ground_at);
             float4 foot;
             ground = seam_share(heights, s.world, s.n.y, seam_lip(s.flags), s.radius,
-                                length(s.world) * 2.0 / max(f.p11 * f.height, 1e-6), extras.grime_place.xz, foot);
+                                length(s.world) * 2.0 / max(f.p11 * f.height, 1e-6), extras.grime_place.xz, foot, lies, shade);
+            heaped = true;
         }
         if (ground > 0.0) {
             const float4 sr = read_texture(extras.terrain_surface).Load(int3(int2(pixel), 0));
-            base = lerp(base, sr.rgb, ground);
+            // What is splashed on it is soil, whatever grows on the ground: grass does not splash (green specks
+            // on a wall read as paint), so over green ground the specks and film are earth of its brightness.
+            const float grown = saturate((sr.g - max(sr.r, sr.b)) / max(sr.g, 1e-3) * 4.0);
+            const float3 earth = dot(sr.rgb, float3(0.2126, 0.7152, 0.0722)) * (k_grime_ground_tint / 0.3513);
+            base = lerp(lerp(base, lerp(sr.rgb, earth, grown), ground), sr.rgb * shade, lies);
             float ground_rough;
             soil = terrain_soil(sr.a, ground_rough) * ground;
             laid_ground = ground;
@@ -2738,8 +2771,13 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
             metal *= 1.0 - ground;
             emissive *= 1.0 - ground;
             const float3 ground_n = safe_normalize(ao_octahedral(tn.xy).xzy, surface_n);
-            n = safe_normalize(lerp(n, from_behind && s.laid ? -ground_n : ground_n, ground), n);
-            layer_occlusion = lerp(1.0, saturate(tn.b), ground);
+            // (What is splashed on a wall lies on the wall and is lit as it: lit as the ground, the specks and the
+            // band's upper edge stood out pale. A road's soft edge has the ground's own slope.)
+            // (The soil against it too: thin on the side, it has the side's light. Lit as flat ground there it was
+            // one pale strip with a paler rim; as a heap sloping between the two, paler than the ground itself.)
+            const float3 lain = from_behind && s.laid ? -ground_n : ground_n;
+            n = safe_normalize(lerp(n, heaped ? n : lain, lies), n);
+            layer_occlusion = lerp(1.0, saturate(tn.b), lies);
         }
     }
     if (own) {
@@ -3700,7 +3738,7 @@ float4 ps_glass(float4 position : SV_Position) : SV_Target {
     const float4 base_roughness = load4(materials, material_at);
     float3 tint = base_roughness.rgb;
     float rough = base_roughness.a;
-    float metal = 0.0;
+    float metal = asfloat(materials.Load(material_at + 28)); // (its coating: glass_f0)
     float occlusion = 1.0;
     float second;
     apply_textures(s, tint, rough, metal, occlusion, second);
@@ -3711,7 +3749,9 @@ float4 ps_glass(float4 position : SV_Position) : SV_Target {
         n = -n; // seen from behind
     }
     const float n_dot_v = saturate(-dot(n, v));
-    const float fresnel = 0.04 + 0.96 * pow(1.0 - n_dot_v, 5.0);
+    // (Its coating: its metallic, a map's too; shade_surface's own lobe mirrors as much.)
+    const float coat_f0 = glass_f0(metal);
+    const float fresnel = coat_f0 + (1.0 - coat_f0) * pow(1.0 - n_dot_v, 5.0);
     // Its wear (glass_wear): a film shade_surface lights (g_glass_film), the view through it dimmed and blurred.
     // The weather on it: by how openly each face stands under the sky (a window's outside; not a
     // glass wall deep indoors), what falls now and what lies, and what the weather did to it.

@@ -120,16 +120,84 @@ bool bed_ground(WaterBed w, float2 xz, out float height, out float2 rise) {
 // How far from the camera shading reads the heights (renderer.h's k_grime_ground_reach: held that far).
 static const float k_grime_ground_reach = 128.0;
 
-// How much of the ground shows at `world` (camera-relative) on something standing on it, 0 to 1: all where
-// they meet, none `lip` metres up, with the ragged outline a road frays by (laid_ground_share), so a wall, a
+// Value noise in three directions (cells a unit across, repeating every `period` cells each way: a place a wrap
+// on is `period` cells on along each), 0 to 1. Whole-number hashing: the same on every card and at every place.
+float seam_hash(float3 cell) {
+    const uint3 c = uint3(int3(cell));
+    uint h = (c.x * 73856093u) ^ (c.y * 19349663u) ^ (c.z * 83492791u);
+    h ^= h >> 13;
+    h *= 1274126177u;
+    h ^= h >> 16;
+    return float(h & 0xFFFFFFu) * (1.0 / 16777216.0);
+}
+float seam_noise(float3 p, float period) {
+    const float3 i = floor(p);
+    const float3 u = p - i;
+    const float3 s = u * u * (3.0 - 2.0 * u);
+    const float3 a = i - period * floor(i / period);
+    const float3 b = (i + 1.0) - period * floor((i + 1.0) / period);
+    const float low = lerp(lerp(seam_hash(float3(a.x, a.y, a.z)), seam_hash(float3(b.x, a.y, a.z)), s.x),
+                           lerp(seam_hash(float3(a.x, a.y, b.z)), seam_hash(float3(b.x, a.y, b.z)), s.x), s.z);
+    const float high = lerp(lerp(seam_hash(float3(a.x, b.y, a.z)), seam_hash(float3(b.x, b.y, a.z)), s.x),
+                            lerp(seam_hash(float3(a.x, b.y, b.z)), seam_hash(float3(b.x, b.y, b.z)), s.x), s.z);
+    return lerp(low, high, s.y);
+}
+
+// What of the ground lies on something `up` metres over the ground at its foot, of the `lip` metres it may
+// reach, at `xz` (the place in the world, as laid_ground_share's): x, its soil, 0 to 1; y, its stain, 0 to 1.
+// As dirt at the foot of a real wall, not a band:
+// - soil lying against it: a crust a centimetre or two high, higher in places (to 8 cm, never over 0.6 of the
+//   lip), its top crumbled, not blurred; the join itself is always the ground's;
+// - over that what rain has splashed up: specks millimetres across, each its own strength, thick low down,
+//   thinning to none before the lip (ended at it they stopped in a line);
+// - under the specks a film of it, gone by half way up.
+// More of all three where the soil is heaped. `pixel`: metres a pixel covers there: each size of grain is given as
+// its mean once a pixel is as large as it (nothing blends frames: they would sparkle), the specks as their mean
+// cover.
+float3 seam_cover(float up, float lip, float pixel, float2 xz) {
+    const float t = saturate(up / lip);
+    const float heap = laid_noise(xz * 0.625, 2560.0) * 0.6 + laid_noise(xz * 2.5, 10240.0) * 0.4;
+    const float much = 0.3 + 0.7 * heap;
+    // (Its cells turned across all three axes, or along a wall they line up as a comb: resolve.slang's ground_dirt.)
+    const float3 turned = float3(2.0 * xz.x + up - xz.y, 2.0 * up - xz.x - xz.y, xz.x + up + 2.0 * xz.y);
+    const float3 p = turned - 4096.0 * floor(turned / 4096.0); // (kept small: times 95 it still has its fractions)
+    const float see_lump = saturate(2.0 - pixel / 0.08);
+    const float see_grit = saturate(2.0 - pixel / 0.015);
+    const float see_speck = saturate(2.0 - pixel / 0.006);
+    const float see_fine = saturate(2.0 - pixel / 0.002);
+    const float lump = see_lump > 0.0 ? 0.5 + (seam_noise(p * 3.0, 12288.0) - 0.5) * see_lump : 0.5;
+    const float grit = see_grit > 0.0 ? 0.5 + (seam_noise(p * 14.0, 57344.0) - 0.5) * see_grit : 0.5;
+    float speck = 0.5;
+    if (see_speck > 0.0) speck += 0.5 * (seam_noise(p * 34.0, 139264.0) - 0.5) * see_speck;
+    if (see_fine > 0.0) speck += 0.5 * (seam_noise(p * 95.0, 389120.0) - 0.5) * see_fine;
+    const float top = min((0.004 + 0.09 * smoothstep(0.35, 0.85, heap)) * (0.25 + 1.3 * lump), 0.6 * lip);
+    const float crumbs = min(0.03, 0.15 * lip);
+    const float edge = up + (speck - 0.5) * crumbs + (grit - 0.5) * crumbs;
+    const float soil = max(1.0 - smoothstep(top, top + 0.02 + 0.08 * lip, edge), 1.0 - smoothstep(0.002, 0.006, up));
+    const float bar = 0.8 - 0.36 * pow(1.0 - t, 1.6) * much; // a speck where the noise is over this
+    // (Without its finest grain the noise keeps nearer its middle: the bar nearer too, so as much is specked.)
+    const float bar_seen = 0.5 + (bar - 0.5) * lerp(0.707, 1.0, see_fine);
+    const float specks = smoothstep(bar_seen - 0.13, bar_seen + 0.13, speck) * (0.3 + 0.5 * grit);
+    const float mean = 0.65 * pow(saturate((0.83 - bar) / 0.5), 2.0);
+    const float splash = lerp(mean, specks, see_speck) * (1.0 - smoothstep(0.8, 1.0, t));
+    const float film = saturate(0.9 * exp(-4.0 * t) * (1.0 - t) * much * (0.4 + 1.2 * grit));
+    // (Soil is not one flat colour: its lumps and grit lighter and darker, evening out with distance as they do.)
+    return float3(soil, 1.0 - (1.0 - splash) * (1.0 - film), 1.0 + 0.5 * (lump - 0.5) + 0.7 * (grit - 0.5) + 0.8 * (speck - 0.5));
+}
+
+// How much of the ground shows at `world` (camera-relative) on something standing on it, 0 to 1: its soil
+// against it where they meet, specks and a film of it above, none `lip` metres up (seam_cover), so a wall, a
 // post or a rock comes out of the ground instead of being cut by it in a line. Never far up a small thing
 // (`radius`, its bounding sphere's: a can stays a can). Flat tops take none (a floor laid a hand over the
 // ground stays whole); a rock's shoulder does (`n_y`, its normal's y). `pixel`: metres a pixel covers there:
 // it fades out where it is a pixel or two high. `wrapped`: camera_xz (the noise's place in the world).
 // `foot`: the ground's normal under it, and metres up from it.
-float seam_share(WaterBed heights, float3 world, float n_y, float lip, float radius, float pixel, float2 wrapped,
-                 out float4 foot) {
+// (seam_reach: all of it but the noise, for what only asks whether any lies there: over 0 wherever seam_share's is.
+// `up`: metres over the ground, never under 0; `lip`: as it is here, by its size.)
+float seam_reach(WaterBed heights, float3 world, float n_y, inout float lip, float radius, float pixel, out float4 foot,
+                 out float up) {
     foot = float4(0.0, 1.0, 0.0, 0.0);
+    up = 0.0;
     lip = min(lip, radius * 0.2);
     const float seen = saturate(lip / max(pixel, 1e-6) * 0.5 - 0.5) *
                        (1.0 - smoothstep(k_grime_ground_reach * (2.0 / 3.0), k_grime_ground_reach, length(world))) *
@@ -139,11 +207,27 @@ float seam_share(WaterBed heights, float3 world, float n_y, float lip, float rad
     if (heights.on == 0u || seen <= 0.0 || !bed_ground(heights, world.xz, ground, rise)) {
         return 0.0;
     }
-    const float up = world.y - ground;
-    if (up >= lip) {
+    const float over = world.y - ground;
+    // (Under the heights, a little: the ground as drawn may lie lower than them. A cellar's walls: none.)
+    if (over >= lip || over <= -0.3) {
         return 0.0;
     }
-    foot = float4(normalize(float3(-rise.x, 1.0, -rise.y)), up);
-    // (Under the heights, a little: the ground as drawn may lie lower than them. A cellar's walls: none.)
-    return laid_ground_share((1.0 - max(up, 0.0) / lip) * seen * smoothstep(-0.3, -0.1, up), world.xz + wrapped);
+    foot = float4(normalize(float3(-rise.x, 1.0, -rise.y)), over);
+    up = max(over, 0.0);
+    return seen * smoothstep(-0.3, -0.1, over);
+}
+// `soil`: how much of it is soil lying against the thing (the rest: specks and a film on it, seam_cover).
+float seam_share(WaterBed heights, float3 world, float n_y, float lip, float radius, float pixel, float2 wrapped,
+                 out float4 foot, out float soil, out float shade) {
+    soil = 0.0;
+    shade = 1.0;
+    float up;
+    const float reach = seam_reach(heights, world, n_y, lip, radius, pixel, foot, up);
+    if (reach <= 0.0) {
+        return 0.0;
+    }
+    const float3 cover = seam_cover(up, lip, pixel, world.xz + wrapped);
+    soil = cover.x * reach;
+    shade = cover.z;
+    return max(cover.x, cover.y) * reach;
 }

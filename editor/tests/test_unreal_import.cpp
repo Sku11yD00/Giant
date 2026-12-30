@@ -137,6 +137,11 @@ GIANT_TEST("unreal import: a failure says the exporter's last words, a stop ends
     GIANT_CHECK(!b.run("import_unreal", {{"project", "x.txt"}, {"paths", {"/Game/A"}}}).ok);
     GIANT_CHECK(!b.run("import_unreal", {{"project", b.project}, {"paths", {"/Game/A"}}, {"folder", "../out"}}).ok);
     GIANT_CHECK(!b.run("stop_unreal_import").ok);
+    GIANT_CHECK(b.run("show_unreal_import").ok && b.state.show_unreal_import);
+    b.state.show_unreal_import = false;
+    b.state.unreal = nullptr; // (an editor that cannot bring assets from Unreal has no window to open)
+    GIANT_CHECK(!b.run("show_unreal_import").ok && !b.state.show_unreal_import);
+    b.state.unreal = &b.unreal;
     // It waits for the stop file, as the exporter does.
     write(b.script, "import os, sys, time\nout = sys.argv[sys.argv.index('--out') + 1]\nopen(os.path.join(out, 'a.glb'), 'w').close()\n"
                     "stop = sys.argv[sys.argv.index('--stop-file') + 1]\nwhile not os.path.exists(stop): time.sleep(0.02)\n"
@@ -145,6 +150,12 @@ GIANT_TEST("unreal import: a failure says the exporter's last words, a stop ends
     GIANT_CHECK(!b.run("import_unreal", ask).ok); // one at a time
     for (int i = 0; i < 3000 && b.unreal.files_written() == 0; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(20));
     GIANT_CHECK(b.unreal.files_written() == 1 && b.run("unreal_import_status").value["running"] == true);
+    // Counted once more (every two seconds) it is still that one file: not the project's mark, nor what the imports before
+    // left a moment ago. (A slow machine used to see two here.)
+    const u32 counted = b.unreal.counts();
+    for (int i = 0; i < 3000 && b.unreal.counts() == counted; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    GIANT_CHECK(b.unreal.counts() > counted);
+    GIANT_CHECK(b.unreal.files_written() == 1);
     GIANT_CHECK(b.run("stop_unreal_import").ok);
     b.unreal.finish();
     take_unreal_import(b.state);

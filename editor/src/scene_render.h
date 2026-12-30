@@ -95,6 +95,11 @@ struct SceneFrame {
         world::EntityId entity = 0; // 0: a free slot
         std::shared_ptr<const FaceWrinkles> wrinkles;
         std::vector<world::SkinShineArea> areas; // its skin's, cooked into the roughness maps
+        // Its skin's colour shade and second normal map, cooked into the sets' colour and normal
+        // maps too (they lie over the skin's own: a mouth's shading stays under a crease).
+        world::ColourShade shade;
+        std::string normal_second;
+        float normal_second_strength = 0.0f;
         std::array<u32, 9> maps{}; // TextureLibrary refs: the sets' normal, roughness and colour maps
         std::vector<float> shown;  // each rule's value in the grid
         std::vector<u32> grid;
@@ -234,7 +239,11 @@ struct SceneFrame {
         u32 eye_look = render::k_no_eye_look;   // (the same)
         u32 hair_card_look = render::k_no_hair_card_look; // (the same)
         bool glass = false;                               // (the same: one unused would keep glass's pass on)
+        // A road's RoadLook::dry_roughness (k_not_a_road: no road's): what materials[i].road_dry_shift is
+        // found from, with its roughness texture's mean, each time the textures change.
+        float road_dry = k_not_a_road;
     };
+    static constexpr float k_not_a_road = -2.0f;
     std::vector<MaterialKind> material_kind;
     u64 textures_version = ~u64{0};
     // Each material's maps' refs, by address, within one scene_frame call.
@@ -274,7 +283,7 @@ struct SceneFrame {
         // then skin's transmission map's ref (k_skin_through_word); then its grime's
         // (world::Grime, k_grime_word on); then its glow and light-through maps' refs, whether it
         // has a through_color, and that colour (k_glow_word on); then a road's section (k_road_word on).
-        u32 bits[98 + k_hair_key_more_words];
+        u32 bits[99 + k_hair_key_more_words];
         bool operator==(const MaterialKey&) const = default;
     };
     struct MaterialHash {

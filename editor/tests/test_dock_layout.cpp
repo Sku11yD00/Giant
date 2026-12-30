@@ -326,9 +326,10 @@ GIANT_TEST("dock layout: a row of controls wraps in a narrow panel, and labels a
     });
 }
 
-GIANT_TEST("dock layout: a strip of more tabs than fit rests where a tab begins, and never hides the picked one") {
+GIANT_TEST("dock layout: a strip of more tabs than fit shows no tab in part: it rests where one begins, and one an edge cuts is covered") {
     // Tabs 80 wide, a strip 200 wide: the most it scrolls is 440.
     const float starts[] = {0.0f, 80.0f, 160.0f, 240.0f, 320.0f, 400.0f, 480.0f, 560.0f};
+    const float widths[] = {80.0f, 80.0f, 80.0f, 80.0f, 80.0f, 80.0f, 80.0f, 80.0f};
     const auto rest = [&starts](float scroll, float picked) { return tab_strip_rest(scroll, starts, 8, 440.0f, picked); };
     GIANT_CHECK(rest(0.0f, 0.0f) == 0.0f);       // (at its start)
     GIANT_CHECK(rest(120.0f, 240.0f) == 160.0f); // ("ain" at the left: on to where the next begins)
@@ -336,8 +337,18 @@ GIANT_TEST("dock layout: a strip of more tabs than fit rests where a tab begins,
     GIANT_CHECK(rest(120.0f, 80.0f) == 120.0f);  // (that would hide the picked one's start)
     GIANT_CHECK(rest(440.0f, 560.0f) == 440.0f); // (at its end, the last tab whole at the right)
     GIANT_CHECK(rest(410.0f, 560.0f) == 410.0f); // (the next start is past the end)
+    const auto covers = [&](float from, int picked) { return tab_strip_covers(from, 200.0f, starts, widths, 8, picked); };
+    GIANT_CHECK(covers(0.0f, 0).left == 0.0f && covers(0.0f, 0).right == 40.0f);     // (the third tab's first half)
+    GIANT_CHECK(covers(160.0f, 2).left == 0.0f && covers(160.0f, 2).right == 40.0f); // (whole at the left)
+    // At its end with the last picked (what the PC showed at 4K: "in" of Terrain): what is left of the cut tab goes.
+    GIANT_CHECK(covers(440.0f, 7).left == 40.0f && covers(440.0f, 7).right == 0.0f);
+    GIANT_CHECK(covers(120.0f, 1).left == 40.0f); // (the picked one too, scrolled half out of sight with the arrows)
+    const float wide_tabs[] = {300.0f, 80.0f};
+    const float wide_starts[] = {0.0f, 300.0f};
+    GIANT_CHECK(tab_strip_covers(50.0f, 200.0f, wide_starts, wide_tabs, 2, 0).left == 0.0f); // (unless it is wider than the strip)
+    GIANT_CHECK(covers(120.0f, 3).left == 40.0f && covers(120.0f, 3).right == 0.0f);
 
-    // In a real place: eight panels in a narrow column, the last brought forward.
+    // In a real place: eight panels in a narrow column, each brought forward in turn.
     Headless h;
     const char* names[] = {"Lighting", "Weather", "Picture", "Terrain", "Scatter", "Water", "Effects", "Building"};
     ImGuiID left = 0;
@@ -355,27 +366,86 @@ GIANT_TEST("dock layout: a strip of more tabs than fit rests where a tab begins,
         ImGui::DockBuilderFinish(h.dockspace);
     });
     for (int i = 0; i < 5; ++i) h.frame(panels);
-    const auto whole_at_left = [&](const char* picked) {
-        ImGuiTabBar* bar = ImGui::DockBuilderGetNode(left)->TabBar;
-        GIANT_CHECK(bar != nullptr && bar->WidthAllTabs > bar->BarRect.GetWidth());
+    int covered_at_the_end = 0;
+    // True when, with `picked` in front and the strip at rest, every tab is whole or wholly covered, by what was drawn.
+    // (`chosen` false: only scrolled to, as with the strip's arrows, the tab in front before staying so.)
+    const auto nothing_in_part = [&](const char* picked, bool chosen = true) {
+        ImGuiDockNode* node = ImGui::DockBuilderGetNode(left);
+        ImGuiTabBar* bar = node->TabBar;
+        GIANT_CHECK(bar != nullptr);
         ImGuiWindow* w = ImGui::FindWindowByName(picked);
-        bar->SelectedTabId = bar->NextScrollToTabId = w->TabId;
-        for (int i = 0; i < 120; ++i) h.frame(panels);
-        bar = ImGui::DockBuilderGetNode(left)->TabBar;
-        const float from = bar->ScrollingAnim, to = from + bar->BarRect.GetWidth(), most = bar->WidthAllTabs - bar->BarRect.GetWidth();
-        bool cut = false, seen = false;
-        for (const ImGuiTabItem& tab : bar->Tabs) {
-            cut = cut || (tab.Offset < from - 1.0f && tab.Offset + tab.Width > from + 1.0f);
-            if (tab.ID == w->TabId) seen = tab.Offset >= from - 1.0f && tab.Offset + tab.Width <= to + 1.0f;
+        bar->NextScrollToTabId = w->TabId;
+        if (chosen) {
+            h.frame([&] {
+                ImGui::FocusWindow(w);
+                panels();
+            });
         }
-        std::printf("    %s picked: scrolled %.0f of %.0f, a tab cut at the left: %s\n", picked, from, most, cut ? "yes" : "no");
+        for (int i = 0; i < 120; ++i) h.frame(panels);
+        node = ImGui::DockBuilderGetNode(left);
+        bar = node->TabBar;
+        const ImRect r = bar->BarRect;
+        const float from = bar->ScrollingAnim, to = from + r.GetWidth(), most = bar->WidthAllTabs - r.GetWidth();
+        // What the strip's colour was laid over, last of all: the filled boxes in the host's drawing that
+        // start at the strip's top (a box is four corners of one colour).
+        const ImU32 strip = ImGui::GetColorU32(node->IsFocused ? ImGuiCol_TitleBgActive : ImGuiCol_TitleBg) | IM_COL32_A_MASK;
+        const ImVector<ImDrawVert>& v = node->HostWindow->DrawList->VtxBuffer;
+        float left_to = r.Min.x, right_from = r.Max.x;
+        int box_at = -1;
+        for (int i = 0; i + 3 < v.Size; ++i) {
+            if (v[i].col != strip || v[i + 1].col != strip || v[i + 2].col != strip || v[i + 3].col != strip) continue;
+            if (std::fabs(v[i].pos.y - r.Min.y) > 0.5f || v[i + 2].pos.y > r.Max.y + 0.5f || v[i + 2].pos.y < r.Max.y - 3.0f) continue;
+            if (std::fabs(v[i].pos.x - r.Min.x) < 0.5f && v[i + 2].pos.x < r.Max.x - 1.0f) left_to = v[i + 2].pos.x, box_at = i;
+            if (std::fabs(v[i + 2].pos.x - r.Max.x) < 0.5f && v[i].pos.x > r.Min.x + 1.0f) right_from = v[i].pos.x, box_at = i;
+        }
+        // Nothing but its arrow is drawn over a cover after it (a tab's text drawn later would show through).
+        int over = 0;
+        for (int i = box_at < 0 ? v.Size : box_at + 4; i < v.Size; ++i) {
+            const bool in_left = v[i].pos.x > r.Min.x + 0.5f && v[i].pos.x < left_to - 0.5f;
+            const bool in_right = v[i].pos.x > right_from + 0.5f && v[i].pos.x < r.Max.x - 0.5f;
+            const bool arrow = ((v[i].col ^ ImGui::GetColorU32(ImGuiCol_TextDisabled)) & ~IM_COL32_A_MASK) == 0;
+            if ((in_left || in_right) && v[i].pos.y > r.Min.y && v[i].pos.y < r.Max.y && v[i].col != strip && !arrow) ++over;
+        }
+        bool whole = true, seen = false;
+        int cut = 0;
+        for (const ImGuiTabItem& tab : bar->Tabs) {
+            const float a = r.Min.x + tab.Offset - from, b = a + tab.Width; // where it is drawn
+            const bool in_sight = b > r.Min.x + 1.0f && a < r.Max.x - 1.0f;
+            const bool in_part = in_sight && (a < r.Min.x - 1.0f || b > r.Max.x + 1.0f);
+            if (tab.ID == w->TabId) seen = !in_part && in_sight && (!chosen || bar->SelectedTabId == w->TabId);
+            if (!in_part) continue;
+            ++cut;
+            // (Covered: from the strip's edge to past where the tab ends, or from before where it begins.)
+            whole = whole && (a < r.Min.x ? left_to >= b - 1.0f : right_from <= a + 1.0f);
+        }
+        if (from >= most - 0.5f && left_to > r.Min.x + 1.0f) ++covered_at_the_end;
+        std::printf("    %s in front: scrolled %.0f of %.0f; tabs an edge cuts: %d, covered %.0f at the left, %.0f at the right, drawn over: %d\n", picked, from,
+                    most, cut, left_to - r.Min.x, r.Max.x - right_from, over);
+        (void)to;
+        if (!whole) {
+            for (const ImGuiTabItem& tab : bar->Tabs) std::printf("      tab %.1f..%.1f%s\n", tab.Offset, tab.Offset + tab.Width, tab.ID == w->TabId ? " picked" : "");
+            std::printf("      strip %.1f..%.1f, scrolled %.2f (to rest at %.2f), all tabs %.1f\n", r.Min.x, r.Max.x, from, bar->ScrollingTarget, bar->WidthAllTabs);
+        }
         GIANT_CHECK(seen);
-        return !cut || from >= most - 0.5f; // (only at its very end may the left edge cut one)
+        GIANT_CHECK(over == 0);
+        return whole;
     };
-    for (const char* picked : {"Scatter", "Water", "Effects", "Building", "Terrain", "Lighting", "Picture"}) GIANT_CHECK(whole_at_left(picked));
-    // At 4K with large text too.
+    for (const char* picked : {"Scatter", "Water", "Effects", "Building", "Terrain", "Lighting", "Picture"}) GIANT_CHECK(nothing_in_part(picked));
+    for (const char* scrolled_to : {"Scatter", "Lighting", "Water", "Building", "Weather"}) GIANT_CHECK(nothing_in_part(scrolled_to, false));
+    // At 4K, at the sizes of text Windows' display scaling gives, and in a column dragged to odd widths (at its
+    // end with the last tab in front, the left edge falls anywhere in a tab).
     h.size = {3840.0f, 2160.0f};
-    h.scale = 2.0f;
-    for (int i = 0; i < 5; ++i) h.frame(panels);
-    for (const char* picked : {"Lighting", "Effects", "Scatter"}) GIANT_CHECK(whole_at_left(picked));
+    for (const float scale : {1.0f, 1.5f, 2.0f, 2.25f}) {
+        h.scale = scale;
+        for (const float wide : {0.0f, 37.0f, 81.0f, 133.0f}) {
+            h.frame([&] {
+                ImGui::DockBuilderGetNode(left)->SizeRef.x = default_dock_sizes(h.now()).left + wide;
+                ImGui::DockBuilderSetNodeSize(h.dockspace, h.size);
+                panels();
+            });
+            for (int i = 0; i < 5; ++i) h.frame(panels);
+            for (const char* picked : {"Lighting", "Building", "Scatter", "Building"}) GIANT_CHECK(nothing_in_part(picked));
+        }
+    }
+    GIANT_CHECK(covered_at_the_end >= 4); // (the case the PC showed was met, more than once)
 }

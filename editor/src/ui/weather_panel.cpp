@@ -80,6 +80,7 @@ void WeatherPanel::draw_groups(const world::Weather& w) {
             run("set_weather", {{"dust_color", {std::clamp(rgb[0], 0.0f, 1.0f), std::clamp(rgb[1], 0.0f, 1.0f), std::clamp(rgb[2], 0.0f, 1.0f)}}},
                 edit_group());
         }
+        if (w.dust > 0.0f) item_note("The colour of the dust in the air and of what it leaves on the ground: sand, red earth, grey ash.");
         slider("Ground level", "ground_level", w.ground_level, -10000.0f, 10000.0f, "The land's own height: clouds, storms, fog and dust are measured from it.", "%.0f m");
     }
     if (ImGui::CollapsingHeader("Rain and snow", ImGuiTreeNodeFlags_DefaultOpen)) {
@@ -87,12 +88,16 @@ void WeatherPanel::draw_groups(const world::Weather& w) {
         slider("Temperature", "temperature", w.temperature, -50.0f, 50.0f, "Rain above 2, sleet about 0, snow below. Water freezes in the cold too, the sea later than ponds.", "%.0f C");
         if (bool deep = w.extreme_cold > 0.5f; ImGui::Checkbox("Extreme cold", &deep)) set("extreme_cold", deep ? 1.0f : 0.0f);
         item_note("Arctic cold: the sea smokes and freezes.");
+        if (bool cover = m_state.render_settings.weather_cover; ImGui::Checkbox("Roofs keep the weather out", &cover)) {
+            run("set_render_settings", {{"weather_cover", cover}});
+        }
+        item_note("Rain, snow, puddles and the haze of fog stay out of closed rooms. Off: they come in everywhere.");
     }
     if (ImGui::CollapsingHeader("Storms###storms_group")) {
         slider("Storms", "storms", w.storms, 0.0f, 1.0f, "Thunderstorms that drift by, each with its own rain and lightning.");
         slider("Changes", "changes", w.changes, 0.0f, 1.0f, "Lets the weather wander by itself, from fair to stormy and back.");
     }
-    if (ImGui::CollapsingHeader("Ground now")) {
+    if (ImGui::CollapsingHeader("Ground and glass now###ground_now")) {
         // The ground's start values: setting one puts the ground there now.
         slider("Ground wet", "wetness", w.wetness, 0.0f, 1.0f, "Puts the ground there now; the weather then wets or dries it.");
         slider("Snow lying", "snow_cover", w.snow_cover, 0.0f, 1.0f, "Puts it there now; the weather then adds to it or melts it.");
@@ -105,6 +110,20 @@ void WeatherPanel::draw_groups(const world::Weather& w) {
             ImGui::TextWrapped("Now: ground %.0f%% wet, %.0f%% snow, %.0f%% ice, sea %.0f%% ice; falling: rain %.2f, snow %.2f",
                                g.wetness * 100.0f, g.snow_cover * 100.0f, g.ice * 100.0f, g.sea_ice * 100.0f, f.rain, f.snow);
             ImGui::PopStyleColor();
+            // What the weather has done to what stands in the open (glass's wear reads it): worked out by
+            // itself as the weather runs; set here to see a state now, or run the weather ahead.
+            const auto worn = [this](const char* label, const char* field, float value, const char* help) {
+                if (ImGui::SliderFloat(label, &value, 0.0f, 1.0f, "%.2f")) run("set_weather", {{field, std::clamp(value, 0.0f, 1.0f)}}, edit_group());
+                item_note(help);
+            };
+            worn("Rinsed by rain", "rinsed", g.rinsed, "How much rain has washed dust and smudges off windows in the open. Fades over dry days.");
+            worn("Spots left by rain", "spotted", g.spotted, "Dried drops left on glass after rain. Rain washes them off again.");
+            worn("Frost on glass", "frost", g.frost, "Frost on glass: grows on cold, damp, still nights and melts in the sun.");
+            if (ImGui::Button("Run ahead 1 hour")) run("set_weather", {{"advance_seconds", 3600.0}});
+            item_note("Lets this weather work on the ground and on glass for an hour, at once. Not undone by Undo: set the sliders back.");
+            ImGui::SameLine();
+            if (ImGui::Button("Run ahead 1 day")) run("set_weather", {{"advance_seconds", 86400.0}});
+            item_note("Lets this weather work on the ground and on glass for a whole day, at once. Not undone by Undo: set the sliders back.");
         }
     }
     ImGui::PopItemWidth();

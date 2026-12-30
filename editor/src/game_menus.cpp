@@ -1219,6 +1219,8 @@ bool GameMenus::begin_play() {
 }
 
 bool GameMenus::start_play() {
+    // (Glass shatters by itself: cut before the game begins, behind the loading screen where there is one.)
+    if (m_state.physics != nullptr && !m_state.physics->simulating()) (void)shatter_glass_by_default(m_state);
     if (m_state.play != nullptr && m_state.play->start(m_state.scene, m_state.camera, m_state.scene_generation)) {
         close();
         return true;

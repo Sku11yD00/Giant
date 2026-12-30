@@ -360,7 +360,7 @@ void add_path_kind(EditorState& state, const std::shared_ptr<RoadList>& list, wo
     card("Look", icons::palette, "What it looks like.",
          {"Ground under it", "Paint fades over", "Colour", "Roughness", "Soft edge", "Pictures", "Picture size", "Bumps", "Texture maps"}, 710, &RoadCards::look);
     card("Wear and weather", icons::droplet, "Cracks and potholes, puddles in rain, tracks in snow.",
-         {"Wear", "Puddles", "Tracks in snow", "Your own wear pictures"}, 720, &RoadCards::wear);
+         {"Wear", "Puddles", "Tracks in snow", "Dry roughness", "Your own wear pictures"}, 720, &RoadCards::wear);
     PlacedCard side;
     side.title = "Roadside";
     side.icon = icons::lamp;

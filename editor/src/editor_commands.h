@@ -528,6 +528,10 @@ struct EditorState {
     bool placed_markers = true;
     // A command whose form the Commands panel opens next (show_command).
     std::string command_form;
+    // What the Details panel's "Find a setting" box is set to next (find_setting; empty: emptied).
+    std::optional<std::string> find_setting;
+    // File > Import from Unreal project opens next frame (show_unreal_import).
+    bool show_unreal_import = false;
     // Sections added to panels, and the toolbar's Test menu (panel_sections.h).
     PanelSections sections;
     TestActions tests;
@@ -837,6 +841,15 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state);
 // What breaks, burns and is marked takes the scene's amounts (world::Destruction): each frame, and at once
 // where a command changes them (physics_commands.cpp).
 void follow_destruction(EditorState& state);
+// Glass shatters by itself (world::Destruction::glass_shatters): before simulating starts, every plain box of
+// glass that stands still and collides is made a placement of a kit of its shards (as make_breakable makes
+// it: a mirror too), and a breakable kit's own boxes of glass get the shards they break into. How many it
+// made so; nothing where all are done, the scene's switch is off or a game is being played. One undo step
+// in `context`; without one, only in a game (EditorState::game_mode: its own start, a saved game's load),
+// where there is nothing to undo to: in the editor a command cuts, or nothing does (scene_commands.cpp).
+// Left as they are: what moves, is hidden, is a prefab's part, is under 10 cm or over 60 m, a slab over
+// 20 m each way.
+usize shatter_glass_by_default(EditorState& state, ai::CommandContext* context = nullptr);
 // The terrain commands (terrain_commands.cpp).
 void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state);
 // Baking trails' and roads' stretches (road_bake.cpp).

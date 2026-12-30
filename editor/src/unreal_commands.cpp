@@ -1,5 +1,5 @@
 // Bringing assets in from an Unreal project (unreal_import.h), rule 7: list_unreal_projects, list_unreal_folders,
-// import_unreal, unreal_import_status, stop_unreal_import. The editor side of File > Import from Unreal project
+// import_unreal, unreal_import_status, stop_unreal_import, show_unreal_import. The editor side of File > Import from Unreal project
 // (ui/unreal_popup.h) and of an AI doing the same.
 #include "asset_files.h"
 #include "asset_index.h"
@@ -185,6 +185,15 @@ void register_unreal_commands(ai::CommandRegistry& registry, EditorState& state)
                 out["report"] = report_json(*state.unreal_report);
             }
             return CommandResult::success(std::move(out));
+        });
+
+    add({"show_unreal_import", "Opens File > Import from Unreal project, the window that picks a project and what to bring in. View state: not undoable.",
+         Json{{"type", "object"}, {"additionalProperties", false}, {"properties", Json::object()}}, false, {}},
+        [&state, none_here, playing](const Json&, CommandContext&) {
+            if (state.unreal == nullptr) return CommandResult::failure(none_here);
+            if (playing()) return CommandResult::failure("playing: assets are brought from Unreal while editing (play off first)");
+            state.show_unreal_import = true;
+            return CommandResult::success({{"open", true}});
         });
 
     add({"stop_unreal_import", "Stops the import from Unreal that is running, Unreal with it. What was written stays, without its materials.",

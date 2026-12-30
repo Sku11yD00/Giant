@@ -312,6 +312,10 @@ std::vector<Placeable> default_placeables() {
           {"metallic", 1.0},
           {"roughness", 0.03},
           {"mirror", {{"on", true}, {"offset", {0.0, 0.0, 0.5}}}}}},
+        // A window pane: clear glass 8 mm thick, standing, wearing as glass does by itself.
+        {"Glass pane",
+         "Surface",
+         {{"shape", "cube"}, {"scale", {1.2, 1.2, 0.008}}, {"base_color", {1.0, 1.0, 1.0}}, {"roughness", 0.03}, {"glass", true}}},
         // A red banner hanging from its top edge.
         {"Cloth", "Soft", {{"shape", "cloth"}, {"base_color", {0.6, 0.08, 0.06}}, {"roughness", 0.8}}},
         {"Rope", "Soft", {{"shape", "rope"}, {"base_color", {0.55, 0.42, 0.26}}, {"roughness", 0.9}}},
