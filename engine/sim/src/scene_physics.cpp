@@ -4,6 +4,7 @@
 #include "giant/sim/stress.h"
 
 #include <algorithm>
+#include <bit>
 #include <atomic>
 #include <iterator>
 #include <string>
@@ -2618,6 +2619,143 @@ void ScenePhysics::mend(world::EntityId id, Tracked& t, std::vector<BodyId>& gon
     m_redraw.push_back(id);
 }
 
+// A pane of glass standing by itself (a placement all of thin glass: a window, a mirror), once shards are
+// out of it, stands by what holds its rim and not by being the lowest of its kit: a shard of the rim
+// has footing where something fixed that is not the pane meets its edge (a frame, a wall's opening, a
+// sill, the floor it is set in). What is left in one piece and held along two sides or more stays, as a
+// pane with a hole in it does, and so does what hangs on a piece made to hold (anchor) or lies with
+// the most of its face against something (a mirror on a wall: each such shard sticks where it is);
+// held along one side only, the jagged glass within k_pane_left of that side stays and the rest comes
+// down; held nowhere, all of it does. Sets the pieces' footing, for loosen (which lets go what none
+// holds) and for the weighing, and gives the pieces past a single side's strip. Asked at each
+// loosening, not when what held it goes: a pane whose frame is taken away comes down at its next blow.
+std::vector<u32> ScenePhysics::hold_pane(Tracked& t, const world::Kit& kit) {
+    constexpr float k_thin = 0.1f;        // m: thicker is a block of glass, standing as blocks do
+    constexpr float k_rim = 0.02f;        // m: a shard this near the pane's edge is of its rim
+    constexpr double k_frame = 0.04;      // m: how far past the rim what holds it may be
+    constexpr float k_pane_left = 0.3f;   // m of jagged glass left along a single side that holds
+    Broken& b = *t.broken;
+    std::vector<u32> let_go;
+    Vec3 lo{}, hi{};
+    bool any = false;
+    for (usize i = 0; i < b.pieces.size(); ++i) {
+        const Broken::Piece& p = b.pieces[i];
+        if (!p.collides) continue;
+        if (stuff_of(kit.pieces[i].material) != world::Surface::glass) return let_go;
+        lo = any ? Vec3{std::min(lo.x, p.lo.x), std::min(lo.y, p.lo.y), std::min(lo.z, p.lo.z)} : p.lo;
+        hi = any ? Vec3{std::max(hi.x, p.hi.x), std::max(hi.y, p.hi.y), std::max(hi.z, p.hi.z)} : p.hi;
+        any = true;
+    }
+    if (!any) return let_go;
+    const Vec3 size = hi - lo;
+    const usize thin = size.x <= size.y && size.x <= size.z ? 0 : size.y <= size.z ? 1 : 2;
+    const std::array<usize, 2> along{(thin + 1) % 3, (thin + 2) % 3};
+    const auto of = [](const Vec3& v, usize axis) { return axis == 0 ? v.x : axis == 1 ? v.y : v.z; };
+    if (of(size, thin) > k_thin || of(size, thin) * 4.0f > std::min(of(size, along[0]), of(size, along[1]))) return let_go;
+    PhysicsWorld::RayFilter not_own;
+    not_own.fixed_only = true;
+    not_own.accept = [mine = t.body, lies = b.lies](BodyId body, u64) { return body != mine && body != lies; };
+    const Quat& turn = t.look.transform.rotation;
+    const auto ray = [&](const Vec3& middle, const Vec3& to, double far) {
+        const Vec3 from = rotate(turn, middle);
+        return m_physics.raycast(t.look.transform.position + DVec3{from.x, from.y, from.z}, rotate(turn, to), far, not_own).has_value();
+    };
+    // By piece, which of the four sides of the rim hold it (bits: along[0] low, high, along[1] low, high).
+    // Rays only from the shards of the rim: a pane of 96 asks some 40.
+    constexpr u8 k_anchored = 16;
+    Vec3 across{};
+    (thin == 0 ? across.x : thin == 1 ? across.y : across.z) = 1.0f;
+    std::vector<u8> sides(b.pieces.size(), 0);
+    std::vector<u8> footing(b.pieces.size(), 0);
+    for (usize i = 0; i < b.pieces.size(); ++i) {
+        const Broken::Piece& p = b.pieces[i];
+        if (!p.collides) continue; // (those out of it too: the weighing knows the pane whole by the same footing)
+        if (kit.pieces[i].anchor) sides[i] |= k_anchored;
+        const Vec3 middle = (p.lo + p.hi) * 0.5f;
+        for (usize s = 0; s < 4; ++s) {
+            const usize axis = along[s / 2];
+            const bool high = s % 2 == 1;
+            if (high ? of(p.hi, axis) < of(hi, axis) - k_rim : of(p.lo, axis) > of(lo, axis) + k_rim) continue;
+            Vec3 out{};
+            (axis == 0 ? out.x : axis == 1 ? out.y : out.z) = high ? 1.0f : -1.0f;
+            const double far = static_cast<double>(high ? of(hi, axis) - of(middle, axis) : of(middle, axis) - of(lo, axis)) + k_frame;
+            if (ray(middle, out, far)) sides[i] |= static_cast<u8>(1u << s);
+        }
+        footing[i] = sides[i] != 0 ? 1 : 0;
+    }
+    // Each part of it left in one piece: by how many sides it is held.
+    std::vector<u8> seen(b.pieces.size(), 0);
+    std::vector<u32> walk, part;
+    for (u32 start = 0; start < b.pieces.size(); ++start) {
+        if (seen[start] != 0 || !b.pieces[start].collides || b.pieces[start].loose) continue;
+        part.clear();
+        walk.assign(1, start);
+        seen[start] = 1;
+        u8 held = 0;
+        while (!walk.empty()) {
+            const u32 i = walk.back();
+            walk.pop_back();
+            part.push_back(i);
+            held |= sides[i];
+            for (const auto& [j, bond] : b.pieces[i].touching) {
+                if (seen[j] != 0 || b.pieces[j].loose || b.gave(bond)) continue;
+                seen[j] = 1;
+                walk.push_back(j);
+            }
+        }
+        // Held by a piece made to hold, or along two sides or more (it bridges): it stays as it is.
+        if ((held & k_anchored) != 0 || std::popcount(held) >= 2) continue;
+        // Else its face is asked (only now: most panes are held by their rim). Against a wall the
+        // most of it lies on something; a kerb or a prop beside one shard holds no pane.
+        usize lying = 0;
+        const double deep = 0.5 * static_cast<double>(of(size, thin)) + k_frame;
+        for (const u32 i : part) {
+            const Vec3 middle = (b.pieces[i].lo + b.pieces[i].hi) * 0.5f;
+            if (ray(middle, across, deep) || ray(middle, across * -1.0f, deep)) {
+                seen[i] = 2;
+                ++lying;
+            }
+        }
+        if (lying * 2 >= part.size()) {
+            for (const u32 i : part) footing[i] = seen[i] == 2 ? 1 : footing[i];
+            continue;
+        }
+        if (held == 0) continue; // (none holds it: loosen lets it go)
+        const usize s = static_cast<usize>(std::countr_zero(held));
+        const usize axis = along[s / 2];
+        const bool high = s % 2 == 1;
+        // (What is past the jagged strip hangs on nothing: its bonds to the strip are as given. A
+        // small pane keeps a quarter of itself.)
+        const float left = std::min(k_pane_left, 0.25f * of(size, axis));
+        for (const u32 i : part) {
+            const float middle = 0.5f * (of(b.pieces[i].lo, axis) + of(b.pieces[i].hi, axis));
+            const float off = high ? of(hi, axis) - middle : middle - of(lo, axis);
+            if (off > left) let_go.push_back(i);
+        }
+    }
+    // The weighing goes by the same footing (a weighing on its way has the old frame; held nowhere,
+    // all of it is let go and there is nothing to weigh).
+    bool changed = false, any_holds = false;
+    for (usize i = 0; i < b.pieces.size(); ++i) {
+        Broken::Piece& p = b.pieces[i];
+        if (!p.collides) continue;
+        p.footing = footing[i] != 0;
+        any_holds = any_holds || p.footing;
+        changed = changed || b.frame->blocks[i].fixed != p.footing;
+    }
+    if (changed && any_holds) {
+        const auto frame = std::make_shared<Frame>();
+        frame->blocks = b.frame->blocks;
+        frame->bonds = b.frame->bonds;
+        frame->holds = b.frame->holds;
+        for (usize i = 0; i < b.pieces.size(); ++i) {
+            if (b.pieces[i].collides) frame->blocks[i].fixed = b.pieces[i].footing;
+        }
+        b.frame = frame;
+    }
+    return let_go;
+}
+
 usize ScenePhysics::loosen(world::EntityId id, Tracked& t, const std::vector<std::pair<u32, Vec3>>& pushes, bool given, bool crumbles) {
     const world::Kit* kit = find_kit(t.look.kit);
     if (kit == nullptr || !kit->breakable || t.look.shape != world::Shape::kit) return 0;
@@ -2691,6 +2829,13 @@ usize ScenePhysics::loosen(world::EntityId id, Tracked& t, const std::vector<std
         }
     }
     for (const u32 i : newly) b.pieces[i].loose = true;
+    // (Also as bonds give with no blow, and for what a kept game left broken: any of it out.)
+    if (!is_joined(id) && (!newly.empty() || std::any_of(b.pieces.begin(), b.pieces.end(), [](const Broken::Piece& p) { return p.loose; }))) {
+        for (const u32 i : hold_pane(t, *kit)) {
+            b.pieces[i].loose = true;
+            newly.push_back(i);
+        }
+    }
     // What still stands on the ground through touching pieces; the rest falls.
     std::vector<u8> held(b.pieces.size(), 0);
     std::vector<u32> walk;
