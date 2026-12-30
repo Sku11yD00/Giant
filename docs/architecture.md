@@ -14547,7 +14547,7 @@ gables, whose hull would fill their hole. Variants of a role are picked by weigh
 hash of the place, so placing again picks the same. Undo keeps only the
 ids; what it takes away is what redo puts back.
 
-**What a folder lacks is made, what does not fit is left out.**
+**What a folder lacks is made, what does not fit is left out.** **The made pieces carry the set's picture.** A made gable takes the first wall file's texture mapping (fitted to its facing corners as u and v by the metre) and a made hip piece the first roof file's, written into each wedge's name (`@wedge/...~a_b_c_d_e_f`), so the picture is the size it is on the wall and runs on from the pieces below; a cut to a roof's span and rise makes such wedges anew at their size instead of scaling them, which would stretch the picture. A file without texture coordinates leaves the made pieces as a grey box's.
 `make_building_set` gives a set whose files have no gable or no `roof_hip`
 the grey box's made ones as kits of its own ("<set>: gable", "<set>:
 roof_hip": wedges at its module, in the look of its first wall or roof

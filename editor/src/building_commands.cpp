@@ -17,6 +17,8 @@
 #include "giant/core/math.h"
 #include "giant/core/text.h"
 #include "giant/geometry/breakable.h"
+#include "giant/geometry/fbx.h"
+#include "giant/geometry/gltf.h"
 #include "giant/world/building_set.h"
 
 #include <algorithm>
@@ -1202,10 +1204,34 @@ struct KitMaker {
             const Vec3 axes[3] = {rotate(p.transform.rotation, Vec3{1.0f, 0.0f, 0.0f}), rotate(p.transform.rotation, Vec3{0.0f, 1.0f, 0.0f}),
                                   rotate(p.transform.rotation, Vec3{0.0f, 0.0f, 1.0f})};
             float* sizes[3] = {&p.transform.scale.x, &p.transform.scale.y, &p.transform.scale.z};
+            const DVec3 was = source->pieces[static_cast<usize>(&p - cut.pieces.data())].transform.position;
             for (usize a = 0; a < 3; ++a) {
                 const float ax = std::abs(axes[a].x), ay = std::abs(axes[a].y), az = std::abs(axes[a].z);
                 *sizes[a] *= ax >= ay && ax >= az ? by.x : ay >= az ? by.y : by.z;
             }
+            // A wedge that maps its picture by the metre is made at its new size, not scaled to it (scaled, its
+            // picture would stretch with it): the same picture a metre, starting where its new place in the kit
+            // puts it (the kit's picture stays where it was at the kit's origin).
+            std::optional<MeshLibrary::Wedge> wedge = MeshLibrary::wedge_size(p.mesh);
+            if (!wedge || !wedge->mapped) continue;
+            const Vec3 scale = p.transform.scale;
+            // (Its place as its own x and y count it, before and now: quarter turns, so each is one of the kit's axes.)
+            const auto own = [&](const DVec3& at, const Vec3& axis) {
+                return at.x * static_cast<double>(axis.x) + at.y * static_cast<double>(axis.y) + at.z * static_cast<double>(axis.z);
+            };
+            const double dx = own(p.transform.position, axes[0]) - own(was, axes[0]);
+            const double dy = own(p.transform.position, axes[1]) - own(was, axes[1]);
+            wedge->uv[2] += static_cast<float>(static_cast<double>(wedge->uv[0]) * dx + static_cast<double>(wedge->uv[1]) * dy);
+            wedge->uv[5] += static_cast<float>(static_cast<double>(wedge->uv[3]) * dx + static_cast<double>(wedge->uv[4]) * dy);
+            wedge->width *= scale.x;
+            wedge->from *= scale.y;
+            wedge->to *= scale.y;
+            wedge->depth *= scale.z;
+            p.mesh = MeshLibrary::wedge_path(*wedge);
+            for (Vec3& point : p.hull) point = {point.x * scale.x, point.y * scale.y, point.z * scale.z};
+            p.transform.scale = {1.0f, 1.0f, 1.0f};
+            // (Made now: its box is known to snapping and picking at once.)
+            if (state.meshes != nullptr && (state.play == nullptr || !state.play->playing())) (void)state.meshes->load(p.mesh);
         }
         if (const world::Kit* had = state.scene.find_kit(cut_name)) {
             // (Its pieces' places to a tenth of a millimetre: a kit cut again from its file anew was placed
@@ -1419,6 +1445,90 @@ std::optional<PlacedPiece> building_piece_of(const world::Scene& scene, const wo
 
 namespace {
 
+// How a file's picture lies on its face: u = a p + b q + c, v = d p + e q + f, p and q metres along the face
+// as the piece is fitted in its set (a wall's: along it and up; a roof's: along x and z).
+struct PictureMap {
+    double a = 0, b = 0, c = 0, d = 0, e = 0, f = 0;
+};
+
+// The map of `file`'s biggest face as its role fits it, by least squares over that face's corners (exact for a
+// picture laid flat on it, as modular pieces' are); none for a file without uvs, or whose face has none to speak of.
+std::optional<PictureMap> picture_map_of(const std::string& file, BuildingRole role, const world::Transform& fit) {
+    const std::filesystem::path path = path_from_utf8(file.substr(0, file.find('|')));
+    const geometry::ImportResult read = geometry::is_fbx_path(path) ? geometry::import_fbx_file(path) : geometry::import_gltf_file(path);
+    if (!read.ok() || !read.has_uvs) return std::nullopt;
+    const bool flat = role == BuildingRole::roof; // (its face looks up; a wall's along its thickness, z as fitted)
+    double sums[6] = {}, us[3] = {}, vs[3] = {};
+    usize count = 0;
+    // (The corners of the faces that look that way; of a file with rounded normals, where none does, every corner.)
+    for (const bool facing : {true, false}) {
+        for (const geometry::Vertex& v : read.mesh.vertices) {
+            const Vec3 n = rotate(fit.rotation, v.normal);
+            if (facing && std::abs(flat ? n.y : n.z) < 0.9f) continue;
+            const Vec3 at = rotate(fit.rotation, v.position);
+            const double p = static_cast<double>(at.x) + fit.position.x;
+            const double q = flat ? static_cast<double>(at.z) + fit.position.z : static_cast<double>(at.y) + fit.position.y;
+            // (Normal equations of u and v = [p q 1] . x.)
+            sums[0] += p * p, sums[1] += p * q, sums[2] += p, sums[3] += q * q, sums[4] += q, sums[5] += 1.0;
+            us[0] += p * static_cast<double>(v.uv.u), us[1] += q * static_cast<double>(v.uv.u), us[2] += static_cast<double>(v.uv.u);
+            vs[0] += p * static_cast<double>(v.uv.v), vs[1] += q * static_cast<double>(v.uv.v), vs[2] += static_cast<double>(v.uv.v);
+            ++count;
+        }
+        if (count >= 3) break;
+        count = 0;
+        for (double& sum : sums) sum = 0.0;
+        for (usize i = 0; i < 3; ++i) us[i] = vs[i] = 0.0;
+    }
+    if (count < 3) return std::nullopt;
+    const double m[3][3] = {{sums[0], sums[1], sums[2]}, {sums[1], sums[3], sums[4]}, {sums[2], sums[4], sums[5]}};
+    const auto det3 = [](const double x[3][3]) {
+        return x[0][0] * (x[1][1] * x[2][2] - x[1][2] * x[2][1]) - x[0][1] * (x[1][0] * x[2][2] - x[1][2] * x[2][0]) +
+               x[0][2] * (x[1][0] * x[2][1] - x[1][1] * x[2][0]);
+    };
+    const double det = det3(m);
+    if (std::abs(det) < 1e-9) return std::nullopt; // (its corners in a line)
+    const auto solve = [&](const double rhs[3], double out[3]) {
+        for (usize col = 0; col < 3; ++col) {
+            double with[3][3];
+            for (usize i = 0; i < 3; ++i) {
+                for (usize j = 0; j < 3; ++j) with[i][j] = j == col ? rhs[i] : m[i][j];
+            }
+            out[col] = det3(with) / det;
+        }
+    };
+    double u[3], v[3];
+    solve(us, u);
+    solve(vs, v);
+    // (A picture that does not change across the face is no map: every corner one spot of it.)
+    if (std::abs(u[0] * v[1] - u[1] * v[0]) < 1e-8) return std::nullopt;
+    return PictureMap{u[0], u[1], u[2], v[0], v[1], v[2]};
+}
+
+// Gives a made kit's wedges the picture `map` lays over the kit's own plane (a gable's: x along and y up; a hip
+// triangle's: x and z), so they show it at its size and carry on from one another.
+void map_wedges(world::Kit& kit, const PictureMap& map, bool flat) {
+    for (world::KitPiece& p : kit.pieces) {
+        std::optional<MeshLibrary::Wedge> wedge = MeshLibrary::wedge_size(p.mesh);
+        if (!wedge) continue;
+        // The kit's plane coordinates of the wedge's origin and of a metre along its own x and y.
+        const auto plane = [&](const Vec3& local) {
+            const Vec3 at = rotate(p.transform.rotation, Vec3{local.x * p.transform.scale.x, local.y * p.transform.scale.y, local.z * p.transform.scale.z});
+            const double x = p.transform.position.x + static_cast<double>(at.x);
+            const double y = (flat ? p.transform.position.z : p.transform.position.y) + static_cast<double>(flat ? at.z : at.y);
+            return std::pair<double, double>{x, y};
+        };
+        const auto [x0, y0] = plane({0.0f, 0.0f, 0.0f});
+        const auto [x1, y1] = plane({1.0f, 0.0f, 0.0f});
+        const auto [x2, y2] = plane({0.0f, 1.0f, 0.0f});
+        const auto u = [&](double x, double y) { return map.a * x + map.b * y + map.c; };
+        const auto v = [&](double x, double y) { return map.d * x + map.e * y + map.f; };
+        wedge->mapped = true;
+        wedge->uv = {static_cast<float>(u(x1, y1) - u(x0, y0)), static_cast<float>(u(x2, y2) - u(x0, y0)), static_cast<float>(u(x0, y0) - std::floor(u(x0, y0))),
+                     static_cast<float>(v(x1, y1) - v(x0, y0)), static_cast<float>(v(x2, y2) - v(x0, y0)), static_cast<float>(v(x0, y0) - std::floor(v(x0, y0)))};
+        p.mesh = MeshLibrary::wedge_path(*wedge);
+    }
+}
+
 // The pieces made for a set from files: their kits, what the scene had under those names, and what to say.
 struct MadePieces {
     std::vector<world::Kit> kits;
@@ -1476,6 +1586,15 @@ void make_missing_pieces(EditorState& state, BuildingSet& set, const BuildingSet
                 if (m.mesh == nullptr) continue; // (the next file of the kind)
                 const world::Material look = m.mesh->material.value_or(world::Material{});
                 for (world::KitPiece& k : kit.pieces) k.material = look;
+                // Its picture as the file's lies on it: a gable's carries on up from the wall under it (a
+                // storey up the wall's own), a hip triangle's lies as a roof slab's from its low corner.
+                if (m.mesh->box_min.x <= m.mesh->box_max.x) {
+                    const world::Transform fit = fit_building_piece(p.role, m.mesh->box_min, m.mesh->box_max);
+                    if (std::optional<PictureMap> map = picture_map_of(p.mesh, p.role, fit)) {
+                        if (!roofing) map->c += map->b * static_cast<double>(set.height), map->f += map->e * static_cast<double>(set.height);
+                        map_wedges(kit, *map, roofing);
+                    }
+                }
                 break;
             }
             // (Its made meshes now: their boxes are known to snapping and picking at once.)

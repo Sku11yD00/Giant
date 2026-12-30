@@ -767,6 +767,17 @@ geometry::ImportResult wedge_import(const MeshLibrary::Wedge& w) {
         const float high = v.position.y > 0.0f ? from + (to - from) * along : 0.0f;
         if (v.normal.y > 0.5f) v.normal = up;
         v.position = {along * w.width, high, v.position.z * w.depth};
+        if (!w.mapped) continue;
+        v.uv = {w.uv[0] * v.position.x + w.uv[1] * v.position.y + w.uv[2], w.uv[3] * v.position.x + w.uv[4] * v.position.y + w.uv[5]};
+        // (The way u grows across the face, for a normal map; mirrored where the picture is.)
+        const float det = w.uv[0] * w.uv[4] - w.uv[1] * w.uv[3];
+        if (std::abs(det) < 1e-12f) continue;
+        const Vec3 du = normalize_or_zero(Vec3{w.uv[4], -w.uv[3], 0.0f} * (1.0f / det));
+        const Vec3 dv = Vec3{-w.uv[1], w.uv[0], 0.0f} * (1.0f / det);
+        const Vec3 along_face = normalize_or_zero(du - v.normal * dot(du, v.normal));
+        if (length(along_face) < 0.5f) continue; // (a face end on to the picture: the cube's own)
+        v.tangent = along_face;
+        v.bitangent_sign = dot(cross(v.normal, along_face), dv) <= 0.0f ? 1.0f : -1.0f; // (v runs down the picture)
     }
     out.has_uvs = true;
     out.triangle_materials.assign(out.mesh.indices.size() / 3, 0);
@@ -1183,7 +1194,15 @@ std::optional<Vec3> MeshLibrary::box_size(std::string_view path) {
 
 std::string MeshLibrary::wedge_path(const Wedge& w) {
     const auto mm = [](float side, float least) { return std::to_string(static_cast<u32>(std::clamp(std::round(std::fabs(side) * 1000.0f), least, k_most_box_mm))); };
-    return std::string(k_wedge_prefix) + mm(w.width, 1.0f) + "x" + mm(w.from, 0.0f) + "x" + mm(w.to, 0.0f) + "x" + mm(w.depth, 1.0f);
+    std::string path = std::string(k_wedge_prefix) + mm(w.width, 1.0f) + "x" + mm(w.from, 0.0f) + "x" + mm(w.to, 0.0f) + "x" + mm(w.depth, 1.0f);
+    if (!w.mapped) return path;
+    for (usize i = 0; i < 6; ++i) {
+        // (Ten-thousandths; where the picture starts, c and f, within one repeat.)
+        double v = std::round(static_cast<double>(std::clamp(w.uv[i], -1000.0f, 1000.0f)) * 10000.0);
+        if (i == 2 || i == 5) v = v - std::floor(v / 10000.0) * 10000.0;
+        path += (i == 0 ? "~" : "_") + std::to_string(static_cast<i32>(v));
+    }
+    return path;
 }
 
 std::optional<MeshLibrary::Wedge> MeshLibrary::wedge_size(std::string_view path) {
@@ -1199,9 +1218,33 @@ std::optional<MeshLibrary::Wedge> MeshLibrary::wedge_size(std::string_view path)
         at = next;
     }
     // (A width and a depth, and a height at one end at least.)
-    if (at != end || mm[0] == 0 || mm[3] == 0 || (mm[1] == 0 && mm[2] == 0)) return std::nullopt;
-    return Wedge{static_cast<float>(mm[0]) * 0.001f, static_cast<float>(mm[1]) * 0.001f, static_cast<float>(mm[2]) * 0.001f,
-                 static_cast<float>(mm[3]) * 0.001f};
+    if (mm[0] == 0 || mm[3] == 0 || (mm[1] == 0 && mm[2] == 0)) return std::nullopt;
+    Wedge wedge{static_cast<float>(mm[0]) * 0.001f, static_cast<float>(mm[1]) * 0.001f, static_cast<float>(mm[2]) * 0.001f,
+                static_cast<float>(mm[3]) * 0.001f};
+    if (at == end) return wedge;
+    // Its picture's mapping: six whole numbers (one name a mapping: no "+5", no "007", c and f within a repeat).
+    if (*at++ != '~') return std::nullopt;
+    for (usize i = 0; i < 6; ++i) {
+        if (i > 0 && (at == end || *at++ != '_')) return std::nullopt;
+        if (at == end || *at == '+') return std::nullopt;
+        const char* const digits = *at == '-' ? at + 1 : at;
+        if (digits == end || (*digits == '0' && (digits != at || (digits + 1 != end && digits[1] != '_')))) return std::nullopt;
+        i32 value = 0;
+        const auto [next, failed] = std::from_chars(at, end, value);
+        if (failed != std::errc{} || value < -10000000 || value > 10000000) return std::nullopt;
+        if ((i == 2 || i == 5) && (value < 0 || value > 9999)) return std::nullopt;
+        wedge.uv[i] = static_cast<float>(value) * 0.0001f;
+        at = next;
+    }
+    if (at != end) return std::nullopt;
+    wedge.mapped = true;
+    return wedge;
+}
+
+std::optional<geometry::ImportResult> MeshLibrary::made_import(std::string_view path) {
+    if (const std::optional<Vec3> box = box_size(path)) return box_import(*box);
+    if (const std::optional<Wedge> wedge = wedge_size(path)) return wedge_import(*wedge);
+    return std::nullopt;
 }
 
 bool MeshLibrary::is_assembly_file(std::string_view path) {
@@ -2019,7 +2062,7 @@ std::unique_ptr<MeshLibrary::Prepared> MeshLibrary::prepare(const std::string& p
             if (!box && path.starts_with(k_box_prefix)) return fail(path + ": not a box's name (\"@box/<width>x<height>x<depth>\", whole millimetres)");
             const std::optional<Wedge> wedge = wedge_size(path);
             if (!wedge && path.starts_with(k_wedge_prefix)) {
-                return fail(path + ": not a wedge's name (\"@wedge/<width>x<height>x<height>x<depth>\", whole millimetres)");
+                return fail(path + ": not a wedge's name (\"@wedge/<width>x<height>x<height>x<depth>\", whole millimetres, and its mapping if any)");
             }
             imported = box     ? box_import(*box)
                        : wedge ? wedge_import(*wedge)
