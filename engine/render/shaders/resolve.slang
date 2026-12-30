@@ -2760,7 +2760,10 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                 snowed = saturate(ground_here(sky, s.world.xz).y);
                 // (The sky a metre out from its side: over its own foot the cover map has the thing itself, a crate's roof.)
                 const float2 out_from = s.n.xz / max(length(s.n.xz), 1e-3);
-                snowed = snowed > 0.0 ? snowed * open_sky(sky, s.world + float3(out_from.x, 0.5, out_from.y), float3(0.0, 1.0, 0.0)) : 0.0;
+                // (Or at the foot itself: a metre out from one crate may be under the next.)
+                snowed = snowed > 0.0 ? snowed * max(open_sky(sky, s.world + float3(out_from.x, 0.5, out_from.y), float3(0.0, 1.0, 0.0)),
+                                                     open_sky(sky, s.world, float3(0.0, 1.0, 0.0)))
+                                      : 0.0;
             }
             ground = seam_share(heights, s.world, s.n.y, seam_lip(s.flags), s.radius,
                                 length(s.world) * 2.0 / max(f.p11 * f.height, 1e-6), extras.grime_place.xz, snowed, foot, lies,
