@@ -2708,7 +2708,10 @@ void EditorPanels::draw_properties() {
             }
             // (Glass's colour is its tint and its metallic its coating: the same values under the names they have on glass.)
             float tint[3] = {e->material.base_color.x, e->material.base_color.y, e->material.base_color.z};
-            if (ImGui::ColorEdit3("Glass tint", tint)) set("base_color", {tint[0], tint[1], tint[2]});
+            if (ImGui::ColorEdit3("Glass tint", tint, ImGuiColorEditFlags_Float)) {
+                for (float& v : tint) v = std::clamp(v, 0.0f, 1.0f);
+                set("base_color", triple_json(tint));
+            }
             float coating = e->material.metallic;
             if (ImGui::SliderFloat("Coating", &coating, 0.0f, 1.0f)) set("metallic", std::clamp(coating, 0.0f, 1.0f));
         }

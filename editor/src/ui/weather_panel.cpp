@@ -115,7 +115,7 @@ void WeatherPanel::draw_groups(const world::Weather& w) {
             worn("Spots left by rain", "spotted", g.spotted, "Dried drops left on glass after rain. Rain washes them off again.");
             worn("Frost on glass", "frost", g.frost, "Frost on glass: grows on cold, damp, still nights and melts in the sun.");
             if (ImGui::Button("Run ahead 1 hour")) run("set_weather", {{"advance_seconds", 3600.0}});
-            item_note("Lets this weather work on the ground and on glass for an hour, at once.");
+            item_note("Lets this weather work on the ground and on glass for an hour, at once. Not undone by Undo: set the sliders back.");
             ImGui::SameLine();
             if (ImGui::Button("Run ahead 1 day")) run("set_weather", {{"advance_seconds", 86400.0}});
             item_note("The same for a whole day.");
