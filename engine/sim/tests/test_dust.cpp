@@ -88,8 +88,12 @@ GIANT_TEST("dust: many puffs thrown up in one place are one cloud that still sho
     for (int i = 0; i < 20; ++i) dust.emit({0.3 * (i % 5), 0.3 * (i / 5), 0.0}, 3.3f, 1.5f / 3.3f);
     GIANT_CHECK(dust.puffs().size() == 1);
     const DustPuff& p = dust.puffs()[0];
-    GIANT_CHECK(p.density * p.radius <= 2.01f);
+    GIANT_CHECK(p.density * p.radius <= 1.51f);
     GIANT_CHECK(p.density * p.radius >= 1.4f); // (no thinner than one of them)
+    // And as it grows it thins, as one puff does.
+    const float first = p.density * p.radius;
+    for (int i = 0; i < 60; ++i) dust.step(0.1f, {});
+    GIANT_CHECK(dust.puffs().size() == 1 && dust.puffs()[0].density * dust.puffs()[0].radius < first);
     // One far denser than that keeps what it was given, spread over what it grew to.
     Dust thick;
     thick.emit({0.0, 0.0, 0.0}, 2.0f, 5.0f);
