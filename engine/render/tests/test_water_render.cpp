@@ -962,8 +962,14 @@ GIANT_TEST("water render: d3d12 running water carries its waves; rapids foam; a 
     for (u32 y = 0; y < k_h; ++y) {
         for (u32 x = 0; x < k_w; ++x) patches += green(patched, x, y) > (darkest + brightest) / 2 ? usize{1} : usize{0};
     }
-    std::printf("    with no sky and no waves, half-white rapids run from %d to %d, %zu pixels the brighter half\n", darkest, brightest, patches);
-    GIANT_CHECK(brightest - darkest > 40 && patches > k_w * k_h / 20 && patches < k_w * k_h * 19 / 20);
+    // (Patches, not one smooth slope of light across the picture: neighbours that differ.)
+    usize edges = 0;
+    for (u32 y = 0; y < k_h; ++y) {
+        for (u32 x = 0; x + 1 < k_w; ++x) edges += std::abs(green(patched, x, y) - green(patched, x + 1, y)) > 15 ? usize{1} : usize{0};
+    }
+    std::printf("    with no sky and no waves, half-white rapids run from %d to %d, %zu pixels the brighter half, %zu edges\n", darkest, brightest,
+                patches, edges);
+    GIANT_CHECK(brightest - darkest > 40 && patches > k_w * k_h / 20 && patches < k_w * k_h * 19 / 20 && edges > 60);
     // Calm again, its slope falling 1 m in 10 towards +x: lit as it leans.
     for (WaterVertex& w : v) {
         w.flow_z = 0.0f;

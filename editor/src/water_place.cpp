@@ -116,42 +116,61 @@ Json answer(const Water& w, const WaterShaping& shaping) {
 
 // The way a river runs on from (x, z), looked at `reach` metres round it: down the ground's steepest fall, or,
 // where that is more than `most_fall` a metre (over 0), the way that falls most without falling more (a broad
-// river winds round a hill, it does not run straight down it; on a steep one that is along its side). Level ground: along x.
-void downhill(const Terrain& t, double x, double z, double reach, double most_fall, double& way_x, double& way_z) {
-    way_x = 1.0;
-    way_z = 0.0;
+// river winds round a hill, it does not run straight down it; on a steep one that is along its side); with none
+// (every way falls faster, or rises), the one that falls least: its bed is cut into the rise it comes down
+// (ease_fall), where water run up a rise would lie under the ground. With `on` (the way it came: not both 0), only
+// ways that go on with it, never back. Level ground: along x, or on as it came.
+void downhill(const Terrain& t, double x, double z, double reach, double most_fall, double on_x, double on_z, double& way_x, double& way_z) {
+    const bool on = on_x != 0.0 || on_z != 0.0;
+    way_x = on ? on_x : 1.0;
+    way_z = on ? on_z : 0.0;
     const auto here = t.height_at(x, z);
     if (!here || !std::isfinite(*here)) return;
-    double least = 0.0;  // the steepest fall's (the two looks' sum: under 0)
-    double gentle = 0.0; // the most fall within most_fall, as a sum (it may rise a little: along the hill's side, the bed cut in)
-    bool some = false;
-    double gentle_x = 1.0, gentle_z = 0.0;
     const double most = most_fall > 0.0 ? -most_fall * reach * 1.5 : 0.0; // (the sum of a fall of most_fall at both looks)
-    for (int k = 0; k < 16; ++k) {
-        const double a = k * 0.39269908169872414;
+    double least = 0.0;                                                 // the steepest fall's (the two looks' sum: under 0)
+    double steep_x = way_x, steep_z = way_z;
+    double gentle = 0.0, gentle_x = 0.0, gentle_z = 0.0; // the most fall within most_fall
+    double fast = 0.0, fast_x = 0.0, fast_z = 0.0;       // the least fall over it
+    bool some_gentle = false, some_fast = false;
+    // (A river that keeps to a fall is looked for four times as finely: on a hillside the ways that fall little
+    // lie within a few degrees of level.)
+    const int ways = most < 0.0 ? 64 : 16;
+    for (int k = 0; k < ways; ++k) {
+        const double a = k * (6.283185307179586 / ways);
+        const double dx = std::cos(a), dz = std::sin(a);
+        if (on && dx * on_x + dz * on_z < 0.3) continue;
         double sum = 0.0;
         bool whole = true;
         for (const double share : {0.5, 1.0}) {
-            const auto h = t.height_at(x + std::cos(a) * reach * share, z + std::sin(a) * reach * share);
+            const auto h = t.height_at(x + dx * reach * share, z + dz * reach * share);
             whole = whole && h && std::isfinite(*h);
             if (whole) sum += *h - *here;
         }
         if (!whole) continue;
         if (sum < least - 1e-6) {
             least = sum;
-            way_x = std::cos(a);
-            way_z = std::sin(a);
+            steep_x = dx;
+            steep_z = dz;
         }
-        if (most < 0.0 && sum >= most && (!some || sum < gentle)) {
-            some = true;
-            gentle = sum;
-            gentle_x = std::cos(a);
-            gentle_z = std::sin(a);
+        if (most < 0.0 && sum < -1e-6) {
+            if (sum >= most && (!some_gentle || sum < gentle)) {
+                some_gentle = true;
+                gentle = sum;
+                gentle_x = dx;
+                gentle_z = dz;
+            } else if (sum < most && (!some_fast || sum > fast)) {
+                some_fast = true;
+                fast = sum;
+                fast_x = dx;
+                fast_z = dz;
+            }
         }
     }
-    if (some && least < most) {
-        way_x = gentle_x;
-        way_z = gentle_z;
+    way_x = steep_x;
+    way_z = steep_z;
+    if (most < 0.0 && least < most) {
+        way_x = some_gentle ? gentle_x : fast_x;
+        way_z = some_gentle ? gentle_z : fast_z;
     }
 }
 
@@ -161,13 +180,15 @@ std::vector<RiverPoint> new_path(const Terrain& t, double x, double z, double le
     constexpr int k_points = 5;
     const double step = length / (k_points - 1);
     std::vector<RiverPoint> path;
-    double way_x = 1.0, way_z = 0.0;
+    double way_x = 0.0, way_z = 0.0;
     for (int k = 0; k < k_points; ++k) {
         path.push_back({x, z, width, level});
         double to_x, to_z;
-        downhill(t, x, z, step, most_fall, to_x, to_z);
-        if (k > 0) {
-            // (Never back on itself: the ground's way counts half the river's own.)
+        const bool keeps = most_fall > 0.0 && k > 0; // (a river of no kind: the ground's way, as ever)
+        downhill(t, x, z, step, most_fall, keeps ? way_x : 0.0, keeps ? way_z : 0.0, to_x, to_z);
+        if (k > 0 && !keeps) {
+            // (Never back on itself: the ground's way counts half the river's own. One that keeps to a fall goes
+            // the way found, which is never back: turned from it, it would run up the next rise or down the hill.)
             const double bend = k % 2 == 0 ? 0.25 : -0.25;
             to_x = way_x + 0.5 * to_x - bend * way_z;
             to_z = way_z + 0.5 * to_z + bend * way_x;
@@ -185,14 +206,23 @@ std::vector<RiverPoint> new_path(const Terrain& t, double x, double z, double le
 
 // A river's levels (lay_river's, by the ground) eased so that it falls `most_fall` a metre at most: from its
 // end up, each point no higher over the next than that (its bed cut deeper into the rise it comes down, never
-// its water raised over the ground). 0: as they are.
+// its water raised over the ground), but cut no more than k_ease_cut under where the ground put it (a river in a trench deeper than its
+// banks is no river: there it falls as the ground does, and runs white where that is fast). 0: as they are.
+constexpr float k_ease_cut = 4.0f;
+float eased(const RiverPoint& from, const RiverPoint& to, double most_fall) {
+    const double run = std::hypot(to.x - from.x, to.z - from.z);
+    const auto most = static_cast<float>(static_cast<double>(to.level) + most_fall * run);
+    return std::isfinite(most) ? std::min(from.level, std::max(most, from.level - k_ease_cut)) : from.level;
+}
 void ease_fall(std::vector<RiverPoint>& path, double most_fall) {
     if (!(most_fall > 0.0)) return;
-    for (usize i = path.size(); i-- > 1;) {
-        const double run = std::hypot(path[i].x - path[i - 1].x, path[i].z - path[i - 1].z);
-        const auto most = static_cast<float>(static_cast<double>(path[i].level) + most_fall * run);
-        if (std::isfinite(most) && path[i - 1].level > most) path[i - 1].level = most;
-    }
+    for (usize i = path.size(); i-- > 1;) path[i - 1].level = eased(path[i - 1], path[i], most_fall);
+}
+
+// The fall a river keeps to while it has a ready-made river's look (its own colours: the ground's, 0).
+double kept_fall(const Water& w) {
+    const WaterPreset* p = w.kind == WaterKind::river ? water_preset_of(w) : nullptr;
+    return p != nullptr && p->kind == WaterKind::river ? static_cast<double>(p->fall) : 0.0;
 }
 
 // A new lake about `size` metres across round (x, z): round, with a few easy bays (no two the same: by where it is).
@@ -727,13 +757,19 @@ void register_water_place_commands(ai::CommandRegistry& registry, EditorState& s
                  const Terrain& t = state.scene.terrain;
                  if (op == "shift") {
                      if (river) {
+                         // (Laid anew it keeps its kind's fall: moved whole, or fitted to the ground again, a broad
+                         // river would else take the hillside's and run white.)
                          world::lay_river(t, w.path);
+                         ease_fall(w.path, kept_fall(w));
                      } else {
                          w.level = world::lay_lake(t, w.outline).value_or(w.level);
                      }
                  } else if (river && placed && op != "remove" && !args.contains("level")) {
                      const usize at = op == "insert" ? point + 1 : point;
                      w.path[at].level = world::lay_river_point(t, w.path, at);
+                     if (const double fall = kept_fall(w); fall > 0.0 && at + 1 < w.path.size()) {
+                         w.path[at].level = eased(w.path[at], w.path[at + 1], fall);
+                     }
                  }
              }
              if (const auto bad = shaping->finish(context, w)) return CommandResult::failure(*bad);
