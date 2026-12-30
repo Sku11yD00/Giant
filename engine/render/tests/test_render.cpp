@@ -5761,7 +5761,7 @@ GIANT_TEST("render: d3d12 on a road rain gathers in its tracks, sides and holes,
     device->destroy(target);
 }
 
-GIANT_TEST("render: d3d12 high clouds are pale wisps over a clear sky, drawn out one way, the same whatever the wind, off with the clouds and from above them") {
+GIANT_TEST("render: d3d12 high clouds are pale feathers over a clear sky, the same whatever the wind, off with the clouds and from above them") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::d3d12;
     desc.software_adapter = true;
@@ -5933,9 +5933,10 @@ GIANT_TEST("render: d3d12 high clouds are pale wisps over a clear sky, drawn out
     GIANT_CHECK(few.differ < pixels / 2);            // at 0.25 gaps of blue, not one even sheet
     GIANT_CHECK(all.lighter * 10 >= all.differ * 9); // pale against the blue, not dark
     GIANT_CHECK(few.differ < all.differ);            // fewer of them at less
-    // Drawn out one way (20 degrees off the picture's x, looking up): far smoother along it
-    // than across it (over twice in a model of the pattern at this size), not round puffs.
-    GIANT_CHECK(all.across > 0 && all.across * 5 < all.down * 4);
+    // Feathers turned every way, each a fan of fibres (the owner's photographs of real cirrus,
+    // 2026-12-30): steps both along the picture and down it, neither many times the other. (They
+    // were bands all drawn out one way, far smoother along than across: not as cirrus is.)
+    GIANT_CHECK(all.across > 0 && all.down > 0 && all.across < all.down * 4 && all.down < all.across * 4);
     GIANT_CHECK(from_start == full);
     GIANT_CHECK(turned.differ == 0);
     GIANT_CHECK(off.differ == 0);

@@ -3464,23 +3464,24 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   (`Weather::high_clouds`, 0.3 by default) are one flat
   layer at `k_high_cloud_height` (9 km) behind everything else in the sky
   (`high_clouds` in sky_common.slang, sky pixels only), made as cirrus is:
-  ice falls out of small dense heads and is drawn out behind them in curving
-  tails. `cs_high_cloud_map` (sky.slang) sums that once into a wrapping map
-  (1024 texels a side, rgba8: 4 MB): 96 steps back up the wind from every
-  texel along the texel's own lane (the way across, bent broadly from place
-  to place), the fibres' grain taken by the lane, so a fibre is one long fine
-  line that curves with its neighbours; all of it in the first sky if that
-  has high clouds, else 8 rows a frame (64 once they are wanted; they show
-  when it is whole). The map keeps the clouds with all fibres (r), without
-  the finest (g), with the broad ones only (a) and with none (b), of one
+  ice drawn out from one place into a feather: its fibres part from there
+  like a fan, the whole of it turned its own way, curling to one side (a
+  hook), each fibre reaching its own length (a frayed end).
+  `cs_high_cloud_map` (sky.slang, `high_cloud_feathers`) makes a wrapping map
+  of them once (1024 texels a side, rgba8: 4 MB; feathers three and five to
+  the map across, looked up in the cells round each texel): all of it in the
+  first sky if that has high clouds, else 8 rows a frame (64 once they are
+  wanted; they show when it is whole). The map keeps the clouds with all
+  fibres (r), without the finest (g), with the broad ones only (a) and with
+  none (b), of one
   mean, in place of mips (no shimmer at the horizon). A pixel reads it at two
   sizes, 32 by 37 and 51 km (one or, between, both), where two broad reads of
-  the clouds' pattern say there is a field of it, with hairs of the pattern on
-  it for a close look, in a frame of its own turned 20 degrees from +x, bent
+  the clouds' pattern say there is a field of it, in a frame of its own turned 20 degrees from +x, bent
   by sums of sines, the camera's place in it wrapped on the CPU
   (`SkyParams::high_cloud_at`:
   no seam, carried by the wind with the rest); smears of the clouds' pattern were
-  brush strokes, and bundles of hair without heads all of one kind, beside photographs. Lit by the sun as it is up there (the
+  brush strokes, bundles of hair without heads all of one kind, and ice summed
+  back along lanes parallel bands from end to end, beside photographs. Lit by the sun as it is up there (the
   moon's light at night) plus a little of the sky's, brightest round the
   sun, never hiding all behind them, off with
   the clouds, under a shut deck and from above their height.
