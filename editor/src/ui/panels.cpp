@@ -2391,6 +2391,12 @@ void EditorPanels::draw_outliner() {
     ImGui::EndChild();
 }
 
+// A mirror never set up (its glass choice aside): turning it on gives it its shape's face.
+static bool mirror_unset(world::Mirror m) {
+    m.glass = true;
+    return m == world::Mirror{};
+}
+
 void EditorPanels::draw_properties() {
     const world::Entity* e = m_state.scene.find(m_state.selected);
     if (e == nullptr && m_viewport.placed().draw_details(m_details_cards)) return; // (a zone, a sound, a place...)
@@ -2767,11 +2773,11 @@ void EditorPanels::draw_properties() {
             set("visible", visible);
         }
         if (e->shape == world::Shape::cube || e->shape == world::Shape::plane || e->shape == world::Shape::mesh ||
-            (e->shape == world::Shape::kit && !(e->mirror == world::Mirror{}))) { // (one made breakable)
+            (e->shape == world::Shape::kit && !mirror_unset(e->mirror))) { // (one made breakable)
             const world::Mirror& mirror = e->mirror;
             bool on = mirror.on;
             if (ImGui::Checkbox("Mirror", &on)) {
-                if (on && mirror == world::Mirror{}) {
+                if (on && mirror_unset(mirror)) {
                     // First turned on: where this shape's surface is (a plane's as it lies, a cube's front face).
                     if (e->shape == world::Shape::plane) {
                         set("mirror", {{"on", true}, {"facing", "up"}});
@@ -2815,7 +2821,8 @@ void EditorPanels::draw_properties() {
                 if (ImGui::IsItemHovered()) {
                     ImGui::SetTooltip("A large flat pane of glass shows a true image of what is\n"
                                       "in front of it (a shop window, a tower's side).\n"
-                                      "Off: this pane keeps its soft reflections.");
+                                      "Off: this pane keeps its soft reflections, unless it lies\n"
+                                      "in one flat face with panes that do mirror.");
                 }
             }
         }

@@ -84,6 +84,11 @@ u32 choose_reflector(std::span<const Reflector> reflectors, const View& view, fl
 // them all, its sides along the first's. The others keep their order. No
 // allocation.
 inline constexpr float k_glass_plane = 0.01f;
+// A glass reflector gets a view only when its box covers more than this of
+// the screen (all of it: 4; so 2%), and counts for this share of its cover
+// against the others.
+inline constexpr float k_glass_cover = 0.08f;
+inline constexpr float k_glass_weight = 0.25f;
 void join_glass(std::vector<Reflector>& reflectors, const View& view, float distance);
 
 // The mirrored view of one reflector (on false: it faces away, is out of

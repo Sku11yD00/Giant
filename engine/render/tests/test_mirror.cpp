@@ -397,6 +397,18 @@ GIANT_TEST("mirror: glass panes in one plane join into one reflector; far ones a
         const MirrorView m = mirror_view(all[1], view, k_aspect, 60.0f);
         GIANT_CHECK(m.on && about(m.offset, 5.0f));
     }
+    // A window gets the view only past a sliver of the screen, and a mirror a third its cover comes first.
+    Reflector window = pane(0.0, 1.0);
+    window.across = {3.0f, 0.0f, 0.0f};
+    window.up = {0.0f, 1.0f, 0.0f};
+    Reflector small = wall_mirror({0.0, 1.0, 0.0});
+    small.across = {1.0f, 0.0f, 0.0f};
+    const std::vector<Reflector> both{window, small};
+    GIANT_CHECK(choose_reflector(both, view, k_aspect, 60.0f) == 1);
+    GIANT_CHECK(choose_reflector(std::span<const Reflector>(both.data(), 1), view, k_aspect, 60.0f) == 0);
+    Reflector sliver = pane(0.0, 1.0);
+    sliver.across = {0.05f, 0.0f, 0.0f};
+    GIANT_CHECK(choose_reflector(std::span<const Reflector>(&sliver, 1), view, k_aspect, 60.0f) == ~0u);
     join_glass(none, view, 0.0f);
     GIANT_CHECK(none.size() == 1 && !none[0].glass);
 }

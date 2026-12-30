@@ -574,8 +574,9 @@ Json entity_properties_listed() {
              {{"type", "boolean"},
               {"description", "A large flat pane of glass (a cube with a glass material, under 10 cm and an eighth of its "
                               "other sides thick, those 0.5 m or more) mirrors by itself with no mirror on: a window shows "
-                              "the street's true image (render setting glass_reflections). Default on; off: this pane "
-                              "keeps its soft reflections."}}},
+                              "the street's true image (render setting glass_reflections; smooth glass, roughness under "
+                              "0.15). Default on; off: this pane keeps its soft reflections (one lying in one flat face "
+                              "with panes that mirror still shows their image)."}}},
             {"facing",
              {{"enum", {"front", "up"}},
               {"description", "front: the mirror reflects on the entity's own +z side, its height up the entity's "

@@ -25,7 +25,7 @@ Scenes, on flat ground under a clear sky:
   coated  five panes coated 0 to 1 (their metallic) before a red bar, a green wall behind the viewer:
           face on, at a glance and from behind (how much each mirrors and lets through), and the cost
   sharp   a shop window with coloured things on the street before it, seen along the pane, with
-          glass's sharp reflections (glass_reflections) on and off, and their cost there and on the tower
+          windows mirroring the street (glass_reflections) on and off, and their cost there and on the tower
   frost   a clean pane frosted 0.45, 0.7 and 1 (its feathers) at 30 cm, 1.5 m and 6 m, and its cost
   shards  (only when named) broken glass on the ground: a window pane, the bathroom mirror and a glass
           slab on a table made breakable and struck; pictures of the shards lying there (do they
@@ -634,16 +634,16 @@ def main():
                 tool("set_render_settings", {"glass_reflections": True})
                 tool("set_camera", {"position": [-5.5, GROUND + 1.6, 3.2], "look_at": [1.5, GROUND + 1.4, 0.0]})
                 editor.hover(60)
-                timed(editor, tool, "shop window, sharp reflections", rounds, "glass_reflections")
+                timed(editor, tool, "shop window, mirrored view", rounds, "glass_reflections")
                 fresh(tool, 15.0)
                 tower_scene(tool)
                 editor.hover(300)
                 tool("set_camera", {"position": [0.0, GROUND + 9.0, 7.0], "look_at": [0.0, GROUND + 9.0, 0.0]})
                 editor.hover(60)
-                timed(editor, tool, "tower face, sharp reflections", rounds, "glass_reflections")
+                timed(editor, tool, "tower face, mirrored view", rounds, "glass_reflections")
                 tool("set_camera", {"position": [-25.0, GROUND + 2.0, 20.0], "look_at": [5.0, GROUND + 30.0, 0.0]})
                 editor.hover(60)
-                timed(editor, tool, "tower up from the street, sharp reflections", rounds, "glass_reflections")
+                timed(editor, tool, "tower up from the street, mirrored view", rounds, "glass_reflections")
             if not only or "frost" in only:
                 # Frost's feathers (a tile grown once, src/frost_map.h): a clean pane in the open before a dark board, frosted 0.45, 0.7 and 1
                 # (set by hand), seen at 30 cm, 1.5 m and 6 m, and the cost of a frosted pane close up.

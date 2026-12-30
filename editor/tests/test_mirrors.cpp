@@ -171,9 +171,10 @@ GIANT_TEST("mirrors: an entity's mirror is a reflector on its face, scaled and t
 
 GIANT_TEST("mirrors: a large flat pane of glass has a reflector a face by itself; a small or thick one, or one told not to, none") {
     Fixture f;
-    const world::EntityId pane = f.create({{"shape", "cube"}, {"position", {0.0, 1.5, 0.0}}, {"scale", {3.0, 2.0, 0.02}}, {"glass", true}});
-    f.create({{"shape", "cube"}, {"position", {20.0, 1.5, 0.0}}, {"scale", {0.1, 0.1, 0.01}}, {"glass", true}}); // a small tile
-    f.create({{"shape", "cube"}, {"position", {30.0, 1.5, 0.0}}, {"scale", {3.0, 2.0, 0.5}}, {"glass", true}});  // a block
+    const world::EntityId pane = f.create({{"shape", "cube"}, {"position", {0.0, 1.5, 0.0}}, {"scale", {3.0, 2.0, 0.02}}, {"glass", true}, {"roughness", 0.02}});
+    f.create({{"shape", "cube"}, {"position", {50.0, 1.5, 0.0}}, {"scale", {3.0, 2.0, 0.02}}, {"glass", true}, {"roughness", 0.4}}); // frosted
+    f.create({{"shape", "cube"}, {"position", {20.0, 1.5, 0.0}}, {"scale", {0.1, 0.1, 0.01}}, {"glass", true}, {"roughness", 0.02}}); // a small tile
+    f.create({{"shape", "cube"}, {"position", {30.0, 1.5, 0.0}}, {"scale", {3.0, 2.0, 0.5}}, {"glass", true}, {"roughness", 0.02}});  // a block
     f.create({{"shape", "cube"}, {"position", {40.0, 1.5, 0.0}}, {"scale", {3.0, 2.0, 0.02}}});                  // not glass
     f.frame_step();
     GIANT_CHECK(f.frame.reflectors.size() == 2);

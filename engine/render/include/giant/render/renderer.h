@@ -1427,10 +1427,9 @@ struct RenderSettings {
     // reflections reach rougher surfaces (whole to roughness 0.3, none from 0.4).
     // Off: every screen reflection mirror sharp.
     bool glossy_reflections = true;
-    // Glass mirrors what the screen shows sharp (with screen_space_reflections): a ray from each
-    // pixel of smooth glass (roughness under 0.2, its wear's haze counted) against this frame's
-    // depth, and where it lands the light there takes the place of the voxel cone's soft copy.
-    // What the screen does not show keeps the cone's. Off: the cone's alone.
+    // Windows mirror the street (with planar_reflections): glass panes' own reflectors
+    // (Reflector::glass) may take the frame's mirrored view, so a shop window shows a true, sharp
+    // image by glass's own weight. Off (Medium and Low graphics): the voxel cone's soft copy.
     bool glass_reflections = true;
     // A small glass thing's far wall shows through its near one (a cup, a bottle, a vase: under 0.6 m
     // in radius): glass is drawn a second time, the farthest surface in each pixel kept, and where
@@ -2357,7 +2356,7 @@ struct RenderStats {
     bool glossy_reflections = false; // ...blurred by roughness (glossy_reflections)
     bool glass_back_walls = false;   // glass's last surfaces drawn as well (glass_back_walls, with glass in view)
     bool planar_reflection = false;  // a reflector's mirrored view drawn
-    u32 planar_reflector = 0;        // which of FrameInput::reflectors (when drawn; past them: a sea, of those the camera is over, in FrameInput::seas' order)
+    u32 planar_reflector = 0;        // which of FrameInput::reflectors, its glass panes' joined by plane first (when drawn; past them: a sea, of those the camera is over, in FrameInput::seas' order)
     bool planar_water = false;       // the view drawn is water's surface's
     bool air_light = false;          // the light in the air (light shafts, lamps in fog) worked out
     bool ambient_occlusion = false;  // GTAO on

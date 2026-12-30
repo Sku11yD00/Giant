@@ -705,6 +705,7 @@ void emit_mirror(const world::Mirror& mirror, const world::Transform& t, SceneFr
 // thin one way (`thin`: that axis), wide the other two, that carries no mirror of its own.
 bool glass_pane(const world::Entity& e, u32& thin) {
     if (e.shape != world::Shape::cube || !e.material.glass || e.mirror.on || !e.mirror.glass) return false;
+    if (!(e.material.roughness < 0.15f)) return false; // (frosted: it shows no image)
     const float s[3] = {std::abs(e.transform.scale.x), std::abs(e.transform.scale.y), std::abs(e.transform.scale.z)};
     thin = s[0] < s[1] ? (s[0] < s[2] ? 0u : 2u) : (s[1] < s[2] ? 1u : 2u);
     const float a = s[(thin + 1) % 3];

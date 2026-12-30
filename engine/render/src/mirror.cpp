@@ -215,6 +215,14 @@ u32 choose_reflector(std::span<const Reflector> reflectors, const View& view, fl
         if (!usable(aspect, reach) || !measure(reflectors[i], view, lens, reach, k)) {
             continue;
         }
+        // A window: none for a sliver of the screen, and a true mirror of a quarter its cover
+        // comes first (the pane gives back a few hundredths of the light, the mirror all of it).
+        if (reflectors[i].glass) {
+            if (!(k.area > k_glass_cover)) {
+                continue;
+            }
+            k.area *= k_glass_weight;
+        }
         // (No more of the screen than it was seen to cover.)
         if (i < cover.size()) {
             if (!(cover[i] > 0.0f)) {
@@ -229,8 +237,15 @@ u32 choose_reflector(std::span<const Reflector> reflectors, const View& view, fl
         }
         // (Water's by its level near where it was: a sea's square follows the camera.)
         const DVec3& at = reflectors[i].center;
+        // (A window group's by its plane and box: its middle moves as panes come into reach.)
+        bool same_glass = false;
+        if (last != nullptr && reflectors[i].glass) {
+            const Vec3 d = to_camera_relative(*last, view.position) - k.center;
+            same_glass = std::abs(dot(d, k.normal)) < 2.0f * k_glass_plane && std::abs(dot(d, k.across)) <= k.half_width &&
+                         std::abs(dot(d, k.up)) <= k.half_height;
+        }
         const bool same = last != nullptr &&
-                          (at == *last || (reflectors[i].water && at.y == last->y &&
+                          (at == *last || same_glass || (reflectors[i].water && at.y == last->y &&
                                            std::abs(at.x - last->x) + std::abs(at.z - last->z) < 64.0));
         if (same && kept_index == ~0u) {
             kept = k;
