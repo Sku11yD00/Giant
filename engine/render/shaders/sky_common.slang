@@ -2527,7 +2527,8 @@ void weather_surface(Sky s, float3 p, float wet_already, GroundShape shape, inou
         if (facing > 0.0) {
             // (What is buried lies level: its own bumps hold no snow off.)
             const float tilt = saturate(1.0 - dot(n, surface_n)) * (1.0 - buried);
-            snow = snow_lies(at, lying.y, tilt, moves ? 4.0 : pixel) * facing;
+            // (A driven road: wheels and ploughs even its snow out, and patches would break its tracks into blots.)
+            snow = snow_lies(at, lying.y, tilt, (moves || shape.driven > 0.0) ? 4.0 : pixel) * facing;
         }
         // (A little bluer than grey: under a low warm sun it read cream.)
         float3 white = float3(0.88, 0.91, 0.97);
