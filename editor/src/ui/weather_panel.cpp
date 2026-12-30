@@ -118,7 +118,7 @@ void WeatherPanel::draw_groups(const world::Weather& w) {
             item_note("Lets this weather work on the ground and on glass for an hour, at once. Not undone by Undo: set the sliders back.");
             ImGui::SameLine();
             if (ImGui::Button("Run ahead 1 day")) run("set_weather", {{"advance_seconds", 86400.0}});
-            item_note("The same for a whole day.");
+            item_note("Lets this weather work on the ground and on glass for a whole day, at once. Not undone by Undo: set the sliders back.");
         }
     }
     ImGui::PopItemWidth();
