@@ -201,6 +201,14 @@ GIANT_TEST("engine sections: each settings card's command, and each test's argum
     GIANT_CHECK(state.layout.add_panel(std::move(panel)));
     GIANT_CHECK(commands.execute("show_command", {{"name", "grow"}}, {}).ok && state.command_form == "grow");
     GIANT_CHECK(!commands.execute("show_command", {{"name", "no_such"}}, {}).ok);
+    GIANT_CHECK(!commands.execute("find_setting", {{"text", "Sway"}}, {}).ok); // no Details panel yet
+    PanelSpec details;
+    details.name = "Details";
+    GIANT_CHECK(state.layout.add_panel(std::move(details)));
+    // find_setting hands the Details panel's find box its text, an empty one too.
+    GIANT_CHECK(commands.execute("find_setting", {{"text", "Sway"}}, {}).ok && state.find_setting == "Sway");
+    GIANT_CHECK(commands.execute("find_setting", {{"text", ""}}, {}).ok && state.find_setting == "");
+    GIANT_CHECK(!commands.execute("find_setting", {{"text", std::string(64, 'a')}}, {}).ok);
 }
 
 GIANT_TEST("light sections: the Lighting panel has bounce light, shadows and shafts, each setting with its tip") {

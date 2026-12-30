@@ -3139,6 +3139,8 @@ GIANT_TEST("textures: grey roughness and metalness images cook as one; an opacit
     const TextureLibrary::Entry* surface = textures.entry(refs[2]);
     GIANT_CHECK(surface != nullptr && surface->status == TextureLibrary::Status::ready && surface->warning.empty());
     GIANT_CHECK(surface->key.grey == 1 && surface->key.second == maps.metallic && surface->width == 16);
+    // Its roughness's plain mean is measured (what a dry road goes by); a colour has none.
+    GIANT_CHECK(std::abs(surface->roughness_mean - 128.0f / 255.0f) < 0.02f && textures.entry(refs[0])->roughness_mean < 0.0f);
     // The colour with its opacity image: nothing of it is there (the image is black).
     const TextureLibrary::Entry* color_entry = textures.entry(refs[0]);
     GIANT_CHECK(color_entry != nullptr && color_entry->status == TextureLibrary::Status::ready);

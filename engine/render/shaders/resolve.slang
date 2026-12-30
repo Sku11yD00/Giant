@@ -826,6 +826,20 @@ void apply_textures(Hit s, inout float3 base, inout float rough, inout float met
     }
 }
 
+// A road's roughness on a dry day (gpu::MaterialRoad::dry; world::road_dry_shift). Some texture
+// sets ship a roughness image of a wet or polished surface (a mean of 0.3 on tarmac): drawn as
+// it is, a dry road shines like one after rain. Every texel of the image is shifted by the same
+// amount, found from the image's own mean when it is cooked, so its detail stays. `rough` is
+// the material's roughness `plain` times the image's. Also on a slab thrown off the road (not
+// laid). The weather wets the road after this (weather_surface): rain, puddles and ice still shine.
+float road_dry_rough(Extras e, Hit s, float rough, float plain) {
+    if (s.material >= e.road_count || s.textures.z == k_no_texture) {
+        return rough;
+    }
+    const float shift = asfloat(read_buffer(e.roads).Load(e.roads_offset + s.material * 16u + 12u));
+    return shift == 0.0 ? rough : saturate(rough + plain * shift);
+}
+
 // --- Glow maps and light-through tints (gpu::MaterialGlow) -------------------
 
 // A material's glow map and the colour of the sun through it (render::Material's
@@ -2309,7 +2323,7 @@ Sky of_view(Sky s) {
     s.flags &= ~1u;
     s.atmosphere &= ~2u;
     s.fog_light_far = 0.0;
-    s.weather_flags &= ~1u;
+    s.weather_flags &= ~9u;
     s.bolt_light = 0.0;
     return s;
 }
@@ -2616,6 +2630,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     const Eye eye = eye_surface(extras, textured, safe_normalize(-from_eye, n), n);
     float skin_shine = 1.0; // how much of its highlights and reflections skin keeps here
     apply_textures(textured, base, rough, metal, occlusion, skin_shine);
+    rough = road_dry_rough(extras, s, rough, base_roughness.a);
     const Glow glow = glow_of(extras, textured);
     emissive *= glow.glow;
     skin_wrinkle_colors(extras, textured, base_roughness, base, rough);

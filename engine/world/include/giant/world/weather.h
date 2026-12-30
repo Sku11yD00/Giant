@@ -62,13 +62,19 @@ Vec3 sun_above_air(const Lighting& l);
 // sets).
 float sun_share(float elevation_degrees);
 // How much of the sun still lights the air overhead (the sky's sun above
-// the air, render's Sky::sun_top): all of it until it is 4 degrees under
-// the horizon, where the ground is long in the earth's shadow but the
-// air above is not (the dusk's glow: the sky's own model darkens it as
-// the shadow climbs), fading to none 6 under, where the night's light
-// takes over (clock.h's k_moon_leads_below).
+// the air, render's Sky::sun_top): the ground is long in the earth's
+// shadow when the air above is not (the dusk's glow: the sky's own model
+// darkens it as the shadow climbs). Under the horizon more than all of it,
+// 1.41 times for each degree: the night here is far lighter against the
+// day than a real one (the stars' light a 250th of the day's, clock.h),
+// so the dusk's glow, drawn at its true brightness, was under the night's
+// own by 4 degrees down, an hour early. Raised so, it falls from the
+// horizon's to the night's over the 9 degrees the sky's light takes
+// (clock.h's k_dusk_ends) and less steeply than the real one, never
+// growing. Fading to none over the last 4 degrees to 10 under, where the
+// night's light takes over (clock.h's k_moon_leads_below).
 float twilight_share(float elevation_degrees);
-inline constexpr float k_twilight_ends = -6.0f; // degrees: none of it from here (clock.cpp holds the moon's hand-over to it)
+inline constexpr float k_twilight_ends = -10.0f; // degrees: none of it from here (clock.cpp holds the moon's hand-over to it)
 
 // Stops the picture is held lighter over ground all under snow by day: under a clear sky, and at most
 // (a shut deck: snow and sky are one brightness there, and a meter has it all mid grey).

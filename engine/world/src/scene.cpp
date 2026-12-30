@@ -1719,6 +1719,7 @@ Json destruction_json(const Destruction& d) {
     put("fire_spread", d.fire_spread, plain.fire_spread);
     put("marks", d.marks, plain.marks);
     put("most_marks", d.most_marks, plain.most_marks);
+    put("glass_shatters", d.glass_shatters, plain.glass_shatters);
     return out;
 }
 
@@ -2017,11 +2018,12 @@ Json recipe_json(const GroundRecipe& recipe, bool with_baked = true) {
                 if (!(s.road_color == none.road_color) || s.road_roughness != none.road_roughness ||
                     !(s.road_maps == none.road_maps) || s.road_tiling != none.road_tiling ||
                     s.road_soft_edge != none.road_soft_edge || s.road_puddles != none.road_puddles ||
-                    s.road_snow_tracks != none.road_snow_tracks) {
+                    s.road_snow_tracks != none.road_snow_tracks || s.road_dry_roughness != none.road_dry_roughness) {
                     Json road = {{"color", vec3_json(s.road_color)}, {"roughness", s.road_roughness}, {"tiling", s.road_tiling}};
                     if (s.road_soft_edge != none.road_soft_edge) road["soft_edge"] = s.road_soft_edge;
                     if (s.road_puddles != none.road_puddles) road["puddles"] = s.road_puddles;
                     if (s.road_snow_tracks != none.road_snow_tracks) road["snow_tracks"] = s.road_snow_tracks;
+                    if (s.road_dry_roughness >= 0.0f) road["dry_roughness"] = s.road_dry_roughness; // (left out: automatic)
                     write_maps(road, s.road_maps);
                     step["road"] = std::move(road);
                 }
@@ -3272,6 +3274,7 @@ void read_destruction(Reader& root, Destruction& out, std::string& error) {
     i32 most = static_cast<i32>(d.most_marks);
     r.integer("most_marks", most, 0, static_cast<i32>(k_max_damage_marks));
     d.most_marks = static_cast<u32>(most);
+    flag("glass_shatters", d.glass_shatters);
     r.finish();
     if (r.ok()) out = d;
 }
@@ -6588,6 +6591,7 @@ void read_recipe(Reader& root, GroundRecipe& out, std::string& error) {
                     rr.number("soft_edge", s.road_soft_edge, 0.0, 1.0);
                     rr.number("puddles", s.road_puddles, 0.0, k_max_road_puddles);
                     rr.number("snow_tracks", s.road_snow_tracks, 0.0, 1.0);
+                    rr.number("dry_roughness", s.road_dry_roughness, 0.0, 1.0);
                     read_maps(rr, path + ".road", s.road_maps, error);
                     rr.finish();
                     if (!error.empty()) return;

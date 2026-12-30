@@ -169,3 +169,65 @@ GIANT_TEST("exposure: lightning is capped by the exposure, the land's flash and 
     GIANT_CHECK(std::abs(glare_seen(8.0f) * 8.0f - 1.0f) < 1e-6f && std::abs(glare_seen(274.0f) * 274.0f - 1.0f) < 1e-5f);
     GIANT_CHECK(glare_seen(std::nanf("")) == 1.0f && glare_seen(0.0f) == 1.0f);
 }
+
+GIANT_TEST("exposure: a daylit bright part is kept from burning, a window's or a lamp's is not") {
+    const float out = -3.5f; // open ground in this light
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    // Nothing brighter than a stop over the mean: as metered.
+    GIANT_CHECK_NEAR(bright_part_kept(-3.0f, -3.0f, out, 0.8f), -3.0f, 1e-4f);
+    GIANT_CHECK_NEAR(bright_part_kept(-3.0f, -2.0f, out, 0.8f), -3.0f, 1e-4f);
+    // A wood: sunlit ground 2 and 2.6 stops over the mean is brought to one stop over, whatever the mean.
+    GIANT_CHECK_NEAR(bright_part_kept(-4.2f, -2.2f, out, 0.8f), -3.2f, 1e-4f);
+    GIANT_CHECK_NEAR(bright_part_kept(-4.7f, -2.1f, out, 0.8f), -3.1f, 1e-4f);
+    GIANT_CHECK_NEAR(bright_part_kept(-5.0f, -2.1f, out, 0.8f), -3.1f, 1e-4f);
+    // Never by more than k_bright_most (a dense wood).
+    GIANT_CHECK_NEAR(bright_part_kept(-6.0f, -2.0f, out, 0.8f), -6.0f + k_bright_most, 1e-4f);
+    // A room by day: the wall by the window and a lamp's pool are far under the open, and the room stays.
+    GIANT_CHECK_NEAR(bright_part_kept(-8.3f, -5.4f, out, 0.8f), -8.3f, 1e-4f);
+    GIANT_CHECK_NEAR(bright_part_kept(-6.5f, -5.0f, out, 0.8f), -6.5f, 1e-4f);
+    // Between: by halves at the middle of the fade.
+    GIANT_CHECK_NEAR(bright_part_kept(-6.0f, out - 0.5f * k_bright_under, out, 0.8f), -6.0f + 0.5f * (out - 0.5f * k_bright_under + 6.0f - k_bright_over), 1e-4f);
+    // A low sun: none at dusk, in full from a sun well up.
+    GIANT_CHECK_NEAR(bright_part_kept(-4.2f, -2.2f, out, 0.1f), -4.2f, 1e-4f);
+    GIANT_CHECK_NEAR(bright_part_kept(-4.2f, -2.2f, out, 0.0f), -4.2f, 1e-4f);
+    GIANT_CHECK_NEAR(bright_part_kept(-4.2f, -2.2f, out, 0.35f), -3.2f, 1e-4f);
+    // It only ever lowers the exposure, never by more than the most, and steadily: more the brighter the bright
+    // part, the darker the mean and the higher the sun; and it never steps.
+    for (float scene = -9.0f; scene <= 0.0f; scene += 0.37f) {
+        float last = scene;
+        for (int i = 0; i <= 240; ++i) {
+            const float b = scene - 1.0f + 0.05f * static_cast<float>(i);
+            const float kept = bright_part_kept(scene, b, out, 0.8f);
+            GIANT_CHECK(kept >= last - 1e-5f && kept <= last + 0.25f);
+            GIANT_CHECK(kept >= scene && kept <= scene + k_bright_most + 1e-5f);
+            GIANT_CHECK(bright_part_kept(scene, b, out, 0.2f) <= kept + 1e-5f);
+            GIANT_CHECK(bright_part_kept(scene - 0.1f, b, out, 0.8f) <= kept + 1e-5f);
+            // (The exposure it gives is never over the one without it.)
+            GIANT_CHECK(exposure_target(kept, 0.0f, -16.0f, 3.6f, 2.5f, out) <= exposure_target(scene, 0.0f, -16.0f, 3.6f, 2.5f, out) + 1e-5f);
+            last = kept;
+        }
+    }
+    // No reading (by night, or nothing counted), no light outside: as metered.
+    GIANT_CHECK_NEAR(bright_part_kept(-3.0f, nan, out, 0.8f), -3.0f, 1e-4f);
+    GIANT_CHECK_NEAR(bright_part_kept(-3.0f, -1.0f, -std::numeric_limits<float>::infinity(), 0.8f), -3.0f, 1e-4f);
+    GIANT_CHECK_NEAR(bright_part_kept(-3.0f, std::numeric_limits<float>::infinity(), out, 0.8f), -3.0f, 1e-4f);
+    GIANT_CHECK_NEAR(bright_part_kept(-3.0f, -1.0f, out, nan), -3.0f, 1e-4f);
+    GIANT_CHECK(std::isnan(bright_part_kept(nan, -1.0f, out, 0.8f)));
+    // The bright part of a wood's two heaps of pixels is the sunlit heap; of one heap, the heap.
+    std::array<u32, k_exposure_bins> bins{};
+    bins[25] = 700; // shade
+    bins[37] = 300; // sunlit ground
+    float scene = 0.0f;
+    float bright = 0.0f;
+    GIANT_CHECK(histogram_stops(bins, 0.1f, 0.9f, scene, 9.0f) && histogram_stops(bins, k_bright_low, k_bright_high, bright, 9.0f));
+    GIANT_CHECK_NEAR(bright, exposure_bin_stops(37), 1e-4f);
+    GIANT_CHECK(scene < exposure_bin_stops(37) - 2.0f && scene > exposure_bin_stops(25));
+    // Sunlit ground filling a twelfth of the view is still most of the bright part.
+    bins[25] = 920;
+    bins[37] = 80;
+    GIANT_CHECK(histogram_stops(bins, k_bright_low, k_bright_high, bright, 9.0f));
+    GIANT_CHECK(bright > exposure_bin_stops(25) + 0.7f * (exposure_bin_stops(37) - exposure_bin_stops(25)));
+    bins[37] = 0;
+    GIANT_CHECK(histogram_stops(bins, k_bright_low, k_bright_high, bright, 9.0f));
+    GIANT_CHECK_NEAR(bright, exposure_bin_stops(25), 1e-4f);
+}
