@@ -3823,22 +3823,28 @@ float4 ps_glass(float4 position : SV_Position) : SV_Target {
     // the same small thing (a cup, a bottle; a shard's underside) with nothing solid between, what is
     // behind passes it as well: its colour and what its own mirror keeps taken once more, and the view
     // bent by its lean too (a hollow cup's two walls lean against each other, so it bends little, as a
-    // real one). Its own highlights are not drawn.
+    // real one). Its own highlights are not drawn. The last surfaces drawn are small things' alone
+    // (raster.slang's k_kinds_small), so a window behind a cup does not stand in for its far wall;
+    // another cup behind it does, and there the near wall is all there is.
     float3 back_tint = float3(1.0, 1.0, 1.0);
     float2 back_lean = float2(0.0, 0.0);
     if (push.far_vis != k_no_texture && s.radius < k_held) {
         const uint2 last_vis = read_texture_uint2(push.far_vis).Load(int3(pixel, 0));
-        if (last_vis.x != 0u && any(last_vis != vis)) {
+        // (Another small glass thing behind it: its instance read first, the surface only for its own.)
+        if (last_vis.x != 0u && any(last_vis != vis) &&
+            read_buffer(push.visible).Load(push.visible_offset + (last_vis.x - 1u) * 8u) == s.instance) {
             const Hit back = surface_at(f, extras, position, last_vis);
             const float back_z = depth_ahead(f, back.world);
             if (back.instance == s.instance && back_z > glass_z && !(d > 0.0 && f.near_plane / d <= back_z)) {
                 const uint back_at = push.material_offset + min(back.material, push.material_count) * k_material_bytes;
                 const float3 back_n = dot(back.n, v) > 0.0 ? -back.n : back.n;
-                const float back_f0 = glass_f0(asfloat(materials.Load(back_at + 28)));
-                const float back_mirror = back_f0 + (1.0 - back_f0) * pow(1.0 - saturate(-dot(back_n, v)), 5.0);
+                // (Bare glass's share: a coating is on one face, and the near one has taken it.)
+                const float back_mirror = 0.04 + 0.96 * pow(1.0 - saturate(-dot(back_n, v)), 5.0);
                 back_tint = load4(materials, back_at).rgb * (1.0 - back_mirror);
-                // (Seen from inside: it leans the other way to the light.)
-                back_lean = -float2(dot(f.view_rows[0].xyz, back_n), dot(f.view_rows[1].xyz, back_n));
+                // (Turned to the viewer it leans against the near wall on a hollow thing, right of a cup's
+                // middle the near one to the right and this one to the left: the two bends undo each
+                // other, as a thin-walled cup's do. A solid ball, which is a lens, loses its bend with it.)
+                back_lean = float2(dot(f.view_rows[0].xyz, back_n), dot(f.view_rows[1].xyz, back_n));
             }
         }
     }

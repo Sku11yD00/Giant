@@ -16097,13 +16097,15 @@ reflections are as sharp moving as standing still.
   graphics): after glass is drawn into its own visibility buffer (the
   nearest in each pixel), it is drawn once more with
   `rhi::DepthMode::test_write_far` into a second one over a depth
-  cleared to 1, so that holds its last surface in each pixel. `ps_glass`
+  cleared to 1, small things alone (`gpu::k_kinds_small`: no facade is
+  drawn twice), so that holds their last surface in each pixel. `ps_glass`
   (`ResolvePush::far_vis`) reads it under small things alone (bounding
   radius under 0.6 m: a cup, a bottle, a shard): where it is another
   face of the same instance with nothing solid before it, what shows
-  through is multiplied by that face's colour and by what its own
+  through is multiplied by that face's colour and by what bare glass's
   mirror leaves, and the view is bent by its lean as well, which on a
-  hollow cup undoes most of the near wall's bend. The far wall's own
+  hollow cup undoes most of the near wall's bend (a solid glass ball
+  loses its lens with it). The far wall's own
   highlights and wear are not drawn, and walls between the first and
   the last (a bottle inside a vase) are skipped.
   `RenderStats::glass_back_walls`.

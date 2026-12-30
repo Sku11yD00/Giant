@@ -3467,7 +3467,10 @@ void Renderer::raster(rhi::CommandList& cmd, const FrameData& data, u32 pass, bo
                 last.colors[0] = {m_glass_far_vis, last_load, {0.0f, 0.0f, 0.0f, 0.0f}};
                 last.depth = {m_glass_far_depth, last_load, 1.0f};
                 cmd.begin_render_pass(last);
-                draw_kind(cmd, data, far_pipeline, 1u << gpu::k_material_kind_glass, data.frame, gpu ? &m_cull : nullptr);
+                // (Small things alone: a pane's far face is not read, and a window behind a cup must not
+                // take the place of the cup's far wall.)
+                draw_kind(cmd, data, far_pipeline, (1u << gpu::k_material_kind_glass) | gpu::k_kinds_small, data.frame,
+                          gpu ? &m_cull : nullptr);
                 cmd.end_render_pass();
                 m_glass_far_drawn = true;
             }
