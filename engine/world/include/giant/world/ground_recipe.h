@@ -70,6 +70,10 @@ constexpr float k_max_path_edge = 16.0f;  // metres a trail's or road's paint fa
 constexpr float k_max_path_dip = 2.0f;    // metres a trail sinks in its middle
 constexpr float k_min_road_tiling = 0.1f, k_max_road_tiling = 1000.0f; // metres
 constexpr float k_max_road_puddles = 2.0f;
+// RecipeStep::road_dry_roughness, automatic: a roughness image whose mean is under k_road_glossy is
+// a wet or polished surface's, and a dry road's comes to k_road_dry_roughness. (resolve.slang has both.)
+constexpr float k_road_glossy = 0.5f;
+constexpr float k_road_dry_roughness = 0.8f;
 constexpr float k_max_surfaced_path_width = 64.0f; // metres: a trail's or road's widest (a plain path: k_max_recipe_path_width)
 
 // A point of a river's or path's spline, and its width there (metres, across).
@@ -257,6 +261,12 @@ struct RecipeStep {
     // and how packed the snow is where wheels run (0: untouched, 1).
     float road_puddles = 1.0f;
     float road_snow_tracks = 1.0f;
+    // What a road's roughness image comes to on a dry road, as a mean (a look: the renderer shifts
+    // the image's values, their detail kept). Under 0, automatic: an image that reads as wet or
+    // polished (a mean under k_road_glossy) is brought to k_road_dry_roughness, any other left
+    // as it is. 0: as the image has it, whatever it is. Else the mean to bring it to, to 1.
+    // Nothing without a roughness image; rain, ice and snow change the road after it.
+    float road_dry_roughness = -1.0f;
     // How worn a trail or road looks, 0 (new) to 1 (RoadWear: a road's cracks, patches and
     // potholes, a trail's ruts and mud holes, scattered along it, the same each time).
     float wear = 0.0f;

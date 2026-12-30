@@ -186,7 +186,7 @@ struct MaterialRoad {
     float repeat;  // metres a repeat of its uv (0: not a road)
     float puddles; // how much water gathers on it, times
     float tracks;  // 0 to 1: how packed the snow is where wheels run
-    float pad;
+    float dry;     // its roughness image's mean on a dry road: under 0 automatic, 0 as it is, else that (road_dry_rough)
 };
 static_assert(sizeof(MaterialRoad) == 16);
 inline constexpr double k_grime_wrap = 4096.0; // metres: ResolveExtras::grime_place wraps at it

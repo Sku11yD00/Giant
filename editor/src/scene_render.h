@@ -274,7 +274,7 @@ struct SceneFrame {
         // then skin's transmission map's ref (k_skin_through_word); then its grime's
         // (world::Grime, k_grime_word on); then its glow and light-through maps' refs, whether it
         // has a through_color, and that colour (k_glow_word on); then a road's section (k_road_word on).
-        u32 bits[98 + k_hair_key_more_words];
+        u32 bits[99 + k_hair_key_more_words];
         bool operator==(const MaterialKey&) const = default;
     };
     struct MaterialHash {

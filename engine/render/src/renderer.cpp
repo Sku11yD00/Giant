@@ -333,6 +333,8 @@ gpu::MaterialRoad road_of(const Material& m) {
     if (r.repeat <= 0.0f) return gpu::MaterialRoad{};
     r.puddles = within(m.road_puddles, 0.0f, 2.0f, 1.0f);
     r.tracks = within(m.road_tracks, 0.0f, 1.0f, 1.0f);
+    r.dry = within(m.road_dry_roughness, -1.0f, 1.0f, -1.0f);
+    if (r.dry < 0.0f) r.dry = -1.0f;
     return r;
 }
 

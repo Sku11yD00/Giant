@@ -48,7 +48,7 @@ constexpr usize k_glow_word = k_grime_word + k_grime_words;
 constexpr usize k_glow_words = 6;
 // Then a road's section (RoadLook's tiling, puddles and tracks; 0 for what is none), to the key's end.
 constexpr usize k_road_word = k_glow_word + k_glow_words;
-constexpr usize k_road_words = 3;
+constexpr usize k_road_words = 4;
 static_assert(k_road_word + k_road_words == std::size(SceneFrame::MaterialKey{}.bits), "the material key's words");
 // A hair card look's key words: MaterialKey bits 42 to 51, then from k_hair_key_more on
 // (SceneFrame::k_hair_key_more_words of them: Character Creator's numbers and maps).
@@ -228,7 +228,7 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
     std::memcpy(&key.bits[k_glow_word + 4], &through_color.y, 4);
     std::memcpy(&key.bits[k_glow_word + 5], &through_color.z, 4);
     if (road != nullptr) {
-        const float section[k_road_words] = {road->tiling, road->puddles, road->tracks};
+        const float section[k_road_words] = {road->tiling, road->puddles, road->tracks, road->dry_roughness};
         std::memcpy(&key.bits[k_road_word], section, sizeof(section));
     }
     u32 detail = TextureLibrary::k_no_ref;
@@ -354,6 +354,7 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
             r.road_repeat = road->tiling;
             r.road_puddles = road->puddles;
             r.road_tracks = road->tracks;
+            r.road_dry_roughness = road->dry_roughness;
         }
         // Skin: a look alike (values and detail map) is shared, so a crowd
         // of one look in many colours takes one.

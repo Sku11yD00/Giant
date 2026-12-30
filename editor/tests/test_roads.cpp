@@ -221,6 +221,7 @@ GIANT_TEST("road meshes: a road's puddles, snow tracks and tiling reach what is 
     scene.recipe.steps.push_back(road);
     road.path = {{4.0, 40.0, 6.0f}, {60.0, 40.0, 6.0f}};
     road.road_puddles = 2.0f;
+    road.road_dry_roughness = 0.6f;
     scene.recipe.steps.push_back(road);
     TerrainMeshes terrain(renderer.get());
     RoadMeshes roads(renderer.get());
@@ -254,6 +255,8 @@ GIANT_TEST("road meshes: a road's puddles, snow tracks and tiling reach what is 
             if (i.mesh == render::k_no_mesh || !i.laid) continue;
             const render::Material& m = frame.materials[i.material];
             GIANT_CHECK(m.road_repeat == 3.0f && m.road_tracks == 0.25f);
+            // (What its roughness image comes to when dry goes with it: automatic on the first road, given on the second.)
+            GIANT_CHECK(m.road_dry_roughness == (m.road_puddles == 2.0f ? 0.6f : -1.0f));
             puddles.push_back(m.road_puddles);
         }
         std::sort(puddles.begin(), puddles.end());
@@ -1840,6 +1843,12 @@ GIANT_TEST("set_path: only the settings named change, null puts one back, refuse
     GIANT_CHECK(f.road().road_puddles == 1.0f && near(f.road().road_roughness, 0.4f)); // (its default; the rest kept)
     GIANT_CHECK(f.run("undo").ok && near(f.road().road_puddles, 1.5f));
     GIANT_CHECK(f.run("undo").ok && f.road() == before);
+    // What a road's roughness image comes to when dry: a number, 0 for the image as it is, null automatic again.
+    GIANT_CHECK(before.road_dry_roughness == -1.0f);
+    GIANT_CHECK(f.run("set_path", {{"step", 0}, {"road", {{"dry_roughness", 0.6}}}}).ok && near(f.road().road_dry_roughness, 0.6f));
+    GIANT_CHECK(f.run("set_path", {{"step", 0}, {"road", {{"dry_roughness", 0}}}}).ok && f.road().road_dry_roughness == 0.0f);
+    GIANT_CHECK(!f.run("set_path", {{"step", 0}, {"road", {{"dry_roughness", 1.5}}}}).ok && f.road().road_dry_roughness == 0.0f);
+    GIANT_CHECK(f.run("set_path", {{"step", 0}, {"road", {{"dry_roughness", nullptr}}}}).ok && f.road().road_dry_roughness == -1.0f);
     GIANT_CHECK(!f.run("set_path", {{"step", 0}, {"wear", 7}}).ok);
     GIANT_CHECK(!f.run("set_path", {{"step", 0}, {"kind", "river"}}).ok);
     GIANT_CHECK(!f.run("set_path", {{"step", 0}}).ok);

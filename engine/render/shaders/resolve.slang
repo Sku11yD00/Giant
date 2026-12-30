@@ -826,6 +826,30 @@ void apply_textures(Hit s, inout float3 base, inout float rough, inout float met
     }
 }
 
+// A road's roughness on a dry day (gpu::MaterialRoad::dry; world::RecipeStep::road_dry_roughness).
+// Some texture sets ship a roughness image of a wet or polished surface (a mean of 0.3 on
+// tarmac): drawn as it is, a dry road shines like one after rain. `rough` is the material's
+// roughness `plain` times the image's; the image's mean is read from its coarsest level, one
+// value for the whole road, and every pixel is shifted by the same amount, so the image's
+// detail stays. Automatic (dry under 0): only an image whose mean is under k_road_glossy is
+// brought up, to k_road_dry_roughness; 0: as it is. The weather wets the road after this
+// (weather_surface), so rain, puddles and ice still shine.
+static const float k_road_glossy = 0.5;        // (world::k_road_glossy)
+static const float k_road_dry_roughness = 0.8; // (world::k_road_dry_roughness)
+float road_dry_rough(Extras e, Hit s, float rough, float plain) {
+    if (!s.laid || s.material >= e.road_count || s.textures.z == k_no_texture) {
+        return rough;
+    }
+    const float4 r = asfloat(read_buffer(e.roads).Load4(e.roads_offset + s.material * 16u)); // repeat, puddles, tracks, dry
+    if (r.x <= 0.0 || r.w == 0.0) {
+        return rough;
+    }
+    const float mean = read_texture_nonuniform(s.textures.z)
+                           .SampleLevel(get_sampler(k_sampler_linear_wrap), float2(0.5, 0.5), 32.0).r;
+    const float to = r.w > 0.0 ? r.w : mean < k_road_glossy ? k_road_dry_roughness : mean;
+    return saturate(rough + plain * (to - mean));
+}
+
 // --- Glow maps and light-through tints (gpu::MaterialGlow) -------------------
 
 // A material's glow map and the colour of the sun through it (render::Material's
@@ -2584,6 +2608,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     const Eye eye = eye_surface(extras, textured, safe_normalize(-from_eye, n), n);
     float skin_shine = 1.0; // how much of its highlights and reflections skin keeps here
     apply_textures(textured, base, rough, metal, occlusion, skin_shine);
+    rough = road_dry_rough(extras, s, rough, base_roughness.a);
     const Glow glow = glow_of(extras, textured);
     emissive *= glow.glow;
     skin_wrinkle_colors(extras, textured, base_roughness, base, rough);

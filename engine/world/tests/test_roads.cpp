@@ -143,6 +143,18 @@ GIANT_TEST("roads: a road's look is checked, saved as text, partly given, and is
     other = road;
     other.road_snow_tracks = 0.0f;
     GIANT_CHECK(recipe_steps_alike(road, other) && !(road == other));
+    // What its roughness image comes to when dry: automatic unless given, 0 the image as it is, kept as text.
+    GIANT_CHECK(road.road_dry_roughness == -1.0f && save_ground_recipe(recipe).find("dry_roughness") == std::string::npos);
+    for (const float dry : {0.0f, 0.65f, 1.0f}) {
+        other = road;
+        other.road_dry_roughness = dry;
+        GIANT_CHECK(!check_recipe_step(other).has_value() && recipe_steps_alike(road, other) && !(road == other));
+        GroundRecipe given;
+        given.steps = {other};
+        GroundRecipe read;
+        GIANT_CHECK(save_ground_recipe(given).find("\"dry_roughness\"") != std::string::npos);
+        GIANT_CHECK(!load_ground_recipe(save_ground_recipe(given), read).has_value() && read == given);
+    }
     GIANT_CHECK(save_ground_recipe(recipe).find("\"wear\": 0.5") != std::string::npos);
     GIANT_CHECK(save_ground_recipe(recipe).find("\"soft_edge\": 0.25") != std::string::npos);
     for (const auto& bad_of : std::initializer_list<void (*)(RecipeStep&)>{
@@ -151,6 +163,8 @@ GIANT_TEST("roads: a road's look is checked, saved as text, partly given, and is
              [](RecipeStep& r) { r.road_soft_edge = -0.5f; },
              [](RecipeStep& r) { r.road_puddles = 2.5f; }, [](RecipeStep& r) { r.road_puddles = -1.0f; },
              [](RecipeStep& r) { r.road_snow_tracks = 1.5f; }, [](RecipeStep& r) { r.road_snow_tracks = -0.5f; },
+             [](RecipeStep& r) { r.road_dry_roughness = 1.5f; }, [](RecipeStep& r) { r.road_dry_roughness = -0.5f; },
+             [](RecipeStep& r) { r.road_dry_roughness = std::nanf(""); },
              [](RecipeStep& r) { r.wear = 1.5f; }, [](RecipeStep& r) { r.wear = -0.1f; }}) {
         RecipeStep bad = road;
         bad_of(bad);

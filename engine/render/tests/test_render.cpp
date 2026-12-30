@@ -5761,6 +5761,144 @@ GIANT_TEST("render: d3d12 on a road rain gathers in its tracks, sides and holes,
     device->destroy(target);
 }
 
+GIANT_TEST("render: d3d12 a dry road dulls a roughness image that reads as wet, leaves a right one, takes a given mean, and still shines in rain") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) return; // not on Windows
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    constexpr u32 k_w = 96, k_h = 96;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    // A road seen from straight above with the sun straight above too: the middle of the picture
+    // is the sun's mirror point. A smooth road has a bright spot there; a dull one is even.
+    geometry::TriangleMesh slab;
+    for (const float z : {-40.0f, 40.0f}) {
+        for (const float x : {-40.0f, 40.0f}) {
+            geometry::Vertex v;
+            v.position = {x, 0.0f, z};
+            v.normal = {0.0f, 1.0f, 0.0f};
+            v.uv = {x * 0.25f, z * 0.25f};
+            slab.vertices.push_back(v);
+        }
+    }
+    slab.indices = {0, 2, 1, 1, 2, 3};
+    geometry::ClusterMesh road = geometry::build_clusters(slab);
+    road.grow.assign(road.vertices.size(), geometry::pack_laid(40.0f, false));
+    const MeshId mesh = renderer->add_mesh(road);
+    GIANT_CHECK(mesh != k_no_mesh);
+    // Roughness images of one value each (red: roughness; green: metal, none).
+    const auto image = [&](float roughness) {
+        std::vector<u8> texels(64, 0);
+        for (usize i = 0; i < 16; ++i) {
+            texels[i * 4] = static_cast<u8>(roughness * 255.0f + 0.5f);
+            texels[i * 4 + 3] = 255;
+        }
+        const TextureId id = renderer->add_texture(material_desc(4, 4, rhi::Format::rgba8_unorm), texels);
+        GIANT_CHECK(id != k_no_texture);
+        return id;
+    };
+    const TextureId glossy = image(0.3f);
+    const TextureId right = image(0.7f);
+    const TextureId dull = image(0.8f);
+    std::vector<Instance> instances(1);
+    instances[0].mesh = mesh;
+    instances[0].laid = true;
+    instances[0].always_mesh = true;
+    std::vector<Material> materials(1);
+    materials[0].base_color = {0.12f, 0.12f, 0.12f};
+    materials[0].roughness = 1.0f;
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.gi = false;
+    frame.settings.voxel_world = false;
+    frame.settings.shadows = false;
+    frame.settings.antialiasing = false;
+    frame.settings.physical_sky = false;
+    frame.settings.reflections = false;
+    frame.settings.tone_mapper = ToneMapper::linear;
+    frame.view.position = {0.0, 7.5, 0.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -1.5707963f);
+    frame.view.vertical_fov_degrees = 50.0f;
+    frame.instances = instances;
+    frame.materials = materials;
+    frame.lighting.sun_direction = {0.0f, 1.0f, 0.0f};
+    frame.lighting.sun_light = {0.25f, 0.25f, 0.25f};
+    frame.lighting.sky_light = {0.05f, 0.05f, 0.05f};
+    frame.lighting.ground_light = {0.02f, 0.02f, 0.02f};
+    frame.sky.on = true;
+    // The middle's brightness over the corners' (how much of a mirror spot there is), and the middle's own.
+    struct Seen {
+        double spot = 0.0;
+        double middle = 0.0;
+    };
+    const auto draw = [&](TextureId roughness, float repeat, float dry, float wet) {
+        materials[0].roughness_metal_texture = roughness;
+        materials[0].road_repeat = repeat;
+        materials[0].road_dry_roughness = dry;
+        frame.sky.wetness = wet;
+        for (int i = 0; i < 4; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        auto pixels = device->read_texture(target);
+        GIANT_CHECK(pixels.size() == usize{k_w} * k_h * 4);
+        pixels.resize(usize{k_w} * k_h * 4);
+        const auto mean = [&](u32 x0, u32 y0) {
+            double sum = 0.0;
+            for (u32 y = y0; y < y0 + 8; ++y) {
+                for (u32 x = x0; x < x0 + 8; ++x) {
+                    const usize i = (usize{y} * k_w + x) * 4;
+                    sum += pixels[i] + pixels[i + 1] + pixels[i + 2];
+                }
+            }
+            return sum / 64.0;
+        };
+        Seen seen;
+        seen.middle = mean(k_w / 2 - 4, k_h / 2 - 4);
+        const double corners = (mean(2, 2) + mean(k_w - 10, 2) + mean(2, k_h - 10) + mean(k_w - 10, k_h - 10)) / 4.0;
+        seen.spot = seen.middle / std::max(corners, 1.0);
+        return seen;
+    };
+    const Seen as_is = draw(glossy, 4.0f, 0.0f, 0.0f);       // the image as it is: a wet road's shine
+    const Seen automatic = draw(glossy, 4.0f, -1.0f, 0.0f);  // automatic: a dry road's
+    const Seen made_dull = draw(dull, 4.0f, 0.0f, 0.0f);     // what a roughness image of 0.8 gives
+    const Seen right_auto = draw(right, 4.0f, -1.0f, 0.0f);  // a right image: left alone
+    const Seen right_as_is = draw(right, 4.0f, 0.0f, 0.0f);
+    const Seen given = draw(glossy, 4.0f, 0.55f, 0.0f);      // a mean named
+    const Seen not_road = draw(glossy, 0.0f, -1.0f, 0.0f);   // not a road's section: as the image has it
+    const Seen rained = draw(glossy, 4.0f, -1.0f, 1.0f);     // rain on the automatic road
+    std::printf("dry road shine (middle over corners; middle): as the image %.2f %.0f, automatic %.2f %.0f, an image of 0.8 %.2f %.0f, "
+                "a right image %.2f / %.2f, a mean of 0.55 %.2f, no road %.2f, in rain %.2f %.0f\n",
+                as_is.spot, as_is.middle, automatic.spot, automatic.middle, made_dull.spot, made_dull.middle, right_auto.spot,
+                right_as_is.spot, given.spot, not_road.spot, rained.spot, rained.middle);
+    GIANT_CHECK(as_is.spot > 1.5);                                      // (the glossy image does shine as it is)
+    GIANT_CHECK(automatic.spot < 0.6 * as_is.spot);                     // (automatic: far less of a spot)
+    GIANT_CHECK(std::abs(automatic.middle - made_dull.middle) <= 3.0);  // (the same as an image of 0.8)
+    GIANT_CHECK(std::abs(automatic.spot - made_dull.spot) <= 0.05);
+    GIANT_CHECK(std::abs(right_auto.middle - right_as_is.middle) <= 1.0 && std::abs(right_auto.spot - right_as_is.spot) <= 0.02); // (left alone)
+    GIANT_CHECK(given.spot < as_is.spot && given.spot > automatic.spot); // (between the two)
+    GIANT_CHECK(std::abs(not_road.middle - as_is.middle) <= 1.0);        // (only a road)
+    GIANT_CHECK(rained.middle > automatic.middle + 6.0);                 // (rain still makes it shine)
+    GIANT_CHECK(!device->device_lost());
+    GIANT_CHECK(device->validation_errors() == 0);
+    device->destroy(target);
+}
+
 GIANT_TEST("render: d3d12 high clouds are pale wisps over a clear sky, drawn out one way, the same whatever the wind, off with the clouds and from above them") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::d3d12;
