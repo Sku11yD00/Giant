@@ -3480,7 +3480,10 @@ std::string land(EditorState& state, Placing& p) {
         as_strewn.material.sway = as_strewn.material.flutter = 0.0f;
         scatter_by_kind(meshes, as_strewn, nullptr);
         // (Not what is cut out as leaves are but made of metal or glass: a grate, a fence, a window's bars.)
-        const bool hard = e.material.metallic >= 0.5f || e.material.surface == world::Surface::metal || e.material.surface == world::Surface::glass;
+        // (A metallic factor beside a metal map only scales the map: exporters write 1 there for leaves too.)
+        const world::Material* const file_look = meshes[0]->material ? &*meshes[0]->material : nullptr;
+        const bool metal_map = file_look != nullptr && (!file_look->maps.roughness_metal.empty() || !file_look->maps.metallic.empty());
+        const bool hard = (e.material.metallic >= 0.5f && !metal_map) || e.material.surface == world::Surface::metal || e.material.surface == world::Surface::glass;
         if (!hard && e.material.sway == 0.0f && e.material.flutter == 0.0f) {
             e.material.sway = as_strewn.material.sway;
             e.material.flutter = as_strewn.material.flutter;
