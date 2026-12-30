@@ -120,8 +120,53 @@ bool bed_ground(WaterBed w, float2 xz, out float height, out float2 rise) {
 // How far from the camera shading reads the heights (renderer.h's k_grime_ground_reach: held that far).
 static const float k_grime_ground_reach = 128.0;
 
-// How much of the ground shows at `world` (camera-relative) on something standing on it, 0 to 1: all where
-// they meet, none `lip` metres up, with the ragged outline a road frays by (laid_ground_share), so a wall, a
+// Value noise in three directions (cells a unit across; they repeat with `period` along x and z, as the
+// place does), 0 to 1: the same on a wall whichever way it faces.
+float seam_hash(float3 p) {
+    return frac(sin(dot(p, float3(127.1, 311.7, 74.7))) * 43758.5453);
+}
+float seam_noise(float3 p, float period) {
+    const float3 i = floor(p);
+    const float3 u = frac(p);
+    const float3 s = u * u * (3.0 - 2.0 * u);
+    const float2 x = float2(i.x - period * floor(i.x / period), (i.x + 1.0) - period * floor((i.x + 1.0) / period));
+    const float2 z = float2(i.z - period * floor(i.z / period), (i.z + 1.0) - period * floor((i.z + 1.0) / period));
+    const float low = lerp(lerp(seam_hash(float3(x.x, i.y, z.x)), seam_hash(float3(x.y, i.y, z.x)), s.x),
+                           lerp(seam_hash(float3(x.x, i.y, z.y)), seam_hash(float3(x.y, i.y, z.y)), s.x), s.z);
+    const float high = lerp(lerp(seam_hash(float3(x.x, i.y + 1.0, z.x)), seam_hash(float3(x.y, i.y + 1.0, z.x)), s.x),
+                            lerp(seam_hash(float3(x.x, i.y + 1.0, z.y)), seam_hash(float3(x.y, i.y + 1.0, z.y)), s.x), s.z);
+    return lerp(low, high, s.y);
+}
+
+// How much of the ground's look lies on something `up` metres over the ground at its foot, of the `lip` metres
+// it may reach, at `xz` (the place in the world, as laid_ground_share's), 0 to 1. As dirt at the foot of a real
+// wall, not a band: (1) soil lying against it, a thin heap that is low most of the way along and higher in
+// places, soft at its top; (2) over that what rain has splashed up, specks a finger or two across, thick low
+// down and none at the lip; (3) under the specks a film of it, fading upwards. More of all three where the
+// soil is heaped, little where it is not. `pixel`: metres a pixel covers: specks smaller than that are given
+// as their mean (they would flicker: nothing blends frames).
+float seam_cover(float up, float lip, float pixel, float2 xz) {
+    const float t = saturate(up / lip);
+    const float heap = laid_noise(xz * 0.6, 2457.6) * 0.6 + laid_noise(xz * 2.5, 10240.0) * 0.4;
+    const float ragged = laid_noise(xz * 6.0, 24576.0) * 0.6 + laid_noise(xz * 20.0, 81920.0) * 0.4;
+    const float top = (0.06 + 0.3 * smoothstep(0.45, 0.85, heap)) * (0.5 + 0.5 * ragged);
+    const float soil = 1.0 - smoothstep(top, top + 0.18, t);
+    const float much = 0.3 + 0.7 * heap;
+    const float bar = 0.74 - 0.34 * pow(1.0 - t, 1.3) * much; // a speck where the noise is over this
+    const float mean = 0.6 * saturate((0.76 - bar) / 0.45);
+    const float fine = saturate(2.0 - pixel * 80.0); // (all of them under 1.25 cm a pixel, none over 2.5 cm)
+    float splash = mean;
+    if (fine > 0.0) {
+        const float3 at = float3(xz.x, up, xz.y);
+        const float speck = seam_noise(at * 40.0, 163840.0) * 0.6 + seam_noise(at * 110.0, 450560.0) * 0.4;
+        splash = lerp(mean, smoothstep(bar - 0.06, bar + 0.06, speck) * 0.6, fine);
+    }
+    const float film = 0.5 * pow(1.0 - t, 2.2) * much * (0.7 + 0.3 * ragged);
+    return max(soil, 1.0 - (1.0 - splash) * (1.0 - film));
+}
+
+// How much of the ground shows at `world` (camera-relative) on something standing on it, 0 to 1: its soil
+// against it where they meet, specks and a film of it above, none `lip` metres up (seam_cover), so a wall, a
 // post or a rock comes out of the ground instead of being cut by it in a line. Never far up a small thing
 // (`radius`, its bounding sphere's: a can stays a can). Flat tops take none (a floor laid a hand over the
 // ground stays whole); a rock's shoulder does (`n_y`, its normal's y). `pixel`: metres a pixel covers there:
@@ -145,5 +190,5 @@ float seam_share(WaterBed heights, float3 world, float n_y, float lip, float rad
     }
     foot = float4(normalize(float3(-rise.x, 1.0, -rise.y)), up);
     // (Under the heights, a little: the ground as drawn may lie lower than them. A cellar's walls: none.)
-    return laid_ground_share((1.0 - max(up, 0.0) / lip) * seen * smoothstep(-0.3, -0.1, up), world.xz + wrapped);
+    return seam_cover(max(up, 0.0), lip, pixel, world.xz + wrapped) * seen * smoothstep(-0.3, -0.1, up);
 }

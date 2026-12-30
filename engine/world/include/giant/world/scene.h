@@ -554,8 +554,9 @@ struct Grime {
     // (0 to 0.5) with a ragged edge, so nothing meets the terrain in a hard line. Where `ground` shows,
     // and on a rock's shoulders; not on flat tops, on a small thing at most a tenth of its size, on what
     // stands on a road none. Inside walls whose floor lies flush with the terrain take it too: 0 on those.
-    // From the terrain's own heights: relief under 0.1 m or so. Automatic by surface: dirt 0.15, brick and concrete
-    // 0.1, wood and standard 0.08, metal 0.05, foliage and flesh 0.
+    // From the terrain's own heights: relief under 0.1 m or so. Automatic by surface: dirt 0.25, brick, concrete,
+    // stone and plaster 0.22, wood and standard 0.18, metal 0.12, foliage and flesh 0. Not a band: soil against it in a
+    // thin uneven heap, specks splashed higher and a film under them, thinning to nothing at this height (seam_cover).
     std::optional<float> seam;
     // Glass's own wear (0 to 1 each; only on glass, Material::glass: the values above leave it clean),
     // laid in its own space so it rides with it, each copy of one thing its own:

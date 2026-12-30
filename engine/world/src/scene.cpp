@@ -354,17 +354,17 @@ GrimeValues grime_of(const Material& m) {
     float up = 0.6f;
     float seam = 0.0f;
     switch (m.surface) {
-    case Surface::standard: tone = 0.1f; noise = 0.2f; size = 3.0f; ground = 0.3f; up = 0.6f; seam = 0.08f; break;
+    case Surface::standard: tone = 0.1f; noise = 0.2f; size = 3.0f; ground = 0.3f; up = 0.6f; seam = 0.18f; break;
     case Surface::flesh: tone = 0.0f; noise = 0.0f; break;
-    case Surface::wood: tone = 0.14f; noise = 0.15f; size = 1.5f; ground = 0.4f; up = 0.6f; seam = 0.08f; break;
+    case Surface::wood: tone = 0.14f; noise = 0.15f; size = 1.5f; ground = 0.4f; up = 0.6f; seam = 0.18f; break;
     case Surface::glass: tone = 0.0f; noise = 0.0f; break;
-    case Surface::dirt: tone = 0.22f; noise = 0.3f; size = 4.0f; seam = 0.15f; break;
+    case Surface::dirt: tone = 0.22f; noise = 0.3f; size = 4.0f; seam = 0.25f; break;
     case Surface::foliage: tone = 0.16f; noise = 0.1f; size = 2.0f; break;
-    case Surface::brick: tone = 0.03f; noise = 0.25f; size = 3.0f; ground = 0.5f; up = 0.8f; seam = 0.1f; break;
-    case Surface::concrete: tone = 0.03f; noise = 0.25f; size = 4.0f; ground = 0.5f; up = 0.8f; seam = 0.1f; break;
-    case Surface::metal: tone = 0.08f; noise = 0.2f; size = 2.0f; ground = 0.25f; up = 0.4f; seam = 0.05f; break;
-    case Surface::stone: tone = 0.1f; noise = 0.3f; size = 4.0f; ground = 0.5f; up = 0.8f; seam = 0.1f; break;
-    case Surface::plaster: tone = 0.02f; noise = 0.2f; size = 4.0f; ground = 0.4f; up = 0.8f; seam = 0.1f; break;
+    case Surface::brick: tone = 0.03f; noise = 0.25f; size = 3.0f; ground = 0.5f; up = 0.8f; seam = 0.22f; break;
+    case Surface::concrete: tone = 0.03f; noise = 0.25f; size = 4.0f; ground = 0.5f; up = 0.8f; seam = 0.22f; break;
+    case Surface::metal: tone = 0.08f; noise = 0.2f; size = 2.0f; ground = 0.25f; up = 0.4f; seam = 0.12f; break;
+    case Surface::stone: tone = 0.1f; noise = 0.3f; size = 4.0f; ground = 0.5f; up = 0.8f; seam = 0.22f; break;
+    case Surface::plaster: tone = 0.02f; noise = 0.2f; size = 4.0f; ground = 0.4f; up = 0.8f; seam = 0.22f; break;
     case Surface::drywall: tone = 0.02f; noise = 0.08f; size = 3.0f; break;
     }
     g.copy_tone = given(m.grime.copy_tone, tone, 0.0f, 1.0f);

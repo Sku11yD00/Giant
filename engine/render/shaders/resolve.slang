@@ -2738,8 +2738,11 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
             metal *= 1.0 - ground;
             emissive *= 1.0 - ground;
             const float3 ground_n = safe_normalize(ao_octahedral(tn.xy).xzy, surface_n);
-            n = safe_normalize(lerp(n, from_behind && s.laid ? -ground_n : ground_n, ground), n);
-            layer_occlusion = lerp(1.0, saturate(tn.b), ground);
+            // (What is splashed on a wall lies on the wall and is lit as it; only heaped soil has the ground's own
+            // slope. Lit as the ground, the specks and the band's upper edge stood out pale.)
+            const float lies = s.laid ? ground : smoothstep(0.7, 1.0, ground);
+            n = safe_normalize(lerp(n, from_behind && s.laid ? -ground_n : ground_n, lies), n);
+            layer_occlusion = lerp(1.0, saturate(tn.b), lies);
         }
     }
     if (own) {

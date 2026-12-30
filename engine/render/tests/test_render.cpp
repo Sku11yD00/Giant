@@ -2209,12 +2209,32 @@ GIANT_TEST("render: d3d12 the ground's own layers creep up the foot of what stan
     const auto off = draw(0.0f, Blotches::world);
     const auto on = draw(0.5f, Blotches::world);
     const auto rides = draw(0.5f, Blotches::own); // (what can move takes none)
-    std::printf("ground creeping up: off %d; on, foot %d middle %d over it %d; own %d\n", greens(off, 0.0, 0.5), greens(on, 0.0, 0.12),
-                greens(on, 0.12, 0.38), greens(on, 0.55, 1.5), greens(rides, 0.0, 0.5));
+    // How many of them differ from the bare wall's at all (a film or a speck of the ground on them), in hundredths.
+    const auto touched = [&](const std::vector<u8>& p, const std::vector<u8>& bare_wall, double low, double high) {
+        if (p.size() != usize{k_w} * k_h * 4 || bare_wall.size() != p.size()) return -1;
+        const double across = std::tan(degrees_to_radians(frame.view.vertical_fov_degrees) * 0.5);
+        const auto row = [&](double up) { return (0.5 - 0.5 * (up - 1.0) / (2.8 * across)) * k_h; };
+        int seen = 0, other = 0;
+        for (u32 y = 0; y < k_h; ++y) {
+            if (y < row(high) || y + 1.0 > row(low)) continue;
+            for (u32 x = 0; x < k_w; ++x) {
+                const usize i = (usize{y} * k_w + x) * 4;
+                ++seen;
+                other += std::abs(int{p[i]} - int{bare_wall[i]}) > 4 || std::abs(int{p[i + 1]} - int{bare_wall[i + 1]}) > 4 ? 1 : 0;
+            }
+        }
+        return seen > 0 ? other * 100 / seen : -1;
+    };
+    std::printf("ground creeping up: off %d; on, foot %d (touched %d) middle %d (touched %d) upper %d over it %d; own %d\n",
+                greens(off, 0.0, 0.5), greens(on, 0.0, 0.07), touched(on, off, 0.0, 0.07), greens(on, 0.12, 0.38),
+                touched(on, off, 0.12, 0.38), touched(on, off, 0.3, 0.5), touched(on, off, 0.55, 1.5), greens(rides, 0.0, 0.5));
     GIANT_CHECK(greens(off, 0.0, 0.5) == 0);
-    GIANT_CHECK(greens(on, 0.0, 0.12) >= 80);
-    GIANT_CHECK(greens(on, 0.12, 0.38) >= 15 && greens(on, 0.12, 0.38) <= 90); // (ragged: neither all nor none)
-    GIANT_CHECK(greens(on, 0.55, 1.5) == 0);
+    // Where they meet all of it has the ground on it (soil against it, or its film); more of it there than higher.
+    GIANT_CHECK(touched(on, off, 0.0, 0.07) >= 80 && greens(on, 0.0, 0.07) >= greens(on, 0.12, 0.38));
+    // Not a band: over the soil the wall shows through, the ground a film and specks on it, thinning upwards.
+    GIANT_CHECK(greens(on, 0.12, 0.38) <= 25 && touched(on, off, 0.12, 0.38) >= 10);
+    GIANT_CHECK(touched(on, off, 0.3, 0.5) <= touched(on, off, 0.0, 0.2));
+    GIANT_CHECK(greens(on, 0.55, 1.5) == 0 && touched(on, off, 0.55, 1.5) == 0);
     GIANT_CHECK(greens(rides, 0.0, 0.5) == 0);
     frame.settings.grime = false;
     GIANT_CHECK(greens(draw(0.5f, Blotches::world), 0.0, 0.5) == 0);
@@ -2222,8 +2242,9 @@ GIANT_TEST("render: d3d12 the ground's own layers creep up the foot of what stan
     // Multisampled, no dotted line of bare wall where the two meet (pixels most of the ground's).
     frame.settings.multisampling = true;
     const auto smooth = draw(0.5f, Blotches::world);
-    std::printf("multisampled: foot %d over it %d\n", greens(smooth, -0.04, 0.12), greens(smooth, 0.55, 1.5));
-    GIANT_CHECK(greens(smooth, -0.04, 0.12) >= 80 && greens(smooth, 0.55, 1.5) == 0);
+    const auto smooth_bare = draw(0.0f, Blotches::world);
+    std::printf("multisampled: foot touched %d, over it %d\n", touched(smooth, smooth_bare, 0.0, 0.07), touched(smooth, smooth_bare, 0.55, 1.5));
+    GIANT_CHECK(touched(smooth, smooth_bare, 0.0, 0.07) >= 80 && touched(smooth, smooth_bare, 0.55, 1.5) == 0);
     // Then up at the wall's top edge against the sky, where its foot was in the picture: nothing left of that.
     const Quat level = frame.view.orientation;
     frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, 1.08f);
