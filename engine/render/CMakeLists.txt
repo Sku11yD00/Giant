@@ -34,9 +34,10 @@ giant_module(render
     src/graphics_quality.cpp
   DEPENDS core rhi geometry voxel
 )
-# The foam's pictures, built in (giant::render::embedded::water_foam_sea(), water_foam_river()): 512 x 512
-# samples each of one byte, rows from the top (data/README.md says where they are from).
-foreach(picture water_foam_sea water_foam_river)
+# Pictures built in (giant::render::embedded::water_foam_sea(), water_foam_river(), frost_ferns()): the
+# foam's 512 x 512 samples each, the frost on glass's 1024 x 1024 (src/frost_map.h), of one byte, rows
+# from the top (data/README.md says where they are from).
+foreach(picture water_foam_sea water_foam_river frost_ferns)
   set(picture_cpp ${CMAKE_CURRENT_BINARY_DIR}/${picture}.cpp)
   add_custom_command(
     OUTPUT ${picture_cpp}

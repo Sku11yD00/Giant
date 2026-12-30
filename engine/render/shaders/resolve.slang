@@ -3686,8 +3686,8 @@ static const float k_drop_cell = 0.006;   // metres: a raindrop's cell on glass
 static const float k_trail_cell = 0.025;  // metres across a drop's trail's cell (and 12 times that down it)
 
 // Frost's feathers: a tile of fern frost (src/frost_map.h, Extras::frost_map) laid flat on the glass.
-static const float k_fern_tile = 0.35;         // metres the tile spans
-static const float k_fern_texel = 0.35 / 512.0; // metres a texel of its finest level (k_frost_map_size)
+static const float k_fern_tile = 0.3;           // metres the tile spans
+static const float k_fern_texel = 0.3 / 1024.0; // metres a texel of its finest level (k_frost_map_size)
 
 GlassWear glass_wear(Extras e, Hit s, float footprint, GlassWeather weather) {
     GlassWear w;
@@ -3851,15 +3851,16 @@ GlassWear glass_wear(Extras e, Hit s, float footprint, GlassWeather weather) {
     // Frost: feathered crystals over patches that close up as it grows, then all of it.
     float frost = 0.0;
     if (weather.frost > 0.0) {
-        // (Two scales mixed, softly edged: one scale cut sharply drew square patches.)
-        const float patches = 0.65 * grime_noise(q * 14.0, wrap, 61u) + 0.35 * grime_noise(q * 37.0, wrap, 63u);
-        const float cover = smoothstep(0.0, 0.35, patches + weather.frost * 1.2 - 0.9);
-        // Its feathers (fern frost), read from their tile along the two of the thing's own axes the face
-        // lies along most (flat on a pane or a box; a round wall takes them stretched where it turns
-        // between axes), at the level a pixel spans: far off its mean, with nothing left to shimmer.
-        // Twice, the second turned and smaller, so the tile's repeat does not show and a closed-up pane
-        // is feathered all over. Thin frost is feathers on clear glass; closed up, a white film they
-        // stand out of.
+        // How far it has grown here: more where the pane is coldest (broad, soft differences, with no
+        // edge of their own: the ferns draw the edges), all of it as the frost closes.
+        const float patches = 0.65 * grime_noise(q * 6.0, wrap, 61u) + 0.35 * grime_noise(q * 17.0, wrap, 63u);
+        const float grown = saturate(weather.frost * 1.5 - 0.55 + 0.7 * patches);
+        // Its ferns, read from their tile (a picture of window frost, Extras::frost_map) along the two of
+        // the thing's own axes the face lies along most (flat on a pane or a box; a round wall takes them
+        // stretched where it turns between axes), at the level a pixel spans: far off its mean, with
+        // nothing left to shimmer. Frost grows along its ferns: thin, their stems alone on clear glass;
+        // then their barbs; closed up, a white film the ferns stand out of, a second reading of the tile
+        // (turned, larger) filling what the first left bare.
         const float3 lean = abs(nl);
         const uint out_of = lean.x > lean.y ? (lean.x > lean.z ? 0u : 2u) : (lean.y > lean.z ? 1u : 2u);
         const float2 flat = out_of == 0u ? q.yz : (out_of == 1u ? q.zx : q.xy);
@@ -3867,16 +3868,22 @@ GlassWear glass_wear(Extras e, Hit s, float footprint, GlassWeather weather) {
         const SamplerState wrapped = get_sampler(k_sampler_linear_wrap);
         const float level = log2(max(footprint / k_fern_texel, 1.0));
         const float first = feathers_map.SampleLevel(wrapped, flat / k_fern_tile, level).r;
-        const float2 turned = float2(flat.x * 0.74 + flat.y * 0.67, flat.y * 0.74 - flat.x * 0.67) * 1.37 + float2(0.31, 0.57);
-        const float second = feathers_map.SampleLevel(wrapped, turned / k_fern_tile, level + 0.45).r;
-        const float closed = smoothstep(0.55, 1.0, cover);
-        const float feathers = max(first, second * (0.35 + 0.65 * closed));
-        frost = cover * saturate(lerp(0.12 + 1.1 * feathers, 0.62 + 0.55 * feathers, closed));
+        const float closed = smoothstep(0.6, 1.0, grown);
+        float ferns = first;
+        [branch] if (closed > 0.0) {
+            const float2 turned = float2(flat.x * 0.74 + flat.y * 0.67, flat.y * 0.74 - flat.x * 0.67) * 0.73 + float2(0.31, 0.57);
+            ferns = max(first, closed * feathers_map.SampleLevel(wrapped, turned / k_fern_tile, max(level - 0.45, 0.0)).r);
+        }
+        // (The picture's brightest are the stems: the threshold falls as it grows. Far off, where the tile
+        // is its mean, the same share of the pane whitens evenly.)
+        const float low = 1.0 - grown * 1.15;
+        const float drawn = saturate((ferns - low) / max(0.35 - 0.2 * grown, 0.05));
+        frost = saturate(lerp(drawn * (0.55 + 0.45 * ferns), 0.72 + 0.28 * ferns, closed)) * saturate(grown * 8.0);
     }
     const float snow = weather.snow;
     w.film = smudge * float3(0.012, 0.0118, 0.0114) + print * float3(0.02, 0.0196, 0.019) +
              dust * float3(0.19, 0.175, 0.155) + spot * float3(0.32, 0.32, 0.31) + glint * float3(0.6, 0.6, 0.6) +
-             frost * float3(0.55, 0.58, 0.62) + snow * float3(0.88, 0.91, 0.97);
+             frost * float3(0.8, 0.83, 0.87) + snow * float3(0.88, 0.91, 0.97);
     w.rough = max(max(max(smudge * 0.32, print * 0.42), max(dust * 0.65, spot * 0.5)), max(frost * 0.7, snow * 0.7));
     w.dim = saturate(smudge * 0.04 + print * 0.06 + dust * 0.35 + spot * 0.25 + bead * 0.2 + frost * 0.7 + snow);
     w.blur = max(max(max(smudge * 0.18, print * 0.2), max(dust * 0.25, spot * 0.1)), max(max(bead * 0.6, frost * 0.9), snow));

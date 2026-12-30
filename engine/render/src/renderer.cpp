@@ -1307,15 +1307,15 @@ bool Renderer::init() {
     m_smaa_area = tables.area;
     m_smaa_search = tables.search;
     {
-        // Frost's feathers on glass: grown once (a few milliseconds), read by ps_glass where a pane is frosted.
+        // Frost's feathers on glass: a picture built in, its smaller levels made here, read by ps_glass where a pane is frosted.
         rhi::TextureDesc feathers;
         feathers.width = k_frost_map_size;
         feathers.height = k_frost_map_size;
         feathers.format = rhi::Format::r8_unorm;
         feathers.usage = rhi::TextureUsage::sampled;
         feathers.name = "frost feathers";
-        const std::vector<u8> grown = frost_feathers(k_frost_map_size, feathers.mips);
-        m_frost_map = m_device.create_texture(feathers, grown);
+        const std::vector<u8> grown = frost_feathers(feathers.mips);
+        if (!grown.empty()) m_frost_map = m_device.create_texture(feathers, grown);
         if (!m_frost_map.valid()) {
             log_error("render", "could not create frost's feather texture");
             return false;
