@@ -413,9 +413,8 @@ def main() -> int:
     if "H" in sections:
         # What a kick broke is still broken after a game is saved and loaded, and after the scene is.
         fresh()
-        ids = building("brick", 3, (0, 0))
-        world = os.path.join(folder, "kicked_world")
-        tool("save_world", {"folder": world})
+        building("brick", 3, (0, 0))
+        tool("save_world", {"folder": os.path.join(folder, "kicked_world")})
         tool("simulate", {"on": True})
         settle()
         big = giant((1.8, -5.5 - 6.2), 10)
@@ -431,7 +430,7 @@ def main() -> int:
 
         whole = heights()
         for n in range(3):
-            k = kick(big, at=[1.8, 4.0, -4.0 + n])
+            check(kick(big, at=[1.8, 4.0, -4.0 + n])["hit"], "H: a kick missed the building")
             rest(10)
         tool("delete_entities", {"ids": [big]})  # (she is not what is measured)
         p = rest()
@@ -456,7 +455,8 @@ def main() -> int:
                 "flattened_between": sum(1 for a, b in zip(broken, flat) if abs(a - b) > 1.0), "which": other[:6]})
         check(p["broken_kits"] > 0, "H: nothing is broken after loading the save")
         check(mended <= 1, f"H: {mended} places a kick broke stand whole again after loading")
-        check(len(other) <= len(places) // 8, f"H: {len(other)} of {len(places)} places stand otherwise after loading: {other[:5]}")
+        check(len(other) <= 2, f"H: {len(other)} of {len(places)} places stand otherwise after loading: {other[:5]}")
+        check(sum(1 for a, b in zip(broken, flat) if abs(a - b) > 1.0) >= 5, "H: the blow after the save changed little, so the load proves little")
         # And kept with the scene (a scene of its own: a loaded game's damage is not the scene's to keep).
         tool("close_game")
         fresh()
@@ -476,6 +476,9 @@ def main() -> int:
         editor.hover(5)
         path = os.path.join(folder, "kicked.giantscene")
         tool("save_scene", {"path": path})
+        tool("simulate", {"on": False})
+        tool("new_scene", {})  # (nothing of it left in memory: what comes back comes from the file)
+        check(max(heights()) < 0.5, "H: the new scene is not empty")
         tool("load_scene", {"path": path})
         settle()
         tool("simulate", {"on": True})
@@ -484,7 +487,9 @@ def main() -> int:
         again = heights()
         other = [(places[i], round(a, 1), round(b, 1)) for i, (a, b) in enumerate(zip(loaded, again)) if abs(a - b) > 1.0]
         report({"step": "H_scene", "otherwise": len(other), "broken_kits": tool("get_physics")["broken_kits"], "which": other[:6]})
-        check(tool("get_physics")["broken_kits"] > 0 and len(other) <= len(places) // 8, f"H: {len(other)} places stand otherwise after the scene was saved and loaded: {other[:5]}")
+        mended = sum(1 for a, b, c in zip(whole, loaded, again) if abs(a - b) > 1.0 and abs(c - a) < 0.5)
+        check(mended <= 1, f"H: {mended} places a kick broke stand whole again in the loaded scene")
+        check(tool("get_physics")["broken_kits"] > 0 and len(other) <= 2, f"H: {len(other)} places stand otherwise after the scene was saved and loaded: {other[:5]}")
 
     print("kick:", "FAILED " + "; ".join(failures) if failures else "0 failures", flush=True)
     editor.close()
