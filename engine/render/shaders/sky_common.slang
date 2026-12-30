@@ -1187,21 +1187,23 @@ float high_cloud_kind(uint kind, float2 at, float side, float metres, bool body)
 // The ice at a place of the high clouds' frame (`bent`; 256 km a repeat): long streaks, feathers or
 // fields of small round clouds by the map of their kind (`where`, 32 by 37 km), each a texture of its
 // own size turned its own way (whole numbers of the frame all, so they wrap with it; 21 by 18 km,
-// 15.8 km and 9.3 km), of about one mean. One read of the map and one of a kind, two where kinds meet.
-float high_cloud_dense(Sky s, Texture2D<float4> where, float2 bent, float metres, bool body) {
-    const float4 here = where.SampleLevel(get_sampler(k_sampler_linear_wrap), bent * float2(8.0, 7.0) + float2(0.1, 0.3), 0.0);
+// 15.8 km and 9.3 km), of about one mean (the round kind a fifth less: full, its fields were the brightest thing in the sky). `here`: the map there, read once
+// for the place and again used for the place toward the sun (the map's cells are 5 km, that step
+// under 2). Two reads of a kind (fine and soft), of two kinds where they meet.
+float high_cloud_dense(Sky s, float4 here, float2 bent, float metres, bool body) {
     const float round = smoothstep(0.56, 0.66, here.r);
     const float streaks = 1.0 - smoothstep(0.36, 0.46, here.r);
     const float feathers = 1.0 - round - streaks;
     const float2 p = bent + (here.ba - 0.5) * 0.004;
     float dense = 0.0;
-    if (feathers > 0.0) {
+    // (Under a thirtieth of a kind is not read: nearly half the sky read two kinds for a trace of one.)
+    if (feathers > 0.03) {
         dense += feathers * 1.37 * high_cloud_kind(s.high_cloud_kinds.x, float2(p.x * 15.0 + p.y * 6.0, p.y * 15.0 - p.x * 6.0), 15846.0, metres, body);
     }
-    if (streaks > 0.0) {
+    if (streaks > 0.03) {
         dense += streaks * 1.07 * high_cloud_kind(s.high_cloud_kinds.y, p * float2(12.0, 14.0) + float2(0.3, 0.6), 18286.0, metres, body);
     }
-    if (round > 0.0) {
+    if (round > 0.03) {
         dense += round * 1.2 * high_cloud_kind(s.high_cloud_kinds.z, float2(p.x * 26.0 + p.y * 9.0, p.y * 26.0 - p.x * 9.0), 9305.0, metres, body);
     }
     return dense * lerp(0.35, 1.0, smoothstep(0.3, 0.6, here.g));
@@ -1232,7 +1234,9 @@ float4 high_clouds(Sky s, float3 dir, float mu) {
     const Texture2D<float4> map = read_texture(s.cloud_map);
     const Texture2D<float4> ice = read_texture(s.high_cloud_map);
     const SamplerState wrap = get_sampler(k_sampler_linear_wrap);
-    const float spans = t * s.pixel_angle / max(dir.y, 0.02); // metres of the layer a pixel is wide
+    // Metres of the layer a pixel is wide: the mean of its two ways (toward the horizon it is long and
+    // narrow; by its length the streaks were one flat haze under ten degrees: review).
+    const float spans = t * s.pixel_angle / sqrt(max(dir.y, 0.02));
     // (Whole multiples of the frame each, so every read wraps where the frame does.)
     const float2 bends = sin((2.0 * k_pi_sky) * (float2(3.0, 7.0) * uv.x + float2(4.0, -9.0) * uv.y + float2(0.1, 0.4)));
     const float2 bent = float2(uv.x, uv.y + dot(bends, float2(0.003, 0.0015)));
@@ -1247,15 +1251,17 @@ float4 high_clouds(Sky s, float3 dir, float mu) {
     if (field <= 0.0) {
         return float4(0.0, 0.0, 0.0, 0.0);
     }
-    const float raw = high_cloud_dense(s, ice, bent, spans, true);
+    const float4 here = ice.SampleLevel(wrap, bent * float2(8.0, 7.0) + float2(0.1, 0.3), 0.0);
+    const float raw = high_cloud_dense(s, here, bent, spans, true);
     // Less of it erodes it softly, the thin ice first (no cut edge: a floor taken off left the
     // feathers' frayed ends hard); near all of it a veil comes in between them (cirrostratus: at 1
     // the feathers alone left half the sky bare, review). (Erosion by the amount, as Horizon
     // Forbidden West's cirrus has it by its coverage: Nubis Evolved, SIGGRAPH 2022.)
     // (The base kept off zero: a power of nothing to the nothing is no number, and at the full
     // amount every bare place drew black: seen on the owner's card. Gentle, 0.8 at most over a
-    // thin 0.12: 1.5 over 0.2 ate the soft fringes that make them wisps.)
-    const float dense = raw * pow(max(saturate(raw / 0.12), 1e-4), 0.8 * (1.0 - s.high_clouds)) + 0.06 * smoothstep(0.6, 1.0, s.high_clouds);
+    // thin 0.12: 1.5 over 0.2 ate the soft fringes that make them wisps. Less of it the wider the
+    // pixel: what is read there is already spread thin, and far cloud was a quarter fainter than near: review.)
+    const float dense = raw * pow(max(saturate(raw / 0.12), 1e-4), 0.8 * (1.0 - s.high_clouds) / (1.0 + spans / 300.0)) + 0.06 * smoothstep(0.6, 1.0, s.high_clouds);
     const float cover = 1.0 - exp(-dense * field * 2.0 * (0.8 + 0.9 * s.high_clouds)); // (thin: 3.2 was solid white)
     if (cover <= 0.0) {
         return float4(0.0, 0.0, 0.0, 0.0);
@@ -1268,7 +1274,7 @@ float4 high_clouds(Sky s, float3 dir, float mu) {
     const float3 sun = s.moon > 0.5 ? s.sun_light : s.sun_top * sun_transmittance(k_high_cloud_height, s.sun_direction, s.haze);
     // Its own shade: the sun's light comes through the ice that lies toward the sun (the layer some
     // 300 m deep: a low sun's light runs kilometres through it), so thick places are greyer and
-    // the edges turned to the sun bright, most at sunset. One more place of the map read, of its broad kinds (two reads where the sizes meet). (A
+    // the edges turned to the sun bright, most at sunset. One more place of the kind's texture read, its soft copy (of two kinds where they meet). (A
     // flat layer lit as a volume, as Horizon Forbidden West's is with four.)
     const float low = max(s.sun_direction.y, 0.08);
     const float level_sun = length(s.sun_direction.xz);
@@ -1277,7 +1283,7 @@ float4 high_clouds(Sky s, float3 dir, float mu) {
     const float2 toward = s.sun_direction.xz * (min(300.0 / low, 3000.0) * saturate(level_sun * 4.0) / max(level_sun, 1e-4));
     const float2 step_uv = float2(dot(toward, k_high_cloud_way) / k_high_cloud_along,
                                   dot(toward, float2(-k_high_cloud_way.y, k_high_cloud_way.x)) / k_high_cloud_across);
-    const float between = high_cloud_dense(s, ice, bent + step_uv * 0.6, spans, false);
+    const float between = high_cloud_dense(s, here, bent + step_uv * 0.6, spans, false);
     const float shade = lerp(0.55, 1.0, exp(-between * field * min(1.0 / low, 6.0) * 1.2 * saturate(level_sun * 4.0)));
     const float3 lit = sun * ((0.2 + 0.35 * min(hg_phase(mu, 0.75), 2.0)) * shade) + sky_light_of(s) * 0.15;
     // (By night as the rods see it, as the low clouds are: the moon's warm light drew them tan.)

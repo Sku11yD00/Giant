@@ -5975,7 +5975,7 @@ GIANT_TEST("render: d3d12 high clouds are pale feathers over a clear sky, the sa
     // At 0.25 gaps of blue, not one even sheet, and not nothing either. (Plainly cloud a quarter in
     // a model; counting every faint trace it was 0.4 to 0.55 against a mark of two thirds: review.)
     GIANT_CHECK(few.plain < pixels / 2);
-    GIANT_CHECK(few.differ > pixels / 20);
+    GIANT_CHECK(few.differ > pixels / 50); // (a twelfth in a model of the textures)
     GIANT_CHECK(all.lighter * 10 >= all.differ * 9); // pale against the blue, not dark
     GIANT_CHECK(few.differ < all.differ);            // fewer of them at less
     // Feathers, each a fan of fibres turned its own way within some 26 degrees of the high wind

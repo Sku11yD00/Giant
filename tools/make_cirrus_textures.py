@@ -2,7 +2,9 @@
 """Makes the high clouds' three textures (engine/render/assets/cirrus_*.bc4) from three greyscale
 pictures of ice density seen from below (black: clear sky): wispy, streaky, round, in that order.
 
-    python3 tools/make_cirrus_textures.py wispy.png streaky.png round.png
+    python3 tools/make_cirrus_textures.py wispy.png streaky.png round.png [folder for previews]
+
+(The ones in the repository: three pictures the owner generated for it, 2026-12-30.)
 
 Each: its black floor taken off, its edges cross-faded so it repeats without a seam, 2048 a side,
 its mips from 2048 down to 4 (square roots of the density: a smaller copy the root of the mean), each BC4 (one channel, 8 bytes a block of 4 by 4), the largest first:
@@ -53,9 +55,10 @@ def bc4(a):
 
 
 def main():
-    if len(sys.argv) != 4:
+    if len(sys.argv) not in (4, 5):
         sys.exit(__doc__)
-    for name, path in zip(NAMES, sys.argv[1:]):
+    made = []
+    for name, path in zip(NAMES, sys.argv[1:4]):
         a = np.asarray(Image.open(path).convert("L"), dtype=np.float32) / 255.0
         side = min(a.shape)
         a = seamless(a[:side, :side], side // 8)
@@ -74,10 +77,14 @@ def main():
             n = level.shape[0] // 2
             level = np.sqrt((level * level).reshape(n, 2, n, 2).mean((1, 3)))
         out = f"engine/render/assets/cirrus_{name}.bc4"
+        made.append((out, data))
+        print(f"{out}: {len(data)} bytes; floor {floor:.3f}, top {top:.3f}, mean {a.mean():.4f}, mean of its square {(a * a).mean():.4f}, clear {(a < 0.02).mean():.2f}")
+        if len(sys.argv) == 5:
+            Image.fromarray((a * 255).astype(np.uint8)).save(f"{sys.argv[4]}/{name}.png")
+    # (All three or none: a picture that fails leaves no half-made set.)
+    for out, data in made:
         with open(out, "wb") as f:
             f.write(data)
-        print(f"{out}: {len(data)} bytes; floor {floor:.3f}, top {top:.3f}, mean {a.mean():.4f}, mean of its square {(a * a).mean():.4f}, clear {(a < 0.02).mean():.2f}")
-        Image.fromarray((a * 255).astype(np.uint8)).save(f"/tmp/ctex/{name}.png")
 
 
 if __name__ == "__main__":

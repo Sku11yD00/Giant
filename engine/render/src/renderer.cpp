@@ -10362,6 +10362,8 @@ bool Renderer::ensure_sky_targets() {
             desc.name = "high clouds' kind";
             if (kinds[k].size() == rhi::texture_bytes(desc)) {
                 m_high_cloud_kinds[k] = m_device.create_texture(desc, kinds[k]);
+            } else {
+                log_error("render", "a built-in high cloud texture is not the size its description has (assets/cirrus_*.bc4)");
             }
         }
     }
