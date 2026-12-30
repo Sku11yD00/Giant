@@ -492,6 +492,8 @@ request, Claude's service retries it on the model it recommends instead
 | `import_unreal` | not undoable (new files) | Meshes, trees, materials and textures out of an Unreal project on this computer, ready to place: `project` (.uproject), `paths` ("/Game/Pack/Meshes/" for all under a folder, or one asset), `folder` (default assets/unreal/<project>), `engine` (Unreal's folder, when it is not found). Runs the project's own Unreal without a window, for minutes, the editor going on meanwhile; the project is only read. Needs Unreal and Python. `wait` returns what was written. Refused while playing |
 | `unreal_import_status` | read-only | `running`, `stopping`, `seconds`, `files_written`; or the last one's `report` (`files` to place, `textures`, `problems`) |
 | `stop_unreal_import` | not undoable | Stops it, Unreal with it; what was written stays, without its materials |
+| `show_unreal_import` | view only, not undoable | Opens File > Import from Unreal project, the window (not while playing) |
+| `find_setting` | view only, not undoable | Sets the Details panel's "Find a setting" box to `text` (at most 63 bytes), so only the cards holding it stay (empty: all again), and brings the panel to the front |
 
 ## Adding a command
 

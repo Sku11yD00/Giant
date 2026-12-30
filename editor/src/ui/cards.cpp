@@ -48,6 +48,7 @@ void Cards::find_box() {
     m_shown = 0;
     ImGui::SetNextItemWidth(-FLT_MIN);
     const std::string hint = std::string(icons::search) + "  Find a setting";
+    if (std::exchange(m_filter_set, false) && ImGui::GetActiveID() == ImGui::GetID("##find_setting")) ImGui::ClearActiveID();
     ImGui::InputTextWithHint("##find_setting", hint.c_str(), m_filter.data(), m_filter.size(), ImGuiInputTextFlags_EscapeClearsAll);
     item_help("Find a setting", "Type part of a setting's name: only the cards holding it stay. Esc empties the box.");
     ImGui::Spacing();
