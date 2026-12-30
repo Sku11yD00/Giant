@@ -992,11 +992,13 @@ inline ai::Json grime_schema() {
                {{"type", {"number", "null"}},
                 {"minimum", 0},
                 {"maximum", world::k_grime_seam_max},
-                {"description", "How far up it the terrain's own look (grass, sand, snow) creeps, metres, with a "
-                                "ragged edge, so nothing meets the ground in a hard line; a rock's shoulders too, "
+                {"description", "How far up it the ground reaches, metres, as dirt does at a real wall's foot, not as a band: "
+                                "the terrain's own look as soil against it (a crust a few centimetres high at most), specks "
+                                "of earth splashed higher and a film under them, gone by this height (the height the specks "
+                                "end at, not the soil's), so nothing meets the ground in a hard line; a rock's shoulders too, "
                                 "not flat tops, nor what stands on a road; 0 on inside walls whose floor lies flush with "
-                                "the terrain keeps them clean. Automatic by surface (dirt 0.15, brick, concrete, "
-                                "stone and plaster 0.1, wood and standard 0.08, metal 0.05, foliage, drywall and flesh 0); 0 turns it off; null: automatic again."}}},
+                                "the terrain keeps them clean. Automatic by surface (dirt 0.25, brick, concrete, "
+                                "stone and plaster 0.22, wood and standard 0.18, metal 0.12, foliage, drywall and flesh 0); 0 turns it off; null: automatic again."}}},
               {"smudges", glass_wear("Glass only: greasy wipes and smears that haze its reflections and a little of "
                                      "what shows through. Automatic 0.3; 0 turns it off; null: automatic again.")},
               {"prints", glass_wear("Glass only: fingerprints, ridged up close, a faint oval haze further off; many "

@@ -726,6 +726,7 @@ AudioState::AudioState(std::filesystem::path lip_cache)
     m_names["clang"] = m_mixer.add_sound(audio::synth_clang());
     m_names["thud"] = m_mixer.add_sound(audio::synth_thud());
     m_names["creak"] = m_mixer.add_sound(audio::synth_creak());
+    m_names["swing"] = m_mixer.add_sound(audio::synth_swing());
     m_names["explosion"] = m_mixer.add_sound(audio::synth_explosion());
     m_scratch.resize(static_cast<usize>(audio::k_sample_rate / 4) * 2);
 }

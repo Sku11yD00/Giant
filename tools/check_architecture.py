@@ -12,8 +12,10 @@ reads that table, so the doc and the check can never disagree. It checks:
 - C++20 `import` of another module;
 - `giant_module(<name> ... DEPENDS ...)` in CMake files.
 
-It also fails on a file a merge was left unfinished in, and on a Python tool
-that does not parse: the tests that run those tools take an hour to say so.
+It also fails on a file a merge was left unfinished in, on a Python tool
+that does not parse (the tests that run those tools take an hour to say so),
+and on a tests/test_*.cpp no CMake file beside it names: a test left out of
+its list (a merge can drop one from a long line) passes by never running.
 """
 
 from __future__ import annotations
@@ -209,6 +211,15 @@ def check_tools(errors: list[str]) -> None:
             errors.append(f"{path.relative_to(ROOT)}:{e.lineno}: does not parse ({e.msg})")
 
 
+def check_tests_listed(errors: list[str]) -> None:
+    """Every tests/test_*.cpp is named in a CMakeLists.txt above it (its module's or the editor's)."""
+    for path in sorted(p for top in (ENGINE, EDITOR) for p in top.rglob("tests/test_*.cpp")):
+        named = f"tests/{path.name}"
+        lists = [d / "CMakeLists.txt" for d in path.parents if ROOT in d.parents or d == ROOT]
+        if not any(c.is_file() and re.search(rf"(?<![\w/.]){re.escape(named)}(?![\w.])", c.read_text(encoding="utf-8")) for c in lists):
+            errors.append(f"{path.relative_to(ROOT)}: in no test list (name it in its CMakeLists.txt, or it never runs)")
+
+
 def main() -> int:
     allowed = read_allowed()
     errors: list[str] = []
@@ -226,6 +237,7 @@ def main() -> int:
     check_cmake(allowed, errors)
     check_merges(errors)
     check_tools(errors)
+    check_tests_listed(errors)
 
     if errors:
         print("Architecture check failed:")

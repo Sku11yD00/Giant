@@ -1,12 +1,15 @@
 // Kick commands: a character of any size kicking what stands before it
 // (kick_state.h). View state, not undoable.
 #include "editor_commands.h"
+#include "audio_state.h"
+#include "break_effects.h"
 #include "kick_state.h"
 #include "order_state.h"
 #include "physics_state.h"
 
 #include "giant/core/assert.h"
 
+#include <cmath>
 #include <optional>
 #include <string>
 #include <utility>
@@ -51,6 +54,30 @@ std::optional<KickState::Around> kicks_around(EditorState& state) {
     const auto base = hands_around(state);
     if (!base || state.kicks == nullptr) return std::nullopt;
     return KickState::Around{*base, state.walkers};
+}
+
+float swing_loudness(float tall, float speed) {
+    if (!std::isfinite(tall) || !(tall > 0.0f) || !std::isfinite(speed)) return 0.0f;
+    // A person's leg is a breath of air at arm's length (as loud as its step, about), a giant's a gust
+    // over the street; a quick one louder.
+    const float fast = std::clamp(speed / (12.0f * std::sqrt(tall)), 0.25f, 4.0f);
+    return std::min(0.3f * std::pow(std::min(tall, 1000.0f), 1.3f) * fast, 120.0f);
+}
+
+usize sound_kicks(EditorState& state) {
+    if (state.kicks == nullptr || state.kicks->sounds().empty()) return 0;
+    usize heard = 0;
+    const std::optional<audio::SoundId> swing = state.audio != nullptr ? state.audio->find("swing") : std::nullopt;
+    // (Turned up and down with what breaks: set_break_effects `sound`.)
+    const float turned = state.break_effects != nullptr ? state.break_effects->settings.sound : 1.0f;
+    if (swing && turned > 0.0f) {
+        for (const KickState::Sound& s : state.kicks->sounds()) {
+            const float loud = swing_loudness(s.tall, s.speed) * turned;
+            if (state.audio->breaking(state.scene, state.physics, *swing, s.at, loud, AudioState::size_rate(s.tall), 0.5f)) ++heard;
+        }
+    }
+    state.kicks->clear_sounds();
+    return heard;
 }
 
 void register_kick_commands(ai::CommandRegistry& registry, EditorState& state) {

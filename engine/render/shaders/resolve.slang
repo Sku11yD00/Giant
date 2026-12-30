@@ -2771,17 +2771,25 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         // the edge shows as a dotted dark line.)
         // (Under -1: shaded there as the ground creeping up something, not under a road.)
         float ground = tn.a > 1.5 ? 0.0 : (tn.a < 0.0 && tn.a >= -1.0 ? -tn.a : s.laid_soft);
+        float lies = ground; // how much of it lies as the ground does (a road's edge: all of it)
+        float shade = 1.0;   // (its soil's own lighter and darker lumps)
+        bool heaped = false; // (soil against what stands, not a road's edge)
         if (!s.laid && tn.a <= 1.5) {
             // What stands on the ground: how much of it creeps up it here, worked out for this surface
             // itself (a pixel at an edge has others: the ground at its foot, a wall far behind it).
             const WaterBed heights = load_ground_heights(read_buffer(push.extras), push.extras_offset + k_grime_ground_at);
             float4 foot;
             ground = seam_share(heights, s.world, s.n.y, seam_lip(s.flags), s.radius,
-                                length(s.world) * 2.0 / max(f.p11 * f.height, 1e-6), extras.grime_place.xz, foot);
+                                length(s.world) * 2.0 / max(f.p11 * f.height, 1e-6), extras.grime_place.xz, foot, lies, shade);
+            heaped = true;
         }
         if (ground > 0.0) {
             const float4 sr = read_texture(extras.terrain_surface).Load(int3(int2(pixel), 0));
-            base = lerp(base, sr.rgb, ground);
+            // What is splashed on it is soil, whatever grows on the ground: grass does not splash (green specks
+            // on a wall read as paint), so over green ground the specks and film are earth of its brightness.
+            const float grown = saturate((sr.g - max(sr.r, sr.b)) / max(sr.g, 1e-3) * 4.0);
+            const float3 earth = dot(sr.rgb, float3(0.2126, 0.7152, 0.0722)) * (k_grime_ground_tint / 0.3513);
+            base = lerp(lerp(base, lerp(sr.rgb, earth, grown), ground), sr.rgb * shade, lies);
             float ground_rough;
             soil = terrain_soil(sr.a, ground_rough) * ground;
             laid_ground = ground;
@@ -2789,8 +2797,13 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
             metal *= 1.0 - ground;
             emissive *= 1.0 - ground;
             const float3 ground_n = safe_normalize(ao_octahedral(tn.xy).xzy, surface_n);
-            n = safe_normalize(lerp(n, from_behind && s.laid ? -ground_n : ground_n, ground), n);
-            layer_occlusion = lerp(1.0, saturate(tn.b), ground);
+            // (What is splashed on a wall lies on the wall and is lit as it: lit as the ground, the specks and the
+            // band's upper edge stood out pale. A road's soft edge has the ground's own slope.)
+            // (The soil against it too: thin on the side, it has the side's light. Lit as flat ground there it was
+            // one pale strip with a paler rim; as a heap sloping between the two, paler than the ground itself.)
+            const float3 lain = from_behind && s.laid ? -ground_n : ground_n;
+            n = safe_normalize(lerp(n, heaped ? n : lain, lies), n);
+            layer_occlusion = lerp(1.0, saturate(tn.b), lies);
         }
     }
     if (own) {
