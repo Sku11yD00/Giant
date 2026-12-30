@@ -161,6 +161,10 @@ void DestructionPanel::draw_show() {
     times("Chips", "set_break_effects", "chips", d.chips, world::k_max_destruction_times, "Chips, splinters and shards out of what breaks. 0: none.");
     times("Sound", "set_break_effects", "sound", d.sound, world::k_max_destruction_times, "How loud breaking is. 0: silent.");
     times("Shake", "set_break_effects", "shake", d.shake, world::k_max_destruction_times, "How much the view shakes near something heavy breaking. 0: not at all.");
+    if (Cards::reset_dot(!d.glass_shatters, "Glass shatters by itself")) run("set_break_effects", {{"glass_shatters", true}});
+    bool shatters = d.glass_shatters;
+    if (ImGui::Checkbox("Glass shatters by itself", &shatters)) run("set_break_effects", {{"glass_shatters", shatters}});
+    item_help("Glass shatters by itself", "Plain boxes of glass, mirrors, and boxes of glass in a breakable kit break into shards when struck, with nothing set up first: they are cut when simulating starts (one undo step). Off: they stay whole till made breakable.");
     ImGui::EndDisabled();
 }
 

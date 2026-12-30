@@ -1695,6 +1695,7 @@ Json destruction_json(const Destruction& d) {
     put("fire_spread", d.fire_spread, plain.fire_spread);
     put("marks", d.marks, plain.marks);
     put("most_marks", d.most_marks, plain.most_marks);
+    put("glass_shatters", d.glass_shatters, plain.glass_shatters);
     return out;
 }
 
@@ -3248,6 +3249,7 @@ void read_destruction(Reader& root, Destruction& out, std::string& error) {
     i32 most = static_cast<i32>(d.most_marks);
     r.integer("most_marks", most, 0, static_cast<i32>(k_max_damage_marks));
     d.most_marks = static_cast<u32>(most);
+    flag("glass_shatters", d.glass_shatters);
     r.finish();
     if (r.ok()) out = d;
 }
