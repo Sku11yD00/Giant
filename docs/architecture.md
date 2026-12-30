@@ -14789,12 +14789,14 @@ work not saved asks first.
 
 ## A character's cards, photo mode and the Leak finder
 
-`ui/character_cards.cpp` adds two cards for skinned characters. Animation:
+`ui/animation_cards.cpp` adds two cards for skinned characters (the skin,
+eyes, hair and shape cards are `ui/character_cards.cpp`). Animation:
 the clip played, speed, repeats, matching its movement and the clips picked
 among, the model's animation files, trying clips, mixes and any moment of a
 clip in the view, and saying a recorded line. Body: going limp, getting up,
 a giant's solid limbs and the model's hit zones, each with the bones it
-takes. A number dragged is set once, when it is let go (`HeldNumber`): a
+takes. Its last line says how many foot soles the model was found to have
+(`soles_line`, from `get_animation`): prints take a shoe's shape from them. A number dragged is set once, when it is let go (`HeldNumber`): a
 clip started over or bodies made again on every frame of a drag would show
 nothing. The panel puts the entity's id round each card's controls, so what
 is typed or dragged as another thing is picked is let go, never carried
@@ -14810,7 +14812,7 @@ toolbar has the room. View > Walking links is `set_nav_view`. File >
 Snapshots and the Leak finder panel (`ui/leak_panel.cpp`) take and compare
 the snapshots of "Finding leaks": they keep what the commands answered, so
 drawing the panel costs its visible rows. The Engine panel's Solid models
-lines are `MeshCollision::stats`. tests/test_character_cards.cpp draws the
+lines are `MeshCollision::stats`. tests/test_animation_cards.cpp draws the
 cards without a window over the real commands and clicks, drags and types
 all over them while the character is hidden, changed, limp or gone.
 
@@ -16623,3 +16625,30 @@ window is such a one, as Windows may give it less time than one in front). Where
 | Hair | 1.0 ms |
 | Post and UI | 1.0 ms |
 | Headroom for destruction spikes | 0.1 ms (1.6 ms where no water is seen) |
+
+## The Game panel's sections, and the lip of a bank
+
+`ui/game_sections.cpp` adds three sections to the Game panel. Player start
+sets where a new game begins from the view, looks from it, or takes it
+away. Controls is the player's keys: a cell clicked listens for the next
+key (`KeyList`; Esc, a click elsewhere or the panel hidden stops it), a
+gamepad button is picked from a list, and a key the game already uses is
+refused with the reason shown beside it (asked of a copy first, so nothing
+is half set). Languages lists the game's languages and the picked one's
+strings in a clipped table (`language_rows`, kept until the languages, the
+scene, the pick or the filter change): 32 languages of 16,384 strings cost
+about 0.04 ms a frame. What is changed in a frame is collected and run
+after the table is drawn, so many changes in one frame all take.
+
+A walker wedged among people standing slips through them only past one who
+has arrived and stands in its way, with a free spot beyond and the way
+going on behind it (`room_beyond`, `stood_on`): crowds in a corridor walk
+as they did before, and a crowd at a shut door does not end up inside each
+other. One returning to a place someone else now stands on gives up after
+five tries. Near a bank's lip the walking map shows a drop a sample late,
+and from the last of a sheer lip (its middle over the sample of the ground
+below) not at all: `Underfoot::falls_away` looks a sample farther on the
+map, with the rays of `ledge()` to confirm it, and where the walker's own
+floor is only a neighbouring sample (`over_lip`, all eight) the rays alone
+decide. 120 crowds of 14 shoved to a steep bank, begun a centimetre apart,
+lose nobody; before, one fell in every fifth.
