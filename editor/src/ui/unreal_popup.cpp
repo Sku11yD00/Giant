@@ -100,6 +100,12 @@ void UnrealPopup::draw() {
 void UnrealPopup::draw_project() {
     const std::vector<std::string> recent = m_state.unreal->projects().value_or(std::vector<std::string>{});
     m_list_open = false;
+    // The project opened last in Unreal is most likely the one meant: it is picked once, so the folders show without
+    // a click. (Once: a box emptied by hand stays empty.)
+    if (!m_first_picked && !recent.empty() && m_project[0] == '\0') {
+        m_first_picked = true;
+        pick(recent.front());
+    }
     ImGui::TextUnformatted("Project");
     const float arrow = recent.empty() ? 0.0f : ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.x;
     ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - arrow);

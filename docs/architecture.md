@@ -14966,7 +14966,8 @@ copied. When a copy finishes (`take_imports`, once a frame) the list is
 looked at again and the first file picked.
 
 File > Import from Unreal project (`import_unreal`, `UnrealImport`;
-`show_unreal_import` opens the window) brings
+`show_unreal_import` opens the window, which starts on the project
+opened last in Unreal) brings
 assets out of an Unreal project on this computer: `tools/unreal/giant_export.py`,
 which the package holds in `unreal/`, runs the project's own Unreal without a
 window and writes .glb, .assembly and .png files into `assets/unreal/<project>`.
