@@ -46,6 +46,9 @@ struct PiecePlace {
     static constexpr u32 k_no_side = ~u32{0};
     // Its turn whole, instead of yaw and pitch (a hip's triangles, turned in the slope's plane).
     std::optional<Quat> turn = std::nullopt;
+    // A hip's triangle at its row's far end: a made one's picture is turned to lie as the slabs' there (the
+    // triangle itself is the near end's, a quarter turn round).
+    bool far_end = false;
 };
 
 // Walls along `points` (a line through them; `closed`: back to the first), each stretch from one
@@ -80,6 +83,7 @@ struct PlacedPiece {
     world::BuildingRole role = world::BuildingRole::wall;
     usize variant = 0;
     Vec3 by{1.0f, 1.0f, 1.0f};
+    bool far_end = false; // a hip's triangle cut for its row's far end (PiecePlace::far_end)
 };
 // The set's pieces of a role, listed once (for many lookups in one step).
 class PieceLookup {

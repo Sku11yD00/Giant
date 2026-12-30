@@ -14601,10 +14601,12 @@ hash of the place, so placing again picks the same. Undo keeps only the
 ids; what it takes away is what redo puts back.
 
 **What a folder lacks is made, what does not fit is left out.**
+
+**The made pieces carry the set's picture.** A made gable takes the first wall file's texture mapping and a made hip piece the first roof file's: u and v by the metre, fitted to the corners of the file's face of its busiest material on the side with more of it, and refused where the picture is not laid flat there (an atlas, a face unwrapped in parts: more than a hundredth of a repeat off). The mapping is written into each wedge's name (`@wedge/...~a_b_c_d_e_f`, millionths), so the picture is the size it is on the wall and runs on from the pieces below: a gable's from the wall's top, a hip triangle's from the slabs' low edge, the far end's triangle a kit of its own (`... cut ... far`) because it lies a quarter turn round. A cut to a roof's span and rise makes such wedges anew at their size instead of scaling them, which would stretch the picture; each is a mesh of 12 triangles, so a town's roofs hold about five small meshes a cut kit where scaled wedges shared a handful (a mapping carried beside the mesh instead would share them again: not built). A file without texture coordinates leaves the made pieces as a grey box's. A wall whose far side is mapped mirrored shows the near side's picture on both sides of its gable.
 `make_building_set` gives a set whose files have no gable or no `roof_hip`
 the grey box's made ones as kits of its own ("<set>: gable", "<set>:
 roof_hip": wedges at its module, in the look of its first wall or roof
-file, its pictures too, a whole one a wedge; breakable as the set), so a
+file, its pictures too, at the file's own size (below); breakable as the set), so a
 mesh set's gable ends are true triangles, not rows of cut wall, and it can
 have a hip roof (`fill` false leaves them out; returned as `made`, with
 `not_made` and why). A made kit that buildings stand with, or that has cut

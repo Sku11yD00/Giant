@@ -40,6 +40,7 @@
 #include "giant/render/renderer.h"
 #include "giant/world/scene.h"
 
+#include <array>
 #include <atomic>
 #include <filesystem>
 #include <map>
@@ -313,12 +314,20 @@ public:
     // A box whose top slopes, no file behind it: "@wedge/<width>x<height at x 0>x<height at x width>x<depth>"
     // in whole millimetres (a height may be 0: a point there), from its origin along x and up, its depth
     // half each way along z. What a grey-box gable is made of (building_commands.cpp).
+    // "~<a>_<b>_<c>_<d>_<e>_<f>" after it (whole millionths, c and f from 0 to 999999) maps its picture by
+    // where a point is, in metres from its origin: u = a x + b y + c, v = d x + e y + f (so a made gable carries
+    // its wall's picture at the wall's size, whatever its own); without, a cube's uvs (each face one whole picture).
     struct Wedge {
         float width = 1.0f, from = 0.0f, to = 1.0f, depth = 1.0f; // metres
+        bool mapped = false;
+        std::array<double, 6> uv{}; // a b c d e f
     };
     static constexpr std::string_view k_wedge_prefix = "@wedge/";
     static std::string wedge_path(const Wedge& wedge);
     static std::optional<Wedge> wedge_size(std::string_view path);
+    // A made mesh as it is imported, by its name (a box's or a wedge's): its corners, normals and uvs. None for
+    // any other path.
+    static std::optional<geometry::ImportResult> made_import(std::string_view path);
     // What draws a choppable assembly cut ("<assembly path>#chop/<open, top, stump, stump_face,
     // top_face, stump_splinters, top_splinters, log, log_face, bark<stage> or wood<stage>>"): made with the assembly, never asked for by hand.
     static constexpr std::string_view k_chop_marker = "#chop/";
