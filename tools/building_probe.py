@@ -174,6 +174,15 @@ def main() -> int:
         probe.look("house_inside_back", [5.0, 1.7, -18.5], [-5.0, 1.5, -13.0])
         probe.look("house_upstairs", [-5.0, 4.7, -13.5], [5.0, 4.5, -19.0])
         probe.look("house_under_roof", [0.0, 4.2, -16.0], [-6.0, 7.0, -16.0])
+        # (What a fault along the gable's roof line is made by: the same view with the light's parts off, then
+        # with culling off, then with no antialiasing. Where it goes, that part makes it.)
+        for name, off in (("no_light", {"gi": False, "reflections": False, "screen_space_reflections": False,
+                                        "ambient_occlusion": False, "contact_shadows": False}),
+                          ("no_culling", {"gpu_culling": False, "occlusion_culling": False}),
+                          ("no_antialiasing", {"antialiasing": False, "specular_antialiasing": False})):
+            tool("set_render_settings", off)
+            probe.look("house_upstairs_" + name, [-5.0, 4.7, -13.5], [5.0, 4.5, -19.0], frames=300)
+            tool("set_render_settings", ALL_ON)
 
         # (Its stairs in daylight: the same house of two storeys with no roof, looked into from above.)
         open_pts = [[100, 0, 40], [112, 0, 40], [112, 0, 48], [100, 0, 48]]
