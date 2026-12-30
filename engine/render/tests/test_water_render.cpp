@@ -8,6 +8,7 @@
 #include "giant/render/renderer.h"
 
 #include "giant_test.h"
+#include "foam_pictures.h"
 #include "sea_ice.h"
 #include "water.h"
 
@@ -970,6 +971,42 @@ GIANT_TEST("water render: d3d12 running water carries its waves; rapids foam; a 
     std::printf("    with no sky and no waves, half-white rapids run from %d to %d, %zu pixels the brighter half, %zu edges\n", darkest, brightest,
                 patches, edges);
     GIANT_CHECK(brightest - darkest > 40 && patches > k_w * k_h / 20 && patches < k_w * k_h * 19 / 20 && edges > 60);
+    // On a river's own course, seen from 3 m: its foam is drawn through the foam's pictures, and through the
+    // pattern worked out with RenderSettings::water_foam_pictures off: two different pictures, both with foam
+    // broken into white and clear water. (Across, the square's 200 m are told as the most a course has.)
+    for (WaterVertex& w : v) {
+        w.course_along = static_cast<float>(w.position.z + 100.0);
+        w.course_across = w.position.x > 0.0 ? k_water_course_across_most : 0.0f;
+        w.course_width = k_water_course_across_most;
+        w.rapids = 0.25f; // (thin enough that most of it is lace, not whole foam the pattern hardly shows in)
+    }
+    frame.view.position = {0.0, 3.0, 0.0};
+    const auto pictured = draw();
+    frame.settings.water_foam_pictures = false;
+    const auto worked_out = draw();
+    frame.settings.water_foam_pictures = true;
+    const auto pictured_again = draw();
+    const auto spread = [&](const std::vector<u8>& image) {
+        int low = 255, high = 0;
+        for (u32 y = 0; y < k_h; ++y) {
+            for (u32 x = 0; x < k_w; ++x) {
+                low = std::min(low, green(image, x, y));
+                high = std::max(high, green(image, x, y));
+            }
+        }
+        return high - low;
+    };
+    std::printf("    a river's foam through the pictures and through the pattern: %zu pixels differ; from dark to bright %d and %d; "
+                "the pictures again %zu\n", differing(pictured, worked_out), spread(pictured), spread(worked_out), differing(pictured, pictured_again));
+    GIANT_CHECK(differing(pictured, worked_out) > 200 && spread(pictured) > 30 && spread(worked_out) > 30);
+    GIANT_CHECK(differing(pictured, pictured_again) == 0);
+    for (WaterVertex& w : v) {
+        w.course_along = -1.0f;
+        w.course_across = 0.0f;
+        w.course_width = 0.0f;
+        w.rapids = 0.5f;
+    }
+    frame.view.position = {0.0, 15.0, 0.0};
     // Calm again, its slope falling 1 m in 10 towards +x: lit as it leans.
     for (WaterVertex& w : v) {
         w.flow_z = 0.0f;
@@ -2210,6 +2247,51 @@ GIANT_TEST("water render: d3d12 still water mirrors a glowing post by the mirror
     GIANT_CHECK(greens(big, 0, 32) >= 12 && greens(small, 0, 64) == 0);
     GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
     device->destroy(target);
+}
+
+GIANT_TEST("water render: the foam's pictures: whole, tiling, a sea's lace thin and a river's white water streaked along x") {
+    const std::vector<float> p = foam_pictures();
+    const u32 n = k_foam_pictures_size;
+    GIANT_CHECK(p.size() == static_cast<usize>(n) * n * 4);
+    if (p.size() != static_cast<usize>(n) * n * 4) return;
+    const auto at = [&p, n](u32 x, u32 y, u32 c) { return p[(static_cast<usize>(y % n) * n + x % n) * 4 + c]; };
+    double mean[4] = {};
+    bool in_range = true;
+    for (u32 y = 0; y < n; ++y) {
+        for (u32 x = 0; x < n; ++x) {
+            for (u32 c = 0; c < 4; ++c) {
+                mean[c] += at(x, y, c);
+                in_range = in_range && at(x, y, c) >= 0.0f && at(x, y, c) <= 1.0f;
+            }
+        }
+    }
+    for (double& m : mean) m /= static_cast<double>(n) * n;
+    // Each tiles: across its edges samples differ no more than neighbours inside do, on the whole.
+    // And the river's streaks run along x: it changes less along x than along y.
+    double inside[3] = {}, seam[3] = {}, along_x = 0.0, along_y = 0.0;
+    for (u32 c = 0; c < 3; ++c) {
+        for (u32 y = 0; y < n; ++y) {
+            for (u32 x = 0; x + 1 < n; ++x) inside[c] += std::fabs(at(x + 1, y, c) - at(x, y, c)) + std::fabs(at(y, x + 1, c) - at(y, x, c));
+            seam[c] += std::fabs(at(0, y, c) - at(n - 1, y, c)) + std::fabs(at(y, 0, c) - at(y, n - 1, c));
+        }
+        inside[c] /= 2.0 * n * (n - 1);
+        seam[c] /= 2.0 * n;
+    }
+    for (u32 y = 0; y < n; ++y) {
+        for (u32 x = 0; x < n; ++x) {
+            along_x += std::fabs(at(x + 16, y, 2) - at(x, y, 2));
+            along_y += std::fabs(at(x, y + 16, 2) - at(x, y, 2));
+        }
+    }
+    std::printf("    the foam's pictures: means %.3f %.3f %.3f %.3f; seams to inside %.2f %.2f %.2f; the river's over 16 samples %.3f along x, %.3f along y\n",
+                mean[0], mean[1], mean[2], mean[3], seam[0] / inside[0], seam[1] / inside[1], seam[2] / inside[2],
+                along_x / (static_cast<double>(n) * n), along_y / (static_cast<double>(n) * n));
+    GIANT_CHECK(in_range);
+    // (The lace's share is what the shader's gains were set by; the body is the pattern's, 0.72 to 1.)
+    GIANT_CHECK(mean[0] > 0.25 && mean[0] < 0.4 && mean[1] > 0.72 && mean[1] < 1.0 && mean[2] > 0.4 && mean[2] < 0.6 && mean[3] == 1.0);
+    // (The body is the pattern's own, whose cells are a few samples wide: its seam is as its inside, within twice.)
+    for (u32 c = 0; c < 3; ++c) GIANT_CHECK(seam[c] < 2.5 * inside[c]);
+    GIANT_CHECK(along_x < along_y);
 }
 
 GIANT_TEST("water render: the sea ice's pattern: floes of many sizes, tiling, there one after another as the sea freezes") {

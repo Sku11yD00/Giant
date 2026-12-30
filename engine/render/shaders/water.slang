@@ -325,6 +325,7 @@ static const float k_shoal_rise = 0.3;     // how much higher the swell stands a
 // x, z's along z: under 0 where the surface is drawn together). Right before the bed in the upload.
 static const uint k_chop_bytes = 112u;      // gpu::WaterChop
 static const float k_chop_samples = 128.0; // a side (renderer.h's k_water_chop_size)
+static const float k_foam_pictures_samples = 512.0; // the foam's pictures' side (renderer.cpp's k_foam_pictures_size)
 static const float k_chop_mesh = 5.0;      // of the mesh's triangles across a cascade's middling wave for it to move the mesh (half that: not at all)
 static const float3 k_chop_middling = float3(0.09, 0.075, 0.075); // each cascade's middling wave, of its tile
 static const float k_peak_glow = 0.1;      // of the sun's light a wave's peak passes on to the eye, looking straight toward the sun
@@ -344,7 +345,8 @@ struct WaterChop {
     float3 tile;
     float3 at_x;
     float3 at_z;
-    uint on;            // bit 1: the chop's fields, bit 2: the ripples', bit 4: the foam's pattern, bit 8: the sea ice's
+    uint on;            // bit 1: the chop's fields, bit 2: the ripples', bit 4: the foam's pattern, bit 8: the sea ice's,
+                        // bit 16: the pattern is the foam's pictures (x a sea's lace, y the body, z a river's white water)
     uint2 ripple;       // the ripples' slopes (world/chop.h's chop_ripples)
     float2 ripple_tile;
     float2 ripple_at_x;
@@ -444,11 +446,18 @@ float2 foam_cells(WaterChop c, float2 place, float footprint) {
     // (The larger read: turned 35 degrees and 2.7 times the size, by whole turns over the place's wrap, so it
     // has no seam where the place wraps; its level that much finer, clamped on its own so it too reaches
     // the pattern's mean far off.)
-    const float raw = log2(max(footprint, 1e-4) * k_chop_samples / c.foam_tile);
+    const bool pictures = (c.on & 16u) != 0u;
+    const float last = pictures ? 9.0 : 7.0;
+    const float raw = log2(max(footprint, 1e-4) * (pictures ? k_foam_pictures_samples : k_chop_samples) / c.foam_tile);
     const float2 q = place / k_weather_wrap;
     const float2 turned = float2(q.x * 311.0 - q.y * 218.0, q.x * 218.0 + q.y * 311.0);
-    const float3 fine = cells.SampleLevel(wrap, place / c.foam_tile, clamp(raw, 0.0, 7.0)).xyz;
-    const float3 wide = cells.SampleLevel(wrap, turned, clamp(raw - 1.431, 0.0, 7.0)).xyz;
+    const float3 fine = cells.SampleLevel(wrap, place / c.foam_tile, clamp(raw, 0.0, last)).xyz;
+    const float3 wide = cells.SampleLevel(wrap, turned, clamp(raw - 1.431, 0.0, last)).xyz;
+    if (pictures) {
+        // (A picture of a sea's lace, read at the two sizes: its strands are foam's own, bubbles and all, where the
+        // pattern's net of cells read as a honeycomb. No coarse lace of its own: z is the rivers' picture.)
+        return float2(max(fine.x, wide.x), fine.y * (0.75 + 0.25 * wide.y));
+    }
     return float2(max(max(fine.x, 0.8 * fine.z), max(wide.x, wide.z)), fine.y * (0.75 + 0.25 * wide.y));
 }
 
@@ -1530,20 +1539,29 @@ float3 course_foam(float2 place, float speed, float footprint, out FrothMore mor
 float2 froth_cells(WaterChop c, FrothMore more, float footprint) {
     Texture2D<float4> pattern = read_texture(c.foam);
     SamplerState wrap = get_sampler(k_sampler_linear_wrap);
-    const float2 level = clamp(log2(max(footprint, 1e-4) * k_chop_samples / k_course_cells), 0.0, 7.0);
+    const bool pictures = (c.on & 16u) != 0u;
+    // (The pictures' levels are two finer for the same footprint: the same sight of them, level.y below.)
+    const float finer = pictures ? 2.0 : 0.0;
+    const float2 raw = log2(max(footprint, 1e-4) * k_chop_samples / k_course_cells);
+    const float2 level = clamp(raw, 0.0, 7.0);
     if (level.y >= 4.0) {
         return float2(k_froth_lace, 0.877); // (far off, its means: nothing read)
     }
+    const float2 read = clamp(raw + finer, 0.0, 7.0 + finer);
     float2 cells[2];
     [unroll]
     for (uint k = 0u; k < 2u; ++k) {
         const float2 lies = k == 0u ? more.lies.xy : more.lies.zw;
-        const float3 fine = pattern.SampleLevel(wrap, float2(lies.x * (224.0 / k_course_period), lies.y / k_course_cells.x), level.x).xyz;
+        const float3 fine = pattern.SampleLevel(wrap, float2(lies.x * (224.0 / k_course_period), lies.y / k_course_cells.x), read.x).xyz;
         const float3 wide = pattern.SampleLevel(wrap, float2(lies.x * (103.0 / k_course_period) + 0.05 * lies.y,
-                                                             lies.x * (23.0 / k_course_period) + lies.y / k_course_cells.y), level.y).xyz;
+                                                             lies.x * (23.0 / k_course_period) + lies.y / k_course_cells.y), read.y).xyz;
         // (The most of three reads averages about k_froth_lace, but their coarse levels' means are half that:
         // brought to it as the levels lose the strands, or thin foam would halve with distance.)
-        const float lace = lerp(max(0.85 * fine.x, max(wide.x, 0.9 * wide.z)), k_froth_lace, saturate((level.y - 1.0) / 3.0));
+        // (The pictures': white water's own streaks and clots at the larger size, broken up by the smaller
+        // read's; both average a half, so their product as weighed here does too.)
+        const float most = pictures ? saturate(wide.z * (0.5 + fine.z)) : max(0.85 * fine.x, max(wide.x, 0.9 * wide.z));
+        // (A picture's levels keep its mean: only its last sight is eased to the far value.)
+        const float lace = lerp(most, k_froth_lace, pictures ? saturate((level.y - 2.5) / 1.5) : saturate((level.y - 1.0) / 3.0));
         cells[k] = float2(lace, 0.5 * (fine.y + wide.y));
     }
     return lerp(cells[0], cells[1], more.second);

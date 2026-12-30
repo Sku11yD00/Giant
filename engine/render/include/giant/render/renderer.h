@@ -1709,6 +1709,11 @@ struct RenderSettings {
     // fine waves from a real sea's slopes, sliding over still water and carried down running water, in place
     // of most of the few made-up waves. Off: those alone.
     bool water_ripples = true;
+    // The foam drawn through pictures of real foam (a sea's lace, a river's white water: built in,
+    // engine/render/data) instead of the pattern worked out from scattered points, whose lace of cells read
+    // as a honeycomb where foam lay thin and wide. Off: that pattern. (Both are made at start-up and written
+    // the first frame water is drawn: changing this makes and writes nothing.)
+    bool water_foam_pictures = true;
     // For measuring what the water's shading costs: the parts of it left out, a bit each (k_water_part_*;
     // 0: all drawn). The picture is wrong with any set: a profiling tool's, never a game's.
     u32 water_parts_off = 0;
@@ -3596,6 +3601,9 @@ private:
     bool m_ripples_in = false;
     rhi::TextureHandle m_foam_pattern; // the foam's lace and bubbles (made and written the first frame water is drawn)
     bool m_foam_pattern_in = false;
+    rhi::TextureHandle m_foam_pictures; // the same from pictures of foam (RenderSettings::water_foam_pictures), written with it
+    bool m_foam_pictures_in = false;
+    bool m_foam_pictures_none = false; // this build has none (never so as built: the pattern is drawn)
     rhi::TextureHandle m_sea_ice[2]; // the sea ice's floes, and its pancakes and drifts (src/sea_ice.h; made with the foam's)
     u32 m_sea_ice_in = 0;            // how many of them are written
     std::array<float, k_water_ripple_fields> m_ripple_tiles{};
