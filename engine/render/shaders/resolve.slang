@@ -2467,11 +2467,9 @@ static float4 g_glass_film = float4(0.0, 0.0, 0.0, 0.0);
 // twentieth of its reflection, which the voxel cone's single nearest voxels do for as well as the
 // eight blended round each (smooth reflections, half the glass pass's cost on a tower's face).
 static float g_glass_fresnel = 1.0;
-// How far frost or snow covers the glass here (ps_glass's, from glass_wear): a white, matte film gives
-// back no image, so past half of it no reflection is traced for the pixel (a frosted pane filling a
-// 4K screen cost 6 ms more than a clean one in its cone alone).
-static float g_glass_matte = 0.0;
 static const float k_glass_smooth_fresnel = 0.12;
+static const float k_glass_hollow_bend = 0.2; // of the near wall's bend, left on a hollow thing: with none a bowl reads as a flat pane
+static const float k_glass_film_cone = 0.577; // the film's one cone: half as wide as the hemisphere it stands for
 
 // What cs_sun found for a pixel's own surface: the sun's share on the side towards it, and through
 // from behind. No pass, for want of shadows: all of it.
@@ -3212,9 +3210,17 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     float4 bounce = float4(0.0, 0.0, 0.0, 0.0);
     // (Glass, g_glass_pass: no colour to light but its wear's faint film, and its reflections the
     // voxel cone's at full weight, which knows the sky hidden as well as the bounce light would:
-    // none looked up. Frosted or worn glass past the cone's fade still takes it, to dim the sky.)
+    // none looked up. Frosted or worn glass past the cone's fade still needs the place's light, to dim
+    // the sky on its film: one wide cone out of the pane (k_glass_film_cone) and not the whole gather,
+    // which on a frosted pane filling a 4K screen was 6 ms of the glass pass's 12.7.)
     const bool cone_all = (extras.reflect_on & 1u) != 0u && dry_rough <= k_voxel_reflection_rough - k_reflection_fade;
-    if (extras.gi_on != 0 && !(g_glass_pass && cone_all)) {
+    if (extras.gi_on != 0 && g_glass_pass && !cone_all) {
+        VoxelWorld all_voxels = w;
+        all_voxels.stand_ins = 0u;
+        g_smooth_reflections = false;
+        const float4 wide = trace_reflection(all_voxels, write_buffer(extras.gi_light), f, world, surface_n, surface_n, k_glass_film_cone);
+        bounce = float4(wide.rgb / max(wide.a, 1e-3), wide.a);
+    } else if (extras.gi_on != 0 && !g_glass_pass) {
         // (One leaf's bounce light does for the others in its pixel: it changes over metres,
         // and the leaves of a crown are lit as one rounded mass.)
         // (Nor the own surface's for an edge pixel's others, a share of a pixel each: bounce light
@@ -3249,7 +3255,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                      saturate((dot(surface_n, extras.planar_plane.xyz) - 0.99) * 200.0);
         }
     }
-    if (own && (extras.reflect_on & 1u) != 0u && planar < 0.999 && !(g_glass_pass && g_glass_matte > 0.5)) {
+    if (own && (extras.reflect_on & 1u) != 0u && planar < 0.999) {
         // (Not for hair cards: a card's mirror direction says nothing of
         // strands; the hemisphere's light does for them.)
         cone_weight = lobes.hair ? 0.0 : saturate((k_voxel_reflection_rough - dry_rough) / k_reflection_fade);
@@ -3651,7 +3657,6 @@ struct GlassWear {
     float rough; // the roughness its reflections take there at the least
     float dim;   // the share of what shows through it that it takes
     float blur;  // the roughness what shows through takes there at the least
-    float matte; // frost's and snow's cover (g_glass_matte)
 };
 
 // Four numbers (0 to 1) for a cell.
@@ -3700,7 +3705,6 @@ GlassWear glass_wear(Extras e, Hit s, float footprint, GlassWeather weather) {
     w.rough = 0.0;
     w.dim = 0.0;
     w.blur = 0.0;
-    w.matte = 0.0;
     // (Drops and snow are the weather's own: on glass with grime off as well.)
     const uint bits = e.grime_on != 0u ? read_buffer(e.grime).Load(e.grime_offset + min(s.material, e.grime_count) * 32u + 24u) : 0u;
     const bool weathered = weather.spotted + weather.frost + weather.drops + weather.snow > 0.0;
@@ -3892,7 +3896,6 @@ GlassWear glass_wear(Extras e, Hit s, float footprint, GlassWeather weather) {
              frost * float3(0.8, 0.83, 0.87) + snow * float3(0.88, 0.91, 0.97);
     w.rough = max(max(max(smudge * 0.32, print * 0.42), max(dust * 0.65, spot * 0.5)), max(frost * 0.7, snow * 0.7));
     w.dim = saturate(smudge * 0.04 + print * 0.06 + dust * 0.35 + spot * 0.25 + bead * 0.2 + frost * 0.7 + snow);
-    w.matte = saturate(frost + snow);
     w.blur = max(max(max(smudge * 0.18, print * 0.2), max(dust * 0.25, spot * 0.1)), max(max(bead * 0.6, frost * 0.9), snow));
     return w;
 }
@@ -3990,7 +3993,6 @@ float4 ps_glass(float4 position : SV_Position) : SV_Target {
     g_glass_pass = true;
     g_glass_film = float4(wear.film, wear.rough);
     g_glass_fresnel = fresnel;
-    g_glass_matte = wear.matte;
     rough = max(rough, wear.blur);
     // Its far wall (glass's last surface in the pixel, glass_back_walls): where that is another face of
     // the same small thing (a cup, a bottle; a shard's underside) with nothing solid between, what is
@@ -4025,10 +4027,10 @@ float4 ps_glass(float4 position : SV_Position) : SV_Target {
     // all of it, and adds none of its own: seen from above the last glass is a cup's base, flat to the
     // table, whose lean bent the view by half the cup's height.)
     const float2 near_lean = float2(dot(f.view_rows[0].xyz, n), dot(f.view_rows[1].xyz, n));
-    // (All of it wherever a far wall was found, wall or base alike: taken off by how far the two lean
+    // (All but a little of it (k_glass_hollow_bend) wherever a far wall was found, wall or base alike: taken off by how far the two lean
     // against each other, the bend jumped where the far surface changed from the wall to the base, and
     // drew the base's outline through the cup.)
-    const float2 lean = back_found ? float2(0.0, 0.0) : near_lean;
+    const float2 lean = back_found ? near_lean * k_glass_hollow_bend : near_lean;
     const float2 shift = float2(-lean.x, lean.y) * (refraction * k_glass_bend * per_metre);
     const float radius = rough * rough * k_glass_blur * (f.height / 1080.0);
     const uint taps = radius > 0.5 ? k_glass_taps : 1u;
