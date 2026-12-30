@@ -1022,8 +1022,23 @@ GIANT_TEST("footprint trail stress: a crowd's thousands of prints kept to `most`
         }
         frame_ms = std::min(frame_ms, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - frame_start).count() / 20.0);
     }
-    std::printf("footprint trail: a frame at 4096 prints %.3f ms (debug, sanitizers)\n", frame_ms);
-    GIANT_CHECK(frame_ms < 5.0);
+    // (A release build takes 0.07 ms. A debug build with every access checked is held to 5 ms. Under the
+    // thread sanitizer, which times nothing as it runs elsewhere, only that it has not gone wild: 5.19 ms
+    // was seen on a runner.)
+#ifdef NDEBUG
+    double frame_limit_ms = 1.0;
+#else
+    double frame_limit_ms = 5.0;
+#endif
+#if defined(__SANITIZE_THREAD__)
+    frame_limit_ms = 20.0;
+#elif defined(__has_feature)
+#if __has_feature(thread_sanitizer)
+    frame_limit_ms = 20.0;
+#endif
+#endif
+    std::printf("footprint trail: a frame at 4096 prints %.3f ms (limit %.0f ms)\n", frame_ms, frame_limit_ms);
+    GIANT_CHECK(frame_ms < frame_limit_ms);
     // Broken soles: none, no bad numbers.
     PosedSole nan_sole = FootprintTrail::shoe({30.0, 2.0, 30.0}, {1.0f, 0.0f, 0.0f}, true);
     nan_sole.points[3].x = NAN;
