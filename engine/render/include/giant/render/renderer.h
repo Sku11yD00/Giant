@@ -3516,6 +3516,7 @@ private:
     rhi::PipelineHandle m_post;
     rhi::TextureHandle m_smaa_area;   // SMAA's precomputed tables
     rhi::TextureHandle m_smaa_search;
+    rhi::TextureHandle m_frost_map; // frost's feathers on glass (src/frost_map.h): r8_unorm with its levels, made once
     // Targets, sized to the frame.
     rhi::TextureHandle m_depth;
     rhi::TextureHandle m_vis; // visibility buffer (rg32_uint)

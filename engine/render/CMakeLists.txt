@@ -11,6 +11,7 @@ giant_module(render
     src/streaming.cpp
     src/skin_lod.cpp
     src/smaa.cpp
+    src/frost_map.cpp
     src/voxel_scene.cpp
     src/instance_store.cpp
     src/terrain_paint.cpp
@@ -197,6 +198,7 @@ giant_module_tests(render
     tests/test_light_occlusion.cpp
     tests/test_lights.cpp
     tests/test_mirror.cpp
+    tests/test_frost_map.cpp
     tests/test_local_shadows.cpp
     tests/test_streaming.cpp
     tests/test_voxel_scene.cpp
