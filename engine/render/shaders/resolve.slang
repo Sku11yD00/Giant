@@ -2467,6 +2467,10 @@ static float4 g_glass_film = float4(0.0, 0.0, 0.0, 0.0);
 // twentieth of its reflection, which the voxel cone's single nearest voxels do for as well as the
 // eight blended round each (smooth reflections, half the glass pass's cost on a tower's face).
 static float g_glass_fresnel = 1.0;
+// How far frost or snow covers the glass here (ps_glass's, from glass_wear): a white, matte film gives
+// back no image, so past half of it no reflection is traced for the pixel (a frosted pane filling a
+// 4K screen cost 6 ms more than a clean one in its cone alone).
+static float g_glass_matte = 0.0;
 static const float k_glass_smooth_fresnel = 0.12;
 
 // What cs_sun found for a pixel's own surface: the sun's share on the side towards it, and through
@@ -3245,7 +3249,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                      saturate((dot(surface_n, extras.planar_plane.xyz) - 0.99) * 200.0);
         }
     }
-    if (own && (extras.reflect_on & 1u) != 0u && planar < 0.999) {
+    if (own && (extras.reflect_on & 1u) != 0u && planar < 0.999 && !(g_glass_pass && g_glass_matte > 0.5)) {
         // (Not for hair cards: a card's mirror direction says nothing of
         // strands; the hemisphere's light does for them.)
         cone_weight = lobes.hair ? 0.0 : saturate((k_voxel_reflection_rough - dry_rough) / k_reflection_fade);
@@ -3647,6 +3651,7 @@ struct GlassWear {
     float rough; // the roughness its reflections take there at the least
     float dim;   // the share of what shows through it that it takes
     float blur;  // the roughness what shows through takes there at the least
+    float matte; // frost's and snow's cover (g_glass_matte)
 };
 
 // Four numbers (0 to 1) for a cell.
@@ -3695,6 +3700,7 @@ GlassWear glass_wear(Extras e, Hit s, float footprint, GlassWeather weather) {
     w.rough = 0.0;
     w.dim = 0.0;
     w.blur = 0.0;
+    w.matte = 0.0;
     // (Drops and snow are the weather's own: on glass with grime off as well.)
     const uint bits = e.grime_on != 0u ? read_buffer(e.grime).Load(e.grime_offset + min(s.material, e.grime_count) * 32u + 24u) : 0u;
     const bool weathered = weather.spotted + weather.frost + weather.drops + weather.snow > 0.0;
@@ -3886,6 +3892,7 @@ GlassWear glass_wear(Extras e, Hit s, float footprint, GlassWeather weather) {
              frost * float3(0.8, 0.83, 0.87) + snow * float3(0.88, 0.91, 0.97);
     w.rough = max(max(max(smudge * 0.32, print * 0.42), max(dust * 0.65, spot * 0.5)), max(frost * 0.7, snow * 0.7));
     w.dim = saturate(smudge * 0.04 + print * 0.06 + dust * 0.35 + spot * 0.25 + bead * 0.2 + frost * 0.7 + snow);
+    w.matte = saturate(frost + snow);
     w.blur = max(max(max(smudge * 0.18, print * 0.2), max(dust * 0.25, spot * 0.1)), max(max(bead * 0.6, frost * 0.9), snow));
     return w;
 }
@@ -3983,6 +3990,7 @@ float4 ps_glass(float4 position : SV_Position) : SV_Target {
     g_glass_pass = true;
     g_glass_film = float4(wear.film, wear.rough);
     g_glass_fresnel = fresnel;
+    g_glass_matte = wear.matte;
     rough = max(rough, wear.blur);
     // Its far wall (glass's last surface in the pixel, glass_back_walls): where that is another face of
     // the same small thing (a cup, a bottle; a shard's underside) with nothing solid between, what is
