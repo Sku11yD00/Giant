@@ -861,7 +861,7 @@ float3 aurora_glow(float h, float strength) {
 // is found (no steps through the sky to show as bands): the ray's stretch is cut in 24, the
 // waves taken at each cut once for all five lines (a curtain's own phase is a constant turn of
 // them), and each cut-to-cut change of side closed in on (the Illinois rule, three steps, and
-// one of Newton's), so a curtain folded back along the view shows each of its faces. Pairs of
+// one of Newton's; the curtain's quick ripples then push the crossing along the ray), so a curtain folded back along the view shows each of its faces. Pairs of
 // crossings closer than a cut are missed: under 1% of the light, looking along the curtains
 // (with eight cuts it was 5 to 7%, and it showed: a fold's edge came out as a row of even
 // scallops, one a cut, a twisted rope). Dear for a pixel, so only the map's texels do it.
@@ -907,8 +907,8 @@ float3 aurora_light(Sky s, float3 dir) {
     // step each time (the time is in them: the waves run along the lines).
     const float3 wave = float3(1.0 / 310.0, 1.0 / 83.0, 1.0 / 47.0);
     const float3 size = float3(70.0, 22.0, 7.0);
-    // (The folds travel along the arcs at about a kilometre a second, as a quiet arc's do.)
-    const float3 run = turn * float3(2.0, -6.0, 15.0);
+    // (The broad folds travel along the arcs at one to two and a half kilometres a second.)
+    const float3 run = turn * float3(2.0, -12.0, 30.0);
     const float3 first = wave * (e * near) + run;
     const float3 on = wave * (e * (far - near) / float(k_aurora_spans));
     const float3 on_sin = sin(on);
@@ -961,17 +961,39 @@ float3 aurora_light(Sky s, float3 dir) {
                     const float over = f0 - f1;
                     d = d0 + (d1 - d0) * f0 / (abs(over) > 1.0e-9 ? over : 1.0e-9);
                 }
-                // The line there, and one step of Newton's along its slope.
+                // The line there.
                 const float3 angle = wave * (e * d) + run + turned;
-                const float line_at = at + dot(size, sin(angle));
-                const float slope = dot(size * wave, cos(angle));
-                const float short_by = n * d - line_at;
-                const float found = saturate(1.0 - abs(short_by) / 3.0);
+                const float way = (k & 1) == 0 ? 1.0 : -1.0;
+                // Over the broad folds the curtain ripples as a drape does in a draught: folds 226,
+                // 75 and 31 km long run along it at 2 to 2.5 km a second (the shortest passes in a
+                // quarter of a minute), stronger in some stretches than others (a stretch comes
+                // alive, kinks, and settles) and in a strong display. (With the broad folds alone,
+                // the nearest 300 km long and minutes in passing, its shape hardly changed while the
+                // rays slid along it: stiff, the owner's word, and in real-time footage a second
+                // apart the line itself kinks and the kinks travel.)
+                // The crossing is found on the broad line and then moved along the ray by what the
+                // ripple shifts the line there, to the first order: ripple over `fall`, how fast the
+                // ray leaves the line, eased to nothing where the ray runs along it (there a step
+                // of Newton's onto the rippled line threw the crossing 12 km either way from one
+                // texel or frame to the next: torn edges, a review's find). So it is where the
+                // broad one is, pushed about smoothly in place and time, and never jumps.
+                const float fall_broad = n - e * dot(size * wave, cos(angle));
+                const float found = saturate(1.0 - abs(n * d - (at + dot(size, sin(angle)))) / 3.0);
                 {
-                    const float fall = n - e * slope;
-                    const float better = d - short_by / (abs(fall) > 1.0e-3 ? fall : 1.0e-3);
+                    const float better = d - (n * d - (at + dot(size, sin(angle)))) / (abs(fall_broad) > 1.0e-3 ? fall_broad : 1.0e-3);
                     d = better > min(d0, d1) && better < max(d0, d1) ? better : d;
                 }
+                const float alive = aurora_noise_round((e * d + 3000.0) / 90.0 + float(k) * 13.0 + way * s.time * aurora_drift(1.0, 64.0) + 256.0, 103u, 64u);
+                const float lively = (0.4 + 0.6 * strength) * (0.2 + 0.9 * alive);
+                const float3 ripple_wave = float3(1.0 / 36.0, 1.0 / 11.9, 1.0 / 4.9);
+                const float3 ripple_size = float3(16.0, 4.0, 1.5) * lively;
+                const float3 ripple = ripple_wave * (e * d) + way * turn * float3(40.0, -120.0, 231.0) + phase * float3(2.3, 4.3, 7.1);
+                const float rippled = dot(ripple_size, sin(ripple));
+                const float line_at = at + dot(size, sin(wave * (e * d) + run + turned)) + rippled;
+                // (Half the ripples' slope in how far the ray runs inside the curtain: a kink seen
+                // edge on brightens, as a fold does, without every ripple flaring.)
+                const float slope = dot(size * wave, cos(wave * (e * d) + run + turned)) + 0.5 * dot(ripple_size * ripple_wave, cos(ripple));
+                d = max(d + rippled * fall_broad / (fall_broad * fall_broad + 0.0225), 0.0);
                 const float x = e * d;
                 // Its rays: fine upright streaks, some taller, their feet ragged. They stream along
                 // the curtain one way (the next curtain's the other way), 1.2 to 2.5 km a second,
@@ -979,12 +1001,15 @@ float3 aurora_light(Sky s, float3 dir) {
                 // second, so a ray brightens, fades and is another one within a few seconds and
                 // the pattern never just slides by. (They swung to and fro about one place before:
                 // not what any aurora does.)
-                const float way = (k & 1) == 0 ? 1.0 : -1.0;
                 const float along = x + 3000.0; // km, never under 0 (a ray meets a curtain within 2100 km)
                 const float fine = along / 5.0 + float(k) * 17.0 + way * s.time * aurora_drift(2.0 + float(k % 3), 448.0) + 2048.0;
                 const float ray = aurora_noise_round(fine, 79u, 448u);
                 const float coarse = along / 13.0 + float(k) * 31.0 - way * s.time * aurora_drift(1.0, 256.0) + 512.0;
-                const float rays = 0.3 + 0.7 * ray * ray * (0.5 + aurora_noise_round(coarse, 83u, 256u));
+                // Not rayed from end to end: stretches 100 to 200 km long are a smooth, even band (as
+                // most of a real arc is) and the rays stand in the stretches between, which travel
+                // too. (All of it rayed, it was a comb of ruled lines: part of what looked stiff.)
+                const float rayed = smoothstep(0.3, 0.7, aurora_noise_round(along / 110.0 + float(k) * 19.0 - way * s.time * aurora_drift(1.0, 64.0) + 256.0, 107u, 64u));
+                const float rays = lerp(0.55, 0.3 + 0.7 * ray * ray * (0.5 + aurora_noise_round(coarse, 83u, 256u)), rayed);
                 const float feet = along / 37.0 + float(k) * 5.0 + way * s.time * aurora_drift(1.0, 128.0) + 256.0;
                 const float h = d * rise + d * d / (2.0 * earth) - rag * aurora_noise_round(feet, 89u, 128u);
                 // Some stretches of it stand taller than others, and that too streams along.
@@ -995,7 +1020,7 @@ float3 aurora_light(Sky s, float3 dir) {
                 // and a strong display shimmers: a faint ripple of two seconds racing along it.
                 const float surge = aurora_noise_round(along / 70.0 + float(k) * 7.0 + way * s.time * aurora_drift(3.0, 64.0) + 256.0, 101u, 64u);
                 const float shimmer = 1.0 + 0.12 * strength * sin(turn * 1792.0 - way * x / 9.0 + phase);
-                const float belt = exp(-off_belt * off_belt) * (0.6 + 0.4 * sin(turn * 24.0 + phase * 4.0)) * (0.4 + 1.2 * surge) * shimmer;
+                const float belt = exp(-off_belt * off_belt) * (0.6 + 0.4 * sin(turn * 24.0 + phase * 4.0)) * (0.25 + 1.5 * surge) * shimmer * (0.8 + 0.5 * alive);
                 // The curtain is 2 km thick: the ray is inside it for `inside` km of ground (more
                 // the more it runs along the curtain), climbing through `half` km of height either
                 // way of the crossing. Its light is the mean by height over that climb, where the

@@ -6989,6 +6989,52 @@ GIANT_TEST("render: d3d12 the aurora: green curtains in the night sky, none at 0
     std::printf("aurora: of %ld lit pixels %ld changed in 2 s, %ld in 0.2 s, %ld in 0.2 s over the clock's wrap\n", lit_now, in_two, in_fifth, over_wrap);
     GIANT_CHECK(lit_now > 200 && in_two * 8 > lit_now);
     GIANT_CHECK(in_fifth * 4 < in_two && over_wrap * 4 < in_two + 40);
+    // The curtains themselves move, not only the rays along them: they ripple and kink as a drape
+    // does, the kinks travelling (the owner: "still looks stiff"; in real-time footage a second
+    // apart the line itself changes). Told by where each column's light lies (its mean row),
+    // evened over nine columns: six seconds on it has shifted, far more than in a fifth of a
+    // second (no jitter, no torn edge jumping about), and no more across the clock's wrap. (It
+    // guards that the form moves smoothly; how much it should was judged by eye on films at real
+    // speed against footage, as taller stretches and brightenings shift this measure too.)
+    const auto lies = [&](double time) {
+        frame.sky.time = time;
+        const std::vector<u8> now = draw(50.0f, 0.0f);
+        std::vector<float> row(k_w, -1.0f);
+        if (now.size() != usize{k_w} * k_h * 4) return row;
+        for (u32 x = 0; x < k_w; ++x) {
+            double sum = 0.0, at = 0.0;
+            for (u32 y = 0; y < k_h; ++y) {
+                const double g = std::max(static_cast<int>(now[(usize{y} * k_w + x) * 4 + 1]) - 30, 0);
+                sum += g;
+                at += g * y;
+            }
+            row[x] = sum > 50.0 ? static_cast<float>(at / sum) : -1.0f;
+        }
+        return row;
+    };
+    const auto shifted = [&](double from, double to) {
+        const std::vector<float> a = lies(from), b = lies(to);
+        double total = 0.0;
+        int count = 0;
+        for (u32 x = 4; x + 4 < k_w; ++x) {
+            double d = 0.0;
+            bool whole = true;
+            for (u32 i = x - 4; i <= x + 4; ++i) {
+                whole = whole && a[i] >= 0.0f && b[i] >= 0.0f;
+                d += a[i] - b[i];
+            }
+            if (!whole) continue;
+            total += std::abs(d) / 9.0;
+            ++count;
+        }
+        return count > 16 ? total / count : -1.0;
+    };
+    const double shape_six = shifted(100.0, 106.0);
+    const double shape_fifth = shifted(100.0, 100.2);
+    const double shape_wrap = shifted(3583.9, 0.1);
+    std::printf("aurora: the curtains' light lies %.3f rows elsewhere 6 s on, %.3f in 0.2 s, %.3f in 0.2 s over the wrap\n", shape_six, shape_fifth, shape_wrap);
+    GIANT_CHECK(shape_six > 0.25 && shape_fifth >= 0.0 && shape_six > shape_fifth * 4.0);
+    GIANT_CHECK(shape_wrap >= 0.0 && shape_wrap < shape_fifth * 3.0 + 0.3);
     frame.sky.time = 1000.0;
     // Kept up an eighth a frame (src/aurora_map.h), it is the picture drawn whole at that time:
     // no seams between strips of different ages. (12 s in steps under the age that makes it whole:
