@@ -6987,7 +6987,10 @@ GIANT_TEST("render: d3d12 the aurora: green curtains in the night sky, none at 0
     const long in_fifth = changed(100.0, 100.2, 12);
     const long over_wrap = changed(3583.9, 0.1, 12);
     std::printf("aurora: of %ld lit pixels %ld changed in 2 s, %ld in 0.2 s, %ld in 0.2 s over the clock's wrap\n", lit_now, in_two, in_fifth, over_wrap);
-    GIANT_CHECK(lit_now > 200 && in_two * 8 > lit_now);
+    // (A tenth of it on the software card, 173 of 1707, since the rays are soft and few as in real
+    // footage: a comb of hard rays streaming changed an eighth and more, and looked stiff. The
+    // curtains' own movement is told below.)
+    GIANT_CHECK(lit_now > 200 && in_two * 16 > lit_now);
     GIANT_CHECK(in_fifth * 4 < in_two && over_wrap * 4 < in_two + 40);
     // The curtains themselves move, not only the rays along them: they ripple and kink as a drape
     // does, the kinks travelling (the owner: "still looks stiff"; in real-time footage a second
