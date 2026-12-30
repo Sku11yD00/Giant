@@ -1443,6 +1443,7 @@ Json render_settings_json(const EditorState& state) {
             {"exposure_min", state.render_settings.exposure_min},
             {"exposure_max", state.render_settings.exposure_max},
             {"exposure_dark", state.render_settings.exposure_dark},
+            {"exposure_bright", state.render_settings.exposure_bright},
             {"exposure_speed_up", state.render_settings.exposure_speed_up},
             {"exposure_speed_down", state.render_settings.exposure_speed_down},
             {"bloom", state.render_settings.bloom},
@@ -1577,6 +1578,9 @@ Json render_settings_json(const EditorState& state) {
                 {"multiplier", s.exposure},
                 {"measured", s.exposure_measured},
                 {"scene_stops", s.scene_stops},
+                {"bright_stops", std::isfinite(s.bright_stops) ? Json(s.bright_stops) : Json(nullptr)},
+                {"outside_stops", std::isfinite(s.outside_stops) ? Json(s.outside_stops) : Json(nullptr)},
+                {"bins", s.exposure_bins},
                 {"bloom", s.bloom}}},
               {"hdr",
                {{"on", s.hdr},
@@ -4519,7 +4523,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "auto_exposure: the image's brightness follows the scene's as eyes adapt (default on; lit views): "
          "measured every frame (read back a frame or two later), its middle brought to middle grey, raised "
          "by exposure_compensation stops (default 0), kept within exposure_min to exposure_max stops "
-         "(default -16 to 3.6: a dark place is brightened no further, unless that leaves it more than exposure_dark stops, default 2.5, under: a moonless night is not left black), eased at exposure_speed_up stops a second brightening (default 3) and "
+         "(default -16 to 3.6: a dark place is brightened no further, unless that leaves it more than exposure_dark stops, default 2.5, under: a moonless night is not left black; with exposure_bright, default on, the view's bright part by day is kept from burning under a dark wood's crowns), eased at exposure_speed_up stops a second brightening (default 3) and "
          "exposure_speed_down darkening (default 1.5); set_lighting's exposure multiplies it (alone when "
          "off). bloom: light spread round bright things (default on), bloom_strength of each pixel's light "
          "(default 0.04). night_vision: light too dim for colour (moonlight, starlight) goes a cool grey as eyes see it in the dark, lamplit and daylit things keep theirs (0 to 1, default 1). tone_mapper, changed freely while the game runs at no cost: pbr_neutral (default: base colours true), agx (Blender's: "
@@ -4647,6 +4651,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"exposure_min", number(-20, 20, "Stops: the least auto exposure goes to. Default -16.")},
                 {"exposure_max", number(-20, 20, "Stops: the most auto exposure goes to. Default 3.6: deep shade and night stay darker than day.")},
                 {"exposure_dark", number(-1, 20, "Stops under middle grey a place that asks for more than exposure_max is left at most. Default 2.5; negative: exposure_max is the end.")},
+                {"exposure_bright", {{"type", "boolean"}, {"description", "By day the view's bright part, where it is daylight (about as bright as open ground), is kept from burning though most of the view is shade: sunlit ground under a wood's crowns stays ground coloured. A room's walls by a window and a lamp's light, far under the open, change nothing. Default on."}}},
                 {"exposure_speed_up", number(0, 100, "Stops a second brightening. Default 3.")},
                 {"exposure_speed_down", number(0, 100, "Stops a second darkening. Default 1.5.")},
                 {"bloom", {{"type", "boolean"}}},
@@ -4826,6 +4831,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.exposure_min = args.value("exposure_min", r.exposure_min);
              r.exposure_max = args.value("exposure_max", r.exposure_max);
              r.exposure_dark = args.value("exposure_dark", r.exposure_dark);
+             r.exposure_bright = args.value("exposure_bright", r.exposure_bright);
              r.exposure_speed_up = args.value("exposure_speed_up", r.exposure_speed_up);
              r.exposure_speed_down = args.value("exposure_speed_down", r.exposure_speed_down);
              r.bloom = args.value("bloom", r.bloom);
