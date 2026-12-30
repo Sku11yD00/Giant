@@ -459,6 +459,7 @@ constexpr double k_drift_period = 40960.0;
 constexpr u32 k_cover_size = 256;        // the cover map (sky_common.slang has the same)
 constexpr double k_cover_metres = 256.0; // the square it covers: a metre a texel
 constexpr double k_weather_wrap = 4096.0; // ground patterns repeat this far (sky_common.slang)
+static_assert(k_weather_wrap == gpu::k_grime_wrap, "water.slang takes either wrapped place as the camera's");
 
 struct Renderer::FrameData {
     rhi::TransientMemory frame;
@@ -7771,7 +7772,10 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         extras.grime_count = data.material_count;
         extras.grime_on = 1u;
     }
-    if (settings.grime) {
+    {
+        // (Whatever is on: the water's foam is patterned by this place where there is no sky to give it one. Read
+        // only from the sky's, with the sky off its froth was drawn from its waves' crests alone, a grid of white
+        // dots down every river and over every shallow of a new scene: PC water_place1, water_place3.)
         const auto wrap = [](double v) {
             const double m = std::fmod(v, gpu::k_grime_wrap);
             return std::isfinite(m) ? static_cast<float>(m < 0.0 ? m + gpu::k_grime_wrap : m) : 0.0f;
@@ -7779,6 +7783,8 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         extras.grime_place[0] = wrap(frame.view.position.x);
         extras.grime_place[1] = wrap(frame.view.position.y);
         extras.grime_place[2] = wrap(frame.view.position.z);
+    }
+    if (settings.grime) {
         // What the weather did to what stands in the open, one value for the view (glass's wear reads it).
         if (frame.sky.on && settings.wet_surfaces) { // (renderer.cpp's cover map counts them on the same terms)
             const auto byte = [](float v) {

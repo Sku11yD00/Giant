@@ -343,3 +343,35 @@ GIANT_TEST("water place: the pools live water left in a bed go with the bed when
     // Let go of its bed, the ground is the author's and the pools with it.
     GIANT_CHECK(f.run("set_water", {{"name", "b"}, {"bed_depth", 0.0}}).ok && has("b pool 1"));
 }
+
+GIANT_TEST("water place: a ready-made river falls no faster than its kind does, on any hillside, and never runs uphill") {
+    std::mt19937 random(7);
+    std::uniform_real_distribution<double> place(-120.0, 120.0);
+    for (const double amplitude : {0.0, 3.0, 14.0, 30.0}) {
+        for (int round = 0; round < 12; ++round) {
+            for (const WaterPreset& p : water_presets()) {
+                if (p.kind != world::WaterKind::river) continue;
+                GIANT_CHECK(p.fall > 0.0f);
+                Fixture f(amplitude);
+                const double x = place(random), z = place(random);
+                const auto r = f.run("place_water", {{"name", "w"}, {"preset", p.name}, {"x", x}, {"z", z}});
+                GIANT_CHECK(r.ok);
+                if (!r.ok) continue;
+                const world::Water& w = f.state.scene.water[0];
+                GIANT_CHECK(w.path.size() == 5 && w.path[0].x == x && w.path[0].z == z);
+                for (usize i = 1; i < w.path.size(); ++i) {
+                    const double run = std::hypot(w.path[i].x - w.path[i - 1].x, w.path[i].z - w.path[i - 1].z);
+                    const double fall = static_cast<double>(w.path[i - 1].level) - static_cast<double>(w.path[i].level);
+                    GIANT_CHECK(run > 1.0);
+                    GIANT_CHECK(fall >= 0.0 && fall <= static_cast<double>(p.fall) * run + 1e-3);
+                    // (Its water never over the ground it was laid on: only ever cut deeper.)
+                    GIANT_CHECK(static_cast<double>(w.path[i - 1].level) <= f.ground(w.path[i - 1].x, w.path[i - 1].z) + 1e-3 || amplitude == 0.0);
+                }
+                GIANT_CHECK(f.dry("w") == 0);
+            }
+        }
+    }
+    // (A river of no kind, and one with its own size, keep the ground's fall: only what is ready-made is eased.)
+    Fixture f(14.0);
+    GIANT_CHECK(f.run("place_water", {{"name", "plain"}, {"kind", "river"}, {"x", 5.0}, {"z", 5.0}}).ok);
+}

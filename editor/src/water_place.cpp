@@ -45,17 +45,20 @@ constexpr std::array<WaterPreset, 10> k_presets{{
     {"glacier_lake", "Glacier lake", "Milky turquoise from rock flour.", WaterKind::lake,
      {0.10f, 0.23f, 0.24f}, {0.50f, 0.12f, 0.10f}, 0.45f, 0.6f, 1.0f, 60.0f, 8.0f, 4.0f},
     {"mountain_brook", "Mountain brook", "Narrow, clear and fast.", WaterKind::river,
-     {0.020f, 0.050f, 0.050f}, {0.42f, 0.09f, 0.07f}, 0.05f, 1.0f, 3.0f, 80.0f, 5.0f, 0.7f},
+     {0.020f, 0.050f, 0.050f}, {0.42f, 0.09f, 0.07f}, 0.05f, 1.0f, 3.0f, 80.0f, 5.0f, 0.7f, 0.09f},
     {"wide_river", "Wide river", "Broad, green and steady.", WaterKind::river,
-     {0.035f, 0.065f, 0.040f}, {0.55f, 0.22f, 0.32f}, 0.25f, 1.0f, 1.4f, 200.0f, 24.0f, 3.0f},
+     {0.035f, 0.065f, 0.040f}, {0.55f, 0.22f, 0.32f}, 0.25f, 1.0f, 1.4f, 200.0f, 24.0f, 3.0f, 0.012f},
     {"muddy_river", "Muddy river", "Brown with silt after rain.", WaterKind::river,
-     {0.19f, 0.13f, 0.065f}, {0.60f, 0.90f, 1.60f}, 0.85f, 1.0f, 2.0f, 160.0f, 16.0f, 2.5f},
+     {0.19f, 0.13f, 0.065f}, {0.60f, 0.90f, 1.60f}, 0.85f, 1.0f, 2.0f, 160.0f, 16.0f, 2.5f, 0.015f},
+    // (The seas' own colours, strong enough to tell them apart over the same shallow ground: seen from a shore
+    // the three first presets were one teal, PC water_place1. The open sea takes the green too within a few
+    // metres; the tropical one is clear with bright turquoise in it; the northern one is cloudy grey-green.)
     {"open_ocean", "Open ocean", "Deep blue with a full swell.", WaterKind::sea,
-     {0.006f, 0.030f, 0.065f}, {0.36f, 0.065f, 0.030f}, 0.03f, 1.4f, 1.0f, 0.0f, 8.0f, 0.0f},
+     {0.004f, 0.022f, 0.085f}, {0.55f, 0.16f, 0.035f}, 0.12f, 1.4f, 1.0f, 0.0f, 8.0f, 0.0f},
     {"tropical_sea", "Tropical sea", "Turquoise shallows over sand, light waves.", WaterKind::sea,
-     {0.015f, 0.12f, 0.14f}, {0.35f, 0.050f, 0.030f}, 0.05f, 0.8f, 1.0f, 0.0f, 8.0f, 0.0f},
+     {0.020f, 0.21f, 0.20f}, {0.30f, 0.035f, 0.045f}, 0.16f, 0.6f, 1.0f, 0.0f, 8.0f, 0.0f},
     {"northern_sea", "Northern sea", "Cold, dark green-grey and rough.", WaterKind::sea,
-     {0.020f, 0.045f, 0.042f}, {0.50f, 0.17f, 0.19f}, 0.2f, 1.8f, 1.0f, 0.0f, 8.0f, 0.0f},
+     {0.040f, 0.060f, 0.052f}, {0.70f, 0.38f, 0.42f}, 0.6f, 2.2f, 1.0f, 0.0f, 8.0f, 0.0f},
 }};
 
 Json triple(const Vec3& v) { return Json::array({v.x, v.y, v.z}); }
@@ -111,13 +114,19 @@ Json answer(const Water& w, const WaterShaping& shaping) {
     return j;
 }
 
-// The way the ground falls from (x, z), looked at `reach` metres round it (level ground: along x).
-void downhill(const Terrain& t, double x, double z, double reach, double& way_x, double& way_z) {
+// The way a river runs on from (x, z), looked at `reach` metres round it: down the ground's steepest fall, or,
+// where that is more than `most_fall` a metre (over 0), the way that falls most without falling more (a broad
+// river winds round a hill, it does not run straight down it; on a steep one that is along its side). Level ground: along x.
+void downhill(const Terrain& t, double x, double z, double reach, double most_fall, double& way_x, double& way_z) {
     way_x = 1.0;
     way_z = 0.0;
-    double least = 0.0;
     const auto here = t.height_at(x, z);
     if (!here || !std::isfinite(*here)) return;
+    double least = 0.0;  // the steepest fall's (the two looks' sum: under 0)
+    double gentle = 0.0; // the most fall within most_fall, as a sum (it may rise a little: along the hill's side, the bed cut in)
+    bool some = false;
+    double gentle_x = 1.0, gentle_z = 0.0;
+    const double most = most_fall > 0.0 ? -most_fall * reach * 1.5 : 0.0; // (the sum of a fall of most_fall at both looks)
     for (int k = 0; k < 16; ++k) {
         const double a = k * 0.39269908169872414;
         double sum = 0.0;
@@ -127,16 +136,28 @@ void downhill(const Terrain& t, double x, double z, double reach, double& way_x,
             whole = whole && h && std::isfinite(*h);
             if (whole) sum += *h - *here;
         }
-        if (whole && sum < least - 1e-6) {
+        if (!whole) continue;
+        if (sum < least - 1e-6) {
             least = sum;
             way_x = std::cos(a);
             way_z = std::sin(a);
         }
+        if (most < 0.0 && sum >= most && (!some || sum < gentle)) {
+            some = true;
+            gentle = sum;
+            gentle_x = std::cos(a);
+            gentle_z = std::sin(a);
+        }
+    }
+    if (some && least < most) {
+        way_x = gentle_x;
+        way_z = gentle_z;
     }
 }
 
-// A new river `length` metres long from (x, z): each stretch down the ground from the last, bending a little.
-std::vector<RiverPoint> new_path(const Terrain& t, double x, double z, double length, float width, float level) {
+// A new river `length` metres long from (x, z): each stretch down the ground from the last (falling `most_fall` a
+// metre at most, where the ground lets it: downhill), bending a little.
+std::vector<RiverPoint> new_path(const Terrain& t, double x, double z, double length, float width, float level, double most_fall) {
     constexpr int k_points = 5;
     const double step = length / (k_points - 1);
     std::vector<RiverPoint> path;
@@ -144,7 +165,7 @@ std::vector<RiverPoint> new_path(const Terrain& t, double x, double z, double le
     for (int k = 0; k < k_points; ++k) {
         path.push_back({x, z, width, level});
         double to_x, to_z;
-        downhill(t, x, z, step, to_x, to_z);
+        downhill(t, x, z, step, most_fall, to_x, to_z);
         if (k > 0) {
             // (Never back on itself: the ground's way counts half the river's own.)
             const double bend = k % 2 == 0 ? 0.25 : -0.25;
@@ -160,6 +181,18 @@ std::vector<RiverPoint> new_path(const Terrain& t, double x, double z, double le
         z += way_z * step;
     }
     return path;
+}
+
+// A river's levels (lay_river's, by the ground) eased so that it falls `most_fall` a metre at most: from its
+// end up, each point no higher over the next than that (its bed cut deeper into the rise it comes down, never
+// its water raised over the ground). 0: as they are.
+void ease_fall(std::vector<RiverPoint>& path, double most_fall) {
+    if (!(most_fall > 0.0)) return;
+    for (usize i = path.size(); i-- > 1;) {
+        const double run = std::hypot(path[i].x - path[i - 1].x, path[i].z - path[i - 1].z);
+        const auto most = static_cast<float>(static_cast<double>(path[i].level) + most_fall * run);
+        if (std::isfinite(most) && path[i - 1].level > most) path[i - 1].level = most;
+    }
 }
 
 // A new lake about `size` metres across round (x, z): round, with a few easy bays (no two the same: by where it is).
@@ -577,8 +610,11 @@ void register_water_place_commands(ai::CommandRegistry& registry, EditorState& s
                  }
                  w.level = level;
              } else if (w.kind == WaterKind::river) {
-                 w.path = new_path(t, x, z, size, args.value("width", sizes->width), level);
+                 // (A ready-made river's own fall: a broad one put on a hillside ran white from end to end, PC water_place1.)
+                 const double fall = preset != nullptr && preset->kind == WaterKind::river ? static_cast<double>(preset->fall) : 0.0;
+                 w.path = new_path(t, x, z, size, args.value("width", sizes->width), level, fall);
                  world::lay_river(t, w.path);
+                 ease_fall(w.path, fall);
              } else {
                  w.outline = new_shore(x, z, size);
                  w.level = world::lay_lake(t, w.outline).value_or(level);

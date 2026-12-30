@@ -943,6 +943,27 @@ GIANT_TEST("water render: d3d12 running water carries its waves; rapids foam; a 
     for (u32 y = 0; y < k_h; ++y) {
         for (u32 x = 0; x < k_w; ++x) bright += green(white, x, y) > green(running, x, y) + 40 ? usize{1} : usize{0};
     }
+    // Its foam is broken up by where it lies, sky or no sky (this scene has none): with the waves left out, so
+    // that every crest is the same, half-white rapids are still patches of white and of clear water.
+    // (The place was the sky's alone: with no sky the foam was the waves' crests and nothing else, a grid of
+    // white dots down every river of a new scene, and one flat sheet with the waves left out: PC water_place3.)
+    for (WaterVertex& w : v) w.rapids = 0.5f;
+    frame.settings.water_parts_off = 2;
+    const auto patched = draw();
+    frame.settings.water_parts_off = 0;
+    int darkest = 255, brightest = 0;
+    for (u32 y = 0; y < k_h; ++y) {
+        for (u32 x = 0; x < k_w; ++x) {
+            darkest = std::min(darkest, green(patched, x, y));
+            brightest = std::max(brightest, green(patched, x, y));
+        }
+    }
+    usize patches = 0;
+    for (u32 y = 0; y < k_h; ++y) {
+        for (u32 x = 0; x < k_w; ++x) patches += green(patched, x, y) > (darkest + brightest) / 2 ? usize{1} : usize{0};
+    }
+    std::printf("    with no sky and no waves, half-white rapids run from %d to %d, %zu pixels the brighter half\n", darkest, brightest, patches);
+    GIANT_CHECK(brightest - darkest > 40 && patches > k_w * k_h / 20 && patches < k_w * k_h * 19 / 20);
     // Calm again, its slope falling 1 m in 10 towards +x: lit as it leans.
     for (WaterVertex& w : v) {
         w.flow_z = 0.0f;
