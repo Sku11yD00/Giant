@@ -76,6 +76,9 @@ public:
         // roughness_metal of skin: how its shine varies (its areas' gloss in the roughness, its
         // mask and cavities in the metal's place; skin is no metal). Empty for none.
         world::SkinShine shine;
+        // base_color: shading worked into it (world::ColourShade: a mouth's front to back, teeth
+        // and gums, a head's hollows). Empty for none.
+        world::ColourShade shade;
         Key() = default;
         Key(std::string path_, Slot slot_, bool green_down_ = false, std::string normal_ = {})
             : path(std::move(path_)), slot(slot_), green_down(green_down_), normal(std::move(normal_)) {}
@@ -252,6 +255,11 @@ public:
     // (areas over each other add up), and in the blue, metal's place, the mask's red times the
     // cavity map's by `cavity`. Images any size; null for one there is none of (or that failed):
     // it changes nothing.
+    // A colour image shaded as `shade` says (world::ColourShade), in linear light: each kind's
+    // saturation and brightness, times the front-to-back gradient's, times the hollows'. An
+    // image that is null (not there, or not read) leaves its part out.
+    static void pack_shade(texture::Image& image, const world::ColourShade& shade, const texture::Image* gradient,
+                           const texture::Image* kinds, const texture::Image* hollows);
     static void pack_shine(texture::Image& image, const world::SkinShine& shine, const texture::Image* mask,
                            const texture::Image* cavity, std::span<const texture::Image* const> areas);
     // A colour image's alpha made its own times a grey opacity image's (white: there; any size).

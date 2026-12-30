@@ -135,6 +135,9 @@ CcMaterial read_material(const Json& m) {
             out.transmission = inside(member(*images, "Transmission Map"));
             out.specular_mask = inside(member(*images, "Specular Mask"));
             out.cavity = inside(member(*images, "Cavity Map"));
+            out.gradient_ao = inside(member(*images, "Gradient AO"));
+            out.gums_mask = inside(member(*images, "Gums Mask"));
+            out.mouth_cavity = inside(member(*images, "Mouth Cavity Mask and AO"));
             for (usize i = 0; i < k_shine_areas.size(); ++i) out.areas[i] = inside(member(*images, k_shine_areas[i].image));
             out.hair_flow = inside(member(*images, "Hair Flow Map"));
             out.hair_root = inside(member(*images, "Hair Root Map"));
@@ -426,6 +429,12 @@ std::vector<std::string> cc_image_names(const CcCharacter& character) {
                 if (!image->empty() && std::find(names.begin(), names.end(), *image) == names.end()) names.push_back(*image);
             }
         }
+        // (A mouth's and a head's shading maps where they are worked into the colour.)
+        if (const CcShader as = drawn_as(m.shader, name); as == CcShader::teeth || as == CcShader::tongue || as == CcShader::skin) {
+            for (const std::string* image : {&m.gradient_ao, &m.gums_mask, &m.mouth_cavity}) {
+                if (!image->empty() && std::find(names.begin(), names.end(), *image) == names.end()) names.push_back(*image);
+            }
+        }
         if (m.wrinkles) {
             for (u32 set = 0; set < 3; ++set) {
                 for (const std::string* image : {&m.wrinkles->normal[set], &m.wrinkles->roughness[set], &m.wrinkles->base_color[set]}) {
@@ -711,6 +720,19 @@ CcPart apply_cc_material(const CcMaterial& cc, std::string_view name, const std:
         solid();
         skin_of(cc.number("MicroNormal Tiling", 20.0), 1.0f, skin_gloss("_Specular", true));
         material.skin->shine = skin_shine();
+        // A head's mouth, nostrils and the gap of its lips, darkened as Character Creator's shader
+        // does (its colour times each channel raised to "Inner Mouth Ao", "Nostril Ao", "Lips Gap
+        // Ao"): worked into the colour texture.
+        if (!maps.base_color.empty() && !cc.mouth_cavity.empty()) {
+            world::ColourShade shade;
+            shade.hollow_power[0] = unit(cc.number("Inner Mouth Ao", 2.5), 0.0, 8.0);
+            shade.hollow_power[1] = unit(cc.number("Nostril Ao", 2.5), 0.0, 8.0);
+            shade.hollow_power[2] = unit(cc.number("Lips Gap Ao", 2.5), 0.0, 8.0);
+            if (shade.hollow_power[0] > 0.0f || shade.hollow_power[1] > 0.0f || shade.hollow_power[2] > 0.0f) {
+                shade.hollows = file(cc.mouth_cavity);
+                if (!shade.hollows.empty()) maps.shade = shade;
+            }
+        }
         break;
     case CcShader::flesh:
         solid();
@@ -822,9 +844,28 @@ CcPart apply_cc_material(const CcMaterial& cc, std::string_view name, const std:
     case CcShader::teeth: {
         solid();
         material.metallic = 0.0f;
-        // (Character Creator dims the mouth in its shader: its "Teeth Brightness".)
-        const float bright = unit(cc.number("Teeth Brightness", 0.7), 0.05, 1.0);
-        material.base_color = {material.base_color.x * bright, material.base_color.y * bright, material.base_color.z * bright};
+        // Character Creator's teeth shader: teeth and gums (told apart by "Gums Mask") each with a
+        // brightness and saturation, darker to the back of the mouth ("Gradient AO": red for the
+        // lower teeth, green for the upper). Worked into the colour texture where there is one;
+        // a plain colour takes the teeth's brightness alone. (A saturation is 1 less its
+        // "Desaturation", which may be under 0: more colour than painted.)
+        if (!maps.base_color.empty()) {
+            world::ColourShade shade;
+            shade.brightness[0] = unit(cc.number("Teeth Brightness", 0.7), 0.0, 2.0);
+            shade.saturation[0] = unit(1.0 - cc.number("Teeth Desaturation", 0.1), 0.0, 2.0);
+            shade.brightness[1] = unit(cc.number("Gums Brightness", 0.9), 0.0, 2.0);
+            shade.saturation[1] = unit(1.0 - cc.number("Gums Desaturation", 0.0), 0.0, 2.0);
+            shade.kinds = file(cc.gums_mask);
+            if (shade.kinds.empty()) shade.brightness[1] = shade.brightness[0], shade.saturation[1] = shade.saturation[0];
+            shade.gradient = file(cc.gradient_ao);
+            shade.gradient_channel = cc.number("Is Upper Teeth", 0.0) > 0.5 ? 1 : 0;
+            shade.front = unit(cc.number("Front AO", 1.0), 0.0, 1.5);
+            shade.back = shade.gradient.empty() ? shade.front : unit(cc.number("Back AO", 0.0), 0.0, 1.5);
+            maps.shade = shade;
+        } else {
+            const float bright = unit(cc.number("Teeth Brightness", 0.7), 0.05, 1.0);
+            material.base_color = {material.base_color.x * bright, material.base_color.y * bright, material.base_color.z * bright};
+        }
         if (maps.roughness.empty() && maps.roughness_metal.empty()) material.roughness = unit(cc.number("Front Roughness", 0.4), 0.05, 1.0);
         break;
     }
@@ -833,6 +874,18 @@ CcPart apply_cc_material(const CcMaterial& cc, std::string_view name, const std:
         // (Its Front Specular, as the importer's tongue.)
         skin_of(cc.number("MicroNormal Tiling", 4.0), 0.6f, skin_gloss("Front Specular", false));
         material.skin->scatter = 0.008f;
+        // Its colour as Character Creator's tongue shader: "_Brightness", "_Desaturation", and
+        // darker to the back ("Gradient AO"'s blue), worked into the colour texture.
+        if (!maps.base_color.empty()) {
+            world::ColourShade shade;
+            shade.brightness[0] = shade.brightness[1] = unit(cc.number("_Brightness", 1.0), 0.0, 2.0);
+            shade.saturation[0] = shade.saturation[1] = unit(1.0 - cc.number("_Desaturation", 0.0), 0.0, 2.0);
+            shade.gradient = file(cc.gradient_ao);
+            shade.gradient_channel = 2;
+            shade.front = unit(cc.number("Front AO", 1.0), 0.0, 1.5);
+            shade.back = shade.gradient.empty() ? shade.front : unit(cc.number("Back AO", 0.0), 0.0, 1.5);
+            if (!shade.empty()) maps.shade = shade;
+        }
         if (maps.roughness.empty() && maps.roughness_metal.empty()) material.roughness = unit(cc.number("Front Roughness", 0.3), 0.05, 1.0);
         break;
     }

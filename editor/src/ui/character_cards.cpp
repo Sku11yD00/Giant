@@ -26,6 +26,7 @@ const char* look_key(CharacterLook look) {
     switch (look) {
     case CharacterLook::skin: return "skin";
     case CharacterLook::eye: return "eye";
+    case CharacterLook::colour_shade: return "maps";
     case CharacterLook::hair_cards: break;
     }
     return "hair_cards";
@@ -37,6 +38,7 @@ bool has_look(const world::Material& m, CharacterLook look) {
     switch (look) {
     case CharacterLook::skin: return m.skin.has_value();
     case CharacterLook::eye: return m.eye.has_value();
+    case CharacterLook::colour_shade: return !m.maps.base_color.empty() && m.maps.shade.kept();
     case CharacterLook::hair_cards: break;
     }
     return m.hair_cards.has_value();
@@ -47,6 +49,12 @@ Json look_json(const world::Material* m, CharacterLook look) {
     switch (look) {
     case CharacterLook::skin: return skin_json(m != nullptr && m->skin ? *m->skin : world::SkinLook{});
     case CharacterLook::eye: return eye_json(m != nullptr && m->eye ? *m->eye : world::EyeLook{});
+    case CharacterLook::colour_shade: {
+        // (Only the shade: the card sets nothing else of the maps.)
+        Json j = Json::object();
+        if (m != nullptr && m->maps.shade.kept()) j["shade"] = maps_json(m->maps)["shade"];
+        return j;
+    }
     case CharacterLook::hair_cards: break;
     }
     return hair_cards_json(m != nullptr && m->hair_cards ? *m->hair_cards : world::HairCardLook{});
@@ -146,9 +154,32 @@ constexpr std::array k_hair{
     Setting{"flow_green_down", "Direction map is DirectX's", 0.0, 1.0, "", "Turn on if the highlights run across the strands.", 1.0, Kind::toggle, true, "flow_map"},
 };
 
+// (Each value makes the colour texture again: set once the drag ends.)
+constexpr std::array k_shade{
+    Setting{"shade.brightness", "Brightness", 0.0, 2.0, "%.2f", "How bright the teeth (or the tongue) are drawn, of their picture.", 1.0,
+            Kind::number, false, nullptr, true},
+    Setting{"shade.saturation", "Colour strength", 0.0, 2.0, "%.2f", "How strong their colour is: 0 is grey, 1 as painted.", 1.0, Kind::number,
+            false, nullptr, true},
+    Setting{"shade.second_brightness", "Gum brightness", 0.0, 2.0, "%.2f", "How bright the gums are drawn, of their picture.", 1.0, Kind::number,
+            false, "shade.kinds", true},
+    Setting{"shade.second_saturation", "Gum colour strength", 0.0, 2.0, "%.2f", "How strong the gums' colour is: 0 is grey, 1 as painted.", 1.0,
+            Kind::number, false, "shade.kinds", true},
+    Setting{"shade.front", "Front of the mouth", 0.0, 2.0, "%.2f", "How bright the front is: 1 as painted.", 1.0, Kind::number, false,
+            "shade.gradient", true},
+    Setting{"shade.back", "Back of the mouth", 0.0, 2.0, "%.2f", "How bright the back is: 0 fades to black down the throat.", 1.0, Kind::number,
+            false, "shade.gradient", true},
+    Setting{"shade.hollow_green", "Inside of the mouth", 0.0, 8.0, "%.1f", "How dark the skin gets going into the mouth; 0 is not at all.", 1.0,
+            Kind::number, false, "shade.hollows", true},
+    Setting{"shade.hollow_blue", "Nostrils", 0.0, 8.0, "%.1f", "How dark the inside of the nostrils is; 0 is not at all.", 1.0, Kind::number, false,
+            "shade.hollows", true},
+    Setting{"shade.hollow_alpha", "Gap of the lips", 0.0, 8.0, "%.1f", "How dark the line where the lips meet is; 0 is not at all.", 1.0,
+            Kind::number, false, "shade.hollows", true},
+};
+
 std::span<const Setting> settings_of(CharacterLook look) {
     if (look == CharacterLook::skin) return k_skin;
     if (look == CharacterLook::eye) return k_eye;
+    if (look == CharacterLook::colour_shade) return k_shade;
     return k_hair;
 }
 
@@ -177,6 +208,15 @@ const Json& defaults_of(CharacterLook look) {
         j["tip_color"] = {d.tip_color.x, d.tip_color.y, d.tip_color.z};
         return j;
     }();
+    static const Json shade = [] {
+        world::MaterialMaps maps;
+        maps.shade.gradient = "x"; // (written though at its defaults)
+        Json j = Json::object();
+        j["shade"] = maps_json(maps)["shade"];
+        j["shade"].erase("gradient");
+        return j;
+    }();
+    if (look == CharacterLook::colour_shade) return shade;
     return look == CharacterLook::skin ? skin : look == CharacterLook::eye ? eye : hair;
 }
 
@@ -257,7 +297,7 @@ namespace {
 
 // What the cards keep between frames: which part each look's card shows, the shapes' search, the growth asked.
 struct CharacterCardsState {
-    std::array<std::string, 3> part{}; // by CharacterLook: a part's name; "" for all of them
+    std::array<std::string, 4> part{}; // by CharacterLook: a part's name; "" for all of them
     std::array<char, 64> find{};
     bool only_changed = false;
     // A slow setting being dragged (Setting::slow): what it is, and the value to set when let go.
@@ -436,6 +476,8 @@ void draw_settings(CharacterCardsState& keep, const world::Entity& e, DetailsEdi
     for (const Setting& s : settings_of(look)) {
         if (!s.more && !skipped(s)) draw_setting(keep, e, edit, of, s);
     }
+    const std::span<const Setting> all = settings_of(look);
+    if (std::none_of(all.begin(), all.end(), [](const Setting& s) { return s.more; })) return;
     if (!ImGui::TreeNodeEx("More", ImGuiTreeNodeFlags_NoTreePushOnOpen)) return;
     for (const Setting& s : settings_of(look)) {
         if (s.more && !skipped(s)) draw_setting(keep, e, edit, of, s);
@@ -636,6 +678,19 @@ void draw_eyes_and_hair(EditorState& state, CharacterCardsState& keep, const wor
     }
 }
 
+void draw_mouth(EditorState& state, CharacterCardsState& keep, const world::Entity& e, DetailsEdit& edit) {
+    const std::vector<CharacterPart> all = character_parts(e, mesh_of(state, e), CharacterLook::colour_shade);
+    if (all.empty()) return;
+    ImGui::PushID("mouth");
+    const auto parts = choose_part("Part", all, keep.part[3]);
+    draw_settings(keep, e, edit, parts, CharacterLook::colour_shade);
+    static constexpr std::array<std::pair<const char*, const char*>, 3> maps{{{"shade.gradient", "Front to back"},
+                                                                              {"shade.kinds", "Teeth and gums"},
+                                                                              {"shade.hollows", "Hollows"}}};
+    draw_maps(look_now(parts.front(), CharacterLook::colour_shade), maps);
+    ImGui::PopID();
+}
+
 bool found(std::string_view name, std::string_view words) {
     const auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c + 32) : c; };
     return std::search(name.begin(), name.end(), words.begin(), words.end(),
@@ -788,6 +843,20 @@ void add_character_cards(EditorState& state) {
         draw_eyes_and_hair(state, *keep, as_shown, edit);
     };
     state.details_cards.add(std::move(eyes));
+
+    DetailsCardSpec mouth;
+    mouth.title = "Mouth and nostrils";
+    mouth.icon = icons::droplet;
+    mouth.about = "How bright the teeth, gums and tongue are, how dark the back of the mouth is, and the shade inside the nostrils and "
+                  "between the lips. Worked into each part's colour picture, so drawing it costs nothing more.";
+    mouth.settings = labels_of({k_shade}, {"Part", "Teeth", "Gums", "Tongue", "Pictures"});
+    mouth.order = 115;
+    mouth.shows = [&state](const world::Entity& e) { return !character_parts(e, mesh_of(state, e), CharacterLook::colour_shade).empty(); };
+    mouth.draw = [&state, keep](const world::Entity& e, DetailsEdit& edit) {
+        const world::Entity as_shown = e; // (a change replaces its parts under what is drawn from them)
+        draw_mouth(state, *keep, as_shown, edit);
+    };
+    state.details_cards.add(std::move(mouth));
 
     DetailsCardSpec shapes;
     shapes.title = "Face and body shapes";

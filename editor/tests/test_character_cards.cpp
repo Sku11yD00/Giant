@@ -321,11 +321,38 @@ GIANT_TEST("character cards: shown for what has them, once each") {
     const usize others = s.state.details_cards.cards().size(); // (the scene's own: grime)
     add_character_cards(s.state);
     add_character_cards(s.state); // (a second time adds nothing)
-    GIANT_CHECK(s.state.details_cards.cards().size() == others + 4);
+    GIANT_CHECK(s.state.details_cards.cards().size() == others + 5);
     const auto shown = [&s](const char* title) { return s.state.details_cards.find(title)->shows(*s.state.scene.find(s.arm)); };
     GIANT_CHECK(!shown("Skin") && !shown("Eyes and hair cards") && shown("Face and body shapes") && shown("Jiggle and growth"));
     GIANT_CHECK(s.run("set_entity", {{"id", s.arm}, {"skin", Json::object()}}).ok);
     GIANT_CHECK(shown("Skin"));
+    // The mouth's card: for a part whose colour picture has shading worked in. Its settings go
+    // through set_entity's maps, one field at a time, and back to the file's (here: the defaults).
+    GIANT_CHECK(!shown("Mouth and nostrils"));
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "giant_character_tests";
+    { std::ofstream(dir / "teeth.png", std::ios::binary) << "png"; }
+    Json maps = Json::object();
+    maps["base_color"] = (dir / "teeth.png").generic_string();
+    maps["shade"]["kinds"] = (dir / "teeth.png").generic_string();
+    maps["shade"]["second_brightness"] = 0.6;
+    GIANT_CHECK(s.run("set_entity", {{"id", s.arm}, {"maps", maps}}).ok);
+    GIANT_CHECK(shown("Mouth and nostrils"));
+    {
+        const world::Entity as_shown = *s.state.scene.find(s.arm);
+        const std::vector<CharacterPart> parts = character_parts(as_shown, s.meshes.find_normalized(as_shown.mesh), CharacterLook::colour_shade);
+        GIANT_CHECK(parts.size() == 1 && parts[0].own);
+        Json edit = look_edit(parts, CharacterLook::colour_shade, "shade.brightness", Json(0.5));
+        GIANT_CHECK(edit["maps"]["shade"]["brightness"] == 0.5 && edit.size() == 1);
+        edit["id"] = s.arm;
+        GIANT_CHECK(s.run("set_entity", edit).ok);
+        const world::ColourShade& now = s.state.scene.find(s.arm)->material.maps.shade;
+        GIANT_CHECK(now.brightness[0] == 0.5f && now.brightness[1] == 0.6f && !now.kinds.empty());
+        Json back = look_edit(parts, CharacterLook::colour_shade, "shade.second_brightness", std::nullopt);
+        GIANT_CHECK(back["maps"]["shade"]["second_brightness"] == 1.0);
+        back["id"] = s.arm;
+        GIANT_CHECK(s.run("set_entity", back).ok && s.state.scene.find(s.arm)->material.maps.shade.brightness[1] == 1.0f);
+        GIANT_CHECK(shown("Mouth and nostrils")); // (still: it names its image)
+    }
     s.state.growth = nullptr; // (and no soft parts: nothing on it)
     GIANT_CHECK(!shown("Jiggle and growth"));
 }

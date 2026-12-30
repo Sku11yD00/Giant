@@ -61,6 +61,43 @@ inline ai::Json maps_schema() {
     j["properties"]["through"] = path("Colour image of the sun's light through a thin surface (a leaf's, "
                                       "yellower than its face), multiplying through_color. Read only where "
                                       "through_color is given.");
+    // The colour's shading (world::ColourShade), built a level at a time for the same reason.
+    const auto number = [](double least, double most, const char* about) {
+        ai::Json n = ai::Json::object();
+        n["type"] = "number";
+        n["minimum"] = least;
+        n["maximum"] = most;
+        n["description"] = about;
+        return n;
+    };
+    ai::Json shade = ai::Json::object();
+    shade["type"] = "object";
+    shade["additionalProperties"] = false;
+    shade["description"] = "Shading worked into the base_color texture as it is cooked, so drawing it costs nothing more "
+                           "(a mouth's teeth, gums and tongue, a head's nostrils and mouth). Fields left out are kept; "
+                           "read only with a base_color map.";
+    shade["properties"]["gradient"] = path("Image running from the front (white) to the back (black), as a mouth's; \"\" for none.");
+    ai::Json channel = ai::Json::object();
+    channel["type"] = "integer";
+    channel["minimum"] = 0;
+    channel["maximum"] = 2;
+    channel["description"] = "Which channel of gradient is read: 0 red, 1 green, 2 blue. Default 0.";
+    shade["properties"]["gradient_channel"] = std::move(channel);
+    shade["properties"]["front"] = number(0, 4, "The colour times this at the front (all over without a gradient). Default 1.");
+    shade["properties"]["back"] = number(0, 4, "The colour times this at the gradient's black end. Default 1.");
+    shade["properties"]["kinds"] = path("Image whose green tells two kinds of surface apart (white the first, as teeth; black "
+                                        "the second, as gums); \"\" for none: the first all over.");
+    shade["properties"]["brightness"] = number(0, 4, "The first kind's brightness. Default 1.");
+    shade["properties"]["saturation"] = number(0, 4, "The first kind's saturation (1 as painted, 0 grey). Default 1.");
+    shade["properties"]["second_brightness"] = number(0, 4, "The second kind's brightness. Default 1.");
+    shade["properties"]["second_saturation"] = number(0, 4, "The second kind's saturation. Default 1.");
+    shade["properties"]["hollows"] = path("Image whose green, blue and alpha are white outside a hollow each and darker in it "
+                                          "(a head's mouth, nostrils and the gap of its lips); \"\" for none.");
+    shade["properties"]["hollow_green"] = number(0, 8, "How dark the hollow in green (a mouth) is drawn: the colour times that "
+                                                        "channel raised to this. Default 0: not darkened.");
+    shade["properties"]["hollow_blue"] = number(0, 8, "The same for the hollow in blue (nostrils). Default 0.");
+    shade["properties"]["hollow_alpha"] = number(0, 8, "The same for the hollow in alpha (the gap of the lips). Default 0.");
+    j["properties"]["shade"] = std::move(shade);
     return j;
 }
 
@@ -103,6 +140,34 @@ inline std::string apply_maps(const ai::Json& json, world::MaterialMaps& maps) {
         if (std::string bad = field(key, *out); !bad.empty()) return bad;
     }
     maps.normal_green_down = json.value("normal_green_down", maps.normal_green_down);
+    if (const auto shade = json.find("shade"); shade != json.end()) {
+        world::ColourShade& s = maps.shade;
+        // (The same checks, reading from the shade's own keys.)
+        const auto image = [&](const char* key, std::string& out) -> std::string {
+            if (!shade->contains(key)) return {};
+            world::MaterialMaps probe;
+            ai::Json as_base = ai::Json::object();
+            as_base["base_color"] = (*shade)[key];
+            if (std::string bad = apply_maps(as_base, probe); !bad.empty()) {
+                return "maps.shade." + std::string(key) + bad.substr(std::string("maps.base_color").size());
+            }
+            out = probe.base_color;
+            return {};
+        };
+        if (std::string bad = image("gradient", s.gradient); !bad.empty()) return bad;
+        if (std::string bad = image("kinds", s.kinds); !bad.empty()) return bad;
+        if (std::string bad = image("hollows", s.hollows); !bad.empty()) return bad;
+        s.gradient_channel = shade->value("gradient_channel", s.gradient_channel);
+        s.front = shade->value("front", s.front);
+        s.back = shade->value("back", s.back);
+        s.brightness[0] = shade->value("brightness", s.brightness[0]);
+        s.saturation[0] = shade->value("saturation", s.saturation[0]);
+        s.brightness[1] = shade->value("second_brightness", s.brightness[1]);
+        s.saturation[1] = shade->value("second_saturation", s.saturation[1]);
+        s.hollow_power[0] = shade->value("hollow_green", s.hollow_power[0]);
+        s.hollow_power[1] = shade->value("hollow_blue", s.hollow_power[1]);
+        s.hollow_power[2] = shade->value("hollow_alpha", s.hollow_power[2]);
+    }
     return {};
 }
 
@@ -804,6 +869,23 @@ inline ai::Json maps_json(const world::MaterialMaps& maps) {
     if (!maps.emissive.empty()) j["emissive"] = maps.emissive;
     if (!maps.through.empty()) j["through"] = maps.through;
     if (maps.normal_green_down) j["normal_green_down"] = true;
+    if (const world::ColourShade& s = maps.shade; s.kept()) {
+        ai::Json shade = ai::Json::object();
+        if (!s.gradient.empty()) shade["gradient"] = s.gradient;
+        shade["gradient_channel"] = s.gradient_channel;
+        shade["front"] = s.front;
+        shade["back"] = s.back;
+        if (!s.kinds.empty()) shade["kinds"] = s.kinds;
+        shade["brightness"] = s.brightness[0];
+        shade["saturation"] = s.saturation[0];
+        shade["second_brightness"] = s.brightness[1];
+        shade["second_saturation"] = s.saturation[1];
+        if (!s.hollows.empty()) shade["hollows"] = s.hollows;
+        shade["hollow_green"] = s.hollow_power[0];
+        shade["hollow_blue"] = s.hollow_power[1];
+        shade["hollow_alpha"] = s.hollow_power[2];
+        j["shade"] = std::move(shade);
+    }
     return j;
 }
 
