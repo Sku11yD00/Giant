@@ -154,6 +154,13 @@ public:
     // the third.
     using MaterialRefs = std::array<Ref, 6>;
     MaterialRefs request(const world::MaterialMaps& maps, const world::SkinLook* skin = nullptr, bool through = false);
+    // The keys request(maps) asks its colour and normal textures by (the opacity image, the
+    // shade as drawn, the second normal map): for whoever asks for one of them alone.
+    static Key colour_key(const world::MaterialMaps& maps);
+    static Key normal_key(const world::MaterialMaps& maps);
+    // The same for another image on those uvs that takes the maps' shade (a face's wrinkle
+    // colour maps lie over its colour map).
+    static Key colour_key(const std::string& path, const world::ColourShade& shade);
     // A ground layer's: base colour, normal, and one texture of roughness (a packed
     // roughness_metal image's, or a grey `roughness` image) with `occlusion` beside it where
     // the metal would be, so the ground's shader reads both with one sample. The fourth is

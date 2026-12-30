@@ -898,7 +898,7 @@ CcPart apply_cc_material(const CcMaterial& cc, std::string_view name, const std:
             shade.gradient_channel = 2;
             shade.front = unit(cc.number("Front AO", 1.0), 0.0, 1.5);
             shade.back = shade.gradient.empty() ? shade.front : unit(cc.number("Back AO", 0.0), 0.0, 1.5);
-            if (!shade.empty()) maps.shade = shade;
+            if (shade.kept()) maps.shade = shade;
         }
         if (maps.roughness.empty() && maps.roughness_metal.empty()) material.roughness = unit(cc.number("Front Roughness", 0.3), 0.05, 1.0);
         break;

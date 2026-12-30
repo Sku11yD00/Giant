@@ -161,28 +161,28 @@ constexpr std::array k_hair{
 
 // (Each value makes the colour texture again: set once the drag ends.)
 constexpr std::array k_shade{
-    Setting{"shade.brightness", "Brightness", 0.0, 2.0, "%.2f", "How bright the teeth (or the tongue) are drawn, of their picture.", 1.0,
+    Setting{"shade.brightness", "Brightness", 0.0, 2.0, "%.2f", "How bright this part is drawn: 1 is as painted, lower is darker.", 1.0,
             Kind::number, false, nullptr, true},
-    Setting{"shade.saturation", "Colour strength", 0.0, 2.0, "%.2f", "How strong their colour is: 0 is grey, 1 as painted.", 1.0, Kind::number,
+    Setting{"shade.saturation", "Colour strength", 0.0, 2.0, "%.2f", "How strong its colour is: 0 is grey, 1 is as painted.", 1.0, Kind::number,
             false, nullptr, true},
-    Setting{"shade.second_brightness", "Gum brightness", 0.0, 2.0, "%.2f", "How bright the gums are drawn, of their picture.", 1.0, Kind::number,
+    Setting{"shade.second_brightness", "Gum brightness", 0.0, 2.0, "%.2f", "How bright the gums are drawn: 1 is as painted, lower is darker.", 1.0, Kind::number,
             false, "shade.kinds", true},
-    Setting{"shade.second_saturation", "Gum colour strength", 0.0, 2.0, "%.2f", "How strong the gums' colour is: 0 is grey, 1 as painted.", 1.0,
+    Setting{"shade.second_saturation", "Gum colour strength", 0.0, 2.0, "%.2f", "How strong the gums' colour is: 0 is grey, 1 is as painted.", 1.0,
             Kind::number, false, "shade.kinds", true},
     Setting{"shade.front", "Front of the mouth", 0.0, 2.0, "%.2f", "How bright the front is: 1 as painted.", 1.0, Kind::number, false,
             "shade.gradient", true},
     Setting{"shade.back", "Back of the mouth", 0.0, 2.0, "%.2f", "How bright the back is: 0 fades to black down the throat.", 1.0, Kind::number,
             false, "shade.gradient", true},
-    Setting{"shade.hollow_green", "Inside of the mouth", 0.0, 8.0, "%.1f", "How dark the skin gets going into the mouth; 0 is not at all.", 1.0,
+    Setting{"shade.hollow_green", "Inside of the mouth", 0.0, 8.0, "%.1f", "How dark the skin gets going into the mouth: 0 is not at all, higher is darker.", 1.0,
             Kind::number, false, "shade.hollows", true},
-    Setting{"shade.hollow_blue", "Nostrils", 0.0, 8.0, "%.1f", "How dark the inside of the nostrils is; 0 is not at all.", 1.0, Kind::number, false,
+    Setting{"shade.hollow_blue", "Nostrils", 0.0, 8.0, "%.1f", "How dark the inside of the nostrils is: 0 is not at all, higher is darker.", 1.0, Kind::number, false,
             "shade.hollows", true},
-    Setting{"shade.hollow_alpha", "Gap of the lips", 0.0, 8.0, "%.1f", "How dark the line where the lips meet is; 0 is not at all.", 1.0,
+    Setting{"shade.hollow_alpha", "Gap of the lips", 0.0, 8.0, "%.1f", "How dark the line where the lips meet is: 0 is not at all, higher is darker.", 1.0,
             Kind::number, false, "shade.hollows", true},
     Setting{"shade.overlay_strength", "Second colour layer", 0.0, 1.0, "%.2f",
             "How much of the second colour picture is laid over the first: its darks darken, its lights lighten.", 1.0, Kind::number, false,
             "shade.overlay", true},
-    Setting{"normal_second_strength", "Second bump layer", 0.0, 2.0, "%.2f", "How deep the second normal map's bumps are, added to the first's.",
+    Setting{"normal_second_strength", "Second bump layer", 0.0, 2.0, "%.2f", "How deep the second layer of fine bumps is, on top of the first.",
             1.0, Kind::number, false, "normal_second", true},
 };
 
@@ -238,7 +238,12 @@ std::vector<CharacterPart> character_parts(const world::Entity& e, const MeshLib
     const auto file_look = [look](const std::optional<world::Material>& m) {
         return m && has_look(*m, look) ? &*m : nullptr;
     };
-    if (has_look(e.material, look)) {
+    // (A shade's part stays listed while its file has one, though its own was set to nothing:
+    // else the card, and the way back, would go with the last setting put to 1.)
+    const auto listed = [look](const world::Material& now, const std::optional<world::Material>& file) {
+        return has_look(now, look) || (look == CharacterLook::colour_shade && !now.maps.base_color.empty() && file && has_look(*file, look));
+    };
+    if (listed(e.material, mesh != nullptr ? mesh->material : std::optional<world::Material>())) {
         CharacterPart p;
         p.own = true;
         p.now = &e.material;
@@ -252,7 +257,7 @@ std::vector<CharacterPart> character_parts(const world::Entity& e, const MeshLib
         const MeshLibrary::Part& part = mesh->parts[i];
         const auto own = std::find_if(e.parts.begin(), e.parts.end(), [&](const world::PartLook& l) { return l.name == part.name; });
         const world::Material* now = own != e.parts.end() ? &own->material : !part.hidden && part.material ? &*part.material : nullptr;
-        if (now == nullptr || !has_look(*now, look)) continue;
+        if (now == nullptr || !listed(*now, part.material)) continue;
         out.push_back({part.name, false, now, file_look(part.material)});
     }
     return out;
@@ -342,16 +347,19 @@ AutoEdit<float> slow_float(CharacterCardsState& keep, const std::string& key, co
 }
 
 // The part chosen in a combo ("All N" first when there are several): the parts a control changes.
-std::span<const CharacterPart> choose_part(const char* what, const std::vector<CharacterPart>& parts, std::string& chosen) {
+// (`together` false: parts of different kinds, as a head and its teeth, that no one setting fits:
+// one at a time, the first until another is chosen.)
+std::span<const CharacterPart> choose_part(const char* what, const std::vector<CharacterPart>& parts, std::string& chosen, bool together = true) {
     if (parts.size() < 2) return parts;
     usize at = parts.size();
     for (usize i = 0; i < parts.size(); ++i) {
         if (parts[i].name == chosen) at = i;
     }
+    if (!together && at == parts.size()) at = 0;
     char all[48];
     std::snprintf(all, sizeof all, "All %zu", parts.size());
     if (ImGui::BeginCombo(what, at < parts.size() ? parts[at].name.c_str() : all)) {
-        if (ImGui::Selectable(all, at == parts.size())) {
+        if (together && ImGui::Selectable(all, at == parts.size())) {
             chosen.clear();
             at = parts.size();
         }
@@ -365,8 +373,9 @@ std::span<const CharacterPart> choose_part(const char* what, const std::vector<C
         }
         ImGui::EndCombo();
     }
-    item_help("Which part the settings below change. All of them: each setting shows the first one's value, and a "
-              "change goes to every one, in one undo step.");
+    item_help(together ? "Which part the settings below change. All of them: each setting shows the first one's value, and a "
+                         "change goes to every one, in one undo step."
+                       : "Which part the settings below change.");
     return at < parts.size() ? std::span<const CharacterPart>(parts).subspan(at, 1) : std::span<const CharacterPart>(parts);
 }
 
@@ -693,11 +702,11 @@ void draw_mouth(EditorState& state, CharacterCardsState& keep, const world::Enti
     const std::vector<CharacterPart> all = character_parts(e, mesh_of(state, e), CharacterLook::colour_shade);
     if (all.empty()) return;
     ImGui::PushID("mouth");
-    const auto parts = choose_part("Part", all, keep.part[3]);
+    const auto parts = choose_part("Part", all, keep.part[3], false);
     draw_settings(keep, e, edit, parts, CharacterLook::colour_shade);
-    static constexpr std::array<std::pair<const char*, const char*>, 5> maps{{{"shade.gradient", "Front to back"},
+    static constexpr std::array<std::pair<const char*, const char*>, 5> maps{{{"shade.gradient", "Front to back of the mouth"},
                                                                               {"shade.kinds", "Teeth and gums"},
-                                                                              {"shade.hollows", "Hollows"},
+                                                                              {"shade.hollows", "Mouth, nostrils and lips"},
                                                                               {"shade.overlay", "Second colour layer"},
                                                                               {"normal_second", "Second bump layer"}}};
     draw_maps(look_now(parts.front(), CharacterLook::colour_shade), maps);
@@ -858,11 +867,11 @@ void add_character_cards(EditorState& state) {
     state.details_cards.add(std::move(eyes));
 
     DetailsCardSpec mouth;
-    mouth.title = "Mouth and face layers";
+    mouth.title = "Mouth and face shading";
     mouth.icon = icons::droplet;
     mouth.about = "How bright the teeth, gums and tongue are, how dark the back of the mouth is, the shade inside the nostrils and "
-                  "between the lips, and a face's second colour and bump layers. Worked into each part's own pictures, so drawing "
-                  "it costs nothing more.";
+                  "between the lips, and a face's second colour and bump layers. These are painted into the part's pictures: a "
+                  "change shows a moment after the slider is let go, and costs nothing while the game runs.";
     mouth.settings = labels_of({k_shade}, {"Part", "Teeth", "Gums", "Tongue", "Pictures"});
     mouth.order = 115;
     mouth.shows = [&state](const world::Entity& e) { return !character_parts(e, mesh_of(state, e), CharacterLook::colour_shade).empty(); };

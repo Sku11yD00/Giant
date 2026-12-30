@@ -122,10 +122,18 @@ void set_textures(render::Material& r, const TextureLibrary::MaterialRefs& refs,
 constexpr u32 k_no_face = ~0u;
 
 // The slot of an entity's face (k_no_face when they are all taken), its maps asked for.
-u32 face_slot(SceneFrame& out, world::EntityId entity, const std::shared_ptr<const FaceWrinkles>& wrinkles, const world::SkinLook& skin) {
+u32 face_slot(SceneFrame& out, world::EntityId entity, const std::shared_ptr<const FaceWrinkles>& wrinkles, const world::SkinLook& skin,
+              const world::MaterialMaps& maps) {
     u32 free_slot = k_no_face;
+    const world::ColourShade shade = maps.base_color.empty() ? world::ColourShade{} : maps.shade.drawn();
+    const TextureLibrary::Key over = TextureLibrary::normal_key(maps); // (its second normal map, if one is drawn)
+    const float over_strength = over.second.empty() ? 0.0f : over.strength;
     for (usize i = 0; i < out.faces.size(); ++i) {
-        if (out.faces[i].entity == entity && out.faces[i].wrinkles == wrinkles && out.faces[i].areas == skin.shine.areas) return static_cast<u32>(i);
+        const SceneFrame::Face& f = out.faces[i];
+        if (f.entity == entity && f.wrinkles == wrinkles && f.areas == skin.shine.areas && f.shade == shade && f.normal_second == over.second &&
+            f.normal_second_strength == over_strength) {
+            return static_cast<u32>(i);
+        }
         // (The entity's mesh or its skin's areas changed: its slot goes on to the new one's, as nothing drawn
         // names the old any more.)
         if (out.faces[i].entity == entity) {
@@ -144,18 +152,25 @@ u32 face_slot(SceneFrame& out, world::EntityId entity, const std::shared_ptr<con
     face.entity = entity;
     face.wrinkles = wrinkles;
     face.areas = skin.shine.areas;
+    face.shade = shade;
+    face.normal_second = over.second;
+    face.normal_second_strength = over_strength;
     face.maps.fill(TextureLibrary::k_no_ref);
     if (out.textures != nullptr) {
         for (u32 set = 0; set < render::k_wrinkle_sets; ++set) {
-            face.maps[set] = out.textures->request(
-                TextureLibrary::Key(wrinkles->normal[set], TextureLibrary::Slot::normal, wrinkles->normal_green_down));
+            TextureLibrary::Key normal(wrinkles->normal[set], TextureLibrary::Slot::normal, wrinkles->normal_green_down);
+            // (The skin's second normal map under the creases too, where both are of one green.)
+            if (!normal.path.empty() && !over.second.empty() && wrinkles->normal_green_down == over.green_down) {
+                normal.second = over.second;
+                normal.strength = over.strength;
+            }
+            face.maps[set] = out.textures->request(normal);
             TextureLibrary::Key rough(wrinkles->roughness[set], TextureLibrary::Slot::roughness_metal);
             rough.grey = 1;
             rough.shine.areas = skin.shine.areas; // (as glossy by area as the skin it lies over)
             rough.normal = wrinkles->normal[set]; // (rougher far off by its own creases, as a material's is by its normal map)
             face.maps[3 + set] = out.textures->request(rough);
-            face.maps[6 + set] = out.textures->request(
-                TextureLibrary::Key(wrinkles->base_color[set], TextureLibrary::Slot::base_color));
+            face.maps[6 + set] = out.textures->request(TextureLibrary::colour_key(wrinkles->base_color[set], shade));
         }
     }
     return free_slot;
@@ -799,7 +814,7 @@ void emit(world::Shape shape, const std::string& mesh_path, const world::Transfo
             // (Its slot taken only for a look that will name it: skin, on a mesh with uvs.)
             const auto face_of = [&](const world::Material& used) {
                 return wrinkles != nullptr && part.name == wrinkles->part && file->has_uvs && used.skin.has_value()
-                           ? face_slot(out, entity, file->skinned->wrinkles, *used.skin)
+                           ? face_slot(out, entity, file->skinned->wrinkles, *used.skin, used.maps)
                            : k_no_face;
             };
             // An animated character's skin can glow (a growth pulse): its skin looks are its own.

@@ -63,6 +63,21 @@ struct ColourShade {
     }
     // Worth keeping: it changes the colour, or names the images it would with other numbers.
     bool kept() const { return !empty() || !gradient.empty() || !kinds.empty() || !hollows.empty() || !overlay.empty(); }
+    // As it is worked in: nothing at all when empty(), and what says nothing (a back with no
+    // gradient, a second kind with no image of them, an overlay of no strength) at its default, so
+    // that two shades drawn alike are equal.
+    ColourShade drawn() const {
+        if (empty()) return {};
+        ColourShade s = *this;
+        if (s.gradient.empty() || s.front == s.back) s.gradient.clear(), s.gradient_channel = 0, s.back = 1.0f;
+        if (s.kinds.empty()) s.brightness[1] = s.saturation[1] = 1.0f;
+        if (s.hollows.empty() || (s.hollow_power[0] == 0.0f && s.hollow_power[1] == 0.0f && s.hollow_power[2] == 0.0f)) {
+            s.hollows.clear();
+            s.hollow_power[0] = s.hollow_power[1] = s.hollow_power[2] = 0.0f;
+        }
+        if (s.overlay.empty() || s.overlay_strength == 0.0f) s.overlay.clear(), s.overlay_strength = 0.0f;
+        return s;
+    }
     bool operator==(const ColourShade&) const = default;
 };
 

@@ -377,20 +377,20 @@ struct Under {
             if (image == nullptr) return;
             x0.resize(width), x1.resize(width), tx.resize(width);
             for (u32 x = 0; x < width; ++x) {
-                const float at = std::clamp((static_cast<float>(x) + 0.5f) / static_cast<float>(width) * static_cast<float>(image->width) - 0.5f,
+                const float where = std::clamp((static_cast<float>(x) + 0.5f) / static_cast<float>(width) * static_cast<float>(image->width) - 0.5f,
                                             0.0f, static_cast<float>(image->width - 1));
-                x0[x] = static_cast<u32>(at);
+                x0[x] = static_cast<u32>(where);
                 x1[x] = std::min(x0[x] + 1, image->width - 1);
-                tx[x] = at - static_cast<float>(x0[x]);
+                tx[x] = where - static_cast<float>(x0[x]);
             }
         }
         void row(u32 y, u32 height) {
             if (image == nullptr) return;
-            const float at = std::clamp((static_cast<float>(y) + 0.5f) / static_cast<float>(height) * static_cast<float>(image->height) - 0.5f,
+            const float where = std::clamp((static_cast<float>(y) + 0.5f) / static_cast<float>(height) * static_cast<float>(image->height) - 0.5f,
                                         0.0f, static_cast<float>(image->height - 1));
-            y0 = static_cast<u32>(at);
+            y0 = static_cast<u32>(where);
             y1 = std::min(y0 + 1, image->height - 1);
-            ty = at - static_cast<float>(y0);
+            ty = where - static_cast<float>(y0);
         }
         float at(u32 x, u32 channel) const {
             const u8* const top = image->rgba.data() + static_cast<usize>(y0) * image->width * 4 + channel;
@@ -487,8 +487,9 @@ void TextureLibrary::pack_shade(texture::Image& image, const world::ColourShade&
         for (u32 x = 0; x < image.width; ++x, texel += 4) {
             // The first kind where there is no image of them, else by its green.
             const float first = kind.image != nullptr ? kind.at(x, 1) : 1.0f;
+            // (Each kind's finished colour, then between them: brightness, and saturation times it.)
             const float brightness = bright[1] + (bright[0] - bright[1]) * first;
-            const float saturation = vivid[1] + (vivid[0] - vivid[1]) * first;
+            const float vividness = vivid[1] * bright[1] + (vivid[0] * bright[0] - vivid[1] * bright[1]) * first;
             float light = front.image != nullptr ? to_back + (to_front - to_back) * front.at(x, channel) : to_front;
             if (deep) {
                 for (u32 h = 0; h < 3; ++h) {
@@ -511,7 +512,7 @@ void TextureLibrary::pack_shade(texture::Image& image, const world::ColourShade&
             float rgb[3] = {linear[texel[0]], linear[texel[1]], linear[texel[2]]};
             // (Saturation about the colour's luminance, as Character Creator's shaders have it.)
             const float grey = 0.2126729f * rgb[0] + 0.7151522f * rgb[1] + 0.0721750f * rgb[2];
-            for (float& c : rgb) c = std::max(grey + (c - grey) * saturation, 0.0f) * brightness * light;
+            for (float& c : rgb) c = std::max(grey * brightness + (c - grey) * vividness, 0.0f) * light;
             texel[0] = encoded(rgb[0]), texel[1] = encoded(rgb[1]), texel[2] = encoded(rgb[2]);
         }
     }
@@ -681,14 +682,16 @@ usize TextureLibrary::KeyHash::operator()(const Key& k) const {
         h = (h ^ s.gradient_channel) * k_fnv_prime;
         for (const float v : {s.front, s.back, s.brightness[0], s.brightness[1], s.saturation[0], s.saturation[1], s.hollow_power[0],
                               s.hollow_power[1], s.hollow_power[2], s.overlay_strength}) {
+            const float value = v + 0.0f; // (-0 is 0: equal keys, one hash)
             u32 bits = 0;
-            std::memcpy(&bits, &v, 4);
+            std::memcpy(&bits, &value, 4);
             h = (h ^ bits) * k_fnv_prime;
         }
     }
     if (k.slot == Slot::normal && !k.second.empty()) {
         u32 bits = 0;
-        std::memcpy(&bits, &k.strength, 4);
+        const float value = k.strength + 0.0f;
+        std::memcpy(&bits, &value, 4);
         h = (h ^ bits) * k_fnv_prime;
     }
     h = (h ^ static_cast<u64>(k.slot)) * k_fnv_prime;
@@ -883,6 +886,32 @@ std::array<TextureLibrary::Ref, 3> TextureLibrary::request(const world::HairCard
     return {request(flow), request(root), request(id)};
 }
 
+TextureLibrary::Key TextureLibrary::colour_key(const std::string& path, const world::ColourShade& shade) {
+    Key color;
+    color.path = path;
+    color.slot = Slot::base_color;
+    if (!path.empty()) color.shade = shade.drawn(); // (what says nothing left out: one texture for shades drawn alike)
+    return color;
+}
+
+TextureLibrary::Key TextureLibrary::colour_key(const world::MaterialMaps& maps) {
+    Key color = colour_key(maps.base_color, maps.shade);
+    if (!maps.base_color.empty() && maps.opacity != maps.base_color) color.second = maps.opacity; // (the same file: its own alpha)
+    return color;
+}
+
+TextureLibrary::Key TextureLibrary::normal_key(const world::MaterialMaps& maps) {
+    Key normal;
+    normal.path = maps.normal;
+    normal.slot = Slot::normal;
+    normal.green_down = maps.normal_green_down && !maps.normal.empty();
+    if (!maps.normal.empty() && !maps.normal_second.empty() && maps.normal_second_strength > 0.0f) {
+        normal.second = maps.normal_second;
+        normal.strength = maps.normal_second_strength;
+    }
+    return normal;
+}
+
 TextureLibrary::MaterialRefs TextureLibrary::request(const world::MaterialMaps& maps, const world::SkinLook* skin, bool through) {
     const bool green_down = maps.normal_green_down && !maps.normal.empty();
     const auto key = [](const std::string& path, Slot slot, bool down) {
@@ -903,16 +932,8 @@ TextureLibrary::MaterialRefs TextureLibrary::request(const world::MaterialMaps& 
         surface.grey = 2;
     }
     if (skin != nullptr && !surface.path.empty()) surface.shine = skin->shine;
-    Key color = key(maps.base_color, Slot::base_color, false);
-    if (!maps.base_color.empty() && maps.opacity != maps.base_color) color.second = maps.opacity; // (the same file: its own alpha)
-    color.shade = maps.shade;
-    Key normal = key(maps.normal, Slot::normal, green_down);
-    if (!maps.normal.empty() && maps.normal_second_strength > 0.0f) {
-        normal.second = maps.normal_second;
-        normal.strength = maps.normal_second_strength;
-    }
-    return {request(color),
-            request(normal),
+    return {request(colour_key(maps)),
+            request(normal_key(maps)),
             request(surface),
             request(key(maps.occlusion, Slot::occlusion, false)),
             request(key(maps.emissive, Slot::base_color, false)),
@@ -1080,7 +1101,7 @@ void TextureLibrary::cook_into(const Key& key, u32 max_side, u32 preview_side, D
                         if (path.empty()) return nullptr;
                         std::string why;
                         if (load_image(path, to, why)) return &to;
-                        done->warning += (done->warning.empty() ? "" : "; ") + ("the colour's shading map " + path + " left out: " + why);
+                        done->warning += (done->warning.empty() ? "" : "; ") + ("shading picture " + path + " could not be read, so its part of the shading is missing: " + why);
                         return nullptr;
                     };
                     texture::Image gradient, kinds, hollows;
@@ -1097,7 +1118,7 @@ void TextureLibrary::cook_into(const Key& key, u32 max_side, u32 preview_side, D
                     if (load_image(key.second, second, why)) {
                         add_normals(image, second, key.strength);
                     } else {
-                        done->warning = "second normal map " + key.second + " left out: " + why;
+                        done->warning = "second bump picture " + key.second + " could not be read, so it is left out: " + why;
                     }
                 }
                 if (key.slot == Slot::flow && !key.second.empty()) {

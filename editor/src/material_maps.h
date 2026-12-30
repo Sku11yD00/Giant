@@ -898,10 +898,8 @@ inline ai::Json maps_json(const world::MaterialMaps& maps) {
         shade["overlay_strength"] = s.overlay_strength;
         j["shade"] = std::move(shade);
     }
-    if (!maps.normal_second.empty()) {
-        j["normal_second"] = maps.normal_second;
-        j["normal_second_strength"] = maps.normal_second_strength;
-    }
+    if (!maps.normal_second.empty()) j["normal_second"] = maps.normal_second;
+    if (!maps.normal_second.empty() || maps.normal_second_strength != 1.0f) j["normal_second_strength"] = maps.normal_second_strength;
     return j;
 }
 

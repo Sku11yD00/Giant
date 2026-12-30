@@ -1102,34 +1102,25 @@ void write_maps(Json& material, const MaterialMaps& maps) {
     if (!maps.through.empty()) out["through"] = maps.through;
     if (maps.normal_green_down) out["normal_green_down"] = true;
     if (const ColourShade& s = maps.shade; s.kept()) {
+        // (Every number, whether or not its image is named: read back, it is the same shade.)
         Json shade = Json::object();
-        if (!s.gradient.empty()) {
-            shade["gradient"] = s.gradient;
-            shade["gradient_channel"] = s.gradient_channel;
-            shade["back"] = s.back;
-        }
+        if (!s.gradient.empty()) shade["gradient"] = s.gradient;
+        shade["gradient_channel"] = s.gradient_channel;
         shade["front"] = s.front;
+        shade["back"] = s.back;
+        if (!s.kinds.empty()) shade["kinds"] = s.kinds;
         shade["brightness"] = s.brightness[0];
         shade["saturation"] = s.saturation[0];
-        if (!s.kinds.empty()) {
-            shade["kinds"] = s.kinds;
-            shade["second_brightness"] = s.brightness[1];
-            shade["second_saturation"] = s.saturation[1];
-        }
-        if (!s.hollows.empty()) {
-            shade["hollows"] = s.hollows;
-            shade["hollow_power"] = Json::array({s.hollow_power[0], s.hollow_power[1], s.hollow_power[2]});
-        }
-        if (!s.overlay.empty()) {
-            shade["overlay"] = s.overlay;
-            shade["overlay_strength"] = s.overlay_strength;
-        }
+        shade["second_brightness"] = s.brightness[1];
+        shade["second_saturation"] = s.saturation[1];
+        if (!s.hollows.empty()) shade["hollows"] = s.hollows;
+        shade["hollow_power"] = Json::array({s.hollow_power[0], s.hollow_power[1], s.hollow_power[2]});
+        if (!s.overlay.empty()) shade["overlay"] = s.overlay;
+        shade["overlay_strength"] = s.overlay_strength;
         out["shade"] = std::move(shade);
     }
-    if (!maps.normal_second.empty()) {
-        out["normal_second"] = maps.normal_second;
-        out["normal_second_strength"] = maps.normal_second_strength;
-    }
+    if (!maps.normal_second.empty()) out["normal_second"] = maps.normal_second;
+    if (!maps.normal_second.empty() || maps.normal_second_strength != 1.0f) out["normal_second_strength"] = maps.normal_second_strength;
     material["maps"] = std::move(out);
 }
 

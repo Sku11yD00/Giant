@@ -2814,6 +2814,26 @@ GIANT_TEST("textures: a colour's shade is worked into its texture: kinds apart, 
         GIANT_CHECK(textures.entry(lost)->status == TextureLibrary::Status::ready &&
                     textures.entry(lost)->warning.find("gone_normal.png") != std::string::npos);
     }
+    // Shades drawn alike are one texture: a back with no gradient, a second kind with no image,
+    // an overlay of no strength and a second normal map's strength with no map say nothing.
+    {
+        world::MaterialMaps idle = maps;
+        idle.shade.overlay = shaded.shade.kinds;
+        idle.shade.back = 0.3f;
+        idle.shade.brightness[1] = 0.2f;
+        idle.shade.hollow_power[1] = 3.0f;
+        idle.normal_second_strength = 0.5f;
+        GIANT_CHECK(idle.shade.kept() && textures.request(idle)[0] == bare && textures.request(idle)[1] == textures.request(maps)[1]);
+        world::MaterialMaps level = shaded;
+        level.shade.back = level.shade.front; // (a gradient between two alike: none)
+        world::MaterialMaps no_gradient = level;
+        no_gradient.shade.gradient.clear();
+        no_gradient.shade.gradient_channel = 0;
+        GIANT_CHECK(textures.request(level)[0] == textures.request(no_gradient)[0] && textures.request(level)[0] != teeth);
+        world::MaterialMaps minus = shaded;
+        minus.shade.hollow_power[0] = -0.0f; // (-0 is 0: the same texture, found again)
+        GIANT_CHECK(textures.request(minus)[0] == teeth);
+    }
     // A missing image leaves its part out and says so.
     other.shade.kinds = (dir / "gone.png").generic_string();
     const TextureLibrary::Ref lacking = textures.request(other)[0];
@@ -2849,6 +2869,24 @@ GIANT_TEST("textures: a colour's shade is worked into its texture: kinds apart, 
     const world::Entity* back = loaded.find(id);
     GIANT_CHECK(back != nullptr && back->material.maps.shade == e.material.maps.shade &&
                 back->material.maps.normal_second == e.material.maps.normal_second && back->material.maps.normal_second_strength == 0.5f);
+    // (With no image named, as an import whose images were missing leaves it: every number still.)
+    {
+        world::Scene bare_scene;
+        world::Entity plain_teeth;
+        plain_teeth.material.maps.base_color = maps.base_color;
+        plain_teeth.material.maps.shade.brightness[0] = 0.66f;
+        plain_teeth.material.maps.shade.brightness[1] = 0.66f;
+        plain_teeth.material.maps.shade.front = plain_teeth.material.maps.shade.back = 1.5f;
+        plain_teeth.material.maps.shade.gradient_channel = 1;
+        plain_teeth.material.maps.shade.hollow_power[0] = 2.0f;
+        plain_teeth.material.maps.normal_second_strength = 0.5f;
+        const world::EntityId plain_id = bare_scene.add(plain_teeth);
+        world::Scene read_back;
+        GIANT_CHECK(!world::load_scene(world::save_scene(bare_scene), read_back));
+        GIANT_CHECK(read_back.find(plain_id) != nullptr && read_back.find(plain_id)->material.maps == plain_teeth.material.maps);
+        world::MaterialMaps through_json;
+        GIANT_CHECK(apply_maps(maps_json(plain_teeth.material.maps), through_json).empty() && through_json == plain_teeth.material.maps);
+    }
     // (And as set_entity reads the whole of it back.)
     world::MaterialMaps again;
     GIANT_CHECK(apply_maps(maps_json(e.material.maps), again).empty() && again.shade == e.material.maps.shade &&

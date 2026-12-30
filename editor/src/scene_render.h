@@ -95,6 +95,11 @@ struct SceneFrame {
         world::EntityId entity = 0; // 0: a free slot
         std::shared_ptr<const FaceWrinkles> wrinkles;
         std::vector<world::SkinShineArea> areas; // its skin's, cooked into the roughness maps
+        // Its skin's colour shade and second normal map, cooked into the sets' colour and normal
+        // maps too (they lie over the skin's own: a mouth's shading stays under a crease).
+        world::ColourShade shade;
+        std::string normal_second;
+        float normal_second_strength = 0.0f;
         std::array<u32, 9> maps{}; // TextureLibrary refs: the sets' normal, roughness and colour maps
         std::vector<float> shown;  // each rule's value in the grid
         std::vector<u32> grid;
