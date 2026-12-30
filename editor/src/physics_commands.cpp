@@ -483,11 +483,12 @@ void register_physics_commands(ai::CommandRegistry& registry, EditorState& state
               {"properties", {{"on", {{"type", "boolean"}}},
                               {"clock", {{"type", "boolean"}, {"description", "With on true: the clock moves on while simulating. Default false."}}}}}},
          false,
-         [&state](const Json& args, CommandContext&) {
+         [&state](const Json& args, CommandContext& context) {
              if (state.physics == nullptr) return no_physics();
              const bool on = args["on"].get<bool>();
              const bool clock = args.value("clock", false);
              if (clock && !on) return CommandResult::failure("clock: only with on true (the clock moves on while simulating)");
+             if (on && !state.physics->simulating()) (void)shatter_glass_by_default(state, &context);
              state.simulate_clock = clock; // (stopped, or started without it: the time of day stands still again)
              // Off while playing: play stops too (it needs the simulation).
              if (!on && state.play != nullptr && state.play->playing()) state.play->stop(state.camera);
@@ -1032,7 +1033,13 @@ void register_physics_commands(ai::CommandRegistry& registry, EditorState& state
          "(\"brick/torn\", \"brick/gave\", \"brick/landed\"), each a sound's name (load_sound); \"\" puts the made one "
          "back. One building's own amount: set_kit_breakable's `break_effects`. The looks are particle looks "
          "(break_dust, brick_dust, plaster_dust, debris_chips, brick_chips, plaster_chips, splinters, glass_shards): "
-         "set_particle_look of that name changes them. With no arguments: as it is. The four amounts are the world's (saved with "
+         "set_particle_look of that name changes them. `glass_shatters` (default true): plain boxes of glass, mirrors too, "
+         "and a breakable kit's own boxes of glass shatter into shards when struck with nothing asked for first: as "
+         "simulating or play starts, each such box that stands still and collides becomes a placement of a kit of its "
+         "shards (as make_breakable makes it; one undo step) and each such kit piece gets its shards; false: they stay "
+         "as they are till made breakable. Left: what moves, is hidden, a prefab's part, under 10 cm or over 60 m, a slab "
+         "over 20 m each way. One that is to stay whole: set_kit_breakable false on its kit once it is cut. "
+         "With no arguments: as it is. The four amounts and `glass_shatters` are the world's (saved with "
          "it, undoable; a script's change too, as set_weather's), `sounds` this run's. "
          "Returns the settings and `told`, `drawn`, `heard` and `shakes` (events so far).",
          Json{{"type", "object"},
@@ -1042,6 +1049,7 @@ void register_physics_commands(ai::CommandRegistry& registry, EditorState& state
                 {"chips", {{"type", "number"}, {"minimum", 0}, {"maximum", BreakEffects::k_most}}},
                 {"sound", {{"type", "number"}, {"minimum", 0}, {"maximum", BreakEffects::k_most}}},
                 {"shake", {{"type", "number"}, {"minimum", 0}, {"maximum", BreakEffects::k_most}}},
+                {"glass_shatters", {{"type", "boolean"}}},
                 {"sounds", {{"type", "object"}, {"additionalProperties", {{"type", "string"}, {"maxLength", world::k_max_name_bytes}}}}}}}},
          false,
          [&state](const Json& args, CommandContext& context) {
@@ -1051,6 +1059,7 @@ void register_physics_commands(ai::CommandRegistry& registry, EditorState& state
              d.chips = args.value("chips", d.chips);
              d.sound = args.value("sound", d.sound);
              d.shake = args.value("shake", d.shake);
+             d.glass_shatters = args.value("glass_shatters", d.glass_shatters);
              BreakEffects::Settings s = state.break_effects->settings;
              if (const auto it = args.find("sounds"); it != args.end()) {
                  for (const auto& [of, name] : it->items()) {
@@ -1078,7 +1087,7 @@ void register_physics_commands(ai::CommandRegistry& registry, EditorState& state
              Json sounds = Json::object();
              for (const auto& [of, name] : s.sounds) sounds[of] = name;
              return CommandResult::success({{"dust", d.dust}, {"chips", d.chips}, {"sound", d.sound}, {"shake", d.shake},
-                                            {"sounds", std::move(sounds)}, {"told", c.told}, {"drawn", c.drawn}, {"heard", c.heard},
+                                            {"glass_shatters", d.glass_shatters}, {"sounds", std::move(sounds)}, {"told", c.told}, {"drawn", c.drawn}, {"heard", c.heard},
                                             {"shakes", c.shakes}});
          }});
 
@@ -1543,10 +1552,11 @@ void register_physics_commands(ai::CommandRegistry& registry, EditorState& state
               {"required", {"on"}},
               {"properties", {{"on", {{"type", "boolean"}}}}}},
          false,
-         [&state](const Json& args, CommandContext&) {
+         [&state](const Json& args, CommandContext& context) {
              if (state.physics == nullptr || state.play == nullptr) return no_play();
              if (args["on"].get<bool>()) {
                  state.follow.person = 0; // the camera is the player's eyes from here (follow_person)
+                 if (!state.physics->simulating()) (void)shatter_glass_by_default(state, &context);
                  if (!state.play->start(state.scene, state.camera, state.scene_generation)) {
                      return CommandResult::failure("the player could not be put there");
                  }

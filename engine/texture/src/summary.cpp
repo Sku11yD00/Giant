@@ -103,4 +103,37 @@ ColorSummary summarize_color(const Cooked& texture, u32 max_side) {
     return out;
 }
 
+float mean_roughness(const Cooked& texture, u32 blocks) {
+    const rhi::TextureDesc& desc = texture.desc;
+    if (texture.kind != Kind::roughness_metal || desc.format != rhi::Format::bc5_unorm || desc.mips == 0 || desc.width == 0 ||
+        desc.height == 0 || blocks == 0) {
+        return -1.0f;
+    }
+    const u32 across = (desc.width + 3) / 4;
+    const u32 down = (desc.height + 3) / 4;
+    const u64 offset = level_offset(desc, 0, 0);
+    constexpr u64 k_block = 16; // (a BC5 block's bytes)
+    if (offset + u64{across} * down * k_block > texture.contents.size()) {
+        return -1.0f;
+    }
+    const u32 nx = std::min(blocks, across);
+    const u32 ny = std::min(blocks, down);
+    double sum = 0.0;
+    u64 count = 0;
+    for (u32 j = 0; j < ny; ++j) {
+        const u32 by = static_cast<u32>((u64{j} * 2 + 1) * down / (u64{ny} * 2));
+        for (u32 i = 0; i < nx; ++i) {
+            const u32 bx = static_cast<u32>((u64{i} * 2 + 1) * across / (u64{nx} * 2));
+            const std::vector<u8> texels =
+                decode_blocks(desc.format, 4, 4, std::span<const u8>(texture.contents).subspan(offset + (u64{by} * across + bx) * k_block, k_block));
+            if (texels.size() != 64) {
+                return -1.0f;
+            }
+            for (usize t = 0; t < 16; ++t) sum += texels[t * 4];
+            count += 16;
+        }
+    }
+    return count == 0 ? -1.0f : static_cast<float>(sum / (255.0 * static_cast<double>(count)));
+}
+
 } // namespace giant::texture

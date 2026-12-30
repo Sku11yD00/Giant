@@ -182,12 +182,12 @@ struct MaterialGrime {
     float pad;
 };
 // A road's section by material (render::Material::road_repeat and the rest): resolve.slang's
-// road_shape. All 0: not a road.
+// road_shape. Repeat 0: not a road's mesh (a slab thrown off one keeps its `dry`).
 struct MaterialRoad {
     float repeat;  // metres a repeat of its uv (0: not a road)
     float puddles; // how much water gathers on it, times
     float tracks;  // 0 to 1: how packed the snow is where wheels run
-    float pad;
+    float dry;     // what its roughness texture's values are shifted by (road_dry_rough; kept though repeat is 0)
 };
 static_assert(sizeof(MaterialRoad) == 16);
 inline constexpr double k_grime_wrap = 4096.0; // metres: ResolveExtras::grime_place wraps at it

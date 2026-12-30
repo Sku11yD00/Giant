@@ -143,6 +143,26 @@ GIANT_TEST("roads: a road's look is checked, saved as text, partly given, and is
     other = road;
     other.road_snow_tracks = 0.0f;
     GIANT_CHECK(recipe_steps_alike(road, other) && !(road == other));
+    // What its roughness image comes to when dry: automatic unless given, 0 the image as it is, kept as text.
+    GIANT_CHECK(road.road_dry_roughness == -1.0f && save_ground_recipe(recipe).find("dry_roughness") == std::string::npos);
+    for (const float dry : {0.0f, 0.65f, 1.0f}) {
+        other = road;
+        other.road_dry_roughness = dry;
+        GIANT_CHECK(!check_recipe_step(other).has_value() && recipe_steps_alike(road, other) && !(road == other));
+        GroundRecipe given;
+        given.steps = {other};
+        GroundRecipe read;
+        GIANT_CHECK(save_ground_recipe(given).find("\"dry_roughness\"") != std::string::npos);
+        GIANT_CHECK(!load_ground_recipe(save_ground_recipe(given), read).has_value() && read == given);
+    }
+    // The shift it gives the image's values: automatic only for an image that reads as wet, to a dry
+    // road's; 0 never; a mean named is reached from either side; nothing while the mean is not known.
+    GIANT_CHECK(std::abs(road_dry_shift(-1.0f, 0.3f) - 0.5f) < 1e-6f && road_dry_shift(-1.0f, 0.49f) > 0.3f);
+    GIANT_CHECK(road_dry_shift(-1.0f, 0.5f) == 0.0f && road_dry_shift(-1.0f, 0.7f) == 0.0f && road_dry_shift(-1.0f, 1.0f) == 0.0f);
+    GIANT_CHECK(road_dry_shift(0.0f, 0.3f) == 0.0f && road_dry_shift(0.0f, 0.9f) == 0.0f);
+    GIANT_CHECK(std::abs(road_dry_shift(0.65f, 0.3f) - 0.35f) < 1e-6f && std::abs(road_dry_shift(0.65f, 0.9f) + 0.25f) < 1e-6f);
+    GIANT_CHECK(road_dry_shift(-1.0f, -1.0f) == 0.0f && road_dry_shift(0.65f, -1.0f) == 0.0f && road_dry_shift(0.65f, std::nanf("")) == 0.0f);
+    GIANT_CHECK(road_dry_shift(std::nanf(""), 0.3f) == 0.0f && road_dry_shift(1.5f, 0.3f) == 0.0f);
     GIANT_CHECK(save_ground_recipe(recipe).find("\"wear\": 0.5") != std::string::npos);
     GIANT_CHECK(save_ground_recipe(recipe).find("\"soft_edge\": 0.25") != std::string::npos);
     for (const auto& bad_of : std::initializer_list<void (*)(RecipeStep&)>{
@@ -151,6 +171,8 @@ GIANT_TEST("roads: a road's look is checked, saved as text, partly given, and is
              [](RecipeStep& r) { r.road_soft_edge = -0.5f; },
              [](RecipeStep& r) { r.road_puddles = 2.5f; }, [](RecipeStep& r) { r.road_puddles = -1.0f; },
              [](RecipeStep& r) { r.road_snow_tracks = 1.5f; }, [](RecipeStep& r) { r.road_snow_tracks = -0.5f; },
+             [](RecipeStep& r) { r.road_dry_roughness = 1.5f; }, [](RecipeStep& r) { r.road_dry_roughness = -0.5f; },
+             [](RecipeStep& r) { r.road_dry_roughness = std::nanf(""); },
              [](RecipeStep& r) { r.wear = 1.5f; }, [](RecipeStep& r) { r.wear = -0.1f; }}) {
         RecipeStep bad = road;
         bad_of(bad);

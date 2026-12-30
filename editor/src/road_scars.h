@@ -54,6 +54,7 @@ struct RoadScar {
     // is the two together: that colour times its colour image's average).
     Vec3 chunk_color{};
     world::MaterialMaps maps;
+    float dry_roughness = -1.0f; // (RecipeStep::road_dry_roughness: its chunks are as dull as the road)
     std::vector<render::Decal> decals;
     std::vector<RoadChunk> chunks;
 };

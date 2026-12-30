@@ -331,8 +331,12 @@ u32 glass_wear_bits(const Material& m) {
 gpu::MaterialRoad road_of(const Material& m) {
     const auto within = [](float v, float lo, float hi, float bad) { return std::isfinite(v) ? std::clamp(v, lo, hi) : bad; };
     gpu::MaterialRoad r{};
+    r.dry = within(m.road_dry_shift, -1.0f, 1.0f, 0.0f);
     r.repeat = within(m.road_repeat, 0.0f, 1000.0f, 0.0f);
-    if (r.repeat <= 0.0f) return gpu::MaterialRoad{};
+    if (r.repeat <= 0.0f) {
+        r.repeat = 0.0f;
+        return r;
+    }
     r.puddles = within(m.road_puddles, 0.0f, 2.0f, 1.0f);
     r.tracks = within(m.road_tracks, 0.0f, 1.0f, 1.0f);
     return r;
@@ -5779,7 +5783,7 @@ bool Renderer::shade_mirror(rhi::CommandList& cmd, const FrameData& data, const 
         p.atmosphere &= ~2u;    // nor the air over the view (its froxels are the frame's)
         p.fog_light_far = 0.0f; // nor the light in the air (the same)
         p.under[0] = -std::abs(p.under[0]); // (under the ground, then, no light in its air at all)
-        p.weather_flags &= ~1u; // nor rain or snow falling (the frame's falls over the mirror already)
+        p.weather_flags &= ~9u; // nor rain, snow or sand in the air (the frame's fall over the mirror already)
         // The zones' fog over its own view (what of it a pixel is, by its own image's size).
         zone_fog = p.zone_fog != 0u;
         if (zone_fog) p.zone_fog = m_device.read_descriptor(m_zone_fog[1]) + 1u;
@@ -6844,7 +6848,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     bool any_road = false;
     for (usize i = 0; i < material_limit; ++i) {
         m_gpu_roads.push_back(road_of(frame.materials[i]));
-        any_road = any_road || m_gpu_roads.back().repeat > 0.0f;
+        any_road = any_road || m_gpu_roads.back().repeat > 0.0f || m_gpu_roads.back().dry != 0.0f;
     }
     data.roads = any_road ? cmd.upload(bytes_of(m_gpu_roads)) : rhi::TransientMemory{};
     data.kinds = 0;
@@ -9584,15 +9588,23 @@ float Renderer::update_exposure(const FrameInput& frame, bool lit_view) {
             if (histogram_stops(bins, 0.1f, 0.9f, stops, day ? 9.0f : 0.0f)) {
                 m_scene_stops = stops;
                 m_scene_measured = true;
+                m_scene_bins = bins;
+                // By day the view's bright part too: sunlit ground under a wood's dark crowns is kept from
+                // burning (bright_part_kept). By night a lamp's pool of light is the bright part: as it was.
+                float bright = 0.0f;
+                m_bright_stops = day && histogram_stops(bins, k_bright_low, k_bright_high, bright, 9.0f)
+                                     ? bright
+                                     : std::numeric_limits<float>::quiet_NaN();
             }
         }
     }
     if (m_scene_measured) {
         // From the last measurement, with this frame's settings.
         const float gloom = std::isfinite(frame.lighting.gloom) ? std::clamp(frame.lighting.gloom, -4.0f, 4.0f) : 0.0f;
+        m_outside_stops = outside_stops(frame.lighting.sun_direction, frame.lighting.sun_light, frame.lighting.sky_light);
         // (Gloom over 0 darkens as a compensation; under 0, over snow, it lifts, never past the limit.)
         const float target = exposure_lifted(
-            exposure_target(m_scene_stops, std::clamp(settings.exposure_compensation, -10.0f, 10.0f) - std::max(gloom, 0.0f),
+            exposure_target(settings.exposure_bright ? bright_part_kept(m_scene_stops, m_bright_stops, m_outside_stops, frame.lighting.sun_direction.y) : m_scene_stops, std::clamp(settings.exposure_compensation, -10.0f, 10.0f) - std::max(gloom, 0.0f),
                             std::clamp(settings.exposure_min, -20.0f, 20.0f),
                             std::clamp(settings.exposure_max, -20.0f, 20.0f), settings.exposure_dark,
                             // (Under water the deep is dark, not the eye's fault: lifted without end, as ever.)
@@ -9887,6 +9899,9 @@ void Renderer::finish_stats(const FrameData& data) {
     m_stats.exposure = m_frame_exposure;
     m_stats.exposure_measured = m_auto_on && m_exposure_known;
     m_stats.scene_stops = m_scene_stops;
+    m_stats.bright_stops = m_scene_measured ? m_bright_stops : std::numeric_limits<float>::quiet_NaN();
+    m_stats.exposure_bins = m_scene_bins; // (k_exposure_bins of them)
+    m_stats.outside_stops = m_outside_stops;
     m_stats.bloom = m_bloom_on;
     m_stats.materials = data.material_count;
     m_stats.cells = m_cells_count;
@@ -10816,7 +10831,9 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
     p.cover_origin[1] = static_cast<float>(std::floor((cam.z - k_cover_metres * 0.5) / cover_texel) * cover_texel - cam.z);
     p.cover_size = static_cast<float>(k_cover_metres);
     rhi::TransientMemory cover_bodies{};
-    if (settings.weather_cover && falling) { // (only what falls reads the bodies' map)
+    // (Sand streaming through the air: drawn with what falls, sheltered as it is.)
+    const bool sand = settings.precipitation && (p.dust_look >> 24u) > 0u;
+    if (settings.weather_cover && (falling || sand)) { // (only what falls or blows reads the bodies' map)
         pick_cover_bodies(frame.occluders, cam, p.cover_origin, p.cover_size, m_cover_bodies);
         if (!m_cover_bodies.empty()) {
             cover_bodies = cmd.upload(bytes_of(m_cover_bodies));
@@ -10825,8 +10842,8 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
     }
     // (and for what the weather did to what stands in the open: glass's wear asks how open it stands)
     const bool weathered = settings.grime && settings.wet_surfaces && (sky.rinsed > 0.0f || sky.spotted > 0.0f || sky.frost > 0.0f);
-    const bool cover = settings.weather_cover && (falling || surfaces || weathered) && (voxels || p.cover_bodies != 0);
-    p.weather_flags = (falling ? 1u : 0u) | (surfaces ? 2u : 0u) | (cover ? 4u : 0u);
+    const bool cover = settings.weather_cover && (falling || surfaces || weathered || sand) && (voxels || p.cover_bodies != 0);
+    p.weather_flags = (falling ? 1u : 0u) | (surfaces ? 2u : 0u) | (cover ? 4u : 0u) | (sand ? 8u : 0u);
     p.cover = m_device.read_descriptor(m_cover);
     p.cover_falling = m_device.read_descriptor(p.cover_bodies != 0 ? m_cover_falling : m_cover);
     p.voxel_pool = data.frame.descriptor; // read, never used, without the voxel world

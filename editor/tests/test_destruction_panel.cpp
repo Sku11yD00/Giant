@@ -165,6 +165,9 @@ GIANT_TEST("destruction panel: dragging a number is one undo step; its switches 
     GIANT_CHECK(f.state.scene.destruction.dust == 1.0f && f.breaking.settings.dust == 1.0f);
     GIANT_CHECK(f.click("Leave marks", draw) && !f.state.scene.destruction.marks && !f.physics.marks().settings.on);
     GIANT_CHECK(f.click("Blasts set fires", draw) && !f.state.scene.destruction.fire);
+    GIANT_CHECK(f.state.scene.destruction.glass_shatters && f.click("Glass shatters by itself", draw) && !f.state.scene.destruction.glass_shatters);
+    f.ok("undo");
+    GIANT_CHECK(f.state.scene.destruction.glass_shatters);
     GIANT_CHECK(f.drag("Fire spreads", 60.0f, draw) && f.state.scene.destruction.fire_spread > 1.2f);
     GIANT_CHECK(f.drag("Bent pieces", 10.0f, draw) && f.physics.destruction().max_bends.has_value());
     GIANT_CHECK(!f.physics.destruction().chosen.has_value());

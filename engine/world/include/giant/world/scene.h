@@ -1273,6 +1273,9 @@ struct Destruction {
     float fire_spread = 1.0f;  // times how fast it goes from one thing to the next (0: it does not)
     bool marks = true;         // blows leave cracks, dents and gouges
     u32 most_marks = 2048;     // kept at once; the oldest make way
+    // Plain boxes of glass (and a breakable kit's own) shatter into shards when struck, with nothing asked
+    // for first: they are cut as simulating starts. Off: they stand as they are till made breakable.
+    bool glass_shatters = true;
     bool operator==(const Destruction&) const = default;
 };
 

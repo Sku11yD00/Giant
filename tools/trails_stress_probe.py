@@ -928,6 +928,11 @@ def main() -> int:
             if packed and "roughness" not in maps:
                 maps["roughness_metal"] = packed
                 maps.setdefault("occlusion", packed)
+            # (A set made for Unreal has its normal map's green pointing down: TRAILS_GREEN_DOWN names
+            # the folders, by a word each, comma separated; "all" for every one.)
+            down = [w for w in os.environ.get("TRAILS_GREEN_DOWN", "").lower().split(",") if w]
+            if "normal" in maps and any(w == "all" or w in os.path.basename(folder).lower() for w in down):
+                maps["normal_green_down"] = True
             return maps
         base = os.path.join(here, roads_dir)
         looks = {}
@@ -981,6 +986,8 @@ def main() -> int:
             tool("capture_screenshot", {"max_width": 1920, "file_name": f"tex_{name}"})
             row(f"P {name}", gpu_ms=gpu(), frames=frames(60))
         tool("set_time", {"on": True, "hours": 15, "day": 172, "latitude": 48, "speed": 1.0})
+        # (The real sky is only drawn once the weather is set: without this the roads mirror a flat blue.)
+        tool("set_weather", {"precipitation": 0, "wetness": 0, "snow_cover": 0, "ice": 0, "temperature": 15, "cloud_cover": 0.2})
         names = sorted(looks)
         first_set = True
         for at, name in enumerate(names):
