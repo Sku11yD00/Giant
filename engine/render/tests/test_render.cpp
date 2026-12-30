@@ -6483,7 +6483,7 @@ GIANT_TEST("render: d3d12 the aurora: green curtains in the night sky, none at 0
     const double shape_wrap = shifted(3583.9, 0.1);
     std::printf("aurora: the curtains' light lies %.3f rows elsewhere 6 s on, %.3f in 0.2 s, %.3f in 0.2 s over the wrap\n", shape_six, shape_fifth, shape_wrap);
     GIANT_CHECK(shape_six > 0.25 && shape_fifth >= 0.0 && shape_six > shape_fifth * 4.0);
-    GIANT_CHECK(shape_wrap >= 0.0 && shape_wrap < shape_fifth * 3.0 + 0.3);
+    GIANT_CHECK(shape_wrap >= 0.0 && shape_wrap < std::max(shape_fifth * 3.0, 0.12) && shape_wrap * 2.0 < shape_six);
     frame.sky.time = 1000.0;
     // Kept up an eighth a frame (src/aurora_map.h), it is the picture drawn whole at that time:
     // no seams between strips of different ages. (12 s in steps under the age that makes it whole:
