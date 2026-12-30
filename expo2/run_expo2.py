@@ -17,7 +17,9 @@ say("begin", time.strftime("%H:%M:%S"), EXE, os.path.exists(EXE))
 env = {k: v for k, v in os.environ.items() if k != "GIANT_SHADER_DIR"}; env["SDL_AUDIO_DRIVER"] = "dummy"
 PARTS = (("WOOD", ["expo2_probe.py", EXE, "wood", MAPLE], 5), ("HOUSE", ["expo2_probe.py", EXE, "house"], 5),
          ("SEALED", ["tunnel_light_probe.py", EXE, "--muted"], 4), ("PLACES", ["places.py", EXE, "--muted"], 3), ("HAZE", ["indoor_haze_probe.py", EXE, "--muted"], 8))
+ONLY = os.environ.get("ONLY", "").split(",") if os.environ.get("ONLY") else None
 for v, args, most in PARTS:
+    if ONLY and v not in ONLY: continue
     left = (END - time.time()) / 60
     if left < 2: say(v, "NO TIME LEFT"); break
     o = os.path.join(NEW, "expo2_out", v); os.makedirs(o, exist_ok=True); t0 = time.time()
