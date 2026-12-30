@@ -993,10 +993,12 @@ float3 aurora_light(Sky s, float3 dir) {
                 // (Half the ripples' slope in how far the ray runs inside the curtain: a kink seen
                 // edge on brightens, as a fold does, without every ripple flaring.)
                 const float slope = dot(size * wave, cos(wave * (e * d) + run + turned)) + 0.5 * dot(ripple_size * ripple_wave, cos(ripple));
-                d = max(d + rippled * fall_broad / (fall_broad * fall_broad + 0.0225), 0.0);
+                // (Eased below a fall of 0.4: at most 1.25 times the ripple, some 55 km at the very most
+                // and a few as a rule. Eased only below 0.15 a fold's two faces came in 60 km apart.)
+                d = max(d + rippled * fall_broad / (fall_broad * fall_broad + 0.16), 0.0);
                 const float x = e * d;
                 // Its rays: fine upright streaks, some taller, their feet ragged. They stream along
-                // the curtain one way (the next curtain's the other way), 1.2 to 2.5 km a second,
+                // the curtain one way (the next curtain's the other way), 2.2 to 4.5 km a second,
                 // as real ones do; a second, coarser lot streams back through them at 1 km a
                 // second, so a ray brightens, fades and is another one within a few seconds and
                 // the pattern never just slides by. (They swung to and fro about one place before:
