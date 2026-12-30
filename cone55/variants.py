@@ -1,0 +1,3 @@
+"""Blotches: OLDB the old turns by chance; S9 nine turns in a pattern; SP nine sets sharing a spiral of 45; ...E with the averaging weighing the nine sets alike."""
+SPECS = [['voxel_light.slang', 'cs_clear', 'compute', 'light_clear_cs'], ['voxel_light.slang', 'cs_light', 'compute', 'light_voxels_cs']]
+VARIANTS = {'OLDB': ([], [['house', ['blotch2_probe.py', 'EXE', '--muted', '--background']]]), 'S9': ([], [['house', ['blotch2_probe.py', 'EXE', '--muted', '--background']]]), 'S9E': ([], [['house', ['blotch2_probe.py', 'EXE', '--muted', '--background']]]), 'SP': ([], [['house', ['blotch2_probe.py', 'EXE', '--muted', '--background']]]), 'SPE': ([], [['house', ['blotch2_probe.py', 'EXE', '--muted', '--background']]])}
