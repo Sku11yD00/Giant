@@ -130,7 +130,7 @@ class AudioState {
 public:
     // The made sounds added: gunshot, crack, impact, click, tone, footfall, growth_pulse; lapping,
     // sea, river, underwater; rain, rain_roof, wind, thunder; splash, plop; crumble,
-    // snap, shatter, clang, thud, creak, explosion. `lip_cache`: the folder lip sync baked for loaded sounds is kept in
+    // snap, shatter, clang, thud, creak, swing, explosion. `lip_cache`: the folder lip sync baked for loaded sounds is kept in
     // (main: giant_cache/lipsync in the working folder; empty: none kept, baked each time).
     explicit AudioState(std::filesystem::path lip_cache = {});
     ~AudioState(); // a lip sync bake under way finishes first; those not begun are dropped

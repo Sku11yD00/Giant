@@ -3,6 +3,7 @@
 // together from parts comes down for a giantess; one too far off walks up and
 // turns first.
 #include "../src/animation_state.h"
+#include "../src/audio_state.h"
 #include "../src/editor_commands.h"
 #include "../src/growth_state.h"
 #include "../src/hand_state.h"
@@ -169,7 +170,60 @@ GIANT_TEST("kicks: a person's kick breaks a pane; brick and concrete hold howeve
         GIANT_CHECK(held.point.z > 0.7 && held.point.z < 0.8);
     }
     GIANT_CHECK(f.run("get_physics").value["marks"]["count"] == 0);
+    // Its ankle never comes nearer the wall than its foot is long: the toe on the wall, not in it.
+    // And its leg's rush is told once, before its foot is there.
+    f.kicks.clear_sounds();
+    GIANT_CHECK(f.run("kick", {{"id", mason}}).ok);
+    double nearest = 1e9;
+    bool told_before = false;
+    for (int i = 0; i < 2000 && f.kicks.find(mason) != nullptr; ++i) {
+        f.frame();
+        const KickState::Kick* k = f.kicks.find(mason);
+        if (k == nullptr) break;
+        nearest = std::min(nearest, 0.75 - f.joint(mason, "CC_Base_R_Foot").z);
+        if (!k->hit && !f.kicks.sounds().empty()) told_before = true;
+    }
+    GIANT_CHECK(f.kicks.find(mason) == nullptr);
+    std::printf("    ankle came to %.3f m of the wall\n", nearest);
+    GIANT_CHECK(nearest > 0.11 && nearest < 0.2); // (0.098 when it stopped a look late)
+    GIANT_CHECK(told_before && f.kicks.sounds().size() == 1);
+    if (f.kicks.sounds().size() == 1) {
+        const KickState::Sound heard = f.kicks.sounds()[0];
+        GIANT_CHECK(heard.speed > 8.0f && heard.tall > 0.8f && heard.tall < 1.2f && std::fabs(heard.at.x - 10.0) < 1.0);
+    }
+    // Played: heard from where the camera is, once, and not again.
+    AudioState audio;
+    f.state.audio = &audio;
+    GIANT_CHECK(audio.find("swing").has_value());
+    GIANT_CHECK(sound_kicks(f.state) == 1);
+    GIANT_CHECK(f.kicks.sounds().empty() && sound_kicks(f.state) == 0);
+    f.state.audio = nullptr;
+    // As loud as a step at a person's size, a gust at a giant's, never past what the mixer is given; as slow as her steps are.
+    GIANT_CHECK(swing_loudness(1.0f, 12.0f) > 0.15f && swing_loudness(1.0f, 12.0f) < 0.6f);
+    GIANT_CHECK(swing_loudness(10.0f, 38.0f) > 10.0f * swing_loudness(1.0f, 12.0f) && swing_loudness(1000.0f, 400.0f) <= 120.0f);
+    GIANT_CHECK(swing_loudness(NAN, 1.0f) == 0.0f && swing_loudness(-1.0f, 1.0f) == 0.0f);
+    for (const float tall : {0.5f, 1.0f, 10.0f, 100.0f, 1000.0f}) GIANT_CHECK(std::fabs(KickState::swing_rate(tall) - AudioState::size_rate(tall)) < 1e-4f);
+    // Through a pane to the wall behind it: the foot stops at the wall, not where the pane was.
+    const world::EntityId both = f.figure(30.0, 0.0);
+    f.kit("pane", 30.0, 0.0, 0.75);
+    const world::EntityId back = f.kit("panel", 30.0, 0.0, 0.95);
+    f.frames(0.3);
+    GIANT_CHECK(f.run("kick", {{"id", both}}).ok);
+    double to_wall = 1e9;
+    for (int i = 0; i < 2000 && f.kicks.find(both) != nullptr; ++i) {
+        f.frame();
+        if (f.kicks.find(both) != nullptr) to_wall = std::min(to_wall, 0.85 - f.joint(both, "CC_Base_R_Foot").z);
+    }
+    const KickState::Kick stopped = f.kicks.done().back();
+    std::printf("    through a pane: ankle came to %.3f m of the wall behind it (held %d, loosened %zu)\n", to_wall, stopped.held ? 1 : 0, stopped.loosened);
+    (void)back;
+    GIANT_CHECK(stopped.hit && stopped.held && stopped.loosened >= 1);
+    // (At the far end of its reach the foot rises more than it goes on, and its toe may dip a little in: the ankle
+    // stays before the wall, and far nearer it than the pane was.)
+    GIANT_CHECK(to_wall > 0.02 && to_wall < 0.1);
+    f.kicks.clear_sounds();
     const KickState::Kick through = f.kick(glazier);
+    GIANT_CHECK(f.kicks.sounds().size() == 1);
     GIANT_CHECK(through.hit && !through.held && through.loosened >= 1 && through.entity_hit == pane);
     GIANT_CHECK(through.surface == world::Surface::glass);
     GIANT_CHECK(through.speed > 8.0f && through.speed < 25.0f && through.impulse > 60.0f && through.impulse < 300.0f);

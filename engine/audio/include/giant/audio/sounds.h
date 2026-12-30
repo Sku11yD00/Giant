@@ -52,6 +52,9 @@ Sound synth_shatter(u32 seed = 57);
 Sound synth_clang(u32 seed = 59);
 Sound synth_thud(u32 seed = 61);
 Sound synth_creak(u32 seed = 67);
+// A limb swung through the air (0.45 s; peak 1): a breath of wind that rises and falls, no knock
+// in it. Played slower for something bigger, it is a longer and lower rush.
+Sound synth_swing(u32 seed = 73);
 // An explosion near (2.4 s; peak 1): the front's edge, the blast's low roar falling away, and what
 // it threw up coming down. Far off the air has taken all but the roar (the mixer's lowpass).
 Sound synth_explosion(u32 seed = 71);
