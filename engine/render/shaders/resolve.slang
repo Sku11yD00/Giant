@@ -2311,6 +2311,7 @@ static const float k_glass_sharp_rough = 0.2;
 static const float k_glass_sharp_fade = 0.08;
 static const uint k_glass_ray_steps = 24;
 static const uint k_glass_ray_refine = 5;
+static float g_glass_shaded_rough = 1.0; // the roughness shade_surface gave the surface's reflection, for ps_glass
 
 // What cs_sun found for a pixel's own surface: the sun's share on the side towards it, and through
 // from behind. No pass, for want of shadows: all of it.
@@ -3182,6 +3183,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                                    ? float3(0.0, 0.0, 0.0) : saturate(spec_weight * (screen_weight * through));
     const uint3 q = max(screen_part.x, max(screen_part.y, screen_part.z)) < 0.02 ? uint3(0u, 0u, 0u) : uint3(round(screen_part * 1023.0));
     o.gloss = uint2(q.x | (q.y << 10) | (q.z << 20), pack_gloss_normal(n, rough));
+    g_glass_shaded_rough = rough;
     o.reflected = shadow_view_on ? float4(0.0, 0.0, 0.0, 0.0) : float4(min(spec_light, float3(60000.0, 60000.0, 60000.0)), 0.0);
     return o;
 }
@@ -3804,8 +3806,11 @@ float4 ps_glass(float4 position : SV_Position) : SV_Target {
     float3 own_light = own.radiance.rgb;
     if ((extras.reflect_on & 34u) == 34u && own.gloss.x != 0u) {
         // (The roughness the reflection was shaded with: the film's, which hazes it more than it blurs the view.)
-        const float sharp = saturate((k_glass_sharp_rough - float(own.gloss.y >> 26) / 63.0) / k_glass_sharp_fade);
-        if (sharp > 0.0) {
+        const float sharp = saturate((k_glass_sharp_rough - g_glass_shaded_rough) / k_glass_sharp_fade);
+        // (A cup's bent normal can send the ray into the glass, where nothing stops it: none there.)
+        const float3 mirrored = reflect(v, n);
+        const float3 face = dot(s.n, v) > 0.0 ? -s.n : s.n;
+        if (sharp > 0.0 && dot(mirrored, face) > 0.0) {
             const float3 gloss_weight = float3(float(own.gloss.x & 1023u), float((own.gloss.x >> 10) & 1023u), float((own.gloss.x >> 20) & 1023u)) / 1023.0;
             const float pixel_size = distance * 2.0 / max(f.p11 * f.height, 1e-6);
             int2 hit_px;
@@ -3813,8 +3818,8 @@ float4 ps_glass(float4 position : SV_Position) : SV_Target {
             int2 end_px;
             float end_t;
             float end_trust;
-            if (screen_ray_steps(f, scene, from_eye + n * (2.0 * pixel_size), reflect(v, n), k_glass_ray_steps, k_glass_ray_refine,
-                                 hit_px, trust, end_px, end_t, end_trust) && trust > 0.0) {
+            if (screen_ray_steps(f, scene, from_eye + face * (2.0 * pixel_size), mirrored, k_glass_ray_steps, k_glass_ray_refine,
+                                 hit_px, trust, end_px, end_t, end_trust, true) && trust > 0.0) {
                 const float4 seen = light.Load(int3(hit_px, 0));
                 if (seen.a > 0.5) { // (lit things: not a flat background)
                     own_light = max(own_light + gloss_weight * (trust * sharp) * (seen.rgb - own.reflected.rgb), float3(0.0, 0.0, 0.0));

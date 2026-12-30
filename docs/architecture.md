@@ -16087,9 +16087,12 @@ reflections are as sharp moving as standing still.
   world's depth, and where it lands the light there, which the pass
   already reads as what is behind the glass, takes the place of the
   voxel cone's (`Shaded::reflected`) by the weight shading gave it
-  (`Shaded::gloss`). Glass is not in that depth, so a pane mirrors the
-  solid world, water and hair, not other panes; where the ray leaves the
-  screen the cone's copy stays.
+  (`Shaded::gloss`). The ray's steps are spread over the part of it the
+  screen shows (`screen_ray_steps`' `clip`), so a post or a sign is not
+  stepped over. Glass and water are not in that depth, so a pane mirrors
+  the solid world and hair, not other panes, and water only as the pixel
+  over its bed shows it; where the ray leaves the screen, or a cup's bent
+  normal would send it into the glass, the cone's copy stays.
 - Blurry reflections (`glossy_reflections`, on by default): a rough
   surface reflects a cone, not a ray. Before the pass above, this frame's
   radiance is halved six times (bloom's 13-tap pass into bloom's own

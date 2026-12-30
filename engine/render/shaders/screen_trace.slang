@@ -36,8 +36,11 @@ float scene_distance(Frame f, Texture2D<float> depth, float3 q, out int2 px) {
 // screen in front of what is drawn there (the ray went on into the open),
 // `end_trust` is as much for where it ended: pixel `end_px`, `end_t` along
 // it; 0 when it left the screen or ended behind something.
+// `clip` (glass's rays): the steps are spread over the part of the ray the screen shows, not over all
+// k_ssr_distance, so a ray that leaves the screen after a few metres still finds a post or a sign on
+// its way (a mirror-sharp copy shows every one the steps jump over).
 bool screen_ray_steps(Frame f, Texture2D<float> depth, float3 p, float3 r, uint steps, uint refine, out int2 hit_px,
-                      out float trust, out int2 end_px, out float end_t, out float end_trust) {
+                      out float trust, out int2 end_px, out float end_t, out float end_trust, bool clip = false) {
     hit_px = int2(0, 0);
     trust = 0.0;
     end_px = int2(0, 0);
@@ -56,6 +59,21 @@ bool screen_ray_steps(Frame f, Texture2D<float> depth, float3 p, float3 r, uint 
     }
     if (len <= 0.0) {
         return false;
+    }
+    if (clip) {
+        // Where it crosses each side of the view: a + b t = 0 (a over 0: on screen at its start).
+        const float2 a_x = float2(-vo.z - f.p00 * vo.x, -vo.z + f.p00 * vo.x);
+        const float2 b_x = float2(-vr.z - f.p00 * vr.x, -vr.z + f.p00 * vr.x);
+        const float2 a_y = float2(-vo.z - f.p11 * vo.y, -vo.z + f.p11 * vo.y);
+        const float2 b_y = float2(-vr.z - f.p11 * vr.y, -vr.z + f.p11 * vr.y);
+        const float4 a = float4(a_x, a_y);
+        const float4 b = float4(b_x, b_y);
+        if (any(a <= 0.0)) {
+            return false; // (starts off screen)
+        }
+        const float4 out_at = float4(b.x < 0.0 ? a.x / -b.x : len, b.y < 0.0 ? a.y / -b.y : len, b.z < 0.0 ? a.z / -b.z : len,
+                                     b.w < 0.0 ? a.w / -b.w : len);
+        len = min(len, 0.999 * min(min(out_at.x, out_at.y), min(out_at.z, out_at.w)));
     }
     float before = 0.0;
     bool open = false; // the last step was in front of what the screen shows
