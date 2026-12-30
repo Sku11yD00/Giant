@@ -67,6 +67,8 @@ public:
         // `path` is the roughness image and `second` the metalness one ("" for none); 2,
         // `path` is the metalness image and there is no roughness one. 0: a packed image.
         u8 grey = 0;
+        // (normal: a second normal map added to it, by `strength`.)
+        float strength = 1.0f;
         std::string second; // roughness_metal: the metalness image; base_color: an opacity image (grey) that becomes its alpha;
                         // flow: what says where strands are (grey 1: an opacity image; 2: a colour image's alpha)
         // roughness_metal for a ground layer: an occlusion image (its red) that takes the metal's
@@ -76,6 +78,9 @@ public:
         // roughness_metal of skin: how its shine varies (its areas' gloss in the roughness, its
         // mask and cavities in the metal's place; skin is no metal). Empty for none.
         world::SkinShine shine;
+        // base_color: shading worked into it (world::ColourShade: a mouth's front to back, teeth
+        // and gums, a head's hollows). Empty for none.
+        world::ColourShade shade;
         Key() = default;
         Key(std::string path_, Slot slot_, bool green_down_ = false, std::string normal_ = {})
             : path(std::move(path_)), slot(slot_), green_down(green_down_), normal(std::move(normal_)) {}
@@ -149,6 +154,13 @@ public:
     // the third.
     using MaterialRefs = std::array<Ref, 6>;
     MaterialRefs request(const world::MaterialMaps& maps, const world::SkinLook* skin = nullptr, bool through = false);
+    // The keys request(maps) asks its colour and normal textures by (the opacity image, the
+    // shade as drawn, the second normal map): for whoever asks for one of them alone.
+    static Key colour_key(const world::MaterialMaps& maps);
+    static Key normal_key(const world::MaterialMaps& maps);
+    // The same for another image on those uvs that takes the maps' shade (a face's wrinkle
+    // colour maps lie over its colour map).
+    static Key colour_key(const std::string& path, const world::ColourShade& shade);
     // A ground layer's: base colour, normal, and one texture of roughness (a packed
     // roughness_metal image's, or a grey `roughness` image) with `occlusion` beside it where
     // the metal would be, so the ground's shader reads both with one sample. The fourth is
@@ -252,6 +264,14 @@ public:
     // (areas over each other add up), and in the blue, metal's place, the mask's red times the
     // cavity map's by `cavity`. Images any size; null for one there is none of (or that failed):
     // it changes nothing.
+    // A colour image shaded as `shade` says (world::ColourShade), in linear light: each kind's
+    // saturation and brightness, times the front-to-back gradient's, times the hollows'. An
+    // image that is null (not there, or not read) leaves its part out.
+    static void pack_shade(texture::Image& image, const world::ColourShade& shade, const texture::Image* gradient,
+                           const texture::Image* kinds, const texture::Image* hollows, const texture::Image* overlay = nullptr);
+    // A normal map with a second one's slopes, times `strength`, added to its own (both as
+    // painted, the same green; the second drawn to the first's size).
+    static void add_normals(texture::Image& image, const texture::Image& second, float strength);
     static void pack_shine(texture::Image& image, const world::SkinShine& shine, const texture::Image* mask,
                            const texture::Image* cavity, std::span<const texture::Image* const> areas);
     // A colour image's alpha made its own times a grey opacity image's (white: there; any size).

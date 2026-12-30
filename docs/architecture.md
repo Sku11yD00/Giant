@@ -5667,9 +5667,22 @@ parts):
   blur the lid's edge: a highlight-only shell is a follow-up.) What is no
   part is not built, posed or counted;
 - skin's gloss: see "Skin at giant sizes";
-- teeth (`RLTeethGum`): non-metal, dimmed by the JSON's "Teeth
-  Brightness" as its shader dims them, as rough as its "Front Roughness";
-  the tongue (`RLTongue`): flesh, a skin look with less scatter;
+- teeth (`RLTeethGum`): non-metal, as rough as its "Front Roughness"; the
+  tongue (`RLTongue`): flesh, a skin look with less scatter. What their
+  shaders do to the colour is a `maps.shade` (world::ColourShade) worked
+  into the colour texture as it is cooked: teeth and gums apart by "Gums
+  Mask" (each its brightness, and a saturation of 1 less its
+  "Desaturation"), times "Back AO" to "Front AO" along "Gradient AO" (red
+  for the lower teeth, green for the upper, blue for the tongue). Teeth
+  with no colour map are dimmed by "Teeth Brightness" alone, as before;
+- the head: its colour times "Mouth Cavity Mask and AO"'s green, blue and
+  alpha raised to "Inner Mouth Ao", "Nostril Ao" and "Lips Gap Ao"; its
+  "BaseColor Blend2" an overlay by its strength (both in `maps.shade`);
+  its "NormalMap Blend" `maps.normal_second`, added to the normal texture.
+  A face's wrinkle maps take the same shade and second normal map (they
+  lie over the skin's own). A part an entity already has a look of its
+  own for (set before these were read) keeps that look: put it back to
+  the file's, or place the character again, for the new shading;
 - hair (`RLHair`), and lashes, brows and a hairstyle's scalp and base
   layers by their names or the JSON's "Node Type" (Hair, Eyelash, Brow,
   Beard): hair on cards, cut out by the opacity image at a low cutoff
@@ -5725,8 +5738,9 @@ vertex's moves only, so the cost is by what moves a vertex, not by the
 count). Not read yet: each
 map's "Strength", the materials' "Diffuse Color", the sclera's own image
 and brightness, the masks that vary roughness and scatter over the face,
-the cavity and specular masks, the teeth and tongue's gradient occlusion
-and masks, hair's vertex colour tint and specular maps. The expression wrinkle maps are
+the teeth's back roughness, the skin's "MicroNormalMask", "SSS Map" and
+"Blend Mask", the eye's sclera and iris normal maps, "EyeBlendMap2" and
+"Inner Iris Mask", hair's vertex colour tint and specular maps. The expression wrinkle maps are
 "Expression wrinkles" below.
 Two meshes of one character that share a material's name draw alike (the
 JSON is read by material name).
@@ -14706,8 +14720,14 @@ stand (`repaint`), nearest first, a few thousand instances a frame.
 
 ## A character's cards (skin, eyes, hair cards, shapes, jiggle)
 
-`editor/src/ui/character_cards.*` adds four Details cards: Skin, Eyes and
-hair cards, Face and body shapes, Jiggle and growth. The look settings are
+`editor/src/ui/character_cards.*` adds five Details cards: Skin, Eyes and
+hair cards, Mouth and face shading, Face and body shapes, Jiggle and growth.
+(Mouth and face shading sets a part's `maps.shade`, world::ColourShade: what
+Character Creator's teeth, tongue and head shaders do to the colour map,
+worked into the colour texture when it is cooked, TextureLibrary::pack_shade,
+so drawing it costs nothing; each value cooks that one texture again. A
+head's "NormalMap Blend" is `maps.normal_second`, added to the normal
+texture the same way, TextureLibrary::add_normals.) The look settings are
 tables (name, the look's json field, limits, which are the command's own
 schema's in double: 0.02f widened is under 0.02 and refused), drawn as
 automatic settings whose automatic value is the file's look. One control

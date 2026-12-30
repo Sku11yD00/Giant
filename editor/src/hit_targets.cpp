@@ -165,11 +165,7 @@ void character_occluders(const world::Scene& scene, const MeshLibrary& meshes, c
         Vec3 albedo = e->material.base_color;
         if (textures != nullptr && mesh->has_uvs && !e->material.maps.base_color.empty()) {
             // (The scene frame asks for the same texture to draw it.)
-            TextureLibrary::Key key;
-            key.path = e->material.maps.base_color;
-            key.slot = TextureLibrary::Slot::base_color;
-            if (e->material.maps.opacity != e->material.maps.base_color) key.second = e->material.maps.opacity;
-            const TextureLibrary::Entry* map = textures->entry(textures->request(key));
+            const TextureLibrary::Entry* map = textures->entry(textures->request(TextureLibrary::colour_key(e->material.maps)));
             if (map != nullptr && map->status == TextureLibrary::Status::ready) {
                 const Vec3 m = map->summary.average_at(e->material.alpha_cutoff);
                 albedo = {albedo.x * m.x, albedo.y * m.y, albedo.z * m.z};

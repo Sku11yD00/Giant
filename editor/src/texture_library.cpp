@@ -365,6 +365,159 @@ void TextureLibrary::pack_occlusion(texture::Image& image, const texture::Image*
     }
 }
 
+namespace {
+// An image's texel under another's (x, y), bilinear, 0 to 1 a channel.
+struct Under {
+        const texture::Image* image = nullptr;
+        std::vector<u32> x0, x1;
+        std::vector<float> tx;
+        u32 y0 = 0, y1 = 0;
+        float ty = 0.0f;
+        Under(const texture::Image* from, u32 width) : image(from != nullptr && whole(*from) ? from : nullptr) {
+            if (image == nullptr) return;
+            x0.resize(width), x1.resize(width), tx.resize(width);
+            for (u32 x = 0; x < width; ++x) {
+                const float where = std::clamp((static_cast<float>(x) + 0.5f) / static_cast<float>(width) * static_cast<float>(image->width) - 0.5f,
+                                            0.0f, static_cast<float>(image->width - 1));
+                x0[x] = static_cast<u32>(where);
+                x1[x] = std::min(x0[x] + 1, image->width - 1);
+                tx[x] = where - static_cast<float>(x0[x]);
+            }
+        }
+        void row(u32 y, u32 height) {
+            if (image == nullptr) return;
+            const float where = std::clamp((static_cast<float>(y) + 0.5f) / static_cast<float>(height) * static_cast<float>(image->height) - 0.5f,
+                                        0.0f, static_cast<float>(image->height - 1));
+            y0 = static_cast<u32>(where);
+            y1 = std::min(y0 + 1, image->height - 1);
+            ty = where - static_cast<float>(y0);
+        }
+        float at(u32 x, u32 channel) const {
+            const u8* const top = image->rgba.data() + static_cast<usize>(y0) * image->width * 4 + channel;
+            const u8* const low = image->rgba.data() + static_cast<usize>(y1) * image->width * 4 + channel;
+            const usize a = usize{x0[x]} * 4, b = usize{x1[x]} * 4;
+            const float upper = static_cast<float>(top[a]) * (1.0f - tx[x]) + static_cast<float>(top[b]) * tx[x];
+            const float lower = static_cast<float>(low[a]) * (1.0f - tx[x]) + static_cast<float>(low[b]) * tx[x];
+            return (upper * (1.0f - ty) + lower * ty) / 255.0f;
+        }
+};
+} // namespace
+
+void TextureLibrary::add_normals(texture::Image& image, const texture::Image& second, float strength) {
+    if (!whole(image) || !whole(second) || !(strength > 0.0f)) return;
+    strength = std::min(strength, 2.0f);
+    Under other(&second, image.width);
+    const float flat = std::min(strength, 1.0f); // (how much of the second's own lean from straight up counts)
+    for (u32 y = 0; y < image.height; ++y) {
+        other.row(y, image.height);
+        u8* texel = &image.rgba[static_cast<usize>(y) * image.width * 4];
+        for (u32 x = 0; x < image.width; ++x, texel += 4) {
+            const float ax = static_cast<float>(texel[0]) / 127.5f - 1.0f, ay = static_cast<float>(texel[1]) / 127.5f - 1.0f;
+            const float bx = other.at(x, 0) * 2.0f - 1.0f, by = other.at(x, 1) * 2.0f - 1.0f;
+            // (Texels that are no direction, as the white outside a map's islands: left as they are.)
+            if (ax * ax + ay * ay > 1.2f || bx * bx + by * by > 1.2f) continue;
+            const float az = std::sqrt(std::max(1.0f - ax * ax - ay * ay, 0.0f));
+            const float bz = std::sqrt(std::max(1.0f - bx * bx - by * by, 0.0f));
+            float nx = ax + bx * strength, ny = ay + by * strength, nz = az * (1.0f + (bz - 1.0f) * flat);
+            const float length = std::sqrt(nx * nx + ny * ny + nz * nz);
+            if (!(length > 1e-6f)) continue; // (nothing to say which way: as it was)
+            nx /= length, ny /= length, nz /= length;
+            texel[0] = static_cast<u8>(std::clamp(nx * 127.5f + 128.0f, 0.0f, 255.0f));
+            texel[1] = static_cast<u8>(std::clamp(ny * 127.5f + 128.0f, 0.0f, 255.0f));
+            texel[2] = static_cast<u8>(std::clamp(nz * 127.5f + 128.0f, 0.0f, 255.0f));
+        }
+    }
+}
+
+void TextureLibrary::pack_shade(texture::Image& image, const world::ColourShade& shade, const texture::Image* gradient,
+                                const texture::Image* kinds, const texture::Image* hollows, const texture::Image* overlay) {
+    if (!whole(image)) return;
+    const auto within = [](float v, float most, float otherwise) { return std::isfinite(v) ? std::clamp(v, 0.0f, most) : otherwise; };
+    Under front(gradient, image.width), kind(kinds, image.width), hollow(hollows, image.width), over(overlay, image.width);
+    const float laid = within(shade.overlay_strength, 1.0f, 0.0f);
+    if (!(laid > 0.0f)) over.image = nullptr;
+    const u32 channel = std::min(shade.gradient_channel, 2u);
+    const float to_front = within(shade.front, 4.0f, 1.0f), to_back = within(shade.back, 4.0f, 1.0f);
+    const float bright[2] = {within(shade.brightness[0], 4.0f, 1.0f), within(shade.brightness[1], 4.0f, 1.0f)};
+    const float vivid[2] = {within(shade.saturation[0], 4.0f, 1.0f), within(shade.saturation[1], 4.0f, 1.0f)};
+    const float power[3] = {within(shade.hollow_power[0], 8.0f, 0.0f), within(shade.hollow_power[1], 8.0f, 0.0f),
+                            within(shade.hollow_power[2], 8.0f, 0.0f)};
+    // (An image with no alpha of its own reads as 255 all over: no third hollow.)
+    const bool deep = hollow.image != nullptr && (power[0] > 0.0f || power[1] > 0.0f || power[2] > 0.0f);
+    std::array<float, 256> linear{};
+    for (usize i = 0; i < linear.size(); ++i) {
+        const float c = static_cast<float>(i) / 255.0f;
+        linear[i] = c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
+    }
+    // (Back to a byte with no power per texel: the byte whose own range of linear light it is in.)
+    std::array<float, 255> upper{}; // upper[i]: the linear light where byte i gives way to i + 1
+    for (usize i = 0; i < upper.size(); ++i) {
+        const float c = (static_cast<float>(i) + 0.5f) / 255.0f;
+        upper[i] = c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
+    }
+    // (A guess from a table, never more than one byte off, then set right by those.)
+    constexpr usize k_guesses = 4096;
+    std::vector<u8> guess(k_guesses + 1);
+    for (usize i = 0; i < guess.size(); ++i) {
+        const float c = static_cast<float>(i) / static_cast<float>(k_guesses);
+        guess[i] = static_cast<u8>(std::upper_bound(upper.begin(), upper.end(), c) - upper.begin());
+    }
+    const auto encoded = [&upper, &guess](float c) {
+        c = std::clamp(c, 0.0f, 1.0f);
+        usize b = guess[static_cast<usize>(c * static_cast<float>(k_guesses))];
+        while (b < 255 && c >= upper[b]) ++b;
+        while (b > 0 && c < upper[b - 1]) --b;
+        return static_cast<u8>(b);
+    };
+    // (Nor for a hollow: its channel's power from a table, between two of its entries.)
+    constexpr usize k_steps = 1024;
+    std::array<std::vector<float>, 3> raised;
+    for (u32 h = 0; deep && h < 3; ++h) {
+        if (power[h] <= 0.0f) continue;
+        raised[h].resize(k_steps + 2);
+        for (usize i = 0; i < raised[h].size(); ++i) {
+            raised[h][i] = std::pow(std::min(static_cast<float>(i) / static_cast<float>(k_steps), 1.0f), power[h]);
+        }
+    }
+    // (A front and back alike: the gradient says nothing.)
+    if (to_front == to_back) front.image = nullptr;
+    for (u32 y = 0; y < image.height; ++y) {
+        front.row(y, image.height), kind.row(y, image.height), hollow.row(y, image.height), over.row(y, image.height);
+        u8* texel = &image.rgba[static_cast<usize>(y) * image.width * 4];
+        for (u32 x = 0; x < image.width; ++x, texel += 4) {
+            // The first kind where there is no image of them, else by its green.
+            const float first = kind.image != nullptr ? kind.at(x, 1) : 1.0f;
+            // (Each kind's finished colour, then between them: brightness, and saturation times it.)
+            const float brightness = bright[1] + (bright[0] - bright[1]) * first;
+            const float vividness = vivid[1] * bright[1] + (vivid[0] * bright[0] - vivid[1] * bright[1]) * first;
+            float light = front.image != nullptr ? to_back + (to_front - to_back) * front.at(x, channel) : to_front;
+            if (deep) {
+                for (u32 h = 0; h < 3; ++h) {
+                    if (raised[h].empty()) continue;
+                    const float at = std::clamp(hollow.at(x, h + 1), 0.0f, 1.0f) * static_cast<float>(k_steps);
+                    const usize under = static_cast<usize>(at);
+                    const float t = at - static_cast<float>(under);
+                    light *= raised[h][under] + (raised[h][under + 1] - raised[h][under]) * t;
+                }
+            }
+            // (The overlay on the colours as painted, not in linear light: a layer's mid grey,
+            // byte 128, is what changes nothing, as in the paint programs such layers come from.)
+            if (over.image != nullptr) {
+                for (u32 c = 0; c < 3; ++c) {
+                    const float b = static_cast<float>(texel[c]) / 255.0f, o = over.at(x, c);
+                    const float blended = b <= 0.5f ? 2.0f * b * o : 1.0f - 2.0f * (1.0f - b) * (1.0f - o);
+                    texel[c] = static_cast<u8>(std::clamp((b + (blended - b) * laid) * 255.0f + 0.5f, 0.0f, 255.0f));
+                }
+            }
+            float rgb[3] = {linear[texel[0]], linear[texel[1]], linear[texel[2]]};
+            // (Saturation about the colour's luminance, as Character Creator's shaders have it.)
+            const float grey = 0.2126729f * rgb[0] + 0.7151522f * rgb[1] + 0.0721750f * rgb[2];
+            for (float& c : rgb) c = std::max(grey * brightness + (c - grey) * vividness, 0.0f) * light;
+            texel[0] = encoded(rgb[0]), texel[1] = encoded(rgb[1]), texel[2] = encoded(rgb[2]);
+        }
+    }
+}
+
 void TextureLibrary::pack_shine(texture::Image& image, const world::SkinShine& shine, const texture::Image* mask,
                                 const texture::Image* cavity, std::span<const texture::Image* const> areas) {
     if (!whole(image)) return;
@@ -523,6 +676,24 @@ usize TextureLibrary::KeyHash::operator()(const Key& k) const {
             for (const float g : a.gloss) number(g);
         }
     }
+    if (!k.shade.empty()) {
+        const world::ColourShade& s = k.shade;
+        h = hash_text(hash_text(hash_text(hash_text(h ^ 0x73686164u, s.gradient), s.kinds), s.hollows), s.overlay);
+        h = (h ^ s.gradient_channel) * k_fnv_prime;
+        for (const float v : {s.front, s.back, s.brightness[0], s.brightness[1], s.saturation[0], s.saturation[1], s.hollow_power[0],
+                              s.hollow_power[1], s.hollow_power[2], s.overlay_strength}) {
+            const float value = v + 0.0f; // (-0 is 0: equal keys, one hash)
+            u32 bits = 0;
+            std::memcpy(&bits, &value, 4);
+            h = (h ^ bits) * k_fnv_prime;
+        }
+    }
+    if (k.slot == Slot::normal && !k.second.empty()) {
+        u32 bits = 0;
+        const float value = k.strength + 0.0f;
+        std::memcpy(&bits, &value, 4);
+        h = (h ^ bits) * k_fnv_prime;
+    }
     h = (h ^ static_cast<u64>(k.slot)) * k_fnv_prime;
     h = (h ^ (k.green_down ? 1u : 0u)) * k_fnv_prime;
     return static_cast<usize>(h);
@@ -624,6 +795,14 @@ std::filesystem::path TextureLibrary::cache_file(const Key& key, u32 max_side) c
         state = hash_file_state(state, path, shine_ok);
         state = hash_u64(state, shine_ok ? 9u : 10u); // (a missing one changes nothing, and says so)
     });
+    if (!key.shade.empty()) {
+        for (const std::string* path : {&key.shade.gradient, &key.shade.kinds, &key.shade.hollows, &key.shade.overlay}) {
+            if (path->empty()) continue;
+            bool shade_ok = true;
+            state = hash_file_state(state, *path, shade_ok);
+            state = hash_u64(state, shade_ok ? 11u : 12u); // (a missing one leaves its part out, and says so)
+        }
+    }
     if (!ok) return {};
     return m_cache / (hex(named) + "-" + hex(state) + ".gtex");
 }
@@ -641,6 +820,9 @@ TextureLibrary::Ref TextureLibrary::request(const Key& given) {
         if (!key.shine.mask.empty()) key.shine.mask = MeshLibrary::normalize(given.shine.mask);
         if (!key.shine.cavity_map.empty()) key.shine.cavity_map = MeshLibrary::normalize(given.shine.cavity_map);
         for (world::SkinShineArea& a : key.shine.areas) a.mask = MeshLibrary::normalize(a.mask);
+        for (std::string* path : {&key.shade.gradient, &key.shade.kinds, &key.shade.hollows, &key.shade.overlay}) {
+            if (!path->empty()) *path = MeshLibrary::normalize(*path);
+        }
         auto known = m_lookup.find(key);
         if (known == m_lookup.end()) {
             known = m_lookup.emplace(key, static_cast<Ref>(m_entries.size())).first;
@@ -704,6 +886,32 @@ std::array<TextureLibrary::Ref, 3> TextureLibrary::request(const world::HairCard
     return {request(flow), request(root), request(id)};
 }
 
+TextureLibrary::Key TextureLibrary::colour_key(const std::string& path, const world::ColourShade& shade) {
+    Key color;
+    color.path = path;
+    color.slot = Slot::base_color;
+    if (!path.empty()) color.shade = shade.drawn(); // (what says nothing left out: one texture for shades drawn alike)
+    return color;
+}
+
+TextureLibrary::Key TextureLibrary::colour_key(const world::MaterialMaps& maps) {
+    Key color = colour_key(maps.base_color, maps.shade);
+    if (!maps.base_color.empty() && maps.opacity != maps.base_color) color.second = maps.opacity; // (the same file: its own alpha)
+    return color;
+}
+
+TextureLibrary::Key TextureLibrary::normal_key(const world::MaterialMaps& maps) {
+    Key normal;
+    normal.path = maps.normal;
+    normal.slot = Slot::normal;
+    normal.green_down = maps.normal_green_down && !maps.normal.empty();
+    if (!maps.normal.empty() && !maps.normal_second.empty() && maps.normal_second_strength > 0.0f) {
+        normal.second = maps.normal_second;
+        normal.strength = maps.normal_second_strength;
+    }
+    return normal;
+}
+
 TextureLibrary::MaterialRefs TextureLibrary::request(const world::MaterialMaps& maps, const world::SkinLook* skin, bool through) {
     const bool green_down = maps.normal_green_down && !maps.normal.empty();
     const auto key = [](const std::string& path, Slot slot, bool down) {
@@ -724,10 +932,8 @@ TextureLibrary::MaterialRefs TextureLibrary::request(const world::MaterialMaps& 
         surface.grey = 2;
     }
     if (skin != nullptr && !surface.path.empty()) surface.shine = skin->shine;
-    Key color = key(maps.base_color, Slot::base_color, false);
-    if (!maps.base_color.empty() && maps.opacity != maps.base_color) color.second = maps.opacity; // (the same file: its own alpha)
-    return {request(color),
-            request(key(maps.normal, Slot::normal, green_down)),
+    return {request(colour_key(maps)),
+            request(normal_key(maps)),
             request(surface),
             request(key(maps.occlusion, Slot::occlusion, false)),
             request(key(maps.emissive, Slot::base_color, false)),
@@ -888,6 +1094,31 @@ void TextureLibrary::cook_into(const Key& key, u32 max_side, u32 preview_side, D
                         take_opacity(image, opacity, max_side);
                     } else {
                         done->warning = "opacity map " + key.second + " left out: " + why;
+                    }
+                }
+                if (key.slot == Slot::base_color && !key.shade.empty()) {
+                    const auto load = [&](const std::string& path, texture::Image& to) -> const texture::Image* {
+                        if (path.empty()) return nullptr;
+                        std::string why;
+                        if (load_image(path, to, why)) return &to;
+                        done->warning += (done->warning.empty() ? "" : "; ") + ("shading picture " + path + " could not be read, so its part of the shading is missing: " + why);
+                        return nullptr;
+                    };
+                    texture::Image gradient, kinds, hollows;
+                    // (A front and back alike: the gradient says nothing, and is not read.)
+                    const texture::Image* const g = key.shade.front != key.shade.back ? load(key.shade.gradient, gradient) : nullptr;
+                    const texture::Image* const k = load(key.shade.kinds, kinds);
+                    const texture::Image* const h = load(key.shade.hollows, hollows);
+                    texture::Image overlay;
+                    pack_shade(image, key.shade, g, k, h, key.shade.overlay_strength > 0.0f ? load(key.shade.overlay, overlay) : nullptr);
+                }
+                if (key.slot == Slot::normal && !key.second.empty() && key.strength > 0.0f) {
+                    texture::Image second;
+                    std::string why;
+                    if (load_image(key.second, second, why)) {
+                        add_normals(image, second, key.strength);
+                    } else {
+                        done->warning = "second bump picture " + key.second + " could not be read, so it is left out: " + why;
                     }
                 }
                 if (key.slot == Slot::flow && !key.second.empty()) {
