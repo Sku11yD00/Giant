@@ -175,8 +175,10 @@ public:
     Ref request_displacement(const world::SkinLook& skin);
     // Its transmission map (SkinLook::transmission_map), one linear channel.
     Ref request_transmission(const world::SkinLook& skin);
-    // Its masks (SkinLook::detail_mask and spread_mask) as one linear texture: red the detail's,
-    // green the spread's, white for the one it does not have; k_no_ref for neither.
+    // Its masks (SkinLook::detail_mask and spread_mask) as one texture of two channels, the
+    // larger image's size: red the detail's fourth root (so that its smaller levels average the
+    // mask itself; white without one), green the spread's (mid grey without one: the strength as
+    // it is); k_no_ref for neither.
     Ref request_masks(const world::SkinLook& skin);
     // Hair cards' own maps: the flow map (linear slopes, its green flipped by flow_green_down,
     // averaged in smaller levels only where `maps` says strands are: its opacity image, else its
@@ -253,6 +255,11 @@ public:
     static bool built_in_image(std::string_view path, texture::Image& out);
     static bool built_in_image_there(std::string_view path); // whether there is one of that name (nothing made)
 
+    // A skin's masks into what a roughness and metalness texture is cooked from: `image` (the
+    // pore mask; its red) and `spread` (the light-spread mask; null or unreadable: mid grey, the
+    // strength as it is), at the larger's size (k_masks_side a side at most, larger ones averaged down); green the pore mask's fourth root, blue the spread.
+    static void pack_masks(texture::Image& image, const texture::Image* spread);
+    static constexpr u32 k_masks_side = 1024; // the most texels a side a skin's masks are kept at (the renderer never wants them sharper)
     // Grey images of roughness and of metalness made one glTF metallic-roughness image in
     // `image` (roughness G, metallic B): `image` is the roughness one, or with `is_metal` the
     // metalness one (roughness then all 1: the material's value rules). `metal`: the metalness

@@ -171,6 +171,7 @@ inline std::string apply_maps(const ai::Json& json, world::MaterialMaps& maps) {
         if (std::string bad = image("overlay", s.overlay); !bad.empty()) return bad;
         s.overlay_strength = shade->value("overlay_strength", s.overlay_strength);
         s.overlay_multiplies = shade->value("overlay_multiplies", s.overlay_multiplies);
+        if (s.overlay.empty()) s.overlay_multiplies = false; // (no layer: nothing to say how it is laid)
         s.gradient_channel = shade->value("gradient_channel", s.gradient_channel);
         s.front = shade->value("front", s.front);
         s.back = shade->value("back", s.back);

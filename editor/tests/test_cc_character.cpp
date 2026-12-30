@@ -417,6 +417,38 @@ GIANT_TEST("character creator: skin, eyes, teeth, tongue and hair take the engin
         apply_cc_material(head, "Std_Skin_Head", folder.name, false, false, masked, said);
         GIANT_CHECK(masked.skin && masked.skin->spread_mask.ends_with("textures/head_SSSMap.png") &&
                     masked.skin->detail_mask.empty() == masked.skin->detail_normal.empty());
+        {
+            // With no pore map, no pore mask: not set, not said, and not in a game's package.
+            CcMaterial smooth = head;
+            smooth.micro_normal.clear();
+            std::vector<std::string> quiet; // (the body's missing files are said here too: only what names these counts)
+            const auto says = [&quiet](const char* what) {
+                return std::count_if(quiet.begin(), quiet.end(), [what](const std::string& w) { return w.find(what) != std::string::npos; });
+            };
+            world::Material bare_skin;
+            apply_cc_material(smooth, "Std_Skin_Head", folder.name, false, false, bare_skin, quiet);
+            GIANT_CHECK(bare_skin.skin && bare_skin.skin->detail_mask.empty() && bare_skin.skin->detail_normal.empty() && says("MicroNMask") == 0);
+            CcCharacter one;
+            one.materials["Std_Skin_Head"] = smooth;
+            const std::vector<std::string> named = cc_image_names(one);
+            GIANT_CHECK(std::find(named.begin(), named.end(), "textures/head_MicroNMask.png") == named.end() &&
+                        std::find(named.begin(), named.end(), "textures/head_SSSMap.png") != named.end());
+            // A head's Blend layer takes the place of a second colour layer of no strength; one of
+            // some strength keeps it, and that is said.
+            folder.put("head_blend.png");
+            smooth.blend = "textures/head_blend.png";
+            smooth.blend_mode = "Overlay";
+            smooth.blend_strength = 40.0;
+            world::Material blended;
+            apply_cc_material(smooth, "Std_Skin_Head", folder.name, false, false, blended, quiet);
+            GIANT_CHECK(says("Blend layer") == 0 && blended.maps.shade.overlay.ends_with("textures/head_blend.png") &&
+                        std::abs(blended.maps.shade.overlay_strength - 0.4f) < 1e-6f && !blended.maps.shade.overlay_multiplies);
+            smooth.numbers["BaseColor Blend2 Strength"] = 0.5;
+            world::Material kept_layer;
+            apply_cc_material(smooth, "Std_Skin_Head", folder.name, false, false, kept_layer, quiet);
+            GIANT_CHECK(says("already has a second colour layer") == 1 &&
+                        kept_layer.maps.shade.overlay.ends_with("textures/head_BCB.png") && kept_layer.maps.shade.overlay_strength == 0.5f);
+        }
         head.micro_normal = "textures/pores.png";
         world::Material pored;
         apply_cc_material(head, "Std_Skin_Head", folder.name, false, false, pored, said);
@@ -591,6 +623,22 @@ GIANT_TEST("character creator: hair takes its own maps and numbers: flow, root a
         other.blend_mode = "Overlay";
         apply_cc_material(other, "Hair_Transparency", folder.name, false, true, m, said);
         GIANT_CHECK(said.empty() && !m.maps.shade.overlay.empty() && !m.maps.shade.overlay_multiplies);
+        other.blend_mode.clear(); // (no mode given: Character Creator's usual, Multiply)
+        m = {};
+        apply_cc_material(other, "Hair_Transparency", folder.name, false, true, m, said);
+        GIANT_CHECK(said.empty() && m.maps.shade.overlay_multiplies);
+        {
+            // A game's package takes it along where it is drawn (its colour image the model's own too), and not otherwise.
+            CcCharacter one;
+            CcMaterial packed = other;
+            packed.base_color.clear();
+            one.materials["Hair_Transparency"] = packed;
+            std::vector<std::string> named = cc_image_names(one);
+            GIANT_CHECK(std::find(named.begin(), named.end(), "textures/hair_blend_multiply.png") != named.end());
+            one.materials["Hair_Transparency"].blend_mode = "Addition";
+            named = cc_image_names(one);
+            GIANT_CHECK(std::find(named.begin(), named.end(), "textures/hair_blend_multiply.png") == named.end());
+        }
         other.blend_mode = "Addition";
         m = {};
         apply_cc_material(other, "Hair_Transparency", folder.name, false, true, m, said);

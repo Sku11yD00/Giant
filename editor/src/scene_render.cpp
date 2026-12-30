@@ -29,8 +29,8 @@ bool glass_cut_edge(const world::Material& look, std::string_view part, world::M
 namespace {
 
 // SceneFrame::skin_key's words a look: MaterialKey bits 19 to 27, 52 to 55, then its gloss's,
-// then its transmission map's ref's.
-constexpr usize k_skin_key_words = 15;
+// then its transmission map's ref's, then its masks' ref's.
+constexpr usize k_skin_key_words = 16;
 constexpr usize k_skin_gloss_word = 56 + SceneFrame::k_hair_key_more_words;
 // SceneFrame::eye_key's words a look: MaterialKey bits 29 to 40, then the k_eye_more_words from
 // k_eye_more_word.
@@ -41,7 +41,8 @@ constexpr usize k_eye_key_words = 12 + k_eye_more_words;
 constexpr usize k_skin_through_word = k_eye_more_word + k_eye_more_words;
 // The material's grime (world::Grime: its copy tone, noise and its size, dirt from the ground and its height, its seam,
 // glass's smudges, prints, dust and spots), from here to the key's end.
-constexpr usize k_grime_word = k_skin_through_word + 1;
+constexpr usize k_skin_masks_word = k_skin_through_word + 1; // skin's masks' ref
+constexpr usize k_grime_word = k_skin_masks_word + 1;
 constexpr usize k_grime_words = 10;
 // Its glow and light-through maps' refs, 1 if it has a through_color, and that colour.
 constexpr usize k_glow_word = k_grime_word + k_grime_words;
@@ -273,10 +274,6 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
             displacement = seen->second[1];
             through = seen->second[2];
             masks = seen->second[3];
-            // (Both in the key's one word, 16 bits each; a texture past that, which no session reaches, draws no masks.)
-            if (masks != TextureLibrary::k_no_ref && (masks >= 0xFFFEu || (through != TextureLibrary::k_no_ref && through >= 0xFFFEu))) {
-                masks = TextureLibrary::k_no_ref;
-            }
         }
         key.bits[19] = 1u | (textured && face != k_no_face ? (face + 1u) << 8 : 0u) | // (a face's skin is its own look,
                        (glow != k_no_face ? (glow + 1u) << 16 : 0u);                 // and a glowing one's)
@@ -291,9 +288,8 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
         // (As the renderer takes it: 2 more with a shine of its own, whose maps are the roughness texture's.)
         const float gloss = (std::isfinite(s.gloss) ? std::clamp(s.gloss, 0.0f, 1.0f) + 0.0f : 1.0f) + (s.shine.empty() ? 0.0f : 2.0f);
         std::memcpy(&key.bits[k_skin_gloss_word], &gloss, 4);
-        // (Its transmission map and its masks: one word, each its ref and 1, 0 for none.)
-        key.bits[k_skin_through_word] = (through == TextureLibrary::k_no_ref ? 0u : (through + 1u) & 0xFFFFu) |
-                                        (masks == TextureLibrary::k_no_ref ? 0u : (masks + 1u) << 16);
+        key.bits[k_skin_through_word] = through;
+        key.bits[k_skin_masks_word] = masks;
         key.bits[14] |= skin_sized ? 4u : 0u;
     }
     if (m.eye && !terrain) {
@@ -388,7 +384,8 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
                 if (std::memcmp(&out.skin_key[l * k_skin_key_words], &key.bits[19], 9 * sizeof(u32)) == 0 &&
                     std::memcmp(&out.skin_key[l * k_skin_key_words + 9], &key.bits[52], 4 * sizeof(u32)) == 0 &&
                     out.skin_key[l * k_skin_key_words + 13] == key.bits[k_skin_gloss_word] &&
-                    out.skin_key[l * k_skin_key_words + 14] == key.bits[k_skin_through_word]) {
+                    out.skin_key[l * k_skin_key_words + 14] == key.bits[k_skin_through_word] &&
+                    out.skin_key[l * k_skin_key_words + 15] == key.bits[k_skin_masks_word]) {
                     look_index = static_cast<u32>(l);
                     break;
                 }
@@ -405,6 +402,7 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
             out.skin_key.insert(out.skin_key.end(), &key.bits[52], &key.bits[56]);
             out.skin_key.push_back(key.bits[k_skin_gloss_word]);
             out.skin_key.push_back(key.bits[k_skin_through_word]);
+            out.skin_key.push_back(key.bits[k_skin_masks_word]);
             render::SkinLook look;
             look.scatter = skin_scatter(s);
             look.strength = s.strength;

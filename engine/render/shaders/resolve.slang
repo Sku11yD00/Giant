@@ -1492,7 +1492,8 @@ float2 skin_masks(ByteAddressBuffer looks, uint at, Hit s) {
         return float2(1.0, 1.0);
     }
     const float2 m = material_sample(masks, s).rg;
-    return float2(m.x, min(m.y * 2.0, 2.0));
+    const float shown = m.x * m.x; // (kept as its fourth root, a roughness texture's way)
+    return float2(shown * shown, min(m.y * 2.0, 2.0));
 }
 float glow_hash(float2 p) {
     p = frac(p * float2(123.34, 456.21));

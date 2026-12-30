@@ -88,7 +88,7 @@ struct SceneFrame {
     std::vector<u32> skin_displacement;
     std::vector<u32> skin_transmission;
     std::vector<u32> skin_masks; // (its masks texture's: SkinLook::detail_mask and spread_mask cooked as one)
-    std::vector<u32> skin_key; // each look's key words (k_skin_key_words: MaterialKey bits 19 to 27, 52 to 55, its gloss, its transmission map)
+    std::vector<u32> skin_key; // each look's key words (k_skin_key_words: MaterialKey bits 19 to 27, 52 to 55, its gloss, its transmission map, its masks)
     // Faces with expression wrinkles (FaceWrinkles): an animated entity whose mesh has them
     // takes a slot (at most render::k_max_skin_wrinkles; later ones show none), its head's
     // skin look names it, and pose_faces fills its grid from the entity's pose each frame.
@@ -280,7 +280,7 @@ struct SceneFrame {
         // then skin's transmission map's ref (k_skin_through_word); then its grime's
         // (world::Grime, k_grime_word on); then its glow and light-through maps' refs, whether it
         // has a through_color, and that colour (k_glow_word on); then a road's section (k_road_word on).
-        u32 bits[98 + k_hair_key_more_words];
+        u32 bits[99 + k_hair_key_more_words];
         bool operator==(const MaterialKey&) const = default;
     };
     struct MaterialHash {

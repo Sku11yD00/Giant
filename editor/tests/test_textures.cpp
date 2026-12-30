@@ -1213,7 +1213,49 @@ GIANT_TEST("textures: skin looks go to the renderer, one per skin material; thei
             GIANT_CHECK(e != nullptr && e->status == TextureLibrary::Status::ready && e->warning.empty() &&
                         e->key.slot == TextureLibrary::Slot::roughness_metal);
         }
-        // A spread mask that cannot be read is white (the strength as it is), and said: never black.
+        // A small flat pore mask beside a painted spread mask: the texture is the larger's size.
+        {
+            world::SkinLook small = *mk_masked.material.skin;
+            small.detail_mask = write_png(dir / "flat_mask.png", 4, 4, 255, 255, 255);
+            small.spread_mask = write_png(dir / "wide_spread.png", 64, 32, 90, 90, 90);
+            const TextureLibrary::Ref wide = textures.request_masks(small);
+            textures.finish();
+            GIANT_CHECK(textures.entry(wide)->status == TextureLibrary::Status::ready && textures.entry(wide)->width == 64 &&
+                        textures.entry(wide)->height == 32);
+        }
+        // What is cooked: the pore mask's fourth root in green (so that smaller levels average the
+        // mask itself), the spread in blue; with no spread mask mid grey, the strength as it is
+        // (white would double it), at the larger image's size.
+        {
+            texture::Image pore;
+            pore.width = 2, pore.height = 1;
+            pore.rgba = {0, 9, 9, 255, 255, 9, 9, 255};
+            texture::Image packed = pore;
+            TextureLibrary::pack_masks(packed, nullptr);
+            GIANT_CHECK(packed.width == 2 && packed.rgba[1] == 0 && packed.rgba[5] == 255 && packed.rgba[2] == 128 && packed.rgba[6] == 128);
+            texture::Image half = pore;
+            half.rgba[0] = 16; // (a sixteenth, about: its fourth root a half)
+            TextureLibrary::pack_masks(half, nullptr);
+            GIANT_CHECK(std::abs(int{half.rgba[1]} - 128) <= 1);
+            texture::Image spread;
+            spread.width = 4, spread.height = 2;
+            spread.rgba.assign(4 * 2 * 4, 255);
+            for (usize i = 0; i < 8; ++i) spread.rgba[i * 4] = static_cast<u8>(i * 30);
+            packed = pore;
+            TextureLibrary::pack_masks(packed, &spread);
+            GIANT_CHECK(packed.width == 4 && packed.height == 2 && packed.rgba[0 * 4 + 1] == 0 && packed.rgba[3 * 4 + 1] == 255);
+            for (usize i = 0; i < 8; ++i) GIANT_CHECK(packed.rgba[i * 4 + 2] == i * 30);
+            // Larger than the masks are ever drawn: averaged down to k_masks_side a side.
+            texture::Image big;
+            big.width = 4096, big.height = 2048;
+            big.rgba.assign(usize{4096} * 2048 * 4, 255);
+            for (usize i = 0; i < usize{4096} * 2048; ++i) big.rgba[i * 4] = (i % 4096) % 4 < 2 ? u8{0} : u8{200}; // (stripes two texels wide)
+            packed = pore;
+            TextureLibrary::pack_masks(packed, &big);
+            GIANT_CHECK(packed.width == TextureLibrary::k_masks_side && packed.height == TextureLibrary::k_masks_side / 2 &&
+                        packed.rgba[2] == 100 && packed.rgba[(usize{511} * 1024 + 777) * 4 + 2] == 100);
+        }
+        // A spread mask that cannot be read is mid grey (the strength as it is), and said: never black.
         world::SkinLook mk_lost = *mk_masked.material.skin;
         mk_lost.spread_mask = (dir / "no_such_mask.png").generic_string();
         const TextureLibrary::Ref mk_lacking = textures.request_masks(mk_lost);
@@ -2820,8 +2862,21 @@ GIANT_TEST("textures: a colour's shade is worked into its texture: kinds apart, 
             other.overlay = layered.overlay = "x";
             other.overlay_multiplies = false;
             GIANT_CHECK(!(other.drawn() == layered.drawn()) && TextureLibrary::colour_key("c.png", other) != TextureLibrary::colour_key("c.png", layered));
-            other.overlay_strength = layered.overlay_strength = 0.0f; // (of no strength: how it would blend says nothing)
-            GIANT_CHECK(other.drawn() == layered.drawn());
+            // Saved, read back, set and shown.
+            world::Scene saved;
+            world::Entity darkened;
+            darkened.material.maps.base_color = "c.png";
+            darkened.material.maps.shade = layered;
+            const world::EntityId kept = saved.add(darkened);
+            world::Scene loaded;
+            GIANT_CHECK(!world::load_scene(world::save_scene(saved), loaded) && loaded.find(kept) != nullptr &&
+                        loaded.find(kept)->material.maps.shade == layered && loaded.find(kept)->material.maps.shade.overlay_multiplies);
+            GIANT_CHECK(maps_json(darkened.material.maps)["shade"]["overlay_multiplies"] == true);
+            // Of no strength, how it would blend says nothing (beside something that is drawn).
+            other.brightness[0] = layered.brightness[0] = 0.5f;
+            other.overlay_strength = layered.overlay_strength = 0.0f;
+            GIANT_CHECK(!other.empty() && other.drawn() == layered.drawn() && !other.drawn().overlay_multiplies && !layered.drawn().overlay_multiplies);
+            layered.brightness[0] = 1.0f;
             layered.overlay.clear();
             layered.overlay_strength = 0.5f;
         }

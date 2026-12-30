@@ -345,6 +345,49 @@ void TextureLibrary::pack_grey(texture::Image& image, bool is_metal, const textu
     }
 }
 
+void TextureLibrary::pack_masks(texture::Image& image, const texture::Image* spread) {
+    if (!whole(image)) return;
+    const bool has = spread != nullptr && whole(*spread);
+    // (The larger image's size for both, so that a small flat one beside a painted one does not
+    // blur it away: Character Creator writes a 4 by 4 white image for a mask that is not painted.)
+    const bool wider = has && u64{spread->width} * spread->height > u64{image.width} * image.height;
+    texture::Image out;
+    out.width = wider ? spread->width : image.width;
+    out.height = wider ? spread->height : image.height;
+    // (Broad areas, never drawn sharper than k_masks_side texels a side: larger images are
+    // averaged down to it, a sixteenth of a 4096 image's memory and cooking.)
+    u32 taps = 1;
+    while (std::max(out.width, out.height) > k_masks_side) {
+        out.width = std::max(out.width / 2, 1u);
+        out.height = std::max(out.height / 2, 1u);
+        taps *= 2;
+    }
+    taps = std::min(taps, 4u);
+    out.rgba.assign(static_cast<usize>(out.width) * out.height * 4, 255);
+    // An image's grey under texel (x, y) of the output: the average of taps by taps places in it.
+    const auto under = [&](const texture::Image& from, u32 x, u32 y) -> u8 {
+        if (taps == 1 || (from.width <= out.width && from.height <= out.height)) return grey_at(from, x, y, out.width, out.height);
+        u32 sum = 0;
+        for (u32 j = 0; j < taps; ++j) {
+            for (u32 i = 0; i < taps; ++i) sum += grey_at(from, x * taps + i, y * taps + j, out.width * taps, out.height * taps);
+        }
+        return static_cast<u8>((sum + taps * taps / 2) / (taps * taps));
+    };
+    // (The pore mask as its fourth root: a roughness texture's first channel is averaged to the
+    // fourth power into its smaller levels, so the mask itself is what averages, and the shader
+    // raises it back. With no spread mask, mid grey: the strength as it is.)
+    std::array<u8, 256> root{};
+    for (u32 v = 0; v < 256; ++v) root[v] = static_cast<u8>(std::lround(std::pow(static_cast<double>(v) / 255.0, 0.25) * 255.0));
+    for (u32 y = 0; y < out.height; ++y) {
+        for (u32 x = 0; x < out.width; ++x) {
+            u8* texel = &out.rgba[(static_cast<usize>(y) * out.width + x) * 4];
+            texel[1] = root[under(image, x, y)];
+            texel[2] = has ? under(*spread, x, y) : u8{128};
+        }
+    }
+    image = std::move(out);
+}
+
 void TextureLibrary::pack_occlusion(texture::Image& image, const texture::Image* occlusion, bool beside) {
     if (!whole(image)) return;
     const bool has = occlusion != nullptr && whole(*occlusion);
@@ -785,6 +828,8 @@ std::filesystem::path TextureLibrary::cache_file(const Key& key, u32 max_side) c
         // (Colour drawn up to a finer opacity map's size since: cooked again.)
         if (key.slot == Slot::base_color) state = hash_u64(state, 6u);
     }
+    // (A skin's masks: cooked at the larger image's size, the pore mask as its fourth root.)
+    if (key.slot == Slot::roughness_metal && key.grey == 4) state = hash_u64(state, 12u);
     if (!key.occlusion.empty()) {
         bool occlusion_ok = true;
         state = hash_file_state(state, key.occlusion, occlusion_ok);
@@ -1159,9 +1204,11 @@ void TextureLibrary::cook_into(const Key& key, u32 max_side, u32 preview_side, D
                                                           : "metalness map " + key.second + " left out (no metal drawn): " + why;
                         }
                     }
-                    // (A skin's masks: one that is missing is white, never the black of no metal.)
-                    pack_grey(image, key.grey == 2, key.second.empty() ? nullptr : (has_metal ? &metal : nullptr),
-                              !key.second.empty() && key.grey != 4);
+                    if (key.grey == 4) {
+                        pack_masks(image, has_metal ? &metal : nullptr);
+                    } else {
+                        pack_grey(image, key.grey == 2, key.second.empty() ? nullptr : (has_metal ? &metal : nullptr), !key.second.empty());
+                    }
                 }
                 if (key.slot == Slot::roughness_metal && !key.occlusion.empty()) {
                     texture::Image occlusion;

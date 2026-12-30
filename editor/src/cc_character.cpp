@@ -425,6 +425,13 @@ std::optional<CcCharacter> read_cc_character_beside(const std::filesystem::path&
     return read;
 }
 
+namespace {
+// Whether its "Blend" layer is one that is worked into a colour image: of some strength, and of a mode that is drawn.
+bool blend_drawn(const CcMaterial& m) {
+    return !m.blend.empty() && m.blend_strength > 0.0 && (m.blend_mode.empty() || m.blend_mode == "Multiply" || m.blend_mode == "Overlay");
+}
+} // namespace
+
 std::vector<std::string> cc_image_names(const CcCharacter& character) {
     std::vector<std::string> names;
     for (const auto& [name, m] : character.materials) {
@@ -432,8 +439,8 @@ std::vector<std::string> cc_image_names(const CcCharacter& character) {
             if (!image->empty() && std::find(names.begin(), names.end(), *image) == names.end()) names.push_back(*image);
         }
         // (Hair's own maps only where they are used: hair cards by its shader.)
-        // (A Blend layer wherever there is a colour image for it to be worked into.)
-        if (!m.blend.empty() && !m.base_color.empty() && std::find(names.begin(), names.end(), m.blend) == names.end()) names.push_back(m.blend);
+        // (A Blend layer wherever it is worked into a colour image: the JSON's or the model's own.)
+        if (blend_drawn(m) && std::find(names.begin(), names.end(), m.blend) == names.end()) names.push_back(m.blend);
         if (m.shader == CcShader::hair) {
             for (const std::string* image : {&m.hair_flow, &m.hair_root, &m.hair_id, &m.hair_shine_mask}) {
                 if (!image->empty() && std::find(names.begin(), names.end(), *image) == names.end()) names.push_back(*image);
@@ -449,6 +456,7 @@ std::vector<std::string> cc_image_names(const CcCharacter& character) {
         if (drawn_as(m.shader, name) == CcShader::skin) {
             for (const std::string* image : {&m.specular_mask, &m.cavity, &m.areas[0], &m.areas[1], &m.areas[2], &m.areas[3], &m.micro_normal_mask,
                                              &m.sss_map}) {
+                if (image == &m.micro_normal_mask && m.micro_normal.empty()) continue; // (a mask of pores it does not have)
                 if (!image->empty() && std::find(names.begin(), names.end(), *image) == names.end()) names.push_back(*image);
             }
         }
@@ -879,9 +887,14 @@ CcPart apply_cc_material(const CcMaterial& cc, std::string_view name, const std:
         material.eye = eye;
         // Its second colour layer ("EyeBlendMap2", by half its "BlendMap2 Strength" as Reallusion's
         // Unity importer reads it): worked into the colour texture, as a head's is.
-        if (const double laid = 0.5 * cc.number("BlendMap2 Strength", 0.0); laid > 0.0 && !cc.eye_blend.empty() && eye.painted) {
-            maps.shade.overlay = file(cc.eye_blend);
-            if (!maps.shade.overlay.empty()) maps.shade.overlay_strength = unit(laid, 0.0, 1.0);
+        if (const double laid = 0.5 * cc.number("BlendMap2 Strength", 0.0); laid > 0.0 && !cc.eye_blend.empty()) {
+            if (eye.painted) {
+                maps.shade.overlay = file(cc.eye_blend);
+                if (!maps.shade.overlay.empty()) maps.shade.overlay_strength = unit(laid, 0.0, 1.0);
+            } else {
+                warnings.push_back("the second colour layer of the eye \"" + std::string(name) +
+                                   "\" is not drawn: the eye has no colour image for it to be painted into");
+            }
         }
         // Its other images change the picture only by these numbers, and are not drawn: said
         // where they would. (Flat, the white's bumps are none; with no inner scale, the iris has
@@ -975,15 +988,17 @@ CcPart apply_cc_material(const CcMaterial& cc, std::string_view name, const std:
     // Its "Blend" layer (any material may carry one; hair's darkens the strands lying deep):
     // worked into the colour texture as the head's second layer is, where that has not taken
     // the place, by its mode. (A mode that is not drawn, or no colour image to work it into: said.)
+    // (A second colour layer of no strength, kept only for its card, gives its place up.)
     if (!cc.blend.empty() && cc.blend_strength > 0.0 && !part.hidden) {
         const bool multiplies = cc.blend_mode.empty() || cc.blend_mode == "Multiply";
-        if (!multiplies && cc.blend_mode != "Overlay") {
+        if (!blend_drawn(cc)) {
             warnings.push_back("the Blend layer of \"" + std::string(name) + "\" is of the mode " + cc.blend_mode +
                                ", which is not drawn (Multiply and Overlay are)");
         } else if (maps.base_color.empty()) {
-            warnings.push_back("the Blend layer of \"" + std::string(name) + "\" is not drawn: it has no colour image to be worked into");
-        } else if (!maps.shade.overlay.empty()) {
-            warnings.push_back("the Blend layer of \"" + std::string(name) + "\" is not drawn: its second colour layer has the place");
+            warnings.push_back("the Blend layer of \"" + std::string(name) + "\" is not drawn: the part has no colour image for it to be painted into");
+        } else if (!maps.shade.overlay.empty() && maps.shade.overlay_strength > 0.0f) {
+            warnings.push_back("the Blend layer of \"" + std::string(name) +
+                               "\" is not drawn: this part already has a second colour layer (BaseColor Blend2 or EyeBlendMap2), and one is drawn");
         } else if (std::string layer = file(cc.blend); !layer.empty()) {
             maps.shade.overlay = std::move(layer);
             maps.shade.overlay_strength = unit(cc.blend_strength / 100.0, 0.0, 1.0);
