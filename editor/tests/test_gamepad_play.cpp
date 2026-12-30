@@ -10,7 +10,6 @@
 
 #include "giant_test.h"
 
-#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <string>
@@ -349,13 +348,13 @@ GIANT_TEST("gamepad commands: get_gamepad says what is held; rumble is felt only
 
 GIANT_TEST("gamepad stress: a frame of stick walking and looking stays tiny") {
     Fixture f;
-    const auto start = std::chrono::steady_clock::now();
+    const giant::test::Work start;
     const int frames = 200000;
     for (int i = 0; i < frames; ++i) {
         const float a = static_cast<float>(i % 200) / 100.0f - 1.0f;
         f.play.handle_sticks(a, -a, a * 0.5f, a * 0.25f, 1.0f / 240.0f);
     }
-    const double us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count() / frames;
+    const double us = start.us() / frames;
     std::printf("gamepad sticks: %.3f us a frame\n", us);
     GIANT_CHECK(std::isfinite(f.play.yaw()) && us < 50.0);
 }

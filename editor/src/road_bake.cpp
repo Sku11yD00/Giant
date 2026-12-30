@@ -2,6 +2,7 @@
 
 #include "editor_commands.h"
 #include "road_dress.h"
+#include "road_edit.h"
 #include "road_wear.h"
 #include "world_streaming.h"
 
@@ -301,14 +302,7 @@ Crushed crush_baked(world::GroundRecipe& recipe, std::span<const ScatterPlacer::
     return out;
 }
 
-namespace {
-
-using ai::CommandContext;
-using ai::CommandResult;
-using ai::Json;
-
-// The path step a command names: `step` (its index in the recipe) or `name` (the first of that name).
-std::optional<usize> named_step(const EditorState& state, const Json& args, std::string& error) {
+std::optional<usize> named_path_step(const EditorState& state, const ai::Json& args, std::string& error) {
     const std::vector<world::RecipeStep>& steps = state.scene.recipe.steps;
     if (args.contains("step") == args.contains("name")) {
         error = "give the path step as `step` (its index) or `name`, one of them";
@@ -319,12 +313,8 @@ std::optional<usize> named_step(const EditorState& state, const Json& args, std:
         k = args["step"].get<usize>();
     } else {
         const std::string name = args["name"].get<std::string>();
-        for (usize i = 0; i < steps.size(); ++i) {
-            if (steps[i].name == name) {
-                k = i;
-                break;
-            }
-        }
+        const std::vector<std::string> names = path_names(state.scene.recipe);
+        if (!name.empty()) k = static_cast<usize>(std::find(names.begin(), names.end(), name) - names.begin());
     }
     if (k >= steps.size()) {
         error = "the recipe has no such step";
@@ -337,6 +327,30 @@ std::optional<usize> named_step(const EditorState& state, const Json& args, std:
     return k;
 }
 
+void put_path_step(EditorState& state, ai::CommandContext& context, usize k, world::RecipeStep step) {
+    // (A drag's next value takes the last one's place in the undo step: one copy of a road's hand changes a drag.)
+    if (const auto last = state.path_step_put.step.lock(); last && context.merging() && state.path_step_put.index == k &&
+                                                           state.path_step_put.scene == state.scene_generation) {
+        *last = std::move(step);
+        state.scene.recipe.steps[k] = *last;
+        return;
+    }
+    auto was = std::make_shared<const world::RecipeStep>(state.scene.recipe.steps[k]);
+    auto is = std::make_shared<world::RecipeStep>(std::move(step));
+    state.path_step_put = {is, k, state.scene_generation};
+    const auto put = [&state, k](const world::RecipeStep& s) {
+        if (k < state.scene.recipe.steps.size()) state.scene.recipe.steps[k] = s;
+    };
+    context.record(scene_change(state, [put, was] { put(*was); }, [put, is] { put(*is); }));
+    put(*is);
+}
+
+namespace {
+
+using ai::CommandContext;
+using ai::CommandResult;
+using ai::Json;
+
 Json stretches_json(const world::BakedStretches& baked) {
     Json out = Json::array();
     for (const world::BakedStretch& b : baked) {
@@ -345,21 +359,10 @@ Json stretches_json(const world::BakedStretches& baked) {
     return out;
 }
 
-// Puts `step` in the recipe at `k`, undoably (a look: the ground is not touched).
-void set_step(EditorState& state, CommandContext& context, usize k, world::RecipeStep step) {
-    auto was = std::make_shared<const world::RecipeStep>(state.scene.recipe.steps[k]);
-    auto is = std::make_shared<const world::RecipeStep>(std::move(step));
-    const auto put = [&state, k](const world::RecipeStep& s) {
-        if (k < state.scene.recipe.steps.size()) state.scene.recipe.steps[k] = s;
-    };
-    context.record(scene_change(state, [put, was] { put(*was); }, [put, is] { put(*is); }));
-    put(*is);
-}
-
 Json step_schema() {
     return {{"step", {{"type", "integer"}, {"minimum", 0}, {"maximum", world::k_max_recipe_steps - 1},
                       {"description", "The path step's index in the ground recipe (get_ground_recipe)."}}},
-            {"name", {{"type", "string"}, {"maxLength", world::k_max_recipe_name}, {"description", "Or the path step's name."}}}};
+            {"name", {{"type", "string"}, {"maxLength", world::k_max_recipe_name}, {"description", "Or the path's name (one with none, or another's, is \"Road 2\" and so on)."}}}};
 }
 
 void add(ai::CommandRegistry& registry, ai::CommandDesc desc) {
@@ -397,7 +400,7 @@ void register_road_commands(ai::CommandRegistry& registry, EditorState& state) {
          false,
          [&state](const Json& args, CommandContext& context) {
              std::string error;
-             const std::optional<usize> k = named_step(state, args, error);
+             const std::optional<usize> k = named_path_step(state, args, error);
              if (!k) return CommandResult::failure(error);
              const world::RecipeStep& step = state.scene.recipe.steps[*k];
              const std::vector<world::RecipePathSample> line = world::recipe_path_spline(step.path);
@@ -426,7 +429,7 @@ void register_road_commands(ai::CommandRegistry& registry, EditorState& state) {
                                                                           : Vec3{1.0f, 1.0f, 1.0f})) {
                  return CommandResult::failure(*bad);
              }
-             set_step(state, context, *k, std::move(out));
+             put_path_step(state, context, *k, std::move(out));
              Json added = Json::array();
              for (const auto& [a, b] : counts.stretches) added.push_back({{"from", a}, {"to", b}});
              return CommandResult::success({{"added", std::move(added)},
@@ -451,7 +454,7 @@ void register_road_commands(ai::CommandRegistry& registry, EditorState& state) {
          false,
          [&state](const Json& args, CommandContext& context) {
              std::string error;
-             const std::optional<usize> k = named_step(state, args, error);
+             const std::optional<usize> k = named_path_step(state, args, error);
              if (!k) return CommandResult::failure(error);
              const double from = args.value("from", 0.0);
              const double to = args.value("to", world::k_max_recipe_path_length);
@@ -465,7 +468,7 @@ void register_road_commands(ai::CommandRegistry& registry, EditorState& state) {
              if (had > 0) std::erase_if(out.baked.edit(), hit);
              const usize removed = had - out.baked.size();
              if (removed == 0) return CommandResult::failure("no baked stretch there");
-             set_step(state, context, *k, std::move(out));
+             put_path_step(state, context, *k, std::move(out));
              return CommandResult::success({{"removed", removed}, {"baked", stretches_json(state.scene.recipe.steps[*k].baked)}});
          }});
 
@@ -490,7 +493,7 @@ void register_road_commands(ai::CommandRegistry& registry, EditorState& state) {
          false,
          [&state](const Json& args, CommandContext& context) {
              std::string error;
-             const std::optional<usize> k = named_step(state, args, error);
+             const std::optional<usize> k = named_path_step(state, args, error);
              if (!k) return CommandResult::failure(error);
              world::RecipeStep step = state.scene.recipe.steps[*k];
              if (step.surface == world::PathSurface::plain) return CommandResult::failure("only a trail or road is dressed (its `surface`)");
@@ -543,14 +546,14 @@ void register_road_commands(ai::CommandRegistry& registry, EditorState& state) {
          "Lists the roadside props a path step's `props` rules stand along it (set_ground_recipe: power poles "
          "with wires, signs, guard rails on bends and drops): how many each rule places (`rules`: kit, placing, "
          "count), the `wires` between them, kits named that the scene does not have (`missing_kits`: they draw "
-         "nothing), those taken away by hand (`removed`: rule, slot), and the props themselves (`props`: rule, slot, x, z, along, side, kit, changed), along the "
+         "nothing), those taken away by hand (`removed`: rule, slot), and the props themselves (`props`: name (what place_road_prop and remove_road_prop take), rule, slot, yaw (degrees), x, z, along, side, kit, changed), along the "
          "path or nearest `near` first. A prop's rule and slot name it for change_road_prop; they stay the same "
          "while the path's line and the rule's spacing do.",
          Json{{"type", "object"}, {"additionalProperties", false}, {"properties", list_props}},
          true,
          [&state](const Json& args, CommandContext&) {
              std::string error;
-             const std::optional<usize> k = named_step(state, args, error);
+             const std::optional<usize> k = named_path_step(state, args, error);
              if (!k) return CommandResult::failure(error);
              const world::RecipeStep& step = state.scene.recipe.steps[*k];
              const std::vector<world::RecipePathSample> line = world::recipe_path_spline(step.path);
@@ -591,10 +594,12 @@ void register_road_commands(ai::CommandRegistry& registry, EditorState& state) {
                  if (c.removed) removed.push_back({{"rule", c.rule}, {"slot", c.slot}});
              }
              const usize limit = args.value("limit", usize{100});
+             const std::string road = path_names(state.scene.recipe)[*k];
              Json props = Json::array();
              for (usize i = 0; i < places.size() && i < limit; ++i) {
                  const world::RoadPropPlace& p = places[i];
-                 props.push_back({{"rule", p.rule}, {"slot", p.slot}, {"x", p.x}, {"z", p.z}, {"along", p.along},
+                 props.push_back({{"name", road_prop_name(road, p.rule, p.slot)}, {"rule", p.rule}, {"slot", p.slot},
+                                  {"yaw", -static_cast<double>(p.yaw) * 57.29577951308232}, {"x", p.x}, {"z", p.z}, {"along", p.along},
                                   {"side", p.left ? "left" : "right"}, {"kit", std::string(p.kit)}, {"changed", p.changed}});
              }
              return CommandResult::success({{"count", total}, {"wires", wires}, {"rules", std::move(rules)},
@@ -624,7 +629,7 @@ void register_road_commands(ai::CommandRegistry& registry, EditorState& state) {
          false,
          [&state](const Json& args, CommandContext& context) {
              std::string error;
-             const std::optional<usize> k = named_step(state, args, error);
+             const std::optional<usize> k = named_path_step(state, args, error);
              if (!k) return CommandResult::failure(error);
              world::RecipeStep out = state.scene.recipe.steps[*k];
              const u32 rule = args["rule"].get<u32>(), slot = args["slot"].get<u32>();
@@ -634,7 +639,7 @@ void register_road_commands(ai::CommandRegistry& registry, EditorState& state) {
                  // (Whether its place is there now or not: a change may outlive it.)
                  if (std::erase_if(out.prop_changes, named) == 0) return CommandResult::failure("that prop is not changed");
                  const usize left = out.prop_changes.size();
-                 set_step(state, context, *k, std::move(out));
+                 put_path_step(state, context, *k, std::move(out));
                  return CommandResult::success({{"changed", left}});
              }
              // (The place must be one its rule makes, whatever was changed before.)
@@ -665,7 +670,7 @@ void register_road_commands(ai::CommandRegistry& registry, EditorState& state) {
              }
              if (const std::optional<std::string> bad = world::check_recipe_step(out)) return CommandResult::failure(*bad);
              const usize changed = out.prop_changes.size();
-             set_step(state, context, *k, std::move(out));
+             put_path_step(state, context, *k, std::move(out));
              return CommandResult::success({{"changed", changed}});
          }});
 }

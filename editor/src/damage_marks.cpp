@@ -189,13 +189,13 @@ float DamageMarks::size_of(Kind kind, float blow, bool bullet) {
 
 std::optional<DamageMarks::Frame> DamageMarks::frame(const world::Scene& scene, const sim::ScenePhysics& bodies, world::EntityId entity,
                                                      std::optional<u32> piece) {
-    const world::Entity* e = scene.find(entity);
+    const world::Entity* e = scene.find_here(entity);
     return e != nullptr ? frame_of(scene, bodies, *e, e->shape == world::Shape::kit && piece ? *piece : k_no_piece) : std::nullopt;
 }
 
 std::optional<u32> DamageMarks::nearest_piece(const world::Scene& scene, const sim::ScenePhysics& bodies, world::EntityId entity,
                                               const DVec3& point, float* far_off) {
-    const world::Entity* e = scene.find(entity);
+    const world::Entity* e = scene.find_here(entity);
     const world::Kit* kit = e != nullptr && e->shape == world::Shape::kit ? scene.kit_of(*e) : nullptr;
     if (kit == nullptr) return std::nullopt;
     std::optional<u32> best;
@@ -224,7 +224,7 @@ bool DamageMarks::add(const world::Scene& scene, const sim::ScenePhysics& bodies
         !std::isfinite(blow.point.y) || !std::isfinite(blow.point.z)) {
         return false;
     }
-    const world::Entity* e = scene.find(blow.entity);
+    const world::Entity* e = scene.find_here(blow.entity);
     if (e == nullptr || e->shape == world::Shape::cloth || e->shape == world::Shape::rope || e->shape == world::Shape::decal) return false;
     const world::Material* material = &e->material;
     float strength = 0.0f; // what it takes to break it (0: it does not)
@@ -351,7 +351,7 @@ DamageMarks::Placed DamageMarks::in_kit(const world::Kit& kit, u32 piece, const 
 
 std::optional<DamageMarks::Placed> DamageMarks::placed(const world::Scene& scene, const sim::ScenePhysics& bodies, world::EntityId entity,
                                                        std::optional<u32> piece, const MeshLibrary* meshes) {
-    const world::Entity* e = scene.find(entity);
+    const world::Entity* e = scene.find_here(entity);
     if (e == nullptr || !e->visible) return std::nullopt;
     Box b;
     if (e->shape == world::Shape::kit) {
@@ -395,7 +395,7 @@ std::array<u32, DamageMarks::k_kinds> DamageMarks::count() const {
 void DamageMarks::decals(const world::Scene& scene, const sim::ScenePhysics& bodies, const DVec3& camera, float pixel,
                          std::vector<render::Decal>& out) {
     for (auto it = m_marks.begin(); it != m_marks.end();) {
-        const world::Entity* e = scene.find(it->first);
+        const world::Entity* e = scene.find_here(it->first);
         if (e == nullptr) {
             m_count -= it->second.size();
             it = m_marks.erase(it);
@@ -405,6 +405,26 @@ void DamageMarks::decals(const world::Scene& scene, const sim::ScenePhysics& bod
         // (A piece's marks lie one after another as often as not: its frame looked up once a run.)
         u32 of = k_no_piece - 1;
         std::optional<Frame> frame;
+        float room = 0.0f; // how wide a mark that piece carries may be (0: any)
+        // The bodies that carry several of its loose pieces still joined (sorted; made when first asked).
+        std::vector<sim::BodyId> shared;
+        bool shared_made = false;
+        const auto in_chunk = [&](u32 piece) {
+            const sim::BodyId body = bodies.body_of_piece(e->id, piece);
+            if (body == sim::k_no_body) return false;
+            if (!shared_made) {
+                shared_made = true;
+                std::vector<sim::BodyId> all;
+                for (const sim::PiecePose& pose : bodies.piece_poses().at(e->id)) {
+                    if (const sim::BodyId b = pose.split ? sim::k_no_body : bodies.body_of_piece(e->id, pose.piece); b != sim::k_no_body) all.push_back(b);
+                }
+                std::sort(all.begin(), all.end());
+                for (usize k = 1; k < all.size(); ++k) {
+                    if (all[k] == all[k - 1] && (shared.empty() || shared.back() != all[k])) shared.push_back(all[k]);
+                }
+            }
+            return std::binary_search(shared.begin(), shared.end(), body);
+        };
         const world::Kit* kit = e->shape == world::Shape::kit ? scene.kit_of(*e) : nullptr;
         const bool broken = kit != nullptr && bodies.piece_poses().contains(e->id);
         Families families;
@@ -414,8 +434,22 @@ void DamageMarks::decals(const world::Scene& scene, const sim::ScenePhysics& bod
             if (m.piece != of) {
                 of = m.piece;
                 frame = frame_of(scene, bodies, *e, m.piece);
+                // A piece loose by itself carries the marks that fit on it. A web wider than the shard it is on
+                // would be laid on the floor round it, a star larger than the glass: it went as the pane did.
+                // (A slab come down in one, its pieces still joined, keeps its cracks: they lie across them.
+                // A piece of no known size, a mesh with no hull, keeps its own too.)
+                room = 0.0f;
+                if (frame && kit != nullptr && m.piece != k_no_piece && is_loose(bodies, e->id, m.piece)) {
+                    const world::KitPiece& on = kit->pieces[m.piece];
+                    if ((!on.hull.empty() || on.shape == world::Shape::cube) && !in_chunk(m.piece)) {
+                        const Placed box = in_kit(*kit, m.piece, e->transform.scale);
+                        const Vec3 s = box.hi - box.lo;
+                        room = k_most_of_loose * std::max({s.x, s.y, s.z});
+                    }
+                }
             }
             if (!frame) return true;
+            if (room > 0.0f && m.size * m.stretch > room) return true;
             if (!e->visible) return false;
             const Vec3 offset = rotate(frame->rotation, m.at);
             render::Decal d;

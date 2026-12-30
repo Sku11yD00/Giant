@@ -45,6 +45,7 @@ public:
         std::string title;
         std::string about;
         std::function<void()> chosen;
+        std::function<void()> inside; // a menu of its own, drawn by this (in place of `chosen`)
     };
     void add(Entry entry) { m_entries.push_back(std::move(entry)); }
 

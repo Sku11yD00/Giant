@@ -8,7 +8,6 @@
 #include "giant/world/terrain_brush.h"
 #include "giant_test.h"
 
-#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <span>
@@ -195,10 +194,10 @@ GIANT_TEST("water wake: waking by a big round lake looks its water up in a few m
     }
     WaterWake wake; // (128 cells a side)
     std::vector<PhysicsState::DentMark> dents{press(scene, 128.0, 128.0, 4.0, 1.0f)};
-    const auto t0 = std::chrono::steady_clock::now();
+    const giant::test::Work t0;
     wake.update(scene, dents, {}, 0.1, true);
     const double ms =
-        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        t0.ms();
     GIANT_CHECK(wake.awake());
     std::printf("[info] water wake: woken in %.1f ms\n", ms);
     // (45 ms in a debug build with sanitizers; a release build is several times faster)
@@ -300,10 +299,10 @@ GIANT_TEST("water wake: waking in a river cut into thousands of stretches (as on
     scene.water = {river};
     WaterWake wake; // (128 cells a side)
     std::vector<PhysicsState::DentMark> dents{press(scene, 128.0, 190.0, 2.0, 0.5f)};
-    const auto t0 = std::chrono::steady_clock::now();
+    const giant::test::Work t0;
     wake.update(scene, dents, {}, 0.1, true);
     const double ms =
-        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        t0.ms();
     GIANT_CHECK(wake.awake());
     std::printf("[info] water wake: woken in a river of 4000 stretches in %.1f ms\n", ms);
     GIANT_CHECK(ms < 150.0); // (a debug build with sanitizers)
@@ -655,10 +654,10 @@ GIANT_TEST("water wake: on the widest window (a corner every two cells) a steep 
     GIANT_CHECK(still.across == 257);
     settle(wake, physics, scene, still);
     GIANT_CHECK(wake.settled());
-    const auto t0 = std::chrono::steady_clock::now();
+    const giant::test::Work t0;
     const std::vector<world::Water> left = wake.leave(scene);
     const double ms =
-        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        t0.ms();
     std::printf("[info] water wake: asleep, its lakes left, in %.1f ms\n", ms);
     GIANT_CHECK(ms < 100.0); // (a debug build with sanitizers; a release build is several times faster)
     // The crater's lake only: nothing on the bank.

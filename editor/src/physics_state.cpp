@@ -1,5 +1,7 @@
 #include "physics_state.h"
 
+#include "mesh_collision.h"
+
 #include "live_snapshot.h"
 
 #include "giant/geometry/chop.h"
@@ -40,6 +42,7 @@ PhysicsState::PhysicsState()
       m_ballistics(m_physics) {
     m_bodies.set_dust(&m_dust);
     m_forest.set_dust(&m_dust);
+    m_forest.set_breaks(&m_bodies.breaks());
     m_ballistics.target_of = [this](const sim::RayHit& hit) { return target_of(hit); };
 }
 
@@ -54,7 +57,7 @@ sim::Ballistics::Target PhysicsState::target_of(const sim::RayHit& hit) const {
     if (owner.entity != 0) {
         out.owner = owner.entity;
         out.piece = owner.piece;
-        const world::Entity* e = m_scene_at != nullptr ? m_scene_at->find(owner.entity) : nullptr;
+        const world::Entity* e = m_scene_at != nullptr ? m_scene_at->find_here(owner.entity) : nullptr;
         if (e == nullptr) return out;
         if (e->shape != world::Shape::kit) {
             out.surface = e->material.surface;
@@ -113,7 +116,7 @@ std::vector<PhysicsState::ShotHit> PhysicsState::take(std::span<const sim::Bulle
             s.bone = m_targets->bone_name(hit.owner, hit.bone);
         } else if (const auto bone = m_physics.ragdoll_bone(hit.body); bone && ragdoll_joint) {
             s.bone = ragdoll_joint(static_cast<world::EntityId>(hit.owner), bone->bone);
-            const world::Entity* e = m_scene_at != nullptr ? m_scene_at->find(static_cast<world::EntityId>(hit.owner)) : nullptr;
+            const world::Entity* e = m_scene_at != nullptr ? m_scene_at->find_here(static_cast<world::EntityId>(hit.owner)) : nullptr;
             if (!s.bone.empty() && e != nullptr && m_targets != nullptr) {
                 const sim::HitZoneMap& map = m_targets->zones(e->mesh);
                 const u16 zone = map.zone_of(s.bone);
@@ -191,6 +194,14 @@ void PhysicsState::after_step(u32 steps) {
             if (h.bump && !felt(m_bodies.owner_of(h.b, h.part_b), h.b, h.impulse)) continue;
             mark(h.b, h.part_b, h.normal * -1.0f); // (the normal runs from a to b: out of b is back)
             if (!h.striker) mark(h.a, h.part_a, h.normal);
+            if (h.striker || !(h.impulse >= k_least_knock)) continue;
+            const auto is_ground = [&](sim::BodyId body, u32 part) {
+                return stand_in(body) == 0 && !m_bodies.owns(body) && m_bodies.owner_of(body, part).entity == 0 && !m_forest.tree_of(body) &&
+                       !m_physics.is_character_body(body) && !m_physics.ragdoll_bone(body);
+            };
+            if (!is_ground(h.b, h.part_b) && !is_ground(h.a, h.part_a)) continue;
+            if (m_knocks.size() >= k_dents_kept) m_knocks.erase(m_knocks.begin());
+            m_knocks.push_back({h.point, h.impulse});
         }
     }
     take_splashes();
@@ -220,7 +231,22 @@ bool cuttable_wood(std::string_view mesh) {
 }
 } // namespace
 
-std::vector<sim::TreeSpot> PhysicsState::trees_of(const ScatterPlacer::Cell& placed, const world::Scene* scene) {
+bool PhysicsState::can_be_drawn_cut(const world::ScatterItem& item, const world::Scene* scene) const {
+    const auto wood = [this](std::string_view mesh) {
+        if (!cuttable_wood(mesh)) return false;
+        // (Read already: whether it has a trunk to cut. Else as its name says.)
+        const std::optional<bool> known = has_cut_meshes ? has_cut_meshes(mesh) : std::nullopt;
+        return known.value_or(true);
+    };
+    if (item.shape == world::Shape::mesh) return wood(item.mesh);
+    if (item.shape != world::Shape::kit || scene == nullptr) return false;
+    const world::Kit* kit = scene->find_kit(item.kit);
+    return kit != nullptr && std::any_of(kit->pieces.begin(), kit->pieces.end(), [&](const world::KitPiece& piece) {
+        return piece.shape == world::Shape::mesh && wood(piece.mesh);
+    });
+}
+
+std::vector<sim::TreeSpot> PhysicsState::trees_of(const ScatterPlacer::Cell& placed, const world::Scene* scene) const {
     std::vector<sim::TreeSpot> out;
     const ScatterPlacer::Layers& layers = *placed.layers;
     // Per item: can it be drawn cut (a mesh, or a piece of its kit)?
@@ -228,17 +254,7 @@ std::vector<sim::TreeSpot> PhysicsState::trees_of(const ScatterPlacer::Cell& pla
     const auto cut = [&](u32 layer, u32 index, const world::ScatterItem& item) {
         std::vector<i8>& known = cuttable[layer];
         if (known.size() < layers[layer].items.size()) known.resize(layers[layer].items.size(), -1);
-        if (known[index] < 0) {
-            bool yes = item.shape == world::Shape::mesh && cuttable_wood(item.mesh);
-            if (item.shape == world::Shape::kit && scene != nullptr) {
-                if (const world::Kit* kit = scene->find_kit(item.kit)) {
-                    for (const world::KitPiece& piece : kit->pieces) {
-                        yes = yes || (piece.shape == world::Shape::mesh && cuttable_wood(piece.mesh));
-                    }
-                }
-            }
-            known[index] = yes ? 1 : 0;
-        }
+        if (known[index] < 0) known[index] = can_be_drawn_cut(item, scene) ? 1 : 0;
         return known[index] == 1;
     };
     for (u32 k = 0; k < placed.points.size(); ++k) {
@@ -258,6 +274,7 @@ std::vector<sim::TreeSpot> PhysicsState::trees_of(const ScatterPlacer::Cell& pla
         if (cut(p.layer, p.item, item)) {
             s.chop_at = geometry::k_chop_height * scale; // (where its chop meshes are cut: MeshLibrary::Mesh::chop)
             s.log_length = geometry::k_log_length;
+            s.snap = item.tree->snap;
         } else {
             s.chop_at = -1.0f; // drawn whole: an axe fells it whole
         }
@@ -340,6 +357,11 @@ void PhysicsState::notice_scene(const world::Scene& scene) {
     } else {
         m_forest.clear();
     }
+}
+
+void PhysicsState::set_mesh_shapes(MeshCollision* shapes) {
+    m_mesh_shapes = shapes;
+    m_bodies.set_mesh_shapes(shapes);
 }
 
 void PhysicsState::set_simulating(bool on) {
@@ -826,7 +848,7 @@ world::Damage PhysicsState::game_damage_now(world::Scene& scene) {
         return next.emplace(c, kept != nullptr ? *kept : world::CellDamage{}).first->second;
     };
     const auto placed_as = [&](const world::KeptKit& k) {
-        const world::Entity* e = scene.find(k.entity);
+        const world::Entity* e = scene.find_here(k.entity);
         return e != nullptr && e->shape == world::Shape::kit && e->kit == k.kit && e->transform.position == k.position &&
                e->transform.rotation == k.rotation && e->transform.scale == k.scale && scene.cut_as(k);
     };
@@ -850,7 +872,7 @@ world::Damage PhysicsState::game_damage_now(world::Scene& scene) {
     }
     for (auto it = next.begin(); it != next.end();) {
         // Records whose placement is there but moved or changed since apply no more.
-        std::erase_if(it->second.kits, [&](const world::KeptKit& k) { return scene.find(k.entity) != nullptr && !placed_as(k); });
+        std::erase_if(it->second.kits, [&](const world::KeptKit& k) { return scene.find_here(k.entity) != nullptr && !placed_as(k); });
         world::sort_damage(it->second);
         // A cell not the game's that shows only what the world keeps there is the world's: not saved.
         const world::CellDamage* kept = scene.game_damage_in(it->first) == nullptr ? scene.damage_in(it->first) : nullptr;
@@ -872,7 +894,7 @@ PhysicsState::KeptDamage PhysicsState::keep_damage(world::Scene& scene, std::spa
     for (auto& [c, d] : next) {
         const usize was = d.kits.size();
         std::erase_if(d.kits, [&](const world::KeptKit& k) {
-            const world::Entity* e = scene.find(k.entity);
+            const world::Entity* e = scene.find_here(k.entity);
             return e != nullptr && (e->shape != world::Shape::kit || e->kit != k.kit ||
                                     !(e->transform.position == k.position) || !(e->transform.rotation == k.rotation) ||
                                     !(e->transform.scale == k.scale) || !scene.cut_as(k));
@@ -883,7 +905,7 @@ PhysicsState::KeptDamage PhysicsState::keep_damage(world::Scene& scene, std::spa
     for (world::KeptKit& k : m_bodies.damage()) {
         // Only placements in the scene as the bodies have them (one streamed
         // out, moved or deleted since the last sync is not this damage's).
-        const world::Entity* e = scene.find(k.entity);
+        const world::Entity* e = scene.find_here(k.entity);
         if (e == nullptr || e->shape != world::Shape::kit || e->kit != k.kit || !(e->transform.position == k.position) ||
             !(e->transform.rotation == k.rotation) || !(e->transform.scale == k.scale) || !scene.cut_as(k)) {
             continue;
@@ -1033,7 +1055,7 @@ PhysicsState::Swing PhysicsState::swing(const DVec3& origin, const Vec3& directi
 }
 
 bool PhysicsState::felt(const sim::ScenePhysics::Owner& on, sim::BodyId body, float impulse) const {
-    const world::Entity* e = m_scene_at != nullptr ? m_scene_at->find(on.entity) : nullptr;
+    const world::Entity* e = m_scene_at != nullptr ? m_scene_at->find_here(on.entity) : nullptr;
     const world::Kit* kit = e != nullptr && on.piece && m_bodies.breaks(body) ? m_scene_at->kit_of(*e) : nullptr;
     if (kit == nullptr || *on.piece >= kit->pieces.size()) return impulse >= k_least_kick_mark;
     return impulse >= sim::ScenePhysics::k_least_wear_share * world::piece_strength(*kit, *on.piece);
@@ -1078,7 +1100,8 @@ PhysicsState::Kick PhysicsState::kick(world::EntityId from, const DVec3& origin,
             told.out = out.normal;
             told.spread = std::clamp(0.2f * reach, 0.05f, 4.0f);
             told.size = std::clamp(reach, 0.1f, 8.0f);
-            told.impulse = impulse;
+            // (Dust and chips as of a foot's worth of wall, however heavy the leg behind it: what breaks tells of itself.)
+            told.impulse = std::min(impulse, k_most_kick_told);
             m_bodies.tell(told);
         }
         if (mass > 0.0f) {

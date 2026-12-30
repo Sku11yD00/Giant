@@ -228,20 +228,10 @@ constexpr Tip k_tips[] = {
     {"Sharpness", "0 gives soft steps, 1 steps with hard edges."},
     {"Raise (m)", "Metres the ground goes up. Below 0 it goes down."},
     {"Water depth (m)", "How deep the water that cuts this bed runs."},
-    {"Steepest grade", "The path never climbs steeper than this: 0.1 is one metre in ten. The ground is cut or filled for it."},
-    {"Edge (m)", "How far beside the path the ground is shaped to meet it."},
     {"Worn dip (m)", "How deep feet have worn the trail's middle."},
     {"Wear", "How worn the road is: 0 new, 1 cracked and patched."},
-    {"Road roughness", "0 is wet and shiny, 1 is dry and dull."},
-    {"Texture size (m)", "Metres one repeat of its texture covers."},
     {"Soft edge", "How softly the road's edge meets the ground."},
     {"Rain (drops a square metre)", "How much rain wears at the ground. More takes longer to work out."},
-    {"Terrain/Surface", "What the path is: plain ground, a trodden trail, or a paved road."},
-    {"Ground layer", "The ground layer painted along the path."},
-    {"Road colour", "The colour of its asphalt."},
-    {"Dress", "What stands along it: poles and wires, signs, guard rails, street lamps."},
-    {"Bake next 64 m", "Freezes the next 64 metres of the path's wear and the things along it, so later changes to the rules leave them alone."},
-    {"Bake whole", "Freezes the whole path's wear and the things along it, so later changes to the rules leave them alone."},
     {"Unbake", "The path follows the rules again."},
     {"Other drops", "The same rain falling otherwise: other gullies."},
     {"Everywhere", "This step works on the whole ground."},
@@ -277,14 +267,7 @@ constexpr Tip k_tips[] = {
     {"Brush: off", "Paint more of this layer, or erase some, with the mouse in the viewport."},
 
     // Water
-    {"Flow (m/s)", "How fast the river runs."},
     {"Live water (edits flow, then bake)", "Water really flows where you dig, and settles. When still it is kept as a plain lake or river."},
-    {"Level (m)", "How high the water's surface is."},
-    {"Waves", "How high the waves are: 0 a mirror."},
-    {"Murk", "How soon the water hides what is in it: 0 clear, 1 mud."},
-
-    // Effects
-    {"Waterfall mist and spray", "Falls throw up mist and drops where they land."},
 
     // People
     {"##people_filter", "Type a name, a look, a home, a routine, a behaviour or a number."},

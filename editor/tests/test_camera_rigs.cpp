@@ -11,7 +11,6 @@
 
 #include "giant_test.h"
 
-#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <string>
@@ -367,7 +366,7 @@ GIANT_TEST("camera rigs stress: 256 rigs switched every frame over 256 entities,
         f.add(r);
     }
     constexpr int k_frames = 2000;
-    const auto t0 = std::chrono::steady_clock::now();
+    const giant::test::Work t0;
     for (int i = 0; i < k_frames; ++i) {
         if (i % 7 == 0) (void)f.rigs.use(f.state.scene, "r" + std::to_string((i * 37) % 256), 0.3f);
         if (i % 50 == 0) f.rigs.shake(0.5f, 0.5f, 20.0f);
@@ -375,7 +374,7 @@ GIANT_TEST("camera rigs stress: 256 rigs switched every frame over 256 entities,
         GIANT_CHECK(std::isfinite(f.state.camera.position.x) && std::isfinite(f.state.camera.yaw_degrees) &&
                     f.state.camera.pitch_degrees >= -89.0f && f.state.camera.pitch_degrees <= 89.0f);
     }
-    const double us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count() / k_frames;
+    const double us = t0.us() / k_frames;
     std::printf("    256 rigs switched every 7 frames, blended, colliding, shaken: %.2f us a frame\n", us);
     GIANT_CHECK(us < 5000.0); // (debug + sanitizers; a release frame is a few microseconds)
 }

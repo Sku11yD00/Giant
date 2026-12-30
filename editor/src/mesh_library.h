@@ -168,10 +168,12 @@ public:
                 return true;
             }
             const bool cut = cut_out && material;
-            // (Leaves the file says so of: lit as leaves whatever the wood they hang on is.)
+            // (Leaves the file says so of: lit as leaves whatever the wood they hang on is. And a part whose
+            // file gives the colour of the light through it lets it through, where the entity says none.)
             const bool leaf = material && material->canopy > 0.0f;
+            const bool lets_through = leaf || (material && material->through_color);
             surface.two_sided = entity.two_sided || ((cut || leaf) && material->two_sided);
-            surface.translucency = entity.translucency > 0.0f || !leaf ? entity.translucency : material->translucency;
+            surface.translucency = entity.translucency > 0.0f || !lets_through ? entity.translucency : material->translucency;
             surface.canopy = entity.canopy > 0.0f || !leaf ? entity.canopy : material->canopy;
             surface.casts_shadow = entity.casts_shadow && (!material || material->casts_shadow);
             surface.alpha_cutoff = entity.alpha_cutoff != 0.0f || !cut ? entity.alpha_cutoff : material->alpha_cutoff;
@@ -199,6 +201,7 @@ public:
         Vec3 box_max{-1.0f, -1.0f, -1.0f};
         std::vector<Vec3> pick_triangles;
         float import_seconds = 0.0f;
+        u64 serial = 0; // another each time its file is read: the same, and its triangles and looks are the same
         u64 stamp = 0; // of its file's triangles as it was read (cut_stamp); 0 for what no file holds whole
         std::vector<std::string> warnings;
         bool has_uvs = false; // the file has texture coordinates (material maps draw only then)
@@ -264,6 +267,8 @@ public:
             const Mesh* stump = nullptr;      // the trunk below the cut
             const Mesh* stump_face = nullptr; // its flat top (cut wood)
             const Mesh* top_face = nullptr;   // the fallen trunk's flat foot (cut wood)
+            const Mesh* stump_splinters = nullptr; // the same two ends where a blow snapped it
+            const Mesh* top_splinters = nullptr;
             const Mesh* log = nullptr;        // a log's side, 1 in radius and length (scaled to each log)
             const Mesh* log_face = nullptr;   // its two flat ends (cut wood)
             // The notch's band by stage (the first stage first) and the wood its wedge shows. `turns`
@@ -305,8 +310,17 @@ public:
     static constexpr std::string_view k_box_prefix = "@box/";
     static std::string box_path(const Vec3& size); // (each side 1 mm to 10 km)
     static std::optional<Vec3> box_size(std::string_view path); // metres
+    // A box whose top slopes, no file behind it: "@wedge/<width>x<height at x 0>x<height at x width>x<depth>"
+    // in whole millimetres (a height may be 0: a point there), from its origin along x and up, its depth
+    // half each way along z. What a grey-box gable is made of (building_commands.cpp).
+    struct Wedge {
+        float width = 1.0f, from = 0.0f, to = 1.0f, depth = 1.0f; // metres
+    };
+    static constexpr std::string_view k_wedge_prefix = "@wedge/";
+    static std::string wedge_path(const Wedge& wedge);
+    static std::optional<Wedge> wedge_size(std::string_view path);
     // What draws a choppable assembly cut ("<assembly path>#chop/<open, top, stump, stump_face,
-    // top_face, bark<stage> or wood<stage>>"): made with the assembly, never asked for by hand.
+    // top_face, stump_splinters, top_splinters, log, log_face, bark<stage> or wood<stage>>"): made with the assembly, never asked for by hand.
     static constexpr std::string_view k_chop_marker = "#chop/";
     // One piece of a mesh file cut to break (geometry/fracture.h): "<file>#cut/<style>/<pieces>/
     // <under>/<seed>/<stamp>/<piece>", the piece's mesh about its own middle (CutMade::Piece::
@@ -398,6 +412,9 @@ public:
     void poll(double ms = k_poll_ms);
     // What is on its way, in the order asked for: path and how far.
     std::vector<std::pair<std::string, Loading>> loading() const;
+    // Whether a file (by its normalized path) is; and a count that goes up whenever that may have changed for any.
+    bool is_loading(std::string_view path) const;
+    u64 loading_serial() const { return m_loading_serial; }
     static constexpr double k_poll_ms = 2.0;
     // No more than so many meshes handed over a frame: each is four small copies on the GPU, and
     // the device keeps 256 between two frames before it waits for one.
@@ -492,12 +509,14 @@ private:
 
     render::Renderer* m_renderer;
     ClusterCache m_clusters;
+    u64 m_loading_serial = 0;
     std::vector<std::unique_ptr<Job>> m_jobs;   // after m_clusters: their threads end before it does
     std::vector<std::unique_ptr<Job>> m_ending; // given up, their threads not ended yet
     std::vector<std::unique_ptr<Mesh>> m_meshes; // stable addresses
     std::unordered_map<std::string, Mesh*> m_by_path;
     std::unordered_map<std::string, geometry::ImportResult> m_read_objects; // read_file_objects': "file|object"
     u64 m_version = 0;
+    u64 m_serial = 0; // the last Mesh::serial given
     // The stamp of the scene's lists as last followed, and the lists by normalised character path.
     u64 m_followed = 0;
     std::map<std::string, std::vector<std::string>> m_animations;

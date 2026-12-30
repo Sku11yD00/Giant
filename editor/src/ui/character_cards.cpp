@@ -678,10 +678,12 @@ void draw_shapes(EditorState& state, CharacterCardsState& keep, const world::Ent
     if (pages > 1) {
         ImGui::BeginDisabled(page == 0);
         if (ImGui::SmallButton("Previous")) --page;
+        item_help("The page of shapes before this one.");
         ImGui::EndDisabled();
         beside(button_width("Next"));
         ImGui::BeginDisabled(page + 1 >= static_cast<int>(pages));
         if (ImGui::SmallButton("Next")) ++page;
+        item_help("The next page of shapes.");
         ImGui::EndDisabled();
         char of[64];
         std::snprintf(of, sizeof of, "%d of %zu (%zu shapes)", page + 1, pages, listed.size());
@@ -737,14 +739,18 @@ void draw_jiggle(EditorState& state, CharacterCardsState& keep, const world::Ent
     item_help("How long it takes; 0 is at once.");
     ImGui::BeginDisabled(!running);
     if (ImGui::Button("Grow")) edit.run("grow", {{"id", e.id}, {"size", std::clamp(static_cast<double>(keep.grow_to), 0.01, 1000.0)}, {"seconds", keep.grow_seconds}});
+    item_help("Grows her to the size above over that time, while playing or simulating.");
     beside(button_width("Pulse"));
     if (ImGui::Button("Pulse")) edit.run("growth_pulse", {{"id", e.id}});
+    item_help("One growth pulse: she surges a step bigger, glows, and her soft parts bounce.");
     const bool grown = state.growth->find(e.id) != nullptr;
     beside(button_width("Stop"));
     ImGui::BeginDisabled(!grown);
     if (ImGui::Button("Stop")) edit.run("stop_growth", {{"id", e.id}});
+    item_help("Stops her growing and keeps the size she has now.");
     beside(button_width("Own size"));
     if (ImGui::Button("Own size")) edit.run("stop_growth", {{"id", e.id}, {"reset", true}});
+    item_help("Stops her growing and puts her back to the size the scene gives her.");
     ImGui::EndDisabled();
     ImGui::EndDisabled();
     ImGui::TextDisabled(running ? "Stopping play puts her size back." : "Press Play or Simulate to grow her.");

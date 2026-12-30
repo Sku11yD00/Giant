@@ -67,6 +67,9 @@ public:
     // changes, never first on a stomp's frame).
     void update(std::span<const PhysicsState::DentMark> dents, const world::GroundRecipe& recipe,
                 const world::Terrain& terrain, bool simulating, u64 runs = 0, u64 scene = 0);
+    // After it, the blows on the ground since the last (PhysicsState::take_knocks): one hard enough on a road cracks it
+    // where it is, with no dent and nothing thrown out; not where it is broken already.
+    void knock(std::span<const PhysicsState::GroundKnock> knocks, const world::Terrain& terrain);
     // The scars on a cell (their chunks drawn with `chunk_mesh`, a 1 m cube).
     // Each surfaced step's colour image's average colour (as RoadWear::set_tints).
     void set_tints(std::span<const Vec3> tints) { m_tints.assign(tints.begin(), tints.end()); }
@@ -86,7 +89,7 @@ private:
     // How much of a road (or, `road` false, a trail) lies under the dent: the most cover at its
     // middle and round its bowl.
     float cover_under(const PhysicsState::DentMark& d, bool road);
-    void scar(const PhysicsState::DentMark& d, bool road, const world::Terrain& terrain);
+    void scar(const PhysicsState::DentMark& d, bool road, const world::Terrain& terrain, bool cracks_only = false);
     void settle(const PhysicsState::DentMark& d, const world::Terrain& terrain);
     void clear();
 

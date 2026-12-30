@@ -31,7 +31,7 @@ bool same_field(PrefabField field, const Entity& a, const Entity& b) {
     case PrefabField::effect: return a.effect == b.effect;
     case PrefabField::hair: return a.hair == b.hair;
     case PrefabField::visible: return a.visible == b.visible;
-    case PrefabField::body: return a.body == b.body && a.mass == b.mass;
+    case PrefabField::body: return a.body == b.body && a.mass == b.mass && a.collision == b.collision;
     case PrefabField::animation: return a.animation == b.animation;
     case PrefabField::character: return a.character == b.character;
     }
@@ -139,6 +139,7 @@ void copy_prefab_field(PrefabField field, const Entity& from, Entity& to) {
     case PrefabField::body:
         to.body = from.body;
         to.mass = from.mass;
+        to.collision = from.collision;
         break;
     case PrefabField::animation: to.animation = from.animation; break;
     case PrefabField::character: to.character = from.character; break;

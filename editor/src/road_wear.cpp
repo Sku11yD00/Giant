@@ -303,8 +303,8 @@ bool same_wear_bake(const world::BakedStretches& a, const world::BakedStretches&
 
 void RoadWear::follow(const world::GroundRecipe& recipe) {
     if (!world::same_surfaced_paths(m_paths, recipe)) {
-        m_paths = world::surfaced_paths(recipe);
-        m_path_tiles = world::path_tiles(m_paths, world::k_cell_size);
+        const world::PathsChange change = world::follow_surfaced_paths(m_paths, recipe);
+        (void)world::follow_path_tiles(m_path_tiles, m_paths, change, world::k_cell_size);
     }
     // The styles (cheap: a few numbers a path, no allocation once sized), in surfaced_paths'
     // order (it keeps every step surfaced_step does); the bakes compared (no allocation when

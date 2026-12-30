@@ -124,6 +124,12 @@ u32 pack_grow(const Vec3& grow) {
     return snorm12(x) | (snorm12(y) << 12) | (q << 24);
 }
 
+u32 pack_laid(float half, bool joined) {
+    if (!(half > 0.0f)) return 0;
+    const u32 cm = static_cast<u32>(std::lround(std::min(half, 655.0f) * 100.0f));
+    return (std::max(cm, 1u) << 8) | (joined ? 8u : 0u);
+}
+
 Vec3 unpack_grow(u32 packed) {
     const u32 q = packed >> 24;
     if (q == 0) return {};

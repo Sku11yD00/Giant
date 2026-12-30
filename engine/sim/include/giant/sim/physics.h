@@ -17,7 +17,7 @@
 //   physics.step(1.0);                     // walked 1.5 m along x
 //
 // Time moves in fixed steps of 1/60 s (the same result at any frame rate),
-// each spread over the job system's workers; step() runs as many as the
+// each spread over the job system's workers where there is enough to do; step() runs as many as the
 // time given holds, at most `max_steps_per_call` (fewer when steps are slow
 // and most of the frame: step_budget_ms, step_budget_share), and keeps the
 // remainder.
@@ -75,7 +75,17 @@ struct HeightShape {
     float spacing = 1.0f;
     std::vector<float> heights;
 };
-using Shape = std::variant<BoxShape, SphereShape, CapsuleShape, ConvexShape, HeightShape>;
+// Triangles as they are, in the body's frame: a cave, a cliff, a house with its doorways open.
+// Solid from the side their corners go round against the clock (see `both_sides`). Bodies that do not
+// move only, and costly to make from many (about a second a million): PhysicsWorld::prepare, on a worker.
+struct TriangleShape {
+    std::vector<Vec3> points;
+    std::vector<u32> corners; // three a triangle, each a point's index
+    // Solid from behind as well. Unset: where they do not close up all round (a sheet, a cave with a way in),
+    // as what is inside a closed one is let out.
+    std::optional<bool> both_sides;
+};
+using Shape = std::variant<BoxShape, SphereShape, CapsuleShape, ConvexShape, HeightShape, TriangleShape>;
 
 struct PreparedShapeData;
 
@@ -314,6 +324,14 @@ struct PhysicsSettings {
     Vec3 gravity{0.0f, -9.81f, 0.0f};
     // Hits under this (N s) are not reported (resting, rolling, a nudge).
     float min_hit_impulse = 50.0f;
+    // With no more bodies awake than this (characters' too) a step runs on the thread that calls step():
+    // waking the workers for so little takes longer than the work (one crate: 80 microseconds instead of
+    // 10), and takes them from what else they do. Wakes a step more than that (a heap struck), the rest of
+    // it is shared out at once. What comes out is the same either way. 0: always shared out.
+    u32 alone_up_to = 64;
+    // Three steps in a row that take longer than this alone (ms; few bodies, but costly ones) have the
+    // next two seconds' shared out. 0: however long they take.
+    double alone_ms = 0.4;
 };
 
 struct PhysicsStats {
@@ -321,6 +339,7 @@ struct PhysicsStats {
     u32 characters = 0;
     u32 active = 0;  // dynamic and kinematic bodies awake
     u64 steps = 0;   // fixed steps run since made
+    u64 alone_steps = 0; // of them, those run wholly on the calling thread (PhysicsSettings::alone_up_to)
     u32 dropped = 0; // steps a step() call left out (over max_steps_per_call or step_budget_ms), in all
     double last_step_ms = 0.0; // CPU time of the last step() call
     u64 fallen = 0;  // dynamic bodies that fell out of the world and were let lie (fall_floor), in all
@@ -369,6 +388,14 @@ struct CharacterInput {
     // it pulls itself up onto the ledge; a jump pushes off; down on the
     // ground, or told not to climb, it lets go.
     bool climb = false;
+    // Slips through characters about its size that let themselves be slipped through (a crowd so tight that
+    // nobody in it can move): neither stops the other. Told so until they are clear of each other again, or
+    // the one is put out of the other at once.
+    bool slips = false;
+    bool lets_slip = false;
+    // With `slips`: through any about its size, whether they let it or not. For one that has come to stand in
+    // others, to get out of them.
+    bool gets_out = false;
 };
 
 struct CharacterState {
@@ -487,7 +514,7 @@ struct RagdollBoneOf {
 
 class PhysicsWorld {
 public:
-    // Steps run on `jobs` (which must outlive the world).
+    // Steps are shared out on `jobs` (which must outlive the world).
     explicit PhysicsWorld(JobSystem& jobs, const PhysicsSettings& settings = {});
     ~PhysicsWorld();
     PhysicsWorld(const PhysicsWorld&) = delete;

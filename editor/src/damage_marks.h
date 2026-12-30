@@ -44,6 +44,7 @@ public:
     static constexpr float k_least_blow = 60.0f;   // N s, on what does not break
     static constexpr float k_least_cracked = 3.0f; // metres: a smaller piece lying loose does not crack from a fall
     static constexpr float k_max_size = 40.0f;     // metres across
+    static constexpr float k_most_of_loose = 1.5f; // times the length of a piece loose by itself: a wider mark on it goes
 
     struct Blow {
         world::EntityId entity = 0;
@@ -104,7 +105,8 @@ public:
     bool add(const world::Scene& scene, const sim::ScenePhysics& bodies, const Blow& blow);
     // The decals of the marks near enough to see (`pixel`: a pixel's size at a metre), where what
     // they are on is drawn now. Marks whose thing is gone go; those on a piece that broke into the
-    // pieces cut from it go on with the one of them they were on.
+    // pieces cut from it go on with the one of them they were on, unless it is too small to carry
+    // them (k_most_of_loose: a pane's web does not lie on the floor round one of its shards).
     void decals(const world::Scene& scene, const sim::ScenePhysics& bodies, const DVec3& camera, float pixel,
                 std::vector<render::Decal>& out);
     void clear();

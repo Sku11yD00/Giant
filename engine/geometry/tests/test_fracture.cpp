@@ -6,7 +6,6 @@
 #include "giant_test.h"
 
 #include <algorithm>
-#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <map>
@@ -451,9 +450,9 @@ GIANT_TEST("fracture stress: a detailed building at most pieces stays closed and
     for (Vertex& v : ball.vertices) v.position = v.position * 1.5f + Vec3{0.0f, 1.5f, 0.0f};
     append(m, ball);
     const float whole = volume(m);
-    const auto start = std::chrono::steady_clock::now();
+    const giant::test::Work start;
     const CutResult r = cut_mesh(m, {}, k_inside, BreakStyle::chunks, k_most_cut_pieces, 8, 77);
-    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    const double ms = start.ms();
     // The ball stands in the hollow: cuts through both are a ring with a disc inside its hole.
     check_pieces(r, whole);
     std::printf("  fracture stress: %zu pieces from %zu triangles in %.0f ms\n", r.pieces.size(), m.indices.size() / 3, ms);

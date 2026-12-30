@@ -360,6 +360,15 @@ world::Material file_material(const geometry::ImportedMaterial& m, const std::st
             if (!out.maps.metallic.empty()) out.metallic = 1.0f;
         }
         if (!out.maps.base_color.empty()) out.maps.opacity = image_path(m.opacity_image, mesh_path, warnings);
+        out.maps.emissive = image_path(m.emissive_image, mesh_path, warnings);
+    }
+    // The colour of the light through it, where the file says one (glTF's diffuse transmission):
+    // all the light the colour says comes through (translucency 1), tinted by it and its map.
+    // (A colour of none lets none through: no light from behind to look up.)
+    if (m.through_tinted && std::max({m.through_color.x, m.through_color.y, m.through_color.z}) > 0.0f) {
+        out.through_color = m.through_color;
+        out.translucency = 1.0f;
+        if (maps) out.maps.through = image_path(m.through_image, mesh_path, warnings);
     }
     // glTF's metallic factor defaults to 1 and exporters leave it so when
     // the map says where the metal is: without the map, all of it would be.
@@ -368,10 +377,25 @@ world::Material file_material(const geometry::ImportedMaterial& m, const std::st
         warnings.push_back("\"" + m.name + "\"'s metallic-roughness map was left out, so it is drawn as a non-metal");
     }
     // An emissive map says where it glows: without the map, all of it would.
-    if (m.names_emissive && (out.emissive.x > 0.0f || out.emissive.y > 0.0f || out.emissive.z > 0.0f)) {
+    if (m.names_emissive && out.maps.emissive.empty() && (out.emissive.x > 0.0f || out.emissive.y > 0.0f || out.emissive.z > 0.0f)) {
         out.emissive = {};
-        warnings.push_back("\"" + m.name + "\"'s emissive map is not drawn, so it gives off no light: give the "
-                           "entity or its part an emissive for an even glow");
+        warnings.push_back("\"" + m.name + "\"'s emissive map " + (maps ? "could not be read" : "is left out of this look") +
+                           ", so it gives off no light: give the entity or its part maps.emissive, or an emissive for "
+                           "an even glow");
+    }
+    // Glass by the file's own word (KHR_materials_transmission, as Blender writes glass, whatever its
+    // alpha mode or name): tinted by its colour (and map), bending what is behind as a solid one does
+    // (KHR_materials_volume) or as a pane.
+    if (maps && m.transmission >= 0.5f) {
+        out.glass = true;
+        out.two_sided = true;
+        out.metallic = 0.0f;
+        out.emissive = {};
+        // Bent by how thick it is: a 2.5 mm tumbler wall barely (0.05), a 2.5 cm glass block or
+        // a solid paperweight fully (0.5). A cup's walls are thin, so it must not lens like a ball.
+        out.refraction = std::clamp(m.thickness * 20.0f, 0.05f, 0.5f);
+        out.surface = world::Surface::glass;
+        return out; // (its colour map, if any, tints what shows through: stained glass)
     }
     if (maps && clear_shell(m) && named_as_glass(m.name)) {
         const float tint = std::clamp(m.alpha * 2.5f, 0.0f, 1.0f);
@@ -379,6 +403,10 @@ world::Material file_material(const geometry::ImportedMaterial& m, const std::st
         out.two_sided = true;
         out.metallic = 0.0f;
         out.emissive = {};
+        out.maps.emissive.clear(); // (glass draws neither: kept, they would only cost cooking)
+        out.maps.through.clear();
+        out.through_color.reset();
+        out.translucency = 0.0f;
         out.base_color = {1.0f + (m.base_color.x - 1.0f) * tint, 1.0f + (m.base_color.y - 1.0f) * tint,
                           1.0f + (m.base_color.z - 1.0f) * tint};
         out.maps.base_color.clear(); // (its alpha is the file's clearness, not a tint)
@@ -426,7 +454,8 @@ world::Material file_material(const geometry::ImportedMaterial& m, const std::st
     // and darkens a tuft's foot and the far rim of a flat ground cover.
     if (part && !shell && !out.hair_cards && (m.leaves || (out.alpha_cutoff > 0.0f && named_as_leaves(m.name)))) {
         out.two_sided = true;
-        out.translucency = m.through > 0.0f ? m.through : 0.35f;
+        // (The file's own colour of the light through it says how much too, none included: above.)
+        if (!m.through_tinted) out.translucency = m.through > 0.0f ? m.through : 0.35f;
         out.canopy = 0.05f;
         out.roughness = std::max(out.roughness, 0.6f);
         if (m.leaves) out.surface = world::Surface::foliage; // (whatever its name was taken for: "Maple" is no wood here)
@@ -725,6 +754,27 @@ geometry::ImportResult box_import(const Vec3& size) {
     return out;
 }
 
+// A wedge as an import (MeshLibrary::k_wedge_prefix): a cube's corners moved, its top's normals tipped.
+geometry::ImportResult wedge_import(const MeshLibrary::Wedge& w) {
+    geometry::ImportResult out;
+    out.mesh = geometry::make_cube();
+    // (A point's height is a hair, not nothing: no triangle of it is without area.)
+    const float from = std::max(w.from, 0.0005f);
+    const float to = std::max(w.to, 0.0005f);
+    const Vec3 up = normalize_or_zero(Vec3{from - to, w.width, 0.0f});
+    for (geometry::Vertex& v : out.mesh.vertices) {
+        const float along = v.position.x + 0.5f;
+        const float high = v.position.y > 0.0f ? from + (to - from) * along : 0.0f;
+        if (v.normal.y > 0.5f) v.normal = up;
+        v.position = {along * w.width, high, v.position.z * w.depth};
+    }
+    out.has_uvs = true;
+    out.triangle_materials.assign(out.mesh.indices.size() / 3, 0);
+    out.materials.emplace_back();
+    out.materials.back().triangles = out.triangle_materials.size();
+    return out;
+}
+
 std::optional<TreeName> tree_name(std::string_view path) {
     if (!path.starts_with(MeshLibrary::k_tree_prefix)) return std::nullopt;
     std::string_view rest = path.substr(MeshLibrary::k_tree_prefix.size());
@@ -877,7 +927,7 @@ std::optional<AssemblySource> read_assembly(const std::string& path, std::string
             const geometry::ImportedMaterial& file_look = imported.materials[own];
             if ((named_as_leaves(file_look.name) || file_look.leaves) && !source.look->glass && !source.look->hair_cards) {
                 source.look->two_sided = true;
-                if (source.look->translucency <= 0.0f) source.look->translucency = file_look.through > 0.0f ? file_look.through : 0.35f;
+                if (source.look->translucency <= 0.0f && !file_look.through_tinted) source.look->translucency = file_look.through > 0.0f ? file_look.through : 0.35f;
                 source.look->canopy = 0.5f;
                 // And no leaf is a mirror: an Unreal leaf's "roughness amount" (0.34 on that maple)
                 // scales a map it does not carry here, and read as its roughness it gave every
@@ -971,7 +1021,7 @@ std::shared_ptr<const ChopSource> chop_source(const geometry::Assembly& a) {
 // What an assembly's chop meshes are ("<assembly>#chop/<this>"), of a trunk whose notch opens
 // `turns` ways; the two that draw the whole tree first.
 std::vector<std::string> chop_whats(u32 turns) {
-    std::vector<std::string> whats{"open", "top", "stump", "stump_face", "top_face", "log", "log_face"};
+    std::vector<std::string> whats{"open", "top", "stump", "stump_face", "top_face", "stump_splinters", "top_splinters", "log", "log_face"};
     for (u32 turn = 0; turn < turns; ++turn) {
         const std::string turned = turn == 0 ? std::string() : "t" + std::to_string(turn);
         for (u32 stage = 1; stage < geometry::k_chop_stages; ++stage) {
@@ -1062,6 +1112,12 @@ bool apply_chop(const ChopName& name, const AssemblySource& from, const ChopSour
     } else if (name.what == "top_face") {
         mesh = c.top_face;
         look = cut_wood_look();
+    } else if (name.what == "stump_splinters") {
+        mesh = c.stump_splinters;
+        look = cut_wood_look();
+    } else if (name.what == "top_splinters") {
+        mesh = c.top_splinters;
+        look = cut_wood_look();
     } else if (name.what == "log") {
         mesh = geometry::make_log();
         look = bark;
@@ -1075,7 +1131,7 @@ bool apply_chop(const ChopName& name, const AssemblySource& from, const ChopSour
         mesh = n2->wood;
         look = cut_wood_look();
     } else {
-        error = "no such chop mesh (open, top, stump, stump_face, top_face, log, log_face, bark<stage>, wood<stage>, either with t<turn> for a trunk not round)";
+        error = "no such chop mesh (open, top, stump, stump_face, top_face, stump_splinters, top_splinters, log, log_face, bark<stage>, wood<stage>, either with t<turn> for a trunk not round)";
         return false;
     }
     assembly.reset();
@@ -1125,6 +1181,29 @@ std::optional<Vec3> MeshLibrary::box_size(std::string_view path) {
     return Vec3{static_cast<float>(mm[0]) * 0.001f, static_cast<float>(mm[1]) * 0.001f, static_cast<float>(mm[2]) * 0.001f};
 }
 
+std::string MeshLibrary::wedge_path(const Wedge& w) {
+    const auto mm = [](float side, float least) { return std::to_string(static_cast<u32>(std::clamp(std::round(std::fabs(side) * 1000.0f), least, k_most_box_mm))); };
+    return std::string(k_wedge_prefix) + mm(w.width, 1.0f) + "x" + mm(w.from, 0.0f) + "x" + mm(w.to, 0.0f) + "x" + mm(w.depth, 1.0f);
+}
+
+std::optional<MeshLibrary::Wedge> MeshLibrary::wedge_size(std::string_view path) {
+    if (!path.starts_with(k_wedge_prefix)) return std::nullopt;
+    const char* at = path.data() + k_wedge_prefix.size();
+    const char* const end = path.data() + path.size();
+    std::array<u32, 4> mm{};
+    for (usize i = 0; i < 4; ++i) {
+        if (i > 0 && (at == end || *at++ != 'x')) return std::nullopt;
+        if (at == end || (*at == '0' && at + 1 != end && at[1] != 'x')) return std::nullopt; // (one name a wedge: no "0012")
+        const auto [next, failed] = std::from_chars(at, end, mm[i]);
+        if (failed != std::errc{} || static_cast<float>(mm[i]) > k_most_box_mm) return std::nullopt;
+        at = next;
+    }
+    // (A width and a depth, and a height at one end at least.)
+    if (at != end || mm[0] == 0 || mm[3] == 0 || (mm[1] == 0 && mm[2] == 0)) return std::nullopt;
+    return Wedge{static_cast<float>(mm[0]) * 0.001f, static_cast<float>(mm[1]) * 0.001f, static_cast<float>(mm[2]) * 0.001f,
+                 static_cast<float>(mm[3]) * 0.001f};
+}
+
 bool MeshLibrary::is_assembly_file(std::string_view path) {
     const std::string_view file = path.substr(0, path.find('|'));
     return file.size() > k_assembly_extension.size() &&
@@ -1135,7 +1214,7 @@ std::vector<std::string> MeshLibrary::whole_file_paths(std::string_view path, st
     error.clear();
     const std::string file = normalize(path.substr(0, path.find('|')));
     if (path.find('|') != std::string_view::npos || tree_name(path) || path.starts_with(k_assembly_prefix) ||
-        path.starts_with(k_box_prefix) || !is_assembly_file(file)) {
+        path.starts_with(k_box_prefix) || path.starts_with(k_wedge_prefix) || !is_assembly_file(file)) {
         return {normalize(path)};
     }
     std::ifstream in(from_utf8(file), std::ios::binary);
@@ -1404,6 +1483,14 @@ CutSource cut_source(const std::string& file, bool fresh, std::string& error) {
     return source;
 }
 
+// A box cut as glass: its cut faces are a part of their own (MeshLibrary::cut).
+// (Not one said to be of something else and cut in shards all the same.)
+bool glass_edged(const MeshLibrary::CutAsk& ask) {
+    return ask.style == geometry::BreakStyle::shards && (!ask.made_of || *ask.made_of == world::Surface::glass) && MeshLibrary::box_size(ask.file).has_value();
+}
+// A shard of such a box under this long has no edge part: a sliver's edge is not seen, and it would be one more thing drawn.
+constexpr float k_least_edged = 0.05f; // metres
+
 // The piece's materials in use, most triangles first (at a tie the file's order, none last), as
 // an import lists them.
 std::vector<MeshLibrary::CutMade::Piece::Part> parts_of(const std::vector<u16>& materials) {
@@ -1446,6 +1533,9 @@ bool make_cut(const geometry::ImportResult& read, u16 inside, MeshLibrary::CutMa
                 high = {std::max(high.x, q.x), std::max(high.y, q.y), std::max(high.z, q.z)};
             }
             p.middle = (low + high) * 0.5f;
+            if (glass_edged(ask) && std::max({high.x - low.x, high.y - low.y, high.z - low.z}) < k_least_edged) {
+                for (u16& m : c.triangle_materials) m = m == inside ? u16{0} : m;
+            }
             // (Its hulls without its teeth: those of two pieces that meet would reach into each other.)
             geometry::TriangleMesh smooth = c.mesh;
             for (geometry::Vertex& v : smooth.vertices) v.position = v.position - p.middle;
@@ -1681,8 +1771,10 @@ std::shared_ptr<const MeshLibrary::CutMade> MeshLibrary::cut(const CutAsk& asked
         error = "too many materials to give the cut faces one of their own";
         return nullptr;
     }
-    // (A box's cut faces are of what the box is of: a shard of a mirror has one look all round.)
-    const u16 inside = box_size(ask.file) ? u16{0} : static_cast<u16>(read.materials.size());
+    // A box's cut faces are of what the box is of, but for glass (cut in shards: a pane, a mirror): its
+    // shards' edges are a part of their own, "Inside Glass", clear glass whatever the pane was given
+    // (a mirror's silver is on its face, not through it), so lying shards show their edges.
+    const u16 inside = box_size(ask.file) && !glass_edged(ask) ? u16{0} : static_cast<u16>(read.materials.size());
     const std::string kept_name = kept_cut_name(ask);
     if (!unpack_cut(m_clusters.kept(kept_name), inside, *made)) {
         const auto start = std::chrono::steady_clock::now();
@@ -1720,6 +1812,13 @@ geometry::ImportResult cut_piece_import(const MeshLibrary::CutMade& made, u32 pi
         const u16 of = part.material < file.size() ? part.material : p.material;
         geometry::ImportedMaterial m = of < file.size() ? file[of] : geometry::ImportedMaterial{};
         if (part.material == file.size()) {
+            if (glass_edged(made.ask)) {
+                // (Clear and named as glass: read as see-through glass, as a file's window is.)
+                m = {};
+                m.name = "Glass";
+                m.blended = true;
+                m.alpha = 0.15f;
+            }
             const std::string_view images[] = {m.base_color_image.path, m.normal_image.path, m.roughness_metal_image.path};
             const bool glass = clear_shell(m) && named_as_glass(m.name);
             const world::Surface surface =
@@ -1852,7 +1951,10 @@ std::unique_ptr<MeshLibrary::Prepared> MeshLibrary::prepare(const std::string& p
             if (!apply_chop(*chop, read, own.cut.get(), cut, imported.mesh, chop_look, why, cut_heights)) return fail(path + ": " + why);
             if (cut) assembly = std::make_shared<const AssemblySource>(std::move(*cut));
             // (A piece of the cut trunk keeps its open edges in place: they meet the other pieces'.)
-            if (!assembly) chop_locks = geometry::locks_on_edges(imported.mesh);
+            if (!assembly) {
+                chop_locks = chop->what.ends_with("_splinters") ? geometry::locks_on_face(imported.mesh)
+                                                                 : geometry::locks_on_edges(imported.mesh);
+            }
         } else {
             assembly = own.assembly;
             if (own.cut != nullptr) {
@@ -1915,7 +2017,13 @@ std::unique_ptr<MeshLibrary::Prepared> MeshLibrary::prepare(const std::string& p
         } else {
             const std::optional<Vec3> box = box_size(path);
             if (!box && path.starts_with(k_box_prefix)) return fail(path + ": not a box's name (\"@box/<width>x<height>x<depth>\", whole millimetres)");
-            imported = box ? box_import(*box) : geometry::is_fbx_path(file) ? geometry::import_fbx_file(file) : geometry::import_gltf_file(file);
+            const std::optional<Wedge> wedge = wedge_size(path);
+            if (!wedge && path.starts_with(k_wedge_prefix)) {
+                return fail(path + ": not a wedge's name (\"@wedge/<width>x<height>x<height>x<depth>\", whole millimetres)");
+            }
+            imported = box     ? box_import(*box)
+                       : wedge ? wedge_import(*wedge)
+                       : geometry::is_fbx_path(file) ? geometry::import_fbx_file(file) : geometry::import_gltf_file(file);
             if (imported.ok()) stamp = stamp_of(imported.mesh, imported.triangle_materials);
         }
     }
@@ -2310,7 +2418,7 @@ std::unique_ptr<MeshLibrary::Prepared> MeshLibrary::prepare(const std::string& p
                 m.name = part.name;
                 // (A character's own look is its body's: never cut out.)
                 const bool keeps = (p > 0 || !imported.skinned) && imported.has_uvs;
-                part.hidden = p > 0 && clear_shell(m) && !named_as_glass(m.name);
+                part.hidden = p > 0 && clear_shell(m) && !named_as_glass(m.name) && m.transmission < 0.5f; // (glass by its word: drawn)
                 part.material = file_material(m, look_path, true, mesh->warnings, keeps, &part.cut_out, part.hidden, p == 0);
             }
         }
@@ -2630,6 +2738,7 @@ MeshLibrary::Loaded MeshLibrary::commit(Prepared& prepared, Mesh* replace, bool 
     }
     const float handing = prepared.handing;
     mesh->import_seconds = prepared.seconds + handing;
+    mesh->serial = ++m_serial;
     char upload[32];
     std::snprintf(upload, sizeof(upload), ", upload %.2f", static_cast<double>(handing));
     const std::string steps = prepared.steps + upload;
@@ -2718,6 +2827,7 @@ MeshLibrary::Loading MeshLibrary::load_later(std::string_view path, bool again) 
     made->path = file;
     made->again = again;
     m_jobs.push_back(std::move(made));
+    ++m_loading_serial;
     return how_far(*m_jobs.back());
 }
 
@@ -2734,6 +2844,10 @@ std::vector<std::pair<std::string, MeshLibrary::Loading>> MeshLibrary::loading()
     return out;
 }
 
+bool MeshLibrary::is_loading(std::string_view path) const {
+    return std::any_of(m_jobs.begin(), m_jobs.end(), [&](const std::unique_ptr<Job>& j) { return !j->done && j->path == path; });
+}
+
 void MeshLibrary::let_go(const std::string& path) {
     for (std::unique_ptr<Job>& j : m_jobs) {
         if (j->path != path) continue;
@@ -2743,6 +2857,7 @@ void MeshLibrary::let_go(const std::string& path) {
         if (j->making.valid()) m_ending.push_back(std::move(j));
     }
     std::erase_if(m_jobs, [&](const std::unique_ptr<Job>& j) { return j == nullptr || j->path == path; });
+    ++m_loading_serial;
 }
 
 MeshLibrary::Loaded MeshLibrary::finish(Job& job) {
@@ -2754,6 +2869,7 @@ MeshLibrary::Loaded MeshLibrary::finish(Job& job) {
     job.loaded = commit(*job.prepared, const_cast<Mesh*>(find_normalized(job.path)));
     job.prepared.reset();
     job.done = true;
+    ++m_loading_serial;
     job.ended = std::chrono::steady_clock::now();
     job.seconds = std::chrono::duration<float>(job.ended - job.asked).count();
     return job.loaded;
@@ -2829,6 +2945,8 @@ void MeshLibrary::commit_chops(Mesh& mesh, Prepared& prepared) {
     set->stump = get("stump");
     set->stump_face = get("stump_face");
     set->top_face = get("top_face");
+    set->stump_splinters = get("stump_splinters");
+    set->top_splinters = get("top_splinters");
     set->log = get("log");
     set->log_face = get("log_face");
     set->turns = prepared.turns;

@@ -232,6 +232,7 @@ struct Instance {
     bool laid;        // on the ground (a road): its depth raised in the eye's views (raster.slang)
     bool blotches_own;  // its grime's blotches laid in its own space (render::Blotches::own), not the world
     bool blotches_none; // it takes none (render::Blotches::none)
+    bool paved;         // it stands on a road (render::Blotches::paved): the ground does not creep up it
 };
 static const uint k_instance_bytes = 64;
 // gpu_layout.h's: an instance's material word holds the index, then the copy's tone over it.
@@ -240,6 +241,9 @@ static const uint k_copy_tone_shift = 20u;
 static const uint k_copy_tones = 256u;
 static const uint k_blotches_own_bit = 0x20000000u;
 static const uint k_blotches_none_bit = 0x10000000u;
+// How far up what stands on the ground it creeps, metres, from a material's flags (gpu::k_material_seam_shift).
+static const uint k_material_seam_bits = 0x07F80000u;
+float seam_lip(uint flags) { return float((flags & k_material_seam_bits) >> 19u) * (0.5 / 255.0); }
 
 Instance load_instance(ByteAddressBuffer b, uint at) {
     Instance i;
@@ -250,8 +254,10 @@ Instance load_instance(ByteAddressBuffer b, uint at) {
     i.copy_tone = (tail.y >> k_copy_tone_shift) & (k_copy_tones - 1u);
     i.always_mesh = (tail.y & 0x80000000u) != 0u;
     i.laid = (tail.y & 0x40000000u) != 0u;
-    i.blotches_own = (tail.y & k_blotches_own_bit) != 0u;
-    i.blotches_none = (tail.y & k_blotches_none_bit) != 0u;
+    const uint blotches = tail.y & (k_blotches_own_bit | k_blotches_none_bit);
+    i.blotches_own = blotches == k_blotches_own_bit;
+    i.blotches_none = blotches == k_blotches_none_bit;
+    i.paved = blotches == (k_blotches_own_bit | k_blotches_none_bit);
     i.max_scale = asfloat(tail.z);
     const float3 anchor = asfloat(b.Load3(tail.w));
     i.model[0].w += anchor.x;
@@ -523,6 +529,22 @@ float2 laid_grain(float2 uv, float footprint) {
     const float shade = stones * (1.0 + patches * 0.16 * wide + stretches * 0.14 * widest);
     // (Paler stones are the drier, rougher ones; the grain too fine to draw roughens all of it.)
     return float2(shade, clamp((shade - 1.0) * 0.2, -0.1, 0.1) + 0.04 * (1.0 - fine));
+}
+// The ground's roughness and how much of it is soil that turns to mud, in the one channel terrain.slang
+// has left for both (15 steps of soil, two apart, over a roughness of 0 to 1).
+float terrain_rough_soil(float rough, float soil) {
+    return rough + 2.0 * round(saturate(soil) * 15.0);
+}
+float terrain_soil(float both, out float rough) {
+    const float steps = floor(both * 0.5);
+    rough = saturate(both - 2.0 * steps);
+    return steps / 15.0;
+}
+// A laid mesh's own numbers at a vertex (geometry's pack_laid, in the word others grow by): metres
+// from a road's middle to its edge, and 1 where it lies on another road.
+float2 cluster_laid(ByteAddressBuffer pool, uint base, Cluster c, uint local_vertex) {
+    const uint u = pool.Load(cluster_vertex_at(base, c, local_vertex) + 28);
+    return float2(float((u >> 8) & 0xffffu) * 0.01, float((u >> 3) & 1u));
 }
 // The way a vertex grows (geometry's pack_grow: two snorm12 octahedral
 // coordinates, the length in 64ths above them), in the mesh's space; zero

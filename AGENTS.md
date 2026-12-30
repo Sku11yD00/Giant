@@ -26,7 +26,10 @@ speed in open worlds, take speed.
    (`giant/core/math.h`). Convert to float only relative to the camera, at the
    last moment, with `to_camera_relative`.
 4. **Tests with every change.** New behaviour gets a test in the module's
-   `tests/` folder. Fix a bug by first writing the test that fails.
+   `tests/` folder. Fix a bug by first writing the test that fails. What a
+   test takes is measured with `giant::test::Work` (the thread's own time), not
+   the clock, and a wait for a worker ends by what it did, not after so many
+   looks: a busy machine must not fail a test.
 5. **Warnings are errors.** Do not silence a warning; fix the cause.
 6. **No new third-party code without an entry** in `third_party/README.md`
    with its licence (permissive only: MIT, BSD, zlib, Apache 2, Boost).

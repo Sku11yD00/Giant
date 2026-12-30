@@ -210,7 +210,7 @@ FireState::Spot* FireState::spot(const EditorState& state, world::EntityId entit
         if (at < known->second.size()) left = known->second[at];
         if (!(left > 0.0f)) return nullptr;
     }
-    const world::Entity* e = state.scene.find(entity);
+    const world::Entity* e = state.scene.find_here(entity);
     if (e == nullptr || !e->visible) return nullptr;
     const world::Material* m = material_of(state.scene, *e, piece);
     if (m == nullptr || m->glass || !(takes_light(m->surface) > 0.0f)) return nullptr;
@@ -229,7 +229,7 @@ FireState::Spot* FireState::spot(const EditorState& state, world::EntityId entit
 }
 
 bool FireState::warm(const EditorState& state, world::EntityId entity, u32 piece, float heat) {
-    const world::Entity* e = state.scene.find(entity);
+    const world::Entity* e = state.scene.find_here(entity);
     // (Physics may still go by the kit as it was: a piece there no longer is.)
     const world::Material* m = e != nullptr ? material_of(state.scene, *e, piece) : nullptr;
     if (m == nullptr || !(heat > 0.0f)) return false;
@@ -294,7 +294,7 @@ usize FireState::heat(EditorState& state, const DVec3& at, float radius, float h
         return 1.0f - length(nearest - local) / radius;
     };
     for (const May& may : m_may) {
-        const world::Entity* e = state.scene.find(may.entity);
+        const world::Entity* e = state.scene.find_here(may.entity);
         if (e == nullptr) continue;
         if (!may.kit) {
             // (Where it is now: it may have been carried off.)
@@ -372,7 +372,7 @@ void FireState::burn(EditorState& state, usize index, float seconds, const Vec3&
     // (Spots are added as it goes: never a reference held over that.)
     {
         Spot& s = m_spots[index];
-        const world::Entity* e = state.scene.find(s.entity);
+        const world::Entity* e = state.scene.find_here(s.entity);
         if (e == nullptr) {
             gone(s);
             return;
@@ -410,7 +410,7 @@ void FireState::burn(EditorState& state, usize index, float seconds, const Vec3&
         }
     }
     const Spot was = m_spots[index];
-    const world::Entity& e = *state.scene.find(was.entity);
+    const world::Entity& e = *state.scene.find_here(was.entity);
     const world::Kit* kit = e.shape == world::Shape::kit ? state.scene.kit_of(e) : nullptr;
     if (!place(state, m_spots[index])) {
         // Come apart: what was cut from it is as it was; else it is gone.
@@ -743,7 +743,7 @@ void FireState::decals(const EditorState& state, float pixel, std::vector<render
     for (const auto& [size, i] : seen) {
         Spot s = m_spots[i];
         const float burnt = 1.0f - s.fuel / s.whole;
-        const world::Entity* e = state.scene.find(s.entity);
+        const world::Entity* e = state.scene.find_here(s.entity);
         if (e == nullptr || !e->visible || !place(state, s)) continue;
         // Through its thin way: both its big sides.
         render::Decal d;

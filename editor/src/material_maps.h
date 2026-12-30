@@ -23,7 +23,7 @@ inline ai::Json maps_schema() {
                         {"maxLength", world::k_max_mesh_path_bytes},
                         {"description", description}};
     };
-    return {{"type", "object"},
+    ai::Json j = {{"type", "object"},
             {"additionalProperties", false},
             {"properties",
              {{"base_color", path("Colour image (PNG, JPEG, TGA or BMP), multiplying base_color: set "
@@ -54,6 +54,14 @@ inline ai::Json maps_schema() {
              "stream in where drawn up close) and kept "
              "cooked in giant_cache/textures under the working folder; the plain values show "
              "until then (get_textures)."}};
+    // (Added one at a time: a longer nested list costs MSVC much more to read.)
+    j["properties"]["emissive"] = path("Glow image (colour), multiplying emissive: where and in what colour it "
+                                       "glows (set emissive to the brightness, e.g. [1, 1, 1], to show it as "
+                                       "painted).");
+    j["properties"]["through"] = path("Colour image of the sun's light through a thin surface (a leaf's, "
+                                      "yellower than its face), multiplying through_color. Read only where "
+                                      "through_color is given.");
+    return j;
 }
 
 // Applies `json` (maps_schema) to `maps`; returns what is wrong (a file
@@ -89,7 +97,9 @@ inline std::string apply_maps(const ai::Json& json, world::MaterialMaps& maps) {
                                    {"occlusion", &maps.occlusion},
                                    {"roughness", &maps.roughness},
                                    {"metallic", &maps.metallic},
-                                   {"opacity", &maps.opacity}}) {
+                                   {"opacity", &maps.opacity},
+                                   {"emissive", &maps.emissive},
+                                   {"through", &maps.through}}) {
         if (std::string bad = field(key, *out); !bad.empty()) return bad;
     }
     maps.normal_green_down = json.value("normal_green_down", maps.normal_green_down);
@@ -723,6 +733,7 @@ inline void take_file_look(const MeshLibrary::Mesh& mesh, world::Material& mater
     material.roughness = args.contains("roughness") ? given.roughness : file.roughness;
     material.metallic = args.contains("metallic") ? given.metallic : file.metallic;
     material.emissive = args.contains("emissive") ? given.emissive : file.emissive;
+    material.through_color = args.contains("through_color") ? given.through_color : file.through_color;
     // What it is made of, as the file's look says it (guessed from its names: world::guess_surface),
     // where nothing has said yet.
     if (!args.contains("surface") && material.surface == world::Surface::standard) material.surface = file.surface;
@@ -790,6 +801,8 @@ inline ai::Json maps_json(const world::MaterialMaps& maps) {
     if (!maps.roughness.empty()) j["roughness"] = maps.roughness;
     if (!maps.metallic.empty()) j["metallic"] = maps.metallic;
     if (!maps.opacity.empty()) j["opacity"] = maps.opacity;
+    if (!maps.emissive.empty()) j["emissive"] = maps.emissive;
+    if (!maps.through.empty()) j["through"] = maps.through;
     if (maps.normal_green_down) j["normal_green_down"] = true;
     return j;
 }
@@ -798,6 +811,9 @@ inline ai::Json maps_json(const world::MaterialMaps& maps) {
 // share. Each value is automatic (its surface's, world::grime_of) until given; null makes it
 // automatic again.
 inline ai::Json grime_schema() {
+    const auto glass_wear = [](const char* about) {
+        return ai::Json{{"type", {"number", "null"}}, {"minimum", 0}, {"maximum", 1}, {"description", about}};
+    };
     return {{"type", "object"},
             {"additionalProperties", false},
             {"properties",
@@ -847,10 +863,29 @@ inline ai::Json grime_schema() {
                 {"minimum", world::k_grime_ground_height_min},
                 {"maximum", world::k_grime_ground_height_max},
                 {"description", "How far up that dirt reaches, metres. Automatic by surface (brick, concrete, "
-                                "stone and plaster 0.8, wood and standard 0.6, metal 0.4); null: automatic again."}}}}},
+                                "stone and plaster 0.8, wood and standard 0.6, metal 0.4); null: automatic again."}}},
+              {"seam",
+               {{"type", {"number", "null"}},
+                {"minimum", 0},
+                {"maximum", world::k_grime_seam_max},
+                {"description", "How far up it the terrain's own look (grass, sand, snow) creeps, metres, with a "
+                                "ragged edge, so nothing meets the ground in a hard line; a rock's shoulders too, "
+                                "not flat tops, nor what stands on a road; 0 on inside walls whose floor lies flush with "
+                                "the terrain keeps them clean. Automatic by surface (dirt 0.15, brick, concrete, "
+                                "stone and plaster 0.1, wood and standard 0.08, metal 0.05, foliage, drywall and flesh 0); 0 turns it off; null: automatic again."}}},
+              {"smudges", glass_wear("Glass only: greasy wipes and smears that haze its reflections and a little of "
+                                     "what shows through. Automatic 0.3; 0 turns it off; null: automatic again.")},
+              {"prints", glass_wear("Glass only: fingerprints, ridged up close, a faint oval haze further off; many "
+                                    "more on what is held (under a metre across: cups, bottles) than on windows. "
+                                    "Automatic 0.25; 0 turns it off; null: automatic again.")},
+              {"dust", glass_wear("Glass only: a pale dry film, heaviest on faces turned up, dimming what shows "
+                                  "through. Automatic 0.15; 0 turns it off; null: automatic again.")},
+              {"spots", glass_wear("Glass only: dried water drops, chalky rings a few millimetres across. Automatic "
+                                   "0.15; 0 turns it off; null: automatic again.")}}},
             {"description", "Grime laid over the material where it is drawn, automatic by its surface "
                             "until a value is given. Under decals; not on the ground (its layers have "
-                            "their own drift), skin, eyes, hair cards or glass."}};
+                            "their own drift), skin, eyes or hair cards. Glass takes its own wear alone "
+                            "(smudges, prints, dust, spots), the rest none."}};
 }
 
 // Applies `json` (grime_schema) to `grime`.
@@ -865,7 +900,12 @@ inline void apply_grime(const ai::Json& json, world::Grime& grime) {
     apply("noise", grime.noise);
     apply("noise_size", grime.noise_size);
     apply("ground", grime.ground);
+    apply("seam", grime.seam);
     apply("ground_height", grime.ground_height);
+    apply("smudges", grime.smudges);
+    apply("prints", grime.prints);
+    apply("dust", grime.dust);
+    apply("spots", grime.spots);
 }
 
 // How it reads back (grime_schema's shape, so it can be given back as it is): the values given, null
@@ -873,14 +913,17 @@ inline void apply_grime(const ai::Json& json, world::Grime& grime) {
 inline ai::Json grime_json(const world::Grime& grime) {
     const auto value = [](const std::optional<float>& v) { return v ? ai::Json(*v) : ai::Json(nullptr); };
     return {{"copy_tone", value(grime.copy_tone)}, {"noise", value(grime.noise)}, {"noise_size", value(grime.noise_size)},
-            {"ground", value(grime.ground)}, {"ground_height", value(grime.ground_height)}};
+            {"ground", value(grime.ground)}, {"ground_height", value(grime.ground_height)}, {"seam", value(grime.seam)},
+            {"smudges", value(grime.smudges)}, {"prints", value(grime.prints)}, {"dust", value(grime.dust)},
+            {"spots", value(grime.spots)}};
 }
 
 // What is drawn, automatic values and all (get_entity's `grime_drawn`).
 inline ai::Json grime_drawn_json(const world::Material& m) {
     const world::GrimeValues drawn = world::grime_of(m);
     return {{"copy_tone", drawn.copy_tone}, {"noise", drawn.noise}, {"noise_size", drawn.noise_size},
-            {"ground", drawn.ground}, {"ground_height", drawn.ground_height}};
+            {"ground", drawn.ground}, {"ground_height", drawn.ground_height}, {"seam", drawn.seam},
+            {"smudges", drawn.smudges}, {"prints", drawn.prints}, {"dust", drawn.dust}, {"spots", drawn.spots}};
 }
 
 } // namespace giant::editor

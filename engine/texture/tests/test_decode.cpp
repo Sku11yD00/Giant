@@ -7,6 +7,7 @@
 #include "giant_test.h"
 
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -448,4 +449,50 @@ GIANT_TEST("texture: the preview tone map meters to middle grey, keeps hue and o
     const Image same = tone_map_preview(bright);
     for (usize i = 0; i < 12; ++i) GIANT_CHECK(std::abs(static_cast<int>(same.rgba[i]) - static_cast<int>(out.rgba[i])) <= 2);
     GIANT_CHECK(tone_map_preview(HdrImage{}).rgba.empty());
+}
+
+GIANT_TEST("texture: a WebP image decodes, lossless and lossy; a cut or animated one is refused") {
+    // 4 by 2, lossless, its texels kept exactly (those under no alpha too).
+    const std::vector<u8> lossless = {82,73,70,70,76,0,0,0,87,69,66,80,86,80,56,76,63,0,0,0,47,3,64,0,16,63,64,38,96,65,7,222,245,111,185,26,100,210,54,253,235,161,98,103,124,4,2,20,28,201,255,71,222,68,48,73,83,151,143,93,94,4,147,210,7,241,119,35,32,220,30,4,2,100,236,65,137,24,45,34,250,31,216,0};
+    const std::vector<u8> expected = {255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 128,
+                                      10, 20, 30, 255, 40, 50, 60, 255, 70, 80, 90, 0, 200, 100, 50, 255};
+    Image out;
+    std::string error;
+    GIANT_CHECK(decode_image(lossless, out, error));
+    GIANT_CHECK(out.width == 4 && out.height == 2 && out.rgba == expected);
+    // 16 by 16 of one colour, lossy: near it, opaque.
+    const std::vector<u8> lossy = {82,73,70,70,62,0,0,0,87,69,66,80,86,80,56,32,50,0,0,0,208,1,0,157,1,42,16,0,16,0,0,192,18,37,160,2,116,186,1,248,0,3,176,0,254,218,38,255,238,243,126,211,215,180,245,253,76,255,248,202,159,32,63,227,42,127,197,204,0,0};
+    GIANT_CHECK(decode_image(lossy, out, error));
+    GIANT_CHECK(out.width == 16 && out.height == 16 && out.rgba.size() == 16 * 16 * 4);
+    if (out.rgba.size() == 16 * 16 * 4) {
+        const u8* p = &out.rgba[(8 * 16 + 8) * 4];
+        GIANT_CHECK(std::abs(p[0] - 200) <= 3 && std::abs(p[1] - 100) <= 3 && std::abs(p[2] - 50) <= 3 && p[3] == 255);
+    }
+    // As a height map: its grey over 16 bits.
+    Grey16 grey;
+    GIANT_CHECK(decode_grey16(lossless, grey, error) && grey.width == 4 && grey.height == 2 && grey.levels.size() == 8);
+    if (grey.levels.size() == 8) GIANT_CHECK(grey.levels[3] == 255 * 257 && grey.levels[0] == 76 * 257);
+    // Cut short anywhere: refused with a reason, nothing kept, nothing read past its end.
+    for (usize size = 0; size < lossless.size(); ++size) {
+        const std::vector<u8> cut(lossless.begin(), lossless.begin() + static_cast<std::ptrdiff_t>(size));
+        Image none;
+        GIANT_CHECK(!decode_image(cut, none, error) && !error.empty() && none.rgba.empty());
+    }
+    for (usize size = 0; size < lossy.size(); ++size) {
+        const std::vector<u8> cut(lossy.begin(), lossy.begin() + static_cast<std::ptrdiff_t>(size));
+        Image none;
+        GIANT_CHECK(!decode_image(cut, none, error) && !error.empty() && none.rgba.empty());
+    }
+    // An animation (its header says so) is not an image a material takes.
+    const std::vector<u8> animated = {'R', 'I', 'F', 'F', 22, 0, 0, 0, 'W', 'E', 'B', 'P', 'V', 'P', '8', 'X', 10, 0, 0, 0,
+                                      0x02, 0, 0, 0, 15, 0, 0, 15, 0, 0};
+    Image moving;
+    GIANT_CHECK(!decode_image(animated, moving, error) && error.find("animated") != std::string::npos && moving.rgba.empty());
+    // Every byte of it spoiled in turn: decoded or refused, never read out of bounds.
+    for (usize at = 12; at < lossless.size(); ++at) {
+        std::vector<u8> spoiled = lossless;
+        spoiled[at] = static_cast<u8>(spoiled[at] ^ 0xff);
+        Image any;
+        if (!decode_image(spoiled, any, error)) GIANT_CHECK(any.rgba.empty());
+    }
 }

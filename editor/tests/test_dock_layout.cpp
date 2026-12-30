@@ -325,3 +325,57 @@ GIANT_TEST("dock layout: a row of controls wraps in a narrow panel, and labels a
         ImGui::End();
     });
 }
+
+GIANT_TEST("dock layout: a strip of more tabs than fit rests where a tab begins, and never hides the picked one") {
+    // Tabs 80 wide, a strip 200 wide: the most it scrolls is 440.
+    const float starts[] = {0.0f, 80.0f, 160.0f, 240.0f, 320.0f, 400.0f, 480.0f, 560.0f};
+    const auto rest = [&starts](float scroll, float picked) { return tab_strip_rest(scroll, starts, 8, 440.0f, picked); };
+    GIANT_CHECK(rest(0.0f, 0.0f) == 0.0f);       // (at its start)
+    GIANT_CHECK(rest(120.0f, 240.0f) == 160.0f); // ("ain" at the left: on to where the next begins)
+    GIANT_CHECK(rest(160.0f, 240.0f) == 160.0f); // (there already)
+    GIANT_CHECK(rest(120.0f, 80.0f) == 120.0f);  // (that would hide the picked one's start)
+    GIANT_CHECK(rest(440.0f, 560.0f) == 440.0f); // (at its end, the last tab whole at the right)
+    GIANT_CHECK(rest(410.0f, 560.0f) == 410.0f); // (the next start is past the end)
+
+    // In a real place: eight panels in a narrow column, the last brought forward.
+    Headless h;
+    const char* names[] = {"Lighting", "Weather", "Picture", "Terrain", "Scatter", "Water", "Effects", "Building"};
+    ImGuiID left = 0;
+    const auto panels = [&] {
+        for (const char* name : names) {
+            ImGui::Begin(name);
+            ImGui::End();
+        }
+        (void)tidy_tab_strips(h.dockspace);
+    };
+    h.frame([&] {
+        build(h.dockspace, h.size, default_dock_sizes(h.now()));
+        left = ImGui::DockBuilderGetNode(h.dockspace)->ChildNodes[0]->ID;
+        for (const char* name : names) ImGui::DockBuilderDockWindow(name, left);
+        ImGui::DockBuilderFinish(h.dockspace);
+    });
+    for (int i = 0; i < 5; ++i) h.frame(panels);
+    const auto whole_at_left = [&](const char* picked) {
+        ImGuiTabBar* bar = ImGui::DockBuilderGetNode(left)->TabBar;
+        GIANT_CHECK(bar != nullptr && bar->WidthAllTabs > bar->BarRect.GetWidth());
+        ImGuiWindow* w = ImGui::FindWindowByName(picked);
+        bar->SelectedTabId = bar->NextScrollToTabId = w->TabId;
+        for (int i = 0; i < 120; ++i) h.frame(panels);
+        bar = ImGui::DockBuilderGetNode(left)->TabBar;
+        const float from = bar->ScrollingAnim, to = from + bar->BarRect.GetWidth(), most = bar->WidthAllTabs - bar->BarRect.GetWidth();
+        bool cut = false, seen = false;
+        for (const ImGuiTabItem& tab : bar->Tabs) {
+            cut = cut || (tab.Offset < from - 1.0f && tab.Offset + tab.Width > from + 1.0f);
+            if (tab.ID == w->TabId) seen = tab.Offset >= from - 1.0f && tab.Offset + tab.Width <= to + 1.0f;
+        }
+        std::printf("    %s picked: scrolled %.0f of %.0f, a tab cut at the left: %s\n", picked, from, most, cut ? "yes" : "no");
+        GIANT_CHECK(seen);
+        return !cut || from >= most - 0.5f; // (only at its very end may the left edge cut one)
+    };
+    for (const char* picked : {"Scatter", "Water", "Effects", "Building", "Terrain", "Lighting", "Picture"}) GIANT_CHECK(whole_at_left(picked));
+    // At 4K with large text too.
+    h.size = {3840.0f, 2160.0f};
+    h.scale = 2.0f;
+    for (int i = 0; i < 5; ++i) h.frame(panels);
+    for (const char* picked : {"Lighting", "Effects", "Scatter"}) GIANT_CHECK(whole_at_left(picked));
+}

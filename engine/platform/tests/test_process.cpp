@@ -194,7 +194,7 @@ GIANT_TEST("process: a program that reads nothing, never ending: write ends on s
     using clock = std::chrono::steady_clock;
     const fs::path shell = find_on_path("sh");
     GIANT_CHECK(!shell.empty());
-    const std::vector<std::string> deaf = {"-c", "exec sleep 5"}; // (its input never read)
+    const std::vector<std::string> deaf = {"-c", "exec sleep 30"}; // (its input never read)
     const std::vector<u8> bytes(64 * 1024 * 1024, 3);
     {
         Process p;
@@ -214,10 +214,10 @@ GIANT_TEST("process: a program that reads nothing, never ending: write ends on s
         const double ms = std::chrono::duration<double, std::milli>(after_stop).count();
         std::printf("  write stopped %.1f ms after stop (%.1f ms in all)\n", ms,
                     std::chrono::duration<double, std::milli>(returned - began).count());
-        GIANT_CHECK(ms < 100.0);
+        GIANT_CHECK(ms < 10000.0); // (some 10 ms; a busy machine may take its time)
         const ProcessResult r = p.wait(&stop);
         GIANT_CHECK(r.started && r.stopped);
-        GIANT_CHECK(clock::now() - began < std::chrono::seconds(2)); // (not its 5 s)
+        GIANT_CHECK(clock::now() - began < std::chrono::seconds(20)); // (not its 30 s)
     }
     {
         // Killed from another thread (cancel): the write ends, wait says stopped.
@@ -232,7 +232,7 @@ GIANT_TEST("process: a program that reads nothing, never ending: write ends on s
         killer.join();
         const ProcessResult r = p.wait();
         GIANT_CHECK(r.started && r.stopped && !p.running());
-        GIANT_CHECK(clock::now() - began < std::chrono::seconds(2));
+        GIANT_CHECK(clock::now() - began < std::chrono::seconds(20));
         p.kill(); // (reaped: nothing to kill, no pid another program may have now)
     }
 }

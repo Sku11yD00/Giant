@@ -73,31 +73,6 @@ std::string kept_path(const EditorState& state, const fs::path& root, const std:
     return {};
 }
 
-// What is wrong with an asset path as assets name them (relative, forward slashes, inside the working
-// folder), or "".
-std::string bad_asset_path(const std::string& p) {
-    if (p.empty()) return "an empty path";
-    if (p.size() > 1023) return "a path too long";
-    if (p.front() == '/' || p.find('\\') != std::string::npos || p.find(':') != std::string::npos) {
-        return "'" + p + "' is not a path from the working folder (forward slashes, no drive)";
-    }
-    usize at = 0;
-    while (at <= p.size()) {
-        const usize end = std::min(p.find('/', at), p.size());
-        const std::string_view part = std::string_view(p).substr(at, end - at);
-        if (part.empty() || part == "." || part == "..") return "'" + p + "' has an empty, . or .. part";
-        if (part.back() == ' ' || part.back() == '.') return "'" + p + "': a name may not end in a space or a dot";
-        if (reserved_name(part)) return "'" + p + "': " + std::string(part) + " is a name Windows keeps for devices";
-        for (const char c : part) {
-            if (c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*' || static_cast<unsigned char>(c) < 32) {
-                return "'" + p + "' has a character Windows refuses in a name";
-            }
-        }
-        at = end + 1;
-    }
-    return {};
-}
-
 // The notes changed: a new snapshot (searches running keep the old), kept on disk.
 void set_notes(EditorState& state, AssetNotes notes) {
     state.asset_notes = std::make_shared<const AssetNotes>(std::move(notes));
@@ -114,28 +89,6 @@ void look_again(EditorState& state) {
 
 Json report_json(const ImportReport& r) {
     return {{"copied", r.copied}, {"already_here", r.already}, {"failed", r.failed}, {"stopped", r.stopped}};
-}
-
-// A finished copy: said in the log, the list looked at again, the first file copied picked in the panel.
-void finish_import(EditorState& state, const ImportReport& r) {
-    if (!r.copied.empty()) {
-        log_info("editor", "imported " + std::to_string(r.copied.size()) + " file" + (r.copied.size() == 1 ? "" : "s") + " into " +
-                               (r.folder.empty() ? std::string("the working folder") : r.folder) + " (" + r.copied.front() +
-                               (r.copied.size() > 1 ? ", ..." : "") + ")");
-        // Shown where they went, whatever the panel was filtering by (a search would hide them).
-        AssetQuery shown;
-        shown.folder = r.folder;
-        state.asset_view.query = shown;
-        // (An exported tree's folder: the tree, not one of its parts.)
-        const auto tree = std::find_if(r.copied.begin(), r.copied.end(), [](const std::string& p) { return p.ends_with(".assembly"); });
-        state.asset_view.selected = tree != r.copied.end() ? *tree : r.copied.front();
-    } else if (!r.already.empty()) {
-        state.asset_view.query = AssetQuery{};
-        state.asset_view.selected = r.already.front(); // already here: shown, not copied
-    }
-    for (const std::string& f : r.failed) log_warning("editor", "import: " + f);
-    if (r.stopped) log_warning("editor", "import: stopped at a limit (20,000 files or 16 GB at once)");
-    look_again(state);
 }
 
 // Which file or folder a path held when it was renamed: undo and redo move it back only if it is still that
@@ -347,6 +300,31 @@ bool put_picture(EditorState& state, const fs::path& target, const std::optional
 
 } // namespace
 
+// What is wrong with an asset path as assets name them (relative, forward slashes, inside the working
+// folder), or "".
+std::string bad_asset_path(const std::string& p) {
+    if (p.empty()) return "an empty path";
+    if (p.size() > 1023) return "a path too long";
+    if (p.front() == '/' || p.find('\\') != std::string::npos || p.find(':') != std::string::npos) {
+        return "'" + p + "' is not a path from the working folder (forward slashes, no drive)";
+    }
+    usize at = 0;
+    while (at <= p.size()) {
+        const usize end = std::min(p.find('/', at), p.size());
+        const std::string_view part = std::string_view(p).substr(at, end - at);
+        if (part.empty() || part == "." || part == "..") return "'" + p + "' has an empty, . or .. part";
+        if (part.back() == ' ' || part.back() == '.') return "'" + p + "': a name may not end in a space or a dot";
+        if (reserved_name(part)) return "'" + p + "': " + std::string(part) + " is a name Windows keeps for devices";
+        for (const char c : part) {
+            if (c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*' || static_cast<unsigned char>(c) < 32) {
+                return "'" + p + "' has a character Windows refuses in a name";
+            }
+        }
+        at = end + 1;
+    }
+    return {};
+}
+
 std::string write_world_snapshot(EditorState& state, const fs::path& folder) {
     std::error_code ec;
     if (fs::exists(folder / path_from_utf8(std::string(k_folder_picture)), ec)) return "the world has a picture of its own";
@@ -366,10 +344,32 @@ std::string write_world_snapshot(EditorState& state, const fs::path& folder) {
     return {};
 }
 
+// A finished copy: said in the log, the list looked at again, the first file copied picked in the panel.
+void show_imported(EditorState& state, const ImportReport& r) {
+    if (!r.copied.empty()) {
+        log_info("editor", "imported " + std::to_string(r.copied.size()) + " file" + (r.copied.size() == 1 ? "" : "s") + " into " +
+                               (r.folder.empty() ? std::string("the working folder") : r.folder) + " (" + r.copied.front() +
+                               (r.copied.size() > 1 ? ", ..." : "") + ")");
+        // Shown where they went, whatever the panel was filtering by (a search would hide them).
+        AssetQuery shown;
+        shown.folder = r.folder;
+        state.asset_view.query = shown;
+        // (An exported tree's folder: the tree, not one of its parts.)
+        const auto tree = std::find_if(r.copied.begin(), r.copied.end(), [](const std::string& p) { return p.ends_with(".assembly"); });
+        state.asset_view.selected = tree != r.copied.end() ? *tree : r.copied.front();
+    } else if (!r.already.empty()) {
+        state.asset_view.query = AssetQuery{};
+        state.asset_view.selected = r.already.front(); // already here: shown, not copied
+    }
+    for (const std::string& f : r.failed) log_warning("editor", "import: " + f);
+    if (r.stopped) log_warning("editor", "import: stopped at a limit (20,000 files or 16 GB at once)");
+    look_again(state);
+}
+
 void take_imports(EditorState& state) {
     if (state.photo_writer != nullptr && state.photo_writer->take_fitted_written()) look_again(state); // (a world's snapshot)
     if (state.importer == nullptr) return;
-    while (const std::optional<ImportReport> r = state.importer->poll()) finish_import(state, *r);
+    while (const std::optional<ImportReport> r = state.importer->poll()) show_imported(state, *r);
 }
 
 void register_asset_file_commands(ai::CommandRegistry& registry, EditorState& state) {
@@ -409,7 +409,7 @@ void register_asset_file_commands(ai::CommandRegistry& registry, EditorState& st
              Json out{{"folder", folder}};
              Json reports = Json::array();
              while (const std::optional<ImportReport> r = state.importer->poll()) {
-                 finish_import(state, *r);
+                 show_imported(state, *r);
                  reports.push_back(report_json(*r));
              }
              out["reports"] = std::move(reports);

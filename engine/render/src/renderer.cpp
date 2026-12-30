@@ -207,7 +207,8 @@ gpu::TerrainLayer to_gpu(const TerrainLayer& l, const DVec3& camera, Descriptor&
     out.textures[0] = descriptor(l.base_color_texture, true);
     out.textures[1] = descriptor(l.normal_texture, false);
     out.textures[2] = descriptor(l.roughness_metal_texture, false);
-    out.textures[3] = (l.occlusion_packed && out.textures[2] != rhi::k_no_descriptor ? 1u : 0u) | (l.patches ? 2u : 0u); // flags
+    out.textures[3] = (l.occlusion_packed && out.textures[2] != rhi::k_no_descriptor ? 1u : 0u) | (l.patches ? 2u : 0u) | (l.mud_painted ? 4u : 0u) |
+                      (static_cast<u32>(std::lround(finite_in(l.mud, 0.0f, 1.0f, 0.0f) * 255.0f)) << 8); // flags, mud
     out.tiling = finite_in(l.tiling, 0.05f, 1000.0f, 4.0f);
     // A band's edge at the end of the range is open (level ground and
     // sheer faces covered whole, not half by the soft edge's middle).
@@ -314,14 +315,37 @@ float lod_error_of(const RenderSettings& s) {
 
 gpu::MaterialWind wind_of(const Material& m) { return {wind_value(m.sway), wind_value(m.flutter)}; }
 
+// Material::flags of what shades by its own look: no grime.
+constexpr u32 k_grime_own_look = gpu::k_material_terrain | gpu::k_material_skin | gpu::k_material_eye |
+                                 gpu::k_material_hair_cards | gpu::k_material_glass;
+
+// Glass's wear as gpu::MaterialGrime::glass_wear keeps it: 8 bits each, smudges lowest.
+u32 glass_wear_bits(const Material& m) {
+    const auto byte = [](float v) { return std::isfinite(v) ? static_cast<u32>(std::clamp(v, 0.0f, 1.0f) * 255.0f + 0.5f) : 0u; };
+    return byte(m.glass_smudges) | byte(m.glass_prints) << 8u | byte(m.glass_dust) << 16u | byte(m.glass_spots) << 24u;
+}
+
+// A road's section (gpu::MaterialRoad), cleaned; all 0 for what is none.
+gpu::MaterialRoad road_of(const Material& m) {
+    const auto within = [](float v, float lo, float hi, float bad) { return std::isfinite(v) ? std::clamp(v, lo, hi) : bad; };
+    gpu::MaterialRoad r{};
+    r.repeat = within(m.road_repeat, 0.0f, 1000.0f, 0.0f);
+    if (r.repeat <= 0.0f) return gpu::MaterialRoad{};
+    r.puddles = within(m.road_puddles, 0.0f, 2.0f, 1.0f);
+    r.tracks = within(m.road_tracks, 0.0f, 1.0f, 1.0f);
+    return r;
+}
+
 // What a material lays over its colour (gpu::MaterialGrime): none on what shades by its own look
-// (the ground, skin, an eye, hair cards, glass), nor anything not a number.
+// (the ground, skin, an eye, hair cards), nor anything not a number; glass its own wear alone.
 // (`flags`: its gpu::Material's, which say what it is drawn as this frame.)
 gpu::MaterialGrime grime_of(const Material& m, u32 flags) {
     gpu::MaterialGrime g{};
-    const u32 own_look = gpu::k_material_terrain | gpu::k_material_skin | gpu::k_material_eye |
-                         gpu::k_material_hair_cards | gpu::k_material_glass;
-    if ((flags & own_look) != 0u) return g;
+    if ((flags & gpu::k_material_glass) != 0u) { // (drawn as glass: its own wear alone)
+        g.glass_wear = glass_wear_bits(m);
+        return g;
+    }
+    if ((flags & k_grime_own_look) != 0u) return g;
     g.copy_tone = std::isfinite(m.copy_tone) ? std::clamp(m.copy_tone, 0.0f, 1.0f) : 0.0f;
     g.noise = std::isfinite(m.grime_noise) ? std::clamp(m.grime_noise, 0.0f, 1.0f) : 0.0f;
     // A whole number of cells across the wrap, so the world's wrapped place shows no seam.
@@ -331,6 +355,31 @@ gpu::MaterialGrime grime_of(const Material& m, u32 flags) {
     g.ground = std::isfinite(m.grime_ground) ? std::clamp(m.grime_ground, 0.0f, 1.0f) : 0.0f;
     g.ground_height = std::isfinite(m.grime_ground_height) ? std::clamp(m.grime_ground_height, 0.05f, 10.0f) : 0.6f;
     return g;
+}
+
+// A material's glow map and light-through tint (gpu::MaterialGlow): none on glass or the ground.
+template <class Descriptor>
+gpu::MaterialGlow glow_of(const Material& m, u32 flags, Descriptor&& descriptor) {
+    gpu::MaterialGlow g{{0.0f, 0.0f, 0.0f}, 0u, rhi::k_no_descriptor, rhi::k_no_descriptor, 0u, 0u};
+    if ((flags & (gpu::k_material_terrain | gpu::k_material_glass)) != 0u) return g;
+    g.emissive_map = descriptor(m.emissive_texture, true);
+    g.emissive_dark = m.emissive_mapped && g.emissive_map == rhi::k_no_descriptor ? 1u : 0u;
+    if (m.through_tinted) {
+        g.through_tinted = 1u;
+        const auto unit = [](float v) { return std::isfinite(v) ? std::clamp(v, 0.0f, 4.0f) : 1.0f; };
+        g.through_color[0] = unit(m.through_color.x);
+        g.through_color[1] = unit(m.through_color.y);
+        g.through_color[2] = unit(m.through_color.z);
+        g.through_map = descriptor(m.through_texture, true);
+    }
+    return g;
+}
+
+// How far the ground creeps up it, as Material::flags keep it (gpu::k_material_seam_shift).
+u32 seam_bits(const Material& m, u32 flags) {
+    if ((flags & k_grime_own_look) != 0u || !std::isfinite(m.grime_seam) || !(m.grime_seam > 0.0f)) return 0;
+    const float share = std::min(m.grime_seam / gpu::k_seam_most, 1.0f) * 255.0f;
+    return std::max(1u, static_cast<u32>(share + 0.5f)) << gpu::k_material_seam_shift;
 }
 
 // How far an instance can sway past its bounds this frame (common.slang's
@@ -421,8 +470,11 @@ struct Renderer::FrameData {
     bool skin = false;              // a skin material this frame (with its looks)
     bool spread = false;            // one whose look spreads its light (strength over 0)
     bool relief = false;            // skin relief's lists made and drawn this frame (main view, GPU culling)
-    bool grime_ground = false; // some material has dirt splashed up from the ground
+    rhi::TransientMemory roads; // a gpu::MaterialRoad per material (none: no road)
+    bool grime_ground = false; // some material has dirt splashed up from the ground, or a seam (the heights are wanted)
+    bool grime_seam = false;   // the ground creeps up some material
     rhi::TransientMemory grime; // a gpu::MaterialGrime per material, the default last (none: no grime anywhere)
+    rhi::TransientMemory glow;  // a gpu::MaterialGlow per material, the default last (none: no glow map or tint anywhere)
     rhi::TransientMemory relief_reach; // with relief: a float per material, the default last (gpu::CullPush::relief_reach)
     rhi::TransientMemory skin_looks; // gpu::SkinLook each
     u32 skin_look_count = 0;
@@ -547,7 +599,7 @@ Renderer::~Renderer() {
           m_shadow_clear_pages, m_shadow_clear_words, m_lamp_bounds_faces, m_light_clear, m_light_voxels, m_sky_view_pass,
           m_cloud_map_pass, m_high_cloud_map_pass, m_cloud_shadow_pass, m_cloud_stir_pass, m_clouds_pass, m_cloud_filter_pass, m_cover_pass, m_shelter_pass, m_sky_multi_pass, m_sky_aerial_pass,
           m_air_light_pass, m_zone_fog_pass, m_sky_ambient_pass, m_aurora_pass, m_skin, m_histogram_clear, m_histogram, m_bloom_down, m_dof_pass, m_bloom_up, m_post,
-          m_ao_gtao, m_ao_denoise, m_bounce_pass, m_sun_pass, m_edge_reset, m_edge_args, m_edge_shade, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy, m_water, m_water_sea, m_water_lip, m_water_over, m_particle_prepare, m_particle_draw, m_particle_composite,
+          m_ao_gtao, m_ao_denoise, m_bounce_pass, m_sun_view_pass, m_far_pass, m_sun_pass, m_edge_reset, m_edge_args, m_edge_shade, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy, m_water, m_water_sea, m_water_lip, m_water_over, m_particle_prepare, m_particle_draw, m_particle_composite,
           m_resolve_spread, m_resolve_direct_spread, m_mirror_pass, m_subsurface_pass, m_hair_pose, m_hair_shadow_front,
           m_hair_shadow_sums, m_hair_light_pass, m_hair_front, m_hair_draw, m_hair_composite, m_hair_depth_pass,
           m_relief_step, m_relief_pick, m_relief_need, m_relief_emit, m_raster_relief[0], m_raster_relief[1],
@@ -576,6 +628,7 @@ Renderer::~Renderer() {
     m_device.destroy(m_ao);
     m_device.destroy(m_bounce_light);
     m_device.destroy(m_sun_shadow);
+    m_device.destroy(m_far_light);
     m_device.destroy(m_edge_surfaces);
     m_device.destroy(m_edge_dispatch);
     m_device.destroy(m_contact);
@@ -801,6 +854,8 @@ bool Renderer::init() {
     pipelines.compute(m_ao_gtao, shaders::ao_gtao_cs(), "ambient occlusion");
     pipelines.compute(m_bounce_pass, shaders::resolve_bounce_cs(), "bounce light at half size");
     pipelines.compute(m_sun_pass, shaders::resolve_sun_cs(), "sun shadows in a pass of their own");
+    pipelines.compute(m_sun_view_pass, shaders::resolve_sun_view_cs(), "sun shadows: how they were found");
+    pipelines.compute(m_far_pass, shaders::resolve_far_cs(), "far field in a pass of its own");
     pipelines.compute(m_edge_reset, shaders::resolve_edge_reset_cs(), "edge surfaces: list emptied");
     pipelines.compute(m_edge_args, shaders::resolve_edge_args_cs(), "edge surfaces: counted");
     pipelines.compute(m_edge_shade, shaders::resolve_edges_cs(), "edge surfaces: shaded");
@@ -1193,7 +1248,7 @@ bool Renderer::init() {
           m_reflect, m_resolve_direct, m_shadow_vertex, m_shadow_clear_pages, m_shadow_clear_words, m_lamp_bounds_faces, m_light_clear,
           m_light_voxels, m_sky_view_pass, m_cloud_map_pass, m_high_cloud_map_pass, m_cloud_shadow_pass, m_cloud_stir_pass, m_clouds_pass, m_cloud_filter_pass, m_cover_pass, m_shelter_pass,
           m_sky_multi_pass, m_sky_aerial_pass, m_air_light_pass, m_zone_fog_pass, m_sky_ambient_pass, m_aurora_pass, m_skin, m_histogram_clear, m_histogram,
-          m_bloom_down, m_dof_pass, m_bloom_up, m_post, m_ao_gtao, m_ao_denoise, m_bounce_pass, m_sun_pass, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy,
+          m_bloom_down, m_dof_pass, m_bloom_up, m_post, m_ao_gtao, m_ao_denoise, m_bounce_pass, m_sun_pass, m_sun_view_pass, m_far_pass, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy,
           m_water, m_water_sea, m_water_lip, m_water_over, m_particle_prepare, m_particle_draw, m_particle_composite, m_resolve_spread,
           m_resolve_direct_spread, m_mirror_pass, m_subsurface_pass, m_hair_pose, m_hair_shadow_front, m_hair_shadow_sums,
           m_hair_light_pass, m_hair_front, m_hair_draw, m_hair_composite, m_hair_depth_pass, m_glass}) {
@@ -2381,6 +2436,10 @@ const geometry::ClusterMesh* Renderer::mesh(MeshId id) const {
     return id < m_meshes.size() && m_meshes[id].live ? m_meshes[id].data.get() : nullptr;
 }
 
+std::shared_ptr<const geometry::ClusterMesh> Renderer::shared_mesh(MeshId id) const {
+    return id < m_meshes.size() && m_meshes[id].live ? m_meshes[id].data : nullptr;
+}
+
 std::vector<VoxelProbeLevel> Renderer::probe_voxels(const DVec3& position) const {
     std::vector<VoxelProbeLevel> out;
     for (u32 level = 0; level < m_voxels->levels(); ++level) {
@@ -2406,7 +2465,7 @@ u64 Renderer::target_bytes() const {
     };
     const rhi::TextureHandle own[] = {
         m_depth, m_vis, m_color, m_edges, m_weights, m_radiance, m_gloss, m_fallback, m_scene, m_super, m_vis_samples, m_depth_samples,
-        m_sample_groups, m_dof, m_ao_raw, m_ao, m_bounce_light, m_sun_shadow, m_contact, m_occlusion, m_terrain_surface, m_terrain_normal,
+        m_sample_groups, m_dof, m_ao_raw, m_ao, m_bounce_light, m_sun_shadow, m_far_light, m_contact, m_occlusion, m_terrain_surface, m_terrain_normal,
         m_particle_accum, m_particle_reveal, m_particle_light, m_water_light, m_water_depth, m_glass_vis, m_glass_depth, m_glass_light,
         m_hair_depth, m_hair_accum, m_hair_reveal, m_hair_light, m_clouds_a, m_clouds_b, m_clouds_raw, m_clouds_raw_b};
     add(own);
@@ -2507,6 +2566,9 @@ bool Renderer::ensure_targets(u32 width, u32 height, bool super, bool hdr) {
     m_bounce_ready = false;
     m_device.destroy(m_sun_shadow);
     m_sun_shadow = {};
+    m_device.destroy(m_far_light); // (made again when a far field is next marched)
+    m_far_light = {};
+    m_far_failed = false;
     m_device.destroy(m_edge_surfaces); // by the frame's size: made again when next wanted
     m_edge_surfaces = {};
     m_edge_room = 0;
@@ -6095,7 +6157,24 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     // Instances with a live mesh, but for the small ones wholly past the
     // far field's distance: the voxel world shows those (once it holds
     // them as they are now).
-    const bool far_field = settings.voxel_far_field && settings.voxel_world && lit_view;
+    const bool far_wanted = settings.voxel_far_field && settings.voxel_world;
+    if (!far_wanted && m_far_light.valid()) {
+        m_device.destroy(m_far_light); // (its memory back while there is no far field)
+        m_far_light = {};
+    }
+    if (far_wanted && !m_far_light.valid() && !m_far_failed) {
+        // Its light's own target (resolve.slang's cs_far), before anything is left to it.
+        rhi::TextureDesc desc;
+        desc.width = m_width;
+        desc.height = m_height;
+        desc.format = rhi::Format::rgba16_float;
+        desc.usage = rhi::TextureUsage::sampled | rhi::TextureUsage::shader_write;
+        desc.name = "far field's light";
+        m_far_light = m_device.create_texture(desc);
+        m_far_failed = !m_far_light.valid();
+        if (m_far_failed) log_warning("render", "far field: no memory for its light; far things are drawn as meshes at this size");
+    }
+    const bool far_field = far_wanted && lit_view && m_far_light.valid();
     const double far_distance = std::max(static_cast<double>(settings.far_field_distance), 0.0);
     const double far_radius = std::max(static_cast<double>(settings.far_field_max_radius), 0.0);
     // The instance's bounding sphere is wholly past the distance, it is
@@ -6651,6 +6730,9 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         if ((m_gpu_materials.back().flags & gpu::k_material_hair_cards) != 0u) {
             const HairCardLook& look = frame.hair_card_looks[m.hair_card_look];
             hair = {look.flow_map, look.root_map, look.id_map};
+        } else {
+            // (Else the glow and light-through maps there: over the same uvs, as sharp as the colour.)
+            hair = {m.emissive_texture, m.through_tinted ? m.through_texture : k_no_texture, k_no_texture};
         }
         // (A transmission map's glow is soft, an ear's or a finger's breadth: never wanted
         // sharper than k_skin_through_sharpness, so not through the feedback either.)
@@ -6685,13 +6767,39 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     m_gpu_grime.clear();
     bool any_grime = false;
     data.grime_ground = false;
+    data.grime_seam = false;
     for (usize i = 0; i < material_limit; ++i) {
+        // (The ground creeping up it: in its flags, terrain.slang's pass reads no table for it.)
+        if (const u32 seam = frame.settings.grime ? seam_bits(frame.materials[i], m_gpu_materials[i].flags) : 0u; seam != 0u) {
+            m_gpu_materials[i].flags |= seam;
+            data.grime_ground = true;
+            data.grime_seam = true;
+        }
         m_gpu_grime.push_back(grime_of(frame.materials[i], m_gpu_materials[i].flags));
-        any_grime = any_grime || m_gpu_grime.back().copy_tone > 0.0f || m_gpu_grime.back().noise > 0.0f || m_gpu_grime.back().ground > 0.0f;
+        any_grime = any_grime || m_gpu_grime.back().copy_tone > 0.0f || m_gpu_grime.back().noise > 0.0f ||
+                    m_gpu_grime.back().ground > 0.0f || m_gpu_grime.back().glass_wear != 0u;
         data.grime_ground = data.grime_ground || m_gpu_grime.back().ground > 0.0f;
     }
     m_gpu_grime.push_back(gpu::MaterialGrime{});
     data.grime = any_grime ? cmd.upload(bytes_of(m_gpu_grime)) : rhi::TransientMemory{};
+    // Glow maps and light-through tints: the same, uploaded only when some material has one.
+    m_gpu_glow.clear();
+    bool any_glow = false;
+    for (usize i = 0; i < material_limit; ++i) {
+        m_gpu_glow.push_back(glow_of(frame.materials[i], m_gpu_materials[i].flags, texture_descriptor));
+        const gpu::MaterialGlow& g = m_gpu_glow.back();
+        any_glow = any_glow || g.through_tinted != 0u || g.emissive_map != rhi::k_no_descriptor || g.emissive_dark != 0u;
+    }
+    m_gpu_glow.push_back(gpu::MaterialGlow{{0.0f, 0.0f, 0.0f}, 0u, rhi::k_no_descriptor, rhi::k_no_descriptor, 0u, 0u});
+    data.glow = any_glow ? cmd.upload(bytes_of(m_gpu_glow)) : rhi::TransientMemory{};
+    // Roads likewise: only uploaded when some material is one.
+    m_gpu_roads.clear();
+    bool any_road = false;
+    for (usize i = 0; i < material_limit; ++i) {
+        m_gpu_roads.push_back(road_of(frame.materials[i]));
+        any_road = any_road || m_gpu_roads.back().repeat > 0.0f;
+    }
+    data.roads = any_road ? cmd.upload(bytes_of(m_gpu_roads)) : rhi::TransientMemory{};
     data.kinds = 0;
     data.no_shadow = false;
     data.skin = false;
@@ -6839,7 +6947,12 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
             // stones apart, as the relief's own mesh reads it, at a sixteenth of a 4096 image's memory.)
             if (l.height_texture != k_no_texture) note_wanted(l.height_texture, k_terrain_height_sharpness);
         }
-        data.terrain_layers = cmd.upload({reinterpret_cast<const u8*>(layers.data()), count * sizeof(gpu::TerrainLayer)});
+        // (With room after them for gpu::TerrainSeam, filled in before their pass.)
+        data.terrain_layers = cmd.allocate(static_cast<u32>(count * sizeof(gpu::TerrainLayer) + sizeof(gpu::TerrainSeam)));
+        if (data.terrain_layers.data != nullptr) {
+            std::memcpy(data.terrain_layers.data, layers.data(), count * sizeof(gpu::TerrainLayer));
+            std::memset(data.terrain_layers.data + count * sizeof(gpu::TerrainLayer), 0, sizeof(gpu::TerrainSeam));
+        }
         data.terrain_count = data.terrain_layers.data != nullptr ? static_cast<u32>(count) : 0u;
     }
 
@@ -7174,7 +7287,9 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     // The weather's cover map reads the voxel world too.
     const bool weather_cover = frame.sky.on && settings.weather_cover && settings.voxel_world &&
                                (frame.sky.rain > 0.0f || frame.sky.snow > 0.0f || frame.sky.wetness > 0.0f ||
-                                frame.sky.snow_cover > 0.0f || frame.sky.dust_blown > 0.0f || frame.sky.zone_count > 0u || haze_sheltered(frame));
+                                frame.sky.snow_cover > 0.0f || frame.sky.dust_blown > 0.0f || frame.sky.zone_count > 0u || haze_sheltered(frame) ||
+                                (settings.grime && settings.wet_surfaces &&
+                                 (frame.sky.rinsed > 0.0f || frame.sky.spotted > 0.0f || frame.sky.frost > 0.0f)));
     if (far_field || m_gi_on || settings.debug_view == DebugView::voxels || weather_cover) {
         m_voxel_levels.resize(m_voxels->levels());
         m_voxels->write_levels(m_voxel_levels.data(), frame.view.position);
@@ -7404,6 +7519,17 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         contact.height = m_height;
         const float length = settings.contact_shadow_length;
         contact.radius = std::isfinite(length) ? std::clamp(length, 0.05f, 2.0f) : 0.3f;
+        // (Which instance each pixel shows: a laid one shades nothing here.)
+        contact.vis = m_device.read_descriptor(m_vis);
+        if (gpu && m_cull.visible.valid()) {
+            contact.visible = m_device.read_descriptor(m_cull.visible);
+            contact.visible_offset = 0;
+        } else {
+            contact.visible = data.entries.data != nullptr ? data.entries.descriptor : data.frame.descriptor;
+            contact.visible_offset = data.entries.offset;
+        }
+        contact.instances = data.instances.descriptor != rhi::k_no_descriptor ? data.instances.descriptor : data.frame.descriptor;
+        contact.instance_offset = data.instances.offset;
         cmd.set_pipeline(m_contact_pass);
         cmd.push(contact);
         cmd.dispatch((m_width + 7) / 8, (m_height + 7) / 8);
@@ -7527,6 +7653,17 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
             tp.paint_origin[0] = static_cast<float>(frame.view.position.x - tx * size);
             tp.paint_origin[1] = static_cast<float>(frame.view.position.z - tz * size);
         }
+        if (data.grime_seam && m_foliage_heights->tiles() > 0) {
+            if (!m_bed_asked) take_ground_heights(cmd); // (nothing culled on the GPU this frame: no foliage pass)
+            if (m_bed_on && m_foliage_heights->samples() > 0) {
+                gpu::TerrainSeam seam{};
+                seam.depth = m_device.read_descriptor(m_depth);
+                seam.on = 1;
+                seam.heights = ground_heights_of(frame.view);
+                std::memcpy(data.terrain_layers.data + data.terrain_count * sizeof(gpu::TerrainLayer), &seam, sizeof(seam));
+                cmd.barrier(m_depth, rhi::ResourceState::shader_read);
+            }
+        }
         cmd.set_pipeline(m_terrain_pass);
         cmd.push(tp);
         cmd.dispatch((m_width + 7) / 8, (m_height + 7) / 8);
@@ -7617,11 +7754,24 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     push.tile_rows = data.tile_rows;
     push.specular_aa = settings.specular_antialiasing ? 1u : 0u;
     gpu::ResolveExtras extras{};
+    if (data.glow.data != nullptr) {
+        extras.glow = data.glow.descriptor;
+        extras.glow_offset = static_cast<u32>(data.glow.offset);
+        extras.glow_count = data.material_count;
+        extras.glow_on = 1u;
+    }
+    if (data.roads.data != nullptr) {
+        extras.roads = data.roads.descriptor;
+        extras.roads_offset = static_cast<u32>(data.roads.offset);
+        extras.road_count = data.material_count;
+    }
     if (settings.grime && data.grime.data != nullptr) {
         extras.grime = data.grime.descriptor;
         extras.grime_offset = static_cast<u32>(data.grime.offset);
         extras.grime_count = data.material_count;
         extras.grime_on = 1u;
+    }
+    if (settings.grime) {
         const auto wrap = [](double v) {
             const double m = std::fmod(v, gpu::k_grime_wrap);
             return std::isfinite(m) ? static_cast<float>(m < 0.0 ? m + gpu::k_grime_wrap : m) : 0.0f;
@@ -7629,10 +7779,17 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         extras.grime_place[0] = wrap(frame.view.position.x);
         extras.grime_place[1] = wrap(frame.view.position.y);
         extras.grime_place[2] = wrap(frame.view.position.z);
-        if (data.grime_ground && m_foliage_heights->tiles() > 0) {
-            if (!m_bed_asked) take_ground_heights(cmd); // (nothing culled on the GPU this frame: no foliage pass)
-            if (m_bed_on && m_foliage_heights->samples() > 0) extras.grime_ground = ground_heights_of(frame.view);
+        // What the weather did to what stands in the open, one value for the view (glass's wear reads it).
+        if (frame.sky.on && settings.wet_surfaces) { // (renderer.cpp's cover map counts them on the same terms)
+            const auto byte = [](float v) {
+                return static_cast<u32>(std::lround((std::isfinite(v) ? std::clamp(v, 0.0f, 1.0f) : 0.0f) * 255.0f));
+            };
+            extras.grime_weather = byte(frame.sky.rinsed) | byte(frame.sky.spotted) << 8u | byte(frame.sky.frost) << 16u;
         }
+    }
+    if (settings.grime && data.grime_ground && m_foliage_heights->tiles() > 0) {
+        if (!m_bed_asked) take_ground_heights(cmd); // (nothing culled on the GPU this frame: no foliage pass)
+        if (m_bed_on && m_foliage_heights->samples() > 0) extras.grime_ground = ground_heights_of(frame.view);
     }
     const bool shadows = m_shadows_on && data.shadow_table.data != nullptr && data.shadow_levels.data != nullptr;
     // Nothing the far field could show (no level has stand-ins): no march.
@@ -7902,6 +8059,10 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     extras.sun = sun_pass ? m_device.read_descriptor(m_sun_shadow) : data.frame.descriptor;
     extras.sun_on = sun_pass ? 1u : 0u;
     m_stats.sun_pass = sun_pass;
+    // The far field's light likewise (cs_far).
+    const bool far_pass = (extras.far_on & 1u) != 0u && m_far_light.valid();
+    if (!far_pass) extras.far_on = 0u;
+    extras.far_light = far_pass ? m_device.read_descriptor(m_far_light) : data.frame.descriptor;
     // Edge pixels' other surfaces in a pass of their own (resolve.slang's cs_edges): with the
     // own surface's sun and bounce light from their passes, which it lends them.
     if (!m_multisampled && m_edge_surfaces.valid()) {
@@ -7987,13 +8148,13 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         }
     }
     if (sun_pass) {
-        // (resolve.slang's cs_sun, the same way; with the edge pass on, it lists the edge
+        // (resolve.slang's cs_sun, or cs_sun_view in the shadow views, the same way; with the edge pass on, it lists the edge
         // pixels' other surfaces too.)
         cmd.begin_timing("sun shadows");
         cmd.barrier(m_sun_shadow, rhi::ResourceState::shader_write);
         gpu::ResolvePush sun = push;
         sun.behind = m_device.write_descriptor(m_sun_shadow);
-        cmd.set_pipeline(m_sun_pass);
+        cmd.set_pipeline(shadow_view ? m_sun_view_pass : m_sun_pass);
         cmd.push(sun);
         cmd.dispatch((m_width + 7) / 8, (m_height + 7) / 8);
         cmd.barrier(m_sun_shadow, rhi::ResourceState::shader_read);
@@ -8032,6 +8193,21 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         cmd.barrier(m_air_light, rhi::ResourceState::shader_read);
         cmd.end_timing();
         m_stats.air_light = true;
+    }
+    if (far_pass) {
+        // (resolve.slang's cs_far: shading's own push, its target in ps_glass's `behind`. After the
+        // air light, before what reads it: the edge pass, shading and glass.)
+        cmd.begin_timing("far field");
+        cmd.barrier(m_depth, rhi::ResourceState::shader_read);
+        cmd.barrier(m_far_light, rhi::ResourceState::shader_write);
+        gpu::ResolvePush far = push;
+        far.behind = m_device.write_descriptor(m_far_light);
+        far.depth = m_device.read_descriptor(m_depth);
+        cmd.set_pipeline(m_far_pass);
+        cmd.push(far);
+        cmd.dispatch((m_width + 7) / 8, (m_height + 7) / 8);
+        cmd.barrier(m_far_light, rhi::ResourceState::shader_read);
+        cmd.end_timing();
     }
     // (After the air light: the others' fog and light shafts are this frame's, as the own surface's.)
     if (edge_pass) {
@@ -10584,7 +10760,9 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
             if (cover_bodies.data != nullptr) p.cover_bodies = static_cast<u32>(m_cover_bodies.size());
         }
     }
-    const bool cover = settings.weather_cover && (falling || surfaces || sand) && (voxels || p.cover_bodies != 0);
+    // (and for what the weather did to what stands in the open: glass's wear asks how open it stands)
+    const bool weathered = settings.grime && settings.wet_surfaces && (sky.rinsed > 0.0f || sky.spotted > 0.0f || sky.frost > 0.0f);
+    const bool cover = settings.weather_cover && (falling || surfaces || weathered || sand) && (voxels || p.cover_bodies != 0);
     p.weather_flags = (falling ? 1u : 0u) | (surfaces ? 2u : 0u) | (cover ? 4u : 0u) | (sand ? 8u : 0u);
     p.cover = m_device.read_descriptor(m_cover);
     p.cover_falling = m_device.read_descriptor(p.cover_bodies != 0 ? m_cover_falling : m_cover);

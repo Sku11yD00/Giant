@@ -160,6 +160,8 @@ void LimbState::update(const Around& around) {
         if (thick.of.lock() != skinned) {
             thick.of = skinned;
             thick.radius = 0.0f;
+            thick.tall = 0.0f;
+            for (const Mat4& m : skinned->rest_model) thick.tall = std::max(thick.tall, m.column(3).y);
             for (const anim::BoneCapsule& b : skinned->capsules) {
                 if (b.joint < skinned->rest_model.size()) {
                     thick.radius = std::max(thick.radius, b.radius * stretch(skinned->rest_model[b.joint]));
@@ -247,6 +249,7 @@ void LimbState::update(const Around& around) {
         }
         her->seen = true;
         her->drawn = drawn;
+        her->tall = static_cast<double>(thick.tall * scale);
         m_order.emplace_back(away, id);
     }
     for (auto it = m_giants.begin(); it != m_giants.end();) {

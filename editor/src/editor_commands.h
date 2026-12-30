@@ -14,12 +14,13 @@
 #include "asset_index.h"
 #include "chat.h"
 #include "details_cards.h"
+#include "ground_wait.h"
+#include "placed_things.h"
 #include "editor_layout.h"
 #include "find_anything.h"
 #include "grid_snap.h"
 #include "mods.h"
 #include "panel_sections.h"
-#include "placed_things.h"
 
 #include <algorithm>
 #include <array>
@@ -134,6 +135,8 @@ struct TimelineView {
 };
 
 class MeshLibrary;
+class UnrealImport;
+struct UnrealReport;
 class Thumbnails;
 class TextureLibrary;
 class TerrainMeshes;
@@ -449,7 +452,17 @@ struct KitChange {
     void apply(world::Scene& scene, bool forward) const;
 };
 
-// One file place_asset puts in the world: shared by the list of those on their way and its undo step.
+// A file scatter_asset put in a scatter layer, as its undo step keeps it: the item, and the layer when it was
+// made for it.
+struct ScatterAdded {
+    std::string layer;
+    world::ScatterItem item;
+    std::optional<world::ScatterLayer> made;
+    // Puts it in (again), or takes it out: what is wrong, or "" (a layer gone since: nothing to take out).
+    std::string apply(world::Scene& scene, bool forward) const;
+};
+
+// One file place_asset puts in the world, or scatter_asset in a scatter layer: shared by the list of those on their way and its undo step.
 struct Placing {
     ai::Json args; // the command's
     std::string file;
@@ -461,6 +474,8 @@ struct Placing {
     bool landed = false; // in the scene: this entity, and the kit made for it (null: it was there)
     world::Entity entity;
     std::shared_ptr<KitChange> kit;
+    bool scatter = false;            // scatter_asset's: into layer args["layer"] (none: a new one)
+    std::optional<ScatterAdded> strewn; // landed so
 };
 
 struct EditorState {
@@ -482,6 +497,15 @@ struct EditorState {
     BrushSettings brush;
     ScatterBrushSettings scatter_brush;
     PathDrawSettings path_draw;
+    // What people did to ground not loaded yet (ground_wait.h): done once it is in.
+    GroundWait ground_wait;
+    // The path step put in last (put_path_step), as its undo step holds it.
+    struct PathStepPut {
+        std::weak_ptr<world::RecipeStep> step;
+        usize index = 0;
+        u64 scene = 0;
+    };
+    PathStepPut path_step_put;
     // What the Scatter graph panel shows (show_scatter_graph): view state.
     ScatterGraphView scatter_graph_view;
     // What the Timeline panel shows (show_timeline): view state.
@@ -512,6 +536,9 @@ struct EditorState {
     MeshLibrary* meshes = nullptr;
     // What place_asset was asked for whose files are on their way (place_loaded, each frame).
     std::vector<std::shared_ptr<Placing>> placing;
+    // Why the last file scatter_asset read in the background could not be strewn ("": it was, or none was asked for
+    // since): the Scatter panel says it.
+    std::string strew_failed;
     // The asset browser's list of files under the working folder (asset_index.h);
     // set by main (and tests). Null: list_assets is refused.
     AssetScanner* assets = nullptr;
@@ -524,6 +551,9 @@ struct EditorState {
     std::shared_ptr<const AssetNotes> asset_notes = std::make_shared<const AssetNotes>();
     // Copies files brought in from Explorer (asset_files.h); set by main (and tests). Null: import_assets is refused.
     AssetImporter* importer = nullptr;
+    // Brings assets out of Unreal projects (unreal_import.h); set by main (and tests). Null: import_unreal is refused.
+    UnrealImport* unreal = nullptr;
+    std::shared_ptr<const UnrealReport> unreal_report; // how the last one went
     // What find anything (Ctrl+P, find_anything) looks through: things, assets, panels, layouts, the Add menu,
     // commands (find_anything.h). A feature adds its own with add_find_source.
     std::vector<FindSource> find_sources;
@@ -906,6 +936,8 @@ void register_photo_commands(ai::CommandRegistry& registry, EditorState& state);
 // player is told on beginning. Empty: begun; else why not (not playing, a menu open, a cutscene has
 // the view).
 std::string begin_photo_mode(EditorState& state, float reach);
+// Why it cannot begin now ("": it can).
+std::string photo_mode_refusal(const EditorState& state);
 // What a larger picture is of, noted as it is asked for; and why it is no longer that (a string that
 // lives for ever; null: it still is): another scene, play begun or stopped, a menu, a cutscene, a loaded game.
 void note_photo_subject(const EditorState& state, LargePhotoJob& job);
@@ -969,6 +1001,7 @@ void register_asset_commands(ai::CommandRegistry& registry, EditorState& state);
 // Its file work and notes: import_assets, rename_asset, make_asset_folder, reveal_asset, set_asset_favorite,
 // tag_assets, list_asset_tags, set_asset_picture (asset_file_commands.cpp).
 void register_asset_file_commands(ai::CommandRegistry& registry, EditorState& state);
+void register_unreal_commands(ai::CommandRegistry& registry, EditorState& state); // unreal_import.h
 // A saved world's snapshot for its tile in the Assets panel: the view as it is now (no editor panels)
 // fitted into k_asset_picture_side, as `folder`/snapshot.png. Not when the world has a picture of its
 // own, or there is no window to take one from. Empty: written; else why not.
@@ -985,6 +1018,12 @@ void register_sound_commands(ai::CommandRegistry& registry, EditorState& state);
 void register_look_zone_commands(ai::CommandRegistry& registry, EditorState& state);
 // Building sets and placing their pieces by role (building_commands.cpp).
 void register_building_commands(ai::CommandRegistry& registry, EditorState& state);
+// A building piece's mesh file cut to break as what it is made of (brick in courses, glass in shards...),
+// as a kit's pieces: the file whole first, then its pieces, each solid by its own shape (a window's wall
+// round its hole, not across it), all standing as `fit` puts the file. None with why (a made mesh, a file
+// that cannot be cut): the file is then placed as one piece. Cuts are kept until MeshLibrary::forget_cuts.
+std::optional<std::vector<world::KitPiece>> cut_building_piece(MeshLibrary& meshes, const std::string& file, const world::Transform& fit,
+                                                               std::string& why);
 // set_weather_zone, remove_weather_zone, use_weather_zones, get_weather_zones (weather_zone_commands.cpp): places with a weather of their own.
 void register_weather_zone_commands(ai::CommandRegistry& registry, EditorState& state);
 // Whether the zones are there, or the scene's weather everywhere; and the weather they stand in (a loaded game's over the scene's, both).
@@ -1008,6 +1047,14 @@ void lay_shot_focus(render::RenderSettings& settings, const world::CameraPose& p
 void place_loaded(ai::CommandRegistry& registry, EditorState& state);
 // Once a frame (main): finished copies said in the log, looked at again and picked in the Assets panel.
 void take_imports(EditorState& state);
+// Files that came into the working folder: said in the log, the list looked at again, the first picked in the Assets panel.
+void show_imported(EditorState& state, const ImportReport& report);
+// What is wrong with an asset path as assets name them (relative, forward slashes, inside the working folder), or "".
+std::string bad_asset_path(const std::string& path);
+// A finished import from an Unreal project (unreal_import.h), shown: main thread, once a frame.
+void take_unreal_import(EditorState& state);
+// Where a project's assets go when no folder is named: "assets/unreal/<project>".
+std::string unreal_folder_for(const std::string& project);
 // The person's answer to EditorState::mods_scripts_request, given in the editor's window (the panels'
 // button) and on purpose by no command: a command may come from an AI or a script. Allows the scripts
 // of the mod and world the request named, or not; the request is gone either way. What to tell the person.

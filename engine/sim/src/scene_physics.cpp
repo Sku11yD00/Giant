@@ -23,8 +23,14 @@ namespace {
 // made from (not where it is, what it is called or how it looks).
 bool same_body(const world::Entity& a, const world::Entity& b) {
     return a.shape == b.shape && world::name_of_kit(a.kit) == world::name_of_kit(b.kit) && a.transform.scale == b.transform.scale && a.body == b.body &&
-           (a.body != world::BodyKind::dynamic || a.mass == b.mass);
+           (a.body != world::BodyKind::dynamic || a.mass == b.mass) &&
+           (a.shape != world::Shape::mesh || (a.mesh == b.mesh && a.collision == b.collision));
 }
+
+// How near a mesh whose shape is still being made nothing may fall or walk yet, past how far it goes itself.
+constexpr double k_mesh_near = 4.0;
+// ...and how far what falls keeps from one nobody knows the size of (its file is being read).
+constexpr double k_mesh_unknown = 150.0;
 
 // The kits whose pieces differ, or breakable (their bodies report contacts
 // by part), or that came or went, by name. Strength is read at each break.
@@ -275,10 +281,19 @@ constexpr usize k_whole_sizes = 8;
 // Of a cut piece's bounds, the share its hull fills (Voronoi cells: about half).
 constexpr float k_hull_fill = 0.5f;
 // How long (fixed steps) a broken kit's pieces creak before what is overloaded gives: a collapse
-// runs through a building bond after bond, not all in a frame. A step more for every k_strain_work
+// runs through a building bond after bond, not all in a frame (but what is far overloaded: k_give_at_once). A step more for every k_strain_work
 // pieces being weighed (about 3 ms of a worker), k_strain_late at most: the answer is taken at that
 // step whether the worker was quick or not, or a collapse would not come down the same twice.
 constexpr u64 k_strain_steps = 5;
+// A bond carrying this many times what it takes is no creak: the next weighing's answer is taken sooner,
+// up to k_give_passes of them in the steps of one (k_quick_steps each at least).
+constexpr float k_give_at_once = 2.0f;
+constexpr u64 k_quick_steps = 2;
+constexpr float k_hang_slack = 0.25f; // metres over what it may hang (stress.h) before it is let go
+constexpr u32 k_give_passes = 6;
+// Fewer for a large building, by its pieces (the answer is waited for at its step): 6 up to 1,000 pieces,
+// 3 at 2,000, 2 at 3,000 and one over that, as before.
+constexpr usize k_give_work = 6000;
 constexpr usize k_strain_work = 100;
 constexpr u64 k_strain_late = 60;
 // A push let go this long (steps) ago is over; one going on that nothing gives to is weighed again
@@ -449,6 +464,11 @@ struct ScenePhysics::Frame {
         });
         return m_capacity;
     }
+    // How far out each block may hang (stress.h), from how it stands whole and upright.
+    const std::vector<float>& may_hang(float hold) const {
+        std::call_once(m_hangs_once, [&] { m_hangs = sim::may_hang(blocks, bonds, overhang(blocks, bonds), hold, holds); });
+        return m_hangs;
+    }
     // Likewise, from what they carry (0: never gives).
     std::vector<float> taking(std::span<const BondStress> intact, float hold) const {
         std::vector<float> out = bond_capacity(bonds, intact, hold);
@@ -459,6 +479,8 @@ struct ScenePhysics::Frame {
 private:
     mutable std::once_flag m_once;
     mutable std::vector<float> m_capacity; // empty: not to be had
+    mutable std::once_flag m_hangs_once;
+    mutable std::vector<float> m_hangs;
 };
 
 // A placement's bonds being weighed on a worker.
@@ -477,10 +499,14 @@ struct ScenePhysics::Strain {
     u64 pushed = 0;
     struct Job {
         std::vector<u32> gives; // the bonds overloaded
+        std::vector<u32> lets;  // bonds given before, where what hung out too far is let go now: no steel holds there either
+        usize let_go = ~usize{0}; // and from this one on, those of what hung out too far: no steel holds it (k_let_go)
         std::shared_ptr<const Broken> of; // what was weighed
+        bool far = false; // something carried k_give_at_once times what it takes
         std::atomic<bool> done{false};
     };
     std::shared_ptr<Job> job;
+    bool quick = false; // the last answer was far overloaded: this one is taken sooner (k_give_passes)
 };
 
 // A breakable kit placement with pieces loose.
@@ -506,7 +532,8 @@ struct ScenePhysics::Broken {
     std::vector<float> bends; // by piece, its own kit's Kit::bend (a joined building; empty: the kit's)
     float bend_of(const world::Kit& kit, u32 piece) const { return piece < bends.size() ? bends[piece] : kit.bend; }
     std::shared_ptr<const Frame> frame;
-    std::vector<u8> cut; // bonds given way, by bond (empty: none)
+    std::vector<u8> cut; // bonds given way, by bond (empty: none); k_let_go: and nothing hangs by it
+    static constexpr u8 k_let_go = 2;
     std::vector<u32> standing_parts; // the standing body's parts: which piece each is
     BodyId lies = k_no_body;         // the kept and resting pieces', till something touches them (ScenePhysics::lay_kept)
     std::vector<u32> lying_parts;    // its parts, likewise
@@ -769,6 +796,10 @@ bool ScenePhysics::clear(usize others) {
     m_kits.clear();
     m_whole.clear();
     m_hulls.clear();
+    m_mesh_users.clear();
+    m_mesh_waits.clear();
+    m_waits_near.clear();
+    m_waits_falls.clear();
     m_scene = 0;
     return whole;
 }
@@ -796,12 +827,141 @@ const world::Kit* ScenePhysics::find_kit(const std::string& name) const {
     return nullptr;
 }
 
+void ScenePhysics::set_mesh_shapes(MeshShapes* shapes) {
+    if (shapes == m_mesh_shapes) return;
+    m_mesh_shapes = shapes;
+    for (auto& [id, t] : m_entities) {
+        const world::Kit* kit = t.look.shape == world::Shape::kit ? find_kit(t.look.kit) : nullptr;
+        if (t.look.shape != world::Shape::mesh && kit == nullptr) continue;
+        t.remake = true;
+        if (m_queued.insert(id).second) m_queue.push_back(id);
+    }
+}
+
+void ScenePhysics::add_mesh(world::EntityId id, const std::string& mesh, world::Collision collision, const Vec3& scale,
+                            const Vec3& offset, const Quat& rotation, bool moves, BodyDesc& d) {
+    if (m_mesh_shapes == nullptr || mesh.empty()) return;
+    m_mesh_users[mesh].insert(id);
+    const MeshShapes::Found found = m_mesh_shapes->find(mesh, collision, moves);
+    if (found.is == MeshShapes::Found::Is::none) return;
+    if (found.is == MeshShapes::Found::Is::waiting) {
+        const Vec3 s = abs3(scale);
+        const double size = found.guessed ? 1.0 : static_cast<double>(std::max({s.x, s.y, s.z}));
+        const double reach = static_cast<double>(length(offset)) + static_cast<double>(found.reach) * size;
+        if (const auto t = m_entities.find(id); t != m_entities.end()) t->second.mesh_waits = true;
+        if (d.motion == Motion::dynamic) return; // (it falls when it is there)
+        MeshWait w{d.position, reach, found.guessed};
+        if (const auto before = m_mesh_waits.find(id); before != m_mesh_waits.end()) {
+            w.reach = std::max(w.reach, before->second.reach);
+            w.guessed = w.guessed || before->second.guessed;
+        }
+        put_wait(id, w);
+        return;
+    }
+    PreparedShape shape = scale == Vec3{1.0f, 1.0f, 1.0f} ? found.shape : m_physics.scaled(found.shape, scale);
+    if (shape.valid()) d.parts.push_back({BoxShape{}, offset, rotation, std::move(shape)});
+}
+
+void ScenePhysics::put_wait(world::EntityId id, const MeshWait& wait) {
+    m_mesh_waits[id] = wait;
+    m_waits_near.put(id, wait.at, wait.reach + k_mesh_near);
+    m_waits_falls.put(id, wait.at, (wait.guessed ? std::max(wait.reach, k_mesh_unknown) : wait.reach) + k_mesh_near);
+}
+
+void ScenePhysics::drop_wait(world::EntityId id) {
+    if (m_mesh_waits.erase(id) == 0) return;
+    m_waits_near.drop(id);
+    m_waits_falls.drop(id);
+}
+
+void ScenePhysics::move_wait(world::EntityId id, const DVec3& at) {
+    if (m_mesh_waits.empty()) return;
+    const auto it = m_mesh_waits.find(id);
+    if (it == m_mesh_waits.end() || it->second.at == at) return;
+    it->second.at = at;
+    put_wait(id, MeshWait{it->second});
+}
+
+bool ScenePhysics::mesh_on_its_way(const world::Entity& e, const world::Kit* kit, bool moves) {
+    if (m_mesh_shapes == nullptr || e.body == world::BodyKind::none) return false;
+    bool waits = false;
+    MeshWait wait{e.transform.position};
+    const auto ask = [&](const std::string& mesh, world::Collision collision, bool falls, double offset, const Vec3& scale) {
+        if (mesh.empty()) return;
+        m_mesh_users[mesh].insert(e.id);
+        const MeshShapes::Found found = m_mesh_shapes->find(mesh, collision, falls);
+        if (found.is != MeshShapes::Found::Is::waiting) return;
+        waits = true;
+        const auto largest = [](const Vec3& v) { return static_cast<double>(std::max({std::fabs(v.x), std::fabs(v.y), std::fabs(v.z)})); };
+        const double size = found.guessed ? 1.0 : largest(e.transform.scale) * largest(scale);
+        wait.reach = std::max(wait.reach, offset * largest(e.transform.scale) + static_cast<double>(found.reach) * size);
+        wait.guessed = wait.guessed || found.guessed;
+    };
+    if (e.shape == world::Shape::mesh) {
+        ask(e.mesh, e.collision, moves || e.body == world::BodyKind::dynamic, 0.0, {1.0f, 1.0f, 1.0f});
+    } else if (e.shape == world::Shape::kit && kit != nullptr && !kit->breakable) {
+        for (const world::KitPiece& p : kit->pieces) {
+            if (p.shape == world::Shape::mesh && p.hull.empty() && stands_whole(p)) {
+                const DVec3& at = p.transform.position;
+                ask(p.mesh, world::Collision::automatic, false, std::sqrt(at.x * at.x + at.y * at.y + at.z * at.z), p.transform.scale);
+            }
+        }
+    }
+    // What it will be may reach further than what it is: that ground is waited for. (Driven now, or its file
+    // read again: it stands where it stood.)
+    const auto it = m_entities.find(e.id);
+    const bool other = it == m_entities.end() || it->second.look.shape != e.shape || it->second.look.mesh != e.mesh || e.shape == world::Shape::kit ||
+                       !(it->second.look.transform.scale == e.transform.scale);
+    // (A kit always stands.)
+    if (waits && other && (moves || e.shape == world::Shape::kit || e.body != world::BodyKind::dynamic)) put_wait(e.id, wait);
+    else drop_wait(e.id);
+    return waits;
+}
+
+void ScenePhysics::forget_meshes(world::EntityId id, const world::Entity& look) {
+    const auto forget = [&](const std::string& mesh) {
+        const auto it = m_mesh_users.find(mesh);
+        if (it == m_mesh_users.end()) return;
+        it->second.erase(id);
+        if (it->second.empty()) m_mesh_users.erase(it);
+    };
+    if (look.shape == world::Shape::mesh) forget(look.mesh);
+    if (look.shape != world::Shape::kit) return;
+    if (const world::Kit* kit = find_kit(look.kit); kit != nullptr && !kit->breakable) {
+        for (const world::KitPiece& p : kit->pieces) {
+            if (p.shape == world::Shape::mesh) forget(p.mesh);
+        }
+    }
+}
+
+bool ScenePhysics::follow_meshes(const world::Scene& scene, bool wait) {
+    if (m_mesh_shapes == nullptr) return false;
+    m_mesh_changed.clear();
+    m_mesh_shapes->take_changed(m_mesh_changed, wait);
+    for (const std::string& mesh : m_mesh_changed) {
+        const auto of = m_mesh_users.find(mesh);
+        if (of == m_mesh_users.end()) continue;
+        const std::unordered_set<world::EntityId> users = std::move(of->second); // (put down again as they are made)
+        m_mesh_users.erase(of);
+        for (const world::EntityId id : users) {
+            const auto it = m_entities.find(id);
+            if (it == m_entities.end()) continue;
+            // (Another mesh since: its own word comes. As the scene has it: one whose shape is awaited looks as it did.)
+            const world::Entity* e = scene.find(id);
+            if (e == nullptr || (e->shape == world::Shape::mesh ? e->mesh != mesh : e->shape != world::Shape::kit)) continue;
+            it->second.remake = true;
+            enqueue(scene, id);
+        }
+    }
+    return !m_mesh_changed.empty();
+}
+
 const world::Kit* ScenePhysics::kit_for(const world::Entity& e) const {
     const world::Kit* kit = e.shape == world::Shape::kit ? find_kit(e.kit) : nullptr;
     return kit != nullptr ? &world::cut_for(*kit, e.id) : nullptr;
 }
 
-BodyDesc ScenePhysics::entity_body(const world::Kit* kit, const world::Entity& e) const {
+BodyDesc ScenePhysics::entity_body(const world::Kit* kit, const world::Entity& e, bool moves) {
     BodyDesc d;
     if (e.body == world::BodyKind::none) return d;
     d.position = e.transform.position;
@@ -821,13 +981,22 @@ BodyDesc ScenePhysics::entity_body(const world::Kit* kit, const world::Entity& e
                               static_cast<float>(p.transform.position.y) * ps.y,
                               static_cast<float>(p.transform.position.z) * ps.z};
             if (ready && add_ready_parts(hulls->stands, i, offset, p.transform.rotation, d.parts) > 0) continue;
+            if (p.shape == world::Shape::mesh && !kit->breakable && p.hull.empty()) { // (none of its own: the mesh's)
+                add_mesh(e.id, p.mesh, world::Collision::automatic, mul3(p.transform.scale, ps), offset, p.transform.rotation, false, d);
+                continue;
+            }
             add_piece_parts(p, mul3(p.transform.scale, ps), offset, p.transform.rotation, d.parts);
         }
         d.motion = Motion::fixed; // a kit never falls whole: a breakable one breaks
         d.report_parts = kit->breakable; // which piece a blow strikes
         return d;
     }
-    add_part(e.shape, e.transform.scale, {}, {}, d.parts);
+    if (e.shape == world::Shape::mesh) {
+        if (e.body == world::BodyKind::dynamic && !moves) d.motion = Motion::dynamic;
+        add_mesh(e.id, e.mesh, e.collision, e.transform.scale, {}, {}, moves || e.body == world::BodyKind::dynamic, d);
+    } else {
+        add_part(e.shape, e.transform.scale, {}, {}, d.parts);
+    }
     if (e.body == world::BodyKind::dynamic) {
         d.motion = Motion::dynamic;
         d.mass = e.mass;
@@ -838,7 +1007,7 @@ BodyDesc ScenePhysics::entity_body(const world::Kit* kit, const world::Entity& e
 void ScenePhysics::enqueue(const world::Scene& scene, world::EntityId id) {
     // Moved by an edit: drawn where it was put now, though its body may wait.
     if (m_poses.count(id) != 0) {
-        const world::Entity* e = scene.find(id);
+        const world::Entity* e = scene.find_here(id);
         const auto it = m_entities.find(id);
         if (e == nullptr || it == m_entities.end() || !(e->transform.position == it->second.look.transform.position) ||
             !(e->transform.rotation == it->second.look.transform.rotation)) {
@@ -849,11 +1018,12 @@ void ScenePhysics::enqueue(const world::Scene& scene, world::EntityId id) {
     // A dynamic one (now, or as its body was made) goes to its own queue,
     // with its share of each sync: an edit to it never waits behind a
     // stream of fixed ones.
-    const world::Entity* e = scene.find(id);
+    const world::Entity* e = scene.find_here(id);
     const auto it = m_entities.find(id);
     const bool dynamic = (e != nullptr && e->body == world::BodyKind::dynamic && e->shape != world::Shape::kit) ||
                          (it != m_entities.end() && it->second.dynamic);
     if (dynamic) {
+        if (!m_driven.contains(id)) drop_wait(id); // (it stood there: it must not wait for itself)
         if (m_dynamic_queued.insert(id).second) m_dynamic_queue.push_back(id);
     } else if (m_queued.insert(id).second) {
         m_queue.push_back(id);
@@ -868,7 +1038,7 @@ u32 ScenePhysics::sync_entity(const world::Scene& scene, world::EntityId id, std
                               std::vector<BodyId>& gone) {
     if (is_joined(id)) return 0;
     m_edited.erase(id);
-    const world::Entity* e = scene.find(id);
+    const world::Entity* e = scene.find_here(id);
     const world::KeptKit* kept = e != nullptr ? kept_of(scene, *e) : nullptr;
     u32 others = 0; // (its building's, made again with it)
     if (const auto joined = m_entities.find(id); joined != m_entities.end() && joined->second.in != 0) {
@@ -899,8 +1069,10 @@ u32 ScenePhysics::sync_entity(const world::Scene& scene, world::EntityId id, std
         }
     }
     if (e == nullptr) {
+        drop_wait(id);
         m_strains.erase(id);
         if (it != m_entities.end()) {
+            forget_meshes(id, it->second.look);
             if (it->second.body != k_no_body) {
                 gone.push_back(it->second.body);
                 m_by_body.erase(it->second.body);
@@ -931,17 +1103,49 @@ u32 ScenePhysics::sync_entity(const world::Scene& scene, world::EntityId id, std
             if (t.dynamic) m_physics.set_velocity(t.body, {}, {});
         }
         t.look.transform = e->transform;
+        move_wait(id, e->transform.position);
         put_near(id, t);
         if (!t.cells.empty() && !m_joined.empty()) m_moved[id] = m_physics.stats().steps;
-        t.wear.clear();
+        // (A guest went with its ground, a dent under it: worn as it was.)
+        if (!world::is_guest(id)) {
+            t.wear.clear();
+            m_worn.erase(id);
+        }
         m_strains.erase(id); // (weighed whole, a giant pushing it where it was)
-        m_worn.erase(id);
         drop_pose(id);
         return 1;
     }
-    if (it != m_entities.end() && it->second.body != k_no_body) {
-        gone.push_back(it->second.body);
-        m_by_body.erase(it->second.body);
+    const world::Kit* kit = kit_for(*e);
+    // Its mesh's shape on its way (it moves now, or collides in another way, or its file was read again):
+    // it keeps the body it has till then, so what stands on it stands.
+    // (Not one that falls and is to stand: it would go on falling.)
+    if (it != m_entities.end() && it->second.body != k_no_body && it->second.broken == nullptr && it->second.in == 0 && kept == nullptr &&
+        (!it->second.dynamic || e->body == world::BodyKind::dynamic) &&
+        mesh_on_its_way(*e, kit, kit == nullptr && m_driven.contains(id))) {
+        Tracked& t = it->second;
+        t.remake = true;
+        t.mesh_waits = true;
+        if (!(t.look.transform.position == e->transform.position) || !(t.look.transform.rotation == e->transform.rotation)) {
+            m_physics.set_transform(t.body, e->transform.position, e->transform.rotation);
+            if (t.dynamic) m_physics.set_velocity(t.body, {}, {});
+            t.look.transform.position = e->transform.position;
+            t.look.transform.rotation = e->transform.rotation;
+            put_near(id, t);
+            drop_pose(id);
+        } else if (t.kinematic && !m_driven.contains(id) && !m_released.contains(id)) {
+            // (Let go by what drove it: home, as the scene has it, whatever it still looks like.)
+            m_physics.set_transform(t.body, e->transform.position, e->transform.rotation);
+            m_physics.set_velocity(t.body, {}, {});
+            (void)m_physics.rescale_kinematic(t.body, {1.0f, 1.0f, 1.0f});
+        }
+        return others + 1;
+    }
+    if (it != m_entities.end()) {
+        forget_meshes(id, it->second.look);
+        if (it->second.body != k_no_body) {
+            gone.push_back(it->second.body);
+            m_by_body.erase(it->second.body);
+        }
     }
     drop_pose(id);
     Tracked& t = m_entities[id];
@@ -950,21 +1154,22 @@ u32 ScenePhysics::sync_entity(const world::Scene& scene, world::EntityId id, std
     m_worn.erase(id);
     m_strains.erase(id); // (an answer on its way is of what it was: its bonds are not these)
     t.look = *e;
-    const world::Kit* kit = kit_for(*e);
+    drop_wait(id); // (put down again if it still waits)
     if (kit != nullptr) t.look.kit = kit->name;
     // Kept damage: the pieces it says came down lie where it says (no
     // bodies), the rest stand as one body.
-    BodyDesc desc = kept != nullptr && kit != nullptr ? make_kept(id, t, *kit, kept->pieces) : entity_body(kit, *e);
     // Driven (a cutscene's track): kinematic while it is, so it pushes and is not pushed. (Kits stay
     // fixed: their breaking goes by a fixed body.)
     const auto driven = kit == nullptr ? m_driven.find(id) : m_driven.end();
     const bool kinematic = driven != m_driven.end();
+    BodyDesc desc = kept != nullptr && kit != nullptr ? make_kept(id, t, *kit, kept->pieces) : entity_body(kit, *e, kinematic);
     if (kinematic) {
         desc.motion = Motion::kinematic;
         // (Sent somewhere: made there, so what stands on it is not dropped home for a step.)
         if (driven->second.sent) {
             desc.position = driven->second.sent->position;
             desc.rotation = driven->second.sent->rotation;
+            move_wait(id, desc.position);
         }
     }
     // A dynamic one let go: made where it was last driven, at rest, and drawn there.
@@ -996,9 +1201,10 @@ bool ScenePhysics::entities_waiting() const {
     return !m_queue.empty() || !m_dynamic_queue.empty() || m_scan_at < m_scan.size();
 }
 
-bool ScenePhysics::grounds_waiting() const { return entities_waiting() || !m_tile_queued.empty() || !m_building.empty(); }
+bool ScenePhysics::grounds_waiting() const { return entities_waiting() || !m_tile_queued.empty() || !m_building.empty() || !m_mesh_waits.empty(); }
 
-bool ScenePhysics::ground_waiting(const world::Terrain& terrain, const DVec3& at) const {
+bool ScenePhysics::ground_waiting(const world::Terrain& terrain, const DVec3& at, bool falls) const {
+    if ((falls ? m_waits_falls : m_waits_near).any(at)) return true;
     if (m_tile_queued.empty() && m_building.empty()) return false;
     const world::CellCoord c = terrain.tile_of(at.x, at.z);
     for (i32 dz = -1; dz <= 1; ++dz) {
@@ -1018,7 +1224,7 @@ void ScenePhysics::sync_entities(const world::Scene& scene, u32 budget) {
     // A new dynamic body waits for what it could land on: the fixed bodies
     // waiting, and the ground round it.
     const auto is_new_dynamic = [&](world::EntityId id, const world::Entity* e) {
-        if (e == nullptr || e->body != world::BodyKind::dynamic || e->shape == world::Shape::kit) return false;
+        if (e == nullptr || e->body != world::BodyKind::dynamic || e->shape == world::Shape::kit || m_driven.contains(id)) return false;
         const auto it = m_entities.find(id);
         return it == m_entities.end() || !it->second.dynamic;
     };
@@ -1045,7 +1251,7 @@ void ScenePhysics::sync_entities(const world::Scene& scene, u32 budget) {
     };
     world::EntityId id = 0;
     while (fixed_budget > 0 && next_fixed(id)) {
-        const world::Entity* e = scene.find(id);
+        const world::Entity* e = scene.find_here(id);
         if (is_new_dynamic(id, e)) {
             if (m_dynamic_queued.insert(id).second) m_dynamic_queue.push_back(id);
             --fixed_budget;
@@ -1062,8 +1268,8 @@ void ScenePhysics::sync_entities(const world::Scene& scene, u32 budget) {
         ++looked;
         id = m_dynamic_queue.front();
         m_dynamic_queue.pop_front();
-        const world::Entity* e = scene.find(id);
-        if (is_new_dynamic(id, e) && (fixed_waiting || ground_waiting(scene.terrain, e->transform.position))) {
+        const world::Entity* e = scene.find_here(id);
+        if (is_new_dynamic(id, e) && (fixed_waiting || ground_waiting(scene.terrain, e->transform.position, true))) {
             m_dynamic_queue.push_back(id); // later
             --budget;
             continue;
@@ -1258,9 +1464,10 @@ void ScenePhysics::sync(world::Scene& scene, std::span<const world::EntityId> ch
         m_scan.clear();
         m_scan.reserve(scene.entities().size());
         for (const world::Entity& e : scene.entities()) m_scan.push_back(e.id);
+        for (const auto& [id, guest] : scene.guests()) m_scan.push_back(id);
         m_scan_at = 0;
         for (const auto& [id, t] : m_entities) {
-            if (!is_joined(id) && scene.find(id) == nullptr) enqueue(scene, id);
+            if (!is_joined(id) && scene.find_here(id) == nullptr) enqueue(scene, id);
         }
         // Drawn where they were put until their bodies catch up.
         std::vector<world::EntityId> moved;
@@ -1269,6 +1476,7 @@ void ScenePhysics::sync(world::Scene& scene, std::span<const world::EntityId> ch
     } else {
         for (const world::EntityId id : changed) enqueue(scene, id);
     }
+    follow_meshes(scene, false);
     finish_tiles(false);
     sync_tiles(scene.terrain, m_settings.tiles_per_sync, m_settings.tile_removals_per_sync);
     sync_entities(scene, m_settings.entities_per_sync);
@@ -1280,6 +1488,8 @@ void ScenePhysics::flush(world::Scene& scene, std::span<const world::EntityId> c
     sync_tiles(scene.terrain, ~u32{0}, ~u32{0});
     finish_tiles(true);
     sync_entities(scene, ~u32{0});
+    // Their shapes, asked for by now: waited for, and what waited on them, which may ask for its own.
+    for (int k = 0; k < 8 && (follow_meshes(scene, true) || k == 0); ++k) sync_entities(scene, ~u32{0});
     show();
 }
 
@@ -1841,7 +2051,7 @@ void ScenePhysics::reset_poses() {
             if (kit == nullptr || m_edited.contains(id)) continue; // (made again by the next sync)
             t.remake = false;
             const std::vector<world::KeptPiece> kept = t.kept;
-            BodyDesc d = !kept.empty() ? make_kept(id, t, *kit, kept) : entity_body(kit, t.look);
+            BodyDesc d = !kept.empty() ? make_kept(id, t, *kit, kept) : entity_body(kit, t.look, false);
             if (d.parts.empty()) continue;
             made_ids.push_back(id);
             descs.push_back(std::move(d));
@@ -1862,7 +2072,7 @@ void ScenePhysics::reset_poses() {
         const std::vector<world::KeptPiece> kept = t.kept;
         mend(id, t, gone);
         const world::Kit* kit = find_kit(t.look.kit);
-        BodyDesc d = !kept.empty() && kit != nullptr ? make_kept(id, t, *kit, kept) : entity_body(kit, t.look);
+        BodyDesc d = !kept.empty() && kit != nullptr ? make_kept(id, t, *kit, kept) : entity_body(kit, t.look, false);
         if (d.parts.empty()) continue;
         made_ids.push_back(id);
         descs.push_back(std::move(d));
@@ -2242,7 +2452,7 @@ void ScenePhysics::set_driven(const world::Scene& scene, std::span<const world::
         enqueue(scene, id);
     };
     const auto is_kit = [&](world::EntityId id) {
-        const world::Entity* e = scene.find(id);
+        const world::Entity* e = scene.find_here(id);
         return e != nullptr && e->shape == world::Shape::kit;
     };
     m_driven_scratch.clear();
@@ -2252,7 +2462,7 @@ void ScenePhysics::set_driven(const world::Scene& scene, std::span<const world::
     for (const world::EntityId id : m_driven_scratch) {
         m_driven.erase(id);
         // Let go: made again as the scene has it; a dynamic one where it was last driven.
-        const world::Entity* e = scene.find(id);
+        const world::Entity* e = scene.find_here(id);
         const auto tracked = m_entities.find(id);
         if (e != nullptr && e->body == world::BodyKind::dynamic && tracked != m_entities.end() && tracked->second.kinematic) {
             if (const std::optional<BodyState> s = m_physics.state(tracked->second.body)) {
@@ -2284,6 +2494,7 @@ bool ScenePhysics::drive(world::EntityId id, const world::Transform& to, bool ju
     if (it == m_driven.end()) return false;
     Driven& d = it->second;
     d.sent = to; // (a kinematic body made for it is made here)
+    move_wait(id, to.position);
     const BodyId body = body_of(id);
     if (body == k_no_body || m_edited.count(id) != 0) return false;
     const auto tracked = m_entities.find(id);
@@ -2319,6 +2530,8 @@ ScenePhysicsStats ScenePhysics::stats() const {
         if (t.body != k_no_body || t.broken != nullptr || t.in != 0) { // (a kit all in loose pieces has no body of its own)
             ++s.entity_bodies;
             s.dynamic_bodies += t.dynamic ? 1u : 0u;
+        } else if (t.mesh_waits) {
+            ++s.meshes_waiting;
         } else if (t.look.body == world::BodyKind::none || t.look.shape == world::Shape::mesh ||
                    t.look.shape == world::Shape::decal || world::hangs(t.look.shape)) {
             ++s.not_colliding;
@@ -3015,7 +3228,7 @@ ScenePhysics::Box ScenePhysics::turned(const Vec3& middle, const Vec3& half, con
 }
 
 bool ScenePhysics::may_join(world::EntityId id) const {
-    if (is_joined(id) || m_edited.contains(id)) return false;
+    if (is_joined(id) || world::is_guest(id) || m_edited.contains(id)) return false;
     const auto it = m_entities.find(id);
     if (it == m_entities.end()) return false;
     const Tracked& t = it->second;
@@ -3992,6 +4205,14 @@ usize ScenePhysics::settle_strains() {
             s.work = as->pieces.size();
             work += s.work;
             s.due = now + k_strain_steps + std::min<u64>(work / k_strain_work, k_strain_late);
+            if (s.quick && !pushed) {
+                // (As many weighings in the time of one as the building is small: 6 up to 1,000 pieces, 2 at
+                // 3,000, one over that. And never sooner than the one worker gets through all that is being
+                // weighed, a third of the usual wait: the answer is waited for at its step.)
+                const u64 sooner = std::clamp<usize>(k_give_work / std::max<usize>(s.work, 1), 1, k_give_passes);
+                s.due = now + std::max<u64>((s.due - now) / sooner, k_quick_steps + work / (3 * k_strain_work));
+            }
+            s.quick = false;
             s.job = std::make_shared<Strain::Job>();
             s.job->of = as;
             std::vector<u8> alive(as->pieces.size(), 0);
@@ -4017,16 +4238,59 @@ usize ScenePhysics::settle_strains() {
                     }
                     solver.set_load(pushes[k].piece, sum);
                 }
-                const StressSolver::Result r = solver.solve(alive, cut);
-                if (!takes.empty() && r.settled()) { // (no sure answer: nothing gives)
+                // What is overloaded gives bond after bond, a weighing each, and what lost its hold falls
+                // before the next (weighing on in one answer with what gave cut, the fallen still hanging
+                // on, ran away: a house beside a blast came down whole). What carries far more than it can
+                // (k_give_at_once: a ground floor blown out from under five storeys) only says so, and is
+                // weighed again sooner (Strain::quick).
+                std::vector<u8> cuts = cut;
+                bool calm = true; // nothing far overloaded is left to give next time, and the answer is sure
+                {
+                    const StressSolver::Result r = solver.solve(alive, cuts);
                     float worst = 1.0f;
                     const auto over = [&](usize k) { return takes[k] > 0.0f ? r.bonds[k].most() / takes[k] : 0.0f; };
-                    for (usize k = 0; k < takes.size(); ++k) worst = std::max(worst, over(k));
+                    if (takes.empty() || !r.settled()) { // (no sure answer: nothing gives, nothing is let go)
+                        calm = false;
+                    } else {
+                        for (usize k = 0; k < takes.size(); ++k) worst = std::max(worst, over(k));
+                    }
                     if (worst > 1.0f) {
                         const float gives = std::max(1.0f, k_give_together * worst);
+                        if (cuts.empty()) cuts.assign(takes.size(), 0);
                         for (usize k = 0; k < takes.size(); ++k) {
-                            if (over(k) >= gives) job->gives.push_back(static_cast<u32>(k));
+                            if (cuts[k] == 0 && over(k) >= gives) {
+                                job->gives.push_back(static_cast<u32>(k));
+                                cuts[k] = 1;
+                            }
                         }
+                        // (Never under a hand: a grip is weighed as it squeezes, time after time.)
+                        if (worst >= k_give_at_once && pushes.empty()) {
+                            job->far = true;
+                            calm = false;
+                        }
+                    }
+                }
+                // And what the weighing leaves hanging out too far over nothing: let go where it meets what may stay, whatever
+                // its joints would bear (stress.h, overhang). Not under a hand: what a grip bends stays weighed.
+                if (pushes.empty() && !takes.empty() && calm) {
+                    std::vector<float> own_may;
+                    if (!upright) own_may = sim::may_hang(frame->blocks, frame->bonds, overhang(frame->blocks, frame->bonds, {}, {}, down), hold, frame->holds);
+                    const std::vector<float>& may = upright ? frame->may_hang(hold) : own_may;
+                    // (Upright within a degree or two: measured as the whole was, straight down.)
+                    const std::vector<float> hangs = overhang(frame->blocks, frame->bonds, alive, cuts, upright ? Vec3{0.0f, -1.0f, 0.0f} : down);
+                    job->let_go = job->gives.size();
+                    // (k_hang_slack over: a room one module wide must not go by the last bit of a float.)
+                    const auto far = [&](u32 i) { return hangs[i] < k_hangs_free && hangs[i] > may[i] + k_hang_slack; };
+                    for (usize k = 0; k < frame->bonds.size(); ++k) {
+                        const StressBond& b = frame->bonds[k];
+                        if (alive[b.a] == 0 || alive[b.b] == 0 || far(b.a) == far(b.b)) continue;
+                        if (k < cuts.size() && cuts[k] != 0) {
+                            job->lets.push_back(static_cast<u32>(k)); // (gave under its load before: the rest of the seam goes now)
+                            continue;
+                        }
+                        if (cuts.empty()) cuts.assign(frame->bonds.size(), 0);
+                        job->gives.push_back(static_cast<u32>(k));
+                        cuts[k] = 1;
                     }
                 }
                 job->done.store(true, std::memory_order_release);
@@ -4038,7 +4302,13 @@ usize ScenePhysics::settle_strains() {
         // (Never another's: its bonds are numbered by the pieces it was weighed as.)
         const std::shared_ptr<const Broken> of = s.job->of;
         std::vector<u32> gives = std::move(s.job->gives);
-        if (it->second.broken != nullptr && it->second.broken->frame->bonds.size() != of->frame->bonds.size()) gives.clear();
+        const usize let_go = s.job->let_go;
+        std::vector<u32> lets = std::move(s.job->lets);
+        const bool far = s.job->far;
+        if (it->second.broken != nullptr && it->second.broken->frame->bonds.size() != of->frame->bonds.size()) {
+            gives.clear();
+            lets.clear();
+        }
         const bool again = s.again || !gives.empty() || pushed;
         s.asked = false;
         s.again = false;
@@ -4049,12 +4319,17 @@ usize ScenePhysics::settle_strains() {
             continue;
         }
         if (gives.empty()) continue; // (more came loose since: weighed again next update)
+        s.quick = far;
         if (it->second.broken == nullptr) it->second.broken = std::make_shared<Broken>(*of);
         Broken& b = *it->second.broken;
         if (b.cut.empty()) b.cut.assign(b.frame->bonds.size(), 0);
-        for (const u32 k : gives) {
-            b.cut[k] = 1;
+        for (usize n = 0; n < gives.size(); ++n) {
+            const u32 k = gives[n];
+            b.cut[k] = std::max<u8>(b.cut[k], n >= let_go ? Broken::k_let_go : u8{1});
             tell_seam(BreakKind::gave, id, b, k, it->second.look.transform);
+        }
+        for (const u32 k : lets) {
+            if (k < b.cut.size() && b.cut[k] != 0) b.cut[k] = Broken::k_let_go; // (not told again, not counted again)
         }
         m_broken.insert(id); // (cracked, though nothing may have come down: mended as what has)
         m_gave += static_cast<u32>(gives.size());
@@ -5482,6 +5757,8 @@ void ScenePhysics::bend(world::EntityId id, Tracked& t, const world::Kit& kit, s
             const BodyId other = body_of_piece(j);
             const StressBond& k = b.frame->bonds[bond];
             if (other == k_no_body || other == own || !(bending_at(kit, k).stiff > 0.0f)) continue;
+            // (Let go for hanging out too far: it is to come down, not to hang on by its steel where it did.)
+            if (bond < b.cut.size() && b.cut[bond] == Broken::k_let_go) continue;
             if (fell && k.surface != world::Surface::metal) continue; // (what else lands hard enough to break is rubble)
             const float area = k.size[(k.axis + 1u) % 3u] * k.size[(k.axis + 2u) % 3u];
             if (area > 1.0e-3f) seams.push_back({std::min(own, other), std::max(own, other), k.axis, bond, area});

@@ -308,6 +308,23 @@ GIANT_TEST("geometry: a material's alpha mode, cutoff and sides are read") {
     const ImportedMaterial glow = paint(R"({"name":"p","emissiveFactor":[1,1,1],"emissiveTexture":{"index":0}})");
     GIANT_CHECK(glow.names_emissive && glow.emissive.x == 1.0f && !mask.names_emissive);
     GIANT_CHECK(!glow.emissive_image.empty() && mask.emissive_image.empty());
+    // The light through it, said by KHR_materials_diffuse_transmission: twice the factor times the
+    // colour (Unreal's subsurface colour), with its colour map; unsaid: none.
+    GIANT_CHECK(!mask.through_tinted && mask.through_image.empty());
+    const ImportedMaterial lit = paint(
+        R"({"name":"p","extensions":{"KHR_materials_diffuse_transmission":{"diffuseTransmissionFactor":0.75,)"
+        R"("diffuseTransmissionColorFactor":[1,0.5,0.25],"diffuseTransmissionColorTexture":{"index":0}}}})");
+    GIANT_CHECK(lit.through_tinted && !lit.through_image.empty());
+    GIANT_CHECK(std::abs(lit.through_color.x - 1.5f) < 1e-6f && std::abs(lit.through_color.y - 0.75f) < 1e-6f &&
+                std::abs(lit.through_color.z - 0.375f) < 1e-6f);
+    // (glTF's defaults: factor 0, colour white, so a bare one lets nothing through; out-of-range factor
+    // and colour held to 0 to 1 each, before the doubling.)
+    const ImportedMaterial bare = paint(R"({"name":"p","extensions":{"KHR_materials_diffuse_transmission":{}}})");
+    GIANT_CHECK(bare.through_tinted && bare.through_color.x == 0.0f && bare.through_image.empty());
+    const ImportedMaterial wide = paint(
+        R"({"name":"p","extensions":{"KHR_materials_diffuse_transmission":{"diffuseTransmissionFactor":9,)"
+        R"("diffuseTransmissionColorFactor":[-1,2,1]}}})");
+    GIANT_CHECK(wide.through_tinted && wide.through_color.x == 0.0f && wide.through_color.y == 2.0f && wide.through_color.z == 2.0f);
     // An FBX's maps of one thing each, by image index in the extras (out of range: none).
     const ImportedMaterial own = paint(R"({"name":"p","extras":{"giant_roughness_image":0,"giant_opacity_image":9}})");
     GIANT_CHECK(!own.roughness_image.empty() && own.metallic_image.empty() && own.opacity_image.empty());
@@ -421,12 +438,13 @@ GIANT_TEST("geometry: glTF materials are read with their images, most triangles 
     GIANT_CHECK(read_gltf_image(dir / "quad.glb", 2, bytes, error) && std::string(bytes.begin(), bytes.end()) == "ABC");
     GIANT_CHECK(!read_gltf_image(dir / "quad.glb", 1, bytes, error) && error.find("beside") != std::string::npos);
     GIANT_CHECK(!read_gltf_image(dir / "quad.glb", 3, bytes, error));
-    // The plain one: glTF's defaults; its map on another uv set left out, with a warning.
+    // The plain one: glTF's defaults; its one map is on a second uv set, which its mesh does
+    // not have: kept, on the first, with a warning.
     const ImportedMaterial& paint = r.materials[1];
     GIANT_CHECK(near3(paint.base_color, {1, 1, 1}) && paint.roughness == 1.0f && paint.metallic == 1.0f);
-    GIANT_CHECK(paint.roughness_metal_image.empty());
+    GIANT_CHECK(!paint.roughness_metal_image.empty());
     usize texcoord_warnings = 0;
-    for (const std::string& w : r.warnings) texcoord_warnings += w.find("TEXCOORD_0") != std::string::npos ? 1u : 0u;
+    for (const std::string& w : r.warnings) texcoord_warnings += w.find("texture coordinates its mesh does not have") != std::string::npos ? 1u : 0u;
     GIANT_CHECK(texcoord_warnings == 1);
     GIANT_CHECK(r.default_material_triangles == 0);
     // From memory the beside-file reference is kept (resolving it is the caller's).
@@ -2411,4 +2429,95 @@ GIANT_TEST("swell morphs: vertices at one place with split normals move together
     if (m.morphs.size() != 1 || m.morphs[0].deltas.size() < 2) return;
     GIANT_CHECK(m.morphs[0].deltas[0].vertex == 0 && m.morphs[0].deltas[1].vertex == 1);
     GIANT_CHECK(length(m.morphs[0].deltas[0].position - m.morphs[0].deltas[1].position) < 1e-6f);
+}
+
+namespace {
+// A triangle with two sets of uvs (the second only `with_second`), TEXCOORD_0 (0,1) (1,1) (0,0) and
+// TEXCOORD_1 a quarter-size copy elsewhere, wearing the material `material` (JSON); two textures:
+// 0 a PNG beside the file, 1 with a WebP only (EXT_texture_webp).
+ImportResult import_uv_sets(const std::string& material, bool with_second = true) {
+    std::vector<u8> bin;
+    append(bin, std::vector<float>{0, 0, 0, 1, 0, 0, 0, 1, 0});
+    append(bin, std::vector<float>{0, 1, 1, 1, 0, 0});
+    append(bin, std::vector<float>{0.25f, 0.5f, 0.75f, 0.5f, 0.25f, 0.25f});
+    append(bin, std::vector<u32>{0, 1, 2});
+    const std::string json =
+        std::string(R"({"asset":{"version":"2.0"},"extensionsUsed":["KHR_texture_transform","EXT_texture_webp"],)") +
+        R"("extensionsRequired":["KHR_texture_transform","EXT_texture_webp"],"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],)" +
+        R"("meshes":[{"primitives":[{"attributes":{"POSITION":0,"TEXCOORD_0":1)" + (with_second ? R"(,"TEXCOORD_1":2)" : "") +
+        R"(},"indices":3,"material":0}]}],"materials":[)" + material + "]," +
+        R"("textures":[{"source":0},{"extensions":{"EXT_texture_webp":{"source":1}}}],)" +
+        R"("images":[{"uri":"a.png"},{"uri":"b.webp"}],"buffers":[{"byteLength":96}],)" +
+        R"("bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36},{"buffer":0,"byteOffset":36,"byteLength":24},)" +
+        R"({"buffer":0,"byteOffset":60,"byteLength":24},{"buffer":0,"byteOffset":84,"byteLength":12}],)" +
+        R"("accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]},)" +
+        R"({"bufferView":1,"componentType":5126,"count":3,"type":"VEC2"},{"bufferView":2,"componentType":5126,"count":3,"type":"VEC2"},)" +
+        R"({"bufferView":3,"componentType":5125,"count":3,"type":"SCALAR"}]})";
+    return import_gltf_memory(make_glb(json, bin));
+}
+// The uv of the vertex at (1, 0, 0): TEXCOORD_0 (1, 1), TEXCOORD_1 (0.75, 0.5).
+TexCoord uv_at_x(const ImportResult& r) {
+    for (const Vertex& v : r.mesh.vertices) {
+        if (std::fabs(v.position.x - 1.0f) < 1e-6f) return v.uv;
+    }
+    return {-100.0f, -100.0f};
+}
+usize warnings_with(const ImportResult& r, std::string_view text) {
+    usize n = 0;
+    for (const std::string& w : r.warnings) n += w.find(text) != std::string::npos ? 1u : 0u;
+    return n;
+}
+} // namespace
+
+GIANT_TEST("geometry: a glTF material's tiling (KHR_texture_transform), its uv set and a WebP image are kept") {
+    // Tiled: scaled 2 by 3, turned a quarter, then moved. (1, 1) -> (0*2 + 1*3 + 0.5, -1*2 + 0*3 + 0.25).
+    const std::string tiling = R"("extensions":{"KHR_texture_transform":{"offset":[0.5,0.25],"rotation":1.5707963,"scale":[2,3]}})";
+    const ImportResult tiled =
+        import_uv_sets(R"({"pbrMetallicRoughness":{"baseColorTexture":{"index":0,)" + tiling + R"(},"metallicRoughnessTexture":{"index":0,)" +
+                       tiling + "}}}");
+    GIANT_CHECK(tiled.ok() && tiled.warnings.empty() && tiled.materials.size() == 1);
+    if (!tiled.ok() || tiled.materials.size() != 1) return;
+    GIANT_CHECK_NEAR(uv_at_x(tiled).u, 3.5, 1e-5);
+    GIANT_CHECK_NEAR(uv_at_x(tiled).v, -1.75, 1e-5);
+    GIANT_CHECK(tiled.materials[0].base_color_image.path == "a.png" && tiled.materials[0].roughness_metal_image.path == "a.png");
+    // Scaled alone: the repeat count of a tiling floor.
+    const ImportResult repeated = import_uv_sets(
+        R"({"pbrMetallicRoughness":{"baseColorTexture":{"index":0,"extensions":{"KHR_texture_transform":{"scale":[8,8]}}}}})");
+    GIANT_CHECK(repeated.ok() && repeated.warnings.empty() && uv_at_x(repeated) == (TexCoord{8, 8}));
+    // Every map on the second set: the mesh's uvs are that set's (the transform's own texCoord too).
+    const ImportResult second = import_uv_sets(
+        R"({"pbrMetallicRoughness":{"baseColorTexture":{"index":0,"texCoord":1}},"normalTexture":{"index":0,"texCoord":0,)"
+        R"("extensions":{"KHR_texture_transform":{"texCoord":1}}},"occlusionTexture":{"index":0,"texCoord":1}})");
+    GIANT_CHECK(second.ok() && second.warnings.empty() && second.materials.size() == 1);
+    if (!second.ok() || second.materials.size() != 1) return;
+    GIANT_CHECK(uv_at_x(second) == (TexCoord{0.75f, 0.5f}));
+    GIANT_CHECK(!second.materials[0].base_color_image.empty() && !second.materials[0].normal_image.empty() &&
+                !second.materials[0].occlusion_image.empty());
+    // A map on another set than the colour map's cannot be drawn by one set of uvs: left out, and said.
+    const ImportResult mixed = import_uv_sets(
+        R"({"pbrMetallicRoughness":{"baseColorTexture":{"index":0}},"occlusionTexture":{"index":0,"texCoord":1}})");
+    GIANT_CHECK(mixed.ok() && mixed.materials.size() == 1 && warnings_with(mixed, "another set of texture coordinates") == 1);
+    if (!mixed.ok() || mixed.materials.size() != 1) return;
+    GIANT_CHECK(uv_at_x(mixed) == (TexCoord{1, 1}) && !mixed.materials[0].base_color_image.empty() &&
+                mixed.materials[0].occlusion_image.empty());
+    // A map tiled differently from the colour map is kept, with the colour map's tiling, and said.
+    const ImportResult detail = import_uv_sets(
+        R"({"pbrMetallicRoughness":{"baseColorTexture":{"index":0}},"normalTexture":{"index":0,)"
+        R"("extensions":{"KHR_texture_transform":{"scale":[4,4]}}}})");
+    GIANT_CHECK(detail.ok() && detail.materials.size() == 1 && warnings_with(detail, "tiled differently") == 1);
+    if (!detail.ok() || detail.materials.size() != 1) return;
+    GIANT_CHECK(uv_at_x(detail) == (TexCoord{1, 1}) && !detail.materials[0].normal_image.empty());
+    // A set the mesh does not have: its first, and said.
+    const ImportResult missing =
+        import_uv_sets(R"({"pbrMetallicRoughness":{"baseColorTexture":{"index":0,"texCoord":1}}})", false);
+    GIANT_CHECK(missing.ok() && warnings_with(missing, "does not have") == 1 && uv_at_x(missing) == (TexCoord{1, 1}));
+    // Numbers that are not numbers leave the uvs as the file has them.
+    const ImportResult wild = import_uv_sets(
+        R"({"pbrMetallicRoughness":{"baseColorTexture":{"index":0,"extensions":{"KHR_texture_transform":{"scale":[1e39,1]}}}}})");
+    GIANT_CHECK(wild.ok() && uv_at_x(wild) == (TexCoord{1, 1}));
+    // A texture with a WebP image only (EXT_texture_webp) keeps it.
+    const ImportResult webp = import_uv_sets(R"({"pbrMetallicRoughness":{"baseColorTexture":{"index":1}}})");
+    GIANT_CHECK(webp.ok() && webp.warnings.empty() && webp.materials.size() == 1);
+    if (!webp.ok() || webp.materials.size() != 1) return;
+    GIANT_CHECK(webp.materials[0].base_color_image.path == "b.webp");
 }

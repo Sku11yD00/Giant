@@ -293,18 +293,22 @@ float3 sunk_normal(Decal d, float3 n, float hole, float2 grad) {
     return safe_normalize(n + (ax - n * dot(ax, n)) * slope.x + (az - n * dot(az, n)) * slope.y, n);
 }
 
+static const float k_crack_low = 0.03; // metres a drawn crack is taken to be deep, for the water in it
+
 // Blends every decal over `pixel` into the surface's material; `wet`
 // (0 to 1) takes the most of the wet decals there. A hole decal (Decal::depth) also bends
 // `n` to its walls and floor where it is seen, and `sun_open` (0 to 1) is how much of the sun
-// (its direction `sun`) its own walls let in there. A print (press) takes only the terrain
+// (its direction `sun`) its own walls let in there; `low`, how many metres under the surface its
+// walls or floor lie there (water stands in it). A print (press) takes only the terrain
 // (`ground`: not a road, a rock or a shoe standing in it), the deepest of those over the pixel
 // tinting it once (prints walked over each other do not darken it again and again).
 void apply_decals(uint buffer, uint decal_offset, uint tile_offset, uint entry_offset, uint columns,
                   uint rows, uint2 pixel, float3 world, float3 from_eye, inout float3 n, float pixel_size, inout float3 base,
                   inout float roughness, inout float metallic, inout float3 emissive, float3 sun, bool ground, out float wet,
-                  out float sun_open, out float covered) {
+                  out float sun_open, out float low, out float covered) {
     covered = 0.0; // the share of the surface under what is stamped on it
     wet = 0.0;
+    low = 0.0;
     sun_open = 1.0;
     float pressed_most = 0.0;            // the deepest print's share over the pixel
     float3 press_tint = float3(1.0, 1.0, 1.0);
@@ -469,6 +473,7 @@ void apply_decals(uint buffer, uint decal_offset, uint tile_offset, uint entry_o
                 continue;
             }
             sun_open = lerp(sun_open, open, a);
+            low = lerp(low, hole * deep, a);
             const float shade = lerp(1.0, 0.5, deep); // (a hole's floor sees less sky)
             base = lerp(base, d.color_opacity.rgb * colour.rgb * shade, a);
             float rough = d.emissive_roughness.a;
@@ -539,6 +544,7 @@ void apply_decals(uint buffer, uint decal_offset, uint tile_offset, uint entry_o
                         continue;
                     }
                     sun_open = lerp(sun_open, hole_sun(false, d, shape, phase, walls, hole, at, lookup, sun, up, aa, 0.0), a);
+                    low = lerp(low, hole * deep, a);
                     const float shade = lerp(1.0, 0.35, deep); // (a hole's floor sees little sky)
                     base = lerp(base, d.color_opacity.rgb * shade, a);
                     roughness = lerp(roughness, d.emissive_roughness.a, a);
@@ -552,6 +558,9 @@ void apply_decals(uint buffer, uint decal_offset, uint tile_offset, uint entry_o
         if (shape == k_decal_dent) continue; // (a dent seen from its own plane, or past its lip)
         const float a = d.color_opacity.a * mask * facing * depth;
         sun_open = lerp(sun_open, 1.0, a);
+        // (Flat over what it lies on: a patch fills a hole. A crack is a thin one itself.)
+        const bool crack = shape == 4 || shape == k_decal_web || shape == k_decal_fracture;
+        low = crack ? max(low, k_crack_low * a) : lerp(low, 0.0, a);
         base = lerp(base, d.color_opacity.rgb, a);
         roughness = lerp(roughness, d.emissive_roughness.a, a);
         metallic = lerp(metallic, d.metallic, a);

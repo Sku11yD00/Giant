@@ -67,6 +67,7 @@ struct KeptTree {
     // logs themselves are not kept).
     float cut = 0.0f;
     bool logged = false;
+    bool snapped = false; // with a cut: a blow broke it there (splintered ends), not an axe
     bool operator==(const KeptTree&) const = default;
 };
 

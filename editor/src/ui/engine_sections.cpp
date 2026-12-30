@@ -97,6 +97,8 @@ void add_engine_sections(ai::CommandRegistry& commands, EditorState& state) {
           .get = "set_ragdoll_settings", .note = k_tried, .order = 410});
     game({.title = "Giant footsteps", .icon = icons::footprints, .about = "What the steps of something grown do to the ground and to what stands there.",
           .set = "set_footfalls", .get = "get_footfalls", .note = k_tried, .order = 420});
+    game({.title = "Footprints", .icon = icons::footprints, .about = "The prints people, characters and the player leave in soft ground near the camera.",
+          .set = "set_footprints", .get = "get_footprints", .note = k_tried, .order = 425});
     game({.title = "Growth pulses", .icon = icons::zap, .about = "How a pulse of growth looks, sounds and how much it adds.", .set = "set_growth_pulse",
           .get = "get_growth_pulses", .note = k_tried, .order = 430});
     game({.title = "What people hear and see", .icon = icons::eye, .about = "How loud a noise must be, and how near and how plain a sight, for people to notice.",

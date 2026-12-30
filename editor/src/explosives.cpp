@@ -58,7 +58,7 @@ void Explosives::hold(const EditorState& state, Charge& c, const DVec3& at, worl
     c.on = on;
     c.piece = piece;
     c.local = rotate(conjugate(frame->rotation), Vec3{static_cast<float>(off.x), static_cast<float>(off.y), static_cast<float>(off.z)});
-    const world::Entity* e = state.scene.find(on);
+    const world::Entity* e = state.scene.find_here(on);
     const world::Kit* kit = e != nullptr && piece ? state.scene.kit_of(*e) : nullptr;
     if (kit != nullptr && *piece < kit->pieces.size()) {
         c.piece_at = kit->pieces[*piece].transform.position;
@@ -248,7 +248,7 @@ void Explosives::update(EditorState& state, double seconds) {
     for (Charge& c : m_charges) {
         if (std::isfinite(c.fuse)) c.fuse -= seconds;
         if (c.on != 0) {
-            const world::Entity* e = state.scene.find(c.on);
+            const world::Entity* e = state.scene.find_here(c.on);
             const world::Kit* kit = e != nullptr && c.piece ? state.scene.kit_of(*e) : nullptr;
             const auto same = [&] {
                 if (!c.piece) return true;

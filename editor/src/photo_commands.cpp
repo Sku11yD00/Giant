@@ -76,6 +76,7 @@ Json report(const EditorState& state) {
 
 // Why photo mode cannot begin now; empty: it can.
 std::string begin_refusal(const EditorState& state) {
+    if (state.photo == nullptr) return "photo mode is not available here";
     if (state.play == nullptr || !state.play->playing()) return "not playing (photo mode stops a game being played)";
     if (state.menus != nullptr && state.menus->menu() != GameMenus::Menu::none) return "a menu is open";
     if (state.cutscenes != nullptr && state.cutscenes->drives_camera()) return "a cutscene has the view";
@@ -183,9 +184,10 @@ const char* photo_subject_gone(const EditorState& state, const LargePhotoJob& jo
     return nullptr;
 }
 
+std::string photo_mode_refusal(const EditorState& state) { return begin_refusal(state); }
+
 std::string begin_photo_mode(EditorState& state, float reach) {
-    if (state.photo == nullptr) return "photo mode is not available here";
-    if (state.photo->on()) return {};
+    if (state.photo != nullptr && state.photo->on()) return {};
     if (std::string why = begin_refusal(state); !why.empty()) return why;
     state.photo->begin(state.camera, reach);
     // (What its keys are, in the player's language; H hides it with the rest of the game's UI.)

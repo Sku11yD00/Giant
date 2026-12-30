@@ -64,11 +64,14 @@ using RoadPropTaken = std::function<bool(double x, double z, double along)>;
 class RoadPropRoads {
 public:
     explicit RoadPropRoads(std::span<const SurfacedPath> paths);
+    // The list after `change` (follow_surfaced_paths'), told of the paths that differ alone.
+    void follow(std::span<const SurfacedPath> paths, const PathsChange& change);
     // Whether (x, z), a place `along` metres along the path through `own`, lies on another road or
     // within `margin` metres of its edge, or on its own where that comes back past the place.
     bool taken(const std::vector<RecipePathPoint>& own, double x, double z, double along, double margin = 0.6) const;
 
 private:
+    void add(u32 path);
     struct Piece {
         double ax, az, bx, bz, half, along;
         u32 path;

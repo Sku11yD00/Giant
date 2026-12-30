@@ -12,8 +12,11 @@
 //
 // Bodies are made from what the renderer draws: a cube is a box, a sphere
 // a ball (an ellipsoid when scaled unevenly), a plane a slab whose top is
-// the plane, a kit one compound of its cube, sphere and plane pieces. Meshes
-// and decals do not collide yet. A kit entity is fixed whatever its body
+// the plane, a kit one compound of its cube, sphere and plane pieces. A mesh
+// entity, and a mesh piece of a kit that does not break, collides as the
+// MeshShapes given say (set_mesh_shapes; none given: not at all): what
+// stands still by its triangles, what moves by hulls. Its body comes once
+// its shape is made. Decals do not collide. A kit entity is fixed whatever its body
 // says: a house breaks rather than falls over. A breakable kit's pieces
 // (world::Kit::breakable) come loose when struck hard enough (a contact,
 // or impact()), and so do the pieces no longer standing on the ground
@@ -43,6 +46,7 @@
 #include "giant/sim/break_events.h"
 #include "giant/sim/dust.h"
 #include "giant/sim/physics.h"
+#include "giant/sim/place_grid.h"
 #include "giant/world/scene.h"
 
 #include <array>
@@ -108,13 +112,37 @@ struct ScenePhysicsSettings {
     u32 breaks_per_step = 256;
 };
 
+// The shapes meshes collide with, at size 1, made on workers of its own: the editor's, from the files
+// it has read. Asked and told on the thread that syncs.
+class MeshShapes {
+public:
+    struct Found {
+        enum class Is : u8 {
+            none,    // it does not collide (nothing of it is solid, or there is no such mesh, yet)
+            waiting, // on its way: take_changed names it once it is there
+            ready,
+        };
+        Is is = Is::none;
+        PreparedShape shape;  // ready: to be scaled (PhysicsWorld::scaled)
+        float reach = 0.0f;   // waiting: how far of its own origin it goes, at most (metres)
+        bool guessed = false; // nobody knows how large it is: `reach` as it stands there, whatever its scale
+    };
+    virtual ~MeshShapes() = default;
+    // `moves`: the body is to fall or be driven.
+    virtual Found find(const std::string& mesh, world::Collision collision, bool moves) = 0;
+    // The meshes whose find() answers something else than when last asked (come in, read again, gone),
+    // since the last call, added to `out`. `wait`: with those on their way, waited for.
+    virtual void take_changed(std::vector<std::string>& out, bool wait) = 0;
+};
+
 struct ScenePhysicsStats {
     u32 entity_bodies = 0;
     u32 dynamic_bodies = 0;
     u32 tile_bodies = 0;
-    u32 not_colliding = 0;  // entities whose shape does not collide (meshes, decals) or body is none
+    u32 not_colliding = 0;  // entities whose shape does not collide (decals, leaves) or body is none
     u32 refused = 0;        // entities the physics world refused (bad numbers, or full)
     u32 waiting = 0;        // entities waiting to be looked at
+    u32 meshes_waiting = 0; // entities whose mesh's shape is still being made
     u32 tiles_waiting = 0;  // ground tiles waiting to be copied out or for their shape
     u32 tiles_leaving = 0;  // bodies of ground tiles taken away, not let go yet (tile_removals_per_sync)
     u32 posed = 0;          // dynamic entities drawn where the simulation moved them
@@ -226,6 +254,8 @@ public:
         std::optional<u32> piece; // a kit placement's piece, as its index in the kit
     };
     Owner owner_of(BodyId body, u32 part) const;
+    // Whether the body is anything's here (else the ground's, or made by someone else).
+    bool owns(BodyId body) const { return m_by_body.contains(body) || m_piece_bodies.contains(body); }
     // Whether the body is what stands of a breakable kit: it gives way to a blow hard enough.
     bool breaks(BodyId body) const;
     // Bullets' blows (N s) on breakable kit placements' standing pieces:
@@ -275,6 +305,8 @@ public:
     // What broke, gave and landed since clear_breaks() (break_events.h).
     const BreakEvents& breaks_told() const { return m_told; }
     void clear_breaks() { m_told.clear(); }
+    // Where others whose things break in the same world tell of it (Forest).
+    BreakEvents& breaks() { return m_told; }
     // The broken kit placements as they are now, by id (keep_damage): each
     // piece down where it is drawn (falling ones where they are this step).
     // The scene's kept damage (world::Scene::damage) is applied by sync: a
@@ -321,10 +353,15 @@ public:
     void set_settings(const ScenePhysicsSettings& settings) { m_settings = settings; }
 
     ScenePhysicsStats stats() const;
-    // True while ground near `at` (its tile and those round it) is still on
-    // its way: what walks or falls there would go through.
+    // What meshes collide with (null: they do not). It must outlive this, or be taken back.
+    void set_mesh_shapes(MeshShapes* shapes);
     bool grounds_waiting() const; // any body or ground still to be made
-    bool ground_waiting(const world::Terrain& terrain, const DVec3& at) const;
+    // True while ground near `at` (its tile and those round it, or a mesh
+    // that stands there) is still on its way: what walks or falls there
+    // would go through.
+    // `falls`: for a new body that falls (one let go too soon is gone for good: round a mesh whose size
+    // nobody knows yet it waits further off than people do).
+    bool ground_waiting(const world::Terrain& terrain, const DVec3& at, bool falls = false) const;
     // True while entities are still waiting to be looked at (bodies to make).
     bool entities_waiting() const;
     // Lets every body go (the physics world is left empty of the scene's).
@@ -342,7 +379,8 @@ private:
         world::Entity look; // what the body was made from, where the scene put it
         bool dynamic = false;
         bool kinematic = false; // made kinematic: driven (set_driven)
-        bool remake = false; // its kit changed: made again whatever else
+        bool remake = false; // its kit or mesh changed: made again whatever else
+        bool mesh_waits = false; // a mesh of its is on its way (follow_meshes)
         std::shared_ptr<Broken> broken;
         std::vector<world::KeptPiece> kept; // the scene's kept damage it was made with (none: none)
         std::vector<std::pair<u32, float>> wear; // blows taken by standing pieces (strike), by piece
@@ -377,6 +415,16 @@ private:
     void settle_poses();
     const world::Kit* find_kit(const std::string& name) const; // (or one of its other cuts, by that one's)
     const world::Kit* kit_for(const world::Entity& e) const;   // a placement's, as it breaks (world::cut_for)
+    // A mesh's shape at `scale` added to `d` as a part (what it says of the mesh otherwise), and `id` told
+    // when that changes.
+    void add_mesh(world::EntityId id, const std::string& mesh, world::Collision collision, const Vec3& scale, const Vec3& offset,
+                  const Quat& rotation, bool moves, BodyDesc& d);
+    // Whether some mesh's shape was found changed.
+    bool follow_meshes(const world::Scene& scene, bool wait);
+    // Whether the shape of a mesh that `e` is (or its kit's pieces are) is on its way: asked for, and `e`
+    // put down to be made once it is there.
+    bool mesh_on_its_way(const world::Entity& e, const world::Kit* kit, bool moves);
+    void forget_meshes(world::EntityId id, const world::Entity& look);
     // A breakable kit's pieces placed whole at `scale` (their bounds, which touch, how far they
     // reach): made once a kit and scale, shared by every placement (a blow looks at it; a placement
     // that breaks takes its own copy). Forgotten when the kits change.
@@ -385,7 +433,7 @@ private:
     // farthest from the camera first: they stay where they lie, as rubble. Returns how many.
     usize retire_still(usize want, BodyId but = k_no_body);
     u64 m_none_still = ~u64{0}; // the step it last found fewer than wanted: no use looking again in it
-    BodyDesc entity_body(const world::Kit* kit, const world::Entity& e) const;
+    BodyDesc entity_body(const world::Kit* kit, const world::Entity& e, bool moves);
     // The scene's kept record of `e` while it still matches it (null: none).
     const world::KeptKit* kept_of(const world::Scene& scene, const world::Entity& e) const;
     // A placement broken as `kept` says (Tracked::broken, its poses): returns
@@ -811,6 +859,20 @@ private:
     std::unordered_set<world::EntityId> m_dynamic_queued;
     std::unordered_set<world::EntityId> m_edited; // moved by an edit not yet seen: no pose from the old body
     bool m_closing = false;                        // going: no fresh physics world to clear into
+    MeshShapes* m_mesh_shapes = nullptr;
+    // By mesh, those whose bodies were made from its shape, or would be (some no longer: told once for nothing).
+    std::unordered_map<std::string, std::unordered_set<world::EntityId>> m_mesh_users;
+    struct MeshWait {
+        DVec3 at{};
+        double reach = 0.0; // metres round it that it may stand in
+        bool guessed = false; // (a guess)
+    };
+    std::unordered_map<world::EntityId, MeshWait> m_mesh_waits; // whose mesh's shape is on its way, standing still
+    PlaceGrid m_waits_near, m_waits_falls;                      // where those are: how near is too near, and for what falls
+    void put_wait(world::EntityId id, const MeshWait& wait);
+    void drop_wait(world::EntityId id);
+    void move_wait(world::EntityId id, const DVec3& at);
+    std::vector<std::string> m_mesh_changed;                    // (follow_meshes' scratch)
     std::optional<DVec3> m_camera;
     Dust* m_dust = nullptr;
     BreakEvents m_told;

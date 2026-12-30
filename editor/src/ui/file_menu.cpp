@@ -152,8 +152,15 @@ void FileMenu::draw_entries() {
     if (ImGui::MenuItem("Import files...")) choose(For::import);
     item_help("Copies a model, picture or sound into the folder the Assets panel shows. Dropping files on the window does the same.");
     for (const Entry& e : m_entries) {
-        if (ImGui::MenuItem(e.title.c_str())) e.chosen();
-        item_help(e.about);
+        if (!e.inside) {
+            if (ImGui::MenuItem(e.title.c_str())) e.chosen();
+            item_help(e.about);
+        } else if (ImGui::BeginMenu(e.title.c_str())) {
+            e.inside();
+            ImGui::EndMenu();
+        } else {
+            item_help(e.about);
+        }
     }
     ImGui::Separator();
     if (ImGui::MenuItem("Quit") && !ask_to_close()) run("quit_editor");

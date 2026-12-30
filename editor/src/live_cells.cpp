@@ -49,7 +49,7 @@ void live_cells(const world::Scene& scene, std::span<const LiveSource> sources, 
     }
     if (pieces == nullptr) return;
     for (const auto& [id, list] : *pieces) {
-        const world::Entity* e = scene.find(id);
+        const world::Entity* e = scene.find_here(id);
         if (e == nullptr || list.empty() || (as_kept && as_kept(id))) continue;
         out.insert(world::cell_of(e->transform.position));
         for (const sim::PiecePose& piece : list) {
@@ -65,7 +65,7 @@ void hold_places(const world::Scene& scene, std::span<const LivePlace> places,
         if (in_world(p.at)) out.insert(world::cell_of(p.at));
         if (p.on == 0 || p.on == last) continue; // (a house's many pieces, one after another)
         last = p.on;
-        if (const world::Entity* e = scene.find(p.on); e != nullptr && in_world(e->transform.position)) out.insert(world::cell_of(e->transform.position));
+        if (const world::Entity* e = scene.find_here(p.on); e != nullptr && in_world(e->transform.position)) out.insert(world::cell_of(e->transform.position));
     }
 }
 

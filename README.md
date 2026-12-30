@@ -103,7 +103,7 @@ Milestone **N2, voxel world and GI** (done in code; gate: a 20 km view that stay
   screen needs are drawn, and only again when something that casts onto
   them moves, a few dozen patches a frame at most, so a static scene costs
   next to nothing. Far voxels are shadowed too, and the small far things
-  they stand in for (trees past 3 km) shade the ground there, coarsely. "Sun shadows" in the Engine
+  they stand in for (trees past 3 km) shade the ground there, coarsely. "Sun shadows" in the Lighting
   panel (or `set_render_settings` `shadows`) turns them off;
   `last_frame.shadows` shows the work.
 - Part 5a (done): global illumination. Sunlight bounces off the scene and
@@ -111,7 +111,7 @@ Milestone **N2, voxel world and GI** (done in code; gate: a 20 km view that stay
   walls, in alleys), from the lit voxel world: each voxel works out the
   light reaching it a few hundred bricks a frame, and each pixel looks it
   up, so there is no noise and nothing smeared over frames. The "Lighting
-  only" view shows the light alone. "Global illumination" in the Engine
+  only" view shows the light alone. "Global illumination" in the Lighting
   panel (or `set_render_settings` `gi`) turns it off; `last_frame.gi` shows
   the work.
 - Part 5b (done): reflections. Glossy surfaces (wet streets, metal, glass,
@@ -147,7 +147,7 @@ Milestone **N2, voxel world and GI** (done in code; gate: a 20 km view that stay
   is near in its colour. Sized for giants too: a giant's limbs count on
   the coarse, far parts of the lit world, and the light near bodies
   that move is worked out again ahead of the rest ("Characters in the
-  bounce light" in the Engine panel; `set_render_settings`
+  bounce light" in the Lighting panel; `set_render_settings`
   `gi_characters`).
 - FBX characters (done): an `.fbx` imports as a `.glb` does: meshes in
   metres whatever the file's units, the skeleton, every animation, face
@@ -179,7 +179,7 @@ Milestone **N2, voxel world and GI** (done in code; gate: a 20 km view that stay
   lamps light the fog round them, with their shadows. Worked out in a
   coarse grid over the view every frame, with nothing blended over
   frames, so nothing smears ("Light shafts and lamps in fog", "Shafts
-  reach" and "Dust in the air" in the Engine panel, or
+  reach" and "Dust in the air" in the Lighting panel, or
   `set_render_settings` `air_light`, `air_light_distance`, `air_dust`).
 - Part 6: the N2 gate. The N1 town and forest in a 40 km landscape with wet
   streets, a still lake, hills out to 19 km and villages and woods 4 to 18
