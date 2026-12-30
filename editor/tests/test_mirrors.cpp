@@ -431,6 +431,26 @@ GIANT_TEST("mirrors: the windows of a modular wall and a file's pane of glass mi
     GIANT_CHECK(f.run("set_entity", {{"id", sheet}, {"roughness", 0.5}}).ok); // frosted: none
     f.frame_step();
     GIANT_CHECK(f.frame.reflectors.size() == before);
+
+    // A file of a wall and its window, the window's look glass by the file's own word: the window
+    // part's box alone, the wall's none, the entity's look left alone.
+    text = std::string(geometry::testing::k_breakable_house);
+    text = text.substr(0, text.find("\"nodes\":[{")) +
+           R"("nodes":[{"name":"Wall","mesh":0,"scale":[4,3,0.2]},{"name":"Window","mesh":1,"translation":[0.5,0.25,0],"scale":[1.2,1.6,0.02]}],)"
+           R"("scenes":[{"nodes":[0,1]}],"scene":0})";
+    const usize looks = text.find("\"materials\":["), end = text.find(']', looks);
+    text = text.substr(0, looks) + R"("materials":[{"name":"Brick"},{"name":"Pane","pbrMetallicRoughness":{"roughnessFactor":0.02,"metallicFactor":0},)"
+           R"("extensions":{"KHR_materials_transmission":{"transmissionFactor":1}}}])" + text.substr(end + 1);
+    std::ofstream(dir / "front.gltf") << text;
+    const std::string front_file = MeshLibrary::normalize((dir / "front.gltf").string());
+    f.create({{"mesh", front_file}, {"position", {90.0, 0.0, 0.0}}});
+    f.frame_step();
+    GIANT_CHECK(f.frame.reflectors.size() == before + 2);
+    for (usize r = before; r < f.frame.reflectors.size(); ++r) {
+        const render::Reflector& pane_face = f.frame.reflectors[r];
+        GIANT_CHECK(pane_face.glass && std::fabs(pane_face.center.x - 90.5) < 1e-3 && std::fabs(std::fabs(pane_face.center.z) - 0.01) < 1e-4);
+        GIANT_CHECK(std::fabs(length(cross(pane_face.across, pane_face.up)) - 0.6f * 0.8f) < 1e-3f);
+    }
     std::error_code gone;
     fs::remove_all(dir, gone);
 }
