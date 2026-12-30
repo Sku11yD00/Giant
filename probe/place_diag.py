@@ -51,6 +51,18 @@ def main():
         tool("set_terrain_layers", {"layers": [{"base_color": [0.10, 0.16, 0.05], "roughness": 0.95},
                                                {"base_color": [0.28, 0.24, 0.18], "roughness": 0.9, "min_slope": 24, "max_slope": 90}]})
 
+    def pictures(name, x, z, level, fars):
+        """The same views with the foam drawn through its pictures and through the pattern worked out (builds
+        from PR 704's textures on; an older build has no such setting and says so)."""
+        try:
+            for way, on in (("pictures", True), ("pattern", False)):
+                tool("set_render_settings", {"water_foam_pictures": on})
+                for far in fars:
+                    above(f"{name}_{way}_{int(far)}", x, z, level, far)
+            tool("set_render_settings", {"water_foam_pictures": True})
+        except Exception as error:  # noqa: BLE001
+            say(f"{name}: no foam pictures in this build ({str(error)[:120]})")
+
     try:
         set_resolution(editor, 1920, 1080)
         for ground, amplitude in (("steep", 14.0), ("gentle", 2.0), ("level", 0.0)):
@@ -81,9 +93,20 @@ def main():
                 shot("pd_steep_river_down")
                 wait(4.0)
                 above("pd_steep_river_later", x, z, level, far)
+                pictures("pd_steep_river", x, z, level, (14.0, 40.0))
                 say("render settings: " + json.dumps(tool("get_render_settings"))[:1500])
             tool("remove_water", {"name": "wide_river"})
             settle(f"{ground} river gone")
+        land(14.0)
+        put = tool("place_water", {"name": "mountain_brook", "preset": "mountain_brook", "x": 0.0, "z": 0.0})
+        path = put["path"]
+        say(f"brook: path {json.dumps(path)}")
+        settle("brook")
+        wait(2.0)
+        mid = path[min(2, len(path) - 1)]
+        pictures("pd_brook", mid["x"], mid["z"], mid["level"], (6.0, 20.0))
+        tool("remove_water", {"name": "mountain_brook"})
+        settle("brook gone")
         land(14.0)
         put = tool("place_water", {"name": "open_ocean", "preset": "open_ocean", "x": 0.0, "z": 0.0})
         settle("sea", 5.0)
@@ -95,6 +118,7 @@ def main():
         tool("set_render_settings", {"water_parts_off": 0})
         above("pd_sea_near", 0.0, 0.0, level, 12.0)
         above("pd_sea_far", 0.0, 0.0, level, 160.0)
+        pictures("pd_sea", 0.0, 0.0, level, (12.0, 45.0))
         for name in ("water_breakers", "water_shoaling"):
             tool("set_render_settings", {name: False})
             above(f"pd_sea_no_{name}", 0.0, 0.0, level, 45.0)
