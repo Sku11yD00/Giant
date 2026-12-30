@@ -470,12 +470,13 @@ void cs_cloud_map(uint3 id : SV_DispatchThreadID) {
     write_texture(push.target)[id.xy] = float4(r, puffs, detail, tall);
 }
 
-// The high clouds' ice (sky_common.slang high_clouds), k_high_cloud_map_size texels a side, wrapping both
-// ways, x along the high wind: heads, strewn off any grid, each with the tail its falling ice makes. At
-// every texel the ice that came by is summed back up the wind to the heads it fell from, on a path that
-// curves more the further it has gone, differently from place to place; the heads' own grain, drawn out
-// that way, is the tails' fibres. r: all of it, g: with the broad fibres only, b: with none, of one mean
-// (measured on the finished map), as square roots. Made once, in rows (push.bodies_offset: the first).
+// Where the high clouds are of which kind (wrapping; sky_common.slang high_cloud_dense reads it). r: the
+// kind, low for long streaks, high for fields of small round clouds, feathers between; g: how much of
+// them there is here (ragged patches); b, a: a push of some hundred metres, so a kind's texture does not
+// lie the same in each repeat of it. (Three kinds, each a texture made from a picture of the real
+// thing, mixed by a map of their kind, as the cirrus of Horizon Forbidden West is: Nubis Evolved,
+// SIGGRAPH 2022. Before: the kinds drawn here by rule, feathers of fibres fanning from a point,
+// "still looks painted" beside the owner's photographs, 2026-12-30.)
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void cs_high_cloud_map(uint3 id : SV_DispatchThreadID) {
@@ -484,27 +485,10 @@ void cs_high_cloud_map(uint3 id : SV_DispatchThreadID) {
     const SamplerState wrap = get_sampler(k_sampler_linear_wrap);
     const uint2 texel = uint2(id.x, id.y + push.bodies_offset);
     const float2 uv = (float2(texel) + 0.5) / float(k_high_cloud_map_size);
-    const float lean = map.SampleLevel(wrap, uv, 0.0).a - 0.5;
-    const float curl = map.SampleLevel(wrap, uv + float2(0.37, 0.71), 0.0).a - 0.4;
-    const uint taps = 96; // (64 left a ripple in the tails: three texels apart at the far end)
-    float3 ice = float3(0.0, 0.0, 0.0);
-    for (uint k = 0; k < taps; ++k) {
-        const float f = (float(k) + 0.5) / float(taps);
-        const float back = pow(f, 1.2); // 0 to 1: a quarter of the map (closer together near the head)
-        const float left = exp(-3.4 * back) * 3.4 * 1.2 * pow(f, 0.2) / float(taps);
-        const float2 from = uv - float2(back, (lean * 0.55 + curl * 2.0 * back) * back) * 0.25;
-        const float2 push_off = float2(map.SampleLevel(wrap, from + float2(0.13, 0.61), 0.0).a, map.SampleLevel(wrap, from + float2(0.71, 0.27), 0.0).a);
-        const float2 p = from + (push_off - 0.5) * 0.5;
-        // (Whole numbers of repeats, turned: it wraps, and stands in no rows.)
-        const float head = left * smoothstep(0.5, 0.92, map.SampleLevel(wrap, float2(p.x + p.y + 0.13, p.y - p.x + 0.61), 0.0).r * 0.45 +
-                                                            map.SampleLevel(wrap, float2(p.x * 3.0 - p.y * 2.0 + 0.7, p.y * 3.0 + p.x * 2.0 + 0.2), 0.0).r * 0.55);
-        if (head > 0.0) {
-            const float broad = 1.7 * (map.SampleLevel(wrap, from * float2(2.0, 14.0) + float2(0.3, 0.9), 0.0).r - 0.42);
-            const float fine = 1.2 * (map.SampleLevel(wrap, from * float2(3.0, 31.0) + float2(0.2, 0.4), 0.0).r - 0.45);
-            ice += head * float3(clamp(0.2 + broad + fine, 0.0, 2.5), clamp(0.25 + broad, 0.0, 2.5) * 1.145, 0.523);
-        }
-    }
-    write_texture(push.target)[texel] = float4(sqrt(saturate(ice)), 1.0);
+    const float kind = tiling_noise(uv, 3u, 521u) * 0.6 + tiling_noise(uv, 6u, 523u) * 0.4;
+    const float much = tiling_noise(uv, 5u, 531u) * 0.6 + tiling_noise(uv, 11u, 533u) * 0.4;
+    write_texture(push.target)[texel] = float4(kind, much, map.SampleLevel(wrap, uv * 2.0 + float2(0.13, 0.61), 0.0).a,
+                                               map.SampleLevel(wrap, uv * 2.0 + float2(0.71, 0.27), 0.0).a);
 }
 
 // --- Cloud shadows: the sunlight through the layer, from above the ground -------
