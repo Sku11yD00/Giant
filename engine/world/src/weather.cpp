@@ -361,7 +361,12 @@ float sun_share(float elevation_degrees) {
 }
 
 float twilight_share(float elevation_degrees) {
-    return std::isfinite(elevation_degrees) ? std::clamp((elevation_degrees - k_twilight_ends) * 0.5f, 0.0f, 1.0f) : 0.0f;
+    if (!std::isfinite(elevation_degrees)) return 0.0f;
+    const float under = std::clamp(-elevation_degrees, 0.0f, -k_twilight_ends);
+    // (Out over its last four degrees, eased: the rise is steep by then, and a short straight
+    // fade dropped it in steps a frame could show.)
+    const float left = std::clamp((elevation_degrees - k_twilight_ends) * 0.25f, 0.0f, 1.0f);
+    return left * left * (3.0f - 2.0f * left) * std::exp(0.345f * under);
 }
 
 Vec3 sun_above_air(const Lighting& l) {
