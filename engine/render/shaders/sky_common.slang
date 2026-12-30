@@ -1254,19 +1254,17 @@ float4 high_clouds(Sky s, float3 dir, float mu) {
     const float3 sun = s.moon > 0.5 ? s.sun_light : s.sun_top * sun_transmittance(k_high_cloud_height, s.sun_direction, s.haze);
     // Its own shade: the sun's light comes through the ice that lies toward the sun (the layer some
     // 300 m deep: a low sun's light runs kilometres through it), so thick places are greyer and
-    // the edges turned to the sun bright, most at sunset. Two reads of the map's smooth kinds. (A
+    // the edges turned to the sun bright, most at sunset. One more place of the map read, of its broad kinds (two reads where the sizes meet). (A
     // flat layer lit as a volume, as Horizon Forbidden West's is with four.)
     const float low = max(s.sun_direction.y, 0.08);
     const float level_sun = length(s.sun_direction.xz);
-    float shade = 1.0;
-    if (level_sun > 0.02) {
-        const float2 toward = s.sun_direction.xz * (min(300.0 / low, 3000.0) * saturate(level_sun * 4.0) / level_sun);
-        const float2 step_uv = float2(dot(toward, k_high_cloud_way) / k_high_cloud_along,
-                                      dot(toward, float2(-k_high_cloud_way.y, k_high_cloud_way.x)) / k_high_cloud_across);
-        const float between = 0.5 * (high_cloud_dense(ice, bent + step_uv * 0.35, other, max(spans / texel, 4.0)) +
-                                     high_cloud_dense(ice, bent + step_uv, other, max(spans / texel, 4.0)));
-        shade = lerp(0.3, 1.0, exp(-between * field * min(1.0 / low, 6.0) * 1.2));
-    }
+    // (No cut at a sun overhead: the step goes to nothing there by itself; cut off at 0.02 the
+    // whole layer jumped a sixth as the sun passed the zenith: review. One place, 0.6 of the way.)
+    const float2 toward = s.sun_direction.xz * (min(300.0 / low, 3000.0) * saturate(level_sun * 4.0) / max(level_sun, 1e-4));
+    const float2 step_uv = float2(dot(toward, k_high_cloud_way) / k_high_cloud_along,
+                                  dot(toward, float2(-k_high_cloud_way.y, k_high_cloud_way.x)) / k_high_cloud_across);
+    const float between = high_cloud_dense(ice, bent + step_uv * 0.6, other, max(spans / texel, 4.0));
+    const float shade = lerp(0.3, 1.0, exp(-between * field * min(1.0 / low, 6.0) * 1.2 * saturate(level_sun * 4.0)));
     const float3 lit = sun * ((0.2 + 0.35 * min(hg_phase(mu, 0.75), 2.0)) * shade) + sky_light_of(s) * 0.15;
     // (By night as the rods see it, as the low clouds are: the moon's warm light drew them tan.)
     return float4(night_seen_by(s.night, lit), cover * seen * under_deck * k_high_cloud_most);

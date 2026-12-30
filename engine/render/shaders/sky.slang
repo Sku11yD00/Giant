@@ -494,7 +494,7 @@ float feather_noise(float t, uint seed) {
 // swaying a little; the fibres reach each its own length, so the far end is frayed. Real cirrus in
 // the owner's photographs of 2026-12-30 is that: separate plumes and mares' tails on clear blue.
 // (Before it the ice was summed back along lanes that ran the whole map: parallel bands from end to
-// end, "ours still dont look real".) Two cells round: a feather is up to 1.7 cells long.
+// end, "ours still dont look real".) Two cells round: a feather is up to 2.2 cells long.
 float4 high_cloud_feathers(float2 at, uint cells, uint seed) {
     const float2 g = at * float(cells);
     const int2 cell = int2(floor(g));
@@ -574,7 +574,7 @@ void cs_high_cloud_map(uint3 id : SV_DispatchThreadID) {
                                              map.SampleLevel(wrap, uv * 2.0 + float2(0.71, 0.27), 0.0).a) - 0.5);
     // Fields of small round clouds in ripples (cirrocumulus, a mackerel sky) where the kind is high,
     // the feathers giving way to them: grains some 300 m across in wavy rows, in ragged patches.
-    // (x: as it is, y: softer, for a pixel wider than a grain, z: the patch alone; of one mean, modelled.)
+    // (x and y: as they are, z: softer, for a pixel wider than a grain, w: the patch alone; of one mean, modelled.)
     const float round_here = smoothstep(0.58, 0.68, high_cloud_kind(uv));
     float4 ice = (1.0 - round_here) * (high_cloud_feathers(pushed, 3u, 300u) + 0.7 * high_cloud_feathers(pushed, 5u, 400u));
     if (round_here > 0.0) {
@@ -583,7 +583,10 @@ void cs_high_cloud_map(uint3 id : SV_DispatchThreadID) {
         const float rows = 0.125 + 0.125 * sin(2.0 * k_pi_sky * (pushed.x * 118.0 + pushed.y * 37.0) + 7.0 * tiling_noise(at, 7u, 533u));
         const float patch = 0.22 * round_here * smoothstep(0.3, 0.7, tiling_noise(at, 9u, 531u));
         const float whole = patch * smoothstep(0.40, 0.80, grain + tiling_noise(at, 380u, 529u) * 0.25 + rows);
-        ice += float4(whole, whole, patch * smoothstep(0.38, 0.82, grain + 0.125 + rows) * 1.012, patch * 0.285);
+        // (The broad kind keeps two fifths of the grains only: whole, a third of what a pixel four
+        // to eight texels wide read of them was finer than the pixel, and the fields shimmered: review.)
+        const float soft = patch * smoothstep(0.38, 0.82, grain + 0.125 + rows) * 1.012;
+        ice += float4(whole, whole, lerp(patch * 0.285, soft, 0.4), patch * 0.285);
     }
     write_texture(push.target)[texel] = sqrt(saturate(float4(ice.x, ice.y, ice.w, ice.z)));
 }

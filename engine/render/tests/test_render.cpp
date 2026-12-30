@@ -5819,6 +5819,7 @@ GIANT_TEST("render: d3d12 high clouds are pale feathers over a clear sky, the sa
     struct Seen {
         long differ = 0;  // pixels plainly not the bare sky's
         long lighter = 0; // of them, lighter than it
+        long plain = 0;   // plainly cloud: 30 levels over it
         long across = 0;  // the steps between neighbours along the picture's x
         long down = 0;    // and along its y
     };
@@ -5830,6 +5831,7 @@ GIANT_TEST("render: d3d12 high clouds are pale feathers over a clear sky, the sa
                 const int d = at(with, x, y) - at(bare, x, y);
                 seen.differ += std::abs(d) > 6 ? 1 : 0;
                 seen.lighter += d > 6 ? 1 : 0;
+                seen.plain += d > 30 ? 1 : 0;
                 // (Of what the clouds add, less two levels: the bare sky's own grain, a level
                 // a pixel on the first run, was most of both sums.)
                 const int right = at(with, x + 1, y) - at(bare, x + 1, y);
@@ -5862,10 +5864,15 @@ GIANT_TEST("render: d3d12 high clouds are pale feathers over a clear sky, the sa
     // At the full amount no place is darker than the bare sky (the erosion took a power of nothing
     // to the nothing where no feather lay, and those places drew black: seen on the owner's card).
     long darker = 0;
-    for (usize i = 0; i + 3 < full.size() && i + 3 < bare.size(); i += 4) darker += full[i] + full[i + 1] + full[i + 2] + 12 < bare[i] + bare[i + 1] + bare[i + 2] ? 1 : 0;
-    std::printf("high clouds: %ld pixels at the full amount darker than the bare sky\n", darker);
+    int worst = 0;
+    for (usize i = 0; i + 3 < full.size() && i + 3 < bare.size(); i += 4) {
+        const int d = full[i] + full[i + 1] + full[i + 2] - (bare[i] + bare[i + 1] + bare[i + 2]);
+        darker += d < -12 ? 1 : 0;
+        worst = std::min(worst, d);
+    }
+    std::printf("high clouds: %ld pixels at the full amount darker than the bare sky, by %d levels at most\n", darker, -worst);
     GIANT_CHECK(darker == 0);
-    // The ground's wind turned a quarter: the wisps keep their lie (the high winds' own).
+    // The ground's wind turned a quarter: the feathers keep their lie (the high winds' own).
     frame.sky.high_clouds = 1.0f;
     frame.sky.wind = {0.0f, 0.0f, 12.0f};
     const Seen turned = compare(draw(), full);
@@ -5894,7 +5901,35 @@ GIANT_TEST("render: d3d12 high clouds are pale feathers over a clear sky, the sa
         }
     }
     std::printf("high clouds: %.1f hairs a column of the closer view\n", static_cast<double>(hairs) / static_cast<double>(columns));
-    GIANT_CHECK(hairs >= columns * 2); // (2.7 to 5.3 in a model of this small view: one feather's fibres)
+    GIANT_CHECK(hairs >= columns * 2); // (2.7 to 3.9 in a model of feathers alone in this small view, 8.6 with the round fields that fill half of it)
+    // And as much light of them closer still (the map with all its fibres is read here, a texel a
+    // pixel; the wide view below reads the broad kinds only): the four kinds are of one mean.
+    double light_close = 0.0, light_centre = 0.0;
+    if (near_hairs.size() == full.size() && near_bare.size() == full.size() && bare.size() == full.size()) {
+        for (u32 y = 0; y < k_h; ++y) {
+            for (u32 x = 0; x < k_w; ++x) light_close += at(near_hairs, x, y) - at(near_bare, x, y);
+        }
+        for (u32 y = k_h / 4; y < k_h - k_h / 4; ++y) {
+            for (u32 x = k_w / 4; x < k_w - k_w / 4; ++x) light_centre += 4.0 * (at(full, x, y) - at(bare, x, y));
+        }
+    }
+    std::printf("high clouds: the light they add in the middle %.0f, the same sky at half the pixel %.0f\n", light_centre, light_close);
+    GIANT_CHECK(light_centre > 0.0 && light_close > light_centre * 0.6 && light_close < light_centre * 1.5); // (0.98 of it in a model)
+    // Their own shade: the sun low on one side and then on the other, the middle of the picture is
+    // as far from both (the same sky behind, the same glow): what differs is the ice lying toward
+    // the sun. (212 of the 256 pixels in a model; none without the shade.)
+    const Vec3 sun_before = frame.lighting.sun_direction;
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{0.995f, 0.1f, 0.0f});
+    const std::vector<u8> sun_east = draw();
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{-0.995f, 0.1f, 0.0f});
+    const std::vector<u8> sun_west = draw();
+    frame.lighting.sun_direction = sun_before;
+    long shaded = 0;
+    for (u32 y = 0; y < k_h; ++y) {
+        for (u32 x = k_w / 2 - 1; x <= k_w / 2; ++x) shaded += std::abs(at(sun_east, x, y) - at(sun_west, x, y)) > 6 ? 1 : 0;
+    }
+    std::printf("high clouds: %ld of %u pixels of the middle columns differ with the low sun on the other side\n", shaded, k_h * 2);
+    GIANT_CHECK(shaded > long{k_h} * 2 / 8);
     // The same sky with each pixel twice as wide (the map's kinds without the finest fibres are read
     // there): as much light of it, on the whole. (The kinds are of one mean by constants measured on
     // a model; this catches a kind left out or a constant a third off, not a tenth: the light is no
@@ -5936,7 +5971,11 @@ GIANT_TEST("render: d3d12 high clouds are pale feathers over a clear sky, the sa
                 "clouds off %ld, from above %ld\n",
                 pixels, all.differ, all.lighter, few.differ, all.across, all.down, turned.differ, off.differ, above.differ);
     GIANT_CHECK(all.differ > pixels / 10);           // there, over a good part of the sky
-    GIANT_CHECK(few.differ < pixels * 2 / 3);        // at 0.25 gaps of blue, not one even sheet (a quarter to a half in a model)
+    std::printf("high clouds: at 0.25 plainly cloud %ld pixels (at 1: %ld)\n", few.plain, all.plain);
+    // At 0.25 gaps of blue, not one even sheet, and not nothing either. (Plainly cloud a quarter in
+    // a model; counting every faint trace it was 0.4 to 0.55 against a mark of two thirds: review.)
+    GIANT_CHECK(few.plain < pixels / 2);
+    GIANT_CHECK(few.differ > pixels / 20);
     GIANT_CHECK(all.lighter * 10 >= all.differ * 9); // pale against the blue, not dark
     GIANT_CHECK(few.differ < all.differ);            // fewer of them at less
     // Feathers, each a fan of fibres turned its own way within some 26 degrees of the high wind
@@ -5944,6 +5983,9 @@ GIANT_TEST("render: d3d12 high clouds are pale feathers over a clear sky, the sa
     // it, neither many times the other. (This place of the sky: bands all one way could pass it
     // too; the look itself is judged on a PC.)
     GIANT_CHECK(all.across > 0 && all.down > 0 && all.across < all.down * 4 && all.down < all.across * 4);
+    long started_apart = 0;
+    for (usize i = 0; i < from_start.size() && i < full.size(); ++i) started_apart += from_start[i] != full[i] ? 1 : 0;
+    std::printf("high clouds: %ld bytes apart in a renderer that starts with them\n", started_apart);
     GIANT_CHECK(from_start == full);
     GIANT_CHECK(turned.differ == 0);
     GIANT_CHECK(off.differ == 0);

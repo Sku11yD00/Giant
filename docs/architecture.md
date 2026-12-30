@@ -3484,7 +3484,11 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   (`SkyParams::high_cloud_at`:
   no seam, carried by the wind with the rest); smears of the clouds' pattern were
   brush strokes, bundles of hair without heads all of one kind, and ice summed
-  back along lanes parallel bands from end to end, beside photographs. Lit by the sun as it is up there (the
+  back along lanes parallel bands from end to end, beside photographs. A lower
+  amount takes the thin ice first (a power of it, gentle), and from 0.6 up a
+  thin veil lies between the feathers, so 1 is a veiled sky; never more than
+  0.8 of what is behind is hidden. One more place of the map, toward the sun,
+  says how much ice the light came through (their own shade). Lit by the sun as it is up there (the
   moon's light at night) plus a little of the sky's, brightest round the
   sun, never hiding all behind them, off with
   the clouds, under a shut deck and from above their height.
