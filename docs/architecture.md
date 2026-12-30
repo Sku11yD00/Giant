@@ -16087,9 +16087,10 @@ reflections are as sharp moving as standing still.
   world's depth, and where it lands the light there, which the pass
   already reads as what is behind the glass, takes the place of the
   voxel cone's (`Shaded::reflected`) by the weight shading gave it
-  (`Shaded::gloss`). The ray's steps are spread over the part of it the
-  screen shows (`screen_ray_steps`' `clip`), so a post or a sign is not
-  stepped over. Glass and water are not in that depth, so a pane mirrors
+  (`Shaded::gloss`). The ray's steps are even across the screen
+  (`screen_ray_even`: one every 6 pixels at 1080 lines, 64 at the
+  most, cut where the ray leaves the view), so a post or a sign is not
+  stepped over and a sharp copy's edges are not stepped. Glass and water are not in that depth, so a pane mirrors
   the solid world and hair, not other panes, and water only as the pixel
   over its bed shows it; where the ray leaves the screen, or a cup's bent
   normal would send it into the glass, the cone's copy stays.

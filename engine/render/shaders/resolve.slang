@@ -2310,7 +2310,7 @@ static const float k_glass_smooth_fresnel = 0.12;
 // keeps the voxel cone's), in fewer steps than a solid thing's (a pane is seen through as well).
 static const float k_glass_sharp_rough = 0.2;
 static const float k_glass_sharp_fade = 0.08;
-static const uint k_glass_ray_steps = 24;
+static const uint k_glass_ray_steps = 64; // at the most (screen_ray_even: one every 6 pixels at 1080 lines)
 static const uint k_glass_ray_refine = 5;
 static float g_glass_shaded_rough = 1.0; // the roughness shade_surface gave the surface's reflection, for ps_glass
 
@@ -3851,7 +3851,11 @@ float4 ps_glass(float4 position : SV_Position) : SV_Target {
     // What is behind: looked up to the side the glass bends the view (against its normal's lean), over a
     // disc as wide as it is rough; a pixel showing something before the glass is left out.
     const float per_metre = 0.5 * f.p11 * f.height / max(glass_z, 0.1); // pixels a metre spans there
-    const float2 lean = float2(dot(f.view_rows[0].xyz, n), dot(f.view_rows[1].xyz, n)) + back_lean;
+    // (The far wall takes off the near one's bend as far as it leans against it, a cup's opposite wall
+    // all of it, and adds none of its own: seen from above the last glass is a cup's base, flat to the
+    // table, whose lean bent the view by half the cup's height.)
+    const float2 near_lean = float2(dot(f.view_rows[0].xyz, n), dot(f.view_rows[1].xyz, n));
+    const float2 lean = near_lean * saturate(1.0 + dot(near_lean, back_lean) / max(dot(near_lean, near_lean), 1e-4));
     const float2 shift = float2(-lean.x, lean.y) * (refraction * k_glass_bend * per_metre);
     const float radius = rough * rough * k_glass_blur * (f.height / 1080.0);
     const uint taps = radius > 0.5 ? k_glass_taps : 1u;
@@ -3897,11 +3901,8 @@ float4 ps_glass(float4 position : SV_Position) : SV_Target {
             const float pixel_size = distance * 2.0 / max(f.p11 * f.height, 1e-6);
             int2 hit_px;
             float trust;
-            int2 end_px;
-            float end_t;
-            float end_trust;
-            if (screen_ray_steps(f, scene, from_eye + face * (2.0 * pixel_size), mirrored, k_glass_ray_steps, k_glass_ray_refine,
-                                 hit_px, trust, end_px, end_t, end_trust, true) && trust > 0.0) {
+            if (screen_ray_even(f, scene, from_eye + face * (2.0 * pixel_size), mirrored, k_glass_ray_steps, k_glass_ray_refine,
+                                hit_px, trust) && trust > 0.0) {
                 const float4 seen = light.Load(int3(hit_px, 0));
                 if (seen.a > 0.5) { // (lit things: not a flat background)
                     own_light = max(own_light + gloss_weight * (trust * sharp) * (seen.rgb - own.reflected.rgb), float3(0.0, 0.0, 0.0));

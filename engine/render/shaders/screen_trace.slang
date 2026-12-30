@@ -36,11 +36,8 @@ float scene_distance(Frame f, Texture2D<float> depth, float3 q, out int2 px) {
 // screen in front of what is drawn there (the ray went on into the open),
 // `end_trust` is as much for where it ended: pixel `end_px`, `end_t` along
 // it; 0 when it left the screen or ended behind something.
-// `clip` (glass's rays): the steps are spread over the part of the ray the screen shows, not over all
-// k_ssr_distance, so a ray that leaves the screen after a few metres still finds a post or a sign on
-// its way (a mirror-sharp copy shows every one the steps jump over).
 bool screen_ray_steps(Frame f, Texture2D<float> depth, float3 p, float3 r, uint steps, uint refine, out int2 hit_px,
-                      out float trust, out int2 end_px, out float end_t, out float end_trust, bool clip = false) {
+                      out float trust, out int2 end_px, out float end_t, out float end_trust) {
     hit_px = int2(0, 0);
     trust = 0.0;
     end_px = int2(0, 0);
@@ -59,21 +56,6 @@ bool screen_ray_steps(Frame f, Texture2D<float> depth, float3 p, float3 r, uint 
     }
     if (len <= 0.0) {
         return false;
-    }
-    if (clip) {
-        // Where it crosses each side of the view: a + b t = 0 (a over 0: on screen at its start).
-        const float2 a_x = float2(-vo.z - f.p00 * vo.x, -vo.z + f.p00 * vo.x);
-        const float2 b_x = float2(-vr.z - f.p00 * vr.x, -vr.z + f.p00 * vr.x);
-        const float2 a_y = float2(-vo.z - f.p11 * vo.y, -vo.z + f.p11 * vo.y);
-        const float2 b_y = float2(-vr.z - f.p11 * vr.y, -vr.z + f.p11 * vr.y);
-        const float4 a = float4(a_x, a_y);
-        const float4 b = float4(b_x, b_y);
-        if (any(a <= 0.0)) {
-            return false; // (starts off screen)
-        }
-        const float4 out_at = float4(b.x < 0.0 ? a.x / -b.x : len, b.y < 0.0 ? a.y / -b.y : len, b.z < 0.0 ? a.z / -b.z : len,
-                                     b.w < 0.0 ? a.w / -b.w : len);
-        len = min(len, 0.999 * min(min(out_at.x, out_at.y), min(out_at.z, out_at.w)));
     }
     float before = 0.0;
     bool open = false; // the last step was in front of what the screen shows
@@ -135,3 +117,89 @@ bool screen_ray(Frame f, Texture2D<float> depth, float3 p, float3 r, out int2 hi
     return screen_ray_steps(f, depth, p, r, k_ssr_steps, k_ssr_refine, hit_px, trust, end_px, end_t, end_trust);
 }
 
+// A mirror-sharp surface's ray (glass): its steps even across the screen, not along the ray, so that
+// what it passes is sampled every `k_mirror_stride` pixels wherever it runs (steps even along the ray
+// are metres apart far off and left holes, stripes and stair-stepped edges in a sharp copy); `most`
+// steps at the most (a longer run's are wider), then `refine` halvings. The ray is cut where it leaves
+// the view. A step that lands behind what the screen shows by more than that thing can be thick (the
+// depth the step itself spans counted) has passed behind it, unseen: the march goes on.
+static const float k_mirror_stride = 6.0; // pixels a step at 1080 lines
+bool screen_ray_even(Frame f, Texture2D<float> depth, float3 p, float3 r, uint most, uint refine, out int2 hit_px, out float trust) {
+    hit_px = int2(0, 0);
+    trust = 0.0;
+    const float3 vo = float3(dot(f.view_rows[0].xyz, p), dot(f.view_rows[1].xyz, p), dot(f.view_rows[2].xyz, p));
+    const float3 vr = float3(dot(f.view_rows[0].xyz, r), dot(f.view_rows[1].xyz, r), dot(f.view_rows[2].xyz, r));
+    const float towards = saturate((0.6 - vr.z) * 2.5);
+    if (towards <= 0.0 || -vo.z <= f.near_plane * 1.5) {
+        return false;
+    }
+    float len = k_ssr_distance;
+    if (vr.z > 0.0) {
+        len = min(len, (-vo.z - f.near_plane * 1.5) / vr.z);
+    }
+    const float4 a = float4(-vo.z - f.p00 * vo.x, -vo.z + f.p00 * vo.x, -vo.z - f.p11 * vo.y, -vo.z + f.p11 * vo.y);
+    const float4 b = float4(-vr.z - f.p00 * vr.x, -vr.z + f.p00 * vr.x, -vr.z - f.p11 * vr.y, -vr.z + f.p11 * vr.y);
+    if (any(a <= 0.0)) {
+        return false;
+    }
+    const float4 out_at = float4(b.x < 0.0 ? a.x / -b.x : len, b.y < 0.0 ? a.y / -b.y : len, b.z < 0.0 ? a.z / -b.z : len,
+                                 b.w < 0.0 ? a.w / -b.w : len);
+    len = min(len, 0.999 * min(min(out_at.x, out_at.y), min(out_at.z, out_at.w)));
+    if (len <= 0.0) {
+        return false;
+    }
+    // Its two ends on the screen (pixels) and one over their depths: both run evenly between them.
+    const float3 ve = vo + vr * len;
+    const float2 size = float2(f.width, f.height);
+    const float2 from_px = ndc_to_uv(float2(f.p00 * vo.x, f.p11 * vo.y) / -vo.z) * size;
+    const float2 to_px = ndc_to_uv(float2(f.p00 * ve.x, f.p11 * ve.y) / -ve.z) * size;
+    const float2 inverse = float2(1.0 / -vo.z, 1.0 / -ve.z);
+    const float run = length(to_px - from_px);
+    const uint steps = clamp(uint(run / (k_mirror_stride * f.height / 1080.0)) + 1u, 4u, most);
+    const int2 last = int2(size) - 1;
+    float before = 0.0;
+    float before_z = -vo.z;
+    [loop]
+    for (uint i = 0; i < steps; ++i) {
+        const float s = float(i + 1u) / float(steps);
+        const float z = 1.0 / lerp(inverse.x, inverse.y, s);
+        const int2 px = clamp(int2(lerp(from_px, to_px, s)), int2(0, 0), last);
+        const float d = depth.Load(int3(px, 0));
+        const float scene = d > 0.0 ? f.near_plane / d : 3.0e38;
+        if (z > scene) {
+            if (z - scene < ssr_thickness(scene) + abs(z - before_z)) {
+                // Went in between the last step and this one: where.
+                float lo = before;
+                float hi = s;
+                [loop]
+                for (uint j = 0; j < refine; ++j) {
+                    const float mid = 0.5 * (lo + hi);
+                    const float mz = 1.0 / lerp(inverse.x, inverse.y, mid);
+                    const int2 mpx = clamp(int2(lerp(from_px, to_px, mid)), int2(0, 0), last);
+                    const float md = depth.Load(int3(mpx, 0));
+                    if (mz > (md > 0.0 ? f.near_plane / md : 3.0e38)) {
+                        hi = mid;
+                    } else {
+                        lo = mid;
+                    }
+                }
+                const float hz = 1.0 / lerp(inverse.x, inverse.y, hi);
+                const float2 at = lerp(from_px, to_px, hi);
+                const int2 hpx = clamp(int2(at), int2(0, 0), last);
+                const float hd = depth.Load(int3(hpx, 0));
+                const float hs = hd > 0.0 ? f.near_plane / hd : 3.0e38;
+                // (Where it went in, it is on the thing's face: within a pixel's reach of it, or it went
+                // in behind an edge and this is not what it met.)
+                if (hz - hs < ssr_thickness(hs) * 0.5) {
+                    hit_px = hpx;
+                    trust = towards * edge_fade(at / size);
+                    return true;
+                }
+            }
+            // (Behind something, unseen: on, from here.)
+        }
+        before = s;
+        before_z = z;
+    }
+    return false;
+}
