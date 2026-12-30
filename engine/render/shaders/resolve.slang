@@ -69,6 +69,7 @@ struct ResolvePush {
     uint depth;
     uint relief_patches;   // skin relief's patches and refined triangles (relief.slang)
     uint relief_triangles;
+    uint far_vis;      // ps_glass: read descriptor of glass's last surfaces (none: k_no_texture)
 };
 ConstantBuffer<ResolvePush> push : register(b0);
 
@@ -3818,10 +3819,33 @@ float4 ps_glass(float4 position : SV_Position) : SV_Target {
     g_glass_film = float4(wear.film, wear.rough);
     g_glass_fresnel = fresnel;
     rough = max(rough, wear.blur);
+    // Its far wall (glass's last surface in the pixel, glass_back_walls): where that is another face of
+    // the same small thing (a cup, a bottle; a shard's underside) with nothing solid between, what is
+    // behind passes it as well: its colour and what its own mirror keeps taken once more, and the view
+    // bent by its lean too (a hollow cup's two walls lean against each other, so it bends little, as a
+    // real one). Its own highlights are not drawn.
+    float3 back_tint = float3(1.0, 1.0, 1.0);
+    float2 back_lean = float2(0.0, 0.0);
+    if (push.far_vis != k_no_texture && s.radius < k_held) {
+        const uint2 last_vis = read_texture_uint2(push.far_vis).Load(int3(pixel, 0));
+        if (last_vis.x != 0u && any(last_vis != vis)) {
+            const Hit back = surface_at(f, extras, position, last_vis);
+            const float back_z = depth_ahead(f, back.world);
+            if (back.instance == s.instance && back_z > glass_z && !(d > 0.0 && f.near_plane / d <= back_z)) {
+                const uint back_at = push.material_offset + min(back.material, push.material_count) * k_material_bytes;
+                const float3 back_n = dot(back.n, v) > 0.0 ? -back.n : back.n;
+                const float back_f0 = glass_f0(asfloat(materials.Load(back_at + 28)));
+                const float back_mirror = back_f0 + (1.0 - back_f0) * pow(1.0 - saturate(-dot(back_n, v)), 5.0);
+                back_tint = load4(materials, back_at).rgb * (1.0 - back_mirror);
+                // (Seen from inside: it leans the other way to the light.)
+                back_lean = -float2(dot(f.view_rows[0].xyz, back_n), dot(f.view_rows[1].xyz, back_n));
+            }
+        }
+    }
     // What is behind: looked up to the side the glass bends the view (against its normal's lean), over a
     // disc as wide as it is rough; a pixel showing something before the glass is left out.
     const float per_metre = 0.5 * f.p11 * f.height / max(glass_z, 0.1); // pixels a metre spans there
-    const float2 lean = float2(dot(f.view_rows[0].xyz, n), dot(f.view_rows[1].xyz, n));
+    const float2 lean = float2(dot(f.view_rows[0].xyz, n), dot(f.view_rows[1].xyz, n)) + back_lean;
     const float2 shift = float2(-lean.x, lean.y) * (refraction * k_glass_bend * per_metre);
     const float radius = rough * rough * k_glass_blur * (f.height / 1080.0);
     const uint taps = radius > 0.5 ? k_glass_taps : 1u;
@@ -3879,7 +3903,7 @@ float4 ps_glass(float4 position : SV_Position) : SV_Target {
             }
         }
     }
-    float3 shown = own_light + through * tint * ((1.0 - fresnel) * (1.0 - g_glass_covered) * (1.0 - wear.dim));
+    float3 shown = own_light + through * tint * back_tint * ((1.0 - fresnel) * (1.0 - g_glass_covered) * (1.0 - wear.dim));
     if (f.debug_view == 0) {
         // The air before the glass, which what is behind already carries: once, over the glass's own
         // light (shade_surface leaves it out in this pass), and what it adds taken from what is behind
@@ -3892,7 +3916,7 @@ float4 ps_glass(float4 position : SV_Position) : SV_Target {
         }
         lit = apply_dust(extras, f, lit, v, distance, clear);
         const float3 air = max(lit - own_light * clear, float3(0.0, 0.0, 0.0));
-        shown = lit + max(through - air, float3(0.0, 0.0, 0.0)) * tint * ((1.0 - fresnel) * (1.0 - g_glass_covered) * (1.0 - wear.dim));
+        shown = lit + max(through - air, float3(0.0, 0.0, 0.0)) * tint * back_tint * ((1.0 - fresnel) * (1.0 - g_glass_covered) * (1.0 - wear.dim));
     }
     return float4(min(shown, float3(60000.0, 60000.0, 60000.0)), 1.0);
 }

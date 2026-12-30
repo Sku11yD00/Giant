@@ -260,6 +260,7 @@ enum class DepthMode {
     test_write, // nearer (greater, reverse-Z) wins and is written
     test_only,  // tested, not written (e.g. decals, transparents)
     write,      // not tested, always written (a pass that fills the depth itself)
+    test_write_far, // farther (less, reverse-Z) wins and is written, over a depth cleared to 1 (the last surface in a pixel)
 };
 enum class BlendMode {
     opaque,

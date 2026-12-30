@@ -1409,6 +1409,7 @@ Json render_settings_json(const EditorState& state) {
             {"screen_space_reflections", state.render_settings.screen_space_reflections},
             {"glossy_reflections", state.render_settings.glossy_reflections},
             {"glass_reflections", state.render_settings.glass_reflections},
+            {"glass_back_walls", state.render_settings.glass_back_walls},
             {"ambient_occlusion", state.render_settings.ambient_occlusion},
             {"ambient_occlusion_radius", state.render_settings.ambient_occlusion_radius},
             {"half_size_bounce", state.render_settings.half_size_bounce},
@@ -1554,7 +1555,7 @@ Json render_settings_json(const EditorState& state) {
                {{"on", s.gi}, {"lit", s.gi_lit}, {"cleared", s.gi_cleared}, {"waiting", s.gi_waiting},
                 {"allowed", s.gi_allowed}, {"ms_per_brick", s.gi_ms_per_brick}, {"fixed_ms", s.gi_fixed_ms}, {"lamps", s.gi_lamps},
                 {"bodies", s.gi_bodies}}},
-              {"reflections", {{"voxel", s.reflections}, {"screen", s.screen_reflections}, {"glossy", s.glossy_reflections}}},
+              {"reflections", {{"voxel", s.reflections}, {"screen", s.screen_reflections}, {"glossy", s.glossy_reflections}, {"glass_back_walls", s.glass_back_walls}}},
               {"ambient_occlusion", s.ambient_occlusion},
               {"half_size_bounce", s.half_size_bounce},
               {"sun_pass", s.sun_pass},
@@ -4433,6 +4434,9 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "of 0.4; off, every screen reflection is mirror sharp; with glass_reflections (default on; Low "
          "graphics turn it off) smooth glass (roughness under 0.2, its wear counted) mirrors what the screen "
          "shows sharp as well, a ray a pixel of glass, and keeps the voxel cone's soft copy elsewhere; "
+         "glass_back_walls (default on; Low graphics turn it off): a small glass thing's far wall (a cup, a "
+         "bottle: under 0.6 m in radius) shows through its near one, glass drawn a second time for its last "
+         "surface in each pixel (last_frame.reflections.glass_back_walls: it was); "
          "last_frame.reflections says which are on. "
          "ambient_occlusion: creases, corners and contact darken the ambient light and reflections, found "
          "in this frame's depth out to ambient_occlusion_radius metres (default 1), and the ambient light "
@@ -4609,6 +4613,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"screen_space_reflections", {{"type", "boolean"}}},
                 {"glossy_reflections", {{"type", "boolean"}}},
                 {"glass_reflections", {{"type", "boolean"}}},
+                {"glass_back_walls", {{"type", "boolean"}}},
                 {"ambient_occlusion", {{"type", "boolean"}}},
                 {"ambient_occlusion_radius", number(0.1, 4, "Metres creases and contact are looked for out to. Default 1.")},
                 {"half_size_bounce", {{"type", "boolean"}}},
@@ -4790,6 +4795,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.screen_space_reflections = args.value("screen_space_reflections", r.screen_space_reflections);
              r.glossy_reflections = args.value("glossy_reflections", r.glossy_reflections);
              r.glass_reflections = args.value("glass_reflections", r.glass_reflections);
+             r.glass_back_walls = args.value("glass_back_walls", r.glass_back_walls);
              r.ambient_occlusion = args.value("ambient_occlusion", r.ambient_occlusion);
              r.ambient_occlusion_radius = args.value("ambient_occlusion_radius", r.ambient_occlusion_radius);
              r.half_size_bounce = args.value("half_size_bounce", r.half_size_bounce);

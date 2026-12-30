@@ -4013,6 +4013,15 @@ void EditorPanels::draw_engine(const FrameInfo& frame) {
         }
         ImGui::EndDisabled();
         ImGui::EndDisabled();
+        bool back_walls = r.glass_back_walls;
+        if (ImGui::Checkbox("Back walls of glass cups", &back_walls)) {
+            run("set_render_settings", {{"glass_back_walls", back_walls}});
+        }
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+            ImGui::SetTooltip("A cup, a bottle or a vase shows its far wall through\n"
+                              "its near one. Off: its nearest glass alone.\n"
+                              "Low graphics turn it off.");
+        }
         bool mirrors = r.planar_reflections;
         if (ImGui::Checkbox("Mirrors", &mirrors)) {
             run("set_render_settings", {{"planar_reflections", mirrors}});

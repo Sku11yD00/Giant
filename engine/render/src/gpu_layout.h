@@ -653,8 +653,9 @@ struct ResolvePush {
     u32 depth;
     u32 relief_patches;   // skin relief's patches and refined triangles (k_no_descriptor: none)
     u32 relief_triangles;
+    u32 far_vis; // ps_glass: read descriptor of glass's last surfaces (k_no_descriptor: none)
 };
-static_assert(sizeof(ResolvePush) == 116);
+static_assert(sizeof(ResolvePush) == 120);
 
 // Where the ground's heights are (ground_heights.slang's WaterBed): the foliage's tiles, a hashed table of
 // them and their pool, GroundTileStore. For the sea's bed, right before the swell in the water's upload; for

@@ -1426,6 +1426,11 @@ struct RenderSettings {
     // depth, and where it lands the light there takes the place of the voxel cone's soft copy.
     // What the screen does not show keeps the cone's. Off: the cone's alone.
     bool glass_reflections = true;
+    // A small glass thing's far wall shows through its near one (a cup, a bottle, a vase: under 0.6 m
+    // in radius): glass is drawn a second time, the farthest surface in each pixel kept, and where
+    // that is another face of the same thing its tint and its mirror's share dim what shows through,
+    // bent once more. Off: the nearest glass alone, a cup a single film.
+    bool glass_back_walls = true;
     // Ambient occlusion (lit views): creases, corners and contact darken
     // the ambient light and reflections, from this frame's depth (GTAO at
     // half resolution, a spatial denoise, no history), out to
@@ -2344,6 +2349,7 @@ struct RenderStats {
     bool reflections = false;        // voxel cones on
     bool screen_reflections = false; // screen-space rays on
     bool glossy_reflections = false; // ...blurred by roughness (glossy_reflections)
+    bool glass_back_walls = false;   // glass's last surfaces drawn as well (glass_back_walls, with glass in view)
     bool planar_reflection = false;  // a reflector's mirrored view drawn
     u32 planar_reflector = 0;        // which of FrameInput::reflectors (when drawn; past them: a sea, of those the camera is over, in FrameInput::seas' order)
     bool planar_water = false;       // the view drawn is water's surface's
@@ -3478,6 +3484,13 @@ private:
     rhi::TextureHandle m_glass_vis;
     rhi::TextureHandle m_glass_depth;
     rhi::TextureHandle m_glass_light;
+    // Its last surface in each pixel (RenderSettings::glass_back_walls): the same glass drawn again, the
+    // farthest winning, so a cup's far wall shows through its near one.
+    rhi::TextureHandle m_glass_far_vis;
+    rhi::TextureHandle m_glass_far_depth;
+    rhi::PipelineHandle m_glass_far_vertex;
+    rhi::PipelineHandle m_glass_far_mesh;
+    bool m_glass_far_drawn = false; // this frame's is in m_glass_far_vis
     rhi::PipelineHandle m_glass;
     std::unique_ptr<gpu::ResolvePush> m_glass_push; // shading's, this frame's
     bool m_glass_drawn = false;                     // this frame's glass is in m_glass_vis

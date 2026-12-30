@@ -16093,6 +16093,20 @@ reflections are as sharp moving as standing still.
   the solid world and hair, not other panes, and water only as the pixel
   over its bed shows it; where the ray leaves the screen, or a cup's bent
   normal would send it into the glass, the cone's copy stays.
+- Glass's far walls (`glass_back_walls`, on by default, off at Low
+  graphics): after glass is drawn into its own visibility buffer (the
+  nearest in each pixel), it is drawn once more with
+  `rhi::DepthMode::test_write_far` into a second one over a depth
+  cleared to 1, so that holds its last surface in each pixel. `ps_glass`
+  (`ResolvePush::far_vis`) reads it under small things alone (bounding
+  radius under 0.6 m: a cup, a bottle, a shard): where it is another
+  face of the same instance with nothing solid before it, what shows
+  through is multiplied by that face's colour and by what its own
+  mirror leaves, and the view is bent by its lean as well, which on a
+  hollow cup undoes most of the near wall's bend. The far wall's own
+  highlights and wear are not drawn, and walls between the first and
+  the last (a bottle inside a vase) are skipped.
+  `RenderStats::glass_back_walls`.
 - Blurry reflections (`glossy_reflections`, on by default): a rough
   surface reflects a cone, not a ray. Before the pass above, this frame's
   radiance is halved six times (bloom's 13-tap pass into bloom's own
