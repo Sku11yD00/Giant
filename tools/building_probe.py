@@ -16,6 +16,7 @@ It prints what each step returned and the frame times, and saves pictures as scr
 next to the editor.
 """
 import json
+import math
 import os
 import struct
 import sys
@@ -183,10 +184,16 @@ def main() -> int:
             say(f"the open house: {len(flights)} flights of stairs" + (f", left out: {open_house['no_stairs']}" if open_house.get("no_stairs") else ""))
             if len(flights) != 1:
                 probe.bad("the open house of two storeys should have 1 flight of stairs")
+            # (Straight down over the house: the flight may be turned any way round its tile.)
+            probe.look("stairs_from_above", [106.0, 22.0, 44.4], [106.0, 0.0, 44.0])
             for e in flights:
                 x, _, z = e["position"]
-                probe.look("stairs_from_above", [x + 2.0, 13.0, z + 9.0], [x + 2.0, 1.5, z + 1.0])
-                probe.look("stairs_from_the_side", [x - 7.0, 9.0, z - 7.0], [x + 2.0, 2.0, z + 2.0])
+                say(f"  its stairs at {[round(v, 2) for v in e['position']]}, yaw {round(e['rotation']['yaw'], 1)}")
+                # (The middle of its tile: the flight lies a module along its own x and z from where it stands.)
+                yaw = math.radians(e["rotation"]["yaw"])
+                cx = x + (math.cos(yaw) + math.sin(yaw)) * 2.0
+                cz = z + (math.cos(yaw) - math.sin(yaw)) * 2.0
+                probe.look("stairs_close_from_above", [cx, 14.0, cz + 0.4], [cx, 0.0, cz])
 
         # 2. A block of five storeys round an L, and a row of houses of every roof.
         w = 4.0

@@ -1428,8 +1428,183 @@ GIANT_TEST("building sets: a folder with no gable and no hip piece gets them mad
     // Made again with: the same kits are the set's own again (not refused as another's).
     const ai::CommandResult again = f.run("make_building_set", {{"name", "art"}, {"folder", path_to_utf8(f.folder)}, {"replace", true}});
     GIANT_CHECK(again.ok && again.value["made"].size() == usize{2});
-    GIANT_CHECK(f.run("undo", Json::object()).ok && f.run("undo", Json::object()).ok);
-    GIANT_CHECK(f.state.scene.find_kit("art: gable") != nullptr);
+    // (Buildings stand with the first gable and its cuts: the new one is numbered on beside it, theirs unchanged.)
+    const world::Kit first = *f.state.scene.find_kit("art: gable");
+    bool numbered = false;
+    for (const Json& p : again.value["pieces"]) numbered = numbered || (p["role"] == "gable" && p.value("kit", std::string()) == "art: gable 2");
+    GIANT_CHECK(numbered && f.state.scene.find_kit("art: gable 2") != nullptr);
+    GIANT_CHECK(*f.state.scene.find_kit("art: gable") == first);
+    GIANT_CHECK(f.run("build_building", {{"set", "art"}, {"points", Json{at(80, 0, 0), at(80 + w * 3, 0, 0), at(80 + w * 3, 0, w * 2), at(80, 0, w * 2)}}, {"roof", "gable"}, {"pitch", 40}}).ok);
+    GIANT_CHECK(f.run("undo").ok && f.run("undo").ok);
+    GIANT_CHECK(f.state.scene.find_kit("art: gable 2") == nullptr && f.state.scene.find_kit("art: gable") != nullptr);
+    GIANT_CHECK(f.run("redo").ok && f.state.scene.find_kit("art: gable 2") != nullptr);
+}
+
+GIANT_TEST("building sets: made pieces come and go with undo, keep to a name's length, follow the module, fit under a thin roof") {
+    Fixture f;
+    const std::string name(128, 'n');
+    write_box(f.folder / "Wall.glb", {0, 0, -0.15f}, {4, 3, 0.15f});
+    write_box(f.folder / "Floor.glb", {0, -0.2f, 0}, {4, 0, 4});
+    write_box(f.folder / "Roof.glb", {0, -0.05f, 0}, {4, 0, 4}); // (thin tiles on thick walls)
+    const ai::CommandResult r = f.run("make_building_set", {{"name", name}, {"folder", path_to_utf8(f.folder)}});
+    GIANT_CHECK(r.ok && r.value["made"].size() == usize{2} && !r.value.contains("not_made"));
+    GIANT_CHECK(f.state.scene.kits.size() == usize{2});
+    std::string gable;
+    for (const world::Kit& k : f.state.scene.kits) {
+        GIANT_CHECK(k.name.size() <= world::k_max_name_bytes && k.breakable);
+        if (k.name.ends_with(": gable")) gable = k.name;
+    }
+    GIANT_CHECK(!gable.empty());
+    GIANT_CHECK(f.run("undo").ok && f.state.scene.kits.empty() && f.state.scene.building_sets.empty());
+    GIANT_CHECK(f.run("redo").ok && f.state.scene.kits.size() == usize{2} && f.state.scene.building_sets.size() == usize{1});
+    const auto kit_wide = [&](const std::string& kit) {
+        float wide = 0.0f;
+        for (const world::KitPiece& p : f.state.scene.find_kit(kit)->pieces) wide = std::max(wide, static_cast<float>(p.transform.position.x));
+        return wide;
+    };
+    // Nothing stands with it: a new module changes the kit under its name; not breakable, the kit is not either.
+    GIANT_CHECK(f.run("set_building_set", {{"name", name}, {"width", 6.0}, {"breakable", false}}).ok);
+    GIANT_CHECK(f.state.scene.kits.size() == usize{2} && kit_wide(gable) > 4.5f && !f.state.scene.find_kit(gable)->breakable);
+    GIANT_CHECK(f.run("undo").ok && kit_wide(gable) < 4.0f && f.state.scene.find_kit(gable)->breakable);
+    // A gabled house: its gables' tops inside the thin roof (not a wall's thickness under its top).
+    const double pitch = 35.0;
+    const double rise = 4.0 * std::tan(pitch * 3.14159265358979323846 / 180.0);
+    const double thin = 0.05 / std::cos(pitch * 3.14159265358979323846 / 180.0);
+    const ai::CommandResult house = f.run("build_building", {{"set", name}, {"points", Json{at(0, 0, 0), at(12, 0, 0), at(12, 0, 8), at(0, 0, 8)}}, {"roof", "gable"}, {"pitch", pitch}});
+    GIANT_CHECK(house.ok);
+    usize gables = 0;
+    KitBoxes boxes;
+    for (const Json& id : house.value["ids"]) {
+        const world::Entity& e = *f.state.scene.find(id.get<world::EntityId>());
+        if (e.name != "gable") continue;
+        ++gables;
+        const std::optional<WorldBox> b = entity_box(f.state.scene, &f.meshes, e, &boxes);
+        GIANT_CHECK(b.has_value());
+        GIANT_CHECK(b->hi.y >= 3.0 + rise - thin - 1e-3 && b->hi.y <= 3.0 + rise + 1e-3);
+    }
+    GIANT_CHECK(gables == usize{2});
+    // Now buildings stand with it: a new module makes a second kit beside it and leaves theirs alone.
+    const world::Kit stood = *f.state.scene.find_kit(gable);
+    GIANT_CHECK(f.run("set_building_set", {{"name", name}, {"width", 6.0}}).ok);
+    GIANT_CHECK(*f.state.scene.find_kit(gable) == stood);
+    std::string second;
+    for (const world::BuildingPiece& p : f.state.scene.building_sets[0].pieces) {
+        if (p.role == BuildingRole::gable) second = p.kit;
+    }
+    GIANT_CHECK(second != gable && second.size() <= world::k_max_name_bytes && kit_wide(second) > 4.5f);
+    // (The scene with its long names saves and loads.)
+    const std::string problem = world::building_set_problem(f.state.scene.building_sets[0]);
+    GIANT_CHECK(problem.empty());
+}
+
+GIANT_TEST("building sets: misfits are judged by the walls and the module given, half walls checked, the walls never all dropped") {
+    const auto roles_of = [](const ai::CommandResult& r, const char* role) {
+        usize n = 0;
+        for (const Json& p : r.value["pieces"]) n += p["role"] == role ? usize{1} : usize{0};
+        return n;
+    };
+    const auto misfits_of = [](const ai::CommandResult& r) { return r.value.contains("misfits") ? r.value["misfits"].size() : usize{0}; };
+    {
+        // Narrow windows and doors outnumber the walls: the module is the walls', which stay.
+        Fixture f;
+        for (const char* n : {"Wall_A.glb", "Wall_B.glb", "Wall_C.glb"}) write_box(f.folder / n, {0, 0, -0.1f}, {4, 3, 0.1f});
+        for (const char* n : {"Window_A.glb", "Window_B.glb", "Window_C.glb", "Window_D.glb", "Window_E.glb", "Door_A.glb", "Door_B.glb"}) {
+            write_box(f.folder / n, {0, 0, -0.1f}, {2, 3, 0.1f});
+        }
+        const ai::CommandResult r = f.run("make_building_set", {{"name", "s"}, {"folder", path_to_utf8(f.folder)}, {"fill", false}});
+        GIANT_CHECK(r.ok);
+        GIANT_CHECK_NEAR(r.value["width"].get<double>(), 4.0, 1e-3);
+        GIANT_CHECK(roles_of(r, "wall") == usize{3} && misfits_of(r) == usize{7});
+        GIANT_CHECK(r.value["misfits"][0]["why"].get<std::string>().starts_with("a door by its name") ||
+                    r.value["misfits"][0]["why"].get<std::string>().starts_with("a window by its name"));
+    }
+    {
+        // The module given by hand is what counts, with all three given too.
+        Fixture f;
+        for (const char* n : {"Wall_A.glb", "Wall_B.glb", "Wall_C.glb"}) write_box(f.folder / n, {0, 0, -0.1f}, {4, 3, 0.1f});
+        for (const char* n : {"Wall_D.glb", "Wall_E.glb", "Wall_F.glb"}) write_box(f.folder / n, {0, 0, -0.1f}, {2, 3, 0.1f});
+        write_box(f.folder / "Panel_Crate.glb", {0, 0, 0}, {1, 1, 1});
+        const ai::CommandResult narrow = f.run("make_building_set", {{"name", "s"}, {"folder", path_to_utf8(f.folder)}, {"fill", false}, {"width", 2.0}});
+        GIANT_CHECK(narrow.ok && roles_of(narrow, "wall") == usize{3} && roles_of(narrow, "half_wall") == usize{0} && misfits_of(narrow) == usize{4});
+        for (const Json& p : narrow.value["pieces"]) GIANT_CHECK(p["mesh"].get<std::string>().find("Wall_A") == std::string::npos);
+        const ai::CommandResult given = f.run("make_building_set", {{"name", "s"}, {"folder", path_to_utf8(f.folder)}, {"fill", false}, {"replace", true},
+                                                                    {"width", 4.0}, {"height", 3.0}, {"thickness", 0.2}});
+        GIANT_CHECK(given.ok && roles_of(given, "wall") == usize{3} && roles_of(given, "half_wall") == usize{3} && misfits_of(given) == usize{1});
+    }
+    {
+        // Named as half walls: a module wide it is a wall, a low one is left out, half as wide it stays. Heights:
+        // 90% of a storey stays, 60% (it would leave a gap over it) is left out.
+        Fixture f;
+        for (const char* n : {"Wall_A.glb", "Wall_B.glb", "Wall_C.glb"}) write_box(f.folder / n, {0, 0, -0.1f}, {4, 3, 0.1f});
+        write_box(f.folder / "Wall_Short_A.glb", {0, 0, -0.1f}, {4, 3, 0.1f});
+        write_box(f.folder / "Wall_Small_B.glb", {0, 0, -0.1f}, {4, 1, 0.1f});
+        write_box(f.folder / "Wall_Half_C.glb", {0, 0, -0.1f}, {2, 3, 0.1f});
+        write_box(f.folder / "Wall_G.glb", {0, 0, -0.1f}, {4, 2.7f, 0.1f});
+        write_box(f.folder / "Wall_H.glb", {0, 0, -0.1f}, {4, 1.8f, 0.1f});
+        const ai::CommandResult r = f.run("make_building_set", {{"name", "s"}, {"folder", path_to_utf8(f.folder)}, {"fill", false}});
+        GIANT_CHECK(r.ok && roles_of(r, "wall") == usize{5} && roles_of(r, "half_wall") == usize{1} && misfits_of(r) == usize{2});
+        for (const Json& m : r.value["misfits"]) {
+            const std::string file = m["file"].get<std::string>();
+            GIANT_CHECK(file.find("Wall_Small_B") != std::string::npos || file.find("Wall_H") != std::string::npos);
+        }
+    }
+    {
+        // Every wall off the given module: the names are trusted, the set keeps its walls.
+        Fixture f;
+        for (const char* n : {"Wall_A.glb", "Wall_B.glb", "Wall_C.glb"}) write_box(f.folder / n, {0, 0, -0.1f}, {4, 3, 0.1f});
+        const ai::CommandResult r = f.run("make_building_set", {{"name", "s"}, {"folder", path_to_utf8(f.folder)}, {"fill", false}, {"width", 9.0}});
+        GIANT_CHECK(r.ok && roles_of(r, "wall") == usize{3} && misfits_of(r) == usize{0});
+    }
+}
+
+GIANT_TEST("building sets stress: 30 folders of 60 files of any name and size sort the same twice, lose no file, keep a wall, undo whole") {
+    const char* words[] = {"Wall", "Wall_Window", "Wall_Door", "Wall_Half", "Wall_Short", "Panel", "Floor", "Roof", "Corner", "Stairs", "Crate", "Gable", "Trim"};
+    const float sizes[] = {0.5f, 1.0f, 2.0f, 3.0f, 3.4f, 4.0f, 4.5f, 8.0f};
+    u32 seed = 12345u;
+    const auto next = [&]() {
+        seed = seed * 1664525u + 1013904223u;
+        return (seed >> 8) & 0xffffu;
+    };
+    usize misfits_seen = 0, made_seen = 0;
+    for (int round = 0; round < 30; ++round) {
+        Fixture f;
+        usize files = 0;
+        for (int i = 0; i < 60; ++i) {
+            const std::string name = std::string(words[next() % 13]) + "_" + std::to_string(i) + ".glb";
+            const float wide = sizes[next() % 8], high = sizes[next() % 8];
+            write_box(f.folder / name, {0, 0, -0.1f}, {wide, high, 0.1f});
+            ++files;
+        }
+        Json args = {{"name", "s"}, {"folder", path_to_utf8(f.folder)}};
+        if (round % 3 == 1) args["width"] = 4.0;
+        if (round % 5 == 2) args["fill"] = false;
+        const ai::CommandResult a = f.run("make_building_set", args);
+        GIANT_CHECK(a.ok);
+        const std::vector<world::Kit> kits = f.state.scene.kits;
+        const std::vector<world::BuildingSet> sets = f.state.scene.building_sets;
+        usize from_files = 0, walls = 0;
+        std::unordered_set<std::string> seen;
+        for (const Json& p : a.value["pieces"]) {
+            if (!p.contains("mesh") || p["mesh"].get<std::string>().empty()) continue;
+            ++from_files;
+            GIANT_CHECK(seen.insert(p["mesh"].get<std::string>()).second);
+            walls += p["role"] == "wall" ? usize{1} : usize{0};
+        }
+        const usize misfits = a.value.contains("misfits") ? a.value["misfits"].size() : usize{0};
+        GIANT_CHECK(from_files + misfits + a.value["unsorted"].size() == files);
+        GIANT_CHECK(walls > usize{0});
+        GIANT_CHECK(world::building_set_problem(sets[0]).empty());
+        misfits_seen += misfits;
+        made_seen += a.value["made"].size();
+        // Undone: nothing left. Made again: the same set and kits.
+        GIANT_CHECK(f.run("undo").ok && f.state.scene.kits.empty() && f.state.scene.building_sets.empty());
+        GIANT_CHECK(f.run("redo").ok && f.state.scene.kits == kits && f.state.scene.building_sets == sets);
+        args["replace"] = true;
+        const ai::CommandResult b = f.run("make_building_set", args);
+        GIANT_CHECK(b.ok && b.value == a.value && f.state.scene.kits == kits && f.state.scene.building_sets == sets);
+    }
+    std::printf("    30 folders: %zu files left out as misfits, %zu pieces made\n", misfits_seen, made_seen);
+    GIANT_CHECK(misfits_seen > usize{100} && made_seen > usize{20});
 }
 
 GIANT_TEST("building openings: windows from each side's middle out, solid ends, the door on the longest side's middle") {
