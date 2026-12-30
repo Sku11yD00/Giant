@@ -52,6 +52,12 @@
 #include <span>
 #include <utility>
 
+namespace giant::render::assets {
+std::span<const std::uint8_t> cirrus_wispy();
+std::span<const std::uint8_t> cirrus_streaky();
+std::span<const std::uint8_t> cirrus_round();
+} // namespace giant::render::assets
+
 namespace giant::render {
 
 namespace {
@@ -425,6 +431,8 @@ constexpr u32 k_zone_fog_height = 144;
 constexpr u32 k_zone_fog_marks = 48;
 constexpr u32 k_cloud_map_size = 512;
 constexpr u32 k_high_cloud_map_size = 1024; // its k_high_cloud_map_size
+constexpr u32 k_high_cloud_kind_size = 2048; // a side of the three kinds' textures (tools/make_cirrus_textures.py)
+constexpr u32 k_high_cloud_kind_mips = 10;   // down to 4 (whole blocks)
 constexpr u32 k_high_cloud_map_rows = 8;    // of it, made a frame while no high clouds show
 constexpr u32 k_high_cloud_map_hurry = 64;  // and once they should (a start: all of it at once)
 // The high clouds' frame (sky_common.slang's k_high_cloud_*: the same numbers): the way
@@ -653,7 +661,7 @@ Renderer::~Renderer() {
                                       m_histogram_readback[2]}) {
         m_device.destroy(b);
     }
-    for (const rhi::TextureHandle t : {m_sky_view, m_cloud_map, m_high_cloud_map, m_cloud_noise, m_cloud_stir[0], m_cloud_stir[1], m_cloud_shadow, m_clouds_a, m_clouds_raw, m_clouds_raw_b, m_clouds_b, m_shelter[0], m_shelter[1], m_cover, m_cover_falling, m_shore[0], m_shore[1], m_chop_move[0][0], m_chop_move[0][1], m_chop_move[0][2], m_chop_move[1][0], m_chop_move[1][1], m_chop_move[1][2], m_chop_move[2][0], m_chop_move[2][1], m_chop_move[2][2], m_chop_lean[0][0], m_chop_lean[0][1], m_chop_lean[0][2], m_chop_lean[1][0], m_chop_lean[1][1], m_chop_lean[1][2], m_chop_lean[2][0], m_chop_lean[2][1], m_chop_lean[2][2], m_ripples[0], m_ripples[1], m_foam_pattern, m_sea_ice[0], m_sea_ice[1], m_sky_multi,
+    for (const rhi::TextureHandle t : {m_sky_view, m_cloud_map, m_high_cloud_map, m_high_cloud_kinds[0], m_high_cloud_kinds[1], m_high_cloud_kinds[2], m_cloud_noise, m_cloud_stir[0], m_cloud_stir[1], m_cloud_shadow, m_clouds_a, m_clouds_raw, m_clouds_raw_b, m_clouds_b, m_shelter[0], m_shelter[1], m_cover, m_cover_falling, m_shore[0], m_shore[1], m_chop_move[0][0], m_chop_move[0][1], m_chop_move[0][2], m_chop_move[1][0], m_chop_move[1][1], m_chop_move[1][2], m_chop_move[2][0], m_chop_move[2][1], m_chop_move[2][2], m_chop_lean[0][0], m_chop_lean[0][1], m_chop_lean[0][2], m_chop_lean[1][0], m_chop_lean[1][1], m_chop_lean[1][2], m_chop_lean[2][0], m_chop_lean[2][1], m_chop_lean[2][2], m_ripples[0], m_ripples[1], m_foam_pattern, m_sea_ice[0], m_sea_ice[1], m_sky_multi,
                                        m_sky_aerial, m_sky_aerial_through, m_sky_ambient, m_air_light, m_zone_fog[0], m_zone_fog[1], m_aurora_map}) {
         m_device.destroy(t);
     }
@@ -10339,6 +10347,24 @@ bool Renderer::ensure_sky_targets() {
     make(m_sky_view, k_sky_view_width, k_sky_view_height, rhi::Format::rgba16_float, "sky view");
     make(m_cloud_map, k_cloud_map_size, k_cloud_map_size, rhi::Format::rgba8_unorm, "cloud pattern");
     make(m_high_cloud_map, k_high_cloud_map_size, k_high_cloud_map_size, rhi::Format::rgba8_unorm, "high clouds' pattern");
+    {
+        const std::span<const std::uint8_t> kinds[3] = {assets::cirrus_wispy(), assets::cirrus_streaky(), assets::cirrus_round()};
+        for (u32 k = 0; k < 3; ++k) {
+            if (m_high_cloud_kinds[k].valid()) {
+                continue;
+            }
+            rhi::TextureDesc desc;
+            desc.width = k_high_cloud_kind_size;
+            desc.height = k_high_cloud_kind_size;
+            desc.format = rhi::Format::bc4_unorm;
+            desc.usage = rhi::TextureUsage::sampled;
+            desc.mips = k_high_cloud_kind_mips;
+            desc.name = "high clouds' kind";
+            if (kinds[k].size() == rhi::texture_bytes(desc)) {
+                m_high_cloud_kinds[k] = m_device.create_texture(desc, kinds[k]);
+            }
+        }
+    }
     make(m_cloud_noise, k_cloud_noise_atlas, k_cloud_noise_atlas, rhi::Format::rgba8_unorm, "cloud billows");
     make(m_cloud_stir[0], k_stir_size, k_stir_size, rhi::Format::rgba16_float, "cloud stir");
     make(m_cloud_stir[1], k_stir_size, k_stir_size, rhi::Format::rgba16_float, "cloud stir");
@@ -10376,7 +10402,7 @@ bool Renderer::ensure_sky_targets() {
     }
     make(m_aurora_map, k_aurora_map_size, k_aurora_map_size + k_aurora_soft_size, rhi::Format::rgba16_float, "sky: aurora");
     make(m_sky_ambient, 9, 1, rhi::Format::rgba16_float, "sky: its light from all round");
-    if (!m_sky_view.valid() || !m_cloud_map.valid() || !m_high_cloud_map.valid() || !m_cloud_noise.valid() || !m_cloud_shadow.valid() || !m_cover.valid() || !m_cover_falling.valid() || !m_shelter[0].valid() || !m_shelter[1].valid() || !m_clouds_a.valid() ||
+    if (!m_sky_view.valid() || !m_cloud_map.valid() || !m_high_cloud_map.valid() || !m_high_cloud_kinds[0].valid() || !m_high_cloud_kinds[1].valid() || !m_high_cloud_kinds[2].valid() || !m_cloud_noise.valid() || !m_cloud_shadow.valid() || !m_cover.valid() || !m_cover_falling.valid() || !m_shelter[0].valid() || !m_shelter[1].valid() || !m_clouds_a.valid() ||
         !m_clouds_b.valid() || !m_clouds_raw.valid() || !m_clouds_raw_b.valid() || !m_sky_multi.valid() || !m_sky_aerial.valid() || !m_sky_aerial_through.valid() ||
         !m_sky_ambient.valid() || !m_air_light.valid() || !m_zone_fog[0].valid() || !m_zone_fog[1].valid() || !m_aurora_map.valid()) {
         m_sky_failed = true;
@@ -10794,6 +10820,9 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
     p.fog_light_far =
         m_air_light_on ? std::clamp(finite(settings.air_light_distance, 300.0f), 50.0f, 2000.0f) : 0.0f;
     p.under[0] = m_air_light_on && m_land_map->on() ? under : -under;
+    for (u32 k = 0; k < 3; ++k) {
+        p.under[1 + k] = static_cast<float>(m_device.read_descriptor(m_high_cloud_kinds[k])); // (an index: exact in a float)
+    }
     // (On whole metres of the world, a third of the cells below the camera: a cell stays the same cell.)
     const auto into = [](double at, double below) { return static_cast<float>(at - std::floor(at - below)); };
     p.shelter[0] = into(cam.x, k_shelter_cells * 0.5);

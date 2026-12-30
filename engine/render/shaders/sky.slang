@@ -470,98 +470,13 @@ void cs_cloud_map(uint3 id : SV_DispatchThreadID) {
     write_texture(push.target)[id.xy] = float4(r, puffs, detail, tall);
 }
 
-// The kind of high cloud at a place of their map (wrapping): low for streaks, high for fields of small
-// round ones, feathers between. (Three kinds mixed by a map of their kind, as the cirrus of Horizon
-// Forbidden West is: Nubis Evolved, SIGGRAPH 2022.)
-float high_cloud_kind(float2 at) {
-    const float2 uv = frac(at);
-    return tiling_noise(uv, 3u, 521u) * 0.6 + tiling_noise(uv, 6u, 523u) * 0.4;
-}
-
-// Smooth noise along a line (cells of one), for the high clouds' feathers.
-float feather_noise(float t, uint seed) {
-    const float i = floor(t);
-    const float f = t - i;
-    const float w = f * f * (3.0 - 2.0 * f);
-    const uint c = uint(int(i));
-    return lerp(hash_unit(uint2(c & 1023u, 7u), seed), hash_unit(uint2((c + 1u) & 1023u, 7u), seed), w);
-}
-
-// One size of the high clouds' feathers at `at` (of the map, wrapping), `cells` of them a side: x with
-// all their fibres, y without the finest, z with the broad ones only, w with none. A feather is ice
-// drawn out from one place: its fibres part from there like a fan (each keeps its angle, so they
-// widen as they go), the whole of it turned its own way, curling to one side as it goes (a hook) and
-// swaying a little; the fibres reach each its own length, so the far end is frayed. Real cirrus in
-// the owner's photographs of 2026-12-30 is that: separate plumes and mares' tails on clear blue.
-// (Before it the ice was summed back along lanes that ran the whole map: parallel bands from end to
-// end, "ours still dont look real".) Two cells round: a feather is up to 2.2 cells long.
-float4 high_cloud_feathers(float2 at, uint cells, uint seed) {
-    const float2 g = at * float(cells);
-    const int2 cell = int2(floor(g));
-    float4 ice = float4(0.0, 0.0, 0.0, 0.0);
-    for (int dy = -2; dy <= 2; ++dy) {
-        for (int dx = -2; dx <= 2; ++dx) {
-            const int2 c = cell + int2(dx, dy);
-            const uint2 id = uint2((c % int(cells) + int(cells)) % int(cells));
-            if (hash_unit(id, seed) >= 0.8) {
-                continue;
-            }
-            const float2 jitter = 0.15 + 0.7 * float2(hash_unit(id, seed + 1u), hash_unit(id, seed + 2u));
-            const float2 from = float2(c) + jitter;
-            // (Too far off to reach here, whatever kind it is: most cells stop at this.)
-            const float2 d = g - from;
-            if (dot(d, d) >= 1.3 * 1.7 * 1.3 * 1.7) {
-                continue;
-            }
-            // Where the sky's kind says so (high_cloud_kind, at the feather's own place) it is a
-            // streak: a narrow fan, long and nearly straight, with fewer fibres (cirrus fibratus,
-            // the long straight tails of the photographs), not a broad plume.
-            const float streak = hash_unit(id, seed + 14u) < smoothstep(0.56, 0.66, 1.0 - high_cloud_kind((float2(id) + jitter) / float(cells))) ? 1.0 : 0.0;
-            const float turn = 0.9 * (hash_unit(id, seed + 3u) - 0.5) * (1.0 - 0.6 * streak);
-            const float reach = lerp(0.8 + 0.9 * hash_unit(id, seed + 4u), 1.2 + 0.3 * hash_unit(id, seed + 4u), streak);
-            const float spread = lerp(0.3 + 0.45 * hash_unit(id, seed + 5u), 0.08 + 0.08 * hash_unit(id, seed + 5u), streak);
-            const float count = (1.0 - 0.6 * streak) / spread; // (fibres to the radian, of the broadest: times 4, 13 and 34)
-            const float curl = 0.5 * (hash_unit(id, seed + 6u) - 0.5) * (1.0 - 0.8 * streak);
-            const float strength = 0.5 + 0.5 * hash_unit(id, seed + 7u);
-            const float phase = hash_unit(id, seed + 8u) * 100.0;
-            const float2 way = float2(cos(turn), sin(turn));
-            const float2 local = float2(dot(d, way), dot(d, float2(-way.y, way.x)));
-            const float s = length(local) / reach;
-            if (s >= 1.3 || s <= 0.03) {
-                continue;
-            }
-            const float angle = atan2(local.y, local.x);
-            if (abs(angle) >= 2.2) {
-                continue;
-            }
-            const float a = angle - curl * s * s + 0.1 * sin(s * 5.0 + phase) * s;
-            const float across = exp(-1.6 * (a / spread) * (a / spread));
-            // (How far this fibre reaches: the frayed end, finer further out.)
-            const float tip = 0.35 + 0.55 * feather_noise(a * 3.5 * count + phase, seed + 9u) +
-                              0.45 * feather_noise(a * 13.0 * count + phase * 2.0, seed + 13u) * saturate(s / 0.3);
-            const float gone = saturate((s - 0.45 * tip) / (0.55 * tip + 0.001));
-            const float along = saturate((s - 0.03) / 0.2) * pow(1.0 - gone, 1.5);
-            const float here = across * along * strength;
-            if (here <= 0.0) {
-                continue;
-            }
-            // (The finer fibres come in a little way out: at the stem they are closer than texels.)
-            const float broad = 0.42 + 0.5 * (feather_noise(a * 4.0 * count + phase, seed + 10u) - 0.5);
-            const float mid = 0.8 * (feather_noise(a * 13.0 * count + phase * 3.0, seed + 11u) - 0.5) * saturate(s / 0.12);
-            const float fine = 1.0 * (feather_noise(a * 34.0 * count + phase * 7.0, seed + 12u) - 0.5) * saturate((s - 0.1) / 0.3);
-            // (A milky body with soft threads in it, not hard stripes: the fibres swing about the ice and
-            // seldom take it all away. Of one mean: 1.045, 1.045 and 0.451 measured on a model of the map.)
-            ice += here * float4(clamp(broad + mid + fine, 0.02, 3.0), clamp(broad + mid, 0.02, 3.0) * 1.045, clamp(broad, 0.02, 3.0) * 1.045, 0.451);
-        }
-    }
-    return ice;
-}
-
-// The high clouds' ice (sky_common.slang high_clouds), k_high_cloud_map_size texels a side, wrapping both
-// ways: feathers of two sizes (three and five to the map across), the place they are looked up at
-// pushed about broadly so none is as regular as it was made. Four of it of one mean, as square roots:
-// r with all its fibres, g without the finest, a with the broad ones only, b with none; a pixel reads
-// the one its width can show. Made once, in rows (push.bodies_offset: the first).
+// Where the high clouds are of which kind (wrapping; sky_common.slang high_cloud_dense reads it). r: the
+// kind, low for long streaks, high for fields of small round clouds, feathers between; g: how much of
+// them there is here (ragged patches); b, a: a push of some hundred metres, so a kind's texture does not
+// lie the same in each repeat of it. (Three kinds, each a texture made from a picture of the real
+// thing, mixed by a map of their kind, as the cirrus of Horizon Forbidden West is: Nubis Evolved,
+// SIGGRAPH 2022. Before: the kinds drawn here by rule, feathers of fibres fanning from a point,
+// "still looks painted" beside the owner's photographs, 2026-12-30.)
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void cs_high_cloud_map(uint3 id : SV_DispatchThreadID) {
@@ -570,25 +485,10 @@ void cs_high_cloud_map(uint3 id : SV_DispatchThreadID) {
     const SamplerState wrap = get_sampler(k_sampler_linear_wrap);
     const uint2 texel = uint2(id.x, id.y + push.bodies_offset);
     const float2 uv = (float2(texel) + 0.5) / float(k_high_cloud_map_size);
-    const float2 pushed = uv + 0.06 * (float2(map.SampleLevel(wrap, uv * 2.0 + float2(0.13, 0.61), 0.0).a,
-                                             map.SampleLevel(wrap, uv * 2.0 + float2(0.71, 0.27), 0.0).a) - 0.5);
-    // Fields of small round clouds in ripples (cirrocumulus, a mackerel sky) where the kind is high,
-    // the feathers giving way to them: grains some 300 m across in wavy rows, in ragged patches.
-    // (x and y: as they are, z: softer, for a pixel wider than a grain, w: the patch alone; of one mean, modelled.)
-    const float round_here = smoothstep(0.58, 0.68, high_cloud_kind(uv));
-    float4 ice = (1.0 - round_here) * (high_cloud_feathers(pushed, 3u, 300u) + 0.7 * high_cloud_feathers(pushed, 5u, 400u));
-    if (round_here > 0.0) {
-        const float2 at = frac(pushed);
-        const float grain = tiling_noise(at, 190u, 527u) * 0.5;
-        const float rows = 0.125 + 0.125 * sin(2.0 * k_pi_sky * (pushed.x * 118.0 + pushed.y * 37.0) + 7.0 * tiling_noise(at, 7u, 533u));
-        const float patch = 0.22 * round_here * smoothstep(0.3, 0.7, tiling_noise(at, 9u, 531u));
-        const float whole = patch * smoothstep(0.40, 0.80, grain + tiling_noise(at, 380u, 529u) * 0.25 + rows);
-        // (The broad kind keeps two fifths of the grains only: whole, a third of what a pixel four
-        // to eight texels wide read of them was finer than the pixel, and the fields shimmered: review.)
-        const float soft = patch * smoothstep(0.38, 0.82, grain + 0.125 + rows) * 1.012;
-        ice += float4(whole, whole, lerp(patch * 0.285, soft, 0.4), patch * 0.285);
-    }
-    write_texture(push.target)[texel] = sqrt(saturate(float4(ice.x, ice.y, ice.w, ice.z)));
+    const float kind = tiling_noise(uv, 3u, 521u) * 0.6 + tiling_noise(uv, 6u, 523u) * 0.4;
+    const float much = tiling_noise(uv, 5u, 531u) * 0.6 + tiling_noise(uv, 11u, 533u) * 0.4;
+    write_texture(push.target)[texel] = float4(kind, much, map.SampleLevel(wrap, uv * 2.0 + float2(0.13, 0.61), 0.0).a,
+                                               map.SampleLevel(wrap, uv * 2.0 + float2(0.71, 0.27), 0.0).a);
 }
 
 // --- Cloud shadows: the sunlight through the layer, from above the ground -------

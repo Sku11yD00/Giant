@@ -158,6 +158,19 @@ giant_shaders(render
 # SMAA's precomputed area and search tables (headers only).
 target_link_libraries(giant_render PRIVATE third_party::smaa third_party::ltc)
 
+# The high clouds' three kinds (tools/make_cirrus_textures.py makes them from pictures), built in:
+# giant::render::assets::cirrus_wispy() and so on.
+foreach(kind wispy streaky round)
+  set(cirrus_cpp ${CMAKE_CURRENT_BINARY_DIR}/cirrus_${kind}.cpp)
+  add_custom_command(
+    OUTPUT ${cirrus_cpp}
+    COMMAND ${CMAKE_COMMAND} -DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/assets/cirrus_${kind}.bc4 -DOUTPUT=${cirrus_cpp}
+            -DNAME=cirrus_${kind} -DNAMESPACE=render::assets -P ${PROJECT_SOURCE_DIR}/cmake/embed_file.cmake
+    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/assets/cirrus_${kind}.bc4 ${PROJECT_SOURCE_DIR}/cmake/embed_file.cmake
+    VERBATIM)
+  target_sources(giant_render PRIVATE ${cirrus_cpp})
+endforeach()
+
 giant_module_tests(render
   SHARDS 4
   SOURCES
