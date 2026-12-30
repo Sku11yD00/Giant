@@ -76,6 +76,13 @@ def main():
                     tool("edit_water_points", {"name": name, "op": "move", "point": 2, "x": x + step, "z": z + 2.0 * step})
                     editor.hover(1)
                 settle("dragged")
+                # (Still moving: what the live water says of itself for 40 s more, and where the river lies.)
+                if tool("get_live_water")["moving"]:
+                    import json
+                    for _ in range(8):
+                        wait(5.0)
+                        say("  dragged, later: " + json.dumps(tool("get_live_water")))
+                    say("  dragged river: " + json.dumps([w for w in tool("get_water")["water"] if w["name"] == name])[:1500])
                 views("dragged", x, z, level, size)
             tool("remove_water", {"name": name})
             settle(name + " gone")
