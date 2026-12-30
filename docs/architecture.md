@@ -16080,6 +16080,16 @@ reflections are as sharp moving as standing still.
   it), timed apart from shading as "screen reflections" (photoreal part
   4d); with screen reflections off, shading writes the light alone
   (`ps_direct`). Either way the post pass then exposes and tone maps.
+- Glass's sharp reflections (`glass_reflections`, on by default, off at Low
+  graphics; `reflect_on` bit 32): `ps_glass` sends a ray of its own
+  (`screen_trace.slang`, 24 steps) from each pixel of smooth glass
+  (roughness under 0.2, its wear's haze counted) against the solid
+  world's depth, and where it lands the light there, which the pass
+  already reads as what is behind the glass, takes the place of the
+  voxel cone's (`Shaded::reflected`) by the weight shading gave it
+  (`Shaded::gloss`). Glass is not in that depth, so a pane mirrors the
+  solid world, water and hair, not other panes; where the ray leaves the
+  screen the cone's copy stays.
 - Blurry reflections (`glossy_reflections`, on by default): a rough
   surface reflects a cone, not a ray. Before the pass above, this frame's
   radiance is halved six times (bloom's 13-tap pass into bloom's own

@@ -1408,6 +1408,7 @@ Json render_settings_json(const EditorState& state) {
             {"reflections", state.render_settings.reflections},
             {"screen_space_reflections", state.render_settings.screen_space_reflections},
             {"glossy_reflections", state.render_settings.glossy_reflections},
+            {"glass_reflections", state.render_settings.glass_reflections},
             {"ambient_occlusion", state.render_settings.ambient_occlusion},
             {"ambient_occlusion_radius", state.render_settings.ambient_occlusion_radius},
             {"half_size_bounce", state.render_settings.half_size_bounce},
@@ -4429,7 +4430,9 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "(default on) a sharp reflection from the image itself where what it meets is on screen; with "
          "glossy_reflections (default on) that one is blurred as wide as a rougher surface's highlight (from "
          "this frame's light halved six times, nothing from earlier frames) and reaches roughness 0.5 instead "
-         "of 0.4; off, every screen reflection is mirror sharp; "
+         "of 0.4; off, every screen reflection is mirror sharp; with glass_reflections (default on; Low "
+         "graphics turn it off) smooth glass (roughness under 0.2, its wear counted) mirrors what the screen "
+         "shows sharp as well, a ray a pixel of glass, and keeps the voxel cone's soft copy elsewhere; "
          "last_frame.reflections says which are on. "
          "ambient_occlusion: creases, corners and contact darken the ambient light and reflections, found "
          "in this frame's depth out to ambient_occlusion_radius metres (default 1), and the ambient light "
@@ -4605,6 +4608,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"reflections", {{"type", "boolean"}}},
                 {"screen_space_reflections", {{"type", "boolean"}}},
                 {"glossy_reflections", {{"type", "boolean"}}},
+                {"glass_reflections", {{"type", "boolean"}}},
                 {"ambient_occlusion", {{"type", "boolean"}}},
                 {"ambient_occlusion_radius", number(0.1, 4, "Metres creases and contact are looked for out to. Default 1.")},
                 {"half_size_bounce", {{"type", "boolean"}}},
@@ -4785,6 +4789,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.reflections = args.value("reflections", r.reflections);
              r.screen_space_reflections = args.value("screen_space_reflections", r.screen_space_reflections);
              r.glossy_reflections = args.value("glossy_reflections", r.glossy_reflections);
+             r.glass_reflections = args.value("glass_reflections", r.glass_reflections);
              r.ambient_occlusion = args.value("ambient_occlusion", r.ambient_occlusion);
              r.ambient_occlusion_radius = args.value("ambient_occlusion_radius", r.ambient_occlusion_radius);
              r.half_size_bounce = args.value("half_size_bounce", r.half_size_bounce);

@@ -217,7 +217,7 @@ std::vector<double> costs(const RenderSettings& s) {
             s.multisampling_surfaces, s.wind_distance,       s.planar_reflection_scale, s.planar_reflection_far,
             s.planar_reflection_distance, s.planar_water_distance, s.planar_water_foliage,
             s.far_field_distance,     s.wind_shadow_pages_per_frame, s.planar_water, s.skin_relief,
-            s.multisampling, s.glossy_reflections, s.screen_space_reflections, s.smooth_reflections, s.gi_smooth_cones,
+            s.multisampling, s.glossy_reflections, s.glass_reflections, s.screen_space_reflections, s.smooth_reflections, s.gi_smooth_cones,
             s.contact_shadows, s.shadow_softness);
 }
 // Where more is cheaper (bigger error allowed, smaller shadow tiles sooner).
@@ -261,6 +261,7 @@ GIANT_TEST("graphics: High is the world as authored; Medium and Low only lower c
     // Edges are still smoothed, and still nothing drawn smaller than the screen.
     GIANT_CHECK(medium.antialiasing && low.antialiasing && low.supersampling == world.supersampling);
     GIANT_CHECK(!medium.glossy_reflections && medium.smooth_reflections && medium.contact_shadows);
+    GIANT_CHECK(medium.glass_reflections && !low.glass_reflections);
     GIANT_CHECK(!low.glossy_reflections && !low.contact_shadows && std::abs(low.foliage_distance - 0.4f) < 1e-5f);
     const std::vector<double> lm = cheaper_when_more(low), mm = cheaper_when_more(medium);
     for (usize i = 0; i < lm.size(); ++i) GIANT_CHECK(lm[i] >= mm[i]);

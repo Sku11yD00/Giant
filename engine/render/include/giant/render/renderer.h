@@ -1421,6 +1421,11 @@ struct RenderSettings {
     // reflections reach rougher surfaces (whole to roughness 0.3, none from 0.4).
     // Off: every screen reflection mirror sharp.
     bool glossy_reflections = true;
+    // Glass mirrors what the screen shows sharp (with screen_space_reflections): a ray from each
+    // pixel of smooth glass (roughness under 0.2, its wear's haze counted) against this frame's
+    // depth, and where it lands the light there takes the place of the voxel cone's soft copy.
+    // What the screen does not show keeps the cone's. Off: the cone's alone.
+    bool glass_reflections = true;
     // Ambient occlusion (lit views): creases, corners and contact darken
     // the ambient light and reflections, from this frame's depth (GTAO at
     // half resolution, a spatial denoise, no history), out to

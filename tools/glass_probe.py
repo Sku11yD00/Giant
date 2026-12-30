@@ -24,6 +24,8 @@ Scenes, on flat ground under a clear sky:
           frame (worst frames told)
   coated  five panes coated 0 to 1 (their metallic) before a red bar, a green wall behind the viewer:
           face on, at a glance and from behind (how much each mirrors and lets through), and the cost
+  sharp   a shop window with coloured things on the street before it, seen along the pane, with
+          glass's sharp reflections (glass_reflections) on and off, and their cost there and on the tower
   shards  (only when named) broken glass on the ground: a window pane, the bathroom mirror and a glass
           slab on a table made breakable and struck; pictures of the shards lying there (do they
           reflect the sky, the room?) close, at 3 m and from above, and the frame's cost with them
@@ -593,6 +595,44 @@ def main():
                 shot("coated_glance", (-6.5, GROUND + 1.5, 1.2), (2.0, GROUND + 1.2, 0.0))
                 shot("coated_behind", (0.0, GROUND + 1.4, -2.0), (0.0, GROUND + 1.2, 0.0))
                 timed(editor, tool, "five coated panes", rounds)
+            if not only or "sharp" in only:
+                # A shop front: a dark room behind a wide window, coloured things on the street before it,
+                # seen along the pane so the things and their copies in the glass are both on screen. The
+                # same view with glass's sharp reflections off (the voxel cone's soft copy), and the cost
+                # there and on the tower's face.
+                fresh(tool, 15.0)
+                things = [cube("street", (0, GROUND + 0.05, 2.0), (24.0, 0.1, 16.0), [0.3, 0.3, 0.32], 0.7, "stone"),
+                          cube("shop back", (0, GROUND + 1.6, -4.0), (8.4, 3.2, 0.2), [0.08, 0.08, 0.09], 0.8, "plaster"),
+                          cube("shop left", (-4.2, GROUND + 1.6, -2.0), (0.2, 3.2, 4.2), [0.08, 0.08, 0.09], 0.8, "plaster"),
+                          cube("shop right", (4.2, GROUND + 1.6, -2.0), (0.2, 3.2, 4.2), [0.08, 0.08, 0.09], 0.8, "plaster"),
+                          cube("shop roof", (0, GROUND + 3.3, -2.0), (8.6, 0.2, 4.4), [0.2, 0.2, 0.2], 0.8, "plaster"),
+                          cube("sill", (0, GROUND + 0.3, 0.0), (8.4, 0.5, 0.2), [0.5, 0.48, 0.44], 0.8, "stone"),
+                          cube("red post", (-2.0, GROUND + 1.1, 1.6), (0.25, 2.0, 0.25), [0.8, 0.06, 0.04], 0.5),
+                          cube("yellow box", (0.2, GROUND + 0.6, 2.2), (1.0, 1.0, 1.0), [0.9, 0.75, 0.05], 0.6),
+                          cube("blue van", (2.6, GROUND + 0.9, 3.0), (2.2, 1.6, 1.2), [0.05, 0.2, 0.8], 0.4),
+                          cube("white sign", (1.4, GROUND + 2.2, 1.4), (0.8, 0.5, 0.05), [0.95, 0.95, 0.95], 0.6),
+                          pane("shop window", (0, GROUND + 1.8, 0.0), (8.2, 2.6, 0.01))]
+                tool("create_entities", {"entities": things})
+                tool("set_render_settings", {"auto_exposure": True})
+                editor.hover(300)
+                for on in (True, False):
+                    tool("set_render_settings", {"glass_reflections": on})
+                    tag = "on" if on else "off"
+                    shot(f"sharp_along_{tag}", (-5.5, GROUND + 1.6, 3.2), (1.5, GROUND + 1.4, 0.0))
+                    shot(f"sharp_slant_{tag}", (-1.5, GROUND + 1.6, 6.5), (1.0, GROUND + 1.5, 0.0))
+                tool("set_render_settings", {"glass_reflections": True})
+                tool("set_camera", {"position": [-5.5, GROUND + 1.6, 3.2], "look_at": [1.5, GROUND + 1.4, 0.0]})
+                editor.hover(60)
+                timed(editor, tool, "shop window, sharp reflections", rounds, "glass_reflections")
+                fresh(tool, 15.0)
+                tower_scene(tool)
+                editor.hover(300)
+                tool("set_camera", {"position": [0.0, GROUND + 9.0, 7.0], "look_at": [0.0, GROUND + 9.0, 0.0]})
+                editor.hover(60)
+                timed(editor, tool, "tower face, sharp reflections", rounds, "glass_reflections")
+                tool("set_camera", {"position": [-25.0, GROUND + 2.0, 20.0], "look_at": [5.0, GROUND + 30.0, 0.0]})
+                editor.hover(60)
+                timed(editor, tool, "tower up from the street, sharp reflections", rounds, "glass_reflections")
             if "parts" in only:
                 fresh(tool, 15.0)
                 tower_scene(tool)

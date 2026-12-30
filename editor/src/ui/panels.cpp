@@ -4002,6 +4002,15 @@ void EditorPanels::draw_engine(const FrameInfo& frame) {
                               "from the screen are blurred as their roughness asks.\n"
                               "Off: every screen reflection is mirror sharp.");
         }
+        bool glass_sharp = r.glass_reflections;
+        if (ImGui::Checkbox("Sharp reflections on glass", &glass_sharp)) {
+            run("set_render_settings", {{"glass_reflections", glass_sharp}});
+        }
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+            ImGui::SetTooltip("Clean glass mirrors what is on screen sharp: the street in\n"
+                              "a shop window, a room in a glass door.\n"
+                              "Off: a soft copy only. Low graphics turn it off.");
+        }
         ImGui::EndDisabled();
         ImGui::EndDisabled();
         bool mirrors = r.planar_reflections;

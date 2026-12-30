@@ -315,6 +315,7 @@ constexpr Tip k_tips[] = {
     {"Reflections", "Shiny surfaces show what is round them."},
     {"Screen-space reflections", "Sharp reflections of what is in the picture already."},
     {"Blurry reflections on rougher surfaces", "Satin and worn surfaces reflect softly in place of not at all."},
+    {"Sharp reflections on glass", "Clean glass mirrors what is on screen sharp, in place of a soft copy. Low graphics turn it off."},
     {"Ambient occlusion", "Corners and creases are a little darker, as in life."},
     {"Contact shadows", "Fine shadows where small things touch the ground."},
     {"Shadow softness", "How soft the sun's shadows get away from what casts them. 1 is the real sun."},
