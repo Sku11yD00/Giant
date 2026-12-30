@@ -22,6 +22,8 @@ Scenes, on flat ground under a clear sky:
           from a pane and inside a glass box; a city of 6,000 panes; 2,000 cups each worn differently
           (as many materials); a cup's wear changed every frame and glass switched on and off every
           frame (worst frames told)
+  coated  five panes coated 0 to 1 (their metallic) before a red bar, a green wall behind the viewer:
+          face on, at a glance and from behind (how much each mirrors and lets through), and the cost
   shards  (only when named) broken glass on the ground: a window pane, the bathroom mirror and a glass
           slab on a table made breakable and struck; pictures of the shards lying there (do they
           reflect the sky, the room?) close, at 3 m and from above, and the frame's cost with them
@@ -574,6 +576,23 @@ def main():
                 tool("set_camera", {"position": [-25.0, GROUND + 2.0, 20.0], "look_at": [5.0, GROUND + 30.0, 0.0]})
                 editor.hover(60)
                 timed(editor, tool, "tower up from the street", rounds)
+            if not only or "coated" in only:
+                # Five panes in a row before a red column and a back wall, coated 0 to 1 (their metallic),
+                # a green column on the viewer's side for them to mirror: looked at face on and at a glance.
+                fresh(tool, 14.0)
+                things = [cube("floor", (0, GROUND + 0.05, 0), (16.0, 0.1, 12.0), [0.35, 0.33, 0.3], 0.6, "stone"),
+                          cube("back", (0, GROUND + 1.5, -3.0), (12.0, 3.0, 0.2), [0.75, 0.72, 0.66], 0.8, "plaster"),
+                          cube("red", (0.0, GROUND + 0.9, -1.5), (9.0, 0.5, 0.3), [0.7, 0.08, 0.05], 0.5),
+                          cube("green", (0.0, GROUND + 0.9, 3.0), (9.0, 1.8, 0.3), [0.08, 0.6, 0.1], 0.5)]
+                for k, coat in enumerate((0.0, 0.15, 0.3, 0.6, 1.0)):
+                    things.append({**pane(f"coated {coat}", (-4.0 + 2.0 * k, GROUND + 1.2, 0.0), (1.6, 2.0, 0.008)), "metallic": coat})
+                tool("create_entities", {"entities": things})
+                tool("set_render_settings", {"auto_exposure": True})
+                editor.hover(300)
+                shot("coated_front", (0.0, GROUND + 1.4, 2.2), (0.0, GROUND + 1.2, 0.0))
+                shot("coated_glance", (-6.5, GROUND + 1.5, 1.2), (2.0, GROUND + 1.2, 0.0))
+                shot("coated_behind", (0.0, GROUND + 1.4, -2.0), (0.0, GROUND + 1.2, 0.0))
+                timed(editor, tool, "five coated panes", rounds)
             if "parts" in only:
                 fresh(tool, 15.0)
                 tower_scene(tool)

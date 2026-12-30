@@ -2645,7 +2645,7 @@ void EditorPanels::draw_properties() {
         cards.end();
     }
     if (cards.begin("Look", icons::palette, {"Base colour", "Colour", "Roughness", "Metallic", "Emissive", "Glow", "Glow map", "Glass",
-                                              "Glass bends", "Two-sided", "Cut-out", "Light through", "Light through colour",
+                                              "Glass bends", "Glass tint", "Coating", "Two-sided", "Cut-out", "Light through", "Light through colour",
                                               "Light through map", "Visible", "Mirror", "Mirror faces", "Mirror size", "Mirror offset"})) {
         const world::Material plain{};
         float color[3] = {e->material.base_color.x, e->material.base_color.y, e->material.base_color.z};
@@ -2706,6 +2706,14 @@ void EditorPanels::draw_properties() {
             if (ImGui::SliderFloat("Glass bends", &refraction, 0.0f, 1.0f)) {
                 set("refraction", std::clamp(refraction, 0.0f, 1.0f));
             }
+            // (Glass's colour is its tint and its metallic its coating: the same values under the names they have on glass.)
+            float tint[3] = {e->material.base_color.x, e->material.base_color.y, e->material.base_color.z};
+            if (ImGui::ColorEdit3("Glass tint", tint, ImGuiColorEditFlags_Float)) {
+                for (float& v : tint) v = std::clamp(v, 0.0f, 1.0f);
+                set("base_color", triple_json(tint));
+            }
+            float coating = e->material.metallic;
+            if (ImGui::SliderFloat("Coating", &coating, 0.0f, 1.0f)) set("metallic", std::clamp(coating, 0.0f, 1.0f));
         }
         bool two_sided = e->material.two_sided;
         if (Cards::reset_dot(two_sided, "Two-sided")) set("two_sided", false);

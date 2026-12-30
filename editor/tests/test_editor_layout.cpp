@@ -256,6 +256,13 @@ GIANT_TEST("editor layout: everything the Add menu places is an entity the scene
         GIANT_CHECK(r.ok);
     }
     GIANT_CHECK(f.state.scene.entities().size() == default_placeables().size());
+    // A pane of glass is among them, under Surface beside the mirror: clear, uncoated glass.
+    bool pane = false;
+    for (const Placeable& p : default_placeables()) {
+        if (p.name != "Glass pane") continue;
+        pane = p.group == "Surface" && p.args.value("glass", false) && !p.args.contains("metallic");
+    }
+    GIANT_CHECK(pane);
 }
 
 GIANT_TEST("editor layout: list_details_cards lists the built-in cards and those added, or those a thing shows") {
