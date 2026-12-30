@@ -3803,6 +3803,18 @@ moved, turned off or given other numbers, and the ground follows.
   gives how much of the ground is such soil (with its roughness, `terrain_rough_soil`)
   and `weather_surface` makes it darker and slicker by the wetness there. All of it follows the weather's own wetness, snow and ice,
   a weather zone's too; `road.puddles` and `road.snow_tracks` override it.
+  A road's roughness image is brought to a dry road's on the way (`road_dry_rough` in
+  resolve.slang, `RecipeStep::road_dry_roughness`, `gpu::MaterialRoad::dry`): some texture
+  sets ship the roughness of a wet or polished surface (a mean of 0.3 on tarmac), and a dry
+  road drawn with it shines like one after rain. The image's plain mean is measured when it
+  is cooked (`texture::mean_roughness`, on its finest level: the coarser ones are rougher by
+  the normal map's bumps and say nothing of the mean; `TextureLibrary::Entry::roughness_mean`),
+  the editor turns it into one shift for the road's material (`world::road_dry_shift`,
+  `render::Material::road_dry_shift`) and every pixel is shifted by it, so the image's
+  detail stays; automatic only for an image whose mean is under a half (to 0.8), 0 leaves any
+  image as it is, a number names the mean. It is done before `weather_surface`, so rain,
+  puddles and ice shine as on any road, and a slab a stomp throws off the road takes it too.
+  The pictures road wear lays (`wear_pictures`) keep their own roughness.
   A road's side frays into the ground (`road.soft_edge`, 0 to 1): the
   mesh's edge vertices, and its wall's, carry a mark in their u, a whole
   4096 texture repeats out for each of up to 7 levels (`k_road_soft_shift`;
