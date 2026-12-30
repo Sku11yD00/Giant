@@ -3211,10 +3211,15 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     // (Glass, g_glass_pass: no colour to light but its wear's faint film, and its reflections the
     // voxel cone's at full weight, which knows the sky hidden as well as the bounce light would:
     // none looked up. Frosted or worn glass past the cone's fade still needs the place's light, to dim
-    // the sky on its film: one wide cone out of the pane (k_glass_film_cone) and not the whole gather,
-    // which on a frosted pane filling a 4K screen was 6 ms of the glass pass's 12.7.)
+    // the sky on its film: the frame's bounce light behind it, or without that one wide cone out of the
+    // pane (k_glass_film_cone), and not the whole gather: on a frosted pane filling a 4K screen that was
+    // 2.7 ms of the glass pass's 12.7, and the cone 4 more.)
     const bool cone_all = (extras.reflect_on & 1u) != 0u && dry_rough <= k_voxel_reflection_rough - k_reflection_fade;
-    if (extras.gi_on != 0 && g_glass_pass && !cone_all) {
+    if (extras.gi_on != 0 && g_glass_pass && !cone_all && own && extras.bounce_on != 0u) {
+        // (What stands behind the pane in this pixel has its bounce light in the frame already: the
+        // light of the place, for a film that scatters it, at a texel's cost; nothing there, the sky's.)
+        bounce = read_texture(extras.bounce).Load(int3(int2(pixel), 0));
+    } else if (extras.gi_on != 0 && g_glass_pass && !cone_all) {
         VoxelWorld all_voxels = w;
         all_voxels.stand_ins = 0u;
         g_smooth_reflections = false;
