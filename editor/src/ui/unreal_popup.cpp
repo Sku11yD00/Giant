@@ -202,7 +202,8 @@ void UnrealPopup::draw_progress() {
     const int seconds = static_cast<int>(m_state.unreal->seconds());
     const u32 files = m_state.unreal->files_written();
     ImGui::Text("Bringing the assets over: %d:%02d, %u file%s so far", seconds / 60, seconds % 60, files, files == 1 ? "" : "s");
-    ImGui::TextWrapped("%s", files == 0 ? "Unreal is starting. The first time it opens a project this can take several minutes."
+    ImGui::TextWrapped("%s", files == 0 ? "Unreal is starting. The first time it opens a project this can take several minutes. "
+                                          "You can close this and go on working."
                                         : "You can close this and go on working.");
 }
 
