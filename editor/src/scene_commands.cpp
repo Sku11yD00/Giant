@@ -726,7 +726,8 @@ Json entity_properties_listed() {
         {"glass", {{"type", "boolean"},
                    {"description", "Glass (windows, bottles, visors, ice): seen through, tinted by its colour (white: "
                                    "clear), blurred by its roughness (frosted), with highlights and reflections of "
-                                   "its own; the nearest glass in a pixel only, and it casts no shadow. Default false."}}},
+                                   "its own; its `metallic` is a reflective coating (0 bare, 0.3 a tower's glazing, 1 nearly a "
+                                   "mirror); the nearest glass in a pixel only, and it casts no shadow. Default false."}}},
         {"refraction", number(0, 1, "Glass: how far it bends what is behind it (a pane 0.05, a bottle 0.5). Default 0.05.")},
         {"alpha_cutoff", number(0, 1, "Cut-outs (leaves on cards, grass, fences): where the base colour map's alpha "
                                       "is under this, nothing is there, in the image and in shadows (0.5 usual). "

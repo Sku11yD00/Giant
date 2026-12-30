@@ -41,15 +41,23 @@ private:
     double m_since = 0.0;
     bool m_seen = false;
 };
-// A place with more tabs than fit scrolls them (ImGui's own way), which can leave half a name at its
-// left edge ("ain" of Terrain). Once a frame, after the panels: each such strip is moved on to where a
-// tab begins, if the picked tab stays in sight, and an edge that tabs lie beyond fades out, so that what
-// is cut there reads as "more this way" and not as a fault. The count of strips that scroll.
+// A place with more tabs than fit scrolls them (ImGui's own way), which leaves half a name at an edge
+// ("ain" of Terrain). Once a frame, after the panels: each such strip is moved on to where a tab begins,
+// if the picked tab stays in sight; and a tab an edge still cuts (with the last tab picked the strip is
+// at its end, and its left edge falls where it falls) is covered whole in the strip's colour, with a small
+// arrow for "more this way". So no name is ever seen in part. The count of strips that scroll.
 int tidy_tab_strips(unsigned int dockspace_id);
 // Where a strip scrolled to `scroll` should rest: at the first of `starts` (each tab's left edge, rising)
 // at or past it, unless that is past `most` (the last tab at the right edge) or would put the picked tab,
 // which begins at `picked`, out of sight to the left. Else `scroll` itself.
 float tab_strip_rest(float scroll, const float* starts, int count, float most, float picked);
+// How much of a strip `width` wide, scrolled to `from`, to cover at each end so that no tab is seen in
+// part: from its left edge to where the tab cut there ends, and from where the one cut at the right
+// begins. The tab at `picked` (-1: none) is left alone when it is wider than the strip.
+struct TabStripCovers {
+    float left = 0.0f, right = 0.0f;
+};
+TabStripCovers tab_strip_covers(float from, float width, const float* starts, const float* widths, int count, int picked);
 
 // The size a dock space from the layout's file had when it was kept (0, 0 if there is none).
 void kept_dockspace_size(float& width, float& height);

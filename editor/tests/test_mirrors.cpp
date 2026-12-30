@@ -358,3 +358,22 @@ GIANT_TEST("glass: a broken piece's cut faces are a pale green, ground edge; its
     pane.glass = false;
     GIANT_CHECK(!glass_cut_edge(pane, "Inside M_RedBrick_01", edge));
 }
+
+GIANT_TEST("glass: its metallic reaches the renderer as its coating, and a coated pane is a material of its own") {
+    Fixture f;
+    const Json pane{{"shape", "cube"}, {"scale", {1.2, 1.2, 0.008}}, {"glass", true}, {"roughness", 0.03}};
+    Json coated = pane;
+    coated["position"] = {3.0, 0.0, 0.0};
+    coated["metallic"] = 0.3;
+    f.create(pane);
+    f.create(coated);
+    f.frame_step();
+    u32 bare = 0, with = 0;
+    for (usize m = 0; m < f.frame.materials.size(); ++m) {
+        const render::Material& r = f.frame.materials[m];
+        if (!r.glass || f.frame.users[m] == 0) continue;
+        bare += r.metallic == 0.0f ? 1u : 0u;
+        with += r.metallic == 0.3f ? 1u : 0u;
+    }
+    GIANT_CHECK(bare == 1 && with == 1);
+}
