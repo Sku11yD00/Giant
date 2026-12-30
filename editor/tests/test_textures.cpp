@@ -927,6 +927,46 @@ GIANT_TEST("textures: hair cards' Character Creator maps are asked for (the flow
         GIANT_CHECK(l.dyes[1].strength == 0.5f || l.dyes[1].strength == 0.25f);
     }
     GIANT_CHECK(mapped == 2);
+    {
+        // Where it shines: a map of its own, one more texture and a look of its own by it.
+        const std::string shine = write_png(dir / "shine.png", 16, 16, 40, 40, 40);
+        world::Entity masked = hair;
+        masked.material.hair_cards->shine_mask = shine;
+        masked.transform.position = {6.0, 0.0, 0.0};
+        scene.add(masked);
+        world::Entity only = plain; // (and with no other map)
+        only.material.hair_cards->shine_mask = shine;
+        only.transform.position = {8.0, 0.0, 0.0};
+        scene.add(only);
+        scene_frame(scene, *renderer, meshes, frame);
+        textures.finish();
+        scene_frame(scene, *renderer, meshes, frame);
+        GIANT_CHECK(frame.hair_card_looks.size() == 5 && textures.entries().size() == 4);
+        usize shining = 0;
+        render::TextureId mask = render::k_no_texture;
+        for (const render::HairCardLook& l : frame.hair_card_looks) {
+            if (l.shine_mask == render::k_no_texture) continue;
+            ++shining;
+            GIANT_CHECK(renderer->texture(l.shine_mask) != nullptr && (mask == render::k_no_texture || mask == l.shine_mask));
+            mask = l.shine_mask;
+        }
+        GIANT_CHECK(shining == 2);
+        const std::array<TextureLibrary::Ref, 4> refs = textures.request(*masked.material.hair_cards, masked.material.maps);
+        GIANT_CHECK(refs[3] != TextureLibrary::k_no_ref && textures.entry(refs[3])->key.path == shine &&
+                    textures.entry(refs[3])->key.slot == TextureLibrary::Slot::occlusion &&
+                    textures.request(look, hair.material.maps)[3] == TextureLibrary::k_no_ref);
+        // Set, read back, refused for a file that is not there, saved.
+        std::optional<world::HairCardLook> set;
+        GIANT_CHECK(apply_hair_cards(Json{{"shine_mask", shine}}, set).empty() && set && set->shine_mask == shine &&
+                    hair_cards_json(*set)["shine_mask"] == shine);
+        GIANT_CHECK(!apply_hair_cards(Json{{"shine_mask", (dir / "none.png").generic_string()}}, set).empty());
+        GIANT_CHECK(apply_hair_cards(Json{{"shine_mask", ""}}, set).empty() && set->shine_mask.empty());
+        world::Scene saved;
+        const world::EntityId kept = saved.add(masked);
+        world::Scene loaded;
+        GIANT_CHECK(!world::load_scene(world::save_scene(saved), loaded) && loaded.find(kept) != nullptr &&
+                    loaded.find(kept)->material.hair_cards == masked.material.hair_cards);
+    }
     // A colour map that is its own opacity image: its alpha says where the strands are; with no
     // opacity image, the colour map's alpha too; with neither, nothing (all of it).
     world::MaterialMaps maps;
@@ -1131,6 +1171,67 @@ GIANT_TEST("textures: skin looks go to the renderer, one per skin material; thei
             GIANT_CHECK(renderer->texture(l.transmission_map) != nullptr);
         }
         GIANT_CHECK(mapped == 1);
+    }
+    {
+        // Its masks (where pores show, where light spreads) are one texture of two channels, a
+        // look of its own by it; either alone is that texture with the other white; a face with
+        // a transmission map and masks keeps both apart from one with either.
+        const std::string albedo_for_masks = write_png(dir / "spread.png", 16, 16, 128, 128, 128);
+        world::Entity mk_masked = face;
+        mk_masked.material.skin->detail_mask = pores;
+        mk_masked.material.skin->spread_mask = albedo_for_masks;
+        world::Entity mk_pores_only = face;
+        mk_pores_only.material.skin->detail_mask = pores;
+        world::Entity mk_spread_only = face;
+        mk_spread_only.material.skin->spread_mask = albedo_for_masks;
+        world::Entity mk_both = mk_masked;
+        mk_both.material.skin->transmission_map = pores;
+        const TextureLibrary::Ref mk_two = textures.request_masks(*mk_masked.material.skin);
+        const TextureLibrary::Ref mk_first = textures.request_masks(*mk_pores_only.material.skin);
+        const TextureLibrary::Ref mk_second = textures.request_masks(*mk_spread_only.material.skin);
+        GIANT_CHECK(mk_two != TextureLibrary::k_no_ref && mk_first != mk_two && mk_second != mk_two && mk_first != mk_second &&
+                    textures.request_masks(*face.material.skin) == TextureLibrary::k_no_ref &&
+                    textures.request_masks(*mk_both.material.skin) == mk_two);
+        world::Scene mk_faces;
+        for (const world::Entity* e : {&face, &mk_masked, &mk_pores_only, &mk_spread_only, &mk_both}) mk_faces.add(*e);
+        SceneFrame masks_frame;
+        masks_frame.textures = &textures;
+        scene_frame(mk_faces, *renderer, meshes, masks_frame);
+        textures.finish();
+        scene_frame(mk_faces, *renderer, meshes, masks_frame);
+        GIANT_CHECK(masks_frame.skin_looks.size() == 5);
+        usize mk_with_masks = 0, mk_with_both = 0;
+        for (const render::SkinLook& l : masks_frame.skin_looks) {
+            if (l.masks == render::k_no_texture) continue;
+            ++mk_with_masks;
+            GIANT_CHECK(renderer->texture(l.masks) != nullptr);
+            if (l.transmission_map != render::k_no_texture) ++mk_with_both;
+        }
+        GIANT_CHECK(mk_with_masks == 4 && mk_with_both == 1);
+        for (const TextureLibrary::Ref ref : {mk_two, mk_first, mk_second}) {
+            const TextureLibrary::Entry* e = textures.entry(ref);
+            GIANT_CHECK(e != nullptr && e->status == TextureLibrary::Status::ready && e->warning.empty() &&
+                        e->key.slot == TextureLibrary::Slot::roughness_metal);
+        }
+        // A spread mask that cannot be read is white (the strength as it is), and said: never black.
+        world::SkinLook mk_lost = *mk_masked.material.skin;
+        mk_lost.spread_mask = (dir / "no_such_mask.png").generic_string();
+        const TextureLibrary::Ref mk_lacking = textures.request_masks(mk_lost);
+        textures.finish();
+        GIANT_CHECK(textures.entry(mk_lacking)->status == TextureLibrary::Status::ready &&
+                    textures.entry(mk_lacking)->warning.find("no_such_mask.png") != std::string::npos);
+        // Set, read back, mk_saved.
+        std::optional<world::SkinLook> mk_set;
+        GIANT_CHECK(apply_skin(Json{{"detail_mask", pores}, {"spread_mask", albedo_for_masks}}, mk_set).empty() && mk_set &&
+                    mk_set->detail_mask == mk_masked.material.skin->detail_mask && mk_set->spread_mask == mk_masked.material.skin->spread_mask);
+        GIANT_CHECK(skin_json(*mk_set)["detail_mask"] == mk_set->detail_mask && skin_json(*mk_set)["spread_mask"] == mk_set->spread_mask);
+        GIANT_CHECK(apply_skin(Json{{"detail_mask", ""}}, mk_set).empty() && mk_set->detail_mask.empty() && !mk_set->spread_mask.empty());
+        GIANT_CHECK(!apply_skin(Json{{"spread_mask", (dir / "no_such_mask.png").generic_string()}}, mk_set).empty());
+        world::Scene mk_saved;
+        const world::EntityId mk_id = mk_saved.add(mk_masked);
+        world::Scene mk_loaded;
+        GIANT_CHECK(!world::load_scene(world::save_scene(mk_saved), mk_loaded) && mk_loaded.find(mk_id) != nullptr &&
+                    mk_loaded.find(mk_id)->material.skin == mk_masked.material.skin);
     }
     // Unused, its material is not skin for the renderer (skin's pass would
     // run for it); used again, it is.
@@ -2701,6 +2802,30 @@ GIANT_TEST("textures: a colour's shade is worked into its texture: kinds apart, 
             want[i] = static_cast<int>(std::lround((b + (blended - b) * 0.5) * 255.0));
         }
         GIANT_CHECK(is(out, 0, want) && std::abs(int{out.rgba[2]} - int{paint[2]}) <= 1 && out.rgba[0] < paint[0] && out.rgba[1] > paint[1]);
+        // The layer multiplying instead: the colour times it, white leaving it, by the strength.
+        layered.overlay_multiplies = true;
+        out = plain;
+        TextureLibrary::pack_shade(out, layered, nullptr, nullptr, nullptr, &layer);
+        for (usize i = 0; i < 3; ++i) {
+            const double b = paint[i] / 255.0, o = layer.rgba[i] / 255.0;
+            want[i] = static_cast<int>(std::lround((b + (b * o - b) * 0.5) * 255.0));
+        }
+        GIANT_CHECK(is(out, 0, want) && out.rgba[0] < paint[0] && out.rgba[1] <= paint[1]);
+        const texture::Image white = flat(1, 1, {255, 255, 255, 255});
+        out = plain;
+        TextureLibrary::pack_shade(out, layered, nullptr, nullptr, nullptr, &white);
+        GIANT_CHECK(out.rgba == plain.rgba);
+        {
+            world::ColourShade other = layered;
+            other.overlay = layered.overlay = "x";
+            other.overlay_multiplies = false;
+            GIANT_CHECK(!(other.drawn() == layered.drawn()) && TextureLibrary::colour_key("c.png", other) != TextureLibrary::colour_key("c.png", layered));
+            other.overlay_strength = layered.overlay_strength = 0.0f; // (of no strength: how it would blend says nothing)
+            GIANT_CHECK(other.drawn() == layered.drawn());
+            layered.overlay.clear();
+            layered.overlay_strength = 0.5f;
+        }
+        layered.overlay_multiplies = false;
         layered.overlay_strength = 0.0f; // (none of it: as painted, and nothing to cook)
         GIANT_CHECK(layered.empty() && !layered.kept());
         layered.overlay = "x";

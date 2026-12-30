@@ -505,7 +505,7 @@ void TextureLibrary::pack_shade(texture::Image& image, const world::ColourShade&
             if (over.image != nullptr) {
                 for (u32 c = 0; c < 3; ++c) {
                     const float b = static_cast<float>(texel[c]) / 255.0f, o = over.at(x, c);
-                    const float blended = b <= 0.5f ? 2.0f * b * o : 1.0f - 2.0f * (1.0f - b) * (1.0f - o);
+                    const float blended = shade.overlay_multiplies ? b * o : b <= 0.5f ? 2.0f * b * o : 1.0f - 2.0f * (1.0f - b) * (1.0f - o);
                     texel[c] = static_cast<u8>(std::clamp((b + (blended - b) * laid) * 255.0f + 0.5f, 0.0f, 255.0f));
                 }
             }
@@ -679,7 +679,7 @@ usize TextureLibrary::KeyHash::operator()(const Key& k) const {
     if (!k.shade.empty()) {
         const world::ColourShade& s = k.shade;
         h = hash_text(hash_text(hash_text(hash_text(h ^ 0x73686164u, s.gradient), s.kinds), s.hollows), s.overlay);
-        h = (h ^ s.gradient_channel) * k_fnv_prime;
+        h = (h ^ (s.gradient_channel | (s.overlay_multiplies ? 0x100u : 0u))) * k_fnv_prime;
         for (const float v : {s.front, s.back, s.brightness[0], s.brightness[1], s.saturation[0], s.saturation[1], s.hollow_power[0],
                               s.hollow_power[1], s.hollow_power[2], s.overlay_strength}) {
             const float value = v + 0.0f; // (-0 is 0: equal keys, one hash)
@@ -863,6 +863,21 @@ TextureLibrary::Ref TextureLibrary::request_displacement(const world::SkinLook& 
     return request(key);
 }
 
+TextureLibrary::Ref TextureLibrary::request_masks(const world::SkinLook& skin) {
+    if (skin.detail_mask.empty() && skin.spread_mask.empty()) return k_no_ref;
+    Key key;
+    key.slot = Slot::roughness_metal; // (two linear channels: the first image's red in the texture's red, the second's in its green)
+    if (skin.detail_mask.empty()) {
+        key.path = skin.spread_mask;
+        key.grey = 2; // (alone, in the second channel: the first white)
+    } else {
+        key.path = skin.detail_mask;
+        key.second = skin.spread_mask;
+        key.grey = 4;
+    }
+    return request(key);
+}
+
 TextureLibrary::Ref TextureLibrary::request_transmission(const world::SkinLook& skin) {
     Key key;
     key.path = skin.transmission_map;
@@ -870,7 +885,7 @@ TextureLibrary::Ref TextureLibrary::request_transmission(const world::SkinLook& 
     return request(key);
 }
 
-std::array<TextureLibrary::Ref, 3> TextureLibrary::request(const world::HairCardLook& hair, const world::MaterialMaps& maps) {
+std::array<TextureLibrary::Ref, 4> TextureLibrary::request(const world::HairCardLook& hair, const world::MaterialMaps& maps) {
     // (A direction, not a colour: never sRGB, and never made unit, so its coarser levels
     // shorten where strands cross; averaged only where there are strands, as what lies between
     // them in such a map is no direction.)
@@ -883,7 +898,8 @@ std::array<TextureLibrary::Ref, 3> TextureLibrary::request(const world::HairCard
     }
     const Key root(hair.root_map, Slot::occlusion);
     const Key id(hair.id_map, Slot::occlusion);
-    return {request(flow), request(root), request(id)};
+    const Key shine(hair.shine_mask, Slot::occlusion);
+    return {request(flow), request(root), request(id), request(shine)};
 }
 
 TextureLibrary::Key TextureLibrary::colour_key(const std::string& path, const world::ColourShade& shade) {
@@ -1138,10 +1154,14 @@ void TextureLibrary::cook_into(const Key& key, u32 max_side, u32 preview_side, D
                     if (!key.second.empty()) {
                         std::string why;
                         has_metal = load_image(key.second, metal, why);
-                        if (!has_metal) done->warning = "metalness map " + key.second + " left out (no metal drawn): " + why;
+                        if (!has_metal) {
+                            done->warning = key.grey == 4 ? "skin's light-spread mask " + key.second + " could not be read, so it is left out: " + why
+                                                          : "metalness map " + key.second + " left out (no metal drawn): " + why;
+                        }
                     }
+                    // (A skin's masks: one that is missing is white, never the black of no metal.)
                     pack_grey(image, key.grey == 2, key.second.empty() ? nullptr : (has_metal ? &metal : nullptr),
-                              !key.second.empty());
+                              !key.second.empty() && key.grey != 4);
                 }
                 if (key.slot == Slot::roughness_metal && !key.occlusion.empty()) {
                     texture::Image occlusion;

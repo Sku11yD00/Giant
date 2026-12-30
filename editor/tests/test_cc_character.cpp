@@ -269,6 +269,35 @@ GIANT_TEST("character creator: skin, eyes, teeth, tongue and hair take the engin
         GIANT_CHECK(std::abs(cornea.eye->cornea_roughness - 0.05f) < 1e-6f);
     }
     GIANT_CHECK(cornea.maps.base_color == folder.at("eye.png"));
+    {
+        // An eye's own images: its second colour layer is worked into its colour by half its
+        // strength (none at 0); bumps on its white and an inner iris colour are said only where
+        // its numbers would show them.
+        CcMaterial eye = of("Std_Cornea_L");
+        folder.put("eye_BCBMap.png");
+        eye.eye_blend = "textures/eye_BCBMap.png";
+        eye.sclera_normal = "textures/eye_ScleraN.png";
+        eye.inner_iris_mask = "textures/eye_IrisMask.png";
+        eye.numbers["Sclera Flatten Normal"] = 1.0;
+        eye.numbers["Iris Inner Scale"] = 0.0;
+        std::vector<std::string> said;
+        world::Material quiet;
+        apply_cc_material(eye, "Std_Cornea_L", folder.name, false, false, quiet, said);
+        GIANT_CHECK(said.empty() && quiet.maps.shade.empty() && !quiet.maps.shade.kept());
+        eye.numbers["BlendMap2 Strength"] = 0.6;
+        eye.numbers["Sclera Flatten Normal"] = 0.25;
+        eye.numbers["Iris Inner Scale"] = 0.5;
+        world::Material layered;
+        apply_cc_material(eye, "Std_Cornea_L", folder.name, false, false, layered, said);
+        GIANT_CHECK(layered.maps.shade.overlay == folder.at("eye_BCBMap.png") && std::abs(layered.maps.shade.overlay_strength - 0.3f) < 1e-6f &&
+                    !layered.maps.shade.overlay_multiplies);
+        GIANT_CHECK(said.size() == 2 && said[0].find("Sclera Flatten Normal") != std::string::npos &&
+                    said[1].find("Iris Inner Scale") != std::string::npos);
+        CcCharacter one;
+        one.materials["Std_Cornea_L"] = eye;
+        const std::vector<std::string> named = cc_image_names(one);
+        GIANT_CHECK(std::find(named.begin(), named.end(), "textures/eye_BCBMap.png") != named.end());
+    }
     world::Material eyeball;
     GIANT_CHECK(apply_cc_material(of("Std_Eye_L"), "Std_Eye_L", folder.name, true, false, eyeball, warnings).hidden);
     // With no cornea drawn the eyeball is the eye; a cornea with no colour map is not drawn.
@@ -379,6 +408,25 @@ GIANT_TEST("character creator: skin, eyes, teeth, tongue and hair take the engin
         apply_cc_material(head, "Std_Skin_Head", folder.name, false, false, layered, said);
         GIANT_CHECK(layered.maps.shade.overlay.ends_with("textures/head_BCB.png") && layered.maps.shade.overlay_strength == 0.0f &&
                     layered.maps.normal_second.ends_with("textures/head_NB.png") && layered.maps.normal_second_strength == 0.5f);
+        // Where its pores show and its light spreads: the skin look's masks (the pores' only with a pore map).
+        folder.put("head_MicroNMask.png");
+        folder.put("head_SSSMap.png");
+        head.micro_normal_mask = "textures/head_MicroNMask.png";
+        head.sss_map = "textures/head_SSSMap.png";
+        world::Material masked;
+        apply_cc_material(head, "Std_Skin_Head", folder.name, false, false, masked, said);
+        GIANT_CHECK(masked.skin && masked.skin->spread_mask.ends_with("textures/head_SSSMap.png") &&
+                    masked.skin->detail_mask.empty() == masked.skin->detail_normal.empty());
+        head.micro_normal = "textures/pores.png";
+        world::Material pored;
+        apply_cc_material(head, "Std_Skin_Head", folder.name, false, false, pored, said);
+        GIANT_CHECK(pored.skin && pored.skin->detail_mask.ends_with("textures/head_MicroNMask.png"));
+        {
+            CcCharacter with_masks;
+            with_masks.materials["Std_Skin_Head"] = head;
+            const std::vector<std::string> named_masks = cc_image_names(with_masks);
+            GIANT_CHECK(std::find(named_masks.begin(), named_masks.end(), "textures/head_SSSMap.png") != named_masks.end());
+        }
         head.color_blend.clear();
         head.normal_blend.clear();
         // (All three at 0: nothing to work in, so no shade and the image not asked for.)
@@ -447,11 +495,13 @@ const char* k_hair_json = R"({
                   "Base Color": {"Texture Path": "./textures/hair_Diffuse.png"},
                   "Opacity": {"Texture Path": "./textures/hair_Opacity.png"},
                   "Roughness": {"Texture Path": "./textures/hair_roughness.png"},
+                  "Blend": {"Texture Path": "./textures/hair_blend_multiply.png", "Strength": 80.0, "Blend Mode": "Multiply"},
                   "AO": {"Texture Path": "./textures/hair_ao.png"}
                 },
                 "Custom Shader": {
                   "Shader Name": "RLHair",
                   "Image": {
+                    "Hair Specular Mask Map": {"Texture Path": "./textures/hair_HSpecMap.png"},
                     "Hair Root Map": {"Texture Path": "./textures/hair_Hair Root Map.png"},
                     "Hair ID Map": {"Texture Path": "./textures/hair_Hair ID Map.png"},
                     "Hair Flow Map": {"Texture Path": "./textures/hair_Hair Flow Map.png"}
@@ -496,7 +546,7 @@ GIANT_TEST("character creator: hair takes its own maps and numbers: flow, root a
            "root to tip colours and dyes") {
     const Folder folder("giant_cc_hair");
     for (const char* file : {"hair_Diffuse.png", "hair_Opacity.png", "hair_roughness.png", "hair_ao.png", "hair_Hair Root Map.png",
-                             "hair_Hair ID Map.png", "hair_Hair Flow Map.png"}) {
+                             "hair_Hair ID Map.png", "hair_Hair Flow Map.png", "hair_HSpecMap.png", "hair_blend_multiply.png"}) {
         folder.put(file);
     }
     std::string error;
@@ -515,7 +565,8 @@ GIANT_TEST("character creator: hair takes its own maps and numbers: flow, root a
     GIANT_CHECK(cc->find("Hair_Plain") != nullptr && cc->find("Hair_Plain")->hair_flow.empty());
     // A game's package takes hair's own maps along.
     const std::vector<std::string> images = cc_image_names(*cc);
-    for (const char* named : {"textures/hair_Hair Flow Map.png", "textures/hair_Hair Root Map.png", "textures/hair_Hair ID Map.png"}) {
+    for (const char* named : {"textures/hair_Hair Flow Map.png", "textures/hair_Hair Root Map.png", "textures/hair_Hair ID Map.png",
+                              "textures/hair_HSpecMap.png", "textures/hair_blend_multiply.png"}) {
         GIANT_CHECK(std::find(images.begin(), images.end(), named) != images.end());
     }
 
@@ -527,6 +578,35 @@ GIANT_TEST("character creator: hair takes its own maps and numbers: flow, root a
     const world::HairCardLook& h = *hair.hair_cards;
     GIANT_CHECK(h.flow_map == folder.at("hair_Hair Flow Map.png") && h.flow_green_down &&
                 h.root_map == folder.at("hair_Hair Root Map.png") && h.id_map == folder.at("hair_Hair ID Map.png"));
+    // Where it shines, and its Blend layer: multiplied into its colour by its strength.
+    GIANT_CHECK(h.shine_mask == folder.at("hair_HSpecMap.png") && read->blend == "textures/hair_blend_multiply.png" &&
+                hair.maps.shade.overlay == folder.at("hair_blend_multiply.png") && hair.maps.shade.overlay_multiplies &&
+                std::abs(hair.maps.shade.overlay_strength - 0.8f) < 1e-6f);
+    {
+        // A Blend layer of the Overlay mode is laid as one; of a mode that is not drawn, left out and said;
+        // of no strength, nothing; with no colour image to work it into, said.
+        CcMaterial other = *read;
+        std::vector<std::string> said;
+        world::Material m;
+        other.blend_mode = "Overlay";
+        apply_cc_material(other, "Hair_Transparency", folder.name, false, true, m, said);
+        GIANT_CHECK(said.empty() && !m.maps.shade.overlay.empty() && !m.maps.shade.overlay_multiplies);
+        other.blend_mode = "Addition";
+        m = {};
+        apply_cc_material(other, "Hair_Transparency", folder.name, false, true, m, said);
+        GIANT_CHECK(said.size() == 1 && said[0].find("Addition") != std::string::npos && m.maps.shade.overlay.empty());
+        said.clear();
+        other.blend_mode = "Multiply";
+        other.blend_strength = 0.0;
+        m = {};
+        apply_cc_material(other, "Hair_Transparency", folder.name, false, true, m, said);
+        GIANT_CHECK(said.empty() && m.maps.shade.empty() && !m.maps.shade.kept());
+        other.blend_strength = 100.0;
+        other.base_color.clear();
+        m = {};
+        apply_cc_material(other, "Hair_Transparency", folder.name, false, true, m, said);
+        GIANT_CHECK(said.size() == 1 && said[0].find("no colour image") != std::string::npos && m.maps.shade.overlay.empty());
+    }
     // Its shine, as Character Creator's: specular, secondary, transmission (twice, the engine's scale), occlusion.
     GIANT_CHECK(h.shine == 1.25f && h.second_shine == 0.5f && std::abs(h.backlight - 0.2f) < 1e-6f && h.depth_shade == 0.75f);
     GIANT_CHECK(h.id_shift_dark == -0.125f && h.id_shift_light == 0.5f); // (the light's 0.75 within range)

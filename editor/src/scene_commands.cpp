@@ -2454,7 +2454,8 @@ void request_scene_textures(EditorState& state) {
         return m.skin && !m.eye &&
                (!m.skin->detail_normal.empty() ||
                 (!m.skin->displacement.empty() && m.skin->relief_levels > 0 && m.skin->displacement_depth > 0.0f) ||
-                (!m.skin->transmission_map.empty() && m.skin->transmission > 0.0f));
+                (!m.skin->transmission_map.empty() && m.skin->transmission > 0.0f) || !m.skin->detail_mask.empty() ||
+                !m.skin->spread_mask.empty());
     };
     const auto ask_skin = [&](const world::SkinLook& s) {
         if (!s.detail_normal.empty()) state.textures->request(s);
@@ -2462,11 +2463,13 @@ void request_scene_textures(EditorState& state) {
             state.textures->request_displacement(s);
         }
         if (!s.transmission_map.empty() && s.transmission > 0.0f) state.textures->request_transmission(s);
+        state.textures->request_masks(s);
     };
     // Hair cards' own maps (Character Creator's flow, root and ID maps), the same way.
     const auto hair_maps = [](const world::Material& m) {
         return m.hair_cards && !m.skin && !m.eye &&
-               (!m.hair_cards->flow_map.empty() || !m.hair_cards->root_map.empty() || !m.hair_cards->id_map.empty());
+               (!m.hair_cards->flow_map.empty() || !m.hair_cards->root_map.empty() || !m.hair_cards->id_map.empty() ||
+                !m.hair_cards->shine_mask.empty());
     };
     const auto ask = [&](world::Shape shape, const std::string& mesh, const world::Material& m) {
         // An eye is never skin too, so its skin (only code can set both) asks for nothing.

@@ -100,6 +100,9 @@ inline ai::Json maps_schema() {
     shade["properties"]["overlay"] = path("A second colour layer laid over the colour as an overlay (dark darkens, light lightens, mid "
                                           "grey leaves it); \"\" for none.");
     shade["properties"]["overlay_strength"] = number(0, 1, "How much of the overlay is laid on. Default 0: none.");
+    shade["properties"]["overlay_multiplies"] = {{"type", "boolean"},
+                                                 {"description", "The layer multiplies the colour instead (white leaves it, dark darkens): "
+                                                                 "Character Creator's Blend map of the Multiply mode. Default false."}};
     j["properties"]["shade"] = std::move(shade);
     j["properties"]["normal_second"] = path("A second normal map over normal's (the same uvs and green): its slopes are added, worked "
                                             "into the normal texture as it is cooked. Nothing without normal. \"\" for none.");
@@ -167,6 +170,7 @@ inline std::string apply_maps(const ai::Json& json, world::MaterialMaps& maps) {
         if (std::string bad = image("hollows", s.hollows); !bad.empty()) return bad;
         if (std::string bad = image("overlay", s.overlay); !bad.empty()) return bad;
         s.overlay_strength = shade->value("overlay_strength", s.overlay_strength);
+        s.overlay_multiplies = shade->value("overlay_multiplies", s.overlay_multiplies);
         s.gradient_channel = shade->value("gradient_channel", s.gradient_channel);
         s.front = shade->value("front", s.front);
         s.back = shade->value("back", s.back);
@@ -238,7 +242,7 @@ inline ai::Json skin_schema() {
     const auto number = [](double lo, double hi, const char* description) {
         return ai::Json{{"type", "number"}, {"minimum", lo}, {"maximum", hi}, {"description", description}};
     };
-    return {{"type", "object"},
+    ai::Json j = {{"type", "object"},
             {"additionalProperties", false},
             {"properties",
              {{"on", {{"type", "boolean"},
@@ -301,6 +305,17 @@ inline ai::Json skin_schema() {
              "Skin (characters): its light spreads under the surface and passes through thin parts, "
              "with a two-lobe highlight (render setting subsurface_scattering spreads it). Fields "
              "left out keep their value (the defaults when it was not skin). Not on the ground."}};
+    // (Added a step at a time: a longer nested list ran MSVC out of memory.)
+    ai::Json mask = ai::Json::object();
+    mask["type"] = "string";
+    mask["maxLength"] = world::k_max_mesh_path_bytes;
+    mask["description"] = "Where the detail normals show, over the uvs (an image's red: white all of them, black none, as "
+                          "lips and lids have no pores; Character Creator's MicroNormalMask); \"\" for none: everywhere.";
+    j["properties"]["detail_mask"] = mask;
+    mask["description"] = "Where the light spreads, over the uvs (an image's red: mid grey as strength says, black not at "
+                          "all, white twice it, kept to 1; Character Creator's SSS Map); \"\" for none: strength everywhere.";
+    j["properties"]["spread_mask"] = std::move(mask);
+    return j;
 }
 
 // An image file a look names over MCP (`given`, any spelling) into `to`: "" clears it;
@@ -355,6 +370,12 @@ inline std::string apply_skin(const ai::Json& json, std::optional<world::SkinLoo
             return bad;
         }
     }
+    if (const auto map = json.find("detail_mask"); map != json.end()) {
+        if (std::string bad = look_image(map->get<std::string>(), "skin.detail_mask", s.detail_mask); !bad.empty()) return bad;
+    }
+    if (const auto map = json.find("spread_mask"); map != json.end()) {
+        if (std::string bad = look_image(map->get<std::string>(), "skin.spread_mask", s.spread_mask); !bad.empty()) return bad;
+    }
     if (const auto map = json.find("displacement"); map != json.end()) {
         if (std::string bad = look_image(map->get<std::string>(), "skin.displacement", s.displacement); !bad.empty()) {
             return bad;
@@ -396,6 +417,8 @@ inline ai::Json skin_json(const world::SkinLook& s) {
                   {"relief_levels", s.relief_levels}};
     if (!s.displacement.empty()) j["displacement"] = s.displacement;
     if (!s.transmission_map.empty()) j["transmission_map"] = s.transmission_map;
+    if (!s.detail_mask.empty()) j["detail_mask"] = s.detail_mask;
+    if (!s.spread_mask.empty()) j["spread_mask"] = s.spread_mask;
     if (!s.detail_normal.empty()) j["detail_normal"] = s.detail_normal;
     if (s.detail_green_down) j["detail_green_down"] = true;
     if (!s.shine.empty()) {
@@ -638,6 +661,8 @@ inline ai::Json hair_cards_schema() {
               {"id_map", path("Character Creator's Hair ID Map: grey, each strand's own number (linear), in "
                               "place of the hashed strands for variation, the ID shifts and the dyes. \"\" "
                               "for none.")},
+              {"shine_mask", path("Where it shines: grey (linear), both highlights times it; Character Creator's "
+                                  "Hair Specular Mask Map. \"\" for none: everywhere.")},
               {"id_shift_dark", number(-0.5, 0.5, "With an id_map: how far the highlights of strands of ID "
                                                   "0 move on top of shift. Default 0.")},
               {"id_shift_light", number(-0.5, 0.5, "The same for strands of ID 1 (between: blended). "
@@ -688,7 +713,7 @@ inline std::string apply_hair_cards(const ai::Json& json, std::optional<world::H
     const struct {
         const char* key;
         std::string* to;
-    } images[] = {{"flow_map", &h.flow_map}, {"root_map", &h.root_map}, {"id_map", &h.id_map}};
+    } images[] = {{"flow_map", &h.flow_map}, {"root_map", &h.root_map}, {"id_map", &h.id_map}, {"shine_mask", &h.shine_mask}};
     for (const auto& image : images) {
         if (const auto given = json.find(image.key); given != json.end()) {
             const std::string what = std::string("hair_cards.") + image.key;
@@ -744,6 +769,7 @@ inline ai::Json hair_cards_json(const world::HairCardLook& h) {
     if (h.flow_green_down) j["flow_green_down"] = true;
     if (!h.root_map.empty()) j["root_map"] = h.root_map;
     if (!h.id_map.empty()) j["id_map"] = h.id_map;
+    if (!h.shine_mask.empty()) j["shine_mask"] = h.shine_mask;
     if (h.id_shift_dark != d.id_shift_dark) j["id_shift_dark"] = h.id_shift_dark;
     if (h.id_shift_light != d.id_shift_light) j["id_shift_light"] = h.id_shift_light;
     if (h.recolor != d.recolor) j["recolor"] = h.recolor;
@@ -896,6 +922,7 @@ inline ai::Json maps_json(const world::MaterialMaps& maps) {
         shade["hollow_alpha"] = s.hollow_power[2];
         if (!s.overlay.empty()) shade["overlay"] = s.overlay;
         shade["overlay_strength"] = s.overlay_strength;
+        shade["overlay_multiplies"] = s.overlay_multiplies;
         j["shade"] = std::move(shade);
     }
     if (!maps.normal_second.empty()) j["normal_second"] = maps.normal_second;
