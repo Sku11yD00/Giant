@@ -2868,7 +2868,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         // Snow at the foot of what stands on the ground (seam_cover): a drift lying against it, sloped between the
         // ground and its side, and powder on the side itself. Over the weather's own (a wet wall stays dark under it).
         if (seam_white.x + seam_white.y > 0.0) {
-            const float white = 1.0 - (1.0 - seam_white.x) * (1.0 - 0.7 * seam_white.y);
+            const float white = 1.0 - (1.0 - seam_white.x) * (1.0 - seam_white.y);
             base = lerp(base, float3(0.88, 0.91, 0.97), white);
             rough = lerp(rough, 0.7, white);
             metal *= 1.0 - white;
