@@ -5896,7 +5896,8 @@ GIANT_TEST("render: d3d12 a road's roughness image shifted to a dry road's is as
     GIANT_CHECK(std::abs(shifted.spot - made_dull.spot) <= 0.05);
     GIANT_CHECK(part.spot < as_is.spot && part.spot > shifted.spot);  // (between the two)
     GIANT_CHECK(std::abs(down.middle - as_is.middle) <= 3.0);         // (a shift down as well as up)
-    GIANT_CHECK(slab_as_is.spot > 1.5 && std::abs(thrown.middle - shifted.middle) <= 3.0); // (what is not laid takes it too)
+    // (What is not laid takes it too: against itself as it is, since a laid road's own shading differs.)
+    GIANT_CHECK(slab_as_is.spot > 1.5 && thrown.spot < 0.6 * slab_as_is.spot);
     GIANT_CHECK(std::abs(bare.middle - bare_as_is.middle) <= 1.0);    // (nothing without an image)
     GIANT_CHECK(rained.middle > shifted.middle + 6.0);                // (rain still makes it shine)
     GIANT_CHECK(!device->device_lost());
