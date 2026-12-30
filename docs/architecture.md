@@ -3135,7 +3135,9 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   glass is nearer than the solid world, the surface is rebuilt from its
   triangle as shading does and shown as its own light (highlights of the
   sun and lamps with their shadows, the sky's and voxel world's
-  reflection by its Fresnel term: 4% face on, all of it at a glance)
+  reflection by its Fresnel term: 4% face on, all of it at a glance;
+  with a coating, the material's metallic, up to 60% face on: `glass_f0`,
+  the same in ps_glass and in shade_surface's lobe)
   over what is behind, times its colour (and colour map: stained
   glass) and what the Fresnel term lets through. What is behind is the
   lit frame itself, looked up to the side the glass bends the view

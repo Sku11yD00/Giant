@@ -92,7 +92,7 @@ void WeatherPanel::draw_groups(const world::Weather& w) {
         slider("Storms", "storms", w.storms, 0.0f, 1.0f, "Thunderstorms that drift by, each with its own rain and lightning.");
         slider("Changes", "changes", w.changes, 0.0f, 1.0f, "Lets the weather wander by itself, from fair to stormy and back.");
     }
-    if (ImGui::CollapsingHeader("Ground now")) {
+    if (ImGui::CollapsingHeader("Ground and glass now###ground_now")) {
         // The ground's start values: setting one puts the ground there now.
         slider("Ground wet", "wetness", w.wetness, 0.0f, 1.0f, "Puts the ground there now; the weather then wets or dries it.");
         slider("Snow lying", "snow_cover", w.snow_cover, 0.0f, 1.0f, "Puts it there now; the weather then adds to it or melts it.");
@@ -105,6 +105,20 @@ void WeatherPanel::draw_groups(const world::Weather& w) {
             ImGui::TextWrapped("Now: ground %.0f%% wet, %.0f%% snow, %.0f%% ice, sea %.0f%% ice; falling: rain %.2f, snow %.2f",
                                g.wetness * 100.0f, g.snow_cover * 100.0f, g.ice * 100.0f, g.sea_ice * 100.0f, f.rain, f.snow);
             ImGui::PopStyleColor();
+            // What the weather has done to what stands in the open (glass's wear reads it): worked out by
+            // itself as the weather runs; set here to see a state now, or run the weather ahead.
+            const auto worn = [this](const char* label, const char* field, float value, const char* help) {
+                if (ImGui::SliderFloat(label, &value, 0.0f, 1.0f, "%.2f")) run("set_weather", {{field, std::clamp(value, 0.0f, 1.0f)}}, edit_group());
+                item_note(help);
+            };
+            worn("Rinsed by rain", "rinsed", g.rinsed, "How much rain has washed dust and smudges off windows in the open. Fades over dry days.");
+            worn("Spots left by rain", "spotted", g.spotted, "Dried drops left on glass after rain. Rain washes them off again.");
+            worn("Frost on glass", "frost", g.frost, "Frost on glass: grows on cold, damp, still nights and melts in the sun.");
+            if (ImGui::Button("Run ahead 1 hour")) run("set_weather", {{"advance_seconds", 3600.0}});
+            item_note("Lets this weather work on the ground and on glass for an hour, at once.");
+            ImGui::SameLine();
+            if (ImGui::Button("Run ahead 1 day")) run("set_weather", {{"advance_seconds", 86400.0}});
+            item_note("The same for a whole day.");
         }
     }
     ImGui::PopItemWidth();
