@@ -3484,10 +3484,6 @@ GlassWeather no_glass_weather() {
 static const float k_drop_cell = 0.006;   // metres: a raindrop's cell on glass
 static const float k_trail_cell = 0.025;  // metres across a drop's trail's cell (and 12 times that down it)
 
-// Frost's feathers: a tile of fern frost (src/frost_map.h, Extras::frost_map) laid flat on the glass.
-static const float k_fern_tile = 0.35;         // metres the tile spans
-static const float k_fern_texel = 0.35 / 512.0; // metres a texel of its finest level (k_frost_map_size)
-
 GlassWear glass_wear(Extras e, Hit s, float footprint, GlassWeather weather) {
     GlassWear w;
     w.film = float3(0.0, 0.0, 0.0);
@@ -3653,24 +3649,10 @@ GlassWear glass_wear(Extras e, Hit s, float footprint, GlassWeather weather) {
         // (Two scales mixed, softly edged: one scale cut sharply drew square patches.)
         const float patches = 0.65 * grime_noise(q * 14.0, wrap, 61u) + 0.35 * grime_noise(q * 37.0, wrap, 63u);
         const float cover = smoothstep(0.0, 0.35, patches + weather.frost * 1.2 - 0.9);
-        // Its feathers (fern frost), read from their tile along the two of the thing's own axes the face
-        // lies along most (flat on a pane or a box; a round wall takes them stretched where it turns
-        // between axes), at the level a pixel spans: far off its mean, with nothing left to shimmer.
-        // Twice, the second turned and smaller, so the tile's repeat does not show and a closed-up pane
-        // is feathered all over. Thin frost is feathers on clear glass; closed up, a white film they
-        // stand out of.
-        const float3 lean = abs(nl);
-        const uint out_of = lean.x > lean.y ? (lean.x > lean.z ? 0u : 2u) : (lean.y > lean.z ? 1u : 2u);
-        const float2 flat = out_of == 0u ? q.yz : (out_of == 1u ? q.zx : q.xy);
-        Texture2D<float4> feathers_map = read_texture(e.frost_map);
-        const SamplerState wrapped = get_sampler(k_sampler_linear_wrap);
-        const float level = log2(max(footprint / k_fern_texel, 1.0));
-        const float first = feathers_map.SampleLevel(wrapped, flat / k_fern_tile, level).r;
-        const float2 turned = float2(flat.x * 0.74 + flat.y * 0.67, flat.y * 0.74 - flat.x * 0.67) * 1.37 + float2(0.31, 0.57);
-        const float second = feathers_map.SampleLevel(wrapped, turned / k_fern_tile, level + 0.45).r;
-        const float closed = smoothstep(0.55, 1.0, cover);
-        const float feathers = max(first, second * (0.35 + 0.65 * closed));
-        frost = cover * saturate(lerp(0.12 + 1.1 * feathers, 0.62 + 0.55 * feathers, closed));
+        // (Its crystals only once a cell spans several pixels: nearer a pixel they read as static.)
+        // (Faint and a few millimetres across: finer and stronger they were television static at 35 cm.)
+        const float crystals = lerp(0.6, grime_noise(q * 220.0, wrap, 62u), saturate(0.0004 / max(footprint, 1e-6) - 0.5));
+        frost = cover * (0.86 + 0.14 * crystals);
     }
     const float snow = weather.snow;
     w.film = smudge * float3(0.012, 0.0118, 0.0114) + print * float3(0.02, 0.0196, 0.019) +
