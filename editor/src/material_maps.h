@@ -964,7 +964,8 @@ inline ai::Json grime_schema() {
                {{"type", {"number", "null"}},
                 {"minimum", 0},
                 {"maximum", world::k_grime_seam_max},
-                {"description", "How far up it the ground reaches, metres, as dirt does at a real wall's foot, not as a band: "
+                {"description", "How far up it the ground reaches, metres, as dirt does at a real wall's foot, not as a band (under snow: "
+                                "a drift banked against it and powder clinging above, deeper with the snow's cover): "
                                 "the terrain's own look as soil against it (a crust a few centimetres high at most), specks "
                                 "of earth splashed higher and a film under them, gone by this height (the height the specks "
                                 "end at, not the soil's), so nothing meets the ground in a hard line; a rock's shoulders too, "

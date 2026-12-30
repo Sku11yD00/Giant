@@ -2254,6 +2254,42 @@ GIANT_TEST("render: d3d12 the ground lies at the foot of what stands on it as di
     frame.settings.grime = false;
     GIANT_CHECK(greens(draw(0.5f, Blotches::world), 0.0, 0.5) == 0);
     frame.settings.grime = true;
+    // Under snow a drift lies banked against its foot, white where the bare wall is red, and none past the lip;
+    // none without the ground at its foot (grime_seam 0), nor on what can move.
+    {
+        const auto whites = [&](const std::vector<u8>& p, double low, double high) {
+            if (p.size() != usize{k_w} * k_h * 4) return -1;
+            int seen = 0, white = 0;
+            rows_of(low, high, [&](usize i) {
+                ++seen;
+                const int most = std::max({int{p[i]}, int{p[i + 1]}, int{p[i + 2]}});
+                const int least = std::min({int{p[i]}, int{p[i + 1]}, int{p[i + 2]}});
+                white += most > 0 && least * 100 >= most * 75 ? 1 : 0;
+            });
+            return seen > 0 ? white * 100 / seen : -1;
+        };
+        frame.sky.on = true;
+        frame.settings.physical_sky = false;
+        frame.sky.snow_cover = 1.0f;
+        const auto snowed = draw(0.5f, Blotches::world);
+        const RenderStats st = renderer->last_stats();
+        const auto snowed_bare = draw(0.0f, Blotches::world);
+        const auto snowed_rides = draw(0.5f, Blotches::own);
+        frame.sky.snow_cover = 0.1f;
+        const auto dusted = draw(0.5f, Blotches::world);
+        std::printf("under snow: at its foot white %d, bare %d, own %d, past the lip %d touched %d; a dusting: low %d, a hand up %d\n",
+                    whites(snowed, 0.01, 0.06), whites(snowed_bare, 0.01, 0.5), whites(snowed_rides, 0.01, 0.5),
+                    whites(snowed, 0.55, 1.5), touched(snowed, snowed_bare, 0.55, 1.5), whites(dusted, 0.0, 0.012),
+                    whites(dusted, 0.1, 0.5));
+        GIANT_CHECK(st.sky);
+        GIANT_CHECK(whites(snowed, 0.01, 0.06) >= 90);
+        GIANT_CHECK(whites(snowed_bare, 0.01, 0.5) == 0 && whites(snowed_rides, 0.01, 0.5) == 0);
+        GIANT_CHECK(whites(snowed, 0.55, 1.5) == 0 && touched(snowed, snowed_bare, 0.55, 1.5) == 0);
+        // (A dusting: a couple of centimetres of it, not the wall a hand up.)
+        GIANT_CHECK(whites(dusted, 0.1, 0.5) <= 5);
+        frame.sky = {};
+        frame.settings.physical_sky = FrameInput{}.settings.physical_sky;
+    }
     // From a pace off (7 mm a pixel) its specks are drawn: along a row the wall is not one colour, as bare it is.
     {
         const DVec3 back = frame.view.position;
