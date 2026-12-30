@@ -990,6 +990,30 @@ def main() -> int:
         tool("set_weather", {"precipitation": 0, "wetness": 0, "snow_cover": 0, "ice": 0, "temperature": 15, "cloud_cover": 0.2})
         names = sorted(looks)
         first_set = True
+        if os.environ.get("TRAILS_P") == "dry":  # a short look: dry (automatic), as the image has it, and wet
+            dry = {"precipitation": 0, "wetness": 0, "snow_cover": 0, "ice": 0, "temperature": 15, "cloud_cover": 0.2}
+
+            def three(tag):
+                shot(f"{tag}_along", [main_path[10]["x"], 1.7, main_path[10]["z"] - 3], [b["x"], 0, b["z"] - 3])
+                shot(f"{tag}_cross_close", [-6, 3, -62], [5, 0, -49])
+                shot(f"{tag}_cross_above", [5, 22, -50], [5.5, 0, -49])
+            for name in names:
+                tool("set_ground_recipe", {"steps": roads(name, name, third=name)})
+                time.sleep(8.0)
+                three(f"{name}_dry")
+                steps = roads(name, name, third=name)
+                for s in steps:
+                    s["road"] = dict(s["road"], dry_roughness=0)
+                tool("set_ground_recipe", {"steps": steps})
+                time.sleep(3.0)
+                three(f"{name}_asimage")
+                tool("set_ground_recipe", {"steps": roads(name, name, third=name)})
+                tool("set_weather", {**dry, "precipitation": 0.8, "wetness": 1.0, "cloud_cover": 1.0})
+                time.sleep(8.0)
+                three(f"{name}_wet")
+                tool("set_weather", dry)
+                time.sleep(4.0)
+            return
         for at, name in enumerate(names):
             try:
                 _, ms = timed("set_ground_recipe", {"steps": roads(name, name, third=name)})
