@@ -5761,7 +5761,7 @@ GIANT_TEST("render: d3d12 on a road rain gathers in its tracks, sides and holes,
     device->destroy(target);
 }
 
-GIANT_TEST("render: d3d12 a dry road dulls a roughness image that reads as wet, leaves a right one, takes a given mean, and still shines in rain") {
+GIANT_TEST("render: d3d12 a road's roughness image shifted to a dry road's is as dull as a dull image, its slabs too, and still shines in rain") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::d3d12;
     desc.software_adapter = true;
@@ -5807,7 +5807,6 @@ GIANT_TEST("render: d3d12 a dry road dulls a roughness image that reads as wet, 
         return id;
     };
     const TextureId glossy = image(0.3f);
-    const TextureId right = image(0.7f);
     const TextureId dull = image(0.8f);
     std::vector<Instance> instances(1);
     instances[0].mesh = mesh;
@@ -5841,10 +5840,11 @@ GIANT_TEST("render: d3d12 a dry road dulls a roughness image that reads as wet, 
         double spot = 0.0;
         double middle = 0.0;
     };
-    const auto draw = [&](TextureId roughness, float repeat, float dry, float wet) {
+    const auto draw = [&](TextureId roughness, float repeat, float shift, float wet, bool laid = true) {
         materials[0].roughness_metal_texture = roughness;
         materials[0].road_repeat = repeat;
-        materials[0].road_dry_roughness = dry;
+        materials[0].road_dry_shift = shift;
+        instances[0].laid = laid;
         frame.sky.wetness = wet;
         for (int i = 0; i < 4; ++i) {
             rhi::CommandList* cmd = device->begin_frame(nullptr);
@@ -5874,26 +5874,31 @@ GIANT_TEST("render: d3d12 a dry road dulls a roughness image that reads as wet, 
         seen.spot = seen.middle / std::max(corners, 1.0);
         return seen;
     };
-    const Seen as_is = draw(glossy, 4.0f, 0.0f, 0.0f);       // the image as it is: a wet road's shine
-    const Seen automatic = draw(glossy, 4.0f, -1.0f, 0.0f);  // automatic: a dry road's
-    const Seen made_dull = draw(dull, 4.0f, 0.0f, 0.0f);     // what a roughness image of 0.8 gives
-    const Seen right_auto = draw(right, 4.0f, -1.0f, 0.0f);  // a right image: left alone
-    const Seen right_as_is = draw(right, 4.0f, 0.0f, 0.0f);
-    const Seen given = draw(glossy, 4.0f, 0.55f, 0.0f);      // a mean named
-    const Seen not_road = draw(glossy, 0.0f, -1.0f, 0.0f);   // not a road's section: as the image has it
-    const Seen rained = draw(glossy, 4.0f, -1.0f, 1.0f);     // rain on the automatic road
-    std::printf("dry road shine (middle over corners; middle): as the image %.2f %.0f, automatic %.2f %.0f, an image of 0.8 %.2f %.0f, "
-                "a right image %.2f / %.2f, a mean of 0.55 %.2f, no road %.2f, in rain %.2f %.0f\n",
-                as_is.spot, as_is.middle, automatic.spot, automatic.middle, made_dull.spot, made_dull.middle, right_auto.spot,
-                right_as_is.spot, given.spot, not_road.spot, rained.spot, rained.middle);
-    GIANT_CHECK(as_is.spot > 1.5);                                      // (the glossy image does shine as it is)
-    GIANT_CHECK(automatic.spot < 0.6 * as_is.spot);                     // (automatic: far less of a spot)
-    GIANT_CHECK(std::abs(automatic.middle - made_dull.middle) <= 3.0);  // (the same as an image of 0.8)
-    GIANT_CHECK(std::abs(automatic.spot - made_dull.spot) <= 0.05);
-    GIANT_CHECK(std::abs(right_auto.middle - right_as_is.middle) <= 1.0 && std::abs(right_auto.spot - right_as_is.spot) <= 0.02); // (left alone)
-    GIANT_CHECK(given.spot < as_is.spot && given.spot > automatic.spot); // (between the two)
-    GIANT_CHECK(std::abs(not_road.middle - as_is.middle) <= 1.0);        // (only a road)
-    GIANT_CHECK(rained.middle > automatic.middle + 6.0);                 // (rain still makes it shine)
+    // (An image of 0.3 is 77 / 255: shifted by this it is the image of 0.8, 204 / 255, to the bit.)
+    const float to_dry = (204.0f - 77.0f) / 255.0f;
+    const Seen as_is = draw(glossy, 4.0f, 0.0f, 0.0f);           // the image as it is: a wet road's shine
+    const Seen shifted = draw(glossy, 4.0f, to_dry, 0.0f);       // shifted to a dry road's
+    const Seen made_dull = draw(dull, 4.0f, 0.0f, 0.0f);         // what an image of 0.8 gives
+    const Seen part = draw(glossy, 4.0f, 0.25f, 0.0f);           // part of the way
+    const Seen down = draw(dull, 4.0f, -to_dry, 0.0f);           // and the other way: a dull image made to shine
+    const Seen thrown = draw(glossy, 0.0f, to_dry, 0.0f, false);   // a slab off the road: not laid, no section, as dull
+    const Seen slab_as_is = draw(glossy, 0.0f, 0.0f, 0.0f, false);
+    const Seen bare = draw(k_no_texture, 4.0f, to_dry, 0.0f);    // no roughness image: nothing to shift
+    const Seen bare_as_is = draw(k_no_texture, 4.0f, 0.0f, 0.0f);
+    const Seen rained = draw(glossy, 4.0f, to_dry, 1.0f);        // rain on the dulled road
+    std::printf("dry road shine (middle over corners; middle): as the image %.2f %.0f, shifted %.2f %.0f, an image of 0.8 %.2f %.0f, "
+                "part way %.2f, down %.2f, a slab %.2f (as it is %.2f), no image %.0f / %.0f, in rain %.2f %.0f\n",
+                as_is.spot, as_is.middle, shifted.spot, shifted.middle, made_dull.spot, made_dull.middle, part.spot, down.spot, thrown.spot,
+                slab_as_is.spot, bare.middle, bare_as_is.middle, rained.spot, rained.middle);
+    GIANT_CHECK(as_is.spot > 1.5);                                    // (the glossy image does shine as it is)
+    GIANT_CHECK(shifted.spot < 0.6 * as_is.spot);                     // (shifted: far less of a spot)
+    GIANT_CHECK(std::abs(shifted.middle - made_dull.middle) <= 3.0);  // (the same as an image of 0.8)
+    GIANT_CHECK(std::abs(shifted.spot - made_dull.spot) <= 0.05);
+    GIANT_CHECK(part.spot < as_is.spot && part.spot > shifted.spot);  // (between the two)
+    GIANT_CHECK(std::abs(down.middle - as_is.middle) <= 3.0);         // (a shift down as well as up)
+    GIANT_CHECK(slab_as_is.spot > 1.5 && std::abs(thrown.middle - shifted.middle) <= 3.0); // (what is not laid takes it too)
+    GIANT_CHECK(std::abs(bare.middle - bare_as_is.middle) <= 1.0);    // (nothing without an image)
+    GIANT_CHECK(rained.middle > shifted.middle + 6.0);                // (rain still makes it shine)
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);
     device->destroy(target);

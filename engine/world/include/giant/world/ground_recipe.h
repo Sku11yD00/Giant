@@ -71,9 +71,17 @@ constexpr float k_max_path_dip = 2.0f;    // metres a trail sinks in its middle
 constexpr float k_min_road_tiling = 0.1f, k_max_road_tiling = 1000.0f; // metres
 constexpr float k_max_road_puddles = 2.0f;
 // RecipeStep::road_dry_roughness, automatic: a roughness image whose mean is under k_road_glossy is
-// a wet or polished surface's, and a dry road's comes to k_road_dry_roughness. (resolve.slang has both.)
+// a wet or polished surface's, and a dry road's comes to k_road_dry_roughness.
 constexpr float k_road_glossy = 0.5f;
 constexpr float k_road_dry_roughness = 0.8f;
+// What a road's roughness image is shifted by on a dry road (added to every texel's value, so its
+// detail stays): `dry` as RecipeStep::road_dry_roughness, `mean` the image's own mean (under 0, or
+// not a number: not known, no shift).
+constexpr float road_dry_shift(float dry, float mean) {
+    if (!(mean >= 0.0f && mean <= 1.0f) || dry == 0.0f || !(dry <= 1.0f)) return 0.0f;
+    if (dry > 0.0f) return dry - mean;
+    return mean < k_road_glossy ? k_road_dry_roughness - mean : 0.0f;
+}
 constexpr float k_max_surfaced_path_width = 64.0f; // metres: a trail's or road's widest (a plain path: k_max_recipe_path_width)
 
 // A point of a river's or path's spline, and its width there (metres, across).

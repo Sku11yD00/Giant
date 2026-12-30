@@ -278,6 +278,7 @@ struct TextureLibrary::Done {
     std::string warning;
     texture::Cooked cooked;
     texture::ColorSummary summary; // base colour: measured on the worker
+    float roughness_mean = -1.0f;  // roughness and metal: its roughness's mean (under 0: not known)
     std::filesystem::path file; // the .gtex it is in (read from, or written to), if any
     bool from_cache = false;
     bool preview = false; // a small first version while the whole one cooks (shown only if nothing is yet)
@@ -961,6 +962,8 @@ void TextureLibrary::cook_into(const Key& key, u32 max_side, u32 preview_side, D
                     if (texture::cook(image, small, preview->cooked, why)) {
                         preview->ok = true;
                         if (key.slot == Slot::base_color) preview->summary = texture::summarize_color(preview->cooked);
+                        // (Close to the whole one's: a road is dulled from the first version on.)
+                        if (key.slot == Slot::roughness_metal) preview->roughness_mean = texture::mean_roughness(preview->cooked);
                         const std::lock_guard lock(m_mutex);
                         m_done.push_back(std::move(preview));
                     }
@@ -1007,6 +1010,7 @@ void TextureLibrary::cook_into(const Key& key, u32 max_side, u32 preview_side, D
         }
     }
     if (done->ok && key.slot == Slot::base_color) done->summary = texture::summarize_color(done->cooked);
+    if (done->ok && key.slot == Slot::roughness_metal) done->roughness_mean = texture::mean_roughness(done->cooked);
     done->seconds = std::chrono::duration<float>(std::chrono::steady_clock::now() - begin).count();
 }
 
@@ -1109,6 +1113,7 @@ void TextureLibrary::upload(Done& done, bool whole) {
     }
     e.from_cache = done.from_cache;
     e.summary = done.summary;
+    e.roughness_mean = done.roughness_mean;
     e.seconds = done.seconds;
     if (!e.used) e.unused_since = m_updates; // its wait to unload starts now
     ++m_version;

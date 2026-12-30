@@ -178,6 +178,13 @@ struct ColorSummary {
 // (white, fully covered).
 ColorSummary summarize_color(const Cooked& texture, u32 max_side = 512);
 
+// The plain mean of a cooked roughness_metal texture's roughness, 0 to 1, measured on its
+// finest level (at most `blocks` x `blocks` of its 4x4 blocks, spread evenly: a millisecond).
+// Its coarser levels will not do: they hold what a surface seen from far looks like, rougher
+// by the bumps of its normal map and by its own unevenness, not the image's mean. Under 0 for
+// another kind, or contents that do not decode.
+float mean_roughness(const Cooked& texture, u32 blocks = 64);
+
 // Where a level starts in a texture's contents, and its size.
 u64 level_offset(const rhi::TextureDesc& desc, u32 layer, u32 mip);
 

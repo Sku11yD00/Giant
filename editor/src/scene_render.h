@@ -234,7 +234,11 @@ struct SceneFrame {
         u32 eye_look = render::k_no_eye_look;   // (the same)
         u32 hair_card_look = render::k_no_hair_card_look; // (the same)
         bool glass = false;                               // (the same: one unused would keep glass's pass on)
+        // A road's RoadLook::dry_roughness (k_not_a_road: no road's): what materials[i].road_dry_shift is
+        // found from, with its roughness texture's mean, each time the textures change.
+        float road_dry = k_not_a_road;
     };
+    static constexpr float k_not_a_road = -2.0f;
     std::vector<MaterialKind> material_kind;
     u64 textures_version = ~u64{0};
     // Each material's maps' refs, by address, within one scene_frame call.

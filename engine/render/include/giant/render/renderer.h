@@ -457,10 +457,11 @@ struct Material {
     float road_repeat = 0.0f;
     float road_puddles = 1.0f;
     float road_tracks = 1.0f;
-    // A road's roughness texture on a dry road, as a mean: under 0 automatic (one that reads as wet
-    // or polished, a mean under a half, is brought to 0.8; any other is left), 0 as it is, else
-    // the mean to bring it to. Its detail is kept; the weather wets the road after it.
-    float road_dry_roughness = -1.0f;
+    // What a road's roughness texture's values are shifted by (-1 to 1, added before the
+    // material's own roughness multiplies them; 0: as they are), so a texture that reads as wet
+    // draws as a dry road's with its detail kept. The weather wets the road after it. Also on what
+    // is not laid (a slab thrown off the road); nothing without a roughness texture.
+    float road_dry_shift = 0.0f;
     // Skin: an index into FrameInput::skin_looks (k_no_skin_look, or past
     // them: not skin). Light under skin spreads out before it leaves
     // (subsurface scattering) and its highlight has two lobes.

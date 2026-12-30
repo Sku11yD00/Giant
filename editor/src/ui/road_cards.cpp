@@ -191,7 +191,8 @@ void RoadCards::wear(const Item& item, DetailsEdit& edit) {
                                   "How much water stands in its wheel tracks and along its sides while it rains. The weather makes and dries them.")) {
             edit.set("road", {{"puddles", *v}});
         }
-        if (!s.road_maps.roughness_metal.empty() || !s.road_maps.roughness.empty()) {
+        // (Only with a roughness image to shift; a value given stays in reach so it can be taken back.)
+        if (!s.road_maps.roughness_metal.empty() || !s.road_maps.roughness.empty() || s.road_dry_roughness >= 0.0f) {
             // (Automatic shows the mean it brings a glossy image to: what a dry road gets unless the image is right already.)
             const AutoEdit<float> dry = Cards::auto_float(
                 "Dry roughness", world::k_road_dry_roughness,

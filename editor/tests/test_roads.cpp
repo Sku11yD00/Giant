@@ -11,12 +11,14 @@
 #include "../src/road_wear.h"
 #include "../src/scene_render.h"
 #include "../src/terrain_meshes.h"
+#include "../src/texture_library.h"
 #include "../src/ui/cards.h"
 #include "../src/ui/road_cards.h"
 #include "../src/world_streaming.h"
 
 #include "giant_test.h"
 
+#include "giant/core/png.h"
 #include "giant/world/roads.h"
 
 #include <imgui.h>
@@ -24,6 +26,8 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <filesystem>
+#include <fstream>
 #include <thread>
 
 using namespace giant;
@@ -233,7 +237,9 @@ GIANT_TEST("road meshes: a road's puddles, snow tracks and tiling reach what is 
     target_desc.format = rhi::Format::rgba8_srgb;
     target_desc.usage = rhi::TextureUsage::render_target;
     const rhi::TextureHandle target = device->create_texture(target_desc);
-    // The puddles of the roads drawn, in order. (A few frames drawn: a mesh is swapped in once it is loaded.)
+    // The puddles of the roads drawn, in order, and what their roughness images are shifted by.
+    // (A few frames drawn: a mesh is swapped in once it is loaded.)
+    std::vector<float> shifts;
     const auto drawn = [&] {
         for (int i = 0; i < 6; ++i) {
             terrain.finish(scene.terrain);
@@ -251,21 +257,56 @@ GIANT_TEST("road meshes: a road's puddles, snow tracks and tiling reach what is 
             }
         }
         std::vector<float> puddles;
+        shifts.clear();
         for (const render::Instance& i : frame.instances) {
             if (i.mesh == render::k_no_mesh || !i.laid) continue;
             const render::Material& m = frame.materials[i.material];
             GIANT_CHECK(m.road_repeat == 3.0f && m.road_tracks == 0.25f);
-            // (What its roughness image comes to when dry goes with it: automatic on the first road, given on the second.)
-            GIANT_CHECK(m.road_dry_roughness == (m.road_puddles == 2.0f ? 0.6f : -1.0f));
+            shifts.push_back(m.road_dry_shift);
             puddles.push_back(m.road_puddles);
         }
         std::sort(puddles.begin(), puddles.end());
+        std::sort(shifts.begin(), shifts.end());
         return puddles;
     };
     GIANT_CHECK(drawn() == (std::vector<float>{0.5f, 2.0f}));
     const u64 built = roads.stats().built;
     scene.recipe.steps[0].road_puddles = 0.0f;
     GIANT_CHECK(drawn() == (std::vector<float>{0.0f, 2.0f}) && roads.stats().built == built);
+    // No roughness image: nothing to shift, whatever is asked.
+    GIANT_CHECK(shifts == (std::vector<float>{0.0f, 0.0f}));
+    // With one that reads as wet (0.3), once it is read (the tiles' own instances are not made again
+    // for it: the materials follow the textures): the first road's (automatic) is brought to
+    // a dry road's, the second's to the 0.6 it names; no mesh made again for any of it.
+    std::error_code ec;
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "giant_road_dry_shine";
+    std::filesystem::remove_all(dir, ec);
+    std::filesystem::create_directories(dir);
+    {
+        std::vector<u8> rgba(16 * 16 * 4, 77);
+        const std::string png = encode_png_rgba(16, 16, rgba);
+        std::ofstream(dir / "rough.png", std::ios::binary).write(png.data(), static_cast<std::streamsize>(png.size()));
+    }
+    TextureLibrary textures(nullptr, {});
+    frame.textures = &textures;
+    for (world::RecipeStep& s : scene.recipe.steps) s.road_maps.roughness = (dir / "rough.png").generic_string();
+    scene.recipe.steps[0].road_dry_roughness = -1.0f;
+    drawn();
+    textures.finish();
+    drawn();
+    const float mean = 77.0f / 255.0f;
+    const auto near_shifts = [&](float a, float b) {
+        return shifts.size() == 2 && std::abs(shifts[0] - std::min(a, b)) < 0.02f && std::abs(shifts[1] - std::max(a, b)) < 0.02f;
+    };
+    GIANT_CHECK(near_shifts(world::k_road_dry_roughness - mean, 0.6f - mean));
+    scene.recipe.steps[1].road_dry_roughness = 0.0f; // as the image has it
+    drawn();
+    GIANT_CHECK(near_shifts(world::k_road_dry_roughness - mean, 0.0f));
+    scene.recipe.steps[0].road_dry_roughness = 0.1f; // and down, for a road meant to shine
+    drawn();
+    GIANT_CHECK(near_shifts(0.1f - mean, 0.0f) && roads.stats().built == built);
+    frame.textures = nullptr;
+    std::filesystem::remove_all(dir, ec);
 }
 
 GIANT_TEST("road meshes: a road's tiles made, moved, recoloured without a rebuild, following the ground, gone") {
@@ -2229,7 +2270,8 @@ GIANT_TEST("a road's cards: nothing asked for untouched; every control dragged, 
             const world::RecipeStep usual;
             GIANT_CHECK(f.run("set_path", {{"step", 0}, {"amount", 0.3}, {"layer", 2}, {"edge", 3.0}, {"wear", 0.7},
                                            {"road", {{"color", {0.9, 0.1, 0.1}}, {"roughness", 0.1}, {"soft_edge", 0.77}, {"tiling", 9.0}, {"puddles", 0.2},
-                                                     {"snow_tracks", 0.123}, {"maps", {{"base_color", "a.png"}, {"normal", "b.png"}}}}}}).ok);
+                                                     {"snow_tracks", 0.123}, {"dry_roughness", 0.33},
+                                                     {"maps", {{"base_color", "a.png"}, {"normal", "b.png"}, {"roughness", "r.png"}}}}}}).ok);
             for (float y = row; y < 2390.0f; y += row) {
                 frame({13.0f, y}, false);
                 frame({13.0f, y}, true);
@@ -2241,6 +2283,7 @@ GIANT_TEST("a road's cards: nothing asked for untouched; every control dragged, 
             GIANT_CHECK(s.road_roughness == usual.road_roughness && s.road_soft_edge == usual.road_soft_edge && s.road_tiling == usual.road_tiling);
             GIANT_CHECK(s.road_puddles == usual.road_puddles && s.road_snow_tracks == usual.road_snow_tracks && s.road_maps.base_color.empty() &&
                         s.road_maps.normal.empty() && s.prop_changes.empty());
+            GIANT_CHECK(s.road_dry_roughness == usual.road_dry_roughness && s.road_maps.roughness.empty());
             GIANT_CHECK(s.path == start.steps[0].path);
         }
         for (const std::string& r : refused) log_warning("test", r.substr(0, 400));

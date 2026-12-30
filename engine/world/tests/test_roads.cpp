@@ -155,6 +155,14 @@ GIANT_TEST("roads: a road's look is checked, saved as text, partly given, and is
         GIANT_CHECK(save_ground_recipe(given).find("\"dry_roughness\"") != std::string::npos);
         GIANT_CHECK(!load_ground_recipe(save_ground_recipe(given), read).has_value() && read == given);
     }
+    // The shift it gives the image's values: automatic only for an image that reads as wet, to a dry
+    // road's; 0 never; a mean named is reached from either side; nothing while the mean is not known.
+    GIANT_CHECK(std::abs(road_dry_shift(-1.0f, 0.3f) - 0.5f) < 1e-6f && road_dry_shift(-1.0f, 0.49f) > 0.3f);
+    GIANT_CHECK(road_dry_shift(-1.0f, 0.5f) == 0.0f && road_dry_shift(-1.0f, 0.7f) == 0.0f && road_dry_shift(-1.0f, 1.0f) == 0.0f);
+    GIANT_CHECK(road_dry_shift(0.0f, 0.3f) == 0.0f && road_dry_shift(0.0f, 0.9f) == 0.0f);
+    GIANT_CHECK(std::abs(road_dry_shift(0.65f, 0.3f) - 0.35f) < 1e-6f && std::abs(road_dry_shift(0.65f, 0.9f) + 0.25f) < 1e-6f);
+    GIANT_CHECK(road_dry_shift(-1.0f, -1.0f) == 0.0f && road_dry_shift(0.65f, -1.0f) == 0.0f && road_dry_shift(0.65f, std::nanf("")) == 0.0f);
+    GIANT_CHECK(road_dry_shift(std::nanf(""), 0.3f) == 0.0f && road_dry_shift(1.5f, 0.3f) == 0.0f);
     GIANT_CHECK(save_ground_recipe(recipe).find("\"wear\": 0.5") != std::string::npos);
     GIANT_CHECK(save_ground_recipe(recipe).find("\"soft_edge\": 0.25") != std::string::npos);
     for (const auto& bad_of : std::initializer_list<void (*)(RecipeStep&)>{
