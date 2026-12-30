@@ -3891,6 +3891,32 @@ float4 ps_glass(float4 position : SV_Position) : SV_Target {
         const float3 air = max(lit - own_light * clear, float3(0.0, 0.0, 0.0));
         shown = lit + max(through - air, float3(0.0, 0.0, 0.0)) * tint * back_tint * ((1.0 - fresnel) * (1.0 - g_glass_covered) * (1.0 - wear.dim));
     }
+    // A pane's edge seen thinner than a pixel (a 1 cm pane's side face from 3 m): glass has one sample a
+    // pixel, so that face came and went along the edge as a bright dashed line. It shows by the share of
+    // the pixel it spans, over what is behind. A plate's alone (its box three times as wide both other
+    // ways as it is thick), on its faces across its thickness.
+    {
+        const Instance inst = load_instance(read_buffer(push.instances), push.instance_offset + s.instance * k_instance_bytes);
+        const MeshEntry mesh = load_mesh(read_buffer(push.meshes), push.mesh_offset + inst.mesh * k_mesh_bytes);
+        if (mesh.box_half.x >= 0.0) {
+            float3 half_size;
+            float3 along[3];
+            [unroll] for (uint k = 0u; k < 3u; ++k) {
+                const float3 axis = float3(inst.model[0][k], inst.model[1][k], inst.model[2][k]);
+                const float length_of = max(length(axis), 1e-6);
+                along[k] = axis / length_of;
+                half_size[k] = mesh.box_half[k] * length_of;
+            }
+            const uint thin = half_size.x < half_size.y ? (half_size.x < half_size.z ? 0u : 2u) : (half_size.y < half_size.z ? 1u : 2u);
+            const float least_other = min(half_size[(thin + 1u) % 3u], half_size[(thin + 2u) % 3u]);
+            if (half_size[thin] * 3.0 < least_other && abs(dot(s.n, along[thin])) < 0.5) {
+                const float across = dot(along[thin], v);
+                const float seen = 2.0 * half_size[thin] * sqrt(saturate(1.0 - across * across));
+                const float share = saturate(seen / max(distance * 2.0 / max(f.p11 * f.height, 1e-6), 1e-9));
+                shown = lerp(behind.a > 0.5 ? behind.rgb : shown, shown, share);
+            }
+        }
+    }
     return float4(min(shown, float3(60000.0, 60000.0, 60000.0)), 1.0);
 }
 
