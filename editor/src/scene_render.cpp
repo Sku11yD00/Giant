@@ -701,6 +701,45 @@ void emit_mirror(const world::Mirror& mirror, const world::Transform& t, SceneFr
     cell.reflectors.push_back(r);
 }
 
+// A large flat pane of glass mirrors by itself (world::Mirror::glass): a cube with a glass material,
+// thin one way (`thin`: that axis), wide the other two, that carries no mirror of its own.
+bool glass_pane(const world::Entity& e, u32& thin) {
+    if (e.shape != world::Shape::cube || !e.material.glass || e.mirror.on || !e.mirror.glass) return false;
+    const float s[3] = {std::abs(e.transform.scale.x), std::abs(e.transform.scale.y), std::abs(e.transform.scale.z)};
+    thin = s[0] < s[1] ? (s[0] < s[2] ? 0u : 2u) : (s[1] < s[2] ? 1u : 2u);
+    const float a = s[(thin + 1) % 3];
+    const float b = s[(thin + 2) % 3];
+    return s[thin] < 0.1f && s[thin] * 8.0f < std::min(a, b) && std::min(a, b) >= 0.5f;
+}
+bool glass_pane(const world::Entity& e) {
+    u32 thin = 0;
+    return glass_pane(e, thin);
+}
+
+// Its two faces as the renderer's reflectors (render::Reflector::glass).
+void emit_glass_pane(const world::Entity& e, const world::Transform& t, SceneFrame::Cell& cell) {
+    u32 thin = 0;
+    if (!glass_pane(e, thin)) return;
+    const float s[3] = {std::abs(t.scale.x), std::abs(t.scale.y), std::abs(t.scale.z)};
+    const auto axis = [&](u32 i, float length) {
+        Vec3 v{};
+        (i == 0 ? v.x : i == 1 ? v.y : v.z) = length;
+        return rotate(t.rotation, v);
+    };
+    // (across x up = out of the face: x y z in turn.)
+    const u32 a = (thin + 1) % 3;
+    const u32 b = (thin + 2) % 3;
+    const Vec3 out = axis(thin, 0.5f * s[thin]);
+    for (const float side : {1.0f, -1.0f}) {
+        render::Reflector r;
+        r.center = t.position + DVec3{out.x * side, out.y * side, out.z * side};
+        r.across = axis(a, 0.5f * s[a] * side);
+        r.up = axis(b, 0.5f * s[b]);
+        r.glass = true;
+        cell.reflectors.push_back(r);
+    }
+}
+
 // One drawable thing (an entity, or a piece of a placed kit).
 // What tells a copy apart for its tone (render::Instance::seed, world::Grime::copy_tone): from what it
 // is (an entity's id, and a piece's number in its kit; a scattered item's standing place), never
@@ -1604,6 +1643,7 @@ bool rebuild(const world::Scene& scene, const render::Renderer& renderer, const 
             out.carries_night_lamp = false;
             emit_lamp(e->lamp, at, cell, lamp_shadow_id(e->lamp, id, 0), e->shape);
             if (mirror_shape(e->shape)) emit_mirror(e->mirror, at, cell);
+            emit_glass_pane(*e, at, cell);
             slot();
             return;
         }
@@ -1853,7 +1893,7 @@ bool rebuild_moved(const world::Scene& scene, const MeshLibrary& meshes, SceneFr
             slot->light_first + slot->lights > cell.lights.size()) {
             return false;
         }
-        if (e->mirror.on && mirror_shape(e->shape)) {
+        if ((e->mirror.on && mirror_shape(e->shape)) || glass_pane(*e)) {
             return false; // a mirror that moves: the cell's are gathered again
         }
         const world::Transform& at = drawn_at(out, *e);

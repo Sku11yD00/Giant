@@ -169,6 +169,36 @@ GIANT_TEST("mirrors: an entity's mirror is a reflector on its face, scaled and t
     GIANT_CHECK(f.frame.reflectors.empty());
 }
 
+GIANT_TEST("mirrors: a large flat pane of glass has a reflector a face by itself; a small or thick one, or one told not to, none") {
+    Fixture f;
+    const world::EntityId pane = f.create({{"shape", "cube"}, {"position", {0.0, 1.5, 0.0}}, {"scale", {3.0, 2.0, 0.02}}, {"glass", true}});
+    f.create({{"shape", "cube"}, {"position", {20.0, 1.5, 0.0}}, {"scale", {0.1, 0.1, 0.01}}, {"glass", true}}); // a small tile
+    f.create({{"shape", "cube"}, {"position", {30.0, 1.5, 0.0}}, {"scale", {3.0, 2.0, 0.5}}, {"glass", true}});  // a block
+    f.create({{"shape", "cube"}, {"position", {40.0, 1.5, 0.0}}, {"scale", {3.0, 2.0, 0.02}}});                  // not glass
+    f.frame_step();
+    GIANT_CHECK(f.frame.reflectors.size() == 2);
+    if (f.frame.reflectors.size() == 2) {
+        const render::Reflector& front = f.frame.reflectors[0];
+        const render::Reflector& back = f.frame.reflectors[1];
+        GIANT_CHECK(front.glass && back.glass);
+        GIANT_CHECK(about(front.center, {0.0, 1.5, 0.01}) && about(back.center, {0.0, 1.5, -0.01}));
+        GIANT_CHECK(about(cross(front.across, front.up), {0.0f, 0.0f, 1.5f}) && about(cross(back.across, back.up), {0.0f, 0.0f, -1.5f}));
+    }
+    GIANT_CHECK(f.frame_step().planar_reflection); // (the camera before it: the pane shows the image)
+    GIANT_CHECK(f.run("set_render_settings", {{"glass_reflections", false}}).ok);
+    GIANT_CHECK(!f.frame_step().planar_reflection);
+    GIANT_CHECK(f.run("set_render_settings", {{"glass_reflections", true}}).ok);
+    // Lying flat (a glass floor): its thin side is y.
+    GIANT_CHECK(f.run("set_entity", {{"id", pane}, {"scale", {3.0, 0.02, 2.0}}}).ok);
+    f.frame_step();
+    GIANT_CHECK(f.frame.reflectors.size() == 2 && about(cross(f.frame.reflectors[0].across, f.frame.reflectors[0].up), {0.0f, 1.5f, 0.0f}));
+    // Told not to: none, and the choice is kept.
+    GIANT_CHECK(f.run("set_entity", {{"id", pane}, {"mirror", {{"glass", false}}}}).ok);
+    f.frame_step();
+    GIANT_CHECK(f.frame.reflectors.empty());
+    GIANT_CHECK(f.run("get_entity", {{"id", pane}}).value["mirror"]["glass"] == false);
+}
+
 GIANT_TEST("mirrors: a floor's mirror faces up; a mirror that is moved is where it is drawn") {
     Fixture f;
     const world::EntityId floor = f.create({{"shape", "plane"},

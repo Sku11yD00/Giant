@@ -983,6 +983,12 @@ struct Reflector {
     // view while none shows. Its own settings:
     // RenderSettings::planar_water, _scale, _distance.
     bool water = false;
+    // A glass pane's own face (a window: the editor gives every large flat
+    // pane of glass one a side, world::Mirror::glass): it gets a view only
+    // with RenderSettings::glass_reflections, and the panes that lie in one
+    // plane count as one reflector (join_glass, mirror.h), so a shop front's
+    // or a tower face's windows all show the image.
+    bool glass = false;
 };
 
 // A part of a character's body for the light round it (characters plan C2):

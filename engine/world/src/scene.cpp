@@ -1316,11 +1316,13 @@ Json lamp_json(const Lamp& l) {
 }
 
 Json mirror_json(const Mirror& m) {
-    return {{"on", m.on},
-            {"facing", to_string(m.facing)},
-            {"width", m.width},
-            {"height", m.height},
-            {"offset", vec3_json(m.offset)}};
+    Json out = {{"on", m.on},
+                {"facing", to_string(m.facing)},
+                {"width", m.width},
+                {"height", m.height},
+                {"offset", vec3_json(m.offset)}};
+    if (!m.glass) out["glass"] = false; // (left out where unused: older scenes read the same)
+    return out;
 }
 
 Json hair_json(const Hair& h) {
@@ -4570,6 +4572,7 @@ void read_mirror(Reader& r, const std::string& path, Mirror& m, std::string& err
         mr.number("width", m.width, 0.01, 1000);
         mr.number("height", m.height, 0.01, 1000);
         mr.vec3("offset", m.offset, -100, 100);
+        mr.boolean("glass", m.glass);
         mr.finish();
     }
 }

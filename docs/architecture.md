@@ -16080,20 +16080,19 @@ reflections are as sharp moving as standing still.
   it), timed apart from shading as "screen reflections" (photoreal part
   4d); with screen reflections off, shading writes the light alone
   (`ps_direct`). Either way the post pass then exposes and tone maps.
-- Glass's sharp reflections (`glass_reflections`, on by default, off at Low
-  graphics; `reflect_on` bit 32): `ps_glass` sends a ray of its own
-  (`screen_trace.slang`, 24 steps) from each pixel of smooth glass
-  (roughness under 0.2, its wear's haze counted) against the solid
-  world's depth, and where it lands the light there, which the pass
-  already reads as what is behind the glass, takes the place of the
-  voxel cone's (`Shaded::reflected`) by the weight shading gave it
-  (`Shaded::gloss`). The ray's steps are even across the screen
-  (`screen_ray_even`: one every 6 pixels at 1080 lines, 64 at the
-  most, cut where the ray leaves the view), so a post or a sign is not
-  stepped over and a sharp copy's edges are not stepped. Glass and water are not in that depth, so a pane mirrors
-  the solid world and hair, not other panes, and water only as the pixel
-  over its bed shows it; where the ray leaves the screen, or a cup's bent
-  normal would send it into the glass, the cone's copy stays.
+- Windows mirror the street (`glass_reflections`, on by default, off at
+  Medium and Low graphics): the editor gives every large flat pane of
+  glass (a cube with a glass material, thin one way; `glass_pane` in
+  `scene_render.cpp`; `world::Mirror::glass` false opts one out) a
+  `render::Reflector` a face, marked `glass`. Each frame `join_glass`
+  (`mirror.h`) drops those out of the mirrors' reach and joins the ones
+  that lie in one plane into one rectangle, so a shop front or a tower's
+  side counts, and is mirrored, as one; the frame's one mirrored view
+  then goes to whichever reflector covers the most, as for a mirror, and
+  shading shows the image on smooth surfaces in its plane by glass's own
+  Fresnel weight. Rays from the screen were tried first and dropped: where
+  a ray missed, the voxel cone's blocky copy stayed beside the sharp one.
+  Kit pieces and file meshes of glass get no reflector yet.
 - Glass's far walls (`glass_back_walls`, on by default, off at Low
   graphics): after glass is drawn into its own visibility buffer (the
   nearest in each pixel), it is drawn once more with

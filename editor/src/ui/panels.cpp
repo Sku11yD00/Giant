@@ -2807,6 +2807,17 @@ void EditorPanels::draw_properties() {
                     hint("Too rough to show its image: set Roughness under 0.1.");
                 }
             }
+            if (!mirror.on && e->shape == world::Shape::cube && e->material.glass) {
+                bool by_itself = mirror.glass;
+                if (ImGui::Checkbox("Glass mirrors by itself", &by_itself)) {
+                    set("mirror", {{"glass", by_itself}});
+                }
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip("A large flat pane of glass shows a true image of what is\n"
+                                      "in front of it (a shop window, a tower's side).\n"
+                                      "Off: this pane keeps its soft reflections.");
+                }
+            }
         }
         cards.end();
     }
@@ -4002,15 +4013,6 @@ void EditorPanels::draw_engine(const FrameInfo& frame) {
                               "from the screen are blurred as their roughness asks.\n"
                               "Off: every screen reflection is mirror sharp.");
         }
-        bool glass_sharp = r.glass_reflections;
-        if (ImGui::Checkbox("Sharp reflections on glass", &glass_sharp)) {
-            run("set_render_settings", {{"glass_reflections", glass_sharp}});
-        }
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-            ImGui::SetTooltip("Clean glass mirrors what is on screen sharp: the street in\n"
-                              "a shop window, a room in a glass door.\n"
-                              "Off: a soft copy only. Low graphics turn it off.");
-        }
         ImGui::EndDisabled();
         ImGui::EndDisabled();
         bool back_walls = r.glass_back_walls;
@@ -4026,6 +4028,18 @@ void EditorPanels::draw_engine(const FrameInfo& frame) {
         if (ImGui::Checkbox("Mirrors", &mirrors)) {
             run("set_render_settings", {{"planar_reflections", mirrors}});
         }
+        ImGui::BeginDisabled(!r.planar_reflections);
+        bool glass_sharp = r.glass_reflections;
+        if (ImGui::Checkbox("Windows mirror the street", &glass_sharp)) {
+            run("set_render_settings", {{"glass_reflections", glass_sharp}});
+        }
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+            ImGui::SetTooltip("A large flat pane of glass shows a true, sharp image of\n"
+                              "what is in front of it, as a mirror does, by itself.\n"
+                              "Off: a soft copy only. Medium and Low graphics turn it off.\n"
+                              "One pane can opt out on its Details (Glass mirrors by itself).");
+        }
+        ImGui::EndDisabled();
         if (r.planar_reflections) {
             // (Set when the slider is let go: each new size makes the image's targets again.)
             static float mirror_scale_drag = -1.0f;

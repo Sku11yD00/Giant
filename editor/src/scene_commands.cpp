@@ -272,7 +272,8 @@ Json entity_json(const Entity& e) {
                        {"facing", world::to_string(m.facing)},
                        {"width", m.width},
                        {"height", m.height},
-                       {"offset", vec3_json(m.offset)}};
+                       {"offset", vec3_json(m.offset)},
+                       {"glass", m.glass}};
     }
     if (!(e.hair == world::Hair{})) {
         const world::Hair& h = e.hair; // kept while off
@@ -569,6 +570,12 @@ Json entity_properties_listed() {
           {"additionalProperties", false},
           {"properties",
            {{"on", {{"type", "boolean"}, {"description", "It carries a mirror. Default off."}}},
+            {"glass",
+             {{"type", "boolean"},
+              {"description", "A large flat pane of glass (a cube with a glass material, under 10 cm and an eighth of its "
+                              "other sides thick, those 0.5 m or more) mirrors by itself with no mirror on: a window shows "
+                              "the street's true image (render setting glass_reflections). Default on; off: this pane "
+                              "keeps its soft reflections."}}},
             {"facing",
              {{"enum", {"front", "up"}},
               {"description", "front: the mirror reflects on the entity's own +z side, its height up the entity's "
@@ -1095,6 +1102,7 @@ std::string apply_fields(const Json& args, Entity& e, EditorState& state) {
         e.mirror.width = m.value("width", e.mirror.width);
         e.mirror.height = m.value("height", e.mirror.height);
         if (m.contains("offset")) e.mirror.offset = vec3_from(m["offset"]);
+        e.mirror.glass = m.value("glass", e.mirror.glass);
     }
     if (args.contains("hair")) {
         const Json& h = args["hair"];
@@ -4431,9 +4439,10 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "(default on) a sharp reflection from the image itself where what it meets is on screen; with "
          "glossy_reflections (default on) that one is blurred as wide as a rougher surface's highlight (from "
          "this frame's light halved six times, nothing from earlier frames) and reaches roughness 0.5 instead "
-         "of 0.4; off, every screen reflection is mirror sharp; with glass_reflections (default on; Low "
-         "graphics turn it off) smooth glass (roughness under 0.2, its wear counted) mirrors what the screen "
-         "shows sharp as well, a ray a pixel of glass, and keeps the voxel cone's soft copy elsewhere; "
+         "of 0.4; off, every screen reflection is mirror sharp; glass_reflections (default on; Medium "
+         "and Low graphics turn it off; needs planar_reflections): large flat panes of glass mirror by "
+         "themselves, the panes of one plane sharing the frame's mirrored view (set_entity's mirror.glass "
+         "false opts a pane out), a soft copy elsewhere; "
          "glass_back_walls (default on; Low graphics turn it off): a small glass thing's far wall (a cup, a "
          "bottle: under 0.6 m in radius) shows through its near one, glass drawn a second time for its last "
          "surface in each pixel (last_frame.reflections.glass_back_walls: it was); "

@@ -261,7 +261,7 @@ GIANT_TEST("graphics: High is the world as authored; Medium and Low only lower c
     // Edges are still smoothed, and still nothing drawn smaller than the screen.
     GIANT_CHECK(medium.antialiasing && low.antialiasing && low.supersampling == world.supersampling);
     GIANT_CHECK(!medium.glossy_reflections && medium.smooth_reflections && medium.contact_shadows);
-    GIANT_CHECK(medium.glass_reflections && !low.glass_reflections);
+    GIANT_CHECK(!medium.glass_reflections && !low.glass_reflections);
     GIANT_CHECK(medium.glass_back_walls && !low.glass_back_walls);
     GIANT_CHECK(!low.glossy_reflections && !low.contact_shadows && std::abs(low.foliage_distance - 0.4f) < 1e-5f);
     const std::vector<double> lm = cheaper_when_more(low), mm = cheaper_when_more(medium);

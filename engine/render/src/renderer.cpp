@@ -7069,6 +7069,8 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     m_reflector_cover.clear();
     m_mirror_sea = false;
     const bool water_mirrors = settings.planar_reflections && settings.planar_water && settings.water;
+    const auto metres = [](float d) { return std::isfinite(d) ? std::clamp(d, 0.0f, 10000.0f) : 0.0f; };
+    usize own_reflectors = 0; // the frame's own (its glass joined), before the seas'
     if (!settings.planar_reflections && m_mirror_targets[0].width != 0) drop_mirror_targets(0);
     if (!water_mirrors && m_mirror_targets[1].width != 0) drop_mirror_targets(1); // (made again with the setting)
     if (settings.planar_reflections && gpu && lit_view) {
@@ -7086,6 +7088,11 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
             float seen[2] = {0.0f, 0.0f};
             water_seen(seen);
             m_reflectors.assign(frame.reflectors.begin(), frame.reflectors.end());
+            // Glass panes' own (Reflector::glass): none with the setting off; the panes of one
+            // face (a shop front's, a tower's side) as one reflector, so all of them show the image.
+            join_glass(m_reflectors, frame.view,
+                       mirrors && settings.glass_reflections && settings.glass ? metres(settings.planar_reflection_distance) : 0.0f);
+            own_reflectors = m_reflectors.size();
             for (const Reflector& r : m_reflectors) {
                 m_reflector_cover.push_back(r.water ? seen[1] : 4.0f);
             }
@@ -7109,7 +7116,6 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
             }
         }
         if (!m_reflectors.empty()) {
-            const auto metres = [](float d) { return std::isfinite(d) ? std::clamp(d, 0.0f, 10000.0f) : 0.0f; };
             *m_mirror = plan_mirror(m_reflectors, frame.view, aspect, mirrors ? metres(settings.planar_reflection_distance) : 0.0f,
                                     m_mirror_kept ? &m_mirror_last : nullptr,
                                     waters ? metres(settings.planar_water_distance) : 0.0f, m_reflector_cover);
@@ -7119,7 +7125,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     if (m_mirror->on) {
         m_mirror_last = m_reflectors[m_mirror->reflector].center;
         m_mirror_set = m_mirror->water ? 1u : 0u;
-        m_mirror_sea = m_mirror->reflector >= frame.reflectors.size();
+        m_mirror_sea = m_mirror->reflector >= own_reflectors;
     }
     // Lamps' lit boxes (every frame, lamps or not): what changed since grows them (casters
     // changed: the sun pages' boxes, posed skinned meshes', plants to parts or back), then the
@@ -7898,8 +7904,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         }
     }
     extras.reflect_on = (voxel_reflections ? 1u : 0u) | (screen_reflections ? 2u : 0u) | (glossy_reflections ? 4u : 0u) |
-                        (settings.smooth_reflections ? 8u : 0u) | (settings.planar_water_cone ? 16u : 0u) | // (16: water.slang's alone)
-                        (screen_reflections && settings.glass_reflections ? 32u : 0u);  // (32: ps_glass's alone)
+                        (settings.smooth_reflections ? 8u : 0u) | (settings.planar_water_cone ? 16u : 0u); // (16: water.slang's alone)
     extras.sky_params = sky ? sky_params.descriptor : data.frame.descriptor;
     extras.sky_params_offset = sky ? sky_params.offset : 0u;
     extras.sky_on = sky ? 1u : 0u;

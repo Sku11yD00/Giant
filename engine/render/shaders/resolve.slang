@@ -31,7 +31,6 @@
 #include "common.slang"
 #include "decals.slang"
 #include "voxel_march.slang"
-#include "screen_trace.slang"
 #include "voxel_gi.slang"
 #include "shadow_pages.slang"
 #include "lights.slang"
@@ -2306,13 +2305,6 @@ static float4 g_glass_film = float4(0.0, 0.0, 0.0, 0.0);
 // eight blended round each (smooth reflections, half the glass pass's cost on a tower's face).
 static float g_glass_fresnel = 1.0;
 static const float k_glass_smooth_fresnel = 0.12;
-// Glass's sharp reflections from the screen: whole to a roughness of 0.12, none from 0.2 (a hazed pane
-// keeps the voxel cone's), in fewer steps than a solid thing's (a pane is seen through as well).
-static const float k_glass_sharp_rough = 0.2;
-static const float k_glass_sharp_fade = 0.08;
-static const uint k_glass_ray_steps = 64; // at the most (screen_ray_even: one every 6 pixels at 1080 lines)
-static const uint k_glass_ray_refine = 5;
-static float g_glass_shaded_rough = 1.0; // the roughness shade_surface gave the surface's reflection, for ps_glass
 
 // What cs_sun found for a pixel's own surface: the sun's share on the side towards it, and through
 // from behind. No pass, for want of shadows: all of it.
@@ -3184,7 +3176,6 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                                    ? float3(0.0, 0.0, 0.0) : saturate(spec_weight * (screen_weight * through));
     const uint3 q = max(screen_part.x, max(screen_part.y, screen_part.z)) < 0.02 ? uint3(0u, 0u, 0u) : uint3(round(screen_part * 1023.0));
     o.gloss = uint2(q.x | (q.y << 10) | (q.z << 20), pack_gloss_normal(n, rough));
-    g_glass_shaded_rough = rough;
     o.reflected = shadow_view_on ? float4(0.0, 0.0, 0.0, 0.0) : float4(min(spec_light, float3(60000.0, 60000.0, 60000.0)), 0.0);
     return o;
 }
@@ -3850,45 +3841,19 @@ float4 ps_glass(float4 position : SV_Position) : SV_Target {
     bool lendable = false;
     SunLent sun_lent = no_sun_lent();
     const Shaded own = shade_surface(f, extras, position, vis, s, 0.0, false, true, false, lent, lendable, sun_lent);
-    // Sharp reflections (reflect_on bit 32, with the screen's): a ray along the mirror direction against
-    // the solid world's depth; where it lands, the light there this frame (what is behind the glass, read
-    // elsewhere) takes the place of the voxel cone's soft copy, as reflect.slang does on solid things.
-    // Smooth glass alone (one ray stands for the cone: a hazed pane keeps the cone's), and nothing the
-    // screen does not show: the cone's stays there.
-    float3 own_light = own.radiance.rgb;
-    if ((extras.reflect_on & 34u) == 34u && own.gloss.x != 0u) {
-        // (The roughness the reflection was shaded with: the film's, which hazes it more than it blurs the view.)
-        const float sharp = saturate((k_glass_sharp_rough - g_glass_shaded_rough) / k_glass_sharp_fade);
-        // (A cup's bent normal can send the ray into the glass, where nothing stops it: none there.)
-        const float3 mirrored = reflect(v, n);
-        const float3 face = dot(s.n, v) > 0.0 ? -s.n : s.n;
-        if (sharp > 0.0 && dot(mirrored, face) > 0.0) {
-            const float3 gloss_weight = float3(float(own.gloss.x & 1023u), float((own.gloss.x >> 10) & 1023u), float((own.gloss.x >> 20) & 1023u)) / 1023.0;
-            const float pixel_size = distance * 2.0 / max(f.p11 * f.height, 1e-6);
-            int2 hit_px;
-            float trust;
-            if (screen_ray_even(f, scene, from_eye + face * (2.0 * pixel_size), mirrored, k_glass_ray_steps, k_glass_ray_refine,
-                                hit_px, trust) && trust > 0.0) {
-                const float4 seen = light.Load(int3(hit_px, 0));
-                if (seen.a > 0.5) { // (lit things: not a flat background)
-                    own_light = max(own_light + gloss_weight * (trust * sharp) * (seen.rgb - own.reflected.rgb), float3(0.0, 0.0, 0.0));
-                }
-            }
-        }
-    }
-    float3 shown = own_light + through * tint * back_tint * ((1.0 - fresnel) * (1.0 - g_glass_covered) * (1.0 - wear.dim));
+    float3 shown = own.radiance.rgb + through * tint * back_tint * ((1.0 - fresnel) * (1.0 - g_glass_covered) * (1.0 - wear.dim));
     if (f.debug_view == 0) {
         // The air before the glass, which what is behind already carries: once, over the glass's own
         // light (shade_surface leaves it out in this pass), and what it adds taken from what is behind
         // (`through` has it already). Falling drops and flakes cover the glass's own light as well.
-        float3 lit = own_light;
+        float3 lit = own.radiance.rgb;
         float clear = 1.0;
         if (extras.sky_on != 0u) {
             const Sky sky = load_sky(extras.sky_params, extras.sky_params_offset);
             lit = under_sky_lit(sky, extras, f, lit, v, distance, uint2(pixel), clear);
         }
         lit = apply_dust(extras, f, lit, v, distance, clear);
-        const float3 air = max(lit - own_light * clear, float3(0.0, 0.0, 0.0));
+        const float3 air = max(lit - own.radiance.rgb * clear, float3(0.0, 0.0, 0.0));
         shown = lit + max(through - air, float3(0.0, 0.0, 0.0)) * tint * back_tint * ((1.0 - fresnel) * (1.0 - g_glass_covered) * (1.0 - wear.dim));
     }
     // A pane's edge seen thinner than a pixel (a 1 cm pane's side face from 3 m): glass has one sample a
