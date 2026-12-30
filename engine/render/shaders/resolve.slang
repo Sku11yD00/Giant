@@ -3492,6 +3492,28 @@ GlassWeather no_glass_weather() {
 static const float k_drop_cell = 0.006;   // metres: a raindrop's cell on glass
 static const float k_trail_cell = 0.025;  // metres across a drop's trail's cell (and 12 times that down it)
 
+// A frost feather's share at `p` (metres, the stem along x from -reach to reach, bent by `bend`): its
+// stem and its barbs, seven a side each way, slanting 60 degrees towards its tip and shorter towards
+// both ends, as lines `width` wide with a soft edge.
+static const float k_fern_cell = 0.07;   // metres: a feather's cell
+static const float k_fern_line = 0.0006; // metres: a barb's width up close
+static const float k_fern_mean = 0.3;    // the share of a frosted pane its feathers cover, for far off
+float fern_feather(float2 p, float reach, float bend, float width) {
+    p.y = abs(p.y - bend * p.x * p.x / reach);
+    float d = abs(p.x) <= reach ? p.y : length(float2(abs(p.x) - reach, p.y));
+    const float gap = reach / 7.0;
+    const float first = floor(p.x / gap);
+    [unroll] for (int k = 0; k > -2; --k) {
+        const float root = (first + float(k)) * gap;
+        const float barb = max(0.55 * (reach - abs(root)), 0.0) * (0.75 + 0.25 * cos((first + float(k)) * 2.4));
+        const float2 tip = float2(0.5, 0.866) * barb;
+        const float2 from_root = p - float2(root, 0.0);
+        const float t = saturate(dot(from_root, tip) / max(dot(tip, tip), 1e-12));
+        d = min(d, abs(root) < reach ? length(from_root - tip * t) : 1e9);
+    }
+    return 1.0 - saturate((d - 0.4 * width) / (2.2 * width));
+}
+
 GlassWear glass_wear(Extras e, Hit s, float footprint, GlassWeather weather) {
     GlassWear w;
     w.film = float3(0.0, 0.0, 0.0);
@@ -3660,7 +3682,31 @@ GlassWear glass_wear(Extras e, Hit s, float footprint, GlassWeather weather) {
         // (Its crystals only once a cell spans several pixels: nearer a pixel they read as static.)
         // (Faint and a few millimetres across: finer and stronger they were television static at 35 cm.)
         const float crystals = lerp(0.6, grime_noise(q * 220.0, wrap, 62u), saturate(0.0004 / max(footprint, 1e-6) - 0.5));
-        frost = cover * (0.86 + 0.14 * crystals);
+        // Feathers (fern frost): three layers of cells half a cell apart, a feather in each, turned any
+        // way; clear glass between them where the frost is thin, a thicker white over the film where it
+        // has closed up. Gone (their mean) before a barb is a pixel wide.
+        const float near = saturate(k_fern_line / max(footprint, 1e-6) - 0.5);
+        float feathers = k_fern_mean;
+        if (near > 0.0 && cover > 0.0) {
+            const float3 side = normalize(cross(nl, abs(nl.y) < 0.9 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0)));
+            const float3 rise = cross(nl, side);
+            const float width = max(k_fern_line, footprint);
+            float feather = 0.0;
+            [unroll] for (uint layer = 0u; layer < 3u; ++layer) {
+                const float3 g = q / k_fern_cell + float3(0.5, 0.5, 0.5) * float(layer) + float3(0.25, 0.0, 0.75) * float(layer / 2u);
+                const int3 c = int3(floor(g));
+                const float4 h = wear_hash(c, 64u + layer);
+                const float3 off = across_surface((g - float3(c) - 0.5 - (h.xyw - 0.5) * 0.1) * k_fern_cell, nl);
+                const float turn = h.z * 6.2831853;
+                const float2 flat = float2(dot(off, side), dot(off, rise));
+                const float2 along = float2(cos(turn), sin(turn));
+                feather = max(feather, fern_feather(float2(dot(flat, along), dot(flat, float2(-along.y, along.x))),
+                                                    k_fern_cell * (0.3 + 0.14 * h.w), (h.x - 0.5) * 0.5, width));
+            }
+            feathers = lerp(k_fern_mean, feather, near);
+        }
+        const float closed = smoothstep(0.55, 1.0, cover);
+        frost = cover * lerp(0.3 + 0.7 * feathers, 0.7 + 0.14 * crystals + 0.2 * feathers, closed);
     }
     const float snow = weather.snow;
     w.film = smudge * float3(0.012, 0.0118, 0.0114) + print * float3(0.02, 0.0196, 0.019) +

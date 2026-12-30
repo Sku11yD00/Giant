@@ -26,6 +26,7 @@ Scenes, on flat ground under a clear sky:
           face on, at a glance and from behind (how much each mirrors and lets through), and the cost
   sharp   a shop window with coloured things on the street before it, seen along the pane, with
           glass's sharp reflections (glass_reflections) on and off, and their cost there and on the tower
+  frost   a clean pane frosted 0.45, 0.7 and 1 (its feathers) at 30 cm, 1.5 m and 6 m, and its cost
   shards  (only when named) broken glass on the ground: a window pane, the bathroom mirror and a glass
           slab on a table made breakable and struck; pictures of the shards lying there (do they
           reflect the sky, the room?) close, at 3 m and from above, and the frame's cost with them
@@ -633,6 +634,28 @@ def main():
                 tool("set_camera", {"position": [-25.0, GROUND + 2.0, 20.0], "look_at": [5.0, GROUND + 30.0, 0.0]})
                 editor.hover(60)
                 timed(editor, tool, "tower up from the street, sharp reflections", rounds, "glass_reflections")
+            if not only or "frost" in only:
+                # Frost's feathers: a clean pane in the open before a dark board, frosted 0.45, 0.7 and 1
+                # (set by hand), seen at 30 cm, 1.5 m and 6 m, and the cost of a frosted pane close up.
+                fresh(tool, 11.0)
+                tool("create_entities", {"entities": [cube("ground", (0, GROUND + 0.05, 0), (12.0, 0.1, 12.0), [0.3, 0.3, 0.3], 0.8, "stone"),
+                                                      pane("frosted", (0.0, GROUND + 1.6, 0.0), (1.6, 1.6, 0.01)),
+                                                      cube("board", (0.0, GROUND + 1.6, -1.0), (2.4, 2.2, 0.1), [0.04, 0.05, 0.08], 0.6)]})
+                tool("set_render_settings", {"auto_exposure": True})
+                editor.hover(200)
+                for amount in (0.45, 0.7, 1.0):
+                    tool("set_weather", {"preset": "clear", "changes": 0, "wetness": 0, "snow_cover": 0, "rinsed": 0, "spotted": 0, "frost": amount})
+                    editor.hover(60)
+                    tag = f"{int(amount * 100)}"
+                    shot(f"frost_{tag}_close", (0.0, GROUND + 1.6, 0.3), (0.0, GROUND + 1.6, 0.0))
+                    shot(f"frost_{tag}_near", (0.3, GROUND + 1.6, 1.5), (0.0, GROUND + 1.6, 0.0))
+                    shot(f"frost_{tag}_far", (1.0, GROUND + 1.6, 6.0), (0.0, GROUND + 1.6, 0.0))
+                tool("set_camera", {"position": [0.0, GROUND + 1.6, 0.3], "look_at": [0.0, GROUND + 1.6, 0.0]})
+                editor.hover(30)
+                timed(editor, tool, "a frosted pane filling the screen", rounds)
+                tool("set_weather", {"preset": "clear", "changes": 0, "frost": 0})
+                editor.hover(30)
+                timed(editor, tool, "the same pane clean", rounds)
             if "parts" in only:
                 fresh(tool, 15.0)
                 tower_scene(tool)
