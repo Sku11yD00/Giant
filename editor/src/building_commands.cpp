@@ -1199,6 +1199,8 @@ struct KitMaker {
         }
         world::Kit cut = *source;
         cut.name = cut_name;
+        // (Pieces drawn by a mesh stretched with its picture kept, in place of the scaled ones in `cut`.)
+        std::vector<std::pair<usize, world::KitPiece>> with_picture;
         for (world::KitPiece& p : cut.pieces) {
             p.transform.position = {p.transform.position.x * static_cast<double>(by.x), p.transform.position.y * static_cast<double>(by.y),
                                     p.transform.position.z * static_cast<double>(by.z)};
@@ -1218,24 +1220,23 @@ struct KitMaker {
             // no cut piece.)
             const world::KitPiece& before = source->pieces[static_cast<usize>(&p - cut.pieces.data())];
             const Vec3 factors{p.transform.scale.x / before.transform.scale.x, p.transform.scale.y / before.transform.scale.y, p.transform.scale.z / before.transform.scale.z};
-            const bool of_file = p.shape == world::Shape::mesh && !p.mesh.empty() && p.mesh[0] != '@' && p.mesh.find('#') == std::string::npos;
-            if (of_file && state.meshes != nullptr && std::isfinite(factors.x) && std::isfinite(factors.y) && std::isfinite(factors.z) &&
+            const auto in_range = [](float f) { return std::isfinite(f) && f >= 0.0001f && f <= 10000.0f; };
+            const bool of_file = p.shape == world::Shape::mesh && !p.mesh.empty() && p.mesh[0] != '@' && p.mesh.find('#') == std::string::npos && !MeshLibrary::is_assembly_file(p.mesh);
+            if (of_file && state.meshes != nullptr && in_range(factors.x) && in_range(factors.y) && in_range(factors.z) &&
                 (std::abs(factors.x - 1.0f) > 1e-4f || std::abs(factors.y - 1.0f) > 1e-4f || std::abs(factors.z - 1.0f) > 1e-4f)) {
                 const MeshLibrary::Mesh* file = state.meshes->find(p.mesh);
-                if (file != nullptr && file->has_uvs) {
+                if (file != nullptr && file->has_uvs && file->skinned == nullptr) {
                     // (What the kit's own origin shows stays: the point of the mesh that lies there.)
                     const Vec3 to_origin = rotate(conjugate(before.transform.rotation), Vec3{static_cast<float>(-before.transform.position.x), static_cast<float>(-before.transform.position.y),
                                                                                            static_cast<float>(-before.transform.position.z)});
                     const Vec3 about{to_origin.x / before.transform.scale.x, to_origin.y / before.transform.scale.y, to_origin.z / before.transform.scale.z};
-                    if (const std::optional<std::string> stretched = MeshLibrary::stretched_path(p.mesh, factors, about)) {
-                        const MeshLibrary::Loaded made_mesh = state.meshes->load(*stretched);
-                        if (made_mesh.mesh != nullptr) {
-                            p.mesh = *stretched;
-                            for (Vec3& point : p.hull) point = {point.x * factors.x, point.y * factors.y, point.z * factors.z};
-                            p.transform.scale = before.transform.scale;
-                        } else {
-                            log_warning("editor", "building piece " + p.mesh + " is scaled to its cut, its picture with it: " + made_mesh.error);
-                        }
+                    const std::optional<std::string> stretched = MeshLibrary::stretched_path(p.mesh, factors, about);
+                    if (stretched && stretched->size() <= world::k_max_mesh_path_bytes) {
+                        world::KitPiece kept = p;
+                        kept.mesh = *stretched;
+                        for (Vec3& point : kept.hull) point = {point.x * factors.x, point.y * factors.y, point.z * factors.z};
+                        kept.transform.scale = before.transform.scale;
+                        with_picture.emplace_back(static_cast<usize>(&p - cut.pieces.data()), std::move(kept));
                     }
                 }
                 continue;
@@ -1282,23 +1283,51 @@ struct KitMaker {
             // (Made now, playing too: no file is read for it, and nothing else would make it.)
             if (state.meshes != nullptr) (void)state.meshes->load(p.mesh);
         }
-        if (const world::Kit* had = state.scene.find_kit(cut_name)) {
+        // The kit both ways: its file pieces scaled to the cut (as every cut was made before pictures were kept,
+        // and is still while playing, when no mesh is made), and with those pieces stretched by name.
+        const world::Kit scaled = cut;
+        for (auto& [index, piece] : with_picture) cut.pieces[index] = piece;
+        const auto same = [](const world::Kit& had, world::Kit like) {
             // (Its pieces' places to a tenth of a millimetre: a kit cut again from its file anew was placed
             // by another sum.)
-            world::Kit like = cut;
-            if (like.pieces.size() == had->pieces.size()) {
+            if (like.pieces.size() == had.pieces.size()) {
                 for (usize i = 0; i < like.pieces.size(); ++i) {
-                    const DVec3 off = like.pieces[i].transform.position - had->pieces[i].transform.position;
+                    const DVec3 off = like.pieces[i].transform.position - had.pieces[i].transform.position;
                     if (std::abs(off.x) < 1e-4 && std::abs(off.y) < 1e-4 && std::abs(off.z) < 1e-4) {
-                        like.pieces[i].transform.position = had->pieces[i].transform.position;
+                        like.pieces[i].transform.position = had.pieces[i].transform.position;
                     }
                 }
             }
-            if (*had != like) {
+            return had == like;
+        };
+        const world::Kit* had = state.scene.find_kit(cut_name);
+        if (had == nullptr) {
+            const auto m = std::find_if(made.begin(), made.end(), [&](const world::Kit& k) { return k.name == cut_name; });
+            if (m != made.end()) had = &*m;
+        }
+        if (had != nullptr) {
+            // (One a scene made before holds its pieces scaled: it stands as it is, its buildings with it.)
+            if (!same(*had, cut) && !same(*had, scaled)) {
                 why = "a kit named \"" + cut_name + "\" is something else: rename it";
                 return std::nullopt;
             }
         } else {
+            // The stretched meshes now, while editing (a file is read for them); playing, or where one cannot
+            // be made, the piece is scaled.
+            const bool editing = state.meshes != nullptr && (state.play == nullptr || !state.play->playing());
+            for (const auto& [index, piece] : with_picture) {
+                MeshLibrary::Loaded made_mesh;
+                if (editing) {
+                    made_mesh = state.meshes->load(piece.mesh);
+                    any_cut = true; // (the file's kept copy is let go with the maker)
+                } else if (state.meshes != nullptr) {
+                    made_mesh.mesh = state.meshes->find(piece.mesh);
+                }
+                if (made_mesh.mesh == nullptr) {
+                    if (editing) log_warning("editor", "building piece " + scaled.pieces[index].mesh + " is scaled to its cut, its picture with it: " + made_mesh.error);
+                    cut.pieces[index] = scaled.pieces[index];
+                }
+            }
             made.push_back(std::move(cut));
         }
         cuts_done.insert(cut_name);

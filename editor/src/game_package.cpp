@@ -140,6 +140,8 @@ void names_in(std::string_view text, const fs::path& working, const std::string&
         }
         // ("<mesh>#image<N>": an image inside the mesh's file.)
         if (const usize hash = name.rfind("#image"); hash != std::string::npos) name.resize(hash);
+        // ("<mesh>#by=...": a building piece's mesh cut to fit, made from the mesh's file.)
+        if (const std::optional<MeshLibrary::Stretched> stretched = MeshLibrary::stretched_name(name)) name = stretched->mesh;
         if (name.empty() || name.find('\0') != std::string::npos || name.find('\n') != std::string::npos) return;
         // (A name on another machine, "//server/share/x": never looked for. Text from a world or a
         // mod must not make the editor call out, and wait for the answer.)

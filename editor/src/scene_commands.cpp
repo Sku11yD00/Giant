@@ -2081,11 +2081,21 @@ Recut recut_kits(MeshLibrary& meshes, std::vector<world::Kit>& kits,
         const float sway = kit.pieces.front().material.sway;
         const world::Material look = kit.pieces.front().material;
         // (A building piece's kit: its pieces stay fitted to their role, as the whole one was.)
-        const world::Transform fit = !cube && kit.pieces.front().whole ? kit.pieces.front().transform : world::Transform{};
+        world::Transform fit = !cube && kit.pieces.front().whole ? kit.pieces.front().transform : world::Transform{};
+        // (One cut to fit whose whole look is stretched with its picture kept: the cut is in that mesh's name,
+        // not in its scale as it is in its pieces'. The whole look stays that mesh, made again from the file.)
+        const std::optional<MeshLibrary::Stretched> stretched = !cube && kit.pieces.front().whole ? MeshLibrary::stretched_name(kit.pieces.front().mesh) : std::nullopt;
+        if (stretched) fit.scale = {fit.scale.x * stretched->by.x, fit.scale.y * stretched->by.y, fit.scale.z * stretched->by.z};
         const auto cut = [&](const MeshLibrary::CutAsk& how) {
             std::optional<std::vector<world::KitPiece>> made = cut_kit_pieces(meshes, how, one ? std::optional(first) : std::nullopt, false, problems, why, cube);
             if (!made) return made;
             place_cut_pieces(*made, fit);
+            if (stretched && !made->empty() && made->front().whole) {
+                world::KitPiece& whole = made->front();
+                whole.mesh = kit.pieces.front().mesh;
+                whole.transform.scale = kit.pieces.front().transform.scale;
+                for (Vec3& point : whole.hull) point = {point.x * stretched->by.x, point.y * stretched->by.y, point.z * stretched->by.z};
+            }
             for (world::KitPiece& p : *made) p.material.sway = sway;
             if (kit.own_look) {
                 const world::Material of = made->front().material;
@@ -4408,7 +4418,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              if (state.meshes != nullptr) {
                  for (const auto& m : state.meshes->meshes()) {
                      // (A choppable tree's own cut meshes are part of it: not listed.)
-                     if (m->path.find(MeshLibrary::k_chop_marker) == std::string::npos && m->path.find(MeshLibrary::k_cut_marker) == std::string::npos && !m->path.starts_with(MeshLibrary::k_box_prefix) && !m->path.starts_with(MeshLibrary::k_wedge_prefix)) list.push_back(mesh_json(*m));
+                     if (m->path.find(MeshLibrary::k_chop_marker) == std::string::npos && m->path.find(MeshLibrary::k_cut_marker) == std::string::npos && m->path.find(MeshLibrary::k_stretch_marker) == std::string::npos && !m->path.starts_with(MeshLibrary::k_box_prefix) && !m->path.starts_with(MeshLibrary::k_wedge_prefix)) list.push_back(mesh_json(*m));
                  }
              }
              Json on_the_way = Json::array();

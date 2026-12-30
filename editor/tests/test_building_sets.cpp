@@ -1208,6 +1208,12 @@ GIANT_TEST("stretched meshes: a file's mesh by its name, its corners moved and i
         GIANT_CHECK_NEAR(v.uv.u, 0.5f + (v.position.x - 0.6f) / 2.0f, 1e-5f);
         GIANT_CHECK_NEAR(v.uv.v, 3.5f / 1.5f - (v.position.y + 0.625f) / 1.5f, 1e-5f);
     }
+    // The file exported anew and read again: its stretches are the new file's too.
+    write_mapped(f.folder / "Wall.glb", {0, 0, -0.1f}, {5, 3, 0.1f}, false, 2.0f, 1.5f);
+    GIANT_CHECK(f.meshes.load(wall).mesh != nullptr && f.meshes.reload(wall).mesh != nullptr);
+    const MeshLibrary::Mesh* anew = f.meshes.find(cut);
+    GIANT_CHECK(anew != nullptr);
+    if (anew != nullptr) GIANT_CHECK_NEAR(anew->box_max.x, 3.0f, 1e-5f);
     // No such file, or no mesh that is stretched so: said, not made.
     GIANT_CHECK(f.meshes.load(wall + "x#by=6000x10000x10000").mesh == nullptr);
     GIANT_CHECK(f.meshes.load("@box/1000x1000x1000#by=6000x10000x10000").mesh != nullptr); // (a box has uvs too)
@@ -1265,8 +1271,40 @@ GIANT_TEST("building pieces cut to fit keep their picture's size: a wall cut to 
     std::printf("    cut to fit: %zu walls (%zu beside whole ones), %zu roof slabs (%zu beside whole ones, starting %.4f of a repeat off at most)\n", cut_walls,
                 walls_beside, cut_slabs, slabs_beside, roof_start);
     GIANT_CHECK(cut_walls == usize{2} && walls_beside >= usize{2} && cut_slabs > usize{0});
-    // Undone and done again; saved and loaded: the same kits and their meshes again.
+    // Undone and done again, then saved and loaded: the same kits, their stretched meshes there again.
     GIANT_CHECK(f.run("undo").ok && f.run("redo").ok);
+    const std::vector<world::Kit> kits_built(f.state.scene.kits.begin(), f.state.scene.kits.end());
+    const std::string saved = f.file("cut_to_fit.giantscene");
+    GIANT_CHECK(f.run("save_scene", {{"path", saved}}).ok && f.run("load_scene", {{"path", saved}}).ok);
+    GIANT_CHECK(std::vector<world::Kit>(f.state.scene.kits.begin(), f.state.scene.kits.end()) == kits_built);
+    usize stretched_kept = 0;
+    for (const world::Kit& k : f.state.scene.kits) {
+        for (const world::KitPiece& p : k.pieces) {
+            if (!MeshLibrary::stretched_name(p.mesh)) continue;
+            ++stretched_kept;
+            GIANT_CHECK(f.meshes.find(p.mesh) != nullptr);
+        }
+    }
+    GIANT_CHECK(stretched_kept > usize{0});
+    // While a game plays no file is read: a new cut is scaled, and no mesh is made (a cut made before is used).
+    BreakFixture game;
+    fs::create_directories(game.folder / "pictured");
+    write_mapped(game.folder / "pictured" / "Wall.glb", {0, 0, -0.1f}, {4, 3, 0.1f}, false, 2.0f, 1.5f);
+    write_box(game.folder / "pictured" / "Floor.glb", {0, -0.2f, 0}, {4, 0, 4});
+    GIANT_CHECK(game.run("make_building_set", {{"name", "pictured"}, {"folder", path_to_utf8(game.folder / "pictured")}, {"breakable", false}}).ok);
+    GIANT_CHECK(game.run("build_walls", {{"set", "pictured"}, {"points", Json{at(100, 0, 0), at(110, 0, 0)}}}).ok);
+    const usize meshes_editing = game.meshes.meshes().size();
+    GIANT_CHECK(game.run("play", {{"on", true}}).ok && game.play.playing());
+    const ai::CommandResult in_play = game.run("build_walls", {{"set", "pictured"}, {"points", Json{at(100, 0, 20), at(107, 0, 20)}}});
+    const ai::CommandResult as_before = game.run("build_walls", {{"set", "pictured"}, {"points", Json{at(100, 0, 40), at(110, 0, 40)}}});
+    // (A set's files are not placed at all while playing; whichever way, nothing is read or made.)
+    GIANT_CHECK(in_play.ok == as_before.ok && game.meshes.meshes().size() == meshes_editing);
+    std::printf("    building a set from files while playing: %s\n", in_play.ok ? "built" : in_play.error.c_str());
+    for (const world::Kit& k : game.state.scene.kits) {
+        if (!k.name.starts_with("pictured: ") || k.name.find(" cut 0.75") == std::string::npos) continue;
+        for (const world::KitPiece& p : k.pieces) GIANT_CHECK(p.mesh.find("#by=") == std::string::npos && p.transform.scale.x != 1.0f);
+    }
+    GIANT_CHECK(game.run("play", {{"on", false}}).ok);
     // Cut to break too: the whole look (drawn until it breaks) keeps the picture's size; its pieces are the
     // file's cut ones, scaled as before; told as the set's piece still.
     Fixture breaking;
@@ -1287,6 +1325,54 @@ GIANT_TEST("building pieces cut to fit keep their picture's size: a wall cut to 
         for (const world::KitPiece& p : kit.pieces) GIANT_CHECK(breaking.meshes.find(p.mesh) != nullptr);
     }
     GIANT_CHECK(cut_breaking == usize{1});
+    // Its file exported anew (a little taller) and the scene loaded: cut again, still its cut length, its whole
+    // look still the stretched mesh, made again from the file as it is now.
+    const std::string kept_scene = breaking.file("breaking.giantscene");
+    GIANT_CHECK(breaking.run("save_scene", {{"path", kept_scene}}).ok);
+    write_mapped(breaking.folder / "Wall.glb", {0, 0, -0.1f}, {4, 3.2f, 0.1f}, false, 2.0f, 1.5f);
+    const ai::CommandResult again = breaking.run("load_scene", {{"path", kept_scene}});
+    GIANT_CHECK(again.ok && again.value.contains("kits_cut_again"));
+    usize recut = 0;
+    for (const world::Entity& e : breaking.state.scene.entities()) {
+        if (e.kit.find(" cut ") == std::string::npos) continue;
+        ++recut;
+        const world::Kit& kit = *breaking.state.scene.find_kit(e.kit);
+        GIANT_CHECK(kit.pieces.size() > usize{1} && kit.pieces[0].whole && MeshLibrary::stretched_name(kit.pieces[0].mesh).has_value());
+        KitBoxes boxes;
+        const std::optional<WorldBox> b = entity_box(breaking.state.scene, &breaking.meshes, e, &boxes);
+        GIANT_CHECK(b.has_value());
+        GIANT_CHECK_NEAR(b->hi.x - b->lo.x, 2.0, 2e-3);
+        GIANT_CHECK_NEAR(b->hi.y - b->lo.y, 3.2, 2e-3);
+        const MeshLibrary::Mesh* whole = breaking.meshes.find(kit.pieces[0].mesh);
+        GIANT_CHECK(whole != nullptr);
+        if (whole != nullptr) {
+            GIANT_CHECK_NEAR(whole->box_max.x, 2.0f, 2e-3f);
+            GIANT_CHECK_NEAR(whole->box_max.y, 3.2f, 2e-3f);
+        }
+    }
+    GIANT_CHECK(recut == usize{1});
+    // A scene from before pictures were kept holds its cut kits scaled: they stand as they are, and the same
+    // cut is built with them again (here: cut while the file had no uvs, then the file given them).
+    Fixture older;
+    const std::string old_wall = MeshLibrary::normalize(path_to_utf8(older.folder / "Wall.glb"));
+    write_box(older.folder / "Wall.glb", {0, 0, -0.1f}, {4, 3, 0.1f});
+    write_box(older.folder / "Floor.glb", {0, -0.2f, 0}, {4, 0, 4});
+    GIANT_CHECK(older.run("make_building_set", {{"name", "s"}, {"folder", path_to_utf8(older.folder)}, {"breakable", false}}).ok);
+    GIANT_CHECK(older.run("build_walls", {{"set", "s"}, {"points", Json{at(0, 0, 0), at(10, 0, 0)}}}).ok);
+    write_mapped(older.folder / "Wall.glb", {0, 0, -0.1f}, {4, 3, 0.1f}, false, 2.0f, 1.5f);
+    const MeshLibrary::Loaded with_uvs = older.meshes.reload(old_wall);
+    GIANT_CHECK(with_uvs.mesh != nullptr && with_uvs.mesh->has_uvs);
+    const usize old_kits = older.state.scene.kits.size();
+    GIANT_CHECK(older.run("build_walls", {{"set", "s"}, {"points", Json{at(0, 0, 20), at(10, 0, 20)}}}).ok);
+    GIANT_CHECK(older.state.scene.kits.size() == old_kits);
+    // (Another length is a new kit, stretched.)
+    const ai::CommandResult newer = older.run("build_walls", {{"set", "s"}, {"points", Json{at(0, 0, 40), at(11, 0, 40)}}});
+    GIANT_CHECK(newer.ok);
+    usize new_stretched = 0;
+    for (const world::Kit& k : older.state.scene.kits) {
+        for (const world::KitPiece& p : k.pieces) new_stretched += MeshLibrary::stretched_name(p.mesh) ? usize{1} : usize{0};
+    }
+    GIANT_CHECK(new_stretched == usize{1});
     // A set whose files carry no picture is scaled, as it was.
     Fixture plain;
     write_box(plain.folder / "Wall.glb", {0, 0, -0.1f}, {4, 3, 0.1f});

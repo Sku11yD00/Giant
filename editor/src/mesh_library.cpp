@@ -1517,7 +1517,20 @@ MeshLibrary::Loaded MeshLibrary::reload(std::string_view path) {
     const std::string file = normalize(path);
     // (One on its way may have read the file before it changed: let go, and read anew.)
     let_go(file);
-    return import(file, const_cast<Mesh*>(find_normalized(file)));
+    const Loaded again = import(file, const_cast<Mesh*>(find_normalized(file)));
+    // Its stretches (a building piece's cuts: k_stretch_marker) are the file's too: made again from it as it is now.
+    std::vector<std::string> stretches;
+    for (const std::unique_ptr<Mesh>& m : m_meshes) {
+        if (const std::optional<Stretched> of = stretched_name(m->path); of && of->mesh == file) stretches.push_back(m->path);
+    }
+    if (!stretches.empty()) forget_cuts();
+    for (const std::string& stretch : stretches) {
+        let_go(stretch);
+        const Loaded made = import(stretch, const_cast<Mesh*>(find_normalized(stretch)));
+        if (made.mesh == nullptr) log_warning("editor", stretch + ": not made again from its file: " + made.error);
+    }
+    if (!stretches.empty()) forget_cuts();
+    return again;
 }
 
 void MeshLibrary::read_file_objects(const std::string& file, std::span<const std::string> objects, bool reload) {
@@ -2189,7 +2202,11 @@ std::unique_ptr<MeshLibrary::Prepared> MeshLibrary::prepare(const std::string& a
             if (!wedge && path.starts_with(k_wedge_prefix)) {
                 return fail(path + ": not a wedge's name (\"@wedge/<width>x<height>x<height>x<depth>\", whole millimetres, and its mapping if any)");
             }
-            imported = box     ? box_import(*box)
+            // (A file read to be stretched is read once for all its stretches: the cuts' kept copy.)
+            std::string kept_why;
+            const CutSource kept = stretched && !box && !wedge && !is_assembly_file(path) ? cut_source(path, false, kept_why) : CutSource{};
+            if (kept.read != nullptr) imported = *kept.read;
+            else imported = box     ? box_import(*box)
                        : wedge ? wedge_import(*wedge)
                        : geometry::is_fbx_path(file) ? geometry::import_fbx_file(file) : geometry::import_gltf_file(file);
             if (imported.ok()) stamp = stamp_of(imported.mesh, imported.triangle_materials);
