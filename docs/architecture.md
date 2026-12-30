@@ -14538,6 +14538,29 @@ gables, whose hull would fill their hole. Variants of a role are picked by weigh
 hash of the place, so placing again picks the same. Undo keeps only the
 ids; what it takes away is what redo puts back.
 
+**What a folder lacks is made, what does not fit is left out.**
+`make_building_set` gives a set whose files have no gable or no `roof_hip`
+the grey box's made ones as kits of its own ("<set>: gable", "<set>:
+roof_hip": wedges at its module, in the look of its first wall or roof
+file, its pictures too, a whole one a wedge; breakable as the set), so a
+mesh set's gable ends are true triangles, not rows of cut wall, and it can
+have a hip roof (`fill` false leaves them out; returned as `made`, with
+`not_made` and why). A made kit that buildings stand with, or that has cut
+kits, is never changed under them: made anew (the set made again, or
+`set_building_set` changing its module or breakable) it is numbered on
+beside it ("<set>: gable 2"). A made gable's top is kept inside the roof
+files' own thickness (the thinnest's), not the walls'. The module is
+measured from the whole walls alone where there are any. A file whose name
+made it a wall, a window, a door or a half wall but whose box is not the
+module's as given or measured (three or more wall files measured; over 15%
+off the module's width or a storey's height) is left out and listed as
+`misfits`, for pieces are placed at their own size: a crate named Panel
+would stand in a wall as a hole with a box in it. A wall half as wide is a
+`half_wall` instead, a half wall a module wide a `wall`; a set is never
+left with no wall this way (then the names are trusted); `roles` by hand
+always wins. The Building panel's note and the log name the files left
+out.
+
 *Drawing walls and rooms.* `build_walls` fills a line of points with a
 set's walls end to end from each side's first point (`plan_walls`): a
 leftover about half the module is a half_wall, any other a wall cut to it

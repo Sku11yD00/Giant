@@ -120,6 +120,20 @@ void BuildingPanel::made(const Json& set) {
         m_note += " (left out: name them Wall, Corner, Window, Door, Floor, Roof or Stairs...).";
         m_note_bad = true;
     }
+    if (set.contains("misfits") && !set["misfits"].empty()) {
+        m_note += " Not the size of the set's walls: ";
+        for (usize i = 0; i < set["misfits"].size(); ++i) {
+            const Json& file = set["misfits"][i]["file"];
+            m_note += (i > 0 ? ", " : "") + path_to_utf8(path_from_utf8(file.is_string() ? file.get<std::string>() : file.dump()).filename());
+        }
+        m_note += " (left out: give one a role by hand to keep it).";
+        m_note_bad = true;
+    }
+    if (set.contains("made") && !set["made"].empty()) {
+        m_note += " Made for it:";
+        for (const Json& role : set["made"]) m_note += " " + (role.is_string() ? role.get<std::string>() : role.dump());
+        m_note += ".";
+    }
 }
 
 bool BuildingPanel::module_drag(const char* label, float& value, float speed, float lo, float hi, const char* format) {
