@@ -42,6 +42,7 @@
 namespace giant::editor {
 
 class LiveReport;
+class MeshCollision;
 
 class PhysicsState {
 public:
@@ -73,6 +74,11 @@ public:
     // handed out.
     void flush(world::Scene& scene);
     std::function<world::SceneChanges()> take_frame_changes;
+    // Whether a tree's wood has the meshes that draw it cut (MeshLibrary::Mesh::chop); none: not
+    // read yet. Not set: by its name alone.
+    std::function<std::optional<bool>(std::string_view mesh)> has_cut_meshes;
+    // Whether a scatter tree of this item can be chopped to a stump, or snap.
+    bool can_be_drawn_cut(const world::ScatterItem& item, const world::Scene* scene) const;
     // As flush, within the budgets of a frame (starting play): what the
     // scene changed is queued and a share made; the rest follows.
     void catch_up(world::Scene& scene);
@@ -180,6 +186,7 @@ public:
         bool gave = false;                                           // something that stood gave way
         bool told = false;
     };
+    static constexpr float k_most_kick_told = 60000.0f; // N s: the most a kick's own dust and sound are sized by
     static constexpr float k_stops = 8.0f;    // times the weight behind a foot: heavier, a loose thing stops it
     static constexpr usize k_most_sent = 256; // loose things a kick sends off
     Kick kick(world::EntityId from, const DVec3& origin, const Vec3& way, float reach, float impulse, float speed, Kicked& kicked);
@@ -192,7 +199,7 @@ public:
     // The blows struck while simulating, as they come: each impact() (a footfall's: `from` its
     // giant) and each hit of a giant's limb on something fixed (a kick, a shoulder pushing into a
     // wall: sim::ContactHit::striker; `from` the giant whose limb it is, radius the contact's,
-    // 0). What reacts to blows with no body of its own (roadside props) takes them each frame;
+    // 0). What reacts to blows with no body of its own takes them each frame;
     // at most k_most_blows wait (the oldest go first).
     enum class BlowKind : u8 { footfall, limb };
     struct Blow {
@@ -244,6 +251,14 @@ public:
     };
     static constexpr usize k_dents_kept = 64;
     std::vector<DentMark> take_dents() { return std::exchange(m_dents, {}); }
+    // Blows on the open ground since the last take, from k_least_knock on (what fell or was thrown on it: a car, a
+    // slab off a building; at most k_dents_kept, the oldest dropped): what cracks a road.
+    struct GroundKnock {
+        DVec3 at{};
+        float impulse = 0.0f; // N s
+    };
+    static constexpr float k_least_knock = 10000.0f; // (1.5 t let fall from 2 m)
+    std::vector<GroundKnock> take_knocks() { return std::exchange(m_knocks, {}); }
     const world::GroundDamage& ground() const { return m_ground; }
     // What stomps did to the GPU's small foliage (bent, torn out), and the cells whose crush changed
     // since last taken (the renderer's copy follows).
@@ -458,6 +473,9 @@ public:
     }
 
     sim::PhysicsWorld& world() { return m_physics; }
+    // What meshes collide with (null: they do not). To outlive the last update.
+    void set_mesh_shapes(MeshCollision* shapes);
+    const MeshCollision* mesh_shapes() const { return m_mesh_shapes; }
     const sim::PhysicsWorld& world() const { return m_physics; }
     const sim::ScenePhysics& bodies() const { return m_bodies; }
     // Kits' pieces with nothing left that would bear (burnt through: FireState).
@@ -480,7 +498,7 @@ private:
     void take_splashes();
     void after_step(u32 steps); // the splashes, what is wet
     u64 m_water_entries = 0;
-    static std::vector<sim::TreeSpot> trees_of(const ScatterPlacer::Cell& placed, const world::Scene* scene);
+    std::vector<sim::TreeSpot> trees_of(const ScatterPlacer::Cell& placed, const world::Scene* scene) const;
     // The cell's placement given to the forest, with the scene's kept trees there.
     void give(world::CellCoord cell, const ScatterPlacer::Cell& placed);
     // When the scene's kept damage changed: the cells the forest knows whose
@@ -492,6 +510,7 @@ private:
     JobSystem m_jobs; // first: outlives the physics world
     sim::Dust m_dust; // before what emits into it
     std::vector<DentMark> m_dents;
+    std::vector<GroundKnock> m_knocks;
     world::EntityId m_blow_from = 0;
     bool m_stirring = false;
     std::vector<Blow> m_blows;
@@ -528,6 +547,7 @@ private:
     void mark_blast(const DVec3& point, float radius, float impulse);
     std::deque<ShotHit> m_recent;
     const HitTargets* m_targets = nullptr;
+    const MeshCollision* m_mesh_shapes = nullptr;
     u64 m_scene = 0;
     const world::Scene* m_scene_at = nullptr; // as last noticed (the editor's scene outlives this)
     u64 m_damage_edits = ~u64{0};             // the scene's kept damage the forest follows

@@ -180,6 +180,107 @@ GIANT_TEST("stress: a house stands with a wall out and comes down with most of i
     }
 }
 
+GIANT_TEST("stress: how far out a block hangs is measured level from what stands, and what may is set by the whole thing") {
+    // A column of four, an arm of six out from its top, and a hanger under the arm's end.
+    Build b;
+    for (int y = 0; y < 4; ++y) b.add({0.0f, 0.5f + static_cast<float>(y), 0.0f}, {1.0f, 1.0f, 1.0f}, y == 0);
+    for (int x = 1; x <= 6; ++x) b.add({static_cast<float>(x), 3.5f, 0.0f}, {1.0f, 1.0f, 1.0f});
+    const u32 hanger = b.add({6.0f, 2.5f, 0.0f}, {1.0f, 1.0f, 1.0f});
+    const u32 on = b.add({2.0f, 4.5f, 0.0f}, {1.0f, 1.0f, 1.0f}); // (stands on the arm: no further out than it)
+    b.join();
+    const std::vector<float> whole = overhang(b.blocks, b.bonds);
+    for (int y = 0; y < 4; ++y) GIANT_CHECK(whole[static_cast<usize>(y)] == 0.0f);
+    for (int x = 1; x <= 6; ++x) GIANT_CHECK(std::fabs(whole[static_cast<usize>(3 + x)] - static_cast<float>(x)) < 1e-4f);
+    GIANT_CHECK(std::fabs(whole[hanger] - 6.0f) < 1e-4f && std::fabs(whole[on] - 2.0f) < 1e-4f);
+    // What may: concrete's 4 m, or a quarter more than it did whole; half as much built shoddy.
+    const std::vector<float> may = may_hang(b.blocks, b.bonds, whole);
+    GIANT_CHECK(may[0] == 4.0f && may[5] == 4.0f && std::fabs(may[9] - 7.5f) < 1e-4f);
+    GIANT_CHECK(may_hang(b.blocks, b.bonds, whole, 0.5f)[0] == 2.0f && may_hang(b.blocks, b.bonds, whole, 0.5f)[5] == 2.5f);
+    std::vector<float> holds(b.bonds.size(), 2.0f);
+    GIANT_CHECK(may_hang(b.blocks, b.bonds, whole, 1.0f, holds)[0] == 8.0f);
+    // The column's second block gone: all above hangs by nothing (it falls: no measure). A second
+    // column under the arm's end and the first cut off its foot: the arm is measured from the new one.
+    std::vector<u8> alive(b.blocks.size(), 1);
+    alive[1] = 0;
+    const std::vector<float> off = overhang(b.blocks, b.bonds, alive);
+    GIANT_CHECK(off[0] == 0.0f && off[1] >= k_hangs_free && off[3] >= k_hangs_free && off[9] >= k_hangs_free);
+    Build c = b;
+    c.bonds.clear();
+    c.add({6.0f, 1.5f, 0.0f}, {1.0f, 1.0f, 1.0f});
+    c.add({6.0f, 0.5f, 0.0f}, {1.0f, 1.0f, 1.0f}, true);
+    c.join();
+    alive.assign(c.blocks.size(), 1);
+    alive[1] = 0;
+    const std::vector<float> other = overhang(c.blocks, c.bonds, alive);
+    GIANT_CHECK(other[hanger] == 0.0f && other[9] == 0.0f && std::fabs(other[4] - 5.0f) < 1e-4f && std::fabs(other[3] - 6.0f) < 1e-4f);
+    GIANT_CHECK(std::fabs(other[2] - 6.0f) < 1e-4f); // (under the arm's root: measured level, not along the way)
+    // A cut contact is no way; and lying on its side, down along x, the arm is a column on the hanger's side.
+    std::vector<u8> cut(c.bonds.size(), 0);
+    for (usize k = 0; k < c.bonds.size(); ++k) {
+        const StressBond& j = c.bonds[k];
+        if ((j.a == 8 && j.b == 9) || (j.a == 9 && j.b == 8)) cut[k] = 1;
+    }
+    GIANT_CHECK(overhang(c.blocks, c.bonds, {}, cut)[8] == 5.0f);
+    const std::vector<float> side = overhang(b.blocks, b.bonds, {}, {}, {-9.81f, 0.0f, 0.0f});
+    GIANT_CHECK(side[0] == 0.0f && std::fabs(side[1] - 1.0f) < 1e-4f && std::fabs(side[3] - 3.0f) < 1e-4f && std::fabs(side[9] - 3.0f) < 1e-4f);
+    // Nothing, no weight, bad numbers: an answer, nothing read past its end.
+    GIANT_CHECK(overhang({}, {}).empty());
+    GIANT_CHECK(overhang(b.blocks, b.bonds, {}, {}, {})[0] >= k_hangs_free);
+    std::vector<StressBond> bad = b.bonds;
+    bad.push_back({0, 0, {}, {1, 1, 1}, 1, Surface::concrete});
+    Build nan = b;
+    nan.blocks[5].center.x = std::nanf("");
+    const std::vector<float> odd = overhang(nan.blocks, bad);
+    GIANT_CHECK(odd.size() == b.blocks.size() && odd[0] == 0.0f);
+    GIANT_CHECK(may_hang(nan.blocks, bad, odd).size() == b.blocks.size());
+    // Bonds to blocks that are not there, a way through that is none, lists too short: read as far as they go.
+    bad.push_back({2, 400, {}, {1, 1, 1}, 1, Surface::concrete});
+    bad.push_back({900, 3, {}, {1, 1, 1}, 1, Surface::concrete});
+    bad.push_back({4, 5, {}, {1, 1, 1}, 7, Surface::concrete});
+    const std::vector<u8> few(3, 1), cut_few(2, 1);
+    const std::vector<float> short_of = overhang(b.blocks, bad, few, cut_few);
+    GIANT_CHECK(short_of.size() == b.blocks.size() && short_of[0] == 0.0f && short_of[3] >= k_hangs_free && short_of[9] >= k_hangs_free);
+    GIANT_CHECK(may_hang(b.blocks, bad, short_of).size() == b.blocks.size());
+}
+
+GIANT_TEST("stress: a bridge cut in the middle hangs no further than it may, one that loses a pier does") {
+    // Two piers 12 m apart, a deck of 13 over them and a wall of two courses on the deck.
+    Build b;
+    for (const float x : {0.0f, 12.0f}) {
+        for (int y = 0; y < 3; ++y) b.add({x, 0.5f + static_cast<float>(y), 0.0f}, {1.0f, 1.0f, 1.0f}, y == 0);
+    }
+    const u32 deck = static_cast<u32>(b.blocks.size());
+    for (int x = 0; x <= 12; ++x) b.add({static_cast<float>(x), 3.5f, 0.0f}, {1.0f, 1.0f, 1.0f});
+    for (int y = 0; y < 2; ++y) {
+        for (int x = 0; x <= 12; ++x) b.add({static_cast<float>(x), 4.5f + static_cast<float>(y), 0.0f}, {1.0f, 1.0f, 1.0f});
+    }
+    b.join();
+    const std::vector<float> whole = overhang(b.blocks, b.bonds);
+    const std::vector<float> may = may_hang(b.blocks, b.bonds, whole);
+    GIANT_CHECK(whole[deck] == 0.0f && whole[deck + 12] == 0.0f && std::fabs(whole[deck + 6] - 6.0f) < 1e-4f && std::fabs(may[deck + 6] - 7.5f) < 1e-4f);
+    GIANT_CHECK(std::fabs(whole[deck + 13 + 6] - 6.0f) < 1e-4f); // (the wall on it: as far out as what it stands on)
+    const auto far = [&](std::span<const u8> alive) {
+        const std::vector<float> now = overhang(b.blocks, b.bonds, alive);
+        usize n = 0;
+        for (usize i = 0; i < now.size(); ++i) n += now[i] < k_hangs_free && now[i] > may[i] ? usize{1} : usize{0};
+        return n;
+    };
+    // As built, and with its middle out (deck and wall): two arms of five, each no further out than before.
+    std::vector<u8> alive(b.blocks.size(), 1);
+    GIANT_CHECK(far(alive) == 0);
+    for (int row = 0; row < 3; ++row) alive[deck + static_cast<u32>(13 * row + 6)] = 0;
+    GIANT_CHECK(far(alive) == 0);
+    // A pier out from under it: what is over 4 m (or a quarter further than as built) from the other goes,
+    // the same every time it is measured.
+    alive.assign(b.blocks.size(), 1);
+    alive[1] = 0;
+    const usize gone = far(alive);
+    std::printf("  %zu of the deck and wall hang too far with a pier out\n", gone);
+    GIANT_CHECK(gone >= 3 * 4 && gone <= 3 * 8 && far(alive) == gone);
+    const std::vector<float> now = overhang(b.blocks, b.bonds, alive);
+    GIANT_CHECK(now[deck + 12] == 0.0f && now[deck + 9] <= may[deck + 9] && now[deck] > may[deck]);
+}
+
 GIANT_TEST("stress: a tall block is solved in time, with any piece of it gone") {
     const Build t = tower(60, Surface::concrete);
     StressSolver solver(t.blocks, t.bonds);

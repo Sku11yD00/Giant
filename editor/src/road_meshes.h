@@ -40,6 +40,11 @@ struct RoadLook {
     Vec3 color{};
     float roughness = 0.75f;
     world::MaterialMaps maps;
+    // How the weather lies on it (render::Material's road_*): metres a repeat of its texture, its
+    // puddles and its tracks in snow.
+    float tiling = 4.0f;
+    float puddles = 1.0f;
+    float tracks = 1.0f;
     bool operator==(const RoadLook&) const = default;
 };
 
@@ -59,6 +64,9 @@ struct RoadStrip {
     // Each point (as `points`): 1 where it lies on another road and dips under that road's surface
     // (an edge point, or any point of a road's very end); empty: none.
     std::vector<u8> under;
+    // Each row's left and right foot (rows * 2; empty: straight down): where the wall under that
+    // edge ends, out from the road and under the ground there (RoadMeshes::k_bank).
+    std::vector<Vec3> feet;
 };
 // A soft edge's mark, read by the renderer's shaders (common.slang's laid_uv): the edge's
 // vertices (and its wall's) have their u moved a whole k_road_soft_shift repeats out for each
@@ -69,11 +77,13 @@ struct RoadStrip {
 inline constexpr u32 k_road_soft_levels = 7;
 inline constexpr float k_road_soft_shift = 4096.0f;
 // The strips' surface (two triangles a square, facing up), a wall `skirt` metres down from each
-// side, uvs in metres / tiling (u across from the middle, v along), normals and tangents. Into
+// side (or down to its feet), uvs in metres / tiling (u across from the middle, v along), normals and tangents. Into
 // `locked` (when given): geometry::k_vertex_locked for each strip's first and last rows (walls
 // too), where it meets the next tile's mesh, so every level of detail keeps the seam.
 geometry::TriangleMesh road_mesh(const std::vector<RoadStrip>& strips, float tiling, float skirt,
                                  std::vector<u8>* locked = nullptr);
+// The strips' width at each of their mesh's vertices (geometry::pack_laid), found by place.
+std::vector<u32> road_words(const std::vector<RoadStrip>& strips, const std::vector<geometry::Vertex>& vertices);
 
 struct RoadMeshStats {
     u32 tiles = 0;     // with a road on them
@@ -106,6 +116,8 @@ public:
     };
     // The road meshes drawn on a tile (in the tile's place: its corner at height 0).
     void pieces(world::CellCoord cell, std::vector<Piece>& out) const;
+    // Whether (x, z) lies on a road (within half its width of its line).
+    bool covers(double x, double z) const;
     // Tiles whose pieces (or their looks) changed since the last call.
     std::vector<world::CellCoord> take_changed();
     RoadMeshStats stats() const;
@@ -129,6 +141,11 @@ public:
     // The most a point is raised over its own ground to clear the ground between points.
     static constexpr float k_most_raise = 0.25f;
     static constexpr float k_skirt = 0.35f;
+    // How far out (metres) the foot of a soft edge's wall stands: a low bank of the ground's own
+    // look. Straight down, the crease at its foot lay in ambient shade, a dark dotted line beside
+    // the road under a dull sky (the owner's PC, 2026-12-25).
+    static constexpr double k_bank = 0.8;
+    static constexpr double k_bank_under = 0.1; // the foot this far under the ground there, at least
     // Tiles whose heights are read a frame (the rest wait), the most made by one job, and the
     // most time (ms) a frame's reading may take (the first tile always read; a tile of a 12 m
     // road is about 850 points and ten times as many reads between them, some 0.5 ms: one

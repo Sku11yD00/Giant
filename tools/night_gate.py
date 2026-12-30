@@ -144,7 +144,7 @@ def lamp_cost(editor, at, rounds=3):
         editor.tool("set_render_settings", LAMPS_ON)
         if "shading" not in on or "shading" not in off:
             return None, None, caught_up, toggled
-        parts = {"shadows": on.get("lamp shadows", 0.0), "shading": on["shading"] - off["shading"],
+        parts = {"shadows": on.get("lamp shadows", 0.0), "shading": on["shading"] - off["shading"] + on.get("far field", 0.0) - off.get("far field", 0.0),
                  "voxel light": on.get("gi", 0.0) - off.get("gi", 0.0),
                  # (The lamps' light in the fog and dust: fog_light.slang.)
                  "air": on.get("air light", 0.0) - off.get("air light", 0.0)}

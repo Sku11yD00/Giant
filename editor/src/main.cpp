@@ -45,6 +45,7 @@
 #include "live_cells.h"
 #include "live_snapshot.h"
 #include "mcp_pump.h"
+#include "mesh_collision.h"
 #include "mesh_library.h"
 #include "asset_index.h"
 #include "asset_thumbnails.h"
@@ -58,6 +59,7 @@
 #include "particle_world.h"
 #include "event_effects.h"
 #include "water_falls.h"
+#include "unreal_import.h"
 #include "water_surf.h"
 #include "water_rocks.h"
 #include "weather_effects.h"
@@ -69,6 +71,7 @@
 #include "scatter_placer.h"
 #include "animation_state.h"
 #include "cloth_state.h"
+#include "road_bodies.h"
 #include "rope_state.h"
 #include "hair_state.h"
 #include "pose_bakes.h"
@@ -125,6 +128,8 @@
 #include "game_package.h"
 #include "game_saves.h"
 #include "game_ui.h"
+#include "ui/animation_cards.h"
+#include "ui/character_cards.h"
 #include "ui/panels.h"
 
 #include "giant/ai/mcp_server.h"
@@ -317,6 +322,17 @@ std::filesystem::path find_managed_dir() {
         }
     }
     return exe / "managed";
+}
+
+// The Unreal exporter: beside the editor in its package, else in the source tree above the build.
+std::filesystem::path unreal_script() {
+    const std::filesystem::path exe = platform::executable_dir();
+    std::error_code error;
+    for (std::filesystem::path up = exe; !up.empty(); up = up.parent_path()) {
+        if (std::filesystem::path script = up / "tools" / "unreal" / "giant_export.py"; std::filesystem::exists(script, error)) return script;
+        if (up == up.parent_path()) break;
+    }
+    return exe / "unreal" / "giant_export.py";
 }
 
 // The program's own file (package_game copies it under the game's name). Empty when it cannot be
@@ -707,6 +723,8 @@ int run(const Options& options) {
     // Files dropped on the window from Explorer are copied in on a worker; favourites and tags are read once.
     editor::AssetImporter importer;
     state.importer = &importer;
+    editor::UnrealImport unreal(unreal_script());
+    state.unreal = &unreal;
     {
         std::error_code cwd_error;
         const std::filesystem::path cwd = std::filesystem::current_path(cwd_error);
@@ -746,6 +764,8 @@ int run(const Options& options) {
     state.road_wear = &road_wear;
     editor::RoadProps road_props; // the kits rules stand along roads and trails (poles and wires, signs, guard rails)
     state.road_props = &road_props;
+    editor::RoadBodies road_bodies; // those near enough to be struck, solid and breakable
+    std::vector<editor::RoadBodies::Near> prop_near;
     bool road_props_all = false; // behind a loading screen: every chunk at once
     state.terrain_meshes = &terrain_meshes;
     state.machine_memory = platform::physical_memory();
@@ -784,6 +804,8 @@ int run(const Options& options) {
     world_streaming.ground_back = [&physics](world::Terrain& t, world::CellCoord c) { physics.ground_back(t, c); };
     world_streaming.ground_forget = [&physics](world::CellCoord c) { physics.ground_forget(c); };
     physics.set_hit_targets(&hit_targets);
+    editor::MeshCollision mesh_collision(meshes, *renderer, physics.world()); // what meshes collide with
+    physics.set_mesh_shapes(&mesh_collision);
     editor::PlayState play(physics);
     state.play = &play;
     editor::AnimationState animation(renderer.get()); // after the renderer: its copies leave first
@@ -1083,7 +1105,12 @@ int run(const Options& options) {
     scene_frame.road_wear = &road_wear;
     scene_frame.road_props = &road_props;
     scene_frame.wire_mesh = renderer->builtin(render::BuiltinMesh::cube);
+    physics.has_cut_meshes = [&meshes](std::string_view path) -> std::optional<bool> {
+        const giant::editor::MeshLibrary::Mesh* const mesh = meshes.find(path);
+        return mesh != nullptr ? std::optional<bool>(mesh->chop != nullptr) : std::nullopt;
+    };
     physics.take_frame_changes = [&scene_frame] { return scene_frame.take_for_followers(); };
+    editor::register_animation_cards(commands, state);
     editor::EditorPanels panels(commands, state, log_history);
     // After the registry, so scripts' OnStop can still run commands.
     ScriptRunner scripts(commands, state);
@@ -1352,6 +1379,13 @@ int run(const Options& options) {
         input.view.orientation = shown_photo.tilted(input.view.orientation); // (photo mode's tilt: the picture's alone)
         // The sun (or at night the moon) where the clock puts it.
         const editor::ClockLight lit = editor::clock_light(state.scene.lighting, time_of_day.shown());
+        // Lamps lit only at night, by the clock's sun (or the scene's, where no clock runs) and the cloud over it.
+        const world::Clock& hour = time_of_day.shown();
+        const float sun_degrees =
+            hour.on ? static_cast<float>(std::asin(std::clamp(static_cast<double>(world::sky_bodies(hour).sun.y), -1.0, 1.0)) * 57.29577951308232)
+                     : state.scene.lighting.sun_elevation_degrees;
+        const float cover = weather.shown() ? weather.shown()->cloud_cover : 0.0f;
+        const std::span<const render::LocalLight> scene_lights = editor::lit_at_night(scene_frame, editor::darkness_out(sun_degrees, cover));
         input.lighting = editor::weather_lighting(lit.lighting, weather.shown(), lit.daylight,
             editor::snow_in_view(weather.ground().snow_cover, weather_cover, state.render_settings.wet_surfaces),
             weather.shown() ? static_cast<float>(input.view.position.y) - weather.shown()->ground_level : 0.0f,
@@ -1474,10 +1508,10 @@ int run(const Options& options) {
         fire.decals(state, 2.0f * std::tan(0.5f * degrees_to_radians(state.camera.vertical_fov_degrees)) / static_cast<float>(std::max(view_height, 1u)), wet_decals);
         physics.wet().decals(physics.world(), wet_decals);
         input.decals_over = wet_decals; // (after the scene's: wet over a stain)
-        input.lights = scene_frame.lights;
+        input.lights = scene_lights;
         input.reflectors = scene_frame.reflectors;
         if (!effects.lights().empty() || !pulses.pulsing().empty()) { // (a fire's glow: last update's, as its particles)
-            frame_lights.assign(scene_frame.lights.begin(), scene_frame.lights.end());
+            frame_lights.assign(scene_lights.begin(), scene_lights.end());
             frame_lights.insert(frame_lights.end(), effects.lights().begin(), effects.lights().end());
             input.lights = frame_lights;
         }
@@ -1937,18 +1971,24 @@ int run(const Options& options) {
         frame_info.ui_ms = phase_ms[static_cast<usize>(editor::FramePhase::ui)]; // (the last frame's: the status bar's)
         phase_ms = {};
 
-        // The toolbar's Pause and Step (pause_game; F7, F8 here, as in play the keys are the player's):
+        // The toolbar's Pause and Step (pause_game; F7, F8, and F9 its photo mode here, as in play the keys are the player's):
         // forgotten once neither plays nor simulates, and while an export takes its frames (its time is its own).
         if ((!play.playing() && !physics.simulating()) || cutscene_export.taking_frames()) state.pause = {};
         if (!state.game_mode && (play.playing() || physics.simulating()) && !cutscene_export.taking_frames() && !ui->wants_keyboard()) {
             for (const platform::InputEvent& e : input) {
                 if (e.type != platform::InputEvent::Type::key || !e.down || e.repeat) continue;
                 // (A key the world binds in play is the world's: the toolbar's buttons still pause.)
-                if (play.playing() && key_binds.keys.bind_of(e.key, state.scene.key_binds) != nullptr) continue;
+                // (And a move's is the player's.)
+                if (play.playing() && (key_binds.keys.moves(e.key) || key_binds.keys.bind_of(e.key, state.scene.key_binds) != nullptr)) continue;
                 if (e.key == platform::Key::f7) {
                     (void)commands.execute("pause_game", {{"on", !state.pause.on}}, {});
                 } else if (e.key == platform::Key::f8) {
                     (void)commands.execute("pause_game", {{"step", 1}}, {});
+                } else if (e.key == platform::Key::f9 && play.playing()) {
+                    // (Photo mode, as the toolbar's camera: in play the mouse is the player's.)
+                    if (const ai::CommandResult r = commands.execute("set_photo_mode", {{"toggle", true}}, {}); !r.ok) {
+                        log_warning("editor", "photo mode: " + r.error);
+                    }
                 }
             }
         }
@@ -1977,6 +2017,7 @@ int run(const Options& options) {
         // Build the UI first: what it changes shows in this frame.
         (void)assets.poll(); // a finished look at the files, swapped in
         editor::take_imports(state); // files copied in from Explorer
+        editor::take_unreal_import(state);
         if (!play.playing()) editor::place_loaded(commands, state); // what was dropped before its file was read
         thumbnails.new_frame();
         ui->set_theme(state.layout.theme());
@@ -2108,6 +2149,7 @@ int run(const Options& options) {
                 path_draw.update(input, ui->wants_mouse(), ui->wants_keyboard(), static_cast<float>(window->point_width()),
                                  static_cast<float>(window->point_height()), state, commands);
             }
+            state.ground_wait.update(state, commands);
             if (!cutscenes.drives_camera()) viewport_camera.update(state.camera, delta);
         }
         if (!state.game_mode) panels.draw(frame_info);
@@ -2440,10 +2482,16 @@ int run(const Options& options) {
             road_wear.set_tints(road_tints, road_tints_known);
             road_scars.update(dents, state.scene.recipe, state.scene.terrain, physics.simulating(), physics.runs(),
                               state.scene.identity());
+            if (const auto knocks = physics.take_knocks(); physics.simulating()) road_scars.knock(knocks, state.scene.terrain);
             road_wear.update(state.scene.recipe, state.scene.terrain, terrain_meshes.last_changes(), dents,
                              physics.simulating(), physics.runs(), state.scene.identity(), state.camera.position);
             road_props.update(state.scene.recipe, state.scene.terrain, terrain_meshes.last_changes(), physics.simulating(),
                               state.camera.position, road_props_all ? 0.0 : editor::RoadProps::k_budget_ms);
+            // Those near the camera, and near every giant (whoever has limbs that strike), are solid.
+            prop_near.clear();
+            prop_near.push_back({state.camera.position, editor::RoadBodies::k_near_camera});
+            limbs.each_giant([&](const DVec3& at, double height) { prop_near.push_back({at, editor::RoadBodies::reach(height)}); });
+            road_bodies.update(state.scene, road_props, prop_near, physics.simulating(), physics.piece_poses());
             // Scatter under deep dents crushed (rocks and roots along a stomped road); stopping
             // (or a new run or scene) brings it back.
             if (!physics.simulating() || physics.runs() != scatter_crush_runs || state.scene.identity() != scatter_crush_scene) {

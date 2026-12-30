@@ -320,7 +320,7 @@ an offline cooker can use it without a device.
   perpendicular; the uv stays put.
 - **Cooked textures (photoreal part 3a-3a, `engine/texture`).** Material
   textures are cooked offline: `decode_image` reads PNG, JPEG, TGA or BMP
-  (stb_image), `make_mips` filters a full chain the way each kind's data
+  (stb_image) or WebP (libwebp), `make_mips` filters a full chain the way each kind's data
   means, and `cook` block compresses it (rgbcx, bc7enc), spread over the
   job system when given one. Colour is filtered in linear light and
   weighted by alpha, so cut-out edges keep their colour; BC7 sRGB, or BC1
@@ -495,6 +495,21 @@ an offline cooker can use it without a device.
   doubled the software renderer's frame time (the Windows CI gates). No history; timed as
   "contact shadows"; `RenderStats::contact_shadows`; MCP
   `set_render_settings`.
+- **The far field's pass.** Past `far_field_distance` the voxel world
+  stands in for the meshes left out (`march_voxels_woods`). A compute
+  pass (`resolve.slang`'s `cs_far`, timed as "far field", after "air
+  light"; only while a far field is marched) marches it once a pixel, to
+  the surface drawn there or, with multisampling, the furthest of the
+  pixel's, lights and fogs what it meets (`far_light`), and writes that
+  light and its distance to an rgba16_float target the frame's size (66 MB
+  at 4K). Shading, the edge pass and glass show it where it stands in front
+  of their surface (`far_covers`). Inside shading it was 88 KB of 464.
+- **Shader sizes.** WARP, the software card Windows CI draws with, loses
+  its device on a shader of about 592,000 bytes of DXIL, without saying
+  why. The build stops at any over 524,288 (`cmake/embed_file.cmake`), with
+  its name and size. The way out is a pass of its own for a part that needs
+  little from the rest: the sun's shadows (`cs_sun`), bounce light
+  (`cs_bounce`), the terrain's layers, the far field (`cs_far`).
 - **Terrain layers (photoreal part 5a).** A material with
   `Material::terrain` is shaded from `FrameInput::terrain_layers` (up to
   8; `gpu::Material` grew to 64 bytes for its flags). A full-size compute
@@ -879,8 +894,11 @@ an offline cooker can use it without a device.
   portable. A metallic-roughness map that is left out makes the material
   a non-metal (glTF's metallic factor defaults to 1). An entity or scatter
   item given the mesh takes it under the look fields given (also when its
-  mesh changes). Not read yet: other uv sets (dropped with a warning),
-  texture transforms, alpha, emissive maps, WebP/KTX2 images.
+  mesh changes). A part's uvs are the set its material's colour map is laid on,
+  with that map's tiling (KHR_texture_transform; an FBX texture's scaling, turn
+  and offset) worked in: a map on another set is left out with a warning, one
+  tiled another way drawn with the colour map's tiling. WebP images are read
+  (EXT_texture_webp). Not read yet: KTX2 images.
 - **Streaming (N1 part 4, `src/streaming.h`).** Cluster metadata (clusters,
   groups, LOD tree) stays on the GPU for every mesh, but the geometry
   (vertices, triangles) lives group by group in one fixed GPU pool
@@ -3714,7 +3732,9 @@ moved, turned off or given other numbers, and the ground follows.
   with clicks on the ground and adds the step with set_ground_recipe.
 - **Road meshes (roads piece 2).** A road step also lays a mesh along its
   spline (`editor/src/road_meshes.h`): one a road a terrain tile, made of
-  the spline pieces whose middle lies over the tile, each sample a row of
+  the spline pieces whose middle lies over the tile, each sample (and,
+  a centimetre apart, each side of where one of its sides comes onto
+  another road) a row of
   points across (about a ground sample apart, 3 to 33) on the ground the
   recipe flattened and crowned (`Terrain::height_at`, lifted 4 cm), a
   0.35 m wall down each side so the edge meets ground falling away, uvs in
@@ -3745,10 +3765,14 @@ moved, turned off or given other numbers, and the ground follows.
   depth as if slid towards the eye by that height over the eye's height
   above it, a quarter of the way at most), since past where
   its lift is a pixel the ground's far triangles would otherwise show
-  through. Where it is drawn does not move; shadows take its own depth. Contact shadows,
+  through. Where it is drawn does not move; shadows take its own depth, but
+  its bank, which runs in under the ground, looks its own up as high as it is
+  drawn (Hit::shadow_world), or it stood in the ground's. Contact shadows,
   found in the drawn depth, are left off a laid mesh's own surface (seen
   low along it, the raised depth shadowed the road with itself in a dark
-  stippled streak); the sun's shadow pages still fall on it.
+  stippled streak), and it casts none of them (the ground beside a far
+  road stood in the shadow of the raised edge); the sun's shadow pages
+  still fall on it.
   A laid mesh whose material has no base colour image (a road given no
   `road.maps`) gets tarmac's grain from resolve.slang (common.slang's
   `laid_grain`): stones set in bitumen at two sizes (a 256th and a 96th
@@ -3757,6 +3781,21 @@ moved, turned off or given other numbers, and the ground follows.
   of older and newer surface seen from far, on its colour
   and roughness, each fading to its mean as its cells near a pixel's
   width, so nothing finer than a pixel shimmers. No texture, no memory.
+  The weather lies on a road by its own section (`gpu::MaterialRoad`, a
+  row a material, uploaded only while some material is a road;
+  resolve.slang's `road_shape`, read off the mesh's uv): rain gathers in
+  its wheel tracks (a pair a lane) and a little in from its sides and
+  leaves its crown first, by its width at each vertex (`geometry::pack_laid`,
+  in the word other meshes grow by) and not where it lies on another road, and snow is packed thin and grey in the tracks. Potholes,
+  ruts and mud holes (sunk decals, on roads and trails alike) hand
+  `weather_surface` how deep they are, so they fill before level ground
+  does and are the last to dry, and snow fills them level (`GroundShape::settled`,
+  `deep`: 0.3 m of it where its cover is whole; a deeper crater is only lined). Puddles freeze to a pale sheet with no
+  rain rings. A trail's ground layer turns to mud (`TerrainLayer::mud`, automatic for a
+  layer a trail is painted with, and then only where it is painted): terrain.slang
+  gives how much of the ground is such soil (with its roughness, `terrain_rough_soil`)
+  and `weather_surface` makes it darker and slicker by the wetness there. All of it follows the weather's own wetness, snow and ice,
+  a weather zone's too; `road.puddles` and `road.snow_tracks` override it.
   A road's side frays into the ground (`road.soft_edge`, 0 to 1): the
   mesh's edge vertices, and its wall's, carry a mark in their u, a whole
   4096 texture repeats out for each of up to 7 levels (`k_road_soft_shift`;
@@ -3865,6 +3904,36 @@ moved, turned off or given other numbers, and the ground follows.
   it all back. Drawn with
   the cell's ground as its decals, as the scars are. `get_terrain`'s
   `roads.wear` counts the tiles, decals and those cleared.
+- **Changing one road (roads piece 13).** `set_path`, `change_path_point`
+  and `remove_path` (`editor/src/road_edit.h`) change one path step (`copy_path`
+  lays another like it); a look
+  alone (`recipe_steps_alike`) is put in without reading the rest of the
+  recipe, anything else runs set_ground_recipe's work. Every path has a name
+  no other has (`path_names`), and so has each prop beside it ("Road 2 / 0 /
+  14"). A prop changed by hand is kept by its slot, which counts along the
+  path: when the line or the rules change, `carry_prop_changes` gives each
+  change to the place of its rule nearest where it was, and leaves alone one
+  whose ground is not loaded. `PathPicker` and `pick_road_prop` find what is
+  under the pointer; `editor/src/ui/road_cards.h` draws the settings.
+  `editor/src/road_kinds.h` makes roads, trails and single roadside props
+  placed things (Outliner, + Add, handles, Details). What
+  moves the ground is taken when a control is let go, a look while it is
+  dragged.
+- **What a road's edit works through.** A recipe holds up to 512 steps. A
+  river's or path's footprint (`giant/world/recipe_footprint.h`) is the 64 m
+  cells along its line, not the square round it: set_ground_recipe loads,
+  counts and reworks those alone, so a road from corner to corner of a wide
+  map is taken. `RecipeFootprints` works out a step's cells only when its box
+  meets the change, and the commands above name the other steps
+  (`{same_as: k}`) instead of sending them as text.
+- **Edits waiting for their ground.** In an open world an edit that reaches
+  ground not loaded fails with "loading ground". Everything people do in the
+  panels, the viewport and the quick find goes through `GroundWait::run`
+  (`editor/src/ground_wait.h`), which keeps such an edit, with what goes with it
+  (a new road's roadside), and gives it again once the ground is in. One waits
+  at a time: another edit of the recipe meanwhile is refused (the road cards
+  are greyed), the same drag's next value takes its place, undo drops it, and
+  so does another scene.
 - **Roadside props (roads piece 10).** A trail or road step's `props`
   (`giant/world/road_prop_rules.h`, at most 16 rules) stand kits along it by
   themselves: one every so many metres, along the outside of bends too tight
@@ -3888,11 +3957,49 @@ moved, turned off or given other numbers, and the ground follows.
   big pieces. Guard rails tip with the ground under their ends and stretch to
   meet round a bend. `editor/src/road_dress.h` has ready-made kits and styles
   (`dress_road`, and every road the path pen lays); the kits are marked
-  breakable, but a prop has no body yet: it joins the destruction system once
-  that is in. Limits: a prop is known by its step, rule and slot (steps
-  reordered, it is another; it needs an id of its own before it can break);
+  breakable (the next point). Limits:
   a prop cannot be picked in the viewport; props end where the loaded ground does; a dent draws its
-  whole cell's props again; wires do not sway; street lamps burn by day too.
+  whole cell's props again; wires do not sway. Street lamps light at dusk
+  (`Lamp::at_night`, any entity's or kit piece's lamp): `lit_at_night` leaves
+  those that are off out of the frame's lights, by the clock's or the scene's
+  sun and the cloud over it, all together, and turns the glow
+  of the surface that carries one with it.
+- **Roadside props break (roads piece 14).** While simulating, the props
+  within 96 m of the camera and 32 m plus 1.5 heights of every giant
+  (`LimbState::each_giant`: whoever has limbs that strike) are put in the
+  scene as its guests (`editor/src/road_bodies.h`, `world::Scene::put_guest`).
+  Physics, marks, fire and drawing ask `Scene::find_here`, which answers for
+  guests too, so a prop breaks, scars and burns as any breakable kit;
+  `Scene::find` and `entities()` do not know them, so no command, copy or save
+  takes one for an entity. At most 1,500, the nearest by their share of the
+  circle they are in (a giant's far ones never take the place of those beside
+  the player); one goes 32 m further out than it came; one that broke stays
+  while the run lasts and over that count. They are looked for when somebody
+  went 8 m or a quarter of their circle, and no more than every eighth frame
+  for ground dented or roads streaming in, only in the cells round them.
+  A whole guest is drawn with its road's other props as before, so its coming
+  and going draws nothing again. A broken one is drawn after everything else in
+  its cell, and holes are left where it and its wires were in the cell's list:
+  shadows and voxels of the rest stay (as for felled trees). A wire to a prop
+  that lost its top is not drawn. Stopping stands them all up. A prop's id is a
+  hash of its road's name (its number among the unnamed), its rule and its
+  slot, from 2^52 + 2^51 on (whole in a JSON number, clear of the scene's own):
+  what a game's save keeps of a broken one finds it again, unless the road was
+  renamed or the rule moved since; renamed while simulating, a broken one goes
+  and a whole one of the new name stands there. Guests never join what they
+  touch into one building. Measured (development build, checks on): 0.31 ms a
+  frame for a giantess running down 8 km of dressed road; 535 props solid and
+  1,697 pieces loose by one blast, 26 ms a frame with all the physics. Limits:
+  what is thrown further than 96 m from the camera and no giant near goes
+  through props there; a road's props are not in the walkers' ground
+  (`nav_state.cpp`); a broken wire is gone, it does not hang.
+- **What lands on a road cracks it (roads piece 14).** A blow on the open
+  ground of 10,000 N s or more (`PhysicsState::take_knocks`: 1.5 t let fall
+  from 2 m) by a body, not a giant's limb (that dents: above), lays one
+  cracks decal on a road, 0.25 to 1.5 m in radius by the cube root of the
+  blow, unless a scar at least about its size is there already
+  (`RoadScars::knock`). The ground keeps its shape and nothing is thrown out;
+  a trail shows nothing. They count among the 1,024 scars and go with them.
 - **Baked stretches (roads piece 7).** `bake_path` freezes a stretch of a
   path step (`[from, to)` metres along its spline; `next` bakes on from
   where the last stretch ends, `whole` all of it; parts already baked are
@@ -4602,13 +4709,16 @@ before a blow, so a town at rest costs what it did.
   nothing shows until it breaks. Whoever goes by a placement's piece indices
   asks `Scene::kit_of(entity)`, never `find_kit(entity.kit)`; the simulation
   names the cut its bodies are made of ("wall\x1f3", `name_of_kit` gives
-  "wall"), which no list or file shows. Scatter and roadside props use the
-  first cut only. A file pre-cut by hand has the one way it was cut.
+  "wall"), which no list or file shows. Scatter uses the
+  first cut only; a roadside prop is drawn whole by the first and breaks by its own. A file pre-cut by hand has the one way it was cut.
 - A cube of glass, and a mirror (`Mirror` on; glass unless its surface says
   otherwise), is cut into shards, not blocks: from a box of its real size
   (`MeshLibrary::k_box_prefix`, "@box/<mm>x<mm>x<mm>", no file), about 24 a
   square metre (24 to 96 asked for; fewer where they would be under 12 cm
-  across), all of its one look. A breakable placement keeps the
+  across). A shard's faces are of the pane's look; its edges, where it broke,
+  are a part of their own named "Inside Glass", clear glass whatever the pane
+  was given (a mirror's silver is on its face), so shards lying on the ground
+  show their edges; a sliver under 5 cm has one part. A breakable placement keeps the
   entity's mirror: its image shows until something comes loose, then each
   shard reflects by its own material (screen and voxel reflections).
   `tools/glass_shatter_stress_probe.py`.
@@ -4660,7 +4770,10 @@ What a blow leaves on what it did not break is a mark (`DamageMarks`,
 editor): cracks, a dent, a web in glass or a gouge along wood's grain, by the
 surface, sized by the cube root of the blow. A mark is kept in the frame of
 its entity or kit piece, so it moves with a loose piece or a driven thing,
-and when a piece splits it goes to the child that had its place. Marks are
+and when a piece splits it goes to the child that had its place. A piece loose
+by itself carries only the marks that fit on it: one wider than 1.5 times its
+length goes (`DamageMarks::k_most_of_loose`), so a pane's web is not laid on
+the floor round one of its shards; pieces come down still joined keep theirs. Marks are
 decals (`FrameInput::decals_over`, after the scene's own, which are not
 copied for them), 2,048 kept by default (`set_damage_marks`), 64 made a step
 at most, the oldest let go. They go when the simulation stops.
@@ -4736,7 +4849,39 @@ more (a wall that bears little still takes its share when its neighbour goes).
 `k_strain_steps` fixed steps later (one more for every 100 pieces being weighed),
 neither sooner nor later whatever the frame rate or the workers, so a collapse is
 the same every run; the most overloaded bonds give, what loses its hold falls
-and the rest is weighed again, so a collapse runs through a building. A
+and the rest is weighed again, so a collapse runs through a building. Where a
+bond carries twice what it takes or more (`k_give_at_once`: a ground floor
+blown out), the next answer is taken sooner: up to `k_give_passes` weighings in
+the steps of one (6 up to 1,000 pieces, fewer for more, one over 3,000:
+`k_give_work`; `k_quick_steps` each at least and a third of the usual wait for
+all that is being weighed; what falls in between adds its own `k_strain_steps`),
+so the storeys above do not hang
+there weighing after weighing; never under a hand's push. Each answer still
+gives one round of bonds, and what lost its hold falls before the next: weighing
+on in one answer with what gave cut (tried) ran away, the fallen still hanging on
+in the sums, and brought a steel frame house beside a blast down whole.
+
+The weighing alone lets too much hang: storeys over a blown-out corner of a large
+block share their pull over hundreds of floor joints to the wings, and each joint
+is allowed what the hardest worked tenth of the whole building's carry. So an
+answer that leaves nothing far overloaded also measures how far out each piece
+hangs (`sim::overhang`): 0 where it stands on the ground or on a piece under it
+that does (through a contact lying level, 3 cm wide or more), else the shortest
+way, measured level, through the contacts to one that stands. A piece may hang
+`MaterialStrength::hangs` metres (concrete 4, stone and brick 3, drywall 2.5,
+plaster and glass 2, wood 5, steel 8; the most among its joints, each the weaker
+material of its two pieces; times the kit's `hold`), or a quarter more than it
+does in the whole building where that is more (`sim::may_hang`: a bridge's
+deck, a balcony, a wide hall's floor stay as built). What hangs further by
+`k_hang_slack` (25 cm) is let go where it meets what may stay
+(`Broken::k_let_go` on those bonds: no hinge of bent steel holds it there, it
+comes down), and the rest stands as a ragged stub: a layer each weighing,
+where what is behind it then hangs too far in its turn. Not under a hand's push
+either, nor on an answer that did not settle. Known limits: over a gap wider
+than twice the limit the strip above its middle goes on every storey, a shaft
+and not the arch real masonry leaves; one long uncut piece with an end on a
+support counts as standing whole; a single kit on a slope has only its lowest
+pieces on the ground (a building joined from placements has each on its own). A
 giant's limb pushing on a piece is a load on it. An answer that did
 not settle gives nothing.
 
@@ -5017,11 +5162,24 @@ again; a cell placed again does so for its trees; a new scene forgets the
 forest's ids as the scene's bodies clear the world whole
 (`ScenePhysics::clear(others)`).
 
-Known limits: a tree falls whole from its foot (no stump, no splintering;
-the destruction rings are N4 part 6), and the foot can slide a little as it
-tips since nothing pins it; fallen trees are not saved (N4 part 8) and
-stand again when their cell is placed again (a ground edit, the camera
-leaving the placer's radius); trunks stand only near the camera, so a tree
+A blow far past its strength snaps a tree instead (`ScatterTree::snap`, 2.5
+times by default, each tree 0.7 to 1.5 of that by where it stands; 0 never;
+else a tree with an axe's notch in it goes at the notch whatever fells it): what falls is the
+trunk above the cut an axe would make (`geometry::k_chop_height`), its stump
+stays and collides, and both are drawn as a chopped tree's are but with
+splintered ends (`geometry::make_splinters`, made with the other cut meshes at
+import, so nothing is made while playing). Only a tree whose wood can be drawn
+cut does (an assembly's). Snapped trees are kept with the scene (`KeptTree::
+snapped`), can be cut into logs, and do not regrow. The forest tells the same
+`BreakEvents` as kits do: wood torn where a trunk snaps, giving where one is
+torn up, landing where it comes down, so splinters, cracks, thuds and the
+player's shake come from `break_effects`. A wood snapped at once has its
+stumps put in cell by cell and their bodies made together: 2048 trees laid
+down far off take 3.4 ms snapped, 2.7 ms whole (release build, a cloud machine).
+
+Known limits: a snapped trunk always breaks at the one height, a fallen one
+does not break further where it lands, trees do not burn, and the foot can slide a little as it
+tips since nothing pins it; trunks stand only near the camera, so a tree
 farther than about 450 m never falls; the player's and a giant's kinematic
 bodies make no contacts with fixed trunks (as with buildings: `impact` is
 the way in).
@@ -6845,7 +7003,7 @@ overlap in view). The GPU's cost at 4K on an RTX 5090 was 0.9 ms with
 2,900 prints in view (4096 kept, 60 m), all on screen at once; the
 shader passes a pixel outside a print's stamp before its march. Cost: a landing poses its sole
 and looks its picture up (a few microseconds); a new picture is one
-`press_sole` (at most 96 by 96) of the sole laid flat (its tilt as it came down taken out: a heel-first step would press only its heel's sliver a centimetre deep), its relief squeezed into half the depth (a sole curving up at heel and toes still prints whole, as soft ground takes the rolling foot) and its points spread over the gaps between them (a coarse mesh's lattice of points pressed a grid of pits) on the main thread, once a frame at
+`press_sole` (at most 96 by 96) of the sole laid flat (its tilt as it came down taken out: a heel-first step would press only its heel's sliver a centimetre deep), its relief squeezed into half the depth (a sole curving up at heel and toes still prints whole, as soft ground takes the rolling foot) and the gaps between its points filled (a coarse mesh's rows of points pressed pits and left a band unpressed between two rows far apart: its heights are opened on a grid, the lowest within the gap and then the highest, which leaves the outline where it was and an arch wider than the gaps as it is), its picture twice as fine as the stamp through a cubic B-spline (a wall two cells wide was lit in flat bands) on the main thread, once a frame at
 most, and some 48 KB with its levels; a frame copies the prints into its
 decal list (4096 prints: under 5 ms a frame with sanitizers on in the
 stress test, a fraction of that in release) and bins those in view;
@@ -8381,7 +8539,7 @@ weather's and the effects'), on the game clock (paused: none),
 deterministic; the falls found again only when the drawn water changes
 (`WaterMeshes::version`). `set_water_falls` (`on`, `amount`),
 `get_water_falls` (the falls found, what they gave), `get_effects`
-`emitting.water_falls` and the Effects panel.
+`emitting.water_falls` and the Water panel.
 
 Water parts round what stands in it (W4e: rocks, piers, posts, a boulder
 just covered; `editor/src/water_rocks.h`, `world::obstacle_flow`). Found
@@ -8734,7 +8892,9 @@ byte block before the swell's in the water's data, `gpu::WaterBed`), the
 editor feeding tiles out to `k_water_bed_reach` (192 m) round the camera
 while a visible sea swells, with or without foliage (and to
 `k_grime_ground_reach`, 128 m, for shading's dirt splashed up from the
-ground, `ResolveExtras::grime_ground`; the crush only with foliage). The sea's vertex
+ground, `ResolveExtras::grime_ground`, and for the terrain's layers
+creeping up the foot of what stands on it, `gpu::TerrainSeam` and
+`seam_share` in terrain.slang; the crush only with foliage). The sea's vertex
 shader reads the ground under each corner (`shoaling` in water.slang):
 the swell's height fades to nothing over the last `k_shoal_depth` (2.5 m,
 times the sea's `waves`) of water and on dry ground, rising a little
@@ -9935,6 +10095,23 @@ lakes) follows that water down the loaded ground and makes the river,
 its speed by Manning's rule, plus a lake in each basin it fills on the
 way. Both read the loaded ground within their radius once (about a
 second at 1 m samples over 1 km: an authoring command, never in play).
+
+**Water with a bed of its own** (`world/water_bed.h`,
+`editor/src/water_place.h`). `place_water` and `edit_water_points` give a
+lake or a river its level from the ground (`lay_river`, `lay_lake`: never
+rising downstream) and a `Water::bed_depth`: from then on every command
+that changes it goes through `WaterShaping`, which puts the ground its bed
+lay in back, digs the bed and banks where it lies now (`dig_water_bed`,
+sides 0.6 and banks 0.7 metres a metre, a rim of 0.25 m), and digs again
+the beds of others that lay in the same tiles. The ground without beds and
+the ground as digging left it are kept a tile each while the scene is open
+(not saved): a height that differs from what digging left was changed
+since, and is the ground; after a change of the ground recipe the
+difference is added to the ground under the bed. `bed_depth` 0 lets go: the
+ground stays as it is. One command, or one drag, is one undo step of water
+and ground; tiles that come out the same keep their version, so nothing
+that follows the ground is made again for them. Ground of an open world
+that is not loaded refuses it.
 
 **Water that moves (piece 3a).** Where something disturbs water (a stomp
 in a river, a dam let go) it is simulated: the shallow-water equations on
@@ -14311,12 +14488,20 @@ break in blocks, each wall part also a `whole` box drawn until the
 placement breaks (a few draws a piece, not one a block). Its module is
 fixed by its kits: a new size is a new grey box. `place_building_pieces`
 puts pieces down by role in one undo step: each mesh file becomes once a
-one-piece kit, "<set>: <role> <file>", that every placement with the same
+kit, "<set>: <role> <file>", that every placement with the same
 fit and breakable flag shares, fitted to its role (`fit_building_piece`:
 a wall runs from its place along x, a wall made along z is turned; a floor
-lies under its place; a post stands centred), solid by the hull round its
-shape except windows, doors and gables, whose hull would fill their hole
-(they are solid once cut). Variants of a role are picked by weight from a
+lies under its place; a post stands centred). In a breakable set the file
+is cut as what it is made of (`cut_building_piece`: brick in courses,
+glass in shards..., a wall's worth of pieces, one level), so the kit is the
+file whole, drawn until it breaks, and its pieces, each solid by its own
+hulls: a window or a doorway is solid round its hole and open through it,
+and a building of mesh pieces comes down by them. A file is cut once (its
+kit is shared; ~0.4 s a wall under the debug build) and cut again where it
+stood, turned and scaled as it was, when its file is exported anew
+(`place_cut_pieces`). What cannot be cut, and a set that does not break,
+is one piece, solid by the hull round its shape except windows, doors and
+gables, whose hull would fill their hole. Variants of a role are picked by weight from a
 hash of the place, so placing again picks the same. Undo keeps only the
 ids; what it takes away is what redo puts back.
 
@@ -14343,8 +14528,18 @@ turned (yaw) and tilted (pitch) row by row from the ridge, the last column
 and row cut up to whole sixteenths of the module (a little eave and gable
 overhang); a ridge piece runs along it if the set has one; the short ends
 take the set's gable pieces (stretched across the span and up to the rise),
-or rows of wall an eighth of a storey high cut down to sixteenths in a
-stepped triangle. Cutting in sixteenths bounds the cut kits a whole town
+or, in a set with none, rows of wall an eighth of a storey high cut down
+to sixteenths in a stepped triangle. The grey-box set has a gable piece:
+a true triangle a module wide and a storey high, made of columns (about
+a metre wide, sixteen at most; drawn as its two halves while whole) that are each a wedge, a box with a sloping top made from its name
+alone (`MeshLibrary::k_wedge_prefix`, "@wedge/<width>x<height at one
+end>x<at the other>x<depth>" in mm), with its corners as its hull, so it
+breaks column by column; a grey-box gable is raised into the roof slab's
+depth, in steps of a 32nd of its height (so a town's roofs of any pitch
+share a bounded set of gable cuts a span), so its slope lies inside the
+slabs from eave to ridge (no
+teeth, no gap, no two faces in one plane). A kit's made meshes are loaded
+when the kit is made, so picking and snapping know their boxes at once. Cutting in sixteenths bounds the cut kits a whole town
 makes (a few hundred at most a set, whatever its buildings) where exact
 cuts made one or more a building; only walls off the module's grid are cut
 exactly, to close. Cutting a kit to a size (`stretched_kit_for`, inside
@@ -14386,7 +14581,20 @@ farthest from the door among those; a stress test of 200 houses of every
 size from 8 x 4 to 24 x 20 m, 2 to 5 storeys and both windings checks that
 every top storey is reached (choosing by distance alone stranded 80 of
 them). A set's mesh stairs must climb along x within a module and be half
-a module wide, else build_building leaves them out and says so.
+a module wide, else build_building leaves them out and says so. The grey
+box's stairs are two flights and a half landing in one module (up the
+near half to a landing across the far end at half a storey, back on the
+other half; treads 0.19 m up for 0.375 m along in the default module, slabs
+with a storey's headroom less a tread under the flight over them), so with
+them (`stairs_have_landings`: its stairs kit has a "landing") every
+storey's stairs stand alike, one over the other, and need floor on the one
+side they are stepped onto and off from: every house of two tiles or more
+is reached, one row deep too. A grey box saved before has one straight
+flight and switches back as above; made anew while buildings stand with
+those stairs it keeps them straight (make_grey_box_set says which in
+`stairs`, and takes `stairs` to choose). A one-tile house, with no floor
+beside its well, gets no stairs (`no_stairs`), as does a set with the
+landing stairs and another flight beside them.
 
 *In the editor.* As the editor map places them: the toolbar's Snap and
 Build each have an arrow beside them opening their options (a right-click
@@ -14462,7 +14670,17 @@ Most settings work themselves out and can be changed on one thing.
 dimmed with "Auto" beside it (a choice reads "Auto (High)") until it is
 changed; a changed one gets the reset dot, which puts it back to automatic.
 The hover tip says the automatic value either way. The command's field
-takes the value, or null for automatic.
+takes the value, or null for automatic. The Grime card (grime_card.cpp) is
+one: what a thing's surface lays over its look, each value changeable on it.
+It shows only what the thing takes: nothing on skin, eyes, hair and decals,
+glass's own wear on glass (smudges, fingerprints, dust, water spots), only the brightness on cloth, ropes and anything with bones, and
+nothing from the ground on what can move (a dynamic body, a swing). On a kit
+it says where its pieces' grime comes from. The Scatter panel has the same
+rows (`grime_rows`) for each thing a layer spreads, in a folded list
+(ui/scatter_items.h) whose changes are set_scatter_item_grime, and the Picture
+panel has a switch for the whole view (set_render_settings' `grime`). Such a change
+places nothing again: ScatterPlacer hands the cells the new grime where they
+stand (`repaint`), nearest first, a few thousand instances a frame.
 
 ## A character's cards (skin, eyes, hair cards, shapes, jiggle)
 
@@ -14493,8 +14711,10 @@ registries carry it, so a system never edits the panels:
 
 - **Placed things** (`placed_things.h`): what has a place but is no entity
   (triggers, use points, sounds, echo and look zones, camera rigs, walking
-  links, people's places; roads, water and weather zones are still on their
-  panels, and move here with their own systems' next changes).
+  links, people's places, roads, trails and what stands beside them; water
+  and weather zones are still on their panels, and move here with their own
+  systems' next changes). What people do to them goes through
+  `EditorState::ground_wait`: a road's edit may wait for its ground.
   A `PlacedKind` says how many there are, their names and places, their
   settings (the fields of its `set` command) and the commands that make,
   change and take one away. From that come the Outliner's rows (only those
@@ -14743,6 +14963,16 @@ with it; links are not followed and build trees are left out; a drop stops at
 20,000 files or 16 GB. Files already under the working folder are shown, not
 copied. When a copy finishes (`take_imports`, once a frame) the list is
 looked at again and the first file picked.
+
+File > Import from Unreal project (`import_unreal`, `UnrealImport`) brings
+assets out of an Unreal project on this computer: `tools/unreal/giant_export.py`,
+which the package holds in `unreal/`, runs the project's own Unreal without a
+window and writes .glb, .assembly and .png files into `assets/unreal/<project>`.
+Python and Unreal are programs of their own beside the editor, their output in
+`giant_cache/unreal_import/log.txt`. Stopping is asked by a file the script
+looks for (`--stop-file`), so Unreal is stopped with it; killing the script
+alone would leave Unreal running. It also ends when the editor is gone
+(`--owner`). Each project has a folder of its own. The project is only read.
 
 Favourites and tags (`AssetNotes`) are text in giant_assets.json in the
 working folder (rule 8; hidden from the browser), changed by

@@ -93,6 +93,17 @@ TexCoord grain_uv(const TrunkSection& at, const Vec3& p);
 
 TriangleMesh make_cut_face(const TrunkSection& at, bool up, u32 sides = k_chop_sides);
 
+// A trunk's end where it was snapped, not cut: the wood's own splinters standing out of the
+// section (up: a stump's; down: the foot of what fell), long at one side where it tore last,
+// over the flat face that closes the trunk between them. None reaches farther than
+// k_splinter_reach of the trunk's radius.
+inline constexpr u32 k_splinters = 30;
+inline constexpr float k_splinter_reach = 2.4f;
+TriangleMesh make_splinters(const TrunkSection& at, bool up, u32 count = k_splinters);
+// What of make_splinters' mesh meets the trunk: the rim of its flat face (the splinters only stand
+// on it, so far off they may simplify away).
+std::vector<u8> locks_on_face(const TriangleMesh& mesh, u32 sides = k_chop_sides);
+
 // A log to be scaled to its size (radius, length, radius): a cylinder's side 1 in radius along
 // y from -0.5 to 0.5 (bark: u once around, v along), and its two flat ends (cut wood).
 inline constexpr float k_log_length = 2.0f; // metres: what a felled trunk is cut into
@@ -108,6 +119,8 @@ struct ChopMeshes {
     TriangleMesh top;   // the trunk above the cut
     TriangleMesh stump_face;
     TriangleMesh top_face;
+    TriangleMesh stump_splinters; // the same two ends where a blow snapped it instead
+    TriangleMesh top_splinters;
     // Stage 1 first, stages - 1 of them, opening toward +Z; with `turns` over 1 (a trunk not
     // round) as many again for each further step of yaw (2 pi / turns): [turn * (stages - 1) + stage - 1].
     std::vector<NotchMeshes> notches;

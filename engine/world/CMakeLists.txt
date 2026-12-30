@@ -9,6 +9,8 @@ giant_module(world
   src/terrain_brush.cpp
   src/height_map.cpp
   src/ground_recipe.cpp
+  src/recipe_footprint.cpp
+  src/recipe_channels.cpp
   src/recipe_water.cpp
   src/road_props.cpp
   src/roads.cpp
@@ -19,6 +21,7 @@ giant_module(world
   src/weather_zone.cpp
   src/wind.cpp
   src/water.cpp
+  src/water_bed.cpp
   src/chop.cpp
   src/hydrology.cpp
   src/people.cpp
@@ -49,6 +52,7 @@ giant_module_tests(world
     tests/test_weather_zone.cpp
     tests/test_clock.cpp
     tests/test_water.cpp
+    tests/test_water_bed.cpp
     tests/test_chop.cpp
     tests/test_hydrology.cpp
     tests/test_people.cpp

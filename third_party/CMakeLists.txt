@@ -360,8 +360,10 @@ set_target_properties(Jolt PROPERTIES POSITION_INDEPENDENT_CODE ON)
 # ours through its own atomics, which a sanitizer must see.
 giant_apply_sanitizers(Jolt)
 # (Optimized there: every check stays, and the physics stress tests take minutes, not half an hour.)
+# Without fused multiply-adds, which Jolt's build asks gcc for: gcc fuses the same function differently from one place
+# it is inlined at to the next, and the checks that a body's bounds are exactly what they come to stop the run.
 if((GIANT_SANITIZE OR GIANT_SANITIZE_THREAD) AND NOT MSVC)
-  target_compile_options(Jolt PRIVATE -O2)
+  target_compile_options(Jolt PRIVATE -O2 -ffp-contract=off)
 endif()
 if(GIANT_SANITIZE_THREAD AND NOT MSVC)
   # Jolt swaps its fences for acq_rel atomics under TSan, which it detects
@@ -501,6 +503,31 @@ add_library(stb_image_lib STATIC ${stb_impl})
 target_include_directories(stb_image_lib SYSTEM PUBLIC ${stb_dir})
 set_target_properties(stb_image_lib PROPERTIES POSITION_INDEPENDENT_CODE ON)
 add_library(third_party::stb_image ALIAS stb_image_lib)
+
+# libwebp: WebP decoding for the texture cooker (BSD 3-clause), for glTF files whose images are
+# WebP (EXT_texture_webp). Its decoder's sources only, compiled here outside our warning flags,
+# single-threaded.
+giant_fetch_source(libwebp https://github.com/webmproject/libwebp.git
+  4fa21912338357f89e4fd51cf2368325b59e9bd9) # v1.6.0
+FetchContent_Declare(libwebp
+  SOURCE_DIR ${libwebp_kept}
+  SOURCE_SUBDIR no-cmake
+)
+FetchContent_MakeAvailable(libwebp)
+file(GLOB webp_sources ${libwebp_SOURCE_DIR}/src/dec/*.c ${libwebp_SOURCE_DIR}/src/utils/*.c)
+file(GLOB webp_dsp ${libwebp_SOURCE_DIR}/src/dsp/*.c)
+list(FILTER webp_dsp EXCLUDE REGEX "(enc|cost|ssim)[a-z_0-9]*\\.c$")
+add_library(webp_decoder_lib STATIC ${webp_sources} ${webp_dsp})
+target_include_directories(webp_decoder_lib PRIVATE ${libwebp_SOURCE_DIR})
+target_include_directories(webp_decoder_lib SYSTEM PUBLIC ${libwebp_SOURCE_DIR}/src)
+set_target_properties(webp_decoder_lib PROPERTIES POSITION_INDEPENDENT_CODE ON)
+if(NOT WIN32)
+  # (Its tables of functions are set up once under a lock: textures decode on several workers.)
+  find_package(Threads REQUIRED)
+  target_compile_definitions(webp_decoder_lib PRIVATE WEBP_USE_THREAD)
+  target_link_libraries(webp_decoder_lib PRIVATE Threads::Threads)
+endif()
+add_library(third_party::webp ALIAS webp_decoder_lib)
 
 # tinyexr: OpenEXR decoding (BSD 3-clause; it carries OpenEXR's own
 # BSD-licensed PIZ code), for the asset browser's pictures of HDR images.

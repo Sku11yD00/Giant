@@ -1,8 +1,9 @@
 // Trees that fall: the scatter trees (world::ScatterTree) near the camera
 // stand in the physics world as trunk bodies (fixed capsules: what falls
 // into them stops). Struck hard enough (a contact at least the tree's
-// strength, or impact()) a trunk snaps at its foot and topples away from
-// the blow, a body of its own falling onto what is there: trees it strikes
+// strength, or impact()) a trunk gives at its foot and topples away from
+// the blow (struck far harder it snaps in two and leaves a splintered
+// stump: TreeSpot::snap), a body of its own falling onto what is there: trees it strikes
 // hard enough fall in turn, and a building's pieces break as under any
 // other blow (ScenePhysics reads the same hits). Once it comes to rest a
 // fallen tree sleeps (costing the steps nothing) and wakes, falling again,
@@ -33,6 +34,7 @@
 // stay fallen where they lie.
 #pragma once
 
+#include "giant/sim/break_events.h"
 #include "giant/sim/dust.h"
 #include "giant/sim/physics.h"
 #include "giant/world/cell.h"
@@ -54,6 +56,9 @@ struct TreeSpot {
     float height = 10.0f;       // metres, foot to top
     float buried = 0.0f;        // metres of it below the ground (the item's sink): left out of the trunk
     float strength = world::k_default_tree_strength; // N s
+    // A blow this many times `strength` snaps it at chop_at (which must be over 0) rather than
+    // tearing it up whole (world::ScatterTree::snap; 0: never).
+    float snap = 0.0f;
     // Where an axe's cut goes, metres over the foot (what draws the tree has its notch and
     // stump made at that height); 0: where the first blow lands, within the chop zone; under 0:
     // what draws it cannot show a cut, so the blow that fells it fells it whole (no stump).
@@ -71,6 +76,8 @@ struct FallenTree {
     float cut = 0.0f;
     // Cut into logs (FallenCell::logs): its top is not drawn; its stump stays.
     bool logged = false;
+    // A blow snapped it at `cut` (no axe): both ends are splintered.
+    bool snapped = false;
     // On its way down or rolling (its body moved since the last look): drawn somewhere new each
     // frame, so whoever draws it keeps it out of what is costly to change (the voxel world)
     // until it lies still.
@@ -157,7 +164,8 @@ struct ForestStats {
     u32 shrugged = 0; // blows enough to fell a tree left out (the caps), in all
     u32 laid = 0;     // fallen with no body (laid down where they fell: far off), now
     u32 kept = 0;     // of those, lying as the scene's kept damage says (they stay down)
-    u32 chopped = 0;  // trees with a notch in them, or chopped down
+    u32 chopped = 0;  // trees with a notch in them, or chopped down, or snapped
+    u32 snapped = 0;  // of those, snapped by a blow
     u32 logs = 0;     // logs lying
     u32 regrown = 0;  // chopped-down trees stood up again by chop_regrow, in all
 };
@@ -240,6 +248,8 @@ public:
     float chop_health(const TreeSpot& spot) const;
     // Where felled trees throw up dust (none: no dust). Not owned.
     void set_dust(Dust* dust) { m_dust = dust; }
+    // Where trunks snapping, roots giving way and trees landing are told (none: nowhere). Not owned.
+    void set_breaks(BreakEvents* breaks) { m_breaks = breaks; }
     // Every fallen tree stands again (their bodies go; trunks made again by
     // the next syncs). A simulation stopping.
     void reset();
@@ -284,6 +294,7 @@ private:
         bool stump_refused = false;
         float log_taken = 0.0f;   // blows its fallen top has taken
         bool logged = false;      // its top cut into logs (Cell::logs)
+        bool snapped = false;     // a blow broke it here, not an axe (it does not grow back: no felled tree does)
         u64 felled_at = 0;        // the step it fell at (chop_regrow)
     };
     struct Log {
@@ -313,7 +324,8 @@ private:
         u32 index = 0;
         Vec3 away{};   // which way it falls (across its trunk, after normalizing)
         float taken = 0.0f; // the blow, N s
-        float cut = 0.0f;   // chopped: what falls is the tree above this (0: whole)
+        float cut = 0.0f;   // chopped or snapped: what falls is the tree above this (0: whole)
+        bool snap = false;  // snapped by the blow (topple and lay leave its stump)
     };
     struct Falling {};
 
@@ -326,6 +338,12 @@ private:
     BodyDesc trunk(const TreeSpot& spot, Motion motion, float cut = 0.0f) const;
     // The cell's chops as chopped() shows them.
     void show_chops(world::CellCoord coord, const Cell& cell);
+    // Whether a blow of `taken` snaps the tree in two rather than tearing it up.
+    bool snaps(const Cell& cell, u32 index, float taken) const;
+    // The stumps of trees just snapped (`near`: with their bodies).
+    void leave_stumps(std::vector<Topple>& snapped, bool near);
+    void tell_felled(const TreeSpot& spot, float cut, bool snapped);
+    BodyDesc stump_body(const TreeSpot& spot, float cut) const;
     // A chopped-down tree's stump gets its body (false: the world refused it).
     bool make_stump(const Cell& cell, Chop& chop);
     // A tree fallen whole takes its notch with it.
@@ -392,6 +410,7 @@ private:
     u32 m_laid = 0;
     u32 m_kept = 0;
     Dust* m_dust = nullptr;
+    BreakEvents* m_breaks = nullptr;
 };
 
 } // namespace giant::sim

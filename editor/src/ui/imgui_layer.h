@@ -9,6 +9,8 @@
 
 #include "theme.h"
 
+#include <imgui.h>
+
 #include <memory>
 #include <vector>
 
@@ -16,6 +18,9 @@ struct ImGuiContext;
 struct ImFont;
 
 namespace giant::editor {
+
+// The key ImGui knows a platform key by (ImGuiKey_None: one it is not told of, a gamepad's buttons).
+ImGuiKey imgui_key_of(platform::Key key);
 
 class ImGuiLayer {
 public:

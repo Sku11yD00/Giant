@@ -585,14 +585,20 @@ GIANT_TEST("voxel scene: bricks left with nothing over them are emptied a lot at
     const u32 filled = b.voxels->stats().bricks;
     GIANT_CHECK(filled > 50);
     b.instances.resize(1); // the one at (-7, 1.1, -7) stays
-    u32 built = 0;
-    int frames = 0;
-    for (; frames < 50 && (frames == 0 || b.voxels->stats().pending > 0); ++frames) {
+    u32 built = 0, most = 0;
+    int frames = 0, worked = 0;
+    for (; frames < 200 && (frames == 0 || b.voxels->stats().pending > 0); ++frames) {
         b.step(0.5f);
         built += b.voxels->stats().built;
+        most = std::max(most, b.voxels->stats().built);
+        worked += b.voxels->stats().built > 0 ? 1 : 0;
     }
     GIANT_CHECK(b.voxels->stats().pending == 0);
-    GIANT_CHECK(frames <= 10);
+    // (By the frames that emptied any, not by all it took: a frame whose half millisecond went to another
+    // program on a busy machine begins nothing, and there may be several of those. A slow build empties
+    // fewer in its half millisecond, 35 of 83 at most under the sanitizers, in a handful of frames still.)
+    std::printf("voxel scene: %u bricks emptied in %d frames, %d of them emptying, %u at most in one\n", built, frames, worked, most);
+    GIANT_CHECK(worked <= 10);
     GIANT_CHECK(built + 2 >= filled); // each emptied counts as built
     GIANT_CHECK(b.voxels->stats().bricks > 0 && b.voxels->stats().bricks <= 4);
     GIANT_CHECK(b.voxels->probe(0, {-7.0, 1.2, -7.0}) == VoxelProbe::solid);

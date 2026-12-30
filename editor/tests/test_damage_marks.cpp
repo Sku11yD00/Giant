@@ -337,3 +337,57 @@ GIANT_TEST("damage marks: rubble does not crack again as it tumbles, a bullet st
     GIANT_CHECK(f.run("fire", {{"origin", {at.x, at.y + 5.0, at.z}}, {"direction", {0, -1, 0}}}).ok && f.run("step_physics", {{"seconds", 0.1}}).ok);
     GIANT_CHECK(f.physics.marks().size() == then + 1);
 }
+
+GIANT_TEST("damage marks: a mark wider than the loose piece it is on goes with the fall, one that fits stays") {
+    Fixture f;
+    f.create({{"shape", "cube"}, {"position", {0, -0.5, 0}}, {"scale", {60, 1, 60}}, {"surface", "dirt"}});
+    // (A shard's worth of glass, and a slab that carries its marks.)
+    const Json small = {{"shape", "cube"}, {"position", {0, 3, 0}}, {"scale", {0.3, 0.3, 0.02}}, {"surface", "glass"}};
+    const Json large = {{"shape", "cube"}, {"position", {0, 3, 0}}, {"scale", {4, 4, 0.3}}, {"surface", "concrete"}};
+    GIANT_CHECK(f.run("create_kit", {{"name", "shard"}, {"pieces", {small}}}).ok && f.run("create_kit", {{"name", "slab"}, {"pieces", {large}}}).ok);
+    GIANT_CHECK(f.run("set_kit_breakable", {{"name", "shard"}, {"breakable", true}, {"strength", 20000}}).ok);
+    GIANT_CHECK(f.run("set_kit_breakable", {{"name", "slab"}, {"breakable", true}, {"strength", 20000}}).ok);
+    const world::EntityId shard = f.create({{"kit", "shard"}, {"position", {0, 0, 0}}});
+    const world::EntityId slab = f.create({{"kit", "slab"}, {"position", {20, 0, 0}}});
+    GIANT_CHECK(f.run("simulate", {{"on", true}}).ok && f.run("step_physics", {{"seconds", 0.1}}).ok);
+    // A web of a metre on the shard, cracks of a metre or so on the slab.
+    const float blow = 3000.0f;
+    GIANT_CHECK(DamageMarks::size_of(DamageMarks::Kind::web, blow, false) > DamageMarks::k_most_of_loose * 0.3f);
+    GIANT_CHECK(DamageMarks::size_of(DamageMarks::Kind::cracks, blow, false) < DamageMarks::k_most_of_loose * 4.0f);
+    GIANT_CHECK(f.strike(shard, 0, {0.0, 3.0, 0.01}, {0, 0, 1}, blow) && f.strike(slab, 0, {20.0, 3.0, 0.15}, {0, 0, 1}, blow));
+    GIANT_CHECK(f.physics.marks().size() == 2 && !f.decals().empty());
+    // Standing, both show theirs, the shard's too: the pane round it is what it would be on.
+    GIANT_CHECK(f.physics.marks().size() == 2);
+    GIANT_CHECK(f.run("impact", {{"point", {0, 3, 1}}, {"radius", 2}, {"impulse", 1.0e6}}).value["loosened"] == 1);
+    GIANT_CHECK(f.run("impact", {{"point", {20, 3, 1}}, {"radius", 3}, {"impulse", 1.0e7}}).value["loosened"] == 1);
+    GIANT_CHECK(f.run("step_physics", {{"seconds", 0.1}}).ok);
+    const usize before = f.physics.marks().size(); // (the blasts may mark the slab again)
+    (void)f.decals();
+    GIANT_CHECK(f.physics.marks().size() == before - 1);
+    GIANT_CHECK(!f.physics.marks().marks().contains(shard) || f.physics.marks().marks().at(shard).empty());
+    GIANT_CHECK(f.physics.marks().marks().contains(slab) && !f.physics.marks().marks().at(slab).empty());
+}
+
+GIANT_TEST("damage marks: pieces that come down still joined keep a crack wider than one of them") {
+    Fixture f;
+    f.create({{"shape", "cube"}, {"position", {0, -0.5, 0}}, {"scale", {60, 1, 60}}, {"surface", "dirt"}});
+    // A foot, and two blocks side by side on it: the foot knocked out, they come down as one.
+    Json pieces = Json::array();
+    pieces.push_back({{"shape", "cube"}, {"position", {0, 0.5, 0}}, {"scale", {2, 1, 0.3}}, {"surface", "concrete"}});
+    pieces.push_back({{"shape", "cube"}, {"position", {-0.5, 1.5, 0}}, {"scale", {1, 1, 0.3}}, {"surface", "concrete"}});
+    pieces.push_back({{"shape", "cube"}, {"position", {0.5, 1.5, 0}}, {"scale", {1, 1, 0.3}}, {"surface", "concrete"}});
+    GIANT_CHECK(f.run("create_kit", {{"name", "wall"}, {"pieces", pieces}}).ok);
+    GIANT_CHECK(f.run("set_kit_breakable", {{"name", "wall"}, {"breakable", true}, {"strength", 20000}}).ok);
+    const world::EntityId wall = f.create({{"kit", "wall"}, {"position", {0, 0, 0}}});
+    GIANT_CHECK(f.run("simulate", {{"on", true}}).ok && f.run("step_physics", {{"seconds", 0.1}}).ok);
+    const float blow = 15000.0f;
+    GIANT_CHECK(DamageMarks::size_of(DamageMarks::Kind::cracks, blow, false) > DamageMarks::k_most_of_loose * 1.0f);
+    GIANT_CHECK(f.strike(wall, 1, {-0.4, 1.5, 0.15}, {0, 0, 1}, blow));
+    GIANT_CHECK(f.run("impact", {{"point", {0, 0.3, 0.4}}, {"radius", 0.5}, {"impulse", 1.0e6}}).ok);
+    GIANT_CHECK(f.run("step_physics", {{"seconds", 0.3}}).ok);
+    const Json p = f.run("get_physics").value;
+    GIANT_CHECK(p["chunks"].get<u32>() >= 1);
+    (void)f.decals(); // (the blast's own mark on the foot, loose by itself, may go: not asked here)
+    const auto on = f.physics.marks().marks().find(wall);
+    GIANT_CHECK(on != f.physics.marks().marks().end() && std::any_of(on->second.begin(), on->second.end(), [](const DamageMarks::Mark& m) { return m.piece == 1 && m.size > DamageMarks::k_most_of_loose; }));
+}

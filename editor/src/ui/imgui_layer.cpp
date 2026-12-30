@@ -243,6 +243,8 @@ ImFont* add_font(ImGuiIO& io, std::span<const std::uint8_t> ttf, const char* nam
 
 } // namespace
 
+ImGuiKey imgui_key_of(platform::Key key) { return to_imgui(key); }
+
 void ImGuiLayer::apply_style() {
     ImGuiStyle& style = ImGui::GetStyle();
     style = ImGuiStyle();

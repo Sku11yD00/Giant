@@ -8,7 +8,6 @@
 #include "giant_test.h"
 
 #include <bitset>
-#include <chrono>
 #include <cstdio>
 #include <random>
 #include <string>
@@ -150,7 +149,7 @@ GIANT_TEST("player keys: 64 binds and every move rebound at random, a key never 
     std::mt19937 rng(7);
     const int n = 200000;
     int done = 0;
-    const auto start = std::chrono::steady_clock::now();
+    const giant::test::Work start;
     for (int i = 0; i < n; ++i) {
         const Key key = static_cast<Key>(rng() % static_cast<u32>(Key::count)); // (unknown sometimes: none)
         std::string why;
@@ -165,15 +164,15 @@ GIANT_TEST("player keys: 64 binds and every move rebound at random, a key never 
             break;
         }
     }
-    const double us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count() / n;
+    const double us = start.us() / n;
     std::printf("    a key rebound in %.2f us (64 binds), %d of %d done, %zu binds moved\n", us, done, n, k.moved.size());
     GIANT_CHECK(sound(k, binds) && done > n / 2);
     // A press looked up as the binds are pressed: every key, many times.
-    const auto look_start = std::chrono::steady_clock::now();
+    const giant::test::Work look_start;
     usize found = 0;
     for (int r = 0; r < 2000; ++r)
         for (usize key = 1; key < static_cast<usize>(Key::count); ++key) found += k.bind_of(static_cast<Key>(key), binds) != nullptr;
-    const double look_us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - look_start).count() /
+    const double look_us = look_start.us() /
                            (2000.0 * static_cast<double>(static_cast<usize>(Key::count) - 1));
     std::printf("    a press looked up in %.3f us, %zu found\n", look_us, found);
     GIANT_CHECK(us < 200.0 && look_us < 20.0); // (debug and sanitizers)

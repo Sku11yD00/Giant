@@ -207,7 +207,13 @@ Json field_start(std::string_view name, const Json& schema, const Json& ahead, u
         const double none = std::min(std::max(0.0, least_of(*items, -1e12)), limit(*items, "maximum", 1e12));
         return Json::array({none, none, none});
     }
-    case FieldKind::pair: return Json::array({0.0, 0.0});
+    case FieldKind::pair: {
+        // (From and to: a size's as it is, else as near none as its numbers may be.)
+        const Json& of = schema["items"];
+        const double from = name == "size" || name == "scale" ? 1.0 : 0.0;
+        const double start = std::min(std::max(from, least_of(of, -1e12)), limit(of, "maximum", 1e12));
+        return Json::array({start, start});
+    }
     case FieldKind::colour: return Json::array({1.0, 1.0, 1.0});
     case FieldKind::entity: return picked;
     case FieldKind::entities: return picked != 0 ? Json::array({picked}) : Json::array();

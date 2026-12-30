@@ -160,6 +160,7 @@ std::optional<world::Kit> roadside_kit(std::string_view name) {
     world::Kit kit;
     kit.name = name;
     kit.breakable = true;
+    kit.joins = false; // (a guard rail's lengths side by side are not one building)
     const auto about = [](Vec3 axis, float degrees) { return quat_from_axis_angle(axis, degrees * 0.017453293f); };
     if (name == k_pole) {
         post(kit, 0.0f, 0.0f, 8.9f, 0.24f, k_wood);
@@ -181,6 +182,7 @@ std::optional<world::Kit> roadside_kit(std::string_view name) {
         glass.lamp.intensity = 14.0f;
         glass.lamp.range = 16.0f;
         glass.lamp.source_radius = 0.12f;
+        glass.lamp.at_night = true;
         kit.strength = 2500.0f;
     } else if (sign_speed(name) > 0) {
         // (Round, facing the traffic coming to it: -x.)

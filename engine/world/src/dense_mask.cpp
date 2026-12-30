@@ -240,7 +240,17 @@ std::optional<std::vector<DenseMaskChange>> dense_mask_changes(const DenseMask& 
     // Paths: the cells (k_cell_size squares) where what covers them changed, so a path moved in
     // one place makes the masks near there alone again.
     if (!std::ranges::equal(before.paths(), after.paths())) {
-        const PathTiles was = path_tiles(before.paths(), k_cell_size), now = path_tiles(after.paths(), k_cell_size);
+        // (Those alike in both, counted from either end and in place between, add the same to both.)
+        const auto &a = before.paths(), &b = after.paths();
+        usize first = 0, last = 0;
+        const usize shared = std::min(a.size(), b.size());
+        while (first < shared && a[first] == b[first]) ++first;
+        while (last < shared - first && a[a.size() - 1 - last] == b[b.size() - 1 - last]) ++last;
+        std::vector<SurfacedPath> old_ones, new_ones;
+        const bool paired = a.size() == b.size();
+        for (usize k = first; k < a.size() - last; ++k) if (!paired || !(a[k] == b[k])) old_ones.push_back(a[k]);
+        for (usize k = first; k < b.size() - last; ++k) if (!paired || !(a[k] == b[k])) new_ones.push_back(b[k]);
+        const PathTiles was = path_tiles(old_ones, k_cell_size), now = path_tiles(new_ones, k_cell_size);
         for (const CellCoord c : changed_path_tiles(was, now)) {
             out.push_back({{c.x * k_cell_size, c.z * k_cell_size, (c.x + 1) * k_cell_size, (c.z + 1) * k_cell_size},
                            std::nullopt, 0.0f});

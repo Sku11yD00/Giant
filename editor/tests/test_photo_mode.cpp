@@ -9,7 +9,6 @@
 
 #include "giant_test.h"
 
-#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -305,7 +304,7 @@ GIANT_TEST("photo stress: a frame of photo mode with every key held and a storm 
     for (const Key k : {Key::w, Key::d, Key::e, Key::v, Key::right_bracket, Key::equals, Key::left_shift}) events.push_back(key(k, true));
     events.push_back(key(Key::f, true));
     for (int i = 0; i < 1000; ++i) events.push_back(mouse(static_cast<float>(i % 7) - 3.0f, static_cast<float>(i % 5) - 2.0f));
-    const auto start = std::chrono::steady_clock::now();
+    const giant::test::Work start;
     const int frames = 20000;
     for (int i = 0; i < frames; ++i) {
         (void)photo.handle_input(events);
@@ -313,7 +312,7 @@ GIANT_TEST("photo stress: a frame of photo mode with every key held and a storm 
         const PhotoView drawn(photo, camera);
         if (i == 0) events.erase(events.begin(), events.begin() + 8); // (the keys stay held; F pressed once)
     }
-    const double us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count() / frames;
+    const double us = start.us() / frames;
     std::printf("photo mode frame: %.2f us with 1000 mouse moves\n", us);
     const DVec3 off = photo.shot().position - photo.anchor();
     GIANT_CHECK(std::sqrt(off.x * off.x + off.y * off.y + off.z * off.z) <= 1000.0 + 1e-6 && std::isfinite(photo.shot().yaw));
@@ -343,12 +342,11 @@ GIANT_TEST("photo writer: pictures are encoded and written on its thread, all th
         // A 4K picture: what the main thread no longer waits for.
         std::vector<u8> big(static_cast<usize>(3840) * 2160 * 4);
         for (usize i = 0; i < big.size(); ++i) big[i] = static_cast<u8>((i * 2654435761u) >> 13);
-        const auto start = std::chrono::steady_clock::now();
+        const giant::test::Work start;
         writer.write(folder / "big.png", 3840, 2160, std::move(big));
-        const double handed_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+        const double handed_ms = start.ms(); // (encoded here it would be a hundred times that)
         writer.wait();
-        const double all_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
-        std::printf("photo writer: a 4K picture handed over in %.3f ms, on disk after %.0f ms\n", handed_ms, all_ms);
+        std::printf("photo writer: a 4K picture handed over in %.3f ms\n", handed_ms);
         GIANT_CHECK(std::filesystem::exists(folder / "big.png") && handed_ms < 50.0);
     }
     std::filesystem::remove_all(folder, error);

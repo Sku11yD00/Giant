@@ -11,7 +11,10 @@
 //                            .draw = [&state](const world::Entity& e, DetailsEdit& edit) { ... }});
 //
 // Each card is drawn after the built-in ones (Transform, Shape, Look, Light,
-// Physics, Effect, Hair), in `order` then the order added, only for the things
+// Physics, Effect, Hair), in `order` then the order added; one whose order is
+// under k_first_details_order says what the thing is (a piece of a building
+// set) and comes right under Transform instead, where it is seen without
+// scrolling. Only for the things
 // `shows` accepts, and found by the Find a setting box by its title and
 // `settings` (keep them the controls' labels). Its controls change things
 // only through commands (rule 7): DetailsEdit::set runs set_entity on the
@@ -46,12 +49,15 @@ struct DetailsEdit {
     std::function<void(std::string_view command, ai::Json args)> run;
 };
 
+// Cards of a lower order come right under Transform, before Shape and Look.
+inline constexpr i32 k_first_details_order = 100;
+
 struct DetailsCardSpec {
     std::string title;          // unique; the card's header
     const char* icon = "";      // ui/icons.h (Lucide); "" for none
     std::string about;          // what the card is for (list_details_cards, its header's hover tip)
     std::vector<std::string> settings; // its settings' names, for Find a setting
-    i32 order = 1000;           // lower first; the built-in cards come before any
+    i32 order = 1000;           // lower first; under k_first_details_order: right under Transform, else after the built-in cards
     std::function<bool(const world::Entity&)> shows; // which things carry it (none: every thing)
     std::function<void(const world::Entity&, DetailsEdit&)> draw;
 };

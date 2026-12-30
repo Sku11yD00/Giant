@@ -5,7 +5,7 @@
 // rewound, normals transformed (or made flat when the file has none, as the
 // glTF spec asks). Units are metres and +Y is up, as in the engine.
 //
-// Read for now: positions, normals, texture coordinates (TEXCOORD_0),
+// Read for now: positions, normals, texture coordinates (the set its material's colour map is on, that map's KHR_texture_transform worked in),
 // tangents and indices of triangle, strip and fan primitives, the
 // positions of line primitives (hair curves: ImportResult::curves), and one skin
 // with its skeleton and animation clips. Tangents the file lacks are made
@@ -80,7 +80,7 @@ struct ImportedImage {
 
 // A glTF material as the engine draws it: metallic-roughness factors (base
 // colour linear, emissive times KHR_materials_emissive_strength) and the
-// images of its four maps, each read with TEXCOORD_0.
+// images of its maps, each read with the uv set and tiling of its colour map (the mesh's uvs).
 struct ImportedMaterial {
     std::string name;
     Vec3 base_color{1.0f, 1.0f, 1.0f};
@@ -101,6 +101,22 @@ struct ImportedMaterial {
     // as leaves, without going by its name.
     bool leaves = false;
     float through = 0.0f;
+    // The colour of the light through it, where the file gives one (glTF's
+    // KHR_materials_diffuse_transmission): through_color (linear; may pass 1) times through_image's
+    // colour (sRGB, over the colour map's uvs), the light on its far side that comes out of the
+    // side seen. glTF parts a surface's light between its two faces where Unreal (whose leaves
+    // tools/unreal/export_meshes.py writes so) adds the far side's to the near one's: here it is
+    // twice the file's factor times its colour, Unreal's subsurface colour. Said: it wins over
+    // `through` (an amount for a tint by the base colour).
+    bool through_tinted = false;
+    Vec3 through_color{1.0f, 1.0f, 1.0f};
+    ImportedImage through_image;
+    // Light through it (KHR_materials_transmission's factor, 0 to 1: glass at 1, as Blender writes
+    // its glass and Principled BSDF's transmission), and whether it is a solid of glass with a
+    // thickness (KHR_materials_volume's thickness factor, in the mesh's own units: a bottle, a lens)
+    // rather than a thin sheet (a window pane, 0).
+    float transmission = 0.0f;
+    float thickness = 0.0f;
     float roughness = 1.0f;
     float metallic = 1.0f;
     bool says_metallic = false; // the file gives it a look at all (none: metallic is only glTF's default)

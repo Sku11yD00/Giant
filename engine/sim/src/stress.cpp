@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
+#include <queue>
 
 namespace giant::sim {
 
@@ -209,17 +211,17 @@ private:
 } // namespace
 
 MaterialStrength strength_of(world::Surface surface) {
-    // (Pressed, pulled, sheared, stiffness, safety, the least it bears. Concrete's pull is with its steel in it; a
+    // (Pressed, pulled, sheared, stiffness, safety, the least it bears, metres it hangs out. Concrete's pull is with its steel in it; a
     // house's timbers and a frame's steel are built with more to spare, masonry with less.)
     switch (surface) {
-    case world::Surface::stone: return {60.0e6f, 4.0e6f, 8.0e6f, 40.0e9f, 3.0f, 0.02f};
-    case world::Surface::brick: return {12.0e6f, 0.6e6f, 1.2e6f, 12.0e9f, 2.5f, 0.05f};
-    case world::Surface::plaster: return {5.0e6f, 0.6e6f, 0.8e6f, 4.0e9f, 2.5f, 0.05f};
-    case world::Surface::drywall: return {4.0e6f, 0.8e6f, 0.8e6f, 2.5e9f, 2.5f, 0.05f};
-    case world::Surface::glass: return {200.0e6f, 20.0e6f, 20.0e6f, 70.0e9f, 2.5f, 0.02f};
-    case world::Surface::wood: return {35.0e6f, 30.0e6f, 6.0e6f, 11.0e9f, 4.0f, 0.005f};
-    case world::Surface::metal: return {250.0e6f, 250.0e6f, 150.0e6f, 200.0e9f, 5.0f, 0.005f};
-    default: return {30.0e6f, 5.0e6f, 5.0e6f, 25.0e9f, 3.0f, 0.02f};
+    case world::Surface::stone: return {60.0e6f, 4.0e6f, 8.0e6f, 40.0e9f, 3.0f, 0.02f, 3.0f};
+    case world::Surface::brick: return {12.0e6f, 0.6e6f, 1.2e6f, 12.0e9f, 2.5f, 0.05f, 3.0f};
+    case world::Surface::plaster: return {5.0e6f, 0.6e6f, 0.8e6f, 4.0e9f, 2.5f, 0.05f, 2.0f};
+    case world::Surface::drywall: return {4.0e6f, 0.8e6f, 0.8e6f, 2.5e9f, 2.5f, 0.05f, 2.5f};
+    case world::Surface::glass: return {200.0e6f, 20.0e6f, 20.0e6f, 70.0e9f, 2.5f, 0.02f, 2.0f};
+    case world::Surface::wood: return {35.0e6f, 30.0e6f, 6.0e6f, 11.0e9f, 4.0f, 0.005f, 5.0f};
+    case world::Surface::metal: return {250.0e6f, 250.0e6f, 150.0e6f, 200.0e9f, 5.0f, 0.005f, 8.0f};
+    default: return {30.0e6f, 5.0e6f, 5.0e6f, 25.0e9f, 3.0f, 0.02f, 4.0f};
     }
 }
 
@@ -466,6 +468,101 @@ std::vector<float> bond_capacity(std::span<const StressBond> bonds, std::span<co
         const float own = i < intact.size() ? intact[i].most() : 0.0f;
         const float built = strength_of(bonds[i].surface).safety * std::max(own, usual);
         out[i] = std::max(safety, 0.0f) * std::max(built, strength_of(bonds[i].surface).bears);
+    }
+    return out;
+}
+
+namespace {
+constexpr float k_stands_on = 0.03f; // metres of a contact, the narrow way, to stand on it
+}
+
+std::vector<float> overhang(std::span<const StressBlock> blocks, std::span<const StressBond> bonds, std::span<const u8> alive,
+                             std::span<const u8> cut, const Vec3& down) {
+    const usize n = blocks.size();
+    std::vector<float> out(n, k_hangs_free);
+    const float heavy = length(down);
+    if (n == 0 || !(heavy > 0.0f)) return out;
+    const Vec3 up = down * (-1.0f / heavy);
+    const auto lives = [&](u32 i) { return i < n && (alive.empty() || (i < alive.size() && alive[i] != 0)); };
+    std::vector<u32> first(n + 1, 0);
+    const auto usable = [&](usize k) {
+        return (k >= cut.size() || cut[k] == 0) && bonds[k].a != bonds[k].b && lives(bonds[k].a) && lives(bonds[k].b);
+    };
+    for (usize k = 0; k < bonds.size(); ++k) {
+        if (!usable(k)) continue;
+        ++first[bonds[k].a + 1];
+        ++first[bonds[k].b + 1];
+    }
+    for (usize i = 0; i < n; ++i) first[i + 1] += first[i];
+    struct Way {
+        u32 to = 0;
+        float level = 0.0f; // metres across `down`
+        bool on = false;    // `to` stands on this one
+    };
+    std::vector<u32> next(first.begin(), first.end() - 1);
+    std::vector<Way> ways(first[n]);
+    for (usize k = 0; k < bonds.size(); ++k) {
+        if (!usable(k)) continue;
+        const StressBond& b = bonds[k];
+        const Vec3 to = blocks[b.b].center - blocks[b.a].center;
+        const float rise = dot(to, up);
+        const Vec3 flat = to - up * rise;
+        const float level = length(flat);
+        // (A contact lying level, one block over the other.)
+        // (Not edge to edge: two pieces that only touch along a line bear nothing on each other.)
+        const float least = std::min(std::fabs(b.size[(b.axis + 1u) % 3u]), std::fabs(b.size[(b.axis + 2u) % 3u]));
+        const bool lies = b.axis < 3 && std::fabs(b.axis == 0 ? up.x : b.axis == 1 ? up.y : up.z) > 0.7f && least >= k_stands_on;
+        ways[next[b.a]++] = {b.b, level, lies && rise > 1.0e-3f};
+        ways[next[b.b]++] = {b.a, level, lies && rise < -1.0e-3f};
+    }
+    std::vector<u32> walk;
+    for (u32 i = 0; i < n; ++i) {
+        if (blocks[i].fixed && lives(i)) {
+            out[i] = 0.0f;
+            walk.push_back(i);
+        }
+    }
+    while (!walk.empty()) {
+        const u32 i = walk.back();
+        walk.pop_back();
+        for (u32 k = first[i]; k < first[i + 1]; ++k) {
+            if (!ways[k].on || out[ways[k].to] == 0.0f) continue;
+            out[ways[k].to] = 0.0f;
+            walk.push_back(ways[k].to);
+        }
+    }
+    // The rest: the shortest way to one that stands (Dijkstra; ties by index, the same every run).
+    using At = std::pair<float, u32>;
+    std::priority_queue<At, std::vector<At>, std::greater<At>> open;
+    for (u32 i = 0; i < n; ++i) {
+        if (out[i] == 0.0f) open.push({0.0f, i});
+    }
+    while (!open.empty()) {
+        const At at = open.top();
+        open.pop();
+        if (at.first > out[at.second]) continue;
+        for (u32 k = first[at.second]; k < first[at.second + 1]; ++k) {
+            const float far = at.first + ways[k].level;
+            if (far < out[ways[k].to]) {
+                out[ways[k].to] = far;
+                open.push({far, ways[k].to});
+            }
+        }
+    }
+    return out;
+}
+
+std::vector<float> may_hang(std::span<const StressBlock> blocks, std::span<const StressBond> bonds, std::span<const float> whole,
+                            float safety, std::span<const float> holds) {
+    std::vector<float> out(blocks.size(), 0.0f);
+    for (usize k = 0; k < bonds.size(); ++k) {
+        const float hangs = strength_of(bonds[k].surface).hangs * safety * (k < holds.size() ? holds[k] : 1.0f);
+        for (const u32 i : {bonds[k].a, bonds[k].b}) {
+            if (i < out.size()) out[i] = std::max(out[i], hangs);
+        }
+    }
+    for (usize i = 0; i < out.size() && i < whole.size(); ++i) {
+        out[i] = whole[i] >= k_hangs_free ? k_hangs_free : std::max(out[i], k_hangs_more * whole[i]);
     }
     return out;
 }

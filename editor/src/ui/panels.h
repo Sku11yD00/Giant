@@ -13,8 +13,11 @@
 #include "../people_list.h"
 #include "../steady_passes.h"
 #include "scatter_graph_panel.h"
+#include "scatter_panel.h"
+#include "unreal_popup.h"
 #include "destruction_panel.h"
 #include "timeline_panel.h"
+#include "leak_panel.h"
 #include "profiler_panel.h"
 #include "weather_panel.h"
 #include "building_panel.h"
@@ -79,8 +82,7 @@ private:
     void draw_terrain_layers(); // the ground's layers (set_terrain_layers)
     void draw_ground_recipe();  // the ground recipe's steps (set_ground_recipe)
     void draw_path_pen();       // the path pen's points over the viewport
-    void draw_scatter();       // the scatter layers' main settings
-    void draw_water();         // the lakes, rivers and sea: level, waves, shown
+    void draw_water();         // all water: moving water, sea and surf, waterfalls (water_panel.cpp)
     void draw_effects();       // effects running, and buttons playing each once
     void draw_people();        // the People panel: list, filter, follow one, what it does and why
     void draw_chat();          // the Chat panel: the conversation with Claude, and a box to write in
@@ -110,10 +112,14 @@ private:
 
     ViewportTools m_viewport; // click to pick, the handles, the viewport's keys
     ScatterGraphPanel m_scatter_graph; // the Scatter graph panel, its preview and the scatter brush's circle
+    ScatterPanel m_scatter;            // the Scatter panel (after the graph panel, which it opens)
+    UnrealPopup m_unreal;              // File > Import from Unreal project
     TimelinePanel m_timeline;          // the Timeline panel: a cutscene's keys and events, its playhead
     DestructionPanel m_destruction;    // the Destruction panel: how much breaking makes, in this world and on this PC
     AssetBrowser m_assets;    // the Assets panel
     QuickFind m_quick;        // Ctrl+P's find box and Ctrl+Space's asset drawer
+    bool m_bar_words = true;  // Play and Simulate say so beside their icons (while the toolbar has the room)
+    LeakPanel m_leaks;        // the Leak finder panel, and File > Snapshots
     ProfilerPanel m_profiler; // the Profiler panel: frames as bars, hitches caught
     WeatherPanel m_weather;   // the Weather panel: presets, the weather's groups, its zones
     BuildingPanel m_building; // the Building panel: building sets and new buildings; the Building piece card
@@ -169,16 +175,10 @@ private:
     int m_recipe_step = -1;
     std::string m_recipe_key;
     float m_recipe_value = 0.0f;
-    int m_road_color_step = -1; // the path step whose road colour is being picked (-1: none)
-    Vec3 m_road_color{};
-    int m_road_color_frame = 0;
     float m_recipe_from = 0.0f; // what the number was when taken hold of (another since: not this step's)
     int m_recipe_frame = 0; // the last frame its widget was held
     std::array<char, 512> m_recipe_file{};
     std::array<char, 1024> m_scan_folder{}; // "+ From a scan's folder"
-    ai::Json m_recipe_waiting; // steps given while their ground was still loading (an open world): given again until taken
-    u64 m_recipe_waiting_scene = 0;      // the scene they were given for (scene_generation)
-    world::GroundRecipe m_recipe_waiting_on; // the recipe they were made from: changed since, they are dropped
 
     int m_log_level = 1; // index into trace, info, warning, error
     bool m_log_follow = true;

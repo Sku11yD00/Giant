@@ -193,7 +193,7 @@ void RoadScars::settle(const PhysicsState::DentMark& d, const world::Terrain& te
     }
 }
 
-void RoadScars::scar(const PhysicsState::DentMark& d, bool road, const world::Terrain& terrain) {
+void RoadScars::scar(const PhysicsState::DentMark& d, bool road, const world::Terrain& terrain, bool cracks_only) {
     const world::Dent& dent = d.dent;
     const std::optional<double> ground = terrain.height_at(d.x, d.z);
     if (!ground) return;
@@ -250,6 +250,8 @@ void RoadScars::scar(const PhysicsState::DentMark& d, bool road, const world::Te
         cracks.opacity = 0.9f;
         cracks.softness = 0.15f;
         s.decals.push_back(cracks);
+    }
+    if (road && !cracks_only) {
         render::Decal broken = box(1.4f * r, 1.4f * r * stretch);
         broken.shape = render::DecalShape::splat;
         broken.base_color = s.look * 0.6f + Vec3{0.03f, 0.028f, 0.024f}; // (the bed under the asphalt)
@@ -280,7 +282,7 @@ void RoadScars::scar(const PhysicsState::DentMark& d, bool road, const world::Te
             c.rotation = c.own;
             if (lay(terrain, c)) s.chunks.push_back(c);
         }
-    } else {
+    } else if (!road) {
         // Churned mud: a wet dark splat over the bowl.
         render::Decal mud = box(2.2f * r, 2.2f * r * stretch);
         mud.shape = render::DecalShape::splat;
@@ -307,8 +309,8 @@ void RoadScars::update(std::span<const PhysicsState::DentMark> dents, const worl
                        const world::Terrain& terrain, bool simulating, u64 runs, u64 scene) {
     // The roads and trails, followed every frame (on a recipe's change, not on a stomp's frame).
     if (!world::same_surfaced_paths(m_paths, recipe)) {
-        m_paths = world::surfaced_paths(recipe);
-        m_tiles = world::path_tiles(m_paths, world::k_cell_size);
+        const world::PathsChange change = world::follow_surfaced_paths(m_paths, recipe);
+        (void)world::follow_path_tiles(m_tiles, m_paths, change, world::k_cell_size);
     }
     m_looks.clear();
     m_steps.clear();
@@ -335,6 +337,26 @@ void RoadScars::update(std::span<const PhysicsState::DentMark> dents, const worl
         } else if (cover_under(d, false) >= k_min_cover) {
             scar(d, false, terrain);
         }
+    }
+}
+
+void RoadScars::knock(std::span<const PhysicsState::GroundKnock> knocks, const world::Terrain& terrain) {
+    if (m_paths.empty()) return;
+    for (const PhysicsState::GroundKnock& k : knocks) {
+        const std::optional<double> ground = terrain.height_at(k.at.x, k.at.z);
+        // (Told some way under it when what fell was fast: a step's way at 180 m/s.)
+        if (!ground || !(k.at.y < *ground + 0.6 && k.at.y > *ground - 3.0)) continue;
+        // (As wide as a blow of its size breaks: half a metre across for a car let fall, 3 m for a storey.)
+        PhysicsState::DentMark d;
+        d.x = k.at.x;
+        d.z = k.at.z;
+        d.dent.radius = std::clamp(0.25 * std::cbrt(static_cast<double>(k.impulse) / 10000.0), 0.25, 1.5);
+        d.dent.yaw = 0.0f;
+        const bool broken = std::any_of(m_scars.begin(), m_scars.end(), [&](const RoadScar& s) {
+            return std::hypot(s.x - d.x, s.z - d.z) < 0.8 * std::max(s.radius, d.dent.radius) && s.radius > 0.7 * d.dent.radius;
+        });
+        if (broken || cover_under(d, true) < k_min_cover) continue;
+        scar(d, true, terrain, true);
     }
 }
 

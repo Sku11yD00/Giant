@@ -22,9 +22,10 @@ namespace giant::editor {
 // on it, standing on it; anything else standing on it from its low corner.
 world::Transform fit_building_piece(world::BuildingRole role, const Vec3& lo, const Vec3& hi);
 
-// The grey-box set's kits ("<set>: <role>"), breakable, of blocks about a metre each.
+// The grey-box set's kits ("<set>: <role>"), breakable, of blocks about a metre each. Its stairs: two
+// flights and a half landing in one module, or (`straight_stairs`, as sets made before landings) one flight.
 std::vector<std::pair<world::BuildingRole, world::Kit>> grey_box_kits(const std::string& set, double width, double height,
-                                                                      double thickness);
+                                                                      double thickness, bool straight_stairs = false);
 
 // One piece to put down: its role at a place, turned `yaw` degrees about up (then `pitch` about its
 // own x: a roof's slope, its +z going down), stretched along its run (x) by `stretch` (a wall cut to
@@ -109,6 +110,7 @@ struct BuildingPlan {
     std::vector<PiecePlace> places;
     usize cut = 0;
     RoofKind roof = RoofKind::none; // what it got
+    bool no_stair_side = false;     // stairs with a landing left out: no floor beside any tile to step from
     std::string problem;
 };
 // `gable_height`: the set's gable piece's own height (0: unknown, not raised).
@@ -117,10 +119,15 @@ inline constexpr float k_default_roof_pitch = 35.0f;
 // (with floors, two storeys or more, and a set with stairs): a flight on each storey but the top one in a
 // well on the floor tile farthest from the door (else from the first point), the tile left open on every
 // storey over the ground; flights switch back, rising along the tile's x on even storeys and back on odd
-// ones from its far corner.
+// ones from its far corner. `landings`: the set's stairs turn back at a half landing within their module
+// (stairs_have_landings), so each stands as the one under it, by a side that has floor.
 BuildingPlan plan_building(const world::BuildingSet& set, std::span<const DVec3> points, usize storeys, bool floors, RoofKind roof,
                            float pitch, usize most, double gable_height = 0.0, usize window_every = 0, bool door = false,
-                           bool stairs = false);
+                           bool stairs = false, bool landings = false);
+// Whether the set's stairs are a grey box's two flights and a half landing in one module (made since
+// landings were; a set saved before has one straight flight): they come back to the side they left, so
+// `landings` stands every storey's alike instead of switching back.
+bool stairs_have_landings(const world::Scene& scene, const world::BuildingSet& set);
 
 // The build tool's next point for the pointer over `ground`: on the module grid `step` (x and z;
 // `free`: where it is), or with `angled` from the last point at a whole eighth of a turn and whole

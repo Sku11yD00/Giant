@@ -8,7 +8,6 @@
 
 #include "giant/world/scene.h"
 
-#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <string>
@@ -144,14 +143,14 @@ GIANT_TEST("look zones: 256 overlapping zones are looked through each frame for 
     usize inside = 0;
     world::ZoneLook look;
     const int rounds = 2000;
-    const auto began = std::chrono::steady_clock::now();
+    const giant::test::Work began;
     render::RenderSettings settings;
     for (int i = 0; i < rounds; ++i) {
         look = world::look_at(f.state.scene.look_zones, {static_cast<double>(i % 16), 0.0, 8.0}, &inside);
         settings = f.state.render_settings;
         lay_zone_look(settings, look);
     }
-    const double each_us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - began).count() / rounds;
+    const double each_us = began.us() / rounds;
     std::printf("[info] look zones: 256 overlapping looked through and laid in %.2f us a frame\n", each_us);
     GIANT_CHECK(inside == 256 && look.vignette > 0.9f && look.vignette <= 1.0f && look.gain.x == 4.0f && look.gain.y > 0.0f);
     // (What get_look_zones says they lay is what is laid: held to a zone's ranges.)
@@ -161,9 +160,9 @@ GIANT_TEST("look zones: 256 overlapping zones are looked through each frame for 
     GIANT_CHECK(settings.vignette <= 1.0f && settings.film_grain <= 1.0f && settings.grade_gain.x <= 4.0f);
     GIANT_CHECK(each_us < 2000.0); // (a debug build with sanitizers: far under a frame even so)
     // (And from far outside them all, as most zones are from most places: less still.)
-    const auto far_began = std::chrono::steady_clock::now();
+    const giant::test::Work far_began;
     for (int i = 0; i < rounds; ++i) look = world::look_at(f.state.scene.look_zones, {5000.0 + i, 0.0, 8.0}, &inside);
-    const double far_us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - far_began).count() / rounds;
+    const double far_us = far_began.us() / rounds;
     std::printf("[info] look zones: 256 far ones passed over in %.2f us a frame\n", far_us);
     GIANT_CHECK(inside == 0 && look == world::ZoneLook{});
 }

@@ -3,6 +3,8 @@
 #include "../asset_files.h"
 #include "../asset_thumbnails.h"
 #include "../building_commands.h"
+#include "../mesh_library.h"
+#include "../unreal_import.h"
 #include "../viewport_pick.h"
 
 #include "giant/core/log.h"
@@ -280,6 +282,9 @@ void AssetBrowser::draw_bar(const AssetIndex& index, bool preview_fits) {
     if (m_state.importer != nullptr && m_state.importer->busy()) {
         const usize n = m_state.importer->copied_so_far();
         std::snprintf(count.data(), count.size(), "Copying... %zu file%s", n, n == 1 ? "" : "s");
+    } else if (m_state.unreal != nullptr && m_state.unreal->running()) {
+        const u32 n = m_state.unreal->files_written();
+        std::snprintf(count.data(), count.size(), "From Unreal... %u file%s", n, n == 1 ? "" : "s");
     } else if (m_state.assets->scanning()) {
         std::snprintf(count.data(), count.size(), "Looking...");
     } else {
@@ -385,6 +390,18 @@ void AssetBrowser::context_menu(const AssetEntry& entry, const AssetType& type) 
         if (ImGui::MenuItem("Rename...", "F2")) {
             m_rename_path = entry.path;
             m_open_rename = true;
+        }
+        // A model read already: read again (after it changed on disk), and what its import left out.
+        if (const MeshLibrary::Mesh* mesh = m_state.meshes != nullptr ? m_state.meshes->find(entry.path) : nullptr) {
+            if (ImGui::MenuItem("Reimport")) run("import_mesh", {{"path", entry.path}, {"reload", true}});
+            item_help("Read the file again, as it is on disk now");
+            if (!mesh->warnings.empty() && ImGui::BeginMenu("Import notes")) {
+                ImGui::PushTextWrapPos(ImGui::GetFontSize() * 30.0f);
+                for (const std::string& w : mesh->warnings) ImGui::TextDisabled("%s", w.c_str());
+                ImGui::PopTextWrapPos();
+                ImGui::EndMenu();
+            }
+            ImGui::Separator();
         }
         if (ImGui::MenuItem("Show in Explorer")) run("reveal_asset", {{"path", entry.path}});
         if (ImGui::MenuItem("Copy its path")) ImGui::SetClipboardText(entry.path.c_str());

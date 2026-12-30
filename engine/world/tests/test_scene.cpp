@@ -1166,6 +1166,8 @@ CellDamage some_damage() {
     d.trees.push_back(t);
     KeptTree u = t;
     u.x = 90.0;
+    u.cut = 1.1f;
+    u.snapped = true;
     d.trees.push_back(u);
     return d;
 }
@@ -1626,6 +1628,7 @@ GIANT_TEST("world: grime's blotches are automatic by surface, kept in range, and
     wall.material.grime.noise_size = 8.0f;
     wall.material.grime.ground = 0.7f;
     wall.material.grime.ground_height = 1.5f;
+    wall.material.grime.seam = 0.2f;
     scene.add(wall);
     scene.add(named("Rock"));
     const std::string text = save_scene(scene);
@@ -1643,6 +1646,49 @@ GIANT_TEST("world: grime's blotches are automatic by surface, kept in range, and
     error = load_scene(
         R"({"format": "giant-scene", "version": 1, "entities": [{"id": 1, "material": {"grime": {"noise": -1}}}]})", bad);
     GIANT_CHECK(error.has_value() && contains(error->message, "noise"));
+}
+
+GIANT_TEST("world: glass's wear is automatic on glass alone, kept in range, and saved only when given") {
+    Material glass;
+    glass.glass = true;
+    const GrimeValues automatic = grime_of(glass);
+    GIANT_CHECK(automatic.smudges == k_glass_smudges && automatic.prints == k_glass_prints &&
+                automatic.dust == k_glass_dust && automatic.spots == k_glass_spots);
+    // None of the rest on glass, and none of glass's on anything else (a window's surface without glass is drawn solid).
+    GIANT_CHECK(automatic.copy_tone == 0.0f && automatic.noise == 0.0f && automatic.ground == 0.0f && automatic.seam == 0.0f);
+    Material pane;
+    pane.surface = Surface::glass;
+    GIANT_CHECK(grime_of(pane).smudges == 0.0f && grime_of(pane).prints == 0.0f);
+    Material skin;
+    skin.skin = SkinLook{};
+    GIANT_CHECK(grime_of(skin).dust == 0.0f);
+    // Given: kept, 0 turns it off, never past 1, not a number is automatic.
+    glass.grime.prints = 0.0f;
+    glass.grime.dust = 3.0f;
+    glass.grime.spots = std::numeric_limits<float>::quiet_NaN();
+    GIANT_CHECK(grime_of(glass).prints == 0.0f && grime_of(glass).dust == 1.0f && grime_of(glass).spots == k_glass_spots);
+
+    Scene scene;
+    Entity cup = named("Cup");
+    cup.material.glass = true;
+    cup.material.grime.prints = 0.75f;
+    cup.material.grime.smudges = 0.0f;
+    scene.add(cup);
+    Entity window = named("Window");
+    window.material.glass = true;
+    scene.add(window); // automatic: nothing saved
+    const std::string text = save_scene(scene);
+    GIANT_CHECK(contains(text, "\"prints\": 0.75") && contains(text, "\"smudges\": 0") && !contains(text, "\"dust\""));
+    Scene loaded;
+    GIANT_CHECK(!load_scene(text, loaded).has_value());
+    GIANT_CHECK(loaded.find(1) && loaded.find(1)->material.grime.prints == 0.75f && loaded.find(1)->material.grime.smudges == 0.0f &&
+                !loaded.find(1)->material.grime.dust.has_value());
+    GIANT_CHECK(loaded.find(2) && loaded.find(2)->material.grime == Grime{});
+    GIANT_CHECK(save_scene(loaded) == text);
+    Scene bad;
+    const auto error = load_scene(
+        R"({"format": "giant-scene", "version": 1, "entities": [{"id": 1, "material": {"grime": {"spots": 1.5}}}]})", bad);
+    GIANT_CHECK(error.has_value() && contains(error->message, "spots"));
 }
 
 GIANT_TEST("world: skin saves and loads, only when set, and is checked") {
@@ -2873,4 +2919,48 @@ GIANT_TEST("what a material is made of is guessed from its name, its images' nam
     GIANT_CHECK(guess("Material.001", {}, 1.0f) == Surface::metal);
     GIANT_CHECK(guess("Material.001", {}, 0.2f, true) == Surface::glass);
     GIANT_CHECK(guess("Brick", {}, 1.0f) == Surface::brick); // the name wins over the look
+}
+
+GIANT_TEST("world: a guest is there for what looks for it, and for nothing that lists, changes, copies or saves entities") {
+    Scene scene;
+    const EntityId own = scene.add(named("box"));
+    (void)scene.take_changes();
+    Entity post = named("post");
+    post.id = k_guest_entity_base + 77;
+    GIANT_CHECK(is_guest(post.id) && !is_guest(own) && !is_guest(person_entity_id(5)) && !is_guest(k_max_any_entity_id + 1));
+    scene.put_guest(post);
+    GIANT_CHECK(scene.find_here(post.id) != nullptr && scene.find_here(post.id)->name == "post" && scene.find_here(own) == scene.find(own));
+    GIANT_CHECK(scene.find(post.id) == nullptr && scene.modify(post.id) == nullptr && scene.entities().size() == 1);
+    GIANT_CHECK(scene.take_changes().ids == std::vector<EntityId>{post.id});
+    // Put again it is changed; a copy has none, and a scene copied or moved over it has none left.
+    post.transform.position.x = 3.0;
+    scene.put_guest(post);
+    GIANT_CHECK(scene.guests().size() == 1 && scene.find_here(post.id)->transform.position.x == 3.0);
+    GIANT_CHECK(Scene(scene).guests().empty());
+    GIANT_CHECK(count(save_scene(scene), "post") == 0);
+    Scene other, third;
+    other.put_guest(post);
+    other = scene;
+    third.put_guest(post);
+    third = Scene();
+    GIANT_CHECK(other.guests().empty() && third.guests().empty() && other.entities().size() == 1);
+    (void)scene.take_changes();
+    GIANT_CHECK(scene.remove_guest(post.id) && !scene.remove_guest(post.id) && scene.find_here(post.id) == nullptr);
+    GIANT_CHECK(scene.take_changes().ids == std::vector<EntityId>{post.id});
+    scene.put_guest(post);
+    scene.clear();
+    GIANT_CHECK(scene.guests().empty());
+    // What is kept of one is told, there or not.
+    KeptKit kept;
+    kept.entity = post.id;
+    kept.kit = "post";
+    CellDamage damage;
+    damage.kits.push_back(kept);
+    scene.set_damage({2, 3}, damage);
+    std::vector<EntityId> told;
+    scene.each_kept_guest([&](CellCoord c, EntityId id) {
+        GIANT_CHECK((c == CellCoord{2, 3}));
+        told.push_back(id);
+    });
+    GIANT_CHECK(told == std::vector<EntityId>{post.id});
 }
