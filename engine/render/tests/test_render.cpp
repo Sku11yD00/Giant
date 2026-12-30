@@ -5859,12 +5859,18 @@ GIANT_TEST("render: d3d12 high clouds are pale feathers over a clear sky, the sa
     const long pixels = long{k_w - 1} * (k_h - 1); // (those compared)
     const Seen all = compare(full, bare);
     const Seen few = compare(some, bare);
+    // At the full amount no place is darker than the bare sky (the erosion took a power of nothing
+    // to the nothing where no feather lay, and those places drew black: seen on the owner's card).
+    long darker = 0;
+    for (usize i = 0; i + 3 < full.size() && i + 3 < bare.size(); i += 4) darker += full[i] + full[i + 1] + full[i + 2] + 12 < bare[i] + bare[i + 1] + bare[i + 2] ? 1 : 0;
+    std::printf("high clouds: %ld pixels at the full amount darker than the bare sky\n", darker);
+    GIANT_CHECK(darker == 0);
     // The ground's wind turned a quarter: the wisps keep their lie (the high winds' own).
     frame.sky.high_clouds = 1.0f;
     frame.sky.wind = {0.0f, 0.0f, 12.0f};
     const Seen turned = compare(draw(), full);
     frame.sky.wind = {12.0f, 0.0f, 0.0f};
-    // Closer, heads and tails with their fibres, not a few smooth bodies: lighter and darker again
+    // Closer, feathers with their fibres, not a few smooth bodies: lighter and darker again
     // many times over down a column (8 in a model of the pattern; smears of the clouds' pattern, 2).
     frame.view.vertical_fov_degrees = 30.0f;
     const std::vector<u8> near_hairs = draw();

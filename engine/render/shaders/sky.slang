@@ -579,11 +579,11 @@ void cs_high_cloud_map(uint3 id : SV_DispatchThreadID) {
     float4 ice = (1.0 - round_here) * (high_cloud_feathers(pushed, 3u, 300u) + 0.7 * high_cloud_feathers(pushed, 5u, 400u));
     if (round_here > 0.0) {
         const float2 at = frac(pushed);
-        const float grain = tiling_noise(at, 110u, 527u) * 0.5;
-        const float rows = 0.125 + 0.125 * sin(2.0 * k_pi_sky * (pushed.x * 70.0 + pushed.y * 22.0) + 7.0 * tiling_noise(at, 7u, 533u));
-        const float patch = 0.3 * round_here * smoothstep(0.3, 0.7, tiling_noise(at, 9u, 531u));
-        const float whole = patch * smoothstep(0.48, 0.70, grain + tiling_noise(at, 220u, 529u) * 0.25 + rows);
-        ice += float4(whole, whole, patch * smoothstep(0.44, 0.72, grain + 0.125 + rows) * 0.943, patch * 0.285);
+        const float grain = tiling_noise(at, 190u, 527u) * 0.5;
+        const float rows = 0.125 + 0.125 * sin(2.0 * k_pi_sky * (pushed.x * 118.0 + pushed.y * 37.0) + 7.0 * tiling_noise(at, 7u, 533u));
+        const float patch = 0.22 * round_here * smoothstep(0.3, 0.7, tiling_noise(at, 9u, 531u));
+        const float whole = patch * smoothstep(0.40, 0.80, grain + tiling_noise(at, 380u, 529u) * 0.25 + rows);
+        ice += float4(whole, whole, patch * smoothstep(0.38, 0.82, grain + 0.125 + rows) * 1.012, patch * 0.285);
     }
     write_texture(push.target)[texel] = sqrt(saturate(float4(ice.x, ice.y, ice.w, ice.z)));
 }

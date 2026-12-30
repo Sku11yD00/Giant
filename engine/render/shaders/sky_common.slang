@@ -1238,7 +1238,10 @@ float4 high_clouds(Sky s, float3 dir, float mu) {
     // feathers' frayed ends hard); near all of it a veil comes in between them (cirrostratus: at 1
     // the feathers alone left half the sky bare, review). (Erosion by the amount, as Horizon
     // Forbidden West's cirrus has it by its coverage: Nubis Evolved, SIGGRAPH 2022.)
-    const float dense = raw * pow(saturate(raw / 0.2), 1.5 * (1.0 - s.high_clouds)) + 0.06 * smoothstep(0.6, 1.0, s.high_clouds);
+    // (The base kept off zero: a power of nothing to the nothing is no number, and at the full
+    // amount every bare place drew black: seen on the owner's card. Gentle, 0.8 at most over a
+    // thin 0.12: 1.5 over 0.2 ate the soft fringes that make them wisps.)
+    const float dense = raw * pow(max(saturate(raw / 0.12), 1e-4), 0.8 * (1.0 - s.high_clouds)) + 0.06 * smoothstep(0.6, 1.0, s.high_clouds);
     const float cover = 1.0 - exp(-dense * field * 2.0 * (0.8 + 0.9 * s.high_clouds)); // (thin: 3.2 was solid white)
     if (cover <= 0.0) {
         return float4(0.0, 0.0, 0.0, 0.0);
