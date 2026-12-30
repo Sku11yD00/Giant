@@ -11,6 +11,7 @@
 #include <set>
 #include <sstream>
 #include <thread>
+#include <unordered_map>
 #include <utility>
 
 #if defined(_WIN32)
@@ -369,7 +370,17 @@ UnrealReport UnrealImport::work(const std::string& project, const std::vector<st
     for (const std::string& a : {std::string("--out"), path_to_utf8(out), std::string("--stop-file"), path_to_utf8(stop_file), std::string("--owner"), std::to_string(own_process_id()), std::string("--timeout"), std::string("86400")}) args.push_back(a);
     if (!engine.empty()) args.insert(args.end(), {"--engine", engine});
 
-    const fs::file_time_type began = fs::file_time_type::clock::now() - std::chrono::seconds(2);
+    // What lies there already, so only what this export writes is counted: not the mark above, nor files of an import
+    // a moment ago. (By name and time, not by the clock: a file system's times are coarse and a file written again counts.)
+    std::unordered_map<std::string, fs::file_time_type> before;
+    {
+        std::error_code ec;
+        for (fs::directory_iterator it(out, ec), end; !ec && it != end; it.increment(ec)) {
+            std::error_code none;
+            const fs::file_time_type time = it->last_write_time(none);
+            if (!none) before.emplace(path_to_utf8(it->path().filename()), time);
+        }
+    }
     platform::Process process;
     if (std::string error = process.start(python, args, log); !error.empty()) {
         report.error = "Python could not be started: " + error;
@@ -393,7 +404,9 @@ UnrealReport UnrealImport::work(const std::string& project, const std::vector<st
                 for (fs::directory_iterator it(out, ec), end; !ec && it != end && !ended.load(); it.increment(ec)) {
                     std::error_code none;
                     const fs::file_time_type time = it->last_write_time(none);
-                    if (!none && time >= began && it->path().filename() != k_export_record) ++n;
+                    if (none || it->path().filename() == k_export_record) continue;
+                    const auto was = before.find(path_to_utf8(it->path().filename()));
+                    if (was == before.end() || was->second != time) ++n;
                 }
                 m_written.store(n);
                 count_at = clock::now() + std::chrono::seconds(2);

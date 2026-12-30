@@ -78,7 +78,7 @@ public:
     bool running() const { return m_running.load(); }
     bool stopping() const { return m_running.load() && m_stop.load(); } // told to, and not ended yet
     double seconds() const; // since it started
-    u32 files_written() const { return m_written.load(); } // so far, by the files in its folder newer than its start
+    u32 files_written() const { return m_written.load(); } // so far: the files in its folder that are new or changed since its start
     void finish(); // blocks until none runs (tests, `wait`)
     // Main thread, once a frame: a finished one's report.
     std::optional<UnrealReport> poll();
