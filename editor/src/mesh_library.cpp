@@ -2162,11 +2162,19 @@ std::unique_ptr<MeshLibrary::Prepared> MeshLibrary::prepare(const std::string& p
     std::vector<geometry::ClusterMesh> part_clusters;
     std::vector<std::string> seam_warnings;
     std::unordered_map<u16, float> areas; // of the parts, by material (none for a cut piece, never scattered)
+    std::unordered_map<u16, std::pair<Vec3, Vec3>> boxes; // and their boxes (Part::box_min, box_max)
     if (in_parts && imported.triangle_materials.size() * 3 == imported.mesh.indices.size()) {
         for (usize t = 0; t < imported.triangle_materials.size(); ++t) {
             const auto at = [&](usize corner) { return imported.mesh.vertices[imported.mesh.indices[t * 3 + corner]].position; };
             const float area = 0.5f * length(cross(at(1) - at(0), at(2) - at(0)));
             if (std::isfinite(area)) areas[imported.triangle_materials[t]] += area;
+            auto [box, first] = boxes.try_emplace(imported.triangle_materials[t], at(0), at(0));
+            (void)first;
+            for (usize corner = 0; corner < 3; ++corner) {
+                const Vec3 q = at(corner);
+                box->second.first = {std::min(box->second.first.x, q.x), std::min(box->second.first.y, q.y), std::min(box->second.first.z, q.z)};
+                box->second.second = {std::max(box->second.second.x, q.x), std::max(box->second.second.y, q.y), std::max(box->second.second.z, q.z)};
+            }
         }
     }
     if (in_parts && cut_made != nullptr) {
@@ -2457,6 +2465,10 @@ std::unique_ptr<MeshLibrary::Prepared> MeshLibrary::prepare(const std::string& p
             Part& part = mesh->parts.emplace_back();
             part.triangles = part_clusters[p].source_triangles;
             part.area = areas[sources[p].material];
+            if (const auto box = boxes.find(sources[p].material); box != boxes.end()) {
+                part.box_min = box->second.first;
+                part.box_max = box->second.second;
+            }
             part.name = names[p];
             if (sources[p].material != geometry::k_default_material) {
                 // (Told of by the part's name, which is what its look is given by.)

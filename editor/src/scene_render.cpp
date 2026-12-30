@@ -722,45 +722,76 @@ void emit_mirror(const world::Mirror& mirror, const world::Transform& t, SceneFr
     cell.reflectors.push_back(r);
 }
 
-// A large flat pane of glass mirrors by itself (world::Mirror::glass): a cube with a glass material,
-// thin one way (`thin`: that axis), wide the other two, that carries no mirror of its own.
-bool glass_pane(const world::Entity& e, u32& thin) {
-    if (e.shape != world::Shape::cube || !e.material.glass || e.mirror.on || !e.mirror.glass) return false;
-    if (!(e.material.roughness < 0.15f)) return false; // (frosted: it shows no image)
-    const float s[3] = {std::abs(e.transform.scale.x), std::abs(e.transform.scale.y), std::abs(e.transform.scale.z)};
+// A large flat pane of glass mirrors by itself (world::Mirror::glass): glass that is a plate (thin one
+// way, wide the other two) carries a reflector a face (render::Reflector::glass). A cube of glass, a
+// file drawn whole with a glass look, and each part of a file whose look is glass (a wall piece's
+// window), by its box in the file: so only panes that lie along the file's axes, and a part whose
+// panes share one plane. Frosted glass (it shows no image) carries none.
+constexpr float k_glass_pane_thick = 0.1f;  // metres at the most
+constexpr float k_glass_pane_side = 0.5f;   // each other side at the least
+constexpr float k_glass_pane_rough = 0.15f; // under this
+bool glass_look(const world::Material& m) { return m.glass && m.roughness < k_glass_pane_rough; }
+// The box `lo` to `hi` (the thing's own space) as it is sized: its thin axis, when it is such a plate.
+bool glass_plate(const Vec3& lo, const Vec3& hi, const Vec3& scale, u32& thin) {
+    const float s[3] = {(hi.x - lo.x) * std::abs(scale.x), (hi.y - lo.y) * std::abs(scale.y), (hi.z - lo.z) * std::abs(scale.z)};
+    if (!(s[0] >= 0.0f) || !(s[1] >= 0.0f) || !(s[2] >= 0.0f)) return false; // (no box, or bad numbers)
     thin = s[0] < s[1] ? (s[0] < s[2] ? 0u : 2u) : (s[1] < s[2] ? 1u : 2u);
-    const float a = s[(thin + 1) % 3];
-    const float b = s[(thin + 2) % 3];
-    return s[thin] < 0.1f && s[thin] * 8.0f < std::min(a, b) && std::min(a, b) >= 0.5f;
+    const float least = std::min(s[(thin + 1) % 3], s[(thin + 2) % 3]);
+    return s[thin] < k_glass_pane_thick && s[thin] * 8.0f < least && least >= k_glass_pane_side && std::isfinite(s[0] + s[1] + s[2]);
 }
-bool glass_pane(const world::Entity& e) {
+void emit_glass_plate(const Vec3& lo, const Vec3& hi, const world::Transform& t, SceneFrame::Cell& cell) {
     u32 thin = 0;
-    return glass_pane(e, thin);
-}
-
-// Its two faces as the renderer's reflectors (render::Reflector::glass).
-void emit_glass_pane(const world::Entity& e, const world::Transform& t, SceneFrame::Cell& cell) {
-    u32 thin = 0;
-    if (!glass_pane(e, thin)) return;
-    const float s[3] = {std::abs(t.scale.x), std::abs(t.scale.y), std::abs(t.scale.z)};
-    const auto axis = [&](u32 i, float length) {
+    if (!glass_plate(lo, hi, t.scale, thin)) return;
+    const float scale[3] = {t.scale.x, t.scale.y, t.scale.z};
+    const float low[3] = {lo.x, lo.y, lo.z}, high[3] = {hi.x, hi.y, hi.z};
+    const auto along = [&](u32 i, float length) {
         Vec3 v{};
         (i == 0 ? v.x : i == 1 ? v.y : v.z) = length;
         return rotate(t.rotation, v);
     };
-    // (across x up = out of the face: x y z in turn.)
+    // (across x up = out of the face: x y z in turn; sizes taken positive, so a mirrored thing's faces swap.)
     const u32 a = (thin + 1) % 3;
     const u32 b = (thin + 2) % 3;
-    const Vec3 out = axis(thin, 0.5f * s[thin]);
+    const Vec3 middle = rotate(t.rotation, Vec3{0.5f * (lo.x + hi.x) * t.scale.x, 0.5f * (lo.y + hi.y) * t.scale.y, 0.5f * (lo.z + hi.z) * t.scale.z});
+    const Vec3 out = along(thin, 0.5f * (high[thin] - low[thin]) * std::abs(scale[thin]));
     for (const float side : {1.0f, -1.0f}) {
         render::Reflector r;
-        r.center = t.position + DVec3{out.x * side, out.y * side, out.z * side};
-        r.across = axis(a, 0.5f * s[a] * side);
-        r.up = axis(b, 0.5f * s[b]);
+        r.center = t.position + DVec3{middle.x + out.x * side, middle.y + out.y * side, middle.z + out.z * side};
+        r.across = along(a, 0.5f * (high[a] - low[a]) * std::abs(scale[a]) * side);
+        r.up = along(b, 0.5f * (high[b] - low[b]) * std::abs(scale[b]));
         r.glass = true;
         cell.reflectors.push_back(r);
     }
 }
+// Those of one drawn thing (an entity, or a kit's piece) of look `m`, where it is drawn; `looks`: an
+// entity's own looks for its file's parts.
+void emit_glass(world::Shape shape, const std::string& mesh_path, const world::Material& m, const std::vector<world::PartLook>* looks,
+                const world::Transform& t, const MeshLibrary& meshes, SceneFrame::Cell& cell) {
+    if (shape == world::Shape::cube) {
+        if (glass_look(m)) emit_glass_plate({-0.5f, -0.5f, -0.5f}, {0.5f, 0.5f, 0.5f}, t, cell);
+        return;
+    }
+    if (shape != world::Shape::mesh) return;
+    const MeshLibrary::Mesh* file = meshes.find_normalized(mesh_path);
+    if (file == nullptr || file->skinned != nullptr) return; // (a character's glasses move with its pose)
+    if (file->parts.empty()) {
+        if (glass_look(m)) emit_glass_plate(file->box_min, file->box_max, t, cell);
+        return;
+    }
+    for (usize p = 0; p < file->parts.size(); ++p) {
+        const MeshLibrary::Part& part = file->parts[p];
+        // (Its look as emit gives it: the first part the thing's own, a named part the entity's, else the file's.)
+        const world::Material* used = p == 0 ? &m : part.hidden || !part.material ? nullptr : &*part.material;
+        if (p > 0 && looks != nullptr) {
+            for (const world::PartLook& named : *looks) {
+                if (named.name == part.name) used = &named.material;
+            }
+        }
+        if (used != nullptr && glass_look(*used)) emit_glass_plate(part.box_min, part.box_max, t, cell);
+    }
+}
+// Whether an entity's glass mirrors by itself (not one that carries a mirror, or was told not to).
+bool glass_mirrors(const world::Entity& e) { return e.mirror.glass && !e.mirror.on; }
 
 // One drawable thing (an entity, or a piece of a placed kit).
 // What tells a copy apart for its tone (render::Instance::seed, world::Grime::copy_tone): from what it
@@ -1669,7 +1700,7 @@ bool rebuild(const world::Scene& scene, const render::Renderer& renderer, const 
             out.carries_night_lamp = false;
             emit_lamp(e->lamp, at, cell, lamp_shadow_id(e->lamp, id, 0), e->shape);
             if (mirror_shape(e->shape)) emit_mirror(e->mirror, at, cell);
-            emit_glass_pane(*e, at, cell);
+            if (glass_mirrors(*e) && own == render::k_no_mesh) emit_glass(e->shape, e->mesh, e->material, e->parts.empty() ? nullptr : &e->parts, at, meshes, cell);
             slot();
             return;
         }
@@ -1714,6 +1745,7 @@ bool rebuild(const world::Scene& scene, const render::Renderer& renderer, const 
                     cell.decals.push_back(decal);
                 }
                 emit_lamp(p.lamp, t, cell, lamp_shadow_id(p.lamp, id, i + 1), p.shape);
+                if (glass_mirrors(*e)) emit_glass(p.shape, p.mesh, p.material, nullptr, t, meshes, cell);
             }
             slot();
             return;
@@ -1734,6 +1766,8 @@ bool rebuild(const world::Scene& scene, const render::Renderer& renderer, const 
                  fell ? render::Blotches::own : blotches);
             out.carries_night_lamp = false;
             emit_lamp(p.lamp, t, cell, lamp_shadow_id(p.lamp, id, i + 1), p.shape);
+            // (Standing pieces alone: a fallen shard's pane turns every frame.)
+            if (!fell && glass_mirrors(*e)) emit_glass(p.shape, p.mesh, p.material, nullptr, t, meshes, cell);
         }
         slot();
     };
@@ -1919,7 +1953,7 @@ bool rebuild_moved(const world::Scene& scene, const MeshLibrary& meshes, SceneFr
             slot->light_first + slot->lights > cell.lights.size()) {
             return false;
         }
-        if ((e->mirror.on && mirror_shape(e->shape)) || glass_pane(*e)) {
+        if ((e->mirror.on && mirror_shape(e->shape)) || slot->mirrors) {
             return false; // a mirror that moves: the cell's are gathered again
         }
         const world::Transform& at = drawn_at(out, *e);
