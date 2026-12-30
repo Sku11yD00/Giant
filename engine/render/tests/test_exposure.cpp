@@ -219,10 +219,15 @@ GIANT_TEST("exposure: a daylit bright part is kept from burning, a window's or a
     bins[37] = 300; // sunlit ground
     float scene = 0.0f;
     float bright = 0.0f;
-    GIANT_CHECK(histogram_stops(bins, 0.1f, 0.9f, scene, 9.0f) && histogram_stops(bins, 0.85f, 0.95f, bright, 9.0f));
+    GIANT_CHECK(histogram_stops(bins, 0.1f, 0.9f, scene, 9.0f) && histogram_stops(bins, k_bright_low, k_bright_high, bright, 9.0f));
     GIANT_CHECK_NEAR(bright, exposure_bin_stops(37), 1e-4f);
     GIANT_CHECK(scene < exposure_bin_stops(37) - 2.0f && scene > exposure_bin_stops(25));
+    // Sunlit ground filling a twelfth of the view is still most of the bright part.
+    bins[25] = 920;
+    bins[37] = 80;
+    GIANT_CHECK(histogram_stops(bins, k_bright_low, k_bright_high, bright, 9.0f));
+    GIANT_CHECK(bright > exposure_bin_stops(25) + 0.7f * (exposure_bin_stops(37) - exposure_bin_stops(25)));
     bins[37] = 0;
-    GIANT_CHECK(histogram_stops(bins, 0.85f, 0.95f, bright, 9.0f));
+    GIANT_CHECK(histogram_stops(bins, k_bright_low, k_bright_high, bright, 9.0f));
     GIANT_CHECK_NEAR(bright, exposure_bin_stops(25), 1e-4f);
 }

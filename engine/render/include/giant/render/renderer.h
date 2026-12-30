@@ -2362,7 +2362,7 @@ struct RenderStats {
     bool auto_exposure = false;   // the scene's brightness measured this frame
     float exposure = 0.0f;        // the light's multiplier before tone mapping (Lighting::exposure included)
     float scene_stops = 0.0f;     // the brightness auto exposure last read (log2 of the light, before exposure)
-    float bright_stops = 0.0f;    // and of the view's bright part (its 85th to 95th pixels of a hundred), by day; no number: not read
+    float bright_stops = 0.0f;    // and of the view's bright part (its 90th to 98th pixels of a hundred), by day; no number: not read
     float outside_stops = 0.0f;   // about how bright open ground is in this light (exposure.h); -infinity: no light
     bool exposure_measured = false; // a measurement has been read back (scene_stops holds it)
     // That measurement's counts: lit pixels by brightness, 64 bins (bin 0: black; bins 1 to 63 even in stops from

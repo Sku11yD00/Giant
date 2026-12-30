@@ -61,7 +61,7 @@ inline constexpr float k_outside_low = 0.13f; // of it at a sun on the horizon
 float outside_stops(const Vec3& sun_direction, const Vec3& sun_light, const Vec3& sky_light);
 
 // `scene_stops` (the view's metered brightness) raised, so that the exposure comes out lower, where the
-// view's bright part (`bright_stops`: its 85th to 95th pixels of a hundred) would come out more than
+// view's bright part (`bright_stops`: its 90th to 98th pixels of a hundred) would come out more than
 // k_bright_over stops over middle grey: by what it is over, at most k_bright_most stops. In a wood the
 // shade between the trunks is most of what is metered, and the sunlit ground in it came out near white
 // (203/214/166 of 255 where open ground gives 101/113/92; the owner's machine, 2026-12-29: the ground 2 to
@@ -73,7 +73,13 @@ float outside_stops(const Vec3& sun_direction, const Vec3& sun_light, const Vec3
 // as outside_stops takes the sky: at dusk a lamp is as bright as the land. (The gap to the mean was tried
 // as the test and dropped: a denser wood is as far apart as a window, and the fade swung the exposure.)
 inline constexpr float k_bright_over = 1.0f;
-inline constexpr float k_bright_most = 2.0f;
+// (On the owner's machine, 2026-12-30, a maple wood at five times of day: metered alone it sat at the
+// exposure's limit, 12.1, its sunlit ground 12 times middle grey; with this 2 to 3 times, at 1.5 to 2.9.
+// Sunlit ground filling a twelfth of the view was missed by the 85th to 95th pixels, and 2 stops were
+// too few: both from the counts read back, last_frame's `bins`.)
+inline constexpr float k_bright_low = 0.90f;  // the bright part: from this share of the lit pixels
+inline constexpr float k_bright_high = 0.98f; // to this
+inline constexpr float k_bright_most = 2.5f;
 inline constexpr float k_bright_under = 1.5f;
 float bright_part_kept(float scene_stops, float bright_stops, float outside, float sun_height);
 

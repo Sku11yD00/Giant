@@ -9523,7 +9523,7 @@ float Renderer::update_exposure(const FrameInput& frame, bool lit_view) {
                 // By day the view's bright part too: sunlit ground under a wood's dark crowns is kept from
                 // burning (bright_part_kept). By night a lamp's pool of light is the bright part: as it was.
                 float bright = 0.0f;
-                m_bright_stops = day && histogram_stops(bins, 0.85f, 0.95f, bright, 9.0f)
+                m_bright_stops = day && histogram_stops(bins, k_bright_low, k_bright_high, bright, 9.0f)
                                      ? bright
                                      : std::numeric_limits<float>::quiet_NaN();
             }
