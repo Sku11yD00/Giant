@@ -57,6 +57,19 @@ float tab_strip_rest(float scroll, const float* starts, int count, float most, f
     return scroll;
 }
 
+TabStripCovers tab_strip_covers(float from, float width, const float* starts, const float* widths, int count, int picked) {
+    TabStripCovers covers;
+    const float to = from + width;
+    for (int i = 0; i < count; ++i) {
+        if (i == picked && widths[i] > width) continue; // (wider than the strip, the picked one is never whole: not hidden)
+        const float begins = starts[i], ends = starts[i] + widths[i];
+        if (begins < from - 1.0f && ends > from + 1.0f) covers.left = std::max(covers.left, std::min(ends - from, width));
+        if (begins < to - 1.0f && ends > to + 1.0f) covers.right = std::max(covers.right, std::min(to - begins, width));
+    }
+    if (covers.left + covers.right > width) covers.right = std::max(width - covers.left, 0.0f);
+    return covers;
+}
+
 namespace {
 
 int tidy_strips_of(ImGuiDockNode* node) {
@@ -75,21 +88,34 @@ int tidy_strips_of(ImGuiDockNode* node) {
     }
     std::sort(starts.begin(), starts.end());
     bar->ScrollingTarget = tab_strip_rest(bar->ScrollingTarget, starts.Data, starts.Size, most, picked);
-    // An edge that cuts a tab fades into the strip's own colour (one where a tab begins or ends is left clear).
-    const float from = bar->ScrollingAnim, to = from + bar->BarRect.GetWidth();
-    bool cut_left = false, cut_right = false;
+    // A tab an edge still cuts (at a strip's far end the left one must be) is covered whole, with an arrow for
+    // "more this way": no half name is left to read as a fault.
+    ImVector<float> widths;
+    int picked_at = -1;
+    starts.resize(0);
     for (const ImGuiTabItem& tab : bar->Tabs) {
-        cut_left = cut_left || (tab.Offset < from - 1.0f && tab.Offset + tab.Width > from + 1.0f);
-        cut_right = cut_right || (tab.Offset < to - 1.0f && tab.Offset + tab.Width > to + 1.0f);
+        if (tab.ID == bar->SelectedTabId) picked_at = starts.Size;
+        starts.push_back(tab.Offset);
+        widths.push_back(tab.Width);
     }
-    const ImU32 solid = ImGui::GetColorU32(node->IsFocused ? ImGuiCol_TitleBgActive : ImGuiCol_TitleBg);
-    const ImU32 clear = solid & ~IM_COL32_A_MASK;
-    const float fade = ImGui::GetFontSize() * 1.5f;
     const ImRect& r = bar->BarRect;
+    const TabStripCovers covers = tab_strip_covers(bar->ScrollingAnim, r.GetWidth(), starts.Data, widths.Data, starts.Size, picked_at);
+    const ImU32 strip = ImGui::GetColorU32(node->IsFocused ? ImGuiCol_TitleBgActive : ImGuiCol_TitleBg) | IM_COL32_A_MASK;
+    const ImU32 arrow = ImGui::GetColorU32(ImGuiCol_TextDisabled);
+    const float size = ImGui::GetFontSize();
+    const float bottom = r.Max.y - ImGui::GetStyle().TabBarBorderSize; // (the line under the tabs stays)
     ImDrawList* draw = node->HostWindow->DrawList;
     draw->PushClipRect(r.Min, r.Max, false);
-    if (cut_left) draw->AddRectFilledMultiColor(r.Min, ImVec2(r.Min.x + fade, r.Max.y), solid, clear, clear, solid);
-    if (cut_right) draw->AddRectFilledMultiColor(ImVec2(r.Max.x - fade, r.Min.y), r.Max, clear, solid, solid, clear);
+    const auto cover = [&](float from, float to, ImGuiDir way) {
+        if (to - from < 0.5f) return;
+        draw->AddRectFilled(ImVec2(from, r.Min.y), ImVec2(to, bottom), strip);
+        if (to - from >= size * 0.8f) {
+            const float scale = 0.6f;
+            ImGui::RenderArrow(draw, ImVec2((from + to - size * scale) * 0.5f, (r.Min.y + bottom - size * scale) * 0.5f), arrow, way, scale);
+        }
+    };
+    cover(r.Min.x, r.Min.x + covers.left, ImGuiDir_Left);
+    cover(r.Max.x - covers.right, r.Max.x, ImGuiDir_Right);
     draw->PopClipRect();
     return 1;
 }
