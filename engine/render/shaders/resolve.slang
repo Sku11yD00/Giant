@@ -3258,7 +3258,12 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         const float3 q = world - extras.planar_center.xyz;
         const float2 on = float2(dot(q, extras.planar_across.xyz), dot(q, extras.planar_up.xyz));
         if (all(abs(on) <= float2(1.0, 1.0))) {
-            planar = extras.planar_fade * saturate((k_planar_rough - rough) / k_planar_fade) *
+            // (Glass by its own smoothness, not its wear's film: under a fingerprint or a dried spot the
+            // image gave way to the voxel cone's blocky copy, a coloured blotch each. Frost and snow
+            // take the image away as they do the cone.)
+            const float shown_rough = g_glass_pass ? unglazed : rough;
+            const float bare = g_glass_pass ? saturate(1.0 - g_glass_matte * k_glass_matte_fade) : 1.0;
+            planar = extras.planar_fade * bare * saturate((k_planar_rough - shown_rough) / k_planar_fade) *
                      saturate(2.0 - abs(off) / k_planar_reach) *
                      saturate((dot(surface_n, extras.planar_plane.xyz) - 0.99) * 200.0);
         }
