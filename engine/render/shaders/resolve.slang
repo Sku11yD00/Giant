@@ -2082,7 +2082,7 @@ void hair_cards(Extras e, Hit s, float3 n, float depth, inout Lobes k, inout flo
     k.strand2 = safe_normalize(strand + out_n * (vary * 0.2 * moved + own + a.z), strand);
 }
 
-static const uint k_eye_look_bytes = 128; // gpu::EyeLook
+static const uint k_eye_look_bytes = 144; // gpu::EyeLook
 static const float k_cornea_index = 1.376;
 static const float k_eye_lid_occlusion = 0.4; // of an eye's ambient light and reflections the lids hide at its corners
 
@@ -2108,6 +2108,10 @@ struct Eye {
     float lid;      // how much of the upper lid's lid_color (0 to 1)
     float3 lid_color;
     float variance; // the cornea's normal's change over the pixel (specular anti-aliasing's)
+    float tear;       // how high the wet line along the lower lid stands (0 to 1; tear_line)
+    float tear_width; // uv
+    float2 tear_up;   // uv, unit: away from the lower lid
+    float3 tear_out;  // and the same way over the surface, in the world
 };
 
 // An eye's surface (Material::eye_look): the iris is centred at uv
@@ -2138,6 +2142,10 @@ Eye eye_surface(Extras e, inout Hit s, float3 view, inout float3 n) {
     o.lid = 0.0;
     o.lid_color = float3(1.0, 1.0, 1.0);
     o.variance = 0.0;
+    o.tear = 0.0;
+    o.tear_width = 0.0;
+    o.tear_up = float2(0.0, 1.0);
+    o.tear_out = float3(0.0, 0.0, 0.0);
     const uint look = (s.flags >> k_material_look_shift) & 255u;
     // (Seen from behind, a two-sided one: not an eye.)
     if ((s.flags & k_material_eye) == 0u || look < 1u || look > e.eye_look_count || dot(n, view) <= 0.0) {
@@ -2195,12 +2203,92 @@ Eye eye_surface(Extras e, inout Hit s, float3 view, inout float3 n) {
         o.lid = lid_shade * smoothstep(lid.w, up.z, dot(surface_uv - 0.5, up.xy));
         o.lid_color = lid.rgb;
     }
+    const float2 tear = asfloat(looks.Load2(at + 128)); // how high, how wide
+    if (tear.x > 0.0) {
+        o.tear = tear.x;
+        o.tear_width = max(tear.y, 1e-3);
+        o.tear_up = asfloat(looks.Load2(at + 96));
+        o.tear_out = t * o.tear_up.x + along_v * o.tear_up.y;
+    }
     // Its normal turns by about bulge / radius a uv over the iris: a small
     // far eye's highlight is widened to its pixel, not left to flicker.
     const float turn = r < 1.05 ? c.z / radius : 0.0;
     o.variance = turn * turn * (dot(s.uv_dx, s.uv_dx) + dot(s.uv_dy, s.uv_dy));
     n = cornea;
     return o;
+}
+
+// What a tap beside an eye's pixel meets: the eye itself (0), skin (1), or anything else (2).
+uint tear_tap(Hit s, float2 at, float2 size) {
+    const uint2 vis = read_texture_uint2(push.vis).Load(int3(int2(clamp(at, float2(0.0, 0.0), size - 1.0)), 0));
+    if (vis.x == 0u) {
+        return 2u;
+    }
+    const uint instance = read_buffer(push.visible).Load(push.visible_offset + (vis.x - 1u) * 8u);
+    if (instance == s.instance) {
+        return 0u;
+    }
+    const Instance inst = load_instance(read_buffer(push.instances), push.instance_offset + instance * k_instance_bytes);
+    const uint flags = read_buffer(push.materials).Load(push.material_offset + min(inst.material, push.material_count) * k_material_bytes + 48u);
+    return (flags & k_material_skin) != 0u ? 1u : 2u;
+}
+
+static const float k_tear_slope = 1.7; // how steeply a whole tear line climbs the lid (its normal's lean: 60 degrees)
+
+// The wet line along the lower lid (gpu::EyeLook::tear_line): tears stand in the corner between
+// lid and eye, a thin curved film whose normal turns up from the eye's to nearly along it at the
+// lid, so it catches a lamp, the sun or the sky over her as one fine bright line. Where the lid
+// is, is read from what is drawn beside this pixel: a look's own place for it (uv) would leave the
+// lid as the eye turns or blinks. An eye's pixels alone pay for it: one tap where no lid is near.
+// Bends `n`, and widens the highlight to its pixel (eye.variance).
+void tear_line(Frame f, Hit s, float2 position, inout Eye eye, inout float3 n) {
+    if (g_mirror || !(eye.tear > 0.0)) {
+        return;
+    }
+    // The way down to the lid on screen, the line's width long: uv's change over the pixels, inverted.
+    const float det = s.uv_dx.x * s.uv_dy.y - s.uv_dy.x * s.uv_dx.y;
+    const float pixel_uv = max(length(s.uv_dx), length(s.uv_dy));
+    if (!(abs(det) > 1e-3 * pixel_uv * pixel_uv)) { // (seen along the surface, or no uvs)
+        return;
+    }
+    const float2 d = -eye.tear_up * eye.tear_width;
+    float2 way = float2(d.x * s.uv_dy.y - d.y * s.uv_dy.x, d.y * s.uv_dx.x - d.x * s.uv_dx.y) / det;
+    // (Narrower than a pixel, it is drawn a pixel wide and as much weaker: it fades out with
+    // distance, it does not break up.)
+    const float wide = length(way);
+    const float shown = saturate(wide);
+    if (!(wide > 0.05)) {
+        return;
+    }
+    way *= max(1.0, 1.0 / wide);
+    const float2 size = float2(f.width, f.height);
+    uint met = tear_tap(s, position + way, size);
+    if (met == 0u) {
+        return;
+    }
+    // Where the eye ends along it, to about two pixels or a 256th.
+    float near = 0.0;
+    float far = 1.0;
+    const float pixels = max(wide, 1.0);
+    [loop] for (uint i = 0u; i < 8u && (far - near) * pixels > 2.0; ++i) {
+        const float mid = 0.5 * (near + far);
+        const uint m = tear_tap(s, position + way * mid, size);
+        if (m == 0u) {
+            near = mid;
+        } else {
+            far = mid;
+            met = m;
+        }
+    }
+    // (Skin there: her lid. A lash, a hair or something held before the eye has no tears on it.)
+    if (met != 1u) {
+        return;
+    }
+    const float x = 1.0 - 0.5 * (near + far); // 1 at the lid, 0 at the line's edge
+    const float slope = k_tear_slope * eye.tear * shown;
+    n = safe_normalize(n + eye.tear_out * (slope * x * x), n);
+    const float turn = 2.0 * slope * x / max(eye.tear_width, pixel_uv);
+    eye.variance += turn * turn * (dot(s.uv_dx, s.uv_dx) + dot(s.uv_dy, s.uv_dy));
 }
 
 // The eye's colours over the material's (after its textures): the drawn
@@ -2628,7 +2716,8 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     // An eye: its textures where the ray bent at the cornea lands.
     Hit textured = s;
     const float3 from_eye = world - eye_of(f); // (the view's own eye: the origin but in a mirror's view)
-    const Eye eye = eye_surface(extras, textured, safe_normalize(-from_eye, n), n);
+    Eye eye = eye_surface(extras, textured, safe_normalize(-from_eye, n), n);
+    tear_line(f, s, position.xy, eye, n);
     float skin_shine = 1.0; // how much of its highlights and reflections skin keeps here
     apply_textures(textured, base, rough, metal, occlusion, skin_shine);
     rough = road_dry_rough(extras, s, rough, base_roughness.a);

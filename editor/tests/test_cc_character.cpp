@@ -338,6 +338,23 @@ GIANT_TEST("character creator: skin, eyes, teeth, tongue and hair take the engin
         cc_lid_shade(*cc, "Std_Cornea_L", std::numeric_limits<float>::quiet_NaN(), 0.1f, -0.1f, unknown);
         GIANT_CHECK(unknown == *cornea.eye);
     }
+    // The tear line: from the shell on its own side, as strong as its Opacity is of 0.1.
+    if (cornea.eye) {
+        world::EyeLook wet = *cornea.eye;
+        cc_tear_line(*cc, "Std_Cornea_L", -90.0f, wet);
+        GIANT_CHECK(wet.tear_line == 1.0f && wet.lid_angle == -90.0f && wet.tear_width == world::EyeLook{}.tear_width);
+        CcCharacter changed = *cc;
+        for (const double opacity : {0.05, 0.0, 5.0, -1.0}) {
+            changed.materials.at("Std_Tearline_L").numbers["Opacity"] = opacity;
+            world::EyeLook look = *cornea.eye;
+            cc_tear_line(changed, "Std_Cornea_L", 180.0f, look);
+            GIANT_CHECK(std::abs(look.tear_line - static_cast<float>(std::clamp(opacity / 0.1, 0.0, 1.0))) < 1e-6f);
+        }
+        world::EyeLook none = *cornea.eye;
+        cc_tear_line(*cc, "Std_Cornea_R", 0.0f, none); // (no shell on that side)
+        cc_tear_line(*cc, "Std_Cornea_L", std::numeric_limits<float>::quiet_NaN(), none);
+        GIANT_CHECK(none == *cornea.eye && none.tear_line == 0.0f);
+    }
     // The lids' shade and the tear line: the eye's look gives them.
     world::Material shell;
     GIANT_CHECK(apply_cc_material(of("Std_Eye_Occlusion_L"), "Std_Eye_Occlusion_L", folder.name, false, false, shell, warnings).hidden);

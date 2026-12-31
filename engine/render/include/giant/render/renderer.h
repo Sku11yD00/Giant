@@ -190,6 +190,10 @@ struct EyeLook {
     float white_from = 0.0f;
     float white_to = 0.0f;
     Vec3 white_color{0.85f, 0.8f, 0.78f};
+    // The wet line where the eye meets the lower lid (opposite lid_angle; the lid is whatever skin
+    // is drawn there): how high it stands (0 to 1, 0 none) and how wide it is (uv, 0.002 to 0.1).
+    float tear_line = 0.0f;
+    float tear_width = 0.02f;
 };
 
 inline constexpr u32 k_no_hair_card_look = ~0u;

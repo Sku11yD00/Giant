@@ -514,7 +514,11 @@ inline ai::Json eye_schema() {
                                        "lid_from). Default 0.3.")},
               {"lid_angle", number(-180, 180, "Which way the upper lid lies in the uvs: degrees from +v "
                                               "toward +u. Default 0 (imports work it out from the "
-                                              "mesh).")}}},
+                                              "mesh).")},
+              {"tear_line", number(0, 1, "How high tears stand along the lower lid: a thin wet line "
+                                         "that catches the light where skin meets the eye there "
+                                         "(opposite lid_angle). Default 0: none.")},
+              {"tear_width", number(0.002, 0.1, "How wide the tear line is, in uv. Default 0.02.")}}},
             {"description",
              "An eye (characters): a mesh with uvs whose iris is centred at uv (0.5, 0.5). The iris and "
              "pupil show through a clear, wet cornea and shift under it as the eye turns; base_color is "
@@ -563,6 +567,8 @@ inline void apply_eye(const ai::Json& json, std::optional<world::EyeLook>& eye) 
     e.lid_from = json.value("lid_from", e.lid_from);
     e.lid_to = json.value("lid_to", e.lid_to);
     e.lid_angle = json.value("lid_angle", e.lid_angle);
+    e.tear_line = json.value("tear_line", e.tear_line);
+    e.tear_width = json.value("tear_width", e.tear_width);
     // (Each reach's start never past its end, which scene files refuse.)
     e.shade_from = std::min(e.shade_from, e.shade_to);
     e.lid_from = std::min(e.lid_from, e.lid_to);
@@ -595,7 +601,9 @@ inline ai::Json eye_json(const world::EyeLook& e) {
                   {"lid_color", ai::Json::array({e.lid_color.x, e.lid_color.y, e.lid_color.z})},
                   {"lid_from", e.lid_from},
                   {"lid_to", e.lid_to},
-                  {"lid_angle", e.lid_angle}};
+                  {"lid_angle", e.lid_angle},
+                  {"tear_line", e.tear_line},
+                  {"tear_width", e.tear_width}};
     if (e.painted) j["painted"] = true;
     return j;
 }

@@ -221,6 +221,17 @@ GIANT_TEST("eyes: an eye look for the GPU keeps its values in range, the default
         GIANT_CHECK(to_gpu(bright).shade_to == 0.02f && to_gpu(bright).shade_from == 0.02f);
     }
     {
+        // The tear line: none by default, in range.
+        GIANT_CHECK(plain.tear_line == 0.0f && plain.tear_width == 0.02f);
+        EyeLook tears;
+        tears.tear_line = 7.0f;
+        tears.tear_width = 0.0f;
+        GIANT_CHECK(to_gpu(tears).tear_line == 1.0f && to_gpu(tears).tear_width == 0.002f);
+        tears.tear_line = std::numeric_limits<float>::quiet_NaN();
+        tears.tear_width = std::numeric_limits<float>::infinity();
+        GIANT_CHECK(to_gpu(tears).tear_line == 0.0f && to_gpu(tears).tear_width == 0.02f);
+    }
+    {
         // The upper lid's shade: none by default; its colour and reach in range, its angle a
         // unit direction in the uvs (0 degrees +v, 90 +u).
         GIANT_CHECK(plain.lid_shade == 0.0f && plain.lid_up[0] == 0.0f && plain.lid_up[1] == 1.0f);

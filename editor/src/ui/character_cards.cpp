@@ -119,6 +119,7 @@ constexpr std::array k_eye{
     Setting{"white_brightness", "White brightness", 0.0, 2.0, "%.2f", "How bright the white is drawn."},
     Setting{"limbal_darkness", "Iris edge darkness", 0.0, 1.0, "%.2f", "How dark the ring round the iris is."},
     Setting{"lid_shade", "Lid shade", 0.0, 1.0, "%.2f", "How far the upper lid shades the eye under it."},
+    Setting{"tear_line", "Tear line", 0.0, 1.0, "%.2f", "How strongly the wet line along the lower lid catches the light; 0 is none."},
     Setting{"shade", "Corner shade", 0.0, 1.0, "%.2f", "How much darker the white gets toward its corners."},
     Setting{"cornea_roughness", "Wet shine width", 0.045, 1.0, "%.3f", "Low is a small sharp glint, high a wide dull one."},
     Setting{"painted", "Iris is in the picture", 0.0, 1.0, "", "On: the eye's own picture has the iris and pupil. Off: they are drawn.", 1.0, Kind::toggle, true},
@@ -137,6 +138,7 @@ constexpr std::array k_eye{
     Setting{"lid_to", "Lid shade end", -1.0, 1.0, "%.3f", "Where it is whole.", 1.0, Kind::number, true},
     Setting{"lid_color", "Lid shade colour", 0.0, 1.0, "", "What the lid's shade darkens toward.", 1.0, Kind::color, true},
     Setting{"lid_angle", "Lid direction", -180.0, 180.0, "%.0f deg", "Which way the upper lid lies in the eye's picture.", 1.0, Kind::number, true},
+    Setting{"tear_width", "Tear line width", 0.002, 0.1, "%.3f", "How wide the wet line is, of the eye's picture.", 1.0, Kind::number, true},
 };
 
 constexpr std::array k_hair{

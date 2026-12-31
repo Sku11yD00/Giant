@@ -2641,6 +2641,7 @@ std::unique_ptr<MeshLibrary::Prepared> MeshLibrary::prepare(const std::string& a
                 // itself is not drawn: blended over the eye), the lid's way read off its uvs.
                 if (part.material->eye && !part.hidden && !std::isnan(lid_angles[p])) {
                     cc_lid_shade(*cc, name, lid_angles[p], openings[p][0], openings[p][1], *part.material->eye);
+                    cc_tear_line(*cc, name, lid_angles[p], *part.material->eye);
                 }
                 // Eyelashes cast no shadow (world::Material::casts_shadow); drawn solid they keep theirs.
                 part.material->casts_shadow = !(part.cut_out && (material->lash_node || named_as_lashes(name)));

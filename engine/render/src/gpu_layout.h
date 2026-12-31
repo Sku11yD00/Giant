@@ -972,9 +972,12 @@ struct EyeLook {
     float white_from; // iris radii; white_to 0: the painted iris as painted
     float white_to;
     u32 white_color; // linear, 10 bits each: red low, then green, then blue
+    float tear_line; // 0: none
+    float tear_width; // uv
+    float unused[2];
 };
-static_assert(sizeof(EyeLook) == 128 && offsetof(EyeLook, limbal_from) == 108 && offsetof(EyeLook, white_from) == 116);
-inline constexpr u32 k_eye_look_bytes = 128; // resolve.slang's
+static_assert(sizeof(EyeLook) == 144 && offsetof(EyeLook, tear_line) == 128 && offsetof(EyeLook, limbal_from) == 108 && offsetof(EyeLook, white_from) == 116);
+inline constexpr u32 k_eye_look_bytes = 144; // resolve.slang's
 
 // A skin look (render::SkinLook, cleaned): resolve.slang's two-lobe
 // highlight and subsurface.slang's spread.

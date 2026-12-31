@@ -5765,9 +5765,14 @@ parts):
   from "Shadow Hardness" of that, and wet at "_Iris Roughness" (0.045 at
   least). The lids' shade and the tear line (`RLEyeOcclusion`,
   `RLEyeTearline`: blended shells) are no parts: the eye look's own
-  shade stands in. (The tear line as glass would turn on the glass
-  passes, a full-screen pass and its targets, for every character, and
-  blur the lid's edge: a highlight-only shell is a follow-up.) What is no
+  shade and tear line stand in. (The tear line as glass would turn on the
+  glass passes, a full-screen pass and its targets, for every character,
+  and blur the lid's edge. The eye draws it instead, resolve.slang's
+  `tear_line`: an eye's pixel looks the line's width down for the lid, one
+  tap of the visibility buffer where there is none, a few more to find its
+  edge where there is, and bends its normal up as standing tears do. So the
+  line stays on the lid as the eye turns and blinks. A shell's "Opacity"
+  gives its strength, of the 0.1 they all come with.) What is no
   part is not built, posed or counted;
 - skin's gloss: see "Skin at giant sizes";
 - teeth (`RLTeethGum`): non-metal, as rough as its "Front Roughness"; the
@@ -5853,8 +5858,7 @@ map's "Strength", the materials' "Diffuse Color", the sclera's own image
 (the cornea's colour image carries it), the teeth's back roughness, the skin's
 "Blend Mask" (with a second colour layer of strength 0 it changes nothing), the iris's normal map
 (Reallusion's own importers leave it out), hair's "Hair Specular Map Strength" (the highlights were
-matched to Character Creator 5 by eye without it), hair's vertex colour tint, and the tear line
-(a blended wet shell: as glass it would turn the glass passes on for every character). The expression wrinkle maps are
+matched to Character Creator 5 by eye without it), the tear line's own numbers but its Opacity, and hair's vertex colour tint. The expression wrinkle maps are
 "Expression wrinkles" below.
 Two meshes of one character that share a material's name draw alike (the
 JSON is read by material name).

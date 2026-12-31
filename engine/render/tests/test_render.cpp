@@ -14234,6 +14234,75 @@ GIANT_TEST("render: d3d12 an eye: a black pupil in a coloured iris with a dark r
                 deep_turned[0] + deep_turned[1] >= flat_turned[0] + flat_turned[1] + 4);
     GIANT_CHECK(std::abs(missing[0] - plain[0]) <= 3);
     GIANT_CHECK(std::max({both[0], both[1], both[2]}) < 12 && both_iris[2] > both_iris[0] + 40);
+    // The tear line: beside skin drawn over the eye, on the one side the look has its lower lid,
+    // wherever that edge is; nothing out on the eye, and nothing beside what is not skin.
+    {
+        frame.view.position = {300.0, 0.5, 0.0};
+        frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -1.5707963f);
+        frame.lighting.sun_direction = normalize_or_zero(Vec3{0.0f, 1.0f, -1.0f}); // (from over the eye: down on the line)
+        const std::vector<SkinLook> lid_skin(1);
+        frame.skin_looks = lid_skin;
+        materials.push_back(Material{});
+        materials[1].base_color = {0.0f, 0.0f, 0.0f};
+        materials[1].roughness = 1.0f;
+        materials[1].skin_look = 0;
+        instances.push_back(instances[0]);
+        instances[1].material = 1;
+        looks[0].tear_width = 0.1f;
+        // The rows down a column over the white where the picture with the line is brighter: how
+        // many, and the last of them.
+        const auto line = [&](double edge, float angle, float strength) {
+            instances[1].position = DVec3{300.0, 0.005, edge + 0.5}; // (over the eye from z `edge` on)
+            looks[0].lid_angle = angle;
+            looks[0].tear_line = 0.0f;
+            const std::vector<u8> none = draw();
+            looks[0].tear_line = strength;
+            const std::vector<u8> wet = draw();
+            std::array<int, 4> out{0, -1, 0, 0}; // brighter rows, the last, the most, darker rows
+            for (u32 y = 0; y < k_h; ++y) {
+                const int by = at(wet, 5, y)[1] - at(none, 5, y)[1];
+                if (by > 3) {
+                    ++out[0];
+                    out[1] = static_cast<int>(y);
+                    out[2] = std::max(out[2], by);
+                }
+                if (by < -3) ++out[3];
+            }
+            return out;
+        };
+        int sides_lit = 0;
+        float down = 0.0f;
+        for (const float angle : {0.0f, 180.0f, 90.0f, -90.0f}) {
+            const auto l = line(0.25, angle, 1.0f);
+            std::printf("    tear line, lid at %g: %d rows to %d, by %d, darker %d\n", static_cast<double>(angle), l[0], l[1], l[2], l[3]);
+            if (l[0] > 0) {
+                ++sides_lit;
+                down = angle;
+            }
+        }
+        GIANT_CHECK(sides_lit == 1 && down != 90.0f && down != -90.0f);
+        const auto low = line(0.25, down, 1.0f);
+        const auto high = line(0.05, down, 1.0f); // (the lid risen, as in a blink)
+        const auto half = line(0.25, down, 0.4f);
+        std::printf("    tear line: open %d rows to %d, risen %d to %d, half as high by %d of %d\n", low[0], low[1], high[0], high[1], half[2], low[2]);
+        GIANT_CHECK(low[0] >= 2 && low[0] <= 8 && low[2] > 10 && low[3] == 0);
+        GIANT_CHECK(high[0] >= 2 && high[0] <= 8 && high[1] + 8 <= low[1]);
+        GIANT_CHECK(half[2] < low[2]);
+        materials[1].skin_look = k_no_skin_look;
+        GIANT_CHECK(line(0.25, down, 1.0f)[0] == 0);
+        // (Small on screen, and seen along the eye: it draws.)
+        materials[1].skin_look = 0;
+        looks[0].tear_line = 1.0f;
+        for (const DVec3& from : {DVec3{300.0, 30.0, 0.0}, DVec3{300.0, 0.001, 0.0}}) {
+            frame.view.position = from;
+            GIANT_CHECK(!draw().empty());
+        }
+        instances.pop_back();
+        materials.pop_back();
+        frame.skin_looks = {};
+        looks[0].tear_line = 0.0f;
+        looks[0].lid_angle = 0.0f;
+    }
     // The upper lid's shade: the white darkened toward lid_color on the lid's side of the eye
     // alone, whichever way round the uvs the lid lies.
     {

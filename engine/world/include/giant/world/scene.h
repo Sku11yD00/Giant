@@ -427,6 +427,9 @@ struct SkinLook {
 // `lid_from` to `lid_to` (uv from the eye's centre, -1 to 1, measured
 // toward the upper lid: negative below the centre), the lid lying `lid_angle` degrees (-180 to 180)
 // from the uvs' +v toward +u (imports work it out from the mesh).
+// Tears stand along the lower lid (opposite `lid_angle`), a thin wet line
+// that catches the light: `tear_line` high (0 to 1, 0 none), `tear_width`
+// wide (uv, 0.002 to 0.1), wherever skin is drawn against the eye there.
 struct EyeLook {
     float iris_radius = 0.15f;
     float pupil_radius = 0.3f;
@@ -453,6 +456,8 @@ struct EyeLook {
     float white_from = 0.0f;
     float white_to = 0.0f;
     Vec3 white_color{0.85f, 0.8f, 0.78f};
+    float tear_line = 0.0f;
+    float tear_width = 0.02f;
     bool operator==(const EyeLook&) const = default;
 };
 

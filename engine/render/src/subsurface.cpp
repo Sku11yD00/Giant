@@ -164,6 +164,8 @@ gpu::EyeLook to_gpu(const EyeLook& look) {
     const float angle = degrees * (std::numbers::pi_v<float> / 180.0f);
     out.lid_up[0] = std::sin(angle); // (+u at 90 degrees)
     out.lid_up[1] = std::cos(angle);
+    out.tear_line = finite_in(look.tear_line, 0.0f, 1.0f, d.tear_line);
+    out.tear_width = finite_in(look.tear_width, 0.002f, 0.1f, d.tear_width);
     return out;
 }
 
