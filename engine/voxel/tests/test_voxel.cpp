@@ -407,11 +407,81 @@ GIANT_TEST("voxel: trees and cut-outs carry the leaf bit, walls do not, colours 
     const u32 big_trunk = built(false, 1.0f, true, false, true); // (one that stays a mesh far off)
     for (const u32 v : {wall, crate, grass, card, crown, trunk, big_trunk}) {
         GIANT_CHECK(v != 0 && near(unpack_color(v), green, 0.04f));
-        GIANT_CHECK(unpack_color(v) == unpack_color(wall) && unpack_normal(v) == unpack_normal(wall));
+        // (But for the step of blue that keeps how a tree's turns with the year, mark_turn: a wall has none.)
+        const u32 kept = ~(k_leaf_bit | 31u);
+        GIANT_CHECK((v & kept) == (wall & kept) && unpack_normal(v) == unpack_normal(wall));
+        const i32 blue = static_cast<i32>(v & 31u) - static_cast<i32>(wall & 31u);
+        GIANT_CHECK((v & k_leaf_bit) != 0 ? std::abs(blue) <= 1 : blue == 0);
     }
     GIANT_CHECK((wall & k_leaf_bit) == 0 && (crate & k_leaf_bit) == 0);
     GIANT_CHECK((grass & k_leaf_bit) != 0 && (card & k_leaf_bit) != 0 && (crown & k_leaf_bit) != 0);
     GIANT_CHECK((trunk & k_leaf_bit) != 0 && (big_trunk & k_leaf_bit) != 0);
+    // How it turns is kept in the colour, a step off at most and as often up as down; a wall says nothing.
+    float off = 0.0f;
+    u32 marks = 0;
+    for (u32 low = 0; low < 1u << 16; ++low) {
+        for (const u32 v : {low | k_leaf_bit | 128u << 16 | 255u << 24, low | 0u << 16 | 15u << 24}) {
+            for (const Turn turn : {Turn::leaves, Turn::stays, Turn::grass}) {
+                const u32 marked = mark_turn(v, turn);
+                const u32 shift = cut_voxel(v) ? 5u : 0u, most = cut_voxel(v) ? 63u : 31u;
+                const i32 step = static_cast<i32>((marked >> shift) & most) - static_cast<i32>((v >> shift) & most);
+                const u32 was = (v >> shift) & most;
+                GIANT_CHECK(turn_of(marked) == turn && mark_turn(marked, turn) == marked && (marked & ~(most << shift)) == (v & ~(most << shift)));
+                GIANT_CHECK(std::abs(step) <= (was == 0 || was == most ? 2 : 1));
+                off += static_cast<float>(step);
+                ++marks;
+            }
+        }
+    }
+    GIANT_CHECK(std::fabs(off) / static_cast<float>(marks) < 0.05f);
+    GIANT_CHECK(turn_of(wall) == Turn::stays && turn_of(pack_voxel({0.1f, 0.2f, 0.0f}, {0, 1, 0})) == Turn::stays);
+    GIANT_CHECK(turn_of(crown) == Turn::leaves);
+    for (const int pines : {0, 5, 7, 12}) {
+        for (const bool stand_in : {false, true}) {
+            BrickBuilder builder;
+            builder.reset(0.5f);
+            builder.set_canopy(true, true);
+            builder.set_airy(true);
+            for (int i = 0; i < 12; ++i) {
+                builder.set_turn(i < pines ? Turn::stays : Turn::grass);
+                builder.add_triangle(a, b, c, green, stand_in, 1.0f);
+            }
+            GIANT_CHECK(turn_of(builder.build().voxels[voxel_index(1, 1, 1)]) == (pines >= 6 ? Turn::stays : Turn::grass));
+        }
+    }
+    // Leaves on wood that is more triangles than they are: the voxel is the leaves' colour and turns as they
+    // do, near (0.5 m) and far (4 m), and a trunk alone under its crown as the leaves over it.
+    for (const Turn leaf : {Turn::leaves, Turn::stays}) {
+        for (const float size : {0.5f, 4.0f}) {
+            BrickBuilder builder;
+            builder.reset(size);
+            builder.set_airy(true);
+            const Vec3 up{0.0f, size, 0.0f};
+            builder.set_canopy(true, false, true);
+            builder.set_turn(leaf == Turn::leaves ? Turn::stays : Turn::leaves);
+            const Vec3 at{1.4f * size, 1.4f * size, 1.4f * size};
+            const Vec3 p{at.x + 0.1f * size, at.y, at.z}, q{at.x, at.y + 0.1f * size, at.z};
+            for (int i = 0; i < 9; ++i) {
+                builder.add_triangle(at, p, q, {0.2f, 0.1f, 0.05f}, true, 1.0f);
+                builder.add_triangle(at + up, p + up, q + up, {0.2f, 0.1f, 0.05f}, true, 1.0f);
+            }
+            builder.set_canopy(true, true);
+            builder.set_turn(leaf);
+            for (int i = 0; i < 3; ++i) builder.add_triangle(at + up, p + up, q + up, green, true, 0.9f);
+            const Brick brick = builder.build();
+            GIANT_CHECK(turn_of(brick.voxels[voxel_index(1, 2, 1)]) == leaf);
+            const u32 under = brick.voxels[voxel_index(1, 1, 1)];
+            GIANT_CHECK(!cut_voxel(under) || turn_of(under) == leaf);
+            GIANT_CHECK(cut_voxel(under) == (size > 1.0f));
+        }
+    }
+    for (const Turns turns : {Turns{0.0f, 0.0f}, Turns{0.4f, 0.1f}, Turns{0.6f, 0.0f}, Turns{0.1f, 0.8f}, Turns{1.0f, 0.0f}}) {
+        BrickBuilder builder;
+        builder.reset(2.0f);
+        builder.add_block({0.0f, 0.0f, 0.0f}, {16.0f, 16.0f, 16.0f}, green, 1.0f, turns);
+        const u32 v = builder.build().voxels[voxel_index(1, 1, 1)];
+        GIANT_CHECK(cut_voxel(v) && turn_of(v) == (turns.stays > 0.5f ? Turn::stays : turns.grass > 0.5f ? Turn::grass : Turn::leaves));
+    }
     // A roof with leaves on it, and ground or a floor with grass standing in it, are no leaves.
     for (const bool roof : {true, false}) {
         BrickBuilder builder;

@@ -540,6 +540,12 @@ struct HairCardLook {
     bool operator==(const HairCardLook&) const = default;
 };
 
+// How what is green in a material turns with the year: automatic, never, as leaves (yellow to red, then
+// brown) or as grass (to straw).
+enum class SeasonTurn : u8 { automatic, evergreen, leaves, grass };
+const char* to_string(SeasonTurn turn);
+std::optional<SeasonTurn> season_turn_from_string(std::string_view name);
+
 // Grime and wear laid over a material where it is drawn (the layering GTA VI's art leans on):
 // cheap per-pixel touches that keep many copies of one thing, and one thing's large faces, from
 // looking cloned or factory clean. Automatic: a value not given is the material's surface's
@@ -661,6 +667,9 @@ struct Material {
     // the middle of the thing, so a crown of leaves is lit as one soft,
     // rounded mass instead of a scatter of flat cards. 0: as modelled.
     float canopy = 0.0f;
+    // How it turns with the year (Clock::seasons): what is green in leaves and grass (turns_as).
+    // (Of a part's own look: over its entity's; automatic there: as the entity's.)
+    SeasonTurn season = SeasonTurn::automatic;
     Grime grime; // laid over it where drawn (automatic by `surface`: grime_of)
     MaterialMaps maps; // entities, kit pieces and scatter items (kept, not drawn, on decals and cloth)
     std::optional<SkinLook> skin; // skin (none: not skin); not on the ground
@@ -672,6 +681,15 @@ struct Material {
 // What `m` lays over its colour (Grime): its own values where given, else its surface's (skin,
 // eyes and hair cards: none; glass its own wear alone, k_glass_smudges and on). The ground is not given any (render: its layers have theirs).
 GrimeValues grime_of(const Material& m);
+
+// Whether a file's name is an evergreen's: "ScotsPine_02", "@tree/conifer/...", "holly bush" (pine, fir,
+// spruce, cedar, palm, ivy and so on, as words of their own: no "spine", "firewood" or "palmier"). A
+// folder named so counts too, unless the file's own name says a tree that turns ("Pine Valley/oak.glb").
+bool looks_evergreen(std::string_view name);
+// How `m`'s green turns on the mesh file `mesh`: Material::season, or, automatic, two-sided things with
+// `canopy` as leaves, two-sided cut-outs that let light through as grass, and neither where the mesh or its
+// map is named after an evergreen. All else stays (evergreen). render::turns_as is the same but for the names.
+SeasonTurn turns_as(const Material& m, std::string_view mesh);
 
 // How an entity takes part in physics (giant/sim): fixed collides and
 // never moves (the ground's rocks, a standing house: the default), dynamic
@@ -1256,6 +1274,11 @@ struct Clock {
     float latitude = 45.0f;     // degrees, -90 (south pole) to 90
     float north_degrees = 0.0f; // the compass heading the world's -Z points to, 0 to 360
     float speed = 60.0f;        // game seconds a real second while playing (0 to 86400; 60: an hour a minute)
+    // Leaves and grass turn with the date (clock.h's season_of): how far (0: never, always as they are
+    // in summer; 1: all the way), and the day they look as of, by the northern year whatever the
+    // date and the latitude (1 to 365; 0: the date's own).
+    float seasons = 1.0f;
+    i32 season_day = 0;
     bool operator==(const Clock&) const = default;
 };
 

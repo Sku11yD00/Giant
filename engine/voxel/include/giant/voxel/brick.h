@@ -57,6 +57,24 @@ u32 pack_voxel(const Vec3& color, const Vec3& normal);
 // by its code). Air passes through them: air_shelter.slang takes no crown, bough or trunk for a roof or a
 // wall (boughs did for one: a dense wood in fog was dark as a room, its rays 7 ms, PC 2026-12-26).
 inline constexpr u32 k_leaf_bit = 1u << 5;
+// How what is green turns with the year, of a tree's voxel (k_leaf_bit, or a cut voxel): what is left of
+// its colour's blue (a cut voxel's green) over threes. The nearest such value, a step of colour up or down
+// (1/31 of blue, 1/63 of green), so no voxel gives up a bit for it and a wood is no darker on the whole.
+enum class Turn : u8 { leaves, stays, grass };
+u32 mark_turn(u32 voxel, Turn turn);
+Turn turn_of(u32 voxel); // (a wall's: stays)
+// Weights of what turns how, summed (the rest: as leaves), and which is most (a tie: stays).
+struct Turns {
+    float stays = 0.0f;
+    float grass = 0.0f;
+    void add(Turn turn, float weight) {
+        if (turn != Turn::leaves) (turn == Turn::stays ? stays : grass) += weight;
+    }
+    Turn most(float weight) const {
+        const float leaves = weight - stays - grass;
+        return stays >= leaves && stays >= grass ? Turn::stays : grass > leaves ? Turn::grass : Turn::leaves;
+    }
+};
 Vec3 unpack_color(u32 voxel);
 Vec3 unpack_normal(u32 voxel); // unit (a zero normal packs as +Y; water's is +Y)
 // A thin voxel: a wall, floor or roof thinner than the voxel, its faces' normals cancelling. It
@@ -198,7 +216,8 @@ public:
     // low slab there, not a cube taller than it; water over half of it
     // wins, and a part under a sixteenth of a voxel where the block goes on
     // into the next is left out. Facing up. Returns the voxels looked at.
-    u32 add_block(const Vec3& lo, const Vec3& hi, const Vec3& color, float cover);
+    // `turns`: the shares of it that keep their green all year and that turn as grass (mark_turn).
+    u32 add_block(const Vec3& lo, const Vec3& hi, const Vec3& color, float cover, const Turns& turns = {});
     // A whole object far smaller than a voxel, at `at` (outside the brick: nothing), as its
     // `triangles` would add were each wholly in that voxel: their `area` in all (cut-outs' cover),
     // the sum of their unit `normals` (its facing; zero: +Y), `color` and `coverage` as
@@ -222,6 +241,9 @@ public:
     }
     // Triangles added from now on are what bends in the wind (a tree, its wood too: k_leaf_bit).
     void set_airy(bool airy) { m_airy = airy; }
+    // How the green of triangles added from now on turns with the year (mark_turn: most of a voxel's,
+    // its leaves' alone where the voxel's colour is theirs).
+    void set_turn(Turn turn) { m_turn = turn; }
     bool empty() const { return m_touched == 0; }
     Brick build() const;
     // The dither threshold of voxel `index` under the current seed, in (0, 1].
@@ -236,6 +258,7 @@ private:
         float cover = 0.0f; // cut-out triangles' coverage times area, over the voxel's face
         bool solid = false; // a triangle with full coverage touches it
         bool hard = false;  // and one that is no tree's (set_airy): no k_leaf_bit
+        Turns turns; // of `weight`
         float lying = 0.0f; // solid upward triangles' area in the voxel, over its face (own only)
     };
     struct Sum {
@@ -254,6 +277,7 @@ private:
         float bare = 0.0f;   // of it, bare wood's (set_canopy)
         float leaves = 0.0f; // of it, leaves' made as triangles, and their colour's sum
         Vec3 leaf_color{};
+        Turns leaf_turns; // of `leaves`
         // The highest point of leafy crowns' triangles in the voxel (set_canopy; metres in the brick):
         // a coarse voxel of crowns is a slab up to it, not a cube (seen from up high, a far wood of
         // whole voxels was a field of boxes and steps, the owner's PC, 2026-12-12).
@@ -277,11 +301,13 @@ private:
     float m_voxel_size = 1.0f;
     bool m_water = false; // add_triangle adds water (add_water_triangle)
     bool m_airy = false;   // triangles added let air through (set_airy)
+    Turn m_turn = Turn::leaves; // and how they turn (set_turn)
     bool m_canopy = false; // stand-in triangles added are leafy crowns' (set_canopy)
     bool m_leaves = false; // and leaves made as triangles
     bool m_bare = false;   // or bare wood
     float m_brick_leaves = 0.0f; // the brick's leaves made as triangles so far, and their colour's sum
     Vec3 m_brick_leaf_color{};
+    Turns m_brick_leaf_turns;
     u32 m_seed = 0;
     u32 m_touched = 0;
 };

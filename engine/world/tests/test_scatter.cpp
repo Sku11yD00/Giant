@@ -308,6 +308,12 @@ GIANT_TEST("scatter: a cell's canopy stands for the points scatter_cell places, 
     std::vector<std::vector<ScatterShape>> thin = shapes;
     thin[0][0].coverage = 0.5f;
     GIANT_CHECK(std::fabs(scatter_canopy(layers, thin, t, {0, 0}).columns[0].cover - c.columns[0].cover * 0.5f) < 1e-5f);
+    // (Its share of evergreens: none here, all of it where the thing is one.)
+    std::vector<std::vector<ScatterShape>> pines = shapes;
+    pines[0][0].stays = 0.75f;
+    pines[0][0].grass = 0.25f;
+    const CanopyColumn mixed = scatter_canopy(layers, pines, t, {0, 0}).columns[0];
+    GIANT_CHECK(c.columns[0].stays == 0.0f && c.columns[0].grass == 0.0f && std::fabs(mixed.stays - 0.75f) < 1e-4f && std::fabs(mixed.grass - 0.25f) < 1e-4f);
     std::vector<std::vector<ScatterShape>> low = shapes;
     low[0][0].height = 0.2f;
     GIANT_CHECK(scatter_canopy(layers, low, t, {0, 0}).empty() && scatter_canopy(layers, low, t, {0, 0}).points == 0);

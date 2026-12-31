@@ -5,6 +5,7 @@
 
 #include "giant_test.h"
 #include "gpu_layout.h"
+#include "season_color.h"
 #include "instance_store.h"
 #include "shadow_pages.h"
 #include "streaming.h"
@@ -15657,6 +15658,42 @@ GIANT_TEST("render: d3d12 leaves: a two-sided sheet is seen from behind, and the
     // soft edge and is not leant to the real sun, the plain sheet's has both; which of the two
     // makes the difference on a sheet square to the sun is not known yet.)
     GIANT_CHECK(leaf_through[1] > leaf_shaded[1] + 20 && std::abs(leaf_through[1] - lit_through[1]) <= 30);
+    // The year turns it: a leaf from green to redder than green, then brown (darker); an evergreen, and a
+    // thing that is neither leaf nor grass, not at all; grass to straw.
+    {
+        const Material was = materials[0];
+        const Vec3 sun = frame.lighting.sun_direction;
+        frame.lighting.sun_direction = normalize_or_zero(Vec3{0.2f, -1.0f, 0.1f});
+        materials[0].translucency = 0.0f;
+        // (The sun has jumped: its shadows fade from the old view of it to the new one over some frames,
+        // more than one draw waits for. The pictures under it are compared, so past that first.)
+        for (int i = 0; i < 6; ++i) (void)draw();
+        const auto summer = draw();
+        frame.season_turned = 1.0f;
+        const auto autumn = draw();
+        materials[0].season = SeasonTurn::evergreen;
+        const auto pine = draw();
+        materials[0].season = SeasonTurn::automatic;
+        frame.season_withered = 1.0f;
+        const auto winter = draw();
+        materials[0].season = SeasonTurn::grass;
+        const auto straw = draw();
+        materials[0].season = SeasonTurn::automatic;
+        materials[0].canopy = 0.0f;
+        const auto sheet = draw();
+        frame.season_turned = frame.season_withered = 0.0f;
+        const auto plain = draw();
+        std::printf("    the year: summer %d %d %d, autumn %d %d %d, winter %d %d %d, evergreen %d %d %d, straw %d %d %d\n", summer[0], summer[1],
+                    summer[2], autumn[0], autumn[1], autumn[2], winter[0], winter[1], winter[2], pine[0], pine[1], pine[2], straw[0], straw[1],
+                    straw[2]);
+        GIANT_CHECK(summer[1] > summer[0] + 20);
+        GIANT_CHECK(autumn[0] > autumn[1] + 10 && autumn[1] > autumn[2]);
+        GIANT_CHECK(winter[0] > winter[1] && winter[0] < autumn[0]);
+        GIANT_CHECK(straw[0] > summer[0] + 10 && straw[2] > winter[2]);
+        GIANT_CHECK(pine == summer && sheet == plain);
+        materials[0] = was;
+        frame.lighting.sun_direction = sun;
+    }
     // Its own colour of the light through it, in its base colour's place, times a map (red here).
     const TextureId red = renderer->add_texture(material_desc(4, 4, rhi::Format::bc1_srgb), solid_bc1(0xF800));
     GIANT_CHECK(red != k_no_texture);
@@ -17545,4 +17582,63 @@ GIANT_TEST("render: the voxel brick pool by the GPU's memory unless set") {
     GIANT_CHECK(voxel_bricks_for(8 * gib) == 32768); // an 8 GB card
     GIANT_CHECK(voxel_bricks_for(12 * gib) == 49152); // an RTX 3060's 12 GB
     GIANT_CHECK(voxel_bricks_for(32 * gib) == 65536);
+}
+
+GIANT_TEST("render: the year turns what is green, each tree its own colour, and leaves bark, flowers and summer as they are") {
+    const Vec3 leaf{0.10f, 0.17f, 0.04f}, bark{0.12f, 0.09f, 0.06f}, flower{0.5f, 0.1f, 0.1f}, snow{0.8f, 0.82f, 0.85f}, black{};
+    for (const Vec3& c : {leaf, bark, flower, snow, black}) {
+        for (const float tone : {0.0f, 0.3f, 0.7f, 1.0f}) GIANT_CHECK(season_color(c, 0.0f, 0.0f, tone, season_when(tone), false) == c);
+        GIANT_CHECK(season_color(c, 0.0f, 0.0f, 0.0f, 0.0f, true) == c);
+    }
+    for (const Vec3& c : {bark, flower, snow, black}) {
+        for (const bool grass : {false, true}) {
+            const Vec3 d = season_color(c, 1.0f, 1.0f, 0.5f, 0.5f, grass) - c;
+            GIANT_CHECK(std::fabs(d.x) + std::fabs(d.y) + std::fabs(d.z) < 1e-5f);
+        }
+    }
+    const auto light = [](const Vec3& v) { return dot(v, Vec3{0.2126f, 0.7152f, 0.0722f}); };
+    float redness_least = 100.0f, redness_most = 0.0f;
+    for (int i = 0; i <= 255; ++i) {
+        const float tone = static_cast<float>(i) / 255.0f;
+        const Vec3 autumn = season_color(leaf, 1.0f, 0.0f, tone, season_when(tone), false);
+        GIANT_CHECK(autumn.x > autumn.y && autumn.y > autumn.z && light(autumn) > light(leaf) && light(autumn) < 1.7f * light(leaf));
+        redness_least = std::min(redness_least, autumn.x / autumn.y);
+        redness_most = std::max(redness_most, autumn.x / autumn.y);
+        const Vec3 winter = season_color(leaf, 1.0f, 1.0f, tone, season_when(tone), false);
+        GIANT_CHECK(winter.x > winter.y && light(winter) < light(autumn));
+        // Day by day, no jump.
+        Vec3 before = leaf;
+        for (int k = 1; k <= 200; ++k) {
+            const float t = static_cast<float>(k) / 100.0f;
+            const Vec3 now = season_color(leaf, std::min(t, 1.0f), std::max(t - 1.0f, 0.0f), tone, season_when(tone), false);
+            GIANT_CHECK(length(now - before) < 0.02f);
+            before = now;
+        }
+    }
+    GIANT_CHECK(redness_least < 1.8f && redness_most > 4.0f); // (yellow ones and red ones)
+    const Vec3 straw = season_color(leaf, 1.0f, 1.0f, 0.0f, 0.0f, true);
+    GIANT_CHECK(straw.x > straw.y && straw.y > 2.0f * straw.z && light(straw) > light(leaf));
+    // Over a wood from afar tone and start drift smoothly, and so does the colour, at every stage of the turn
+    // (the start taken from the tone there ran in hard stripes).
+    float most = 0.0f, stripes = 0.0f;
+    for (const float turned : {0.2f, 0.5f, 0.8f, 1.0f}) {
+        for (int i = 0; i < 400; ++i) {
+            const float a = 0.1f + 0.002f * static_cast<float>(i), b = 0.5f + 0.5f * std::sin(0.02f * static_cast<float>(i));
+            const float a2 = a + 0.002f, b2 = 0.5f + 0.5f * std::sin(0.02f * static_cast<float>(i + 1));
+            most = std::max(most, length(season_color(leaf, turned, 0.0f, a2, b2, false) - season_color(leaf, turned, 0.0f, a, b, false)));
+            stripes = std::max(stripes, length(season_color(leaf, turned, 0.0f, a2, season_when(a2), false) - season_color(leaf, turned, 0.0f, a, season_when(a), false)));
+        }
+    }
+    GIANT_CHECK(most < 0.01f && stripes > 0.05f);
+    // Nothing gives back more light than it gets, however bright a green it was.
+    for (const Vec3& c : {Vec3{0.2f, 0.6f, 0.1f}, Vec3{0.5f, 1.0f, 0.3f}}) {
+        for (const float withered : {0.0f, 1.0f}) {
+            for (const float tone : {0.0f, 0.4f, 1.0f}) {
+                for (const bool grass : {false, true}) {
+                    const Vec3 v = season_color(c, 1.0f, withered, tone, 0.0f, grass);
+                    GIANT_CHECK(std::max(v.x, std::max(v.y, v.z)) <= 1.0f);
+                }
+            }
+        }
+    }
 }

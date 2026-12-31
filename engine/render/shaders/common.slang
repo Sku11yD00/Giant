@@ -59,6 +59,9 @@ struct Frame {
     // The screen (tone_map.slang display_output): x 1 HDR10, y paper
     // white nits, z the brightest shown over it.
     float4 display;
+    // How far the year has turned what is green (season_color.slang; 0, 0: not); then the camera's
+    // place (x, z) wrapped at 4096 m.
+    float4 season;
 };
 static const float k_no_sea = -1.0e30;
 
@@ -81,7 +84,7 @@ float3 night_seen_by(float amount, float3 c) {
 }
 
 float3 night_seen(Frame f, float3 c, float share = 1.0) { return night_seen_by(f.sky_light.w * share, c); }
-static const uint k_frame_bytes = 560;
+static const uint k_frame_bytes = 576;
 
 float4 load4(ByteAddressBuffer b, uint at) { return asfloat(b.Load4(at)); }
 
@@ -154,7 +157,8 @@ Frame load_frame(uint descriptor, uint offset) {
     const uint4 w = b.Load4(at); at += 16;
     f.grow = load4(b, at); at += 16;
     f.tone = load4(b, at); at += 16;
-    f.display = load4(b, at);
+    f.display = load4(b, at); at += 16;
+    f.season = load4(b, at);
     f.wind_table = w.x;
     f.wind_table_offset = w.y;
     f.wind_table_count = w.z;
