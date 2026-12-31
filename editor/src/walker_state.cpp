@@ -112,7 +112,8 @@ struct WalkerState::Underfoot final : nav::Ground {
     }
     bool in_the_way(const DVec3& from, const DVec3& to) const override { return on_map && nav::walled(map, from, to); }
     bool squeezes_by(const DVec3& from, const DVec3& to) const override {
-        // (Not on one too narrow for two abreast: nobody gets by there, and the edge is all there is to give.)
+        // (Not with little ground behind it too, as in the middle of a very narrow one: no two get by each other
+        // there, and it would only stand nearer an edge.)
         return wary < k_wary && walkway(from, to, 2.0 * k_give) && !ledge(from, {from.x - 1.25 * (to.x - from.x), from.y, from.z - 1.25 * (to.z - from.z)}, 0.0);
     }
     // Whether the ground ends behind it too, no farther off than `wide`, or cornerwise on both sides (the bend of one).
