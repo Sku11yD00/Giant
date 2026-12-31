@@ -778,14 +778,6 @@ LOD error in pixels, debug view (`lit`, `clusters`, `lod_levels`, `triangles`, `
   and the pixels between take it from those on their own triangle or close by facing the same way,
   looking it up themselves where none fits; nothing blended over frames; false:
   every pixel looks its own up inside shading; `last_frame.half_size_bounce`: the pass ran)
-- `edge_pass` (default true: with multisampling,
-  an edge pixel's other surfaces are listed and shaded in a pass of their own,
-  "edge surfaces" in the GPU's timings, every lane busy, then mixed in by shading;
-  the same picture, cheaper where edges crowd, under trees; with `shadows` (or wet or snowy ground),
-  and bounce light at half size when `gi` is on; not in the shadow views; false:
-  shading shades them in turn after the pixel's own; `last_frame.edge_pass`: it ran, `edge_room`:
-  the surfaces it has room to list, a surface for every two pixels,
-  the rest shaded by shading itself)
 - `gi_smooth_cones` (default true: a voxel's light is gathered from coarser voxels eight at a time,
   weighted by distance, so bounce light changes smoothly from voxel to voxel; false:
   the nearest alone, cheaper, with voxel-sized squares of light on shaded ground)
@@ -973,6 +965,10 @@ LOD error in pixels, debug view (`lit`, `clusters`, `lod_levels`, `triangles`, `
   are shaded, the ones with the most samples first;
   more smooths pixels that hold three or four things, the inside of a far forest,
   at as many shadings each)
+  With multisampling an edge pixel's other surfaces are listed and shaded in a pass of their own
+  ("edge surfaces" in the GPU's timings), then mixed in by shading; `last_frame.edge_pass`: it ran,
+  `edge_room`: the surfaces it has room for (one a pixel, 4.2 million at most). Past that each
+  pixel's largest other alone, until the frame's fit again.
 - `multisampling_hair_layers` (default on: a hairstyle's cut-out cards near each other in depth are
   one surface, and a pixel of hair shades one other surface at most,
   so hair filling the screen is not shaded two or three times over;

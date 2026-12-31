@@ -4255,8 +4255,7 @@ GIANT_TEST("render: d3d12 a far wood, met from above, through its side or from i
     const auto single = draw(4);
     GIANT_CHECK(renderer->last_stats().far_culled == 0);
     frame.settings.multisampling = true;
-    for (const bool edges : {true, false}) { // (the others shaded in the edge pass, then in shading itself)
-        frame.settings.edge_pass = edges;
+    {
         const auto smooth = draw(4);
         GIANT_CHECK(single.size() == size && smooth.size() == size);
         int mixed = 0, worst = 0;
@@ -4275,9 +4274,8 @@ GIANT_TEST("render: d3d12 a far wood, met from above, through its side or from i
                 }
             }
         }
-        std::printf("far wood behind a post, edge pass %s: %d mixed pixels, at most %d outside what is around them\n",
-                    edges ? "on" : "off", mixed, worst);
-        GIANT_CHECK(renderer->last_stats().edge_pass == edges);
+        std::printf("far wood behind a post: %d mixed pixels, at most %d outside what is around them\n", mixed, worst);
+        GIANT_CHECK(renderer->last_stats().edge_pass);
         GIANT_CHECK(renderer->last_stats().far_field && mixed > 10 && worst <= 16); // (8 as measured; a hole, the background, some 100)
     }
     // A pane of glass on a wall that is left to the voxels: the wall's voxels, half a metre and more,
@@ -9714,26 +9712,27 @@ GIANT_TEST("render: d3d12 multisampled, a pixel that holds three surfaces shows 
     device->destroy(target);
 }
 
-GIANT_TEST("render: d3d12 multisampled, edge pixels' other surfaces shaded in their own pass come out as shaded in turn") {
+GIANT_TEST("render: d3d12 multisampled, edge pixels' other surfaces shaded in their own pass smooth the edges, whatever is on and however many there are") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::d3d12;
     desc.software_adapter = true;
     desc.debug_layer = true;
     auto device = rhi::create_device(desc);
     if (device == nullptr) return; // not on Windows
-    auto renderer = Renderer::create(*device);
-    GIANT_CHECK(renderer != nullptr);
-    if (renderer == nullptr) return;
     constexpr u32 k_w = 96, k_h = 96;
+    constexpr u32 k_finer = 4; // (the reference: so many pixels a pixel each way, averaged)
     rhi::TextureDesc target_desc;
     target_desc.width = k_w;
     target_desc.height = k_h;
     target_desc.format = rhi::Format::rgba8_srgb;
     target_desc.usage = rhi::TextureUsage::render_target;
     const rhi::TextureHandle target = device->create_texture(target_desc);
+    target_desc.width = k_w * k_finer;
+    target_desc.height = k_h * k_finer;
+    const rhi::TextureHandle fine_target = device->create_texture(target_desc);
     // Sheets over a floor in the sun, seen from above and a little aslant, so edges cross
-    // pixels everywhere along them and the sheets' shadows fall on the floor: the edge pass
-    // (sun pass on, bounce light off) against shading's own turns.
+    // pixels everywhere along them and the sheets' shadows fall on the floor: shading
+    // itself shades a pixel's own surface alone, the others come from the edge pass.
     FrameInput frame = measured_frame();
     std::vector<Instance> instances(4);
     for (u32 i = 0; i < 3; ++i) {
@@ -9769,51 +9768,116 @@ GIANT_TEST("render: d3d12 multisampled, edge pixels' other surfaces shaded in th
     frame.lighting.sun_light = {1.0f, 1.0f, 1.0f};
     frame.lighting.sky_light = {0.4f, 0.4f, 0.4f};
     frame.lighting.ground_light = {0.3f, 0.3f, 0.3f};
-    const auto draw = [&](bool edge_pass) {
-        frame.settings.edge_pass = edge_pass;
+    const auto draw = [&](Renderer& r, bool multisampled, bool fine) {
+        frame.settings.multisampling = multisampled;
         int quiet = 0;
         for (int i = 0; i < 64 && (i < 3 || quiet < 4); ++i) {
             rhi::CommandList* cmd = device->begin_frame(nullptr);
             GIANT_CHECK(cmd != nullptr);
             if (cmd != nullptr) {
-                renderer->render(*cmd, target, frame);
+                r.render(*cmd, fine ? fine_target : target, frame);
                 device->end_frame();
             }
-            const RenderStats& st = renderer->last_stats();
-            quiet = st.streamed_in == 0 && st.waiting == 0 ? quiet + 1 : 0;
+            const RenderStats& st = r.last_stats();
+            quiet = st.streamed_in == 0 && st.waiting == 0 && st.voxel_pending == 0 ? quiet + 1 : 0;
         }
         device->wait_idle();
-        GIANT_CHECK(renderer->last_stats().multisampled);
-        GIANT_CHECK(renderer->last_stats().sun_pass);
-        GIANT_CHECK(renderer->last_stats().edge_pass == edge_pass);
-        return device->read_texture(target);
+        GIANT_CHECK(r.last_stats().multisampled == multisampled);
+        GIANT_CHECK(r.last_stats().edge_pass == multisampled);
+        return device->read_texture(fine ? fine_target : target);
     };
-    GIANT_CHECK(RenderSettings{}.edge_pass);
-    const std::vector<u8> turns = draw(false);
-    const std::vector<u8> pass = draw(true);
-    GIANT_CHECK(renderer->last_stats().edge_room >= 1024);
-    GIANT_CHECK(turns.size() == usize{k_w} * k_h * 4 && pass.size() == turns.size());
-    if (pass.size() != turns.size()) return;
-    int most = 0;
-    u32 apart = 0;
-    u32 black = 0;
-    u32 black_turns = 0;
-    for (usize i = 0; i < turns.size(); i += 4) {
-        int d = 0;
-        for (usize c = 0; c < 3; ++c) {
-            d = std::max(d, std::abs(int(pass[i + c]) - int(turns[i + c])));
+    // How far a picture is from the reference, over all its bytes; and how far a pixel of it lies
+    // outside what the plain picture shows right round it (a wrong light would: a hole, another's).
+    struct Apart {
+        double mean = 0.0;
+        int outside = 0;
+    };
+    std::vector<u8> plain, reference;
+    const auto apart = [&](const std::vector<u8>& image) {
+        Apart a;
+        if (image.size() != usize{k_w} * k_h * 4 || plain.size() != image.size() || reference.size() != image.size()) {
+            GIANT_CHECK(false);
+            return a;
         }
-        most = std::max(most, d);
-        apart += d > 2 ? 1u : 0u;
-        black += pass[i] < 3 && pass[i + 1] < 3 && pass[i + 2] < 3 ? 1u : 0u;
-        black_turns += turns[i] < 3 && turns[i + 1] < 3 && turns[i + 2] < 3 ? 1u : 0u;
+        for (u32 y = 1; y + 1 < k_h; ++y) {
+            for (u32 x = 1; x + 1 < k_w; ++x) {
+                for (usize c = 0; c < 3; ++c) {
+                    const usize at = (usize{y} * k_w + x) * 4 + c;
+                    int least = reference[at], most = reference[at];
+                    for (u32 k = 0; k < 9; ++k) {
+                        const int v = plain[(usize{y + k / 3 - 1} * k_w + x + k % 3 - 1) * 4 + c];
+                        least = std::min(least, v);
+                        most = std::max(most, v);
+                    }
+                    const int v = image[at];
+                    a.outside = std::max({a.outside, least - v, v - most});
+                    a.mean += std::abs(v - int{reference[at]}) / double(3 * (k_w - 2) * (k_h - 2));
+                }
+            }
+        }
+        return a;
+    };
+    const auto look = [&](Renderer& r) { // the plain picture and the reference, as `frame` is set
+        plain = draw(r, false, false);
+        const std::vector<u8> fine = draw(r, false, true);
+        reference.assign(plain.size(), 0);
+        for (usize i = 0; i < reference.size() && fine.size() == reference.size() * k_finer * k_finer; ++i) {
+            const usize x = i / 4 % k_w, y = i / 4 / k_w;
+            double sum = 0.0; // (of light, not of sRGB's numbers)
+            for (usize k = 0; k < k_finer * k_finer; ++k) {
+                sum += std::pow(fine[((y * k_finer + k / k_finer) * k_w * k_finer + x * k_finer + k % k_finer) * 4 + i % 4] / 255.0, 2.2);
+            }
+            reference[i] = static_cast<u8>(std::lround(std::pow(sum / (k_finer * k_finer), 1.0 / 2.2) * 255.0));
+        }
+    };
+    {
+        auto renderer = Renderer::create(*device);
+        GIANT_CHECK(renderer != nullptr);
+        if (renderer == nullptr) return;
+        // With shadows; with none (the list alone made in the sun's pass); with bounce light each
+        // looks up itself (no pass of its own to lend it).
+        for (int i = 0; i < 3; ++i) {
+            frame.settings.shadows = i != 1;
+            frame.settings.gi = i == 2;
+            frame.settings.half_size_bounce = false;
+            look(*renderer);
+            const Apart jagged = apart(plain);
+            const Apart smooth = apart(draw(*renderer, true, false));
+            GIANT_CHECK(renderer->last_stats().sun_pass == (i != 1));
+            GIANT_CHECK(renderer->last_stats().edge_room == std::max(k_w * k_h, 1024u));
+            std::printf("    edges %s: %.2f levels from the reference, %.2f without multisampling; at most %d outside what is round them\n",
+                        i == 0 ? "with shadows" : i == 1 ? "without shadows" : "with bounce light", smooth.mean, jagged.mean, smooth.outside);
+            GIANT_CHECK(jagged.mean > 0.2 && smooth.mean < jagged.mean * 0.7);
+            GIANT_CHECK(smooth.outside <= 8);
+        }
+        // The shadow views too: every edge pixel's others there.
+        frame.settings.shadows = true;
+        frame.settings.gi = false;
+        frame.settings.debug_view = DebugView::shadow_filter;
+        draw(*renderer, true, false);
+        frame.settings.debug_view = DebugView::lit;
     }
-    std::printf("    edge pass against shading's turns: %d levels apart at most, %u pixels over 2; black %u against %u\n",
-                most, apart, black, black_turns);
-    // (The same but for the normal's change across a pixel, which the pass measures between the
-    // pixel's own surfaces: a highlight a little wider or narrower at an edge.)
-    GIANT_CHECK(apart <= 8 && most <= 12);
-    GIANT_CHECK(black <= black_turns);
+    // More of them than there is room for: a pixel's largest other alone, and with room for hardly
+    // any, most edges jagged. Never a wrong light.
+    double before = 0.0;
+    for (const u32 room : {16u, 300u}) {
+        RendererDesc rd;
+        rd.edge_surfaces = room;
+        auto renderer = Renderer::create(*device, rd);
+        GIANT_CHECK(renderer != nullptr);
+        if (renderer == nullptr) return;
+        look(*renderer);
+        const Apart jagged = apart(plain);
+        const Apart some = apart(draw(*renderer, true, false));
+        GIANT_CHECK(renderer->last_stats().edge_room == room);
+        std::printf("    room for %u: %.2f levels from the reference (jagged %.2f), at most %d outside\n", room, some.mean, jagged.mean, some.outside);
+        GIANT_CHECK(some.outside <= 8 && some.mean <= jagged.mean + 0.01);
+        if (room == 300u) GIANT_CHECK(some.mean < before);
+        before = some.mean;
+    }
+    GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
+    device->destroy(target);
+    device->destroy(fine_target);
 }
 
 GIANT_TEST("render: d3d12 a masked foliage kind grows only where its bit of the ground's mask is set, none without one") {
