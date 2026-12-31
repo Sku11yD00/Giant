@@ -25,8 +25,12 @@ jobs:
       fail-fast: false
       matrix:
         compiler: [gcc, clang]
-        # Thread sanitizer builds after merging only (Actions minutes).
+        # The thread sanitizer build after merging only (Actions minutes). Clang's is in tsan.yml, where
+        # newer merges do not cancel it.
         preset: ${{ github.event_name == 'push' && fromJSON('["dev", "tsan", "release"]') || fromJSON('["dev", "release"]') }}
+        exclude:
+          - compiler: clang
+            preset: tsan
     steps:
       - uses: actions/checkout@v4
       - name: Install tools

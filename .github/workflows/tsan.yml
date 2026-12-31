@@ -1,13 +1,20 @@
-# Trial only, never merged: the thread sanitizer job of ci.yml on a fixed state of main, which merges
-# into main do not cancel.
-name: tsan-trial
+# The thread sanitizer build with clang, after merging only. It takes over three hours, so it does not
+# belong in ci.yml: there every merge into main cancels the run before it, and on a busy day none ended.
+name: Thread sanitizer
 
 on:
   push:
-    branches: [claude/project-thread-iwpya1]
+    branches: [main]
+    # Docs alone need no build.
+    paths-ignore: ['**.md', 'docs/**']
+  # By hand on any branch, for work on threads.
+  workflow_dispatch:
 
-permissions:
-  contents: read
+# One at a time (Actions minutes), and a run that has begun ends. Of the merges that land meanwhile
+# GitHub keeps only the newest waiting, so the next run tests them all together.
+concurrency:
+  group: thread-sanitizer
+  cancel-in-progress: false
 
 jobs:
   linux-clang-tsan:
@@ -18,12 +25,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install tools
+        # As in ci.yml: the image's packages.microsoft.com source sometimes fails apt-get update.
         run: |
           grep -l packages.microsoft.com /etc/apt/sources.list.d/* 2>/dev/null | xargs -r sudo rm -f
           sudo apt-get update && sudo apt-get install -y ninja-build clang-18 libclang-rt-18-dev libx11-dev libxext-dev
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
+      # The downloads ci.yml's jobs keep (they save them; this one only reads).
       - uses: actions/cache/restore@v4
         with:
           path: .downloads
