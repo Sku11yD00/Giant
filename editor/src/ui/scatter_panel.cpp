@@ -193,6 +193,11 @@ void ScatterPanel::draw_item(const ScatterLayer& l, usize index) {
         slider("Bends in wind", "sway", item.material.sway, 0.0f, 4.0f, "%.2f", "How far the wind bends it from its foot: 1 a tree, 2 to 3 bushes and grass, 0 still.");
         slider("Leaves shake", "flutter", item.material.flutter, 0.0f, 4.0f, "%.2f", "How much its tips shake in the wind.");
         slider("Soft crown", "canopy", item.material.canopy, 0.0f, 1.0f, "%.2f", "Lights a leafy crown as one rounded mass instead of many flat leaves.");
+        int season = static_cast<int>(item.material.season);
+        if (ImGui::Combo("In autumn", &season, k_season_names, IM_ARRAYSIZE(k_season_names))) {
+            set("season", world::to_string(static_cast<world::SeasonTurn>(season)));
+        }
+        item_help("In autumn", k_season_help);
         float color[3] = {item.material.base_color.x, item.material.base_color.y, item.material.base_color.z};
         room_for_numbers("Colour");
         if (ImGui::ColorEdit3("Colour", color, ImGuiColorEditFlags_Float)) {

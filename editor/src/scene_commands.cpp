@@ -148,6 +148,7 @@ Json part_look_json(const world::Material& m) {
               {"refraction", m.refraction},
               {"alpha_cutoff", m.alpha_cutoff},
               {"canopy", m.canopy}};
+    if (m.season != world::SeasonTurn::automatic) j["season"] = world::to_string(m.season);
     if (m.through_color) j["through_color"] = vec3_json(*m.through_color);
     if (!m.maps.empty() || m.maps.normal_green_down) j["maps"] = maps_json(m.maps);
     if (m.skin) j["skin"] = skin_json(*m.skin);
@@ -178,6 +179,7 @@ Json entity_json(const Entity& e) {
             {"refraction", e.material.refraction},
             {"alpha_cutoff", e.material.alpha_cutoff},
             {"canopy", e.material.canopy},
+            {"season", world::to_string(e.material.season)},
             {"visible", e.visible},
             {"body", world::to_string(e.body)}};
     if (e.shape == world::Shape::mesh || e.collision != world::Collision::automatic) j["collision"] = world::to_string(e.collision);
@@ -744,6 +746,10 @@ Json entity_properties_listed() {
                                 "thing (its bounding sphere), so a crown of leaf cards is lit as one soft rounded "
                                 "mass, near and far (0.5 to 0.8 for leaves on a tree split from its trunk). "
                                 "Default 0: as modelled.")},
+        {"season", {{"enum", {"automatic", "evergreen", "leaves", "grass"}},
+                    {"description", "How what is green in it turns with the clock's date (set_time's seasons): automatic (default: "
+                                    "leaves and grass turn, but not what its file's name says is a pine, fir, palm and the like), evergreen (never), "
+                                    "leaves (yellow to red, then brown) or grass (to straw). Bark and flowers keep their colours."}}},
         {"grime", grime_schema()},
         {"maps", maps_schema()},
         {"skin", skin_schema()},
@@ -767,6 +773,8 @@ Json entity_properties_listed() {
               {"refraction", number(0, 1, "Glass: how far it bends what is behind it.")},
               {"alpha_cutoff", number(0, 1, "Cut-outs: nothing where the base colour map's alpha is under this.")},
               {"canopy", number(0, 1, "As the entity's.")},
+              {"season", {{"enum", {"automatic", "evergreen", "leaves", "grass"}},
+                          {"description", "How this part's green turns with the date, over the entity's. Default automatic: as the entity's."}}},
               {"maps", maps_schema()},
               {"skin", skin_schema()},
               {"eye", eye_schema()},
@@ -910,6 +918,7 @@ std::string apply_parts(const Json& parts, Entity& e, EditorState& state) {
         if (given.contains("refraction")) look.refraction = given["refraction"].get<float>();
         if (given.contains("alpha_cutoff")) look.alpha_cutoff = given["alpha_cutoff"].get<float>();
         if (given.contains("canopy")) look.canopy = given["canopy"].get<float>();
+        if (given.contains("season")) look.season = world::season_turn_from_string(given["season"].get<std::string>()).value_or(look.season);
         if (given.contains("maps")) {
             if (std::string bad = apply_maps(given["maps"], look.maps); !bad.empty()) return "parts." + name + "." + bad;
         }
@@ -1173,6 +1182,7 @@ std::string apply_fields(const Json& args, Entity& e, EditorState& state) {
     if (args.contains("refraction")) e.material.refraction = args["refraction"].get<float>();
     if (args.contains("alpha_cutoff")) e.material.alpha_cutoff = args["alpha_cutoff"].get<float>();
     if (args.contains("canopy")) e.material.canopy = args["canopy"].get<float>();
+    if (args.contains("season")) e.material.season = world::season_turn_from_string(args["season"].get<std::string>()).value_or(e.material.season);
     if (args.contains("grime")) apply_grime(args["grime"], e.material.grime);
     if (args.contains("maps")) {
         if (std::string bad = apply_maps(args["maps"], e.material.maps); !bad.empty()) return bad;

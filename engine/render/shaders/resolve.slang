@@ -81,6 +81,8 @@ static const uint k_material_hair_cards = 32u; // gpu::k_material_hair_cards (it
 static const uint k_material_skin_sized = 128u; // gpu::k_material_skin_sized (its scatter times the instance's largest scale)
 static const uint k_material_glass = 64u;     // gpu::k_material_glass (how far it bends what is behind it in translucency's place)
 static const uint k_material_look_shift = 8u;
+static const uint k_material_season_leaves = 1u << 27; // gpu::k_material_season_leaves (what is green in it turns with the year)
+static const uint k_material_season_grass = 1u << 28;  // gpu::k_material_season_grass (to straw)
 static const uint k_material_ground = 0x40000u; // gpu::k_material_ground (the ground itself: what a print is laid on)
 static const uint k_material_blades = 0x10000u; // gpu::k_material_blades (GPU foliage's two-sided: shaded as leaves)
 static const uint k_no_texture = 0xFFFFFFFFu; // rhi::k_no_descriptor
@@ -2438,6 +2440,14 @@ float4 far_light(Frame f, Extras extras, uint2 pixel, float3 dir, float mesh_t, 
         bounce = light_lit(lw) ? float4(unpack_light(lw) + voxel_lamp(w, slot), 1.0) : bounce;
     }
     float3 albedo = lighting_view ? k_lighting_albedo : unpack_color(packed);
+    // (Far leaves turn with the year too, a tree's width at a time, by the world's place.)
+    if (f.season.x > 0.0 && !lighting_view && turning_voxel(packed)) {
+        // (By smooth noise over the ground: where drawn trees give way to them the colours are the same on the whole.
+        // When each starts by another, not by its tone's season_when: that ran in hard stripes over the woods.)
+        const float2 tree = f.season.zw + world.xz;
+        albedo = season_color(albedo, f.season.xy, 0.1 + 0.8 * weather_noise(tree, 8.0, 91u),
+                              f.season.x < 1.0 ? weather_noise(tree, 8.0, 92u) : 0.0, voxel_turn(packed) == k_turn_grass);
+    }
     if (on_crown && !lighting_view) {
         albedo *= lerp(thin ? k_thin_foot : k_crown_foot, 1.0, crown_h);
     }
@@ -2632,8 +2642,15 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     float skin_shine = 1.0; // how much of its highlights and reflections skin keeps here
     apply_textures(textured, base, rough, metal, occlusion, skin_shine);
     rough = road_dry_rough(extras, s, rough, base_roughness.a);
+    const uint material_flags = materials.Load(material_at + 48);
     const Glow glow = glow_of(extras, textured);
     emissive *= glow.glow;
+    // The year's turn of what is green in leaves and grass, each copy by its own tone (its seed's).
+    const bool turns = (material_flags & (k_material_season_leaves | k_material_season_grass)) != 0u && f.season.x > 0.0;
+    const float season_tone = float(s.copy_tone) / float(k_copy_tones - 1u);
+    if (turns) {
+        base = season_color(base, f.season.xy, season_tone, season_when(season_tone), (material_flags & k_material_season_grass) != 0u);
+    }
     skin_wrinkle_colors(extras, textured, base_roughness, base, rough);
     eye_colors(eye, base_roughness.rgb, base, rough, metal);
     variance += eye.variance;
@@ -2644,7 +2661,6 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     // (And the upper lid's, over its reflections and ambient light too: Character Creator's shell
     // darkens all the eye under it.)
     occlusion *= 1.0 - eye.lid * (1.0 - dot(eye.lid_color, float3(0.2126, 0.7152, 0.0722)));
-    const uint material_flags = materials.Load(material_at + 48);
     // Glass (ps_glass shades it): its highlights and reflections alone; its
     // colour tints what shows through it there.
     const bool glass = (material_flags & k_material_glass) != 0u;
@@ -3194,7 +3210,12 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                                                                  pixel_size * shown_pixels(f), false, false, steepest)) * clouds
                                 : from_behind_sun * clouds;
             // (Its own tint where it has one, else its colour as shaded.)
-            color += through_of(glow, textured, base) * ((1.0 - saturate(metal)) * translucency * back * shine / k_pi) * f.sun_light.rgb;
+            // (A tint of its own turns with the year as its face does.)
+            float3 through = through_of(glow, textured, base);
+            if (turns && glow.tinted) {
+                through = season_color(through, f.season.xy, season_tone, season_when(season_tone), (material_flags & k_material_season_grass) != 0u);
+            }
+            color += through * ((1.0 - saturate(metal)) * translucency * back * shine / k_pi) * f.sun_light.rgb;
         }
     }
     if (f.debug_view == k_view_bounce) {

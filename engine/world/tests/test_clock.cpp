@@ -4,6 +4,7 @@
 
 #include "giant_test.h"
 
+#include <limits>
 #include <algorithm>
 #include <cmath>
 
@@ -243,4 +244,44 @@ GIANT_TEST("clock: the season is green from spring to autumn, turns, withers and
     GIANT_CHECK(check_clock(c).has_value() && season_of(c) == Season{});
     c.season_day = -1;
     GIANT_CHECK(check_clock(c).has_value());
+}
+
+GIANT_TEST("clock: evergreens are told by their files' names, whole words only, and a material's own word wins") {
+    for (const char* name : {"@tree/conifer/3", "@assembly/conifer/tall", "ScotsPine_02.glb", "models/pines/a.glb", "SM_Pine_Tree_04", "Fir.fbx", "dougFir2",
+                             "holly bush", "palmtree", "PalmTree01", "Norway_Spruce_LOD0", "textures/ivy_leaves.png", "Pineneedles", "CEDAR", "yew"}) {
+        GIANT_CHECK(looks_evergreen(name));
+    }
+    for (const char* name : {"", "@tree/broadleaf/1", "spine", "firewood", "Fireplace", "pineapple", "palmier", "oak", "Maple_Fall", "birch", "privy", "first",
+                             "confirm", "alpine", "napalm", "opinion"}) {
+        GIANT_CHECK(!looks_evergreen(name));
+    }
+    // A folder's name, unless the file's own says another; Latin; joined; after a run of capitals.
+    for (const char* name : {"Pine Valley/tree_01.glb", "Pinus_sylvestris", "Picea_abies_01", "pineforest_a", "palmfrond", "SMPine01", "coconut_tree",
+                             "trees\\Spruce\\a.fbx", "oaks/pine.glb"}) {
+        GIANT_CHECK(looks_evergreen(name));
+    }
+    for (const char* name : {"Pine Valley/Trees/birch.fbx", "assets/Palm_Springs/oak_01.glb", "trees\\Pine\\SM_Oak.fbx"}) GIANT_CHECK(!looks_evergreen(name));
+}
+
+GIANT_TEST("clock: what turns with the year is leaves and grass, unless a name or the material's own word says other") {
+    Material m;
+    GIANT_CHECK(turns_as(m, "oak.glb") == SeasonTurn::evergreen); // (a wall, a trunk: one-sided)
+    m.canopy = 0.5f;
+    GIANT_CHECK(turns_as(m, "oak.glb") == SeasonTurn::evergreen); // (a closed crown)
+    m.two_sided = true;
+    GIANT_CHECK(turns_as(m, "oak.glb") == SeasonTurn::leaves && turns_as(m, "pine.glb") == SeasonTurn::evergreen);
+    m.maps.base_color = "fir_needles.png";
+    GIANT_CHECK(turns_as(m, "oak.glb") == SeasonTurn::evergreen);
+    m.maps = {};
+    m.canopy = std::numeric_limits<float>::quiet_NaN();
+    m.alpha_cutoff = 0.5f;
+    GIANT_CHECK(turns_as(m, "") == SeasonTurn::evergreen); // (a fence of wire)
+    m.translucency = 0.5f;
+    GIANT_CHECK(turns_as(m, "") == SeasonTurn::grass);
+    for (const SeasonTurn t : {SeasonTurn::evergreen, SeasonTurn::leaves, SeasonTurn::grass}) {
+        m.season = t;
+        GIANT_CHECK(turns_as(m, "pine.glb") == t && season_turn_from_string(to_string(t)) == t);
+    }
+    m.glass = true;
+    GIANT_CHECK(turns_as(m, "") == SeasonTurn::evergreen && !season_turn_from_string("spring"));
 }

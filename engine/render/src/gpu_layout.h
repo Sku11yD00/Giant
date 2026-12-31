@@ -65,8 +65,12 @@ struct FrameConstants {
     // (0: sRGB), y the paper white (nits), z the brightest shown over the
     // paper white (1 or more), w unused.
     float display[4];
+    // How far the year has turned what is green (season_color.slang): x leaves gone yellow to red, y on
+    // to brown (FrameInput::season_turned, season_withered; 0, 0: nothing turns); then the camera's
+    // place (x, z) wrapped at 4096 m, for far leaves' tones.
+    float season[4];
 };
-static_assert(sizeof(FrameConstants) == 560);
+static_assert(sizeof(FrameConstants) == 576);
 inline constexpr float k_no_sea = -1.0e30f;
 
 // 64 bytes, kept on the GPU from frame to frame (InstanceStore). The
@@ -126,6 +130,9 @@ inline constexpr u32 k_material_ground = 1u << 18;
 // 255 of them k_seam_most metres; 0: not at all.
 inline constexpr u32 k_material_seam_shift = 19; // (bits 19 to 26)
 inline constexpr float k_seam_most = 0.5f;
+// Material::flags: what is green in it turns with the year (render::Material::season), as leaves or as grass.
+inline constexpr u32 k_material_season_leaves = 1u << 27;
+inline constexpr u32 k_material_season_grass = 1u << 28;
 // RasterPush::kinds: the pass draws a shadow (its materials with k_material_no_shadow left out).
 inline constexpr u32 k_kinds_shadow = 1u << 8;
 inline constexpr u32 k_kinds_small = 1u << 9; // raster.slang: instances under 0.6 m in radius alone (glass's last surfaces)

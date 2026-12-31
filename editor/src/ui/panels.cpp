@@ -3349,6 +3349,15 @@ void EditorPanels::draw_clock() {
     const world::Clock& c = m_state.scene.clock;
     bool on = c.on;
     if (ImGui::Checkbox("Clock places the sun and moon", &on)) run("set_time", {{"on", on}});
+    // (Above the rest: a day held for the leaves holds with the clock off too.)
+    float seasons = c.seasons;
+    if (ImGui::SliderFloat("Seasons", &seasons, 0.0f, 1.0f, "%.2f")) {
+        run("set_time", {{"seasons", std::clamp(seasons, 0.0f, 1.0f)}}, edit_group());
+    }
+    int season_day = c.season_day;
+    if (ImGui::SliderInt("Leaves as of day", &season_day, 0, 365, season_day == 0 ? "the date's" : "%d")) {
+        run("set_time", {{"season_day", std::clamp(season_day, 0, 365)}}, edit_group());
+    }
     if (!c.on) return;
     // What play reached shows (a slider moves the scene's clock there).
     const world::Clock& shown =
@@ -3370,14 +3379,6 @@ void EditorPanels::draw_clock() {
     float speed = c.speed;
     if (ImGui::SliderFloat("Speed in play", &speed, 0.0f, 86400.0f, "%.0f x", ImGuiSliderFlags_Logarithmic)) {
         run("set_time", {{"speed", std::clamp(speed, 0.0f, 86400.0f)}}, edit_group());
-    }
-    float seasons = c.seasons;
-    if (ImGui::SliderFloat("Seasons", &seasons, 0.0f, 1.0f, "%.2f")) {
-        run("set_time", {{"seasons", std::clamp(seasons, 0.0f, 1.0f)}}, edit_group());
-    }
-    int season_day = c.season_day;
-    if (ImGui::SliderInt("Leaves as of day", &season_day, 0, 365, season_day == 0 ? "the date's" : "%d")) {
-        run("set_time", {{"season_day", std::clamp(season_day, 0, 365)}}, edit_group());
     }
     const world::SkyBodies b = world::sky_bodies(shown);
     hint("Sun %.1f deg up; moon %.1f deg up, %.0f%% lit; light: %s", b.sun_elevation_degrees,

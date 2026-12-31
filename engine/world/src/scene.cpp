@@ -523,6 +523,88 @@ Surface guess_surface(std::string_view material_name, std::span<const std::strin
     return Surface::standard;
 }
 
+const char* to_string(SeasonTurn turn) {
+    switch (turn) {
+    case SeasonTurn::automatic: return "automatic";
+    case SeasonTurn::evergreen: return "evergreen";
+    case SeasonTurn::leaves: return "leaves";
+    case SeasonTurn::grass: return "grass";
+    }
+    return "automatic";
+}
+
+std::optional<SeasonTurn> season_turn_from_string(std::string_view name) {
+    for (const SeasonTurn t : {SeasonTurn::automatic, SeasonTurn::evergreen, SeasonTurn::leaves, SeasonTurn::grass}) {
+        if (name == to_string(t)) return t;
+    }
+    return std::nullopt;
+}
+
+namespace {
+
+// Whether one of `words` is in a file's name, as a word: "Scots_Pine2", "ScotsPine", "SMPine", "pines", "pinetree"; not "spine".
+bool names_one(std::string_view name, std::span<const std::string_view> words) {
+    static constexpr std::string_view k_after[] = {"tree", "needle", "bush", "leaf", "leaves", "branch", "forest", "grove", "bark", "frond"};
+    const auto upper = [](char c) { return c >= 'A' && c <= 'Z'; };
+    const auto lower = [](char c) { return c >= 'a' && c <= 'z'; };
+    const auto low = [&](char c) { return upper(c) ? static_cast<char>(c - 'A' + 'a') : c; };
+    const auto starts = [&](usize at, std::string_view word) {
+        if (name.size() - at < word.size()) return false;
+        for (usize i = 0; i < word.size(); ++i) {
+            if (low(name[at + i]) != word[i]) return false;
+        }
+        return true;
+    };
+    for (usize at = 0; at < name.size(); ++at) {
+        // A word begins: after what is no letter, at a capital after a small letter ("ScotsPine"), or at the last of
+        // several capitals ("SMPine").
+        if (!upper(name[at]) && !lower(name[at])) continue;
+        if (at > 0 && lower(name[at - 1]) && !upper(name[at])) continue;
+        if (at > 0 && upper(name[at - 1]) && !(upper(name[at]) && at + 1 < name.size() && lower(name[at + 1]))) continue;
+        for (const std::string_view word : words) {
+            if (!starts(at, word)) continue;
+            // And ends: at no letter, a capital after a small one, a plural's s, or "tree" and the like after it.
+            const usize end = at + word.size();
+            const auto ends = [&](usize e) {
+                return e >= name.size() || !(upper(name[e]) || lower(name[e])) || (upper(name[e]) && lower(name[e - 1]));
+            };
+            if (ends(end) || (low(name[end]) == 's' && ends(end + 1))) return true;
+            for (const std::string_view more : k_after) {
+                if (starts(end, more)) return true;
+            }
+        }
+    }
+    return false;
+}
+
+} // namespace
+
+bool looks_evergreen(std::string_view name) {
+    static constexpr std::string_view k_stay[] = {
+        "conifer",  "evergreen", "pine",     "spruce",  "fir",     "cedar",   "juniper",    "cypress",   "hemlock",  "redwood",
+        "sequoia",  "yew",       "holly",    "ivy",     "palm",    "bamboo",  "laurel",     "boxwood",   "eucalyptus", "cactus",
+        "agave",    "aloe",      "pinus",    "picea",   "abies",   "thuja",   "coconut",    "olive",     "mangrove", "magnolia",
+        "banana",   "yucca",     "succulent", "christmas", "seaweed", "kelp", "rhododendron", "heather", "gorse",    "jungle"};
+    static constexpr std::string_view k_turn[] = {
+        "oak",   "birch",    "maple",    "beech", "ash",    "elm",    "willow", "poplar", "aspen",     "alder",
+        "chestnut", "linden", "sycamore", "hornbeam", "larch", "cherry", "apple", "walnut", "hazel", "broadleaf", "deciduous"};
+    // (The file's own name first: an oak in a folder "Pine Valley" is an oak.)
+    const usize slash = name.find_last_of("/\\");
+    const std::string_view own = slash == std::string_view::npos ? name : name.substr(slash + 1);
+    if (names_one(own, k_stay)) return true;
+    return own.size() != name.size() && !names_one(own, k_turn) && names_one(name, k_stay);
+}
+
+SeasonTurn turns_as(const Material& m, std::string_view mesh) {
+    if (m.glass) return SeasonTurn::evergreen;
+    if (m.season != SeasonTurn::automatic) return m.season;
+    const auto some = [](float v) { return v > 0.0f && std::isfinite(v); };
+    const bool leaves = m.two_sided && some(m.canopy);
+    if (!leaves && !(m.two_sided && some(m.alpha_cutoff) && some(m.translucency))) return SeasonTurn::evergreen;
+    if (looks_evergreen(mesh) || looks_evergreen(m.maps.base_color)) return SeasonTurn::evergreen;
+    return leaves ? SeasonTurn::leaves : SeasonTurn::grass;
+}
+
 std::optional<Collision> collision_from_string(std::string_view name) {
     for (const Collision c : {Collision::automatic, Collision::exact, Collision::hulls, Collision::hull, Collision::box}) {
         if (name == to_string(c)) return c;
@@ -1137,6 +1219,7 @@ void write_wind(Json& material, const Material& m) {
     if (m.refraction != 0.05f) material["refraction"] = m.refraction;
     if (m.alpha_cutoff != 0.0f) material["alpha_cutoff"] = m.alpha_cutoff;
     if (m.canopy != 0.0f) material["canopy"] = m.canopy;
+    if (m.season != SeasonTurn::automatic) material["season"] = to_string(m.season);
     if (m.grime != Grime{}) { // (only values given: the rest stay automatic)
         Json grime = Json::object();
         if (m.grime.copy_tone) grime["copy_tone"] = *m.grime.copy_tone;
@@ -4241,6 +4324,17 @@ void read_weather(const Json& json, std::optional<Weather>& out, std::string& er
 }
 
 // A material's "surface" (what bullets meet), by name.
+void read_season(Reader& r, SeasonTurn& out) {
+    std::string name = to_string(out);
+    r.string("season", name, false, 16);
+    if (!r.ok()) return;
+    if (const auto parsed = season_turn_from_string(name)) {
+        out = *parsed;
+    } else {
+        r.fail("season", "must be automatic, evergreen, leaves or grass");
+    }
+}
+
 void read_surface(Reader& r, Surface& out) {
     std::string name = to_string(out);
     r.string("surface", name, false, 64);
@@ -4514,6 +4608,7 @@ void read_material(const Json& json, const std::string& path, Material& material
     mr.number("refraction", material.refraction, 0, 1);
     mr.number("alpha_cutoff", material.alpha_cutoff, 0, 1);
     mr.number("canopy", material.canopy, 0, 1);
+    read_season(mr, material.season);
     read_grime(mr, path, material.grime, error);
     read_maps(mr, path, material.maps, error);
     read_skin(mr, path, material.skin, error);
@@ -6229,6 +6324,7 @@ void read_scatter_layer(const Json& json, const std::string& path, ScatterLayer&
                 mr.number("refraction", item.material.refraction, 0, 1);
                 mr.number("alpha_cutoff", item.material.alpha_cutoff, 0, 1);
                 mr.number("canopy", item.material.canopy, 0, 1);
+                read_season(mr, item.material.season);
                 read_grime(mr, at + ".material", item.material.grime, error);
                 read_maps(mr, at + ".material", item.material.maps, error);
                 read_skin(mr, at + ".material", item.material.skin, error);

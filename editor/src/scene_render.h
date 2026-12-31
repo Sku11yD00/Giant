@@ -269,6 +269,7 @@ struct SceneFrame {
     std::vector<NightGlow> night_glows;
     std::vector<render::LocalLight> lit_lights; // (lit_at_night's, when there are any such lamps)
     bool carries_night_lamp = false; // (while what carries one is emitted)
+    bool evergreen_mesh = false;     // (while what is drawn from a file named after an evergreen is emitted)
 
     struct MaterialKey {
         // The values, the texture refs, 1 for the ground's terrain material,

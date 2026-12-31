@@ -83,6 +83,19 @@ u32 pack_voxel(const Vec3& color, const Vec3& normal) {
     return rgb | std::max(nu, 1u) << 16 | nv << 24;
 }
 
+u32 mark_turn(u32 voxel, Turn turn) {
+    const u32 shift = cut_voxel(voxel) ? 5u : 0u, most = cut_voxel(voxel) ? 63u : 31u;
+    const u32 was = (voxel >> shift) & most;
+    const u32 up = (static_cast<u32>(turn) + 3u - was % 3u) % 3u; // steps up to the next that is so (2: one down)
+    const u32 now = up == 0 ? was : up == 1 ? (was + 1u <= most ? was + 1u : was - 2u) : (was >= 1u ? was - 1u : was + 2u);
+    return (voxel & ~(most << shift)) | now << shift;
+}
+
+Turn turn_of(u32 voxel) {
+    if (cut_voxel(voxel)) return static_cast<Turn>(((voxel >> 5) & 63u) % 3u);
+    return (voxel & k_leaf_bit) != 0u ? static_cast<Turn>((voxel & 31u) % 3u) : Turn::stays;
+}
+
 u32 pack_thin_voxel(const Vec3& color, u32 axis) {
     const u32 code = axis == 0 ? 253u : axis == 1 ? 255u : 254u;
     return (pack_voxel(color, {0.0f, 1.0f, 0.0f}) & 0xFFFFu) | 127u << 16 | code << 24;
@@ -254,10 +267,12 @@ void BrickBuilder::reset(float voxel_size, u32 seed) {
     m_touched = 0;
     m_canopy = false;
     m_airy = false;
+    m_turn = Turn::leaves;
     m_leaves = false;
     m_bare = false;
     m_brick_leaves = 0.0f;
     m_brick_leaf_color = {};
+    m_brick_leaf_turns = {};
 }
 
 float BrickBuilder::threshold(u32 index) const {
@@ -284,14 +299,17 @@ void BrickBuilder::add(u32 index, const Vec3& color, const Vec3& normal, float c
     part.normal += normal * coverage;
     part.spread += Vec3{std::fabs(normal.x), std::fabs(normal.y), std::fabs(normal.z)} * coverage;
     part.weight += coverage;
+    part.turns.add(m_turn, coverage);
     if (stand_in && m_canopy && !m_water) {
         sum.canopy += coverage;
         sum.bare += m_bare ? coverage : 0.0f;
         if (m_leaves) {
             sum.leaves += coverage;
             sum.leaf_color += color * coverage;
+            sum.leaf_turns.add(m_turn, coverage);
             m_brick_leaves += coverage;
             m_brick_leaf_color += color * coverage;
+            m_brick_leaf_turns.add(m_turn, coverage);
         }
     }
     if (m_water) {
@@ -454,6 +472,7 @@ u32 BrickBuilder::add_point(const Vec3& at, u32 triangles, float area, const Vec
     part.normal += (facing ? normals : Vec3{}) * coverage;
     part.spread += (facing ? Vec3{std::fabs(normals.x), std::fabs(normals.y), std::fabs(normals.z)} : Vec3{}) * coverage;
     part.weight += coverage * n;
+    part.turns.add(m_turn, coverage * n);
     if (stand_in && m_canopy) {
         // (Its top, not its middle: a crown added as a point reaches half its height over it. Past
         // the voxel's top: whole.)
@@ -463,8 +482,10 @@ u32 BrickBuilder::add_point(const Vec3& at, u32 triangles, float area, const Vec
         if (m_leaves) {
             sum.leaves += coverage * n;
             sum.leaf_color += color * (coverage * n);
+            sum.leaf_turns.add(m_turn, coverage * n);
             m_brick_leaves += coverage * n;
             m_brick_leaf_color += color * (coverage * n);
+            m_brick_leaf_turns.add(m_turn, coverage * n);
         }
     }
     if (coverage >= 1.0f) {
@@ -483,7 +504,7 @@ u32 BrickBuilder::add_water_triangle(const Vec3& a, const Vec3& b, const Vec3& c
     return tested;
 }
 
-u32 BrickBuilder::add_block(const Vec3& lo, const Vec3& hi, const Vec3& color, float cover) {
+u32 BrickBuilder::add_block(const Vec3& lo, const Vec3& hi, const Vec3& color, float cover, const Turns& turns) {
     if (!(cover > 0.0f) || m_water) {
         return 0; // also NaN
     }
@@ -528,6 +549,9 @@ u32 BrickBuilder::add_block(const Vec3& lo, const Vec3& hi, const Vec3& color, f
                 sum.stand.normal += Vec3{0.0f, 1.0f, 0.0f} * share;
                 sum.stand.spread += Vec3{0.0f, 1.0f, 0.0f} * share;
                 sum.stand.weight += share;
+                const auto part_of = [](float v) { return v > 0.0f ? std::min(v, 1.0f) : 0.0f; };
+                sum.stand.turns.add(Turn::stays, share * part_of(turns.stays));
+                sum.stand.turns.add(Turn::grass, share * part_of(turns.grass));
                 sum.block += share;
                 sum.block_bottom = std::min(sum.block_bottom, bottom);
                 sum.block_thick += (top - bottom) * share;
@@ -590,6 +614,8 @@ Brick BrickBuilder::build() const {
             own.normal += sum.ground.normal;
             own.spread += sum.ground.spread;
             own.weight += sum.ground.weight;
+            own.turns.add(Turn::stays, sum.ground.turns.stays);
+            own.turns.add(Turn::grass, sum.ground.turns.grass);
             own.cover += sum.ground.cover;
             own.solid = own.solid || sum.ground.solid;
             own.hard = own.hard || sum.ground.hard;
@@ -608,6 +634,8 @@ Brick BrickBuilder::build() const {
         const bool water = sum.water.weight > 0.0f && sum.water.cover >= k_water_share;
         if ((blocks || crowns ? fills_wood(sum.stand, i, blocks) : fills(sum.stand, i)) && !(blocks && water)) {
             Vec3 color = sum.stand.color / sum.stand.weight;
+            // (As its colour is found: where that is its leaves' alone, by them, not by the wood in it too.)
+            const Turn turn = leafy && sum.leaves > 0.0f ? sum.leaf_turns.most(sum.leaves) : sum.stand.turns.most(sum.stand.weight);
             const float bottom = blocks && !fills(own, i) ? std::min(sum.block_bottom, 1.0f) : 0.0f;
             float top = blocks ? std::min(std::min(sum.block_bottom, 1.0f) + sum.block_thick / sum.block, 1.0f) : 1.0f;
             if (blocks) {
@@ -630,7 +658,7 @@ Brick BrickBuilder::build() const {
                 }
                 // (Even a whole one: a far wood's voxels are known by it, so the march can find
                 // the wood's top over a slab too thin for its crowns, voxel_march.slang.)
-                brick.set(i, pack_cut_voxel(color, bottom > 1.0f / 32.0f ? bottom : 0.0f, top < 31.0f / 32.0f ? top : 1.0f, keep),
+                brick.set(i, mark_turn(pack_cut_voxel(color, bottom > 1.0f / 32.0f ? bottom : 0.0f, top < 31.0f / 32.0f ? top : 1.0f, keep), turn),
                           true);
             } else if (crowns) {
                 // (Darker, as a far tile's: the leaves' shade and the gaps between them, lost in one
@@ -655,7 +683,8 @@ Brick BrickBuilder::build() const {
                 const float high = !crowned_over && std::isfinite(sum.canopy_top) && sum.canopy_top > -1e29f
                                        ? std::clamp((sum.canopy_top - y0v) / m_voxel_size, 1.0f / 16.0f, 1.0f)
                                        : 1.0f;
-                brick.set(i, pack_cut_voxel(crown * k_leaf_voxel_shade, 0.0f, high < 31.0f / 32.0f ? high : 1.0f), true);
+                const Turn crowns_turn = sum.leaves > 0.0f || !bare || !(m_brick_leaves > 0.0f) ? turn : m_brick_leaf_turns.most(m_brick_leaves);
+                brick.set(i, mark_turn(pack_cut_voxel(crown * k_leaf_voxel_shade, 0.0f, high < 31.0f / 32.0f ? high : 1.0f), crowns_turn), true);
             } else {
                 // (Opposite faces in one voxel, a thin wall, cancel: a thin voxel, lit for each
                 // face.) A stand-in's voxel is its own alone, the ground in it left out: where its
@@ -666,14 +695,14 @@ Brick BrickBuilder::build() const {
                 // (Leaves on a roof or over the ground in the same voxel: a roof, and ground.)
                 const bool passed = !own.hard && !sum.stand.hard;
                 const Vec3 plain = leafy && sum.leaves > 0.0f ? sum.leaf_color / sum.leaves : color;
-                brick.set(i, pack_faced_voxel(plain, buried ? sum.stand.normal - sum.under_stand * 2.0f : sum.stand.normal, sum.stand.weight, sum.stand.spread) |
-                                 (passed ? k_leaf_bit : 0u),
-                          true);
+                const u32 packed = pack_faced_voxel(plain, buried ? sum.stand.normal - sum.under_stand * 2.0f : sum.stand.normal, sum.stand.weight, sum.stand.spread);
+                brick.set(i, passed ? mark_turn(packed | k_leaf_bit, turn) : packed, true);
             }
         } else if (sum.water.weight > 0.0f && (sum.water.cover >= k_water_share || (sum.water.cover > 1e-3f && !fills(own, i)))) {
             brick.set(i, pack_water_voxel(sum.water.color / sum.water.weight));
         } else if (fills(own, i)) {
-            brick.set(i, pack_faced_voxel(own.color / own.weight, own.normal, own.weight, own.spread) | (own.hard ? 0u : k_leaf_bit));
+            const u32 packed = pack_faced_voxel(own.color / own.weight, own.normal, own.weight, own.spread);
+            brick.set(i, own.hard ? packed : mark_turn(packed | k_leaf_bit, own.turns.most(own.weight)));
         }
     }
     return brick;

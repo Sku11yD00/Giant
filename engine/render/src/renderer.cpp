@@ -31,6 +31,7 @@
 #include "water_sim.h"
 #include "foliage.h"
 #include "gpu_layout.h"
+#include "season_color.h"
 #include "render_shaders.h"
 #include "shadow_pages.h"
 #include "skin_lod.h"
@@ -194,6 +195,11 @@ gpu::Material to_gpu(const Material& m, Descriptor&& descriptor, usize skin_look
                      (m.skin_sized ? gpu::k_material_skin_sized : 0u);
     } else if (m.hair_card_look < std::min<usize>(hair_card_looks, k_max_hair_card_looks) && !m.terrain) {
         out.flags |= gpu::k_material_hair_cards | ((m.hair_card_look + 1) << gpu::k_material_look_shift);
+    }
+    const u32 own_look = gpu::k_material_skin | gpu::k_material_eye | gpu::k_material_hair_cards | gpu::k_material_ground;
+    if ((out.flags & own_look) == 0u) {
+        const SeasonTurn turn = turns_as(m);
+        out.flags |= turn == SeasonTurn::leaves ? gpu::k_material_season_leaves : turn == SeasonTurn::grass ? gpu::k_material_season_grass : 0u;
     }
     return out;
 }
@@ -4056,6 +4062,12 @@ void Renderer::grow_foliage(rhi::CommandList& cmd, const FrameData& data, const 
             const Material& m = f.material < frame.materials.size() ? frame.materials[f.material] : fallback;
             const Vec3 a = m.base_color_texture != k_no_texture ? m.base_color_average : Vec3{1.0f, 1.0f, 1.0f};
             c = {m.base_color.x * a.x, m.base_color.y * a.y, m.base_color.z * a.z};
+            // (Turned with the year, as its blades are near by.)
+            const u32 turns = f.material < m_gpu_materials.size() ? m_gpu_materials[f.material].flags : 0u;
+            if ((turns & (gpu::k_material_season_leaves | gpu::k_material_season_grass)) != 0u) {
+                c = season_color(c, finite_in(frame.season_turned, 0.0f, 1.0f, 0.0f), finite_in(frame.season_withered, 0.0f, 1.0f, 0.0f),
+                                 0.4f, 0.5f, (turns & gpu::k_material_season_grass) != 0u);
+            }
         }
         const auto unit = [](float v) { return std::isfinite(v) ? std::clamp(v, 0.0f, 1.0f) : 0.0f; };
         g.far_color[0] = unit(c.x);
@@ -6200,8 +6212,13 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
             m_gi_allowed = std::min(most_bricks, 2u * m_gi_allowed);
         }
         m_gi_allowed = m_gi_budget->vary(m_gi_allowed); // (now and then, for the budget's fit)
-        if (m_gi_light_known && light_jumped(m_gi_light_before, frame.lighting)) m_light_plan->jumped(frame.view.position);
+        const float turned = finite_in(frame.season_turned, 0.0f, 1.0f, 0.0f), withered = finite_in(frame.season_withered, 0.0f, 1.0f, 0.0f);
+        // (Leaves another colour at once, a date set by hand: the light they give back too.)
+        const bool recolored = std::fabs(turned - m_gi_turned_before) + std::fabs(withered - m_gi_withered_before) > 0.1f;
+        if (m_gi_light_known && (recolored || light_jumped(m_gi_light_before, frame.lighting))) m_light_plan->jumped(frame.view.position);
         m_gi_light_before = frame.lighting;
+        m_gi_turned_before = turned;
+        m_gi_withered_before = withered;
         m_gi_light_known = true;
         m_light_plan->plan(*m_voxels, m_gi_allowed, m_voxel_body_lists->changes());
         m_voxel_ground->fill(m_light_plan->jobs(), m_voxels->clipmap(), frame.ground);
@@ -6663,6 +6680,14 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     k.display[0] = m_hdr ? 1.0f : 0.0f;
     k.display[1] = m_display.paper;
     k.display[2] = m_display.peak / m_display.paper;
+    k.season[0] = finite_in(frame.season_turned, 0.0f, 1.0f, 0.0f);
+    k.season[1] = finite_in(frame.season_withered, 0.0f, 1.0f, 0.0f);
+    const auto season_place = [](double v) {
+        const double m = std::fmod(v, 4096.0);
+        return std::isfinite(m) ? static_cast<float>(m < 0.0 ? m + 4096.0 : m) : 0.0f;
+    };
+    k.season[2] = season_place(frame.view.position.x);
+    k.season[3] = season_place(frame.view.position.z);
     k.exposure = update_exposure(frame, lit_view);
     k.ground_light[3] = flash_seen(light.flash, k.exposure); // (common.slang ambient_light2)
     k.debug_view = static_cast<u32>(settings.debug_view);
@@ -6828,6 +6853,10 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         const u32 own_look = gpu::k_material_skin | gpu::k_material_eye | gpu::k_material_hair_cards | gpu::k_material_glass;
         if ((m.flags & gpu::k_material_two_sided) != 0u && (m.flags & own_look) == 0u) {
             m.flags |= gpu::k_material_blades;
+            // (Its tufts turn as grass, those of a file that marks them as leaves, for their light, too.)
+            if (frame.materials[f.material].season == SeasonTurn::automatic) {
+                m.flags = (m.flags & ~gpu::k_material_season_leaves) | gpu::k_material_season_grass;
+            }
         }
     }
     m_gpu_materials.push_back(to_gpu(Material{}, texture_descriptor, 0, 0, 0));
