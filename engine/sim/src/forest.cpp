@@ -45,8 +45,11 @@ Span span_of(const TreeSpot& s) {
 
 // How fast a felled tree starts tipping (radians a second): a harder blow
 // throws it over faster.
-float tip_rate(float taken, float strength) {
-    return std::clamp(0.4f * taken / std::max(strength, 1.0f), 0.4f, 1.5f);
+// A taller one tips slower, by the root of its height as it falls: at a small tree's rate the middle of one of
+// 28 m would leave at 20 m/s, and the tree come down that many metres from its stump.
+float tip_rate(float taken, float strength, float height) {
+    constexpr float full = 12.0f; // metres: up to here at the whole rate
+    return std::clamp(0.4f * taken / std::max(strength, 1.0f), 0.4f, 1.5f) * std::sqrt(full / std::max(height, full));
 }
 
 // A tree's own way of breaking, 0.7 to 1.5, by where it stands (so the same on every machine).
@@ -579,7 +582,7 @@ usize Forest::topple(std::vector<Topple>& topples) {
         }
         const Vec3 axis = axis_of(tree.spot.at);
         const Vec3 across = across_of(tree.spot.at, t.away);
-        const float rate = tip_rate(t.taken, tree.spot.strength);
+        const float rate = tip_rate(t.taken, tree.spot.strength, tree.spot.height);
         const Span sp = span_of(tree.spot);
         BodyDesc d = trunk(tree.spot, Motion::dynamic, t.cut);
         // Turning about its foot (chopped: about the cut): the axis tips

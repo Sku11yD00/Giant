@@ -1215,3 +1215,36 @@ GIANT_TEST("forest: a wood stomped down and stomped again breaks within its budg
     forest.clear();
     GIANT_CHECK(physics.size() == before && forest.bodies() == 0);
 }
+
+GIANT_TEST("forest: however tall and however hard they are struck, trees come down by their stumps") {
+    for (const float height : {8.0f, 12.0f, 28.0f, 60.0f}) {
+        for (const float snap : {0.0f, world::k_default_tree_snap}) {
+            for (const float breaks : {0.0f, 1.0f}) {
+                JobSystem jobs(2);
+                PhysicsWorld physics(jobs);
+                ground(physics);
+                Forest forest(physics);
+                std::vector<TreeSpot> spots;
+                for (u32 i = 0; i < 9; ++i) {
+                    TreeSpot s = breaker(i, {5.0 + 26.0 * (i % 3), 0.0, 5.0 + 26.0 * (i / 3)}, breaks);
+                    s.height = height;
+                    s.trunk_radius = height / 60.0f;
+                    s.break_at = 0.42f * height;
+                    s.snap = snap;
+                    spots.push_back(s);
+                }
+                forest.set_cell({0, 0}, 1, spots);
+                forest.flush({30.0, 0.0, 30.0});
+                GIANT_CHECK(forest.impact({32.0, 1.5, 33.0}, 90.0f, 200.0f * world::k_default_tree_strength) == 9);
+                run(physics, forest, 900);
+                for (const TreeSpot& s : spots) {
+                    const FallenTree* const f = fallen(forest, {0, 0}, s.point);
+                    GIANT_CHECK(f != nullptr);
+                    if (f == nullptr) continue;
+                    GIANT_CHECK(lean(f->at) > 60.0f);
+                    GIANT_CHECK(std::hypot(f->at.position.x - s.at.position.x, f->at.position.z - s.at.position.z) < 0.6 * height);
+                }
+            }
+        }
+    }
+}
