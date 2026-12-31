@@ -16326,8 +16326,8 @@ GIANT_TEST("render: glass is drawn in a pass of its own after shading, only with
     frame.instances = instances;
     st = s.settle(frame);
     GIANT_CHECK(st.glass && timed("glass"));
-    // Its far walls (off by default): glass drawn once more for its last surfaces (more draws), and not with the setting off.
-    GIANT_CHECK(!st.glass_back_walls);
+    // Its far walls (on by default): glass drawn once more for its last surfaces (more draws), and not with the setting off.
+    GIANT_CHECK(st.glass_back_walls);
     frame.settings.glass_back_walls = true;
     st = s.settle(frame);
     GIANT_CHECK(st.glass_back_walls);

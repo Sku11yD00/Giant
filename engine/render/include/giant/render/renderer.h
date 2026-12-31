@@ -1472,9 +1472,9 @@ struct RenderSettings {
     // A small glass thing's far wall shows through its near one (a cup, a bottle, a vase: under 0.6 m
     // in radius): glass is drawn a second time, the farthest surface in each pixel kept, and where
     // that is another face of the same thing its tint and its mirror's share dim what shows through,
-    // bent once more. Off (the default until the outline it leaves in a glass is gone): the nearest
-    // glass alone, a cup a single film.
-    bool glass_back_walls = false;
+    // its bend all but undone (a hollow thing's two walls lean against each other). Off (Medium and Low
+    // graphics): the nearest glass alone, a cup a single film.
+    bool glass_back_walls = true;
     // Ambient occlusion (lit views): creases, corners and contact darken
     // the ambient light and reflections, from this frame's depth (GTAO at
     // half resolution, a spatial denoise, no history), out to
