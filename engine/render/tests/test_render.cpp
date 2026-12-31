@@ -3398,6 +3398,47 @@ GIANT_TEST("render: d3d12 a shut room is dark inside by day, an open one lit") {
     frame.sky = {};
     frame.settings.weather_cover = true;
     frame.settings.debug_view = DebugView::lighting;
+    // A window in the far wall, 1 m wide and 1.2 m tall, the wall beside it looked at level: its last voxel
+    // faces half into the opening and sees the day. A pale rim a voxel wide was round each window of a dim
+    // room (the owner's machine, 2026-12-31). The room and the eye stand off the voxels' grid by 0.1 and 0.2 m: with
+    // the wall's face on it that voxel lies before the wall and looks past the opening, and there is no rim to find.
+    const float side = half - 0.5f, sill = 0.9f, head = tall - sill - 1.2f;
+    const double wall_z = -(half + t / 2.0);
+    instances.erase(instances.begin() + 4);
+    cube(-(0.5 + side / 2.0), t + tall / 2.0, wall_z, side, tall, t);
+    cube(0.5 + side / 2.0, t + tall / 2.0, wall_z, side, tall, t);
+    cube(0.0, t + sill / 2.0, wall_z, 1.0f, sill, t);
+    cube(0.0, t + tall - head / 2.0, wall_z, 1.0f, head, t);
+    const DVec3 off_grid{0.1, 0.0, 0.2};
+    for (usize i = 1; i < instances.size(); ++i) {
+        instances[i].position = instances[i].position + off_grid;
+    }
+    const std::vector<u8> window_view = draw(inside + off_grid, EulerDegrees{});
+    instances = room;
+    // (The wall from `from` to `to` metres off the opening, on its near side and its far one, level with its middle.)
+    const auto beside_window = [&](double from, double to) {
+        const double away = inside.z - origin.z + half;
+        double sum = 0.0;
+        int n = 0;
+        for (u32 y = 0; window_view.size() == k_w * k_h * 4 && y < k_h; ++y) {
+            for (u32 x = 0; x < k_w; ++x) {
+                const double tall_half = away * std::tan(k_pi / 6.0);
+                const double at_x = inside.x - origin.x + ((x + 0.5) / k_w * 2.0 - 1.0) * tall_half * k_w / k_h;
+                const double at_y = inside.y - origin.y - t + (1.0 - (y + 0.5) / k_h * 2.0) * tall_half;
+                const double off = std::abs(at_x) - 0.5;
+                if (off < from || off > to || at_y < 1.1 || at_y > 1.9) continue;
+                const double c = window_view[(static_cast<usize>(y) * k_w + x) * 4 + 1] / 255.0;
+                sum += c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4);
+                ++n;
+            }
+        }
+        return n > 0 ? sum / n : -1.0;
+    };
+    const double rim = beside_window(0.02, 0.10);
+    const double wall_off = beside_window(0.35, 0.65);
+    std::printf("the wall beside a window %.4f, half a metre off %.4f\n", rim, wall_off);
+    GIANT_CHECK(rim >= 0.0 && wall_off > 0.0);
+    GIANT_CHECK(rim < wall_off * 2.0 + 0.005);
     instances.pop_back(); // no roof
     const double open = middle(draw(inside, at_wall));
     std::printf("shut room's far wall under the roof %.4f, lower down %.4f\n", edge, below);

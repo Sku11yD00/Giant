@@ -16197,7 +16197,11 @@ voxels, in the world), so the image is as sharp moving as standing still.
   the same way as the surface (a wall's other side and the
   floor under it do not count; nor, on a solid surface, a voxel turned past
   18 degrees with a filled one before it: where a wall meets a roof the
-  voxels face between the two and see what is behind the other). Where
+  voxels face between the two and see what is behind the other; and on a
+  flat face, a wall's or a crate's, on the finest level, a voxel turned past
+  some 18 to 25 degrees comes last, where the same surface's flat voxels do
+  not do: at a window's edge it sees the day, a pale rim round each window of
+  a dim room; not on a trunk, all of whose voxels are turned). Where
   those are not enough, a solid surface takes the same surface's voxels up
   to two away on each blend's first level, none with something standing
   between (`bounce_along`, on the finest level alone, 32 m about the eye, as
