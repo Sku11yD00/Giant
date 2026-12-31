@@ -103,7 +103,7 @@ GIANT_TEST("water movers: who wades makes a wake; one grown tall is left to the 
         movers.after_step(physics, physics.step(1.0 / 60.0));
         if (i >= 100) waves->update(0.0, 2.0, 0.0f, 0.0f, movers.sources(), movers.take_steps());
     }
-    GIANT_CHECK(movers.sources().size() == 1);
+    GIANT_CHECK(movers.sources().size() == 1 && movers.giants().size() == 1 && movers.giants()[0].half_along == 1.5f);
     if (movers.sources().size() != 1) return;
     const world::WakeSource s = movers.sources()[0];
     GIANT_CHECK(s.half_along == d.radius && s.depth > 0.6f && s.depth < 0.9f && s.z > 2.0);

@@ -8786,10 +8786,11 @@ off; `last_frame.water` counts triangles drawn, dropped and overflow.
 
 Small fish live in water that is deep and slow enough (editor/src/fish_schools.h,
 `Water::fish`): a square of the world 20 m wide has a school or not, the same
-each time; at most 12 schools and 128 fish within 55 m, drawn as instances of
+each time; at most 12 schools (the nearest) and 128 fish within 55 m, drawn as instances of
 eight meshes (a tail beat's poses) in a cell put at the frame's end after
-scene_frame and taken off before the next. They dart from what moves in the
-water (WaterMovers' sources).
+scene_frame and taken off before the next, always 128 of them (holes where
+there are fewer: a shorter list is uploaded whole). They dart from what moves in the
+water (WaterMovers' sources and giants).
 
 Waterfalls throw up mist, spray and splash (W4d, `editor/src/water_falls.h`),
 made by themselves from the scene's rivers: a fall is a run of a visible,

@@ -1460,7 +1460,7 @@ int run(const Options& options) {
         // play does not begin with it still filling in.)
         if (loading)
             input.settings.voxel_ms_per_frame = std::max(input.settings.voxel_ms_per_frame, editor::GameMenus::k_loading_voxel_ms);
-        if (state.render_settings.water) fish.add_to(scene_frame);
+        fish.add_to(scene_frame, state.render_settings.water);
         input.instances = scene_frame.instances;
         input.cells = scene_frame.cells;
         input.materials = scene_frame.materials;
@@ -2368,6 +2368,7 @@ int run(const Options& options) {
             wakes.finish(chop_jobs); // (a frame that was not recorded)
             if (wake_starts != movers.starts()) {
                 wakes.clear();
+                fish.clear();
                 wake_starts = movers.starts();
             }
             if (state.render_settings.water && state.render_settings.water_wakes) {
@@ -2380,8 +2381,18 @@ int run(const Options& options) {
                 wakes.clear();
             }
             if (state.render_settings.water) {
-                fish.update(state.scene.water, [&state](double x, double z) -> std::optional<double> { return state.scene.terrain.height_at(x, z); },
-                            state.camera.position, movers.sources(), game_delta);
+                // (The physics' water, for its index, the live water and the swell; what a body is set to have is the
+                // scene's: the physics' copy is made anew only when something it uses changes.)
+                const auto here = [&](double x, double z) {
+                    std::optional<world::WaterHere> w = physics.world().water_at(x, z);
+                    if (w && w->water != nullptr) {
+                        const auto n = static_cast<usize>(w->water - physics.world().water().data());
+                        if (n < state.scene.water.size()) w->water = &state.scene.water[n];
+                    }
+                    return w;
+                };
+                fish.update(here, [&state](double x, double z) -> std::optional<double> { return state.scene.terrain.height_at(x, z); },
+                            state.camera.position, movers.sources(), movers.giants(), game_delta);
             }
         }
         explosives.update(state, game_delta); // fuses, and what goes off

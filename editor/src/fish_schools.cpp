@@ -106,11 +106,13 @@ void FishSchools::clear() {
     m_schools.clear();
     m_fish.clear();
     m_was.clear();
+    m_wanted_for = 0;
+    m_frame = 0; // (what is in the water by then lay there)
 }
 
-std::optional<FishSchools::Place> FishSchools::water_for(std::span<const world::Water> water, const Ground& ground, double x, double z, float least) {
-    const std::optional<world::WaterHere> here = world::water_at(water, x, z);
-    if (!here || here->water == nullptr) return std::nullopt;
+std::optional<FishSchools::Place> FishSchools::water_for(const Water& water, const Ground& ground, double x, double z, float least) {
+    const std::optional<world::WaterHere> here = water ? water(x, z) : std::nullopt;
+    if (!here || !std::isfinite(here->level)) return std::nullopt;
     Place place;
     place.level = static_cast<double>(here->level);
     const std::optional<double> bed = ground ? ground(x, z) : std::nullopt;
@@ -118,13 +120,15 @@ std::optional<FishSchools::Place> FishSchools::water_for(std::span<const world::
     if (!(place.level - place.bed >= static_cast<double>(least))) return std::nullopt;
     place.flow_x = std::isfinite(here->flow_x) ? here->flow_x : 0.0f;
     place.flow_z = std::isfinite(here->flow_z) ? here->flow_z : 0.0f;
-    place.fish = std::isfinite(here->water->fish) ? std::clamp(here->water->fish, 0.0f, 1.0f) : 0.0f;
+    // (Water of nobody's keeps those there are.)
+    place.fish = here->water == nullptr ? 1.0f : std::isfinite(here->water->fish) ? std::clamp(here->water->fish, 0.0f, 1.0f) : 0.0f;
+    place.sea = here->water != nullptr && here->water->kind == world::WaterKind::sea;
     // (No fish holds its own in water this fast.)
     if (std::hypot(place.flow_x, place.flow_z) > 2.0f) return std::nullopt;
     return place;
 }
 
-void FishSchools::look_for_schools(std::span<const world::Water> water, const Ground& ground, const DVec3& eye) {
+void FishSchools::look_for_schools(const Water& water, const Ground& ground, const DVec3& eye) {
     constexpr i64 k_wide = 2 * static_cast<i64>(k_reach / k_square) + 3;
     const i64 middle_x = static_cast<i64>(std::floor(eye.x / k_square)), middle_z = static_cast<i64>(std::floor(eye.z / k_square));
     for (int n = 0; n < 4; ++n) {
@@ -140,10 +144,24 @@ void FishSchools::look_for_schools(std::span<const world::Water> water, const Gr
             known->leaving = known->leaving || !lives; // (drained, dug up or told to have none)
             continue;
         }
-        if (!lives || m_schools.size() >= k_most_schools) continue;
-        if (std::hypot(x - eye.x, z - eye.z) > k_reach) continue;
+        const double off = std::hypot(x - eye.x, z - eye.z);
+        if (m_wanted_for == 0 || --m_wanted_for == 0) m_wanted = 1.0e9;
+        if (!lives || off > k_reach || off > m_wanted + 0.5) continue;
         const usize count = 4 + static_cast<usize>(chance(key, 4) * 9.0f);
-        if (m_fish.size() + count > k_most_fish) continue;
+        if (m_schools.size() >= k_most_schools || m_fish.size() + count > k_most_fish) {
+            // (Full: the farthest makes room for one clearly nearer, once its fish have shrunk away.)
+            const auto farthest = std::max_element(m_schools.begin(), m_schools.end(), [&eye](const School& a, const School& b) {
+                return std::hypot(a.home_x - eye.x, a.home_z - eye.z) < std::hypot(b.home_x - eye.x, b.home_z - eye.z);
+            });
+            const bool making_room = std::any_of(m_schools.begin(), m_schools.end(), [](const School& s) { return s.leaving; });
+            if (farthest != m_schools.end() && std::hypot(farthest->home_x - eye.x, farthest->home_z - eye.z) > off + 8.0) {
+                if (!making_room) farthest->leaving = true;
+                m_wanted = std::min(m_wanted, off);
+                m_wanted_for = 3 * static_cast<u32>(k_wide * k_wide);
+            }
+            continue;
+        }
+        m_wanted_for = 0;
         School& school = m_schools.emplace_back();
         school.key = key;
         school.square_x = sx;
@@ -168,25 +186,57 @@ void FishSchools::look_for_schools(std::span<const world::Water> water, const Gr
             f.flow_x = place->flow_x;
             f.flow_z = place->flow_z;
             f.yaw = 2.0f * k_pi * chance(own, 6) - k_pi;
-            f.at = {x + static_cast<double>(f.slot_x), place->level - 0.5 * (place->level - place->bed), z + static_cast<double>(f.slot_z)};
+            f.sea = place->sea;
+            f.under = static_cast<float>(0.5 * std::min(place->level - place->bed, 2.0));
+            f.at = {x + static_cast<double>(f.slot_x), place->level - static_cast<double>(f.under), z + static_cast<double>(f.slot_z)};
         }
     }
 }
 
-void FishSchools::update(std::span<const world::Water> water, const Ground& ground, const DVec3& eye,
-                         std::span<const world::WakeSource> movers, double seconds) {
-    if (!std::isfinite(eye.x) || !std::isfinite(eye.z)) return;
+void FishSchools::frightened_by(std::span<const world::WakeSource> movers, const DVec3& eye, float dt) {
+    for (const world::WakeSource& m : movers) {
+        if (!std::isfinite(m.x) || !std::isfinite(m.z)) continue;
+        const double from_x = m.x - eye.x, from_z = m.z - eye.z;
+        const float half = std::max(m.half_along, m.half_across);
+        if (!(half >= 0.0f) || std::hypot(from_x, from_z) > k_reach + 20.0 + static_cast<double>(half)) continue;
+        const auto [was, fresh] = m_was.try_emplace(m.key);
+        Mover& mover = was->second;
+        if (fresh) {
+            // (In the water from one frame to the next, near: it fell or stepped in. One come upon further off lay there.)
+            mover.speed = m_frame > 10 && std::hypot(from_x, from_z) < 15.0 ? 1.0f : 0.0f;
+        } else {
+            // (They move with the physics' steps, not each frame: over the time since they last did.)
+            mover.since += dt;
+            const double went = std::hypot(m.x - mover.x, m.z - mover.z);
+            if (went > 0.0) {
+                mover.speed = static_cast<float>(went) / std::max(mover.since, 1.0f / 120.0f);
+                mover.since = 0.0f;
+            } else if (mover.since > 0.1f) {
+                mover.speed = 0.0f;
+            }
+        }
+        mover.x = m.x;
+        mover.z = m.z;
+        mover.seen = m_frame;
+        // (A giant from further off.)
+        if (mover.speed > 0.25f) m_scares.push_back({static_cast<float>(from_x), static_cast<float>(from_z), half + std::max(k_fear, 0.5f * half), mover.speed});
+    }
+}
+
+void FishSchools::update(const Water& water, const Ground& ground, const DVec3& eye, std::span<const world::WakeSource> movers,
+                         std::span<const world::WakeSource> giants, double seconds) {
+    if (!std::isfinite(eye.x) || !std::isfinite(eye.y) || !std::isfinite(eye.z)) return;
     ++m_frame;
+    m_eye = eye;
     look_for_schools(water, ground, eye);
     const float dt = std::isfinite(seconds) ? static_cast<float>(std::clamp(seconds, 0.0, 0.1)) : 0.0f;
-    // Those far off or without water go, their fish with them.
+    // Those left behind or without water shrink away, then go.
     for (usize s = m_schools.size(); s-- > 0;) {
         School& school = m_schools[s];
-        const bool far = std::hypot(school.home_x - eye.x, school.home_z - eye.z) > k_reach + 15.0;
-        bool gone = far;
-        if (school.leaving && !far) {
-            gone = std::none_of(m_fish.begin(), m_fish.end(), [s](const Fish& f) { return f.school == s && f.grown > 0.0f; });
-        }
+        const double off = std::hypot(school.home_x - eye.x, school.home_z - eye.z);
+        school.leaving = school.leaving || off > k_reach + 10.0;
+        const bool gone = off > 2.0 * k_reach ||
+                          (school.leaving && std::none_of(m_fish.begin(), m_fish.end(), [s](const Fish& f) { return f.school == s && f.grown > 0.0f; }));
         if (!gone) continue;
         std::erase_if(m_fish, [s](const Fish& f) { return f.school == s; });
         for (Fish& f : m_fish) f.school -= f.school > s ? 1u : 0u;
@@ -198,61 +248,69 @@ void FishSchools::update(std::span<const world::Water> water, const Ground& grou
     }
     // What moves in the water near them scares them: what lies still does not.
     m_scares.clear();
-    for (const world::WakeSource& m : movers) {
-        if (!std::isfinite(m.x) || !std::isfinite(m.z)) continue;
-        const double from_x = m.x - eye.x, from_z = m.z - eye.z;
-        const float half = std::max(m.half_along, m.half_across);
-        if (!(half >= 0.0f) || std::hypot(from_x, from_z) > k_reach + 20.0 + static_cast<double>(half)) continue;
-        const auto [was, fresh] = m_was.try_emplace(m.key, std::array<double, 2>{m.x, m.z});
-        const float speed = fresh ? 1.0f : static_cast<float>(std::hypot(m.x - was->second[0], m.z - was->second[1])) / dt;
-        was->second = {m.x, m.z};
-        if (speed > 0.25f) m_scares.push_back({static_cast<float>(from_x), static_cast<float>(from_z), half + k_fear, speed});
-    }
-    if (m_was.size() > 1024) m_was.clear(); // (things long gone)
+    frightened_by(movers, eye, dt);
+    frightened_by(giants, eye, dt);
+    if (m_frame % 256 == 0) std::erase_if(m_was, [this](const auto& m) { return m.second.seen + 1 < m_frame; });
     for (School& school : m_schools) school.seconds += static_cast<double>(dt);
     for (usize i = 0; i < m_fish.size(); ++i) {
         Fish& f = m_fish[i];
         const School& school = m_schools[f.school];
-        const float own = chance(school.key, 100 + i);
+        const float own = f.slot_y;
+        // Where its place in the school is now: the school goes slowly about its home.
+        const double t = school.seconds * 0.05 + static_cast<double>(chance(school.key, 8)) * 100.0;
+        const double wander_x = 4.0 * std::sin(t * 1.3) + 1.5 * std::sin(t * 3.1 + 1.0) + static_cast<double>(f.slot_x);
+        const double wander_z = 4.0 * std::cos(t) + 1.5 * std::sin(t * 2.7) + static_cast<double>(f.slot_z);
         if ((i + m_frame) % 8 == 0) {
-            // Where it is, and the water a little way ahead.
-            if (const auto here = water_for(water, ground, f.at.x, f.at.z, 0.2f)) {
+            // Where it is, the water a little way ahead as it goes (in a current that is not where its nose points),
+            // and that where it is going.
+            const std::optional<Place> here = water_for(water, ground, f.at.x, f.at.z, 0.2f);
+            if (here) {
                 f.level = here->level;
                 f.bed = here->bed;
                 f.flow_x = here->flow_x;
                 f.flow_z = here->flow_z;
-                const double ahead = 0.4 + 0.5 * static_cast<double>(std::hypot(f.vx, f.vz));
-                f.turned_back = !water_for(water, ground, f.at.x + ahead * std::sin(static_cast<double>(f.yaw)),
-                                           f.at.z + ahead * std::cos(static_cast<double>(f.yaw)), k_least_depth);
+                f.sea = here->sea;
+                const double goes = static_cast<double>(std::hypot(f.vx, f.vz));
+                const double way_x = goes > 0.05 ? static_cast<double>(f.vx) / goes : std::sin(static_cast<double>(f.yaw));
+                const double way_z = goes > 0.05 ? static_cast<double>(f.vz) / goes : std::cos(static_cast<double>(f.yaw));
+                const double ahead = 0.3 + 0.6 * goes;
+                if (!water_for(water, ground, f.at.x + ahead * way_x, f.at.z + ahead * way_z, k_least_depth)) f.back = 1.5f;
+                const double roam = static_cast<double>(f.roam);
+                f.roam = water_for(water, ground, school.home_x + roam * wander_x, school.home_z + roam * wander_z, k_least_depth)
+                             ? std::min(f.roam + 0.02f, 1.0f)
+                             : std::max(f.roam - 0.2f, 0.0f);
             } else {
-                f.grown = std::min(f.grown, 0.5f); // (on dry land: gone, and back at home)
-                f.level = std::numeric_limits<double>::quiet_NaN();
+                f.level = std::numeric_limits<double>::quiet_NaN(); // (on dry land: it shrinks away, and is back at home)
             }
+        } else if (f.sea && std::isfinite(f.level)) {
+            if (const auto now = water(f.at.x, f.at.z); now && std::isfinite(now->level)) f.level = static_cast<double>(now->level); // (with the swell)
         }
         const bool stranded = !std::isfinite(f.level);
         f.grown = std::clamp(f.grown + (school.leaving || stranded ? -2.0f : 1.0f) * dt, 0.0f, 1.0f);
         if (stranded) {
-            if (f.grown > 0.0f || school.leaving) continue;
+            if (f.grown > 0.0f || school.leaving || (i + m_frame) % 8 != 0) continue;
             const auto home = water_for(water, ground, school.home_x, school.home_z, 0.2f);
             if (!home) continue;
-            f.at = {school.home_x, home->level - 0.5 * (home->level - home->bed), school.home_z};
+            f.under = static_cast<float>(0.5 * std::min(home->level - home->bed, 2.0));
+            f.at = {school.home_x, home->level - static_cast<double>(f.under), school.home_z};
             f.level = home->level;
             f.bed = home->bed;
             f.vx = f.vz = 0.0f;
+            f.roam = 0.0f;
         }
-        // Where its place in the school is now: the school goes slowly about its home.
-        const double t = school.seconds * 0.05 + static_cast<double>(chance(school.key, 8)) * 100.0;
-        const double wander_x = 4.0 * std::sin(t * 1.3) + 1.5 * std::sin(t * 3.1 + 1.0), wander_z = 4.0 * std::cos(t) + 1.5 * std::sin(t * 2.7);
-        const double to_x = school.home_x + (f.turned_back ? 0.0 : wander_x + static_cast<double>(f.slot_x)) - f.at.x;
-        const double to_z = school.home_z + (f.turned_back ? 0.0 : wander_z + static_cast<double>(f.slot_z)) - f.at.z;
+        f.back = std::max(f.back - dt, 0.0f);
+        const double roam = f.back > 0.0f ? 0.0 : static_cast<double>(f.roam);
+        const double to_x = school.home_x + roam * wander_x - f.at.x, to_z = school.home_z + roam * wander_z - f.at.z;
         const double away = std::max(std::hypot(to_x, to_z), 1.0e-6);
-        float speed = std::min(static_cast<float>(away) * 0.5f, 0.35f + 0.25f * own);
+        const float speed = std::min(static_cast<float>(away) * 0.5f, 0.35f + 0.25f * own);
         float want_x = static_cast<float>(to_x / away) * speed, want_z = static_cast<float>(to_z / away) * speed;
         // What frightens it.
+        bool near = false;
         for (const auto& scare : m_scares) {
             const float off_x = static_cast<float>(f.at.x - eye.x) - scare[0], off_z = static_cast<float>(f.at.z - eye.z) - scare[1];
             const float off = std::hypot(off_x, off_z);
             if (off > scare[2]) continue;
+            near = true;
             f.afraid = 0.5f + 0.5f * own;
             const float burst = 1.6f + own;
             want_x = burst * (off > 1.0e-3f ? off_x / off : 1.0f);
@@ -260,11 +318,11 @@ void FishSchools::update(std::span<const world::Water> water, const Ground& grou
         }
         if (f.afraid > 0.0f) {
             f.afraid -= dt;
-            if (std::hypot(want_x, want_z) < 1.0f) { // (nothing near any more: it runs on the way it went)
+            if (!near) { // (nothing near any more: it runs on the way it went)
                 want_x = f.vx;
                 want_z = f.vz;
             }
-            if (f.turned_back) { // (toward the shore: along it, back to the deep)
+            if (f.back > 0.0f) { // (toward the shore: back to the deep)
                 want_x = 1.2f * static_cast<float>(to_x / away);
                 want_z = 1.2f * static_cast<float>(to_z / away);
             }
@@ -280,43 +338,57 @@ void FishSchools::update(std::span<const world::Water> water, const Ground& grou
         f.beat += dt * std::min(0.8f + 1.1f * swims / std::max(f.size * 4.0f, 0.2f), 7.0f);
         f.beat -= std::floor(f.beat);
         // How deep it swims: in the middle of the water, not far under the surface where that is deep, never in the bed.
-        const double depth = f.level - f.bed;
-        const double under = std::clamp(depth * (0.35 + 0.3 * static_cast<double>(f.slot_y)), 0.15, std::min(1.4, std::max(depth - 0.1, 0.15)));
-        const double rise = (f.level - under - f.at.y) * (1.0 - std::exp(-1.5 * static_cast<double>(dt)));
-        f.at.y += rise;
-        f.pitch += (std::clamp(static_cast<float>(rise) / std::max(dt * std::max(swims, 0.2f), 1.0e-4f), -0.5f, 0.5f) - f.pitch) * (1.0f - std::exp(-4.0f * dt));
+        const float depth = static_cast<float>(f.level - f.bed);
+        const float under = std::clamp(depth * (0.35f + 0.3f * f.slot_y), 0.15f, std::min(1.4f, std::max(depth - 0.1f, 0.15f)));
+        const float sinks = (under - f.under) * (1.0f - std::exp(-1.5f * dt));
+        f.under += sinks;
+        f.at.y = f.level - static_cast<double>(f.under);
+        f.pitch += (std::clamp(-sinks / std::max(dt * std::max(swims, 0.2f), 1.0e-4f), -0.5f, 0.5f) - f.pitch) * (1.0f - std::exp(-4.0f * dt));
     }
 }
 
-void FishSchools::add_to(SceneFrame& frame) {
+void FishSchools::add_to(SceneFrame& frame, bool shown) {
     take_from(frame);
-    if (!m_made || m_fish.empty()) return;
-    m_own_instances = m_fish.size();
+    if (!m_made) return;
+    const usize count = shown ? std::min(m_fish.size(), k_most_fish) : 0;
     const u32 first = static_cast<u32>(frame.instances.size()), look = static_cast<u32>(frame.materials.size());
     // (An olive back; a silver one.)
     for (const bool silver : {false, true}) {
         render::Material m;
         m.base_color = silver ? Vec3{0.30f, 0.33f, 0.33f} : Vec3{0.075f, 0.08f, 0.045f};
         m.roughness = silver ? 0.3f : 0.45f;
-        m.casts_shadow = false;
+        m.casts_shadow = count == 0; // (one that casts none has every shadow pass read materials: not for nothing)
         frame.materials.push_back(m);
     }
-    for (const Fish& f : m_fish) {
+    for (usize n = 0; n < k_most_fish; ++n) {
         render::Instance i;
+        i.moves = true;
+        i.material = look;
+        i.position = m_eye; // (a hole near the rest: a cell's places are kept as floats about its first)
+        i.mesh = render::k_no_mesh;
+        if (n >= count) {
+            frame.instances.push_back(i);
+            continue;
+        }
+        const Fish& f = m_fish[n];
         i.position = f.at;
         i.rotation = normalize(quat_from_axis_angle({0.0f, 1.0f, 0.0f}, f.yaw) * quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -f.pitch));
         const float size = std::max(f.size * f.grown, 0.001f);
         i.scale = {size, size, size};
         i.mesh = f.grown > 0.0f ? m_meshes[std::min(static_cast<usize>(f.beat * static_cast<float>(k_poses)), k_poses - 1)] : render::k_no_mesh;
         i.material = look + (f.silver ? 1u : 0u);
-        i.moves = true;
         frame.instances.push_back(i);
     }
     // (Its versions apart from the scene's own, which count up from 1.)
     render::CellRange cell;
     cell.first = first;
-    cell.count = static_cast<u32>(m_fish.size());
+    cell.count = static_cast<u32>(k_most_fish);
     cell.version = (u64{1} << 62) + ++m_version;
+    if (m_version > 1 && first == m_last_first) { // (all of it changed, in place)
+        cell.prev_version = cell.version - 1;
+        cell.changed_count = cell.count;
+    }
+    m_last_first = first;
     frame.cells.push_back(cell);
     m_added_instances = frame.instances.size();
     m_added_materials = frame.materials.size();
@@ -327,7 +399,7 @@ void FishSchools::take_from(SceneFrame& frame) {
     if (m_added_cells == 0) return;
     // (Lists made anew meanwhile have none of them.)
     if (frame.instances.size() == m_added_instances && frame.materials.size() == m_added_materials && frame.cells.size() == m_added_cells) {
-        frame.instances.resize(m_added_instances - m_own_instances);
+        frame.instances.resize(m_added_instances - k_most_fish);
         frame.materials.resize(m_added_materials - 2);
         frame.cells.pop_back();
     }

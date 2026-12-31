@@ -28,6 +28,10 @@ FishSchools::Ground bowl(double half) {
     return [half](double x, double z) -> std::optional<double> { return -0.15 * std::max(half - std::max(std::fabs(x), std::fabs(z)), -20.0) < -4.0 ? -4.0 : -0.15 * std::max(half - std::max(std::fabs(x), std::fabs(z)), -20.0); };
 }
 
+FishSchools::Water of(const std::vector<world::Water>& water) {
+    return [&water](double x, double z) { return world::water_at(water, x, z); };
+}
+
 } // namespace
 
 GIANT_TEST("fish: eight poses of a tail beat, whole, facing out, the last running into the first") {
@@ -66,7 +70,7 @@ GIANT_TEST("fish: they live where it is deep enough, the same each time; none ar
     FishSchools fish;
     const DVec3 eye{0.0, 2.0, 0.0};
     for (int i = 0; i < 900; ++i) {
-        fish.update(water, ground, eye, {}, 1.0 / 60.0);
+        fish.update(of(water), ground, eye, {}, {}, 1.0 / 60.0);
         GIANT_CHECK(fish.schools() <= FishSchools::k_most_schools && fish.fish().size() <= FishSchools::k_most_fish);
     }
     GIANT_CHECK(fish.schools() >= 5 && fish.fish().size() >= 20);
@@ -79,19 +83,23 @@ GIANT_TEST("fish: they live where it is deep enough, the same each time; none ar
         return n == all.fish().size();
     };
     GIANT_CHECK(good(fish));
-    // Another who comes to the same place finds as many.
+    // Another who comes to the same place finds as many. Where there are too many it settles: none comes and goes.
     FishSchools again;
-    for (int i = 0; i < 60; ++i) again.update(water, ground, eye, {}, 1.0 / 60.0);
+    for (int i = 0; i < 900; ++i) again.update(of(water), ground, eye, {}, {}, 1.0 / 60.0);
+    for (int i = 0; i < 900; ++i) {
+        again.update(of(water), ground, eye, {}, {}, 1.0 / 60.0);
+        for (const auto& f : again.fish()) GIANT_CHECK(f.grown >= 1.0f);
+    }
     GIANT_CHECK(again.schools() == fish.schools() && again.fish().size() == fish.fish().size());
     // Too shallow anywhere: none.
     FishSchools shallow;
-    for (int i = 0; i < 60; ++i) shallow.update(water, [](double, double) { return std::optional<double>(-0.4); }, eye, {}, 1.0 / 60.0);
+    for (int i = 0; i < 60; ++i) shallow.update(of(water), [](double, double) { return std::optional<double>(-0.4); }, eye, {}, {}, 1.0 / 60.0);
     GIANT_CHECK(shallow.schools() == 0);
     // Told to have none, they shrink away; gone far, they go.
     water[0].fish = 0.0f;
-    for (int i = 0; i < 120; ++i) fish.update(water, ground, eye, {}, 1.0 / 60.0);
+    for (int i = 0; i < 120; ++i) fish.update(of(water), ground, eye, {}, {}, 1.0 / 60.0);
     GIANT_CHECK(fish.schools() == 0 && fish.fish().empty());
-    again.update(water, ground, {4000.0, 2.0, 0.0}, {}, 1.0 / 60.0);
+    again.update(of(water), ground, {4000.0, 2.0, 0.0}, {}, {}, 1.0 / 60.0);
     GIANT_CHECK(again.schools() == 0 && again.fish().empty());
 }
 
@@ -100,7 +108,7 @@ GIANT_TEST("fish: they dart from who wades in and come back; what lies still fri
     const auto ground = bowl(60.0);
     FishSchools fish;
     const DVec3 eye{0.0, 2.0, 0.0};
-    for (int i = 0; i < 600; ++i) fish.update(water, ground, eye, {}, 1.0 / 60.0);
+    for (int i = 0; i < 600; ++i) fish.update(of(water), ground, eye, {}, {}, 1.0 / 60.0);
     GIANT_CHECK(!fish.fish().empty());
     if (fish.fish().empty()) return;
     const FishSchools::Fish first = fish.fish()[0];
@@ -119,20 +127,37 @@ GIANT_TEST("fish: they dart from who wades in and come back; what lies still fri
     for (int i = 0; i < 180; ++i) {
         wader.x = first.at.x - 3.0 + i / 60.0;
         wader.z = first.at.z;
-        fish.update(water, ground, eye, {&wader, 1}, 1.0 / 60.0);
+        fish.update(of(water), ground, eye, {&wader, 1}, {}, 1.0 / 60.0);
         if (i > 60) closest = std::min(closest, nearest(wader.x, wader.z));
         for (const auto& f : fish.fish()) fastest = std::max(fastest, std::hypot(f.vx, f.vz));
     }
     std::printf("    someone wades through a school: the nearest fish %.2f m off, the fastest %.2f m/s\n", closest, static_cast<double>(fastest));
     GIANT_CHECK(closest > 0.8 && fastest > 1.2f && fastest < 4.0f);
     // Standing still there, they come back round them.
-    for (int i = 0; i < 1800; ++i) fish.update(water, ground, eye, {&wader, 1}, 1.0 / 60.0);
+    for (int i = 0; i < 1800; ++i) fish.update(of(water), ground, eye, {&wader, 1}, {}, 1.0 / 60.0);
     float calm = 0.0f;
     for (const auto& f : fish.fish()) calm = std::max(calm, std::hypot(f.vx, f.vz));
-    GIANT_CHECK(calm < 1.0f);
+    const double back = std::hypot(fish.fish()[0].at.x - first.at.x, fish.fish()[0].at.z - first.at.z);
+    std::printf("    half a minute on: the fastest %.2f m/s, the first fish %.1f m from where it was\n", static_cast<double>(calm), back);
+    GIANT_CHECK(calm < 0.7f && back < 9.0);
+    // One there all along, come upon still: nobody flees it. A giant is fled from further off.
+    FishSchools met;
+    for (int i = 0; i < 300; ++i) {
+        met.update(of(water), ground, eye, {&wader, 1}, {}, 1.0 / 60.0);
+        for (const auto& f : met.fish()) GIANT_CHECK(f.afraid <= 0.0f);
+    }
+    world::WakeSource foot = wader;
+    foot.half_along = foot.half_across = 6.0f;
+    float fled = 0.0f;
+    for (int i = 0; i < 60; ++i) {
+        foot.x = wader.x + i * 0.05;
+        met.update(of(water), ground, eye, {}, {&foot, 1}, 1.0 / 60.0);
+        for (const auto& f : met.fish()) fled = std::max(fled, f.afraid);
+    }
+    GIANT_CHECK(fled > 0.0f);
     // Paused: they hold still.
     const DVec3 at = fish.fish()[0].at;
-    fish.update(water, ground, eye, {&wader, 1}, 0.0);
+    fish.update(of(water), ground, eye, {&wader, 1}, {}, 0.0);
     GIANT_CHECK(fish.fish()[0].at.x == at.x && fish.fish()[0].at.y == at.y);
 }
 
@@ -146,7 +171,7 @@ GIANT_TEST("fish: in a river they hold their place with their heads upstream, no
     std::vector<world::Water> water{river};
     const auto ground = [](double x, double) -> std::optional<double> { return -1.5 + 0.03 * x * x; };
     FishSchools fish;
-    for (int i = 0; i < 1800; ++i) fish.update(water, ground, {0.0, 2.0, 0.0}, {}, 1.0 / 60.0);
+    for (int i = 0; i < 1800; ++i) fish.update(of(water), ground, {0.0, 2.0, 0.0}, {}, {}, 1.0 / 60.0);
     GIANT_CHECK(!fish.fish().empty());
     usize upstream = 0;
     for (const auto& f : fish.fish()) {
@@ -155,10 +180,36 @@ GIANT_TEST("fish: in a river they hold their place with their heads upstream, no
         if (here) upstream += std::sin(f.yaw) * here->flow_x + std::cos(f.yaw) * here->flow_z < 0.0f ? 1u : 0u;
         GIANT_CHECK(std::fabs(f.at.z) < FishSchools::k_reach + 20.0);
     }
+    // Minutes on none has stranded on its banks.
+    for (int i = 0; i < 20000; ++i) {
+        fish.update(of(water), ground, {0.0, 2.0, 0.0}, {}, {}, 1.0 / 60.0);
+        for (const auto& f : fish.fish()) GIANT_CHECK(std::isfinite(f.level) && f.at.y < f.level && f.at.y > *ground(f.at.x, f.at.z));
+    }
     GIANT_CHECK(upstream * 10 >= fish.fish().size() * 9);
     water[0].flow = 4.0f;
-    for (int i = 0; i < 300; ++i) fish.update(water, ground, {0.0, 2.0, 0.0}, {}, 1.0 / 60.0);
+    for (int i = 0; i < 300; ++i) fish.update(of(water), ground, {0.0, 2.0, 0.0}, {}, {}, 1.0 / 60.0);
     GIANT_CHECK(fish.schools() == 0);
+}
+
+GIANT_TEST("fish: on a sea they go up and down with its swell, never out of it") {
+    world::Water sea;
+    sea.name = "sea";
+    sea.kind = world::WaterKind::sea;
+    sea.fish = 1.0f;
+    double t = 0.0;
+    const FishSchools::Water swell = [&](double x, double) -> std::optional<world::WaterHere> {
+        world::WaterHere here;
+        here.water = &sea;
+        here.level = static_cast<float>(1.5 * std::sin(0.1 * x - 0.9 * t));
+        return here;
+    };
+    FishSchools fish;
+    double least = 1.0e9;
+    for (int i = 0; i < 1200; ++i, t += 1.0 / 60.0) {
+        fish.update(swell, [](double, double) { return std::optional<double>(-6.0); }, {}, {}, {}, 1.0 / 60.0);
+        for (const auto& f : fish.fish()) least = std::min(least, static_cast<double>(swell(f.at.x, f.at.z)->level) - f.at.y);
+    }
+    GIANT_CHECK(fish.fish().size() > 20 && least > 0.1);
 }
 
 GIANT_TEST("fish: wild cameras, water, steps and movers break nothing; the frame's own lists come back as they were") {
@@ -188,7 +239,7 @@ GIANT_TEST("fish: wild cameras, water, steps and movers break nothing; the frame
             movers[k].half_along = static_cast<float>(u(0.0, 1.0) < 0.05 ? nan : u(0.0, 4.0));
         }
         const double step = u(0.0, 1.0) < 0.1 ? 0.0 : (u(0.0, 1.0) < 0.02 ? nan : u(0.001, 0.3));
-        fish.update(water, u(0.0, 1.0) < 0.5 ? bowl(40.0) : FishSchools::Ground{}, u(0.0, 1.0) < 0.01 ? DVec3{nan, 0.0, 0.0} : eye, movers, step);
+        fish.update(of(water), u(0.0, 1.0) < 0.5 ? bowl(40.0) : FishSchools::Ground{}, u(0.0, 1.0) < 0.01 ? DVec3{nan, 0.0, 0.0} : eye, movers, {}, step);
         for (const auto& f : fish.fish()) {
             GIANT_CHECK(std::isfinite(f.at.x) && std::isfinite(f.at.y) && std::isfinite(f.at.z) && std::isfinite(f.yaw) && std::isfinite(f.pitch) &&
                         f.grown >= 0.0f && f.grown <= 1.0f && f.school < fish.schools() && std::hypot(f.vx, f.vz) < 4.0f);
@@ -214,7 +265,7 @@ GIANT_TEST("fish: drawn as a cell of their own at the frame's end, two materials
     FishSchools fish;
     fish.make_meshes(*renderer);
     const std::vector<world::Water> water{lake(60.0, 1.0f)};
-    for (int i = 0; i < 120; ++i) fish.update(water, bowl(60.0), {}, {}, 1.0 / 60.0);
+    for (int i = 0; i < 120; ++i) fish.update(of(water), bowl(60.0), {}, {}, {}, 1.0 / 60.0);
     SceneFrame frame;
     frame.instances.resize(3);
     frame.materials.resize(2);
@@ -222,18 +273,23 @@ GIANT_TEST("fish: drawn as a cell of their own at the frame's end, two materials
     u64 before = 0;
     for (int i = 0; i < 3; ++i) {
         fish.add_to(frame);
-        GIANT_CHECK(frame.instances.size() == 3 + fish.fish().size() && frame.materials.size() == 4 && frame.cells.size() == 2);
+        GIANT_CHECK(frame.instances.size() == 3 + FishSchools::k_most_fish && frame.materials.size() == 4 && frame.cells.size() == 2);
         const render::CellRange& cell = frame.cells.back();
-        GIANT_CHECK(cell.first == 3 && cell.count == fish.fish().size() && cell.version > before);
+        GIANT_CHECK(cell.first == 3 && cell.count == FishSchools::k_most_fish && cell.version > before && cell.prev_version == before);
         before = cell.version;
         for (usize k = 3; k < frame.instances.size(); ++k) {
             const render::Instance& one = frame.instances[k];
-            GIANT_CHECK(one.moves && (one.material == 2 || one.material == 3) && renderer->mesh(one.mesh) != nullptr);
+            GIANT_CHECK(one.moves && (one.material == 2 || one.material == 3) && (renderer->mesh(one.mesh) != nullptr) == (k - 3 < fish.fish().size()));
         }
     }
     fish.take_from(frame);
     GIANT_CHECK(frame.instances.size() == 3 && frame.materials.size() == 2 && frame.cells.size() == 1);
+    // None shown, or none there: as many places, all of them holes.
+    fish.add_to(frame, false);
+    GIANT_CHECK(frame.instances.size() == 3 + FishSchools::k_most_fish && frame.materials.size() == 4 && frame.instances[3].mesh == render::k_no_mesh);
+    fish.clear();
     fish.add_to(frame);
+    GIANT_CHECK(frame.instances.size() == 3 + FishSchools::k_most_fish && frame.instances[3].mesh == render::k_no_mesh && frame.instances[3].moves);
     frame.instances.assign(5, {});
     frame.materials.assign(5, {});
     frame.cells.assign(5, {});
