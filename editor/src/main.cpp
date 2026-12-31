@@ -753,6 +753,7 @@ int run(const Options& options) {
     std::vector<u8> road_tints_known; // beside it: read (or none to read)
     struct RoadTintSeen {
         editor::TextureLibrary::Ref ref = editor::TextureLibrary::k_no_ref;
+        editor::TextureLibrary::Ref normal = editor::TextureLibrary::k_no_ref; // (its lean says which part is bare)
         Vec3 tint{1.0f, 1.0f, 1.0f};
         bool known = false;
     };
@@ -2466,18 +2467,22 @@ int run(const Options& options) {
                 if (!s.road_maps.base_color.empty()) {
                     // (A picture of a road by how it is worn too: its bare surface's colour is what counts.)
                     const editor::RoadImageLook wears = editor::road_image_look(s);
-                    const std::string image = s.road_maps.base_color + '\n' + world::road_image_kind_name(wears.kind) + ' ' +
+                    const std::string image = s.road_maps.base_color + '\n' + s.road_maps.normal + '\n' + world::road_image_kind_name(wears.kind) + ' ' +
                                               world::road_image_way_name(wears.way) + (wears.flipped ? " flipped" : "");
                     auto seen = road_tints_seen.find(image);
                     if (seen == road_tints_seen.end()) {
                         if (road_tints_seen.size() >= 4096) road_tints_seen.clear(); // (a session's worth of looks tried)
-                        seen = road_tints_seen.emplace(image, RoadTintSeen{textures.request(s.road_maps)[0]}).first;
+                        const editor::TextureLibrary::MaterialRefs maps = textures.request(s.road_maps);
+                        seen = road_tints_seen.emplace(image, RoadTintSeen{maps[0], maps[1]}).first;
                     }
                     RoadTintSeen& t = seen->second;
                     const editor::TextureLibrary::Entry* e = textures.entry(t.ref);
+                    const editor::TextureLibrary::Entry* n = textures.entry(t.normal);
+                    const bool leans = n != nullptr && n->status == editor::TextureLibrary::Status::ready;
+                    const bool settled = n == nullptr || n->status == editor::TextureLibrary::Status::failed || (leans && !n->previewed);
                     if (e != nullptr && e->status == editor::TextureLibrary::Status::ready && !e->previewed) {
-                        t.tint = s.surface == world::PathSurface::road ? editor::road_picture(e->summary, wears).color : e->summary.average[0];
-                        t.known = true;
+                        t.tint = s.surface == world::PathSurface::road ? editor::road_picture(e->summary, leans ? &n->summary : nullptr, wears).color : e->summary.average[0];
+                        t.known = settled;
                     } else if (e != nullptr && e->status == editor::TextureLibrary::Status::failed) {
                         t.known = true; // (no image: its colour alone)
                     }

@@ -696,7 +696,7 @@ GIANT_TEST("roads: a picture of a road is told from a tile, whole or half, eithe
     fit = fit_road_image(Kind::whole, Way::up, false, image(0, 64, 0, 64, {{20, 0.5f}}, 0.04f), even);
     GIANT_CHECK(near(fit.plain_from, 22) && fit.plain_to == 1.0f);
     // Its surface darkens towards the lines beside it: the ends that do are left out, never more than
-    // a quarter of it each.
+    // a third of it each.
     ImageProfile shaded = image(0, 64, 0, 64, {{4}, {60}});
     for (usize k = 5; k < 60; ++k) {
         const usize off = std::min(k - 4, 60 - k);
@@ -709,6 +709,17 @@ GIANT_TEST("roads: a picture of a road is told from a tile, whole or half, eithe
     for (usize k = 5; k < 60; ++k) shaded[k].color = tarmac * (0.95f + 0.1f * static_cast<float>(k) / 64.0f); // (one side to the other)
     fit = fit_road_image(Kind::whole, Way::up, false, shaded, even);
     GIANT_CHECK(fit.plain_to - fit.plain_from > 0.4f);
+    // Its normal map leans beside the lines, level in between: the level part alone; leaning all
+    // over, a third of it is kept.
+    ImageProfile leaning = image(0, 64, 0, 64, {{4}, {60}});
+    for (usize k = 5; k < 60; ++k) leaning[k].lean = k < 20 ? -0.07f : k >= 48 ? 0.09f : 0.01f;
+    fit = fit_road_image(Kind::whole, Way::up, false, leaning, even);
+    std::printf("    leaning beside its lines: bare from %.1f to %.1f of 64\n", static_cast<double>(fit.plain_from) * 64.0, static_cast<double>(fit.plain_to) * 64.0);
+    GIANT_CHECK(fit.plain_from >= 18.0f / 64.0f && fit.plain_from <= 21.0f / 64.0f);
+    GIANT_CHECK(fit.plain_to <= 50.0f / 64.0f && fit.plain_to >= 47.0f / 64.0f);
+    for (usize k = 5; k < 60; ++k) leaning[k].lean = 0.09f;
+    fit = fit_road_image(Kind::whole, Way::up, false, leaning, even);
+    GIANT_CHECK(fit.plain_to - fit.plain_from >= 16.0f / 64.0f && fit.plain_to - fit.plain_from <= 21.0f / 64.0f);
     // All stripes: no bare part (the picture is drawn as it is at crossings).
     ImageProfile stripes = even;
     for (usize k = 0; k < 64; k += 3) stripes[k].color = {0.9f, 0.9f, 0.9f};

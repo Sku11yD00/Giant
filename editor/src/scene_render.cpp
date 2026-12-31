@@ -123,7 +123,8 @@ void set_textures(render::Material& r, const TextureLibrary::MaterialRefs& refs,
     if (slab) r.base_color = base_color;
     const TextureLibrary::Entry* color = textures.entry(refs[0]);
     if (color == nullptr || color->width == 0 || color->height == 0) return;
-    const RoadPicture picture = road_picture(color->summary, road_image);
+    const TextureLibrary::Entry* normal = textures.entry(refs[1]);
+    const RoadPicture picture = road_picture(color->summary, normal != nullptr && normal->width != 0 ? &normal->summary : nullptr, road_image);
     const world::RoadImageFit& fit = picture.fit;
     if (!fit.strip) return;
     if (slab) {

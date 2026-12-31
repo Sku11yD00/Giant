@@ -3903,7 +3903,8 @@ moved, turned off or given other numbers, and the ground follows.
   with the voxel world's colour): automatic only for an image whose alpha fades out along
   one side or two opposite ones, `road.image`, `image_way` and `image_length` say otherwise.
   It finds where the road lies in the image and which part of that is bare surface, with no
-  line or verge. The mesh stays as it is (its uv is metres, which wear and weather go by);
+  line or verge, and without the ends of it that darken or that its normal map leans at
+  (`texture::summarize_normal`: mirrored, they would show as a band). The mesh stays as it is (its uv is metres, which wear and weather go by);
   `road_image` in resolve.slang turns the uv, its steps and the tangent to the picture's
   where its textures are read (`render::Material::RoadImage`), so a road that widens
   widens its picture. Where a side of the road lies on another (`geometry::pack_laid`'s
