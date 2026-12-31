@@ -1174,7 +1174,8 @@ struct SkyParams {
     u32 sky_ambient;    // read descriptor: the sky's light from all round (atmosphere bit 2)
     // The night sky: rows taking a world direction into the stars' frame,
     // their brightness, whether the disc is the moon (1) and from where
-    // the sun lights it.
+    // the sun lights it. An eclipse of the sun: moon -1 to -2 (by how dark the day is), moon_lit the
+    // share of the sun's light left, moon_sun towards the moon before it.
     float celestial_x[3];
     float stars;
     float celestial_y[3];

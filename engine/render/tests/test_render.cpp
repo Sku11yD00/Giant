@@ -7594,6 +7594,45 @@ GIANT_TEST("render: d3d12 night sky: stars that turn with the sky, a moon lit by
         std::printf("crescent: edge %d %d %d\n", crescent[i], crescent[i + 1], crescent[i + 2]);
         GIANT_CHECK(crescent[i] + crescent[i + 1] + crescent[i + 2] > 150);
     }
+    frame.sky.sun_top = {0.0f, 0.0f, 0.0f}; // (no air lit: the discs alone)
+    // The sun, the moon coming over it from the upper right: the lower left still shines as bright as the whole
+    // sun; at the full the moon's face is dark, the corona round it paler outwards. No stars on either.
+    frame.sky.moon = false;
+    frame.sky.moon_lit = 1.0f;
+    const auto sun_with = [&](float eclipse, float light, float dark, float exposure) {
+        frame.sky.eclipse = eclipse;
+        frame.sky.eclipse_light = light;
+        frame.sky.eclipse_dark = dark;
+        frame.lighting.sun_light = Vec3{0.08f, 0.08f, 0.08f} * light;
+        frame.lighting.exposure = exposure;
+        const auto image = draw();
+        GIANT_CHECK(image.size() == size);
+        return [image](int x, int y) {
+            const usize i = (static_cast<usize>(48 - y) * k_w + static_cast<usize>(48 + x)) * 4;
+            return i + 2 < image.size() ? image[i] + image[i + 1] + image[i + 2] : -1;
+        };
+    };
+    const auto whole = sun_with(0.0f, 1.0f, 0.0f, 0.01f), half = sun_with(0.5f, 0.58f, 0.0f, 0.01f), other = sun_with(-0.5f, 0.58f, 0.0f, 0.01f);
+    std::printf("eclipse: whole %d %d, half %d %d, from the other side %d %d\n", whole(-8, -4), whole(8, 4), half(-8, -4), half(8, 4), other(-8, -4), other(8, 4));
+    GIANT_CHECK(whole(-8, -4) > 150 && whole(8, 4) > 150);
+    GIANT_CHECK(half(-8, -4) >= whole(-8, -4) - 6 && half(8, 4) < 30);
+    GIANT_CHECK(other(8, 4) >= whole(8, 4) - 6 && other(-8, -4) < 30);
+    const auto full = sun_with(1.0f, 0.002f, 1.0f, 40.0f);
+    std::printf("eclipse: total, middle %d, corona %d and %d, further %d and %d\n", full(0, 0), full(17, 0), full(-17, 0), full(34, 0), full(-34, 0));
+    GIANT_CHECK(full(0, 0) < 60 && full(17, 0) > full(0, 0) + 60 && full(-17, 0) > full(0, 0) + 60);
+    GIANT_CHECK(full(34, 0) + 20 < full(17, 0) && full(-34, 0) + 20 < full(-17, 0));
+    // As a player sees it, pixels wider than the two discs' edges are apart: no ring of the sun shines round the moon.
+    frame.view.vertical_fov_degrees = 20.0f;
+    const auto seen_small = sun_with(1.0f, 0.002f, 1.0f, 0.4f);
+    int brightest = 0;
+    for (int y = -8; y <= 8; ++y) {
+        for (int x = -8; x <= 8; ++x) brightest = std::max(brightest, seen_small(x, y));
+    }
+    std::printf("eclipse: total, 20 degrees across, brightest %d\n", brightest);
+    GIANT_CHECK(brightest < 120);
+    frame.sky.eclipse = std::nanf(""); // (nothing it is given breaks the sky)
+    frame.sky.eclipse_light = 0.0f;
+    (void)draw();
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);
     device->destroy(target);

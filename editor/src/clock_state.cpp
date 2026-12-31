@@ -32,20 +32,38 @@ void ClockState::show(const world::Clock& clock) {
 }
 
 ClockLight clock_light(const world::Lighting& lighting, const world::Clock& clock) {
-    ClockLight out{lighting, std::nullopt, 0.0f};
-    if (!clock.on) return out;
-    out.lighting = world::clock_lighting(lighting, clock);
-    const world::SkyBodies b = world::sky_bodies(clock);
-    out.daylight = world::ambient_scale(b);
-    out.stars_out = world::stars_out(b);
+    ClockLight out;
+    out.lighting = lighting;
+    if (clock.on) {
+        out.lighting = world::clock_lighting(lighting, clock);
+        const world::SkyBodies b = world::sky_bodies(clock);
+        out.daylight = world::ambient_scale(b);
+        out.stars_out = world::stars_out(b);
+    }
+    if (!out.lighting.moon) out.eclipse = world::eclipse_light(out.lighting.eclipse, out.lighting.sun_elevation_degrees);
+    out.lighting.ambient_intensity *= out.eclipse.sky;
+    out.sky_lighting = out.lighting;
+    out.sky_lighting.sun_intensity *= out.eclipse.sky;
+    out.lighting.sun_intensity *= out.eclipse.sun;
     return out;
 }
 
-void clock_sky(render::Sky& sky, const world::Clock& clock) {
-    if (!clock.on) return;
+void clock_sky(render::Sky& sky, const world::Clock& clock, const ClockLight& light) {
+    const bool eclipsed = !light.lighting.moon && light.eclipse.seen < 1.0f;
+    sky.eclipse = eclipsed ? light.lighting.eclipse : 0.0f;
+    sky.eclipse_light = light.eclipse.sun;
+    sky.eclipse_dark = light.eclipse.dark;
+    // (The brightest few alone come out in that dusk: a fainter field than the night's.)
+    constexpr float k_eclipse_stars = 0.6f;
+    if (!clock.on) {
+        if (eclipsed) sky.stars = k_eclipse_stars * light.eclipse.dark;
+        return;
+    }
     const world::SkyBodies b = world::sky_bodies(clock);
-    sky.stars = world::star_brightness(b);
-    sky.aurora_share = world::aurora_share(b);
+    const float night = world::star_brightness(b);
+    sky.stars = std::max(night, eclipsed ? k_eclipse_stars * light.eclipse.dark : 0.0f);
+    // (The northern lights with the night's stars alone: they light no land by day either.)
+    sky.aurora_share = world::aurora_share(b) * (sky.stars > night ? night / sky.stars : 1.0f);
     sky.celestial = b.to_celestial;
     sky.moon = world::moon_leads(b);
     sky.moon_lit = b.moon_lit;

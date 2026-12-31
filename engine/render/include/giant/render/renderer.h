@@ -958,6 +958,13 @@ struct Sky {
     bool moon = false;
     float moon_lit = 1.0f;
     Vec3 moon_sun{0.0f, -1.0f, 0.0f};
+    // The moon before the sun (not with `moon`): how far, 0 clear of it to 1 all of it (negative: from its
+    // other side); the share of the sun's light that Lighting::sun_light still carries, so what is
+    // left of the disc is as bright as ever; and how far day is gone (0 to 1), when the corona shows and
+    // a dusk lies all round the horizon.
+    float eclipse = 0.0f;
+    float eclipse_light = 1.0f;
+    float eclipse_dark = 0.0f;
     // Thunderstorms (the first storm_count; RenderSettings::clouds draws them).
     std::array<StormCloud, k_max_storms> storms{};
     u32 storm_count = 0;

@@ -790,6 +790,18 @@ an offline cooker can use it without a device.
   the twilight glow once the moon leads, the moon's own orbit tilt, the
   planets. (Each 0.25 degree step of the sun redraws its shadow pages,
   the old ones standing in meanwhile: "Sun shadows", part L1b.)
+- **Eclipses.** `Lighting::eclipse` (-1 to 1, 0 none, saved; set by hand or by
+  commands, never by the clock's own moon) puts the moon before the sun, with a clock or
+  none, by day alone. `world::eclipse_light` works out what is left of the disc (two
+  circles, `k_sun_radius`, `k_eclipse_moon_radius`: total from 0.964) and from it the
+  sun's light (down to the corona's), the sky's (to a deep dusk's, `k_eclipse_sky`: above a
+  moonlit night, which is drawn brighter than life) and how dark it is for eyes
+  (lamps lit by night, stars). `clock_light` gives the two dimmed lights apart: the
+  land's and the sky's (`sky_lighting`). The renderer is told the place, the share and the dark
+  (`Sky::eclipse`, `eclipse_light`, `eclipse_dark`) in the moon's fields of SkyParams (`moon`
+  under 0), so a sky without one pays a compare; `eclipsed_sun` draws what is left of the disc as
+  bright as the whole one, the corona, and the dusk round the horizon. Not
+  yet: shadows sharpening to crescents under leaves, the moon's shadow racing over the land.
 - **Seasons.** The clock's date turns what is green: `world::season_of`
   gives how far leaves have turned (day 255 to 300) and withered (300 to
   340; green again by day 55, on trees still bare), half a year on in the south, faded out

@@ -1975,6 +1975,7 @@ Json lighting_json(const Lighting& l) {
         {"ground_color", vec3_json(l.ground_color)},
         {"ambient_intensity", l.ambient_intensity},
         {"exposure", l.exposure},
+        {"eclipse", l.eclipse},
     };
 }
 
@@ -3319,6 +3320,7 @@ void read_lighting(const Json& json, Lighting& l, std::string& error) {
     r.vec3("ground_color", l.ground_color, 0, 1);
     r.number("ambient_intensity", l.ambient_intensity, 0, 100);
     r.number("exposure", l.exposure, 0.01, 100);
+    r.number("eclipse", l.eclipse, -1, 1);
     r.finish();
 }
 

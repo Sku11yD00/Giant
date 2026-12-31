@@ -31,6 +31,7 @@
 #include "water_sim.h"
 #include "foliage.h"
 #include "gpu_layout.h"
+#include "eclipse.h"
 #include "season_color.h"
 #include "render_shaders.h"
 #include "shadow_pages.h"
@@ -9730,7 +9731,7 @@ float Renderer::update_exposure(const FrameInput& frame, bool lit_view) {
             float stops = 0.0f;
             // By day, what is 9 stops and more under the bright part of the view (the 85th of a hundred
             // pixels) is not metered: the black of space from high up. By night the dark is the view.
-            const bool day = !frame.sky.moon && frame.lighting.sun_direction.y > 0.05f;
+            const bool day = !frame.sky.moon && frame.lighting.sun_direction.y > 0.05f && !(frame.sky.eclipse_dark > 0.5f);
             if (histogram_stops(bins, 0.1f, 0.9f, stops, day ? 9.0f : 0.0f)) {
                 m_scene_stops = stops;
                 m_scene_measured = true;
@@ -10945,6 +10946,14 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
         p.moon_lit = std::clamp(finite(sky.moon_lit, 1.0f), 0.0f, 1.0f);
         const Vec3 ms = normalize_or_zero(sky.moon_sun);
         row(std::isfinite(ms.x) && std::isfinite(ms.y) && std::isfinite(ms.z) ? ms : Vec3{0.0f, -1.0f, 0.0f}, p.moon_sun);
+        const float eclipse = std::clamp(finite(sky.eclipse, 0.0f), -1.0f, 1.0f);
+        if (!sky.moon && eclipse != 0.0f) {
+            // (sky_common.slang eclipsed_sun: 1 and up below 0, by how dark it is; the sun's fields of the moon hold its own then.)
+            const Vec3 to_sun = normalize_or_zero(light.sun_direction);
+            p.moon = -1.0f - std::clamp(finite(sky.eclipse_dark, 0.0f), 0.0f, 1.0f);
+            p.moon_lit = std::clamp(finite(sky.eclipse_light, 1.0f), 0.001f, 1.0f);
+            row(eclipse_moon(to_sun, eclipse), p.moon_sun);
+        }
     }
     // Rain and snow, and the ground under them.
     const auto unit = [&finite](float v) { return std::clamp(finite(v, 0.0f), 0.0f, 1.0f); };

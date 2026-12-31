@@ -156,7 +156,7 @@ request, Claude's service retries it on the model it recommends instead
 | `set_entity` | yes, undoable | Changes any fields of one entity: each is listed under [What `set_entity` takes](#what-set_entity-takes). |
 | `delete_entities` | yes, undoable | Removes entities by id |
 | `get_entity`, `list_entities` | no | Reads entities (outliner order); `get_entity` adds `simulated` (position, rotation) while simulating has moved one |
-| `get_lighting`, `set_lighting` | `set` is undoable | Sun height and direction, sun, sky and ground light, exposure |
+| `get_lighting`, `set_lighting` | `set` is undoable | Sun height and direction, sun, sky and ground light, exposure; `eclipse` (-1 to 1): how far the moon covers the sun by day, 0 clear of it, 1 or -1 total (0 to 1, then -1 to 0: it crosses). The land dims only near the full; then the corona, stars, street lamps lit by night, and a dusk all round the horizon |
 | `get_clear_color`, `set_clear_color` | `set` is undoable | The sky colour, which is also the background |
 | `new_scene`, `load_scene` | yes, undoable | Empties the scene, or loads a `.scene.json` file |
 | `save_scene` | writes a file | Saves the scene as JSON text (meshes by path) |

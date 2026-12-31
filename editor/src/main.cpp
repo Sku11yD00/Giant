@@ -1388,12 +1388,14 @@ int run(const Options& options) {
             hour.on ? static_cast<float>(std::asin(std::clamp(static_cast<double>(world::sky_bodies(hour).sun.y), -1.0, 1.0)) * 57.29577951308232)
                      : state.scene.lighting.sun_elevation_degrees;
         const float cover = weather.shown() ? weather.shown()->cloud_cover : 0.0f;
-        const std::span<const render::LocalLight> scene_lights = editor::lit_at_night(scene_frame, editor::darkness_out(sun_degrees, cover));
+        const std::span<const render::LocalLight> scene_lights = editor::lit_at_night(scene_frame, std::max(editor::darkness_out(sun_degrees, cover), lit.eclipse.dark));
         input.lighting = editor::weather_lighting(lit.lighting, weather.shown(), lit.daylight,
             editor::snow_in_view(weather.ground().snow_cover, weather_cover, state.render_settings.wet_surfaces),
             weather.shown() ? static_cast<float>(input.view.position.y) - weather.shown()->ground_level : 0.0f,
             lit.stars_out);
-        input.sky = editor::weather_sky(lit.lighting, weather.shown(), weather.cloud_offset(), weather.ground(),
+        input.lighting.background = input.lighting.background * lit.eclipse.sky;
+        input.lighting.gloom *= 1.0f - lit.eclipse.dark; // (a day's: none in the dark)
+        input.sky = editor::weather_sky(lit.sky_lighting, weather.shown(), weather.cloud_offset(), weather.ground(),
                                         weather.time());
         editor::weather_sky_zones(input.sky, weather, input.view.position);
         const float lightning = editor::weather_storms(
@@ -1412,7 +1414,7 @@ int run(const Options& options) {
         if (state.render_settings.lightning && state.render_settings.clouds) {
             input.lighting.flash = flash * editor::k_lightning_land;
         }
-        editor::clock_sky(input.sky, time_of_day.shown());
+        editor::clock_sky(input.sky, time_of_day.shown(), lit);
         const world::Season season = world::season_of(time_of_day.shown());
         input.season_turned = season.turned;
         input.season_withered = season.withered;

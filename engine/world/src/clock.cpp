@@ -174,6 +174,32 @@ Season season_of(const Clock& c) {
     return out;
 }
 
+EclipseLight eclipse_light(float eclipse, float sun_elevation_degrees) {
+    EclipseLight out;
+    const double e = std::isfinite(eclipse) ? std::min(std::abs(static_cast<double>(eclipse)), 1.0) : 0.0;
+    if (!(e > 0.0)) return out;
+    constexpr double rs = static_cast<double>(k_sun_radius), rm = static_cast<double>(k_eclipse_moon_radius);
+    const double apart = (1.0 - e) * (rs + rm);
+    double hidden = 0.0;
+    if (apart <= rm - rs) {
+        hidden = 1.0;
+    } else if (apart < rs + rm) {
+        // (Two circles' overlap, over the sun's.)
+        const double a = std::acos(std::clamp((apart * apart + rs * rs - rm * rm) / (2.0 * apart * rs), -1.0, 1.0));
+        const double b = std::acos(std::clamp((apart * apart + rm * rm - rs * rs) / (2.0 * apart * rm), -1.0, 1.0));
+        const double area = rs * rs * (a - std::sin(2.0 * a) * 0.5) + rm * rm * (b - std::sin(2.0 * b) * 0.5);
+        hidden = std::clamp(area / (rs * rs * 3.14159265358979323846), 0.0, 1.0);
+    }
+    out.seen = static_cast<float>(1.0 - hidden);
+    out.sun = out.seen + k_corona_light * (1.0f - out.seen);
+    out.sky = out.seen + k_eclipse_sky * (1.0f - out.seen);
+    const float up = std::isfinite(sun_elevation_degrees) ? smooth(-6.0f, 0.0f, sun_elevation_degrees) : 1.0f;
+    out.sun = 1.0f + (out.sun - 1.0f) * up;
+    out.sky = 1.0f + (out.sky - 1.0f) * up;
+    out.dark = (1.0f - smooth(0.0f, 0.05f, out.seen)) * up;
+    return out;
+}
+
 Lighting clock_lighting(const Lighting& lighting, const Clock& clock) {
     if (!clock.on) return lighting;
     const SkyBodies b = sky_bodies(clock);

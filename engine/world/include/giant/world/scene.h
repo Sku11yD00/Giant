@@ -1245,6 +1245,9 @@ struct Lighting {
     Vec3 ground_color{0.22f, 0.2f, 0.18f};  // light bounced from below
     float ambient_intensity = 0.6f;         // multiplies sky and ground light
     float exposure = 1.0f;                  // camera brightness, before tone mapping
+    // How far the moon stands before the sun, by day (clock.h's eclipse_light): 0 clear of it, 1 a total
+    // eclipse. Negative: the same from the sun's other side, so 0 to 1 and then -1 to 0 has it cross.
+    float eclipse = 0.0f;
     // The light is the moon's (clock.h's lighting at night; never saved): its colour is
     // taken as it is above the air (weather.h's sun_above_air).
     bool moon = false;

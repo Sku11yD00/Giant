@@ -289,3 +289,31 @@ GIANT_TEST("clock: what turns with the year is leaves and grass, unless a name o
     m.glass = true;
     GIANT_CHECK(turns_as(m, "") == SeasonTurn::evergreen && !season_turn_from_string("spring"));
 }
+
+GIANT_TEST("clock: an eclipse hides the sun's disc by the two circles, dims late, and is total near the end") {
+    const EclipseLight none = eclipse_light(0.0f), full = eclipse_light(1.0f);
+    GIANT_CHECK(none.seen == 1.0f && none.sun == 1.0f && none.sky == 1.0f && none.dark == 0.0f);
+    GIANT_CHECK(full.seen == 0.0f && std::fabs(full.sun - k_corona_light) < 1e-6f && std::fabs(full.sky - k_eclipse_sky) < 1e-6f && full.dark == 1.0f);
+    float last = 1.0f;
+    for (int i = 0; i <= 1000; ++i) {
+        const float e = static_cast<float>(i) / 1000.0f;
+        const EclipseLight at = eclipse_light(e), other = eclipse_light(-e);
+        GIANT_CHECK(at.seen <= last + 1e-6f && last - at.seen < 0.004f); // (never up, no jump)
+        GIANT_CHECK(at.seen == other.seen && at.sun >= at.seen && at.sky >= at.sun && at.sky <= 1.0f);
+        GIANT_CHECK((at.seen == 0.0f) == (e >= k_eclipse_total));
+        last = at.seen;
+    }
+    GIANT_CHECK(eclipse_light(0.5f).seen > 0.5f && eclipse_light(0.5f).dark == 0.0f); // half way over it, over half still shines
+    for (const float bad : {std::nanf(""), std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity()}) {
+        GIANT_CHECK(eclipse_light(bad).seen == 1.0f);
+    }
+    // Going down with the sun: none of it left where the moon takes over the light, and no jump on the way.
+    float before = eclipse_light(1.0f, 1.0f).sky;
+    GIANT_CHECK(before == full.sky && eclipse_light(1.0f, -6.0f).sky == 1.0f && eclipse_light(1.0f, -20.0f).dark == 0.0f);
+    for (float up = 1.0f; up > -8.0f; up -= 0.05f) {
+        const float now = eclipse_light(1.0f, up).sky;
+        GIANT_CHECK(now >= before && now - before < 0.02f);
+        before = now;
+    }
+    GIANT_CHECK(eclipse_light(7.0f).seen == 0.0f && eclipse_light(-7.0f).seen == 0.0f);
+}

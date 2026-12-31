@@ -97,6 +97,25 @@ bool moon_leads(const SkyBodies& bodies);
 // degrees under), in the moon's colour. Clock off: unchanged.
 Lighting clock_lighting(const Lighting& lighting, const Clock& clock);
 
+// What an eclipse of the sun (Lighting::eclipse, -1 to 1) leaves of the day, as shares of it. By how much of
+// the sun's disc the moon leaves in sight, the two discs in their true sizes: half of it hidden is hardly
+// seen on the land, the dark comes with the last twentieth. Total from k_eclipse_total on. All of it with the
+// sun up, less as it goes down, none from 6 degrees under (the dusk goes on as ever; the moon takes over at 10).
+struct EclipseLight {
+    float seen = 1.0f; // of the sun's disc, 0 to 1
+    float sun = 1.0f;  // its own light: the corona's faint light at the full
+    float sky = 1.0f;  // the sky's: at the full a deep dusk's, lit from beyond the moon's shadow
+    float dark = 0.0f; // 0 to 1: how far the day is gone for eyes, lamps and stars
+};
+inline constexpr float k_corona_light = 0.002f;
+inline constexpr float k_eclipse_sky = 0.04f; // (over the full moon's night, k_moon_light, as it is)
+// The two discs, radians in radius (render's sky_common.slang draws the same).
+inline constexpr float k_sun_radius = 0.00465f;
+inline constexpr float k_eclipse_moon_radius = 0.005f;
+// (The moon covers the sun whole once their middles are nearer than the two differ.)
+inline constexpr float k_eclipse_total = 1.0f - (k_eclipse_moon_radius - k_sun_radius) / (k_eclipse_moon_radius + k_sun_radius);
+EclipseLight eclipse_light(float eclipse, float sun_elevation_degrees = 90.0f);
+
 // How bright the stars are drawn (0 by day, 1 on a moonless night): coming
 // out from the sun 6 degrees under the horizon to 13 under, up to 5 times
 // brighter under a full moon up (its sky would hide them).
