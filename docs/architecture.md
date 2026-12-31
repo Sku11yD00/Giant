@@ -4835,9 +4835,33 @@ before a blow, so a town at rest costs what it did.
   with them, and on a sill alone keeps only the jagged strip. Its shards
   fall one by one, whatever lets them go. Limits: a pane is judged when its
   building next loosens; a placement taken out of the scene still holds
-  (as it does the rest of the building); glass that is one piece of a kit
-  of other stuff (a wall with its window in one kit) is no pane by itself
-  and stands and falls by that kit's bonds.
+  (as it does the rest of the building).
+  A window that is one piece of a kit of other stuff (a wall with its window
+  in one kit) stands and falls whole by that kit's bonds until it is struck.
+  Struck at a point (`Strike::at`: a bullet, a hammer, a limb, something
+  thrown) its shards, the pieces cut from it, do not all fly
+  (`ScenePhysics::hold_shards`): those within the blow's reach do, and of
+  the rest the same rule keeps what the standing pieces about the pane, or
+  fixed things past its edge, hold. They stay where they were cut, as pieces
+  that lie: part of the fixed body of what lies (so they are met, however
+  thin), saved and loaded like it. Such a shard takes blows as a standing
+  piece does (`strike`, by whatever strikes: bullets and kicks wear it, a
+  thing thrown breaks it if it hits as hard as the shard's strength) and
+  goes with those within the blow's reach (`knock_out`); a splinter or
+  rubble beside it does not nudge it out. `breaks(body, part)` tells such
+  glass from the rest of what lies. When a piece of the building about them
+  goes, or some of them do, what is left in that frame is asked again from
+  the next update on, 16 windows an update (`hold_again`). A pane beside
+  the struck one that its cracks run into loses a bite at that edge.
+  A blow with no point (a blast, fire, a squeeze, a vehicle's steady push)
+  takes all of the glass. A piece whose box lies about the pane's own depth
+  and all along a side of it (a frame or a wall in one piece with the
+  opening in it) holds that side; glass does not back glass. Limits: panes
+  over 10 cm thick, of fewer than three shards, or whose shards are cut
+  again lose all; the frame of a neighbour that is no part of the building,
+  once gone, is noticed by `look_at_lying` alone (within two seconds, and
+  only where nothing at all touches what is left); every wall of one kit has
+  its window cut the same way, only the blows differ.
 
 ### Limbs that strike, and the marks blows leave (destruction PR 2)
 

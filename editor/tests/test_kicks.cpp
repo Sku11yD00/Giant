@@ -230,6 +230,37 @@ GIANT_TEST("kicks: a person's kick breaks a pane; brick and concrete hold howeve
     GIANT_CHECK(f.physics.bodies().stats().loose_pieces + f.physics.bodies().stats().rubble >= 1);
 }
 
+GIANT_TEST("kicks: glass an earlier blow left in a wall's window goes out before the foot, and does not stop it") {
+    Fixture f;
+    const Json brick{{"shape", "cube"}, {"surface", "brick"}};
+    const auto piece = [&](const Json& at, const Json& scale) {
+        Json p = brick;
+        p["position"] = at, p["scale"] = scale;
+        return p;
+    };
+    GIANT_CHECK(f.run("create_kit", {{"name", "window"},
+                                     {"breakable", true},
+                                     {"pieces", {piece({0, 0.05, 0}, {3, 0.1, 0.2}), piece({-1.25, 1.6, 0}, {0.5, 3, 0.2}), piece({1.25, 1.6, 0}, {0.5, 3, 0.2}),
+                                                 {{"shape", "cube"}, {"surface", "glass"}, {"glass", true}, {"position", {0, 1.6, 0}}, {"scale", {2, 3, 0.012}}}}}})
+                    .ok);
+    const world::EntityId id = f.figure();
+    const world::EntityId wall = f.kit("window", 0.0, 0.0, 0.75);
+    f.simulate();
+    // A hole high up; the glass by the foot stays in the frame.
+    const ai::CommandResult high = f.run("swing", {{"origin", {0, 2.4, 0}}, {"direction", {0, 0, 1}}, {"reach", 2}});
+    GIANT_CHECK(high.ok && high.value["loosened"].get<usize>() >= 1);
+    f.frames(2.0);
+    const auto left = [&] {
+        const auto hit = f.physics.world().raycast({0.0, 0.6, 0.0}, {0.0f, 0.0f, 1.0f}, 2.0);
+        return hit && f.physics.bodies().owner_of(hit->body, hit->part).entity == wall && !f.physics.bodies().breaks(hit->body) && f.physics.bodies().breaks(hit->body, hit->part);
+    };
+    GIANT_CHECK(left());
+    const KickState::Kick k = f.kick(id);
+    GIANT_CHECK(k.hit && !k.held && k.loosened >= 1 && k.entity_hit == wall && k.surface == world::Surface::glass);
+    f.frames(1.0);
+    GIANT_CHECK(!left());
+}
+
 GIANT_TEST("kicks: the leg goes back, then through, its foot over the ground, the other planted, and all is as it was after") {
     Fixture f;
     const world::EntityId id = f.figure();

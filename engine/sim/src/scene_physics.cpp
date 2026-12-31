@@ -367,6 +367,7 @@ constexpr float k_big = 0.5f;
 constexpr float k_lies_solid = 0.2f;    // m across: smaller, a kept piece is no obstacle
 constexpr float k_lies_far = 500.0f;    // m from its placement
 constexpr float k_lies_moved = 0.1f;    // m/s: struck so that it would go faster, what lies is loose again
+constexpr usize k_hold_panes = 16;      // windows an update whose glass is looked at again
 constexpr float k_lies_round = 0.3f;    // m round the blow
 constexpr float k_chip_share = 0.125f;
 constexpr float k_big_share = 2.0f;
@@ -757,6 +758,8 @@ bool ScenePhysics::clear(usize others) {
     m_perched.clear();
     m_unperched.clear();
     m_look = {};
+    m_hold_again.clear();
+    m_hold_panes.clear();
     m_firm.clear();
     m_blows.clear();
     m_heaps.clear();
@@ -2032,6 +2035,8 @@ void ScenePhysics::reset_poses() {
     m_perched.clear();
     m_unperched.clear();
     m_look = {};
+    m_hold_again.clear();
+    m_hold_panes.clear();
     drop_bends();
     m_crumbling.clear();
     m_blows.clear();
@@ -2168,6 +2173,10 @@ usize ScenePhysics::knock(BodyId body, u32 part, float blow, const Vec3& directi
         const std::vector<PiecePose>& poses = m_piece_poses[on.entity];
         const auto pose = std::find_if(poses.begin(), poses.end(), [&on](const PiecePose& q) { return q.piece == *on.piece; });
         if (pose == poses.end()) return 0;
+        if (in_frame(it->second, *kit, *pose)) {
+            const Strike glass{on.entity, *on.piece, blow, direction, 0.0f, 0.0f, lying_box(kit->pieces[*on.piece], pose->at).middle};
+            return strike(std::span<const Strike>(&glass, 1)).front();
+        }
         const Box at = lying_box(kit->pieces[*on.piece], pose->at);
         if (wake_kept(on.entity, it->second, std::span<const Box>(&at, 1)) == 0) return 0;
         body = it->second.broken->pieces[*on.piece].body;
@@ -2244,8 +2253,23 @@ bool ScenePhysics::breaks(BodyId body) const {
     return kit != nullptr && kit->breakable;
 }
 
+bool ScenePhysics::breaks(BodyId body, u32 part) const {
+    if (breaks(body)) return true;
+    const auto owner = m_by_body.find(body);
+    const auto it = owner != m_by_body.end() ? m_entities.find(owner->second) : m_entities.end();
+    if (it == m_entities.end() || it->second.broken == nullptr || it->second.broken->lies != body || it->second.remake) return false;
+    const world::Kit* kit = find_kit(it->second.look.kit);
+    return kit != nullptr && part < it->second.broken->lying_parts.size() && framed(owner->second, it->second, *kit, it->second.broken->lying_parts[part]) != nullptr;
+}
+
 std::vector<usize> ScenePhysics::strike(std::span<const Strike> strikes) {
     std::vector<usize> out(strikes.size(), 0);
+    struct Glass { // left in its frame, broken out of it
+        world::EntityId entity = 0;
+        usize by = 0;
+        KnockedOut out;
+    };
+    std::vector<Glass> glass;
     // The pieces worn through, by placement (in the order first struck), and
     // the strike that wore each placement's first one through.
     struct Through {
@@ -2264,16 +2288,19 @@ std::vector<usize> ScenePhysics::strike(std::span<const Strike> strikes) {
         const auto it = m_entities.find(s.entity);
         if (it == m_entities.end()) continue;
         Tracked& t = it->second;
-        if (t.look.shape != world::Shape::kit || t.body == k_no_body || t.remake) continue;
+        if (t.look.shape != world::Shape::kit || t.remake) continue;
         const world::Kit* kit = find_kit(t.look.kit);
         if (kit == nullptr || !kit->breakable || s.piece >= kit->pieces.size()) continue;
-        if (t.broken != nullptr && (!t.broken->pieces[s.piece].collides || t.broken->pieces[s.piece].loose)) continue;
+        const bool in_a_frame = framed(s.entity, t, *kit, s.piece) != nullptr;
+        if (!in_a_frame && t.body == k_no_body) continue;
+        if (!in_a_frame && t.broken != nullptr && (!t.broken->pieces[s.piece].collides || t.broken->pieces[s.piece].loose)) continue;
         Through* mine = nullptr;
         for (Through& th : through) {
             if (th.entity == s.entity) mine = &th;
         }
         if (mine != nullptr && std::any_of(mine->pushes.begin(), mine->pushes.end(),
                                            [&](const auto& p) { return p.first == s.piece; })) {
+            if (s.at) m_struck_at.push_back(*s.at); // (a charge of shot: a hole each)
             continue; // already coming down in this batch
         }
         const float strength = world::piece_strength(*kit, s.piece);
@@ -2291,12 +2318,17 @@ std::vector<usize> ScenePhysics::strike(std::span<const Strike> strikes) {
         if (*worn < strength) continue;
         const u32 piece = s.piece;
         std::erase_if(t.wear, [piece](const std::pair<u32, float>& w) { return w.first == piece; });
+        // Shot out: it drops from where it was, nudged the way the shots went.
+        const float speed = std::isfinite(s.speed) && s.speed > 0.0f ? std::min(s.speed, k_max_push) : k_bullet_push;
+        if (in_a_frame) {
+            glass.push_back({s.entity, k, {piece, normalize_or_zero(s.direction) * speed, s.at}});
+            continue;
+        }
+        if (s.at) m_struck_at.push_back(*s.at);
         if (mine == nullptr) {
             through.push_back({s.entity, k, {}});
             mine = &through.back();
         }
-        // Shot out: it drops from where it was, nudged the way the shots went.
-        const float speed = std::isfinite(s.speed) && s.speed > 0.0f ? std::min(s.speed, k_max_push) : k_bullet_push;
         mine->pushes.push_back({piece, normalize_or_zero(s.direction) * speed});
     }
     new_rays();
@@ -2317,6 +2349,11 @@ std::vector<usize> ScenePhysics::strike(std::span<const Strike> strikes) {
         }
         const auto it = m_entities.find(through[k].entity);
         if (it != m_entities.end()) out[through[k].by] = loosen(through[k].entity, it->second, through[k].pushes);
+    }
+    m_struck_at.clear();
+    for (Glass& g : glass) {
+        std::tie(g.entity, g.out.piece) = inside(g.entity, g.out.piece);
+        out[g.by] = knock_out(g.entity, g.out);
     }
     show();
     return out;
@@ -2387,6 +2424,8 @@ usize ScenePhysics::give_way(std::span<const std::pair<world::EntityId, u32>> pi
             }
             if (!from_under.empty()) {
                 lay_kept(id, t, *kit, true);
+                std::vector<Box>& near = m_hold_again[id];
+                near.insert(near.end(), from_under.begin(), from_under.end());
                 let_go(std::move(from_under));
                 m_settling.insert(id);
                 m_redraw.push_back(id);
@@ -2578,6 +2617,8 @@ namespace giant::sim {
 
 void ScenePhysics::mend(world::EntityId id, Tracked& t, std::vector<BodyId>& gone) {
     if (t.broken == nullptr) return;
+    m_hold_again.erase(id);
+    m_hold_panes.erase(m_hold_panes.lower_bound({id, 0}), m_hold_panes.lower_bound({id + 1, 0}));
     m_look.let_go.erase(m_look.let_go.lower_bound({id, 0}), m_look.let_go.lower_bound({id + 1, 0})); // (broken anew, all anew)
     for (const Broken::Piece& p : t.broken->pieces) {
         if (p.rubble) --m_rubble;
@@ -2756,6 +2797,79 @@ std::optional<std::vector<u32>> ScenePhysics::hold_pane(Tracked& t, const world:
     return let_go;
 }
 
+// A box in a pane's own frame, and a pane there: which way it is thin, and what holds it by hold_pane's
+// rule and numbers.
+struct Beside {
+    Vec3 lo{}, hi{};
+    bool glass = false;
+};
+struct PaneShape {
+    static constexpr float k_thin = 0.1f, k_rim = 0.02f, k_frame = 0.04f, k_pane_left = 0.3f;
+    static constexpr u8 k_backed = 32;
+    Vec3 lo{}, hi{};
+    usize across = 0;
+    std::array<usize, 2> along{};
+    PaneShape(const Vec3& from, const Vec3& to) : lo(from), hi(to) {
+        const Vec3 size = hi - lo;
+        across = size.x <= size.y && size.x <= size.z ? 0 : size.y <= size.z ? 1 : 2;
+        along = {(across + 1) % 3, (across + 2) % 3};
+    }
+    static float of(const Vec3& v, usize axis) { return axis == 0 ? v.x : axis == 1 ? v.y : v.z; }
+    bool thin() const {
+        const Vec3 size = hi - lo;
+        return of(size, across) <= k_thin && of(size, across) * 4.0f <= std::min(of(size, along[0]), of(size, along[1]));
+    }
+    // Whether something is as deep as the pane is, or against its face.
+    bool by(const Beside& box) const { return of(box.lo, across) <= of(hi, across) + k_frame && of(box.hi, across) >= of(lo, across) - k_frame; }
+    // Whether a shard is of the rim's side `s` (0, 1: along[0] low, high; 2, 3: along[1]).
+    bool rim(const Beside& own, usize s) const {
+        const usize axis = along[s / 2];
+        return s % 2 == 1 ? of(own.hi, axis) >= of(hi, axis) - k_rim : of(own.lo, axis) <= of(lo, axis) + k_rim;
+    }
+    // By which sides a shard is held by what stands about the pane (a bit each), and k_backed.
+    u8 held_by(const Beside& own, std::span<const Beside> near) const {
+        u8 sides = 0;
+        for (const Beside& box : near) {
+            const std::array<float, 2> over{std::min(of(box.hi, along[0]), of(own.hi, along[0])) - std::max(of(box.lo, along[0]), of(own.lo, along[0])),
+                                            std::min(of(box.hi, along[1]), of(own.hi, along[1])) - std::max(of(box.lo, along[1]), of(own.lo, along[1]))};
+            u8 through = 0;
+            for (usize s = 0; s < 4; ++s) {
+                const usize a = s / 2, axis = along[a];
+                if (!rim(own, s) || !(over[1 - a] > 0.001f)) continue; // (not beside it)
+                const float middle = 0.5f * (of(own.lo, axis) + of(own.hi, axis));
+                // (Reaching the edge from outside, and wholly past the shard's middle: under a corner shard a sill is no jamb.)
+                if (s % 2 == 1 ? of(box.lo, axis) >= middle && of(box.lo, axis) <= of(hi, axis) + k_frame && of(box.hi, axis) >= of(hi, axis) - k_rim
+                               : of(box.hi, axis) <= middle && of(box.hi, axis) >= of(lo, axis) - k_frame && of(box.lo, axis) <= of(lo, axis) + k_rim) {
+                    through |= static_cast<u8>(1u << s);
+                }
+            }
+            // (About the pane's own depth and all along a side of it: a frame or a wall in one piece with the opening in it.)
+            const float deep = 0.5f * (of(lo, across) + of(hi, across));
+            if (through == 0 && of(box.lo, across) < deep && of(box.hi, across) > deep) {
+                for (usize s = 0; s < 4; ++s) {
+                    const usize a = s / 2, axis = along[a], other = along[1 - a];
+                    if (rim(own, s) && of(box.lo, other) <= of(lo, other) + k_frame && of(box.hi, other) >= of(hi, other) - k_frame &&
+                        (s % 2 == 1 ? of(box.hi, axis) > of(hi, axis) + k_rim : of(box.lo, axis) < of(lo, axis) - k_rim)) {
+                        through |= static_cast<u8>(1u << s);
+                    }
+                }
+                sides |= through;
+                continue;
+            }
+            if (through != 0) sides |= through;
+            else if (!box.glass && over[0] > 0.001f && over[1] > 0.001f) sides |= k_backed;
+        }
+        return sides;
+    }
+    // Whether a shard is past the jagged strip that the one side `held` (a bit) keeps.
+    bool past_strip(const Beside& own, u8 held) const {
+        const usize s = static_cast<usize>(std::countr_zero(held));
+        const usize axis = along[s / 2];
+        const float middle = 0.5f * (of(own.lo, axis) + of(own.hi, axis));
+        return (s % 2 == 1 ? of(hi, axis) - middle : middle - of(lo, axis)) > std::min(k_pane_left, 0.25f * (of(hi, axis) - of(lo, axis)));
+    }
+};
+
 // The same for the panes of a building joined out of several placements (hold_pane's rule and numbers):
 // a member all of thin glass with shards out. A shard of its rim is held on a side where a standing piece
 // of another placement lies within k_frame past that edge, beside the shard (a sill, a jamb, the pane
@@ -2764,14 +2878,10 @@ std::optional<std::vector<u32>> ScenePhysics::hold_pane(Tracked& t, const world:
 // panes that hang on nothing by that rule (past the strip of a single side), and marks in `shard` all
 // the pieces of such panes (they fall shard by shard, whatever lets them go).
 std::vector<u32> ScenePhysics::hold_joined_panes(const Tracked& t, const Joined& j, std::vector<u8>& shard) const {
-    constexpr float k_thin = 0.1f, k_rim = 0.02f, k_frame = 0.04f, k_pane_left = 0.3f; // (hold_pane's)
-    constexpr u8 k_anchored = 16, k_backed = 32;
+    constexpr float k_frame = PaneShape::k_frame;
+    constexpr u8 k_anchored = 16, k_backed = PaneShape::k_backed;
     const Broken& b = *t.broken;
     std::vector<u32> let_go;
-    const auto of = [](const Vec3& v, usize axis) { return axis == 0 ? v.x : axis == 1 ? v.y : v.z; };
-    struct Beside {
-        Vec3 lo{}, hi{};
-    };
     std::vector<Beside> near;
     std::vector<u8> sides, seen;
     std::vector<u32> walk, part;
@@ -2793,10 +2903,9 @@ std::vector<u32> ScenePhysics::hold_joined_panes(const Tracked& t, const Joined&
             out = out || p.loose;
         }
         if (!glass || !any || !out) continue;
-        const Vec3 size = hi - lo;
-        const usize thin = size.x <= size.y && size.x <= size.z ? 0 : size.y <= size.z ? 1 : 2;
-        const std::array<usize, 2> along{(thin + 1) % 3, (thin + 2) % 3};
-        if (of(size, thin) > k_thin || of(size, thin) * 4.0f > std::min(of(size, along[0]), of(size, along[1]))) continue;
+        const PaneShape pane(lo, hi);
+        if (!pane.thin()) continue;
+        const std::array<usize, 2>& along = pane.along;
         if (shard.empty()) shard.assign(b.pieces.size(), 0);
         std::fill_n(shard.begin() + m.from, m.count, u8{1});
         // The side it stands on the ground by, if it stands upright (bit as below; none: lying flat).
@@ -2833,8 +2942,7 @@ std::vector<u32> ScenePhysics::hold_joined_panes(const Tracked& t, const Joined&
                 const Vec3 to = rotate(turn, side);
                 half = half + Vec3{std::fabs(to.x), std::fabs(to.y), std::fabs(to.z)};
             }
-            if (of(middle, thin) - of(half, thin) > of(hi, thin) + k_frame || of(middle, thin) + of(half, thin) < of(lo, thin) - k_frame) continue;
-            near.push_back({middle - half, middle + half});
+            if (pane.by({middle - half, middle + half})) near.push_back({middle - half, middle + half, stuff_of(j.kit.pieces[g].material) == world::Surface::glass});
         }
         // By shard, which of the four sides of the rim hold it (bits: along[0] low, high, along[1] low, high).
         sides.assign(m.count, 0);
@@ -2844,28 +2952,7 @@ std::vector<u32> ScenePhysics::hold_joined_panes(const Tracked& t, const Joined&
             const Broken::Piece& own = m.alone->pieces[k];
             if (j.kit.pieces[m.from + k].anchor) sides[k] |= k_anchored;
             if (p.footing) sides[k] |= down;
-            for (const Beside& box : near) {
-                const std::array<float, 2> over{std::min(of(box.hi, along[0]), of(own.hi, along[0])) - std::max(of(box.lo, along[0]), of(own.lo, along[0])),
-                                                std::min(of(box.hi, along[1]), of(own.hi, along[1])) - std::max(of(box.lo, along[1]), of(own.lo, along[1]))};
-                u8 through = 0;
-                for (usize s = 0; s < 4; ++s) {
-                    const usize a = s / 2, axis = along[a];
-                    const bool high = s % 2 == 1;
-                    if (high ? of(own.hi, axis) < of(hi, axis) - k_rim : of(own.lo, axis) > of(lo, axis) + k_rim) continue; // (not of that rim)
-                    if (!(over[1 - a] > 0.001f)) continue;                                                              // (not beside it)
-                    const float middle = 0.5f * (of(own.lo, axis) + of(own.hi, axis));
-                    // (Reaching the edge from outside, and wholly past the shard's middle: under a corner shard a sill is no jamb.)
-                    if (high ? of(box.lo, axis) >= middle && of(box.lo, axis) <= of(hi, axis) + k_frame && of(box.hi, axis) >= of(hi, axis) - k_rim
-                             : of(box.hi, axis) <= middle && of(box.hi, axis) >= of(lo, axis) - k_frame && of(box.lo, axis) <= of(lo, axis) + k_rim) {
-                        through |= static_cast<u8>(1u << s);
-                    }
-                }
-                if (through != 0) {
-                    sides[k] |= through;
-                } else if (over[0] > 0.001f && over[1] > 0.001f) {
-                    sides[k] |= k_backed;
-                }
-            }
+            sides[k] |= pane.held_by({own.lo, own.hi}, near);
         }
         // Each part of it left in one piece.
         seen.assign(m.count, 0);
@@ -2889,17 +2976,253 @@ std::vector<u32> ScenePhysics::hold_joined_panes(const Tracked& t, const Joined&
                 }
             }
             if ((held & k_anchored) != 0 || std::popcount(held) != 1 || lying * 2 >= part.size()) continue;
-            const usize s = static_cast<usize>(std::countr_zero(held));
-            const usize axis = along[s / 2];
-            const float left = std::min(k_pane_left, 0.25f * of(size, axis));
             for (const u32 k : part) {
                 const Broken::Piece& own = m.alone->pieces[k];
-                const float middle = 0.5f * (of(own.lo, axis) + of(own.hi, axis));
-                if ((s % 2 == 1 ? of(hi, axis) - middle : middle - of(lo, axis)) > left) let_go.push_back(m.from + k);
+                if (pane.past_strip({own.lo, own.hi}, held)) let_go.push_back(m.from + k);
             }
         }
     }
     return let_go;
+}
+
+// A window that is one piece of a kit of other stuff (a wall with its pane in one kit), struck at some point of
+// it: its shards (the pieces cut from it) are no part of what stands, so what the blow left is held here
+// by the same rule, read from the standing pieces about it and the fixed things past its edge. Gives the
+// shards that stay where they are. None: not such a pane, or not struck at a point (a blast, a fire, a wall
+// gone from round it take all of it). Asked again once it is split (`left`: where its shards are): of those
+// still in the frame, the ones it holds yet.
+std::vector<u32> ScenePhysics::hold_shards(const Tracked& t, const world::Kit& kit, u32 pane_piece, const Vec3& push, bool cracked, std::span<const PiecePose> left) const {
+    const Broken& b = *t.broken;
+    const std::vector<u32>& shards = b.pieces[pane_piece].children;
+    std::vector<u32> stay;
+    const bool again = b.pieces[pane_piece].split;
+    if ((!again && m_struck_at.empty()) || shards.size() < 3 || stuff_of(kit.pieces[pane_piece].material) != world::Surface::glass) return stay;
+    // The shards as boxes in the pane's own frame.
+    const world::Transform place = piece_place(t.look.transform, kit.pieces[pane_piece].transform);
+    const Quat back = conjugate(place.rotation);
+    const auto here = [&](const DVec3& at) {
+        const DVec3 off = at - place.position;
+        return rotate(back, Vec3{static_cast<float>(off.x), static_cast<float>(off.y), static_cast<float>(off.z)});
+    };
+    const auto boxed = [&](u32 i) {
+        world::Transform at = piece_place(t.look.transform, kit.pieces[i].transform);
+        const Vec3 to = here(at.position);
+        at.position = {static_cast<double>(to.x), static_cast<double>(to.y), static_cast<double>(to.z)};
+        at.rotation = back * at.rotation;
+        const Box box = lying_box(kit.pieces[i], at);
+        const Vec3 middle{static_cast<float>(box.middle.x), static_cast<float>(box.middle.y), static_cast<float>(box.middle.z)};
+        return Beside{middle - box.half, middle + box.half};
+    };
+    std::vector<Beside> own;
+    own.reserve(shards.size());
+    Vec3 lo{}, hi{};
+    for (const u32 i : shards) {
+        if (stuff_of(kit.pieces[i].material) != world::Surface::glass || !b.pieces[i].children.empty() || (!again && b.pieces[i].loose)) return stay;
+        const Beside box = boxed(i);
+        lo = own.empty() ? box.lo : Vec3{std::min(lo.x, box.lo.x), std::min(lo.y, box.lo.y), std::min(lo.z, box.lo.z)};
+        hi = own.empty() ? box.hi : Vec3{std::max(hi.x, box.hi.x), std::max(hi.y, box.hi.y), std::max(hi.z, box.hi.z)};
+        own.push_back(box);
+    }
+    const PaneShape pane(lo, hi);
+    if (!pane.thin()) return stay;
+    // What the blows on it take: as far as the cracks run (loosen's reach), from where they met it.
+    const float reach = shatter_reach(world::Surface::glass) * std::sqrt(std::max(length(push), k_bullet_push) / k_bullet_push);
+    std::vector<u8> out(shards.size(), 0);
+    bool struck = again;
+    for (usize k = 0; again && k < shards.size(); ++k) {
+        const auto pose = std::lower_bound(left.begin(), left.end(), shards[k], [](const PiecePose& q, u32 i) { return q.piece < i; });
+        out[k] = pose != left.end() && pose->piece == shards[k] && b.pieces[shards[k]].lying() && in_frame(t, kit, *pose) ? 0 : 1;
+    }
+    std::vector<std::pair<Vec3, Vec3>> blows; // (where, and the nearest of the pane to it)
+    for (const DVec3& at : again ? std::span<const DVec3>() : std::span<const DVec3>(m_struck_at)) {
+        const Vec3 p = here(at);
+        blows.push_back({p, {std::clamp(p.x, lo.x, hi.x), std::clamp(p.y, lo.y, hi.y), std::clamp(p.z, lo.z, hi.z)}});
+    }
+    if (cracked && !blows.empty()) { // (cracks ran into it from the pane beside: a bite out of the edge nearest the blow)
+        const auto nearest = std::min_element(blows.begin(), blows.end(), [](const auto& x, const auto& y) { return length(x.first - x.second) < length(y.first - y.second); });
+        // (No blow of a pane beside it is farther: another thing's.)
+        if (length(nearest->first - nearest->second) > length(hi - lo)) return stay;
+        blows = {{nearest->second, nearest->second}};
+    }
+    for (const auto& [p, on] : blows) {
+        if (length(p - on) > std::max(reach, 0.1f)) continue; // (another thing's blow)
+        struck = true;
+        for (usize k = 0; k < own.size(); ++k) {
+            const Vec3 nearest{std::clamp(on.x, own[k].lo.x, own[k].hi.x), std::clamp(on.y, own[k].lo.y, own[k].hi.y), std::clamp(on.z, own[k].lo.z, own[k].hi.z)};
+            if (length((own[k].lo + own[k].hi) * 0.5f - p) <= reach || length(nearest - on) < 0.01f) out[k] = 1;
+        }
+    }
+    if (!struck) return stay;
+    // What stands about it, of its building and not.
+    std::vector<Beside> near;
+    const Vec3 far = Vec3{1.0f, 1.0f, 1.0f} * (PaneShape::k_frame + 0.01f);
+    const Vec3 all_lo = b.pieces[pane_piece].lo - far, all_hi = b.pieces[pane_piece].hi + far;
+    for (u32 g = 0; g < b.pieces.size(); ++g) {
+        const Broken::Piece& p = b.pieces[g];
+        if (!p.collides || p.loose || p.lo.x > all_hi.x || p.hi.x < all_lo.x || p.lo.y > all_hi.y || p.hi.y < all_lo.y || p.lo.z > all_hi.z || p.hi.z < all_lo.z) continue;
+        if (Beside box = boxed(g); pane.by(box)) {
+            box.glass = stuff_of(kit.pieces[g].material) == world::Surface::glass;
+            near.push_back(box);
+        }
+    }
+    PhysicsWorld::RayFilter not_own;
+    not_own.fixed_only = true;
+    not_own.accept = [mine = t.body, lies = b.lies](BodyId body, u64) { return body != mine && body != lies; };
+    std::vector<u8> sides(shards.size(), 0);
+    for (usize k = 0; k < own.size(); ++k) {
+        if (out[k] != 0) continue;
+        sides[k] = pane.held_by(own[k], near);
+        const Vec3 middle = (own[k].lo + own[k].hi) * 0.5f, from = rotate(place.rotation, middle);
+        for (usize s = 0; s < 4; ++s) {
+            if ((sides[k] & (1u << s)) != 0 || !pane.rim(own[k], s)) continue;
+            const usize axis = pane.along[s / 2];
+            Vec3 way{};
+            (axis == 0 ? way.x : axis == 1 ? way.y : way.z) = s % 2 == 1 ? 1.0f : -1.0f;
+            const float to = s % 2 == 1 ? PaneShape::of(hi, axis) - PaneShape::of(middle, axis) : PaneShape::of(middle, axis) - PaneShape::of(lo, axis);
+            if (m_physics.raycast(place.position + DVec3{from.x, from.y, from.z}, rotate(place.rotation, way), static_cast<double>(to + PaneShape::k_frame), not_own)) {
+                sides[k] |= static_cast<u8>(1u << s);
+            }
+        }
+    }
+    // Each part of it left in one piece (its shards touch by their boxes: they have no bonds).
+    std::vector<u32> part;
+    for (u32 start = 0; start < own.size(); ++start) {
+        if (out[start] != 0) continue;
+        part.assign(1, start);
+        out[start] = 1;
+        u8 held = 0;
+        usize lying = 0;
+        for (usize n = 0; n < part.size(); ++n) {
+            const Beside& x = own[part[n]];
+            held = static_cast<u8>(held | (sides[part[n]] & 15u));
+            lying += (sides[part[n]] & PaneShape::k_backed) != 0 ? 1u : 0u;
+            for (u32 k = 0; k < own.size(); ++k) {
+                const Beside& y = own[k];
+                const Vec3 past = x.lo - y.hi, short_of = y.lo - x.hi;
+                if (out[k] != 0 || std::max({past.x, past.y, past.z, short_of.x, short_of.y, short_of.z}) > k_touching) continue;
+                out[k] = 1;
+                part.push_back(k);
+            }
+        }
+        const bool backed = lying * 2 >= part.size();
+        if (held == 0 && !backed) continue;
+        for (const u32 k : part) {
+            if (backed || std::popcount(held) > 1 || !pane.past_strip(own[k], held)) stay.push_back(shards[k]);
+        }
+    }
+    return stay;
+}
+
+bool ScenePhysics::in_frame(const Tracked& t, const world::Kit& kit, const PiecePose& pose) {
+    const world::KitPiece& p = kit.pieces[pose.piece];
+    if (p.parent == world::k_no_parent || p.parent >= kit.pieces.size() || stuff_of(p.material) != world::Surface::glass || stuff_of(kit.pieces[p.parent].material) != world::Surface::glass) return false;
+    return length(pose.at.position - piece_place(t.look.transform, p.transform).position) < 0.005;
+}
+
+void ScenePhysics::hold_again() {
+    if ((m_hold_again.empty() && m_hold_panes.empty()) || grounds_waiting()) return; // (what holds it may not be there yet)
+    const auto broken = [this](world::EntityId id) -> Tracked* {
+        const auto it = m_entities.find(id);
+        return it == m_entities.end() || it->second.broken == nullptr || it->second.remake || it->second.broken->lies == k_no_body ? nullptr : &it->second;
+    };
+    // Which windows what went was near.
+    for (const auto& [id, near] : std::exchange(m_hold_again, {})) {
+        Tracked* t = broken(id);
+        const world::Kit* kit = t != nullptr ? find_kit(t->look.kit) : nullptr;
+        if (kit == nullptr || near.empty()) continue;
+        DVec3 lo = near.front().middle, hi = lo;
+        for (const Box& n : near) {
+            const DVec3 half{n.half.x, n.half.y, n.half.z};
+            const DVec3 a = n.middle - half, z = n.middle + half;
+            lo = {std::min(lo.x, a.x), std::min(lo.y, a.y), std::min(lo.z, a.z)};
+            hi = {std::max(hi.x, z.x), std::max(hi.y, z.y), std::max(hi.z, z.z)};
+        }
+        const DVec3 across = (hi - lo) * 0.5;
+        const Box all{(lo + hi) * 0.5, Vec3{static_cast<float>(across.x), static_cast<float>(across.y), static_cast<float>(across.z)}};
+        for (const PiecePose& pose : m_piece_poses[id]) {
+            if (!t->broken->pieces[pose.piece].lying() || !in_frame(*t, *kit, pose)) continue;
+            const u32 pane = kit->pieces[pose.piece].parent;
+            if (m_hold_panes.contains({id, pane})) continue;
+            const Box box = lying_box(kit->pieces[pose.piece], pose.at);
+            if (meet(all, box) && std::any_of(near.begin(), near.end(), [&box](const Box& n) { return meet(n, box); })) m_hold_panes.insert({id, pane});
+        }
+    }
+    // A few of them an update (a tower coming down leaves hundreds), and what is let go of a building at once.
+    std::map<world::EntityId, std::vector<u32>> going;
+    for (usize n = 0; n < k_hold_panes && !m_hold_panes.empty(); ++n) {
+        const auto [id, pane] = m_hold_panes.extract(m_hold_panes.begin()).value();
+        const Tracked* t = broken(id);
+        const world::Kit* kit = t != nullptr ? find_kit(t->look.kit) : nullptr;
+        if (kit == nullptr || pane >= t->broken->pieces.size()) continue;
+        const std::vector<PiecePose>& poses = m_piece_poses[id];
+        const std::vector<u32> stay = hold_shards(*t, *kit, pane, {}, false, poses);
+        for (const u32 c : t->broken->pieces[pane].children) {
+            const PiecePose* pose = framed(id, *t, *kit, c);
+            if (pose != nullptr && std::find(stay.begin(), stay.end(), c) == stay.end()) going[id].push_back(static_cast<u32>(pose - poses.data()));
+        }
+    }
+    std::vector<Box> from;
+    for (auto& [id, pieces] : going) {
+        Tracked* t = broken(id);
+        if (t == nullptr) continue;
+        const world::Kit& kit = *find_kit(t->look.kit);
+        const std::vector<PiecePose>& poses = m_piece_poses[id];
+        for (const u32 k : pieces) from.push_back(lying_box(kit.pieces[poses[k].piece], poses[k].at));
+        drop_from(id, *t, kit, pieces);
+    }
+    let_go(std::move(from)); // (what lay on it)
+}
+
+const PiecePose* ScenePhysics::framed(world::EntityId id, const Tracked& t, const world::Kit& kit, u32 piece) const {
+    if (t.broken == nullptr || piece >= t.broken->pieces.size() || !t.broken->pieces[piece].lying()) return nullptr;
+    const auto poses = m_piece_poses.find(id);
+    if (poses == m_piece_poses.end()) return nullptr;
+    const auto pose = std::lower_bound(poses->second.begin(), poses->second.end(), piece, [](const PiecePose& q, u32 i) { return q.piece < i; });
+    return pose != poses->second.end() && pose->piece == piece && in_frame(t, kit, *pose) ? &*pose : nullptr;
+}
+
+usize ScenePhysics::knock_out(world::EntityId id, const KnockedOut& blow) {
+    const auto it = m_entities.find(id);
+    const world::Kit* kit = it != m_entities.end() && !it->second.remake ? find_kit(it->second.look.kit) : nullptr;
+    const PiecePose* met = kit != nullptr ? framed(id, it->second, *kit, blow.piece) : nullptr;
+    if (met == nullptr) return 0; // (another blow of these took it)
+    Tracked& t = it->second;
+    const std::shared_ptr<Broken> keep = t.broken;
+    const Broken& b = *keep;
+    const std::vector<PiecePose>& poses = m_piece_poses[id];
+    const DVec3 at = blow.at.value_or(lying_box(kit->pieces[blow.piece], met->at).middle);
+    const float reach = shatter_reach(world::Surface::glass) * std::sqrt(std::max(length(blow.push), k_bullet_push) / k_bullet_push);
+    std::vector<std::pair<double, u32>> out; // (how far, the pose)
+    for (const u32 c : b.pieces[kit->pieces[blow.piece].parent].children) {
+        const PiecePose* pose = framed(id, t, *kit, c);
+        if (pose == nullptr) continue;
+        const double far = c == blow.piece ? 0.0 : length(lying_box(kit->pieces[c], pose->at).middle - at);
+        if (far <= static_cast<double>(reach)) out.push_back({far, static_cast<u32>(pose - poses.data())});
+    }
+    std::sort(out.begin(), out.end());
+    const usize most = m_settings.max_loose - m_settings.max_loose / 4;
+    if (const usize want = m_piece_bodies.size() + out.size(); want > most) retire_still(want - most);
+    const usize room = most > m_piece_bodies.size() ? most - m_piece_bodies.size() : 0;
+    const usize awake = 2 * static_cast<usize>(m_physics.stats().active);
+    std::vector<u32> bodied, dropped, down;
+    std::vector<Box> from;
+    for (const auto& [far, k] : out) {
+        const u32 piece = poses[k].piece;
+        down.push_back(piece);
+        from.push_back(lying_box(kit->pieces[piece], poses[k].at));
+        (bodied.size() < room && worth_body(std::cbrt(b.pieces[piece].volume), awake + 2 * bodied.size()) ? bodied : dropped).push_back(k);
+    }
+    std::vector<Box>& near = m_hold_again[id];
+    near.insert(near.end(), from.begin(), from.end());
+    free_lying(id, t, *kit, bodied, dropped);
+    for (const auto& [far, k] : out) {
+        const BodyId body = b.pieces[poses[k].piece].body;
+        if (body != k_no_body) m_physics.set_velocity(body, blow.push * (1.0f - 0.8f * static_cast<float>(far) / reach), {});
+    }
+    std::sort(down.begin(), down.end());
+    tell_torn(id, b, down, true, t.look.transform);
+    let_go(std::move(from)); // (what lay on it)
+    return down.size();
 }
 
 usize ScenePhysics::loosen(world::EntityId id, Tracked& t, const std::vector<std::pair<u32, Vec3>>& pushes, bool given, bool crumbles) {
@@ -2936,6 +3259,7 @@ usize ScenePhysics::loosen(world::EntityId id, Tracked& t, const std::vector<std
     // What shatters does not keep to the one piece struck: the cracks run on through what is of
     // the same stuff and joined to it, farther for a harder blow.
     const usize struck = newly.size();
+    const std::vector<u8> struck_one = named; // (the rest of those named: cracks reached them)
     std::vector<u32> seen; // by which of those struck last (1 on)
     for (usize s = 0; s < struck; ++s) {
         const u32 from = newly[s];
@@ -3037,6 +3361,8 @@ usize ScenePhysics::loosen(world::EntityId id, Tracked& t, const std::vector<std
         std::vector<Box> by;
         for (const u32 i : newly) by.push_back(lying_box(kit->pieces[i], piece_place(t.look.transform, kit->pieces[i].transform)));
         wake_kept(id, t, by);
+        std::vector<Box>& near = m_hold_again[id]; // (and the glass left in a frame that lost a part)
+        near.insert(near.end(), by.begin(), by.end());
     }
     // A piece cut into smaller ones (a pre-cut file's levels) comes loose as them: it is split
     // (drawn no more, no body) and its children fall in its place, thrown as it would have been.
@@ -3122,6 +3448,7 @@ usize ScenePhysics::loosen(world::EntityId id, Tracked& t, const std::vector<std
         for (const u32 i : g) in_chunk[i] = 1;
     }
     std::vector<u32> split;
+    std::vector<u32> stay; // shards of windows that stay in their frames
     const Vec3 level = rotate(conjugate(t.look.transform.rotation), Vec3{0.0f, -1.0f, 0.0f});
     const usize first_level = newly.size();
     for (usize k = 0; k < first_level; ++k) {
@@ -3132,6 +3459,12 @@ usize ScenePhysics::loosen(world::EntityId id, Tracked& t, const std::vector<std
         if (named[i] == 0 && b.bend_of(*kit, i) > 0.0f && m_physics.hinges() < m_settings.max_bends &&
             std::any_of(b.pieces[i].touching.begin(), b.pieces[i].touching.end(), [&](const auto& to) { return held[to.first] != 0 && hangs_out(*kit, b, to.second, i, level); })) {
             continue;
+        }
+        // (A window struck at a point: what its frame holds stays, lying where it is.)
+        const usize had = stay.size();
+        if (named[i] != 0 && !crumbles) {
+            for (const u32 c : hold_shards(t, *kit, i, push[i], struck_one[i] == 0, {})) stay.push_back(c);
+            for (usize n = had; n < stay.size(); ++n) b.pieces[stay[n]].loose = b.pieces[stay[n]].rubble = b.pieces[stay[n]].rests = true;
         }
         b.pieces[i].split = true;
         split.push_back(i);
@@ -3365,7 +3698,9 @@ usize ScenePhysics::loosen(world::EntityId id, Tracked& t, const std::vector<std
             pose->still = 0;
         }
     }
-    if (lifted && b.lies != k_no_body) lay_kept(id, t, *kit, true);
+    for (const u32 i : stay) poses.push_back({i, piece_place(t.look.transform, kit->pieces[i].transform), PiecePose::k_still, 0, false});
+    m_rubble += static_cast<u32>(stay.size());
+    if (!stay.empty() || (lifted && b.lies != k_no_body)) lay_kept(id, t, *kit, true);
     if (const auto flights = m_flights.find(id); flights != m_flights.end()) {
         std::sort(flights->second.begin(), flights->second.end(), [](const Flight& x, const Flight& y) { return x.piece < y.piece; });
         m_settling.insert(id);
@@ -4021,6 +4356,13 @@ void ScenePhysics::append(world::EntityId in, std::vector<Joining>& parts) {
             if (auto heaped = m_heaped.extract(p.id); !heaped.empty()) {
                 std::vector<std::pair<Heap, float>>& to = m_heaped[in];
                 to.insert(to.end(), heaped.mapped().begin(), heaped.mapped().end());
+            }
+            if (auto near = m_hold_again.extract(p.id); !near.empty()) {
+                std::vector<Box>& to = m_hold_again[in];
+                to.insert(to.end(), near.mapped().begin(), near.mapped().end());
+            }
+            for (auto pane = m_hold_panes.lower_bound({p.id, 0}); pane != m_hold_panes.end() && pane->first == p.id; pane = m_hold_panes.erase(pane)) {
+                m_hold_panes.insert({in, pane->second + from});
             }
             own.broken.reset();
             m_broken.erase(p.id);
@@ -4829,7 +5171,7 @@ BodyDesc ScenePhysics::make_kept(world::EntityId id, Tracked& t, const world::Ki
     t.kept.assign(kept.begin(), kept.end());
     for (const PiecePose& pose : poses) { // (what the chips lie on, a heap's height under them)
         const Broken::Piece& piece = b.pieces[pose.piece];
-        if (!piece.split && std::cbrt(piece.volume) < k_lies_solid) m_unperched.push_back({id, pose.piece, pose.at.position, pose.at.position.y - k_perch_heap, false, {}, 0, 0.0f});
+        if (!piece.split && std::cbrt(piece.volume) < k_lies_solid && !in_frame(t, kit, pose)) m_unperched.push_back({id, pose.piece, pose.at.position, pose.at.position.y - k_perch_heap, false, {}, 0, 0.0f});
     }
     lay_kept(id, t, kit);
     d = standing_body(id, t, kit);
@@ -4866,7 +5208,7 @@ void ScenePhysics::lay_kept(world::EntityId id, Tracked& t, const world::Kit& ki
         const DVec3 lo = box.middle - half, hi = box.middle + half;
         b.lies_lo = {std::min(b.lies_lo.x, lo.x), std::min(b.lies_lo.y, lo.y), std::min(b.lies_lo.z, lo.z)};
         b.lies_hi = {std::max(b.lies_hi.x, hi.x), std::max(b.lies_hi.y, hi.y), std::max(b.lies_hi.z, hi.z)};
-        if (std::cbrt(piece.volume) < k_lies_solid) continue;
+        if (std::cbrt(piece.volume) < k_lies_solid && !in_frame(t, kit, pose)) continue; // (glass in a frame is struck, however thin)
         const DVec3 off = pose.at.position - d.position;
         const Vec3 way = rotate(back, Vec3{static_cast<float>(off.x), static_cast<float>(off.y), static_cast<float>(off.z)});
         if (!(length(way) < k_lies_far)) continue; // (a record gone wrong; or where a float is too coarse)
@@ -4948,7 +5290,7 @@ bool ScenePhysics::meet(const Box& x, const Box& y) {
            std::fabs(d.z) <= static_cast<double>(x.half.z + y.half.z) + k_by;
 }
 
-usize ScenePhysics::wake_kept(world::EntityId id, Tracked& t, std::span<const Box> touched) {
+usize ScenePhysics::wake_kept(world::EntityId id, Tracked& t, std::span<const Box> touched, bool glass) {
     if (t.broken == nullptr || t.broken->lies == k_no_body || t.remake || touched.empty()) return 0;
     const world::Kit* kit = find_kit(t.look.kit);
     if (kit == nullptr) return 0;
@@ -4959,35 +5301,36 @@ usize ScenePhysics::wake_kept(world::EntityId id, Tracked& t, std::span<const Bo
     struct Lying {
         u32 pose = 0;
         Box box;
+        bool framed = false; // (glass held from beside: hold_again says when that is gone, a blow on it breaks it out)
         bool taken = false;
     };
     std::vector<Lying> lying;
     for (u32 k = 0; k < poses.size(); ++k) {
-        if (b.pieces[poses[k].piece].lying()) lying.push_back({k, lying_box(kit->pieces[poses[k].piece], poses[k].at)});
+        if (b.pieces[poses[k].piece].lying()) lying.push_back({k, lying_box(kit->pieces[poses[k].piece], poses[k].at), in_frame(t, *kit, poses[k])});
     }
     // Room is left for what breaks next: a quarter of the cap, and half of what may be awake.
     const usize most = m_settings.max_loose - m_settings.max_loose / 4;
     const usize awake = 2 * static_cast<usize>(m_physics.stats().active);
     const auto worth = [&](u32 piece, usize so_far) { return worth_body(std::cbrt(b.pieces[piece].volume), awake + 2 * so_far); };
-    const auto chip = [&](u32 piece) { return std::cbrt(b.pieces[piece].volume) < k_lies_solid; };
     std::vector<u32> take, chips; // (of `lying`)
     const auto reach = [&](u32 k) {
         Lying& l = lying[k];
         const u32 piece = poses[l.pose].piece;
         if (l.taken) return;
-        if (chip(piece)) chips.push_back(k);
-        else if (take.size() < most && worth(piece, take.size())) take.push_back(k);
+        const bool chip = std::cbrt(b.pieces[piece].volume) < k_lies_solid;
+        if ((!chip || l.framed) && take.size() < most && worth(piece, take.size())) take.push_back(k);
+        else if (chip) chips.push_back(k);
         else return; // (it lies on)
         l.taken = true;
     };
     for (u32 k = 0; k < lying.size(); ++k) {
-        if (std::any_of(touched.begin(), touched.end(), [&](const Box& at) { return meet(at, lying[k].box); })) reach(k);
+        if ((glass || !lying[k].framed) && std::any_of(touched.begin(), touched.end(), [&](const Box& at) { return meet(at, lying[k].box); })) reach(k);
     }
     // And what lies on those, on and up.
     for (usize n = 0; n < take.size(); ++n) {
         const Box under = lying[take[n]].box;
         for (u32 k = 0; k < lying.size(); ++k) {
-            if (!lying[k].taken && lying[k].box.middle.y > under.middle.y && meet(under, lying[k].box)) reach(k);
+            if (!lying[k].taken && !lying[k].framed && lying[k].box.middle.y > under.middle.y && meet(under, lying[k].box)) reach(k);
         }
     }
     if (take.empty() && chips.empty()) return 0;
@@ -4995,6 +5338,11 @@ usize ScenePhysics::wake_kept(world::EntityId id, Tracked& t, std::span<const Bo
     if (const usize room = most > m_piece_bodies.size() ? most - m_piece_bodies.size() : 0; take.size() > room) take.resize(room);
     std::vector<Box> from;
     for (const u32 k : take) from.push_back(lying[k].box);
+    for (const std::vector<u32>* of : {&take, &chips}) {
+        for (const u32 k : *of) {
+            if (lying[k].framed) m_hold_again[id].push_back(lying[k].box);
+        }
+    }
     for (std::vector<u32>* of : {&take, &chips}) {
         for (u32& k : *of) k = lying[k].pose;
     }
@@ -5032,7 +5380,7 @@ usize ScenePhysics::free_lying(world::EntityId id, Tracked& t, const world::Kit&
     }
     if (woken.empty() && dropped.empty()) return 0;
     // The rest lies on without them.
-    const bool solid = std::any_of(dropped.begin(), dropped.end(), [&](u32 k) { return std::cbrt(b.pieces[poses[k].piece].volume) >= k_lies_solid; });
+    const bool solid = std::any_of(dropped.begin(), dropped.end(), [&](u32 k) { return std::cbrt(b.pieces[poses[k].piece].volume) >= k_lies_solid || in_frame(t, kit, poses[k]); });
     for (const u32 k : dropped) drop_lying(id, t, kit, poses[k]);
     lay_kept(id, t, kit, solid);
     const std::vector<BodyId> ids = m_physics.add_many(descs, shapes);
@@ -5118,7 +5466,8 @@ void ScenePhysics::let_go(std::vector<Box> from) {
             if (s.gone.empty()) {
                 s.gone.resize(b.pieces.size(), 0);
                 for (u32 k = 0; k < poses.size(); ++k) {
-                    if (b.pieces[poses[k].piece].lying()) s.lying.push_back({k, lying_box(s.kit->pieces[poses[k].piece], poses[k].at), false});
+                    // (Not glass in its frame, held from beside: hold_again's.)
+                    if (b.pieces[poses[k].piece].lying() && !in_frame(*s.t, *s.kit, poses[k])) s.lying.push_back({k, lying_box(s.kit->pieces[poses[k].piece], poses[k].at), false});
                 }
             }
             for (u32 k = 0; k < s.lying.size(); ++k) {
@@ -5150,13 +5499,14 @@ void ScenePhysics::drop_from(world::EntityId id, Tracked& t, const world::Kit& k
     const usize awake = 2 * static_cast<usize>(m_physics.stats().active);
     std::vector<u32> bodied, dropped;
     for (const u32 k : going) {
-        const bool falls = size(k) >= k_lies_solid && bodied.size() < room && worth_body(size(k), awake + 2 * bodied.size());
+        const bool falls = (size(k) >= k_lies_solid || in_frame(t, kit, poses[k])) && bodied.size() < room && worth_body(size(k), awake + 2 * bodied.size());
         (falls ? bodied : dropped).push_back(k);
     }
     (void)free_lying(id, t, kit, bodied, dropped);
 }
 
 void ScenePhysics::look_at_lying() {
+    hold_again();
     Look& l = m_look;
     const u64 now = m_physics.stats().steps;
     if (now < l.began) l = {}; // (the steps count from 0 again)
@@ -5215,7 +5565,7 @@ void ScenePhysics::look_at_lying() {
                 const Box box = lying_box(kit->pieces[pose.piece], pose.at);
                 l.squares[{square(box.middle.x), square(box.middle.z)}].push_back(static_cast<u32>(l.lying.size()));
                 l.widest = std::max({l.widest, box.half.x, box.half.z});
-                l.lying.push_back({id, pose.piece, pose.at.position, box, false});
+                l.lying.push_back({id, pose.piece, pose.at.position, box, false, in_frame(it->second, *kit, pose)});
             }
         }
         l.at = 0;
@@ -5227,7 +5577,7 @@ void ScenePhysics::look_at_lying() {
     PhysicsWorld::RayFilter other;
     // (A body of what lies made anew since holds it, for now: more may lie in it than was looked at.)
     other.accept = [&l](BodyId body, u64) { return !l.bodies.contains(body); };
-    const auto touches = [&](const Box& box, bool closely) {
+    const auto touches = [&](const Box& box, bool closely, bool framed) {
         constexpr double k_by = 0.08; // m
         const DVec3 h{box.half.x, box.half.y, box.half.z};
         const auto down = [&](double x, double z) {
@@ -5246,6 +5596,7 @@ void ScenePhysics::look_at_lying() {
         for (const Vec3& to : {Vec3{0.0f, 0.0f, 0.0f}, Vec3{0.7f, 0.0f, 0.7f}, Vec3{-0.7f, 0.0f, 0.7f}, Vec3{0.7f, 0.0f, -0.7f}, Vec3{-0.7f, 0.0f, -0.7f}}) {
             if (down(static_cast<double>(to.x), static_cast<double>(to.z))) return true;
         }
+        if (framed && m_physics.raycast(box.middle, {0.0f, 1.0f, 0.0f}, h.y + k_by, other)) return true; // (glass left at a lintel)
         for (const float way : {-1.0f, 1.0f}) {
             if (m_physics.raycast(box.middle, {way, 0.0f, 0.0f}, h.x + k_by, other) || m_physics.raycast(box.middle, {0.0f, 0.0f, way}, h.z + k_by, other)) return true;
         }
@@ -5287,11 +5638,11 @@ void ScenePhysics::look_at_lying() {
             l.asked = 0;
         }
         bool held = false;
-        for (; !held && l.asked < l.group.size() && asked < k_look_asks; ++l.asked, ++asked) held = touches(l.lying[l.group[l.asked]].box, false);
+        for (; !held && l.asked < l.group.size() && asked < k_look_asks; ++l.asked, ++asked) held = touches(l.lying[l.group[l.asked]].box, false, l.lying[l.group[l.asked]].framed);
         if (!held && l.asked < l.group.size()) return; // (on with it the next update)
         if (!held) held = std::any_of(l.group.begin(), l.group.end(), [&](u32 k) {
             const Box& box = l.lying[k].box;
-            return std::max(box.half.x, box.half.z) > 0.3f && touches(box, true);
+            return std::max(box.half.x, box.half.z) > 0.3f && touches(box, true, false);
         });
         if (!held) {
             for (const u32 k : l.group) l.going[l.lying[k].id].push_back({l.lying[k].piece, l.lying[k].at});
@@ -5315,7 +5666,7 @@ usize ScenePhysics::wake_kept_near(const DVec3& point, float radius) {
     std::sort(near.begin(), near.end()); // (the nearest first; the same order every run)
     const Box at{point, {radius, radius, radius}};
     usize woke = 0;
-    for (const auto& [off, id] : near) woke += wake_kept(id, m_entities.find(id)->second, std::span<const Box>(&at, 1));
+    for (const auto& [off, id] : near) woke += wake_kept(id, m_entities.find(id)->second, std::span<const Box>(&at, 1), true);
     return woke;
 }
 
@@ -5582,6 +5933,7 @@ void ScenePhysics::break_from_hits() {
     // The blows on breakable kits' standing bodies, by placement.
     std::vector<std::pair<world::EntityId, std::vector<std::pair<u32, Vec3>>>> blows;
     std::vector<Strike> strikes; // a giant's limbs' (ContactHit::striker): worn through
+    std::vector<DVec3> struck_at; // where the blows met them
     // (Which piece of which breakable kit a part of a standing body is; no kit: none.)
     struct Struck {
         world::EntityId id = 0;
@@ -5637,7 +5989,7 @@ void ScenePhysics::break_from_hits() {
             // A giant's limb: its blows add up on the piece (a kick at once, a shoulder pushing
             // into a wall over a second or so), as bullets' do.
             strikes.push_back({on.id, piece, impulse, away, std::min(k_max_push, 2.0f * impulse / strength),
-                               hit != nullptr && hit->bump ? k_least_wear_share : 0.0f});
+                               hit != nullptr && hit->bump ? k_least_wear_share : 0.0f, hit != nullptr ? std::optional(hit->point) : std::nullopt});
             // And one pushing on loads what stands behind it: a wall leant on hard enough goes over.
             if (pressed) push(on.id, *on.t, piece, by, away * static_cast<float>(impulse / PhysicsWorld::k_step_seconds));
             return;
@@ -5649,6 +6001,7 @@ void ScenePhysics::break_from_hits() {
         const float speed = std::min(k_max_push, 2.0f * impulse / strength);
         const Vec3 push = away * speed;
         if (hit != nullptr) meets.push_back({by, on.id, piece, hit, away, impulse, strength});
+        if (hit != nullptr) struck_at.push_back(hit->point);
         for (auto& [id, list] : blows) {
             if (id == on.id) {
                 list.push_back({piece, push});
@@ -5687,7 +6040,15 @@ void ScenePhysics::break_from_hits() {
             const u32 part = second ? h.part_b : h.part_a;
             if (kit == nullptr || t->remake || t->broken == nullptr || t->broken->lies != body || part >= t->broken->lying_parts.size()) continue;
             const u32 piece = t->broken->lying_parts[part];
-            if (piece >= kit->pieces.size() || ((!h.striker || h.bump) && h.impulse < k_lies_moved * mass_of(*kit, *t->broken, piece))) continue;
+            if (piece >= kit->pieces.size()) continue;
+            if (framed(it->first, *t, *kit, piece) != nullptr) { // (glass in its frame is broken out of it, not nudged)
+                const float strength = world::piece_strength(*kit, piece);
+                strikes.push_back({it->first, piece, h.impulse, h.normal * (second ? 1.0f : -1.0f), std::min(k_max_push, 2.0f * h.impulse / strength),
+                                   !h.striker ? 1.0f : h.bump ? k_least_wear_share : 0.0f, h.point});
+                if (!h.striker && h.impulse >= strength) m_physics.set_velocity(by, second ? h.velocity_a : h.velocity_b, second ? h.turning_a : h.turning_b);
+                continue;
+            }
+            if ((!h.striker || h.bump) && h.impulse < k_lies_moved * mass_of(*kit, *t->broken, piece)) continue;
             const Box at{h.point, {k_lies_round, k_lies_round, k_lies_round}};
             if (wake_kept(it->first, it->second, std::span<const Box>(&at, 1)) == 0) continue;
             if (!h.striker) m_physics.set_velocity(by, second ? h.velocity_a : h.velocity_b, second ? h.turning_a : h.turning_b);
@@ -5778,10 +6139,12 @@ void ScenePhysics::break_from_hits() {
         if (taken > 0.0f) m_physics.set_velocity(by, ahead.velocity * (1.0f - taken / push), m_physics.state(by)->angular_velocity);
     }
     join(blows);
+    m_struck_at = std::move(struck_at);
     for (const auto& [id, list] : blows) {
         const auto it = m_entities.find(id);
         if (it != m_entities.end()) loosen(id, it->second, list);
     }
+    m_struck_at.clear();
     for (Meet& m : meets) std::tie(m.id, m.piece) = inside(m.id, m.piece);
     // One of each piece it met (a corner's lighter touch is not another), then the hardest first.
     std::stable_sort(meets.begin(), meets.end(), [](const Meet& x, const Meet& y) {
