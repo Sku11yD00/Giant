@@ -9212,7 +9212,7 @@ of heights has its highest in the table (`GroundTileStore`), so a wall that
 stands over all of its tile's ground stops at the table. Glass
 reads none of it, and the cover map is made in dry weather only for
 streaks or where there is ground, also in a scene with no weather and so
-no sky (`Renderer::draw_cover_alone`; `grime_on` 2 in resolve.slang).
+no sky (`Renderer::draw_cover_alone`; `grime_on`'s bit 1 in resolve.slang).
 
 Breakers (`RenderSettings::water_breakers`, on by default; `breaking` in
 water.slang). Where the bed shelves the surf's waves (one every

@@ -726,7 +726,7 @@ float ground_dirt(Hit s, float up, float reach, float ragged, float3 place, floa
 // `weathers`: its row's second half (its splashes, wear). `view`: the way the eye looks at it, `edge_on` and `pixel`: wear_spot's.
 float4 grime_over(Extras e, Hit s, uint4 weathers, float3 view, float edge_on, float pixel, Outdoors outdoors, float up, float rough, out float green) {
     green = 0.0;
-    if (e.grime_on == 0u) {
+    if ((e.grime_on & 1u) == 0u) {
         return float4(1.0, 1.0, 1.0, 0.0);
     }
     const uint at = e.grime_offset + min(s.material, e.grime_count) * 32u;
@@ -3030,7 +3030,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                             abs(s.n.y) < 0.95 && eye_far < k_grime_ground_reach;
         uint4 weathers = uint4(0u, 0u, 0u, 0u);
         [branch] if (stands) {
-            if (extras.grime_on != 0u) {
+            if ((extras.grime_on & 1u) != 0u) {
                 weathers = read_buffer(extras.grime).Load4(extras.grime_offset + min(s.material, extras.grime_count) * 32u + 16u);
             }
             const bool runs = extras.wear.w != 0u && (weathers.w & 255u) != 0u;
@@ -3041,7 +3041,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                 // (Streaks ask for it however high: the open air is told by it.)
                 up = over_ground(s, runs ? 1e6 : max(reach, seam_up));
                 [branch] if (runs || up < reach) {
-                    outdoors = stands_outdoors(sky, sky_on || extras.grime_on == 2u, s, dot(s.face_n, from_eye) > 0.0 ? -s.n : s.n, up, runs);
+                    outdoors = stands_outdoors(sky, sky_on || (extras.grime_on & 2u) != 0u, s, dot(s.face_n, from_eye) > 0.0 ? -s.n : s.n, up, runs);
                 }
             }
         }
@@ -3131,7 +3131,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                                    wear_picture(extras.wear.x, wear_spot(s.blotch_at + extras.grime_place, s.face_n, view, edge_on, eye_pixel), 2.0, clamp(1.0 - height, 0.01, 0.99), reaches);
                 }
             }
-            [branch] if (seam_white.x + seam_white.y > 0.0) {
+            [branch] if (snows && seam_white.x + seam_white.y > 0.0) {
                 // Under an open sky only: a metre out from its side (over its own foot the cover map has the thing
                 // itself, a crate's roof), or at the foot itself (a metre out from one crate may be under the next).
                 const float2 out_from = s.n.xz / max(length(s.n.xz), 1e-3);
@@ -3921,7 +3921,7 @@ GlassWear glass_wear(Extras e, Hit s, float footprint, GlassWeather weather) {
     w.dim = 0.0;
     w.blur = 0.0;
     // (Drops and snow are the weather's own: on glass with grime off as well.)
-    const uint bits = e.grime_on != 0u ? read_buffer(e.grime).Load(e.grime_offset + min(s.material, e.grime_count) * 32u + 24u) : 0u;
+    const uint bits = (e.grime_on & 1u) != 0u ? read_buffer(e.grime).Load(e.grime_offset + min(s.material, e.grime_count) * 32u + 24u) : 0u;
     const bool weathered = weather.spotted + weather.frost + weather.drops + weather.snow > 0.0;
     if (bits == 0u && !weathered) {
         return w;

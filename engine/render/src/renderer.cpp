@@ -8001,7 +8001,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
                         (settings.smooth_reflections ? 8u : 0u) | (settings.planar_water_cone ? 16u : 0u); // (16: water.slang's alone)
     extras.sky_params = sky || cover_alone ? sky_params.descriptor : data.frame.descriptor;
     extras.sky_params_offset = sky || cover_alone ? sky_params.offset : 0u;
-    if (cover_alone && extras.grime_on != 0u) extras.grime_on = 2u; // (sky_on 0, but its params hold the cover map)
+    if (cover_alone) extras.grime_on |= 2u; // (sky_on 0, but its params hold the cover map)
     extras.sky_on = sky ? 1u : 0u;
     m_soft_reach = 0.0f;
     if (shadows) {

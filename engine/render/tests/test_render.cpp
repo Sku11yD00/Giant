@@ -11559,11 +11559,13 @@ GIANT_TEST("render: d3d12 rain streaks, algae and the ground's dirt lie on a wal
         bool roof = false;
         float tall = 4.0f; // the wall
         Blotches blotches = Blotches::world;
+        float seam = 0.0f;
     };
     const auto draw = [&](const Given& g) {
         materials[1].grime_streaks = g.streaks;
         materials[1].grime_algae = g.algae;
         materials[1].grime_ground = g.ground;
+        materials[1].grime_seam = g.seam;
         instances[1].blotches = g.blotches;
         instances[1].position = foot + DVec3{0.0, g.tall * 0.5, 0.0};
         instances[1].scale.y = g.tall;
@@ -11646,6 +11648,12 @@ GIANT_TEST("render: d3d12 rain streaks, algae and the ground's dirt lie on a wal
                     inside.darker, inside.green);
         GIANT_CHECK(alone.weather_cover && !alone.sky);
         GIANT_CHECK(up_high.darker >= 5 && at_foot.green >= 5 && inside.darker == 0 && inside.green == 0);
+        // (The ground's soil alone, no other grime in the scene: none under a roof either.)
+        frame.plain_ground.emplace().base_color = {0.05f, 0.05f, 0.05f};
+        const Seen soil = look(draw({.seam = 0.5f}), plain, 0.0, 0.2), soil_under = look(draw({.roof = true, .seam = 0.5f}), plain_under, 0.0, 0.5);
+        std::printf("soil alone: outdoors darker %d, under a roof %d\n", soil.darker, soil_under.darker);
+        GIANT_CHECK(soil.darker >= 20 && soil_under.darker == 0);
+        frame.plain_ground.reset();
         frame.sky.on = true;
     }
     frame.settings.grime = false;
