@@ -159,6 +159,36 @@ void check_mesh(const geometry::SkinnedTriangleMesh& m, const sim::Ropes::Line& 
 
 } // namespace
 
+GIANT_TEST("rope: at every level of detail a line drawn bends where its points do: no triangle across a bend that its error does not own to") {
+    struct Case {
+        world::RopeLook look;
+        float thickness, metres;
+    };
+    // (The second: a power line between two poles. Its coarser levels had triangles 9.6 m long at an error of a millimetre.)
+    for (const Case c : {Case{world::RopeLook::cable, 0.03f, 6.0f}, Case{world::RopeLook::cable, 0.03f, 40.0f}, Case{world::RopeLook::rope, 0.05f, 6.0f},
+                         Case{world::RopeLook::rope, 0.05f, 40.0f}, Case{world::RopeLook::chain, 0.05f, 6.0f}, Case{world::RopeLook::chain, 0.05f, 40.0f}}) {
+        world::RopeSettings s;
+        s.look = c.look;
+        s.thickness = c.thickness;
+        s.end = {c.metres, 0.0f, 0.0f};
+        const sim::Ropes::Line line(s, {0.0f, -1.0f, 0.0f});
+        const geometry::ClusterMesh m = rope_clusters(line).mesh;
+        GIANT_CHECK(!m.empty());
+        u32 across = 0;
+        for (const geometry::Cluster& k : m.clusters) {
+            const float error = k.refined >= 0 ? m.groups[static_cast<usize>(k.refined)].simplified.error : 0.0f;
+            for (u32 t = 0; t < k.triangle_count; ++t) {
+                const u32* tri = &m.indices[k.first_index + usize{t} * 3];
+                const auto [low, high] = std::minmax({m.vertices[tri[0]].position.x, m.vertices[tri[1]].position.x, m.vertices[tri[2]].position.x});
+                across += high - low > line.spacing() + 20.0f * error ? 1u : 0u;
+            }
+        }
+        GIANT_CHECK(across == 0);
+        // Drawn in full a wire is still cheap: a hundred of them down at once are 150,000 triangles.
+        if (c.look == world::RopeLook::cable) GIANT_CHECK(m.source_triangles < 1600);
+    }
+}
+
 GIANT_TEST("rope: a line's mesh is a tube or links along it, each vertex carried by its points") {
     world::RopeSettings s;
     s.end = {3.0f, 0.0f, 0.0f};

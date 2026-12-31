@@ -152,6 +152,14 @@ geometry::SkinnedTriangleMesh rope_mesh(const sim::Ropes::Line& line) {
     return out;
 }
 
+geometry::SkinnedClusterMesh rope_clusters(const sim::Ropes::Line& line) {
+    // Coarser levels for the far ones: a long chain is thousands of triangles. Not for a cable: its mesh is
+    // straight and plain, so leaving out all its rings but a few moves nothing in it as it is made, and a level
+    // with triangles ten metres long passed as a millimetre off: a sheet from a pole's top to the ground and along
+    // it once the wire hung down and bent. (It has few triangles as it is: two rings a point.)
+    return geometry::build_skinned_clusters(rope_mesh(line), line.settings().look != world::RopeLook::cable);
+}
+
 RopeState::RopeState(render::Renderer* renderer) : m_renderer(renderer) {
     // (The bodies given each frame: room for a crowd from the start, nothing made on the frame one walks in.)
     m_characters.reserve(256);
@@ -769,9 +777,7 @@ void RopeState::catch_up(const world::Scene& scene, const world::SceneChanges& c
 
 RopeState::Drawn RopeState::make(world::EntityId id, const sim::Ropes::Line& line) {
     Drawn d;
-    // (Coarser levels for the far ones: a long chain is thousands of triangles.)
-    d.mesh = m_renderer->add_skinned_mesh(geometry::build_skinned_clusters(rope_mesh(line), true),
-                                          static_cast<u32>(line.points().size()));
+    d.mesh = m_renderer->add_skinned_mesh(rope_clusters(line), static_cast<u32>(line.points().size()));
     if (d.mesh == render::k_no_mesh) {
         log_warning("editor", "rope " + std::to_string(id) + ": the renderer refused its mesh (tried again when it changes)");
         m_refused.insert(id);

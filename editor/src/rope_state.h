@@ -47,6 +47,8 @@ inline constexpr usize k_vertices_per_frame = 4096;
 // tube or a chain's links, each vertex weighted to the two points it lies
 // between (joint = point index).
 geometry::SkinnedTriangleMesh rope_mesh(const sim::Ropes::Line& line);
+// The same as it is drawn: with coarser levels where those still bend as the line does.
+geometry::SkinnedClusterMesh rope_clusters(const sim::Ropes::Line& line);
 // How many vertices that mesh has.
 usize rope_vertices(const sim::Ropes::Line& line);
 
