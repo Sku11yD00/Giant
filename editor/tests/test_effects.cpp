@@ -16,6 +16,7 @@
 
 #include <cmath>
 #include <limits>
+#include <tuple>
 
 using namespace giant;
 using namespace giant::editor;
@@ -1019,6 +1020,20 @@ GIANT_TEST("weather effects: a storm blows leaves and grit past the camera; grit
         grit += wx.stats().grit;
     }
     GIANT_CHECK(leaves >= 38 && grit == 0);
+    // In a sandstorm the picture draws what blows: no grit from a quarter dust up, half of it at an eighth.
+    for (const auto& [dust, low, high] : {std::tuple{0.8f, 0u, 0u}, std::tuple{0.25f, 0u, 0u}, std::tuple{0.125f, 58u, 61u}}) {
+        world::Weather w = rain_of(0.0f);
+        w.dust = dust;
+        leaves = grit = 0;
+        for (int i = 0; i < 60; ++i) {
+            fx.update(scene, camera, 1.0 / 60.0, k_flat);
+            wx.update(fx, w, {}, wind_of(25.0f, 0.0f), camera, 1.0 / 60.0, ground, k_no_water, k_nothing, sheltered);
+            (void)fx.take();
+            leaves += wx.stats().leaves;
+            grit += wx.stats().grit;
+        }
+        GIANT_CHECK(leaves >= 38 && grit >= low && grit <= high);
+    }
     // Off a slab's top (0.4 m over the ground everywhere), looked under from there.
     WeatherEffects::Surface slab = [](double, double, double, double) { return std::optional<double>(0.4); };
     double sheltered_from = 0.0;
