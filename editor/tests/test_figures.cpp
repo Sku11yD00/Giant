@@ -475,7 +475,7 @@ GIANT_TEST("figures: settings by command; another pose, or the poses forgotten, 
     // Which is not asked of the bake after the draw: the worker may have finished in between.)
     GIANT_CHECK((f.drawn() == 0 || f.drawn() == 30) && f.renderer->shared_mesh(old) != was);
     GIANT_CHECK(std::none_of(f.frame.instances.begin(), f.frame.instances.end(),
-                             [&](const render::Instance& i) { return f.renderer->mesh(i.mesh) == nullptr; }));
+                             [&](const render::Instance& i) { return i.mesh != render::k_no_mesh && f.renderer->mesh(i.mesh) == nullptr; }));
     f.frames(4);
     f.draw();
     GIANT_CHECK(f.drawn() == 30);
