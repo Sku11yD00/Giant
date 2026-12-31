@@ -16273,18 +16273,25 @@ reflections are as sharp moving as standing still.
   4d); with screen reflections off, shading writes the light alone
   (`ps_direct`). Either way the post pass then exposes and tone maps.
 - Windows mirror the street (`glass_reflections`, on by default, off at
-  Medium and Low graphics): the editor gives every large flat pane of
-  glass (a cube with a glass material, thin one way; `glass_pane` in
-  `scene_render.cpp`; `world::Mirror::glass` false opts one out) a
-  `render::Reflector` a face, marked `glass`. Each frame `join_glass`
-  (`mirror.h`) drops those out of the mirrors' reach and joins the ones
-  that lie in one plane into one rectangle, so a shop front or a tower's
-  side counts, and is mirrored, as one; the frame's one mirrored view
-  then goes to whichever reflector covers the most, as for a mirror, and
-  shading shows the image on smooth surfaces in its plane by glass's own
-  Fresnel weight. Rays from the screen were tried first and dropped: where
-  a ray missed, the voxel cone's blocky copy stayed beside the sharp one.
-  Kit pieces and file meshes of glass get no reflector yet.
+  Medium and Low graphics): the editor gives glass that is a plate (under
+  10 cm and an eighth of its other sides thick, those 0.5 m or more,
+  roughness under 0.15) a `render::Reflector` a face, marked `glass`
+  (`emit_glass` in `scene_render.cpp`): a cube of glass, a file drawn
+  whole with a glass look, and each part of a file whose look is glass,
+  by that part's box in the file (`MeshLibrary::Part::box_min`), for
+  entities and for kits' standing pieces alike, so a modular wall's
+  window is one. `world::Mirror::glass` false on the entity (a kit's
+  placement) opts it out. Each frame `join_glass` (`mirror.h`) drops
+  those out of the mirrors' reach and joins the ones that lie in one
+  plane into one rectangle, so a shop front or a tower's side counts,
+  and is mirrored, as one; the frame's one mirrored view then goes to
+  whichever reflector covers the most (a window needs 2% of the screen
+  and counts a quarter against a true mirror), and shading shows the
+  image on smooth surfaces in its plane by glass's own Fresnel weight.
+  Rays from the screen were tried first and dropped: where a ray
+  missed, the voxel cone's blocky copy stayed beside the sharp one.
+  Not found: panes that lie askew in their file, a part whose panes lie
+  in several planes, and a posed character's glass.
 - Glass's far walls (`glass_back_walls`, off by default for now): after glass is drawn into its own visibility buffer (the
   nearest in each pixel), it is drawn once more with
   `rhi::DepthMode::test_write_far` into a second one over a depth
