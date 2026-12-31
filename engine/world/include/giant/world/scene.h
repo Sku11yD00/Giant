@@ -1246,6 +1246,11 @@ struct Clock {
     float latitude = 45.0f;     // degrees, -90 (south pole) to 90
     float north_degrees = 0.0f; // the compass heading the world's -Z points to, 0 to 360
     float speed = 60.0f;        // game seconds a real second while playing (0 to 86400; 60: an hour a minute)
+    // Leaves and grass turn with the date (clock.h's season_of): how far (0: never, always as they are
+    // in summer; 1: all the way), and the day they look as of, by the northern year whatever the
+    // date and the latitude (1 to 365; 0: the date's own).
+    float seasons = 1.0f;
+    i32 season_day = 0;
     bool operator==(const Clock&) const = default;
 };
 

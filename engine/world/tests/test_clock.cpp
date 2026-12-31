@@ -202,3 +202,45 @@ GIANT_TEST("clock: the light by day is the sun, by night the moon by its phase; 
         before = now;
     }
 }
+
+GIANT_TEST("clock: the season is green from spring to autumn, turns, withers and greens again without a jump") {
+    const auto on = [](i32 day, double hours = 12.0, float latitude = 45.0f) { return season_of(at(hours, day, latitude)); };
+    for (const i32 day : {75, 80, 172, 254}) GIANT_CHECK(on(day) == Season{});
+    GIANT_CHECK(on(280).turned > 0.4f && on(280).withered == 0.0f);
+    GIANT_CHECK(on(300).turned == 1.0f && on(320).withered > 0.4f && on(340).withered == 1.0f);
+    GIANT_CHECK(on(10) == (Season{1.0f, 1.0f}));
+    // Round the whole year by the hour, both hemispheres: no step over a hundredth, the year's end included.
+    for (const float latitude : {45.0f, -45.0f, 25.0f}) {
+        Season before = on(365, 23.0, latitude);
+        for (i32 day = 1; day <= 365; ++day) {
+            for (int hour = 0; hour < 24; ++hour) {
+                const Season now = on(day, hour, latitude);
+                GIANT_CHECK(std::fabs(now.turned - before.turned) < 0.01f && std::fabs(now.withered - before.withered) < 0.01f);
+                GIANT_CHECK(now.withered <= now.turned && now.turned >= 0.0f && now.turned <= 1.0f);
+                before = now;
+            }
+        }
+    }
+    // Half a year on in the south; never in the tropics.
+    GIANT_CHECK(on(172, 12.0, -45.0f).withered > 0.99f && on(355, 12.0, -45.0f) == Season{});
+    GIANT_CHECK(on(320, 12.0, 0.0f) == Season{} && on(320, 12.0, -14.0f) == Season{});
+    // Off, held by hand (at any latitude, the clock off too), and by half.
+    Clock c = at(12.0, 320, 45.0f);
+    c.on = false;
+    GIANT_CHECK(season_of(c) == Season{});
+    c.season_day = 345;
+    c.latitude = 0.0f;
+    GIANT_CHECK(season_of(c) == (Season{1.0f, 1.0f}));
+    c.seasons = 0.5f;
+    GIANT_CHECK(season_of(c) == (Season{0.5f, 0.5f}));
+    c.seasons = 0.0f;
+    GIANT_CHECK(season_of(c) == Season{});
+    // What cannot be used is refused, and turns nothing.
+    c.seasons = std::nanf("");
+    GIANT_CHECK(check_clock(c).has_value() && season_of(c) == Season{});
+    c.seasons = 1.0f;
+    c.season_day = 366;
+    GIANT_CHECK(check_clock(c).has_value() && season_of(c) == Season{});
+    c.season_day = -1;
+    GIANT_CHECK(check_clock(c).has_value());
+}

@@ -1868,7 +1868,7 @@ Json character_animations_json(const std::vector<CharacterAnimations>& list) {
 }
 
 Json clock_json(const Clock& c) {
-    return {
+    Json out = {
         {"on", c.on},
         {"hours", c.hours},
         {"day", c.day},
@@ -1876,6 +1876,9 @@ Json clock_json(const Clock& c) {
         {"north_degrees", c.north_degrees},
         {"speed", c.speed},
     };
+    if (c.seasons != 1.0f) out["seasons"] = c.seasons;
+    if (c.season_day != 0) out["season_day"] = c.season_day;
+    return out;
 }
 
 Json lighting_json(const Lighting& l) {
@@ -3665,6 +3668,8 @@ void read_clock(const Json& json, Clock& c, std::string& error) {
     r.number("latitude", c.latitude, -90, 90);
     r.number("north_degrees", c.north_degrees, 0, 360);
     r.number("speed", c.speed, 0, 86400);
+    r.number("seasons", c.seasons, 0, 1);
+    r.integer("season_day", c.season_day, 0, 365);
     r.finish();
     c = midnight_wrapped(c);
 }

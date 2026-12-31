@@ -3371,6 +3371,14 @@ void EditorPanels::draw_clock() {
     if (ImGui::SliderFloat("Speed in play", &speed, 0.0f, 86400.0f, "%.0f x", ImGuiSliderFlags_Logarithmic)) {
         run("set_time", {{"speed", std::clamp(speed, 0.0f, 86400.0f)}}, edit_group());
     }
+    float seasons = c.seasons;
+    if (ImGui::SliderFloat("Seasons", &seasons, 0.0f, 1.0f, "%.2f")) {
+        run("set_time", {{"seasons", std::clamp(seasons, 0.0f, 1.0f)}}, edit_group());
+    }
+    int season_day = c.season_day;
+    if (ImGui::SliderInt("Leaves as of day", &season_day, 0, 365, season_day == 0 ? "the date's" : "%d")) {
+        run("set_time", {{"season_day", std::clamp(season_day, 0, 365)}}, edit_group());
+    }
     const world::SkyBodies b = world::sky_bodies(shown);
     hint("Sun %.1f deg up; moon %.1f deg up, %.0f%% lit; light: %s", b.sun_elevation_degrees,
                         b.moon_elevation_degrees, b.moon_lit * 100.0f, world::moon_leads(b) ? "moon" : "sun");
