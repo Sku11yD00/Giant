@@ -1584,6 +1584,7 @@ Json render_settings_json(const EditorState& state) {
               {"near_light", s.near_light},
               {"half_size_bounce", s.half_size_bounce},
               {"sun_pass", s.sun_pass},
+              {"open_pass", s.open_pass},
               {"edge_pass", s.edge_pass},
               {"edge_room", s.edge_room},
               {"contact_shadows", s.contact_shadows},
@@ -4656,7 +4657,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "lit views with gi; last_frame.half_size_bounce). "
          "edge_pass: with multisampling, an edge pixel's other surfaces listed and shaded in a pass of their own, "
          "every GPU lane busy, then mixed in by shading: the same picture, cheaper where edges crowd, under trees "
-         "(default on; with shadows, and bounce light at half size when gi is on; GPU timing \"edge surfaces\"; "
+         "(default on; with shadows or wet or snowy ground, and bounce light at half size when gi is on; GPU timing \"edge surfaces\"; "
          "last_frame.edge_pass, edge_room: the surfaces it has room for, the rest shaded by shading itself). "
          "contact_shadows: the small shadows the sun's shadow maps are too coarse for (a cup on a table, "
          "the crease under a rock), from this frame's depth marched towards the sun for "

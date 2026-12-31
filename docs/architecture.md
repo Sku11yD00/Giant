@@ -555,6 +555,13 @@ an offline cooker can use it without a device.
   its name and size. The way out is a pass of its own for a part that needs
   little from the rest: the sun's shadows (`cs_sun`), bounce light
   (`cs_bounce`), the terrain's layers, the far field (`cs_far`).
+- **How open to the sky (rain and snow under roofs).** Looked for beside
+  the sun's shadows (`cs_sun_open`, where rain, snow or blown sand lies and the cover
+  map is on, shadows or none), so shading holds only its reading: the
+  search inside it cost dry worlds 0.15 ms at 4K for the shader's size.
+  An edge pixel's other surfaces look in full in `cs_edges`; what shading
+  shades itself of them (no edge pass, or no room in its list) goes by the
+  cover map's nearest texel.
 - **Terrain layers (photoreal part 5a).** A material with
   `Material::terrain` is shaded from `FrameInput::terrain_layers` (up to
   8; `gpu::Material` grew to 64 bytes for its flags). A full-size compute
@@ -9006,7 +9013,7 @@ rapids more: running water ripples even with `waves` 0) and foams on its
 crests from 2 m/s (at the water's edge its surface, mirror, glint and
 shore foam, fades into the bed over the last 8 cm of depth across it, the
 line lapping in and out over 6 s with waves, never on white water or a
-steep face; a lake's or river's shore foam reaches 0.2 m deep, a sea's
+steep face; a lake's or river's shore foam reaches 0.2 m deep (less on a bed gentler than 0.4 m a metre), a sea's
 0.6 m); rapids foam on most of their crests (white water),
 the crests mixed with lumps of froth carried with the flow, drawn out
 along it in streaks on fast water (up to 4 times as long as wide by 8 m/s:
@@ -15015,6 +15022,25 @@ its slabs; one with no overhang ends over them. 0 for houses built wall to
 wall, on sides in whole sixteenths of the module: two roofs in one plane
 would show through each other. A flat roof ends at its walls.
 
+*Roof edges.* A set with a trim, fascia or gutter (role roof_edge: files
+named Roof_Edge, Gutter, Roof_Gutter, Fascia, Eaves) gets it along the eaves of every
+gable and hip roof build_building makes, by itself; `roof_edges` false (the
+Building panel's "Roof edges", the tool's build_roof_edges) leaves one
+building bare. roof_edge_pieces picks those that can run along an eave (a
+strip a quarter of a module to four long, at most a quarter of a storey
+high and a third of a module deep) and are alike: the one nearest the module
+long and those of its size, so nothing steps in and out along an eave.
+Corners, caps and panels are passed over; `no_roof_edges` says why when none
+is left (a file that cannot be read by its name).
+They hang on the slabs' low ends, a centimetre in, tops level with them,
+end to end, the last on each side cut to fit. A file's outer side is the
+one its body lies on from its own origin (one made round its origin: +z).
+Round a hip roof the long sides' run past the corners by the edge's depth
+and the ends' butt between them, so no corner piece is needed. A gable's
+slanting ends and flat roofs get none. An edge swapped for another keeps its
+length, its back and its top, turned round if that one's outer side is the
+other.
+
 *In the editor.* As the editor map places them: the toolbar's Snap and
 Build each have an arrow beside them opening their options (a right-click
 does too), Snap's with "Snap the picked things to the grid" (snap_to_grid);
@@ -15022,7 +15048,7 @@ Build's short list ends in "More...", the Building panel (Scene group,
 ui/building_panel.cpp): the building sets (pick, grey box, from a folder,
 module, each piece's role and weight) and every option for new buildings,
 kept on the viewport tool (build_roof_shape, build_windows, build_door,
-build_stairs, build_overhang). The Details card "Building piece" (order 400) shows a picked
+build_stairs, build_overhang, build_roof_edges). The Details card "Building piece" (order 400) shows a picked
 piece's set, role and variant (building_piece_of) and swaps them; the Add
 menu's Buildings > Grey-box building runs add_grey_box_building (the
 grey-box set made first if there is none, one undo step; Placeable's

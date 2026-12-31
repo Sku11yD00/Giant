@@ -218,14 +218,14 @@ GIANT_TEST("water render: d3d12 shallow water shows its bed, deep water its own 
     instances[1].position = DVec3{600.0, -29.7, 0.0};
     instances[1].scale = {100.0f, 1.0f, 100.0f};
     // A glowing post standing in the deep water ahead and to the left of the
-    // flat view (reflected), and a dark bed 0.06 m under the surface (foam: a lake's or river's
-    // shore foam fades out by k_foam_still_depth, 0.2 m).
+    // flat view (reflected), and a dark bed 0.02 m under the surface (foam: a lake's or river's
+    // shore foam fades out by k_foam_still_depth, 0.2 m, over a level bed by k_foam_bank_least of that).
     instances[2].mesh = renderer->builtin(BuiltinMesh::cube);
     instances[2].position = DVec3{588.0, 3.0, -40.0};
     instances[2].scale = {4.0f, 6.0f, 1.0f};
     instances[2].material = 1;
     instances[3].mesh = renderer->builtin(BuiltinMesh::plane);
-    instances[3].position = DVec3{200.0, 0.24, 0.0};
+    instances[3].position = DVec3{200.0, 0.28, 0.0};
     instances[3].scale = {100.0f, 1.0f, 100.0f};
     instances[3].material = 2;
     std::vector<Material> materials(3);
@@ -1967,6 +1967,20 @@ GIANT_TEST("water render: d3d12 rain rings the water near by and roughens it; a 
         frame.wind.velocity = {4.5f, 0.0f, 0.0f}; // a few caps, a hundredth of a percent
         fresh += white(draw());
     }
+    // The same storm over a river (its look has none) and over a sheltered lake (a quarter): none, and far less white.
+    usize river = 0, pond = 0;
+    for (const double t : {20.0, 21.3, 22.6}) {
+        frame.water_seconds = t;
+        frame.wind.velocity = {25.0f, 0.0f, 0.0f};
+        looks[0].caps = 0.25f;
+        pond += white(draw());
+        looks[0].waves = 1.0f;
+        looks[0].caps = 0.0f;
+        river += white(draw());
+        looks[0].caps = 1.0f;
+    }
+    std::printf("    white pixels in that storm on a river %zu, on a sheltered lake %zu\n", river, pond);
+    GIANT_CHECK(4 * river < storm && 2 * pond < storm);
     std::printf("    rain changed %zu pixels (not falling: %zu); white pixels in a storm %zu, at 4.5 m/s %zu, in a breeze %zu\n",
                 rings, dry_change, storm, fresh, breeze);
     GIANT_CHECK(rings > 40 && dry_change == 0);

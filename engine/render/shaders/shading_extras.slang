@@ -70,7 +70,7 @@ struct Extras {
     uint bounce;
     uint bounce_on;
     uint sun;    // the sun's shadows from their own pass (two floats' bits)
-    uint sun_on; // 0: no such pass, with no shadows: full sun
+    uint sun_on; // 0: no such pass, with no shadows: full sun; 2: how open to the sky it stands is there too
     // A mirror (planar reflections, src/mirror.h): the mirrored view's light,
     // which the reflector's own pixels show (planar_on 0: none; 1: a
     // mirror, shading's; 2: water's surface, the water pass's).
@@ -112,7 +112,7 @@ struct Extras {
     float shore_cell;
     float shore_lift;
     float shore_sea;   // the sea's still level, as the map's levels are; with
-    float shore_swash; // how far over it the map's sea stands for its swash (0: none)
+    float shore_swash; // how far over it the map's sea stands for its swash (0: none; under 0: for its swell, no swash)
     // Grime by material (gpu::MaterialGrime, grime_count then the default; grime_on 0: none anywhere).
     uint grime;
     uint grime_offset;
@@ -331,7 +331,10 @@ static const float k_shore_none = -1.0e29; // under this: no water near (rendere
 static const float k_shore_wet = 0.06;     // metres over the water wholly wet
 static const float k_shore_damp = 0.4;     // metres over the water damp no more
 static const float k_shore_far = 104.0;    // metres from the camera it has faded out by (the map reaches 112 at the least)
-float3 shore_wet(Extras e, float3 world, bool ground) {
+// `bed`: x, metres it lies under the water over it (0: over it), y, how surely (1; less where the map ends and
+// away from the water itself: a dry hollow beside a lake is no bed).
+float3 shore_wet(Extras e, float3 world, bool ground, out float2 bed) {
+    bed = float2(0.0, 0.0);
     if (e.shore_on == 0u) {
         return float3(0.0, 0.0, 0.0);
     }
@@ -370,6 +373,14 @@ float3 shore_wet(Extras e, float3 world, bool ground) {
     }
     // Under the level: away from the water itself (past the first ring) by a metre under it no more.
     const float beside = saturate(ring - 1.0);
+    // (Where the levels about it are of two waters far apart in height, a lake behind its dam and the sea past it,
+    // the level between them is neither's.)
+    const float4 low = select(known > 0.0, level, float4(1.0e30, 1.0e30, 1.0e30, 1.0e30));
+    const float apart = max(max(level.x, level.y), max(level.z, level.w)) - min(min(low.x, low.y), min(low.z, low.w));
+    // (A sea's bed is what lies under its still level: the map's stands higher, by its swash or its swell.)
+    const float over_still = world.y + e.shore_lift - e.shore_sea;
+    const bool of_sea = e.shore_swash != 0.0 && abs(over_still - abs(e.shore_swash) - above) < 0.02;
+    bed = float2(max(-(of_sea ? over_still : above), 0.0), inside * (1.0 - beside) * saturate(2.0 - apart));
     const float wet = damp * inside * lerp(1.0, reach * saturate((above + 1.0) / 0.5), above < 0.0 ? beside : 0.0);
     // (A film only where the water laps, k_shore_wet either side of the level: deeper the water itself is over
     // it, and higher the ground is damp, dark and matt. Filmed all the way up the band it mirrored the sky,
