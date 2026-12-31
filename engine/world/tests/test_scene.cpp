@@ -2186,6 +2186,29 @@ GIANT_TEST("world: how much of a show breaking makes saves and loads with a scen
     }
 }
 
+GIANT_TEST("world: how it runs saves and loads with a scene and a world, only what is changed, and is checked") {
+    Scene scene;
+    GIANT_CHECK(!contains(save_scene(scene), "\"run\""));
+    scene.run = {0.0, 512.0, 2048.0, 65536.0};
+    GIANT_CHECK(contains(save_scene(scene), "\"run\"") && !contains(save_scene(scene), "plant_radius"));
+    Scene loaded;
+    GIANT_CHECK(!load_scene(save_scene(scene), loaded).has_value() && loaded.run == scene.run);
+    const Scene copy = scene;
+    Scene assigned;
+    assigned = scene;
+    const Scene moved = std::move(loaded);
+    GIANT_CHECK(copy.run == scene.run && assigned.run == scene.run && moved.run == scene.run);
+    WorldIndex world, back;
+    GIANT_CHECK(!contains(save_world_index(world), "\"run\""));
+    world.run = scene.run;
+    GIANT_CHECK(!load_world_index(save_world_index(world), back).has_value() && back.run == world.run);
+    for (const char* bad : {R"({"autosave_seconds": -1})", R"({"load_radius": 9000})", R"({"plant_radius": "far"})", R"({"far_radius": 1e9})", R"({"walk": 1})", R"(3)"}) {
+        Scene refused;
+        const auto error = load_scene(std::string(R"({"format": "giant-scene", "version": 1, "run": )") + bad + "}", refused);
+        GIANT_CHECK(error.has_value() && contains(error->message, "run") && refused.run == RunSettings{});
+    }
+}
+
 GIANT_TEST("world: characters' animation files save and load by character, sorted, and are checked") {
     Scene scene;
     GIANT_CHECK(!contains(save_scene(scene), "character_animations"));

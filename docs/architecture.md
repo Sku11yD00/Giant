@@ -13509,7 +13509,7 @@ entity is not in the scene yet, has no body yet, or whose ground (the
 tile, or a game's still waiting) is not in yet waits, one moved in the world since (its transform not
 `of`) or not dynamic any more is skipped, and all of them go if that
 simulation stops. Autosave: while playing, every `autosave_seconds` of
-play (300; set_autosave, 0 off), a save to slot `autosave`, not while a
+play (300; `world::RunSettings`, set_run_settings, 0 off; set_autosave for a session), a save to slot `autosave`, not while a
 save or load is under way or the player is being put down;
 bodies still waiting are saved as they were; it has its own base (a save to
 the user's slot after it is still of changes), it shows in get_save's
