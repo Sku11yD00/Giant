@@ -9,11 +9,13 @@
 #include "giant_test.h"
 #include "gltf_test_files.h"
 
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <initializer_list>
 #include <random>
 #include <string>
 
@@ -342,6 +344,69 @@ GIANT_TEST("mesh collision: a cave of very many triangles is as it is drawn, mad
 #ifdef NDEBUG
     GIANT_CHECK(longest < 20.0);
 #endif
+}
+
+GIANT_TEST("mesh collision: closing in the middle of heavy work, at any moment, ends and leaves nothing behind") {
+    // Balls of rough skin, in many parts and in one, asked for in every way at once: standing still and
+    // falling. Then all of it goes, right away or some way into the work, and the files are read again.
+#ifdef NDEBUG
+    constexpr int k_across = 220, k_rounds = 60;
+#else
+    constexpr int k_across = 60, k_rounds = 20;
+#endif
+    const auto ball = [&](int parts) {
+        std::vector<FilePart> out(static_cast<usize>(parts), FilePart{k_plain, {}});
+        const auto at = [&](int i, int j) {
+            const double u = 3.141592653589793 * i / k_across, v = 6.283185307179586 * (j % k_across) / k_across;
+            const double r = 2.0 + 0.4 * std::sin(5.0 * u) * std::sin(4.0 * v);
+            return Vec3{static_cast<float>(r * std::sin(u) * std::cos(v)), static_cast<float>(r * std::cos(u)), static_cast<float>(r * std::sin(u) * std::sin(v))};
+        };
+        for (int i = 0; i < k_across; ++i) {
+            std::vector<Vec3>& c = out[static_cast<usize>(i * parts / k_across)].corners;
+            for (int j = 0; j < k_across; ++j) {
+                for (const Vec3& p : {at(i, j), at(i + 1, j + 1), at(i + 1, j), at(i, j), at(i, j + 1), at(i + 1, j + 1)}) c.push_back(p);
+            }
+        }
+        return out;
+    };
+    Fixture f;
+    const std::string whole = f.file("whole.glb"), many = f.file("many.glb");
+    write_file(whole, ball(1));
+    write_file(many, ball(20));
+    GIANT_CHECK(f.meshes->load(whole).mesh != nullptr && f.meshes->load(many).mesh != nullptr);
+    double x = 0.0;
+    for (const std::string& mesh : {whole, many}) {
+        for (const world::BodyKind body : {world::BodyKind::fixed, world::BodyKind::dynamic}) f.put(mesh, {x += 10.0, 0.0, 0.0}, body);
+    }
+    std::mt19937 rng(11);
+    double longest = 0.0, all = 0.0;
+    int cut_short = 0;
+    for (int round = 0; round < k_rounds; ++round) {
+        // (A new physics each time: it asks for everything anew.)
+        PhysicsState physics;
+        auto shapes = std::make_unique<MeshCollision>(*f.meshes, *f.renderer, physics.world());
+        physics.set_mesh_shapes(shapes.get());
+        physics.update(f.state.scene, {}, 0.0);
+        if (round % 4 == 3) {
+            GIANT_CHECK(f.meshes->reload(round % 8 == 3 ? whole : many).mesh != nullptr);
+            physics.update(f.state.scene, {}, 0.0);
+        }
+        // (Not at all, or up to about as long as all of it takes.)
+        if (round % 3 != 0) std::this_thread::sleep_for(std::chrono::microseconds(rng() % 200000));
+        cut_short += shapes->stats().waiting != 0 ? 1 : 0;
+        physics.set_mesh_shapes(nullptr);
+        const auto start = std::chrono::steady_clock::now();
+        shapes.reset();
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+        longest = std::max(longest, ms);
+        all += ms;
+    }
+    std::printf("  %d closings, %d of them in the middle of it: %.1f ms each, the longest %.1f ms\n", k_rounds, cut_short, all / k_rounds, longest);
+    GIANT_CHECK(cut_short > 0);
+    // And what is let finish is there.
+    f.physics.flush(f.state.scene);
+    const MeshCollision::Stats s = f.shapes->stats();
+    GIANT_CHECK(s.waiting == 0 && s.failed == 0 && s.shapes >= 4);
 }
 
 GIANT_TEST("mesh collision: a skinned mesh does not collide by itself, as a statue it does when asked") {
@@ -755,5 +820,103 @@ GIANT_TEST("mesh collision: a crowd keeps off a bank too steep to stand on as of
         int fell = 0;
         for (const world::EntityId id : who) fell += f.walker(id)["feet"][1].get<double>() < static_cast<double>(k_high) - 0.3 ? 1 : 0;
         GIANT_CHECK(fell <= 1); // (6 of the 14 did; with the lip seen to its end none of 14 in 72 crowds begun a centimetre apart, before that one in every fifth)
+    }
+}
+
+namespace {
+
+// A deck on nothing, 2 m over the ground, its middle at `at`: boxes as given (x and z from, to), no rail anywhere.
+constexpr float k_deck = 2.0f;
+void put_deck(Walks& f, const DVec3& at, std::initializer_list<std::array<float, 4>> parts) {
+    world::Entity ground;
+    ground.shape = world::Shape::plane;
+    ground.transform.position = {40.0, 0.0, 40.0};
+    ground.transform.scale = {140.0f, 1.0f, 140.0f};
+    f.state.scene.add(ground);
+    std::vector<Vec3> deck;
+    for (const auto& [x0, z0, x1, z1] : parts) add_box(deck, {x0, k_deck - 0.3f, z0}, {x1, k_deck, z1});
+    const std::string path = f.file("deck.glb");
+    write_file(path, {{k_plain, deck}});
+    GIANT_CHECK(f.meshes->load(path).mesh != nullptr);
+    world::Entity e;
+    e.shape = world::Shape::mesh;
+    e.mesh = path;
+    e.transform.position = at;
+    f.state.scene.add(e);
+}
+bool on_deck(Walks& f, world::EntityId id) { return f.walker(id)["feet"][1].get<double>() > static_cast<double>(k_deck) - 0.3; }
+
+} // namespace
+
+GIANT_TEST("mesh collision: on a narrow walkway one who rests lets others by, and people pass each other both ways") {
+    std::mt19937 rng(3);
+    std::uniform_real_distribution<double> any(-1.0, 1.0);
+    const DVec3 up{0.0, static_cast<double>(k_deck), 0.0};
+    for (const float width : {1.0f, 1.2f, 1.35f, 1.5f}) {
+        for (int round = 0; round < 3; ++round) { // (wherever the map's samples lie on it)
+            Walks f;
+            const DVec3 at{40.0 + 0.25 * any(rng), 0.0, 40.0 + 0.25 * any(rng)};
+            put_deck(f, at, {{-8.0f, -0.5f * width, 8.0f, 0.5f * width}, {-12.0f, -2.0f, -8.0f, 2.0f}, {8.0f, -2.0f, 12.0f, 2.0f}});
+            const world::EntityId rests = f.person(at + up + DVec3{-9.0, 0.02, 0.0}), passes = f.person(at + up + DVec3{-10.5, 0.02, any(rng)});
+            GIANT_CHECK(f.commands.execute("simulate", {{"on", true}}).ok);
+            f.physics.flush(f.state.scene);
+            f.walk({}, 1);
+            GIANT_CHECK(f.commands.execute("walk_to", {{"id", rests}, {"to", {at.x + 2.0 * any(rng), k_deck, at.z}}}).ok);
+            f.walk({rests}, 25);
+            GIANT_CHECK(f.walker(rests)["phase"] == "arrived" && on_deck(f, rests));
+            GIANT_CHECK(f.commands.execute("walk_to", {{"id", passes}, {"to", {at.x + 10.0, k_deck, at.z}}}).ok);
+            f.walk({passes}, 60);
+            GIANT_CHECK(f.walker(passes)["phase"] == "arrived");
+            GIANT_CHECK(on_deck(f, rests) && on_deck(f, passes));
+        }
+    }
+    int came = 0, fell = 0;
+    for (const float width : {1.2f, 1.5f}) {
+        for (int round = 0; round < 3; ++round) {
+            Walks f;
+            const DVec3 at{40.0 + 0.25 * any(rng), 0.0, 40.0 + 0.25 * any(rng)};
+            put_deck(f, at, {{-6.0f, -0.5f * width, 6.0f, 0.5f * width}, {-12.0f, -3.0f, -6.0f, 3.0f}, {6.0f, -3.0f, 12.0f, 3.0f}});
+            std::vector<world::EntityId> who;
+            const auto side = [](int k) { return k % 2 != 0 ? 1.0 : -1.0; };
+            for (int k = 0; k < 10; ++k) who.push_back(f.person(at + up + DVec3{side(k) * (8.5 + 0.8 * (k / 2 % 2)), 0.02, 0.9 * (k / 4) - 0.9}));
+            GIANT_CHECK(f.commands.execute("simulate", {{"on", true}}).ok);
+            f.physics.flush(f.state.scene);
+            f.walk({}, 1);
+            for (int k = 0; k < 10; ++k) {
+                GIANT_CHECK(f.commands.execute("walk_to", {{"id", who[static_cast<usize>(k)]}, {"to", {at.x - side(k) * 9.0, k_deck, at.z + 0.5 * (k / 2) - 1.0}}}).ok);
+            }
+            f.walk(who, 90);
+            for (const world::EntityId id : who) {
+                came += f.walker(id)["phase"] == "arrived" ? 1 : 0;
+                fell += on_deck(f, id) ? 0 : 1;
+            }
+        }
+    }
+    GIANT_CHECK(came >= 57 && fell == 0); // (of 60; 50 or so with a crowd's room kept from both its edges)
+}
+
+GIANT_TEST("mesh collision: one sent to an edge goes to it, and stays up") {
+    std::mt19937 rng(4);
+    std::uniform_real_distribution<double> any(-1.0, 1.0);
+    const DVec3 up{0.0, static_cast<double>(k_deck), 0.0};
+    for (const double off : {0.05, 0.25, 0.5}) { // metres from the edge
+        for (const DVec3& from : {DVec3{-6.0, 0.02, 0.0}, DVec3{-4.0, 0.02, -4.0}, DVec3{-0.8, 0.02, -4.5}}) { // head-on, aslant, along it
+            for (int round = 0; round < 3; ++round) {
+                Walks f;
+                const DVec3 at{40.0 + 0.25 * any(rng), 0.0, 40.0 + 0.25 * any(rng)};
+                put_deck(f, at, {{-10.0f, -6.0f, 0.0f, 6.0f}});
+                const world::EntityId id = f.person(at + up + from);
+                GIANT_CHECK(f.commands.execute("simulate", {{"on", true}}).ok);
+                f.physics.flush(f.state.scene);
+                f.walk({}, 1);
+                GIANT_CHECK(f.commands.execute("walk_to", {{"id", id}, {"to", {at.x - off, k_deck, at.z}}}).ok);
+                f.walk({id}, 30);
+                for (int k = 0; k < 20; ++k) f.walk({}, 0.1);
+                const ai::Json w = f.walker(id);
+                GIANT_CHECK(w["phase"] == "arrived" && on_deck(f, id));
+                // (Its own half width and where it counts as there; it was 0.95 with a crowd's room kept by one alone.)
+                GIANT_CHECK(std::hypot(w["feet"][0].get<double>() - (at.x - off), w["feet"][2].get<double>() - at.z) < 0.78);
+            }
+        }
     }
 }

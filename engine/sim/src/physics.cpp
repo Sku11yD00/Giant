@@ -294,10 +294,15 @@ JPH::RefConst<JPH::Shape> make_triangles(const TriangleShape& shape) {
     if (triangles.empty()) return nullptr;
     bool both = shape.both_sides.value_or(false);
     if (!shape.both_sides) {
-        std::sort(edges.begin(), edges.end());
-        for (usize k = 0; k < edges.size() && !both; ++k) {
-            both = !std::binary_search(edges.begin(), edges.end(), edges[k] << 32 | edges[k] >> 32);
+        // (All of them turned round are the same ones: two sorts, not a search for each. Checked iterators
+        // walk the whole list for every search: many minutes for a ball of 65,000 triangles.)
+        std::vector<u64> back(edges.size());
+        std::transform(edges.begin(), edges.end(), back.begin(), [](u64 e) { return e << 32 | e >> 32; });
+        for (std::vector<u64>* list : {&edges, &back}) {
+            std::sort(list->begin(), list->end());
+            list->erase(std::unique(list->begin(), list->end()), list->end());
         }
+        both = edges != back;
     }
     if (both) {
         const u32 behind = static_cast<u32>(points.size());
