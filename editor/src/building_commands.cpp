@@ -1711,20 +1711,23 @@ void make_missing_pieces(EditorState& state, BuildingSet& set, const BuildingSet
         }
     }
     std::erase_if(set.pieces, [&](const BuildingPiece& p) { return made_piece(set, p); });
-    // The hip triangle as thick as the slabs it lies among (the first roof file read, whose look it takes; without
-    // roof pieces the first floor file, which roofs are then laid with): thicker, its underside would hang below
-    // theirs and its side show as a strip along every hip from inside. A kit given for them: the walls' thickness.
+    // The hip triangle as thick as the slabs it lies among: the thinnest of the roof files that are laid (without
+    // roof pieces of the floor files, which roofs are then laid with). Thicker, its underside would hang below
+    // theirs and its side show as a strip along the hips from inside. None of them a file (kits by hand), or
+    // taller than half a module (no slab): the walls' thickness.
     double hip_thickness = 0.0;
-    if (editing) {
+    if (state.meshes != nullptr) {
         const BuildingRole slab = has_role(set, BuildingRole::roof) ? BuildingRole::roof : BuildingRole::floor;
+        const bool weighed = std::any_of(set.pieces.begin(), set.pieces.end(), [&](const BuildingPiece& p) { return p.role == slab && p.weight > 0.0f; });
         for (const BuildingPiece& p : set.pieces) {
-            if (p.role != slab || p.mesh.empty()) continue;
-            const MeshLibrary::Loaded m = state.meshes->load(p.mesh);
-            if (m.mesh == nullptr || !(m.mesh->box_max.y > m.mesh->box_min.y)) continue;
-            // (To the wedges' whole millimetres; a file taller than half the module is no slab.)
-            const double thick = std::round(static_cast<double>(m.mesh->box_max.y - m.mesh->box_min.y) * 1000.0) * 0.001;
-            if (thick < static_cast<double>(set.width) * 0.5) hip_thickness = thick;
-            break;
+            if (p.role != slab || p.mesh.empty() || (weighed && !(p.weight > 0.0f))) continue; // (weighed 0: never laid)
+            // (While a game plays no file is read: those in memory.)
+            const MeshLibrary::Mesh* mesh = editing ? state.meshes->load(p.mesh).mesh : state.meshes->find(p.mesh);
+            if (mesh == nullptr || !(mesh->box_max.y >= mesh->box_min.y)) continue;
+            // (To the wedges' whole millimetres, a sheet with no thickness a centimetre.)
+            const double thick = std::max(std::round(static_cast<double>(mesh->box_max.y - mesh->box_min.y) * 1000.0) * 0.001, 0.01);
+            if (thick >= static_cast<double>(set.width) * 0.5) continue;
+            hip_thickness = hip_thickness > 0.0 ? std::min(hip_thickness, thick) : thick;
         }
     }
     for (auto& [role, kit] : grey_box_kits(set.name, set.width, set.height, set.thickness, false, hip_thickness)) {
@@ -1865,7 +1868,7 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
          "measuring imports them. `breakable` (default true): pieces placed from it are breakable kits. `replace` "
          "true changes a set of this name. `fill` (default true): a gable and a hip roof's triangle are made for a set "
          "whose files have none (kits \"<set>: gable\", \"<set>: roof_hip\" at its module, coloured as its first wall or "
-         "roof file; numbered on beside one that buildings stand with), so its gable ends are true triangles and it can have a hip roof; returned as "
+         "roof file, the triangle as thick as its thinnest roof file; numbered on beside one that buildings stand with), so its gable ends are true triangles and it can have a hip roof; returned as "
          "`made`, and `not_made` with why. set_building_set makes them anew when the module or breakable changes. At most 256 sets, 512 pieces each. Saved with the scene or world. "
          "Undoable. Returns the set as get_building_sets shows it, with `unsorted`.",
          Json{{"type", "object"},

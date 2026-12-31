@@ -24,6 +24,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <set>
 #include <string>
 #include <tuple>
 
@@ -2210,15 +2211,16 @@ GIANT_TEST("building sets: made pieces come and go with undo, keep to a name's l
     GIANT_CHECK(problem.empty());
 }
 
-GIANT_TEST("building sets: a made hip triangle is as thick as the slabs it lies among, its underside level with theirs") {
+GIANT_TEST("building sets: a made hip triangle is as thick as the slabs it lies among, near and far end, cut or whole") {
     struct Case {
         const char* what;
         float roof, floor; // the files' thickness (0: no such file)
         double expect;
     };
-    // (Tiles thinner and thicker than the 0.2 m walls, a sheet with no thickness to speak of, no roof file: the
+    // (Tiles thinner and thicker than the 0.2 m walls, sheets with next to no thickness and none, no roof file: the
     // floor's, a "roof" as tall as a storey: not a slab, the walls'.)
     for (const Case& c : {Case{"thin tiles", 0.15f, 0.2f, 0.15}, Case{"thick thatch", 0.45f, 0.2f, 0.45}, Case{"a sheet", 0.004f, 0.2f, 0.01},
+                          Case{"next to none", 0.0002f, 0.2f, 0.01},
                           Case{"floors for a roof", 0.0f, 0.12f, 0.12}, Case{"no slab", 2.9f, 0.2f, 0.2}}) {
         Fixture f;
         write_box(f.folder / "Wall.glb", {0, 0, -0.1f}, {4, 3, 0.1f});
@@ -2240,7 +2242,7 @@ GIANT_TEST("building sets: a made hip triangle is as thick as the slabs it lies 
         }
         // The gable's still as thick as the walls.
         for (const world::KitPiece& p : f.state.scene.find_kit("art: gable")->pieces) GIANT_CHECK_NEAR(static_cast<double>(MeshLibrary::wedge_size(p.mesh)->depth), 0.2, 1e-6);
-        // Built: every hip triangle's underside in the plane of the slabs of its own slope, each cut size.
+        // Built: every hip triangle as deep under its top as that, each cut size, near and far end.
         const ai::CommandResult house = f.run("build_building", {{"set", "art"}, {"points", {at(0, 0, 0), at(13.3, 0, 0), at(13.3, 0, 7.1), at(0, 0, 7.1)}}, {"roof", "hip"}});
         GIANT_CHECK(house.ok);
         if (!house.ok) continue;
@@ -2257,6 +2259,77 @@ GIANT_TEST("building sets: a made hip triangle is as thick as the slabs it lies 
         }
         GIANT_CHECK(triangles >= usize{8});
     }
+}
+
+GIANT_TEST("building sets: a made hip triangle takes the thinnest roof file laid, keeps to it when made anew, in play too, picture or not") {
+    const auto depth = [](const Fixture& f, const std::string& name) {
+        const world::Kit* kit = f.state.scene.find_kit(name);
+        GIANT_CHECK(kit != nullptr && !kit->pieces.empty());
+        if (kit == nullptr || kit->pieces.empty()) return 0.0;
+        double least = 1e9, most = 0.0;
+        for (const world::KitPiece& p : kit->pieces) {
+            const std::optional<MeshLibrary::Wedge> wedge = MeshLibrary::wedge_size(p.mesh);
+            GIANT_CHECK(wedge.has_value());
+            if (!wedge) continue;
+            const double deep = static_cast<double>(wedge->depth * p.transform.scale.z);
+            GIANT_CHECK_NEAR(p.transform.position.y, -deep * 0.5, 1e-5);
+            least = std::min(least, deep);
+            most = std::max(most, deep);
+        }
+        GIANT_CHECK_NEAR(least, most, 1e-6);
+        return most;
+    };
+    BreakFixture f;
+    std::error_code gone;
+    for (const char* file : {"Wall_Window.glb", "Wall_Door.glb"}) fs::remove(f.folder / file, gone);
+    const auto make = [&] { return f.run("make_building_set", {{"name", "tiled"}, {"folder", path_to_utf8(f.folder)}, {"replace", true}}); };
+    // Three roof files, the thinnest neither first nor last by name.
+    write_mapped(f.folder / "Roof_A.glb", {0, -0.3f, 0}, {4, 0, 4}, true, 2.0f, 2.0f);
+    write_mapped(f.folder / "Roof_B.glb", {0, -0.12f, 0}, {4, 0, 4}, true, 2.0f, 2.0f);
+    write_mapped(f.folder / "Roof_C.glb", {0, -0.16f, 0}, {4, 0, 4}, true, 2.0f, 2.0f);
+    GIANT_CHECK(make().ok);
+    GIANT_CHECK_NEAR(depth(f, "tiled: roof_hip"), 0.12, 1e-6);
+    // Nothing stands with it: a new module keeps the thickness, and so does one given while a game plays.
+    GIANT_CHECK(f.run("set_building_set", {{"name", "tiled"}, {"width", 5.0}}).ok);
+    GIANT_CHECK_NEAR(depth(f, "tiled: roof_hip"), 0.12, 1e-6);
+    GIANT_CHECK(f.play.start(f.state.scene, f.state.camera, f.state.scene_generation) && f.play.playing());
+    GIANT_CHECK(f.run("set_building_set", {{"name", "tiled"}, {"width", 4.0}}).ok);
+    f.play.stop(f.state.camera);
+    GIANT_CHECK_NEAR(depth(f, "tiled: roof_hip"), 0.12, 1e-6);
+    // The thinnest weighed 0 is never laid: the next.
+    Json pieces = Json::array();
+    for (const world::BuildingSet& s : f.state.scene.building_sets) {
+        if (s.name != "tiled") continue;
+        for (const world::BuildingPiece& p : s.pieces) {
+            Json one = {{"role", std::string(world::to_string(p.role))}, {"weight", p.mesh.find("Roof_B") != std::string::npos ? 0.0 : 1.0}};
+            one[p.mesh.empty() ? "kit" : "mesh"] = p.mesh.empty() ? p.kit : p.mesh;
+            pieces.push_back(one);
+        }
+    }
+    GIANT_CHECK(f.run("set_building_set", {{"name", "tiled"}, {"pieces", pieces}, {"width", 4.5}}).ok);
+    GIANT_CHECK_NEAR(depth(f, "tiled: roof_hip"), 0.16, 1e-6);
+    GIANT_CHECK(f.run("undo").ok);
+    // Made again and built: each cut triangle, made anew with its picture, is as deep, the far ends' too.
+    GIANT_CHECK(make().ok);
+    const ai::CommandResult house = f.run("build_building", {{"set", "tiled"}, {"points", {at(0, 0, 0), at(13.3, 0, 0), at(13.3, 0, 7.1), at(0, 0, 7.1)}}, {"roof", "hip"}});
+    GIANT_CHECK(house.ok);
+    if (!house.ok) return;
+    std::set<std::string> kits;
+    usize far_ends = 0;
+    for (const Json& id : house.value["ids"]) {
+        const world::Entity& e = *f.state.scene.find(id.get<world::EntityId>());
+        if (e.name != "roof_hip" || !kits.insert(e.kit).second) continue;
+        far_ends += e.kit.ends_with(" far") ? usize{1} : usize{0};
+        GIANT_CHECK_NEAR(depth(f, e.kit), 0.12, 2e-3);
+    }
+    GIANT_CHECK(kits.size() >= 2 && far_ends >= 1);
+    // The files thinner now: the set made again has its triangle beside the one the house stands with, which stays.
+    const world::Kit stands = *f.state.scene.find_kit("tiled: roof_hip");
+    for (const char* file : {"Roof_A.glb", "Roof_B.glb", "Roof_C.glb"}) fs::remove(f.folder / file, gone);
+    write_mapped(f.folder / "Roof_D.glb", {0, -0.08f, 0}, {4, 0, 4}, true, 2.0f, 2.0f);
+    GIANT_CHECK(make().ok);
+    GIANT_CHECK(*f.state.scene.find_kit("tiled: roof_hip") == stands);
+    GIANT_CHECK_NEAR(depth(f, "tiled: roof_hip 2"), 0.08, 1e-6);
 }
 
 GIANT_TEST("building sets: misfits are judged by the walls and the module given, half walls checked, the walls never all dropped") {
