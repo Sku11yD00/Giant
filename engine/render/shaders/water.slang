@@ -1238,7 +1238,7 @@ struct ObstacleField {
 };
 
 uint obstacles_at() {
-    return push.waves_offset + push.wave_count * 32u;
+    return push.waves_offset + 2u * push.wave_count * 32u; // (after the wind's waves and the shafts')
 }
 
 // One obstacle's field at `xz` (camera-relative): `o0` x, z, radius, flow_x;
@@ -1893,7 +1893,7 @@ float3 sun_shafts(Look look, float3 source, float3 sigma, float start_depth, flo
             continue;
         }
         if (shadows_on != 0u) {
-            there *= sun_visibility(e.shadows, q, float3(0.0, 1.0, 0.0), l, 0.05 * s);
+            there *= sun_in_air(e.shadows, q, max(0.05 * s, 0.1)); // (a point in the water, no surface of its own)
             if (there <= 0.0) {
                 continue;
             }
@@ -1914,7 +1914,7 @@ float3 sun_shafts(Look look, float3 source, float3 sigma, float start_depth, flo
     }
     // Water throws the sun's light on ahead far more than back (Henyey-Greenstein, 0.7).
     const float ahead = 0.51 / pow(max(1.49 - 1.4 * mu, 1e-3), 1.5) * 0.25;
-    return source * sum * ((0.4 + 3.2 * ahead) * saturate(look.waves));
+    return source * sigma * sum * ((1.0 + 12.0 * ahead) * saturate(look.waves));
 }
 
 // What drifts in any water: specks of silt and life, each a point the light catches. They hang in cells of the
@@ -1928,7 +1928,8 @@ float3 drifting_specks(float3 place, float3 light, float3 sigma, float start_dep
     [loop]
     for (uint i = 0u; i < 6u; ++i) {
         const float cell = k_speck_cells[i];
-        const float3 id = floor((v * k_speck_shells[i] + place) / cell);
+        const float3 in_cells = (v * k_speck_shells[i] + place) / cell;
+        const float3 id = floor(in_cells);
         const uint3 key = uint3(int3(id)) & (uint(k_weather_wrap / cell) - 1u);
         const float3 h = float3(weather_unit(uint3(key.xy, key.z * 8u + 1u)), weather_unit(uint3(key.xy, key.z * 8u + 2u)),
                                 weather_unit(uint3(key.xy, key.z * 8u + 3u)));
@@ -1938,12 +1939,14 @@ float3 drifting_specks(float3 place, float3 light, float3 sigma, float start_dep
         }
         const float turn = 6.2831853 * (push.surf_clock / k_surf_period + h.x);
         const float3 sway = float3(sin(turn), 0.5 * cos(turn + 6.2831853 * h.y), cos(turn)) * (0.06 * cell);
-        const float3 to = (id + 0.2 + 0.6 * h) * cell + sway - place;
+        const float3 to = (id * cell - place) + (0.2 + 0.6 * h) * cell + sway; // (in this order: 4 km from the wrap's start a float is as coarse as a speck)
         const float along = dot(to, v);
         const float off = sqrt(max(dot(to - v * along, to - v * along), 0.0));
         const float size = 0.0008 + 0.0022 * g.y * g.y * g.y; // metres
         const float wide = max(size, 0.75 * pixel * along);
-        const float shown = saturate(1.5 - off / wide) * (size / wide) * saturate(2.0 - 2.0 * abs(along - k_speck_shells[i]) / (0.45 * cell)) *
+        // (Gone by where the shell passes on into the next cell, too: or one vanished whole as the eye moved.)
+        const float3 inside = min(in_cells - id, 1.0 - (in_cells - id));
+        const float shown = saturate(1.5 - off / wide) * saturate(7.0 * min(inside.x, min(inside.y, inside.z))) * (size / wide) * saturate(2.0 - 2.0 * abs(along - k_speck_shells[i]) / (0.45 * cell)) *
                             saturate((length - along) * 20.0) * saturate((start_depth - to.y) * 20.0);
         if (along > 0.0 && shown > 0.0) {
             sum += exp(-sigma * (along + max(start_depth - to.y, 0.0))) * shown;
@@ -1981,11 +1984,16 @@ float3 under_camera_water(Frame f, float3 color, float3 v, float distance, float
         }
         if (c.shafts > 0.0 && open > 0.0) {
             const float3 shafts = sun_shafts(look, look.color * sun * open, sigma, start_depth, distance, v, l, 1u, e) * c.shafts;
-            through = max(through + shafts, through * 0.4); // (between the beams it is darker, never dark)
+            // (The brightest beam is so many times the haze it stands in; between the beams it is darker, never dark.)
+            const float3 most = through * (2.5 * max(c.shafts, 1.0)) + 1e-6;
+            through += max(select(shafts > 0.0, shafts / (1.0 + max(shafts, 0.0) / most), shafts), -0.6 * through);
         }
         if (c.specks > 0.0) {
             const float pixel = 2.0 / max(f.p11 * f.height, 1e-6);
             const float mu = dot(v, l);
+            if (open > 0.0) {
+                open *= sun_in_air(e.shadows, v * min(1.5, 0.5 * distance), 0.3); // (as shaded as the water before the eye)
+            }
             const float3 falls = ambient_light(f, float3(0.0, 1.0, 0.0)) * 0.2 + sun * (open * (0.12 + 0.36 / pow(max(1.36 - 1.2 * mu, 1e-3), 1.5)));
             // (The murkier the water, the more hangs in it.)
             through += drifting_specks(e.grime_place, falls, sigma, start_depth, distance, v, pixel, saturate(c.specks * (0.35 + 3.0 * look.turbidity)));

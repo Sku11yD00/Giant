@@ -884,6 +884,14 @@ GIANT_TEST("water render: d3d12 under water: far things hidden, near seen, split
     const auto still = draw();
     frame.settings.water_shafts = 0.0f;
     const auto still_haze = draw();
+    frame.underwater.look.waves = 1.0f;
+    const Vec3 day = frame.lighting.sun_direction;
+    frame.lighting.sun_direction = {0.0f, -0.3f, -0.95f};
+    const auto night_haze = draw();
+    frame.settings.water_shafts = 2.0f;
+    GIANT_CHECK(uneven(draw(), night_haze) == 0.0);
+    frame.settings.water_shafts = 0.0f;
+    frame.lighting.sun_direction = day;
     // Specks: a few pixels brighter, most as they were.
     frame.underwater.look.waves = 1.0f;
     frame.settings.water_specks = 3.0f;
