@@ -1117,6 +1117,7 @@ void write_maps(Json& material, const MaterialMaps& maps) {
         shade["hollow_power"] = Json::array({s.hollow_power[0], s.hollow_power[1], s.hollow_power[2]});
         if (!s.overlay.empty()) shade["overlay"] = s.overlay;
         shade["overlay_strength"] = s.overlay_strength;
+        if (s.overlay_multiplies) shade["overlay_multiplies"] = true;
         out["shade"] = std::move(shade);
     }
     if (!maps.normal_second.empty()) out["normal_second"] = maps.normal_second;
@@ -1161,6 +1162,8 @@ void write_wind(Json& material, const Material& m) {
         skin["lobe_mix"] = s.lobe_mix;
         skin["transmission"] = s.transmission;
         if (!s.transmission_map.empty()) skin["transmission_map"] = s.transmission_map;
+        if (!s.detail_mask.empty()) skin["detail_mask"] = s.detail_mask;
+        if (!s.spread_mask.empty()) skin["spread_mask"] = s.spread_mask;
         if (!s.detail_normal.empty()) skin["detail_normal"] = s.detail_normal;
         skin["detail_tiling"] = s.detail_tiling;
         if (s.detail_strength != 1.0f) skin["detail_strength"] = s.detail_strength;
@@ -1246,6 +1249,7 @@ void write_wind(Json& material, const Material& m) {
         if (h.flow_green_down) hair["flow_green_down"] = true;
         if (!h.root_map.empty()) hair["root_map"] = h.root_map;
         if (!h.id_map.empty()) hair["id_map"] = h.id_map;
+        if (!h.shine_mask.empty()) hair["shine_mask"] = h.shine_mask;
         if (h.id_shift_dark != d.id_shift_dark) hair["id_shift_dark"] = h.id_shift_dark;
         if (h.id_shift_light != d.id_shift_light) hair["id_shift_light"] = h.id_shift_light;
         if (h.recolor != d.recolor) hair["recolor"] = h.recolor;
@@ -4286,6 +4290,7 @@ void read_maps(Reader& r, const std::string& path, MaterialMaps& out, std::strin
             s.hollow_power[0] = power.x, s.hollow_power[1] = power.y, s.hollow_power[2] = power.z;
             sr.string("overlay", s.overlay, false, k_max_mesh_path_bytes);
             sr.number("overlay_strength", s.overlay_strength, 0, 1);
+            sr.boolean("overlay_multiplies", s.overlay_multiplies);
             sr.finish();
         }
         mr.string("normal_second", out.normal_second, false, k_max_mesh_path_bytes);
@@ -4340,6 +4345,8 @@ void read_skin(Reader& r, const std::string& path, std::optional<SkinLook>& out,
         sr.number("lobe_mix", s.lobe_mix, 0, 1);
         sr.number("transmission", s.transmission, 0, 1);
         sr.string("transmission_map", s.transmission_map, false, k_max_mesh_path_bytes);
+        sr.string("detail_mask", s.detail_mask, false, k_max_mesh_path_bytes);
+        sr.string("spread_mask", s.spread_mask, false, k_max_mesh_path_bytes);
         sr.string("detail_normal", s.detail_normal, false, k_max_mesh_path_bytes);
         sr.number("detail_tiling", s.detail_tiling, 1, 256);
         sr.number("detail_strength", s.detail_strength, 0, 1);
@@ -4451,6 +4458,7 @@ void read_hair_cards(Reader& r, const std::string& path, Material& material, std
         hr.boolean("flow_green_down", h.flow_green_down);
         hr.string("root_map", h.root_map, false, k_max_mesh_path_bytes);
         hr.string("id_map", h.id_map, false, k_max_mesh_path_bytes);
+        hr.string("shine_mask", h.shine_mask, false, k_max_mesh_path_bytes);
         hr.number("id_shift_dark", h.id_shift_dark, -0.5, 0.5);
         hr.number("id_shift_light", h.id_shift_light, -0.5, 0.5);
         hr.number("recolor", h.recolor, 0, 1);

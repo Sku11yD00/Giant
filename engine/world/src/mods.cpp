@@ -831,13 +831,16 @@ bool each_mod_file(World& world, const Each& each) {
                (!m.skin || (each(m.skin->detail_normal, where + "skin.detail_normal") &&
                             each(m.skin->displacement, where + "skin.displacement") &&
                             each(m.skin->transmission_map, where + "skin.transmission_map") &&
+                            each(m.skin->detail_mask, where + "skin.detail_mask") &&
+                            each(m.skin->spread_mask, where + "skin.spread_mask") &&
                             each(m.skin->shine.mask, where + "skin.shine.mask") &&
                             each(m.skin->shine.cavity_map, where + "skin.shine.cavity_map") &&
                             std::all_of(m.skin->shine.areas.begin(), m.skin->shine.areas.end(),
                                         [&](auto& a) { return each(a.mask, where + "skin.shine.areas.mask"); }))) &&
                (!m.hair_cards || (each(m.hair_cards->flow_map, where + "hair_cards.flow_map") &&
                                   each(m.hair_cards->root_map, where + "hair_cards.root_map") &&
-                                  each(m.hair_cards->id_map, where + "hair_cards.id_map")));
+                                  each(m.hair_cards->id_map, where + "hair_cards.id_map") &&
+                                  each(m.hair_cards->shine_mask, where + "hair_cards.shine_mask")));
     };
     for (usize i = 0; i < world.person_looks.size(); ++i) {
         auto& look = world.person_looks[i];

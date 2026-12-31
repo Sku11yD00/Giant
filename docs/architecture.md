@@ -5833,12 +5833,23 @@ shapes, and grafts, soft parts and swells add theirs, so a mesh keeps up
 to 2048 morph targets (`geometry::k_max_morph_targets`, 512 before, 256
 before that; the skinning pass reads a
 vertex's moves only, so the cost is by what moves a vertex, not by the
-count). Not read yet: each
+count). The skin's "MicroNormalMask" and "SSS Map" are its look's
+`detail_mask` and `spread_mask` (one two-channel texture, `TextureLibrary::request_masks`,
+read once on a skin pixel: the detail normals' strength times its red, the
+spread's strength times twice its green, never wanted sharper than 1024 texels a side); a hair
+part's "Hair Specular Mask Map" is its `HairCardLook::shine_mask` (both highlights
+times it); any material's "Blend" map of the Multiply or Overlay mode, by its "Strength", and an
+eye's "EyeBlendMap2", by half its "BlendMap2 Strength", are worked into the colour
+texture (`ColourShade::overlay`, `overlay_multiplies`). Said at import, and not drawn: a Blend map of
+another mode, bumps on an eye's white ("Sclera Normal", where "Sclera Flatten Normal" is
+under 1), an inner iris colour ("Inner Iris Mask", where "Iris Inner Scale" is over 0).
+Not read yet: each other
 map's "Strength", the materials' "Diffuse Color", the sclera's own image
-and brightness, the masks that vary roughness and scatter over the face,
-the teeth's back roughness, the skin's "MicroNormalMask", "SSS Map" and
-"Blend Mask", the eye's sclera and iris normal maps, "EyeBlendMap2" and
-"Inner Iris Mask", hair's vertex colour tint and specular maps. The expression wrinkle maps are
+(the cornea's colour image carries it), the teeth's back roughness, the skin's
+"Blend Mask" (with a second colour layer of strength 0 it changes nothing), the iris's normal map
+(Reallusion's own importers leave it out), hair's "Hair Specular Map Strength" (the highlights were
+matched to Character Creator 5 by eye without it), hair's vertex colour tint, and the tear line
+(a blended wet shell: as glass it would turn the glass passes on for every character). The expression wrinkle maps are
 "Expression wrinkles" below.
 Two meshes of one character that share a material's name draw alike (the
 JSON is read by material name).
