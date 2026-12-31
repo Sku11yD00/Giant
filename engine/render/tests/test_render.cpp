@@ -3539,6 +3539,47 @@ GIANT_TEST("render: d3d12 a shut room is dark inside by day, an open one lit") {
     frame.sky = {};
     frame.settings.weather_cover = true;
     frame.settings.debug_view = DebugView::lighting;
+    // A window in the far wall, 1 m wide and 1.2 m tall, the wall beside it looked at level: its last voxel
+    // faces half into the opening and sees the day. A pale rim a voxel wide was round each window of a dim
+    // room (the owner's machine, 2026-12-31). The room and the eye stand off the voxels' grid by 0.1 and 0.2 m: with
+    // the wall's face on it that voxel lies before the wall and looks past the opening, and there is no rim to find.
+    const float side = half - 0.5f, sill = 0.9f, head = tall - sill - 1.2f;
+    const double wall_z = -(half + t / 2.0);
+    instances.erase(instances.begin() + 4);
+    cube(-(0.5 + side / 2.0), t + tall / 2.0, wall_z, side, tall, t);
+    cube(0.5 + side / 2.0, t + tall / 2.0, wall_z, side, tall, t);
+    cube(0.0, t + sill / 2.0, wall_z, 1.0f, sill, t);
+    cube(0.0, t + tall - head / 2.0, wall_z, 1.0f, head, t);
+    const DVec3 off_grid{0.1, 0.0, 0.2};
+    for (usize i = 1; i < instances.size(); ++i) {
+        instances[i].position = instances[i].position + off_grid;
+    }
+    const std::vector<u8> window_view = draw(inside + off_grid, EulerDegrees{});
+    instances = room;
+    // (The wall from `from` to `to` metres off the opening, on its near side and its far one, level with its middle.)
+    const auto beside_window = [&](double from, double to) {
+        const double away = inside.z - origin.z + half;
+        double sum = 0.0;
+        int n = 0;
+        for (u32 y = 0; window_view.size() == k_w * k_h * 4 && y < k_h; ++y) {
+            for (u32 x = 0; x < k_w; ++x) {
+                const double tall_half = away * std::tan(k_pi / 6.0);
+                const double at_x = inside.x - origin.x + ((x + 0.5) / k_w * 2.0 - 1.0) * tall_half * k_w / k_h;
+                const double at_y = inside.y - origin.y - t + (1.0 - (y + 0.5) / k_h * 2.0) * tall_half;
+                const double off = std::abs(at_x) - 0.5;
+                if (off < from || off > to || at_y < 1.1 || at_y > 1.9) continue;
+                const double c = window_view[(static_cast<usize>(y) * k_w + x) * 4 + 1] / 255.0;
+                sum += c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4);
+                ++n;
+            }
+        }
+        return n > 0 ? sum / n : -1.0;
+    };
+    const double rim = beside_window(0.02, 0.10);
+    const double wall_off = beside_window(0.35, 0.65);
+    std::printf("the wall beside a window %.4f, half a metre off %.4f\n", rim, wall_off);
+    GIANT_CHECK(rim >= 0.0 && wall_off > 0.0);
+    GIANT_CHECK(rim < wall_off * 2.0 + 0.005);
     instances.pop_back(); // no roof
     const double open = middle(draw(inside, at_wall));
     std::printf("shut room's far wall under the roof %.4f, lower down %.4f\n", edge, below);
@@ -3632,9 +3673,10 @@ GIANT_TEST("render: d3d12 light that falls at once leaves no bright grid of old 
     const rhi::TextureHandle target = device->create_texture(target_desc);
 
     // Open ground from 6 m above, several bricks across, under a bare sky that falls to a fortieth from one frame
-    // to the next. A brick's faces by its edge are averaged with the next brick's light of the round before
-    // (voxel_light.slang, surface_average), held to thrice their own: at a corner, where that is 45 of the tent's
-    // 81, at most 2.1 times the new light. With that let in each of the three times it averages, 8 times.
+    // to the next. A brick's faces by its edge are averaged with what the next brick alone made of its
+    // light the round before (voxel_light.slang, surface_average), twice over and held to 1.5 times their own: at a
+    // corner, where that is 45 of the tent's 81, at most 1.6 times the new light. One round on it is new there
+    // too, and all of the old is gone; given the next brick's light as shown, it went to and fro for rounds.
     const DVec3 origin{30'000.0, 60.0, 50'000.0};
     std::vector<Instance> instances(1);
     instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
@@ -3689,14 +3731,18 @@ GIANT_TEST("render: d3d12 light that falls at once leaves no bright grid of old 
     const std::vector<double> bright = draw(16);
     sky(0.1f);
     const std::vector<double> first = draw(1); // (each brick lit once since)
+    const std::vector<double> second = draw(1);
     const std::vector<double> settled = draw(16);
-    GIANT_CHECK(bright.size() == k_w * k_h && first.size() == bright.size() && settled.size() == bright.size());
-    if (first.size() == k_w * k_h && settled.size() == first.size() && bright.size() == first.size()) {
+    GIANT_CHECK(bright.size() == k_w * k_h && first.size() == bright.size() && settled.size() == bright.size() &&
+                second.size() == bright.size());
+    if (second.size() == k_w * k_h && first.size() == k_w * k_h && settled.size() == first.size() && bright.size() == first.size()) {
         const usize middle = first.size() / 2;
-        std::printf("light falls: before %.3f, a frame after %.3f to %.3f (middle %.3f), settled %.3f to %.3f\n", bright[middle],
-                    first.front(), first.back(), first[middle], settled.front(), settled.back());
+        std::printf("light falls: before %.3f, a frame after %.3f to %.3f (middle %.3f), two %.3f to %.3f, settled %.3f to %.3f\n",
+                    bright[middle], first.front(), first.back(), first[middle], second.front(), second.back(),
+                    settled.front(), settled.back());
         GIANT_CHECK(settled[middle] > 0.02 && settled[middle] < 0.5 * bright[middle]); // (the light did fall)
-        GIANT_CHECK(first.back() < 3.0 * settled[middle]);
+        GIANT_CHECK(first.back() < 2.0 * settled[middle]);
+        GIANT_CHECK(second.back() < 1.15 * settled.back()); // (no old light left)
     }
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);
@@ -7131,7 +7177,7 @@ GIANT_TEST("render: d3d12 a sandstorm is no even fog: sand streams by on the win
     frame.sky.fog_falloff = 0.002f;
     frame.sky.dust = 1.0f;
     frame.sky.dust_color = {0.72f, 0.5f, 0.29f};
-    frame.sky.time = 20.0;
+    frame.sky.time = 12.0;
     const auto draw = [&] {
         for (int i = 0; i < 4; ++i) {
             rhi::CommandList* cmd = device->begin_frame(nullptr);
@@ -7167,17 +7213,19 @@ GIANT_TEST("render: d3d12 a sandstorm is no even fog: sand streams by on the win
     frame.sky.wind = {22.0f, 0.0f, 0.0f};
     const std::vector<u8> blown = draw();
     const std::vector<u8> again = draw();
-    frame.sky.time = 21.0;
+    frame.sky.time = 13.0;
     const std::vector<u8> later = draw();
     // (No wind: nothing streams, whatever is said to be blown.)
     frame.sky.wind = {};
     const std::vector<u8> calm = draw();
+    frame.sky.time = 21.0;
     const long pixels = static_cast<long>(k_w) * k_h;
     std::printf("sandstorm: uneven by %.2f still, %.2f blown; %ld of %ld pixels another a second on, %ld drawn again, %ld calm against still\n",
                 uneven(still), uneven(blown), apart(blown, later), pixels, apart(blown, again), apart(calm, still));
-    // (Measured on the software card: 0.06 still, 0.39 blown; 84 of 6144 pixels another by over 3
-    // levels a second on. Veils are soft: a tenth of the murk's light, not stripes.)
-    GIANT_CHECK(uneven(blown) > uneven(still) * 3.0 + 0.15);
+    // (Measured on the software card, with an older pattern: 0.06 still, 0.39 blown (a model of this one:
+    // 0.28 to 0.38 by the moment); 84 of 6144
+    // pixels another by over 3 levels a second on. Veils are soft: a tenth of the murk's light, not stripes.)
+    GIANT_CHECK(uneven(blown) > uneven(still) * 2.0 + 0.1);
     GIANT_CHECK(apart(blown, later) * 150 > pixels);
     GIANT_CHECK(apart(blown, again) == 0);
     GIANT_CHECK(apart(calm, still) * 50 < pixels);
@@ -7234,6 +7282,50 @@ GIANT_TEST("render: d3d12 a sandstorm is no even fog: sand streams by on the win
         GIANT_CHECK(mean(to_sun) < mean(from_sun) * 1.5 + 4.0);
         GIANT_CHECK(apart(clouded, bare) * 100 < pixels);
         frame = noon;
+    }
+    // Sand blown over the ground snakes: from 4 m straight over it, its light changes along the wind
+    // too, not only across it (it lay in straight rays), and one slide later (4 s) it is not the
+    // same picture over again.
+    {
+        const FrameInput storm = frame;
+        std::vector<Instance> ground(1);
+        ground[0].mesh = renderer->builtin(BuiltinMesh::plane);
+        ground[0].scale = {16.0f, 1.0f, 16.0f};
+        std::vector<Material> grey(1);
+        grey[0].base_color = {0.1f, 0.1f, 0.1f};
+        grey[0].roughness = 0.9f;
+        frame.instances = ground;
+        frame.materials = grey;
+        frame.view.position = {0.0, 4.0, 0.0};
+        frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -k_pi * 0.5f);
+        frame.settings.precipitation = false; // (no veils in the air before it)
+        frame.settings.ambient_occlusion = false;
+        frame.sky.fog_density = 1e-5f;
+        frame.sky.wind = {22.0f, 0.0f, 0.0f};
+        frame.sky.dust_blown = 1.0f;
+        double along = 0.0, across = 0.0;
+        std::vector<u8> first, slide_on;
+        for (int t = 0; t < 5; ++t) {
+            frame.sky.time = 20.0 + t;
+            const std::vector<u8> p = draw();
+            for (u32 y = 0; y + 4 < k_h; ++y)
+                for (u32 x = 0; x + 4 < k_w; ++x) {
+                    const int here = p[(y * k_w + x) * 4 + 1];
+                    along += std::abs(here - p[(y * k_w + x + 4) * 4 + 1]);
+                    across += std::abs(here - p[((y + 4) * k_w + x) * 4 + 1]);
+                }
+            if (t == 0) first = p;
+            if (t == 4) slide_on = p;
+        }
+        const double steps = 5.0 * (k_h - 4) * (k_w - 4);
+        std::printf("blown sand: steps of %.2f along the wind, %.2f across it; %ld of %ld pixels other a slide on\n", along / steps, across / steps,
+                    apart(first, slide_on), pixels);
+        // (A model of the shader: 0.28 of the step across; the straight rays 0.11.)
+        GIANT_CHECK(across / steps > 2.0);
+        GIANT_CHECK(along > across * 0.2);
+        GIANT_CHECK(along < across * 0.7);
+        GIANT_CHECK(apart(first, slide_on) * 4 > pixels);
+        frame = storm;
     }
     // A wall of dust seen from outside: its face in billows, where a bank of fog is smooth.
     frame.sky.dust = 0.0f;
@@ -11740,7 +11832,7 @@ GIANT_TEST("render: d3d12 snow and wet ground under the weather, kept off where 
             std::printf("a turned roof's edge in the snow: in %.0f rows, %.2f columns a row, at most %.1f from a line\n", n, slope, furthest);
             GIANT_CHECK(n > k_h / 2);
             GIANT_CHECK(std::abs(slope) > 0.7 && std::abs(slope) < 1.4); // (45 degrees)
-            GIANT_CHECK(furthest < 6.0);                                 // 0.17 m: 0.03 m a pixel
+            GIANT_CHECK(furthest < 9.0);                                 // 0.27 m, its rag's deepest: 0.03 m a pixel (metre steps: over 0.45 m)
         }
     }
     GIANT_CHECK(!device->device_lost());

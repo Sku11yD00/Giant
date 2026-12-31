@@ -2,7 +2,7 @@
 // splashing on what it falls on (the first surface under it: a roof, a deck,
 // a slab, else the terrain; not on water, nor on snow), and in a storm
 // leaves and grit blown along the ground (not where something is overhead;
-// grit only off dry ground). Given each frame to EffectsState within
+// grit only off dry ground, and not in a sandstorm). Given each frame to EffectsState within
 // the weather's own budgets (EffectsState::add_burst), on the game clock
 // (paused: none), deterministic (each from a hash of a count), nothing made
 // on the frame path.

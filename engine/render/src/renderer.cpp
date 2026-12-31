@@ -477,7 +477,7 @@ constexpr double k_cloud_shadow_metres = 32000.0; // the square the cloud shadow
 // k_billow_metres 2600, k_billow_detail_metres 420; sky.slang's storms 1800, 900, 720).
 constexpr double k_billow_period = 327600.0;
 // Metres blown snow's streaks wrap at along and across the wind: their noises (sky_common.slang
-// weather_surface, cells 1/0.2, 1/0.5 along, 1/2.5, 1/6 across) repeat a whole number of times.
+// weather_surface: their scales are whole tenths of a cell a metre) repeat a whole number of times.
 constexpr double k_drift_period = 40960.0;
 constexpr u32 k_cover_size = 256;        // the cover map (sky_common.slang has the same)
 constexpr double k_cover_near = 0.25;    // metres a texel of its near square (sky_common.slang has the same)
@@ -10319,13 +10319,14 @@ void Renderer::copy_streaming_stats() {
 bool Renderer::ensure_voxel_light() {
     if (!m_voxel_light.valid() && !m_voxel_light_failed) {
         rhi::BufferDesc desc;
-        // Two slots a voxel (voxel_gi.slang's light_slot): a thin voxel's light for each face.
-        desc.size = u64{m_voxels->capacity()} * voxel::k_brick_voxels * 2 * 4;
+        // Two slots a voxel (voxel_gi.slang's light_slot): a thin voxel's light for each face. A word each, and at
+        // the end a byte each: how bright the face was by its brick alone (voxel_light.slang's own_light).
+        desc.size = u64{m_voxels->capacity()} * voxel::k_brick_voxels * 2 * (4 + 1);
         desc.usage = rhi::BufferUsage::shader_read | rhi::BufferUsage::shader_write;
         desc.name = "voxel light";
         m_voxel_light = m_device.create_buffer(desc);
         if (!m_voxel_light.valid()) {
-            // Not tried again every frame (a failing 128 MiB allocation each
+            // Not tried again every frame (a failing 160 MiB allocation each
             // frame would hitch); turning gi off and on tries again.
             m_voxel_light_failed = true;
             log_error("render", "could not create the voxel light pool (out of GPU memory?); no global illumination");
