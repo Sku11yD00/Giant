@@ -115,10 +115,11 @@ void TileSolids::add(const Obstacle& o, float bottom, float top) {
         const float across = n.y; // twice its area seen from above, more or less
         const float size = length(n);
         if (!(size > 0.0f) || std::fabs(across) < 1e-4f * size) continue; // (a wall)
-        u32 i0 = 0, i1 = 0, j0 = 0, j1 = 0;
-        if (!samples(x0, x1, i0, i1) || !samples(z0, z1, j0, j1)) continue;
         const bool faces_up = (across > 0.0f) != mirrored, both = t >= one_sided;
         const bool flat = std::fabs(across) >= walked * size;
+        kept.stood = flat && (faces_up || both);
+        u32 i0 = 0, i1 = 0, j0 = 0, j1 = 0;
+        if (!samples(x0, x1, i0, i1) || !samples(z0, z1, j0, j1)) continue;
         for (u32 j = j0; j <= j1; ++j) {
             for (u32 i = i0; i <= i1; ++i) {
                 const float x = middle(i), z = middle(j);
@@ -145,6 +146,36 @@ void TileSolids::sort() {
     m_first.assign(usize{k_nav_side} * k_nav_side + 1, 0);
     for (const Hit& h : m_hits) ++m_first[h.k + 1];
     for (usize k = 1; k < m_first.size(); ++k) m_first[k] += m_first[k - 1];
+}
+
+void TileSolids::tops(std::vector<Spot>& spots) const {
+    // (By the sample each is in: a triangle looks at those of the samples it is over. Up to a sample past the tile's edge:
+    // by the last sample in it.)
+    constexpr u32 n = k_nav_side;
+    const auto cell = [](float m) { return static_cast<u32>(std::clamp(m / static_cast<float>(k_nav_spacing), 0.0f, static_cast<float>(n - 1))); };
+    std::vector<std::pair<u32, u32>> by; // (sample, spot)
+    for (u32 k = 0; k < static_cast<u32>(spots.size()); ++k) by.push_back({cell(spots[k].z) * n + cell(spots[k].x), k});
+    std::sort(by.begin(), by.end());
+    if (by.empty()) return;
+    for (const Triangle& t : m_triangles) {
+        if (!t.stood) continue;
+        const Vec3 &a = t.a, &b = t.b, &c = t.c;
+        const float x0 = std::min({a.x, b.x, c.x}), x1 = std::max({a.x, b.x, c.x}), z0 = std::min({a.z, b.z, c.z}), z1 = std::max({a.z, b.z, c.z});
+        constexpr float past = static_cast<float>(k_nav_spacing);
+        if (x1 < -past || z1 < -past || x0 > k_side + past || z0 > k_side + past) continue;
+        const float area = (b.z - a.z) * (c.x - a.x) - (b.x - a.x) * (c.z - a.z);
+        for (u32 j = cell(z0); j <= cell(z1); ++j) {
+            auto at = std::lower_bound(by.begin(), by.end(), std::pair<u32, u32>{j * n + cell(x0), 0u});
+            for (; at != by.end() && at->first <= j * n + cell(x1); ++at) {
+                Spot& s = spots[at->second];
+                const float u = ((c.x - b.x) * (s.z - b.z) - (c.z - b.z) * (s.x - b.x)) / -area;
+                const float v = ((a.x - c.x) * (s.z - c.z) - (a.z - c.z) * (s.x - c.x)) / -area;
+                const float w = 1.0f - u - v;
+                if (u < -1e-5f || v < -1e-5f || w < -1e-5f) continue;
+                s.tops.push_back(a.y * u + b.y * v + c.y * w);
+            }
+        }
+    }
 }
 
 TileSolids::Within TileSolids::within(u32 k, float y) const {

@@ -10,6 +10,7 @@ giant_module(nav
 giant_module_tests(nav
   SOURCES
     tests/test_nav.cpp
+    tests/test_floors.cpp
     tests/test_solids.cpp
     tests/test_follow.cpp
     tests/test_route.cpp

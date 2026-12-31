@@ -1184,6 +1184,27 @@ struct PhysicsWorld::Impl {
         }
     };
 
+    // ... nor anybody (what is there to stand on or under).
+    struct NoPeople final : JPH::BodyFilter {
+        const Impl& impl;
+        const NotItsOwn& others;
+        NoPeople(const Impl& i, const NotItsOwn& o) : impl(i), others(o) {}
+        bool ShouldCollide(const JPH::BodyID& id) const override { return !impl.is_character_body(id) && others.ShouldCollide(id); }
+    };
+
+    // Whether somebody is overlapped by more than `most`.
+    struct IntoPeople final : JPH::CollideShapeCollector {
+        const Impl& impl;
+        float most;
+        bool met = false;
+        IntoPeople(const Impl& i, float m) : impl(i), most(m) {}
+        void AddHit(const JPH::CollideShapeResult& r) override {
+            if (!impl.is_character_body(r.mBodyID2) || !(r.mPenetrationDepth > most)) return;
+            met = true;
+            ForceEarlyOut();
+        }
+    };
+
     // What a striker overlaps, no more than so many (which: as the shapes' trees give them, the
     // same every run).
     struct SomeHits final : JPH::CollideShapeCollector {
@@ -3724,12 +3745,89 @@ struct PhysicsWorld::Impl {
         const JPH::RVec3 from = cv.GetPosition();
         cv.ExtendedUpdate(dt, gravity, update, system.GetDefaultBroadPhaseLayerFilter(layers::moving),
                           system.GetDefaultLayerFilter(layers::moving), NotItsOwn(*this, c.desc.user, &c), {}, temp);
+        const bool over = towards_ground && !calm && over_corner(c, from, out, want, gravity, dt);
         c.velocity = from_jolt(JPH::Vec3(cv.GetPosition() - from) / dt);
+        if (over) { // (put down on the edge's rim it may be pushed off it: no speed of its own, which would build up step by step)
+            const float fast = std::hypot(c.velocity.x, c.velocity.z), most = std::hypot(out.GetX(), out.GetZ());
+            if (fast > most) c.velocity = {c.velocity.x * most / fast, c.velocity.y, c.velocity.z * most / fast};
+        }
         if (calm) { // (pushed out of what it grew into: no run into it)
             c.against.clear();
         } else {
             bump(c, out, was);
         }
+    }
+
+    // Held at the edge of a step it could take: met right at its edge, or its corner, Jolt goes by the top's normal, takes
+    // it for ground to walk on and tries no step up, while the edge itself is as good as a wall. So from a step higher,
+    // and down again onto what is there; where that gets it no farther, or only onto a ledge too narrow to go on from (a
+    // wall's courses, stairs as steep as a ladder), it stays where it was (false).
+    bool over_corner(Character& c, const JPH::RVec3& from, const JPH::Vec3& out, const JPH::Vec3& want, const JPH::Vec3& gravity, float dt) {
+        JPH::CharacterVirtual& cv = *c.body;
+        const float speed = want.Length();
+        if (!(speed > 0.1f) || !(c.desc.step_height > 0.0f) || !cv.IsSupported()) return false;
+        const JPH::Vec3 asked(out.GetX(), 0.0f, out.GetZ()), moved(cv.GetPosition() - from);
+        const float walkable = std::cos(JPH::DegreesToRadians(c.desc.max_slope_degrees));
+        const double feet = cv.GetPosition().GetY();
+        // (Held as it goes into the edge: met at a slant one slides along it.)
+        bool edge = false;
+        JPH::RVec3 top = cv.GetPosition(); // the highest of them,
+        JPH::Vec3 ahead = want / speed;    // and the way into it
+        for (const JPH::CharacterContact& k : cv.GetActiveContacts()) {
+            if (!k.mHadCollision || k.mWasDiscarded || k.mCharacterB != nullptr || k.mMotionTypeB == JPH::EMotionType::Dynamic || !(k.mContactNormal.GetY() < walkable) ||
+                !(k.mSurfaceNormal.GetY() >= walkable) || static_cast<double>(k.mPosition.GetY()) - feet > static_cast<double>(c.desc.step_height)) {
+                continue;
+            }
+            const JPH::Vec3 into = JPH::Vec3(-k.mContactNormal.GetX(), 0.0f, -k.mContactNormal.GetZ()).NormalizedOr(JPH::Vec3::sZero());
+            if (!(into.Dot(want) > 0.2f * speed) || !(moved.Dot(into) < 0.1f * asked.Dot(into) * dt)) continue;
+            if (edge && !(k.mPosition.GetY() > top.GetY())) continue;
+            edge = true;
+            top = k.mPosition;
+            ahead = into;
+        }
+        if (!edge) return false;
+        const auto gone = [&] { return JPH::Vec3(cv.GetPosition() - from).Dot(ahead); };
+        const float before = gone(), most = asked.Dot(ahead) * dt;
+        const JPH::RVec3 held = cv.GetPosition();
+        const auto broad = system.GetDefaultBroadPhaseLayerFilter(layers::moving);
+        const auto layer = system.GetDefaultLayerFilter(layers::moving);
+        const NotItsOwn others(*this, c.desc.user, &c);
+        const NoPeople things(*this, others);
+        // (Under a low ceiling only as high as the edge.)
+        JPH::Vec3 up(0.0f, c.desc.step_height, 0.0f);
+        const auto room = [&] {
+            JPH::AnyHitCollisionCollector<JPH::CollideShapeCollector> hit;
+            cv.CheckCollision(held + up, cv.GetRotation(), ahead, 0.0f, cv.GetShape(), held, hit, broad, layer, things, {});
+            if (hit.HadHit()) return false;
+            // (Those it touches in a crowd are beside it: only not up into one standing over it, who would be flung off.)
+            IntoPeople into(*this, 0.1f * c.desc.radius);
+            cv.CheckCollision(held + up, cv.GetRotation(), ahead, 0.0f, cv.GetShape(), held, into, broad, layer, others, {});
+            return !into.met;
+        };
+        if (!room()) {
+            up.SetY(std::min(static_cast<float>(static_cast<double>(top.GetY()) - feet) + 1.1f * cv.GetCharacterPadding(), c.desc.step_height));
+            if (!(up.GetY() > 0.0f) || !room()) return false;
+        }
+        // What is stood on a little past the edge, from head height down: no higher than one walks up from there.
+        const float past = 0.5f * c.desc.radius, over = 0.95f * c.desc.height;
+        const JPH::RRayCast down_there{top + past * ahead + JPH::Vec3(0.0f, over, 0.0f), JPH::Vec3(0.0f, -over, 0.0f)};
+        JPH::RayCastResult there;
+        if (system.GetNarrowPhaseQuery().CastRay(down_there, there, broad, layer, things) &&
+            over * (1.0f - there.mFraction) > past * std::tan(JPH::DegreesToRadians(c.desc.max_slope_degrees)) + 0.1f * past) {
+            return false;
+        }
+        cv.SetPosition(held + up);
+        cv.RefreshContacts(broad, layer, others, {}, temp);
+        cv.SetLinearVelocity(asked);
+        cv.Update(dt, gravity, broad, layer, others, {}, temp);
+        const bool down = cv.StickToFloor(-up * 1.05f, broad, layer, others, {}, temp);
+        const bool on = down && gone() > std::max(before, 0.0f) + 0.5f * most;
+        if (!on) {
+            cv.SetPosition(held);
+            cv.RefreshContacts(broad, layer, others, {}, temp);
+        }
+        cv.SetLinearVelocity(out);
+        return on;
     }
 
     // A fixed step swimming: through the water at its input (carried by the
@@ -5497,6 +5595,8 @@ std::optional<world::WaterHere> PhysicsWorld::water_at(double x, double z) const
 bool PhysicsWorld::is_character_body(BodyId id) const {
     return id != k_no_body && m_impl->is_character_body(from_id(id));
 }
+
+bool PhysicsWorld::is_dynamic(BodyId id) const { return contains(id) && m_impl->bodies_interface().GetMotionType(from_id(id)) == JPH::EMotionType::Dynamic; }
 
 std::optional<RayHit> PhysicsWorld::raycast(const DVec3& origin, const Vec3& direction, double max_distance) const {
     return raycast(origin, direction, max_distance, RayFilter{});

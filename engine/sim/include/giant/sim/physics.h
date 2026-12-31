@@ -764,6 +764,8 @@ public:
     usize characters() const;
     // Whether the body stands for a character (character_body of one).
     bool is_character_body(BodyId id) const;
+    // Whether the body moves by itself (Motion::dynamic): a crate, not a wall or a door.
+    bool is_dynamic(BodyId id) const;
 
     // Ragdolls (see RagdollDesc). k_no_ragdoll for a description that
     // cannot be (no bones or too many, a parent that is not an earlier

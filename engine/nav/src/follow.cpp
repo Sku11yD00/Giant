@@ -59,7 +59,7 @@ bool drops_away(const NavMap& map, const DVec3& from, const DVec3& to, bool* int
         if (k > 0.0 && i == li && j == lj) continue;
         li = i;
         lj = j;
-        const NavMap::Sample s = map.sample(i, j);
+        const NavMap::Sample s = map.sample(map.near(i, j, height), j); // (of the floor it is on)
         if (!s.built) {
             stood = false; // (not known yet)
             continue;
@@ -80,6 +80,8 @@ bool drops_away(const NavMap& map, const DVec3& from, const DVec3& to, bool* int
 
 namespace {
 constexpr double k_on_corner = 0.15;  // metres from a corner within which it has been reached, whatever is beyond
+constexpr double k_right_on = 0.05;   // ... with stairs up or down from it: which tread one stands on tells whether the way on is a step or a drop
+constexpr double k_beside_corner = 0.3; // metres up or down to it, or to the next, that say there are stairs between
 constexpr double k_corner_look = 2.0; // metres of the way on from it looked at for a drop
 } // namespace
 
@@ -90,22 +92,30 @@ bool walled(const NavMap& map, const DVec3& from, const DVec3& to) {
     const i64 ei = NavMap::sample_of(to.x), ej = NavMap::sample_of(to.z);
     const float step = map.settings().step_height + 1e-3f;
     float height = 0.0f;
+    u32 shut = 0;       // the sample's before
     bool stood = false; // (off the edge of what is walked, it is on its way out first)
     i64 li = 0, lj = 0;
     for (double k = 0.0; k <= steps; k += 1.0) {
         const double t = steps > 0.0 ? k / steps : 0.0;
         const i64 i = NavMap::sample_of(from.x + dx * t), j = NavMap::sample_of(from.z + dz * t);
         if (k > 0.0 && i == li && j == lj) continue;
+        const i64 di = i - li, dj = j - lj;
         li = i;
         lj = j;
-        const NavMap::Sample s = map.sample(i, j);
+        const NavMap::Sample s = map.sample(map.near(i, j, stood ? static_cast<double>(height) : from.y), j);
         if (!s.built) return false; // (not known)
         if (s.aside && k > 0.0 && (i != ei || j != ej)) return true; // (gone through at one spot of it only)
         if (!s.walkable) {
             if (stood) return true;
             continue;
         }
-        if (stood && s.height > height + step) return true;
+        // (Up or down: a corner is not cut over a stair's open side by hopping off it either.)
+        if (stood && std::fabs(s.height - height) > step) return true;
+        // (Over the open side of a flight of stairs; both ways at once at a corner.)
+        const u32 ways = (di > 0 ? 1u : di < 0 ? 2u : 0u) | (dj > 0 ? 4u : dj < 0 ? 8u : 0u);
+        const u32 back = (di > 0 ? 2u : di < 0 ? 1u : 0u) | (dj > 0 ? 8u : dj < 0 ? 4u : 0u);
+        if (stood && k > 0.0 && ((shut & ways) != 0 || (u32{s.shut} & back) != 0)) return true;
+        shut = s.shut;
         height = s.height;
         stood = true;
     }
@@ -182,25 +192,28 @@ Steering PathFollower::steer(const DVec3& at, std::span<const Neighbour> near, c
     }
     // On to the next corner once near this one, or past it (beyond it
     // along the way it was walked to: a hairpin is walked round, not cut).
+    const auto elsewhere = [&](const DVec3& p) { return settings.storey > 0.0f && std::fabs(at.y - p.y) > static_cast<double>(settings.storey); };
     while (m_corner + 1 < m_path.size()) {
         const DVec3& c = m_path[m_corner];
+        if (elsewhere(c)) break;
         const DVec3& prev = m_corner > 0 ? m_path[m_corner - 1] : c;
         const double past = (at.x - c.x) * (c.x - prev.x) + (at.z - c.z) * (c.z - prev.z);
         const double off = flat_distance(at, c);
         if (off > (m_corner > 0 ? static_cast<double>(corner) : std::max(k_on_corner, static_cast<double>(speed) / 60.0)) && !(past > 0.0)) break;
         // (Shoved past it to one side, or round it too soon, the way on may lead over a drop, as at the mouth
         // of a bridge, or into a door's jamb: up to the corner itself, then.)
-        if (ground != nullptr && off > k_on_corner) {
-            const DVec3& next = m_path[m_corner + 1];
+        // (Right over it, or under it, on a flight of stairs it stands beside: not there yet either.)
+        const DVec3& next = m_path[m_corner + 1];
+        if (ground != nullptr && (off > (std::fabs(next.y - at.y) > k_beside_corner ? k_right_on : k_on_corner) || std::fabs(at.y - c.y) > k_beside_corner)) {
             const double way = flat_distance(at, next), look = std::min(way, k_corner_look);
             const DVec3 on = way > 1e-6 ? at + DVec3{next.x - at.x, 0.0, next.z - at.z} * (look / way) : at;
-            if (way > 1e-6 && (ground->falls_away(at, on, 0.0) || (off <= static_cast<double>(corner) && ground->in_the_way(at, on)))) break;
+            if (way > 1e-6 && (ground->falls_away(at, on, 0.0) || ((off <= static_cast<double>(corner) || std::fabs(next.y - at.y) > k_beside_corner) && ground->in_the_way(at, on)))) break;
         }
         ++m_corner;
     }
     const DVec3& corner_target = m_path[m_corner];
     const double left_along = remaining(at);
-    const bool last = m_corner + 1 == m_path.size();
+    const bool last = m_corner + 1 == m_path.size() && !elsewhere(m_path.back());
     const double to_end = flat_distance(at, m_path.back());
     if (last && to_end <= arrive) {
         out.arrived = true;
@@ -341,7 +354,36 @@ Steering PathFollower::steer(const DVec3& at, std::span<const Neighbour> near, c
             }
         }
     }
-    const DVec3& target = beside || rounding ? goal : corner_target;
+    DVec3 target = beside || rounding ? goal : corner_target;
+    bool back_on = false; // back to where it was to come off a flight of stairs: over treads, whatever lies past them
+    // Pushed off its line (round another, say) the straight way there may lead into the wall beside a doorway the line
+    // goes through: back to the line first.
+    if (ground != nullptr && !beside && !rounding) {
+        const Vec3 off = off_line(at, m_path, m_corner);
+        const double by = static_cast<double>(length(off)), way = flat_distance(at, target), look = std::min(way, k_corner_look);
+        const auto over_side = [&](const DVec3& to) { // (off a flight of stairs too soon, its open side is a drop)
+            const double off_by = flat_distance(at, to), as_far = std::min(off_by, static_cast<double>(radius) + 0.25);
+            return off_by > 1e-6 && ground->falls_away(at, at + DVec3{to.x - at.x, 0.0, to.z - at.z} * (as_far / off_by), 0.0);
+        };
+        const bool side = m_corner > 0 && flat_distance(at, m_path[m_corner - 1]) > k_right_on && std::fabs(target.y - at.y) > k_beside_corner && over_side(target);
+        if (way > 1e-6 && (side || (by > static_cast<double>(radius) && ground->in_the_way(at, at + DVec3{target.x - at.x, 0.0, target.z - at.z} * (look / way))))) {
+            // (A little farther on along it, or as far back as it is seen from here.)
+            const DVec3& start = m_path[m_corner - 1];
+            const double along = flat_distance(start, corner_target), here = flat_distance(start, at - DVec3{static_cast<double>(off.x), 0.0, static_cast<double>(off.z)});
+            // (From beside a flight of stairs as far as where it was to come off it.)
+            const double back_by[6] = {-0.5 * by, 0.0, 0.5 * by, by, 2.0 * by, along};
+            bool found = false;
+            for (int k = 0; k < (side ? 6 : 5) && !found; ++k) {
+                const double t = along > 1e-6 ? std::clamp((here - back_by[k]) / along, 0.0, 1.0) : 0.0;
+                target = {start.x + (corner_target.x - start.x) * t, corner_target.y, start.z + (corner_target.z - start.z) * t};
+                const bool clear = !ground->in_the_way(at, {target.x, at.y, target.z});
+                back_on = side && clear && k == 5; // (its feet hung on the edge of a tread, the foot of the stairs looks as deep as their side)
+                found = clear && !(side && over_side(target));
+            }
+            // (Shoved up onto the stairs again after it was off them: the way to the corner before leads off them again.)
+            if (!found && !back_on && m_corner > 1 && std::fabs(start.y - at.y) > k_beside_corner) --m_corner;
+        }
+    }
     const double left = beside || rounding ? flat_distance(at, goal) : left_along;
     const double tx = target.x - at.x, tz = target.z - at.z;
     const double tl = std::hypot(tx, tz);
@@ -420,7 +462,7 @@ Steering PathFollower::steer(const DVec3& at, std::span<const Neighbour> near, c
             const double l = static_cast<double>(length(way));
             return l > 1e-6 && ground->falls_away(at, at + DVec3{static_cast<double>(way.x), 0.0, static_cast<double>(way.z)} * (look / l), 0.0);
         };
-        const bool off = off_ground(v);
+        const bool off = !back_on && off_ground(v);
         if (off) {
             v = dir * std::min(want, speed);
             if (off_ground(v)) {

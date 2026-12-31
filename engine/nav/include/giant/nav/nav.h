@@ -59,6 +59,12 @@
 // maps join the two ends' regions both ways (they may join more than there
 // is, never less). A link's ends must each be on a walkable sample to be
 // taken; one that is not is simply never used.
+//
+// Floors (NavTile::floors). A tile holds one height a sample. Where one stands over that as well (a storey over
+// a room, a bridge over a road) or under it (a cave in a hill), the tile has more floors, each a tile of the
+// same cell; in open country none but a rock's here and there. Sample (gi, gj) of floor f is sample (gi + f * k_floor_apart, gj), far past
+// any world, so all that goes by samples goes by floors. A step goes on to whichever floor lies within a
+// step's height beside it (they are head room apart: one at most).
 #pragma once
 
 #include "giant/core/math.h"
@@ -67,6 +73,7 @@
 #include "giant/world/scene.h"
 #include "giant/world/terrain.h"
 
+#include <algorithm>
 #include <array>
 #include <limits>
 #include <memory>
@@ -91,6 +98,7 @@ struct NavSettings {
 inline constexpr float k_swim_cost = 5.0f; // a metre swum counts as this many walked
 inline constexpr u32 k_coarse_block = 16; // samples a side of a block of the coarse map (8 m)
 inline constexpr u32 k_coarse_side = k_nav_side / k_coarse_block; // blocks a tile side
+static_assert(k_coarse_side * k_coarse_side <= 64);                // (NavTile::floor_blocks)
 
 // What a thing is made of where a box round it would not do (a house one walks into, a cave):
 // triangles, asked for a tile at a time, from any thread.
@@ -134,7 +142,8 @@ struct NavTile {
     world::CellCoord cell;
     std::vector<float> height; // per sample (row by row along +z, each along +x): where one stands (NaN: no ground)
     std::vector<u8> walkable;  // 1: can be stood on; 2: deep water there, swum (NavMap::Sample::deep); 3: stood on, but aside,
-                               // with (from bit 2 on, a bit each) the ways one does not go from there: +x, -x, +z, -z.
+                               // with (from bit 2 on, a bit each) the ways one does not go from there: +x, -x, +z, -z
+                               // (of a 1 too: the open side of a flight of stairs, a step there as high as where it is taken).
                                // And 64: only the next tile can tell whether one gets there (a floor or a wall's
                                // top that goes on past the edge): an end is put there last (Sample::unsure)
     // The samples whose middle is too near something, though a spot beside it is not, and which alone join
@@ -160,6 +169,10 @@ struct NavTile {
     std::vector<u8> region;
     std::vector<Region> coarse;
     std::array<u16, k_coarse_side * k_coarse_side + 1> coarse_first{};
+    // The floors over and under it (floor f is floors[f - 1]; theirs are empty): NaN where a floor is not.
+    std::vector<NavTile> floors;
+    // The blocks (k_coarse_block samples a side, one a bit) with any of theirs in it: elsewhere a search looks at none.
+    u64 floor_blocks = 0;
     // Sample (i, j)'s centre, on the ground (x, z).
     static DVec3 sample_point(world::CellCoord cell, u32 i, u32 j);
 };
@@ -167,11 +180,16 @@ struct NavTile {
 // The cell's tile from the terrain and the obstacles near it (those whose
 // footprint reaches it, grown by agent_radius: others are skipped).
 // `waters`: the bodies of water there may be over it (world::water_at: hidden ones are not there).
+// `link_ends`: where links start and end (others' cells' too): a loft got to by a ladder alone is kept as a floor.
 NavTile build_tile(world::CellCoord cell, const world::Terrain& terrain, std::span<const Obstacle> obstacles,
-                   const NavSettings& settings, std::span<const world::Water> waters = {});
+                   const NavSettings& settings, std::span<const world::Water> waters = {}, std::span<const DVec3> link_ends = {});
 
 // The tile's coarse map from its samples (pure, any thread; `step_height` the settings').
 void build_coarse(NavTile& tile, float step_height);
+
+inline constexpr i64 k_floor_cells = i64{1} << 26;                   // cells from a floor to the next (no world has as many)
+inline constexpr i64 k_floor_apart = k_floor_cells * i64{k_nav_side}; // ... and samples
+inline constexpr u32 k_max_floors = 31;                              // over and under a tile's own
 
 // The tiles there are, by cell.
 class NavMap {
@@ -183,7 +201,7 @@ public:
     void set_tile(NavTile tile);
     void remove_tile(world::CellCoord cell);
     void clear();
-    const NavTile* find(world::CellCoord cell) const;
+    const NavTile* find(world::CellCoord cell) const; // (a floor's cell: ground_of(cell).x + floor * k_floor_cells)
     usize size() const { return m_tiles.size(); }
     const std::unordered_map<world::CellCoord, NavTile, world::CellCoordHash>& tiles() const { return m_tiles; }
     const NavSettings& settings() const { return m_settings; }
@@ -206,6 +224,7 @@ public:
         float cost = 0.0f;    // metres over the ground and `Link::cost` (the heights' difference is added by the search)
         float extra = 0.0f;   // of it, Link::cost
         u32 id = 0;           // Link::id
+        float y = 0.0f, to_y = 0.0f; // its ends' heights as given (which floor)
         // (touching only) whether the link is taken this way round, and the other.
         bool there = true, back = false;
         bool operator==(const Move&) const = default;
@@ -229,19 +248,39 @@ public:
         bool deep = false; // walkable by swimming (water wade_depth or more over the ground)
         bool aside = false; // passed beside its middle (NavTile::asides)
         bool unsure = false; // perhaps nobody gets there
-        u8 shut = 0;        // then the ways one does not go from there, though there is ground (a thin wall): bits, +x, -x, +z, -z
+        u8 shut = 0;        // then the ways one does not go from there, though there is ground (a thin wall, the side of a flight of stairs): bits, +x, -x, +z, -z
     };
     Sample sample(i64 gi, i64 gj) const;
-    // (Clamped to +-1e12 m: far past any world, inside i64.)
+    // (Clamped to +-2e9 m: past any world, short of the floors.)
     static i64 sample_of(double metres) {
-        const double m = metres >= -1e12 ? (metres <= 1e12 ? metres : 1e12) : -1e12; // NaN: -1e12
+        const double m = metres >= -2e9 ? (metres <= 2e9 ? metres : 2e9) : -2e9; // NaN: -2e9
         return static_cast<i64>(std::floor(m / k_nav_spacing));
     }
-    static world::CellCoord cell_of_sample(i64 gi, i64 gj);
+    static world::CellCoord cell_of_sample(i64 gi, i64 gj) {
+        static_assert(k_nav_side == 128);
+        const auto div = [](i64 a) { return static_cast<i32>(std::clamp<i64>(a >> 7, std::numeric_limits<i32>::min(), std::numeric_limits<i32>::max())); };
+        return {div(gi), div(gj)};
+    }
     // Whether one can stand at (x, z), and the height there.
     Sample at(double x, double z) const { return sample(sample_of(x), sample_of(z)); }
+    // The same on the floor whose height there is nearest `y`.
+    Sample at(double x, double z, double y) const { return sample(near(sample_of(x), sample_of(z), y), sample_of(z)); }
+
+    // Which floor a sample is of (0: the tile's own), and that sample of the tile's own.
+    static i64 floor_of(i64 gi) { return (gi + k_floor_apart / 2) >> k_floor_shift; }
+    static i64 ground_of(i64 gi) { return gi - (floor_of(gi) << k_floor_shift); }
+    static world::CellCoord ground_of(world::CellCoord cell) {
+        return {static_cast<i32>(i64{cell.x} - (((i64{cell.x} + k_floor_cells / 2) >> 26) << 26)), cell.z};
+    }
+    // The floors over and under the tile at a sample there are (0 with none in its block, or no tile).
+    u32 floors_at(i64 gi, i64 gj) const;
+    bool has_floors() const { return m_floored != 0; }
+    // Sample (gi, gj), a tile's own, on the floor whose height there is nearest `y`.
+    i64 near(i64 gi, i64 gj, double y) const;
 
 private:
+    static constexpr int k_floor_shift = 33;
+    static_assert(k_floor_apart == i64{1} << k_floor_shift);
     struct At {
         i64 i = 0, j = 0;
         bool operator==(const At&) const = default;
@@ -256,6 +295,7 @@ private:
     NavSettings m_settings;
     std::unordered_map<world::CellCoord, NavTile, world::CellCoordHash> m_tiles;
     u64 m_version = 0;
+    usize m_floored = 0; // tiles with floors
     std::vector<Link> m_links;
     std::vector<Move> m_link_moves; // each kept link's move, as given (what set_links compares)
     u64 m_links_version = 0;
@@ -361,6 +401,7 @@ private:
         u8 from = 0xFF; // the neighbour (0 to 7) it was reached from; 8: by a link (m_link_from); 0xFF: none (the start)
         u8 closed = 0;
         u8 flooded = 0; // reached by end_walled_in
+        u8 floor = 0;   // `from`'s
     };
     Seen& seen(i64 i, i64 j);
     // m_map.sample, through the last tile looked at.
@@ -368,6 +409,15 @@ private:
     // The same within the corridor (a long way's fine search): samples out of
     // it are built and not walkable, and their tiles are not read.
     NavMap::Sample at_in(i64 i, i64 j);
+    // Where a step from `from` to the sample beside it, (i, j) of the same floor, comes to: that one, or
+    // the one of another floor within a step's height. Its sample in `s`.
+    i64 onto(const NavMap::Sample& from, i64 i, i64 j, NavMap::Sample& s);
+    // (m_map.floors_at, through the last cell looked at.)
+    u32 floors_at(i64 i, i64 j);
+    world::CellCoord m_floors_cell{};
+    u64 m_floors_version = ~u64{0};
+    u32 m_floors_there = 0;
+    u64 m_floors_blocks = 0;
     // A long way's coarse search: the regions from the start's to the end's,
     // then the corridor from them. False while there is more to do (or it
     // waits for a tile, or has failed: m_state says).
@@ -403,6 +453,7 @@ private:
     bool m_no_long = false; // its corridor had no way: searched as a short one
     std::vector<CoarseNode> m_cnodes;
     std::unordered_map<world::CellCoord, std::vector<u32>, world::CellCoordHash> m_cslots;
+    usize m_cground = 0; // of those the tiles, not their floors
     std::priority_queue<CoarseOpen, std::vector<CoarseOpen>, std::greater<CoarseOpen>> m_copen;
     std::vector<CoarseAt> m_cflood; // the end's regions still to look round (is it walled in?)
     std::vector<CoarseAt> m_cscratch;
@@ -414,6 +465,7 @@ private:
     const std::vector<u8>* m_in = nullptr; // m_corridor's of m_in_cell
     bool m_in_known = false;
     const NavTile* m_tile = nullptr;
+    bool m_no_floor = false; // m_tile_cell is a floor's that its tile has not
     world::CellCoord m_tile_cell{};
     u64 m_tile_version = ~u64{0}; // the map's, when m_tile was found
     // (Per tile, a table of its coarse blocks' samples, each made when first

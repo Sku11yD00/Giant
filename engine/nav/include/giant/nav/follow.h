@@ -36,6 +36,9 @@ struct FollowSettings {
     // Whether one going round the crowd looks for a place this time (a long look: one that asks each
     // step can leave it to every few of them; one not going round it always looks).
     bool look = true;
+    // Metres over or under it from which a corner, or the end, is on another floor (0: heights are not looked
+    // at: a swimmer is far over its way's bed): not come to, however near it is seen from above.
+    float storey = 0.0f;
 };
 inline constexpr float k_beside = 0.1f;        // metres clear of one standing a place beside it is
 inline constexpr float k_beside_arrive = 0.1f; // metres from such a place it stops (or `arrive`, if less)

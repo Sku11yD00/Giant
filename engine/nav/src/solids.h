@@ -65,10 +65,18 @@ public:
     // The same of every spot: the bits of those blocked, for the samples `ask` marks.
     void block_spots(const std::vector<u8>& ask, const std::vector<float>& height, std::vector<u32>& out) const;
 
+    // A place on the tile (metres from its corner) and, asked of `tops`, the heights of what is stood on there.
+    struct Spot {
+        float x = 0.0f, z = 0.0f;
+        std::vector<float> tops;
+    };
+    void tops(std::vector<Spot>& spots) const;
+
 private:
     struct Triangle {
         Vec3 a, b, c;
         float lo = 0.0f, hi = 0.0f;
+        bool stood = false; // faces up, or solid from both sides, and no steeper than one walks
     };
     // Whether the ground goes up from sample k, as a flight of stairs does.
     static bool climbs(u32 k, const std::vector<float>& height, float step);

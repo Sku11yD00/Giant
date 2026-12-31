@@ -8,6 +8,7 @@
 #include <atomic>
 #include <bit>
 #include <cmath>
+#include <functional>
 #include <cstdint>
 #include <limits>
 
@@ -18,6 +19,7 @@ namespace {
 constexpr float k_nan = std::numeric_limits<float>::quiet_NaN();
 constexpr usize k_walled_in = 2048; // samples the ground reached from a search's end is looked over for an enclosure (about 22 m x 22 m)
 constexpr u8 k_unsure = 64; // NavTile::walkable
+constexpr float k_side_step = 0.26f; // metres: a stair's step is lower
 constexpr float k_even = 1e-3f; // metres: two treads of 0.2 are a step of 0.4 however their sum is rounded
 constexpr u32 k_flood_after = 4096; // samples searched without reaching the end before that is looked at
 constexpr u32 k_lookahead = 64; // samples a straight run is looked along when pulling the path straight
@@ -54,10 +56,16 @@ bool apart(const NavMap::Sample& s, const NavMap::Sample& t, int d) {
 bool corner_aside(const NavMap::Sample& s, const NavMap::Sample& t, const NavMap::Sample& a, const NavMap::Sample& b) {
     return s.aside || t.aside || a.aside || b.aside;
 }
+// ... or a side one does not step over, on the way round either corner (`a`: along x from `s`; `b`: along z).
+bool corner_apart(const NavMap::Sample& s, const NavMap::Sample& t, const NavMap::Sample& a, const NavMap::Sample& b, int d) {
+    if ((s.shut | t.shut | a.shut | b.shut) == 0) return false;
+    const int x = k_di[d] > 0 ? 0 : 1, z = k_dj[d] > 0 ? 2 : 3;
+    return apart(s, a, x) || apart(s, b, z) || apart(a, t, z) || apart(b, t, x);
+}
 bool linked(const NavMap::Sample& s, const NavMap::Sample& t, const NavMap::Sample& a, const NavMap::Sample& b, int d, float step) {
     if (!s.walkable || !t.walkable || !steps(s, t, step)) return false;
     if (d < 4) return !apart(s, t, d);
-    if (!a.walkable || !b.walkable || corner_aside(s, t, a, b)) return false;
+    if (!a.walkable || !b.walkable || corner_aside(s, t, a, b) || corner_apart(s, t, a, b, d)) return false;
     return (steps(s, a, step) && steps(s, b, step)) || (steps(t, a, step) && steps(t, b, step));
 }
 
@@ -143,9 +151,513 @@ void reach(const std::vector<u8>& in, const std::vector<u8>& walkable, const std
         if (j + 1 < n) look(k + n, 2);
     }
 }
+// The block of a tile a sample is in: by its place in the tile, and by its place in the world.
+u32 block_of(u32 i, u32 j) { return j / k_coarse_block * k_coarse_side + i / k_coarse_block; }
+u32 block_at(i64 gi, i64 gj) {
+    static_assert((k_nav_side & (k_nav_side - 1)) == 0); // (and so do the floors' numbers, 2^33 samples apart)
+    return block_of(static_cast<u32>(gi & i64{k_nav_side - 1}), static_cast<u32>(gj & i64{k_nav_side - 1}));
+}
+
 bool at_edge(u32 k) {
     constexpr u32 n = k_nav_side;
     return k % n == 0 || k % n == n - 1 || k / n == 0 || k / n == n - 1;
+}
+
+// A doorway the samples' middles all miss is gone through beside them (NavTile::asides): of those blocked,
+// something too near, the ones that alone join the ground on two sides.
+void pass_beside(NavTile& t, const std::vector<Near>& near, const TileSolids& solids, const NavSettings& s, const std::vector<u8>& deep, std::vector<u8>& blocked) {
+    constexpr u32 n = k_nav_side;
+    std::vector<u8> ask(usize{n} * n, 0), open(usize{n} * n, 0), joins;
+    std::vector<u32> spots(usize{n} * n, 0);
+    for (usize k = 0; k < ask.size(); ++k) {
+        ask[k] = t.walkable[k] != 0 && blocked[k] == 1 && deep[k] == 0 ? 1 : 0;
+        open[k] = t.walkable[k] != 0 && blocked[k] == 0 ? 1 : 0;
+    }
+    solids.block_spots(ask, t.height, spots);
+    for (const Near& o : near) {
+        for (u32 j = o.j0; j <= o.j1; ++j) {
+            for (u32 i = o.i0; i <= o.i1; ++i) {
+                const usize k = usize{j} * n + i;
+                if (ask[k] == 0 || spots[k] == k_all_spots) continue;
+                if (!(o.top > t.height[k] + s.step_height) || !(o.bottom < t.height[k] + s.clearance)) continue;
+                const DVec3 p = NavTile::sample_point(t.cell, i, j);
+                for (int q = 0; q < k_spots * k_spots; ++q) {
+                    if (over(*o.o, o.back, p.x + spot_x(q), p.z + spot_z(q), s.agent_radius)) spots[k] |= 1u << q;
+                }
+            }
+        }
+    }
+    for (usize k = 0; k < spots.size(); ++k) spots[k] = ask[k] != 0 ? k_all_spots & ~spots[k] : 0;
+    find_joins(open, t.height, spots, s.step_height, joins);
+    for (u32 k = 0; k < n * n; ++k) {
+        if (joins[k] == 0) continue;
+        // Of its free spots, the one nearest their middle.
+        double mx = 0.0, mz = 0.0;
+        for (int q = 0; q < k_spots * k_spots; ++q) {
+            if ((spots[k] >> q & 1u) == 0) continue;
+            mx += spot_x(q);
+            mz += spot_z(q);
+        }
+        const double count = std::popcount(spots[k]);
+        int best = -1;
+        double off = 0.0;
+        for (int q = 0; q < k_spots * k_spots; ++q) {
+            if ((spots[k] >> q & 1u) == 0) continue;
+            const double d = std::hypot(spot_x(q) - mx / count, spot_z(q) - mz / count);
+            if (best < 0 || d < off) {
+                best = q;
+                off = d;
+            }
+        }
+        t.walkable[k] = static_cast<u8>(3u | shut_ways(spots[k]) << 2);
+        blocked[k] = 0;
+        t.asides.push_back({k, static_cast<float>(spot_x(best)), static_cast<float>(spot_z(best))});
+    }
+}
+
+// The links' ends in a tile: the sample and the height, sorted.
+using LinkEnds = std::vector<std::pair<u32, float>>;
+// Whether a link starts or ends there: at sample k, stood on at `y` (set a little over it or under).
+bool ends_at(const LinkEnds& ends, u32 k, float y) {
+    constexpr float k_near = 1.0f;
+    const auto it = std::lower_bound(ends.begin(), ends.end(), std::pair{k, y - k_near});
+    return it != ends.end() && it->first == k && it->second <= y + k_near;
+}
+
+// What is stood on over and under a tile's own ground (NavTile::floors).
+// (`lid`: whether the ground hangs over the sample, stood on so high, or too near beside it; `surface`: the water's, under
+// which nothing deeper than wade_depth is stood on; `ends`: the links', got to by those.)
+void add_floors(NavTile& t, const world::Terrain& terrain, const std::vector<Near>& near, const TileSolids& solids, const NavSettings& s, const std::function<bool(u32, float)>& lid, const std::vector<float>& surface, const LinkEnds& ends) {
+    constexpr u32 n = k_nav_side;
+    constexpr u32 k_none = ~0u;
+    if (near.empty() && solids.empty()) return;
+    // The surfaces over each sample that are not the tile's own, lowest first; of several a step apart the
+    // highest (a tread on its string).
+    struct Place {
+        u32 k = 0;
+        float y = 0.0f;
+        u32 floor = 0;    // the one it is of (0: none yet)
+        bool reached = false;
+        bool wet = false; // under water one swims in
+    };
+    std::vector<Place> places;
+    std::vector<std::pair<u32, float>> tops, undersides; // (undersides: the boxes', where there is water)
+    for (const Near& o : near) {
+        for (u32 j = o.j0; j <= o.j1; ++j) {
+            for (u32 i = o.i0; i <= o.i1; ++i) {
+                const u32 k = j * n + i;
+                const bool top = !(std::fabs(o.top - t.height[k]) <= s.step_height), wet = surface[k] > o.bottom - s.clearance;
+                if (!top && !wet) continue;
+                const DVec3 p = NavTile::sample_point(t.cell, i, j);
+                if (!over(*o.o, o.back, p.x, p.z, 0.0f)) continue;
+                if (top) tops.push_back({k, o.top});
+                if (wet) undersides.push_back({k, o.bottom});
+            }
+        }
+    }
+    if (!solids.empty()) {
+        for (u32 k = 0; k < n * n; ++k) {
+            for (const TileSolids::Hit& hit : solids.over(k)) {
+                if (hit.up && hit.flat && !(std::fabs(hit.y - t.height[k]) <= s.step_height)) tops.push_back({k, hit.y});
+            }
+        }
+    }
+    if (tops.empty()) return;
+    std::sort(tops.begin(), tops.end());
+    // Whether there is a ceiling over it, under the water or so low over it that nobody stands between: a room, which
+    // the water does not reach (sim's Impl::roofed) or stands in. (Not the open water under a bridge, nor a pool in a hall.)
+    std::sort(undersides.begin(), undersides.end());
+    const auto roofed = [&](u32 k, float y) {
+        constexpr float k_room = 6.0f;
+        const float low = y + s.clearance, high = std::min(y + k_room, surface[k] + s.clearance);
+        if (t.height[k] >= low && t.height[k] <= high) return true;
+        for (const TileSolids::Hit& hit : solids.empty() ? std::span<const TileSolids::Hit>{} : solids.over(k)) {
+            if (hit.y >= low && hit.y <= high) return true;
+        }
+        const auto box = std::lower_bound(undersides.begin(), undersides.end(), std::pair{k, low});
+        return box != undersides.end() && box->first == k && box->second <= high;
+    };
+    std::vector<u32> rooms; // under the water
+    for (usize a = 0; a < tops.size();) {
+        const auto [k, low] = tops[a];
+        float y = low;
+        while (a < tops.size() && tops[a].first == k && tops[a].second <= low + s.step_height) y = tops[a++].second;
+        // (Under the ground: with head room up to it.)
+        const float ground = t.height[k];
+        if (y < ground && y + s.clearance > ground) continue;
+        const bool under = surface[k] - y >= s.wade_depth, room = under && roofed(k, y);
+        if (room) rooms.push_back(static_cast<u32>(places.size()));
+        places.push_back({k, y, 0, false, under && !room});
+    }
+    std::vector<u32> first;
+    const auto index = [&] {
+        first.assign(usize{n} * n + 1, 0);
+        for (const Place& p : places) ++first[p.k + 1];
+        for (usize k = 1; k < first.size(); ++k) first[k] += first[k - 1];
+    };
+    index();
+    // Of the surface over sample q within a step of `y`: which (k_none: none).
+    const auto beside = [&](u32 q, float y) {
+        for (u32 a = first[q]; a < first[q + 1]; ++a) {
+            if (std::fabs(places[a].y - y) <= s.step_height) return a;
+        }
+        return k_none;
+    };
+    const auto each_beside = [](u32 k, const auto& fn) { // (+x, -x, +z, -z)
+        if (k % n + 1 < n) fn(k + 1, 0u);
+        if (k % n > 0) fn(k - 1, 1u);
+        if (k / n + 1 < n) fn(k + n, 2u);
+        if (k / n > 0) fn(k - n, 3u);
+    };
+    // What lies in the water is swum over (a slab sunk in a lake), but for what hangs together with a room near by (the
+    // stairs down to a cellar, open to the floor over it; not a wide deck a footbridge crosses).
+    if (std::any_of(places.begin(), places.end(), [](const Place& p) { return p.wet; })) {
+        constexpr u32 k_opening = 7; // how far one reaches from the ceiling, in samples (3.5 m)
+        std::vector<u32> next;
+        for (u32 off = 0; off < k_opening && !rooms.empty(); ++off, rooms.swap(next)) {
+            next.clear();
+            for (const u32 a : rooms) {
+                const Place p = places[a];
+                each_beside(p.k, [&](u32 q, u32) {
+                    for (u32 b = first[q]; b < first[q + 1]; ++b) { // (a hair over a step too: no way is made by it)
+                        if (!places[b].wet || std::fabs(places[b].y - p.y) > s.step_height + 0.05f) continue;
+                        places[b].wet = false;
+                        next.push_back(b);
+                    }
+                });
+            }
+        }
+        std::erase_if(places, [&](const Place& p) { return p.wet && t.walkable[p.k] == 2; });
+        index();
+    }
+    // Those at the tile's edge that go on in the next one: something to stand on a sample out, no more than a step off.
+    std::vector<u8> goes_on(places.size(), 0);
+    {
+        std::vector<u32> of;
+        std::vector<TileSolids::Spot> out;
+        for (u32 a = 0; a < static_cast<u32>(places.size()); ++a) {
+            const u32 k = places[a].k;
+            if (!at_edge(k)) continue;
+            const DVec3 p = NavTile::sample_point({0, 0}, k % n, k / n);
+            const auto ask = [&](double x, double z) {
+                of.push_back(a);
+                out.push_back({static_cast<float>(p.x + x), static_cast<float>(p.z + z), {}});
+            };
+            if (k % n == 0) ask(-k_nav_spacing, 0.0);
+            if (k % n + 1 == n) ask(k_nav_spacing, 0.0);
+            if (k / n == 0) ask(0.0, -k_nav_spacing);
+            if (k / n + 1 == n) ask(0.0, k_nav_spacing);
+        }
+        if (!solids.empty()) solids.tops(out);
+        const DVec3 corner{t.cell.x * world::k_cell_size, 0.0, t.cell.z * world::k_cell_size};
+        for (const Near& o : near) {
+            if (o.i0 != 0 && o.i1 + 1 != n && o.j0 != 0 && o.j1 + 1 != n) continue;
+            for (usize q = 0; q < out.size(); ++q) {
+                const u32 k = places[of[q]].k;
+                if (std::fabs(o.top - places[of[q]].y) > s.step_height || k % n + 1 < o.i0 || k % n > o.i1 + 1 || k / n + 1 < o.j0 || k / n > o.j1 + 1) continue;
+                if (over(*o.o, o.back, corner.x + static_cast<double>(out[q].x), corner.z + static_cast<double>(out[q].z), 0.0f)) out[q].tops.push_back(o.top);
+            }
+        }
+        for (usize q = 0; q < out.size(); ++q) {
+            const float y = places[of[q]].y;
+            for (const float top : out[q].tops) goes_on[of[q]] |= std::fabs(top - y) <= s.step_height ? u8{1} : u8{0};
+            const std::optional<double> ground = goes_on[of[q]] == 0 ? terrain.height_at(corner.x + static_cast<double>(out[q].x), corner.z + static_cast<double>(out[q].z)) : std::nullopt;
+            if (ground && std::fabs(*ground - static_cast<double>(y)) <= static_cast<double>(s.step_height)) goes_on[of[q]] = 1;
+        }
+    }
+    // Those one may get to from the tile's own ground, or from the next tile, or by a link (a crate's top, a roof: none).
+    std::vector<u32> todo;
+    for (u32 a = 0; a < static_cast<u32>(places.size()); ++a) {
+        Place& p = places[a];
+        bool from = goes_on[a] != 0 || ends_at(ends, p.k, p.y);
+        each_beside(p.k, [&](u32 q, u32) { from = from || (t.walkable[q] != 0 && std::fabs(t.height[q] - p.y) <= s.step_height); });
+        if (!from) continue;
+        p.reached = true;
+        todo.push_back(a);
+    }
+    if (todo.empty()) return;
+    while (!todo.empty()) {
+        const u32 a = todo.back();
+        todo.pop_back();
+        each_beside(places[a].k, [&](u32 q, u32) {
+            const u32 b = beside(q, places[a].y);
+            if (b == k_none || places[b].reached) return;
+            places[b].reached = true;
+            todo.push_back(b);
+        });
+    }
+    // Put on floors part by part, each what hangs together with one surface a sample, on the first with room.
+    std::vector<std::vector<u32>> floors; // per floor, per sample: the place (k_none)
+    std::vector<u32> part, stamp(usize{n} * n, 0);
+    u32 parts = 0;
+    for (u32 a = 0; a < static_cast<u32>(places.size()); ++a) {
+        if (!places[a].reached || places[a].floor != 0) continue;
+        ++parts;
+        part.assign(1, a);
+        stamp[places[a].k] = parts;
+        for (usize at = 0; at < part.size(); ++at) {
+            const Place p = places[part[at]];
+            each_beside(p.k, [&](u32 q, u32) {
+                const u32 b = beside(q, p.y);
+                if (b == k_none || !places[b].reached || places[b].floor != 0 || stamp[q] == parts) return;
+                stamp[q] = parts;
+                part.push_back(b);
+            });
+        }
+        u32 f = 0;
+        const auto room = [&](u32 on) { return std::all_of(part.begin(), part.end(), [&](u32 b) { return floors[on][places[b].k] == k_none; }); };
+        while (f < floors.size() && !room(f)) ++f;
+        if (f == floors.size()) {
+            if (floors.size() >= k_max_floors) {
+                for (const u32 b : part) places[b].floor = k_none; // (more than are kept: not walked)
+                continue;
+            }
+            floors.emplace_back(usize{n} * n, k_none);
+        }
+        for (const u32 b : part) {
+            floors[f][places[b].k] = b;
+            places[b].floor = f + 1;
+        }
+    }
+    // What stands in the way on each, and the doorways between its rooms.
+    const std::vector<u8> dry(usize{n} * n, 0);
+    for (const std::vector<u32>& on : floors) {
+        NavTile& floor = t.floors.emplace_back();
+        floor.cell = t.cell;
+        floor.version = t.version;
+        floor.height.assign(usize{n} * n, k_nan);
+        floor.walkable.assign(usize{n} * n, 0);
+        for (u32 k = 0; k < n * n; ++k) {
+            if (on[k] == k_none) continue;
+            floor.height[k] = places[on[k]].y;
+            floor.walkable[k] = 1;
+        }
+        std::vector<u8> blocked(usize{n} * n, 0);
+        block_by_boxes(near, t.cell, s, floor.walkable, floor.height, blocked);
+        solids.block(floor.walkable, floor.height, blocked);
+        for (u32 k = 0; k < n * n; ++k) {
+            if (floor.walkable[k] != 0 && ((!solids.empty() && solids.within(k, floor.height[k]) == TileSolids::Within::sure) || lid(k, floor.height[k]))) blocked[k] = 2;
+        }
+        pass_beside(floor, near, solids, s, dry, blocked);
+        for (u32 k = 0; k < n * n; ++k) {
+            if (blocked[k] != 0) floor.walkable[k] = 0;
+        }
+    }
+}
+
+// The sides one does not step over (Sample::shut) where the ground jumps by more than a stair's step beside a flight of
+// stairs: at its open side a step is as high as where it is taken, and from the middle of one sample to the next says
+// little of the way beside (up from the ground the third tread may be within a step there, and the fifth is not).
+// (`raised`: the samples of the tile's own floor stood on something, not the ground. Of two on the ground neither is a tread.)
+void shut_sides(NavTile& t, const std::vector<u8>& raised, const world::Terrain& terrain, const std::vector<Near>& near, const TileSolids& solids, const NavSettings& s) {
+    constexpr u32 n = k_nav_side;
+    constexpr int k_parts = 5; // a tenth of a metre at a time
+    constexpr u32 k_own = ~0u;
+    if (near.empty() && solids.empty()) return;
+    const auto tile_of = [&](usize f) -> NavTile& { return f == 0 ? t : t.floors[f - 1]; };
+    const usize floors = t.floors.size() + 1;
+    struct Side {
+        u32 k = 0, q = 0, way = 0;
+        usize f = 0, g = 0; // the floors of the two (g none, `floors`: over the tile's edge, where the next one's is not known)
+        u32 of = k_own; // looked at only for the side `of` here: whether its flight is climbed that way by low steps
+        bool sheer = false; // more than a step to the ground there, whatever is between
+    };
+    std::vector<Side> sides;
+    const auto next = [&](usize f, u32 k, u32 q) { // the floor one steps to there (none: `floors`)
+        for (usize g = 0; g < floors; ++g) {
+            const NavTile& there = tile_of(g);
+            if (there.walkable[q] != 0 && std::fabs(there.height[q] - tile_of(f).height[k]) <= s.step_height) return g;
+        }
+        return floors;
+    };
+    const auto each_beside = [](u32 k, const auto& fn) { // (+x, -x, +z, -z)
+        if (k % n + 1 < n) fn(k + 1, 0u);
+        if (k % n > 0) fn(k - 1, 1u);
+        if (k / n + 1 < n) fn(k + n, 2u);
+        if (k / n > 0) fn(k - n, 3u);
+    };
+    // Whether one climbs from sample k to those beside it but `but`: 0 no; 1 by steps lower than k_side_step for certain,
+    // a flight of stairs; 2 by more from middle to middle, which is one high step (a doorstep, a flight of such) or two low ones.
+    const auto climbs = [&](usize f, u32 k, u32 but) {
+        int out = 0;
+        each_beside(k, [&](u32 q, u32) {
+            if (q == but || out == 1) return;
+            const usize g = next(f, k, q);
+            if (f == 0 && g == 0 && raised[k] == 0 && raised[q] == 0) return; // (the bare ground's slope)
+            const float up = g != floors ? std::fabs(tile_of(g).height[q] - tile_of(f).height[k]) : 0.0f;
+            if (up > 0.1f) out = up <= k_side_step ? 1 : 2;
+        });
+        return out;
+    };
+    // (Those of the second kind looked at step by step as the side is.)
+    std::vector<Side> legs;
+    const auto look = [&](usize f, u32 k, u32 but, u32 of) {
+        each_beside(k, [&](u32 q, u32 way) {
+            const usize g = q == but ? floors : next(f, k, q);
+            if (g != floors && std::fabs(tile_of(g).height[q] - tile_of(f).height[k]) > 0.1f) legs.push_back({k, q, way, f, g, of, false});
+        });
+    };
+    for (usize f = 0; f < floors; ++f) {
+        const NavTile& here = tile_of(f);
+        for (u32 k = 0; k < n * n; ++k) {
+            if (here.walkable[k] == 0 || here.walkable[k] == 2) continue;
+            const u32 edges = (k % n + 1 == n ? 1u : 0u) | (k % n == 0 ? 2u : 0u) | (k / n + 1 == n ? 4u : 0u) | (k / n == 0 ? 8u : 0u);
+            const auto side = [&](u32 q, u32 way, usize g, bool sheer, int up) {
+                if (up == 0) return;
+                const u32 of = static_cast<u32>(sides.size());
+                sides.push_back({k, q, way, f, g, k_own, sheer});
+                if (up == 1) return;
+                look(f, k, q, of);
+                if (g != floors) look(g, q, k, of);
+                sides.back().of = of; // (to be told by those)
+            };
+            for (u32 way = 0; way < 4 && edges != 0; ++way) {
+                if ((edges >> way & 1u) != 0 && !(f == 0 && raised[k] == 0)) side(k, way, floors, false, climbs(f, k, k));
+            }
+            // (Too high to step off at all: no way goes over that side, nor cornerwise past it, or one brushes the tread's
+            // edge on the way by and is up on the stairs again.)
+            for (u32 way = 0; way < 4; ++way) {
+                if ((edges >> way & 1u) != 0 || (f == 0 && raised[k] == 0)) continue;
+                const u32 q = way == 0 ? k + 1 : way == 1 ? k - 1 : way == 2 ? k + n : k - n;
+                if (t.walkable[q] == 0 || t.walkable[q] == 2 || next(f, k, q) != floors) continue;
+                side(q, way, floors, true, climbs(f, k, q));
+            }
+            for (u32 way = 0; way < 4; way += 2) {
+                if (way == 0 ? k % n + 1 == n : k / n + 1 == n) continue;
+                const u32 q = way == 0 ? k + 1 : k + n;
+                const usize g = next(f, k, q);
+                if (g == floors || tile_of(g).walkable[q] == 2 || !(std::fabs(tile_of(g).height[q] - here.height[k]) > k_side_step)) continue;
+                if (f == 0 && g == 0 && raised[k] == 0 && raised[q] == 0) continue;
+                const int up = climbs(f, k, q), other = up == 1 ? 1 : climbs(g, q, k);
+                side(q, way, g, false, up == 1 ? 1 : other == 1 ? 1 : std::max(up, other));
+            }
+        }
+    }
+    if (sides.empty()) return;
+    const usize own = sides.size();
+    sides.insert(sides.end(), legs.begin(), legs.end());
+    // The ground between the two, and where it jumps.
+    std::vector<TileSolids::Spot> spots;
+    for (const Side& side : sides) {
+        for (int p = 1; p <= k_parts; ++p) {
+            const DVec3 a = NavTile::sample_point({0, 0}, side.k % n, side.k / n);
+            const double on = k_nav_spacing * p / k_parts * (side.way % 2 == 0 ? 1.0 : -1.0);
+            spots.push_back({static_cast<float>(a.x + (side.way < 2 ? on : 0.0)), static_cast<float>(a.z + (side.way < 2 ? 0.0 : on)), {}});
+        }
+    }
+    solids.tops(spots);
+    const DVec3 corner{t.cell.x * world::k_cell_size, 0.0, t.cell.z * world::k_cell_size};
+    std::vector<std::pair<u32, u32>> by; // (sample, side)
+    for (u32 at = 0; at < static_cast<u32>(sides.size()); ++at) by.push_back({sides[at].k, at});
+    std::sort(by.begin(), by.end());
+    for (const Near& o : near) {
+        // (A side's spots reach a sample past its own.)
+        const u32 i0 = o.i0 > 0 ? o.i0 - 1 : 0, i1 = std::min(o.i1 + 1, n - 1);
+        for (u32 j = o.j0 > 0 ? o.j0 - 1 : 0; j <= std::min(o.j1 + 1, n - 1); ++j) {
+            for (auto at = std::lower_bound(by.begin(), by.end(), std::pair<u32, u32>{j * n + i0, 0u}); at != by.end() && at->first <= j * n + i1; ++at) {
+                for (usize p = usize{at->second} * k_parts; p < (usize{at->second} + 1) * k_parts; ++p) {
+                    if (over(*o.o, o.back, corner.x + static_cast<double>(spots[p].x), corner.z + static_cast<double>(spots[p].z), 0.0f)) spots[p].tops.push_back(o.top);
+                }
+            }
+        }
+    }
+    // (The ground as well: a hillside beside a house goes up as steep, and is walked.)
+    for (TileSolids::Spot& spot : spots) {
+        const std::optional<double> ground = terrain.height_at(corner.x + static_cast<double>(spot.x), corner.z + static_cast<double>(spot.z));
+        if (ground && std::isfinite(*ground)) spot.tops.push_back(static_cast<float>(*ground));
+    }
+    // The most it goes up or down at once on the way there, and whether it ends that far off.
+    const auto jumps = [&](usize at) {
+        const Side& side = sides[at];
+        const bool past = side.g == floors;
+        const float start = tile_of(side.f).height[side.k], to = past ? start : tile_of(side.g).height[side.q];
+        const float lo = std::min(start, to) - (past ? s.step_height : 0.0f), hi = std::max(start, to) + (past ? s.step_height : 0.0f);
+        float before = start, most = 0.0f;
+        for (int p = 1; p <= k_parts; ++p) {
+            float here = p == k_parts && !past ? to : -std::numeric_limits<float>::infinity();
+            if (p < k_parts || past) {
+                for (const float y : spots[at * static_cast<usize>(k_parts) + static_cast<usize>(p) - 1].tops) {
+                    if (y <= hi + k_side_step && y >= lo - k_side_step) here = std::max(here, y);
+                }
+                if (!std::isfinite(here)) continue; // (a gap: as before it)
+            }
+            most = std::max(most, std::fabs(here - before));
+            before = here;
+        }
+        return most > k_side_step && (!past || std::fabs(before - start) > k_side_step);
+    };
+    std::vector<u8> stairs(own, 0); // the sides beside a flight climbed by low steps
+    for (usize at = 0; at < own; ++at) stairs[at] = sides[at].of == k_own ? 1 : 0;
+    for (usize at = own; at < sides.size(); ++at) {
+        if (stairs[sides[at].of] == 0 && !jumps(at)) stairs[sides[at].of] = 1;
+    }
+    for (usize at = 0; at < own; ++at) {
+        const Side& side = sides[at];
+        if (stairs[at] == 0 || (!side.sheer && !jumps(at))) continue;
+        tile_of(side.f).walkable[side.k] |= static_cast<u8>(1u << (2 + side.way));
+        if (side.g != floors) tile_of(side.g).walkable[side.q] |= static_cast<u8>(1u << (3 + side.way));
+    }
+}
+
+// The floors' ground kept where one gets there from the tile's own, or may from the next tile or by a link (k_unsure).
+void keep_reached(NavTile& t, const NavSettings& s, const LinkEnds& ends) {
+    constexpr u32 n = k_nav_side;
+    if (t.floors.empty()) return;
+    const auto each_beside = [](u32 k, const auto& fn) { // (+x, -x, +z, -z)
+        if (k % n + 1 < n) fn(k + 1, 0u);
+        if (k % n > 0) fn(k - 1, 1u);
+        if (k / n + 1 < n) fn(k + n, 2u);
+        if (k / n > 0) fn(k - n, 3u);
+    };
+    std::vector<std::vector<u8>> reached(t.floors.size() + 1, std::vector<u8>(usize{n} * n, 0));
+    const auto tile_of = [&](u32 f) -> NavTile& { return f == 0 ? t : t.floors[f - 1]; };
+    std::vector<std::pair<u32, u32>> from; // (floor, sample)
+    const auto spread = [&](u8 mark) {
+        while (!from.empty()) {
+            const auto [f, k] = from.back();
+            from.pop_back();
+            const NavTile& here = tile_of(f);
+            const auto shut = [](const NavTile& of, u32 q, u32 way) { return (u32{of.walkable[q]} >> (2 + way) & 1u) != 0; };
+            each_beside(k, [&](u32 q, u32 way) {
+                for (u32 g = 0; g <= t.floors.size(); ++g) {
+                    const NavTile& there = tile_of(g);
+                    if (there.walkable[q] == 0 || !(std::fabs(there.height[q] - here.height[k]) <= s.step_height)) continue;
+                    if (reached[g][q] != 0 || shut(here, k, way) || shut(there, q, way ^ 1u)) continue;
+                    reached[g][q] = mark;
+                    from.push_back({g, q});
+                }
+            });
+        }
+    };
+    for (u32 k = 0; k < n * n; ++k) {
+        if (t.walkable[k] == 0 || (t.walkable[k] & k_unsure) != 0) continue;
+        reached[0][k] = 1;
+        from.push_back({0, k});
+    }
+    spread(1);
+    for (u32 f = 0; f <= t.floors.size(); ++f) {
+        const NavTile& floor = tile_of(f);
+        for (u32 k = 0; k < n * n; ++k) {
+            if (floor.walkable[k] == 0 || reached[f][k] != 0 || !(f == 0 || at_edge(k) || ends_at(ends, k, floor.height[k]))) continue;
+            reached[f][k] = 2;
+            from.push_back({f, k});
+        }
+    }
+    spread(2);
+    for (u32 k = 0; k < n * n; ++k) {
+        if (reached[0][k] == 1) t.walkable[k] &= static_cast<u8>(~k_unsure); // (got to over a floor)
+    }
+    for (u32 f = 1; f <= t.floors.size(); ++f) {
+        NavTile& floor = tile_of(f);
+        for (u32 k = 0; k < n * n; ++k) {
+            if (reached[f][k] == 0) floor.walkable[k] = 0;
+            if (reached[f][k] == 2) floor.walkable[k] |= k_unsure;
+            floor.walkable_count += floor.walkable[k] != 0 ? 1u : 0u;
+        }
+        std::erase_if(floor.asides, [&](const NavTile::Aside& a) { return floor.walkable[a.sample] == 0; });
+    }
+    std::erase_if(t.floors, [](const NavTile& floor) { return floor.walkable_count == 0; });
+    for (NavTile& floor : t.floors) build_coarse(floor, s.step_height);
 }
 
 } // namespace
@@ -156,8 +668,14 @@ DVec3 NavTile::sample_point(world::CellCoord cell, u32 i, u32 j) {
 }
 
 NavTile build_tile(world::CellCoord cell, const world::Terrain& terrain, std::span<const Obstacle> obstacles,
-                   const NavSettings& settings, std::span<const world::Water> waters) {
+                   const NavSettings& settings, std::span<const world::Water> waters, std::span<const DVec3> link_ends) {
     const NavSettings s = cleaned(settings);
+    LinkEnds ends;
+    for (const DVec3& e : link_ends) {
+        const i64 i = NavMap::sample_of(e.x) - i64{cell.x} * k_nav_side, j = NavMap::sample_of(e.z) - i64{cell.z} * k_nav_side;
+        if (i >= 0 && i < k_nav_side && j >= 0 && j < k_nav_side && std::isfinite(e.y)) ends.push_back({static_cast<u32>(j * k_nav_side + i), static_cast<float>(e.y)});
+    }
+    std::sort(ends.begin(), ends.end());
     constexpr u32 n = k_nav_side;
     NavTile t;
     t.cell = cell;
@@ -178,6 +696,29 @@ NavTile build_tile(world::CellCoord cell, const world::Terrain& terrain, std::sp
             if (at && std::isfinite(*at)) ground[usize{j} * m + i] = *at;
         }
     }
+    // Whether the ground itself is in one's way or over one's head who stands on something at `height` there: at the
+    // mouth of a cave it ends in the air over the way in, lower the farther out.
+    const auto lid = [&](u32 k, float height) {
+        const double low = static_cast<double>(height) + static_cast<double>(s.step_height), high = static_cast<double>(height) + static_cast<double>(s.clearance);
+        double least = std::numeric_limits<double>::infinity(), most = -least;
+        for (u32 j = k / n; j <= k / n + 2; ++j) {
+            for (u32 i = k % n; i <= k % n + 2; ++i) {
+                const double g = ground[usize{j} * m + i];
+                if (!std::isfinite(g)) continue;
+                least = std::min(least, g);
+                most = std::max(most, g);
+            }
+        }
+        if (!(most > low) || !(least < high)) return false;
+        const DVec3 p = NavTile::sample_point(cell, k % n, k / n);
+        const double r = static_cast<double>(s.agent_radius), slant = r * 0.7071;
+        const double x[9] = {0.0, r, -r, 0.0, 0.0, slant, slant, -slant, -slant}, z[9] = {0.0, 0.0, 0.0, r, -r, slant, -slant, slant, -slant};
+        for (int q = 0; q < 9; ++q) {
+            const std::optional<double> g = terrain.height_at(p.x + x[q], p.z + z[q]);
+            if (g && *g > low && *g < high) return true;
+        }
+        return false;
+    };
     // The water's surface over each sample (the highest; none: far below): each body looked at
     // only over the samples its ground's box covers.
     std::vector<float> surface(usize{n} * n, -std::numeric_limits<float>::infinity());
@@ -399,55 +940,10 @@ NavTile build_tile(world::CellCoord cell, const world::Terrain& terrain, std::sp
                 }
             }
         }
-        // A doorway the samples' middles all miss is gone through beside them.
-        {
-            std::vector<u8> ask(usize{n} * n, 0), open(usize{n} * n, 0), joins;
-            std::vector<u32> spots(usize{n} * n, 0);
-            for (usize k = 0; k < ask.size(); ++k) {
-                ask[k] = t.walkable[k] != 0 && blocked[k] == 1 && deep[k] == 0 ? 1 : 0;
-                open[k] = t.walkable[k] != 0 && blocked[k] == 0 ? 1 : 0;
-            }
-            solids.block_spots(ask, t.height, spots);
-            for (const Near& o : near) {
-                for (u32 j = o.j0; j <= o.j1; ++j) {
-                    for (u32 i = o.i0; i <= o.i1; ++i) {
-                        const usize k = usize{j} * n + i;
-                        if (ask[k] == 0 || spots[k] == k_all_spots) continue;
-                        if (!(o.top > t.height[k] + s.step_height) || !(o.bottom < t.height[k] + s.clearance)) continue;
-                        const DVec3 p = NavTile::sample_point(cell, i, j);
-                        for (int q = 0; q < k_spots * k_spots; ++q) {
-                            if (over(*o.o, o.back, p.x + spot_x(q), p.z + spot_z(q), s.agent_radius)) spots[k] |= 1u << q;
-                        }
-                    }
-                }
-            }
-            for (usize k = 0; k < spots.size(); ++k) spots[k] = ask[k] != 0 ? k_all_spots & ~spots[k] : 0;
-            find_joins(open, t.height, spots, s.step_height, joins);
-            for (u32 k = 0; k < n * n; ++k) {
-                if (joins[k] == 0) continue;
-                // Of its free spots, the one nearest their middle.
-                double mx = 0.0, mz = 0.0;
-                for (int q = 0; q < k_spots * k_spots; ++q) {
-                    if ((spots[k] >> q & 1u) == 0) continue;
-                    mx += spot_x(q);
-                    mz += spot_z(q);
-                }
-                const double count = std::popcount(spots[k]);
-                int best = -1;
-                double off = 0.0;
-                for (int q = 0; q < k_spots * k_spots; ++q) {
-                    if ((spots[k] >> q & 1u) == 0) continue;
-                    const double d = std::hypot(spot_x(q) - mx / count, spot_z(q) - mz / count);
-                    if (best < 0 || d < off) {
-                        best = q;
-                        off = d;
-                    }
-                }
-                t.walkable[k] = static_cast<u8>(3u | shut_ways(spots[k]) << 2);
-                blocked[k] = 0;
-                t.asides.push_back({k, static_cast<float>(spot_x(best)), static_cast<float>(spot_z(best))});
-            }
+        for (u32 k = 0; k < n * n; ++k) {
+            if (raised[k] != 0 && blocked[k] == 0 && lid(k, t.height[k])) blocked[k] = 2;
         }
+        pass_beside(t, near, solids, s, deep, blocked);
         for (usize k = 0; k < blocked.size(); ++k) {
             if (blocked[k] != 0) t.walkable[k] = 0;
         }
@@ -505,6 +1001,9 @@ NavTile build_tile(world::CellCoord cell, const world::Terrain& terrain, std::sp
         t.height[k] = static_cast<float>(ground[usize{k / n + 1} * m + (k % n + 1)]);
     }
     for (const u8 w : t.walkable) t.walkable_count += w != 0 ? 1u : 0u;
+    add_floors(t, terrain, near, solids, s, lid, surface, ends);
+    shut_sides(t, raised, terrain, near, solids, s);
+    keep_reached(t, s, ends);
     build_coarse(t, s.step_height);
     return t;
 }
@@ -572,37 +1071,74 @@ void build_coarse(NavTile& tile, float step_height) {
 void NavMap::set_tile(NavTile tile) {
     const world::CellCoord c = tile.cell;
     if (tile.region.size() != usize{k_nav_side} * k_nav_side) build_coarse(tile, m_settings.step_height);
-    m_tiles[c] = std::move(tile);
+    if (tile.floors.size() > k_max_floors) tile.floors.resize(k_max_floors);
+    for (NavTile& floor : tile.floors) {
+        if (floor.region.size() != usize{k_nav_side} * k_nav_side) build_coarse(floor, m_settings.step_height);
+        floor.cell = c;
+        floor.version = tile.version; // (one changed, all are)
+    }
+    tile.floor_blocks = 0;
+    for (const NavTile& floor : tile.floors) {
+        for (u32 k = 0; k < k_nav_side * k_nav_side; ++k) {
+            if (floor.walkable[k] != 0) tile.floor_blocks |= u64{1} << block_of(k % k_nav_side, k / k_nav_side);
+        }
+    }
+    NavTile& there = m_tiles[c];
+    m_floored += (tile.floors.empty() ? 0u : 1u);
+    m_floored -= (there.floors.empty() ? 0u : 1u);
+    there = std::move(tile);
     ++m_version;
 }
 
 void NavMap::remove_tile(world::CellCoord cell) {
-    if (m_tiles.erase(cell) != 0) ++m_version;
+    const auto it = m_tiles.find(cell);
+    if (it == m_tiles.end()) return;
+    m_floored -= (it->second.floors.empty() ? 0u : 1u);
+    m_tiles.erase(it);
+    ++m_version;
 }
 
 void NavMap::clear() {
+    m_floored = 0;
     if (!m_tiles.empty()) ++m_version;
     m_tiles.clear();
 }
 
 const NavTile* NavMap::find(world::CellCoord cell) const {
-    const auto it = m_tiles.find(cell);
-    return it == m_tiles.end() ? nullptr : &it->second;
+    const world::CellCoord ground = ground_of(cell);
+    const auto it = m_tiles.find(ground);
+    if (it == m_tiles.end()) return nullptr;
+    if (ground.x == cell.x) return &it->second;
+    const i64 floor = (i64{cell.x} - i64{ground.x}) / k_floor_cells;
+    return floor > 0 && static_cast<usize>(floor) <= it->second.floors.size() ? &it->second.floors[static_cast<usize>(floor) - 1] : nullptr;
 }
 
-world::CellCoord NavMap::cell_of_sample(i64 gi, i64 gj) {
-    const auto div = [](i64 a) {
-        const i64 n = k_nav_side;
-        const i64 q = a >= 0 ? a / n : -((-a + n - 1) / n);
-        return static_cast<i32>(std::clamp<i64>(q, std::numeric_limits<i32>::min(), std::numeric_limits<i32>::max()));
-    };
-    return {div(gi), div(gj)};
+u32 NavMap::floors_at(i64 gi, i64 gj) const {
+    if (m_floored == 0) return 0;
+    const auto it = m_tiles.find(ground_of(cell_of_sample(gi, gj)));
+    if (it == m_tiles.end() || it->second.floors.empty()) return 0;
+    return (it->second.floor_blocks >> block_at(gi, gj) & 1u) != 0 ? static_cast<u32>(it->second.floors.size()) : 0u;
+}
+
+i64 NavMap::near(i64 gi, i64 gj, double y) const {
+    const u32 floors = floors_at(gi, gj);
+    if (floors == 0 || !std::isfinite(y)) return gi;
+    i64 best = gi;
+    double off = std::numeric_limits<double>::infinity();
+    for (i64 f = 0; f <= i64{floors}; ++f) {
+        const double d = std::fabs(static_cast<double>(sample(gi + f * k_floor_apart, gj).height) - y); // (NaN: not one)
+        if (d < off) {
+            off = d;
+            best = gi + f * k_floor_apart;
+        }
+    }
+    return best;
 }
 
 NavMap::Sample NavMap::sample(i64 gi, i64 gj) const {
     const world::CellCoord c = cell_of_sample(gi, gj);
     const NavTile* t = find(c);
-    if (t == nullptr) return {};
+    if (t == nullptr) return {floor_of(gi) != 0 && find(ground_of(c)) != nullptr, false, k_nan}; // (a floor there is not: known)
     const i64 i = gi - i64{c.x} * k_nav_side, j = gj - i64{c.z} * k_nav_side;
     if (i < 0 || j < 0 || i >= k_nav_side || j >= k_nav_side) return {}; // past i32's cells
     const usize k = static_cast<usize>(j) * k_nav_side + static_cast<usize>(i);
@@ -626,7 +1162,7 @@ usize NavMap::set_links(std::span<const Link> links) {
         if (run > static_cast<double>(k_max_link_length) + 2.0 * k_nav_spacing) continue;
         const float extra = std::isfinite(link.cost) ? std::clamp(link.cost, 0.0f, world::k_max_nav_link_cost) : 0.0f;
         kept.push_back(link);
-        moves.push_back({ai, aj, bi, bj, static_cast<float>(run) + extra, extra, link.id, true, link.both_ways});
+        moves.push_back({ai, aj, bi, bj, static_cast<float>(run) + extra, extra, link.id, static_cast<float>(link.from.y), static_cast<float>(link.to.y), true, link.both_ways});
     }
     if (moves == m_link_moves) {
         m_links = std::move(kept); // (their points may differ within a sample: nothing a search sees)
@@ -639,7 +1175,7 @@ usize NavMap::set_links(std::span<const Link> links) {
     m_touching.clear();
     m_link_cells.clear();
     for (const Move& there : m_link_moves) {
-        const Move back{there.to_i, there.to_j, there.i, there.j, there.cost, there.extra, there.id, there.back, true};
+        const Move back{there.to_i, there.to_j, there.i, there.j, there.cost, there.extra, there.id, there.to_y, there.y, there.back, true};
         m_leaving[{there.i, there.j}].push_back(there);
         m_arriving[{there.to_i, there.to_j}].push_back(there);
         if (there.back) {
@@ -706,26 +1242,32 @@ bool PathSearch::snap(const DVec3& p, bool stands, i64& oi, i64& oj, bool& missi
             const double z = (static_cast<double>(cj + dj) + 0.5) * k_nav_spacing - p.z;
             const double d = x * x + z * z;
             if (d > (reach + k_nav_spacing) * (reach + k_nav_spacing)) continue;
-            const NavMap::Sample s = at(ci + di, cj + dj);
+            const u32 floors = floors_at(ci + di, cj + dj);
+            for (i64 f = 0; f <= i64{floors}; ++f) {
+            const i64 fi = ci + di + f * k_floor_apart;
+            const NavMap::Sample s = at(fi, cj + dj);
             if (!s.built) {
                 // A tile within reach not built yet: waited for (the nearest
                 // ground may be there).
                 missing = true;
-                m_missing = NavMap::cell_of_sample(ci + di, cj + dj);
+                m_missing = NavMap::ground_of(NavMap::cell_of_sample(ci + di, cj + dj));
                 return false;
             }
             if (!s.walkable) continue;
             // Nearest; among equals, the one nearest in height.
             const double dy = std::isfinite(p.y) ? std::fabs(s.height - p.y) : 0.0;
             if (s.unsure && m_sure) continue;
-            const double off = dy > storey ? (stands ? k_far_off : k_off) : stands && dy > step ? k_off : 0.0;
+            // (By the open side of a flight of stairs a tread within a step is not where it stands either.)
+            const bool beside = dy > step || (s.shut != 0 && dy > static_cast<double>(k_side_step));
+            const double off = dy > storey ? (stands ? k_far_off : k_off) : stands && beside ? k_off : 0.0;
             const double as_far = off > 0.0 ? (std::sqrt(d) + off) * (std::sqrt(d) + off) : d;
             if (as_far < best || (as_far == best && dy < best_dy)) {
                 best_unsure = s.unsure;
                 best = as_far;
                 best_dy = dy;
-                oi = ci + di;
+                oi = fi;
                 oj = cj + dj;
+            }
             }
         }
     }
@@ -769,6 +1311,7 @@ void PathSearch::restart() {
     m_long = false;
     m_cnodes.clear();
     m_cslots.clear();
+        m_cground = 0;
     m_copen = {};
     m_cflood.clear();
     m_corridor.clear();
@@ -778,7 +1321,7 @@ void PathSearch::restart() {
 
 DVec3 PathSearch::point(i64 i, i64 j) const {
     const NavMap::Sample s = m_map.sample(i, j);
-    DVec3 out{(static_cast<double>(i) + 0.5) * k_nav_spacing, s.height, (static_cast<double>(j) + 0.5) * k_nav_spacing};
+    DVec3 out{(static_cast<double>(NavMap::ground_of(i)) + 0.5) * k_nav_spacing, s.height, (static_cast<double>(j) + 0.5) * k_nav_spacing};
     if (!s.aside) return out;
     const world::CellCoord c = NavMap::cell_of_sample(i, j);
     const NavTile* tile = m_map.find(c);
@@ -845,7 +1388,7 @@ SearchState PathSearch::advance_as_is(u32 nodes) {
         }
         m_started = true;
         m_links_version = m_map.links_version();
-        const double apart = std::hypot(static_cast<double>(m_gi - m_si), static_cast<double>(m_gj - m_sj)) * k_nav_spacing;
+        const double apart = std::hypot(static_cast<double>(NavMap::ground_of(m_gi) - NavMap::ground_of(m_si)), static_cast<double>(m_gj - m_sj)) * k_nav_spacing;
         m_long = !m_no_long && apart >= m_limits.long_trip; // (a NaN long_trip: never)
         m_coarse = CoarsePhase::none;
         m_checked_version = m_map.version();
@@ -858,8 +1401,9 @@ SearchState PathSearch::advance_as_is(u32 nodes) {
         if (finish(looked, budget)) m_state = SearchState::found;
         return spent();
     }
+    const i64 goal_i = NavMap::ground_of(m_gi);
     const auto heuristic = [&](i64 i, i64 j) {
-        const double dx = static_cast<double>(std::llabs(i - m_gi)), dz = static_cast<double>(std::llabs(j - m_gj));
+        const double dx = static_cast<double>(std::llabs(NavMap::ground_of(i) - goal_i)), dz = static_cast<double>(std::llabs(j - m_gj));
         return static_cast<float>((std::max(dx, dz) + (std::sqrt(2.0) - 1.0) * std::min(dx, dz)) * k_nav_spacing);
     };
     const float weight = m_corridor.empty() ? k_tie_break : k_corridor_weight;
@@ -907,16 +1451,16 @@ SearchState PathSearch::advance_as_is(u32 nodes) {
         for (int d = 0; d < 8 && !inside; ++d) {
             const NavMap::Sample s = at_in(n.i + k_di[d], n.j + k_dj[d]);
             if (!s.built) {
-                m_missing = NavMap::cell_of_sample(n.i + k_di[d], n.j + k_dj[d]);
+                m_missing = NavMap::ground_of(NavMap::cell_of_sample(n.i + k_di[d], n.j + k_dj[d]));
                 m_state = SearchState::missing;
                 return spent();
             }
         }
         // A link's far end too.
-        const std::span<const NavMap::Move> moves = links_at(n.i, n.j) ? m_map.leaving(n.i, n.j) : std::span<const NavMap::Move>{};
+        const std::span<const NavMap::Move> moves = links_at(n.i, n.j) ? m_map.leaving(NavMap::ground_of(n.i), n.j) : std::span<const NavMap::Move>{};
         for (const NavMap::Move& move : moves) {
             if (!at_in(move.to_i, move.to_j).built) {
-                m_missing = NavMap::cell_of_sample(move.to_i, move.to_j);
+                m_missing = NavMap::ground_of(NavMap::cell_of_sample(move.to_i, move.to_j));
                 m_state = SearchState::missing;
                 return spent();
             }
@@ -931,8 +1475,12 @@ SearchState PathSearch::advance_as_is(u32 nodes) {
             return spent();
         }
         for (int d = 0; d < 8; ++d) {
-            const i64 i = n.i + k_di[d], j = n.j + k_dj[d];
-            const NavMap::Sample s = at_in(i, j);
+            i64 i = n.i + k_di[d];
+            const i64 j = n.j + k_dj[d];
+            // (Cornerwise on the one floor only: from one to another straight.)
+            NavMap::Sample s;
+            if (d < 4) i = onto(hs, i, j, s);
+            else s = at_in(i, j);
             // (From deep water to deep water no step is too high: the bed is swum over.)
             const auto steps = [&](const NavMap::Sample& to) {
                 return (hs.deep && to.deep) || std::fabs(to.height - hs.height) <= step;
@@ -941,7 +1489,7 @@ SearchState PathSearch::advance_as_is(u32 nodes) {
             if (d >= 4) {
                 // No corner cut past a blocked sample (or a step too high).
                 const NavMap::Sample a = at_in(n.i + k_di[d], n.j), b = at_in(n.i, n.j + k_dj[d]);
-                if (!a.walkable || !b.walkable || !steps(a) || !steps(b) || corner_aside(hs, s, a, b)) continue;
+                if (!a.walkable || !b.walkable || !steps(a) || !steps(b) || corner_aside(hs, s, a, b) || corner_apart(hs, s, a, b, d)) continue;
             }
             // (Into deep water: swum, k_swim_cost times as far.)
             const float run = static_cast<float>((d >= 4 ? std::sqrt(2.0) : 1.0) * k_nav_spacing) * (s.deep ? k_swim_cost : 1.0f);
@@ -950,21 +1498,24 @@ SearchState PathSearch::advance_as_is(u32 nodes) {
             if (there.closed != 0 || there.g <= cost) continue;
             there.g = cost;
             there.from = static_cast<u8>(d);
+            there.floor = static_cast<u8>(NavMap::floor_of(n.i));
             m_open.push({cost + heuristic(i, j) * weight, i, j});
         }
         // The links that leave here: each a move to its far end. (A link is a
         // short cut the straight-line guess does not know of: with links the
         // way found may be a little longer than the shortest there is.)
         for (const NavMap::Move& move : moves) {
-            const NavMap::Sample s = at_in(move.to_i, move.to_j);
+            if (m_map.near(move.i, move.j, static_cast<double>(move.y)) != n.i) continue; // (from another floor)
+            const i64 to_i = m_map.near(move.to_i, move.to_j, static_cast<double>(move.to_y));
+            const NavMap::Sample s = at_in(to_i, move.to_j);
             if (!s.walkable) continue;
             const float cost = g + move.cost + std::fabs(s.height - hs.height);
-            Seen& there = seen(move.to_i, move.to_j);
+            Seen& there = seen(to_i, move.to_j);
             if (there.closed != 0 || there.g <= cost) continue;
             there.g = cost;
             there.from = 8;
             m_link_from[static_cast<u64>(reinterpret_cast<std::uintptr_t>(&there))] = {n.i, n.j, move.id};
-            m_open.push({cost + heuristic(move.to_i, move.to_j) * weight, move.to_i, move.to_j});
+            m_open.push({cost + heuristic(to_i, move.to_j) * weight, to_i, move.to_j});
         }
     }
     if (!m_corridor.empty()) {
@@ -982,7 +1533,7 @@ SearchState PathSearch::advance_as_is(u32 nodes) {
 
 bool PathSearch::links_at(i64 i, i64 j) {
     if (!m_map.has_links()) return false;
-    const world::CellCoord c = NavMap::cell_of_sample(i, j);
+    const world::CellCoord c = NavMap::ground_of(NavMap::cell_of_sample(i, j));
     if (!m_links_known || !(c == m_links_cell)) {
         m_links_cell = c;
         m_links_here = m_map.links_in(c);
@@ -1028,12 +1579,13 @@ bool PathSearch::coarse_of(i64 i, i64 j, CoarseAt& out) {
 DVec3 PathSearch::coarse_point(const CoarseAt& at) {
     const NavTile* t = m_map.find(at.cell);
     if (t == nullptr || at.id >= t->coarse.size()) return {};
-    return {static_cast<double>(at.cell.x) * world::k_cell_size + t->coarse[at.id].x, 0.0,
+    return {static_cast<double>(NavMap::ground_of(at.cell).x) * world::k_cell_size + t->coarse[at.id].x, 0.0,
             static_cast<double>(at.cell.z) * world::k_cell_size + t->coarse[at.id].z};
 }
 
 u32& PathSearch::coarse_slot(const CoarseAt& at) {
     std::vector<u32>& slots = m_cslots[at.cell];
+    if (slots.empty() && NavMap::ground_of(at.cell) == at.cell) ++m_cground;
     if (slots.size() <= at.id) {
         const NavTile* t = m_map.find(at.cell);
         slots.resize(std::max<usize>(t != nullptr ? t->coarse.size() : 0, usize{at.id} + 1), 0);
@@ -1054,9 +1606,10 @@ bool PathSearch::coarse_neighbours(const CoarseAt& from, std::vector<CoarseAt>& 
     const i64 gi0 = i64{from.cell.x} * k_nav_side + l0, gj0 = i64{from.cell.z} * k_nav_side + m0;
     const float step = m_map.settings().step_height + k_even;
     const i64 last = k_coarse_block - 1;
+    const bool floored = floors_at(gi0, gj0) != 0; // (a floor may be left for another anywhere in the block)
     for (i64 lj = 0; lj <= last; ++lj) {
         for (i64 li = 0; li <= last; ++li) {
-            if (lj != 0 && lj != last && li != 0 && li != last) {
+            if (!floored && lj != 0 && lj != last && li != 0 && li != last) {
                 li = last - 1; // (to the row's far edge)
                 continue;
             }
@@ -1065,10 +1618,19 @@ bool PathSearch::coarse_neighbours(const CoarseAt& from, std::vector<CoarseAt>& 
             const NavMap::Sample s = at(gi, gj);
             for (int d = 0; d < 8; ++d) {
                 const i64 ti = li + k_di[d], tj = lj + k_dj[d];
-                if (ti >= 0 && tj >= 0 && ti <= last && tj <= last) continue; // inside the block: the same region or none
-                const NavMap::Sample t = at(gi + k_di[d], gj + k_dj[d]);
+                const bool within = ti >= 0 && tj >= 0 && ti <= last && tj <= last;
+                if (within && (!floored || d >= 4)) continue; // inside the block: the same region or none
+                if (within) {
+                    // (On along the same floor: no other region, and no other floor.)
+                    const usize k = static_cast<usize>(m0 + tj) * k_nav_side + static_cast<usize>(l0 + ti);
+                    if (src->region[k] == r && std::fabs(src->height[k] - s.height) <= m_map.settings().step_height && ((src->walkable[k] >> 2 & 15u) | s.shut) == 0) continue;
+                }
+                i64 on = gi + k_di[d];
+                NavMap::Sample t;
+                if (d < 4) on = onto(s, on, gj + k_dj[d], t);
+                else t = at(on, gj + k_dj[d]);
                 if (!t.built) {
-                    m_missing = NavMap::cell_of_sample(gi + k_di[d], gj + k_dj[d]);
+                    m_missing = NavMap::ground_of(NavMap::cell_of_sample(gi + k_di[d], gj + k_dj[d]));
                     return false;
                 }
                 if (!t.walkable) continue;
@@ -1083,7 +1645,7 @@ bool PathSearch::coarse_neighbours(const CoarseAt& from, std::vector<CoarseAt>& 
                 }
                 if (!linked(s, t, a, c, d, step)) continue;
                 CoarseAt to;
-                if (coarse_of(gi + k_di[d], gj + k_dj[d], to) && std::find(out.begin(), out.end(), to) == out.end()) out.push_back(to);
+                if (coarse_of(on, gj + k_dj[d], to) && !(to == from) && std::find(out.begin(), out.end(), to) == out.end()) out.push_back(to);
             }
         }
     }
@@ -1092,18 +1654,18 @@ bool PathSearch::coarse_neighbours(const CoarseAt& from, std::vector<CoarseAt>& 
     // that come to it), each with what the link costs on top. (As the links
     // go: the fine search takes them the same ways, so the coarse map joins
     // no less than there is.)
-    if (m_map.has_links() && m_map.links_in(from.cell)) {
-        for (const NavMap::Move& move : m_map.touching(gi0 / k_coarse_block, gj0 / k_coarse_block)) {
+    if (m_map.has_links() && m_map.links_in(NavMap::ground_of(from.cell))) {
+        for (const NavMap::Move& move : m_map.touching(NavMap::ground_of(gi0) / k_coarse_block, gj0 / k_coarse_block)) {
             if (!(back ? move.back : move.there)) continue;
-            const i64 li = move.i - gi0, lj = move.j - gj0;
+            const i64 li = m_map.near(move.i, move.j, static_cast<double>(move.y)) - gi0, lj = move.j - gj0;
             if (li < 0 || lj < 0 || li > last || lj > last) continue;
             if (src->region[static_cast<usize>(m0 + lj) * k_nav_side + static_cast<usize>(l0 + li)] != r) continue;
             if (!at(move.to_i, move.to_j).built) {
-                m_missing = NavMap::cell_of_sample(move.to_i, move.to_j);
+                m_missing = NavMap::ground_of(NavMap::cell_of_sample(move.to_i, move.to_j));
                 return false;
             }
             CoarseAt to;
-            if (!coarse_of(move.to_i, move.to_j, to) || to == from) continue;
+            if (!coarse_of(m_map.near(move.to_i, move.to_j, static_cast<double>(move.to_y)), move.to_j, to) || to == from) continue;
             const auto known = std::find(out.begin(), out.end(), to);
             if (known == out.end()) {
                 out.push_back(to);
@@ -1126,17 +1688,22 @@ void PathSearch::make_corridor(u32 end) {
         const NavTile* t = m_map.find(n.cell);
         if (t == nullptr) continue;
         const i64 b = std::upper_bound(t->coarse_first.begin(), t->coarse_first.begin() + blocks + 1, n.id) - t->coarse_first.begin() - 1;
-        const i64 bi = i64{n.cell.x} * k_coarse_side + b % k_coarse_side, bj = i64{n.cell.z} * k_coarse_side + b / k_coarse_side;
+        const i64 bi = i64{NavMap::ground_of(n.cell).x} * k_coarse_side + b % k_coarse_side, bj = i64{n.cell.z} * k_coarse_side + b / k_coarse_side;
         for (i64 dj = -1; dj <= 1; ++dj) {
             for (i64 di = -1; di <= 1; ++di) {
                 const world::CellCoord c = NavMap::cell_of_sample((bi + di) * k_coarse_block, (bj + dj) * k_coarse_block);
-                const NavTile* near = m_map.find(c);
-                if (near == nullptr || near->coarse.empty()) continue;
+                const NavTile* ground = m_map.find(c);
+                if (ground == nullptr) continue;
                 const i64 lb = (bj + dj - i64{c.z} * k_coarse_side) * k_coarse_side + (bi + di - i64{c.x} * k_coarse_side);
                 if (lb < 0 || lb >= static_cast<i64>(blocks)) continue; // past i32's cells
-                std::vector<u8>& in = m_corridor[c];
-                in.resize(near->coarse.size(), 0);
-                for (u16 id = near->coarse_first[static_cast<usize>(lb)]; id < near->coarse_first[static_cast<usize>(lb) + 1]; ++id) in[id] = 1;
+                for (usize f = 0; f <= ground->floors.size(); ++f) {
+                    const NavTile& near = f == 0 ? *ground : ground->floors[f - 1];
+                    const u16 first = near.coarse_first[static_cast<usize>(lb)], end_of = near.coarse_first[static_cast<usize>(lb) + 1];
+                    if (first == end_of) continue;
+                    std::vector<u8>& in = m_corridor[{static_cast<i32>(i64{c.x} + static_cast<i64>(f) * k_floor_cells), c.z}];
+                    in.resize(near.coarse.size(), 0);
+                    for (u16 id = first; id < end_of; ++id) in[id] = 1;
+                }
             }
         }
     }
@@ -1144,12 +1711,13 @@ void PathSearch::make_corridor(u32 end) {
     // many more: one of those rebuilt changes nothing of it).
     m_read.clear();
     for (const auto& [c, in] : m_corridor) {
-        if (const NavTile* t = m_map.find(c)) m_read.emplace(c, t->version);
+        if (const NavTile* t = m_map.find(c)) m_read.emplace(NavMap::ground_of(c), t->version);
     }
     m_in = nullptr;
     m_in_known = false;
     m_cnodes = {};
     m_cslots = {};
+    m_cground = 0;
     m_copen = {};
     m_cflood = {};
 }
@@ -1161,6 +1729,7 @@ bool PathSearch::coarse(u64& looked, u64 budget) {
             return true;
         }
         m_cslots.clear();
+        m_cground = 0;
         m_cnodes.clear();
         m_cflood.assign(1, m_cgoal);
         coarse_slot(m_cgoal) = 1;
@@ -1199,6 +1768,7 @@ bool PathSearch::coarse(u64& looked, u64 budget) {
         }
         m_cflood.clear();
         m_cslots.clear();
+        m_cground = 0;
         m_cnodes.assign(1, CoarseNode{m_cstart, ~0u, 0.0f, 0});
         coarse_slot(m_cstart) = 1;
         m_copen = {};
@@ -1229,7 +1799,7 @@ bool PathSearch::coarse(u64& looked, u64 budget) {
         m_cnodes[k].closed = 1;
         looked += k_coarse_work;
         ++m_coarse_nodes;
-        if (m_cslots.size() > m_limits.max_long_tiles) {
+        if (m_cground > m_limits.max_long_tiles) { // (a building's floors are no way farther)
             m_state = SearchState::failed;
             m_reason = "too far (searched max_long_tiles tiles)";
             return false;
@@ -1310,8 +1880,11 @@ bool PathSearch::end_walled_in(u64& looked, u64 budget) {
         if (ci == m_si && cj == m_sj) return give_up();
         const NavMap::Sample to = at(ci, cj);
         for (int d = 0; d < 8; ++d) {
-            const i64 i = ci + k_di[d], j = cj + k_dj[d];
-            const NavMap::Sample from = at(i, j);
+            i64 i = ci + k_di[d];
+            const i64 j = cj + k_dj[d];
+            NavMap::Sample from;
+            if (d < 4) i = onto(to, i, j, from);
+            else from = at(i, j);
             if (!from.built) return give_up();
             if (!from.walkable) continue;
             // The search's move from `from` into `to`, as it checks it.
@@ -1321,7 +1894,7 @@ bool PathSearch::end_walled_in(u64& looked, u64 budget) {
             if (!steps(to) || (d < 4 && apart(to, from, d))) continue;
             if (d >= 4) {
                 const NavMap::Sample a = at(ci, j), b = at(i, cj); // (the move's corners, from either end)
-                if (!a.walkable || !b.walkable || !steps(a) || !steps(b) || corner_aside(from, to, a, b)) continue;
+                if (!a.walkable || !b.walkable || !steps(a) || !steps(b) || corner_aside(from, to, a, b) || corner_apart(to, from, b, a, d)) continue;
             }
             Seen& mark = seen(i, j);
             if (mark.flooded != 0) continue;
@@ -1331,15 +1904,17 @@ bool PathSearch::end_walled_in(u64& looked, u64 budget) {
         }
         // And the links that come here: from their other ends.
         if (!links_at(ci, cj)) continue;
-        for (const NavMap::Move& move : m_map.arriving(ci, cj)) {
-            const NavMap::Sample from = at(move.i, move.j);
+        for (const NavMap::Move& move : m_map.arriving(NavMap::ground_of(ci), cj)) {
+            if (m_map.near(move.to_i, move.to_j, static_cast<double>(move.to_y)) != ci) continue; // (to another floor)
+            const i64 by = m_map.near(move.i, move.j, static_cast<double>(move.y));
+            const NavMap::Sample from = at(by, move.j);
             if (!from.built) return give_up();
             if (!from.walkable || !to.walkable) continue;
-            Seen& mark = seen(move.i, move.j);
+            Seen& mark = seen(by, move.j);
             if (mark.flooded != 0) continue;
             mark.flooded = 1;
             if (++m_wall_count > k_walled_in) return give_up();
-            m_wall_todo.emplace_back(move.i, move.j);
+            m_wall_todo.emplace_back(by, move.j);
         }
     }
     return true;
@@ -1351,20 +1926,61 @@ NavMap::Sample PathSearch::at(i64 i, i64 j) {
         m_tile = m_map.find(c);
         m_tile_cell = c;
         m_tile_version = m_map.version();
-        if (m_tile != nullptr) m_read.try_emplace(c, m_tile->version);
+        if (m_tile != nullptr) m_read.try_emplace(NavMap::ground_of(c), m_tile->version); // (a floor's version is its tile's)
+        // (A floor: its tile watched as well, where there is one but not the floor.)
+        m_no_floor = false;
+        const world::CellCoord ground = NavMap::ground_of(c);
+        if (ground.x != c.x && m_tile == nullptr) {
+            const NavTile* own = m_map.find(ground);
+            m_no_floor = own != nullptr;
+            if (own != nullptr) m_read.try_emplace(ground, own->version);
+        }
     }
-    if (m_tile == nullptr) return {};
+    if (m_tile == nullptr) return {m_no_floor, false, k_nan};
     const i64 li = i - i64{c.x} * k_nav_side, lj = j - i64{c.z} * k_nav_side;
     if (li < 0 || lj < 0 || li >= k_nav_side || lj >= k_nav_side) return {};
     const usize k = static_cast<usize>(lj) * k_nav_side + static_cast<usize>(li);
     return {true, m_tile->walkable[k] != 0, m_tile->height[k], m_tile->walkable[k] == 2, (m_tile->walkable[k] & 3) == 3, (m_tile->walkable[k] & k_unsure) != 0, static_cast<u8>(m_tile->walkable[k] >> 2 & 15u)};
 }
 
+u32 PathSearch::floors_at(i64 i, i64 j) {
+    if (!m_map.has_floors()) return 0;
+    const world::CellCoord c = NavMap::ground_of(NavMap::cell_of_sample(i, j));
+    if (m_floors_version != m_map.version() || !(c == m_floors_cell)) {
+        m_floors_cell = c;
+        m_floors_version = m_map.version();
+        const NavTile* t = m_map.find(c);
+        m_floors_there = t != nullptr ? static_cast<u32>(t->floors.size()) : 0u;
+        m_floors_blocks = t != nullptr ? t->floor_blocks : 0u;
+    }
+    return m_floors_there != 0 && (m_floors_blocks >> block_at(i, j) & 1u) != 0 ? m_floors_there : 0u;
+}
+
+i64 PathSearch::onto(const NavMap::Sample& from, i64 i, i64 j, NavMap::Sample& s) {
+    s = at_in(i, j);
+    const float step = m_map.settings().step_height + k_even;
+    const auto steps_to = [&](const NavMap::Sample& to) { return to.walkable && steps(from, to, step); };
+    const u32 floors = floors_at(i, j);
+    if (floors == 0 && NavMap::floor_of(i) == 0) return i;
+    if (steps_to(s)) return i;
+    const i64 ground = NavMap::ground_of(i);
+    for (i64 f = 0; f <= i64{floors}; ++f) {
+        const i64 other = ground + f * k_floor_apart;
+        if (other == i) continue;
+        const NavMap::Sample t = at_in(other, j);
+        if (!steps_to(t)) continue;
+        s = t;
+        return other;
+    }
+    return i;
+}
+
 bool PathSearch::clear_line(i64 ai, i64 aj, i64 bi, i64 bj) const {
     // Every sample the segment between the centres passes through (both at
     // a corner) walkable, no step between them too high.
     const float step = m_map.settings().step_height + k_even;
-    const double dx = static_cast<double>(bi - ai), dz = static_cast<double>(bj - aj);
+    const i64 across = NavMap::ground_of(bi) - NavMap::ground_of(ai);
+    const double dx = static_cast<double>(across), dz = static_cast<double>(bj - aj);
     const i64 si = dx > 0 ? 1 : -1, sj = dz > 0 ? 1 : -1;
     const double tx = dx != 0 ? 1.0 / std::fabs(dx) : std::numeric_limits<double>::infinity();
     const double tz = dz != 0 ? 1.0 / std::fabs(dz) : std::numeric_limits<double>::infinity();
@@ -1375,30 +1991,49 @@ bool PathSearch::clear_line(i64 ai, i64 aj, i64 bi, i64 bj) const {
     // water it went round, nor out of the water it crosses and back.)
     const bool swum = last.deep;
     // (Nor through a doorway one passes aside of the samples' middles: its spots are corners.)
-    if (last.aside && (std::llabs(bi - ai) > 1 || std::llabs(bj - aj) > 1)) return false;
-    const auto ok = [&](i64 ci, i64 cj, const NavMap::Sample& from) {
+    if (last.aside && (std::llabs(across) > 1 || std::llabs(bj - aj) > 1)) return false;
+    const auto ok = [&](i64 ci, i64 cj, const NavMap::Sample& from, int way) { // (`way`: 0 to 3, straight there)
         const NavMap::Sample s = m_map.sample(ci, cj);
-        return s.walkable && !s.aside && s.deep == swum && (swum || std::fabs(s.height - from.height) <= step);
+        return s.walkable && !s.aside && s.deep == swum && (swum || std::fabs(s.height - from.height) <= step) && !apart(from, s, way);
     };
-    while (i != bi || j != bj) {
+    const int along_x = si > 0 ? 0 : 1, along_z = sj > 0 ? 2 : 3;
+    // From one floor to another as the search goes: straight only.
+    const auto on = [&](i64 ci, i64 cj, int way) {
+        if (ok(ci, cj, last, way)) return ci;
+        const i64 ground = NavMap::ground_of(ci);
+        for (i64 f = 0, floors = i64{m_map.floors_at(ci, cj)}; f <= floors; ++f) {
+            if (ok(ground + f * k_floor_apart, cj, last, way)) return ground + f * k_floor_apart;
+        }
+        return ci;
+    };
+    const i64 end_i = NavMap::ground_of(bi);
+    while (NavMap::ground_of(i) != end_i || j != bj) {
         if (std::fabs(nx - nz) < 1e-12) {
             // Through a corner: both sides must be clear.
-            if (!ok(i + si, j, last) || !ok(i, j + sj, last)) return false;
+            if (!ok(i + si, j, last, along_x) || !ok(i, j + sj, last, along_z)) return false;
+            const NavMap::Sample past = m_map.sample(i + si, j), beside = m_map.sample(i, j + sj);
             i += si;
             j += sj;
+            const NavMap::Sample there = m_map.sample(i, j);
+            if (!there.walkable || there.aside || there.deep != swum || (!swum && !(std::fabs(there.height - last.height) <= step)) || apart(past, there, along_z) || apart(beside, there, along_x)) return false;
+            last = there;
             nx += tx;
             nz += tz;
-        } else if (nx < nz) {
-            i += si;
+            continue;
+        }
+        const int way = nx < nz ? along_x : along_z;
+        if (nx < nz) {
+            i = on(i + si, j, way);
             nx += tx;
         } else {
             j += sj;
+            i = on(i, j, way);
             nz += tz;
         }
-        if (!ok(i, j, last)) return false;
+        if (!ok(i, j, last, way)) return false;
         last = m_map.sample(i, j);
     }
-    return true;
+    return i == bi;
 }
 
 bool PathSearch::finish(u64& looked, u64 budget) {
@@ -1435,7 +2070,7 @@ bool PathSearch::finish(u64& looked, u64 budget) {
                 m_wj = by->second.j;
                 continue;
             }
-            m_wi -= k_di[from];
+            m_wi = NavMap::ground_of(m_wi) - k_di[from] + i64{mark.floor} * k_floor_apart;
             m_wj -= k_dj[from];
         }
         if (m_phase == Phase::walk) return false;
@@ -1466,7 +2101,7 @@ bool PathSearch::finish(u64& looked, u64 budget) {
             if (far > m_anchor + 1) {
                 const auto [ai, aj] = m_cells[m_anchor];
                 const auto [bi, bj] = m_cells[far];
-                looked += static_cast<u64>(std::llabs(bi - ai) + std::llabs(bj - aj)) + 1;
+                looked += static_cast<u64>(std::llabs(NavMap::ground_of(bi) - NavMap::ground_of(ai)) + std::llabs(bj - aj)) + 1;
                 if (clear_line(ai, aj, bi, bj)) {
                     m_best = far;
                     m_k = far + 1; // (past the lookahead or the end: the corner goes there)
@@ -1477,7 +2112,7 @@ bool PathSearch::finish(u64& looked, u64 budget) {
         if (m_k <= last && m_k <= m_anchor + k_lookahead) {
             const auto [ai, aj] = m_cells[m_anchor];
             const auto [bi, bj] = m_cells[m_k];
-            looked += static_cast<u64>(std::llabs(bi - ai) + std::llabs(bj - aj)) + 1;
+            looked += static_cast<u64>(std::llabs(NavMap::ground_of(bi) - NavMap::ground_of(ai)) + std::llabs(bj - aj)) + 1;
             if (clear_line(ai, aj, bi, bj)) {
                 m_best = m_k++;
                 continue;

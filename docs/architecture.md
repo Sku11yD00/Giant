@@ -1937,9 +1937,8 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   levels of detail never pull it off the cave mesh that fills it. The far
   ground's first level stands a mouth's block for ground (the mean of the
   ground in it), so a mouth is no coarse gap far off; a block all hole
-  stays one. Known limit: navigation is one height a sample, so people
-  cannot yet find their way into a dungeon under solid ground (they do
-  into an open pit, where the dungeon's floor is the lowest top).
+  stays one. People find their way down through the mouth and about under
+  solid ground (the nav map's floors, see "Navigation").
 - **Changes.** The terrain logs the tiles set, changed (`modify`) and
   removed, as the scene logs entities (`take_changes`; a new, copied or
   assigned terrain is "all").
@@ -10925,11 +10924,22 @@ marked unsure; a search that ends there and finds no way is made once more
 with the ends beside it. 573,440 triangles in one tile take about 0.3 s of a
 worker.
 
-Known limits: a sample has one height, so there is no second storey over
-ground one can walk, and no cave under terrain without a hole in it (the way
-in is where the hole is); stairs with risers over 0.2 m may be lost at some
-angles (two treads between samples are over a step); doorways under 0.85 m may
-be too.
+A sample has one height, the ground's own, and what else is stood on over or
+under it (upper storeys, bridges and the ground beneath them, cellars, caves)
+lies in `NavTile::floors`: further layers of the same samples, only where they
+are got to from the ground, the next tile, or a link's end (a loft a ladder
+leads to), so most tiles have none and cost nothing. Under water one swims in,
+a surface counts only as part of a room: under a ceiling no more than head
+room over the water, or within 3.5 m of one (a stairwell). A search looks at
+the floor nearest its ends' heights, and walkers ask for the ground of the
+floor they stand on (`Underfoot`, walker_state.cpp).
+
+Known limits: doorways under 0.85 m may be lost, and so may a pavement
+narrower than 0.8 m between a wall and a kerb with a 0.3 m doorstep; a cellar
+under the sea's level whose stairs a tile's edge cuts off is lost in about 1
+of 20 placings; a deck in the water within 3.5 m of a footbridge low over it
+is not swum over; a link that jumps a sample or more every frame keeps the
+searches over its tile waiting, as a moving wall does.
 
 `PathSearch` is A* over the samples of the tiles there are (8 ways, no
 step higher than `step_height`, no corner cut past a blocked sample), in

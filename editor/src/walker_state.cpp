@@ -10,6 +10,7 @@ namespace {
 
 constexpr double k_grid = 2.0;          // metres a side of the squares others are looked for in
 constexpr double k_stuck_seconds = 2.0; // looked at this often while walking
+constexpr double k_by_end = 1.0;            // metres from its end it is as good as there, whatever holds it
 constexpr double k_near_end_seconds = 10.0; // within 3 m of the end this long: as near as it comes
 constexpr double k_link_reach = 1.2;    // metres from a link's start (at the scene's size) one crosses from
 constexpr double k_queue_metres = 8.0;  // within this of a link's start one is queueing for it
@@ -90,7 +91,7 @@ struct WalkerState::Underfoot final : nav::Ground {
         for (int j = -n; j <= n; ++j) {
             float before = 0.0f;
             for (int i = -n; i <= n; ++i) {
-                const nav::NavMap::Sample s = map.at(at.x + i * nav::k_nav_spacing, at.z + j * nav::k_nav_spacing);
+                const nav::NavMap::Sample s = map.at(at.x + i * nav::k_nav_spacing, at.z + j * nav::k_nav_spacing, at.y);
                 if (!s.built || !s.walkable || s.deep) return false;
                 float& up = row[static_cast<usize>(i + n)];
                 if ((i > -n && std::fabs(s.height - before) > most) || (j > -n && std::fabs(s.height - up) > most)) return false;
@@ -110,17 +111,79 @@ struct WalkerState::Underfoot final : nav::Ground {
         if (steep != nullptr) *steep = hit->distance > 1e-4 && std::fabs(hit->normal.y) < k_steep; // (a wall's underside flush with the floor is as level)
         return hit->distance > 1e-4 ? hit->point.y : height; // (inside something: a wall, no drop)
     }
-    bool in_the_way(const DVec3& from, const DVec3& to) const override { return on_map && nav::walled(map, from, to); }
+    bool in_the_way(const DVec3& from, const DVec3& to) const override { return on_map && (nav::walled(map, from, to) || wall_between(from, to) || (level == nullptr && steps_wrong(from, to))); }
+    // Whether a wall stands between (up against one the map has no ground under it to say so): as far off at its knees as
+    // at its chest, which a flight of stairs is not.
+    bool wall_between(const DVec3& from, const DVec3& to) const {
+        const double dx = to.x - from.x, dz = to.z - from.z, way = std::hypot(dx, dz);
+        if (!(way > 1e-6)) return false;
+        sim::PhysicsWorld::RayFilter solid;
+        solid.accept = [this](sim::BodyId id, u64) { return !world.is_character_body(id); };
+        const Vec3 ahead{static_cast<float>(dx / way), 0.0f, static_cast<float>(dz / way)};
+        const std::optional<sim::RayHit> low = world.raycast({from.x, from.y + step + 0.05, from.z}, ahead, way, solid);
+        if (!low || std::fabs(low->normal.y) >= k_steep) return false;
+        const std::optional<sim::RayHit> high = world.raycast({from.x, from.y + 3.0 * step, from.z}, ahead, way, solid);
+        return high && std::fabs(high->normal.y) < k_steep && std::fabs(high->distance - low->distance) < 0.1f;
+    }
+    // Whether something loose lies on `spot`, or no farther from it than `within` on the side of one at `from`, with
+    // nothing else between them.
+    bool loose_at(const DVec3& spot, const DVec3& from, double within) const {
+        const double dx = spot.x - from.x, dz = spot.z - from.z, way = std::hypot(dx, dz);
+        if (!(way > 1e-6)) return false;
+        sim::PhysicsWorld::RayFilter solid;
+        solid.accept = [this](sim::BodyId id, u64) { return !world.is_character_body(id); };
+        const std::optional<sim::RayHit> hit = world.raycast({spot.x - dx / way * within, spot.y + step + 0.05, spot.z - dz / way * within}, {static_cast<float>(dx / way), 0.0f, static_cast<float>(dz / way)}, within, solid);
+        if (!hit || !world.is_dynamic(hit->body)) return false;
+        const double up = spot.y - from.y, far_off = std::hypot(way, up);
+        const std::optional<sim::RayHit> first = world.raycast({from.x, from.y + step + 0.05, from.z}, {static_cast<float>(dx / far_off), static_cast<float>(up / far_off), static_cast<float>(dz / far_off)}, far_off, solid);
+        return !first || first->body == hit->body;
+    }
+    // Whether the way there goes over more than a step at once, as from the floor onto the open side of a flight of
+    // stairs or down off it (between two samples the map does not say where), as far as one looks past a
+    // corner. Asked only where the map has higher or lower ground on it.
+    bool steps_wrong(const DVec3& from, const DVec3& to) const {
+        const double dx = to.x - from.x, dz = to.z - from.z, way = std::hypot(dx, dz);
+        if (!(way > 1e-6)) return false;
+        const double most = std::min(way, 2.0), look = 0.5 * nav::k_nav_spacing;
+        // (By the ground under its middle: its feet may hang on the edge of a step beside it.)
+        double height = under(from.x, from.z, from.y).value_or(from.y);
+        bool level_way = true;
+        for (double on = look; on < most + look && level_way; on += look) {
+            const double by = std::min(on, most);
+            const nav::NavMap::Sample s = map.at(from.x + dx / way * by, from.z + dz / way * by, from.y);
+            level_way = !s.built || (s.walkable && std::fabs(static_cast<double>(s.height) - height) <= 0.5 * k_side_step);
+        }
+        if (level_way) return false;
+        sim::PhysicsWorld::RayFilter solid;
+        solid.accept = [this](sim::BodyId id, u64) { return !world.is_character_body(id); };
+        // Down from its head: a tread it would walk against is in the way as well as one it would step on.
+        const double head = 0.95 * static_cast<double>(map.settings().clearance) * step / std::max(static_cast<double>(map.settings().step_height), 1e-3);
+        const int parts = static_cast<int>(std::clamp(std::ceil(most / k_close), 1.0, 16.0));
+        for (int k = 1; k <= parts; ++k) {
+            const double on = most / way * k / parts;
+            const std::optional<sim::RayHit> hit = world.raycast({from.x + dx * on, height + head, from.z + dz * on}, {0.0f, -1.0f, 0.0f}, head + step + k_stretch, solid);
+            if (!hit) return false; // (a drop: falls_away's)
+            if (!(hit->distance > 1e-4) || std::fabs(hit->point.y - height) > step + k_hair) return true;
+            height = hit->point.y;
+        }
+        return false;
+    }
     bool squeezes_by(const DVec3& from, const DVec3& to) const override {
         // (Not with little ground behind it too, as in the middle of a very narrow one: no two get by each other
         // there, and it would only stand nearer an edge.)
         return wary < k_wary && walkway(from, to, 2.0 * k_give) && !ledge(from, {from.x - 1.25 * (to.x - from.x), from.y, from.z - 1.25 * (to.z - from.z)}, 0.0);
     }
-    // Whether the ground ends behind it too, no farther off than `wide`, or cornerwise on both sides (the bend of one).
+    // Whether the ground ends behind it too, no farther off than `wide` (or a wall stands there: a flight of stairs along
+    // one), or cornerwise on both sides (the bend of one).
     bool walkway(const DVec3& from, const DVec3& to, double wide) const {
         const double dx = to.x - from.x, dz = to.z - from.z, way = std::hypot(dx, dz);
         const auto ends = [&](double back, double aside, double past = k_wary) { return ledge(from, {from.x - (dx * back + dz * aside) / way, from.y, from.z - (dz * back - dx * aside) / way}, past); };
-        return way > 1e-6 && (ends(wide, 0.0, 0.0) || (ends(k_give, k_give) && ends(k_give, -k_give)));
+        return way > 1e-6 && (ends(wide, 0.0, 0.0) || wall_behind(from, dx / way, dz / way, wide) || (ends(k_give, k_give) && ends(k_give, -k_give)));
+    }
+    bool wall_behind(const DVec3& from, double x, double z, double within) const {
+        sim::PhysicsWorld::RayFilter solid;
+        solid.accept = [this](sim::BodyId id, u64) { return !world.is_character_body(id); };
+        return world.raycast({from.x, from.y + 2.0 * step, from.z}, {static_cast<float>(-x), 0.0f, static_cast<float>(-z)}, within, solid).has_value();
     }
     bool falls_away(const DVec3& from, const DVec3& to, double round) const override {
         if (level != nullptr && std::fabs(to.x - level->x) + round <= k_level && std::fabs(to.z - level->z) + round <= k_level) return false;
@@ -165,7 +228,11 @@ struct WalkerState::Underfoot final : nav::Ground {
         const std::optional<sim::RayHit> wall = world.raycast({from.x, from.y + step + 0.05, from.z}, {static_cast<float>(dx / far_way), 0.0f, static_cast<float>(dz / far_way)}, way, solid);
         const double open = wall ? static_cast<double>(wall->distance) : way;
         const int parts = static_cast<int>(std::clamp(std::ceil(open / k_close), 1.0, 64.0));
-        double height = from.y, before = from.y;
+        // (By the ground under its middle: hung on the edge of the tread over the one it stands on, the open side of a
+        // flight of stairs is a step deeper than it is, and it kept off the way down for good.)
+        double height = under(from.x, from.z, from.y).value_or(from.y);
+        if (height < from.y - step) height = from.y;
+        double before = height;
         bool was_steep = false; // (a bank too steep to stand on is one as well: twice running, not a stair's rounded nose)
         for (int k = 1; k <= parts; ++k) {
             const double t = open / far_way * k / parts;
@@ -179,6 +246,8 @@ struct WalkerState::Underfoot final : nav::Ground {
         return false;
     }
     static constexpr double k_close = 0.125;
+    static constexpr double k_side_step = 0.26; // metres: a stair's own step is lower
+    static constexpr double k_hair = 0.01;      // metres more than a step's height is a step still
     static constexpr double k_wary = 0.5;
     static constexpr double k_give = 1.3;    // metres of ground to give way to (and k_wary), or it is a walkway (one aslant is looked across aslant)
     static constexpr float k_steep = 0.695f; // the cosine of 46 degrees (a character stands on 45)
@@ -678,7 +747,7 @@ const WalkerState::Walker* WalkerState::find(world::EntityId id) const {
 WalkerState::Underfoot WalkerState::underfoot(Walker& w) const {
     const nav::NavMap& map = m_nav.map();
     const double step = static_cast<double>(map.settings().step_height);
-    const nav::NavMap::Sample here = map.at(w.feet.x, w.feet.z);
+    const nav::NavMap::Sample here = map.at(w.feet.x, w.feet.z, w.feet.y);
     // (Within a step, and the slope there may be to the sample's middle: the floor it is on.)
     const bool on_map = here.built && std::fabs(static_cast<double>(here.height) - w.feet.y) < step + 0.36;
     // (On open ground, as most are, it is known once each stride or so that there is no drop near.)
@@ -695,7 +764,7 @@ WalkerState::Underfoot WalkerState::underfoot(Walker& w) const {
         // (All eight round it: over a bank's corner its floor is the one cornerwise. Walked on or not: a post by the lip.)
         for (int k = 0; k < 9 && !ground.over_lip; ++k) {
             if (k == 4) continue;
-            const nav::NavMap::Sample by = map.at(w.feet.x + (k % 3 - 1) * nav::k_nav_spacing, w.feet.z + (k / 3 - 1) * nav::k_nav_spacing);
+            const nav::NavMap::Sample by = map.at(w.feet.x + (k % 3 - 1) * nav::k_nav_spacing, w.feet.z + (k / 3 - 1) * nav::k_nav_spacing, w.feet.y);
             ground.over_lip = by.built && std::fabs(static_cast<double>(by.height) - w.feet.y) < step + 0.36;
         }
     }
@@ -967,6 +1036,8 @@ void WalkerState::before_step(const world::Scene& scene, double seconds) {
             }
             // (Held up hereabouts: it keeps less room to the others each time, and squeezes by.)
             as.avoid /= static_cast<float>(1u + std::min(w.squeeze, 5u));
+            // (Where there are floors over one another: half a storey.)
+            if (m_nav.map().floors_at(nav::NavMap::sample_of(w.feet.x), nav::NavMap::sample_of(w.feet.z)) != 0) as.storey = 1.5f * std::max(w.size, 1.0f);
             if (w.squeeze > 0 && std::hypot(w.feet.x - w.squeezed_at.x, w.feet.z - w.squeezed_at.z) > k_squeezed_metres * static_cast<double>(std::max(w.size, 1.0f))) {
                 w.squeeze = 0;
                 w.slipped = false;
@@ -1200,7 +1271,21 @@ void WalkerState::before_step(const world::Scene& scene, double seconds) {
                 }
                 w.crowded_for = 0.0;
             }
-            const bool near_end = !w.shoving && w.follow.remaining(w.feet) < 3.0 * static_cast<double>(std::max(w.size, 1.0f));
+            // Those of its crowd, or anyone on its spot, are what may keep it from there, or something loose put there (a
+            // crate): not one who stands in a doorway on the way, nor a wall it was shoved along (it gets by those, or looks
+            // for its way again).
+            const auto kept_off = [&] {
+                if (w.follow.remaining(w.feet) < k_by_end * static_cast<double>(std::max(w.size, 1.0f))) return true;
+                bool stands = false;
+                for (const nav::Neighbour& o : m_near) {
+                    const double off = std::hypot(o.position.x - w.target.x, o.position.z - w.target.z);
+                    stands = stands || (!(length(o.velocity) > 0.1f) && (!o.in_line || off < static_cast<double>(o.radius + as.radius) + 0.3));
+                }
+                return (stands && !ground.wall_between(w.feet, {w.target.x, w.feet.y, w.target.z})) || ground.loose_at(w.target, w.feet, static_cast<double>(as.radius));
+            };
+            const bool near_end = !w.shoving && w.follow.remaining(w.feet) < 3.0 * static_cast<double>(std::max(w.size, 1.0f)) &&
+                                  !(as.storey > 0.0f && std::fabs(w.feet.y - w.target.y) > static_cast<double>(as.storey)) && // (nor a floor over it)
+                                  kept_off();
             w.near_end_for = near_end && !crowded ? w.near_end_for + simulated : 0.0;
             // (The bigger, the longer it takes over as many of its strides: its pace grows as the root of its size.)
             if (st.arrived || held_off || w.near_end_for > k_near_end_seconds * std::sqrt(static_cast<double>(std::max(w.size, 1.0f)))) {
@@ -1458,6 +1543,26 @@ bool WalkerState::room_beyond(world::EntityId id, const Walker& w) const {
     sim::PhysicsWorld::RayFilter solid;
     solid.accept = [this](sim::BodyId body, u64) { return !m_physics.world().is_character_body(body); };
     DVec3 at = w.feet;
+    // (Shoved off its line, up against the wall beside the doorway it was going through: from the line, as it walks.)
+    const auto walled = [&](const DVec3& to) {
+        const double way = std::hypot(to.x - at.x, to.z - at.z);
+        if (way < 1e-3) return false;
+        const auto wall = m_physics.world().raycast({at.x, at.y + chest, at.z}, {static_cast<float>((to.x - at.x) / way), 0.0f, static_cast<float>((to.z - at.z) / way)}, std::min(way, reach), solid);
+        return wall && std::fabs(wall->normal.y) < 0.7f;
+    };
+    if (corner > 0 && walled(path[corner])) {
+        const DVec3 &a = path[corner - 1], &b = path[corner];
+        const double dx = b.x - a.x, dz = b.z - a.z, l2 = dx * dx + dz * dz, l = std::sqrt(l2);
+        const double t = l2 > 1e-9 ? std::clamp(((at.x - a.x) * dx + (at.z - a.z) * dz) / l2, 0.0, 1.0) : 0.0;
+        const double by = std::hypot(at.x - a.x - dx * t, at.z - a.z - dz * t);
+        for (const double back : {0.0, 0.5 * by, by, 2.0 * by}) {
+            const double on = l > 1e-6 ? std::clamp(t - back / l, 0.0, 1.0) : 0.0;
+            const DVec3 to{a.x + dx * on, at.y, a.z + dz * on};
+            if (by > reach || walled(to)) continue;
+            at = to;
+            break;
+        }
+    }
     for (double gone = 0.0; gone < reach;) {
         const DVec3 to = path[corner];
         const double left = std::hypot(to.x - at.x, to.z - at.z);
