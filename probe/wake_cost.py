@@ -46,6 +46,7 @@ def main():
         for _ in range(count):
             gpu = tool("get_engine_info").get("gpu", {})
             frames.append(gpu.get("frame_ms", 0.0))
+            passes.setdefault("(all passes added up)", []).append(sum(p.get("ms", 0.0) for p in gpu.get("passes", [])))
             for p in gpu.get("passes", []):
                 passes.setdefault(p.get("name", ""), []).append(p.get("ms", 0.0))
             editor.hover(1)
@@ -59,7 +60,7 @@ def main():
         for on in (True, False):
             mine = [r for r in runs if r[0] == on]
             say(f"{tag}, wakes {'on' if on else 'off'}: gpu frame {middle([f for r in mine for f in r[1]]):.2f} ms, runs "
-                + " ".join(f"{middle(r[1]):.2f}" for r in mine) + f", drawn {[r[3] for r in mine]}")
+                + " ".join(f"{middle(r[1]):.2f}" for r in mine) + f", drawn {[r[3] for r in mine]}, lows " + " ".join(f"{min(r[1]):.2f}" for r in mine) + ", highs " + " ".join(f"{max(r[1]):.2f}" for r in mine))
         names = sorted({n for r in runs for n in r[2]})
         cost = {n: [middle([m for r in runs if r[0] == on for m in r[2].get(n, [])]) for on in (True, False)] for n in names}
         for n, (a, b) in sorted(cost.items(), key=lambda c: -abs(c[1][0] - c[1][1]))[:8]:
