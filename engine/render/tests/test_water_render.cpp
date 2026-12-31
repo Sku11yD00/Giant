@@ -973,10 +973,11 @@ GIANT_TEST("water render: d3d12 running water carries its waves; rapids foam; a 
     GIANT_CHECK(brightest - darkest > 40 && patches > k_w * k_h / 20 && patches < k_w * k_h * 19 / 20 && edges > 60);
     // On a river's own course (across, the square's 200 m are told as the most a course has) its foam is drawn
     // through the foam's pictures, or through the pattern worked out with RenderSettings::water_foam_pictures off.
-    // Told, not checked yet, but for one thing: the same frame twice is the same picture. From 3 m at rapids
-    // 0.25 CI's software GPU drew both as flat water (run 52760903460: a few metres of a river are all foam or
-    // all clear), so what shows the two apart in so small a picture is looked for here from further off and
-    // whiter; the proof that they differ is the PC's pictures (water_place4, water_place5).
+    // From 3 m at rapids 0.25 CI's software GPU drew both as flat water (run 52760903460: a few metres of a
+    // river are all foam or all clear), so it is looked at from further off and whiter too. The foam must show
+    // from 15 m, broken into white and clear, and differ between the two: a river without its foam, or a
+    // setting that does nothing, fails here (and prints what all of them showed).
+    usize shown = 0;
     const auto spread = [&](const std::vector<u8>& image) {
         int low = 255, high = 0;
         for (u32 y = 0; y < k_h; ++y) {
@@ -1001,12 +1002,26 @@ GIANT_TEST("water render: d3d12 running water carries its waves; rapids foam; a 
             const auto worked_out = draw();
             frame.settings.water_foam_pictures = true;
             const auto pictured_again = draw();
+            // The same water with no white in it (still, level, the same waves): what of a picture is over it is foam.
+            for (WaterVertex& w : v) w.rapids = 0.0f, w.flow_z = 0.0f;
+            const auto clear = draw();
+            for (WaterVertex& w : v) w.flow_z = 3.0f;
+            const auto foamed = [&](const std::vector<u8>& image) {
+                usize n = 0;
+                for (u32 y = 0; y < k_h; ++y)
+                    for (u32 x = 0; x < k_w; ++x) n += green(image, x, y) > green(clear, x, y) + 40 ? usize{1} : usize{0};
+                return n;
+            };
+            const usize by_pictures = foamed(pictured), by_pattern = foamed(worked_out);
             std::printf("    a river's foam from %.0f m at rapids %.2f, through the pictures and through the pattern: %zu pixels differ; "
-                        "from dark to bright %d and %d; the pictures again %zu\n", height, static_cast<double>(rapids),
-                        differing(pictured, worked_out), spread(pictured), spread(worked_out), differing(pictured, pictured_again));
+                        "from dark to bright %d and %d; white %zu and %zu; the pictures again %zu\n", height, static_cast<double>(rapids),
+                        differing(pictured, worked_out), spread(pictured), spread(worked_out), by_pictures, by_pattern, differing(pictured, pictured_again));
             GIANT_CHECK(differing(pictured, pictured_again) == 0);
+            const auto broken = [](usize n) { return n > k_w * k_h / 20 && n < k_w * k_h * 19 / 20; };
+            if (height == 15.0 && differing(pictured, worked_out) > 200 && broken(by_pictures) && broken(by_pattern)) ++shown;
         }
     }
+    GIANT_CHECK(shown > 0);
     for (WaterVertex& w : v) {
         w.course_along = -1.0f;
         w.course_across = 0.0f;

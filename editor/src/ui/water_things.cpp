@@ -248,6 +248,14 @@ void draw_shape(const EditorState& state, const PlacedItem& item, DetailsEdit& e
             item_help("Water level here (m)", "Its height at the picked point. A steep drop to the next point is a waterfall; keep it no higher than the point before, or it runs uphill.");
         }
     } else {
+        if (river) {
+            float width = river_width(water);
+            if (when_let_go("whole width", width, [](float& v) { return ImGui::DragFloat("Width (m)", &v, 0.1f, 0.5f, 2000.0f, "%.1f", ImGuiSliderFlags_AlwaysClamp); })) {
+                PlacedCommand c = edit_points(water, "widen", {{"width", width}});
+                edit.run(c.command, std::move(c.args));
+            }
+            item_help("Width (m)", "How wide it is on the whole. Every part of it grows by the same share, so it stays broader and narrower where it was. Pick a point to set the width there.");
+        }
         hint("%zu points. Pick one in the view to move it%s.", count, river ? " or set its width" : "");
     }
     if (ImGui::Button("Fit to the ground")) {
@@ -264,7 +272,7 @@ void draw_shape(const EditorState& state, const PlacedItem& item, DetailsEdit& e
             edit.run(c.command, std::move(c.args));
         }
         ImGui::EndDisabled();
-        item_help("Round the bends", "Cuts each corner into two bends of half the turn; the water keeps its levels. Press again for rounder ones, until its stretches are as short as it is wide. Waterfalls stay as they are.");
+        item_help("Round the bends", "Cuts each corner into two bends of half the turn; the water keeps its levels. Press again for rounder ones, until more would not show. Waterfalls stay as they are.");
     }
     bool dug = water.bed_depth > 0.0f;
     if (ImGui::Checkbox("Digs its own bed", &dug)) edit.set("bed_depth", dug ? usual_bed_depth(water) : 0.0f);

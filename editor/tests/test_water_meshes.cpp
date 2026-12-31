@@ -574,6 +574,102 @@ GIANT_TEST("water meshes: rivers of every odd shape (points on top of each other
     GIANT_CHECK(sheets > 10000);
 }
 
+GIANT_TEST("water meshes: across a broad river a rapid's white thins out over a length to match, over stretches however short; a small step's does not") {
+    // Level, 2 m down in 20 m, level again, a point each 4 m; 26 m wide: k_white_broad of the 20 m over
+    // k_white_broad_from, 16 m, below it, and half that above.
+    const auto river = [](float width, double drop) {
+        world::Water r;
+        r.name = "river";
+        r.kind = world::WaterKind::river;
+        for (int k = 0; k <= 60; ++k) r.path.push_back({4.0 * k, 0.0, width, static_cast<float>(10.0 - drop * std::clamp((4.0 * k - 100.0) / 20.0, 0.0, 1.0))});
+        return std::vector<world::Water>{r};
+    };
+    const auto rapids = [](const WaterMeshes& m, double x) {
+        float most = -1.0f;
+        for (const render::WaterVertex& v : m.vertices()) if (std::fabs(v.position.x - x) < 1e-3) most = std::max(most, v.rapids);
+        return most;
+    };
+    WaterMeshes broad;
+    broad.update(river(26.0f, 2.0));
+    const float whole = rapids(broad, 112.0);
+    GIANT_CHECK(whole > 0.9f);
+    for (int k = 0; k <= 60; ++k) {
+        const double x = 4.0 * k;
+        const double want = x < 100.0 ? 1.0 - (100.0 - x) / 8.0 : x > 120.0 ? 1.0 - (x - 120.0) / 16.0 : 1.0;
+        GIANT_CHECK(std::fabs(static_cast<double>(rapids(broad, x)) - static_cast<double>(whole) * std::clamp(want, 0.0, 1.0)) < 0.01);
+    }
+    // No line where one stretch meets the next: corners at one place agree.
+    for (const render::WaterVertex& a : broad.vertices())
+        for (const render::WaterVertex& b : broad.vertices())
+            if (std::fabs(a.position.x - b.position.x) < 1e-4 && std::fabs(a.position.z - b.position.z) < 1e-4) GIANT_CHECK(a.rapids == b.rapids);
+    // A great one's reaches at least as far as its drop says: 24 m wide, 6 m down, 18 m below it (k_white_carried).
+    {
+        const std::vector<world::Water> great = river(24.0f, 6.0);
+        WaterMeshes m;
+        m.update(great);
+        GIANT_CHECK(rapids(m, 120.0) == 1.0f && std::fabs(rapids(m, 136.0) - 2.0f / 18.0f) < 0.01f && rapids(m, 140.0) == 0.0f);
+    }
+    // Two of them with 24 m of level water between: whitest at either, clearest where the two thinnings cross, the
+    // same however many points it has there.
+    for (const bool few : {false, true}) {
+        world::Water r = river(26.0f, 0.0)[0];
+        r.path.clear();
+        for (const double x : {0.0, 100.0, 120.0, 144.0, 164.0, 260.0}) r.path.push_back({x, 0.0, 26.0f, x <= 100.0 ? 10.0f : x <= 144.0 && x >= 120.0 ? 8.0f : x >= 164.0 ? 6.0f : 8.0f});
+        if (!few) for (int k = 1; k < 12; ++k) r.path.insert(r.path.begin() + 2 + k, {120.0 + 2.0 * k, 0.0, 26.0f, 8.0f});
+        const std::vector<world::Water> two{r};
+        WaterMeshes m;
+        m.update(two);
+        float least = 2.0f;
+        for (const render::WaterVertex& v : m.vertices()) if (v.position.x > 121.0 && v.position.x < 143.0) least = std::min(least, v.rapids);
+        GIANT_CHECK(least < 0.05f);
+    }
+    // Small steps joined by water a little steep are no great rapid: clear 4 m below the last.
+    {
+        world::Water r = river(26.0f, 0.0)[0];
+        r.path.clear();
+        double x = 0.0, level = 10.0;
+        const auto add = [&](double run, double drop) {
+            x += run;
+            level -= drop;
+            r.path.push_back({x, 0.0, 26.0f, static_cast<float>(level)});
+        };
+        for (int k = 0; k < 6; ++k) add(3.0, 0.4), add(20.0, 0.5);
+        const double last = x - 20.0;
+        const std::vector<world::Water> steps{r};
+        WaterMeshes m;
+        m.update(steps);
+        for (const render::WaterVertex& v : m.vertices()) if (v.position.x > last + 4.0 && v.position.x < x - 1.0) GIANT_CHECK(v.rapids < 0.1f);
+    }
+    // One that ends 6 m short of a lake: as white where its plume begins as where the river ends, no line across the mouth.
+    {
+        world::Water r = river(26.0f, 2.0)[0];
+        std::erase_if(r.path, [](const world::RiverPoint& p) { return p.x > 150.0; });
+        world::Water lake;
+        lake.name = "lake";
+        lake.kind = world::WaterKind::lake;
+        lake.level = 8.0f;
+        lake.outline = {{128.0, -80.0}, {300.0, -80.0}, {300.0, 80.0}, {128.0, 80.0}};
+        const std::vector<world::Water> both{r, lake};
+        WaterMeshes m;
+        m.update(both);
+        usize met = 0;
+        for (const render::WaterVertex& a : m.vertices())
+            for (const render::WaterVertex& b : m.vertices())
+                if (&a < &b && a.position.x > 118.0 && a.position.x < 150.0 && a.course_along >= 0.0f && b.course_along >= 0.0f &&
+                    std::fabs(a.position.x - b.position.x) < 1e-4 && std::fabs(a.position.z - b.position.z) < 1e-4) {
+                    GIANT_CHECK(std::fabs(a.rapids - b.rapids) < 0.02f);
+                    ++met;
+                }
+        GIANT_CHECK(met > 0);
+    }
+    // A step of 0.5 m (no tail: a broad river's small steps are no white stairs), and a brook, as they were.
+    WaterMeshes step, brook;
+    step.update(river(26.0f, 0.5));
+    brook.update(river(5.0f, 2.0));
+    GIANT_CHECK(rapids(step, 112.0) > 0.0f && rapids(step, 124.0) == 0.0f && rapids(step, 96.0) == 0.0f);
+    GIANT_CHECK(rapids(brook, 128.0) == 0.0f && rapids(brook, 96.0) == 0.0f);
+}
+
 GIANT_TEST("water meshes: a river foams in rapids where it falls steeply, calm where level, the white fading") {
     world::Water r;
     r.name = "river";
