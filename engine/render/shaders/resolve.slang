@@ -1478,7 +1478,7 @@ Shaded lit_output(float3 color) {
     return o;
 }
 
-static const uint k_skin_look_bytes = 64; // gpu::SkinLook
+static const uint k_skin_look_bytes = 80; // gpu::SkinLook
 static const float k_skin_reach_mm = 8.1664; // src/subsurface.h's skin_profile_reach_mm: the look's scatter
 
 // Skin's look for a material's flags (the CPU keeps the index in range of
@@ -1496,6 +1496,20 @@ uint skin_look_at(Extras e, uint flags) {
 static const uint k_skin_glow_look = 40; // gpu::SkinLook::glow
 static const uint k_skin_gloss_look = 44; // gpu::SkinLook::gloss
 static const uint k_skin_through_look = 60; // gpu::SkinLook::transmission_map
+static const uint k_skin_masks_look = 64; // gpu::SkinLook::masks
+
+// A skin look's masks (gpu::SkinLook::masks; its place in the looks at `at`): x, the share of
+// its detail normals drawn here; y, what its spread's strength is times here (the map's mid
+// grey: 1). (1, 1) without the texture.
+float2 skin_masks(ByteAddressBuffer looks, uint at, Hit s) {
+    const uint masks = looks.Load(at + k_skin_masks_look);
+    if (masks == k_no_texture) {
+        return float2(1.0, 1.0);
+    }
+    const float2 m = material_sample(masks, s).rg;
+    const float shown = m.x * m.x; // (kept as its fourth root, a roughness texture's way)
+    return float2(shown * shown, min(m.y * 2.0, 2.0));
+}
 float glow_hash(float2 p) {
     p = frac(p * float2(123.34, 456.21));
     p += dot(p, p + 45.32);
@@ -1680,8 +1694,13 @@ float3 skin_detail(Extras e, Hit s, float3 n, bool edge, out float lost) {
     }
     ByteAddressBuffer looks = read_buffer(e.skin_looks);
     const uint2 d = looks.Load2(at + 24);
-    const float whole = asfloat(looks.Load(at + 36));
+    float whole = asfloat(looks.Load(at + 36));
     if (d.x == k_no_texture || !(whole > 0.0)) {
+        return n;
+    }
+    // (Less of it where its mask says: lips and lids have no pores.)
+    whole *= skin_masks(looks, at, s).x;
+    if (!(whole > 0.0)) {
         return n;
     }
     // (A giant's: her pores nearer a person's size, the map's drawn shallower as she grows.)
@@ -2045,7 +2064,13 @@ void hair_cards(Extras e, Hit s, float3 n, float depth, inout Lobes k, inout flo
     }
     const float dim = lerp(1.0, saturate(depth), b.w);
     base *= (1.0 - b.x * (1.0 - smoothstep(0.0, 0.5, along))) * (1.0 + vary * lightness) * dim;
-    k.card = float2(a.x, a.y) * dim;
+    // Where it shines (Character Creator's Hair Specular Mask Map): both highlights times it.
+    float shines = 1.0;
+    const uint shine_mask = looks.Load(at + 92);
+    if (shine_mask != k_no_texture) {
+        shines = read_texture_nonuniform(shine_mask).SampleGrad(get_sampler(k_sampler_anisotropic_wrap), s.uv, s.uv_dx, s.uv_dy).r;
+    }
+    k.card = float2(a.x, a.y) * (dim * shines);
     // The white highlight toward the roots, the coloured toward the tips
     // (as on real hair), leant along the mesh's own outward side: seen
     // from behind they keep their places. With an ID map each strand's
@@ -2668,7 +2693,8 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         // the look itself may be, src/subsurface.cpp's to_gpu.)
         const bool sized = (material_flags & k_material_skin_sized) != 0u && s.scale > 0.0;
         scatter = sized ? clamp(a.x * s.scale, 0.0005, 100.0) : a.x;
-        scatter_strength = spread ? saturate(a.y) : 0.0;
+        // (Its strength by its mask: where the light spreads more, and where not.)
+        scatter_strength = spread ? saturate(a.y * skin_masks(looks, skin_at, s).y) : 0.0;
         // (Light through her, though, crosses her own flesh: by the look's own scatter, not one
         // grown with her. A grown hand is as thick as it looks, and lets nothing through: at the
         // grown scatter it glowed red as a person's, and its shade sides speckled red where the

@@ -73,7 +73,8 @@ public:
                         // flow: what says where strands are (grey 1: an opacity image; 2: a colour image's alpha)
         // roughness_metal for a ground layer: an occlusion image (its red) that takes the metal's
         // place in the texture ("" for none; the ground is not metal). grey 3: `path` is that
-        // image itself and there is no roughness one.
+        // image itself and there is no roughness one. grey 4: a skin's two masks, `path` the
+        // first's and `second` the other's ("" for none: white), no roughness or metal at all.
         std::string occlusion;
         // roughness_metal of skin: how its shine varies (its areas' gloss in the roughness, its
         // mask and cavities in the metal's place; skin is no metal). Empty for none.
@@ -177,11 +178,16 @@ public:
     Ref request_displacement(const world::SkinLook& skin);
     // Its transmission map (SkinLook::transmission_map), one linear channel.
     Ref request_transmission(const world::SkinLook& skin);
+    // Its masks (SkinLook::detail_mask and spread_mask) as one texture of two channels, the
+    // larger image's size: red the detail's fourth root (so that its smaller levels average the
+    // mask itself; white without one), green the spread's (mid grey without one: the strength as
+    // it is); k_no_ref for neither.
+    Ref request_masks(const world::SkinLook& skin);
     // Hair cards' own maps: the flow map (linear slopes, its green flipped by flow_green_down,
     // averaged in smaller levels only where `maps` says strands are: its opacity image, else its
     // colour image's alpha), the root and ID maps (linear, red, one channel each); k_no_ref for
     // each it does not have.
-    std::array<Ref, 3> request(const world::HairCardLook& hair, const world::MaterialMaps& maps);
+    std::array<Ref, 4> request(const world::HairCardLook& hair, const world::MaterialMaps& maps);
     // Its renderer id once ready and uploaded; k_no_texture before (or on
     // failure, once unloaded, or without a renderer).
     render::TextureId id(Ref ref) const;
@@ -252,6 +258,11 @@ public:
     static bool built_in_image(std::string_view path, texture::Image& out);
     static bool built_in_image_there(std::string_view path); // whether there is one of that name (nothing made)
 
+    // A skin's masks into what a roughness and metalness texture is cooked from: `image` (the
+    // pore mask; its red) and `spread` (the light-spread mask; null or unreadable: mid grey, the
+    // strength as it is), at the larger's size (k_masks_side a side at most, larger ones averaged down); green the pore mask's fourth root, blue the spread.
+    static void pack_masks(texture::Image& image, const texture::Image* spread);
+    static constexpr u32 k_masks_side = 1024; // the most texels a side a skin's masks are kept at (the renderer never wants them sharper)
     // Grey images of roughness and of metalness made one glTF metallic-roughness image in
     // `image` (roughness G, metallic B): `image` is the roughness one, or with `is_metal` the
     // metalness one (roughness then all 1: the material's value rules). `metal`: the metalness
