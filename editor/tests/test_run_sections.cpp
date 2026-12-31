@@ -173,6 +173,16 @@ GIANT_TEST("run sections: autosave off, on, and its time dragged; the world's di
     s.ran.clear();
     GIANT_CHECK(s.pull("Every", 40.0f) && s.saves.autosave_seconds > 330.0 && s.saves.autosave_seconds <= 7200.0 && s.ran.size() == 1);
 
+    // Kept with the scene, one undo step, and in force at once; a session's own is said, and gives way.
+    GIANT_CHECK(s.state.scene.run.autosave_seconds == s.saves.autosave_seconds && s.said.find("for now") == std::string::npos);
+    const auto ok = [&s](const char* name, const Json& args) { return s.commands.execute(name, args, {}).ok; };
+    const double dragged = s.saves.autosave_seconds;
+    GIANT_CHECK(ok("undo", Json::object()) && s.saves.autosave_seconds == 300.0 && ok("redo", Json::object()) && s.saves.autosave_seconds == dragged);
+    GIANT_CHECK(ok("set_autosave", {{"seconds", 0}}) && s.state.scene.run.autosave_seconds == dragged);
+    s.draw();
+    GIANT_CHECK(s.said.find("off for now") != std::string::npos);
+    follow_run_settings(s.state);
+    GIANT_CHECK(s.saves.autosave_seconds == 0.0 && ok("set_run_settings", {{"autosave_seconds", dragged}}) && s.saves.autosave_seconds == dragged);
     GIANT_CHECK(s.reset("Every") && s.saves.autosave_seconds == 300.0 && !s.reset("Every"));
     GIANT_CHECK(s.said.find("Only in a world") != std::string::npos);
 
@@ -187,6 +197,18 @@ GIANT_TEST("run sections: autosave off, on, and its time dragged; the world's di
     // Put back, each is as a new one of its kind comes, and has no dot any more.
     for (const char* label : {"Things and ground", "Plants", "Far ground"}) GIANT_CHECK(s.reset(label) && !s.reset(label));
     GIANT_CHECK(s.world.settings.load_radius == StreamingSettings{}.load_radius && s.scatter.radius == ScatterPlacer{}.radius && s.far.settings.radius[1] == FarGroundSettings{}.radius[1]);
+    // Another world opened brings its own, and only what differs is set.
+    s.ran.clear();
+    GIANT_CHECK(ok("set_world_streaming", {{"scatter_radius", 500}}) && s.scatter.radius == 500.0);
+    s.state.scene.run.load_radius = 4000.0;
+    follow_run_settings(s.state);
+    GIANT_CHECK(s.world.settings.load_radius == 4000.0 && s.scatter.radius == 500.0);
+    const Json said = s.commands.execute("get_run_settings", Json::object(), {}).value;
+    GIANT_CHECK(said["load_radius"] == 4000.0 && said["plant_radius"] == 2048.0 && said["in_force"]["plant_radius"] == 500.0);
+    for (const Json& bad : {Json{{"load_radius", 10}}, Json{{"plant_radius", 99999}}, Json{{"autosave_seconds", -1}}, Json{{"far", 1}}}) GIANT_CHECK(!ok("set_run_settings", bad));
+    // As new, what each part has by itself is what the world's settings say.
+    GIANT_CHECK(world::RunSettings{}.autosave_seconds == GameSaves{}.autosave_seconds && world::RunSettings{}.load_radius == StreamingSettings{}.load_radius);
+    GIANT_CHECK(world::RunSettings{}.plant_radius == ScatterPlacer{}.radius && world::RunSettings{}.far_radius == FarGroundSettings{}.radius[1]);
 }
 
 GIANT_TEST("run sections: the graphics level picked by hand, and put back to the PC's own") {

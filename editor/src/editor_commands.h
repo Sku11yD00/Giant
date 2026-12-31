@@ -811,6 +811,7 @@ struct EditorState {
     // The scene's clock moves on while simulating, as it does in play (`simulate` with `clock`):
     // for watching the people's day from the editor's own camera. View state.
     bool simulate_clock = false;
+    world::RunSettings run_followed; // what follow_run_settings last put in force
     // Whether the clock moves on this frame: in play, and while simulating when that was asked for.
     bool clock_runs(bool playing, bool simulating) const { return playing || (simulate_clock && simulating); }
     // A mod whose scripts a command asked to have allowed, until the person answers in the window (the panels').
@@ -842,6 +843,12 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state);
 // What breaks, burns and is marked takes the scene's amounts (world::Destruction): each frame, and at once
 // where a command changes them (physics_commands.cpp).
 void follow_destruction(EditorState& state);
+// Autosave and the world's loading take the scene's settings (world::RunSettings): each frame, and at once where
+// a command changes them. Only what changed since the last time: a session's own (set_autosave,
+// set_world_streaming) stays till the scene's is another (run_commands.cpp).
+void follow_run_settings(EditorState& state);
+// set_run_settings, get_run_settings (run_commands.cpp).
+void register_run_commands(ai::CommandRegistry& registry, EditorState& state);
 // Glass shatters by itself (world::Destruction::glass_shatters): before simulating starts, every plain box of
 // glass that stands still and collides is made a placement of a kit of its shards (as make_breakable makes
 // it: a mirror too), and a breakable kit's own boxes of glass get the shards they break into. How many it
