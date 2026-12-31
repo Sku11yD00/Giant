@@ -14709,8 +14709,7 @@ gives a gable roof on a four-sided outline with right angles, else a flat
 one (the set's roof pieces, else its floors). A gable rises from the long
 sides at `pitch` to a ridge along the middle: slope pieces are placed
 turned (yaw) and tilted (pitch) row by row from the ridge, the last column
-and row cut up to whole sixteenths of the module (a little eave and gable
-overhang); a ridge piece runs along it if the set has one; the short ends
+and row cut up to whole sixteenths of the module; a ridge piece runs along it if the set has one; the short ends
 take the set's gable pieces (stretched across the span and up to the rise),
 or, in a set with none, rows of wall an eighth of a storey high cut down
 to sixteenths in a stepped triangle. The grey-box set has a gable piece:
@@ -14800,6 +14799,19 @@ those stairs it keeps them straight (make_grey_box_set says which in
 beside its well, gets no stairs (`no_stairs`), as does a set with the
 landing stairs and another flight beside them.
 
+*Roofs reach past the walls.* A gable or hip roof of build_building goes
+`overhang` metres (default 0.4) past the walls' outer faces: down past them
+at the eaves, and along past a gable's ends, where the gable stays in the
+wall's line. It is the same rows of slabs, only longer, still cut to whole
+sixteenths of the module; what a gable's length gains by that is shared by
+both ends, so they reach equally far. At most half a module, and at the
+eaves no more than hangs a fifth of a storey under the walls' top (a 75
+degree roof would else hang over the windows). Such a roof lies half a
+wall's thickness up its slope higher, so the walls' outer top edges stay in
+its slabs; one with no overhang ends over them. 0 for houses built wall to
+wall, on sides in whole sixteenths of the module: two roofs in one plane
+would show through each other. A flat roof ends at its walls.
+
 *In the editor.* As the editor map places them: the toolbar's Snap and
 Build each have an arrow beside them opening their options (a right-click
 does too), Snap's with "Snap the picked things to the grid" (snap_to_grid);
@@ -14807,7 +14819,7 @@ Build's short list ends in "More...", the Building panel (Scene group,
 ui/building_panel.cpp): the building sets (pick, grey box, from a folder,
 module, each piece's role and weight) and every option for new buildings,
 kept on the viewport tool (build_roof_shape, build_windows, build_door,
-build_stairs). The Details card "Building piece" (order 400) shows a picked
+build_stairs, build_overhang). The Details card "Building piece" (order 400) shows a picked
 piece's set, role and variant (building_piece_of) and swaps them; the Add
 menu's Buildings > Grey-box building runs add_grey_box_building (the
 grey-box set made first if there is none, one undo step; Placeable's
