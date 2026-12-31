@@ -57,6 +57,35 @@ void add(ai::CommandRegistry& registry, ai::CommandDesc desc) {
 Json name_schema(const char* description) {
     return {{"type", "string"}, {"minLength", 1}, {"maxLength", world::k_max_name_bytes}, {"description", description}};
 }
+Json rename_schema() { return name_schema("Another name for it (none of its kind has it yet). Those who have it keep it."); }
+// The name a set_ command leaves it with: `rename`'s, or none and why not.
+template <typename T>
+std::string renamed(const Json& args, const std::vector<T>& list, bool fresh, T& one, const world::Scene& scene, std::string Person::*of) {
+    if (!args.contains("rename")) return {};
+    const std::string to = args["rename"].get<std::string>();
+    if (fresh) return "nothing named \"" + one.name + "\" to rename: a new one is made under its own `name`";
+    if (to != one.name && std::any_of(list.begin(), list.end(), [&](const T& t) { return t.name == to; })) {
+        return "\"" + to + "\" is taken";
+    }
+    // (A mod's people name it in the mod's own file: read again, they would have none, and the mod be left out.)
+    if (to != one.name && std::any_of(scene.people.begin(), scene.people.end(), [&](const Person& p) { return p.id >= world::k_mod_person_base && p.*of == one.name; })) {
+        return "a mod's people have \"" + one.name + "\": it keeps its name";
+    }
+    one.name = to;
+    return {};
+}
+// Whether what someone is sent to do names this place already: one taken away since may stay named (they stay
+// where they are), so the rest can be changed.
+bool names_place(const world::Scene& scene, const std::string& place) {
+    const auto at = [&](const world::RoutineEntry& e) { return e.at == world::RoutineAt::place && e.name == place; };
+    return std::any_of(scene.routines.begin(), scene.routines.end(), [&](const Routine& r) {
+               return std::any_of(r.entries.begin(), r.entries.end(), at) ||
+                      std::any_of(r.alarmed.begin(), r.alarmed.end(), [&](const world::RoutineAlarm& a) { return at(a.does); });
+           }) ||
+           std::any_of(scene.behaviours.begin(), scene.behaviours.end(), [&](const Behaviour& b) {
+               return std::any_of(b.states.begin(), b.states.end(), [&](const world::BehaviourState& s) { return at(s.does); });
+           });
+}
 Json point_schema(const char* description) {
     return {{"type", "array"}, {"items", {{"type", "number"}}}, {"minItems", 3}, {"maxItems", 3},
             {"description", description}};
@@ -318,32 +347,43 @@ private:
 // run outside the history (scripts) may have changed the list since. What
 // would leave the scene broken is left undone: putting in a name that is
 // there or one more than the `most` a scene keeps, taking out one that is
-// not or that `in_use` says people still have.
-template <typename T, typename InUse>
-void apply(std::vector<T>& list, const Edit<T>& edit, bool forward, usize most, InUse in_use) {
-    if (!edit.any) return;
+// not or that people still have (`of`: the field of a person that names one). Given another name, the
+// people who have it go with it.
+// True: it has another name now.
+template <typename T>
+bool apply(std::vector<T>& list, const Edit<T>& edit, bool forward, usize most, std::vector<Person>& people, std::string Person::*of) {
+    if (!edit.any) return false;
     const std::optional<T>& from = forward ? edit.before : edit.after;
     const std::optional<T>& to = forward ? edit.after : edit.before;
     const auto named = [&](const std::string& name) {
         return std::find_if(list.begin(), list.end(), [&](const T& t) { return t.name == name; });
     };
     if (!from) {
-        if (named(to->name) != list.end() || list.size() >= most) return;
+        if (named(to->name) != list.end() || list.size() >= most) return false;
         list.insert(list.begin() + static_cast<std::ptrdiff_t>(std::min(edit.index, list.size())), *to);
-        return;
+        return false;
     }
     const auto at = named(from->name);
-    if (at == list.end()) return;
+    if (at == list.end()) return false;
     if (!to) {
-        if (!in_use(from->name)) list.erase(at);
+        if (std::none_of(people.begin(), people.end(), [&](const Person& p) { return p.*of == from->name; })) list.erase(at);
     } else {
+        if (to->name != from->name) {
+            if (named(to->name) != list.end()) return false;
+            for (Person& p : people) {
+                if (p.*of == from->name) p.*of = to->name;
+            }
+        }
         *at = *to;
+        return to->name != from->name;
     }
+    return false;
 }
 
 // Takes `out` from the people and puts `in` among them (both and the people
 // by rising id): once through the list, whatever their number. One put in
-// whose look is gone since is left out, one whose home, routine or behaviour is gone has none.
+// whose look is gone since is left out, one whose home, routine or behaviour is gone has none; unless it
+// is there now with others (a script gave them another name since): then it keeps those.
 void swap_people(world::Scene& scene, const std::vector<Person>& out, const std::vector<Person>& in) {
     if (out.empty() && in.empty()) return;
     std::vector<Person>& people = scene.people;
@@ -351,7 +391,14 @@ void swap_people(world::Scene& scene, const std::vector<Person>& out, const std:
     if (!in.empty()) names.emplace(scene);
     std::vector<Person> next;
     next.reserve(people.size() + in.size());
-    const auto put = [&](const Person& p) {
+    const auto put = [&](const Person& was, const Person* now) {
+        Person p = was;
+        if (now != nullptr) {
+            if (!names->has_look(p.look)) p.look = now->look;
+            if (!p.home.empty() && names->place(p.home) == nullptr) p.home = now->home;
+            if (!p.routine.empty() && !names->has_routine(p.routine)) p.routine = now->routine;
+            if (!p.behaviour.empty() && !names->has_behaviour(p.behaviour)) p.behaviour = now->behaviour;
+        }
         if (!names->has_look(p.look)) return;
         next.push_back(p);
         if (!p.home.empty() && names->place(p.home) == nullptr) next.back().home.clear();
@@ -360,29 +407,38 @@ void swap_people(world::Scene& scene, const std::vector<Person>& out, const std:
     };
     usize o = 0, i = 0;
     for (Person& p : people) {
-        while (i < in.size() && in[i].id < p.id) put(in[i++]);
+        while (i < in.size() && in[i].id < p.id) put(in[i++], nullptr);
         while (o < out.size() && out[o].id < p.id) ++o;
+        if (i < in.size() && in[i].id == p.id) { // (changed, or put back under an id still there: `in` wins)
+            put(in[i++], &p);
+            continue;
+        }
         if (o < out.size() && out[o].id == p.id) continue;
-        if (i < in.size() && in[i].id == p.id) continue; // (put back under an id still there: `in` wins, below)
         next.push_back(std::move(p));
     }
-    while (i < in.size()) put(in[i++]);
+    while (i < in.size()) put(in[i++], nullptr);
     people = std::move(next);
 }
 
 void apply(world::Scene& scene, const PeopleChange& change, bool forward) {
-    apply(scene.places, change.place, forward, world::k_max_places, [&](const std::string& name) {
-        return std::any_of(scene.people.begin(), scene.people.end(), [&](const Person& p) { return p.home == name; });
-    });
-    apply(scene.person_looks, change.look, forward, world::k_max_person_looks, [&](const std::string& name) {
-        return std::any_of(scene.people.begin(), scene.people.end(), [&](const Person& p) { return p.look == name; });
-    });
-    apply(scene.routines, change.routine, forward, world::k_max_routines, [&](const std::string& name) {
-        return std::any_of(scene.people.begin(), scene.people.end(), [&](const Person& p) { return p.routine == name; });
-    });
-    apply(scene.behaviours, change.behaviour, forward, world::k_max_behaviours, [&](const std::string& name) {
-        return std::any_of(scene.people.begin(), scene.people.end(), [&](const Person& p) { return p.behaviour == name; });
-    });
+    if (apply(scene.places, change.place, forward, world::k_max_places, scene.people, &Person::home)) {
+        // Whoever is sent there still is.
+        const std::string& from = forward ? change.place.before->name : change.place.after->name;
+        const std::string& to = forward ? change.place.after->name : change.place.before->name;
+        const auto follow = [&](world::RoutineEntry& e) {
+            if (e.at == world::RoutineAt::place && e.name == from) e.name = to;
+        };
+        for (Routine& r : scene.routines) {
+            for (world::RoutineEntry& e : r.entries) follow(e);
+            for (world::RoutineAlarm& a : r.alarmed) follow(a.does);
+        }
+        for (Behaviour& b : scene.behaviours) {
+            for (world::BehaviourState& s : b.states) follow(s.does);
+        }
+    }
+    apply(scene.person_looks, change.look, forward, world::k_max_person_looks, scene.people, &Person::look);
+    apply(scene.routines, change.routine, forward, world::k_max_routines, scene.people, &Person::routine);
+    apply(scene.behaviours, change.behaviour, forward, world::k_max_behaviours, scene.people, &Person::behaviour);
     swap_people(scene, forward ? change.out : change.in, forward ? change.in : change.out);
     if (forward) scene.next_person_id = std::max(scene.next_person_id, change.next_after);
 }
@@ -519,10 +575,13 @@ void register_people_commands(ai::CommandRegistry& registry, EditorState& state)
              commit(state, context, std::move(change));
              return CommandResult::success(place_json(p));
          }});
+    Json set_place_fields = place_fields;
+    set_place_fields["rename"] = rename_schema();
     add(registry,
         {"set_place",
-         "Changes a place (by name): only the fields given (tags replace the list). Undoable.",
-         object_schema({"name"}, place_fields),
+         "Changes a place (by name): only the fields given (tags replace the list). `rename` gives it another name: "
+         "homes, routines and behaviours that name it go with it. Undoable.",
+         object_schema({"name"}, set_place_fields),
          false,
          [&state](const Json& args, CommandContext& context) {
              std::vector<Place>& places = state.scene.places;
@@ -530,6 +589,7 @@ void register_people_commands(ai::CommandRegistry& registry, EditorState& state)
              const usize index = index_of_place(places, name);
              if (index == places.size()) return CommandResult::failure("no place named \"" + name + "\"");
              Place changed = places[index];
+             if (std::string bad = renamed(args, places, false, changed, state.scene, &Person::home); !bad.empty()) return CommandResult::failure(bad);
              if (std::string bad = apply_place(args, changed); !bad.empty()) return CommandResult::failure(bad);
              PeopleChange change;
              change.place = {true, index, places[index], changed};
@@ -598,10 +658,12 @@ void register_people_commands(ai::CommandRegistry& registry, EditorState& state)
          "do an activity of their routine where it has them be, each `{activity, clip, speed, loop}`: the "
          "file's `clip` plays (at `speed`, default 1; `loop` false: once, its last pose held) instead of "
          "the motion matching, which takes over when they walk. An activity with none shows as standing. "
-         "A new look needs `entity`. Saved with the scene or the world (at most 1024). Undoable.",
+         "A new look needs `entity`, or `like`: another look it starts as. `rename` gives it another name, its people with it. Saved with the scene or the world (at most 1024). Undoable.",
          object_schema({"name"},
                        {{"name", name_schema("Unique among the person looks.")},
                         {"entity", {{"type", "integer"}, {"minimum", 1}, {"description", "The entity whose look it takes."}}},
+                        {"like", name_schema("A new look starts as this one.")},
+                        {"rename", rename_schema()},
                         {"height", {{"type", "number"}, {"minimum", 0.1}, {"maximum", 10},
                                     {"description", "The scale people of this look are drawn at, all axes."}}},
                         {"matched", {{"type", "array"},
@@ -633,11 +695,19 @@ void register_people_commands(ai::CommandRegistry& registry, EditorState& state)
                  return CommandResult::failure("a scene has at most " + std::to_string(world::k_max_person_looks) +
                                                " person looks");
              }
-             if (fresh && !args.contains("entity")) {
-                 return CommandResult::failure("no person look named \"" + name + "\": a new one needs `entity`");
+             if (fresh && !args.contains("entity") && !args.contains("like")) {
+                 return CommandResult::failure("no person look named \"" + name + "\": a new one needs `entity` or `like`");
              }
              PersonLook look = fresh ? PersonLook{} : looks[index];
+             if (args.contains("like")) {
+                 if (!fresh) return CommandResult::failure("there is a look named \"" + name + "\" already: `like` is for a new one");
+                 const std::string like = args["like"].get<std::string>();
+                 const PersonLook* from = world::find_person_look(looks, like);
+                 if (from == nullptr) return CommandResult::failure("no person look named \"" + like + "\"");
+                 look = *from;
+             }
              look.name = name;
+             if (std::string bad = renamed(args, looks, fresh, look, state.scene, &Person::look); !bad.empty()) return CommandResult::failure(bad);
              if (args.contains("entity")) {
                  const world::EntityId id = args["entity"].get<world::EntityId>();
                  const world::Entity* e = state.scene.find(id);
@@ -675,7 +745,7 @@ void register_people_commands(ai::CommandRegistry& registry, EditorState& state)
              change.look = {true, index, fresh ? std::nullopt : std::optional<PersonLook>(looks[index]), look};
              commit(state, context, std::move(change));
              const auto people = std::count_if(state.scene.people.begin(), state.scene.people.end(),
-                                               [&](const Person& p) { return p.look == name; });
+                                               [&](const Person& p) { return p.look == look.name; });
              return CommandResult::success(look_json(look, static_cast<usize>(people)));
          }});
     add(registry,
@@ -743,6 +813,7 @@ void register_people_commands(ai::CommandRegistry& registry, EditorState& state)
          "calm again it does what the hour says. Undoable.",
          object_schema({"name", "entries"},
                        {{"name", name_schema("Unique among the routines.")},
+                        {"rename", rename_schema()},
                         {"entries", {{"type", "array"}, {"minItems", 1}, {"maxItems", world::k_max_routine_entries},
                                      {"items", entry_schema}}},
                         {"alarmed", {{"type", "array"}, {"maxItems", world::k_max_routine_alarms}, {"items", alarm_schema}}}}),
@@ -769,7 +840,7 @@ void register_people_commands(ai::CommandRegistry& registry, EditorState& state)
                  e.at = *where;
                  e.name = j.value("name", std::string());
                  e.speed = j.value("speed", e.speed);
-                 if (e.at == world::RoutineAt::place && !e.name.empty() && world::find_place(state.scene.places, e.name) == nullptr) {
+                 if (e.at == world::RoutineAt::place && !e.name.empty() && world::find_place(state.scene.places, e.name) == nullptr && !names_place(state.scene, e.name)) {
                      return CommandResult::failure(which + "no place named \"" + e.name + "\" (create_place makes one)");
                  }
                  if (alarm) {
@@ -778,6 +849,7 @@ void register_people_commands(ai::CommandRegistry& registry, EditorState& state)
                  }
                  routine.entries.push_back(std::move(e));
              }
+             if (std::string bad = renamed(args, routines, had == nullptr, routine, state.scene, &Person::routine); !bad.empty()) return CommandResult::failure(bad);
              if (const auto bad = world::check_routine(routine)) return CommandResult::failure(*bad);
              PeopleChange change;
              const usize index = had == nullptr ? routines.size() : static_cast<usize>(had - routines.data());
@@ -888,6 +960,7 @@ void register_people_commands(ai::CommandRegistry& registry, EditorState& state)
          "or the world (at most 256). Undoable.",
          object_schema({"name", "states"},
                        {{"name", name_schema("Unique among the behaviours.")},
+                        {"rename", rename_schema()},
                         {"states", {{"type", "array"}, {"minItems", 1}, {"maxItems", world::k_max_behaviour_states},
                                     {"items", state_schema}}}}),
          false,
@@ -917,7 +990,8 @@ void register_people_commands(ai::CommandRegistry& registry, EditorState& state)
                      s.does.name = j.value("place", std::string());
                      s.does.speed = j.value("speed", s.does.speed);
                      if (s.does.at == world::RoutineAt::place && !s.does.name.empty() &&
-                         world::find_place(state.scene.places, s.does.name) == nullptr) {
+                         world::find_place(state.scene.places, s.does.name) == nullptr &&
+                         !names_place(state.scene, s.does.name)) {
                          return CommandResult::failure(which + "no place named \"" + s.does.name + "\" (create_place makes one)");
                      }
                  }
@@ -950,13 +1024,14 @@ void register_people_commands(ai::CommandRegistry& registry, EditorState& state)
                  }
                  behaviour.states.push_back(std::move(s));
              }
+             if (std::string bad = renamed(args, behaviours, had == nullptr, behaviour, state.scene, &Person::behaviour); !bad.empty()) return CommandResult::failure(bad);
              if (const auto bad = world::check_behaviour(behaviour)) return CommandResult::failure(*bad);
              PeopleChange change;
-             const auto people = std::count_if(state.scene.people.begin(), state.scene.people.end(),
-                                               [&](const Person& p) { return p.behaviour == behaviour.name; });
              const usize index = had == nullptr ? behaviours.size() : static_cast<usize>(had - behaviours.data());
              change.behaviour = {true, index, had != nullptr ? std::optional<Behaviour>(*had) : std::nullopt, behaviour};
              commit(state, context, std::move(change));
+             const auto people = std::count_if(state.scene.people.begin(), state.scene.people.end(),
+                                               [&](const Person& p) { return p.behaviour == behaviour.name; });
              return CommandResult::success(behaviour_json(behaviour, static_cast<usize>(people)));
          }});
     add(registry,
