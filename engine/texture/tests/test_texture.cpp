@@ -806,6 +806,23 @@ GIANT_TEST("texture: colour summaries give the average colour and what cutoffs l
     normal.kind = Kind::normal;
     Cooked n;
     GIANT_CHECK(cook(bumpy_normals(64, 64), normal, n, error));
+    // Its slices: a picture dark to a quarter of its width and clear from its middle down.
+    {
+        const Image strip = filled(256, 128, [](u32 x, u32 y, u8* t) {
+            t[0] = t[1] = x < 64 ? 40 : 200;
+            t[2] = 100;
+            t[3] = y < 64 ? 255 : 0;
+        });
+        Cooked c;
+        GIANT_CHECK(cook(strip, {}, c, error));
+        const ColorSummary p = summarize_color(c);
+        GIANT_CHECK(std::abs(p.across[3].x - 40.0f / 255.0f) < 0.03f && std::abs(p.across[40].x - 200.0f / 255.0f) < 0.03f);
+        GIANT_CHECK(std::abs(p.across[3].w - 0.5f) < 0.03f && std::abs(p.across[60].w - 0.5f) < 0.03f);
+        GIANT_CHECK(p.down[3].w > 0.98f && p.down[60].w < 0.02f && std::abs(p.down[3].x - p.down[60].x) < 0.03f);
+        GIANT_CHECK(std::abs(p.down[3].x - (0.25f * 40.0f + 0.75f * 200.0f) / 255.0f) < 0.03f);
+        const ColorSummary none = summarize_color(n);
+        GIANT_CHECK(none.across[0].x == 1.0f && none.down[63].w == 1.0f);
+    }
     GIANT_CHECK(summarize_color(n).average_at(0.5f).x == 1.0f && summarize_color(n).coverage_at(0.5f) == 1.0f);
     cooked.contents.resize(16);
     GIANT_CHECK(summarize_color(cooked).coverage_at(0.5f) == 1.0f);

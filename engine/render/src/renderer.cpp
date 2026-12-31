@@ -358,6 +358,16 @@ gpu::MaterialRoad road_of(const Material& m) {
     }
     r.puddles = within(m.road_puddles, 0.0f, 2.0f, 1.0f);
     r.tracks = within(m.road_tracks, 0.0f, 1.0f, 1.0f);
+    if (const Material::RoadImage& i = m.road_image; i.strip) {
+        r.image = gpu::k_road_strip | (i.half ? gpu::k_road_half : 0u) | (i.turned ? gpu::k_road_turned : 0u);
+        r.length = within(i.length, 0.1f, 1000.0f, 4.0f);
+        const auto two = [&](float lo, float hi) {
+            const auto part = [&](float v) { return static_cast<u32>(within(v, 0.0f, 1.0f, 0.0f) * 65535.0f + 0.5f); };
+            return part(lo) | part(hi) << 16u;
+        };
+        r.span = two(i.from, i.to);
+        r.plain = two(i.plain_from, i.plain_to);
+    }
     return r;
 }
 
