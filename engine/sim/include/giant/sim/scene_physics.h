@@ -538,6 +538,7 @@ private:
     void find_footing(Tracked& t, const Joined& of, std::span<const u8> fresh, Frame& frame); // fresh: the members it is asked of
     // A pane of glass with shards out: held by its frame alone. The pieces that hang on nothing by it.
     std::optional<std::vector<u32>> hold_pane(Tracked& t, const world::Kit& kit);
+    std::vector<u32> hold_joined_panes(const Tracked& t, const Joined& j, std::vector<u8>& shard) const;
     struct Joining;
     Joining joining(world::EntityId id, const world::Transform& base);
     std::vector<Joining> gather(std::vector<Joining> first, const world::Transform& base, usize solid, usize count);

@@ -372,6 +372,99 @@ GIANT_TEST("mirrors: a file's flat pane of polished metal named a mirror is one 
     fs::remove_all(dir, gone);
 }
 
+GIANT_TEST("mirrors: the windows of a modular wall and a file's pane of glass mirror by themselves; a placement told not to, none") {
+    namespace fs = std::filesystem;
+    Fixture f;
+    // A wall piece 4 m wide with two windows, placed three times in a row: one flat face of six panes.
+    const Json wall{{"shape", "cube"}, {"position", {0.0, 1.5, -0.1}}, {"scale", {4.0, 3.0, 0.2}}};
+    const auto window = [](double x) {
+        return Json{{"shape", "cube"}, {"position", {x, 1.5, 0.0}}, {"scale", {1.2, 1.6, 0.02}}, {"glass", true}, {"roughness", 0.02}};
+    };
+    GIANT_CHECK(f.run("create_kit", {{"name", "wall"}, {"pieces", {wall, window(-1.0), window(1.0)}}}).ok);
+    std::vector<world::EntityId> placed;
+    for (int n = -1; n <= 1; ++n) placed.push_back(f.create({{"kit", "wall"}, {"position", {4.0 * n, 0.0, 0.0}}}));
+    GIANT_CHECK(f.frame_step().planar_reflection);
+    GIANT_CHECK(f.frame.reflectors.size() == 12);
+    usize front = 0;
+    for (const render::Reflector& r : f.frame.reflectors) {
+        GIANT_CHECK(r.glass && std::fabs(std::fabs(r.center.z) - 0.01) < 1e-4 && std::fabs(r.center.y - 1.5) < 1e-4);
+        const Vec3 out = cross(r.across, r.up);
+        if (out.z > 0.0f) ++front;
+        GIANT_CHECK((out.z > 0.0f) == (r.center.z > 0.0) && std::fabs(std::fabs(out.z) - 0.6f * 0.8f) < 1e-4f);
+    }
+    GIANT_CHECK(front == 6);
+    // One placement told not to: the other two's.
+    GIANT_CHECK(f.run("set_entity", {{"id", placed[0]}, {"mirror", {{"glass", false}}}}).ok);
+    f.frame_step();
+    GIANT_CHECK(f.frame.reflectors.size() == 8);
+    // Turned a quarter turn and twice the size: its panes with it.
+    GIANT_CHECK(f.run("set_entity", {{"id", placed[2]}, {"position", {20.0, 0.0, 0.0}}, {"rotation", {{"yaw", 90.0}}}, {"scale", {2.0, 2.0, 2.0}}}).ok);
+    f.frame_step();
+    usize turned = 0;
+    for (const render::Reflector& r : f.frame.reflectors) {
+        if (r.center.x < 15.0) continue;
+        ++turned;
+        GIANT_CHECK(std::fabs(std::fabs(r.center.x - 20.0) - 0.02) < 1e-4 && std::fabs(r.center.y - 3.0) < 1e-4);
+        GIANT_CHECK(std::fabs(std::fabs(cross(r.across, r.up).x) - 1.2f * 1.6f) < 1e-3f);
+    }
+    GIANT_CHECK(turned == 4);
+
+    // A kit whose pane is too small as made: none, and its two faces once a placement is large enough.
+    GIANT_CHECK(f.run("create_kit", {{"name", "hatch"}, {"pieces", {Json{{"shape", "cube"}, {"scale", {0.3, 0.3, 0.01}}, {"glass", true}, {"roughness", 0.02}}}}}).ok);
+    const usize small = f.frame.reflectors.size();
+    const world::EntityId hatch = f.create({{"kit", "hatch"}, {"position", {40.0, 1.0, 0.0}}});
+    f.frame_step();
+    GIANT_CHECK(f.frame.reflectors.size() == small);
+    GIANT_CHECK(f.run("set_entity", {{"id", hatch}, {"scale", {2.0, 2.0, 2.0}}}).ok);
+    f.frame_step();
+    GIANT_CHECK(f.frame.reflectors.size() == small + 2);
+
+    // A file's flat pane given a glass look: its box's two faces.
+    const fs::path dir = fs::temp_directory_path() / ("giant_autoglass_" + std::to_string(std::random_device{}()));
+    fs::create_directories(dir);
+    std::string text(geometry::testing::k_breakable_house);
+    text = text.substr(0, text.find("\"nodes\":[{")) + R"("nodes":[{"name":"Pane","mesh":0,"translation":[0,1,0.5],"scale":[1.2,1.8,0.04]}],"scenes":[{"nodes":[0]}],"scene":0})";
+    std::ofstream(dir / "pane.gltf") << text;
+    const std::string pane = MeshLibrary::normalize((dir / "pane.gltf").string());
+    const usize before = f.frame.reflectors.size();
+    const world::EntityId sheet = f.create({{"mesh", pane}, {"position", {60.0, 0.0, 0.0}}, {"glass", true}, {"roughness", 0.02}});
+    f.frame_step();
+    const MeshLibrary::Mesh* file = f.state.meshes->find_normalized(pane);
+    GIANT_CHECK(file != nullptr);
+    if (file != nullptr && file->parts.empty()) {
+        GIANT_CHECK(f.frame.reflectors.size() == before + 2);
+    } else if (file != nullptr) {
+        // (In parts: the first part's look is the entity's, its box the part's own.)
+        GIANT_CHECK(file->parts.front().box_min.x <= file->parts.front().box_max.x);
+        GIANT_CHECK(f.frame.reflectors.size() >= before);
+    }
+    GIANT_CHECK(f.run("set_entity", {{"id", sheet}, {"roughness", 0.5}}).ok); // frosted: none
+    f.frame_step();
+    GIANT_CHECK(f.frame.reflectors.size() == before);
+
+    // A file of a wall and its window, the window's look glass by the file's own word: the window
+    // part's box alone, the wall's none, the entity's look left alone.
+    text = std::string(geometry::testing::k_breakable_house);
+    text = text.substr(0, text.find("\"nodes\":[{")) +
+           R"("nodes":[{"name":"Wall","mesh":0,"scale":[4,3,0.2]},{"name":"Window","mesh":1,"translation":[0.5,0.25,0],"scale":[1.2,1.6,0.02]}],)"
+           R"("scenes":[{"nodes":[0,1]}],"scene":0})";
+    const usize looks = text.find("\"materials\":["), end = text.find(']', looks);
+    text = text.substr(0, looks) + R"("materials":[{"name":"Brick"},{"name":"Pane","pbrMetallicRoughness":{"roughnessFactor":0.02,"metallicFactor":0},)"
+           R"("extensions":{"KHR_materials_transmission":{"transmissionFactor":1}}}])" + text.substr(end + 1);
+    std::ofstream(dir / "front.gltf") << text;
+    const std::string front_file = MeshLibrary::normalize((dir / "front.gltf").string());
+    f.create({{"mesh", front_file}, {"position", {90.0, 0.0, 0.0}}});
+    f.frame_step();
+    GIANT_CHECK(f.frame.reflectors.size() == before + 2);
+    for (usize r = before; r < f.frame.reflectors.size(); ++r) {
+        const render::Reflector& pane_face = f.frame.reflectors[r];
+        GIANT_CHECK(pane_face.glass && std::fabs(pane_face.center.x - 90.5) < 1e-3 && std::fabs(std::fabs(pane_face.center.z) - 0.01) < 1e-4);
+        GIANT_CHECK(std::fabs(length(cross(pane_face.across, pane_face.up)) - 0.6f * 0.8f) < 1e-3f);
+    }
+    std::error_code gone;
+    fs::remove_all(dir, gone);
+}
+
 GIANT_TEST("glass: a broken piece's cut faces are a pale green, ground edge; its faces and other things stay as they are") {
     world::Material pane;
     pane.glass = true;

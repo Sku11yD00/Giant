@@ -139,6 +139,10 @@ public:
         std::string name;                      // the material's
         u32 triangles = 0;
         float area = 0.0f;                     // square metres of its triangles, one side
+        // Its triangles' box in the mesh's own space (min above max: not known): a flat pane of
+        // glass among a wall piece's parts is found by it (scene_render's emit_glass).
+        Vec3 box_min{1.0f, 1.0f, 1.0f};
+        Vec3 box_max{-1.0f, -1.0f, -1.0f};
         render::MeshId id = render::k_no_mesh; // in its rest pose; k_no_mesh without a renderer
         std::optional<world::Material> material; // the file's look for it; none: the default look
         // The file's material is a cut-out or blended one drawn cut out by its base colour map's
