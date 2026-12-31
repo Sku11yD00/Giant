@@ -1116,8 +1116,8 @@ void Scene::set_layer(Damage& layer, std::unordered_multimap<EntityId, CellCoord
 }
 
 u32 kit_cut(const Kit& kit) {
-    // (The file uncut first, then the pieces, all of one cut.)
-    for (usize i = 0; i < kit.pieces.size() && i < 2; ++i) {
+    // (The file uncut first, then the pieces, all of one cut; or a wall's own pieces first, then its windows' shards.)
+    for (usize i = 0; i < kit.pieces.size(); ++i) {
         const std::string& mesh = kit.pieces[i].mesh;
         const usize from = mesh.rfind(k_cut_mesh_marker);
         const usize to = mesh.rfind('/');
@@ -1130,9 +1130,11 @@ u32 kit_cut(const Kit& kit) {
 }
 
 bool Scene::cut_as(const KeptKit& kept) const {
-    if (kept.cut == 0) return true;
     const Kit* kit = find_kit(kept.kit);
-    return kit == nullptr || kit_cut(cut_for(*kit, kept.entity)) == kept.cut;
+    if (kit == nullptr) return true;
+    const Kit& way = cut_for(*kit, kept.entity);
+    // (Not said: a kit of plain pieces has no number to say; else from before kits had other ways to break, so the first.)
+    return kit_cut(way) == kept.cut || (kept.cut == 0 && &way == kit);
 }
 
 const KeptKit* Scene::kept_kit(EntityId id, const Transform* placed) const {
@@ -2125,12 +2127,19 @@ Json recipe_json(const GroundRecipe& recipe, bool with_baked = true) {
                 if (!(s.road_color == none.road_color) || s.road_roughness != none.road_roughness ||
                     !(s.road_maps == none.road_maps) || s.road_tiling != none.road_tiling ||
                     s.road_soft_edge != none.road_soft_edge || s.road_puddles != none.road_puddles ||
-                    s.road_snow_tracks != none.road_snow_tracks || s.road_dry_roughness != none.road_dry_roughness) {
+                    s.road_snow_tracks != none.road_snow_tracks || s.road_dry_roughness != none.road_dry_roughness ||
+                    s.road_image != none.road_image || s.road_image_way != none.road_image_way || s.road_image_flipped ||
+                    s.road_image_length != none.road_image_length || s.road_clear_crossings != none.road_clear_crossings) {
                     Json road = {{"color", vec3_json(s.road_color)}, {"roughness", s.road_roughness}, {"tiling", s.road_tiling}};
                     if (s.road_soft_edge != none.road_soft_edge) road["soft_edge"] = s.road_soft_edge;
                     if (s.road_puddles != none.road_puddles) road["puddles"] = s.road_puddles;
                     if (s.road_snow_tracks != none.road_snow_tracks) road["snow_tracks"] = s.road_snow_tracks;
                     if (s.road_dry_roughness >= 0.0f) road["dry_roughness"] = s.road_dry_roughness; // (left out: automatic)
+                    if (s.road_image != none.road_image) road["image"] = road_image_kind_name(s.road_image);
+                    if (s.road_image_way != none.road_image_way) road["image_way"] = road_image_way_name(s.road_image_way);
+                    if (s.road_image_flipped) road["image_flipped"] = true;
+                    if (s.road_image_length != none.road_image_length) road["image_length"] = s.road_image_length;
+                    if (!s.road_clear_crossings) road["clear_crossings"] = false;
                     write_maps(road, s.road_maps);
                     step["road"] = std::move(road);
                 }
@@ -6733,6 +6742,19 @@ void read_recipe(Reader& root, GroundRecipe& out, std::string& error) {
                     rr.number("puddles", s.road_puddles, 0.0, k_max_road_puddles);
                     rr.number("snow_tracks", s.road_snow_tracks, 0.0, 1.0);
                     rr.number("dry_roughness", s.road_dry_roughness, 0.0, 1.0);
+                    std::string image = road_image_kind_name(s.road_image), way = road_image_way_name(s.road_image_way);
+                    rr.string("image", image, false, 16);
+                    rr.string("image_way", way, false, 16);
+                    rr.boolean("image_flipped", s.road_image_flipped);
+                    rr.number("image_length", s.road_image_length, 0.0, k_max_road_image_length);
+                    rr.boolean("clear_crossings", s.road_clear_crossings);
+                    if (error.empty()) {
+                        const std::optional<RoadImageKind> shows = road_image_kind_of(image);
+                        const std::optional<RoadImageWay> runs = road_image_way_of(way);
+                        if (!shows) rr.fail("image", "must be auto, tile, whole or half");
+                        else if (!runs) rr.fail("image_way", "must be auto, up or right");
+                        else s.road_image = *shows, s.road_image_way = *runs;
+                    }
                     read_maps(rr, path + ".road", s.road_maps, error);
                     rr.finish();
                     if (!error.empty()) return;

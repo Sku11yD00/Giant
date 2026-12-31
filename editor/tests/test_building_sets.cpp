@@ -876,6 +876,101 @@ GIANT_TEST("building walls: a cut wall made along z is shortened, not thinned, a
     GIANT_CHECK(f.state.scene.kits.size() == kits);
 }
 
+GIANT_TEST("building walls: a wall with a window of glass cut to fill a gap has its glass cut at its own size") {
+    BreakFixture f;
+    GIANT_CHECK(f.run("make_grey_box_set").ok);
+    // The set's plain wall as one written by hand: a block and a pane.
+    const ai::CommandResult first = f.run("build_walls", {{"set", "grey box"}, {"points", {at(0, 0, 0), at(4, 0, 0)}}, {"corners", false}});
+    GIANT_CHECK(first.ok && !first.value["ids"].empty());
+    const std::string name = f.state.scene.find(first.value["ids"][0].get<world::EntityId>())->kit;
+    world::Kit* wall = nullptr;
+    for (world::Kit& k : f.state.scene.kits) wall = k.name == name ? &k : wall;
+    GIANT_CHECK(wall != nullptr);
+    if (wall == nullptr) return;
+    world::KitPiece pane;
+    pane.shape = world::Shape::cube;
+    pane.transform.position = {2.0, 1.5, 0.3};
+    pane.transform.scale = {2.0f, 1.0f, 0.02f};
+    pane.material.surface = world::Surface::glass;
+    world::KitPiece brick;
+    brick.shape = world::Shape::cube;
+    brick.transform.position = {2.0, 1.5, 0.0};
+    brick.transform.scale = {4.0f, 3.0f, 0.2f};
+    wall->pieces = {brick, pane};
+    wall->breakable = true;
+    const usize own = wall->pieces.size();
+    const auto cut_wall = [&](double z) {
+        const ai::CommandResult r = f.run("build_walls", {{"set", "grey box"}, {"points", {at(0, 0, z), at(7, 0, z)}}, {"corners", false}});
+        if (!r.ok) std::printf("  build_walls: %s\n", r.error.c_str());
+        GIANT_CHECK(r.ok);
+        for (const world::Kit& k : f.state.scene.kits) {
+            if (k.name.starts_with(name + " cut ")) return &k;
+        }
+        GIANT_CHECK(false);
+        return static_cast<const world::Kit*>(nullptr);
+    };
+    const auto shatter = [&] { // (as a game's start does)
+        f.state.game_mode = true;
+        const usize made = shatter_glass_by_default(f.state);
+        f.state.game_mode = false;
+        return made;
+    };
+    // Simulated once: the wall has its shards, in several ways. One cut to 3 m then has none till it is simulated again.
+    GIANT_CHECK(shatter() == 1);
+    const world::Kit* cut = cut_wall(20.0);
+    if (cut == nullptr) return;
+    GIANT_CHECK(cut->pieces.size() == own && cut->other_cuts.empty() && std::abs(cut->pieces.back().transform.scale.x - 1.5f) < 1e-4f);
+    GIANT_CHECK(shatter() == 1);
+    cut = cut_wall(30.0); // (the same kit again, not "something else")
+    if (cut == nullptr) return;
+    GIANT_CHECK(cut->pieces.size() > own && !cut->other_cuts.empty());
+    for (usize i = own; i < cut->pieces.size(); ++i) GIANT_CHECK(std::abs(cut->pieces[i].transform.position.x - 1.5) < 0.75 && cut->pieces[i].transform.scale.x == 1.0f);
+    // Cut to 2.6 m while the game runs, when nothing cuts glass: it takes the wall's own shards, as long as it is.
+    GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
+    GIANT_CHECK(f.run("build_walls", {{"set", "grey box"}, {"points", {at(0, 0, 35), at(6.6, 0, 35)}}, {"corners", false}}).ok);
+    GIANT_CHECK(f.run("simulate", {{"on", false}}).ok);
+    const world::Kit* full = f.state.scene.find_kit(name);
+    const auto ran = std::find_if(f.state.scene.kits.begin(), f.state.scene.kits.end(), [&](const world::Kit& k) { return k.name.starts_with(name + " cut 0.65"); });
+    GIANT_CHECK(ran != f.state.scene.kits.end());
+    if (ran == f.state.scene.kits.end()) return;
+    GIANT_CHECK(ran->pieces.size() == full->pieces.size() && ran->pieces.size() > own && ran->other_cuts.size() == full->other_cuts.size() && !ran->other_cuts.empty());
+    const auto short_of = [&](const world::Kit& was, const world::Kit& now) {
+        for (usize i = own; i < now.pieces.size(); ++i) {
+            GIANT_CHECK(now.pieces[i].parent == 1 && std::abs(now.pieces[i].transform.position.x - 0.65 * was.pieces[i].transform.position.x) < 1e-3);
+            GIANT_CHECK_NEAR(now.pieces[i].transform.scale.x, 0.65f * was.pieces[i].transform.scale.x, 1e-3f);
+        }
+    };
+    short_of(*full, *ran);
+    for (usize w = 0; w < ran->other_cuts.size() && w < full->other_cuts.size(); ++w) short_of(*(full->other_cuts.begin() + w), *(ran->other_cuts.begin() + w));
+    // A kit cut to break in several ways (its whole look first): each way of the one cut to fit is as long as it is.
+    for (world::Kit& k : f.state.scene.kits) {
+        if (k.name != name) continue;
+        const auto block = [](double x, float wide) {
+            world::KitPiece p;
+            p.shape = world::Shape::cube;
+            p.transform.position = {x, 1.5, 0.0};
+            p.transform.scale = {wide, 3.0f, 0.2f};
+            return p;
+        };
+        k.pieces = {block(2.0, 4.0f), block(1.0, 2.0f), block(3.0, 2.0f)};
+        k.pieces[0].whole = true;
+        world::Kit way;
+        way.pieces = {k.pieces[0], block(0.5, 1.0f), block(2.5, 3.0f)};
+        k.other_cuts.set({way});
+        world::match_cuts(k);
+    }
+    const ai::CommandResult third = f.run("build_walls", {{"set", "grey box"}, {"points", {at(0, 0, 40), at(6.8, 0, 40)}}, {"corners", false}});
+    GIANT_CHECK(third.ok);
+    const auto fits = std::find_if(f.state.scene.kits.begin(), f.state.scene.kits.end(), [&](const world::Kit& k) { return k.name.starts_with(name + " cut 0.7000"); });
+    GIANT_CHECK(fits != f.state.scene.kits.end());
+    if (fits == f.state.scene.kits.end()) return;
+    GIANT_CHECK(fits->pieces.size() == 3 && fits->other_cuts.size() == 1);
+    const world::Kit& way = *fits->other_cuts.begin();
+    GIANT_CHECK(way.name.starts_with(fits->name) && way.pieces.size() == 3 && way.pieces[0] == fits->pieces[0] && way.breakable);
+    GIANT_CHECK_NEAR(way.pieces[2].transform.position.x, 1.75, 1e-4);
+    GIANT_CHECK_NEAR(way.pieces[2].transform.scale.x, 2.1f, 1e-4f);
+}
+
 GIANT_TEST("building rooms: options, stand-ins, redo, a first side of no length, and outlines that would stall") {
     Fixture f;
     GIANT_CHECK(f.run("make_grey_box_set").ok);

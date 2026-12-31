@@ -3896,6 +3896,22 @@ moved, turned off or given other numbers, and the ground follows.
   image as it is, a number names the mean. It is done before `weather_surface`, so rain,
   puddles and ice shine as on any road, and a slab a stomp throws off the road takes it too.
   The pictures road wear lays (`wear_pictures`) keep their own roughness.
+  Most road packs ship pictures of a road, not tiles: a whole road wide, or half of one
+  mirrored, its verges and painted lines in them, running along the image's height or its
+  width. `world::fit_road_image` (road_image.h) tells how one lies from its colour's and
+  alpha's means over 64 slices each way (`texture::ColorSummary::across`, `down`, measured
+  with the voxel world's colour): automatic only for an image whose alpha fades out along
+  one side or two opposite ones, `road.image`, `image_way` and `image_length` say otherwise.
+  It finds where the road lies in the image and which part of that is bare surface, with no
+  line or verge. The mesh stays as it is (its uv is metres, which wear and weather go by);
+  `road_image` in resolve.slang turns the uv, its steps and the tangent to the picture's
+  where its textures are read (`render::Material::RoadImage`), so a road that widens
+  widens its picture. Where a side of the road lies on another (`geometry::pack_laid`'s
+  left and right) only the bare part is read, folded back and forth from where it ends: lines
+  stop at a crossing as paint does, with one texture read, no blend. (The rows where a side
+  comes to lie on another road are locked at every level of detail, so the line ends in one
+  place from any distance.) What is tinted by the road (its wear, scars, thrown slabs, its
+  bounce light) takes the bare part's colour (`road_picture`), and a slab wears no picture.
   A road's side frays into the ground (`road.soft_edge`, 0 to 1): the
   mesh's edge vertices, and its wall's, carry a mark in their u, a whole
   4096 texture repeats out for each of up to 7 levels (`k_road_soft_shift`;
@@ -4868,7 +4884,9 @@ before a blow, so a town at rest costs what it did.
   shards it breaks into after the kit's pieces, each with the pane as its
   `KitPiece::parent`: the pane stands and is drawn as the one box it is
   till it is struck, then its shards fall in its place (64 at most, what
-  may be cut from one piece). Left as they are: kits that are cut already
+  may be cut from one piece); the kit gets other ways to break as a cut
+  kit does (`Kit::other_cuts`, two to four, each pane cut anew), so walls
+  of one kit side by side do not break alike. Left as they are: kits that are cut already
   (a whole look, other cuts), what moves (dynamic, swinging, moved by a
   cutscene), what is hidden, a prefab's part, glass under 10 cm or over
   60 m, a slab over 20 m each way (a sheet of ice). In the editor it is one
@@ -4953,8 +4971,7 @@ before a blow, so a town at rest costs what it did.
   over 10 cm thick, of fewer than three shards, or whose shards are cut
   again lose all; the frame of a neighbour that is no part of the building,
   once gone, is noticed by `look_at_lying` alone (within two seconds, and
-  only where nothing at all touches what is left); every wall of one kit has
-  its window cut the same way, only the blows differ.
+  only where nothing at all touches what is left).
 
 ### Limbs that strike, and the marks blows leave (destruction PR 2)
 

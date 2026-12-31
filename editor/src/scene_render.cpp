@@ -48,9 +48,9 @@ constexpr usize k_grime_words = 10;
 // Its glow and light-through maps' refs, 1 if it has a through_color, and that colour.
 constexpr usize k_glow_word = k_grime_word + k_grime_words;
 constexpr usize k_glow_words = 6;
-// Then a road's section (RoadLook's tiling, puddles, tracks and dry roughness; 0 for what is none), to the key's end.
+// Then a road's section (RoadLook's tiling, puddles, tracks and dry roughness, and how it wears its images; 0 for what is none), to the key's end.
 constexpr usize k_road_word = k_glow_word + k_glow_words;
-constexpr usize k_road_words = 4;
+constexpr usize k_road_words = 7;
 static_assert(k_road_word + k_road_words == std::size(SceneFrame::MaterialKey{}.bits), "the material key's words");
 // A hair card look's key words: MaterialKey bits 42 to 51, then from k_hair_key_more on
 // (SceneFrame::k_hair_key_more_words of them: Character Creator's numbers and maps).
@@ -99,9 +99,9 @@ bool has_uvs(world::Shape shape, const MeshLibrary::Mesh* mesh) {
 }
 
 // `alpha_cutoff`: the material's own (the row's may be 0 while unused).
-// `road_dry`: SceneFrame::MaterialKind's.
+// `road_dry`, `road_image` and `base_color`: SceneFrame::MaterialKind's.
 void set_textures(render::Material& r, const TextureLibrary::MaterialRefs& refs, const TextureLibrary& textures,
-                  float alpha_cutoff, float road_dry) {
+                  float alpha_cutoff, float road_dry, const RoadImageLook& road_image, const Vec3& base_color) {
     // (A road's roughness image, shifted on a dry road by its own mean: known once the image is read.)
     const TextureLibrary::Entry* rough = road_dry != SceneFrame::k_not_a_road ? textures.entry(refs[2]) : nullptr;
     r.road_dry_shift = rough != nullptr ? world::road_dry_shift(road_dry, rough->roughness_mean) : 0.0f;
@@ -116,6 +116,28 @@ void set_textures(render::Material& r, const TextureLibrary::MaterialRefs& refs,
     const TextureLibrary::Entry* e = r.base_color_texture != render::k_no_texture ? textures.entry(refs[0]) : nullptr;
     r.base_color_average = e != nullptr ? e->summary.average_at(alpha_cutoff) : Vec3{1.0f, 1.0f, 1.0f};
     r.coverage = e != nullptr ? e->summary.coverage_at(alpha_cutoff) : 1.0f;
+    // A road's picture (its colour tells how it lies: a tile until that is here).
+    r.road_image = {};
+    if (road_dry == SceneFrame::k_not_a_road) return;
+    const bool slab = r.road_repeat <= 0.0f; // (thrown off one)
+    if (slab) r.base_color = base_color;
+    const TextureLibrary::Entry* color = textures.entry(refs[0]);
+    if (color == nullptr || color->width == 0 || color->height == 0) return;
+    const RoadPicture picture = road_picture(color->summary, road_image);
+    const world::RoadImageFit& fit = picture.fit;
+    if (!fit.strip) return;
+    if (slab) {
+        // (Not the whole road over again on each side of a slab, lines, verges and all: its bare surface's colour.)
+        r.base_color = {base_color.x * picture.color.x, base_color.y * picture.color.y, base_color.z * picture.color.z};
+        r.base_color_texture = r.normal_texture = r.roughness_metal_texture = r.occlusion_texture = render::k_no_texture;
+        return;
+    }
+    r.base_color_average = picture.color;
+    const float length = road_image.length > 0.0f
+                             ? road_image.length
+                             : world::road_image_length(fit, road_image.width, static_cast<float>(color->width) / static_cast<float>(color->height));
+    r.road_image = {true, fit.half, fit.turned, length, fit.from, fit.to, road_image.clear_crossings ? fit.plain_from : 0.0f,
+                    road_image.clear_crossings ? fit.plain_to : 0.0f};
 }
 
 // The material's index in the table, adding it if new, and one more user.
@@ -261,7 +283,9 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
     std::memcpy(&key.bits[k_glow_word + 4], &through_color.y, 4);
     std::memcpy(&key.bits[k_glow_word + 5], &through_color.z, 4);
     if (road != nullptr) {
-        const float section[k_road_words] = {road->tiling, road->puddles, road->tracks, road->dry_roughness};
+        const RoadImageLook& image = road->image;
+        const float wears = static_cast<float>(static_cast<u32>(image.kind) | static_cast<u32>(image.way) << 4u | (image.clear_crossings ? 256u : 0u) | (image.flipped ? 512u : 0u));
+        const float section[k_road_words] = {road->tiling, road->puddles, road->tracks, road->dry_roughness, wears, image.length, image.width};
         std::memcpy(&key.bits[k_road_word], section, sizeof(section));
     }
     u32 detail = TextureLibrary::k_no_ref;
@@ -570,12 +594,13 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
                 out.hair_card_maps.push_back(hair_maps);
             }
         }
+        const Vec3 r_base = r.base_color; // (as set_textures finds it, before)
         const float road_dry = road != nullptr ? road->dry_roughness : SceneFrame::k_not_a_road;
-        if (out.textures != nullptr) set_textures(r, refs, *out.textures, w.alpha_cutoff, road_dry);
+        if (out.textures != nullptr) set_textures(r, refs, *out.textures, w.alpha_cutoff, road_dry, road != nullptr ? road->image : RoadImageLook{}, r.base_color);
         if (night_glow) out.night_glows.push_back({static_cast<u32>(out.materials.size()), r.emissive});
         out.materials.push_back(r);
         out.material_textures.push_back(refs);
-        out.material_kind.push_back({w.two_sided, w.alpha_cutoff, w.casts_shadow, r.skin_look, r.eye_look, r.hair_card_look, r.glass, road_dry});
+        out.material_kind.push_back({w.two_sided, w.alpha_cutoff, w.casts_shadow, r.skin_look, r.eye_look, r.hair_card_look, r.glass, road_dry, road != nullptr ? road->image : RoadImageLook{}, r_base});
         out.users.push_back(0);
     }
     ++out.users[it->second];
@@ -1403,6 +1428,7 @@ void emit_ground(const world::Scene& scene, const TerrainMeshes* terrain, const 
             RoadLook off_road;
             off_road.tiling = 0.0f;
             off_road.dry_roughness = s->dry_roughness;
+            off_road.image = s->image;
             const u32 material = material_index(look, out, true, false, nullptr, nullptr, k_no_face, false, k_no_face, &off_road);
             for (const RoadChunk& c : s->chunks) {
                 render::Instance i;
@@ -3067,7 +3093,7 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
         out.textures_version = out.textures->version();
         for (usize i = 0; i < out.materials.size(); ++i) {
             set_textures(out.materials[i], out.material_textures[i], *out.textures, out.material_kind[i].alpha_cutoff,
-                         out.material_kind[i].road_dry);
+                         out.material_kind[i].road_dry, out.material_kind[i].road_image, out.material_kind[i].base_color);
         }
         for (usize i = 0; i < out.skin_looks.size(); ++i) {
             out.skin_looks[i].detail_normal = out.textures->id(out.skin_detail[i]);
