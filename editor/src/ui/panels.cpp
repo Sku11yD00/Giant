@@ -2592,7 +2592,7 @@ void EditorPanels::draw_properties() {
                 set("rope", {{"thickness", std::clamp(thickness, 0.005f, 0.5f)}});
             }
             int look = static_cast<int>(e->rope.look);
-            const char* const looks[] = {"rope", "chain"};
+            const char* const looks[] = {"rope", "chain", "cable"};
             if (ImGui::Combo("Drawn as", &look, looks, IM_ARRAYSIZE(looks))) {
                 set("rope", {{"look", looks[look]}});
             }
@@ -3345,7 +3345,7 @@ void EditorPanels::draw_look() {
                                     {"tone_white", 6.0},
                                     {"tone_contrast", 1.0},
                                     {"tone_saturation", 1.0},
-                                    {"tone_toe", 1.0},
+                                    {"tone_toe", render::RenderSettings{}.tone_toe},
                                     {"exposure_compensation", 0.0},
                                     {"bloom", true},
                                     {"bloom_strength", 0.04},

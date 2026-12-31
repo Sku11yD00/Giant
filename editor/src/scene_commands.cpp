@@ -494,7 +494,7 @@ Json entity_properties_listed() {
             {"hold_end", {{"type", "boolean"}, {"description", "True (the default): that end is held there, the rope sagging between. False: it hangs loose from its origin, as long as `end` is far times `slack`."}}},
             {"slack", number(1, 3, "How many times longer it is than its ends are apart: 1 taut, 1.1 the default, 1.5 hangs deep.")},
             {"thickness", number(0.005, 0.5, "Metres across (a chain: how wide its links are). Default 0.03.")},
-            {"look", {{"enum", {"rope", "chain"}}, {"description", "A three-strand rope (the default) or chain links."}}},
+            {"look", {{"enum", {"rope", "chain", "cable"}}, {"description", "A three-strand rope (the default), chain links, or a smooth cable (a power line, a wire)."}}},
             {"tie_start", tie_schema("the end at its origin")},
             {"tie_end", tie_schema("the other end (`end`); tied, it is held whatever hold_end says")},
             {"weight", number(0.01, 50, "Kilograms a metre: 0.01 string, 0.3 a rope (the default), 3 a chain, 50 a ship's chain. Lighter swings more in the wind.")}}},
@@ -4738,7 +4738,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "(none, clipped) or exposure_bands (an exposure check: one-stop colour bands, cyan middle grey). tone_white: the "
          "exposed light that comes out white with aces, filmic, lottes and both reinhards (default 6). tone_contrast: stops from middle "
          "grey scaled before the curve (default 1: none). tone_saturation: colour after it (default 1; 0 grey). tone_toe: how much "
-         "pbr_neutral darkens dim places and strengthens their colours (default 1: its own curve; 0: not at all, and all a little lighter). "
+         "pbr_neutral darkens dim places and strengthens their colours (default 0.5; 1: its own curve; 0: not at all, and all a little lighter). "
          "The picture's look (Unity's and Godot's colour adjustments; in the image's last pass, free when all are their "
          "defaults): grade_temperature (-1 cool to 1 warm) and grade_tint (-1 green to 1 magenta), the white balance before the "
          "tone mapper; grade_lift ([r, g, b], -0.5 to 0.5: added to the darks), grade_gamma ([r, g, b], 0.25 to 4: the "
@@ -4877,7 +4877,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"tone_white", number(0.5, 64, "Exposed light that comes out white with aces, filmic, lottes and both reinhards. Default 6.")},
                 {"tone_contrast", number(0.5, 2, "Contrast around middle grey before the tone mapper. Default 1: none.")},
                 {"tone_saturation", number(0, 2, "Colour after the tone mapper. Default 1; 0 grey.")},
-                {"tone_toe", number(0, 1, "How much pbr_neutral darkens dim places and strengthens their colours. Default 1: its own curve; 0: none.")},
+                {"tone_toe", number(0, 1, "How much pbr_neutral darkens dim places and strengthens their colours. Default 0.5; 1: its own curve, whole; 0: none.")},
                 {"grade_temperature", number(-1, 1, "White balance: -1 cool (blue) to 1 warm (orange). Default 0.")},
                 {"grade_tint", number(-1, 1, "White balance: -1 green to 1 magenta. Default 0.")},
                 {"grade_lift", triple(-0.5, 0.5, "[r, g, b] added to the darks of the tone mapped image, none at white. Default 0.")},

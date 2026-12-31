@@ -127,7 +127,7 @@ struct SceneFrame {
     std::vector<render::HairCardLook> hair_card_looks;
     std::vector<std::array<u32, 4>> hair_card_maps; // each look's flow, root and ID maps and shine mask (TextureLibrary refs)
     // Each look's key words: MaterialKey bits 42 to 51, then the k_hair_key_more_words from 56.
-    static constexpr usize k_hair_key_more_words = 32;
+    static constexpr usize k_hair_key_more_words = 36;
     std::vector<u32> hair_card_key;
     std::vector<render::Decal> decals;
     std::vector<render::LocalLight> lights; // the lamps entities and kit pieces carry (world::Lamp)
@@ -226,10 +226,11 @@ struct SceneFrame {
     // Wear along roads and trails near the camera (road_wear.h; null: none), with their cells' ground.
     RoadWear* road_wear = nullptr;
     // Roadside props (road_props.h; null: none): the kits its rules stand along trails and roads,
-    // and the wires between them (`wire_mesh`: a unit cube stretched along each piece), drawn with
-    // their cells.
+    // and the wires between them (`wire_meshes`; null: none drawn), drawn with their cells.
     RoadProps* road_props = nullptr;
-    render::MeshId wire_mesh = render::k_no_mesh;
+    RoadWireMeshes* wire_meshes = nullptr;
+    // Wires whose pole is down, still drawn as strung till their rope's mesh is loaded: in which cell each is.
+    std::unordered_map<world::EntityId, world::CellCoord> wires_waiting;
     std::vector<const RoadProp*> prop_scratch;
     std::vector<const RoadPropWire*> wire_scratch;
     std::vector<TextureLibrary::MaterialRefs> material_textures; // per material
@@ -284,11 +285,11 @@ struct SceneFrame {
         // then hair cards' Character Creator numbers and their maps' refs;
         // then skin's gloss (k_skin_gloss_word); then an eye's shade colour and
         // white's and iris's brightness, the shade's reach and the upper lid's shade
-        // and the limbal ring's reach and a painted iris's soft edge (k_eye_more_word);
+        // and the limbal ring's reach, a painted iris's soft edge and the tear line (k_eye_more_word);
         // then skin's transmission map's ref (k_skin_through_word); then its grime's
         // (world::Grime, k_grime_word on); then its glow and light-through maps' refs, whether it
         // has a through_color, and that colour (k_glow_word on); then a road's section (k_road_word on).
-        u32 bits[100 + k_hair_key_more_words];
+        u32 bits[102 + k_hair_key_more_words];
         bool operator==(const MaterialKey&) const = default;
     };
     struct MaterialHash {

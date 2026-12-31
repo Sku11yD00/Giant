@@ -290,8 +290,8 @@ GIANT_TEST("editor: render settings are view state") {
     GIANT_CHECK(!f.run("set_render_settings", {{"tone_contrast", 3}}).ok);
     GIANT_CHECK(!f.run("set_render_settings", {{"tone_saturation", -1}}).ok && rs.tone_saturation == 0.5f);
     GIANT_CHECK(f.run("set_render_settings", {{"tone_white", 6}, {"tone_contrast", 1}, {"tone_saturation", 1}}).ok);
-    // PBR Neutral's toe: whole by default, kept when others change, out of range refused.
-    GIANT_CHECK(shown.value["tone_toe"] == 1.0);
+    // PBR Neutral's toe: half by default, kept when others change, out of range refused.
+    GIANT_CHECK(shown.value["tone_toe"] == 0.5);
     GIANT_CHECK(f.run("set_render_settings", {{"tone_toe", 0.25}}).ok && rs.tone_toe == 0.25f);
     GIANT_CHECK(f.run("get_render_settings").value["tone_toe"] == 0.25);
     GIANT_CHECK(f.run("set_render_settings", {{"bloom", true}}).ok && rs.tone_toe == 0.25f);

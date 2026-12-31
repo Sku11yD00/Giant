@@ -210,12 +210,13 @@ const char* to_string(RopeLook look) {
     switch (look) {
     case RopeLook::rope: return "rope";
     case RopeLook::chain: return "chain";
+    case RopeLook::cable: return "cable";
     }
     return "rope";
 }
 
 std::optional<RopeLook> rope_look_from_string(std::string_view name) {
-    for (const RopeLook l : {RopeLook::rope, RopeLook::chain}) {
+    for (const RopeLook l : {RopeLook::rope, RopeLook::chain, RopeLook::cable}) {
         if (name == to_string(l)) {
             return l;
         }
@@ -232,7 +233,7 @@ std::string rope_problem(const RopeSettings& rope) {
     if (!in(rope.slack, 1.0f, 3.0f)) return "rope: slack must be 1 to 3";
     if (!in(rope.thickness, 0.005f, 0.5f)) return "rope: thickness must be 0.005 to 0.5";
     if (!in(rope.weight, 0.01f, 50.0f)) return "rope: weight must be 0.01 to 50";
-    if (rope.look != RopeLook::rope && rope.look != RopeLook::chain) return "rope: look must be rope or chain";
+    if (rope.look != RopeLook::rope && rope.look != RopeLook::chain && rope.look != RopeLook::cable) return "rope: look must be rope, chain or cable";
     for (const RopeTie* tie : {&rope.tie_start, &rope.tie_end}) {
         if (tie->to != 0 && tie->part != 0) return "rope: an end is tied to an entity or to a part, not both";
         if (!in(tie->at.x, -k_max_rope_tie_at, k_max_rope_tie_at) || !in(tie->at.y, -k_max_rope_tie_at, k_max_rope_tie_at) ||
@@ -1312,6 +1313,10 @@ void write_wind(Json& material, const Material& m) {
             eye["lid_to"] = e.lid_to;
             eye["lid_angle"] = e.lid_angle;
         }
+        if (e.tear_line != plain.tear_line || e.tear_width != plain.tear_width) {
+            eye["tear_line"] = e.tear_line;
+            eye["tear_width"] = e.tear_width;
+        }
         material["eye"] = std::move(eye);
     }
     // (Nor hair cards with either: the other alone is kept.)
@@ -1341,6 +1346,8 @@ void write_wind(Json& material, const Material& m) {
         if (h.root_tip != d.root_tip) hair["root_tip"] = h.root_tip;
         if (h.root_color != d.root_color) hair["root_color"] = vec3_json(h.root_color);
         if (h.tip_color != d.tip_color) hair["tip_color"] = vec3_json(h.tip_color);
+        if (h.painted != d.painted) hair["painted"] = h.painted;
+        if (h.painted_color != d.painted_color) hair["painted_color"] = vec3_json(h.painted_color);
         if (h.dyes[0] != d.dyes[0] || h.dyes[1] != d.dyes[1]) {
             Json dyes = Json::array();
             for (const HairDye& dye : h.dyes) {
@@ -4534,6 +4541,8 @@ void read_eye(Reader& r, const std::string& path, Material& material, std::strin
         er.number("lid_from", e.lid_from, -1, 1);
         er.number("lid_to", e.lid_to, -1, 1);
         er.number("lid_angle", e.lid_angle, -180, 180);
+        er.number("tear_line", e.tear_line, 0, 1);
+        er.number("tear_width", e.tear_width, 0.002, 0.1);
         if (e.lid_from > e.lid_to) er.fail("lid_from", "must not be past lid_to");
         er.finish();
         if (er.ok()) material.eye = e;
@@ -4570,6 +4579,8 @@ void read_hair_cards(Reader& r, const std::string& path, Material& material, std
         hr.number("root_tip", h.root_tip, 0, 1);
         hr.vec3("root_color", h.root_color, 0, 1);
         hr.vec3("tip_color", h.tip_color, 0, 1);
+        hr.number("painted", h.painted, 0, 1);
+        hr.vec3("painted_color", h.painted_color, 0, 1);
         if (const Json* dyes = hr.get("dyes", false); dyes != nullptr && hr.ok()) {
             if (!dyes->is_array() || dyes->size() > 2) {
                 hr.fail("dyes", "must be a list of at most two dyes");

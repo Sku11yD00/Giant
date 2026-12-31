@@ -351,6 +351,7 @@ struct MeshEntry {
     float3 box_half;   // x < 0: none (skinned): only the sphere is tested
 };
 static const uint k_mesh_bytes = 80;
+static const uint k_mesh_paint_at = 76; // gpu::MeshEntry::paint
 
 MeshEntry load_mesh(ByteAddressBuffer b, uint at) {
     MeshEntry m;
@@ -567,6 +568,13 @@ float terrain_soil(float both, out float rough) {
 float2 cluster_laid(ByteAddressBuffer pool, uint base, Cluster c, uint local_vertex) {
     const uint u = pool.Load(cluster_vertex_at(base, c, local_vertex) + 28);
     return float2(float((u >> 8) & 0xffffu) * 0.01, float((u >> 3) & 1u));
+}
+// The colour painted on a vertex of a mesh with bones (geometry's pack_paint, in the word others grow by).
+float3 unpack_paint(uint word) {
+    return 1.0 - float3((word >> 3) & 127u, (word >> 10) & 127u, (word >> 17) & 127u) / 127.0;
+}
+float3 cluster_paint(ByteAddressBuffer pool, uint base, Cluster c, uint local_vertex) {
+    return unpack_paint(pool.Load(cluster_vertex_at(base, c, local_vertex) + 28));
 }
 // The way a vertex grows (geometry's pack_grow: two snorm12 octahedral
 // coordinates, the length in 64ths above them), in the mesh's space; zero
@@ -875,6 +883,8 @@ struct Swayer {
     float sway;
     float flutter;
     float fade;    // 1 near the camera, 0 at wind_distance and past it
+    bool hangs;    // it hangs from its origin, `height` metres deep along `up` (a wire): hang_offset
+    float3 up;
 };
 
 float wind_wrap(float v) { return v - k_gust_tile * floor(v / k_gust_tile); }
@@ -899,6 +909,8 @@ float wind_rock_rate(float height) {
     return clamp(round(16.0 * quick / sqrt(max(height, 0.25))) / 16.0, 0.125, 4.0);
 }
 
+float wind_hang_rate(float depth) { return clamp(round(16.0 * 0.7 / sqrt(max(depth, 0.25))) / 16.0, 0.125, 2.0); }
+
 Swayer swayer_of(Frame f, Instance i, MeshEntry m) {
     Swayer w;
     w.base = float3(i.model[0].w, i.model[1].w, i.model[2].w);
@@ -906,8 +918,10 @@ Swayer swayer_of(Frame f, Instance i, MeshEntry m) {
     w.sway = 0.0;
     w.flutter = 0.0;
     w.fade = 0.0;
+    w.hangs = m.top < 0.0;
+    w.up = float3(0.0, 1.0, 0.0);
     const float out_to = f.wind_camera.w;
-    if (out_to <= 0.0 || !(m.top > 0.0)) {
+    if (out_to <= 0.0 || m.top == 0.0) {
         return w;
     }
     w.fade = saturate((out_to - length(w.base)) / (out_to / 3.0));
@@ -919,7 +933,10 @@ Swayer swayer_of(Frame f, Instance i, MeshEntry m) {
     w.sway = values.x;
     w.flutter = values.y;
     if (w.sway > 0.0 || w.flutter > 0.0) {
-        w.height = m.top * i.max_scale;
+        w.height = abs(m.top) * i.max_scale;
+        if (w.hangs) {
+            w.up = normalize(float3(i.model[0].y, i.model[1].y, i.model[2].y));
+        }
     }
     return w;
 }
@@ -937,13 +954,14 @@ float3 wind_offset(Frame f, Swayer w, float3 rest) {
     const float gust = wind_gust(f, base.xz);
     const float speed = speed0 * (1.0 + f.wind.w * (gust - 0.5) * 1.2);
     const float3 rel = rest - w.base;
-    const float h = saturate(rel.y / w.height);
-    const float bend = h * h;
+    // (What hangs swings whole about its origin: as far out as it is deep. What stands bends.)
+    const float h = saturate((w.hangs ? -dot(rel, w.up) : rel.y) / w.height);
+    const float bend = w.hangs ? h : h * h;
 
     const float phase = k_tau * (7.0 * base.x + 13.0 * base.z) / k_gust_tile;
     const float lean = wind_lean(w.sway, speed);
     const float rock = lean * (0.3 + 0.6 * f.wind.w);
-    const float m = wind_rock_rate(w.height);
+    const float m = w.hangs ? wind_hang_rate(w.height) : wind_rock_rate(w.height);
     const float t = f.wind_clock.z;
     const float swing = sin(k_tau * m * t + phase) + 0.3 * sin(k_tau * 2.0 * m * t + 2.0 * phase);
     float along = clamp(lean + rock * swing, -k_max_sway_lean, k_max_sway_lean);
@@ -953,6 +971,10 @@ float3 wind_offset(Frame f, Swayer w, float3 rest) {
     along *= hold;
     across *= hold;
     float3 offset = (dir * along + side * across) * (w.height * bend);
+    if (w.hangs) {
+        offset.y = 0.5 * w.height * h * (along * along + across * across);
+        return offset * w.fade;
+    }
     const float up = max(rel.y, 0.0);
     offset.y = -min(dot(offset, offset) / (2.0 * max(up, 0.01)), 0.5 * up);
 

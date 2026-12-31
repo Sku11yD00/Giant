@@ -949,7 +949,9 @@ an offline cooker can use it without a device.
   with that map's tiling (KHR_texture_transform; an FBX texture's scaling, turn
   and offset) worked in: a map on another set is left out with a warning, one
   tiled another way drawn with the colour map's tiling. WebP images are read
-  (EXT_texture_webp). Not read yet: KTX2 images.
+  (EXT_texture_webp). Colours painted on the vertices (the first set, FBX or glTF)
+  are kept for a mesh with bones and drawn on its hair cards (the look's
+  `painted`); a mesh without bones drops them, said in its import notes. Not read yet: KTX2 images.
 - **Streaming (N1 part 4, `src/streaming.h`).** Cluster metadata (clusters,
   groups, LOD tree) stays on the GPU for every mesh, but the geometry
   (vertices, triangles) lives group by group in one fixed GPU pool
@@ -3363,17 +3365,19 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
     (hue kept), Unreal classic (Unreal Engine 3's curve, its gamma taken
     out), Linear (clipped) and an exposure check (Filament's display
     range: one-stop colour bands, cyan middle grey; no look). Middle grey
-    (0.18) shows as about sRGB 105 under PBR Neutral, 129 under AgX. The
+    (0.18) shows as about sRGB 112 under PBR Neutral, 129 under AgX. The
     look: `tone_white` (the exposed light that comes out white with ACES,
     Filmic, Lottes and both Reinhards; 0.5 to 64, default 6), `tone_contrast` (stops
     from middle grey scaled before the curve, 0.5 to 2) and
     `tone_saturation` (after it, 0 to 2); contrast is per channel, so
     it moves saturation a little too, as a film's does. `tone_toe` (0 to
-    1, default 1; PBR Neutral only) is how much of that curve's
+    1, default 0.5; PBR Neutral only) is how much of that curve's
     subtraction is kept: it takes up to 0.04 off every channel, in dim
     light nearly all of the weakest, so brown hair in shade came out with
     two to three times its red over blue and half its light; at 0 dim
-    colours keep their hue and their light. Light is held
+    colours keep their hue and their light, and at 0.25 a shaded wood's
+    greens begin to look grey (compared in a wood, a room, by water, at
+    night and in snow). Light is held
     under 65504 before any curve, so a blazing highlight never makes
     inf / inf. Bad values (NaN, out of range)
     are clamped or fall back on the CPU. The picture's look
@@ -4071,7 +4075,8 @@ moved, turned off or given other numbers, and the ground follows.
   only the chunks an edit, another road or ground coming in touches (a still
   frame is a compare). A dent beside a guarded road waits for the run's end,
   so rails do not grow out of a stomp. `scene_render.cpp` draws each 64 m
-  cell's kits' pieces, lamps and wires (eight stretched cubes a wire) with the
+  cell's kits' pieces, lamps and wires (one mesh a wire, the same for every wire of
+  one sag and thickness: `RoadWireMeshes`) with the
   cell, so they are culled, wetted and snowed on as any entity; past 320 m the
   pieces too thin to see are left out, past 800 m the wires and all but the
   big pieces. Guard rails tip with the ground under their ends and stretch to
@@ -4079,7 +4084,11 @@ moved, turned off or given other numbers, and the ground follows.
   (`dress_road`, and every road the path pen lays); the kits are marked
   breakable (the next point). Limits:
   a prop cannot be picked in the viewport; props end where the loaded ground does; a dent draws its
-  whole cell's props again; wires do not sway. Street lamps light at dusk
+  whole cell's props again. A wire swings in the wind on the GPU alone
+  (`hang_offset` in `wind.h`, `prepare_mesh` with a `top` under 0: whole about
+  the line between its ends, 3 m of sag slower than 1), within `wind_distance`;
+  its shadow stays where it hangs still, so no shadow page is drawn again for
+  it. Street lamps light at dusk
   (`Lamp::at_night`, any entity's or kit piece's lamp): `lit_at_night` leaves
   those that are off out of the frame's lights, by the clock's or the scene's
   sun and the cloud over it, all together, and turns the glow
@@ -4100,8 +4109,13 @@ moved, turned off or given other numbers, and the ground follows.
   A whole guest is drawn with its road's other props as before, so its coming
   and going draws nothing again. A broken one is drawn after everything else in
   its cell, and holes are left where it and its wires were in the cell's list:
-  shadows and voxels of the rest stay (as for felled trees). A wire to a prop
-  that lost its top is not drawn. Stopping stands them all up. A prop's id is a
+  shadows and voxels of the rest stay (as for felled trees). The wires
+  of a prop that lost its top come down with it: `RoadBodies::update_wires` puts
+  each in the scene as a guest too, a rope of look `cable` tied to both its props
+  where it hung, and it is drawn as it was strung until the rope's mesh is
+  loaded. It goes with the arm it is on, hangs from the pole that stands and
+  lies on the ground; pulled 5 % longer than it is, it snaps and that end is
+  free. Stopping stands them all up. A prop's id is a
   hash of its road's name (its number among the unnamed), its rule and its
   slot, from 2^52 + 2^51 on (whole in a JSON number, clear of the scene's own):
   what a game's save keeps of a broken one finds it again, unless the road was
@@ -4112,7 +4126,9 @@ moved, turned off or given other numbers, and the ground follows.
   1,697 pieces loose by one blast, 26 ms a frame with all the physics. Limits:
   what is thrown further than 96 m from the camera and no giant near goes
   through props there; a road's props are not in the walkers' ground
-  (`nav_state.cpp`); a broken wire is gone, it does not hang.
+  (`nav_state.cpp`); at most 96 wires are down as ropes at once, those within
+  120 m of the camera when their pole falls, the rest are gone with it for good; a wire
+  hit by itself does not break.
 - **What lands on a road cracks it (roads piece 14).** A blow on the open
   ground of 10,000 N s or more (`PhysicsState::take_knocks`: 1.5 t let fall
   from 2 m) by a body, not a giant's limb (that dents: above), lays one
@@ -5881,9 +5897,14 @@ parts):
   from "Shadow Hardness" of that, and wet at "_Iris Roughness" (0.045 at
   least). The lids' shade and the tear line (`RLEyeOcclusion`,
   `RLEyeTearline`: blended shells) are no parts: the eye look's own
-  shade stands in. (The tear line as glass would turn on the glass
-  passes, a full-screen pass and its targets, for every character, and
-  blur the lid's edge: a highlight-only shell is a follow-up.) What is no
+  shade and tear line stand in. (The tear line as glass would turn on the
+  glass passes, a full-screen pass and its targets, for every character,
+  and blur the lid's edge. The eye draws it instead, resolve.slang's
+  `tear_line`: an eye's pixel looks the line's width down for the lid, one
+  tap of the visibility buffer where there is none, a few more to find its
+  edge where there is, and bends its normal up as standing tears do. So the
+  line stays on the lid as the eye turns and blinks. A shell's "Opacity"
+  gives its strength, of the 0.1 they all come with.) What is no
   part is not built, posed or counted;
 - skin's gloss: see "Skin at giant sizes";
 - teeth (`RLTeethGum`): non-metal, as rough as its "Front Roughness"; the
@@ -5930,8 +5951,15 @@ parts):
   tangent), the reflection offsets' X and Y, "Hair Specular Map
   Strength" and the "Specular" and "Hair Specular Mask Map" images,
   "RootTipBlendMode", "BaseColorMapStrength", the dyes' blend modes and
-  "add Specular", and "VertexGrayToColor" and "VertexColorStrength" (the
-  engine's meshes keep no vertex colours).
+  "add Specular". "VertexGrayToColor" (bytes, taken as linear too) and
+  "VertexColorStrength" are the look's `painted_color` and `painted`: the
+  hair goes that far to that colour where its vertices are painted black
+  (`geometry::pack_paint`; dark at the scalp), after the colours above. A
+  figure baked in a pose for the distance keeps their average, one colour
+  a part (`geometry::average_paint`, `ClusterMesh::paint`); one standing
+  with nothing to play, drawn by the file's plain meshes, each vertex's own
+  (`geometry::paint_vertices`: that hair does not grow where it is thin,
+  as posed hair does not).
 The character's own look, its first part, is its skin with the most
 triangles, never hair, so an entity given the file is skin where the
 file's is (`take_file_look`). An entity's own `parts` still override any
@@ -5967,10 +5995,10 @@ under 1), an inner iris colour ("Inner Iris Mask", where "Iris Inner Scale" is o
 Not read yet: each other
 map's "Strength", the materials' "Diffuse Color", the sclera's own image
 (the cornea's colour image carries it), the teeth's back roughness, the skin's
-"Blend Mask" (with a second colour layer of strength 0 it changes nothing), the iris's normal map
+"Blend Mask" (with a second colour layer of strength 0 it changes nothing), an eye's own "Normal" image
+(baked with broken slivers, one drew as a black wedge at the corner of her eye) and the iris's normal map
 (Reallusion's own importers leave it out), hair's "Hair Specular Map Strength" (the highlights were
-matched to Character Creator 5 by eye without it), hair's vertex colour tint, and the tear line
-(a blended wet shell: as glass it would turn the glass passes on for every character). The expression wrinkle maps are
+matched to Character Creator 5 by eye without it) and the tear line's own numbers but its Opacity. The expression wrinkle maps are
 "Expression wrinkles" below.
 Two meshes of one character that share a material's name draw alike (the
 JSON is read by material name).
@@ -6404,6 +6432,9 @@ differing normals): to draw a look as before, set its `relief_levels` to
   edges, part borders) or lie on an open border; `flat` (never rounded)
   where the normal, weights or morphs differ or the border is open. Two
   sides of a seam then put the same points on it whatever their maps.
+  The word's bits 3 to 23 hold the colour painted on the vertex, if the
+  file has any (`pack_paint`: 7 bits a channel, how far under white), so
+  painted meshes cost no more than others.
   Places match bit for bit, so a seam welded inexactly (two places a
   hair apart) is two open borders, pinned: safe, only not rounded.
 - Each edge is cut by its own length on screen alone
@@ -7948,6 +7979,12 @@ they rest (the bend is gentle). Culling (instances, clusters, the retest,
 and the CPU's cut) grows each swaying instance's spheres by its reach.
 Skinned meshes never sway (their `top` is 0).
 
+A mesh whose `top` is under 0 hangs instead (a power line): its origin is
+where it hangs from and `-top` how deep it reaches. It swings whole about
+that, each point by its depth, at 0.7 / sqrt(depth) turns of the sway clock,
+and rises as it goes out (`hang_offset`, the same in common.slang). It casts
+its shadow from where it hangs still.
+
 Sway fades out over the last third of `RenderSettings::wind_distance`
 (150 m), so the far field and the voxel world, which hold things at rest,
 match what stands still out there, and cached shadow pages far off stay
@@ -8022,7 +8059,7 @@ far sheet holds still rather than waving.
 `world::Shape::rope` is a line from its entity's origin to `end`
 (`RopeSettings`: `end` in the entity's space, 0.05 to 100 m away;
 `hold_end`, or that end hangs free; `slack`, its length against that
-distance, 1 to 3; `thickness`; `look` rope or chain; `weight` kg a
+distance, 1 to 3; `thickness`; `look` rope, chain or cable; `weight` kg a
 metre). Saved with the entity (`rope`, only when set), a prefab field of
 its own; kit pieces and scatter items cannot be ropes, and the entity's
 scale is unused. `world::hangs` is true of cloth and ropes: neither is a
@@ -8167,7 +8204,8 @@ showing until it is loaded), a new weight does not. A rope is a six-sided
 tube whose section turns along it (at most 512 rings), closed at its
 ends; a chain is links of a ring of wire as wide as `thickness` (never
 wider than the chain is long), every other one turned a quarter, at most
-192 of them: a longer chain has longer links, not fatter ones. Each
+192 of them: a longer chain has longer links, not fatter ones; a cable is a
+smooth six-sided tube of few rings, for power lines seen from far. Each
 vertex is carried by the two points it lies between. The pose carries a
 frame along the rope by the shortest turn from point to point, and the
 first point's frame is kept from step to step (`Line::bound`), so no

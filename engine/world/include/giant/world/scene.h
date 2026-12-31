@@ -131,7 +131,7 @@ struct ClothSettings {
 // An end may be tied to another entity (RopeTie): it goes where that goes
 // (a crate that falls, a lamp that swings, someone walking), and what
 // falls is held back by the rope (it hangs, swings, is towed).
-enum class RopeLook { rope, chain };
+enum class RopeLook { rope, chain, cable }; // (a cable: smooth, a power line or a wire)
 const char* to_string(RopeLook look);
 std::optional<RopeLook> rope_look_from_string(std::string_view name);
 
@@ -427,6 +427,9 @@ struct SkinLook {
 // `lid_from` to `lid_to` (uv from the eye's centre, -1 to 1, measured
 // toward the upper lid: negative below the centre), the lid lying `lid_angle` degrees (-180 to 180)
 // from the uvs' +v toward +u (imports work it out from the mesh).
+// Tears stand along the lower lid (opposite `lid_angle`), a thin wet line
+// that catches the light: `tear_line` high (0 to 1, 0 none), `tear_width`
+// wide (uv, 0.002 to 0.1), wherever skin is drawn against the eye there.
 struct EyeLook {
     float iris_radius = 0.15f;
     float pupil_radius = 0.3f;
@@ -453,6 +456,8 @@ struct EyeLook {
     float white_from = 0.0f;
     float white_to = 0.0f;
     Vec3 white_color{0.85f, 0.8f, 0.78f};
+    float tear_line = 0.0f;
+    float tear_width = 0.02f;
     bool operator==(const EyeLook&) const = default;
 };
 
@@ -526,6 +531,11 @@ struct HairCardLook {
     float root_tip = 1.0f;
     Vec3 root_color{0.14f, 0.07f, 0.045f};
     Vec3 tip_color{0.33f, 0.18f, 0.12f};
+    // The colour painted on the vertices of a mesh with bones (Character Creator's hair, dark at the
+    // scalp): `painted` (0 to 1; 0: not used) of the way to `painted_color` (linear) where it is
+    // black, not at all where it is white.
+    float painted = 0.0f;
+    Vec3 painted_color{0.0f, 0.0f, 0.0f};
     HairDye dyes[2];
     bool operator==(const HairCardLook&) const = default;
 };

@@ -1,5 +1,7 @@
 // Particles (src/particles.h): the closed-form motion, births, the ring,
 // and particles through a frame on the null device.
+#include "measured_frame.h"
+
 #include "particles.h"
 
 #include "giant/render/renderer.h"
@@ -753,7 +755,7 @@ GIANT_TEST("particles: born and alive reach the frame's stats on the null device
     std::vector<ParticleStyle> styles{smoke()};
     std::vector<ParticleBurst> bursts{burst_at({0.0, 0.0, -5.0}, 300), burst_at({0.0, 0.0, -5.0}, 5)};
     bursts[1].style = 9; // no such style
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.gpu_culling = false;
     frame.particle_styles = styles;
     frame.particle_bursts = bursts;
@@ -805,7 +807,7 @@ GIANT_TEST("particles: births reach the GPU ring where the ring says, wrapping p
     const rhi::TextureHandle target = device->create_texture(t);
     std::vector<ParticleStyle> styles{smoke()};
     styles[0].life_min = styles[0].life_max = 50.0f;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.gpu_culling = false;
     frame.settings.voxel_world = false;
     frame.particle_styles = styles;
@@ -848,7 +850,7 @@ GIANT_TEST("particles: drawn after water in the lit view, two passes, only with 
         return renderer->last_stats();
     };
     std::vector<ParticleStyle> styles{smoke()};
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.gpu_culling = false;
     frame.particle_styles = styles;
     frame.delta_seconds = 0.0f;
@@ -907,7 +909,7 @@ GIANT_TEST("particles: d3d12 a puff lit by the sun, a glowing spark, hidden behi
     std::vector<Material> materials(1);
     materials[0].base_color = {0.2f, 0.2f, 0.2f};
     materials[0].roughness = 0.9f;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.shadows = false;

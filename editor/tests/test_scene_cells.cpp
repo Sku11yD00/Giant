@@ -185,7 +185,9 @@ GIANT_TEST("scene cells: roadside props draw their kits and wires on the ground,
     c.scene.recipe.steps = {road};
     RoadProps props;
     c.frame.road_props = &props;
-    c.frame.wire_mesh = c.renderer->builtin(render::BuiltinMesh::cube);
+    RoadWireMeshes wire_meshes(c.renderer.get());
+    c.frame.wire_meshes = &wire_meshes;
+    const auto is_wire = [](const render::Instance& i) { return i.moves && i.scale.x > 30.0f; }; // (its span)
     const world::TerrainChanges none;
     const auto ms = [](auto from) { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count(); };
     const auto t0 = std::chrono::steady_clock::now();
@@ -196,17 +198,17 @@ GIANT_TEST("scene cells: roadside props draw their kits and wires on the ground,
     const double built = ms(t1);
     const RoadPropsStats s = props.stats();
     GIANT_CHECK(s.props > 4900 && s.wires > 115);
-    // Every pole's two pieces, every post's one, every wire's eight; all on or over the ground.
+    // Every pole's two pieces, every post's one, every wire's one; all on or over the ground.
     const usize posts = props.of_step(0).size() - (s.wires + 1);
-    GIANT_CHECK(c.live().size() <= 2 * (s.wires + 1) + posts + (RoadProps::k_wire_points - 1) * s.wires);
-    GIANT_CHECK(c.live().size() >= 2 * (s.wires + 1) + posts); // (far wires in fewer pieces, or none)
+    GIANT_CHECK(c.live().size() <= 2 * (s.wires + 1) + posts + s.wires);
+    GIANT_CHECK(c.live().size() >= 2 * (s.wires + 1) + posts); // (far wires: none)
     usize wire_pieces = 0;
     bool low = false, sunk = false;
     for (const render::Instance& i : c.live()) {
-        if (i.scale.y == RoadProps::k_wire_width) {
+        if (is_wire(i)) {
             ++wire_pieces;
-            // (Hung 8 m over the ground at 3 m, sagging 3 % of 40 m.)
-            low = low || i.position.y < 3.0 + 8.0 - 1.3 || i.position.y > 11.01;
+            // (Hung 8 m over the ground at 3 m; its mesh sags under it.)
+            low = low || std::abs(i.position.y - 11.0) > 0.01;
         } else {
             sunk = sunk || i.position.y < 3.99;
         }
@@ -215,7 +217,8 @@ GIANT_TEST("scene cells: roadside props draw their kits and wires on the ground,
     usize kept_out = 0;
     for (const render::Instance& i : c.live()) kept_out += i.moves;
     GIANT_CHECK(kept_out == wire_pieces);
-    GIANT_CHECK(wire_pieces > 0 && wire_pieces < (RoadProps::k_wire_points - 1) * s.wires && !low && !sunk);
+    GIANT_CHECK(wire_pieces > 0 && wire_pieces < s.wires && !low && !sunk);
+    GIANT_CHECK(wire_meshes.count() == 1); // (one mesh for them all)
     // Still: nothing made, nothing built; its cost a compare of the rules.
     const auto t2 = std::chrono::steady_clock::now();
     for (int k = 0; k < 100; ++k) {
@@ -240,7 +243,7 @@ GIANT_TEST("scene cells: roadside props draw their kits and wires on the ground,
     const auto wires_by = [&](double x) {
         usize n = 0;
         for (const render::Instance& i : c.live()) {
-            n += i.scale.y == RoadProps::k_wire_width && std::abs(i.position.x - x) < 200.0;
+            n += is_wire(i) && std::abs(i.position.x - x) < 200.0;
         }
         return n;
     };

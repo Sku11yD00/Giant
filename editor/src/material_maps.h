@@ -514,7 +514,11 @@ inline ai::Json eye_schema() {
                                        "lid_from). Default 0.3.")},
               {"lid_angle", number(-180, 180, "Which way the upper lid lies in the uvs: degrees from +v "
                                               "toward +u. Default 0 (imports work it out from the "
-                                              "mesh).")}}},
+                                              "mesh).")},
+              {"tear_line", number(0, 1, "How high tears stand along the lower lid: a thin wet line "
+                                         "that catches the light where skin meets the eye there "
+                                         "(opposite lid_angle). Default 0: none.")},
+              {"tear_width", number(0.002, 0.1, "How wide the tear line is, in uv. Default 0.02.")}}},
             {"description",
              "An eye (characters): a mesh with uvs whose iris is centred at uv (0.5, 0.5). The iris and "
              "pupil show through a clear, wet cornea and shift under it as the eye turns; base_color is "
@@ -563,6 +567,8 @@ inline void apply_eye(const ai::Json& json, std::optional<world::EyeLook>& eye) 
     e.lid_from = json.value("lid_from", e.lid_from);
     e.lid_to = json.value("lid_to", e.lid_to);
     e.lid_angle = json.value("lid_angle", e.lid_angle);
+    e.tear_line = json.value("tear_line", e.tear_line);
+    e.tear_width = json.value("tear_width", e.tear_width);
     // (Each reach's start never past its end, which scene files refuse.)
     e.shade_from = std::min(e.shade_from, e.shade_to);
     e.lid_from = std::min(e.lid_from, e.lid_to);
@@ -595,7 +601,9 @@ inline ai::Json eye_json(const world::EyeLook& e) {
                   {"lid_color", ai::Json::array({e.lid_color.x, e.lid_color.y, e.lid_color.z})},
                   {"lid_from", e.lid_from},
                   {"lid_to", e.lid_to},
-                  {"lid_angle", e.lid_angle}};
+                  {"lid_angle", e.lid_angle},
+                  {"tear_line", e.tear_line},
+                  {"tear_width", e.tear_width}};
     if (e.painted) j["painted"] = true;
     return j;
 }
@@ -675,6 +683,10 @@ inline ai::Json hair_cards_schema() {
                                         "tip_color. Default 1.")},
               {"root_color", color("The roots' colour, linear RGB.")},
               {"tip_color", color("The tips' colour, linear RGB.")},
+              {"painted", number(0, 1, "How far the colours painted on the mesh's vertices (black whole, white "
+                                       "none) take the hair to painted_color: Character Creator darkens hair "
+                                       "at the scalp by it. Only a mesh with bones keeps them. Default 0.")},
+              {"painted_color", color("The colour they take it to, linear RGB. Default black.")},
               {"dyes", {{"type", "array"},
                         {"maxItems", 2},
                         {"items", dye},
@@ -729,6 +741,8 @@ inline std::string apply_hair_cards(const ai::Json& json, std::optional<world::H
     const auto vec3 = [](const ai::Json& c) { return Vec3{c[0].get<float>(), c[1].get<float>(), c[2].get<float>()}; };
     if (const auto c = json.find("root_color"); c != json.end()) h.root_color = vec3(*c);
     if (const auto c = json.find("tip_color"); c != json.end()) h.tip_color = vec3(*c);
+    h.painted = json.value("painted", h.painted);
+    if (const auto c = json.find("painted_color"); c != json.end()) h.painted_color = vec3(*c);
     if (const auto dyes = json.find("dyes"); dyes != json.end()) {
         for (usize i = 0; i < 2; ++i) {
             world::HairDye dye;
@@ -777,6 +791,8 @@ inline ai::Json hair_cards_json(const world::HairCardLook& h) {
     if (h.root_tip != d.root_tip) j["root_tip"] = h.root_tip;
     if (h.root_color != d.root_color) j["root_color"] = vec3(h.root_color);
     if (h.tip_color != d.tip_color) j["tip_color"] = vec3(h.tip_color);
+    if (h.painted != d.painted) j["painted"] = h.painted;
+    if (h.painted_color != d.painted_color) j["painted_color"] = vec3(h.painted_color);
     if (h.dyes[0] != d.dyes[0] || h.dyes[1] != d.dyes[1]) {
         ai::Json dyes = ai::Json::array();
         for (const world::HairDye& dye : h.dyes) {

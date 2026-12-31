@@ -170,7 +170,9 @@ float4 clip_at(Frame f, float3 world) {
 // (k_laid_most, common.slang: of the way to the eye a laid instance's depth is brought.)
 float4 clip_position(Frame f, Drawn d, Swayer w, uint local_vertex) {
     const float3 p = world_at(d.inst, cluster_position(read_buffer(f.pool), d.base, d.cluster, local_vertex));
-    const float3 swayed = p + wind_offset(f, w, p);
+    // (A shadow's pages are not drawn again for a wire's swing: its shadow lies where it hangs still.)
+    const bool still = w.hangs && f.grow.z <= 0.0; // (0: a shadow's frame)
+    const float3 swayed = still ? p : p + wind_offset(f, w, p);
     const float4 clip = clip_at(f, swayed);
     const float3 out_by = grown(d.inst, cluster_grow(read_buffer(f.pool), d.base, d.cluster, local_vertex),
                                 grow_by(f, depth_ahead(f, swayed)));

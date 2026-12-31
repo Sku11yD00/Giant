@@ -101,10 +101,6 @@ std::vector<RoadPropPlace> road_prop_places(std::span<const RecipePathSample> li
                                             const RoadPropSpan& span = {});
 // The wires between them.
 std::vector<RoadPropWire> road_prop_wires(std::span<const RoadPropPlace> places, std::span<const RoadPropRule> rules);
-// A wire's line from `a` to `b` (its ends, where it hangs from): `points` of them (at least 2),
-// sagging `sag` of the span in the middle (a parabola, as a taut wire's hang is to the eye).
-std::vector<DVec3> road_prop_wire_line(const DVec3& a, const DVec3& b, float sag, u32 points);
-
 // The radius (metres) under which a bend is guarded at `speed` km/h.
 constexpr float road_bend_radius(float speed) { return speed * speed / 25.4f; }
 // The radius the line bends at around metre `along` (smoothed over 10 m either side; a huge
