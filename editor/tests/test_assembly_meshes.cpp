@@ -604,6 +604,24 @@ GIANT_TEST("assembly meshes: a file placed in the world is read behind the edito
     GIANT_CHECK(r.ok && r.value["kit"] == "maple 2" && state.scene.kits.size() == 3);
     r = run("place_asset", {{"path", (dir / "quad.glb").string()}, {"stand", true}, {"wait", true}});
     GIANT_CHECK(r.ok && r.value["shape"] == "mesh" && state.scene.kits.size() == 3);
+    GIANT_CHECK(r.value["sway"] == 0.0 && r.value["flutter"] == 0.0); // (not a plant: still)
+    // A plant placed by itself moves in the wind as one strewn does, and can be stilled again. A grate, cut out as
+    // leaves are but of metal, stands still.
+    for (const char* file : {"herb.glb", "grate.glb"}) {
+        const std::string metal = std::string(file) == "herb.glb" ? R"("metallicFactor":0,)" : "";
+        const std::vector<u8> cut = geometry::testing::two_material_quad(
+            "normal.png", "PNGDATA1", R"({"name":"blade","alphaMode":"MASK","pbrMetallicRoughness":{)" + metal + R"("baseColorTexture":{"index":0}}})",
+            R"({"name":"flower","alphaMode":"MASK","alphaCutoff":0.4,"pbrMetallicRoughness":{)" + metal + R"("baseColorTexture":{"index":0}}})");
+        std::ofstream(dir / file, std::ios::binary).write(reinterpret_cast<const char*>(cut.data()), static_cast<std::streamsize>(cut.size()));
+    }
+    r = run("place_asset", {{"path", (dir / "grate.glb").string()}, {"wait", true}});
+    GIANT_CHECK(r.ok && r.value["sway"] == 0.0 && r.value["flutter"] == 0.0);
+    r = run("place_asset", {{"path", (dir / "herb.glb").string()}, {"wait", true}});
+    GIANT_CHECK(r.ok && r.value["shape"] == "mesh" && r.value["sway"] == 1.0 && std::abs(r.value["flutter"].get<double>() - 0.3) < 1e-6);
+    GIANT_CHECK(run("set_entity", {{"id", r.value["id"]}, {"sway", 0.0}, {"flutter", 0.0}}).ok);
+    GIANT_CHECK(state.scene.find(r.value["id"].get<world::EntityId>())->material.sway == 0.0f);
+    GIANT_CHECK(run("undo", ai::Json::object()).ok && run("undo", ai::Json::object()).ok && run("redo", ai::Json::object()).ok);
+    GIANT_CHECK(state.scene.entities().back().material.sway == 1.0f);
 
     // Its file renamed: its pieces follow, materials and all.
     GIANT_CHECK(rename_asset_paths(state.scene, MeshLibrary::normalize(maple), "trees/oak.assembly") == 2);

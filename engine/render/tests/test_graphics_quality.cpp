@@ -217,7 +217,7 @@ std::vector<double> costs(const RenderSettings& s) {
             s.multisampling_surfaces, s.wind_distance,       s.planar_reflection_scale, s.planar_reflection_far,
             s.planar_reflection_distance, s.planar_water_distance, s.planar_water_foliage,
             s.far_field_distance,     s.wind_shadow_pages_per_frame, s.planar_water, s.skin_relief,
-            s.multisampling, s.glossy_reflections, s.screen_space_reflections, s.smooth_reflections, s.gi_smooth_cones,
+            s.multisampling, s.glossy_reflections, s.glass_reflections, s.glass_back_walls, s.screen_space_reflections, s.smooth_reflections, s.gi_smooth_cones,
             s.contact_shadows, s.shadow_softness);
 }
 // Where more is cheaper (bigger error allowed, smaller shadow tiles sooner).
@@ -226,7 +226,7 @@ std::vector<double> cheaper_when_more(const RenderSettings& s) { return numbers(
 // What sets the look, never touched.
 std::vector<double> look(const RenderSettings& s) {
     return numbers(s.exposure_compensation, s.exposure_max, s.bloom_strength, s.tone_white, s.tone_contrast,
-            s.tone_saturation, s.grade_temperature, s.vignette, s.film_grain, s.night_vision, s.supersampling,
+            s.tone_saturation, s.tone_toe, s.grade_temperature, s.vignette, s.film_grain, s.night_vision, s.supersampling,
             static_cast<u32>(s.tone_mapper), s.multisampling_samples, s.shadows, s.gi, s.clouds, s.antialiasing,
             s.air_dust, s.aerial_distance, s.grow_pixels, s.air_light_distance, s.ambient_occlusion_radius, s.reflections,
             s.planar_reflections, s.half_size_bounce, s.air_light, s.bloom, s.local_shadows, s.foliage, s.contact_shadow_length, s.ambient_occlusion, s.subsurface_scattering);
@@ -261,6 +261,8 @@ GIANT_TEST("graphics: High is the world as authored; Medium and Low only lower c
     // Edges are still smoothed, and still nothing drawn smaller than the screen.
     GIANT_CHECK(medium.antialiasing && low.antialiasing && low.supersampling == world.supersampling);
     GIANT_CHECK(!medium.glossy_reflections && medium.smooth_reflections && medium.contact_shadows);
+    GIANT_CHECK(!medium.glass_reflections && !low.glass_reflections);
+    GIANT_CHECK(!medium.glass_back_walls && !low.glass_back_walls);
     GIANT_CHECK(!low.glossy_reflections && !low.contact_shadows && std::abs(low.foliage_distance - 0.4f) < 1e-5f);
     const std::vector<double> lm = cheaper_when_more(low), mm = cheaper_when_more(medium);
     for (usize i = 0; i < lm.size(); ++i) GIANT_CHECK(lm[i] >= mm[i]);

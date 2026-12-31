@@ -244,6 +244,10 @@ struct Mirror {
     float width = 1.0f;  // 0.01 to 1000, before the entity's scale
     float height = 1.0f; // 0.01 to 1000
     Vec3 offset{};       // -100 to 100 each
+    // A large flat pane of glass (a cube with a glass material, thin one way) mirrors by itself, with
+    // no mirror on: a window shows the street's image (the renderer's glass_reflections). Off: this
+    // one does not (its soft reflections stay).
+    bool glass = true;
     bool operator==(const Mirror&) const = default;
 };
 

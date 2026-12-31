@@ -22,6 +22,7 @@ import struct
 import sys
 import tempfile
 import time
+import zlib
 
 from gate_common import Editor, describe, frame_stats
 from n2_gate import ALL_ON, set_resolution, settle
@@ -53,6 +54,101 @@ def boxes_glb(boxes, name, material):
     total = 12 + 8 + len(text) + 8 + len(body)
     return (struct.pack("<3I", 0x46546C67, 2, total) + struct.pack("<2I", len(text), 0x4E4F534A) + text
             + struct.pack("<2I", len(body), 0x004E4942) + body)
+
+
+def png(width, height, pixel):
+    """A PNG of `pixel(x, y)` -> (r, g, b), 8 bits each."""
+    rows = b"".join(b"\0" + bytes(c for x in range(width) for c in pixel(x, y)) for y in range(height))
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">2I5B", width, height, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(rows, 9)) + chunk(b"IEND", b""))
+
+
+def brick_pixel(x, y):
+    """Six bricks across and eight courses, each other course half a brick along; a pale mortar line round each."""
+    course = y // 16
+    along = (x + (32 if course % 2 else 0)) % 64
+    if y % 16 < 2 or along < 2:
+        return (196, 190, 178)
+    shade = 12 * ((x + (32 if course % 2 else 0)) // 64 * 7 + course * 3) % 5
+    return (150 + shade, 62 + shade // 2, 48)
+
+
+def tile_pixel(x, y):
+    """Four courses of roof tiles, each darkening towards its lower edge (so which way up it lies shows), a dark
+    gap between tiles, each other course half a tile along."""
+    course = y // 32
+    along = (x + (16 if course % 2 else 0)) % 32
+    if along < 2:
+        return (40, 22, 18)
+    down = (y % 32) / 32.0
+    return (int(176 - 90 * down), int(84 - 40 * down), int(58 - 26 * down))
+
+
+def pictured_glb(lo, hi, name, material, picture, repeat_u, repeat_v):
+    """A GLB of one box from `lo` to `hi` with `picture` (a PNG) laid on it by the metre: one picture every
+    `repeat_u` m along x and `repeat_v` m down the wall (a slab, wider than it is high: along x and z)."""
+    (x0, y0, z0), (x1, y1, z1) = lo, hi
+    flat = (y1 - y0) < (z1 - z0)
+    faces = [((0, 0, 1), [(x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1)]),
+             ((0, 0, -1), [(x1, y0, z0), (x0, y0, z0), (x0, y1, z0), (x1, y1, z0)]),
+             ((1, 0, 0), [(x1, y0, z1), (x1, y0, z0), (x1, y1, z0), (x1, y1, z1)]),
+             ((-1, 0, 0), [(x0, y0, z0), (x0, y0, z1), (x0, y1, z1), (x0, y1, z0)]),
+             ((0, 1, 0), [(x0, y1, z1), (x1, y1, z1), (x1, y1, z0), (x0, y1, z0)]),
+             ((0, -1, 0), [(x0, y0, z0), (x1, y0, z0), (x1, y0, z1), (x0, y0, z1)])]
+    pos, nor, uvs, tris = [], [], [], []
+    for normal, corners in faces:
+        n = len(pos)
+        for (x, y, z) in corners:
+            pos.append((x, y, z))
+            nor.append(normal)
+            if flat:
+                uvs.append((x / repeat_u, (z if normal[1] else y) / repeat_v))
+            else:
+                uvs.append(((x if not normal[0] else z) / repeat_u, (y1 - (y if not normal[1] else z)) / repeat_v))
+        tris += [(n, n + 1, n + 2), (n, n + 2, n + 3)]
+    parts = [b"".join(struct.pack("<3f", *q) for q in pos), b"".join(struct.pack("<3f", *q) for q in nor),
+             b"".join(struct.pack("<2f", *q) for q in uvs), b"".join(struct.pack("<3I", *q) for q in tris),
+             picture + b"\0" * (-len(picture) % 4)]
+    views, at = [], 0
+    for part in parts:
+        views.append({"buffer": 0, "byteOffset": at, "byteLength": len(part)})
+        at += len(part)
+    views[4]["byteLength"] = len(picture)
+    gltf = {"asset": {"version": "2.0"}, "buffers": [{"byteLength": at}], "bufferViews": views,
+            "accessors": [{"bufferView": 0, "componentType": 5126, "count": len(pos), "type": "VEC3",
+                           "min": [min(q[k] for q in pos) for k in range(3)], "max": [max(q[k] for q in pos) for k in range(3)]},
+                          {"bufferView": 1, "componentType": 5126, "count": len(pos), "type": "VEC3"},
+                          {"bufferView": 2, "componentType": 5126, "count": len(pos), "type": "VEC2"},
+                          {"bufferView": 3, "componentType": 5125, "count": len(tris) * 3, "type": "SCALAR"}],
+            "images": [{"bufferView": 4, "mimeType": "image/png"}], "samplers": [{"wrapS": 10497, "wrapT": 10497}],
+            "textures": [{"source": 0, "sampler": 0}],
+            "materials": [{"name": material, "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}, "metallicFactor": 0.0, "roughnessFactor": 0.85}}],
+            "meshes": [{"name": name, "primitives": [{"attributes": {"POSITION": 0, "NORMAL": 1, "TEXCOORD_0": 2}, "indices": 3, "material": 0}]}],
+            "nodes": [{"name": name, "mesh": 0}], "scenes": [{"nodes": [0]}], "scene": 0}
+    text = json.dumps(gltf, separators=(",", ":")).encode()
+    text += b" " * (-len(text) % 4)
+    body = b"".join(parts)
+    total = 12 + 8 + len(text) + 8 + len(body)
+    return (struct.pack("<3I", 0x46546C67, 2, total) + struct.pack("<2I", len(text), 0x4E4F534A) + text
+            + struct.pack("<2I", len(body), 0x004E4942) + body)
+
+
+def write_pictured_folder(folder):
+    """A folder of a 3 x 3 m module whose wall and roof carry a picture: brick walls (a picture 1.5 m wide and
+    1 m high) and tiled roof slabs (1.5 m each way), and a plain floor. No gable and no hip piece: those are made."""
+    files = {
+        "SM_Wall_Brick.glb": pictured_glb((0, 0, -0.1), (3.0, 3.0, 0.1), "SM_Wall_Brick", "brick", png(192, 128, brick_pixel), 1.5, 1.0),
+        "SM_Roof_Tile.glb": pictured_glb((0, -0.15, 0), (3.0, 0, 3.0), "SM_Roof_Tile", "roof tiles", png(128, 128, tile_pixel), 1.5, 1.5),
+        "SM_Floor_Wood.glb": boxes_glb([((0, -0.2, 0), (3.0, 0, 3.0))], "SM_Floor_Wood", "wood"),
+    }
+    for name, data in files.items():
+        with open(os.path.join(folder, name), "wb") as f:
+            f.write(data)
+    return len(files)
 
 
 def write_kit_folder(folder):
@@ -174,6 +270,15 @@ def main() -> int:
         probe.look("house_inside_back", [5.0, 1.7, -18.5], [-5.0, 1.5, -13.0])
         probe.look("house_upstairs", [-5.0, 4.7, -13.5], [5.0, 4.5, -19.0])
         probe.look("house_under_roof", [0.0, 4.2, -16.0], [-6.0, 7.0, -16.0])
+        # (What a fault along the gable's roof line is made by: the same view with the light's parts off, then
+        # with culling off, then with no antialiasing. Where it goes, that part makes it.)
+        for name, off in (("no_light", {"gi": False, "reflections": False, "screen_space_reflections": False,
+                                        "ambient_occlusion": False, "contact_shadows": False}),
+                          ("no_culling", {"gpu_culling": False, "occlusion_culling": False}),
+                          ("no_antialiasing", {"antialiasing": False, "specular_antialiasing": False})):
+            tool("set_render_settings", off)
+            probe.look("house_upstairs_" + name, [-5.0, 4.7, -13.5], [5.0, 4.5, -19.0], frames=300)
+            tool("set_render_settings", ALL_ON)
 
         # (Its stairs in daylight: the same house of two storeys with no roof, looked into from above.)
         open_pts = [[100, 0, 40], [112, 0, 40], [112, 0, 48], [100, 0, 48]]
@@ -246,6 +351,26 @@ def main() -> int:
                 probe.look("kit_house_variants", [-75.0, 9.0, -18.0], [-54.0, 4.0, -36.0], frames=600)
                 if kit_house.get("no_stairs"):
                     say(f"(its stairs were left out: {kit_house['no_stairs']})")
+
+        # 4b. A set whose wall and roof files carry a picture: its made gable shows the wall's bricks at their
+        # size, on up from the wall; a hip roof's made triangles show the tiles lying as the slabs beside them.
+        pictured = tempfile.mkdtemp(prefix="giant_building_probe_pictured_")
+        write_pictured_folder(pictured)
+        made = run("make_building_set", {"name": "pictured kit", "folder": pictured.replace("\\", "/")})
+        if made:
+            say(f"the pictured kit: made {made.get('made')}, misfits {made.get('misfits')}")
+            for role in ("gable", "roof_hip"):
+                kit = tool("get_kit", {"name": f"pictured kit: {role}"}) or {}
+                wedges = [p.get("mesh", "") for p in kit.get("pieces", []) if p.get("mesh", "").startswith("@wedge/")]
+                say(f"  its {role}: {len(wedges)} wedges, {sum('~' in w for w in wedges)} carrying the picture")
+                if not wedges or not all("~" in w for w in wedges):
+                    probe.bad(f"the pictured kit's made {role} does not carry its file's picture")
+            run("build_building", {"set": "pictured kit", "points": [[-60, 0, 60], [-48, 0, 60], [-48, 0, 66], [-60, 0, 66]], "roof": "gable"})
+            probe.look("pictured_gable", [-70.0, 3.5, 63.0], [-60.0, 3.5, 63.0])
+            probe.look("pictured_gable_corner", [-68.0, 6.0, 54.0], [-58.0, 3.5, 62.0])
+            run("build_building", {"set": "pictured kit", "points": [[-30, 0, 60], [-18, 0, 60], [-18, 0, 66], [-30, 0, 66]], "roof": "hip"})
+            probe.look("pictured_hip", [-39.0, 8.0, 54.0], [-27.0, 4.0, 62.0])
+            probe.look("pictured_hip_above", [-28.0, 16.0, 62.9], [-28.0, 3.0, 63.0])
 
         # 5. A blast in the block's ground storey.
         if block:
