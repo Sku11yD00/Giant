@@ -23,7 +23,7 @@ RoadImageLook road_image_look(const world::RecipeStep& step);
 // (linear; of all of the road in it where none of it is bare), what is broken off it or laid on it
 // matches. A tile: `fit.strip` false, and the whole image's average.
 struct RoadPicture {
-    world::RoadImageFit fit;
+    world::RoadImageFit fit{};
     Vec3 color{1.0f, 1.0f, 1.0f};
 };
 RoadPicture road_picture(const texture::ColorSummary& color, const RoadImageLook& look);

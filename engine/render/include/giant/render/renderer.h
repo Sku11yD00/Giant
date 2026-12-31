@@ -480,7 +480,7 @@ struct Material {
         float plain_from = 0.0f, plain_to = 0.0f; // its bare surface, all that is drawn where it lies on
                                                   // another road (none: from and to the same)
         bool operator==(const RoadImage&) const = default;
-    } road_image;
+    } road_image{};
     // Skin: an index into FrameInput::skin_looks (k_no_skin_look, or past
     // them: not skin). Light under skin spreads out before it leaves
     // (subsurface scattering) and its highlight has two lobes.
