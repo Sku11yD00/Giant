@@ -207,6 +207,8 @@ static const float k_froth_lace = 0.48;       // the lace's mean, near
 static const float k_froth_far = 0.83;        // times its share to the 1.5: a river's mean white, far off
 static const float k_froth_milk = 0.3;        // the white of the water between the strands of foam
 static const float k_foam_bank_depth = 0.45;  // k_foam_still_depth beside a river that runs k_foam_bank_run faster than 1 m/s
+static const float k_foam_bank_slope = 0.4;   // metres a metre: on a gentler bed the shore's foam ends in shallower water
+static const float k_foam_bank_least = 0.3;   // of its depth, on a level bed
 static const float k_foam_bank_run = 3.0;
 static const float k_froth_full = 6.0;       // m/s (from 2)
 static const float2 k_stand_patch = float2(8.0, 3.0); // metres: the trains of standing waves, long and wide
@@ -2411,7 +2413,11 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     const float bed_depth = straight_full * max(dot(-v, normalize(float3(-lie.x, 1.0, -lie.y))), 0.0);
     // (Wider beside a river the faster it runs: its banks hold the water back and churn it.)
     const float bank_depth = coursed ? lerp(k_foam_still_depth, k_foam_bank_depth, saturate((speed - 1.0) / k_foam_bank_run)) : k_foam_still_depth;
-    const float shore = saturate(1.0 - bed_depth / (push.sea_on != 0u ? k_foam_depth : bank_depth));
+    // (As wide on a gentle shore as on a steep one: by depth alone it was a white band a metre wide where the ground
+    // slopes gently into the water.)
+    const float bed_slope = bed_change / max(footprint, 1e-6);
+    const float shore_depth = bank_depth * clamp(bed_slope / k_foam_bank_slope, k_foam_bank_least, 1.0);
+    const float shore = saturate(1.0 - bed_depth / (push.sea_on != 0u ? k_foam_depth : shore_depth));
     // The edge, lapping (with waves only; in and out at a place's own phase along the shore).
     // (k_lap_period is surf_clock's wrap: the lap runs on smoothly over it.)
     // (Its phase only where the water is shallow enough for the edge to reach.)
@@ -2559,7 +2565,6 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     // (Far steeper is an edge: a body's side, a rock's, not a beach.)
     // (Not on running water: a river carries its waves down it, none run in to its banks; the
     // bands lit every break in its bed, the foot of each bank and a crater's sides, every wave.)
-    const float bed_slope = bed_change / max(footprint, 1e-6);
     const float shelving = saturate(bed_slope / k_surf_shelving) * saturate(2.0 - bed_slope / k_surf_edge) *
                            saturate(1.0 - speed / k_surf_still);
     // (Only where the wind has room to raise waves that break: a narrow lake,

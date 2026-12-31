@@ -59,11 +59,12 @@ double bank_most(const WaterBed& bed, double reach, double x, double z, double o
 // comes out as the line it is. A river a few samples wide has no room for that and keeps the step (`even`: 0); so does ground that lay under the
 // water already and is dammed: what is deeper stays.
 struct Shore {
-    double wide = 0.0, slope = 0.0, even = 0.0, rim = 0.0, depth = 0.0;
+    double wide = 0.0, slope = 0.0, bed_slope = 0.0, even = 0.0, rim = 0.0, depth = 0.0;
 
     Shore(const WaterBed& bed, double spacing, double half_width) {
         wide = 1.5 * spacing;
         slope = std::max(static_cast<double>(bed.rim) / wide, std::min(k_shore_slope, static_cast<double>(bed.side)));
+        bed_slope = std::min(slope, static_cast<double>(bed.side)); // (the bed's own never steeper than `side`)
         even = smooth01((half_width / wide - 1.5) / 1.5);
         rim = static_cast<double>(bed.rim);
         depth = static_cast<double>(k_shore_depth);
@@ -72,7 +73,7 @@ struct Shore {
     double over(double out) const { return rim + (slope * std::min(out, wide) - rim) * even; }
     double under(double in, double side) const {
         const double step = depth + side * in;
-        return step + (slope * std::min(in, wide) + side * std::max(0.0, in - wide) - step) * even;
+        return step + (bed_slope * std::min(in, wide) + side * std::max(0.0, in - wide) - step) * even;
     }
 };
 
@@ -118,7 +119,7 @@ std::vector<Box> boxes_of(const Terrain& terrain, const Water& water, const Wate
 struct Near {
     float inside = -std::numeric_limits<float>::infinity();
     float level = 0.0f;
-    float half = std::numeric_limits<float>::infinity(); // half the river's width there (a lake: as wide as can be)
+    float half = 0.0f; // half the water's width there
     // The lowest the ground may stand here to hold the water of every stretch near it (over a bend's inner side two
     // stretches meet at two heights, and the bank is the higher one's).
     float lowest = -std::numeric_limits<float>::infinity();
@@ -284,7 +285,11 @@ void dig_water_bed(Terrain& terrain, const Water& water, const WaterBed& given, 
     const std::vector<Box> boxes = boxes_of(terrain, water, bed);
     const double flat = 1.5 * s; // (the ground is drawn between its samples: a bank one wide would dip to the water)
     const auto bank_least = [&](double level, double inside, double half) {
-        return static_cast<float>(level + Shore(bed, s, half).over(std::max(0.0, -inside)) - k_raised_side * std::max(0.0, -inside - flat));
+        const Shore shore(bed, s, half);
+        // (No higher than `rim`: a wide shelf is for ground that is cut, level ground by the water stays as it is.
+        // A dam's crest is as much broader as it takes to rise to it.)
+        const double crest = flat + 0.25 * s * shore.even;
+        return static_cast<float>(level + std::min(static_cast<double>(bed.rim), shore.over(std::max(0.0, -inside))) - k_raised_side * std::max(0.0, -inside - crest));
     };
     // The other water near it, so a place far from any is not asked about each.
     std::vector<Water> beside;
@@ -362,7 +367,7 @@ void dig_water_bed(Terrain& terrain, const Water& water, const WaterBed& given, 
                     inside = std::min(inside, (1.0 - std::hypot(aside / half, 1.0 - along * length / round)) * round);
                 }
                 const double level = static_cast<double>(a.level) + (static_cast<double>(b.level) - static_cast<double>(a.level)) * t;
-                if (!mouth) near.lowest = std::max(near.lowest, bank_least(level, square, half));
+                if (!mouth) near.lowest = std::max(near.lowest, bank_least(level, square >= 0.0 ? std::min(square, inside) : square, half));
                 if (static_cast<float>(inside) > near.inside) {
                     near.inside = static_cast<float>(inside);
                     near.level = static_cast<float>(level);
@@ -373,8 +378,17 @@ void dig_water_bed(Terrain& terrain, const Water& water, const WaterBed& given, 
         }
     } else {
         // How far each place is from the shore, an edge at a time; then which side of it, a row at a time.
+        // (Half its width: a round lake's radius, half a long one's breadth.)
+        double area = 0.0, round_it = 0.0;
+        for (usize k = 0; k < water.outline.size(); ++k) {
+            const WaterPoint& p = water.outline[k];
+            const WaterPoint& q = water.outline[(k + 1) % water.outline.size()];
+            area += (p.x - water.outline[0].x) * (q.z - water.outline[0].z) - (q.x - water.outline[0].x) * (p.z - water.outline[0].z);
+            round_it += std::hypot(q.x - p.x, q.z - p.z);
+        }
+        const auto half = static_cast<float>(round_it > 0.0 ? std::abs(area) / round_it : 0.0);
         for (const CellCoord c : *cells) {
-            for (Near& near : tiles.at(c)) near.inside = static_cast<float>(-reach), near.level = water.level;
+            for (Near& near : tiles.at(c)) near.inside = static_cast<float>(-reach), near.level = water.level, near.half = half;
         }
         for (usize k = 0; k < water.outline.size(); ++k) {
             const WaterPoint& a = water.outline[k];

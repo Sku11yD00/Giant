@@ -405,3 +405,50 @@ GIANT_TEST("water bed: the shore of a wide river lying aslant is a line, not the
         }
     }
 }
+
+GIANT_TEST("water bed: a pond is as deep as asked, meadows stay as they are, and a dam's crest stands over the water") {
+    const auto lake = [](double radius, float level) {
+        Water w;
+        w.name = "lake";
+        w.kind = WaterKind::lake;
+        w.level = level;
+        for (int k = 0; k < 16; ++k) w.outline.push_back({radius * std::cos(k * 0.3927), radius * std::sin(k * 0.3927)});
+        return w;
+    };
+    std::vector<CellCoord> changed;
+    WaterBed bed;
+    bed.depth = 0.6f;
+    for (const double radius : {2.0, 3.0, 4.0, 9.0, 40.0}) {
+        // Dug into a meadow: as deep in the middle as before there was a gentle shore, no ground raised round it.
+        Terrain t = ground(2, [](double, double) { return 10.0; });
+        dig_water_bed(t, lake(radius, 9.7f), bed, {}, changed);
+        GIANT_CHECK(height(t, 0, 0) < 9.7 - 0.55);
+        for (double x = -60; x <= 60; x += 2.0) {
+            for (double z = -60; z <= 60; z += 2.0) GIANT_CHECK(height(t, x, z) <= 10.0 + 1e-6);
+        }
+    }
+    // Held up 3 m over the ground: all round it, the highest ground on the way out is over the water by most of the rim.
+    for (const double radius : {9.0, 40.0}) {
+        Terrain t = ground(2, [](double, double) { return 10.0; });
+        dig_water_bed(t, lake(radius, 13.0f), {}, {}, changed);
+        double lowest = 1e9;
+        for (double a = 0.0; a < 6.28; a += 0.01) {
+            double crest = -1e9;
+            for (double r = radius * 0.95; r < radius + 12.0; r += 0.1) crest = std::max(crest, height(t, r * std::cos(a), r * std::sin(a)));
+            lowest = std::min(lowest, crest);
+        }
+        std::printf("    a dam round a lake of %.0f m: %.2f m over the water at its lowest\n", radius, lowest - 13.0);
+        GIANT_CHECK(lowest > 13.12);
+    }
+    // The corners of a dammed river's source: over its water, not level with it.
+    {
+        Terrain t = ground(2, [](double, double) { return 8.0; });
+        dig_water_bed(t, river({{-60, 0, 24, 10}, {60, 0, 24, 10}}), {}, {}, changed);
+        int level = 0;
+        for (double x = -59; x < -48; x += 0.25) {
+            for (double z = -11; z <= 11; z += 0.25) level += std::abs(height(t, x, z) - 10.0) < 0.01 ? 1 : 0;
+        }
+        std::printf("    a dammed source: %d places level with the water\n", level);
+        GIANT_CHECK(level < 60);
+    }
+}
