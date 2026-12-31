@@ -243,6 +243,13 @@ bool near_plane_under(const Quat& orientation, float tan_y, float aspect, float 
     return lowest < level_relative;
 }
 
+Vec3 still_water_wind(const Vec3& velocity) {
+    constexpr float k_most = 1.5f; // m/s
+    const float speed = std::hypot(velocity.x, velocity.z);
+    if (!(speed > k_most) || !std::isfinite(speed)) return speed <= k_most ? velocity : Vec3{};
+    return {velocity.x * (k_most / speed), 0.0f, velocity.z * (k_most / speed)};
+}
+
 std::array<gpu::WaterWave, k_water_waves> water_waves(const Vec3& velocity, double seconds, const DVec3& camera) {
     // The wind over the water (level); a calm keeps a breath of ripples.
     double wx = std::isfinite(velocity.x) ? velocity.x : 0.0;

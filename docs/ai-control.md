@@ -948,6 +948,8 @@ LOD error in pixels, debug view (`lit`, `clusters`, `lod_levels`, `triangles`, `
 - `water_wakes` (rings round what falls or bobs in the water, wakes behind who wades or swims and
   what floats by, foam behind what is fast; default on; `last_frame.sky.water_wakes` says whether
   any were drawn)
+- `water_shafts`, `water_specks` (under water: how strong the shafts of sunlight are, 0 none, 1 as
+  real (default), to 3; how many specks drift in it, 0 none, 1 by its turbidity (default), to 3)
 - `water_foam_pictures` (foam is drawn through built-in pictures of real foam,
   a sea's lace and a river's white water; default on; off: through a pattern of cells worked out)
 - `water_parts_off` (for measuring what the water's shading costs: the parts of it left out,

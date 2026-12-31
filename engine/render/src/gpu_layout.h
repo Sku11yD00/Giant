@@ -1665,7 +1665,8 @@ struct WaterChop {
     float wake_at_x[2]; // the camera's place in each
     float wake_at_z[2];
     float wake_centre[2]; // the squares' middle, camera-relative (x, z)
-    u32 pad[2];
+    float shafts;         // RenderSettings::water_shafts and water_specks
+    float specks;
 };
 static_assert(sizeof(WaterChop) == 160);
 inline constexpr u32 k_water_chop_bytes = 160;

@@ -9065,7 +9065,9 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
     // What stands in the water: right after the waves (the shader finds it there: no room in the
     // push), a count and a circle round all they reach, then the nearest k_max_water_obstacles,
     // camera-relative.
-    const usize obstacles_at = aligned(waves_at + waves.size() * sizeof(gpu::WaterWave));
+    // (And after them a breath of wind's, whatever blows: the little waves that gather the sun's shafts.)
+    const std::array<gpu::WaterWave, k_water_waves> little_waves = water_waves(still_water_wind(frame.wind.velocity), frame.water_seconds, frame.view.position);
+    const usize obstacles_at = aligned(waves_at + 2 * waves.size() * sizeof(gpu::WaterWave));
     const u32 obstacle_count =
         static_cast<u32>(std::min<usize>(frame.water_obstacles.size(), k_max_water_obstacles));
     // The sea's bed (k_water_bed_bytes, right before the swell: the shader finds it there): where the
@@ -9089,6 +9091,7 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
     if (!batch.indices.empty()) std::memcpy(bytes + indices_at, batch.indices.data(), batch.indices.size() * sizeof(u32));
     std::memcpy(bytes + looks_at, batch.looks.data(), batch.looks.size() * sizeof(gpu::WaterLook));
     std::memcpy(bytes + waves_at, waves.data(), waves.size() * sizeof(gpu::WaterWave));
+    std::memcpy(bytes + waves_at + waves.size() * sizeof(gpu::WaterWave), little_waves.data(), little_waves.size() * sizeof(gpu::WaterWave));
     {
         u32 given = 0;
         gpu::WaterObstacle* const out = reinterpret_cast<gpu::WaterObstacle*>(bytes + obstacles_at + 16);
@@ -9133,8 +9136,11 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
         water_wakes(frame, chop);
         water_foam_pattern(frame, chop);
         water_sea_ice(frame, chop);
+        const auto amount = [](float a) { return std::isfinite(a) ? std::clamp(a, 0.0f, 3.0f) : 0.0f; };
+        chop.shafts = amount(frame.settings.water_shafts);
+        chop.specks = amount(frame.settings.water_specks);
+        std::memcpy(bytes + chop_at, &chop, sizeof chop);
         if (chop.on != 0u) {
-            std::memcpy(bytes + chop_at, &chop, sizeof chop);
             m_stats.water_chop = (chop.on & 1u) != 0u;
             m_stats.water_ripples = (chop.on & 2u) != 0u;
             m_stats.water_wakes = (chop.on & 32u) != 0u;

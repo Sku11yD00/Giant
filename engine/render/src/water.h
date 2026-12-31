@@ -135,6 +135,8 @@ bool near_plane_under(const Quat& orientation, float tan_y, float aspect, float 
 // pattern keeps its millimetres and does not jump as the camera moves.
 // Deep water's waves: a wave k radians a metre long moves at sqrt(g k) / k.
 std::array<gpu::WaterWave, k_water_waves> water_waves(const Vec3& velocity, double seconds, const DVec3& camera);
+// The wind `velocity` cut to a breath of it, which raises waves of 2 m at most (a bad number: a calm).
+Vec3 still_water_wind(const Vec3& velocity);
 
 // The sea's swell (FrameInput::swell) at `seconds` as the GPU takes it,
 // camera-relative to `camera`: each wave's phase there worked out in double,

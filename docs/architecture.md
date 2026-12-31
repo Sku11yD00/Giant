@@ -9325,6 +9325,16 @@ a square each, only while something stirs or waves are left, and is
 copied to the GPU as half floats with its smaller levels. The waves are
 in the water's slope alone (the surface's own height stays), pass
 through banks, and do not rock what floats: known gaps.
+Under water the sun comes down in shafts (`RenderSettings::water_shafts`,
+`sun_shafts` in `water.slang`). The beams all run along the bent sun's
+way, so each is looked up on eight round walls about the line from the
+eye along it, where it is one straight streak: no march, no steps to
+show, no noise. How bright it is comes from how the little waves bend
+where it came through the surface (a breath of wind's waves, whatever
+blows: `still_water_wind`), as the caustics on the bed do, dimmed by the
+water on the way and stopped by what shades it. Specks drift in the
+water (`water_specks`): one to a cell of the world about six shells
+round the eye, drawn by the pixels they cross, with nothing to update.
 The foam the chop lays and the breakers' froth are drawn through one
 pattern, a square of a froth's cells (`renderer.cpp`'s `foam_pattern`:
 the distances to the nearest two of points scattered one to a grid cell,

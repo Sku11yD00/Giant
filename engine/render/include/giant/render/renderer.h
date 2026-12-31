@@ -1774,6 +1774,10 @@ struct RenderSettings {
     // The waves and the foam what moves in the water makes (FrameInput::water_wakes): rings round what falls
     // in or bobs, the V behind what wades, swims or sails, over any water, the sea's too. Off: none drawn.
     bool water_wakes = true;
+    // Under water: how strong the shafts the sun's light comes down in are (0: an even light, 1: as real, to 3),
+    // and how much drifts in the water, specks that catch the light (0: none, 1: as much as its turbidity says, to 3).
+    float water_shafts = 1.0f;
+    float water_specks = 1.0f;
     // The foam drawn through pictures of real foam (a sea's lace, a river's white water: built in,
     // engine/render/data) instead of the pattern worked out from scattered points, whose lace of cells read
     // as a honeycomb where foam lay thin and wide. Off: that pattern. (Both are made at start-up and written

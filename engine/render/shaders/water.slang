@@ -363,6 +363,8 @@ struct WaterChop {
     float2 wake_at_x;
     float2 wake_at_z;
     float2 wake_centre; // the squares' middle, camera-relative
+    float shafts;       // under water: how strong the sun's shafts are, and how many specks drift (RenderSettings)
+    float specks;
 };
 WaterChop load_chop() {
     ByteAddressBuffer b = read_buffer(push.data);
@@ -386,6 +388,8 @@ WaterChop load_chop() {
     c.wake_at_x = asfloat(b.Load2(at + 128u));
     c.wake_at_z = asfloat(b.Load2(at + 136u));
     c.wake_centre = asfloat(b.Load2(at + 144u));
+    c.shafts = asfloat(b.Load(at + 152u));
+    c.specks = asfloat(b.Load(at + 156u));
     return c;
 }
 float2 chop_uv(WaterChop c, uint k, float2 xz) {
@@ -1860,6 +1864,94 @@ float3 lamp_diffuse(Extras e, Frame f, float2 position, float3 p, float view_z, 
     return sum;
 }
 
+// The sun's light under water comes down in shafts: the little waves over it gather it here and thin it there,
+// and each beam runs straight down the bent sun's way. What that adds to (or takes from) the water's even light
+// along a view `length` metres long from `start_depth` under the surface; `source`: the sun's part of it
+// (water_source's). All the beams run toward one point, the sun as it is seen from under water, so they are
+// looked up where they are: on round walls about that line through the eye, one at each of k_shaft_walls metres.
+// A beam's strength is the same all down it, so on a wall it is one straight streak, however far or steep, with
+// no steps along the view to show (sampled at set distances instead, the sheets between them showed as ripples).
+static const uint k_shaft_wall_count = 8u;
+static const float k_shaft_walls[8] = {0.35, 0.6, 1.0, 1.6, 2.5, 3.9, 6.0, 9.0}; // metres from the line
+static const float k_shaft_thick = 0.45;    // of its distance: how much of the view each wall stands for
+static const float k_shaft_fade = 14.0;     // metres down the beams have blurred into each other by
+float3 sun_shafts(Look look, float3 source, float3 sigma, float start_depth, float length, float3 v, float3 l, uint shadows_on, Extras e) {
+    const float3 t = refract(-l, float3(0.0, 1.0, 0.0), 1.0 / 1.33); // the way the light goes
+    const float mu = -dot(v, t);                                      // 1: looking up at the sun
+    const float across = sqrt(max(1.0 - mu * mu, 1e-5));
+    ByteAddressBuffer b = read_buffer(push.data);
+    float3 sum = float3(0.0, 0.0, 0.0);
+    [loop]
+    for (uint i = 0u; i < k_shaft_wall_count; ++i) {
+        const float s = k_shaft_walls[i] / across;
+        const float3 q = v * s;
+        const float depth = start_depth - q.y;
+        // (Coming in over a third of its distance before what is seen there, and at the surface.)
+        float there = saturate((length - s) / (0.35 * s)) * saturate(depth / 0.3);
+        const float3 dimmed = exp(-sigma * (s + max(depth, 0.0)));
+        if (there <= 0.0 || dimmed.y < 0.004) {
+            continue;
+        }
+        if (shadows_on != 0u) {
+            there *= sun_visibility(e.shadows, q, float3(0.0, 1.0, 0.0), l, 0.05 * s);
+            if (there <= 0.0) {
+                continue;
+            }
+        }
+        // Where this beam came through the surface, and how the waves there bend (as `caustic`'s, one way).
+        const float2 at = q.xz + t.xz * (depth / min(t.y, -1e-3));
+        float bend = 0.0;
+        [loop]
+        for (uint k = 0u; k < push.wave_count; ++k) {
+            // (The still water's waves, laid after the wind's: a wind's long ones gather no beams of a size to see.)
+            const uint w_at = push.waves_offset + (push.wave_count + k) * 32u;
+            const float4 w = asfloat(b.Load4(w_at));
+            const float seen = saturate((6.2831853 / w.z) / (0.08 * k_shaft_walls[i]) - 1.0);
+            bend += w.w * w.z * seen * sin(w.z * dot(w.xy, at) + asfloat(b.Load(w_at + 16u)));
+        }
+        const float gathered = min(1.0 / max(abs(1.0 - min(depth, 3.0) * (1.0 - 1.0 / 1.33) * k_caustic_ripples * bend), 0.35), 2.8) - 1.0;
+        sum += dimmed * (gathered * there * exp(-depth / k_shaft_fade) * k_shaft_walls[i] * k_shaft_thick / across);
+    }
+    // Water throws the sun's light on ahead far more than back (Henyey-Greenstein, 0.7).
+    const float ahead = 0.51 / pow(max(1.49 - 1.4 * mu, 1e-3), 1.5) * 0.25;
+    return source * sum * ((0.4 + 3.2 * ahead) * saturate(look.waves));
+}
+
+// What drifts in any water: specks of silt and life, each a point the light catches. They hang in cells of the
+// world about shells round the eye (k_speck_shells), each shell's fading in and out as the eye moves, swaying a
+// hand's breadth with the surf's clock. `light`: what falls on them at the surface. A pixel never shows less
+// than its own width of one, so much fainter.
+static const float k_speck_shells[6] = {0.45, 0.8, 1.4, 2.3, 3.6, 5.5};
+static const float k_speck_cells[6] = {0.125, 0.25, 0.25, 0.5, 0.5, 1.0}; // (powers of two: they go into the place's wrap)
+float3 drifting_specks(float3 place, float3 light, float3 sigma, float start_depth, float length, float3 v, float pixel, float amount) {
+    float3 sum = float3(0.0, 0.0, 0.0);
+    [loop]
+    for (uint i = 0u; i < 6u; ++i) {
+        const float cell = k_speck_cells[i];
+        const float3 id = floor((v * k_speck_shells[i] + place) / cell);
+        const uint3 key = uint3(int3(id)) & (uint(k_weather_wrap / cell) - 1u);
+        const float3 h = float3(weather_unit(uint3(key.xy, key.z * 8u + 1u)), weather_unit(uint3(key.xy, key.z * 8u + 2u)),
+                                weather_unit(uint3(key.xy, key.z * 8u + 3u)));
+        const float2 g = float2(weather_unit(uint3(key.xy, key.z * 8u + 4u)), weather_unit(uint3(key.xy, key.z * 8u + 5u)));
+        if (g.x >= amount) {
+            continue;
+        }
+        const float turn = 6.2831853 * (push.surf_clock / k_surf_period + h.x);
+        const float3 sway = float3(sin(turn), 0.5 * cos(turn + 6.2831853 * h.y), cos(turn)) * (0.06 * cell);
+        const float3 to = (id + 0.2 + 0.6 * h) * cell + sway - place;
+        const float along = dot(to, v);
+        const float off = sqrt(max(dot(to - v * along, to - v * along), 0.0));
+        const float size = 0.0008 + 0.0022 * g.y * g.y * g.y; // metres
+        const float wide = max(size, 0.75 * pixel * along);
+        const float shown = saturate(1.5 - off / wide) * (size / wide) * saturate(2.0 - 2.0 * abs(along - k_speck_shells[i]) / (0.45 * cell)) *
+                            saturate((length - along) * 20.0) * saturate((start_depth - to.y) * 20.0);
+        if (along > 0.0 && shown > 0.0) {
+            sum += exp(-sigma * (along + max(start_depth - to.y, 0.0))) * shown;
+        }
+    }
+    return light * sum;
+}
+
 // The water between the camera and a point `distance` metres out along
 // `v` (from the camera), over `color` there: where this pixel's near plane
 // is under the camera's water (FrameInput::underwater), from the near
@@ -1876,8 +1968,30 @@ float3 under_camera_water(Frame f, float3 color, float3 v, float distance, float
     const float3 sigma = water_extinction(look);
     const float start = f.near_plane * length(ray);
     const float length_through = max(distance - start, 0.0);
-    return color * exp(-sigma * length_through) +
-           water_glow(water_source(f, look, 1.0), sigma, level - v.y * start, length_through, v.y);
+    float3 through = water_glow(water_source(f, look, 1.0), sigma, level - v.y * start, length_through, v.y);
+    const WaterChop c = load_chop();
+    const float3 l = f.sun_direction.xyz;
+    const float start_depth = level; // (over the eye: the near plane is centimetres from it)
+    if (push.extras_on != 0u && (c.shafts > 0.0 || c.specks > 0.0)) {
+        const Extras e = load_extras(push.extras, push.extras_offset);
+        const float3 sun = f.sun_light.rgb * (saturate(l.y) * 0.31830989);
+        float open = l.y > 0.02 ? 1.0 : 0.0;
+        if (open > 0.0 && e.sky_on != 0u) {
+            open = cloud_shadow(load_sky(e.sky_params, e.sky_params_offset), float3(0.0, 0.0, 0.0));
+        }
+        if (c.shafts > 0.0 && open > 0.0) {
+            const float3 shafts = sun_shafts(look, look.color * sun * open, sigma, start_depth, distance, v, l, 1u, e) * c.shafts;
+            through = max(through + shafts, through * 0.4); // (between the beams it is darker, never dark)
+        }
+        if (c.specks > 0.0) {
+            const float pixel = 2.0 / max(f.p11 * f.height, 1e-6);
+            const float mu = dot(v, l);
+            const float3 falls = ambient_light(f, float3(0.0, 1.0, 0.0)) * 0.2 + sun * (open * (0.12 + 0.36 / pow(max(1.36 - 1.2 * mu, 1e-3), 1.5)));
+            // (The murkier the water, the more hangs in it.)
+            through += drifting_specks(e.grime_place, falls, sigma, start_depth, distance, v, pixel, saturate(c.specks * (0.35 + 3.0 * look.turbidity)));
+        }
+    }
+    return color * exp(-sigma * length_through) + through;
 }
 
 // The surface seen from below (`v` heading up, `n` the waves' normal, up).
