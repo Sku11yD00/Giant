@@ -329,6 +329,7 @@ struct MeshEntry {
     float3 box_half;   // x < 0: none (skinned): only the sphere is tested
 };
 static const uint k_mesh_bytes = 80;
+static const uint k_mesh_paint_at = 76; // gpu::MeshEntry::paint
 
 MeshEntry load_mesh(ByteAddressBuffer b, uint at) {
     MeshEntry m;
@@ -545,6 +546,13 @@ float terrain_soil(float both, out float rough) {
 float2 cluster_laid(ByteAddressBuffer pool, uint base, Cluster c, uint local_vertex) {
     const uint u = pool.Load(cluster_vertex_at(base, c, local_vertex) + 28);
     return float2(float((u >> 8) & 0xffffu) * 0.01, float((u >> 3) & 1u));
+}
+// The colour painted on a vertex of a mesh with bones (geometry's pack_paint, in the word others grow by).
+float3 unpack_paint(uint word) {
+    return 1.0 - float3((word >> 3) & 127u, (word >> 10) & 127u, (word >> 17) & 127u) / 127.0;
+}
+float3 cluster_paint(ByteAddressBuffer pool, uint base, Cluster c, uint local_vertex) {
+    return unpack_paint(pool.Load(cluster_vertex_at(base, c, local_vertex) + 28));
 }
 // The way a vertex grows (geometry's pack_grow: two snorm12 octahedral
 // coordinates, the length in 64ths above them), in the mesh's space; zero

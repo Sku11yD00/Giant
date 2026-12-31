@@ -683,6 +683,10 @@ inline ai::Json hair_cards_schema() {
                                         "tip_color. Default 1.")},
               {"root_color", color("The roots' colour, linear RGB.")},
               {"tip_color", color("The tips' colour, linear RGB.")},
+              {"painted", number(0, 1, "How far the colours painted on the mesh's vertices (black whole, white "
+                                       "none) take the hair to painted_color: Character Creator darkens hair "
+                                       "at the scalp by it. Only a mesh with bones keeps them. Default 0.")},
+              {"painted_color", color("The colour they take it to, linear RGB. Default black.")},
               {"dyes", {{"type", "array"},
                         {"maxItems", 2},
                         {"items", dye},
@@ -737,6 +741,8 @@ inline std::string apply_hair_cards(const ai::Json& json, std::optional<world::H
     const auto vec3 = [](const ai::Json& c) { return Vec3{c[0].get<float>(), c[1].get<float>(), c[2].get<float>()}; };
     if (const auto c = json.find("root_color"); c != json.end()) h.root_color = vec3(*c);
     if (const auto c = json.find("tip_color"); c != json.end()) h.tip_color = vec3(*c);
+    h.painted = json.value("painted", h.painted);
+    if (const auto c = json.find("painted_color"); c != json.end()) h.painted_color = vec3(*c);
     if (const auto dyes = json.find("dyes"); dyes != json.end()) {
         for (usize i = 0; i < 2; ++i) {
             world::HairDye dye;
@@ -785,6 +791,8 @@ inline ai::Json hair_cards_json(const world::HairCardLook& h) {
     if (h.root_tip != d.root_tip) j["root_tip"] = h.root_tip;
     if (h.root_color != d.root_color) j["root_color"] = vec3(h.root_color);
     if (h.tip_color != d.tip_color) j["tip_color"] = vec3(h.tip_color);
+    if (h.painted != d.painted) j["painted"] = h.painted;
+    if (h.painted_color != d.painted_color) j["painted_color"] = vec3(h.painted_color);
     if (h.dyes[0] != d.dyes[0] || h.dyes[1] != d.dyes[1]) {
         ai::Json dyes = ai::Json::array();
         for (const world::HairDye& dye : h.dyes) {

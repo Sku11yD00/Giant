@@ -78,6 +78,9 @@ struct ClusterMesh {
     // pose): theirs hold how skin relief may move them (mesh.h's
     // k_relief_vertex and its pins) and the colour painted on it (pack_paint).
     std::vector<u32> grow;
+    // One colour painted over the whole of a mesh without bones (pack_paint; 0: white): a figure baked
+    // in a pose keeps the average of what was painted on its vertices.
+    u32 paint = 0;
     std::vector<u32> indices;     // per cluster, into vertices
     std::vector<Cluster> clusters;
     std::vector<ClusterGroup> groups; // in increasing depth

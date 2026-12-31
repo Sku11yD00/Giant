@@ -681,6 +681,9 @@ GIANT_TEST("character creator: hair takes its own maps and numbers: flow, root a
     GIANT_CHECK(std::abs(h.root_color.x - 0.2f) < 1e-6f && std::abs(h.root_color.y - 0.4f) < 1e-6f &&
                 std::abs(h.root_color.z - 0.8f) < 1e-6f);
     GIANT_CHECK(std::abs(h.tip_color.x - 0.5f) < 1e-6f && h.tip_color.y == 0.0f && h.tip_color.z == 0.0f);
+    // The shade painted on its vertices: how strong, and its colour in bytes.
+    GIANT_CHECK(h.painted == 0.5f && std::abs(h.painted_color.x - 20.0f / 255.0f) < 1e-6f &&
+                std::abs(h.painted_color.y - 10.0f / 255.0f) < 1e-6f && std::abs(h.painted_color.z - 5.0f / 255.0f) < 1e-6f);
     // A dye's range in order, in the ID map's 0 to 1; its strength in range.
     const world::HairDye& first = h.dyes[0];
     GIANT_CHECK((first.color == Vec3{0.0f, 1.0f, 0.0f}) && first.strength == 0.25f && std::abs(first.from - 0.2f) < 1e-6f &&

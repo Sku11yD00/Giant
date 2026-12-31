@@ -7352,7 +7352,11 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         // (A posed skin moves its vertices off the bind box: the sphere only.)
         const bool boxed = m.skin == nullptr && m.box_half.x >= 0.0f;
         set4(e.box_center, m.box_center, 0.0f);
-        set4(e.box_half, boxed ? m.box_half : Vec3{-1.0f, -1.0f, -1.0f}, 0.0f);
+        const Vec3 half = boxed ? m.box_half : Vec3{-1.0f, -1.0f, -1.0f};
+        e.box_half[0] = half.x;
+        e.box_half[1] = half.y;
+        e.box_half[2] = half.z;
+        e.paint = m.skin != nullptr ? 1u : m.data->paint & ~1u;
         if (used[id]) {
             // (No barriers for its buffers: they are only read, and a buffer left in common is
             // promoted to a read state by its first use, for free, decaying when the frame's

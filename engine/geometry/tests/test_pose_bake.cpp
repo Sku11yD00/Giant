@@ -298,3 +298,25 @@ GIANT_TEST("pose bake: loose cards that share no edge still come down to the tar
     GIANT_CHECK(small.mesh.weights.size() == small.mesh.mesh.vertices.size());
     for (const u32 i : small.mesh.mesh.indices) GIANT_CHECK(i < small.mesh.mesh.vertices.size());
 }
+
+GIANT_TEST("pose bake: the colours painted on a mesh become one, by the area they cover; none is white") {
+    // Two triangles, the second three times the first's area: the first black, the second white.
+    std::vector<Vertex> v(6);
+    v[1].position = {1.0f, 0.0f, 0.0f};
+    v[2].position = {0.0f, 1.0f, 0.0f};
+    v[4].position = {3.0f, 0.0f, 0.0f};
+    v[5].position = {0.0f, 1.0f, 0.0f};
+    const std::vector<u32> indices{0, 1, 2, 3, 4, 5};
+    const u32 black = pack_paint(0xFF000000u) | k_relief_vertex | k_relief_flat;
+    const std::vector<u32> words{black, black, black, k_relief_vertex, 0, 0};
+    const u32 word = average_paint(v, indices, words);
+    const u32 rgba = unpack_paint(word);
+    for (u32 k = 0; k < 24; k += 8) GIANT_CHECK(std::abs(static_cast<int>((rgba >> k) & 0xFFu) - 191) <= 2);
+    GIANT_CHECK((word & 7u) == 0 && (word >> 24) == 0); // (the colour alone)
+    // Nothing painted, no words, no area, an index or a place that is not one: white, or left out.
+    GIANT_CHECK(average_paint(v, indices, std::vector<u32>(6, k_relief_vertex)) == 0 && average_paint(v, indices, {}) == 0);
+    GIANT_CHECK(average_paint(v, {}, words) == 0 && average_paint(v, std::vector<u32>{0, 0, 0}, words) == 0);
+    GIANT_CHECK(average_paint(v, std::vector<u32>{0, 1, 99, 3, 4, 5}, words) == 0);
+    v[0].position.x = std::numeric_limits<float>::quiet_NaN();
+    GIANT_CHECK(average_paint(v, indices, words) == 0);
+}

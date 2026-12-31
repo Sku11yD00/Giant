@@ -14519,6 +14519,124 @@ GIANT_TEST("render: d3d12 hair cards: a highlight across the strands and not alo
     device->destroy(target);
 }
 
+GIANT_TEST("render: d3d12 hair cards take the colour painted on their vertices, or on a mesh without bones as one") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) return; // not on Windows
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    constexpr u32 k_w = 64, k_h = 64;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    // A 1 m square facing up on one bone, its -X edge painted black and its +X edge white; and the
+    // same without bones, painted one mid grey.
+    geometry::SkinnedTriangleMesh card;
+    for (u32 i = 0; i < 4; ++i) {
+        geometry::Vertex v;
+        const float x = (i & 1u) != 0 ? 0.5f : -0.5f, z = (i & 2u) != 0 ? 0.5f : -0.5f;
+        v.position = {x, 0.0f, z};
+        v.normal = {0.0f, 1.0f, 0.0f};
+        v.tangent = {1.0f, 0.0f, 0.0f};
+        v.uv[0] = x + 0.5f;
+        v.uv[1] = z + 0.5f;
+        card.mesh.vertices.push_back(v);
+        geometry::SkinWeights w{};
+        w.weights[0] = 255;
+        card.weights.push_back(w);
+        card.colors.push_back(x < 0.0f ? 0xFF000000u : 0xFFFFFFFFu);
+    }
+    card.mesh.indices = {0, 2, 1, 1, 2, 3};
+    const MeshId boned = renderer->add_skinned_mesh(geometry::build_skinned_clusters(card), 1);
+    GIANT_CHECK(boned != k_no_mesh && renderer->set_pose(boned, std::array<Mat4, 1>{}, geometry::Sphere{{}, 1.0f}));
+    geometry::ClusterMesh still = geometry::build_clusters(card.mesh);
+    still.paint = geometry::pack_paint(0xFF808080u);
+    const MeshId plain = renderer->add_mesh(std::move(still));
+    GIANT_CHECK(plain != k_no_mesh);
+    std::vector<Instance> instances(1);
+    instances[0].position = DVec3{300.0, 0.0, 0.0};
+    std::vector<Material> materials(1);
+    materials[0].base_color = {0.5f, 0.5f, 0.0f};
+    materials[0].roughness = 0.6f;
+    materials[0].hair_card_look = 0;
+    materials[0].two_sided = true;
+    std::vector<HairCardLook> looks(1);
+    looks[0].shine = 0.0f;
+    looks[0].second_shine = 0.0f;
+    looks[0].root_darkness = 0.0f;
+    looks[0].variation = 0.0f;
+    looks[0].painted_color = {0.0f, 0.0f, 0.5f};
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.shadows = false;
+    frame.settings.gi = false;
+    frame.settings.physical_sky = false;
+    frame.settings.reflections = false;
+    frame.settings.screen_space_reflections = false;
+    frame.settings.antialiasing = false;
+    frame.settings.ambient_occlusion = false;
+    frame.settings.contact_shadows = false;
+    frame.view.position = {300.0, 0.5, 0.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -1.5707963f);
+    frame.lighting.background = {0.0f, 0.0f, 0.0f};
+    frame.lighting.sun_direction = {0.0f, 1.0f, 0.0f};
+    frame.lighting.sun_light = {3.0f, 3.0f, 3.0f};
+    frame.lighting.sky_light = {0.0f, 0.0f, 0.0f};
+    frame.lighting.ground_light = {0.0f, 0.0f, 0.0f};
+    // The green and blue of a pixel left, in the middle and right.
+    const auto draw = [&](MeshId id, float painted) {
+        instances[0].mesh = id;
+        looks[0].painted = painted;
+        frame.instances = instances;
+        frame.materials = materials;
+        frame.hair_card_looks = looks;
+        for (int i = 0; i < 6; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        const std::vector<u8> image = device->read_texture(target);
+        std::array<int, 6> out{};
+        for (usize i = 0; i < 3; ++i) {
+            const usize p = (usize{32} * k_w + std::array<usize, 3>{8, 32, 55}[i]) * 4;
+            out[i * 2] = p + 2 < image.size() ? image[p + 1] : -1;
+            out[i * 2 + 1] = p + 2 < image.size() ? image[p + 2] : -1;
+        }
+        std::printf("    painted %g: green, blue left %d %d, middle %d %d, right %d %d\n", static_cast<double>(painted), out[0], out[1],
+                    out[2], out[3], out[4], out[5]);
+        return out;
+    };
+    // Not used: one colour all over, whatever is painted.
+    const auto off = draw(boned, 0.0f);
+    GIANT_CHECK(off[0] > 100 && off[1] < 60 && std::abs(off[0] - off[4]) <= 3 && std::abs(off[1] - off[5]) <= 3);
+    // Whole: the look's colour at the black edge, the hair's own at the white one, both between.
+    const auto on = draw(boned, 1.0f);
+    GIANT_CHECK(on[1] > on[0] && on[4] > on[5] + 40 && on[0] < on[2] && on[2] < on[4] && on[1] > on[3] && on[3] > on[5]);
+    const auto half = draw(boned, 0.5f);
+    GIANT_CHECK(half[0] > on[0] + 5 && half[0] < off[0] - 5);
+    // Without bones: the one grey, all over; its vertices' own words (how they grow) not read as paint.
+    const auto grey = draw(plain, 1.0f);
+    GIANT_CHECK(std::abs(grey[0] - grey[4]) <= 3 && std::abs(grey[1] - grey[5]) <= 3 && std::abs(grey[2] - on[2]) <= 8);
+    // A mesh nobody painted: as it was.
+    materials[0].two_sided = true;
+    const auto white = draw(renderer->builtin(BuiltinMesh::plane), 1.0f);
+    GIANT_CHECK(std::abs(white[0] - white[4]) <= 3 && std::abs(white[2] - off[2]) <= 3);
+    GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
+    device->destroy(target);
+}
+
 GIANT_TEST("render: d3d12 hair cards from Character Creator's maps: the flow map turns the highlight, the root map "
            "places the roots, the ID map's strands take a dye") {
     rhi::DeviceDesc desc;

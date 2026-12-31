@@ -900,8 +900,8 @@ an offline cooker can use it without a device.
   and offset) worked in: a map on another set is left out with a warning, one
   tiled another way drawn with the colour map's tiling. WebP images are read
   (EXT_texture_webp). Colours painted on the vertices (the first set, FBX or glTF)
-  are kept for a mesh with bones and said in its import notes; nothing draws
-  them yet, and a mesh without bones drops them. Not read yet: KTX2 images.
+  are kept for a mesh with bones and drawn on its hair cards (the look's
+  `painted`); a mesh without bones drops them, said in its import notes. Not read yet: KTX2 images.
 - **Streaming (N1 part 4, `src/streaming.h`).** Cluster metadata (clusters,
   groups, LOD tree) stays on the GPU for every mesh, but the geometry
   (vertices, triangles) lives group by group in one fixed GPU pool
@@ -5821,9 +5821,12 @@ parts):
   tangent), the reflection offsets' X and Y, "Hair Specular Map
   Strength" and the "Specular" and "Hair Specular Mask Map" images,
   "RootTipBlendMode", "BaseColorMapStrength", the dyes' blend modes and
-  "add Specular", and "VertexGrayToColor" and "VertexColorStrength" (the
-  colours painted on the vertices are kept, `geometry::pack_paint`, not
-  drawn).
+  "add Specular". "VertexGrayToColor" (bytes, taken as linear too) and
+  "VertexColorStrength" are the look's `painted_color` and `painted`: the
+  hair goes that far to that colour where its vertices are painted black
+  (`geometry::pack_paint`; dark at the scalp), after the colours above. A
+  figure baked in a pose for the distance keeps their average, one colour
+  a part (`geometry::average_paint`, `ClusterMesh::paint`).
 The character's own look, its first part, is its skin with the most
 triangles, never hair, so an entity given the file is skin where the
 file's is (`take_file_look`). An entity's own `parts` still override any
@@ -5861,7 +5864,7 @@ map's "Strength", the materials' "Diffuse Color", the sclera's own image
 (the cornea's colour image carries it), the teeth's back roughness, the skin's
 "Blend Mask" (with a second colour layer of strength 0 it changes nothing), the iris's normal map
 (Reallusion's own importers leave it out), hair's "Hair Specular Map Strength" (the highlights were
-matched to Character Creator 5 by eye without it), the tear line's own numbers but its Opacity, and hair's vertex colour tint. The expression wrinkle maps are
+matched to Character Creator 5 by eye without it) and the tear line's own numbers but its Opacity. The expression wrinkle maps are
 "Expression wrinkles" below.
 Two meshes of one character that share a material's name draw alike (the
 JSON is read by material name).

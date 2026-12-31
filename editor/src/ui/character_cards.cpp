@@ -150,6 +150,8 @@ constexpr std::array k_hair{
     Setting{"recolor", "Recolour", 0.0, 1.0, "%.2f", "How much of the painted colour gives way to the two below."},
     Setting{"root_color", "Root colour", 0.0, 1.0, "", "The roots' colour, by Recolour.", 1.0, Kind::color},
     Setting{"tip_color", "Tip colour", 0.0, 1.0, "", "The tips' colour, by Recolour.", 1.0, Kind::color},
+    Setting{"painted", "Painted shade", 0.0, 1.0, "%.2f", "How strongly the shade painted on the hair (mostly at the scalp) shows."},
+    Setting{"painted_color", "Painted shade colour", 0.0, 1.0, "", "The colour the painted shade turns the hair to.", 1.0, Kind::color, true},
     Setting{"depth_shade", "Depth shade", 0.0, 1.0, "%.2f", "How much darker the deep strands are.", 1.0, Kind::number, true},
     Setting{"shift", "Highlight shift", -0.5, 0.5, "%.2f", "How far the highlights sit from each other, root to tip.", 1.0, Kind::number, true},
     Setting{"strands", "Strands across", 1.0, 1024.0, "%.0f", "Strands across the whole picture.", 1.0, Kind::number, true},
@@ -217,6 +219,8 @@ const Json& defaults_of(CharacterLook look) {
         for (const char* off : {"along_u", "flip", "flow_green_down"}) j[off] = false;
         j["recolor"] = d.recolor;
         j["root_tip"] = d.root_tip;
+        j["painted"] = d.painted;
+        j["painted_color"] = {d.painted_color.x, d.painted_color.y, d.painted_color.z};
         j["id_shift_dark"] = d.id_shift_dark;
         j["id_shift_light"] = d.id_shift_light;
         j["root_color"] = {d.root_color.x, d.root_color.y, d.root_color.z};

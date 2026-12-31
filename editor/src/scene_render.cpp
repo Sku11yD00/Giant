@@ -332,11 +332,12 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
                                 d0.color.x,      d0.color.y,       d0.color.z,      d0.strength,    d0.from,
                                 d0.peak,         d0.to,            d0.root_mask,    d0.root_mask_invert, d1.color.x,
                                 d1.color.y,      d1.color.z,       d1.strength,     d1.from};
-        const float tail[4] = {d1.peak, d1.to, d1.root_mask, d1.root_mask_invert};
-        static_assert(SceneFrame::k_hair_key_more_words == 24 + 4 + 4);
+        const float tail[8] = {d1.peak,   d1.to,             d1.root_mask,      d1.root_mask_invert,
+                               h.painted, h.painted_color.x, h.painted_color.y, h.painted_color.z};
+        static_assert(SceneFrame::k_hair_key_more_words == 24 + 8 + 4);
         std::memcpy(&key.bits[k_hair_key_more], more, sizeof(more));
         std::memcpy(&key.bits[k_hair_key_more + 24], tail, sizeof(tail));
-        std::copy(hair_maps.begin(), hair_maps.end(), key.bits + k_hair_key_more + 28);
+        std::copy(hair_maps.begin(), hair_maps.end(), key.bits + k_hair_key_more + 32);
     }
     // Glass (the look's own; never the ground's).
     const bool glass = m.glass && !terrain;
@@ -527,6 +528,8 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
                 look.root_tip = h.root_tip;
                 look.root_color = h.root_color;
                 look.tip_color = h.tip_color;
+                look.painted = h.painted;
+                look.painted_color = h.painted_color;
                 for (usize i = 0; i < 2; ++i) {
                     const world::HairDye& from = h.dyes[i];
                     render::HairCardLook::Dye& to = look.dyes[i];

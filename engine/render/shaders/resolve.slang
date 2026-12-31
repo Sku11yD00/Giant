@@ -187,6 +187,7 @@ struct Hit {
     float laid_soft; // a laid mesh's soft edge here (common.slang's laid_uv), 0: none
     float2 laid_section; // a road's half width there, metres, and how far it lies on another road (cluster_laid)
     bool laid;       // a laid mesh's (a road's: its drawn depth is raised toward the eye, raster.slang)
+    float3 paint; // hair cards: the colour painted on the vertices (1: none; vertex_paint)
     float detail_variance; // skin's detail bumps too fine to draw, as normal_variance's (skin_detail sets it)
 };
 
@@ -195,6 +196,7 @@ Hit no_hit() {
     h.world = float3(0.0, 0.0, 0.0);
     h.shadow_world = h.world;
     h.n = float3(0.0, 1.0, 0.0);
+    h.paint = float3(1.0, 1.0, 1.0);
     h.uv = float2(0.0, 0.0);
     h.laid_soft = 0.0;
     h.laid_section = float2(0.0, 0.0);
@@ -441,6 +443,17 @@ Hit surface_at(Frame f, Extras e, float4 position, uint2 vis) {
             h.shadow_world = terminator_point(h.shadow_world, a, b, c, safe_normalize(to_world_normal(inst, n0), h.n),
                                               safe_normalize(to_world_normal(inst, n1), h.n),
                                               safe_normalize(to_world_normal(inst, n2), h.n), w);
+        }
+    }
+    if ((h.flags & k_material_hair_cards) != 0u) {
+        // (On its vertices where the mesh has bones; else one colour for all of it, white for most.)
+        const uint paint = read_buffer(push.meshes).Load(push.mesh_offset + inst.mesh * k_mesh_bytes + k_mesh_paint_at);
+        if ((paint & 1u) != 0u && !relief) {
+            const uint3 corners = cluster_triangle(pool, geometry, cluster, vis.y);
+            h.paint = cluster_paint(pool, geometry, cluster, corners.x) * w.x + cluster_paint(pool, geometry, cluster, corners.y) * w.y +
+                      cluster_paint(pool, geometry, cluster, corners.z) * w.z;
+        } else {
+            h.paint = unpack_paint(paint);
         }
     }
     h.laid_soft = dot(laid_soft, w);
@@ -2061,6 +2074,12 @@ void hair_cards(Extras e, Hit s, float3 n, float depth, inout Lobes k, inout flo
             dyed = lerp(dyed, second.rgb * lit, second.a);
         }
         base = lerp(base, dyed, recolor);
+    }
+    // The colour painted on its vertices (Character Creator darkens hair at the scalp by it): the darker
+    // it is, the nearer the hair is to the look's own colour for it.
+    const float painted = asfloat(looks.Load(at + 180));
+    if (painted > 0.0) {
+        base = lerp(base, asfloat(looks.Load3(at + 132)), saturate(painted * (1.0 - dot(s.paint, float3(1.0, 1.0, 1.0) / 3.0))));
     }
     const float dim = lerp(1.0, saturate(depth), b.w);
     base *= (1.0 - b.x * (1.0 - smoothstep(0.0, 0.5, along))) * (1.0 + vary * lightness) * dim;

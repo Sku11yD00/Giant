@@ -1719,6 +1719,8 @@ GIANT_TEST("textures: set_entity takes maps, refuses missing files, and get_text
                           {"root_tip", 0.5},
                           {"root_color", {0.25, 0.125, 0.0625}},
                           {"tip_color", {0.5, 0.25, 0.125}},
+                          {"painted", 0.75},
+                          {"painted_color", {0.25, 0.5, 0.125}},
                           {"dyes", Json::array({Json{{"color", {0.0, 1.0, 0.0}}, {"strength", 0.5}, {"from", 0.25},
                                                      {"peak", 0.5}, {"to", 0.75}, {"root_mask", 0.5},
                                                      {"root_mask_invert", 0.25}}})}};
@@ -1730,6 +1732,7 @@ GIANT_TEST("textures: set_entity takes maps, refuses missing files, and get_text
                     h["id_shift_dark"].get<float>() == -0.125f && h["id_shift_light"].get<float>() == 0.25f &&
                     h["recolor"].get<float>() == 1.0f && h["root_tip"].get<float>() == 0.5f &&
                     h["root_color"][1].get<float>() == 0.125f && h["tip_color"][2].get<float>() == 0.125f &&
+                    h["painted"].get<float>() == 0.75f && h["painted_color"][1].get<float>() == 0.5f &&
                     h["backlight"].get<float>() == 0.75f);
         GIANT_CHECK(h["dyes"].size() == 2 && h["dyes"][0]["peak"].get<float>() == 0.5f &&
                     h["dyes"][0]["root_mask_invert"].get<float>() == 0.25f && h["dyes"][1]["strength"].get<float>() == 0.0f);

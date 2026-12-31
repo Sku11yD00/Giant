@@ -2566,10 +2566,6 @@ std::unique_ptr<MeshLibrary::Prepared> MeshLibrary::prepare(const std::string& a
             }
         }
     }
-    if (imported.painted) {
-        imported.warnings.push_back(imported.skinned ? "the colours painted on its vertices are kept but not drawn yet"
-                                                     : "the colours painted on its vertices are not drawn (only a mesh with bones keeps them)");
-    }
     mesh->warnings = std::move(imported.warnings);
     for (std::string& w : seam_warnings) mesh->warnings.push_back(std::move(w));
     mesh->has_uvs = imported.has_uvs;
@@ -2782,6 +2778,16 @@ std::unique_ptr<MeshLibrary::Prepared> MeshLibrary::prepare(const std::string& a
         mesh->named_mirror = ascii_lower(imported.materials[first].name).find("mirror") != std::string::npos;
     }
     if (mesh->parts.empty()) mesh->whole_material = mesh->material;
+    if (imported.painted) {
+        // (Character Creator's hair is drawn by them: nothing to say then.)
+        const auto drawn = [](const std::optional<world::Material>& m) { return m && m->hair_cards && m->hair_cards->painted > 0.0f; };
+        const bool used = drawn(mesh->material) || std::any_of(mesh->parts.begin(), mesh->parts.end(), [&](const Part& p) { return drawn(p.material); });
+        if (!imported.skinned) {
+            mesh->warnings.push_back("the colours painted on its vertices are not drawn (only a mesh with bones keeps them)");
+        } else if (!used) {
+            mesh->warnings.push_back("the colours painted on its vertices are only drawn on hair cards, by their Painted shade");
+        }
+    }
     if (m_renderer != nullptr) {
         out->whole = render::Renderer::prepare_mesh(std::move(clusters));
         if (!out->whole) return fail(path + ": could not upload the mesh to the GPU");

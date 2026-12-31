@@ -260,6 +260,11 @@ struct HairCardLook {
         float root_mask_invert = 0.0f; // 0 to 1: toward the tips instead
     };
     Dye dyes[2];
+    // The colour painted on the mesh's vertices (geometry::pack_paint; ClusterMesh::paint, one for the
+    // whole mesh, on one without bones): `painted` (0 to 1) of the way to `painted_color` (linear)
+    // where it is black, not at all where it is white.
+    float painted = 0.0f;
+    Vec3 painted_color{0.0f, 0.0f, 0.0f};
 };
 
 inline constexpr u32 k_no_skin_look = ~0u;

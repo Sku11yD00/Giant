@@ -212,6 +212,8 @@ gpu::HairCardLook to_gpu(const HairCardLook& look, u32 flow, u32 root, u32 id, u
         g.root_mask = finite_in(dye.root_mask, 0.0f, 1.0f, dd.root_mask);
         g.root_mask_invert = finite_in(dye.root_mask_invert, 0.0f, 1.0f, dd.root_mask_invert);
     }
+    color(look.painted_color, d.painted_color, out.dyes[0].more);
+    out.dyes[1].more[0] = finite_in(look.painted, 0.0f, 1.0f, d.painted);
     return out;
 }
 

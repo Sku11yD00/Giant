@@ -1963,7 +1963,7 @@ GIANT_TEST("world: hair cards keep Character Creator's maps, ID shifts, root to 
     plain.add(bare);
     const std::string plain_text = save_scene(plain);
     for (const char* key : {"flow_map", "flow_green_down", "root_map", "id_map", "id_shift_dark", "id_shift_light", "recolor",
-                            "root_tip", "root_color", "tip_color", "dyes"}) {
+                            "root_tip", "root_color", "tip_color", "painted", "painted_color", "dyes"}) {
         GIANT_CHECK(plain_text.find(std::string("\"") + key + "\"") == std::string::npos);
     }
     Scene scene;
@@ -1979,6 +1979,8 @@ GIANT_TEST("world: hair cards keep Character Creator's maps, ID shifts, root to 
     look.root_tip = 0.5f;
     look.root_color = {0.1f, 0.05f, 0.025f};
     look.tip_color = {0.25f, 0.125f, 0.0625f};
+    look.painted = 0.875f;
+    look.painted_color = {0.125f, 0.0625f, 0.25f};
     look.dyes[0].color = {0.75f, 0.5f, 0.25f};
     look.dyes[0].strength = 0.5f;
     look.dyes[0].from = 0.25f;
@@ -2005,7 +2007,7 @@ GIANT_TEST("world: hair cards keep Character Creator's maps, ID shifts, root to 
                 e->material.hair_cards->dyes[0].peak == 0.5f && e->material.hair_cards->dyes[1] == HairDye{});
     for (const char* bad_look :
          {R"({"id_shift_dark": 0.75})", R"({"id_shift_light": -0.6})", R"({"recolor": 2})", R"({"root_tip": -0.5})",
-          R"({"root_color": [2, 0, 0]})", R"({"tip_color": [0, 0]})", R"({"flow_map": 3})", R"({"flow_green_down": 1})",
+          R"({"painted": 1.5})", R"({"painted_color": [0, 0]})", R"({"root_color": [2, 0, 0]})", R"({"tip_color": [0, 0]})", R"({"flow_map": 3})", R"({"flow_green_down": 1})",
           R"({"dyes": {}})", R"({"dyes": [{}, {}, {}]})", R"({"dyes": [{"strength": 2}]})",
           R"({"dyes": [{"from": 0.5, "peak": 0.25, "to": 0.75}]})", R"({"dyes": [{"hue": 1}]})",
           R"({"dyes": [{"root_mask_invert": 1.5}]})"}) {

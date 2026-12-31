@@ -531,6 +531,11 @@ struct HairCardLook {
     float root_tip = 1.0f;
     Vec3 root_color{0.14f, 0.07f, 0.045f};
     Vec3 tip_color{0.33f, 0.18f, 0.12f};
+    // The colour painted on the vertices of a mesh with bones (Character Creator's hair, dark at the
+    // scalp): `painted` (0 to 1; 0: not used) of the way to `painted_color` (linear) where it is
+    // black, not at all where it is white.
+    float painted = 0.0f;
+    Vec3 painted_color{0.0f, 0.0f, 0.0f};
     HairDye dyes[2];
     bool operator==(const HairCardLook&) const = default;
 };

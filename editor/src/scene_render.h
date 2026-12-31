@@ -125,7 +125,7 @@ struct SceneFrame {
     std::vector<render::HairCardLook> hair_card_looks;
     std::vector<std::array<u32, 4>> hair_card_maps; // each look's flow, root and ID maps and shine mask (TextureLibrary refs)
     // Each look's key words: MaterialKey bits 42 to 51, then the k_hair_key_more_words from 56.
-    static constexpr usize k_hair_key_more_words = 32;
+    static constexpr usize k_hair_key_more_words = 36;
     std::vector<u32> hair_card_key;
     std::vector<render::Decal> decals;
     std::vector<render::LocalLight> lights; // the lamps entities and kit pieces carry (world::Lamp)

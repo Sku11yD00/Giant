@@ -267,6 +267,9 @@ world::HairCardLook cc_hair_look(const CcMaterial& cc, const File& file) {
     h.root_tip = unit(cc.number("UseRootTipColor", h.root_tip), 0.0, 1.0);
     h.root_color = color("RootColor", h.root_color, cc.number("RootColorStrength", 1.0));
     h.tip_color = color("TipColor", h.tip_color, cc.number("TipColorStrength", 1.0));
+    // The shade painted on its vertices, and the colour it stands for (bytes, taken as linear too).
+    h.painted = unit(cc.number("VertexColorStrength", 0.0), 0.0, 1.0);
+    h.painted_color = color("VertexGrayToColor", h.painted_color, 1.0);
     const bool inverted = cc.number("InvertRootTip", 0.0) > 0.5;
     if (inverted) std::swap(h.root_color, h.tip_color);
     const char* const names[2] = {"_1st", "_2nd"};
