@@ -120,6 +120,29 @@ GIANT_TEST("wake field: what falls in throws a ring by its speed, once; bobbing,
         for (const Splash* s : {&plain, &slow, &fast, &late, &faster, &puddle, &bob, &bob_plain}) std::printf("    ring %.1f mm\n", static_cast<double>(s->ring) * 1000.0);
     GIANT_CHECK(right);
     GIANT_CHECK(fast.foam && faster.foam && !plain.foam && !bob.foam);
+    // In a current its hole is carried down with the water: the ring's middle where the water it fell in is now,
+    // however many steps an update takes.
+    for (const u32 steps : {1u, 6u}) {
+        const auto f = std::make_unique<WakeField>();
+        f->update(0.0, 0.0, 3.0f, 0.0f, {}, 1);
+        std::vector<WakeSource> one = {round_one(1, 0.0, 0.0, 0.05f, 0.3f)};
+        one[0].fall = 7.0f;
+        f->update(0.0, 0.0, 3.0f, 0.0f, one, steps);
+        double by = 0.0, all = 0.0;
+        for (double x = -1.0; x < 1.0; x += 0.05) {
+            const double h = std::fabs(static_cast<double>(f->height(x, 0.0)));
+            by += h * h * x;
+            all += h * h;
+        }
+        GIANT_CHECK(all > 0.0 && std::fabs(by / all) < 0.04);
+        // And what lies as it did sleeps, whatever its fall says.
+        for (int i = 0; i < 4000 && f->awake(); ++i) f->update(0.0, 0.0, 0.0f, 0.0f, one, 6);
+        f->update(0.0, 0.0, 0.0f, 0.0f, one, 1);
+        const u64 then = f->version();
+        one[0].fall = 0.02f;
+        f->update(0.0, 0.0, 0.0f, 0.0f, one, 1);
+        GIANT_CHECK(!f->awake() && f->version() == then);
+    }
 }
 
 GIANT_TEST("wake field: a boat's wake is Kelvin's V whatever its speed") {

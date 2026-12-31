@@ -1107,6 +1107,8 @@ GIANT_TEST("water render: d3d12 running water carries its waves; rapids foam; a 
             const std::vector<u16> field = half(by_z, foaming ? 0.0f : 0.3f, foaming ? 0.9f : 0.0f);
             if (coarse) frame.water_wakes.field = {none, field};
             else frame.water_wakes.field = {field, none};
+            // (The coarser alone: where the finer square lies its foam is all there is.)
+            frame.water_wakes.sides[0] = coarse ? 1.0f : 40.0f;
             ++frame.water_wakes.version;
             const std::array<double, 4> sum = apart(draw());
             const double a = sum[by_z ? 2 : 0], c = sum[by_z ? 3 : 1];

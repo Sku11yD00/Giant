@@ -46,7 +46,11 @@ struct WakeSource {
     float depth = 0.0f; // metres it reaches under the surface
     float under = 0.0f; // metres its top lies under it (0: it stands out of it): the deeper, the less shows
     float fall = 0.0f;  // m/s it falls at: read as it goes in, for the hole it opens in the water (0: let in gently)
-    bool operator==(const WakeSource&) const = default;
+    // Lies as `o` does (whatever its fall, which moves no water once it is in).
+    bool operator==(const WakeSource& o) const {
+        return key == o.key && x == o.x && z == o.z && half_along == o.half_along && half_across == o.half_across && yaw == o.yaw &&
+               depth == o.depth && under == o.under;
+    }
 };
 
 class WakeField {

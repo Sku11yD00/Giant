@@ -23,7 +23,7 @@ constexpr float k_reach = 1.5f;      // of its half width: how deep under the su
 constexpr float k_dent = 0.8f;       // of that dent the water answers to (it runs round a blunt thing as well as piling up on it)
 constexpr float k_plunge = 0.4f;     // of its reach times its speed in waves of that length: the hole a falling thing opens
 constexpr float k_plunge_from = 0.5f; // m/s: let in slower it opens none
-constexpr float k_plunge_lasts = 1.2f; // times sqrt(reach / g): how long it stays open (0.25 s for a crate)
+constexpr float k_plunge_lasts = 1.2f; // times sqrt(reach / g): how long it stays open (0.25 s for a crate; two of the longest updates at least)
 constexpr float k_plunge_most = 2.5f; // (those speeds at most: faster only throws more spray)
 constexpr float k_plunge_wide = 2.2f; // times as wide as the thing
 constexpr float k_plunge_reached = 1.5f; // times as deep as what fell in has gone: the hole at most (a puddle opens none)
@@ -263,9 +263,13 @@ bool WakeField::ready(double x, double z, float current_x, float current_z, std:
             const float reach = k_reach * std::min(s.half_along, s.half_across);
             Hole hole;
             hole.by = s;
+            // (It is there after this update: the water it opens in comes down to it.)
+            const double passing = std::min(steps, k_wake_most_steps) * k_wake_step;
+            hole.by.x -= static_cast<double>(current_x) * passing;
+            hole.by.z -= static_cast<double>(current_z) * passing;
             hole.speed = s.fall - k_plunge_from;
             hole.deep = k_plunge * reach * std::min(hole.speed / std::sqrt(static_cast<float>(k_gravity) * reach), k_plunge_most);
-            hole.lasts = std::max(static_cast<double>(k_plunge_lasts * std::sqrt(reach / static_cast<float>(k_gravity))), 4.0 * k_wake_step);
+            hole.lasts = std::max(static_cast<double>(k_plunge_lasts * std::sqrt(reach / static_cast<float>(k_gravity))), 2.0 * k_wake_most_steps * k_wake_step);
             m_holes.push_back(hole);
         }
     }
