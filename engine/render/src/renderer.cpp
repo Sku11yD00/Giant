@@ -9206,7 +9206,7 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
         gpu::WaterBed bed = ground_heights_of(frame.view);
         bed.on = (frame.settings.water_shoaling ? 1u : 0u) | (frame.settings.water_breakers ? 2u : 0u);
         std::memcpy(bytes + bed_at, &bed, sizeof bed);
-        m_stats.water_bed = bed.on != 0;
+        m_stats.water_bed = bed.on != 0 && !frame.seas.empty(); // (its shoaling and breakers: a lake has neither)
         m_stats.water_ground = true;
     }
     {
