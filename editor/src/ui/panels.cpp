@@ -3386,7 +3386,7 @@ void EditorPanels::draw_clock() {
 }
 
 void EditorPanels::draw_people() {
-    if (!ImGui::BeginTabBar("people tabs", ImGuiTabBarFlags_FittingPolicyScroll)) return;
+    if (!begin_inner_tabs("people tabs", ImGuiTabBarFlags_FittingPolicyScroll)) return;
     const auto tab = [](const char* name, const char* about, const auto& draw) {
         const bool open = ImGui::BeginTabItem(name);
         item_help(name, about);
@@ -3398,7 +3398,7 @@ void EditorPanels::draw_people() {
     tab("Looks", "How the kinds of people look.", [this] { m_people_editors.draw_looks(); });
     tab("Routines", "What people do through the day.", [this] { m_people_editors.draw_routines(); });
     tab("Behaviours", "What people do as things happen to them.", [this] { m_people_editors.draw_behaviours(); });
-    ImGui::EndTabBar();
+    end_inner_tabs();
 }
 
 void EditorPanels::draw_people_list() {
@@ -3449,7 +3449,7 @@ void EditorPanels::draw_people_list() {
         ImGui::TableSetupColumn("Name");
         ImGui::TableSetupColumn("Look");
         ImGui::TableSetupColumn("Doing");
-        ImGui::TableSetupColumn("Alarm", ImGuiTableColumnFlags_WidthFixed, 50.0f);
+        ImGui::TableSetupColumn("Alarm", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 3.5f);
         ImGui::TableHeadersRow();
         ImGuiListClipper clipper;
         clipper.Begin(static_cast<int>(shown.size()));
@@ -3486,11 +3486,15 @@ void EditorPanels::draw_people_list() {
                 } else if (const PeopleTravel::Trip* trip = m_state.travel != nullptr ? m_state.travel->trip(id) : nullptr;
                            trip != nullptr && trip->phase != PeopleTravel::Phase::failed) {
                     ImGui::TextUnformatted("travelling");
+                } else {
+                    ImGui::TextDisabled("stands");
                 }
                 ImGui::TableNextColumn();
                 const float alarm = m_state.senses != nullptr ? m_state.senses->alarm_at(scene, index) : 0.0f;
                 if (alarm > 0.0f) {
                     ImGui::Text("%.2f", static_cast<double>(alarm));
+                } else {
+                    ImGui::TextDisabled("0");
                 }
             }
         }
@@ -3506,22 +3510,14 @@ void EditorPanels::draw_people_list() {
         ImGui::TextUnformatted(person->name.empty() ? "(no name)" : person->name.c_str());
         ImGui::SameLine();
         ImGui::TextDisabled("number %llu", static_cast<unsigned long long>(person->id));
-        // The words are made anew six times a second or so, not every frame.
-        if (m_person_why_frame < 0 || frame - m_person_why_frame >= 10) {
-            m_person_why = person_why(m_state, *person);
-            m_person_why_frame = frame;
-        }
-        ImGui::PushTextWrapPos(0.0f);
-        ImGui::TextUnformatted(m_person_why.c_str());
-        ImGui::PopTextWrapPos();
         const bool playing = m_state.play != nullptr && m_state.play->playing();
         ImGui::BeginDisabled(playing);
         if (followed == person->id) {
             if (ImGui::Button("Stop following")) {
                 run("follow_person", {{"id", nullptr}});
             }
-        } else if (ImGui::Button("Follow")) {
-            run("follow_person", {{"id", person->id}});
+        } else {
+            if (ImGui::Button("Follow")) run("follow_person", {{"id", person->id}});
         }
         if (followed == person->id) {
             ImGui::SameLine();
@@ -3533,7 +3529,19 @@ void EditorPanels::draw_people_list() {
             }
         }
         ImGui::EndDisabled();
-        m_people_editors.draw_person(*person); // (last: it may be removed)
+        m_people_editors.draw_person(*person); // (it may be removed)
+        person = world::find_person(scene.people, m_person_shown);
+        if (person == nullptr) return;
+        // Under the controls: its length changes, and would move them from under the pointer.
+        // The words are made anew six times a second or so, not every frame.
+        if (m_person_why_frame < 0 || frame - m_person_why_frame >= 10) {
+            m_person_why = person_why(m_state, *person);
+            m_person_why_frame = frame;
+        }
+        ImGui::SeparatorText("What it does and why");
+        ImGui::PushTextWrapPos(0.0f);
+        ImGui::TextUnformatted(m_person_why.c_str());
+        ImGui::PopTextWrapPos();
     }
 }
 

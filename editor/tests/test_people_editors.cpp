@@ -120,6 +120,12 @@ struct Fixture {
         away();
         return true;
     }
+    bool shows(std::initializer_list<Step> path) {
+        away();
+        const bool there = find(path).has_value();
+        away();
+        return there;
+    }
     bool drag(std::initializer_list<Step> path, float by) {
         away();
         const std::optional<ImVec2> at = find(path);
@@ -335,7 +341,13 @@ GIANT_TEST("people editors: a day made, its hours dragged, its places picked, it
     GIANT_CHECK(f.click({"routines", "Day", 1, "##part", "Where"}));
     f.take(2); // (to a place: the first there is)
     GIANT_CHECK(routines[0].entries[1].at == world::RoutineAt::place && routines[0].entries[1].name == "The mill");
+    // The longest part, the night, is split over midnight: the new part is the day's first, and open; the
+    // one that was open still is, a place further down.
     GIANT_CHECK(f.click({"routines", "Day", "Add a part of the day"}) && routines[0].entries.size() == 5);
+    const usize added = routines[0].entries[2].activity == "grind_flour" ? 0 : 2, was = added == 0 ? 2 : 1;
+    f.draw();
+    GIANT_CHECK(f.shows({"routines", "Day", static_cast<int>(added), "##part", "Begins"}) && f.shows({"routines", "Day", static_cast<int>(was), "##part", "Begins"}));
+    GIANT_CHECK(!f.shows({"routines", "Day", 3, "##part", "Begins"}));
     GIANT_CHECK(f.click({"routines", "Day", "Add what it does when alarmed"}) && f.click({"routines", "Day", "Add what it does when alarmed"}));
     GIANT_CHECK(routines[0].alarmed.size() == 2 && routines[0].alarmed[1].does.activity == "flee" && routines[0].alarmed[1].over > routines[0].alarmed[0].over);
     GIANT_CHECK(f.click({"routines", "Day", "alarmed", 0, "##alarm"}) && f.drag({"routines", "Day", "alarmed", 0, "##alarm", "From alarm"}, 20.0f) && routines[0].alarmed[0].over > 0.0f && routines[0].alarmed[0].over < routines[0].alarmed[1].over && routines[0].alarmed[0].over != 0.2f);
@@ -369,6 +381,9 @@ GIANT_TEST("people editors: a behaviour's states and changes; one renamed or tak
     GIANT_CHECK(f.click({"behaviours", name, 1, "##state", 1, "##change", "Remove"}) && all[0].states[1].transitions.size() == 1);
     GIANT_CHECK(f.click({"behaviours", name, "Add a state"}) && f.click({"behaviours", name, "Add a state"}) && all[0].states.size() == 5 && f.sound());
     GIANT_CHECK(f.click({"behaviours", name, 1, "##state", "Begin here"}) && all[0].states[0].name == "run_home" && all[0].states[1].name == "day");
+    // (The one that was open moved up, open still; the one now in its place is as it was, closed.)
+    GIANT_CHECK(f.shows({"behaviours", name, 0, "##state", "Add a change"}) && !f.shows({"behaviours", name, 1, "##state", "Add a change"}));
+    GIANT_CHECK(f.click({"behaviours", name, 1, "##state"}));
     GIANT_CHECK(f.click({"behaviours", name, 1, "##state", "Remove state"}) && all[0].states.size() == 4 && f.sound());
     for (const world::BehaviourState& s : all[0].states) {
         for (const world::BehaviourTransition& t : s.transitions) GIANT_CHECK(t.to != "day");

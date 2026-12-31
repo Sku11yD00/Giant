@@ -58,6 +58,11 @@ void help_tooltip(std::string_view title, std::string_view about, std::string_vi
 // there, which hides the end of a sentence on a narrow panel.
 void hint(const char* format, ...) IM_FMTARGS(1);
 
+// A tab bar inside a panel: the picked tab is a filled one with the accent over it (a panel's own tab is
+// the panel's colour, which inside it would not be seen). Ends with end_inner_tabs when it is true.
+bool begin_inner_tabs(const char* id, ImGuiTabBarFlags flags = 0);
+void end_inner_tabs();
+
 // A heading in a menu, dimmer than the entries under it.
 void menu_heading(const char* text);
 

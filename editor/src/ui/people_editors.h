@@ -91,7 +91,7 @@ private:
     bool does(world::RoutineEntry& e);
     void draw_day(world::Routine& routine);
     bool draw_condition(world::BehaviourCondition& c);
-    bool draw_transition(world::Behaviour& behaviour, usize state, usize which, bool& gone);
+    bool draw_transition(world::Behaviour& behaviour, usize state, usize which, bool& gone, bool& sooner);
     bool draw_activities(world::PersonLook& look);
     bool draw_matched(world::PersonLook& look);
     Source clips_of(const std::string& mesh) const;

@@ -254,7 +254,7 @@ void ScatterGraphPanel::draw_target_picker() {
     }
     item_help("Ready-made layers for a forest, meadow, riverbank or rocky slope");
     draw_biome_popup();
-    if (!ImGui::BeginTabBar("targets")) return;
+    if (!begin_inner_tabs("targets")) return;
     // (A tab asked for is selected from the next frame: till then the other may still show, and
     // must not take the target back.)
     const bool to_layers = m_show_tab && !m_target.library, to_library = m_show_tab && m_target.library;
@@ -331,7 +331,7 @@ void ScatterGraphPanel::draw_target_picker() {
         item_help("A graph of the scene's library, run by layers' subgraph nodes (set_scatter_subgraph)");
         ImGui::EndTabItem();
     }
-    ImGui::EndTabBar();
+    end_inner_tabs();
 }
 
 void ScatterGraphPanel::draw_canvas(const ScatterGraph& g, float width) {
