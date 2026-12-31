@@ -40,6 +40,7 @@
 #include "foliage_card.h"
 #include "icons.h"
 #include "game_sections.h"
+#include "run_sections.h"
 #include "light_sections.h"
 #include "look.h"
 #include "scatter_items.h"
@@ -234,6 +235,7 @@ EditorPanels::EditorPanels(ai::CommandRegistry& commands, EditorState& state, co
     for (Placeable& p : default_placeables()) (void)layout.add_placeable(std::move(p));
     add_engine_sections(m_commands, m_state);
     add_game_sections(m_state);
+    add_run_sections(m_state);
     add_water_things(m_state);
     add_light_sections(m_state);
     add_engine_placed_cards(m_commands, m_state);
