@@ -464,14 +464,18 @@ GIANT_TEST("figures: settings by command; another pose, or the poses forgotten, 
     GIANT_CHECK(f.drawn() == 30 && f.poses->poses().size() == 1);
     // The look's file imported again: its pose is baked again, the figures drawn with the new meshes.
     const render::MeshId old = f.poses->poses()[0].meshes[0];
+    // (Known by its own data, held here, not its id: a mesh made anew takes the id of one removed.)
+    const std::shared_ptr<const geometry::ClusterMesh> was = f.renderer->shared_mesh(old);
+    GIANT_CHECK(was != nullptr);
     GIANT_CHECK(f.meshes->reload(f.person).mesh != nullptr);
     f.poses->update();
     f.figures.update(f.state.scene, f.camera);
     f.draw();
     // (None drawn, or all with the new meshes: a quick worker has them baked again within that very update.
     // Which is not asked of the bake after the draw: the worker may have finished in between.)
-    GIANT_CHECK((f.drawn() == 0 || f.drawn() == 30) && f.renderer->mesh(old) == nullptr);
-    GIANT_CHECK(std::none_of(f.frame.instances.begin(), f.frame.instances.end(), [old](const render::Instance& i) { return i.mesh == old; }));
+    GIANT_CHECK((f.drawn() == 0 || f.drawn() == 30) && f.renderer->shared_mesh(old) != was);
+    GIANT_CHECK(std::none_of(f.frame.instances.begin(), f.frame.instances.end(),
+                             [&](const render::Instance& i) { return f.renderer->mesh(i.mesh) == nullptr; }));
     f.frames(4);
     f.draw();
     GIANT_CHECK(f.drawn() == 30);
