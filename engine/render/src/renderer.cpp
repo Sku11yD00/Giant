@@ -5178,6 +5178,7 @@ void Renderer::sway_shadows(const FrameInput& frame) {
         // (wind_reach's max_sway_offset at heights of 1 and 2 m: its slope and where it starts.)
         const float one = max_sway_offset(wind, 1.0f, w.sway, w.flutter);
         const float two = max_sway_offset(wind, 2.0f, w.sway, w.flutter);
+        if (!(one > 0.0f || two > 0.0f)) continue; // (still air: nothing moves, so no instance is looked at)
         m_material_sways[i] = 1;
         m_material_lean[i] = {two - one, one - (two - one)};
         any = true;
