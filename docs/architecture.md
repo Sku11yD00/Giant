@@ -4031,7 +4031,7 @@ moved, turned off or given other numbers, and the ground follows.
   each in the scene as a guest too, a rope of look `cable` tied to both its props
   where it hung, and it is drawn as it was strung until the rope's mesh is
   loaded. It goes with the arm it is on, hangs from the pole that stands and
-  lies on the ground; pulled 12 % longer than it is, it snaps and that end is
+  lies on the ground; pulled 5 % longer than it is, it snaps and that end is
   free. Stopping stands them all up. A prop's id is a
   hash of its road's name (its number among the unnamed), its rule and its
   slot, from 2^52 + 2^51 on (whole in a JSON number, clear of the scene's own):

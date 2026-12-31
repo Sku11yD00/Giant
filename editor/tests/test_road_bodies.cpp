@@ -218,8 +218,18 @@ GIANT_TEST("road bodies: a pole's wires come down with it, hang from the poles s
         for (const RoadPropWire& w : hung) lying += f.ropes->meshes().contains(road_wire_id(w)) && f.frame.where.contains(road_wire_id(w)) ? usize{1} : usize{0};
         GIANT_CHECK(f.wires() + lying >= whole);
     }
-    f.turn(280);
-    log_info("test", std::to_string(hung.size()) + " wires at the pole, " + std::to_string(whole) + " in all, " + std::to_string(f.wires()) + " still strung, " + std::to_string(f.guests(world::Shape::rope)) + " ropes");
+    // (Till all that was struck off is down: a light piece flies far, and the wire on it with it.)
+    const auto low = [&](const RoadPropWire& w) {
+        const world::Entity* rope = f.state.scene.find_here(road_wire_id(w));
+        const sim::Ropes::Line* line = f.ropes->ropes().find(road_wire_id(w));
+        const auto ends = road_wire_ends(w, f.state.scene.terrain);
+        const double stood = w.a == pole.id ? ends->second.y : ends->first.y;
+        return rope != nullptr && line != nullptr && rope->transform.position.y + static_cast<double>(line->points().back().y) < stood - 1.5;
+    };
+    int frames = 0;
+    for (; frames < 1200 && !std::all_of(hung.begin(), hung.end(), low); ++frames) f.turn(1);
+    f.turn(60);
+    log_info("test", "down after " + std::to_string(frames) + " frames; " + std::to_string(hung.size()) + " wires at the pole, " + std::to_string(whole) + " in all, " + std::to_string(f.wires()) + " still strung, " + std::to_string(f.guests(world::Shape::rope)) + " ropes");
     GIANT_CHECK(f.wires() == whole - hung.size() && f.guests(world::Shape::rope) == hung.size() && f.bodies.stats().wires == hung.size());
     for (const RoadPropWire& w : hung) {
         const world::EntityId id = road_wire_id(w);
@@ -234,7 +244,10 @@ GIANT_TEST("road bodies: a pole's wires come down with it, hang from the poles s
         const Vec3 first = line->points().front(), last = line->points().back();
         const DVec3 at = rope->transform.position;
         GIANT_CHECK(length(Vec3{static_cast<float>(at.x + static_cast<double>(first.x) - stood.x), static_cast<float>(at.y + static_cast<double>(first.y) - stood.y), static_cast<float>(at.z + static_cast<double>(first.z) - stood.z)}) < 0.1f);
-        if (!(at.y + static_cast<double>(last.y) < stood.y - 1.5)) log_warning("test", "a wire's loose end at " + std::to_string(at.y + static_cast<double>(last.y)) + " of " + std::to_string(stood.y));
+        if (!(at.y + static_cast<double>(last.y) < stood.y - 1.5)) {
+            log_warning("test", "a wire's loose end at " + std::to_string(at.y + static_cast<double>(last.y)) + " of " + std::to_string(stood.y) +
+                                    (rope->rope.tie_end.to == 0 ? ", snapped" : ", tied, pulled " + std::to_string(f.ropes->pulled(id))));
+        }
         GIANT_CHECK(at.y + static_cast<double>(last.y) < stood.y - 1.5);
         for (const Vec3& p : line->points()) GIANT_CHECK(at.y + static_cast<double>(p.y) > 2.7);
     }

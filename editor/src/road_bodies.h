@@ -51,7 +51,7 @@ public:
                       const std::unordered_map<world::EntityId, std::vector<sim::PiecePose>>& pieces, const RopeState& ropes);
     static constexpr usize k_most_wires = 96;    // come down at once: past it (and further than k_wires_from) one is gone with its pole
     static constexpr double k_wires_from = 120.0; // metres from the camera
-    static constexpr float k_snaps = 1.12f;      // pulled this much longer than it is
+    static constexpr float k_snaps = 1.05f;      // pulled this much longer than it is
 
     // How far one `height` metres tall may strike them from where it stands.
     static double reach(double height) { return 32.0 + 1.5 * height; }
