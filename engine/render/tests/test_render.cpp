@@ -5984,7 +5984,7 @@ GIANT_TEST("render: d3d12 a picture of a road lies on it as a tile of the same r
         const float out = off > 1.0f && off < 4.0f ? 0.5f : 0.0f;
         return Vec3{x < 0.0f ? -out : out, z > 7.0f && z < 12.0f ? 0.4f : 0.0f, 0.0f};
     };
-    const auto texture = [&](const auto& texel) {
+    const auto texture = [&](const auto& texel, rhi::Format format = rhi::Format::rgba8_unorm) {
         std::vector<u8> texels(usize{k_n} * k_n * 4, 255);
         for (u32 r = 0; r < k_n; ++r) {
             for (u32 c = 0; c < k_n; ++c) {
@@ -5995,10 +5995,11 @@ GIANT_TEST("render: d3d12 a picture of a road lies on it as a tile of the same r
                 t[2] = static_cast<u8>(v.z * 255.0f + 0.5f);
             }
         }
-        const TextureId id = renderer->add_texture(material_desc(k_n, k_n, rhi::Format::rgba8_unorm), texels);
+        const TextureId id = renderer->add_texture(material_desc(k_n, k_n, format), texels);
         GIANT_CHECK(id != k_no_texture);
         return id;
     };
+    const auto picture = [&](const auto& texel) { return texture(texel, rhi::Format::rgba8_srgb); }; // (colours)
     // (A normal map's red leans right in its image and its green up it.)
     const auto normal = [](float right, float up) { return Vec3{0.5f + 0.5f * right, 0.5f + 0.5f * up, 1.0f}; };
     // As a tile: u from the road's middle on, round to its left.
@@ -6008,31 +6009,31 @@ GIANT_TEST("render: d3d12 a picture of a road lies on it as a tile of the same r
         Material::RoadImage how;
     };
     const auto tile = [&](bool lopsided) {
-        return Maps{texture([&](float u, float v) { return color(of_tile(u), v * k_repeat, lopsided); }),
+        return Maps{picture([&](float u, float v) { return color(of_tile(u), v * k_repeat, lopsided); }),
                     texture([&](float u, float v) { const Vec3 l = lean(of_tile(u), v * k_repeat); return normal(l.x, -l.y); }), {}};
     };
     const Maps tiled = tile(false), tiled_lopsided = tile(true);
     // Half of it, running left to right, its middle at the top; the same upside down; running up.
     const float bare0 = 0.6f / k_side, bare1 = 4.4f / k_side;
-    const Maps half_turned{texture([&](float u, float v) { return color(v * k_side, u * k_long, false); }),
+    const Maps half_turned{picture([&](float u, float v) { return color(v * k_side, u * k_long, false); }),
                            texture([&](float u, float v) { const Vec3 l = lean(v * k_side, u * k_long); return normal(l.y, -l.x); }),
                            {true, true, true, k_long, 0.0f, 1.0f, bare0, bare1}};
-    const Maps half_flipped{texture([&](float u, float v) { return color((1.0f - v) * k_side, u * k_long, false); }),
+    const Maps half_flipped{picture([&](float u, float v) { return color((1.0f - v) * k_side, u * k_long, false); }),
                             texture([&](float u, float v) { const Vec3 l = lean((1.0f - v) * k_side, u * k_long); return normal(l.y, l.x); }),
                             {true, true, true, k_long, 1.0f, 0.0f, 1.0f - bare1, 1.0f - bare0}};
-    const Maps half_up{texture([&](float u, float v) { return color(u * k_side, v * k_long, false); }),
+    const Maps half_up{picture([&](float u, float v) { return color(u * k_side, v * k_long, false); }),
                        texture([&](float u, float v) { const Vec3 l = lean(u * k_side, v * k_long); return normal(l.x, -l.y); }),
                        {true, true, false, k_long, 0.0f, 1.0f, bare0, bare1}};
     // All of it, up and lying; and in the middle half of its image alone.
     const auto whole_x = [&](float a) { return (a * 2.0f - 1.0f) * k_side; };
     const float lane0 = 0.5f + 0.5f * bare0, lane1 = 0.5f + 0.5f * bare1;
-    const Maps whole_up{texture([&](float u, float v) { return color(whole_x(u), v * k_long, true); }),
+    const Maps whole_up{picture([&](float u, float v) { return color(whole_x(u), v * k_long, true); }),
                         texture([&](float u, float v) { const Vec3 l = lean(whole_x(u), v * k_long); return normal(l.x, -l.y); }),
                         {true, false, false, k_long, 0.0f, 1.0f, lane0, lane1}};
-    const Maps whole_turned{texture([&](float u, float v) { return color(whole_x(v), u * k_long, true); }),
+    const Maps whole_turned{picture([&](float u, float v) { return color(whole_x(v), u * k_long, true); }),
                             texture([&](float u, float v) { const Vec3 l = lean(whole_x(v), u * k_long); return normal(l.y, -l.x); }),
                             {true, false, true, k_long, 0.0f, 1.0f, lane0, lane1}};
-    const Maps whole_inner{texture([&](float u, float v) { return color(whole_x(u * 2.0f - 0.5f), v * k_long, true); }),
+    const Maps whole_inner{picture([&](float u, float v) { return color(whole_x(u * 2.0f - 0.5f), v * k_long, true); }),
                            texture([&](float u, float v) { const Vec3 l = lean(whole_x(u * 2.0f - 0.5f), v * k_long); return normal(l.x, -l.y); }),
                            {true, false, false, k_long, 0.25f, 0.75f, 0.25f + 0.5f * lane0, 0.25f + 0.5f * lane1}};
     std::vector<Instance> instances(1);
@@ -6116,7 +6117,7 @@ GIANT_TEST("render: d3d12 a picture of a road lies on it as a tile of the same r
             if (d > 1.0f) d = 2.0f - d, way = -way;
             return Vec3{0.6f + 3.8f * d, way, 0.0f};
         };
-        const Maps as_crossed{texture([&](float u, float v) { return color(folded(of_tile(u)).x, v * k_repeat, false); }),
+        const Maps as_crossed{picture([&](float u, float v) { return color(folded(of_tile(u)).x, v * k_repeat, false); }),
                               texture([&](float u, float v) {
                                   const Vec3 at = folded(of_tile(u)), l = lean(at.x, v * k_repeat);
                                   return normal(l.x * at.y, -l.y);

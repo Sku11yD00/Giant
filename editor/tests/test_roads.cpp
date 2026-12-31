@@ -527,7 +527,7 @@ GIANT_TEST("road mesh: rows a centimetre apart (cuts), at an end or between two,
     std::vector<geometry::Vertex> points(s.points.size());
     for (usize k = 0; k < points.size(); ++k) points[k].position = s.points[k];
     const std::vector<u32> words = road_words({s}, points);
-    GIANT_CHECK(words[6] == geometry::pack_laid(3.0f, true) && words[9] == words[6] && words[12] == words[6]);
+    GIANT_CHECK(words[6] == geometry::pack_laid(3.0f, true, false, true) && words[9] == words[6] && words[12] == words[6]);
     GIANT_CHECK(words[3] != words[6] && words[15] != words[6]);
 }
 
@@ -2313,13 +2313,13 @@ GIANT_TEST("a road's cards: nothing asked for untouched; every control dragged, 
         // A frame of all the cards, each fold open, the commands run as the Details panel runs them.
         const auto frame = [&](ImVec2 mouse, bool down) {
             ImGuiIO& io = ImGui::GetIO();
-            io.DisplaySize = ImVec2(400, 2400);
+            io.DisplaySize = ImVec2(400, 3000);
             io.DeltaTime = 1.0f / 60.0f;
             io.AddMousePosEvent(mouse.x, mouse.y);
             io.AddMouseButtonEvent(0, down);
             ImGui::NewFrame();
             ImGui::SetNextWindowPos(ImVec2(0, 0));
-            ImGui::SetNextWindowSize(ImVec2(400, 2400));
+            ImGui::SetNextWindowSize(ImVec2(400, 3000));
             ImGui::Begin("Details", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoMove);
             ImGui::GetStateStorage()->SetAllInt(1);
             const std::string name = "main";
@@ -2370,7 +2370,7 @@ GIANT_TEST("a road's cards: nothing asked for untouched; every control dragged, 
         // put back each time, so every control is met as it was.
         const float row = ImGui::GetFrameHeight() * 0.8f;
         usize rows = 0;
-        for (float y = row; y < 2390.0f; y += row) {
+        for (float y = row; y < 2990.0f; y += row) {
             for (const float x : {13.0f, 32.0f, 170.0f}) {
                 const usize before = given;
                 frame({x, y}, false);
@@ -2394,11 +2394,14 @@ GIANT_TEST("a road's cards: nothing asked for untouched; every control dragged, 
                                                      {"snow_tracks", 0.123}, {"dry_roughness", 0.33}, {"image", "half"}, {"image_way", "up"}, {"image_flipped", true}, {"image_length", 7.0},
                                                      {"clear_crossings", false},
                                                      {"maps", {{"base_color", "a.png"}, {"normal", "b.png"}, {"roughness", "r.png"}}}}}}).ok);
-            for (float y = row; y < 2390.0f; y += row) {
-                frame({13.0f, y}, false);
-                frame({13.0f, y}, true);
-                frame({13.0f, y}, false);
-                frame({-100, -100}, false);
+            // (Twice down: a setting that goes with what it is of, as Dry roughness with its image, moves the rest up a row.)
+            for (int pass = 0; pass < 2; ++pass) {
+                for (float y = row; y < 2990.0f; y += row) {
+                    frame({13.0f, y}, false);
+                    frame({13.0f, y}, true);
+                    frame({13.0f, y}, false);
+                    frame({-100, -100}, false);
+                }
             }
             const world::RecipeStep& s = f.road();
             GIANT_CHECK(near(s.amount, 0.1f) && s.layer == 0 && s.edge == usual.edge && s.wear == usual.wear && s.road_color == usual.road_color);
