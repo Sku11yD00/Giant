@@ -8,7 +8,9 @@
 
 #include "giant_test.h"
 
+#include "giant/core/jobs.h"
 #include "giant/rhi/rhi.h"
+#include "giant/sim/physics.h"
 
 #include <algorithm>
 #include <cmath>
@@ -47,6 +49,7 @@ struct Yard {
     std::optional<double> up(const DVec3& p, double distance) {
         ++rays;
         std::optional<double> best;
+        if (p.y < ground && ground <= p.y + distance) best = ground; // (from under it, the ground is met too)
         for (const Block& b : blocks) {
             if (std::abs(p.x - b.middle.x) > b.half.x || std::abs(p.z - b.middle.z) > b.half.z) continue;
             const double rise = b.slope * (p.x - b.middle.x), low = b.middle.y - b.half.y + rise, high = b.middle.y + b.half.y + rise;
@@ -71,11 +74,11 @@ world::Ground snowed(float cover = 1.0f) {
 }
 
 void run(Icicles& icicles, Yard& yard, const DVec3& camera, int frames, float amount = 1.0f,
-         const std::optional<world::Weather>& weather = cold_weather(), const world::Ground& ground = snowed(), double seconds = 1.0 / 60.0) {
+         const std::optional<world::Weather>& weather = cold_weather(), const world::Ground& ground = snowed(), double seconds = 1.0 / 60.0, u64 bodies = 0) {
     for (int i = 0; i < frames; ++i) {
         icicles.update(
             amount, weather, ground, camera, seconds, [&](double x, double z, double from, double d) { return yard.down(x, z, from, d); },
-            [&](const DVec3& p, double d) { return yard.up(p, d); });
+            [&](const DVec3& p, double d) { return yard.up(p, d); }, bodies);
     }
 }
 
@@ -121,7 +124,70 @@ GIANT_TEST("icicles: they hang from the underside of what overhangs, along its e
         Icicles low;
         run(low, yard, origin + DVec3{0.0, 1.7, 9.0}, 900);
         GIANT_CHECK(low.all().empty());
+        // A deck lower than an underside is looked for from: its own underside, not the ground.
+        yard.blocks = {{origin + DVec3{0.0, 1.1, 0.0}, {3.0, 0.1, 2.0}}};
+        Icicles deck;
+        run(deck, yard, origin + DVec3{0.0, 1.7, 9.0}, 900);
+        GIANT_CHECK(deck.all().size() > 50);
+        for (const Icicles::Icicle& i : deck.all()) GIANT_CHECK(std::abs(i.at.y - (origin.y + 1.004)) < 1e-6 && i.length < 0.9f);
+        // A box on a flat roof: none from it, nor on the ceiling under it.
+        yard.blocks = {{origin + DVec3{0.0, 3.5, 0.0}, {1.0, 0.5, 1.0}}, {origin + DVec3{0.0, 2.9, 0.0}, {6.0, 0.1, 6.0}}};
+        Icicles unit;
+        run(unit, yard, origin + DVec3{0.0, 1.7, 9.0}, 900);
+        GIANT_CHECK(unit.all().size() > 50);
+        for (const Icicles::Icicle& i : unit.all()) GIANT_CHECK(std::max(std::abs(i.at.x - origin.x), std::abs(i.at.z - origin.z)) > 5.0);
     }
+}
+
+GIANT_TEST("icicles: the physics' answers: a mesh's inside is no underside, nor is a hidden thing or a loose one") {
+    JobSystem jobs(2);
+    const auto box = [](const DVec3& at, const Vec3& half, u64 user = 0, sim::Motion motion = sim::Motion::fixed) {
+        sim::BodyDesc d;
+        d.position = at;
+        d.motion = motion;
+        d.user = user;
+        d.parts.push_back({sim::BoxShape{half}});
+        return d;
+    };
+    const auto mesh_box = [](const DVec3& at, const Vec3& h) {
+        sim::TriangleShape t;
+        for (int i = 0; i < 8; ++i) t.points.push_back({(i & 1) != 0 ? h.x : -h.x, (i & 2) != 0 ? h.y : -h.y, (i & 4) != 0 ? h.z : -h.z});
+        t.corners = {0, 2, 3, 0, 3, 1, 4, 5, 7, 4, 7, 6, 0, 1, 5, 0, 5, 4, 2, 6, 7, 2, 7, 3, 0, 4, 6, 0, 6, 2, 1, 3, 7, 1, 7, 5};
+        sim::BodyDesc d;
+        d.position = at;
+        d.parts.push_back({t});
+        return d;
+    };
+    const auto hung = [&](const std::vector<sim::BodyDesc>& bodies, const world::Scene& scene, u32 frames = 700) {
+        sim::PhysicsWorld physics(jobs);
+        for (const sim::BodyDesc& d : bodies) physics.add(d);
+        physics.add(box({0.0, -0.5, 0.0}, {60.0f, 0.5f, 60.0f})); // the ground
+        Icicles icicles;
+        for (u32 i = 0; i < frames; ++i) {
+            icicles.update(
+                1.0f, cold_weather(), snowed(), {0.0, 1.7, 9.0}, 1.0 / 60.0,
+                [&](double x, double z, double from, double d) { return Icicles::down_in(physics, scene, x, z, from, d); },
+                [&](const DVec3& p, double d) { return Icicles::up_in(physics, scene, p, d); }, physics.stats().bodies);
+        }
+        return icicles.all();
+    };
+    world::Scene scene;
+    for (const auto& all : {hung({box({0.0, 3.0, 0.0}, {3.0f, 0.1f, 2.0f})}, scene), hung({mesh_box({0.0, 3.0, 0.0}, {3.0f, 0.1f, 2.0f})}, scene)}) {
+        std::printf("    a slab: %zu\n", all.size());
+        GIANT_CHECK(all.size() > 50);
+        for (const Icicles::Icicle& i : all) GIANT_CHECK(std::abs(i.at.y - 2.904) < 0.002);
+    }
+    GIANT_CHECK(hung({mesh_box({0.0, 3.0, 0.0}, {3.0f, 3.0f, 2.0f})}, scene).empty()); // a house's walls, down to the ground
+    GIANT_CHECK(hung({box({0.0, 3.0, 0.0}, {3.0f, 3.0f, 2.0f})}, scene).empty());
+    GIANT_CHECK(hung({box({0.0, 1.0, 0.0}, {2.0f, 1.0f, 2.0f}), box({0.0, 3.0, 0.0}, {2.0f, 1.0f, 2.0f})}, scene).empty()); // two boxes, one on the other
+    GIANT_CHECK(hung({box({0.0, 0.5, 0.0}, {0.5f, 0.5f, 0.5f})}, scene).empty());
+    GIANT_CHECK(hung({box({0.0, 3.0, 0.0}, {3.0f, 0.1f, 2.0f}, 0, sim::Motion::kinematic)}, scene).empty());
+    world::Entity roof;
+    roof.name = "roof";
+    const world::EntityId id = scene.add(roof);
+    GIANT_CHECK(!hung({box({0.0, 3.0, 0.0}, {3.0f, 0.1f, 2.0f}, id)}, scene).empty());
+    scene.modify(id)->visible = false;
+    GIANT_CHECK(hung({box({0.0, 3.0, 0.0}, {3.0f, 0.1f, 2.0f}, id)}, scene).empty());
 }
 
 GIANT_TEST("icicles: along a roof's level eaves, not up its sloping sides") {
@@ -166,7 +232,7 @@ GIANT_TEST("icicles: grown by lying snow and frost, melted by warmth; no rays as
     run(icicles, yard, camera, 100, NAN);
     run(icicles, yard, {NAN, 0.0, 0.0}, 100);
     GIANT_CHECK(yard.rays == 0 && icicles.stats().tiles == 0);
-    // At most so many a frame, fewer once all is known, and all of it known within ten seconds.
+    // At most so many a frame, fewer once all is known, and all of it known within ten seconds (nothing drawn: no renderer).
     int frames = 0;
     do {
         yard.rays = 0;
@@ -212,6 +278,22 @@ GIANT_TEST("icicles: gone within two seconds of what they hung from, and back wi
     yard.blocks.push_back(roof);
     run(icicles, yard, camera, 4000);
     GIANT_CHECK(sorted(icicles) == before);
+    // A street of them (roofs every 6 m): one gone while the rest stand, told by the physics' count of bodies, and
+    // one that comes in late found by it within eight seconds though its tile was looked at before.
+    yard.blocks.clear();
+    for (int x = -4; x <= 4; ++x) {
+        for (int z = -4; z <= 4; ++z) yard.blocks.push_back({{6.0 * x, 3.0, 6.0 * z}, {2.0, 0.1, 2.0}});
+    }
+    run(icicles, yard, camera, 1500, 1.0f, cold_weather(), snowed(), 1.0 / 60.0, 81);
+    const usize street = icicles.all().size();
+    std::printf("    a street of roofs: %zu icicles in %u tiles\n", street, icicles.stats().tiles);
+    const Block one = yard.blocks[40]; // the middle one
+    yard.blocks.erase(yard.blocks.begin() + 40);
+    run(icicles, yard, camera, 120, 1.0f, cold_weather(), snowed(), 1.0 / 60.0, 80);
+    for (const Icicles::Icicle& i : icicles.all()) GIANT_CHECK(std::max(std::abs(i.at.x), std::abs(i.at.z)) > 2.1);
+    yard.blocks.push_back(one);
+    run(icicles, yard, camera, 1400, 1.0f, cold_weather(), snowed(), 1.0 / 60.0, 81);
+    GIANT_CHECK(icicles.all().size() == street);
 }
 
 GIANT_TEST("icicles: drawn each as a mesh of its own out of the voxel world, after the far people, and gone when they melt") {
@@ -249,6 +331,17 @@ GIANT_TEST("icicles: drawn each as a mesh of its own out of the voxel world, aft
     GIANT_CHECK(draw() == 0);
     run(icicles, yard, {0.0, 1.7, 9.0}, 900);
     GIANT_CHECK(draw() == icicles.all().size() && !icicles.all().empty());
+    // What was found as the scene began has long hung there: shown grown at once. Walked up to, it grows in.
+    Icicles sudden;
+    sudden.make_shapes(renderer.get());
+    int first = 0;
+    while (sudden.all().empty() && ++first < 900) run(sudden, yard, {0.0, 1.7, 9.0}, 1);
+    const FigureDraws& at_once = sudden.draws(nullptr);
+    float tallest = 0.0f;
+    for (const FigureDraw& f : at_once.slots) tallest = std::max(tallest, f.meshes != nullptr ? f.at.scale.y : 0.0f);
+    float longest = 0.0f;
+    for (const Icicles::Icicle& i : sudden.all()) longest = std::max(longest, i.length);
+    GIANT_CHECK(tallest > 0.0f && tallest > 0.9f * longest);
     const u32 rebuilt = frame.cells_rebuilt;
     run(icicles, yard, {0.0, 1.7, 9.0}, 60);
     GIANT_CHECK(draw() == icicles.all().size() && frame.cells_rebuilt == 0 && rebuilt > 0); // (nothing changed: nothing sent)
@@ -263,7 +356,7 @@ GIANT_TEST("icicles: drawn each as a mesh of its own out of the voxel world, aft
     GIANT_CHECK(draw() == 0);
 }
 
-GIANT_TEST("icicles: their shapes are closed, face outward, a metre long and at most a little over one round") {
+GIANT_TEST("icicles: their shapes face outward, a metre long and at most a little over one round") {
     for (u32 k = 0; k < Icicles::k_shapes; ++k) {
         const geometry::TriangleMesh m = Icicles::shape(k);
         GIANT_CHECK(m.indices.size() % 3 == 0 && m.indices.size() > 200);

@@ -1,5 +1,7 @@
 #include "icicles.h"
 
+#include "giant/sim/physics.h"
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -32,6 +34,17 @@ float unit(i64 a, i64 b, u32 salt) {
 float smooth(float a, float b, float x) {
     const float t = std::clamp((x - a) / (b - a), 0.0f, 1.0f);
     return t * t * (3.0f - 2.0f * t);
+}
+
+// What may bear them: what stands fast, and is seen.
+sim::PhysicsWorld::RayFilter bearing(const world::Scene& scene) {
+    sim::PhysicsWorld::RayFilter filter;
+    filter.fixed_only = true;
+    filter.accept = [&scene](sim::BodyId, u64 user) {
+        const world::Entity* e = scene.find(static_cast<world::EntityId>(user));
+        return e == nullptr || e->visible;
+    };
+    return filter;
 }
 
 i64 whole(double v) { return static_cast<i64>(std::floor(v)); }
@@ -108,6 +121,11 @@ std::optional<Icicles::Key> Icicles::next(bool& fresh) {
                     best = k;
                     nearest = d;
                 }
+            } else if (!known(it->second)) { // (as if new)
+                if (!best || d < nearest) {
+                    best = k;
+                    nearest = d;
+                }
             } else if (it->second.looked < looked) {
                 looked = it->second.looked;
                 oldest = k;
@@ -146,7 +164,7 @@ void Icicles::square(u32 index, const Down& down, const Up& up) {
             (b.y == k_none ? my != k_none : my - b.y > a.y - my) ? a = {mx, mz, my} : b = {mx, mz, my};
         }
         if (a.y - b.y < k_drop) continue; // (it was a slope, not an edge)
-        edges[count++] = {{a.x, a.y, a.z}, in};
+        edges[count++] = {{a.x, a.y, a.z}, b.y, in};
     }
     for (u32 e = 0; e + 1 < count; e += 2) {
         const DVec3 a = edges[e].at, b = edges[e + 1].at;
@@ -169,9 +187,11 @@ void Icicles::square(u32 index, const Down& down, const Up& up) {
             const float run = std::lerp(std::lerp(unit(cx, cz, 7), unit(cx + 1, cz, 7), fx), std::lerp(unit(cx, cz + 1, 7), unit(cx + 1, cz + 1, 7), fx), fz);
             if (chance(1) > 0.25f + 1.1f * smooth(0.25f, 0.7f, run)) continue;
             // Its underside, from below.
-            const double from = p.y - k_thick - k_air;
+            // (From over what lies past the edge: from under it, the ground would be the underside.)
+            const double from = std::max(p.y - k_thick - k_air, std::max(edges[e].low, edges[e + 1].low) + 0.02);
+            if (p.y - from < k_air) continue;
             ++m_stats.rays;
-            const std::optional<double> under = up({p.x + ix * k_inside, from, p.z + iz * k_inside}, k_thick + k_air + 0.05);
+            const std::optional<double> under = up({p.x + ix * k_inside, from, p.z + iz * k_inside}, p.y - from + 0.05);
             if (!under || *under - from < k_air || *under > p.y + 0.05) continue;
             Icicle i;
             i.at = {p.x + ix * k_inside, *under + 0.004, p.z + iz * k_inside};
@@ -206,9 +226,30 @@ bool Icicles::step(const Down& down, const Up& up) {
     return true;
 }
 
+std::optional<double> Icicles::down_in(const sim::PhysicsWorld& physics, const world::Scene& scene, double x, double z, double from_y,
+                                       double distance) {
+    const std::optional<sim::RayHit> hit = physics.raycast({x, from_y, z}, {0.0f, -1.0f, 0.0f}, distance, bearing(scene));
+    return hit ? std::optional<double>(hit->point.y) : std::nullopt;
+}
+
+std::optional<double> Icicles::up_in(const sim::PhysicsWorld& physics, const world::Scene& scene, const DVec3& from, double distance) {
+    sim::PhysicsWorld::RayFilter filter = bearing(scene);
+    const std::optional<sim::RayHit> hit = physics.raycast(from, {0.0f, 1.0f, 0.0f}, distance, filter);
+    if (!hit) return std::nullopt;
+    // (From inside a mesh the first thing met is the back of its top, no underside: only faces towards the ray
+    // are met with surfaces_only. That alone would pass out of one box into the next: both have to agree.)
+    filter.surfaces_only = true;
+    const std::optional<sim::RayHit> face = physics.raycast(from, {0.0f, 1.0f, 0.0f}, distance, filter);
+    if (!face || std::abs(face->point.y - hit->point.y) > 0.001) return std::nullopt;
+    return hit->point.y;
+}
+
 void Icicles::finish() {
-    Tile& tile = m_tiles[m_look.tile];
+    const auto [it, added] = m_tiles.try_emplace(m_look.tile);
+    Tile& tile = it->second;
+    if (added && m_jumped) tile.shown = m_target;
     tile.looked = ++m_looks;
+    tile.round = m_look.round;
     if (tile.icicles != m_look.found) {
         tile.icicles = m_look.found;
         draw(m_look.tile, tile);
@@ -223,10 +264,13 @@ void Icicles::drop(Tile& tile) {
     m_versions[tile.slot] = ++m_version;
     m_free.push_back(tile.slot);
     tile.slot = ~0u;
+    --m_used;
+    m_rejoin = true;
 }
 
 // The tile's slots, as it is shown.
 void Icicles::draw(const Key& key, Tile& tile) {
+    tile.drawn = std::ceil(tile.shown * k_steps);
     if (tile.icicles.empty() || tile.shown <= 0.0f || m_renderer == nullptr) {
         drop(tile);
         return;
@@ -241,9 +285,11 @@ void Icicles::draw(const Key& key, Tile& tile) {
             m_slots.resize(m_slots.size() + k_figure_chunk);
             m_slot_tiles.emplace_back();
         } else {
-            return; // (no room: drawn once another goes)
+            return; // (never: there are fewer tiles in reach)
         }
+        ++m_used;
     }
+    m_rejoin = true;
     m_slot_tiles[tile.slot] = key;
     const usize first = usize{tile.slot} * k_figure_chunk;
     for (usize k = 0; k < k_figure_chunk; ++k) {
@@ -268,31 +314,28 @@ void Icicles::draw(const Key& key, Tile& tile) {
 void Icicles::check(const Up& up) {
     u32 asked = 0;
     for (usize turn = 0; turn <= m_versions.size() && asked < k_checks && !m_versions.empty(); ++turn) {
-        if (m_check_slot >= m_versions.size()) m_check_slot = m_check_at = 0;
+        if (m_check_slot >= m_versions.size()) m_check_slot = 0;
         const Key key = m_slot_tiles[m_check_slot];
         const auto it = m_tiles.find(key);
         if (it != m_tiles.end() && it->second.slot == m_check_slot) {
             Tile& tile = it->second;
-            bool gone = false;
-            while (m_check_at < tile.icicles.size() && asked < k_checks) {
-                const DVec3 at = tile.icicles[m_check_at].at;
-                ++asked;
+            const auto hangs = [&](const Icicle& i) {
                 ++m_stats.rays;
-                if (up({at.x, at.y - 0.05, at.z}, 0.1)) {
-                    ++m_check_at;
-                } else {
-                    tile.icicles.erase(tile.icicles.begin() + m_check_at);
-                    gone = true;
-                }
-            }
-            if (gone) {
-                tile.looked = 0; // (looked at again before the others)
+                return up({i.at.x, i.at.y - 0.05, i.at.z}, 0.1).has_value();
+            };
+            ++asked;
+            tile.checked = tile.checked + 1 < tile.icicles.size() ? tile.checked + 1 : 0;
+            if (!tile.icicles.empty() && !hangs(tile.icicles[tile.checked])) {
+                // (One gone: all of its tile asked, and the tile looked at again before the others.)
+                std::erase_if(tile.icicles, [&](const Icicle& i) { return !hangs(i); });
+                tile.checked = 0;
+                tile.round = 0;
                 draw(key, tile);
+                ++m_check_slot;
+                return; // (a frame's worth)
             }
-            if (m_check_at < tile.icicles.size()) return;
         }
         ++m_check_slot;
-        m_check_at = 0;
     }
 }
 
@@ -301,15 +344,23 @@ void Icicles::clear() {
     m_tiles.clear();
     m_look = {};
     m_stats = {};
+    m_jumped = true;
 }
 
 void Icicles::update(float amount, const std::optional<world::Weather>& shown, const world::Ground& ground, const DVec3& camera,
-                     double seconds, const Down& down, const Up& up) {
+                     double seconds, const Down& down, const Up& up, u64 bodies) {
     m_stats = {};
     const float want = (std::isfinite(amount) ? std::clamp(amount, 0.0f, 1.0f) : 0.0f) * grown(shown, ground);
     const float target = std::round(want * k_steps) / k_steps;
     if (!std::isfinite(camera.x) || !std::isfinite(camera.y) || !std::isfinite(camera.z) || !down || !up) return;
+    const DVec3 went = camera - m_camera;
+    if (went.x * went.x + went.y * went.y + went.z * went.z > k_jump * k_jump) m_jumped = true;
     m_camera = camera;
+    m_target = target;
+    if (bodies != m_bodies) {
+        m_bodies = bodies;
+        m_again = true;
+    }
     if (target <= 0.0f) {
         // (Melted away; what is known of the edges goes with the last of them.)
         bool any = false;
@@ -338,14 +389,24 @@ void Icicles::update(float amount, const std::optional<world::Weather>& shown, c
             if (!key) break;
             if (!fresh) budget = k_rays_again;
             m_stats.waiting = fresh;
+            if (!fresh) {
+                m_jumped = false; // (all round is known)
+                if (m_again) {
+                    m_again = false;
+                    ++m_round;
+                    continue;
+                }
+            }
             if (m_stats.rays >= budget) break;
             m_look.tile = *key;
             m_look.at = 0;
+            m_look.round = m_round;
+            m_look.fresh = fresh;
             m_look.found.clear();
             m_look.on = true;
             m_top = camera.y + k_over;
         }
-        if (!m_tiles.contains(m_look.tile)) {
+        if (m_look.fresh) {
             m_stats.waiting = true;
         } else {
             budget = k_rays_again;
@@ -356,11 +417,16 @@ void Icicles::update(float amount, const std::optional<world::Weather>& shown, c
     check(up);
     // Grown and melted a step at a time.
     const float most = seconds > 0.0 && std::isfinite(seconds) ? static_cast<float>(std::min(seconds, 1.0)) * k_grow_a_second : 0.0f;
+    // (A few tiles sent a frame: all would step in the same one otherwise, thousands of icicles and their
+    // shadows at once. The slots' numbers take turns, so none waits for the rest to be done.)
+    ++m_turn;
+    u32 sent = 0;
     for (auto& [key, tile] : m_tiles) {
-        if (tile.shown != target) {
-            const float before = std::floor(tile.shown * k_steps);
-            tile.shown = tile.shown < target ? std::min(tile.shown + most, target) : std::max(tile.shown - most, target);
-            if (std::floor(tile.shown * k_steps) != before || tile.shown == target) draw(key, tile);
+        if (tile.shown != target) tile.shown = tile.shown < target ? std::min(tile.shown + most, target) : std::max(tile.shown - most, target);
+        if (std::ceil(tile.shown * k_steps) != tile.drawn && !tile.icicles.empty() && sent < k_sends &&
+            (tile.slot == ~0u || m_used <= k_sends || tile.slot % (m_used / k_sends + 1) == m_turn % (m_used / k_sends + 1))) {
+            draw(key, tile);
+            ++sent;
         }
         m_stats.icicles += static_cast<u32>(tile.shown > 0.0f ? tile.icicles.size() : 0);
     }
@@ -370,7 +436,19 @@ void Icicles::update(float amount, const std::optional<world::Weather>& shown, c
 const FigureDraws& Icicles::draws(const FigureDraws* with) {
     static const FigureDraws none;
     const FigureDraws& other = with != nullptr ? *with : none;
-    if (m_versions.empty()) return other;
+    if (m_used == 0) {
+        m_slots.clear();
+        m_versions.clear();
+        m_slot_tiles.clear();
+        m_free.clear();
+        m_rejoin = true;
+        return other;
+    }
+    // (Joined again only when either changed.)
+    if (!m_rejoin && m_joined_slots == other.slots.size() && std::equal(m_joined_of.begin(), m_joined_of.end(), other.versions.begin(), other.versions.end())) return m_draws;
+    m_rejoin = false;
+    m_joined_slots = other.slots.size();
+    m_joined_of.assign(other.versions.begin(), other.versions.end());
     // (The others' first, theirs to the chunk's end: each chunk has its own version.)
     const usize chunks = std::min((other.slots.size() + k_figure_chunk - 1) / k_figure_chunk, other.versions.size());
     m_joined.assign(other.slots.begin(), other.slots.begin() + static_cast<std::ptrdiff_t>(std::min(other.slots.size(), chunks * k_figure_chunk)));

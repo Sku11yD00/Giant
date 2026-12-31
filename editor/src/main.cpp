@@ -842,6 +842,7 @@ int run(const Options& options) {
     editor::Icicles icicles; // under roofs near the camera, while snow lies and it freezes
     state.icicles = &icicles;
     icicles.make_shapes(renderer.get());
+    u64 icicle_scene = 0; // the scene_generation they hang in
     editor::WeatherEffects weather_effects; // rain splashing, a storm's leaves and grit, near the camera
     state.weather_effects = &weather_effects;
     editor::BreakEffects break_effects; // dust, chips and sound of what breaks
@@ -1617,7 +1618,6 @@ int run(const Options& options) {
         static_assert(editor::WaterShore::k_cells == render::k_water_shore_cells);
         if (shore_scene != state.scene_generation) {
             shore_scene = state.scene_generation;
-            icicles.clear();
             water_shore.clear(); // (another scene: the old one's water is not beside this one's ground)
         }
         // (How high the sea wets its shore: its swell's crest, or, where the swell dies away over the shallows
@@ -2599,19 +2599,15 @@ int run(const Options& options) {
                     return editor::WeatherEffects::surface_in(pw, x, z, from_y, distance);
                 },
                 [&pw](const DVec3& p) { return editor::WeatherEffects::sheltered_in(pw, p); });
-            // (Off what stands fast alone: none under a car or a swinging sign.)
-            sim::PhysicsWorld::RayFilter fast;
-            fast.fixed_only = true;
+            if (icicle_scene != state.scene_generation) {
+                icicle_scene = state.scene_generation;
+                icicles.clear();
+            }
+            const world::Scene& shown_scene = state.scene;
             icicles.update(
                 state.scene.icicles, weather.shown(), weather.ground(), state.camera.position, game_delta,
-                [&pw, &fast](double x, double z, double from_y, double distance) -> std::optional<double> {
-                    const std::optional<sim::RayHit> hit = pw.raycast({x, from_y, z}, {0.0f, -1.0f, 0.0f}, distance, fast);
-                    return hit ? std::optional<double>(hit->point.y) : std::nullopt;
-                },
-                [&pw, &fast](const DVec3& from, double distance) -> std::optional<double> {
-                    const std::optional<sim::RayHit> hit = pw.raycast(from, {0.0f, 1.0f, 0.0f}, distance, fast);
-                    return hit ? std::optional<double>(hit->point.y) : std::nullopt;
-                });
+                [&](double x, double z, double from_y, double distance) { return editor::Icicles::down_in(pw, shown_scene, x, z, from_y, distance); },
+                [&](const DVec3& from, double distance) { return editor::Icicles::up_in(pw, shown_scene, from, distance); }, pw.stats().bodies);
             // (Only asked for where it is wanted: a look for the water round the camera.)
             editor::WeatherLens::Camera eye;
             if (state.scene.weather_on_lens > 0.0f) {
