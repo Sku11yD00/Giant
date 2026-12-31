@@ -647,7 +647,7 @@ Outdoors stands_outdoors(Sky sky, bool sky_on, Hit s, float3 n, float up) {
         const float2 part = at - low;
         const int2 corner = int2(int(k & 1u), int((k >> 1u) & 1u));
         const float share = (corner.x != 0 ? part.x : 1.0 - part.x) * (corner.y != 0 ? part.y : 1.0 - part.y);
-        const float over = cover.Load(int3(clamp(int2(low) + corner, int2(0, 0), int2(last, last)), 0)) - s.world.y;
+        const float over = cover.Load(int3(clamp(int2(low) + corner, int2(0, 0), int2(last, last)), 0)) + sky.cover_near.w - s.world.y;
         if (inside) {
             // (The bare ground beside a thin wall is not its top.)
             const bool stands = grounded ? over + up > 0.7 : over > -0.3;
@@ -2579,7 +2579,7 @@ float4 far_light(Frame f, Extras extras, uint2 pixel, float3 dir, float mesh_t, 
         float far_covered;
         float far_film;
         float far_buried;
-        weather_surface(sky, world, 0.0, {}, albedo, far_rough, far_metal, far_n, vn, far_pixel, false, far_puddle, far_covered, far_buried, far_film);
+        weather_surface(sky, world, 0.0, {}, albedo, far_rough, far_metal, far_n, vn, far_pixel, false, far_puddle, far_covered, far_buried, far_film, true);
         // (No normal map's spread out here to widen a wet film's highlight: on the
         // voxels' stepped tops it would be a hard glint that crawls.)
         far_rough = max(far_rough, 0.3);
@@ -2976,12 +2976,12 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                                    wear_picture(extras.wear.x, wear_spot(s.blotch_at + extras.grime_place, s.face_n, view, edge_on, eye_pixel), 2.0, clamp(1.0 - height, 0.01, 0.99), reaches);
                 }
             }
-            if (seam_white.x + seam_white.y > 0.0) {
+            [branch] if (seam_white.x + seam_white.y > 0.0) {
                 // Under an open sky only: a metre out from its side (over its own foot the cover map has the thing
                 // itself, a crate's roof), or at the foot itself (a metre out from one crate may be under the next).
                 const float2 out_from = s.n.xz / max(length(s.n.xz), 1e-3);
-                seam_white *= max(open_sky(sky, s.world + float3(out_from.x, 0.5, out_from.y), float3(0.0, 1.0, 0.0)),
-                                  open_sky(sky, s.world, float3(0.0, 1.0, 0.0)));
+                seam_white *= max(open_sky_for(sky, s.world + float3(out_from.x, 0.5, out_from.y), float3(0.0, 1.0, 0.0), false, true),
+                                  open_sky_for(sky, s.world, float3(0.0, 1.0, 0.0), false, true));
             }
         }
         if (ground > 0.0) {
@@ -4009,8 +4009,8 @@ float4 ps_glass(float4 position : SV_Position) : SV_Target {
             // wall deep indoors, what the weather left over days is not laid: only what falls and
             // lies now, as on every other surface.)
             const bool mapped = (sky.weather_flags & 4u) != 0u;
-            const float open_front = open_sky(sky, s.world, s.n);
-            const float open_back = mapped && abs(s.n.y) < 0.9 ? open_sky(sky, s.world, -s.n) : open_front; // (flat: the same texel)
+            const float open_front = open_sky_glass(sky, s.world, s.n);
+            const float open_back = mapped && abs(s.n.y) < 0.9 ? open_sky_glass(sky, s.world, -s.n) : open_front; // (flat: the same texel)
             const float open = max(open_front, open_back);
             const float left = mapped ? open : 0.0;
             weather.rinsed = done.x * left;

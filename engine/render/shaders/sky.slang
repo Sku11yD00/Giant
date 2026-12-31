@@ -1807,7 +1807,7 @@ void cs_cloud_stir(uint3 id : SV_DispatchThreadID) {
 
 // --- Cover from above (rain and snow) ------------------------------------------
 
-// What is on top over each metre round the camera: the camera-relative
+// What is on top over each metre round the camera, and over each quarter metre near it: the camera-relative
 // height where a ray straight down first meets the voxel world (-1e9:
 // nothing), less the voxel it met (the surface is
 // somewhere in that voxel: so what is on top is never judged under
@@ -1824,6 +1824,11 @@ void cs_weather_cover(uint3 id : SV_DispatchThreadID) {
         return;
     }
     const Sky s = load_sky(push.params, push.params_offset);
+    // (One of its two squares: the wide one, or the near one under it, by its first row.)
+    const uint first_row = push.frame_offset;
+    const uint2 pixel = uint2(id.x, id.y + first_row);
+    const float2 column = first_row != 0u ? s.cover_near.xy + (float2(id.xy) + 0.5) * k_cover_near
+                                          : s.cover_origin + (float2(id.xy) + 0.5) * (s.cover_size / float(k_cover_size));
     VoxelWorld w;
     w.pool = s.voxel_pool;
     w.table = s.voxel_table;
@@ -1836,8 +1841,7 @@ void cs_weather_cover(uint3 id : SV_DispatchThreadID) {
     w.lamps_on = 0u;
     float height = -1.0e9;
     if (w.level_count > 0u) {
-        const float texel = s.cover_size / float(k_cover_size);
-        const float2 xz = s.cover_origin + (float2(id.xy) + 0.5) * texel;
+        const float2 xz = column;
         ByteAddressBuffer levels = read_buffer(w.levels);
         const float n = float(w.bricks_per_axis);
         const Level coarsest = load_level(levels, w.levels_offset, w.level_count - 1u);
@@ -1879,14 +1883,13 @@ void cs_weather_cover(uint3 id : SV_DispatchThreadID) {
             height = hit.y - voxel_fill(packed) * hit_voxel; // the voxel it met, whichever level (a cut one: its slab)
         }
     }
-    write_texture_float(push.target)[id.xy] = height;
+    write_texture_float(push.target)[pixel] = height;
     // Big bodies (a giant's capsules: she is not in the voxel world) stop what falls too,
     // in a map of its own (`target_b`: surfaces stay as wet and snowy under her as beside
     // her): under a capsule's axis, within its radius of it across the ground. (The axis's
     // height where it passes over the column: the higher end of that stretch.)
     if (s.cover_bodies != 0u) {
-        const float texel = s.cover_size / float(k_cover_size);
-        const float2 q = s.cover_origin + (float2(id.xy) + 0.5) * texel;
+        const float2 q = column;
         ByteAddressBuffer bodies = read_buffer(push.bodies);
         const uint count = min(s.cover_bodies, k_cover_bodies);
         for (uint i = 0; i < count; ++i) {
@@ -1916,6 +1919,30 @@ void cs_weather_cover(uint3 id : SV_DispatchThreadID) {
                 height = max(height, max(lerp(a.y, b.y, t0), lerp(a.y, b.y, t1)));
             }
         }
-        write_texture_float(push.target_b)[id.xy] = height;
+        write_texture_float(push.target_b)[pixel] = height;
     }
+}
+
+// The guide of one of the cover map's squares (sky_common.slang k_cover_rows), from its heights as just drawn.
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void cs_weather_cover_guide(uint3 id : SV_DispatchThreadID) {
+    if (id.x >= k_cover_size || id.y >= k_cover_size) {
+        return;
+    }
+    RWTexture2D<float> cover = write_texture_float(push.target);
+    const uint first_row = push.frame_offset;
+    const int round = cover_round(first_row != 0u);
+    float highest = -1.0e9;
+    float lowest = 1.0e9;
+    for (int y = -round; y <= round; ++y) {
+        for (int x = -round; x <= round; ++x) {
+            const int2 at = clamp(int2(id.xy) + int2(x, y), int2(0, 0), int2(int(k_cover_size) - 1, int(k_cover_size) - 1));
+            const float h = cover[uint2(at) + uint2(0u, first_row)];
+            highest = max(highest, h);
+            lowest = min(lowest, h);
+        }
+    }
+    cover[id.xy + uint2(0u, first_row + 2u * k_cover_size)] = highest;
+    cover[id.xy + uint2(0u, first_row + 4u * k_cover_size)] = lowest;
 }

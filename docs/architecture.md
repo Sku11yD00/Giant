@@ -3445,7 +3445,7 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   fog that it is, and the shaders give that share of the fog's light its colour (`dusty` in
   sky_common.slang; a zone's bank by the zone the ray comes to). `weather_light` takes the sun down and
   reddens it by the dust above; dry ground in a wind has streaks of it. In the sky passes a cover map (256^2, a metre a
-  texel round the camera, r32) marches the voxel world straight down per
+  texel round the camera, and the near square below it, r32) marches the voxel world straight down per
   column (from 800 m above, or the coarsest window's top, window by window
   to the finest holding it, so a tower's top is met in the finest voxels
   there: one march from up there stays 8 m wide) and stores the height of what
@@ -3465,7 +3465,30 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   (darker by porosity, rougher surfaces most; glossier; puddles from a
   noise that repeats every 4096 m in the hollows of flat ground) and lays
   snow on what faces up, before shading, on meshes and far-field voxels
-  alike (walls judged from the air beside them). The film of water is
+  alike (walls judged from the air beside them). The map
+  holds a second square under the first, a quarter metre a texel over
+  64 m (`k_cover_near`), each on its own grid in the world and drawn
+  every other frame in turns (`Renderer::CoverSquare`; both after a
+  jump), so the two cost what one did. Under them in the same
+  texture is their guide (`cs_weather_cover_guide`): the highest and the
+  lowest height round each texel, so on flat ground a point over all of
+  it is open and one well under it shut after a read or two; only edges
+  and slopes pay for what follows. (The far field goes by the nearest
+  texel alone, glass by one gather, `open_sky_glass`.) For surfaces the
+  wide square is then read (`open_sky_for`, one gather: how open each of the four
+  texels round the point is, blended); all open is the answer.
+  Otherwise, within 28 m the near square is asked at four places
+  round the point, and what has most of the metre round it covered is
+  shut, so rain and snow end a hand or two inside a roof's edge
+  whichever way it runs, and a wall's foot is not bare; farther off the
+  wide square alone. The edge is ragged by two sizes of noise. What is
+  low over the point (`k_cover_low` 1.5 m, fading out a metre higher: a
+  crate, a car, crates stacked) counts as a thing standing there where
+  there is open sky close by; under a ceiling there is none and a table
+  stays dry. What leans is allowed, texel by texel, what its own plane
+  climbs to there (`k_cover_own`), so a leaning wall has no line where
+  the spot asked about steps into the next texel. What falls reads the
+  nearest texel. The film of water is
   whole by a quarter of the ground's wetness (`wet_film`: under a minute
   of hard rain, `world::weather_ground` wetting in 2.5 minutes) at
   roughness `k_wet_rough` 0.4, walls half; the rest of the way the
@@ -14752,7 +14775,12 @@ have a hip roof (`fill` false leaves them out; returned as `made`, with
 kits, is never changed under them: made anew (the set made again, or
 `set_building_set` changing its module or breakable) it is numbered on
 beside it ("<set>: gable 2"). A made gable's top is kept inside the roof
-files' own thickness (the thinnest's), not the walls'. The module is
+files' own thickness (the thinnest's), not the walls'; a made hip triangle is
+as thick as the thinnest roof file that is laid (floor file where floors are
+the roof; a centimetre at least, the walls' thickness where no file is a
+slab), so it never hangs below the slabs beside it and shows no strip of its
+side from inside; it follows when the set is made again, not when its pieces
+are only edited. The module is
 measured from the whole walls alone where there are any. A file whose name
 made it a wall, a window, a door or a half wall but whose box is not the
 module's as given or measured (three or more wall files measured; over 15%
