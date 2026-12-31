@@ -6463,8 +6463,11 @@ GIANT_TEST("render: d3d12 a rainbow stands round the point opposite the sun wher
     };
     struct Seen {
         long differ = 0;   // pixels plainly not as without the bow
-        long lighter = 0;  // of them, lighter
+        long ring = 0;     // of them, up to the first bow's outer edge
+        long lighter = 0;  // of those, lighter
         long inside = 0;   // of them, well inside the ring (under 30 pixels from the middle)
+        long between = 0;  // the change between the two bows (52 to 58 pixels out, 44 to 48 degrees), all of it
+        long between_pixels = 0;
         double red_at = 0.0;  // how far out the bow's red lies, in pixels (weighted by red over blue)
         double blue_at = 0.0; // and its blue
     };
@@ -6479,7 +6482,13 @@ GIANT_TEST("render: d3d12 a rainbow stands round the point opposite the sun wher
                 const int d = dr + dg + db;
                 const double out = std::hypot(static_cast<double>(x) + 0.5 - k_w * 0.5, static_cast<double>(y) + 0.5 - k_h * 0.5);
                 seen.differ += std::abs(d) > 6 ? 1 : 0;
-                seen.lighter += d > 6 ? 1 : 0;
+                if (out > 52.0 && out < 58.0) { // (the dark band: counted by itself)
+                    seen.between += d;
+                    ++seen.between_pixels;
+                } else if (out <= 52.0) {
+                    seen.ring += std::abs(d) > 6 ? 1 : 0;
+                    seen.lighter += d > 6 ? 1 : 0;
+                }
                 seen.inside += std::abs(d) > 6 && out < 30.0 ? 1 : 0;
                 // (The first bow alone, 40 to 56 pixels out: the second's colours run the other way.)
                 if (out > 40.0 && out < 56.0) {
@@ -6553,7 +6562,9 @@ GIANT_TEST("render: d3d12 a rainbow stands round the point opposite the sun wher
     GIANT_CHECK(bow.differ > 300);            // a ring of it (the first bow alone is some 600 pixels)
     // Light added on the whole (a band holds back a little of the other colours behind it, and
     // a drop before the bow is drawn by what is behind it: some pixels may come out darker).
-    GIANT_CHECK(bow.lighter * 2 >= bow.differ);
+    GIANT_CHECK(bow.lighter * 2 >= bow.ring);
+    std::printf("rainbow: between the bows %.2f a pixel over %ld\n", static_cast<double>(bow.between) / static_cast<double>(std::max(bow.between_pixels, 1l)), bow.between_pixels);
+    GIANT_CHECK(bow.between_pixels > 500 && bow.between < -2 * bow.between_pixels); // darker there than without them
     GIANT_CHECK(bow.inside == 0);             // a ring, not a disc
     GIANT_CHECK(bow.red_at > bow.blue_at + 0.5 && bow.blue_at > 40.0); // red on the outside
     std::printf("rainbow: the red crosses the middle column at rows %d and %d; tilted 5 degrees at %d and %d\n", level.first, level.second,
