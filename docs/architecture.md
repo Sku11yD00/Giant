@@ -5926,8 +5926,10 @@ parts):
 - hair (`RLHair`), and lashes, brows and a hairstyle's scalp and base
   layers by their names or the JSON's "Node Type" (Hair, Eyelash, Brow,
   Beard): hair on cards, cut out by the opacity image at a low cutoff
-  (0.3, the plain layers 0.2: they are painted to be blended, and
-  nothing is), from both sides. `RLHair` also brings its own look
+  (0.3; the plain layers, painted to be blended, where they cover as
+  much as they would blended, 0.2 to 0.5, `cc_fair_cutoff`; the body's
+  own lashes are not drawn while worn sets reach over all of them, as in
+  Character Creator 5, until given a look), from both sides. `RLHair` also brings its own look
   ("Custom Shader": "Image" and "Variable"): "Hair Flow Map", "Hair Root
   Map" and "Hair ID Map" as the look's maps (TangentMapFlipGreen:
   `flow_green_down`); "Specular Strength" as `shine`, "Secondary
