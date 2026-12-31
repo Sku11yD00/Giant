@@ -1,0 +1,3 @@
+"""A second round of averaging in the brick. SPH: nine sets in order; SPI: by fours; OLD2: the old turns; REF45: 45 cones."""
+SPECS = [['voxel_light.slang', 'cs_clear', 'compute', 'light_clear_cs'], ['voxel_light.slang', 'cs_light', 'compute', 'light_voxels_cs']]
+VARIANTS = {'OLDB': ([], [['even', ['even_probe.py', 'EXE', '--muted', '--background']], ['woodcost', ['wood_cost_probe.py', 'EXE', 'MAPLE']]]), 'SPH': ([], [['even', ['even_probe.py', 'EXE', '--muted', '--background']], ['woodcost', ['wood_cost_probe.py', 'EXE', 'MAPLE']]]), 'OLD2': ([], [['even', ['even_probe.py', 'EXE', '--muted', '--background']]]), 'SPI': ([], [['even', ['even_probe.py', 'EXE', '--muted', '--background']]]), 'REF45': ([], [['even', ['even_probe.py', 'EXE', '--muted', '--background']]])}
