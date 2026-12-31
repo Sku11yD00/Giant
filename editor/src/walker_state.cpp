@@ -75,6 +75,7 @@ struct WalkerState::Underfoot final : nav::Ground {
     bool on_map;
     bool over_lip = false; // its middle is past the last of its floor the map has, over lower ground (the floor's own edge is nearer than a sample's)
     bool pressed = false;  // others are close by, to be shoved by
+    double wary = k_wary;  // metres more it keeps from a drop then: less the longer they hold it up
     const DVec3* level; // the middle of k_level metres each way with no drop in them, as the map has it (none: not known)
     Underfoot(const sim::PhysicsWorld& w_in, const nav::NavMap& m, double step_in, bool on, const DVec3* level_in)
         : world(w_in), map(m), step(step_in), on_map(on), level(level_in) {}
@@ -136,16 +137,16 @@ struct WalkerState::Underfoot final : nav::Ground {
         const DVec3 past{to.x + dx / way * nav::k_nav_spacing, to.y, to.z + dz / way * nav::k_nav_spacing};
         if (!near_by && !nav::drops_away(map, from, past, &water)) return false;
         if (ledge(from, to, 0.0)) return true;
-        if ((!pressed && !near_by) || !ledge(from, to)) return false;
+        if ((!pressed && !near_by) || !ledge(from, to, wary)) return false;
         // (With a drop as near behind it, a walkway: all kept to its middle, no two would pass each other.)
         const double back = -k_give / way;
         return !ledge(from, {from.x + dx * back, from.y, from.z + dz * back});
     }
     // Where the map says so, half a metre at a time: whether there is a ledge indeed, more than a step down, and
     // not the ground on the other side of a door's jamb, or a flight of stairs come down aslant.
-    bool ledge(const DVec3& from, const DVec3& to, double wary = k_wary) const {
+    bool ledge(const DVec3& from, const DVec3& to, double past = k_wary) const {
         // (As far past `to` as the map is wary of one: a crowd's shove needs that much room.)
-        const double dx = to.x - from.x, dz = to.z - from.z, far_way = std::hypot(dx, dz), way = far_way + wary;
+        const double dx = to.x - from.x, dz = to.z - from.z, far_way = std::hypot(dx, dz), way = far_way + past;
         if (!(far_way > 1e-6)) return true;
         sim::PhysicsWorld::RayFilter solid;
         solid.accept = [this](sim::BodyId id, u64) { return !world.is_character_body(id); };
@@ -687,6 +688,8 @@ WalkerState::Underfoot WalkerState::underfoot(Walker& w) const {
         }
     }
     ground.pressed = ground.level == nullptr && !w.striding && pressed(w);
+    // (Two who meet on a narrow way, each keeping that far from its edges, would never pass.)
+    ground.wary = Underfoot::k_wary / (1.0 + w.squeeze);
     return ground;
 }
 

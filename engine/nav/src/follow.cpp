@@ -139,8 +139,12 @@ Vec3 back_from_drop(const DVec3& at, const Vec3& v, float radius, float speed, c
     const float l = length(out_to);
     // (A drop on both its sides, a walkway: in from one is out to the other, and here is as good as anywhere.)
     if (!(l > 0.1f)) return v;
-    on_lip = on_lip || lip;
     const Vec3 n = out_to * (1.0f / l);
+    // (Two together point between them: at a corner that is over the edge as well, at the mouth of a walkway that
+    // lies aslant it is the way in, and stepping back from it nobody got on.)
+    const double between = look * 1.5;
+    if (l > 1.1f && !ground.falls_away(at, at + DVec3{static_cast<double>(n.x), 0.0, static_cast<double>(n.z)} * between, 0.0)) return v;
+    on_lip = on_lip || lip;
     const float in = std::min(0.3f * speed, 0.5f), across = dot(v, n);
     const Vec3 kept = across > -in ? v - n * (across + in) : v;
     const float fast = length(kept);
