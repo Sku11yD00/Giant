@@ -10,6 +10,9 @@
      by hand, a sheet of ice and a hidden pane; simulating starts, timed, and cuts them all but the last two; a
      blast breaks panes and windows; starting again cuts nothing, takes no time and adds no undo step; undone, all
      are boxes again.
+  F  24 walls each with its window in one kit, half of them side by side as one building, half apart and turned: a
+     hammer in the middle of each takes a hole out of the glass, and the frame keeps the rest (looked over by rays);
+     so it is after saving and loading; a blast before it takes that too, and nothing is left in the air.
 
 Usage: python glass_shatter_stress_probe.py <giant_editor> [--backend null --hidden] [sections]
 """
@@ -31,7 +34,7 @@ def main() -> int:
     options, letters = [], []
     for a in sys.argv[2:]:
         (options if a.startswith("--") or (options and options[-1] == "--backend") else letters).append(a)
-    sections = set("".join(letters).upper()) or set("ABCDE")
+    sections = set("".join(letters).upper()) or set("ABCDEF")
     editor = Editor(sys.argv[1], options, "glass_shatter_stress_probe", timeout=1200, cwd=os.path.dirname(os.path.abspath(__file__)))
     tool = editor.tool
     rng = random.Random(int(os.environ.get("GLASS_SEED", "1")))
@@ -206,6 +209,87 @@ def main() -> int:
                 "worst_step_ms": round(worst * 1000, 1), "loose": p["loose_pieces"], "rubble": p["rubble"]})
         # (Each size is cut four ways, once: a debug build takes about a second a cut.)
         check(first < 240, f"E: the first start took {first:.0f} s")
+
+    if "F" in sections:
+        ground()
+        brick = {"shape": "cube", "surface": "brick"}
+        tool("create_kit", {"name": "big window", "breakable": True, "pieces": [
+            {**brick, "position": [0, 0.5, 0], "scale": [2.4, 1, 0.2]},
+            {"shape": "cube", "surface": "glass", "name": "pane", "position": [0, 2, 0], "scale": [2.4, 2, 0.012]},
+            {**brick, "position": [0, 3.25, 0], "scale": [3.4, 0.5, 0.2]},
+            {**brick, "position": [-1.45, 1.5, 0], "scale": [0.5, 3, 0.2]},
+            {**brick, "position": [1.45, 1.5, 0], "scale": [0.5, 3, 0.2]}]})
+        walls = [([i * 3.4 - 18.7, 0, 0], 0.0) for i in range(12)] + [([i * 8 - 44, 0, 30], rng.uniform(-180, 180)) for i in range(12)]
+        ids = tool("create_entities", {"entities": [{"kit": "big window", "position": at, "rotation": {"yaw": yaw}} for at, yaw in walls]})["ids"]
+        tool("simulate", {"on": True})
+        settle()
+        tool("step_physics", {"seconds": 0.5})
+
+        def world(i, x, y, z):
+            at, yaw = walls[i]
+            c, s = math.cos(math.radians(yaw)), math.sin(math.radians(yaw))
+            return [at[0] + c * x + s * z, at[1] + y, at[2] - s * x + c * z]
+
+        def ray(i, x, y):
+            _, yaw = walls[i]
+            way = [-math.sin(math.radians(yaw)), 0, -math.cos(math.radians(yaw))]
+            hit = tool("raycast", {"origin": world(i, x, y, 0.5), "direction": way, "max_distance": 0.6})
+            return hit["hit"] and hit["surface"] == "glass"
+
+        def filled(i):  # where there is glass in the window, of 12 x 10 places
+            return [ray(i, -1.1 + 0.2 * x, 1.1 + 0.2 * y) for y in range(10) for x in range(12)]
+
+        whole = [sum(filled(i)) for i in range(24)]
+        check(min(whole) == 120, f"F: of 120 places filled before anything {whole}")
+        worst = 0.0
+        for i in range(24):
+            _, yaw = walls[i]
+            start = time.time()
+            hit = tool("swing", {"origin": world(i, 0.0, 2.0, 1.2), "direction": [-math.sin(math.radians(yaw)), 0, -math.cos(math.radians(yaw))], "reach": 2})
+            worst = max(worst, time.time() - start)
+            check(hit.get("loosened", 0) > 0, f"F {i}: the hammer broke nothing: {hit}")
+            tool("step_physics", {"seconds": 0.1})
+        for _ in range(8):
+            tool("step_physics", {"seconds": 1})
+        after = [filled(i) for i in range(24)]
+        kept = [sum(a) for a in after]
+        rims = [[sum(a[:12]), sum(a[108:]), sum(a[0::12]), sum(a[11::12])] for a in after]
+        report({"step": "F", "glass_of_120": kept, "blow_ms": round(worst * 1000), "loose": tool("get_physics")["loose_pieces"], "rubble": tool("get_physics")["rubble"]})
+        for i in range(24):
+            check(24 <= kept[i] < 116, f"F {i}: {kept[i]} of 120 places keep glass")
+            check(min(rims[i]) >= 4, f"F {i}: a side of the frame keeps little: {rims[i]}")
+            check(not after[i][5 * 12 + 6], f"F {i}: glass where the hammer struck")
+        path = os.path.join(tempfile.mkdtemp(prefix="giant_glass_"), "windows.json")
+        tool("keep_damage")
+        tool("save_scene", {"path": path})
+        tool("new_scene", {})
+        tool("load_scene", {"path": path})
+        tool("simulate", {"on": True})
+        settle()
+        for _ in range(4):
+            tool("step_physics", {"seconds": 1})
+        again = [sum(filled(i)) for i in range(24)]
+        check(all(abs(a - k) <= 2 for a, k in zip(again, kept)), f"F: after loading {again}")
+        # Hammered on where glass is left, till it is out.
+        for _ in range(12):
+            places = [k for k, there in enumerate(filled(0)) if there]
+            if not places:
+                break
+            x, y = -1.1 + 0.2 * (places[0] % 12), 1.1 + 0.2 * (places[0] // 12)
+            hit = tool("swing", {"origin": world(0, x, y, 1.2), "direction": [0, 0, -1], "reach": 2})
+            check(hit.get("loosened", 0) > 0, f"F: the hammer broke nothing of what was left: {hit}")
+            tool("step_physics", {"seconds": 1})  # (what falls past the next place is no target)
+        cleared = sum(filled(0))
+        check(cleared == 0, f"F: {cleared} of 120 places left after hammering it all out")
+        start = time.time()
+        for i in range(24):
+            tool("explode", {"position": world(i, 0.0, 2.0, 1.5), "kilograms": 3})
+        blast = time.time() - start
+        for _ in range(10):
+            tool("step_physics", {"seconds": 1})
+        gone = [sum(filled(i)) for i in range(24)]
+        report({"step": "F", "after_loading": again, "after_a_blast": gone, "blasts_ms": round(blast * 1000)})
+        check(max(gone) == 0, f"F: glass left hanging after a blast: {gone}")
 
     print(f"glass: {len(failures)} failures")
     editor.close()
