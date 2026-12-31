@@ -14761,6 +14761,17 @@ those stairs it keeps them straight (make_grey_box_set says which in
 beside its well, gets no stairs (`no_stairs`), as does a set with the
 landing stairs and another flight beside them.
 
+*Roofs reach past the walls.* A gable or hip roof of build_building goes
+`overhang` metres (default 0.4) past the walls: down past them at the
+eaves, and along past a gable's ends, where the gable stays in the wall's
+line. It is the same rows of slabs, only longer: a gable's last column is
+cut up to a sixteenth of the module as before, and what that adds is
+shared by both ends, so they reach equally far. At most half a module, and
+at the eaves no more than hangs a fifth of a storey under the walls' top
+before that rounding (a 75 degree roof would else hang over the windows).
+0 for houses built wall to wall: two roofs in one plane would show through
+each other. A flat roof ends at its walls.
+
 *In the editor.* As the editor map places them: the toolbar's Snap and
 Build each have an arrow beside them opening their options (a right-click
 does too), Snap's with "Snap the picked things to the grid" (snap_to_grid);
@@ -14768,7 +14779,7 @@ Build's short list ends in "More...", the Building panel (Scene group,
 ui/building_panel.cpp): the building sets (pick, grey box, from a folder,
 module, each piece's role and weight) and every option for new buildings,
 kept on the viewport tool (build_roof_shape, build_windows, build_door,
-build_stairs). The Details card "Building piece" (order 400) shows a picked
+build_stairs, build_overhang). The Details card "Building piece" (order 400) shows a picked
 piece's set, role and variant (building_piece_of) and swaps them; the Add
 menu's Buildings > Grey-box building runs add_grey_box_building (the
 grey-box set made first if there is none, one undo step; Placeable's

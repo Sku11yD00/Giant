@@ -616,7 +616,7 @@ bool rectangle(std::span<const DVec3> points) {
 
 BuildingPlan plan_building(const BuildingSet& set, std::span<const DVec3> points, usize storeys, bool floors, RoofKind roof, float pitch,
                            usize most, double gable_height, usize window_every, bool door, bool stairs, bool landings,
-                           double roof_thickness) {
+                           double roof_thickness, double overhang) {
     BuildingPlan plan;
     const double h = static_cast<double>(set.height);
     const double w = static_cast<double>(set.width);
@@ -807,12 +807,16 @@ BuildingPlan plan_building(const BuildingSet& set, std::span<const DVec3> points
     const double slope = static_cast<double>(pitch_used) * 3.14159265358979323846 / 180.0;
     const double half = span * 0.5;
     const double rise = half * std::tan(slope);
-    const double run = half / std::cos(slope);
+    // (Past the walls, along the ground: at most half a module, and at the eaves no lower than a fifth of a storey
+    // under the walls' top, or a steep roof would hang over the windows.)
+    const double past = std::isfinite(overhang) ? std::clamp(overhang, 0.0, w * 0.5) : 0.0;
+    const double run = (half + std::min(past, 0.2 * h / std::tan(slope))) / std::cos(slope);
     const DVec3 r0{q0.x + v.x * half, top + rise, q0.z + v.z * half};
     const DVec3 r1 = r0 + u * length;
     // (A leftover under a sixteenth of the module is no piece: the one before reaches over it.)
     const auto count = [&](double d) { return std::max<usize>(1, static_cast<usize>(std::ceil(d / w - 1.0 / 16.0))); };
-    const usize along = count(length);
+    const double roofed = roof == RoofKind::gable ? length + 2.0 * past : length;
+    const usize along = count(roofed);
     const usize down = count(run);
     if (roof == RoofKind::hip) {
         // The hip: four slopes at one pitch, so in plan each hip runs at 45 degrees from a corner to the ridge,
@@ -893,10 +897,13 @@ BuildingPlan plan_building(const BuildingSet& set, std::span<const DVec3> points
         return plan;
     }
     if (along * down * 2 + plan.places.size() > most) return too_many();
+    // The last column is cut up to sixteenths; what that is over is shared by both ends of a roof that reaches past them.
+    const float last = sixteenths_up((roofed - w * static_cast<double>(along - 1)) / w);
+    const double before = past > 0.0 ? (w * (static_cast<double>(along - 1) + static_cast<double>(last)) - length) * 0.5 : 0.0;
     for (const double side : {-1.0, 1.0}) {
         const DVec3 d = v * side; // down the slope, flat
         const DVec3 e{d.z, 0.0, -d.x};
-        const DVec3 start = e.x * u.x + e.z * u.z > 0.0 ? r0 : r1;
+        const DVec3 start = (e.x * u.x + e.z * u.z > 0.0 ? r0 : r1) - e * before;
         const DVec3 down_slope{d.x * std::cos(slope), -std::sin(slope), d.z * std::cos(slope)};
         for (usize k = 0; k < down; ++k) {
             for (usize i = 0; i < along; ++i) {
@@ -905,7 +912,7 @@ BuildingPlan plan_building(const BuildingSet& set, std::span<const DVec3> points
                 p.at = start + e * (w * static_cast<double>(i)) + down_slope * (w * static_cast<double>(k));
                 p.yaw = yaw_along(e.x, e.z);
                 p.pitch = static_cast<float>(slope * 180.0 / 3.14159265358979323846);
-                if (i + 1 == along) p.stretch = sixteenths_up((length - w * static_cast<double>(along - 1)) / w);
+                if (i + 1 == along) p.stretch = last;
                 if (k + 1 == down) p.stretch_z = sixteenths_up((run - w * static_cast<double>(down - 1)) / w);
                 plan.places.push_back(p);
             }
@@ -913,8 +920,8 @@ BuildingPlan plan_building(const BuildingSet& set, std::span<const DVec3> points
     }
     if (has_role(set, BuildingRole::roof_ridge)) {
         for (usize i = 0; i < along; ++i) {
-            PiecePlace p{BuildingRole::roof_ridge, r0 + u * (w * static_cast<double>(i)), yaw_along(u.x, u.z), 1.0f, {}};
-            if (i + 1 == along) p.stretch = sixteenths_up((length - w * static_cast<double>(along - 1)) / w);
+            PiecePlace p{BuildingRole::roof_ridge, r0 + u * (w * static_cast<double>(i) - before), yaw_along(u.x, u.z), 1.0f, {}};
+            if (i + 1 == along) p.stretch = last;
             plan.places.push_back(p);
         }
     }
@@ -2484,7 +2491,8 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
         }
         const BuildingPlan plan = plan_building(*set, points, storeys, args.value("floors", true), roof,
                                                 args.value("pitch", k_default_roof_pitch), k_max_placed, gable_height,
-                                                args.value("windows", usize{2}), args.value("door", true), stairs, landings, roof_thickness);
+                                                args.value("windows", usize{2}), args.value("door", true), stairs, landings, roof_thickness,
+                                                args.value("overhang", static_cast<double>(k_default_roof_overhang)));
         if (!plan.problem.empty()) return CommandResult::failure(plan.problem);
         if (plan.places.empty()) return CommandResult::failure("the outline makes nothing (too small, or all in one place)");
         CommandResult r = result(place_pieces(state, context, set->name, plan.places), plan.cut);
@@ -2509,8 +2517,10 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
          "with the set's roof_hip triangle at each end, which the grey box has; a mesh one is a flat triangle, its right "
          "angle at its low corner, a module along x and z, laid a quarter turn round at each row's far end; the pitch "
          "to half a degree and rows' ends cut exactly, so hip roofs share cut pieces by footprint and pitch), flat (the set's roof pieces, else its floors, on top) or none. A roof's last row and column are "
-         "cut up to whole sixteenths of the module (a little eave and gable overhang), so buildings share their cut "
-         "pieces; walls cut to fit are counted in walls_cut. Windows and a door by rule (when the set has them): "
+         "cut up to whole sixteenths of the module, so buildings share their cut "
+         "pieces; walls cut to fit are counted in walls_cut. `overhang`: how far a gable or hip roof reaches past the walls, "
+         "at the eaves and a gable's ends (metres, 0 to 2, default 0.4, and up to a sixteenth of the module more; at most half a module, and less at a steep roof's eaves, "
+         "which hang no lower than about a fifth of a storey; 0 for houses built wall to wall). Windows and a door by rule (when the set has them): "
          "on each side, from its middle wall out, every `windows`th wall a window (default 2, 0 none; a side's end "
          "walls kept solid when it has three or more), and with `door` (default true) the middle wall of the longest "
          "side on the ground storey a door. With `stairs` (default true; with floors, two storeys or more and a set "
@@ -2531,6 +2541,7 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
                 {"floors", {{"type", "boolean"}}},
                 {"roof", {{"type", "string"}, {"enum", {"auto", "none", "flat", "gable", "hip"}}}},
                 {"pitch", number_schema(5, 75)},
+                {"overhang", number_schema(0, 2)},
                 {"windows", {{"type", "integer"}, {"minimum", 0}, {"maximum", 16}}},
                 {"door", {{"type", "boolean"}}},
                 {"stairs", {{"type", "boolean"}}},
