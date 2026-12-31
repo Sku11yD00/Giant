@@ -2556,46 +2556,63 @@ usize shatter_glass_by_default(EditorState& state, CommandContext* context) {
         if (to_cut.empty()) continue;
         if (kits.empty()) kits = state.scene.kits;
         world::Kit& kit = kits[at];
-        for (const u32 i : to_cut) {
-            const world::KitPiece p = kit.pieces[i]; // (a copy: the kit grows)
-            const Vec3 size{std::abs(p.transform.scale.x), std::abs(p.transform.scale.y), std::abs(p.transform.scale.z)};
-            MeshLibrary::CutAsk ask;
-            ask.file = MeshLibrary::box_path(size);
-            ask.style = break_style_for(world::Surface::glass);
-            // (No more than may be cut from one piece: a scene with more does not load.)
-            ask.pieces = std::min(glass_shards(size), static_cast<u32>(world::k_max_piece_children));
-            ask.seed = 1;
-            Json notes = Json::array();
-            std::string why;
-            std::optional<std::vector<world::KitPiece>> shards = cut_kit_pieces(*state.meshes, ask, std::nullopt, false, notes, why);
-            if (!shards || shards->size() < 3 || shards->size() - 1 > world::k_max_piece_children) {
-                if (!shards) log_warning("editor", "kit \"" + kit.name + "\": its glass \"" + p.name + "\" is left whole: " + why);
-                continue;
+        // Its pieces with those panes' shards, cut one way.
+        usize cut = 0;
+        const auto with_shards = [&](u32 seed, std::vector<world::KitPiece> pieces) {
+            cut = 0;
+            for (const u32 i : to_cut) {
+                const world::KitPiece p = pieces[i]; // (a copy: the kit grows)
+                const Vec3 size{std::abs(p.transform.scale.x), std::abs(p.transform.scale.y), std::abs(p.transform.scale.z)};
+                MeshLibrary::CutAsk ask;
+                ask.file = MeshLibrary::box_path(size);
+                ask.style = break_style_for(world::Surface::glass);
+                // (No more than may be cut from one piece: a scene with more does not load.)
+                ask.pieces = std::min(glass_shards(size), static_cast<u32>(world::k_max_piece_children));
+                ask.seed = seed;
+                Json notes = Json::array();
+                std::string why;
+                std::optional<std::vector<world::KitPiece>> shards = cut_kit_pieces(*state.meshes, ask, std::nullopt, false, notes, why);
+                if (!shards || shards->size() < 3 || shards->size() - 1 > world::k_max_piece_children) {
+                    if (!shards && seed == 1) log_warning("editor", "kit \"" + kit.name + "\": its glass \"" + p.name + "\" is left whole: " + why);
+                    continue;
+                }
+                if (pieces.size() + shards->size() - 1 > world::k_max_kit_pieces) {
+                    log_warning("editor", "kit \"" + kit.name + "\": its glass \"" + p.name + "\" is left whole: the kit would hold more than " +
+                                              std::to_string(world::k_max_kit_pieces) + " pieces");
+                    continue;
+                }
+                const world::Material plain = shards->front().material;
+                (void)give_look(*shards, plain, p.material);
+                // (Cut at the size it is: put where it stands and turned as it is, mirrored where it is.)
+                world::Transform fit = p.transform;
+                fit.scale = {std::copysign(1.0f, fit.scale.x), std::copysign(1.0f, fit.scale.y), std::copysign(1.0f, fit.scale.z)};
+                place_cut_pieces(*shards, fit);
+                for (usize k = 1; k < shards->size(); ++k) {
+                    world::KitPiece& shard = (*shards)[k];
+                    shard.material.surface = world::Surface::glass;
+                    shard.name = (p.name.empty() ? std::string("glass") : p.name) + " " + std::to_string(k);
+                    if (shard.name.size() > world::k_max_name_bytes) shard.name = "shard " + std::to_string(k);
+                    shard.parent = i;
+                    shard.level = p.level != 0 && p.level < world::k_max_piece_level ? p.level + 1 : 0;
+                    shard.strength = p.strength;
+                    pieces.push_back(std::move(shard));
+                }
+                ++cut;
             }
-            if (kit.pieces.size() + shards->size() - 1 > world::k_max_kit_pieces) {
-                log_warning("editor", "kit \"" + kit.name + "\": its glass \"" + p.name + "\" is left whole: the kit would hold more than " +
-                                          std::to_string(world::k_max_kit_pieces) + " pieces");
-                continue;
-            }
-            const world::Material plain = shards->front().material;
-            (void)give_look(*shards, plain, p.material);
-            // (Cut at the size it is: put where it stands and turned as it is, mirrored where it is.)
-            world::Transform fit = p.transform;
-            fit.scale = {std::copysign(1.0f, fit.scale.x), std::copysign(1.0f, fit.scale.y), std::copysign(1.0f, fit.scale.z)};
-            place_cut_pieces(*shards, fit);
-            for (usize k = 1; k < shards->size(); ++k) {
-                world::KitPiece& shard = (*shards)[k];
-                shard.material.surface = world::Surface::glass;
-                shard.name = (p.name.empty() ? std::string("glass") : p.name) + " " + std::to_string(k);
-                if (shard.name.size() > world::k_max_name_bytes) shard.name = "shard " + std::to_string(k);
-                shard.parent = i;
-                shard.level = p.level != 0 && p.level < world::k_max_piece_level ? p.level + 1 : 0;
-                shard.strength = p.strength;
-                kit.pieces.push_back(std::move(shard));
-            }
-            changed = true;
-            ++made;
-        }
+            return pieces;
+        };
+        const std::vector<world::KitPiece> as_made = kit.pieces;
+        kit.pieces = with_shards(1, as_made);
+        const usize here = cut;
+        if (here == 0) continue;
+        changed = true;
+        made += here;
+        // (And in other ways, so two walls of it side by side do not break alike.)
+        cut_other_ways(kit, [&](u32 n) -> std::optional<std::vector<world::KitPiece>> {
+            std::vector<world::KitPiece> other = with_shards(1 + n * 7919u, as_made);
+            if (cut != here) return std::nullopt;
+            return other;
+        });
     }
     if (made > 0) log_info("editor", "glass shatters by itself: " + std::to_string(made) + " boxes of glass cut into their shards");
     if (changed) {
