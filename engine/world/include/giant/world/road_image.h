@@ -40,15 +40,17 @@ struct RoadImageFit {
     bool half = false;   // of half of one: `from` its middle, `to` its edge, the other side mirrored
     bool turned = false; // the road runs along the image's width (else its height)
     // Where the road lies across the image (0 to 1): its left edge and right, or half's above
-    // (then `to` may be the lower).
+    // (then, or flipped, `to` may be the lower).
     float from = 0.0f, to = 1.0f;
     // The part of that which is bare road, with no painted line or verge, for where two roads
     // cross; from under to. Both 0: none found.
     float plain_from = 0.0f, plain_to = 0.0f;
     bool operator==(const RoadImageFit&) const = default;
 };
+// `flipped`: the other way round across the road from what is found (a half's middle at its other
+// side, a whole road's left on its right).
 // `across` the slices along the image's width, `down` those down its height.
-RoadImageFit fit_road_image(RoadImageKind kind, RoadImageWay way, const ImageProfile& across, const ImageProfile& down);
+RoadImageFit fit_road_image(RoadImageKind kind, RoadImageWay way, bool flipped, const ImageProfile& across, const ImageProfile& down);
 // Metres of road one length of the picture covers so it is not stretched: `width` the road's,
 // `aspect` the image's width over its height.
 float road_image_length(const RoadImageFit& fit, float width, float aspect);

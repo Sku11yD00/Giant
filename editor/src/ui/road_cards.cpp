@@ -161,7 +161,7 @@ void RoadCards::look(const Item& item, DetailsEdit& edit) {
     if (!ImGui::TreeNode("Pictures")) return;
     if (Cards::reset_dot(s.road_tiling != usual.road_tiling, "Picture size")) edit.set("road", {{"tiling", nullptr}});
     if (const auto v = held("Picture size (m)", s.road_tiling, 0.02f, world::k_min_road_tiling, world::k_max_road_tiling, "%.2f",
-                            "How many metres of road one picture covers.")) {
+                            "How many metres of road one picture covers, as a tile. A picture of the whole road goes by Picture length.")) {
         edit.set("road", {{"tiling", *v}});
     }
     const auto map = [&](const char* label, const char* key, const std::string& now, const char* about) {
@@ -186,6 +186,10 @@ void RoadCards::look(const Item& item, DetailsEdit& edit) {
             edit.set("road", {{"image_way", world::road_image_way_name(static_cast<world::RoadImageWay>(way))}});
         }
         item_help("Which way the road goes in a picture of a road.");
+        bool flipped = s.road_image_flipped;
+        if (Cards::reset_dot(flipped, "Swap sides")) edit.set("road", {{"image_flipped", nullptr}});
+        if (ImGui::Checkbox("Swap sides", &flipped)) edit.set("road", {{"image_flipped", flipped ? Json(true) : Json(nullptr)}});
+        item_help("The picture the other way round. For half a road whose verge came out in the middle.");
         if (Cards::reset_dot(s.road_image_length != usual.road_image_length, "Picture length")) edit.set("road", {{"image_length", nullptr}});
         if (const auto v = held("Picture length (m)", s.road_image_length, 0.05f, 0.0f, world::k_max_road_image_length, "%.2f",
                                 "How many metres along the road a picture of a road covers. 0: as many as leave it unstretched.")) {

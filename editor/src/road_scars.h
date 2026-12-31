@@ -16,6 +16,7 @@
 #pragma once
 
 #include "physics_state.h"
+#include "road_picture.h"
 
 #include "giant/render/renderer.h"
 #include "giant/world/cell.h"
@@ -55,6 +56,7 @@ struct RoadScar {
     Vec3 chunk_color{};
     world::MaterialMaps maps;
     float dry_roughness = -1.0f; // (RecipeStep::road_dry_roughness: its chunks are as dull as the road)
+    RoadImageLook image; // (and how it wears its images: a picture of a road is no slab's)
     std::vector<render::Decal> decals;
     std::vector<RoadChunk> chunks;
 };

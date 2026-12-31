@@ -246,6 +246,7 @@ struct SceneFrame {
         // found from, with its roughness texture's mean, each time the textures change.
         float road_dry = k_not_a_road;
         RoadImageLook road_image; // (and what its road_image is found from, with its colour texture's slices)
+        Vec3 base_color{};        // (its own, for a slab of a road wearing a picture: set_textures)
     };
     static constexpr float k_not_a_road = -2.0f;
     std::vector<MaterialKind> material_kind;

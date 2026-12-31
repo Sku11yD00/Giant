@@ -309,6 +309,26 @@ GIANT_TEST("road meshes: a road's puddles, snow tracks and tiling reach what is 
     std::filesystem::remove_all(dir, ec);
 }
 
+GIANT_TEST("road mesh: where its edge comes to lie on another road its rows stay whole at every level of detail") {
+    // A long straight flat road, all of which a coarser level would flatten to a few triangles; rows 40 to 44 on another.
+    RoadStrip s;
+    s.across = 5;
+    for (u32 r = 0; r < 80; ++r) {
+        for (const float t : {-1.0f, -0.5f, 0.0f, 0.5f, 1.0f}) s.points.push_back({t * 4.0f, 0.0f, static_cast<float>(r)});
+        for (u32 c = 0; c < 5; ++c) s.under.push_back(r >= 40 && r <= 44 && c == 4 ? 1 : 0);
+        s.along.push_back(static_cast<float>(r));
+        s.half.push_back(4.0f);
+        s.side.push_back({1.0f, 0.0f, 0.0f});
+    }
+    std::vector<u8> locked;
+    const geometry::TriangleMesh mesh = road_mesh({s}, 4.0f, 0.0f, &locked);
+    GIANT_CHECK(locked.size() == mesh.vertices.size());
+    std::array<u32, 80> held{};
+    for (usize k = 0; k < locked.size(); ++k) held[static_cast<usize>(std::lround(mesh.vertices[k].position.z))] += locked[k] != 0 ? 1u : 0u;
+    for (const usize row : {usize{39}, usize{40}, usize{44}, usize{45}}) GIANT_CHECK(held[row] == 5);
+    GIANT_CHECK(held[30] == 0 && held[42] == 2 && held[60] == 0); // (a dipped edge keeps itself and the point next in)
+}
+
 GIANT_TEST("road meshes: a picture of a road reaches what is drawn as it lies in it, once it is read; a tile, or one told to be, does not") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::null;
@@ -391,6 +411,9 @@ GIANT_TEST("road meshes: a picture of a road reaches what is drawn as it lies in
     GIANT_CHECK(is.plain_from == 0.0f && is.plain_to > 0.5f && is.plain_to < 0.594f); // (the tarmac, short of the line)
     // Unstretched: 4 m (half its mean width) over 0.797 of the image's height, and its width is twice that.
     GIANT_CHECK(std::abs(is.length - 4.0f / is.to * 2.0f) < 0.01f);
+    // A slab off it wears no picture: its bare tarmac's colour, 90 of 255 (sRGB), times the road's own.
+    const RoadPicture picture = road_picture(textures.entry(textures.request(road.road_maps)[0])->summary, road_image_look(road));
+    GIANT_CHECK(picture.fit.half && std::abs(picture.color.x - 0.1022f) < 0.012f && std::abs(picture.color.z - 0.1022f) < 0.012f);
     // Its settings, each alone; no mesh made again for any.
     world::RecipeStep& s = scene.recipe.steps[0];
     s.road_image_length = 3.0f;
@@ -2368,7 +2391,7 @@ GIANT_TEST("a road's cards: nothing asked for untouched; every control dragged, 
             const world::RecipeStep usual;
             GIANT_CHECK(f.run("set_path", {{"step", 0}, {"amount", 0.3}, {"layer", 2}, {"edge", 3.0}, {"wear", 0.7},
                                            {"road", {{"color", {0.9, 0.1, 0.1}}, {"roughness", 0.1}, {"soft_edge", 0.77}, {"tiling", 9.0}, {"puddles", 0.2},
-                                                     {"snow_tracks", 0.123}, {"dry_roughness", 0.33}, {"image", "half"}, {"image_way", "up"}, {"image_length", 7.0},
+                                                     {"snow_tracks", 0.123}, {"dry_roughness", 0.33}, {"image", "half"}, {"image_way", "up"}, {"image_flipped", true}, {"image_length", 7.0},
                                                      {"clear_crossings", false},
                                                      {"maps", {{"base_color", "a.png"}, {"normal", "b.png"}, {"roughness", "r.png"}}}}}}).ok);
             for (float y = row; y < 2390.0f; y += row) {
@@ -2383,7 +2406,8 @@ GIANT_TEST("a road's cards: nothing asked for untouched; every control dragged, 
             GIANT_CHECK(s.road_puddles == usual.road_puddles && s.road_snow_tracks == usual.road_snow_tracks && s.road_maps.base_color.empty() &&
                         s.road_maps.normal.empty() && s.prop_changes.empty());
             GIANT_CHECK(s.road_dry_roughness == usual.road_dry_roughness && s.road_maps.roughness.empty());
-            GIANT_CHECK(s.road_image == usual.road_image && s.road_image_way == usual.road_image_way && s.road_image_length == 0.0f && s.road_clear_crossings);
+            GIANT_CHECK(s.road_image == usual.road_image && s.road_image_way == usual.road_image_way && s.road_image_length == 0.0f && !s.road_image_flipped &&
+                        s.road_clear_crossings);
             GIANT_CHECK(s.path == start.steps[0].path);
         }
         for (const std::string& r : refused) log_warning("test", r.substr(0, 400));

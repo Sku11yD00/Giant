@@ -504,7 +504,7 @@ bool RecipeStep::operator==(const RecipeStep& other) const {
              road_color == other.road_color && road_roughness == other.road_roughness && road_maps == other.road_maps &&
              road_tiling == other.road_tiling && road_soft_edge == other.road_soft_edge &&
              road_puddles == other.road_puddles && road_snow_tracks == other.road_snow_tracks && road_dry_roughness == other.road_dry_roughness &&
-             road_image == other.road_image && road_image_way == other.road_image_way &&
+             road_image == other.road_image && road_image_way == other.road_image_way && road_image_flipped == other.road_image_flipped &&
              road_image_length == other.road_image_length && road_clear_crossings == other.road_clear_crossings && wear == other.wear && wear_pictures == other.wear_pictures &&
              baked == other.baked && props == other.props && prop_changes == other.prop_changes)) &&
            recipe_steps_alike(*this, other);
