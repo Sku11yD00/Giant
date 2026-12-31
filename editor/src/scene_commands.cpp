@@ -1504,6 +1504,7 @@ Json render_settings_json(const EditorState& state) {
             {"water_breakers", state.render_settings.water_breakers},
             {"water_chop", state.render_settings.water_chop},
             {"water_ripples", state.render_settings.water_ripples},
+            {"water_foam_pictures", state.render_settings.water_foam_pictures},
             {"water_parts_off", state.render_settings.water_parts_off},
             {"last_frame",
              {{"instances", s.instances}, {"draws", s.draws}, {"post_draws", s.post_draws}, {"multisampled", s.multisampled}, {"samples", s.samples},
@@ -2619,7 +2620,8 @@ void request_scene_textures(EditorState& state) {
         return m.skin && !m.eye &&
                (!m.skin->detail_normal.empty() ||
                 (!m.skin->displacement.empty() && m.skin->relief_levels > 0 && m.skin->displacement_depth > 0.0f) ||
-                (!m.skin->transmission_map.empty() && m.skin->transmission > 0.0f));
+                (!m.skin->transmission_map.empty() && m.skin->transmission > 0.0f) || !m.skin->detail_mask.empty() ||
+                !m.skin->spread_mask.empty());
     };
     const auto ask_skin = [&](const world::SkinLook& s) {
         if (!s.detail_normal.empty()) state.textures->request(s);
@@ -2627,11 +2629,13 @@ void request_scene_textures(EditorState& state) {
             state.textures->request_displacement(s);
         }
         if (!s.transmission_map.empty() && s.transmission > 0.0f) state.textures->request_transmission(s);
+        state.textures->request_masks(s);
     };
     // Hair cards' own maps (Character Creator's flow, root and ID maps), the same way.
     const auto hair_maps = [](const world::Material& m) {
         return m.hair_cards && !m.skin && !m.eye &&
-               (!m.hair_cards->flow_map.empty() || !m.hair_cards->root_map.empty() || !m.hair_cards->id_map.empty());
+               (!m.hair_cards->flow_map.empty() || !m.hair_cards->root_map.empty() || !m.hair_cards->id_map.empty() ||
+                !m.hair_cards->shine_mask.empty());
     };
     const auto ask = [&](world::Shape shape, const std::string& mesh, const world::Material& m) {
         // An eye is never skin too, so its skin (only code can set both) asks for nothing.
@@ -3492,6 +3496,24 @@ std::string land(EditorState& state, Placing& p) {
     Entity e;
     std::string error = new_entity(fields, state, e);
     EntityId id = 0;
+    if (error.empty() && e.shape == world::Shape::mesh) {
+        // A plant moves in the wind by itself, as one strewn from the same file does (scatter_by_kind says which files
+        // are plants and how they move); set_entity or the Foliage card changes it for this one.
+        world::ScatterItem as_strewn;
+        as_strewn.shape = world::Shape::mesh;
+        as_strewn.material = e.material;
+        as_strewn.material.sway = as_strewn.material.flutter = 0.0f;
+        scatter_by_kind(meshes, as_strewn, nullptr);
+        // (Not what is cut out as leaves are but made of metal or glass: a grate, a fence, a window's bars.)
+        // (A metallic factor beside a metal map only scales the map: exporters write 1 there for leaves too.)
+        const world::Material* const file_look = meshes[0]->material ? &*meshes[0]->material : nullptr;
+        const bool metal_map = file_look != nullptr && (!file_look->maps.roughness_metal.empty() || !file_look->maps.metallic.empty());
+        const bool hard = (e.material.metallic >= 0.5f && !metal_map) || e.material.surface == world::Surface::metal || e.material.surface == world::Surface::glass;
+        if (!hard && e.material.sway == 0.0f && e.material.flutter == 0.0f) {
+            e.material.sway = as_strewn.material.sway;
+            e.material.flutter = as_strewn.material.flutter;
+        }
+    }
     if (error.empty()) {
         if (p.args.value("stand", false)) e.transform.position.y += standing_lift(e, state);
         id = state.scene.add(e);
@@ -4735,6 +4757,8 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "water_ripples: lakes, ponds and rivers take their fine waves from a real sea's slopes, sliding over still "
          "water and carried down running water (default on; off: a few made-up waves alone; "
          "last_frame.sky.water_ripples says whether water was drawn with them). "
+         "water_foam_pictures: foam is drawn through built-in pictures of real foam, a sea's lace and a river's white "
+         "water (default on; off: through a pattern of cells worked out, which read as a honeycomb where foam lay thin). "
          "water_parts_off: for measuring what the water's shading costs, the parts of it left out, bits added: 1 what "
          "stands in the water, 2 the made-up waves, 4 the chop's slopes, 8 shadows on it, 16 caustics, 32 the water's "
          "own colour, 64 lumps of froth, 128 the chop's whitecaps, 256 the sky in the mirror, 512 lamps, 1024 the air "
@@ -4865,6 +4889,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"water_breakers", {{"type", "boolean"}}},
                 {"water_chop", {{"type", "boolean"}}},
                 {"water_ripples", {{"type", "boolean"}}},
+                {"water_foam_pictures", {{"type", "boolean"}}},
                 {"water_parts_off", number(0, render::k_water_parts, "Bits. Default 0.")},
                 {"wind_distance", number(0, 100000, "Metres from the camera that swaying materials move in the "
                                                     "wind, fading out over the last third. 0: nothing sways. "
@@ -5051,6 +5076,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.water_breakers = args.value("water_breakers", r.water_breakers);
              r.water_chop = args.value("water_chop", r.water_chop);
              r.water_ripples = args.value("water_ripples", r.water_ripples);
+             r.water_foam_pictures = args.value("water_foam_pictures", r.water_foam_pictures);
              r.water_parts_off = static_cast<u32>(std::clamp(args.value("water_parts_off", static_cast<double>(r.water_parts_off)), 0.0, static_cast<double>(render::k_water_parts)));
              r.wind_distance = args.value("wind_distance", r.wind_distance);
              r.grow_pixels = args.value("grow_pixels", r.grow_pixels);

@@ -379,6 +379,12 @@ struct SkinLook {
     float lobe_mix = 0.15f;
     float transmission = 1.0f;
     std::string transmission_map;
+    // Where its detail normals show (an image's red: white all of them, black none, as lips and
+    // lids have no pores: Character Creator's MicroNormalMask) and where its light spreads (an
+    // image's red: mid grey as `strength` says, black not at all, white twice it, kept to 1:
+    // Character Creator's SSS Map). Cooked into one texture, read once; "" for none.
+    std::string detail_mask;
+    std::string spread_mask;
     std::string detail_normal;
     float detail_tiling = 16.0f;
     float detail_strength = 1.0f;
@@ -511,6 +517,9 @@ struct HairCardLook {
     bool flow_green_down = false;
     std::string root_map;
     std::string id_map;
+    // Where it shines (an image over the mesh's uvs, grey, linear; "" for none: everywhere):
+    // both highlights times it. Character Creator's "Hair Specular Mask Map".
+    std::string shine_mask;
     float id_shift_dark = 0.0f;
     float id_shift_light = 0.0f;
     float recolor = 0.0f;
