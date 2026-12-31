@@ -140,6 +140,8 @@ inline constexpr float k_seam_most = 0.5f;
 // Material::flags: what is green in it turns with the year (render::Material::season), as leaves or as grass.
 inline constexpr u32 k_material_season_leaves = 1u << 27;
 inline constexpr u32 k_material_season_grass = 1u << 28;
+// Material::flags: reflections a wide soft glow, never sharp ones (render::Material::soft_reflections).
+inline constexpr u32 k_material_soft_reflections = 1u << 29;
 // RasterPush::kinds: the pass draws a shadow (its materials with k_material_no_shadow left out).
 inline constexpr u32 k_kinds_shadow = 1u << 8;
 inline constexpr u32 k_kinds_small = 1u << 9; // raster.slang: instances under 0.6 m in radius alone (glass's last surfaces)

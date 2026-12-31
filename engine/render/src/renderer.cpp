@@ -179,6 +179,7 @@ gpu::Material to_gpu(const Material& m, Descriptor&& descriptor, usize skin_look
     }
     out.canopy = std::isfinite(m.canopy) ? std::clamp(m.canopy, 0.0f, 1.0f) : 0.0f;
     if (!m.casts_shadow && !m.terrain) out.flags |= gpu::k_material_no_shadow;
+    if (m.soft_reflections) out.flags |= gpu::k_material_soft_reflections;
     // (Glass's metallic is its coating, ps_glass's: drawn solid, glass off or a debug view, it is no metal.)
     if (m.glass && !glass_on && !m.terrain) out.emissive_metallic[3] = 0.0f;
     if (m.glass && glass_on && !m.terrain) {

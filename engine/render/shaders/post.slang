@@ -373,9 +373,11 @@ float3 lens_light(Frame f, float2 position, float3 light) {
             const float4 soft = read_texture(push.add).SampleLevel(clamped, uv, 0.0);
             round = soft.a > 1e-4 * push.levels ? max(soft.rgb, float3(0.0, 0.0, 0.0)) / soft.a : round;
         }
-        // (White ice: half the colour gone.)
+        // (White ice: half the colour gone. And lit by the sky all round, not only by what is behind it: pale
+        // before dark woods too.)
         const float grey = dot(round, k_luminance);
-        light = lerp(light, lerp(round, float3(grey, grey, grey), 0.4) * (0.6 + 0.75 * here.crystal), here.frost * 0.85);
+        const float3 ice = lerp(round, float3(grey, grey, grey), 0.4) * 0.65 + max(ambient_light(f, float3(0.0, 1.0, 0.0)), float3(0.0, 0.0, 0.0)) * 0.35;
+        light = lerp(light, ice * (0.6 + 0.75 * here.crystal), here.frost * 0.85);
     }
     return light;
 }
