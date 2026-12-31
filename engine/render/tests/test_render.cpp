@@ -11947,6 +11947,117 @@ GIANT_TEST("render: d3d12 bloom spreads a bright light round it; AgX keeps grey 
     GIANT_CHECK(w.device->validation_errors() == 0);
 }
 
+// tone_map.slang's tone_map, on the CPU.
+static Vec3 neutral_shown(Vec3 c, float toe) {
+    const float x = std::min(c.x, std::min(c.y, c.z));
+    const float offset = (x < 0.08f ? x - 6.25f * x * x : 0.04f) * toe;
+    c = {c.x - offset, c.y - offset, c.z - offset};
+    const float peak = std::max(c.x, std::max(c.y, c.z));
+    if (peak < 0.76f) return c;
+    const float d = 0.24f;
+    const float top = 1.0f - d * d / (peak + d - 0.76f);
+    const float g = 1.0f - 1.0f / (0.15f * (peak - top) + 1.0f);
+    const auto over = [&](float v) { return v * (top / peak) * (1.0f - g) + top * g; };
+    return {over(c.x), over(c.y), over(c.z)};
+}
+
+GIANT_TEST("render: PBR Neutral's toe: shade lighter and truer the less of it, never out of range or out of order") {
+    // Any colour at any brightness: in range, no channel below where the whole toe puts it, and
+    // (one colour made brighter) never darker for it.
+    u32 seed = 7;
+    const auto random = [&seed] {
+        seed = seed * 1664525u + 1013904223u;
+        return static_cast<float>(seed >> 8) / 16777216.0f;
+    };
+    for (int i = 0; i < 20000; ++i) {
+        const Vec3 hue{random(), random(), random()};
+        const float toe = random();
+        float before = -1.0f;
+        for (float light = 0.001f; light < 200.0f; light *= 1.7f) {
+            const Vec3 c{hue.x * light, hue.y * light, hue.z * light};
+            const Vec3 shown = neutral_shown(c, toe);
+            const Vec3 whole = neutral_shown(c, 1.0f);
+            const float peak = std::max(shown.x, std::max(shown.y, shown.z));
+            const bool in_range = shown.x >= 0.0f && shown.y >= 0.0f && shown.z >= 0.0f && peak <= 1.0f;
+            const bool lighter = peak >= std::max(whole.x, std::max(whole.y, whole.z)) - 1e-5f;
+            GIANT_CHECK(in_range && lighter && peak >= before - 1e-5f);
+            before = peak;
+        }
+    }
+    WarpScene w;
+    if (!w.make()) {
+        return; // not on Windows
+    }
+    // Brown ground (a dark hair's colour) under grey light from dim to bright, seen from above.
+    std::vector<Instance> instances(1);
+    instances[0].mesh = w.renderer->builtin(BuiltinMesh::plane);
+    instances[0].scale = {200.0f, 1.0f, 200.0f};
+    instances[0].always_mesh = true;
+    std::vector<Material> materials(1);
+    materials[0].base_color = {0.45f, 0.29f, 0.21f};
+    materials[0].roughness = 1.0f;
+    FrameInput frame;
+    frame.view.position = {0.0, 10.0, 0.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -k_pi * 0.5f);
+    frame.instances = instances;
+    frame.materials = materials;
+    frame.lighting.sun_direction = {0.0f, 1.0f, 0.0f};
+    frame.lighting.sun_light = {0.0f, 0.0f, 0.0f};
+    frame.lighting.ground_light = {0.0f, 0.0f, 0.0f};
+    frame.settings.gi = false;
+    frame.settings.voxel_world = false;
+    frame.settings.shadows = false;
+    frame.settings.antialiasing = false;
+    frame.settings.reflections = false;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    const auto shown = [&](float toe) {
+        frame.settings.tone_toe = toe;
+        return WarpScene::px(w.draw(frame, 2), WarpScene::k_w / 2, WarpScene::k_h / 2);
+    };
+    const auto linear = [](int v) {
+        const float c = static_cast<float>(v) / 255.0f;
+        return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
+    };
+    const auto srgb = [](float c) { return 255.0f * (c <= 0.0031308f ? c * 12.92f : 1.055f * std::pow(c, 1.0f / 2.4f) - 0.055f); };
+    GIANT_CHECK(RenderSettings{}.tone_toe == 1.0f);
+    for (const float light : {0.1f, 0.3f, 1.0f}) {
+        frame.lighting.sky_light = {light, light, light};
+        frame.settings.tone_mapper = ToneMapper::linear;
+        const auto lit = shown(1.0f);
+        const auto lit_none = shown(0.0f);
+        GIANT_CHECK(lit[0] == lit_none[0] && lit[1] == lit_none[1] && lit[2] == lit_none[2]); // (the others have their own)
+        frame.settings.tone_mapper = ToneMapper::pbr_neutral;
+        for (const float toe : {1.0f, 0.5f, 0.25f, 0.0f}) {
+            const auto got = shown(toe);
+            const Vec3 want = neutral_shown({linear(lit[0]), linear(lit[1]), linear(lit[2])}, toe);
+            std::printf("toe %.2f, light %.1f: %d %d %d (linear %d %d %d)\n", static_cast<double>(toe), static_cast<double>(light), got[0],
+                        got[1], got[2], lit[0], lit[1], lit[2]);
+            GIANT_CHECK(std::abs(static_cast<float>(got[0]) - srgb(want.x)) <= 3.0f && std::abs(static_cast<float>(got[1]) - srgb(want.y)) <= 3.0f &&
+                        std::abs(static_cast<float>(got[2]) - srgb(want.z)) <= 3.0f);
+        }
+        const auto whole = shown(1.0f);
+        const auto none = shown(-5.0f); // (held at 0)
+        const auto bad = shown(NAN);    // (the curve's own)
+        GIANT_CHECK(bad[0] == whole[0] && bad[1] == whole[1] && bad[2] == whole[2]);
+        GIANT_CHECK(none[0] == shown(0.0f)[0] && none[0] > whole[0] && none[2] > whole[2] + 5);
+    }
+    // Dim brown: with the whole toe its red over blue is more than twice what it is lit with; with none, the same.
+    frame.lighting.sky_light = {0.1f, 0.1f, 0.1f};
+    const auto ratio = [&](float toe) {
+        const auto c = shown(toe);
+        return linear(c[0]) / std::max(linear(c[2]), 1e-4f);
+    };
+    frame.settings.tone_mapper = ToneMapper::linear;
+    const float lit = ratio(1.0f);
+    frame.settings.tone_mapper = ToneMapper::pbr_neutral;
+    std::printf("dim brown, red over blue: lit %.2f, whole toe %.2f, a quarter %.2f, none %.2f\n", static_cast<double>(lit),
+                static_cast<double>(ratio(1.0f)), static_cast<double>(ratio(0.25f)), static_cast<double>(ratio(0.0f)));
+    GIANT_CHECK(ratio(1.0f) > lit * 2.0f && ratio(0.25f) < lit * 1.5f && std::abs(ratio(0.0f) - lit) < lit * 0.1f);
+    GIANT_CHECK(!w.device->device_lost());
+    GIANT_CHECK(w.device->validation_errors() == 0);
+}
+
 GIANT_TEST("render: the picture's look is neutral by default, keeps a white's brightness, and holds bad numbers in range") {
     RenderSettings s;
     PictureLook look = picture_look(s);
