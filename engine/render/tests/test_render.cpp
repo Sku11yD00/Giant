@@ -786,13 +786,6 @@ GIANT_TEST("render: passes are timed on the GPU, in order") {
                                                      "raster", "HZB", "shadows", "multisampling", "ambient occlusion", "contact shadows", "bounce light", "sun shadows", "edge surfaces", "shading", "near light", "screen reflections", "post"}));
     GIANT_CHECK(s.renderer->last_stats().ambient_occlusion);
     GIANT_CHECK(s.renderer->last_stats().near_light);
-    // The near light off (or its strength 0): no pass; with ambient occlusion off it is off too.
-    frame.settings.near_light_strength = 0.0f;
-    s.draw(frame);
-    GIANT_CHECK(!s.renderer->last_stats().near_light);
-    frame.settings.near_light_strength = NAN; // (kept in range: 1)
-    s.draw(frame);
-    GIANT_CHECK(s.renderer->last_stats().near_light);
     // Ambient occlusion off, or a debug view: no pass.
     frame.settings.ambient_occlusion = false;
     s.draw(frame);
@@ -829,6 +822,17 @@ GIANT_TEST("render: passes are timed on the GPU, in order") {
     frame.settings.debug_view = DebugView::clusters;
     s.draw(frame);
     GIANT_CHECK(!s.renderer->last_stats().contact_shadows);
+    // The near light off (or its strength 0): no pass. (Last: the passes' frames above as without it,
+    // so the far field's march starts at the same frame.)
+    frame.settings.debug_view = DebugView::lit;
+    s.draw(frame);
+    GIANT_CHECK(s.renderer->last_stats().near_light);
+    frame.settings.near_light_strength = 0.0f;
+    s.draw(frame);
+    GIANT_CHECK(!s.renderer->last_stats().near_light);
+    frame.settings.near_light_strength = NAN; // (kept in range: 1)
+    s.draw(frame);
+    GIANT_CHECK(s.renderer->last_stats().near_light);
 }
 
 GIANT_TEST("render: skin spreads its light in a pass of its own after shading, with a skin material and the setting on") {
