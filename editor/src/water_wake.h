@@ -99,6 +99,8 @@ class WaterWake {
                 std::span<const FootfallState::FootNow> feet, double seconds, bool simulating,
                 u64 run = 0);
     void clear() { clear(false); }
+    // How far the tide has the seas off their level (Tides::metres).
+    void set_tide(double metres) { m_tide = std::isfinite(metres) ? metres : 0.0; }
 
     // Live water in the editor (piece 3a). Each frame while not simulating,
     // after update(): the scene's water compared with the last frame's; a
@@ -351,6 +353,7 @@ class WaterWake {
     } // dents by water while awake elsewhere: not simulated
 
   private:
+    double m_tide = 0.0;
     void wake(const world::Scene& scene, const PhysicsState::DentMark& mark,
               const world::WaterHere& here);
     void dent_inside(const world::Scene& scene, const PhysicsState::DentMark& mark, bool in_bed);

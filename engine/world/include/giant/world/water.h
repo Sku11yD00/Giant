@@ -156,7 +156,10 @@ float shoal_share(float depth, float scale);
 // sea: tidal_level, its surface where it stood at `level`. A rising sea backs up into it, level.
 inline constexpr float k_most_tide = 20.0f;
 inline constexpr float k_tidal_over = 1.0f; // metres its end may lie over the sea (as WaterMeshes meets them)
-bool tidal_river(const Water& river, const Water& sea);
+// (One whose end lies in a lake of `all` runs out there, however near the sea's level.)
+bool tidal_river(const Water& river, const Water& sea, std::span<const Water> all = {});
+// The same water but for its giant waves, which move nothing that is made of it.
+bool same_but_giants(const Water& a, const Water& b);
 double tidal_level(double level, double sea_level, double tide);
 // The highest a body's still water comes (its level; a sea's at a spring tide's high water): what grows stays over it.
 float high_water(const Water& water);
@@ -179,6 +182,7 @@ struct GiantWaveNow {
     float progress = 0.0f;
     float falls = 0.0f;
     float speed = 0.0f; // m/s it runs at (deep water's, of its length)
+    float seconds = 0.0f; // it has been there
 };
 inline constexpr float k_giant_peel = 0.25f;  // of its run, how much later its ends break than its middle
 inline constexpr float k_giant_front = 0.1f;  // of its length: how broad its front is, and

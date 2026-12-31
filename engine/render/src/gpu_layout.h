@@ -1642,7 +1642,8 @@ struct GiantWave {
     float half_width;
     float progress;
     float falls;
-    float pad[3];
+    float clock; // seconds it has been there
+    float pad[2];
 };
 static_assert(sizeof(GiantWave) == 48);
 // What stands in the water (render::WaterObstacle), camera-relative: after
@@ -1720,7 +1721,7 @@ struct WaterPush {
     u32 sea_radii_offset; // bytes into `data`: the rings' radii (floats, the first 0)
     u32 sea_rings;      // how many radii
     float sea_level;    // camera-relative
-    u32 sea_look;       // its look (an index into the looks)
+    u32 sea_look;       // its look (an index into the looks); no sea: 1: tested against the seas (water.slang's by_depth)
     float whitecaps;    // the share of open water foaming on the crests (0 to 0.3, from the wind)
     float whitecap_z;   // the normal deviate the top `whitecaps` of the crests lie above (water_whitecap_z)
     float rain;         // how hard it rains on the water (0 to 1)

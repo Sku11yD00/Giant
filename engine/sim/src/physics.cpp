@@ -2460,7 +2460,6 @@ struct PhysicsWorld::Impl {
     std::vector<PhysicsWorld::BodyRipple> ripples; // set_water_ripples, by body
     float sea_lift = 0.0f;
     double woken_reach = 0.0; // the swell's reach when sleepers in the seas were last woken
-    // How far over its still level any sea may rise now.
     // The giant waves of the seas (Water::giants) at `seconds` on the swell's clock.
     struct Giant {
         u32 water = 0;
@@ -2486,19 +2485,31 @@ struct PhysicsWorld::Impl {
             }
         }
     }
-    // What lies still where one comes is woken before it is there (a box round each: four times a second).
+    // What lies still where one comes is woken before it is there: four times a second, a strip from its crest to
+    // where the water ahead of it starts to draw off, in pieces along it (none where it is not high; nor what lies
+    // far under it).
     void wake_before_giants() {
         if (giants.empty() || floated % 15 != 0) return;
         for (const Giant& g : giants) {
-            const double ahead = 0.5 * static_cast<double>(g.now.length), half = static_cast<double>(g.now.half_width);
-            const double rx = ahead * std::fabs(static_cast<double>(g.now.dir_x)) + half * std::fabs(static_cast<double>(g.now.dir_z));
-            const double rz = ahead * std::fabs(static_cast<double>(g.now.dir_z)) + half * std::fabs(static_cast<double>(g.now.dir_x));
-            const double top = static_cast<double>(water[g.water].level) + tide_rise() + swell_reach() + static_cast<double>(g.now.height);
-            constexpr float far = static_cast<float>(2.0 * k_world_reach);
-            wake_in(JPH::AABox(JPH::Vec3(static_cast<float>(g.now.x - rx), -far, static_cast<float>(g.now.z - rz)),
-                               JPH::Vec3(static_cast<float>(g.now.x + rx), static_cast<float>(top), static_cast<float>(g.now.z + rz))));
+            const double dx = static_cast<double>(g.now.dir_x), dz = static_cast<double>(g.now.dir_z);
+            const double length = static_cast<double>(g.now.length), half = static_cast<double>(g.now.half_width);
+            const double from = -static_cast<double>(world::k_giant_front) * length, to = 0.45 * length;
+            const double pieces = std::clamp(std::ceil(4.0 * half / length), 1.0, 16.0), reach = half / pieces;
+            for (double k = 0.0; k < pieces; k += 1.0) {
+                const double along = -half + (2.0 * k + 1.0) * reach;
+                const double cx = g.now.x - dz * along, cz = g.now.z + dx * along;
+                const double tall = std::max({world::giant_wave_at(g.now, cx, cz).height, world::giant_wave_at(g.now, cx + dz * reach, cz - dx * reach).height,
+                                              world::giant_wave_at(g.now, cx - dz * reach, cz + dx * reach).height});
+                if (tall < 0.2) continue;
+                const double mx = cx + dx * 0.5 * (from + to), mz = cz + dz * 0.5 * (from + to), deep = 0.5 * (to - from);
+                const double rx = deep * std::fabs(dx) + reach * std::fabs(dz), rz = deep * std::fabs(dz) + reach * std::fabs(dx);
+                const double still = static_cast<double>(water[g.water].level) + (std::isfinite(tidal[g.water]) ? tide : 0.0);
+                wake_in(JPH::AABox(JPH::Vec3(static_cast<float>(mx - rx), static_cast<float>(still - 2.0 * tall - swell_reach() - 2.0), static_cast<float>(mz - rz)),
+                                   JPH::Vec3(static_cast<float>(mx + rx), static_cast<float>(still + tall + swell_reach() + 1.0), static_cast<float>(mz + rz))));
+            }
         }
     }
+    // How far over its still level any sea may rise now.
     double tide_rise() const { return any_tidal ? std::max(tide, 0.0) : 0.0; }
     double swell_reach() const { return static_cast<double>(sea_lift) * static_cast<double>(world::swell_most(swell)); }
 
@@ -2655,7 +2666,7 @@ struct PhysicsWorld::Impl {
         for (const world::Water& sea : water) {
             if (sea.kind != world::WaterKind::sea || !sea.visible || !(sea.tide > 0.0f)) continue;
             for (usize i = 0; i < water.size(); ++i) {
-                if (&water[i] == &sea || world::tidal_river(water[i], sea)) tidal[i] = static_cast<double>(sea.level);
+                if (&water[i] == &sea || world::tidal_river(water[i], sea, water)) tidal[i] = static_cast<double>(sea.level);
             }
             any_tidal = true;
         }
@@ -3018,6 +3029,31 @@ struct PhysicsWorld::Impl {
             b.SetAngularVelocityClamped(b.GetAngularVelocity() * keep);
             b.ApplyBuoyancyImpulse(volume, submerged, buoyed_at, buoyancy, k_water_drag, k_water_turn_drag, flow,
                                    gravity, dt);
+        }
+    }
+
+    // The tide gone from `was` to `now`: only what its surface has passed (sunk well under it they sleep on), and of
+    // the rivers only as far up as it is felt.
+    void wake_tide(double was, double now) {
+        constexpr float far = static_cast<float>(2.0 * k_world_reach);
+        const double reach = 1.0 + swell_reach();
+        for (const WaterPart& part : water_parts) {
+            const double sea = tidal[part.water];
+            if (!std::isfinite(sea)) continue;
+            const world::Water& w = water[part.water];
+            double low = sea + std::min(was, now), high = sea + std::max(was, now);
+            if (w.kind == world::WaterKind::river && part.segment + 1 < w.path.size()) {
+                const double a = static_cast<double>(w.path[part.segment].level), b = static_cast<double>(w.path[part.segment + 1].level);
+                const double least = std::min(a, b), most = std::max(a, b);
+                const double was_low = world::tidal_level(least, sea, was), now_low = world::tidal_level(least, sea, now);
+                if (std::fabs(was_low - now_low) < 0.005) continue;
+                low = std::min(was_low, now_low);
+                high = std::max(world::tidal_level(most, sea, was), world::tidal_level(most, sea, now));
+            }
+            const float bottom = static_cast<float>(low - reach), top = static_cast<float>(high + reach);
+            wake_in(part.everywhere ? JPH::AABox(JPH::Vec3(-far, bottom, -far), JPH::Vec3(far, top, far))
+                                    : JPH::AABox(JPH::Vec3(static_cast<float>(part.x0), bottom, static_cast<float>(part.z0)),
+                                                 JPH::Vec3(static_cast<float>(part.x1), top, static_cast<float>(part.z1))));
         }
     }
 
@@ -5524,6 +5560,17 @@ void PhysicsWorld::set_water_levels(std::span<const world::Water> water, usize c
     if (wake) m_impl->wake_in_water(changed);
 }
 
+void PhysicsWorld::set_giant_waves(std::span<const world::Water> water) {
+    m_impl->any_giants = false;
+    for (usize i = 0; i < m_impl->water.size() && i < water.size(); ++i) {
+        m_impl->water[i].giants = water[i].giants;
+        m_impl->any_giants = m_impl->any_giants || !water[i].giants.empty();
+    }
+    m_impl->giants.clear();
+    m_impl->giants_at = std::numeric_limits<double>::quiet_NaN();
+    m_impl->move_giants();
+}
+
 void PhysicsWorld::set_moving_water(const MovingWater* window) { m_impl->set_moving(window); }
 
 bool PhysicsWorld::has_moving_water() const { return m_impl->moving_water.on; }
@@ -5570,14 +5617,8 @@ void PhysicsWorld::set_swell(const world::Swell& swell, double seconds) {
 void PhysicsWorld::set_tide(double metres) {
     m_impl->tide = std::isfinite(metres) ? std::clamp(metres, -0.5 * static_cast<double>(world::k_most_tide), 0.5 * static_cast<double>(world::k_most_tide)) : 0.0;
     if (!m_impl->any_tidal || std::fabs(m_impl->tide - m_impl->woken_tide) < 0.05) return;
-    // (Fallen: from where it stood before, so what it left lying on it comes down.)
-    const double now = m_impl->tide;
-    m_impl->tide = std::max(now, m_impl->woken_tide);
-    for (usize i = 0; i < m_impl->water.size(); ++i) {
-        if (std::isfinite(m_impl->tidal[i])) m_impl->wake_in_water(i);
-    }
-    m_impl->tide = now;
-    m_impl->woken_tide = now;
+    m_impl->wake_tide(m_impl->woken_tide, m_impl->tide);
+    m_impl->woken_tide = m_impl->tide;
 }
 
 double PhysicsWorld::tide() const { return m_impl->tide; }

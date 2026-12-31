@@ -832,7 +832,15 @@ render::Underwater camera_water(std::span<const world::Water> water, const DVec3
         }
     }
     if (!(camera.y < highest + k_camera_water_margin)) return u;
-    const std::optional<world::WaterHere> here = world::water_at(water, camera.x, camera.z);
+    std::optional<world::WaterHere> here = world::water_at(water, camera.x, camera.z);
+    if (std::isfinite(giants) && giants != 0.0) { // (over a river's mouth or a lake too, where it stands higher)
+        for (const world::Water& w : water) {
+            if (w.kind != world::WaterKind::sea || !w.visible || (here && !(static_cast<double>(w.level) + giants > static_cast<double>(here->level)))) continue;
+            here = world::WaterHere{};
+            here->water = &w;
+            here->level = w.level;
+        }
+    }
     if (!here || here->water == nullptr) return u;
     u.on = true;
     u.level = here->level;
@@ -985,7 +993,7 @@ std::vector<u32> clip_ears(std::span<const world::WaterPoint> given, bool& whole
 }
 
 void WaterMeshes::update(std::span<const world::Water> water, const Ground& ground) {
-    const bool changed = !m_built || !std::ranges::equal(water, m_seen) || m_grounded != static_cast<bool>(ground);
+    const bool changed = !m_built || !std::ranges::equal(water, m_seen, world::same_but_giants) || m_grounded != static_cast<bool>(ground);
     // The ground it was laid by, looked at again a part a frame: dug away or raised since, it is laid anew.
     bool moved = false;
     for (usize k = 0; ground && !changed && !moved && k < std::min(k_looks_again, m_looked.size()); ++k) {
@@ -1944,7 +1952,7 @@ void WaterMeshes::assemble() {
         look[i] = static_cast<u32>(m_looks.size());
         m_looks.push_back(water_look(w));
         for (const Body& sea : m_bodies) { // (a river that runs out into a sea with a tide goes with it)
-            if (!world::tidal_river(w, sea.water)) continue;
+            if (!world::tidal_river(w, sea.water, m_seen)) continue;
             m_looks.back().tidal = true;
             m_looks.back().level = static_cast<double>(sea.water.level);
         }

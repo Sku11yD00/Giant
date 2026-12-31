@@ -854,6 +854,9 @@ public:
         std::span<const float> level, flow_x, flow_z;
         u32 water = 0;
     };
+    // The giant waves of the water last set, as `water` (the same bodies in the same order) has them now: nothing is
+    // woken, the rest stays as it is.
+    void set_giant_waves(std::span<const world::Water> water);
     void set_moving_water(const MovingWater* window);
     bool has_moving_water() const;
     // The bodies where the water is woken (to float or fall from rest).

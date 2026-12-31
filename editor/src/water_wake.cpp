@@ -69,11 +69,17 @@ constexpr u32 k_frames_unread = 8;
 // A cell with no ground under it (a tile not there), or a corner over none.
 bool no_ground(float height) { return height > 0.5f * k_no_ground; }
 
-// The lake or river at (x, z) (the sea's is the renderer's own).
-std::optional<world::WaterHere> body_at(const world::Scene& scene, double x, double z) {
+// The lake or river at (x, z) (the sea's is the renderer's own; nor where the tide, `tide` metres, has moved it: the
+// water that moves is made from where it stands without).
+std::optional<world::WaterHere> body_at(const world::Scene& scene, double x, double z, double tide) {
     std::optional<world::WaterHere> here = world::water_at(scene.water, x, z);
     if (here && (here->water == nullptr || here->water->kind == world::WaterKind::sea)) {
         here.reset();
+    }
+    for (const world::Water& sea : scene.water) {
+        if (!here || tide == 0.0 || !world::tidal_river(*here->water, sea, scene.water)) continue;
+        const double level = static_cast<double>(here->level);
+        if (std::fabs(world::tidal_level(level, static_cast<double>(sea.level), tide) - level) > 0.1) here.reset();
     }
     return here;
 }
@@ -1096,7 +1102,7 @@ void WaterWake::update(const world::Scene& scene, std::span<const PhysicsState::
         if (!simulating || !m_settings.on) {
             return;
         }
-    } else if (m_grid && !std::ranges::equal(scene.water, m_water)) {
+    } else if (m_grid && !std::ranges::equal(scene.water, m_water, world::same_but_giants)) {
         clear(true); // (the scene's water changed under it: it sleeps, its ground stays as it slid)
     }
     bool woke_now = false; // (this frame: the dents after the one that woke it are in its bed already)
@@ -1109,17 +1115,17 @@ void WaterWake::update(const world::Scene& scene, std::span<const PhysicsState::
                 dent_inside(scene, mark, woke_now);
                 m_still = 0.0; // (stirred again)
                 m_level.clear();
-            } else if (body_at(scene, mark.x, mark.z)) {
+            } else if (body_at(scene, mark.x, mark.z, m_tide)) {
                 ++m_outside;
             }
             continue;
         }
         // In or beside water: its middle, or round its rim.
         const double reach = world::dent_reach(mark.dent);
-        std::optional<world::WaterHere> here = body_at(scene, mark.x, mark.z);
+        std::optional<world::WaterHere> here = body_at(scene, mark.x, mark.z, m_tide);
         for (int k = 0; k < 8 && !here; ++k) {
             const double a = 0.785398163 * k;
-            here = body_at(scene, mark.x + reach * std::cos(a), mark.z + reach * std::sin(a));
+            here = body_at(scene, mark.x + reach * std::cos(a), mark.z + reach * std::sin(a), m_tide);
         }
         if (here) {
             wake(scene, mark, *here);

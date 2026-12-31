@@ -109,6 +109,17 @@ GIANT_TEST("tides: the sea and a river's mouth go with it, a lake and the river'
     GIANT_CHECK(world::high_water(water[1]) == 6.5f && world::high_water(water[2]) == 6.0f);
 }
 
+GIANT_TEST("tides: a river that runs out into a lake stays as it is, however near the sea's level") {
+    std::vector<world::Water> water = coast(3.0f);
+    GIANT_CHECK(world::tidal_river(water[0], water[1], water));
+    const world::RiverPoint end = water[0].path.back();
+    water[2].level = end.level + 0.5f;
+    water[2].outline = {{end.x - 20.0, end.z - 20.0}, {end.x + 20.0, end.z - 20.0}, {end.x + 20.0, end.z + 20.0}, {end.x - 20.0, end.z + 20.0}};
+    GIANT_CHECK(!world::tidal_river(water[0], water[1], water));
+    water[2].visible = false;
+    GIANT_CHECK(world::tidal_river(water[0], water[1], water));
+}
+
 GIANT_TEST("tides: physics' water stands as it is drawn; a crate left lying floats as it comes in and is set down as it goes") {
     JobSystem jobs(2);
     sim::PhysicsWorld physics(jobs);
@@ -124,6 +135,12 @@ GIANT_TEST("tides: physics' water stands as it is drawn; a crate left lying floa
     crate.mass = 86.0f;
     crate.parts.push_back({sim::BoxShape{{0.3f, 0.3f, 0.3f}}});
     const sim::BodyId id = physics.add(crate);
+    // Another sunk deep: it sleeps on however the tide goes.
+    floor.position = {30.0, -20.5, 200.0};
+    physics.add(floor);
+    crate.position = {30.0, -19.69, 200.0};
+    crate.mass = 900.0f;
+    const sim::BodyId sunk = physics.add(crate);
     physics.set_tide(-2.0);
     for (int i = 0; i < 240; ++i) physics.step(1.0 / 60.0);
     GIANT_CHECK(std::fabs(physics.state(id)->position.y - 5.3) < 0.03);
@@ -134,6 +151,7 @@ GIANT_TEST("tides: physics' water stands as it is drawn; a crate left lying floa
         physics.set_tide(-2.0 + 4.0 * std::min(i / 900.0, 1.0));
         physics.step(1.0 / 60.0);
         highest = std::max(highest, physics.state(id)->position.y);
+        GIANT_CHECK(!physics.state(sunk)->active);
     }
     GIANT_CHECK(highest > 6.8 && std::fabs(physics.water_at(-0.5, 0.0)->level - 7.0f) < 0.05f);
     for (int i = 0; i < 1500; ++i) {

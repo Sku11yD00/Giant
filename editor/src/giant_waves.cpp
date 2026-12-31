@@ -42,7 +42,7 @@ Json properties() {
             {"width", number(20, 5000, "Metres along its crest (default 300).")},
             {"run", number(50, 5000, "Metres it is there before its place, rising, and after it, as white water (default 400).")},
             {"every", number(5, 3600, "Seconds from one to the next (default 60; at least the time one takes).")},
-            {"visible", {{"type", "boolean"}, {"description", "Hidden: it does not come."}}}};
+            {"visible", {{"type", "boolean"}, {"description", "Hidden: it does not come. Shown again, one sets out at once."}}}};
 }
 
 Json to_json(const GiantWave& g) {
@@ -62,6 +62,12 @@ void apply(const Json& args, GiantWave& g) {
     g.run = args.value("run", g.run);
     g.every = args.value("every", g.every);
     g.visible = args.value("visible", g.visible);
+}
+
+// From now on: one sets out at `seconds` on the water's clock.
+void send(GiantWave& g, double seconds) {
+    const double every = std::max(static_cast<double>(g.every), world::giant_wave_takes(g));
+    g.start = std::isfinite(seconds) && seconds > 0.0 && every > 0.0 ? std::fmod(seconds, every) : 0.0;
 }
 
 Water* sea_of(EditorState& state) {
@@ -124,6 +130,7 @@ void register_giant_wave_commands(ai::CommandRegistry& registry, EditorState& st
             const auto taken = [&](const std::string& name) {
                 return std::any_of(sea->giants.begin(), sea->giants.end(), [&name](const GiantWave& o) { return o.name == name; });
             };
+            send(g, state.water_seconds);
             g.name = args.value("name", std::string("giant wave"));
             if (args.contains("name") && taken(g.name)) return CommandResult::failure("there is a giant wave named \"" + g.name + "\" already");
             for (int n = 2; taken(g.name); ++n) g.name = "giant wave " + std::to_string(n);
@@ -140,7 +147,9 @@ void register_giant_wave_commands(ai::CommandRegistry& registry, EditorState& st
             std::vector<GiantWave> after = sea != nullptr ? sea->giants : std::vector<GiantWave>{};
             const auto it = std::find_if(after.begin(), after.end(), [&name](const GiantWave& g) { return g.name == name; });
             if (it == after.end()) return CommandResult::failure("no giant wave named \"" + name + "\"");
+            const bool hidden = !it->visible;
             apply(args, *it);
+            if (hidden && it->visible) send(*it, state.water_seconds);
             it->name = args.value("new_name", it->name);
             Json out = to_json(*it);
             return put(state, context, *sea, std::move(after), std::move(out));
@@ -173,7 +182,7 @@ void GiantWaves::update(std::span<const Water> water, double seconds, double tid
 
 void GiantWaves::for_render(std::vector<render::GiantWave>& out) const {
     out.clear();
-    for (const world::GiantWaveNow& n : m_now) out.push_back({n.x, n.z, n.dir_x, n.dir_z, n.height, n.length, n.half_width, n.progress, n.falls});
+    for (const world::GiantWaveNow& n : m_now) out.push_back({n.x, n.z, n.dir_x, n.dir_z, n.height, n.length, n.half_width, n.progress, n.falls, n.seconds});
 }
 
 void GiantWaves::spray(EffectsState& effects, const DVec3& camera, double seconds) {

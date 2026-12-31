@@ -2181,6 +2181,7 @@ struct GiantWave {
     float half_width = 0.0f;
     float progress = 0.0f;
     float falls = 0.1f;
+    float seconds = 0.0f; // it has been there
 };
 inline constexpr u32 k_max_giant_waves = 4;
 inline constexpr u32 k_swell_waves = 8; // (world::k_swell_waves: a set and the one fading out)
@@ -2359,6 +2360,9 @@ struct FrameInput {
     std::array<SwellWave, k_swell_waves> swell{};
     // The giant waves on the seas now (past k_max_giant_waves: left out; bad numbers too), and how high they stand
     // over the camera's place (metres; for what is under water).
+    // Other water may lie lower than a sea before it (a lake by the shore at high tide): drawn by depth, not over the sea.
+    // (With a giant wave always.)
+    bool water_by_depth = false;
     std::span<const GiantWave> giant_waves;
     double giant_here = 0.0;
     // The water the camera is in (lit views, with RenderSettings::water).

@@ -445,9 +445,26 @@ float shoal_share(float depth, float scale) {
     return s * s * (3.0f - 2.0f * s) * (1.0f + 0.3f * 4.0f * s * (1.0f - s) * (1.0f - s));
 }
 
-bool tidal_river(const Water& river, const Water& sea) {
-    return river.kind == WaterKind::river && sea.kind == WaterKind::sea && river.visible && sea.visible && sea.tide > 0.0f &&
-           river.path.size() >= 2 && river.path.back().level - sea.level <= k_tidal_over;
+bool tidal_river(const Water& river, const Water& sea, std::span<const Water> all) {
+    if (!(river.kind == WaterKind::river && sea.kind == WaterKind::sea && river.visible && sea.visible && sea.tide > 0.0f &&
+          river.path.size() >= 2 && river.path.back().level - sea.level <= k_tidal_over)) {
+        return false;
+    }
+    const RiverPoint& end = river.path.back();
+    return std::none_of(all.begin(), all.end(), [&end](const Water& l) {
+        double x0, z0, x1, z1, nearness = 0.0;
+        return l.kind == WaterKind::lake && l.visible && std::fabs(l.level - end.level) <= k_tidal_over && water_bounds(l, x0, z0, x1, z1) &&
+               end.x >= x0 && end.x <= x1 && end.z >= z0 && end.z <= z1 && water_part_at(l, 0, end.x, end.z, nearness).has_value();
+    });
+}
+
+bool same_but_giants(const Water& a, const Water& b) {
+    if (a.giants == b.giants) return a == b;
+    if (a.name != b.name || a.kind != b.kind) return false;
+    Water c = a, d = b;
+    c.giants.clear();
+    d.giants.clear();
+    return c == d;
 }
 
 double tidal_level(double level, double sea_level, double tide) {
@@ -486,6 +503,7 @@ std::optional<std::string> check_giant_wave(const GiantWave& w) {
     if (!within(w.width, 20.0f, 5000.0f)) return "a giant wave's width must be from 20 to 5000 metres";
     if (!within(w.run, 50.0f, 5000.0f)) return "a giant wave's run must be from 50 to 5000 metres";
     if (!within(w.every, 5.0f, 3600.0f)) return "a giant wave must come every 5 to 3600 seconds";
+    if (!std::isfinite(w.start) || w.start < 0.0 || w.start > 86400.0) return "a giant wave's start must be from 0 to 86400 seconds";
     return std::nullopt;
 }
 
@@ -498,7 +516,7 @@ GiantWaveNow giant_wave_now(const GiantWave& w, double seconds) {
     GiantWaveNow now;
     if (!w.visible || !std::isfinite(seconds) || check_giant_wave(w)) return now;
     const double takes = giant_wave_takes(w), every = std::max(static_cast<double>(w.every), takes);
-    double t = std::fmod(seconds, every);
+    double t = std::fmod(seconds - w.start, every);
     if (t < 0.0) t += every;
     if (t >= takes) return now;
     const double yaw = static_cast<double>(w.yaw) * 0.017453292519943295, run = static_cast<double>(w.run);
@@ -513,6 +531,7 @@ GiantWaveNow giant_wave_now(const GiantWave& w, double seconds) {
     now.length = static_cast<float>(giant_length(w));
     now.half_width = 0.5f * w.width;
     now.speed = static_cast<float>(speed);
+    now.seconds = static_cast<float>(t);
     now.falls = static_cast<float>(std::min(speed * std::sqrt(1.8 * static_cast<double>(w.height) / k_swell_gravity) / run, 0.4));
     return now;
 }

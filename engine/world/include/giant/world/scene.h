@@ -1643,6 +1643,7 @@ struct GiantWave {
     float width = 300.0f;   // metres along its crest, end to end (20 to 5000)
     float run = 400.0f;     // metres it is there before its place, and after (50 to 5000)
     float every = 60.0f;    // seconds from one to the next (at least the time one takes; 5 to 3600)
+    double start = 0.0;     // seconds on the water's clock one starts at (so all do, `every` apart; 0 to a day)
     bool visible = true;
     bool operator==(const GiantWave&) const = default;
 };

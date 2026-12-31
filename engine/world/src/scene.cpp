@@ -1515,7 +1515,7 @@ Json water_json(std::span<const Water> waters) {
         if (w.tide != 0.0f) o["tide"] = w.tide;
         for (const GiantWave& g : w.giants) {
             o["giants"].push_back({{"name", g.name}, {"x", g.x}, {"z", g.z}, {"yaw", g.yaw}, {"height", g.height}, {"length", g.length},
-                                   {"width", g.width}, {"run", g.run}, {"every", g.every}, {"visible", g.visible}});
+                                   {"width", g.width}, {"run", g.run}, {"every", g.every}, {"start", g.start}, {"visible", g.visible}});
         }
         o["level"] = w.level; // (both always: what a body of another kind kept comes back too)
         o["flow"] = w.flow;
@@ -3824,6 +3824,7 @@ void read_water(Reader& root, std::vector<Water>& out, std::string& error) {
                 gr.number("width", g.width, 20, 5000);
                 gr.number("run", g.run, 50, 5000);
                 gr.number("every", g.every, 5, 3600);
+                gr.number("start", g.start, 0, 86400);
                 gr.boolean("visible", g.visible);
                 gr.finish();
                 if (gr.ok()) w.giants.push_back(std::move(g));

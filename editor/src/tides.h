@@ -23,6 +23,8 @@ public:
     void update(std::span<const world::Water> water, const world::Clock& clock, double seconds, u64 scene = 0);
     // Metres off the seas' own level (0: none has a tide, or no clock runs).
     double metres() const { return m_metres; }
+    // Where water that ran at `level` into the sea stands now (world::tidal_level).
+    double level(double level) const { return world::tidal_level(level, m_level, m_metres); }
     // How high over the sea its shore is still wet from where it stood (metres).
     double left_wet() const { return m_wet > m_metres ? m_wet - m_metres : 0.0; }
     // `water` with the seas where they stand now (`steps`: to the nearest 0.1 m, for what is built by it). Held until

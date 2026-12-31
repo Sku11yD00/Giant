@@ -59,6 +59,8 @@ public:
     double sea_rise() const { return m_have ? static_cast<double>(m_built.sea) * k_sea_step : 0.0; }
     // Whether that rise was given as the breakers' swash (`swash`), not the swell's crest.
     bool sea_swash() const { return m_have && m_built.swash; }
+    // The tide's step it was built with.
+    i64 tide() const { return m_built.tide; }
     // Changes with each new map (0: none yet).
     u64 version() const { return m_version; }
     // Whether any cell of the map in use has water near (none: nothing for the ground to read).

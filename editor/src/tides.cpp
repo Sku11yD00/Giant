@@ -53,7 +53,7 @@ std::span<const world::Water> Tides::moved(std::span<const world::Water> water, 
     for (world::Water& w : out) {
         if (w.kind == world::WaterKind::sea) {
             if (w.tide > 0.0f) w.level = static_cast<float>(static_cast<double>(w.level) + by);
-        } else if (world::tidal_river(w, *sea)) {
+        } else if (world::tidal_river(w, *sea, water)) {
             for (world::RiverPoint& p : w.path) {
                 p.level = static_cast<float>(world::tidal_level(static_cast<double>(p.level), static_cast<double>(sea->level), by));
             }

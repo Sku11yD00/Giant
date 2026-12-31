@@ -8810,7 +8810,11 @@ it is there) and in water.slang's `giant_at` for the sea's corners and pixels:
 keep them in step. It floods whatever ground is lower than it, so it runs up a
 beach by itself. Its lip is a second drawing of the corners ahead of the crest,
 as the breakers', its white water stands in tumbling lumps and is thrown up as
-spray (within 350 m, the water's share of the particles).
+spray (within 350 m, the water's share of the particles). One sets out
+when it is placed and when it is shown again (`GiantWave::start`), so a game
+calls for one by its `visible`. While one is there the other water is drawn by
+depth against the seas (water.slang's `by_depth`), so none shows through it.
+Live water (water_wake) is not woken in a river's reach the tide has moved.
 
 Small fish live in water that is deep and slow enough (editor/src/fish_schools.h,
 `Water::fish`): a square of the world 20 m wide has a school or not, the same

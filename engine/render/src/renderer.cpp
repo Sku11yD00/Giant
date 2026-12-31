@@ -9007,13 +9007,13 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
     u32 giant_count = 0;
     for (const GiantWave& g : frame.giant_waves) {
         const double x = g.x - frame.view.position.x, z = g.z - frame.view.position.z;
-        const float sound = g.dir_x + g.dir_z + g.height + g.length + g.half_width + g.progress + g.falls;
+        const float sound = g.dir_x + g.dir_z + g.height + g.length + g.half_width + g.progress + g.falls + g.seconds;
         if (giant_count == k_max_giant_waves || !std::isfinite(x + z + static_cast<double>(sound)) || !(g.height > 0.0f) || !(g.length > 0.0f) ||
             !(g.half_width > 0.0f)) {
             continue;
         }
         giants[giant_count++] = {static_cast<float>(x), static_cast<float>(z), g.dir_x, g.dir_z, g.height, g.length, g.half_width,
-                                 g.progress, std::max(g.falls, 1e-3f), {}};
+                                 g.progress, std::max(g.falls, 1e-3f), g.seconds, {}};
     }
     // Riding the swell, the camera's water may be as high as its highest crest.
     const bool under_swell = under.swell && (swell_count > 0 || giant_count > 0);
@@ -9275,9 +9275,13 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
     u32 triangles = 0;
     if (sea_count > 0 || !batch.indices.empty() || sim_mesh.index_count > 0) cmd.set_pipeline(m_water);
     const u32 under_seas = sea_count > 0 ? static_cast<u32>(batch.under_seas) : 0u;
+    // (A giant wave or a high tide stands before what else is drawn over the seas: tested against them then.)
+    const bool by_depth = sea_count > 0 && (giant_count > 0 || frame.water_by_depth);
+    bool over_by_depth = false;
     const auto draw_indices = [&](u32 first, u32 count) {
         if (count == 0) return;
         push.sea_on = 0u;
+        push.sea_look = over_by_depth ? 1u : 0u;
         push.indices_offset = memory.offset + static_cast<u32>(indices_at) + first * 4u;
         cmd.push(push);
         cmd.draw(count);
@@ -9288,11 +9292,13 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
     // The water over the seas (`seen`; not: only where it covers them, below).
     const auto draw_rest = [&](bool seen) {
         const u32 before = triangles;
+        over_by_depth = by_depth;
         draw_indices(under_seas, static_cast<u32>(batch.indices.size()) - under_seas);
         if (!seen) triangles = before; // (each counted once)
         if (sim_mesh.index_count > 0) {
             gpu::WaterPush sim = push;
             sim.sea_on = 0u;
+            sim.sea_look = by_depth ? 1u : 0u;
             sim.data = m_device.read_descriptor(sim_mesh.buffer);
             sim.vertices_offset = 0;
             sim.indices_offset = sim_mesh.indices_offset;
@@ -9353,7 +9359,7 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
     push.surf = open_water.surf;
     push.whitecaps = open_water.whitecaps;
     push.whitecap_z = open_water.whitecap_z;
-    if (sea_count > 0) cmd.set_pipeline(m_water);
+    if (sea_count > 0) cmd.set_pipeline(by_depth ? m_water_lip : m_water); // (the lips': tested, nothing written)
     draw_rest(true);
     // Half under: the water clinging to the lens along the line, over all of it. (On a swell the surface leans
     // over the near plane's few centimetres: by half their length at most.)
