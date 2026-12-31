@@ -60,6 +60,7 @@ Json tool_json(const ViewportTool& t) {
             {"grid_anchor", to_string(t.grid_anchor)}, {"snap_pieces", t.snap_pieces}, {"snap_reach", t.snap_reach},
             {"show_grid", t.show_grid}, {"build_set", t.build_set}, {"build_mode", t.build_mode == ViewportTool::BuildMode::building ? "building" : "walls"},
             {"build_storeys", t.build_storeys}, {"build_roof", t.build_roof}, {"build_pitch", t.build_pitch}, {"build_overhang", t.build_overhang},
+            {"build_roof_edges", t.build_roof_edges},
             {"build_roof_shape", t.build_roof_shape}, {"build_windows", t.build_windows}, {"build_door", t.build_door},
             {"build_stairs", t.build_stairs}};
 }
@@ -403,7 +404,7 @@ void register_viewport_commands(ai::CommandRegistry& registry, EditorState& stat
          "B): clicks on the ground put points on the module grid of the building set `build_set` (Ctrl held: off it), "
          "Enter or a double click builds walls through them (build_walls), or with `build_mode` building a building "
          "round them (build_building: `build_storeys` storeys, 1 to 50, floors, and a roof at `build_pitch` degrees "
-         "unless `build_roof` is false, `build_roof_shape` auto, flat, gable or hip, `build_overhang` metres past the walls; windows every `build_windows`th wall, "
+         "unless `build_roof` is false, `build_roof_shape` auto, flat, gable or hip, `build_overhang` metres past the walls, with `build_roof_edges` the set's trim or gutter along its eaves; windows every `build_windows`th wall, "
          "0 to 16, 0 none; `build_door`; `build_stairs`); clicking the first point again builds the room or closes the walls; Shift: sides at "
          "eighths of a turn, whole modules long; Backspace takes the last point back, Esc all. Any part, all checked first. View state: not undoable. Returns the tool as it is now.",
          Json::parse(R"({"type": "object", "additionalProperties": false, "properties": {
@@ -412,6 +413,7 @@ void register_viewport_commands(ai::CommandRegistry& registry, EditorState& stat
              "build_mode": {"type": "string", "enum": ["walls", "building"]},
              "build_pitch": {"type": "number", "minimum": 5, "maximum": 75},
              "build_overhang": {"type": "number", "minimum": 0, "maximum": 2},
+             "build_roof_edges": {"type": "boolean"},
              "build_storeys": {"type": "integer", "minimum": 1, "maximum": 50},
              "build_roof": {"type": "boolean"},
              "build_roof_shape": {"type": "string", "enum": ["auto", "flat", "gable", "hip"]},
@@ -462,6 +464,7 @@ void register_viewport_commands(ai::CommandRegistry& registry, EditorState& stat
              }
              if (args.contains("build_pitch")) t.build_pitch = args["build_pitch"].get<float>();
              if (args.contains("build_overhang")) t.build_overhang = args["build_overhang"].get<float>();
+             if (args.contains("build_roof_edges")) t.build_roof_edges = args["build_roof_edges"].get<bool>();
              if (args.contains("build_storeys")) t.build_storeys = args["build_storeys"].get<u32>();
              if (args.contains("build_roof")) t.build_roof = args["build_roof"].get<bool>();
              if (args.contains("build_roof_shape")) t.build_roof_shape = args["build_roof_shape"].get<std::string>();

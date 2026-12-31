@@ -144,6 +144,7 @@ private:
         bool door = false, stairs = false;
         u64 changes = 0; // the scene's (a set's pieces edited plan anew)
         float overhang = 0.0f;
+        bool roof_edges = false;
     };
     BuildPlan m_build_plan;
 };
