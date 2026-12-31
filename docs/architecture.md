@@ -3887,8 +3887,8 @@ moved, turned off or given other numbers, and the ground follows.
   the ground showing is left to the ground among its other samples, as
   any mesh's edge is. No vertex is added and no
   pass: the cost is the ground's shading on the roads' outermost strip.
-  (A ground with no layers goes through the pass as one layer of its
-  plain look, so a road frays into it too.)
+  (A ground with no layers has no such pass and nothing to fray into,
+  unless dense grass grows on it: the edge stays hard there.)
   An edge point lying on another road's surface (or on a far part of its
   own road, a loop) is left hard, so roads join without a verge between
   them (past a road's very end is not on it; each road lies 12 mm over
@@ -9103,8 +9103,8 @@ swells, laid over the surface after `weather_surface` (`seam_reach` is the
 part without noise, for terrain.slang's "any here"), and clumps of snow
 clinging to the side over it; none of the dirt or soil under a roof
 (`stands_outdoors` in resolve.slang, by the weather's cover map, which is
-made in dry weather too while any material has grime from the ground or
-wear); the crush only with foliage). The sea's vertex
+made in dry weather too for streaks, or where there is ground for dirt to
+come from); the crush only with foliage). The sea's vertex
 shader reads the ground under each corner (`shoaling` in water.slang):
 the swell's height fades to nothing over the last `k_shoal_depth` (2.5 m,
 times the sea's `waves`) of water and on dry ground, rising a little

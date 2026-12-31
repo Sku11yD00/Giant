@@ -2259,6 +2259,11 @@ GIANT_TEST("render: d3d12 the ground lies at the foot of what stands on it as di
         const auto plain_off = draw(0.0f, Blotches::world), plain = draw(0.5f, Blotches::world);
         frame.plain_ground.reset();
         const auto untold = draw(0.5f, Blotches::world);
+        // Ground still marked as having layers (its cells wait to be made anew) shows its own colour meanwhile.
+        materials[0].terrain = true;
+        frame.plain_ground = kept[0];
+        GIANT_CHECK(greens(draw(0.5f, Blotches::world), -0.4, -0.1) == 100);
+        frame.plain_ground.reset();
         std::printf("plain ground at its foot: the join %d, over it touched %d, middle green %d, past the lip %d; not told of %d\n",
                     greens(plain, -0.02, 0.03), touched(plain, plain_off, 0.0, 0.07), greens(plain, 0.12, 0.38),
                     touched(plain, plain_off, 0.55, 1.5), greens(untold, 0.03, 0.5));
@@ -11478,6 +11483,15 @@ GIANT_TEST("render: d3d12 rain streaks, algae and the ground's dirt lie on a wal
     frame.settings.weather_cover = true;
     frame.settings.grime = false;
     GIANT_CHECK(look(draw({.streaks = 1.0f, .algae = 1.0f, .ground = 1.0f}), bare, 0.1, 3.6).darker == 0);
+    // The map is made in dry weather only where it is asked: not for the ground's dirt where no ground is given.
+    frame.settings.grime = true;
+    for (i32 z = 9; z <= 11; ++z) {
+        for (i32 x = -101; x <= -99; ++x) GIANT_CHECK(renderer->set_foliage_heights(x, z, {}));
+    }
+    draw({.algae = 1.0f, .ground = 1.0f});
+    GIANT_CHECK(!renderer->last_stats().weather_cover);
+    draw({.streaks = 1.0f});
+    GIANT_CHECK(renderer->last_stats().weather_cover);
     device->destroy(target);
 }
 

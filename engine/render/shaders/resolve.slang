@@ -2881,7 +2881,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
             }
             const bool runs = extras.wear.w != 0u && (weathers.w & 255u) != 0u;
             // How high over the ground any of the rest reaches: its splashes, the soil against it, algae.
-            const float reach = max(max(asfloat(weathers.x) > 0.0 ? asfloat(weathers.y) * 1.9 : 0.0, extras.terrain_on != 0u ? seam_lip(s.flags) : 0.0),
+            const float reach = max(max(asfloat(weathers.x) > 0.0 ? asfloat(weathers.y) * 1.9 : 0.0, extras.terrain_on != 0u && !s.paved ? seam_lip(s.flags) : 0.0),
                                     (weathers.w >> 8u) != 0u ? 0.7 : 0.0);
             [branch] if (runs || reach > 0.0) {
                 up = over_ground(s);
@@ -2906,8 +2906,8 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     float laid_ground = 0.0;     // (how much of the ground shows through a road's soft edge)
     float2 seam_white = float2(0.0, 0.0); // (snow at the foot of what stands on the ground: its drift; y: clinging over it)
     float layer_occlusion = 1.0; // (the ground layers' occlusion images: the sky's light in the hollows)
-    if (extras.terrain_on != 0u && (material_flags & k_material_terrain) != 0u) {
-        // The ground's layers, from terrain.slang's pass.
+    if (extras.terrain_on == 1u && (material_flags & k_material_terrain) != 0u) {
+        // The ground's layers, from terrain.slang's pass. (terrain_on 2 has none: ground still marked so shows its own colour.)
         const float4 sr = read_texture(extras.terrain_surface).Load(int3(int2(pixel), 0));
         base = sr.rgb;
         soil = terrain_soil(sr.a, rough);
@@ -2919,7 +2919,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         far_grass_light = tn.a < 0.0 ? 1.0 : saturate(tn.a); // (negative: a road's soft edge over it, terrain.slang)
         n = from_behind ? -n : n;
         metal = 0.0;
-    } else if (extras.terrain_on != 0u && !g_glass_pass &&
+    } else if (extras.terrain_on != 0u && !g_glass_pass && (material_flags & k_material_terrain) == 0u &&
                ((s.laid_soft > 0.0 && extras.terrain_on == 1u) || (!s.laid && !s.blotches_own && !s.blotches_none && !s.paved && seam_lip(s.flags) > 0.0))) {
         // A road's soft edge: the ground's own shading there (terrain.slang's pass shades it as the
         // ground under it, and gives how much of it shows), so the surface frays into the ground.
@@ -2980,8 +2980,8 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                 // Under an open sky only: a metre out from its side (over its own foot the cover map has the thing
                 // itself, a crate's roof), or at the foot itself (a metre out from one crate may be under the next).
                 const float2 out_from = s.n.xz / max(length(s.n.xz), 1e-3);
-                seam_white *= max(open_sky_for(sky, s.world + float3(out_from.x, 0.5, out_from.y), float3(0.0, 1.0, 0.0), false, true),
-                                  open_sky_for(sky, s.world, float3(0.0, 1.0, 0.0), false, true));
+                seam_white *= max(open_sky_glass(sky, s.world + float3(out_from.x, 0.5, out_from.y), float3(0.0, 1.0, 0.0)),
+                                  open_sky_glass(sky, s.world, float3(0.0, 1.0, 0.0)));
             }
         }
         if (ground > 0.0) {
