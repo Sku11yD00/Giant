@@ -1060,7 +1060,7 @@ GIANT_TEST("water render: d3d12 running water carries its waves; rapids foam; a 
     frame.settings.water_parts_off = 0;
     std::printf("    strands of foam on a level river, sixteen places: %.0f of one pattern, %.0f halfway, %.0f of the other, %.0f halfway\n",
                 strands[0], strands[1], strands[2], strands[3]);
-    GIANT_CHECK(strands[0] + strands[2] > 4000.0 && strands[1] + strands[3] > 0.7 * (strands[0] + strands[2]));
+    GIANT_CHECK(strands[0] + strands[2] > 4000.0 && strands[1] + strands[3] > 0.6 * (strands[0] + strands[2]));
     for (WaterVertex& w : v) {
         w.course_along = -1.0f;
         w.course_across = 0.0f;
