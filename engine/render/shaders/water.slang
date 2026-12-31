@@ -188,7 +188,7 @@ static const float k_trail_streak = 3.0; // a fall's foam trail's lumps: this ma
 static const float k_course_period = 512.0;  // metres down the river its place wraps at (every cell below divides it)
 static const float k_line_from = 0.5;        // m/s: no foam lines on slower water
 static const float k_line_full = 2.0;        // m/s: as many as there are, from here
-static const float k_line_share = 0.012;     // of a running river's surface under foam lines (about, counted over a
+static const float k_line_share = 0.014;     // of a running river's surface under foam lines (about, counted over a
                                              // 20 x 12 m stretch; past where a line is seen, the river carries it evenly)
 static const float k_stand_from = 2.5;       // m/s: standing waves on level water from here (in rapids always)
 static const float k_stand_slope = 0.06;     // metres a metre: a standing wave's face, at most (0.3, on waves 4 and 8 m
@@ -199,6 +199,8 @@ static const float2 k_froth_cell = float2(2.0, 0.75);  // a river's froth on its
 static const float2 k_froth_patch = float2(16.0, 4.0); // the patches they gather in
 static const float2 k_course_warp = float2(2.5, 1.5);  // metres the froth's place is pushed about, along and across
 static const float k_line_at = 0.86;         // the lace from which a foam line is drawn
+static const float2 k_strand_cell = float2(8.0, 1.0); // metres along and across the river: how its strands of foam wander
+static const float k_strand_at = 0.82;       // of the way to their middle, where they begin
 static const float k_line_width = 0.25;      // metres: about the widest a foam line is (past a pixel twice it: their even share)
 static const float k_froth_share = 0.9;      // of a fast level river's patches under froth, by k_froth_full
 static const float2 k_course_cells = float2(1.6, 3.7);  // metres across the river its foam's pattern repeats at (its two sizes)
@@ -1537,6 +1539,17 @@ float3 course_foam(float2 place, float speed, float footprint, out FrothMore mor
                   lerp(0.5, lerp(lace[0], lace[1], second), seen.x * seen.y));
 }
 
+// A strand of foam on running water at `at` (metres down the river, across it, where it is carried): 0 to 1. The
+// current draws foam out into long threads that run with it and join here and there.
+// (The froth's lace drawn as it is was a net of even outlines round its lumps, as if inked, PC water_place10. And it
+// was drawn from the two patterns the current carries once they were blended: no line reached k_line_at halfway
+// from one to the other, so every few seconds the river's lines all went and came back. Each has its own now.)
+float foam_strand(float2 at, float footprint) {
+    const float n = 0.6 * course_noise(at, k_strand_cell, 101u) + 0.4 * course_noise(at + float2(0.0, 4.4), k_strand_cell * float2(0.25, 0.5), 103u);
+    const float t = saturate((1.0 - abs(2.0 * n - 1.0) - k_strand_at) / max(1.0 - k_strand_at, 5.0 * footprint));
+    return t * t * (3.0 - 2.0 * t);
+}
+
 // The foam's own pattern (foam_cells') where a river's froth lies, carried with it: its lace (x) and body's shade
 // (y). It is read in the place bent by k_course_cells_bend of the froth's bend alone (sheared by all of it the
 // cells smear), at two sizes, drawn out along the current and turned a little so the two never line up; along
@@ -2742,9 +2755,13 @@ float4 ps_main(WaterVaryings i) : SV_Target {
             if (course.x < 0.0) {
                 course = course_foam(i.course.yx, course_speed, footprint, more);
             }
-            // (The lace's top is a line, in the patches only; its edge never thinner than a pixel, soft-edged
-            // and never quite opaque: at 0.06 they were crisp white blades, PC water_rivers2.)
-            drawn = 0.8 * saturate((course.z - k_line_at) / max(0.1, 5.0 * footprint)) * saturate((course.y - 0.38) * 3.0);
+            const float patch = saturate((course.y - 0.38) * 3.0);
+            const float torn = 0.25 + 0.75 * smoothstep(0.35, 0.62, 0.5 * (more.octaves.x + more.octaves.y));
+            const float strand = patch > 0.0 ? lerp(foam_strand(more.lies.xy, footprint), foam_strand(more.lies.zw, footprint), more.second) : 0.0;
+            [branch] if (strand > 0.0) {
+                const float bubbles = (fields.on & 4u) != 0u ? froth_cells(fields, more, footprint).x : 0.5;
+                drawn = 0.75 * strand * patch * torn * (0.35 + 0.7 * bubbles);
+            }
         }
         line_foam = lerp(k_line_share, drawn, seen) * running * saturate(1.0 - rapids / 0.05);
     }

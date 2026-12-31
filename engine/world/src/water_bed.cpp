@@ -34,6 +34,9 @@ i64 floor_div(i64 a, i64 b) {
     return (a % b != 0 && (a < 0) != (b < 0)) ? q - 1 : q;
 }
 
+constexpr double k_lake_side = 0.36; // a lake's bed: silt lies on no steeper slope than about this
+constexpr double k_lake_floor = 0.5; // of its breadth (`breadth_of`): as deep as asked by there
+
 double reach_of(const WaterBed& bed) {
     return std::max(k_reach, static_cast<double>(bed.depth) / std::max(0.05, static_cast<double>(bed.side)));
 }
@@ -87,6 +90,29 @@ WaterBed checked(WaterBed bed) {
     bed.side = within(bed.side, 0.05f, 4.0f, usual.side);
     bed.bank = within(bed.bank, 0.05f, 4.0f, usual.bank);
     bed.rim = within(bed.rim, 0.0f, 10.0f, usual.rim);
+    return bed;
+}
+
+// Twice a lake's area over the way round it: a round one's radius, a long one's width.
+double breadth_of(std::span<const WaterPoint> outline) {
+    double area = 0.0, round_it = 0.0;
+    for (usize k = 0; k < outline.size(); ++k) {
+        const WaterPoint& p = outline[k];
+        const WaterPoint& q = outline[(k + 1) % outline.size()];
+        area += (p.x - outline[0].x) * (q.z - outline[0].z) - (q.x - outline[0].x) * (p.z - outline[0].z);
+        round_it += std::hypot(q.x - p.x, q.z - p.z);
+    }
+    return round_it > 0.0 ? std::abs(area) / round_it : 0.0;
+}
+
+// The bed this water gets. A lake's sides are gentle where it is wide enough to be as deep as asked all the same: at
+// `side` they were steep enough for ground that is bare where it is steep, a zigzag ring round every pond under the
+// water (PC water_place10).
+WaterBed bed_for(const Water& water, const WaterBed& given) {
+    WaterBed bed = checked(given);
+    if (water.kind != WaterKind::lake || water.outline.size() < 3) return bed;
+    const double needed = static_cast<double>(bed.depth) / std::max(1e-3, k_lake_floor * breadth_of(water.outline));
+    if (std::isfinite(needed)) bed.side = std::min(bed.side, static_cast<float>(std::max(k_lake_side, needed)));
     return bed;
 }
 
@@ -234,7 +260,7 @@ std::optional<float> lay_lake(const Terrain& terrain, std::span<const WaterPoint
 
 std::optional<std::vector<CellCoord>> water_bed_cells(const Terrain& terrain, const Water& water, const WaterBed& given,
                                                       std::vector<CellCoord>* missing) {
-    const WaterBed bed = checked(given);
+    const WaterBed bed = bed_for(water, given);
     std::vector<CellCoord> cells;
     if (terrain.empty()) return cells;
     std::unordered_map<CellCoord, bool, CellCoordHash> seen;
@@ -274,7 +300,7 @@ std::optional<std::vector<CellCoord>> water_bed_cells(const Terrain& terrain, co
 
 void dig_water_bed(Terrain& terrain, const Water& water, const WaterBed& given, std::span<const Water> others,
                    std::vector<CellCoord>& changed) {
-    const WaterBed bed = checked(given);
+    const WaterBed bed = bed_for(water, given);
     const auto cells = water_bed_cells(terrain, water, bed);
     if (!cells || cells->empty()) return;
     const double s = terrain.spacing();
@@ -378,15 +404,7 @@ void dig_water_bed(Terrain& terrain, const Water& water, const WaterBed& given, 
         }
     } else {
         // How far each place is from the shore, an edge at a time; then which side of it, a row at a time.
-        // (Half its width: a round lake's radius, half a long one's breadth.)
-        double area = 0.0, round_it = 0.0;
-        for (usize k = 0; k < water.outline.size(); ++k) {
-            const WaterPoint& p = water.outline[k];
-            const WaterPoint& q = water.outline[(k + 1) % water.outline.size()];
-            area += (p.x - water.outline[0].x) * (q.z - water.outline[0].z) - (q.x - water.outline[0].x) * (p.z - water.outline[0].z);
-            round_it += std::hypot(q.x - p.x, q.z - p.z);
-        }
-        const auto half = static_cast<float>(round_it > 0.0 ? std::abs(area) / round_it : 0.0);
+        const auto half = static_cast<float>(breadth_of(water.outline));
         for (const CellCoord c : *cells) {
             for (Near& near : tiles.at(c)) near.inside = static_cast<float>(-reach), near.level = water.level, near.half = half;
         }
