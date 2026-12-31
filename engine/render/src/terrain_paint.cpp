@@ -157,6 +157,16 @@ bool GroundTileStore::update(rhi::CommandList& cmd, u64 budget, bool table, Fram
             const rhi::TransientMemory up = cmd.allocate(static_cast<u32>(bytes));
             if (up.data == nullptr) break; // out of upload memory: the rest next frame
             std::memcpy(up.data, t.weights.data(), bytes);
+            if (m_heights) {
+                float top = std::numeric_limits<float>::lowest();
+                for (usize b = 0; b + sizeof(float) <= t.weights.size(); b += sizeof(float)) {
+                    float height;
+                    std::memcpy(&height, t.weights.data() + b, sizeof(height));
+                    if (height > top) top = height;
+                }
+                m_table_stale = m_table_stale || top != t.top;
+                t.top = top;
+            }
             let_go(t.weights); // the GPU holds it now
             if (!barriered) {
                 cmd.barrier(m_pool, rhi::ResourceState::copy_dest);
@@ -198,6 +208,7 @@ bool GroundTileStore::update(rhi::CommandList& cmd, u64 budget, bool table, Fram
             m_table[(at + 1) * 4] = static_cast<u32>(key.x);
             m_table[(at + 1) * 4 + 1] = static_cast<u32>(key.z);
             m_table[(at + 1) * 4 + 2] = static_cast<u32>(u64{tile.block} * bytes);
+            m_table[(at + 1) * 4 + 3] = m_heights ? std::bit_cast<u32>(tile.top) : 0u;
         }
         m_table[0] = static_cast<u32>(lo_x);
         m_table[1] = static_cast<u32>(lo_z);

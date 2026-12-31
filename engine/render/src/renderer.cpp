@@ -805,7 +805,7 @@ bool Renderer::init() {
     m_voxels = std::make_unique<VoxelScene>(m_device, m_desc.voxel_clipmap, bricks);
     m_store = std::make_unique<InstanceStore>(m_device, &pipelines);
     m_paint = std::make_unique<GroundTileStore>(m_device);
-    m_foliage_heights = std::make_unique<GroundTileStore>(m_device, u64{1} << 28, 4, "foliage heights");
+    m_foliage_heights = std::make_unique<GroundTileStore>(m_device, u64{1} << 28, 4, "foliage heights", true);
     m_foliage_crush = std::make_unique<GroundTileStore>(m_device, u64{1} << 28, 4, "foliage crush");
     m_foliage_mask = std::make_unique<GroundTileStore>(m_device, u64{1} << 26, 2, "foliage mask");
     {

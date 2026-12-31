@@ -566,15 +566,16 @@ static const float k_grime_wrap = 4096.0;   // gpu::k_grime_wrap
 static const uint k_grime_ground_at = 632u; // gpu::ResolveExtras::grime_ground
 
 // Metres it stands over the ground under it (under 0: a cellar); far over any reach where there is no ground to tell
-// by, or it is laid on it (a road, however steep).
-float over_ground(Hit s) {
+// by, or it is laid on it (a road, however steep). `within`: how high over it is asked for: where the whole tile of
+// ground lies lower than that under it (most of a wall on level ground), as far over it, for one look in the table.
+float over_ground(Hit s, float within) {
     if (s.laid || length(s.blotch_at) >= k_grime_ground_reach) {
         return 1e6;
     }
     const WaterBed heights = load_ground_heights(read_buffer(push.extras), push.extras_offset + k_grime_ground_at);
     float ground;
     float2 rise;
-    return heights.on != 0u && bed_ground(heights, s.blotch_at.xz, ground, rise) ? s.blotch_at.y - ground : 1e6;
+    return heights.on != 0u && bed_ground(heights, s.blotch_at.xz, ground, rise, s.blotch_at.y - within) ? s.blotch_at.y - ground : 1e6;
 }
 
 // What years of weather leave on walls: three pictures (gpu::ResolveExtras::wear_snow and on; tools/make_wear_textures.py).
@@ -624,47 +625,43 @@ struct Outdoors {
     float under_top; // 1 right under its own top, where the rain comes over it, to 0 many metres down or with none found
     bool known;   // there is a map
 };
-Outdoors stands_outdoors(Sky sky, bool sky_on, Hit s, float3 n, float up) {
+// Four texels of its wide square round `xz` (camera-relative): what is on top there, over the camera, and the share of each.
+float4 cover_round(Sky sky, float2 xz, out float4 share) {
+    const float2 at = (xz - sky.cover_origin) * (float(k_cover_size) / sky.cover_size) - 0.5;
+    const float2 corner = clamp(floor(at), 0.0, float(k_cover_size) - 2.0);
+    const float2 w = saturate(at - corner);
+    share = float4((1.0 - w.x) * w.y, w.x * w.y, w.x * (1.0 - w.y), (1.0 - w.x) * (1.0 - w.y)); // (cover_open's order)
+    return read_texture_float(sky.cover).GatherRed(get_sampler(k_sampler_linear_clamp),
+                                                   (corner + 1.0) / float2(float(k_cover_size), float(k_cover_rows))) + sky.cover_near.w;
+}
+// `rains`: what rain brings is asked for too (else `rain` and `under_top` stay 0, for a look less).
+Outdoors stands_outdoors(Sky sky, bool sky_on, Hit s, float3 n, float up, bool rains) {
     Outdoors o = { 1.0, 0.0, 0.0, false };
     const float far = length(s.world);
     if (!sky_on || (sky.weather_flags & 4u) == 0u || far >= k_grime_ground_reach * 0.98) {
         return o;
     }
     const float2 out_from = n.xz / max(length(n.xz), 1e-3);
-    const float texels = float(k_cover_size) / sky.cover_size;
-    const int last = int(k_cover_size) - 1;
-    Texture2D<float> cover = read_texture_float(sky.cover);
-    // (Further out in the distance: the map is made of voxels, up to a metre there, a wall's own standing out before it.)
-    float before = 1.0 + saturate((far - 24.0) / 64.0);
     const bool grounded = up < 1e5;
-    float2 open = float2(0.0, 0.0);
-    float top = 0.0;
-    [loop] for (uint k = 0u; k < 8u; ++k) {
-        // (The first four a hand's width inside it: what is on top of the side itself. The others before it.)
-        const bool inside = k < 4u;
-        const float2 at = (s.world.xz + out_from * (inside ? -0.25 : before) - sky.cover_origin) * texels - 0.5;
-        const float2 low = floor(at);
-        const float2 part = at - low;
-        const int2 corner = int2(int(k & 1u), int((k >> 1u) & 1u));
-        const float share = (corner.x != 0 ? part.x : 1.0 - part.x) * (corner.y != 0 ? part.y : 1.0 - part.y);
-        const float over = cover.Load(int3(clamp(int2(low) + corner, int2(0, 0), int2(last, last)), 0)) + sky.cover_near.w - s.world.y;
-        if (inside) {
-            // (The bare ground beside a thin wall is not its top.)
-            const bool stands = grounded ? over + up > 0.7 : over > -0.3;
-            // (A top over 128 m up is met in voxels of 2 m and more: as far before it as they are wide.)
-            const float high = over + s.world.y;
-            before = high > 128.0 ? max(before, exp2(ceil(log2(high / 128.0)))) : before;
-            top += stands ? share * exp(-0.35 * max(over, 0.0)) : 0.0;
-        } else {
-            open.x += share * saturate((k_cover_low - over - (grounded ? clamp(up, 0.0, 2.0) : 0.0)) * 2.0 + 0.5);
-            open.y += share * saturate((0.25 - over) * 2.0);
-        }
+    // (Further out in the distance: the map is made of voxels, up to a metre there, a wall's own standing out before it.)
+    const float before = 1.0 + saturate((far - 24.0) / 64.0);
+    float4 share;
+    float4 high = cover_round(sky, s.world.xz + out_from * before, share);
+    const float highest = max(max(high.x, high.y), max(high.z, high.w));
+    [branch] if (highest > 128.0) {
+        // (A top over 128 m up is met in voxels of 2 m and more, a tower's own standing out before it: as far out.)
+        high = cover_round(sky, s.world.xz + out_from * max(before, exp2(ceil(log2(highest / 128.0)))), share);
     }
-    open = smoothstep(0.5, 0.75, open);
-    o.ground = open.x;
-    o.rain = open.y;
-    o.under_top = saturate(top * 1.6);
+    float4 over = high - s.world.y;
+    o.ground = smoothstep(0.5, 0.75, dot(share, saturate((k_cover_low - over - (grounded ? clamp(up, 0.0, 2.0) : 0.0)) * 2.0 + 0.5)));
     o.known = true;
+    [branch] if (rains) {
+        o.rain = smoothstep(0.5, 0.75, dot(share, saturate((0.25 - over) * 2.0)));
+        // (A hand's width inside it: what is on top of the side itself. The bare ground beside a thin wall is not.)
+        over = cover_round(sky, s.world.xz - out_from * 0.25, share) - s.world.y;
+        const float4 stands = grounded ? step(0.7, over + up) : step(-0.3, over);
+        o.under_top = saturate(1.6 * dot(share, stands * exp(-0.35 * max(over, 0.0))));
+    }
     return o;
 }
 
@@ -737,15 +734,18 @@ float4 grime_over(Extras e, Hit s, uint4 weathers, float3 view, float edge_on, f
     }
     const float3 place = s.blotch_at + e.grime_place;
     const float2 splashed = asfloat(weathers.xy); // how much, metres up
-    // (Rain streaks, algae; on its sides, as ground_dirt's.)
-    float2 wear = e.wear.w == 0u || !outdoors.known ? float2(0.0, 0.0) : float2(uint2(weathers.w, weathers.w >> 8u) & 255u) * (1.0 / 255.0);
-    wear *= takes * float2(outdoors.rain, outdoors.ground) * (1.0 - smoothstep(80.0, 120.0, length(s.blotch_at))) *
-            (1.0 - smoothstep(0.35, 0.8, s.n.y)) * smoothstep(-0.8, -0.35, s.n.y);
     if (splashed.x * outdoors.ground > 0.0) {
         const float d = splashed.x * takes * outdoors.ground * ground_dirt(s, up, splashed.y, -dirt, place, footprint);
         over.xyz *= lerp(float3(1.0, 1.0, 1.0), k_grime_ground_tint, d);
         over.w += 0.3 * d;
     }
+    [branch] if (weathers.w == 0u || e.wear.w == 0u || !outdoors.known) {
+        return over;
+    }
+    // (Rain streaks, algae; on its sides, as ground_dirt's.)
+    float2 wear = float2(uint2(weathers.w, weathers.w >> 8u) & 255u) * (1.0 / 255.0);
+    wear *= takes * float2(outdoors.rain, outdoors.ground) * (1.0 - smoothstep(80.0, 120.0, length(s.blotch_at))) *
+            (1.0 - smoothstep(0.35, 0.8, s.n.y)) * smoothstep(-0.8, -0.35, s.n.y);
     [branch] if (wear.x + wear.y <= 0.0) {
         return over;
     }
@@ -2864,6 +2864,9 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     const float edge_on = abs(dot(s.face_n, from_eye)) / max(eye_far, 1e-6); // (1 seen face on, 0 along it)
     const float eye_pixel = eye_far * 2.0 / max(f.p11 * f.height, 1e-6); // (metres a pixel covers there, face on)
     const float3 view = from_eye / max(eye_far, 1e-6);
+    // (How far up the ground's soil may lie on it, or where snow lies what clings over its drift, seam_cling_reach's:
+    // most of a wall is higher, and is done with it here, by the height it has looked up.)
+    const float seam_up = (sky.weather_flags & 2u) != 0u ? min(seam_lip(s.flags) * 7.0, 1.1) : seam_lip(s.flags);
     float up = 1e6; // (over_ground's, where asked)
     Outdoors outdoors = { 1.0, 0.0, 0.0, false };
     float green = 0.0;
@@ -2884,9 +2887,10 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
             const float reach = max(max(asfloat(weathers.x) > 0.0 ? asfloat(weathers.y) * 1.9 : 0.0, extras.terrain_on != 0u && !s.paved ? seam_lip(s.flags) : 0.0),
                                     (weathers.w >> 8u) != 0u ? 0.7 : 0.0);
             [branch] if (runs || reach > 0.0) {
-                up = over_ground(s);
+                // (Streaks ask for it however high: the open air is told by it.)
+                up = over_ground(s, runs ? 1e6 : max(reach, seam_up));
                 [branch] if (runs || up < reach) {
-                    outdoors = stands_outdoors(sky, sky_on, s, dot(s.face_n, from_eye) > 0.0 ? -s.n : s.n, up);
+                    outdoors = stands_outdoors(sky, sky_on, s, dot(s.face_n, from_eye) > 0.0 ? -s.n : s.n, up, runs);
                 }
             }
         }
@@ -2906,9 +2910,6 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     float laid_ground = 0.0;     // (how much of the ground shows through a road's soft edge)
     float2 seam_white = float2(0.0, 0.0); // (snow at the foot of what stands on the ground: its drift; y: clinging over it)
     float layer_occlusion = 1.0; // (the ground layers' occlusion images: the sky's light in the hollows)
-    // (How far up the ground's soil may lie on it, or where snow lies what clings over its drift, seam_cling_reach's:
-    // most of a wall is higher, and is done with it here, by the height it has looked up.)
-    const float seam_up = (sky.weather_flags & 2u) != 0u ? min(seam_lip(s.flags) * 7.0, 1.1) : seam_lip(s.flags);
     if (extras.terrain_on == 1u && (material_flags & k_material_terrain) != 0u) {
         // The ground's layers, from terrain.slang's pass. (terrain_on 2 has none: ground still marked so shows its own colour.)
         const float4 sr = read_texture(extras.terrain_surface).Load(int3(int2(pixel), 0));

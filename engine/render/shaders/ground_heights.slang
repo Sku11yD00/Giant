@@ -39,8 +39,9 @@ WaterBed load_ground_heights(ByteAddressBuffer b, uint at) {
     return w;
 }
 int bed_floor_div(int v, int n) { return v >= 0 ? v / n : -((-v + n - 1) / n); }
-// (GroundTileStore's hash, as foliage.slang's tile_block.)
-uint bed_block(WaterBed w, int x, int z) {
+// (GroundTileStore's hash, as foliage.slang's tile_block. `top`: the tile's highest sample, as it is kept.)
+uint bed_block(WaterBed w, int x, int z, out float top) {
+    top = 0.0;
     uint h = (uint(x) * 0x9E3779B1u) ^ (uint(z) * 0x85EBCA77u);
     h ^= h >> 15;
     h *= 0x2C1B3C6Du;
@@ -53,11 +54,16 @@ uint bed_block(WaterBed w, int x, int z) {
             return k_bed_empty;
         }
         if (int(e.x) == x && int(e.y) == z) {
+            top = asfloat(e.w);
             return e.z;
         }
         at = (at + 1) & w.mask;
     }
     return k_bed_empty;
+}
+uint bed_block(WaterBed w, int x, int z) {
+    float top;
+    return bed_block(w, x, z, top);
 }
 bool bed_sample(WaterBed w, int2 l, out float h) {
     const int n = int(w.samples);
@@ -74,7 +80,8 @@ bool bed_sample(WaterBed w, int2 l, out float h) {
 // The ground's height (camera-relative) under camera-relative `xz` with its rise a metre along x and z (from
 // the cell's four corners), or false where no tile is held. (One look in the table where the four lie in
 // one tile, as most do.)
-bool bed_ground(WaterBed w, float2 xz, out float height, out float2 rise) {
+// `below`: what stands higher than the whole tile there (camera-relative) asks no more: also false.
+bool bed_ground(WaterBed w, float2 xz, out float height, out float2 rise, float below = -1.0e30) {
     const float2 g = (xz - w.corner) / w.spacing;
     const int2 l = int2(int(floor(g.x)), int(floor(g.y)));
     const float2 f = g - floor(g);
@@ -85,8 +92,9 @@ bool bed_ground(WaterBed w, float2 xz, out float height, out float2 rise) {
     const int2 t = int2(bed_floor_div(l.x, n), bed_floor_div(l.y, n));
     const int2 i = l - t * n;
     if (i.x + 1 < n && i.y + 1 < n) {
-        const uint block = bed_block(w, w.tile_x + t.x, w.tile_z + t.y);
-        if (block == k_bed_empty) {
+        float top;
+        const uint block = bed_block(w, w.tile_x + t.x, w.tile_z + t.y, top);
+        if (block == k_bed_empty || top - w.eye_y < below) {
             return false;
         }
         ByteAddressBuffer pool = read_buffer(w.pool);
@@ -223,7 +231,7 @@ float seam_reach(WaterBed heights, float3 world, float n_y, inout float lip, flo
                        (1.0 - smoothstep(0.75, 0.95, n_y));
     float ground;
     float2 rise;
-    if (heights.on == 0u || seen <= 0.0 || !bed_ground(heights, world.xz, ground, rise)) {
+    if (heights.on == 0u || seen <= 0.0 || !bed_ground(heights, world.xz, ground, rise, world.y - lip)) {
         return 0.0;
     }
     const float over = world.y - ground;
