@@ -14970,6 +14970,25 @@ its slabs; one with no overhang ends over them. 0 for houses built wall to
 wall, on sides in whole sixteenths of the module: two roofs in one plane
 would show through each other. A flat roof ends at its walls.
 
+*Roof edges.* A set with a trim, fascia or gutter (role roof_edge: files
+named Roof_Edge, Gutter, Roof_Gutter, Fascia, Eaves) gets it along the eaves of every
+gable and hip roof build_building makes, by itself; `roof_edges` false (the
+Building panel's "Roof edges", the tool's build_roof_edges) leaves one
+building bare. roof_edge_pieces picks those that can run along an eave (a
+strip a quarter of a module to four long, at most a quarter of a storey
+high and a third of a module deep) and are alike: the one nearest the module
+long and those of its size, so nothing steps in and out along an eave.
+Corners, caps and panels are passed over; `no_roof_edges` says why when none
+is left (a file that cannot be read by its name).
+They hang on the slabs' low ends, a centimetre in, tops level with them,
+end to end, the last on each side cut to fit. A file's outer side is the
+one its body lies on from its own origin (one made round its origin: +z).
+Round a hip roof the long sides' run past the corners by the edge's depth
+and the ends' butt between them, so no corner piece is needed. A gable's
+slanting ends and flat roofs get none. An edge swapped for another keeps its
+length, its back and its top, turned round if that one's outer side is the
+other.
+
 *In the editor.* As the editor map places them: the toolbar's Snap and
 Build each have an arrow beside them opening their options (a right-click
 does too), Snap's with "Snap the picked things to the grid" (snap_to_grid);
@@ -14977,7 +14996,7 @@ Build's short list ends in "More...", the Building panel (Scene group,
 ui/building_panel.cpp): the building sets (pick, grey box, from a folder,
 module, each piece's role and weight) and every option for new buildings,
 kept on the viewport tool (build_roof_shape, build_windows, build_door,
-build_stairs, build_overhang). The Details card "Building piece" (order 400) shows a picked
+build_stairs, build_overhang, build_roof_edges). The Details card "Building piece" (order 400) shows a picked
 piece's set, role and variant (building_piece_of) and swaps them; the Add
 menu's Buildings > Grey-box building runs add_grey_box_building (the
 grey-box set made first if there is none, one undo step; Placeable's
