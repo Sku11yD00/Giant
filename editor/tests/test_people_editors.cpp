@@ -235,9 +235,9 @@ GIANT_TEST("people editors: a look, a routine or a behaviour given another name 
     f.ok("create_people", {{"people", {{{"look", "villager"}, {"position", {0, 0, 0}}, {"routine", "day"}, {"behaviour", "calm"}},
                                        {{"look", "villager"}, {"position", {1, 0, 0}}, {"routine", "night"}}}}});
     const std::vector<world::Person>& people = f.state.scene.people;
-    GIANT_CHECK(f.ok("set_person_look", {{"name", "villager"}, {"rename", "farmer"}})["people"] == 2);
-    GIANT_CHECK(f.ok("set_routine", {{"name", "day"}, {"rename", "early"}, {"entries", {{{"from", 6}, {"activity", "work"}}}}})["people"] == 1);
-    GIANT_CHECK(f.ok("set_behaviour", {{"name", "calm"}, {"rename", "still"}, {"states", {{{"name", "a"}}}}})["people"] == 1);
+    GIANT_CHECK(f.ok("set_person_look", {{"name", "villager"}, {"new_name", "farmer"}})["people"] == 2);
+    GIANT_CHECK(f.ok("set_routine", {{"name", "day"}, {"new_name", "early"}, {"entries", {{{"from", 6}, {"activity", "work"}}}}})["people"] == 1);
+    GIANT_CHECK(f.ok("set_behaviour", {{"name", "calm"}, {"new_name", "still"}, {"states", {{{"name", "a"}}}}})["people"] == 1);
     GIANT_CHECK(people[0].look == "farmer" && people[1].look == "farmer" && people[0].routine == "early" && people[1].routine == "night" && people[0].behaviour == "still" && f.sound());
     for (int i = 0; i < 3; ++i) f.ok("undo");
     GIANT_CHECK(people[0].look == "villager" && people[0].routine == "day" && people[0].behaviour == "calm" && f.state.scene.routines[0].entries[0].from == 8.0f && f.sound());
@@ -245,8 +245,8 @@ GIANT_TEST("people editors: a look, a routine or a behaviour given another name 
     GIANT_CHECK(people[1].look == "farmer" && people[0].routine == "early" && f.sound());
     // Refused: a name taken, one of nothing; and a new look like none.
     const auto refused = [&f](const char* name, const Json& args) { return !f.commands.execute(name, args, {}).ok; };
-    GIANT_CHECK(refused("set_routine", {{"name", "early"}, {"rename", "night"}, {"entries", {{{"from", 6}, {"activity", "work"}}}}}));
-    GIANT_CHECK(refused("set_routine", {{"name", "new"}, {"rename", "newer"}, {"entries", {{{"from", 6}, {"activity", "work"}}}}}));
+    GIANT_CHECK(refused("set_routine", {{"name", "early"}, {"new_name", "night"}, {"entries", {{{"from", 6}, {"activity", "work"}}}}}));
+    GIANT_CHECK(refused("set_routine", {{"name", "new"}, {"new_name", "newer"}, {"entries", {{{"from", 6}, {"activity", "work"}}}}}));
     GIANT_CHECK(refused("set_person_look", {{"name", "copy"}, {"like", "nobody"}}) && refused("set_person_look", {{"name", "farmer"}, {"like", "farmer"}}));
     f.ok("set_person_look", {{"name", "copy"}, {"like", "farmer"}, {"height", 2}});
     GIANT_CHECK(f.state.scene.person_looks.size() == 2 && f.state.scene.person_looks[1].mesh == "people/villager.glb" && f.state.scene.person_looks[1].height == 2.0f);
@@ -261,10 +261,10 @@ GIANT_TEST("people editors: places taken away or named anew under a routine lock
     f.ok("create_people", {{"people", {{{"look", "villager"}, {"home", "well"}, {"routine", "day"}}}}});
     const world::Scene& scene = f.state.scene;
     // Another name goes everywhere the place is named, and back.
-    f.ok("set_place", {{"name", "well"}, {"rename", "fountain"}});
-    f.ok("set_place", {{"name", "mill"}, {"rename", "bakery"}});
+    f.ok("set_place", {{"name", "well"}, {"new_name", "fountain"}});
+    f.ok("set_place", {{"name", "mill"}, {"new_name", "bakery"}});
     GIANT_CHECK(scene.people[0].home == "fountain" && scene.behaviours[0].states[0].does.name == "fountain" && scene.routines[0].entries[0].name == "bakery" && f.sound());
-    GIANT_CHECK(!f.commands.execute("set_place", {{"name", "inn"}, {"rename", "bakery"}}, {}).ok);
+    GIANT_CHECK(!f.commands.execute("set_place", {{"name", "inn"}, {"new_name", "bakery"}}, {}).ok);
     f.ok("undo");
     f.ok("undo");
     GIANT_CHECK(scene.people[0].home == "well" && scene.behaviours[0].states[0].does.name == "well" && scene.routines[0].entries[0].name == "mill" && f.sound());
@@ -287,7 +287,7 @@ GIANT_TEST("people editors: places taken away or named anew under a routine lock
     world::Person mods = scene.people[0];
     mods.id = world::mod_person_id(0, 1);
     f.state.scene.people.push_back(mods);
-    GIANT_CHECK(!f.commands.execute("set_person_look", {{"name", "farmer"}, {"rename", "baker"}}, {}).ok && f.commands.execute("set_person_look", {{"name", "farmer"}, {"height", 2}}, {}).ok);
+    GIANT_CHECK(!f.commands.execute("set_person_look", {{"name", "farmer"}, {"new_name", "baker"}}, {}).ok && f.commands.execute("set_person_look", {{"name", "farmer"}, {"height", 2}}, {}).ok);
 }
 
 GIANT_TEST("people editors: a look from the picked model, dressed, coloured, copied and removed") {

@@ -57,12 +57,12 @@ void add(ai::CommandRegistry& registry, ai::CommandDesc desc) {
 Json name_schema(const char* description) {
     return {{"type", "string"}, {"minLength", 1}, {"maxLength", world::k_max_name_bytes}, {"description", description}};
 }
-Json rename_schema() { return name_schema("Another name for it (none of its kind has it yet). Those who have it keep it."); }
-// The name a set_ command leaves it with: `rename`'s, or none and why not.
+Json new_name_schema() { return name_schema("Another name for it (none of its kind has it yet). Those who have it keep it."); }
+// The name a set_ command leaves it with: `new_name`'s, or none and why not.
 template <typename T>
 std::string renamed(const Json& args, const std::vector<T>& list, bool fresh, T& one, const world::Scene& scene, std::string Person::*of) {
-    if (!args.contains("rename")) return {};
-    const std::string to = args["rename"].get<std::string>();
+    if (!args.contains("new_name")) return {};
+    const std::string to = args["new_name"].get<std::string>();
     if (fresh) return "nothing named \"" + one.name + "\" to rename: a new one is made under its own `name`";
     if (to != one.name && std::any_of(list.begin(), list.end(), [&](const T& t) { return t.name == to; })) {
         return "\"" + to + "\" is taken";
@@ -576,10 +576,10 @@ void register_people_commands(ai::CommandRegistry& registry, EditorState& state)
              return CommandResult::success(place_json(p));
          }});
     Json set_place_fields = place_fields;
-    set_place_fields["rename"] = rename_schema();
+    set_place_fields["new_name"] = new_name_schema();
     add(registry,
         {"set_place",
-         "Changes a place (by name): only the fields given (tags replace the list). `rename` gives it another name: "
+         "Changes a place (by name): only the fields given (tags replace the list). `new_name` gives it another name: "
          "homes, routines and behaviours that name it go with it. Undoable.",
          object_schema({"name"}, set_place_fields),
          false,
@@ -658,12 +658,12 @@ void register_people_commands(ai::CommandRegistry& registry, EditorState& state)
          "do an activity of their routine where it has them be, each `{activity, clip, speed, loop}`: the "
          "file's `clip` plays (at `speed`, default 1; `loop` false: once, its last pose held) instead of "
          "the motion matching, which takes over when they walk. An activity with none shows as standing. "
-         "A new look needs `entity`, or `like`: another look it starts as. `rename` gives it another name, its people with it. Saved with the scene or the world (at most 1024). Undoable.",
+         "A new look needs `entity`, or `like`: another look it starts as. `new_name` gives it another name, its people with it. Saved with the scene or the world (at most 1024). Undoable.",
          object_schema({"name"},
                        {{"name", name_schema("Unique among the person looks.")},
                         {"entity", {{"type", "integer"}, {"minimum", 1}, {"description", "The entity whose look it takes."}}},
                         {"like", name_schema("A new look starts as this one.")},
-                        {"rename", rename_schema()},
+                        {"new_name", new_name_schema()},
                         {"height", {{"type", "number"}, {"minimum", 0.1}, {"maximum", 10},
                                     {"description", "The scale people of this look are drawn at, all axes."}}},
                         {"matched", {{"type", "array"},
@@ -813,7 +813,7 @@ void register_people_commands(ai::CommandRegistry& registry, EditorState& state)
          "calm again it does what the hour says. Undoable.",
          object_schema({"name", "entries"},
                        {{"name", name_schema("Unique among the routines.")},
-                        {"rename", rename_schema()},
+                        {"new_name", new_name_schema()},
                         {"entries", {{"type", "array"}, {"minItems", 1}, {"maxItems", world::k_max_routine_entries},
                                      {"items", entry_schema}}},
                         {"alarmed", {{"type", "array"}, {"maxItems", world::k_max_routine_alarms}, {"items", alarm_schema}}}}),
@@ -960,7 +960,7 @@ void register_people_commands(ai::CommandRegistry& registry, EditorState& state)
          "or the world (at most 256). Undoable.",
          object_schema({"name", "states"},
                        {{"name", name_schema("Unique among the behaviours.")},
-                        {"rename", rename_schema()},
+                        {"new_name", new_name_schema()},
                         {"states", {{"type", "array"}, {"minItems", 1}, {"maxItems", world::k_max_behaviour_states},
                                     {"items", state_schema}}}}),
          false,

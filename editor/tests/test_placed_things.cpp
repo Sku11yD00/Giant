@@ -71,7 +71,7 @@ GIANT_TEST("placed things: every kind is made, changed, copied and taken away by
         GIANT_CHECK(set != nullptr && f.commands.find(k.remove) != nullptr);
         const Json fields = k.fields(0);
         for (const auto& [name, unused] : set->input_schema["properties"].items()) {
-            if (name == k.name_field) continue;
+            if (name == k.name_field || (!k.rename_field.empty() && name == k.rename_field)) continue;
             if (!fields.contains(name)) std::printf("%s: settings leave out %s\n", k.kind.c_str(), name.c_str());
             GIANT_CHECK(fields.contains(name));
         }

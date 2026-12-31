@@ -415,7 +415,7 @@ bool PeopleEditors::draw_head(Kind kind, const std::vector<T>& list, usize at, P
     ImGui::Separator();
     if (const std::optional<std::string> to = text_box("Name", one.name, world::k_max_name_bytes)) {
         Json args = args_of(one);
-        args["rename"] = *to;
+        args["new_name"] = *to;
         if (to->empty()) m_error = "It needs a name.";
         else if (taken(*to)) m_error = "There is one named \"" + *to + "\" already.";
         else if (run(words.set, args)) pick.name = *to;
