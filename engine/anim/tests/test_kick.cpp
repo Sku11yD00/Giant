@@ -5,6 +5,7 @@
 #include "giant_test.h"
 
 #include <cmath>
+#include <cstdio>
 #include <limits>
 #include <string>
 #include <vector>
@@ -102,6 +103,33 @@ GIANT_TEST("kick: the foot goes where its swing says, the other stays planted an
             if (swing > 0.6f) GIANT_CHECK(std::fabs(std::atan2(out.z, -out.y) - swing) < 0.05f);
             if (swing < -0.6f) GIANT_CHECK(out.z < -0.2f);
         }
+    }
+}
+
+GIANT_TEST("kick: the ankle and the toes are where they are said to be, hips shifted, trunk leaning, knee bent, aside") {
+    for (const float size : {1.0f, 0.01f, 50.0f}) {
+        Posed p(size);
+        float ankle = 0.0f, toes = 0.0f, aslant = 0.0f;
+        for (const usize side : {usize{0}, usize{1}}) {
+            for (float swing = k_kick_back; swing <= k_kick_highest; swing += 0.1f) {
+                for (const float bend : {0.0f, 0.3f, 0.7f}) {
+                    for (const float aside : {-0.5f, 0.0f, 0.5f}) {
+                        const KickGoal g{side, 1.0f, swing, bend, aside, 1.0f, 0.3f, 0.2f};
+                        p.kick(g);
+                        ankle = std::max(ankle, apart(kick_ankle(p.build, g), p.foot(side)));
+                        const Mat4& m = p.model[p.joints.foot[side]];
+                        const Vec4 tip4 = m * Vec4{0.0f, -p.build.ankle, p.build.foot, 1.0f};
+                        const Vec3 tip{tip4.x, tip4.y, tip4.z};
+                        float& off = aside == 0.0f ? toes : aslant;
+                        off = std::max(off, apart(kick_toe(p.build, g), tip));
+                    }
+                }
+            }
+        }
+        std::printf("    %.2fx: ankle %.4f, toes %.4f, a leg aside %.4f of its size off at most\n", static_cast<double>(size), static_cast<double>(ankle / size), static_cast<double>(toes / size),
+                    static_cast<double>(aslant / size));
+        // (Aside, with its knee bent, its foot turns a little about its shin: to its side, not on.)
+        GIANT_CHECK(ankle < 0.002f * size && toes < 0.01f * size && aslant < 0.07f * size);
     }
 }
 
