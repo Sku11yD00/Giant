@@ -421,7 +421,10 @@ Steering PathFollower::steer(const DVec3& at, std::span<const Neighbour> near, c
                 // Its way cuts a corner of the drop (a map's ground reaches a little past the real edge): along
                 // the edge, the side its way leads to, until it is past.
                 Vec3 out_to{};
-                for (const Vec3 axis : {Vec3{1.0f, 0.0f, 0.0f}, Vec3{-1.0f, 0.0f, 0.0f}, Vec3{0.0f, 0.0f, 1.0f}, Vec3{0.0f, 0.0f, -1.0f}}) {
+                // (Cornerwise too: of an edge that lies aslant those four may see nothing, and it stood there for good.)
+                constexpr float k_slant = 0.70710678f;
+                static constexpr Vec3 k_ways[8] = {{1.0f, 0.0f, 0.0f}, {-1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, -1.0f}, {k_slant, 0.0f, k_slant}, {k_slant, 0.0f, -k_slant}, {-k_slant, 0.0f, k_slant}, {-k_slant, 0.0f, -k_slant}};
+                for (const Vec3& axis : k_ways) {
                     const double by = static_cast<double>(radius) + 0.3;
                     if (ground->falls_away(at, at + DVec3{static_cast<double>(axis.x) * by, 0.0, static_cast<double>(axis.z) * by}, 0.0)) out_to = out_to + axis;
                 }

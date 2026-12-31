@@ -828,7 +828,7 @@ namespace {
 
 // A deck on nothing, 2 m over the ground, its middle at `at`: boxes as given (x and z from, to), no rail anywhere.
 constexpr float k_deck = 2.0f;
-void put_deck(Walks& f, const DVec3& at, std::initializer_list<std::array<float, 4>> parts) {
+void put_deck(Walks& f, const DVec3& at, std::initializer_list<std::array<float, 4>> parts, float turned = 0.0f) {
     world::Entity ground;
     ground.shape = world::Shape::plane;
     ground.transform.position = {40.0, 0.0, 40.0};
@@ -843,6 +843,7 @@ void put_deck(Walks& f, const DVec3& at, std::initializer_list<std::array<float,
     e.shape = world::Shape::mesh;
     e.mesh = path;
     e.transform.position = at;
+    e.transform.rotation = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, degrees_to_radians(turned));
     f.state.scene.add(e);
 }
 bool on_deck(Walks& f, world::EntityId id) { return f.walker(id)["feet"][1].get<double>() > static_cast<double>(k_deck) - 0.3; }
@@ -975,4 +976,32 @@ GIANT_TEST("mesh collision: people crossing a dam with steep banks both ways kee
     }
     std::printf("  %d of %d came across, %d walked off\n", came, all, fell);
     GIANT_CHECK(came * 100 >= all * 85 && fell * 100 <= all * 10); // (96 and 4 in a hundred; 72 and 30 before)
+}
+
+GIANT_TEST("mesh collision: one alone gets round the bend of a walkway that lies aslant") {
+    std::mt19937 rng(6);
+    std::uniform_real_distribution<double> any(-1.0, 1.0);
+    for (const float width : {1.2f, 2.0f}) {
+        for (int round = 0; round < 10; ++round) { // (there and back: the bend from both its sides)
+            Walks f;
+            const DVec3 at{40.0 + 0.25 * any(rng), 0.0, 40.0 + 0.25 * any(rng)};
+            const float half = 0.5f * width, turned = 30.0f;
+            put_deck(f, at, {{-6.0f, -half, half, half}, {-half, half, half, 6.0f}, {-12.0f, -3.0f, -6.0f, 3.0f}, {-3.0f, 6.0f, 3.0f, 12.0f}}, turned);
+            const Quat turn = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, degrees_to_radians(turned));
+            const auto spot = [&](float x, float z) {
+                const Vec3 p = rotate(turn, {x, k_deck, z});
+                return at + DVec3{static_cast<double>(p.x), static_cast<double>(p.y), static_cast<double>(p.z)};
+            };
+            const DVec3 one = spot(-9.0f, static_cast<float>(any(rng))), other = spot(static_cast<float>(any(rng)), 9.0f);
+            const world::EntityId id = f.person(one + DVec3{0.0, 0.02, 0.0});
+            GIANT_CHECK(f.commands.execute("simulate", {{"on", true}}).ok);
+            f.physics.flush(f.state.scene);
+            f.walk({}, 1);
+            for (const DVec3& to : {other, one}) {
+                GIANT_CHECK(f.commands.execute("walk_to", {{"id", id}, {"to", {to.x, to.y, to.z}}}).ok);
+                f.walk({id}, 40);
+                GIANT_CHECK(f.walker(id)["phase"] == "arrived" && on_deck(f, id));
+            }
+        }
+    }
 }
