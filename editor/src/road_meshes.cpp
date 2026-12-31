@@ -476,6 +476,19 @@ struct Row {
     double x = 0.0, z = 0.0, sx = 0.0, sz = 0.0, half = 0.0, along = 0.0;
 };
 
+// Points across a road, about a ground sample apart (the ground's crown and its triangles followed).
+u32 points_across(double widest, double spacing) {
+    const u32 n = static_cast<u32>(std::ceil(widest / std::max(spacing, 0.25))) + 1;
+    return std::clamp<u32>(n | 1u, 3u, 33u);
+}
+
+// How far in from a road's side its soft edge has given way to the ground, on the whole (metres):
+// it fades over one step between points, half gone at half its softness (laid_ground_share).
+double frayed(double width, float soft, double spacing) {
+    if (!(soft > 0.5f)) return 0.0;
+    return width / static_cast<double>(points_across(width, spacing) - 1) * (1.0 - 0.5 / static_cast<double>(std::min(soft, 1.0f)));
+}
+
 } // namespace
 
 std::vector<RoadStrip> RoadMeshes::strips_of(const world::Terrain& terrain, world::CellCoord cell, const Run& run) const {
@@ -484,10 +497,7 @@ std::vector<RoadStrip> RoadMeshes::strips_of(const world::Terrain& terrain, worl
     const std::vector<world::RecipePathSample>& sp = road.spline;
     float widest = 0.0f;
     for (u32 i = run.first; i <= run.last + 1; ++i) widest = std::max(widest, sp[i].width);
-    // Points across about a ground sample apart (the ground's crown and its triangles followed).
-    const double spacing = std::max(terrain.spacing(), 0.25);
-    u32 across = static_cast<u32>(std::ceil(static_cast<double>(widest) / spacing)) + 1;
-    across = std::clamp<u32>(across | 1u, 3u, 33u);
+    const u32 across = points_across(static_cast<double>(widest), terrain.spacing());
     const double ox = cell.x * world::k_cell_size, oz = cell.z * world::k_cell_size;
     RoadStrip strip;
     strip.across = across;
@@ -645,7 +655,8 @@ std::vector<RoadStrip> RoadMeshes::strips_of(const world::Terrain& terrain, worl
             }
         }
     }
-    const auto on_another = [&](double x, double z, double along, double width) {
+    // `worn`: on what shows of it, its soft edge left out.
+    const auto on_another = [&](double x, double z, double along, double width, bool worn = false) {
         for (const Near& piece : about) {
             if (x < piece.x0 || x > piece.x1 || z < piece.z0 || z > piece.z1) continue;
             const std::vector<world::RecipePathSample>& os = m_roads[piece.road].spline;
@@ -661,7 +672,8 @@ std::vector<RoadStrip> RoadMeshes::strips_of(const world::Terrain& terrain, worl
             t = std::clamp(t, 0.0, 1.0);
             const double hx = x - (p.x + t * ex), hz = z - (p.z + t * ez);
             const double half_there = 0.5 * (static_cast<double>(p.width) + (static_cast<double>(q.width) - static_cast<double>(p.width)) * t);
-            if (hx * hx + hz * hz < half_there * half_there) return true;
+            const double shows = half_there - (worn ? frayed(2.0 * half_there, m_roads[piece.road].soft, terrain.spacing()) : 0.0);
+            if (hx * hx + hz * hz < shows * shows) return true;
         }
         return false;
     };
@@ -681,8 +693,16 @@ std::vector<RoadStrip> RoadMeshes::strips_of(const world::Terrain& terrain, worl
         o.sz /= o.half;
         return o;
     };
+    // (By what shows of the other road: in the corner between two, where both their soft edges have
+    // given way to the ground, each edge turning hard at the other's full width left a sharp spike
+    // of road standing in the grass; the owner's PC, 2026-12-31. And from half way in to where this
+    // one's own edge shows, for roads that meet at a slant.)
     const auto edge_joined = [&](const Row& r, double side) {
-        return on_another(r.x + r.sx * side * r.half, r.z + r.sz * side * r.half, r.along, 2.0 * r.half);
+        const double in = 0.5 * frayed(2.0 * r.half, road.soft, terrain.spacing());
+        const auto on = [&](double off) {
+            return on_another(r.x + r.sx * side * off, r.z + r.sz * side * off, r.along, 2.0 * r.half, true);
+        };
+        return on(r.half) || (in > 0.0 && on(r.half - in));
     };
     // Puts a row down (`i`: the sample it counts as, for the run's ends); false where there is no ground.
     // `joined`: whether its two sides lie on another road.

@@ -648,6 +648,30 @@ GIANT_TEST("roads: a picture of a road is told from a tile, whole or half, eithe
         fit = fit_road_image(Kind::automatic, Way::automatic, false, image(6, 64 - first, 10, 54, {{12}, {51}}), even);
         GIANT_CHECK(fit.strip && !fit.half && near(fit.to, 64 - first));
     }
+    // A verge that thins out slowly and is never quite gone at the image's sides (concrete and gravel roads
+    // as packs ship them: 0.13 to 0.92 and back to 0.11): the road where it is half there or more.
+    ImageProfile slow = image(0, 64, 14, 49, {});
+    for (usize k = 0; k < 64; ++k) {
+        const float in = static_cast<float>(std::min(k, 63 - k));
+        slow[k].alpha = std::min(0.92f, in < 7.0f ? 0.12f + 0.03f * in : 0.38f + 0.06f * (in - 7.0f));
+    }
+    ImageProfile along = even;
+    for (usize k = 0; k < 64; ++k) along[k].alpha = 0.65f + 0.01f * static_cast<float>(k % 5);
+    fit = fit_road_image(Kind::automatic, Way::automatic, false, along, slow);
+    GIANT_CHECK(fit.strip && !fit.half && fit.turned && near(fit.from, 9) && near(fit.to, 55));
+    GIANT_CHECK(fit.plain_from >= 15.0f / 64.0f && fit.plain_to <= 48.0f / 64.0f && fit.plain_to - fit.plain_from > 0.4f);
+    // (On one side alone that is no half: nor is one never under a quarter.)
+    ImageProfile lone = slow;
+    for (usize k = 32; k < 64; ++k) lone[k].alpha = 0.92f;
+    GIANT_CHECK(!fit_road_image(Kind::automatic, Way::automatic, false, along, lone).strip);
+    for (ImageSlice& s : slow) s.alpha = std::max(s.alpha, 0.25f);
+    GIANT_CHECK(!fit_road_image(Kind::automatic, Way::automatic, false, along, slow).strip);
+    // Half a road whose centre line, with the gaps in it, comes to the road's own grey: see-through
+    // there, it is no bare road (its fringe was drawn as a faint line across crossings).
+    ImageProfile worn_line = image(0, 53, 0, 53, {});
+    worn_line[0].alpha = 0.42f, worn_line[1].alpha = 0.45f, worn_line[2].alpha = 0.83f;
+    fit = fit_road_image(Kind::automatic, Way::automatic, false, even, worn_line);
+    GIANT_CHECK(fit.half && fit.from == 0.0f && near(fit.plain_from, 4) && near(fit.plain_to, 53));
     // Half a road said to be one, with no alpha to tell: its verge's side by its colour, either end.
     GIANT_CHECK(fit_road_image(Kind::half, Way::up, false, image(0, 64, 0, 48, {{44}}), even).from == 0.0f);
     fit = fit_road_image(Kind::half, Way::up, false, image(0, 64, 16, 64, {{19}}), even);

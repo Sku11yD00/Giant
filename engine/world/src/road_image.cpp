@@ -34,6 +34,9 @@ Span longest(Span within, const Is& is) {
 // A side the road fades out on has at least this many slices past it (fewer are a centre line's
 // own strip, or an image cut a little short), or, with its other side one, any that end in nothing.
 constexpr usize k_faded = 5;
+// Gone at an image's very side: next to nothing. Where it fades out on both, a slow fade's last
+// fifth is enough (a verge of loose earth, thin but never quite gone, as concrete roads come).
+constexpr float k_gone = 0.1f, k_thin = 0.2f;
 
 struct Opacity {
     Span solid{0, k_image_slices};
@@ -44,9 +47,11 @@ Opacity opacity_of(const ImageProfile& p) {
     Opacity o;
     o.solid = longest({0, k_image_slices}, [&](usize k) { return p[k].alpha >= 0.5f; });
     if (o.solid.size() < k_image_slices / 4) return {}; // (leaves, a fence: no road)
-    // (Gone altogether at the very side: a picture with holes all over is no road's edge.)
-    const usize before = p[0].alpha < 0.1f ? o.solid.first : 0;
-    const usize after = p[k_image_slices - 1].alpha < 0.1f ? k_image_slices - o.solid.last : 0;
+    // (Gone at the very side: a picture with holes all over is no road's edge.)
+    const float first = p[0].alpha, last = p[k_image_slices - 1].alpha;
+    const float gone = std::max(first, last) < k_thin ? k_thin : k_gone;
+    const usize before = first < gone ? o.solid.first : 0;
+    const usize after = last < gone ? k_image_slices - o.solid.last : 0;
     o.starts = before >= k_faded || (before > 0 && after >= k_faded);
     o.ends = after >= k_faded || (after > 0 && before >= k_faded);
     if (!o.any()) o.solid = {0, k_image_slices};
@@ -100,7 +105,10 @@ Span bare_road(const ImageProfile& p, Span road, Span core) {
     // (An uneven surface, as dirt's, varies along it by itself: three times its usual step. Never
     // so far that a worn line passes.)
     const float most = std::clamp(3.0f * middle_of(off), 0.03f, 0.08f);
-    Span bare = longest(road, [&](usize k) { return from_own(k) <= most; });
+    // (Nor where the picture is see-through: a line and the gaps in it come to the road's own grey.)
+    float whole = 0.0f;
+    for (usize k = core.first; k < core.last; ++k) whole = std::max(whole, p[k].alpha);
+    Span bare = longest(road, [&](usize k) { return from_own(k) <= most && p[k].alpha >= 0.85f * whole; });
     if (bare.size() < 4) return {};
     // (A line's edge may lie in the slice beside it, a little of it.)
     if (bare.first > road.first) ++bare.first;

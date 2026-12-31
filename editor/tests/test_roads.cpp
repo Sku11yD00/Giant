@@ -800,7 +800,9 @@ GIANT_TEST("road meshes: a road's edges are soft by its setting, hard where they
                     road({{140.0, 80.0, 6.0f}, {180.0, 120.0, 6.0f}}, 0.0f)};
     RoadMeshes roads(nullptr);
     roads.finish(terrain, recipe);
-    // Each edge point: soft unless it lies on the other road (the crossing's square about (32, 30)).
+    // Each edge point: soft unless it lies on what shows of the other road (the crossing's square about
+    // (32, 30)). The first road's own soft edge has given way to the ground half a step between its
+    // points in, 1.5 m apart here: hard sooner, the second's edge stood out in the corner as a spike.
     usize soft_points = 0, hard_points = 0;
     for (const RoadStrip& s : roads.strips(terrain, {0, 0})) {
         const usize rows = s.along.size(), n = s.across;
@@ -810,8 +812,8 @@ GIANT_TEST("road meshes: a road's edges are soft by its setting, hard where they
         for (usize r = 0; r < rows; ++r) {
             for (const usize side : {usize{0}, usize{1}}) {
                 const Vec3 p = s.points[r * n + (side == 0 ? 0 : n - 1)];
-                const bool on_other = along_x ? std::abs(p.x - 32.0f) < 2.99f : std::abs(p.z - 30.0f) < 2.99f;
-                const bool clear = along_x ? std::abs(p.x - 32.0f) > 3.01f : std::abs(p.z - 30.0f) > 3.01f;
+                const float off = along_x ? std::abs(p.x - 32.0f) : std::abs(p.z - 30.0f), shows = along_x ? 3.0f : 2.25f;
+                const bool on_other = off < shows - 0.01f, clear = off > shows + 0.01f;
                 const u8 level = s.soft[r * 2 + side];
                 // (On the other road the edge dips under the lowest a road lies: the level ground's
                 // 5 m and the lift, whichever of the two roads lies on top.)
@@ -938,12 +940,16 @@ GIANT_TEST("road meshes: a road's edges are soft by its setting, hard where they
                     const bool a = s.under[r * n + edge] != 0, b = s.under[(r + 1) * n + edge] != 0;
                     if (a == b) continue;
                     ++changes;
-                    // Both points within 2 cm of the other road's edge.
+                    // Both within 2 cm of where the other road shows, 0.75 m in from its side (its soft
+                    // edge), by the point itself or one half as far in from it, whichever is on it first.
                     for (const usize k : {r, r + 1}) {
                         const Vec3 p = s.points[k * n + edge];
-                        const double off = level ? std::abs((static_cast<double>(p.x) - 12.0) * 56.0 - (static_cast<double>(p.z) - 4.0) * 40.0) / len
-                                                 : std::abs(static_cast<double>(p.z) - 30.0);
-                        GIANT_CHECK(std::abs(off - 3.0) < 0.02);
+                        const Vec3 in = (s.points[k * n + (n - 1 - edge)] - p) * (0.375f / 6.0f);
+                        const auto off = [&](const Vec3& at) {
+                            return level ? std::abs((static_cast<double>(at.x) - 12.0) * 56.0 - (static_cast<double>(at.z) - 4.0) * 40.0) / len
+                                         : std::abs(static_cast<double>(at.z) - 30.0);
+                        };
+                        GIANT_CHECK(std::abs(std::min(off(p), off(p + in)) - 2.25) < 0.02);
                     }
                 }
             }
