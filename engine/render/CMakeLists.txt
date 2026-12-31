@@ -142,6 +142,7 @@ giant_shaders(render
     shaders/sky.slang:cs_cloud_shadow:compute:cloud_shadow_cs
     shaders/sky.slang:cs_cloud_stir:compute:cloud_stir_cs
     shaders/sky.slang:cs_weather_cover:compute:weather_cover_cs
+    shaders/sky.slang:cs_weather_cover_guide:compute:weather_cover_guide_cs
     shaders/sky.slang:cs_clouds:compute:clouds_cs
     shaders/sky.slang:cs_cloud_filter:compute:cloud_filter_cs
     shaders/sky.slang:cs_sky_multi:compute:sky_multi_cs
