@@ -3491,9 +3491,10 @@ GIANT_TEST("render: d3d12 light that falls at once leaves no bright grid of old 
     const rhi::TextureHandle target = device->create_texture(target_desc);
 
     // Open ground from 6 m above, several bricks across, under a bare sky that falls to a fortieth from one frame
-    // to the next. A brick's faces by its edge are averaged with the next brick's light of the round before
-    // (voxel_light.slang, surface_average), held to thrice their own: at a corner, where that is 45 of the tent's
-    // 81, at most 2.1 times the new light. With that let in each of the three times it averages, 8 times.
+    // to the next. A brick's faces by its edge are averaged with what the next brick alone made of its
+    // light the round before (voxel_light.slang, surface_average), twice over and held to 1.5 times their own: at a
+    // corner, where that is 45 of the tent's 81, at most 1.6 times the new light. One round on it is new there
+    // too, and all of the old is gone; given the next brick's light as shown, it went to and fro for rounds.
     const DVec3 origin{30'000.0, 60.0, 50'000.0};
     std::vector<Instance> instances(1);
     instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
@@ -3548,14 +3549,18 @@ GIANT_TEST("render: d3d12 light that falls at once leaves no bright grid of old 
     const std::vector<double> bright = draw(16);
     sky(0.1f);
     const std::vector<double> first = draw(1); // (each brick lit once since)
+    const std::vector<double> second = draw(1);
     const std::vector<double> settled = draw(16);
-    GIANT_CHECK(bright.size() == k_w * k_h && first.size() == bright.size() && settled.size() == bright.size());
-    if (first.size() == k_w * k_h && settled.size() == first.size() && bright.size() == first.size()) {
+    GIANT_CHECK(bright.size() == k_w * k_h && first.size() == bright.size() && settled.size() == bright.size() &&
+                second.size() == bright.size());
+    if (second.size() == k_w * k_h && first.size() == k_w * k_h && settled.size() == first.size() && bright.size() == first.size()) {
         const usize middle = first.size() / 2;
-        std::printf("light falls: before %.3f, a frame after %.3f to %.3f (middle %.3f), settled %.3f to %.3f\n", bright[middle],
-                    first.front(), first.back(), first[middle], settled.front(), settled.back());
+        std::printf("light falls: before %.3f, a frame after %.3f to %.3f (middle %.3f), two %.3f to %.3f, settled %.3f to %.3f\n",
+                    bright[middle], first.front(), first.back(), first[middle], second.front(), second.back(),
+                    settled.front(), settled.back());
         GIANT_CHECK(settled[middle] > 0.02 && settled[middle] < 0.5 * bright[middle]); // (the light did fall)
-        GIANT_CHECK(first.back() < 3.0 * settled[middle]);
+        GIANT_CHECK(first.back() < 2.0 * settled[middle]);
+        GIANT_CHECK(second.back() < 1.15 * settled.back()); // (no old light left)
     }
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);
