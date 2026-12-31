@@ -2650,6 +2650,9 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   editor's `ground_layered`), so far grass shows there too, and so does
   what creeps up the foot of things, which reads the ground's look from
   the pass (once only under dense grass: plain ground had no soil line).
+  A plain ground so takes the pass's large soft brightness drift (0.82 to
+  1.18 over 32 m and 128 m) as layered ground does; views that are not lit
+  and the far voxel stand-ins keep its flat colour.
   **Grass shade (`RenderSettings::grass_shade`).** Grown foliage casts no
   shadow of its own (the shadow cache plans from CPU instances, and a page
   a blade would cost what a field cannot pay), so the light a field of
@@ -3856,8 +3859,8 @@ moved, turned off or given other numbers, and the ground follows.
   the ground showing is left to the ground among its other samples, as
   any mesh's edge is. No vertex is added and no
   pass: the cost is the ground's shading on the roads' outermost strip.
-  (A ground with no layers has no such pass and nothing to fray into:
-  the edge stays hard there.)
+  (A ground with no layers goes through the pass as one layer of its
+  plain look, so a road frays into it too.)
   An edge point lying on another road's surface (or on a far part of its
   own road, a loop) is left hard, so roads join without a verge between
   them (past a road's very end is not on it; each road lies 12 mm over

@@ -6,9 +6,10 @@ Not a gate: it fails nothing; its pictures are looked through for mistakes.
 
 A booth per surface kind, 10 m apart: a tall wall, a leaning wall, a ramp, a thin post, a tiny cube, a
 cube sunk half into the ground, one floating 5 cm over it, a ball, a slab on four posts with a cube under
-it (a roof), and a wall 0.02 m thick. Each booth is pictured from the front and close at its foot, bare
-(grime off), with dirt, and under a dusting and deep snow: screenshots/stress_<surface>_<far|foot>_<state>.png;
-then the GPU's time for a view of all of them with grime on and off.
+it (a roof), and a wall 0.02 m thick. Each booth is pictured from the front, close at its foot and from
+behind, bare (grime off), with dirt, and under a dusting and deep snow:
+screenshots/stress_<surface>_<far|foot|back>_<bare|dirt|snow15|snow100>.png; then the GPU's time for a view of
+all of them under deep snow with grime on and off (stress_all_snow100.png).
 """
 import os
 import sys
@@ -105,8 +106,9 @@ def main():
             passes = editor.gpu_passes(40)
             total = sum(v for v in passes.values() if isinstance(v, (int, float)))
             print(f"grime {'on ' if on else 'off'}: gpu {total:.2f} ms, shading {passes.get('shading', 0.0):.2f} ms")
-        tool("capture_screenshot", {"max_width": 3840, "file_name": "stress_all_snow100"})
         tool("set_render_settings", {"grime": True})
+        editor.hover(40)
+        tool("capture_screenshot", {"max_width": 3840, "file_name": "stress_all_snow100"})
     finally:
         editor.close()
     return 0

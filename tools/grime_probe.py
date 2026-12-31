@@ -196,6 +196,8 @@ def main():
                   f"(difference {mid(totals[True]) - mid(totals[False]):+.3f}); shading on "
                   f"{mid(shading[True]):.3f}, off {mid(shading[False]):.3f} "
                   f"({mid(shading[True]) - mid(shading[False]):+.3f}); rounds {totals}")
+            for wall in walls:  # (automatic again: the snow's pictures are of the walls as they come)
+                tool("set_entity", {"id": wall, "grime": {"ground": None, "noise": None, "seam": None, "copy_tone": None}})
             lf = editor.last_frame()
             print(f"grime_probe: instances {lf.get('instances')}, triangles {lf.get('triangles')}")
             snow_pictures(editor)

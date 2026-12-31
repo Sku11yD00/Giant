@@ -2720,7 +2720,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     float far_grass_light = 1.0; // (the sun and sky through far grass, terrain.slang's far_grass)
     float soil = 0.0;            // (how much of it is soil that rain turns to mud, terrain.slang's)
     float laid_ground = 0.0;     // (how much of the ground shows through a road's soft edge)
-    float2 seam_white = float2(0.0, 0.0); // (snow at the foot of what stands on the ground: its drift, its powder)
+    float2 seam_white = float2(0.0, 0.0); // (snow at the foot of what stands on the ground: its drift; y: clinging over it, none yet)
     float layer_occlusion = 1.0; // (the ground layers' occlusion images: the sky's light in the hollows)
     if (extras.terrain_on != 0u && (material_flags & k_material_terrain) != 0u) {
         // The ground's layers, from terrain.slang's pass.
@@ -2751,16 +2751,25 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         bool heaped = false; // (soil against what stands, not a road's edge)
         // (Where snow lies it drifts against the foot too, higher than the soil reaches: also where the ground's
         // own look was not shaded.)
-        const float snowed = !s.laid && (sky.weather_flags & 2u) != 0u ? saturate(ground_here(sky, s.world.xz).y) : 0.0;
-        if (!s.laid && (tn.a <= 1.5 || snowed > 0.0)) {
+        const bool snows = !s.laid && (sky.weather_flags & 2u) != 0u;
+        if (!s.laid && (tn.a <= 1.5 || snows)) {
             // What stands on the ground: how much of it creeps up it here, worked out for this surface
             // itself (a pixel at an edge has others: the ground at its foot, a wall far behind it).
             const WaterBed heights = load_ground_heights(read_buffer(push.extras), push.extras_offset + k_grime_ground_at);
+            const float pixel_size = length(s.world) * 2.0 / max(f.p11 * f.height, 1e-6);
+            // (The snow lying there looked up only within a drift's reach of the ground: most of a wall is not.)
+            float snowed = 0.0;
+            float snow_up;
+            if (snows && seam_snow_reach(heights, s.world, s.n.y, seam_lip(s.flags), s.radius, pixel_size, snow_up) > 0.0) {
+                snowed = saturate(ground_here(sky, s.world.xz).y);
+            }
             float4 foot;
-            float soil_part;
-            const float share = seam_share(heights, s.world, s.n.y, seam_lip(s.flags), s.radius,
-                                           length(s.world) * 2.0 / max(f.p11 * f.height, 1e-6), extras.grime_place.xz, snowed, foot,
-                                           soil_part, shade, seam_white);
+            float soil_part = 0.0;
+            float share = 0.0;
+            if (tn.a <= 1.5 || snowed > 0.0) {
+                share = seam_share(heights, s.world, s.n.y, seam_lip(s.flags), s.radius, pixel_size, extras.grime_place.xz, snowed,
+                                   foot, soil_part, shade, seam_white);
+            }
             if (tn.a <= 1.5) {
                 ground = share;
                 lies = soil_part;
@@ -2866,7 +2875,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         weather_surface(sky, s.laid ? s.shadow_world : world, decal_wet, ground_shape, base, rough, metal, n, surface_n, across_ground, s.blotches_own || s.blotches_none, puddle, covered,
                         buried, film);
         // Snow at the foot of what stands on the ground (seam_cover): a drift lying against it, sloped between the
-        // ground and its side, and powder on the side itself. Over the weather's own (a wet wall stays dark under it).
+        // ground and its side. Over the weather's own (a wet wall stays dark under it).
         if (seam_white.x + seam_white.y > 0.0) {
             const float white = 1.0 - (1.0 - seam_white.x) * (1.0 - seam_white.y);
             base = lerp(base, float3(0.88, 0.91, 0.97), white);

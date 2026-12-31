@@ -191,7 +191,7 @@ float3 seam_cover(float up, float lip, float pixel, float2 xz, float snow, float
         // (A share of what it may reach, so the deepest is as uneven as the rest: capped, its top ran level. In
         // long swells along the wall, as the wind leaves it.)
         const float bank = 0.7 * snow_lip * saturate((0.05 + 0.95 * snow) * (0.2 + 0.8 * smoothstep(0.2, 0.8, heap)) * (0.85 + 0.3 * lump));
-        const float soft = 0.004 + 0.08 * bank;
+        const float soft = 0.004 + 0.08 * bank + pixel; // (never under a pixel: a hard top crawls along a far wall)
         white.x = (1.0 - smoothstep(bank - 0.3 * soft, bank + soft, up + (grit - 0.5) * 0.012)) * saturate(snow * 8.0);
         // (Snow clinging to the side over it: none yet, white.y stays 0. Made of noise it read as white paint
         // specks, as grey camouflage in soft mottles, as grey dust in an even bloom: it wants a picture of clumps.)
@@ -237,16 +237,23 @@ float seam_reach(WaterBed heights, float3 world, float n_y, inout float lip, flo
 // `snow`: how much snow lies on the ground there (0 to 1, whatever is over it); `white`: seam_cover's, what of that
 // snow is on it, reaching three times as high as the soil (to 0.75 m, and on a small thing to a third of its
 // size): a real drift stands knee high against a wall. Not counted in what is returned.
+// How much snow may drift against it there at all (seam_share's `white` is none where this is 0): asked first, so
+// what stands high over the ground looks up no snow. A side leaning out over its own foot takes less, none from 30 degrees.
+float seam_snow_reach(WaterBed heights, float3 world, float n_y, float lip, float radius, float pixel, out float up) {
+    float snow_lip = min(lip * 3.0, 0.75);
+    float4 foot;
+    return seam_reach(heights, world, n_y, snow_lip, radius * 1.75, pixel, foot, up) * saturate(1.0 + 2.0 * n_y);
+}
 float seam_share(WaterBed heights, float3 world, float n_y, float lip, float radius, float pixel, float2 wrapped,
                  float snow, out float4 foot, out float soil, out float shade, out float2 white) {
     soil = 0.0;
     shade = 1.0;
     white = float2(0.0, 0.0);
     float up;
-    float snow_lip = min(lip * 3.0, 0.75);
-    float4 snow_foot;
+    // (The lip seam_snow_reach's seam_reach leaves it: a third of a small thing's size at most.)
+    const float snow_lip = min(min(lip * 3.0, 0.75), radius * 0.35);
     float snow_up = 0.0;
-    const float snow_reach = snow > 0.0 ? seam_reach(heights, world, n_y, snow_lip, radius * 1.75, pixel, snow_foot, snow_up) : 0.0;
+    const float snow_reach = snow > 0.0 ? seam_snow_reach(heights, world, n_y, lip, radius, pixel, snow_up) : 0.0;
     const float reach = seam_reach(heights, world, n_y, lip, radius, pixel, foot, up);
     if (reach <= 0.0 && snow_reach <= 0.0) {
         return 0.0;

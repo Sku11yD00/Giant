@@ -549,7 +549,8 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
 // (RenderSettings::far_grass), and its look to what creeps up the foot of whatever stands on it (soil,
 // a snow drift: resolve.slang reads them from the pass). Only with layers or dense grass once: on a
 // plain ground with neither, nothing had a soil line or a drift.
-bool ground_layered(const world::Scene& scene) { return !scene.terrain.empty(); }
+// (With layers whether or not a tile is in yet: the far ground's pieces are drawn before the first comes.)
+bool ground_layered(const world::Scene& scene) { return !scene.terrain.material.layers.empty() || !scene.terrain.empty(); }
 
 // Whether a trail is painted with layer `i` (its ground is bare soil: mud in rain).
 bool trail_layer(const world::GroundRecipe& recipe, u32 i) {

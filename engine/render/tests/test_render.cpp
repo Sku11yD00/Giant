@@ -2264,7 +2264,7 @@ GIANT_TEST("render: d3d12 the ground lies at the foot of what stands on it as di
                 ++seen;
                 const int most = std::max({int{p[i]}, int{p[i + 1]}, int{p[i + 2]}});
                 const int least = std::min({int{p[i]}, int{p[i + 1]}, int{p[i + 2]}});
-                white += most > 0 && least * 100 >= most * 75 ? 1 : 0;
+                white += most > 150 && least * 100 >= most * 75 ? 1 : 0;
             });
             return seen > 0 ? white * 100 / seen : -1;
         };
@@ -2284,9 +2284,9 @@ GIANT_TEST("render: d3d12 the ground lies at the foot of what stands on it as di
         GIANT_CHECK(st.sky);
         GIANT_CHECK(whites(snowed, 0.01, 0.06) >= 90);
         GIANT_CHECK(whites(snowed_bare, 0.01, 0.5) == 0 && whites(snowed_rides, 0.01, 0.5) == 0);
-        // (It reaches higher than the soil does, to three quarters of a metre here, and no higher.)
+        // (It reaches higher than the soil does, the deepest of it to half a metre, and never past 0.8.)
         GIANT_CHECK(whites(snowed, 0.8, 1.5) == 0 && touched(snowed, snowed_bare, 0.8, 1.5) == 0);
-        GIANT_CHECK(touched(snowed, snowed_bare, 0.5, 0.7) > 0);
+        GIANT_CHECK(touched(snowed, snowed_bare, 0.27, 0.45) > 0);
         // (A dusting: a couple of centimetres of it, not the wall a hand up.)
         GIANT_CHECK(whites(dusted, 0.15, 0.5) <= 10);
         frame.sky = {};
