@@ -464,7 +464,7 @@ GIANT_TEST("character cards: stressed: random clicks and drags on every control,
     std::printf("\n");
     GIANT_CHECK(drags > 200);
     GIANT_CHECK(refused == 0);
-    GIANT_CHECK(fields.size() >= 45); // (of the 49 the cards hold)
+    GIANT_CHECK(fields.size() >= 45); // (of the 51 the cards hold)
     for (const char* k : {"skin.shine", "skin.lobe_roughness", "hair_cards.dyes", "eye.limbal_from", "character.shapes"}) GIANT_CHECK(fields[k] > 0);
     GIANT_CHECK(read(world::save_scene(s.state.scene)).has_value());
     ImGui::DestroyContext(ctx);

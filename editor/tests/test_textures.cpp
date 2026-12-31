@@ -1334,6 +1334,35 @@ GIANT_TEST("textures: skin looks go to the renderer, one per skin material; thei
     GIANT_CHECK(frame.materials.size() < rows && plain() == 2);
 }
 
+GIANT_TEST("textures: eyes alike but for their tear line have looks of their own") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::null;
+    auto device = rhi::create_device(desc);
+    auto renderer = render::Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    MeshLibrary meshes(renderer.get());
+    SceneFrame frame;
+    world::Scene scene;
+    world::Entity eye;
+    eye.shape = world::Shape::sphere;
+    eye.material.eye = world::EyeLook{};
+    scene.add(eye);
+    eye.material.eye->tear_line = 0.5f;
+    scene.add(eye);
+    eye.material.eye->tear_width = 0.05f;
+    scene.add(eye);
+    scene.add(eye); // (and one alike)
+    scene_frame(scene, *renderer, meshes, frame);
+    usize none = 0, line = 0, wide = 0;
+    for (const render::EyeLook& l : frame.eye_looks) {
+        none += l.tear_line == 0.0f && l.tear_width == 0.02f ? 1u : 0u;
+        line += l.tear_line == 0.5f && l.tear_width == 0.02f ? 1u : 0u;
+        wide += l.tear_line == 0.5f && l.tear_width == 0.05f ? 1u : 0u;
+    }
+    GIANT_CHECK(frame.eye_looks.size() == 3 && none == 1 && line == 1 && wide == 1);
+}
+
 GIANT_TEST("textures: eye looks go to the renderer, shared by eyes alike; an eye is not skin; a full table draws plain") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::null;

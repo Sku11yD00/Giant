@@ -14283,13 +14283,18 @@ GIANT_TEST("render: d3d12 an eye: a black pupil in a coloured iris with a dark r
         GIANT_CHECK(sides_lit == 1 && down != 90.0f && down != -90.0f);
         const auto low = line(0.25, down, 1.0f);
         const auto high = line(0.05, down, 1.0f); // (the lid risen, as in a blink)
-        const auto half = line(0.25, down, 0.4f);
-        std::printf("    tear line: open %d rows to %d, risen %d to %d, half as high by %d of %d\n", low[0], low[1], high[0], high[1], half[2], low[2]);
-        GIANT_CHECK(low[0] >= 2 && low[0] <= 8 && low[2] > 10 && low[3] == 0);
-        GIANT_CHECK(high[0] >= 2 && high[0] <= 8 && high[1] + 8 <= low[1]);
+        const auto half = line(0.25, down, 0.2f);
+        std::printf("    tear line: open %d rows to %d, risen %d to %d, a fifth as high by %d of %d\n", low[0], low[1], high[0], high[1], half[2], low[2]);
+        GIANT_CHECK(low[0] >= 4 && low[0] <= 13 && low[2] > 10 && low[3] == 0);
+        GIANT_CHECK(high[0] >= 4 && high[0] <= 13 && high[1] + 8 <= low[1]);
         GIANT_CHECK(half[2] < low[2]);
         materials[1].skin_look = k_no_skin_look;
         GIANT_CHECK(line(0.25, down, 1.0f)[0] == 0);
+        // (Nor beside skin of someone of another size: a person before a giantess's eye.)
+        materials[1].skin_look = 0;
+        instances[1].scale = {0.9f, 0.9f, 0.9f};
+        GIANT_CHECK(line(0.2, down, 1.0f)[0] == 0);
+        instances[1].scale = {1.0f, 1.0f, 1.0f};
         // (Small on screen, and seen along the eye: it draws.)
         materials[1].skin_look = 0;
         looks[0].tear_line = 1.0f;
