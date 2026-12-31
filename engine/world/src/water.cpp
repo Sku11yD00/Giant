@@ -70,6 +70,7 @@ std::optional<std::string> check_water(const Water& w) {
     if (!std::isfinite(w.litter) || w.litter < 0.0f || w.litter > 1.0f) return "litter must be from 0 to 1";
     if (!std::isfinite(w.lilies) || w.lilies < 0.0f || w.lilies > 1.0f) return "lilies must be from 0 to 1";
     if (!std::isfinite(w.plankton) || w.plankton < 0.0f || w.plankton > 1.0f) return "plankton must be from 0 to 1";
+    if (!std::isfinite(w.fish) || w.fish < 0.0f || w.fish > 1.0f) return "fish must be from 0 to 1";
     if (!std::isfinite(w.bed_depth) || w.bed_depth < 0.0f || w.bed_depth > k_most_water_bed) return "bed_depth must be from 0 to 50 metres";
     if (w.outline.size() > k_max_water_points || w.path.size() > k_max_water_points) {
         return "at most " + std::to_string(k_max_water_points) + " points";

@@ -142,6 +142,9 @@ GIANT_TEST("water: placed as far out as the world reaches, refused past it") {
         w.plankton = bad;
         GIANT_CHECK(check_water(w).has_value());
         w.plankton = 0.0f;
+        w.fish = bad;
+        GIANT_CHECK(check_water(w).has_value());
+        w.fish = 0.5f;
     }
     for (const float litter : {0.0f, 1.0f}) {
         w.litter = litter;
@@ -169,6 +172,7 @@ GIANT_TEST("water: saved and loaded with the scene and the world, refused when b
     scene.water[1].litter = 0.75f;
     scene.water[0].lilies = 0.5f;
     scene.water[2].plankton = 0.25f;
+    scene.water[1].fish = 1.0f;
     Scene loaded;
     GIANT_CHECK(!load_scene(save_scene(scene), loaded).has_value());
     GIANT_CHECK(loaded.water == scene.water);

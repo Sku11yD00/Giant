@@ -62,6 +62,7 @@
 #include "unreal_import.h"
 #include "water_surf.h"
 #include "water_rocks.h"
+#include "fish_schools.h"
 #include "weather_effects.h"
 #include "ui/imgui_layer.h"
 #include "ui/start_screen.h"
@@ -852,6 +853,8 @@ int run(const Options& options) {
     state.water_falls = &water_falls;
     editor::WaterSurf water_surf; // spray where a sea's breakers' lips land
     state.water_surf = &water_surf;
+    editor::FishSchools fish; // small fish in the water near the camera
+    fish.make_meshes(*renderer);
     editor::WaterRocks water_rocks; // what stands in running water, parting it
     state.water_rocks = &water_rocks;
     editor::NavState nav(renderer.get(), &meshes, &scatter); // after what it reads
@@ -1371,6 +1374,7 @@ int run(const Options& options) {
         moved.insert(moved.end(), grown_ids.begin(), grown_ids.end());
         const std::vector<world::CellCoord> tree_redraw = physics.take_tree_redraw();
         textures.update(); // cooked since last frame: uploaded, a budget's worth
+        fish.take_from(scene_frame); // (the last frame's)
         scene_frame.ropes = &ropes.meshes();
         editor::scene_frame(state.scene, *renderer, meshes, scene_frame, &terrain_meshes, &far_ground, &scatter,
                             &physics.poses(), redraw, &physics.piece_poses(), &physics.fallen_trees(), tree_redraw,
@@ -1456,6 +1460,7 @@ int run(const Options& options) {
         // play does not begin with it still filling in.)
         if (loading)
             input.settings.voxel_ms_per_frame = std::max(input.settings.voxel_ms_per_frame, editor::GameMenus::k_loading_voxel_ms);
+        if (state.render_settings.water) fish.add_to(scene_frame);
         input.instances = scene_frame.instances;
         input.cells = scene_frame.cells;
         input.materials = scene_frame.materials;
@@ -2373,6 +2378,10 @@ int run(const Options& options) {
                 wakes.begin(wake_x, wake_z, flow_x, flow_z, movers.sources(), steps, chop_jobs);
             } else {
                 wakes.clear();
+            }
+            if (state.render_settings.water) {
+                fish.update(state.scene.water, [&state](double x, double z) -> std::optional<double> { return state.scene.terrain.height_at(x, z); },
+                            state.camera.position, movers.sources(), game_delta);
             }
         }
         explosives.update(state, game_delta); // fuses, and what goes off

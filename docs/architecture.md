@@ -8784,6 +8784,13 @@ waves' clock is the game's time (not a screenshot's; paused, it stands
 still; it keeps up with physics stepped by a command). `set_render_settings` `water` turns it
 off; `last_frame.water` counts triangles drawn, dropped and overflow.
 
+Small fish live in water that is deep and slow enough (editor/src/fish_schools.h,
+`Water::fish`): a square of the world 20 m wide has a school or not, the same
+each time; at most 12 schools and 128 fish within 55 m, drawn as instances of
+eight meshes (a tail beat's poses) in a cell put at the frame's end after
+scene_frame and taken off before the next. They dart from what moves in the
+water (WaterMovers' sources).
+
 Waterfalls throw up mist, spray and splash (W4d, `editor/src/water_falls.h`),
 made by themselves from the scene's rivers: a fall is a run of a visible,
 flowing river's stretches whose surface drops at least 0.35 m a metre,
