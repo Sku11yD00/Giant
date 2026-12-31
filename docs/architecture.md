@@ -3456,7 +3456,17 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   (darker by porosity, rougher surfaces most; glossier; puddles from a
   noise that repeats every 4096 m in the hollows of flat ground) and lays
   snow on what faces up, before shading, on meshes and far-field voxels
-  alike (walls judged from the air beside them). The film of water is
+  alike (walls judged from the air beside them). For surfaces the map is
+  read as how open each of the four texels round the point is, blended
+  (`open_sky_for`, one gather): a texel shuts only by what is
+  `k_cover_low` (1.5 m) and more over the point, so crates, however
+  stacked beside it, leave no bare rim to their texel's edge; what leans
+  is allowed its own climb within a texel (`k_cover_own`), so a leaning
+  wall has no line where the spot asked about steps into the next texel;
+  and between open and shut the edge is ragged by two sizes of noise and
+  a hand or two wide, so under a roof rain and snow end a little way in,
+  unevenly, not along the map's squares. What falls still reads the
+  nearest texel. The film of water is
   whole by a quarter of the ground's wetness (`wet_film`: under a minute
   of hard rain, `world::weather_ground` wetting in 2.5 minutes) at
   roughness `k_wet_rough` 0.4, walls half; the rest of the way the
