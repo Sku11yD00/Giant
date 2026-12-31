@@ -3226,9 +3226,11 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     if (extras.gi_on != 0 && g_glass_pass) {
         if (film_light > 0.0) {
             // (Under frost or snow from its own pass at half size, cs_bounce_glass.)
+            bounce.w = -1.0;
             if ((extras.bounce_on & 2u) != 0u && g_glass_matte > 0.0) {
                 bounce = read_texture(extras.bounce).Load(int3(int2(pixel), 0));
-            } else {
+            }
+            if (bounce.w < 0.0) {
                 bounce = voxel_bounce(w, write_buffer(extras.gi_light), f, world, surface_n, false);
             }
             bounce.w *= film_light;
@@ -4310,6 +4312,8 @@ void bounce_group(uint3 group, uint3 thread, uint index) {
             const float4 found = gs_bounce_light[i];
             const float4 own = found.w <= 0.0 && deep > 0.0 ? points_beside(home, gs_bounce_at[i].xyz) : found;
             target[pixel] = bounce_given(own, deep);
+        } else if (g_glass_bounce) {
+            target[pixel] = float4(0.0, 0.0, 0.0, -1.0); // (none: not the solid world's light left there; shade_surface looks it up itself)
         }
     } else if (on_screen) {
         // First the points on its own triangle: one plane, its side, a pixel or two away; the
@@ -4380,6 +4384,8 @@ void bounce_group(uint3 group, uint3 thread, uint index) {
                 gs_bounce_miss_at[slot] = float4(world, asfloat(pack_vertex_normal(n) | 1u));
                 gs_bounce_miss_pixel[slot] = index | (solid ? 64u : 0u);
             }
+        } else if (g_glass_bounce) {
+            target[pixel] = float4(0.0, 0.0, 0.0, -1.0);
         }
     }
     GroupMemoryBarrierWithGroupSync();
