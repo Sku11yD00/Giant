@@ -11257,7 +11257,7 @@ GIANT_TEST("render: d3d12 rain streaks, algae and the ground's dirt lie on a wal
     instances[0].position = foot;
     instances[0].scale = {40.0f, 1.0f, 40.0f};
     instances[1].mesh = renderer->builtin(BuiltinMesh::cube);
-    instances[1].scale = {8.0f, 4.0f, 0.6f};
+    instances[1].scale = {8.0f, 4.0f, 1.0f};
     instances[1].material = 1;
     instances[2].mesh = renderer->builtin(BuiltinMesh::cube);
     instances[2].scale = {14.0f, 0.6f, 14.0f};
@@ -11274,7 +11274,7 @@ GIANT_TEST("render: d3d12 rain streaks, algae and the ground's dirt lie on a wal
     frame.settings.physical_sky = false;
     frame.settings.voxel_ms_per_frame = 1000.0f;
     frame.sky.on = true;
-    frame.view.position = foot + DVec3{0.0, 2.0, -4.3};
+    frame.view.position = foot + DVec3{0.0, 2.0, -4.5};
     frame.view.orientation = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, k_pi);
     frame.view.vertical_fov_degrees = 50.0f;
     frame.lighting.sun_direction = normalize_or_zero(Vec3{0.0f, 1.0f, -1.0f});

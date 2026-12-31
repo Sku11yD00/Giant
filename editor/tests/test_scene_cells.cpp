@@ -358,6 +358,7 @@ GIANT_TEST("scene cells: grime's blotches are automatic by surface; what can mov
     // Rain streaks and algae reach it too: its surface's, then its own; two walls apart in one alone are two materials.
     GIANT_CHECK(c.frame.materials[now[0].material].grime_streaks == 0.5f && c.frame.materials[now[0].material].grime_algae == 0.35f);
     world::Entity greener = *c.scene.find(wall_id);
+    greener.id = {}; // (a new one of its own)
     greener.transform.position.x += 8.0;
     greener.material.grime.algae = 1.0f;
     c.scene.add(greener);
