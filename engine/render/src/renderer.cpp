@@ -279,6 +279,7 @@ constexpr u64 k_feedback_window = 32;
 // note_wanted's q for "the finest level" (past any texture's size).
 constexpr u32 k_sharpest = 31;
 constexpr u32 k_terrain_height_sharpness = 10; // a ground layer's height image: 2^10 texels a side
+constexpr u32 k_skin_masks_sharpness = 10;     // skin's masks (where pores show, where light spreads): broad areas, the same
 constexpr u32 k_skin_through_sharpness = 10;   // skin's transmission map: 2^10 texels a side at most
 
 bool is_srgb(rhi::Format f) {
@@ -5178,6 +5179,7 @@ void Renderer::sway_shadows(const FrameInput& frame) {
         // (wind_reach's max_sway_offset at heights of 1 and 2 m: its slope and where it starts.)
         const float one = max_sway_offset(wind, 1.0f, w.sway, w.flutter);
         const float two = max_sway_offset(wind, 2.0f, w.sway, w.flutter);
+        if (!(one > 0.0f || two > 0.0f)) continue; // (still air: nothing moves, so no instance is looked at)
         m_material_sways[i] = 1;
         m_material_lean[i] = {two - one, one - (two - one)};
         any = true;
@@ -6770,6 +6772,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         u32 detail_levels = 0;
         TextureId displacement = k_no_texture; // skin relief's, over the mesh's own uvs
         TextureId through = k_no_texture;      // skin's transmission map, over them too
+        TextureId masks = k_no_texture;        // and its masks
         if ((m_gpu_materials.back().flags & gpu::k_material_skin) != 0u) {
             const gpu::SkinLook g = to_gpu(frame.skin_looks[m.skin_look], rhi::k_no_descriptor);
             // (Only one it can sample: a linear texture.)
@@ -6785,20 +6788,23 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
                 texture_descriptor(frame.skin_looks[m.skin_look].transmission_map, false) != rhi::k_no_descriptor) {
                 through = frame.skin_looks[m.skin_look].transmission_map;
             }
+            masks = frame.skin_looks[m.skin_look].masks;
         }
         // Hair cards' own maps (Character Creator's flow, root and ID maps): over the same uvs
         // as the base colour, so wanted as sharp as it.
-        std::array<TextureId, 3> hair{k_no_texture, k_no_texture, k_no_texture};
+        std::array<TextureId, 4> hair{k_no_texture, k_no_texture, k_no_texture, k_no_texture};
         if ((m_gpu_materials.back().flags & gpu::k_material_hair_cards) != 0u) {
             const HairCardLook& look = frame.hair_card_looks[m.hair_card_look];
-            hair = {look.flow_map, look.root_map, look.id_map};
+            hair = {look.flow_map, look.root_map, look.id_map, look.shine_mask};
         } else {
             // (Else the glow and light-through maps there: over the same uvs, as sharp as the colour.)
-            hair = {m.emissive_texture, m.through_tinted ? m.through_texture : k_no_texture, k_no_texture};
+            hair = {m.emissive_texture, m.through_tinted ? m.through_texture : k_no_texture, k_no_texture, k_no_texture};
         }
         // (A transmission map's glow is soft, an ear's or a finger's breadth: never wanted
         // sharper than k_skin_through_sharpness, so not through the feedback either.)
         note_wanted(through, k_skin_through_sharpness);
+        // (Its masks: where pores show and light spreads, broad areas: never wanted sharper either.)
+        note_wanted(masks, k_skin_masks_sharpness);
         if (m.terrain || (detail == k_no_texture && displacement == k_no_texture &&
                           std::all_of(ids.begin(), ids.end(), [](TextureId id) { return id == k_no_texture; }) &&
                           std::all_of(hair.begin(), hair.end(), [](TextureId id) { return id == k_no_texture; }))) {
@@ -6926,7 +6932,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
                 const SkinLook& look = frame.skin_looks[i];
                 gpu::SkinLook g = to_gpu(look, texture_descriptor(look.detail_normal, false),
                                          texture_descriptor(look.displacement, false),
-                                         texture_descriptor(look.transmission_map, false));
+                                         texture_descriptor(look.transmission_map, false), texture_descriptor(look.masks, false));
                 relief_looks = relief_looks || g.relief_levels > 0;
                 if (look.wrinkles < faces && m_wrinkle_at[look.wrinkles] < 0xFFFFFFFEu) g.wrinkles = m_wrinkle_at[look.wrinkles];
                 if (look.glow < glows && m_glow_at[look.glow] < 0xFFFFFFFEu) g.glow = m_glow_at[look.glow];
@@ -6986,7 +6992,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
                 const HairCardLook& look = frame.hair_card_looks[i];
                 const gpu::HairCardLook g =
                     to_gpu(look, texture_descriptor(look.flow_map, false), texture_descriptor(look.root_map, false),
-                           texture_descriptor(look.id_map, false));
+                           texture_descriptor(look.id_map, false), texture_descriptor(look.shine_mask, false));
                 std::memcpy(data.hair_card_looks.data + i * sizeof(gpu::HairCardLook), &g, sizeof(g));
             }
             data.hair_card_look_count = static_cast<u32>(looks);

@@ -5833,12 +5833,23 @@ shapes, and grafts, soft parts and swells add theirs, so a mesh keeps up
 to 2048 morph targets (`geometry::k_max_morph_targets`, 512 before, 256
 before that; the skinning pass reads a
 vertex's moves only, so the cost is by what moves a vertex, not by the
-count). Not read yet: each
+count). The skin's "MicroNormalMask" and "SSS Map" are its look's
+`detail_mask` and `spread_mask` (one two-channel texture, `TextureLibrary::request_masks`,
+read once on a skin pixel: the detail normals' strength times its red, the
+spread's strength times twice its green, never wanted sharper than 1024 texels a side); a hair
+part's "Hair Specular Mask Map" is its `HairCardLook::shine_mask` (both highlights
+times it); any material's "Blend" map of the Multiply or Overlay mode, by its "Strength", and an
+eye's "EyeBlendMap2", by half its "BlendMap2 Strength", are worked into the colour
+texture (`ColourShade::overlay`, `overlay_multiplies`). Said at import, and not drawn: a Blend map of
+another mode, bumps on an eye's white ("Sclera Normal", where "Sclera Flatten Normal" is
+under 1), an inner iris colour ("Inner Iris Mask", where "Iris Inner Scale" is over 0).
+Not read yet: each other
 map's "Strength", the materials' "Diffuse Color", the sclera's own image
-and brightness, the masks that vary roughness and scatter over the face,
-the teeth's back roughness, the skin's "MicroNormalMask", "SSS Map" and
-"Blend Mask", the eye's sclera and iris normal maps, "EyeBlendMap2" and
-"Inner Iris Mask", hair's vertex colour tint and specular maps. The expression wrinkle maps are
+(the cornea's colour image carries it), the teeth's back roughness, the skin's
+"Blend Mask" (with a second colour layer of strength 0 it changes nothing), the iris's normal map
+(Reallusion's own importers leave it out), hair's "Hair Specular Map Strength" (the highlights were
+matched to Character Creator 5 by eye without it), hair's vertex colour tint, and the tear line
+(a blended wet shell: as glass it would turn the glass passes on for every character). The expression wrinkle maps are
 "Expression wrinkles" below.
 Two meshes of one character that share a material's name draw alike (the
 JSON is read by material name).
@@ -16240,18 +16251,25 @@ reflections are as sharp moving as standing still.
   4d); with screen reflections off, shading writes the light alone
   (`ps_direct`). Either way the post pass then exposes and tone maps.
 - Windows mirror the street (`glass_reflections`, on by default, off at
-  Medium and Low graphics): the editor gives every large flat pane of
-  glass (a cube with a glass material, thin one way; `glass_pane` in
-  `scene_render.cpp`; `world::Mirror::glass` false opts one out) a
-  `render::Reflector` a face, marked `glass`. Each frame `join_glass`
-  (`mirror.h`) drops those out of the mirrors' reach and joins the ones
-  that lie in one plane into one rectangle, so a shop front or a tower's
-  side counts, and is mirrored, as one; the frame's one mirrored view
-  then goes to whichever reflector covers the most, as for a mirror, and
-  shading shows the image on smooth surfaces in its plane by glass's own
-  Fresnel weight. Rays from the screen were tried first and dropped: where
-  a ray missed, the voxel cone's blocky copy stayed beside the sharp one.
-  Kit pieces and file meshes of glass get no reflector yet.
+  Medium and Low graphics): the editor gives glass that is a plate (under
+  10 cm and an eighth of its other sides thick, those 0.5 m or more,
+  roughness under 0.15) a `render::Reflector` a face, marked `glass`
+  (`emit_glass` in `scene_render.cpp`): a cube of glass, a file drawn
+  whole with a glass look, and each part of a file whose look is glass,
+  by that part's box in the file (`MeshLibrary::Part::box_min`), for
+  entities and for kits' standing pieces alike, so a modular wall's
+  window is one. `world::Mirror::glass` false on the entity (a kit's
+  placement) opts it out. Each frame `join_glass` (`mirror.h`) drops
+  those out of the mirrors' reach and joins the ones that lie in one
+  plane into one rectangle, so a shop front or a tower's side counts,
+  and is mirrored, as one; the frame's one mirrored view then goes to
+  whichever reflector covers the most (a window needs 2% of the screen
+  and counts a quarter against a true mirror), and shading shows the
+  image on smooth surfaces in its plane by glass's own Fresnel weight.
+  Rays from the screen were tried first and dropped: where a ray
+  missed, the voxel cone's blocky copy stayed beside the sharp one.
+  Not found: panes that lie askew in their file, a part whose panes lie
+  in several planes, and a posed character's glass.
 - Glass's far walls (`glass_back_walls`, off by default for now): after glass is drawn into its own visibility buffer (the
   nearest in each pixel), it is drawn once more with
   `rhi::DepthMode::test_write_far` into a second one over a depth

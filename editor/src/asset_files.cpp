@@ -39,10 +39,13 @@ bool names_in(const world::MaterialMaps& m, const std::string& from) {
 bool names_in(const world::Material& m, const std::string& from) {
     return names_in(m.maps, from) || (m.skin && (renamed_path(m.skin->detail_normal, from, from) || renamed_path(m.skin->displacement, from, from) ||
                                             renamed_path(m.skin->transmission_map, from, from) ||
+                                            renamed_path(m.skin->detail_mask, from, from) || renamed_path(m.skin->spread_mask, from, from) ||
                                             renamed_path(m.skin->shine.mask, from, from) || renamed_path(m.skin->shine.cavity_map, from, from) ||
                                             std::any_of(m.skin->shine.areas.begin(), m.skin->shine.areas.end(), [&from](const world::SkinShineArea& a) {
                                                 return renamed_path(a.mask, from, from).has_value();
-                                            })));
+                                            }))) ||
+           (m.hair_cards && (renamed_path(m.hair_cards->flow_map, from, from) || renamed_path(m.hair_cards->root_map, from, from) ||
+                             renamed_path(m.hair_cards->id_map, from, from) || renamed_path(m.hair_cards->shine_mask, from, from)));
 }
 bool names_in(const world::Entity& e, const std::string& from) {
     if (renamed_path(e.mesh, from, from) || renamed_path(e.hair.file, from, from) || names_in(e.material, from)) return true;
@@ -64,9 +67,14 @@ usize rename_material(world::Material& m, const std::string& from, const std::st
         n += rename_one(m.skin->detail_normal, from, to);
         n += rename_one(m.skin->displacement, from, to);
         n += rename_one(m.skin->transmission_map, from, to);
+        n += rename_one(m.skin->detail_mask, from, to);
+        n += rename_one(m.skin->spread_mask, from, to);
         n += rename_one(m.skin->shine.mask, from, to);
         n += rename_one(m.skin->shine.cavity_map, from, to);
         for (world::SkinShineArea& a : m.skin->shine.areas) n += rename_one(a.mask, from, to);
+    }
+    if (m.hair_cards) {
+        for (std::string* p : {&m.hair_cards->flow_map, &m.hair_cards->root_map, &m.hair_cards->id_map, &m.hair_cards->shine_mask}) n += rename_one(*p, from, to);
     }
     return n;
 }
