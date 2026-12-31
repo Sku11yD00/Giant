@@ -1013,6 +1013,13 @@ def main() -> int:
                 h = heights([[b["x"], b["z"] - 6], [b["x"] + 2, b["z"] - 6]])
                 blocks = [tool("create_entity", {"shape": "cube", "position": [b["x"] + 2 * i, (h[i] or 0) + 0.1, b["z"] - 6], "scale": [1.5, 0.4, 1.5],
                                                  "base_color": [c, c, c], "roughness": 0.8})["id"] for i, c in enumerate((0.2, 0.1))]
+                # (The view's middle lies over the panels: aimed so both blocks and the road's edge stand in what is seen of it.)
+                shot(f"{name}_pic_grey", [b["x"] + 1, 10, b["z"] - 12], [b["x"] + 1, 0, b["z"] - 7])
+                if not name.endswith("_01"):  # (a pack's other images: how each lies, and one crossing)
+                    shot(f"{name}_pic_above", [b["x"], 16, b["z"] - 12], [b["x"], 0, b["z"]])
+                    shot(f"{name}_pic_cross_above", [5, 22, -50], [5.5, 0, -49])
+                    tool("delete_entities", {"ids": blocks})
+                    continue
                 shot(f"{name}_pic_along", [main_path[10]["x"], 1.7, main_path[10]["z"]], [b["x"], 0, b["z"]])
                 shot(f"{name}_pic_above", [b["x"], 16, b["z"] - 12], [b["x"], 0, b["z"]])
                 shot(f"{name}_pic_cross_close", [-6, 3, -62], [5, 0, -49])
