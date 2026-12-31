@@ -3318,7 +3318,12 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
     Filmic, Lottes and both Reinhards; 0.5 to 64, default 6), `tone_contrast` (stops
     from middle grey scaled before the curve, 0.5 to 2) and
     `tone_saturation` (after it, 0 to 2); contrast is per channel, so
-    it moves saturation a little too, as a film's does. Light is held
+    it moves saturation a little too, as a film's does. `tone_toe` (0 to
+    1, default 1; PBR Neutral only) is how much of that curve's
+    subtraction is kept: it takes up to 0.04 off every channel, in dim
+    light nearly all of the weakest, so brown hair in shade came out with
+    two to three times its red over blue and half its light; at 0 dim
+    colours keep their hue and their light. Light is held
     under 65504 before any curve, so a blazing highlight never makes
     inf / inf. Bad values (NaN, out of range)
     are clamped or fall back on the CPU. The picture's look
@@ -4833,7 +4838,23 @@ before a blow, so a town at rest costs what it did.
   blow); a game loaded with a broken pane keeps the old footing until then;
   the rim is the pane's box, so a round pane is held where it touches that
   box. Not panes: blocks of glass, thin walls of other stuff, glass in a
-  joined building (which stands by the building's own footing).
+  joined building that is not a pane by itself.
+  A pane that is one placement of a joined building (a window set in walls
+  that break, a balustrade of glass on a low wall) goes by the same rule and
+  numbers, read from the pieces about it instead of rays
+  (`ScenePhysics::hold_joined_panes`, after the building's own walk of what
+  still stands, so walls brought down by the same blow hold nothing): a
+  shard of its rim is held on a side where a standing piece of another
+  placement lies within 4 cm past that edge and beside the shard (by boxes
+  in the pane's own frame: gaps, a pane set into its frame and walls askew
+  read alike), or where it stands on the ground; a piece against its face
+  backs it. So a window keeps its ring while its walls stand, comes down
+  with them, and on a sill alone keeps only the jagged strip. Its shards
+  fall one by one, whatever lets them go. Limits: a pane is judged when its
+  building next loosens; a placement taken out of the scene still holds
+  (as it does the rest of the building); glass that is one piece of a kit
+  of other stuff (a wall with its window in one kit) is no pane by itself
+  and stands and falls by that kit's bonds.
 
 ### Limbs that strike, and the marks blows leave (destruction PR 2)
 
@@ -14707,8 +14728,7 @@ gives a gable roof on a four-sided outline with right angles, else a flat
 one (the set's roof pieces, else its floors). A gable rises from the long
 sides at `pitch` to a ridge along the middle: slope pieces are placed
 turned (yaw) and tilted (pitch) row by row from the ridge, the last column
-and row cut up to whole sixteenths of the module (a little eave and gable
-overhang); a ridge piece runs along it if the set has one; the short ends
+and row cut up to whole sixteenths of the module; a ridge piece runs along it if the set has one; the short ends
 take the set's gable pieces (stretched across the span and up to the rise),
 or, in a set with none, rows of wall an eighth of a storey high cut down
 to sixteenths in a stepped triangle. The grey-box set has a gable piece:
@@ -14798,6 +14818,19 @@ those stairs it keeps them straight (make_grey_box_set says which in
 beside its well, gets no stairs (`no_stairs`), as does a set with the
 landing stairs and another flight beside them.
 
+*Roofs reach past the walls.* A gable or hip roof of build_building goes
+`overhang` metres (default 0.4) past the walls' outer faces: down past them
+at the eaves, and along past a gable's ends, where the gable stays in the
+wall's line. It is the same rows of slabs, only longer, still cut to whole
+sixteenths of the module; what a gable's length gains by that is shared by
+both ends, so they reach equally far. At most half a module, and at the
+eaves no more than hangs a fifth of a storey under the walls' top (a 75
+degree roof would else hang over the windows). Such a roof lies half a
+wall's thickness up its slope higher, so the walls' outer top edges stay in
+its slabs; one with no overhang ends over them. 0 for houses built wall to
+wall, on sides in whole sixteenths of the module: two roofs in one plane
+would show through each other. A flat roof ends at its walls.
+
 *In the editor.* As the editor map places them: the toolbar's Snap and
 Build each have an arrow beside them opening their options (a right-click
 does too), Snap's with "Snap the picked things to the grid" (snap_to_grid);
@@ -14805,7 +14838,7 @@ Build's short list ends in "More...", the Building panel (Scene group,
 ui/building_panel.cpp): the building sets (pick, grey box, from a folder,
 module, each piece's role and weight) and every option for new buildings,
 kept on the viewport tool (build_roof_shape, build_windows, build_door,
-build_stairs). The Details card "Building piece" (order 400) shows a picked
+build_stairs, build_overhang). The Details card "Building piece" (order 400) shows a picked
 piece's set, role and variant (building_piece_of) and swaps them; the Add
 menu's Buildings > Grey-box building runs add_grey_box_building (the
 grey-box set made first if there is none, one undo step; Placeable's
@@ -16270,18 +16303,25 @@ reflections are as sharp moving as standing still.
   4d); with screen reflections off, shading writes the light alone
   (`ps_direct`). Either way the post pass then exposes and tone maps.
 - Windows mirror the street (`glass_reflections`, on by default, off at
-  Medium and Low graphics): the editor gives every large flat pane of
-  glass (a cube with a glass material, thin one way; `glass_pane` in
-  `scene_render.cpp`; `world::Mirror::glass` false opts one out) a
-  `render::Reflector` a face, marked `glass`. Each frame `join_glass`
-  (`mirror.h`) drops those out of the mirrors' reach and joins the ones
-  that lie in one plane into one rectangle, so a shop front or a tower's
-  side counts, and is mirrored, as one; the frame's one mirrored view
-  then goes to whichever reflector covers the most, as for a mirror, and
-  shading shows the image on smooth surfaces in its plane by glass's own
-  Fresnel weight. Rays from the screen were tried first and dropped: where
-  a ray missed, the voxel cone's blocky copy stayed beside the sharp one.
-  Kit pieces and file meshes of glass get no reflector yet.
+  Medium and Low graphics): the editor gives glass that is a plate (under
+  10 cm and an eighth of its other sides thick, those 0.5 m or more,
+  roughness under 0.15) a `render::Reflector` a face, marked `glass`
+  (`emit_glass` in `scene_render.cpp`): a cube of glass, a file drawn
+  whole with a glass look, and each part of a file whose look is glass,
+  by that part's box in the file (`MeshLibrary::Part::box_min`), for
+  entities and for kits' standing pieces alike, so a modular wall's
+  window is one. `world::Mirror::glass` false on the entity (a kit's
+  placement) opts it out. Each frame `join_glass` (`mirror.h`) drops
+  those out of the mirrors' reach and joins the ones that lie in one
+  plane into one rectangle, so a shop front or a tower's side counts,
+  and is mirrored, as one; the frame's one mirrored view then goes to
+  whichever reflector covers the most (a window needs 2% of the screen
+  and counts a quarter against a true mirror), and shading shows the
+  image on smooth surfaces in its plane by glass's own Fresnel weight.
+  Rays from the screen were tried first and dropped: where a ray
+  missed, the voxel cone's blocky copy stayed beside the sharp one.
+  Not found: panes that lie askew in their file, a part whose panes lie
+  in several planes, and a posed character's glass.
 - Glass's far walls (`glass_back_walls`, off by default for now): after glass is drawn into its own visibility buffer (the
   nearest in each pixel), it is drawn once more with
   `rhi::DepthMode::test_write_far` into a second one over a depth
