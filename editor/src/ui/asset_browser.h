@@ -67,6 +67,8 @@ private:
     const AssetEntry* selected_entry(const AssetIndex& index);
     // The star in a tile's corner: where it is (the tile's top right) for a tile at `at`, `side` wide.
     static void star(ImDrawList* draw, float cx, float cy, float r, ImU32 fill, bool filled);
+    // What a model's import left out, when it is read already and left anything out (else null).
+    const std::vector<std::string>* import_notes(const std::string& path) const;
     // The last item is where it can be dragged from (with its picture beside the pointer).
     void drag_source(const AssetIndex& index, const AssetEntry& entry, const AssetType& type);
     void use(const AssetEntry& entry, const AssetType& type);

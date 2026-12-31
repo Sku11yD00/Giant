@@ -55,8 +55,9 @@ std::array<float, 3> skin_transmittance(float mm);
 // descriptor (rhi::k_no_descriptor: none); `displacement` its relief's
 // displacement map's; `through` its transmission map's (none with no
 // transmission).
+// `masks`: its masks texture's (SkinLook::masks).
 gpu::SkinLook to_gpu(const SkinLook& look, u32 detail, u32 displacement = rhi::k_no_descriptor,
-                     u32 through = rhi::k_no_descriptor);
+                     u32 through = rhi::k_no_descriptor, u32 masks = rhi::k_no_descriptor);
 
 // A glow over skin for the GPU, its values kept in range (non-finite ones taken as the
 // defaults, a non-finite place as no glow), its places made relative to `camera`.
@@ -68,9 +69,9 @@ bool skin_glow_shows(const SkinGlow& glow);
 // taken as the defaults).
 gpu::EyeLook to_gpu(const EyeLook& look);
 
-// A hair card look for the GPU, the same way; `flow`, `root`, `id`: its maps' read
-// descriptors (rhi::k_no_descriptor: none). A dye's range is put in order.
+// A hair card look for the GPU, the same way; `flow`, `root`, `id`, `shine_mask`: its maps'
+// read descriptors (rhi::k_no_descriptor: none). A dye's range is put in order.
 gpu::HairCardLook to_gpu(const HairCardLook& look, u32 flow = rhi::k_no_descriptor, u32 root = rhi::k_no_descriptor,
-                         u32 id = rhi::k_no_descriptor);
+                         u32 id = rhi::k_no_descriptor, u32 shine_mask = rhi::k_no_descriptor);
 
 } // namespace giant::render

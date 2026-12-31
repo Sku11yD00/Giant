@@ -192,6 +192,27 @@ GIANT_TEST("asset rename: everything the world names follows a file or a folder 
     GIANT_CHECK(rename_asset_paths(scene, "assets/stones/big.glb", "assets/boulder.glb") == 2);
     GIANT_CHECK(scene.find(id)->mesh == "assets/boulder.glb");
     GIANT_CHECK(rename_asset_paths(scene, "nothing", "else") == 0);
+    {
+        // Skin's masks and hair cards' maps follow too.
+        world::Scene people;
+        world::Entity her;
+        her.material.skin = world::SkinLook{};
+        her.material.skin->detail_mask = "assets/her/pores_mask.png";
+        her.material.skin->spread_mask = "assets/her/spread.png";
+        world::PartLook lashes;
+        lashes.material.hair_cards = world::HairCardLook{};
+        lashes.material.hair_cards->flow_map = "assets/her/flow.png";
+        lashes.material.hair_cards->root_map = "assets/her/root.png";
+        lashes.material.hair_cards->id_map = "assets/her/id.png";
+        lashes.material.hair_cards->shine_mask = "assets/her/shine.png";
+        her.parts.push_back(lashes);
+        const world::EntityId she = people.add(her);
+        GIANT_CHECK(rename_asset_paths(people, "assets/her", "assets/giantess") == 6);
+        const world::Entity* now = people.find(she);
+        GIANT_CHECK(now->material.skin->detail_mask == "assets/giantess/pores_mask.png" && now->material.skin->spread_mask == "assets/giantess/spread.png" &&
+                    now->parts[0].material.hair_cards->flow_map == "assets/giantess/flow.png" &&
+                    now->parts[0].material.hair_cards->shine_mask == "assets/giantess/shine.png");
+    }
     GIANT_CHECK(free_path(fs::temp_directory_path() / "giant_no_such_file.png") == fs::temp_directory_path() / "giant_no_such_file.png");
 }
 

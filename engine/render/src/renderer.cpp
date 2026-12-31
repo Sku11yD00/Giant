@@ -16,6 +16,7 @@
 #include "voxel_bodies.h"
 #include "voxel_ground.h"
 #include "voxel_lamps.h"
+#include "foam_pictures.h"
 #include "sea_ice.h"
 #include "water.h"
 #include "aurora_map.h"
@@ -278,6 +279,7 @@ constexpr u64 k_feedback_window = 32;
 // note_wanted's q for "the finest level" (past any texture's size).
 constexpr u32 k_sharpest = 31;
 constexpr u32 k_terrain_height_sharpness = 10; // a ground layer's height image: 2^10 texels a side
+constexpr u32 k_skin_masks_sharpness = 10;     // skin's masks (where pores show, where light spreads): broad areas, the same
 constexpr u32 k_skin_through_sharpness = 10;   // skin's transmission map: 2^10 texels a side at most
 
 bool is_srgb(rhi::Format f) {
@@ -473,6 +475,7 @@ constexpr double k_drift_period = 40960.0;
 constexpr u32 k_cover_size = 256;        // the cover map (sky_common.slang has the same)
 constexpr double k_cover_metres = 256.0; // the square it covers: a metre a texel
 constexpr double k_weather_wrap = 4096.0; // ground patterns repeat this far (sky_common.slang)
+static_assert(k_weather_wrap == gpu::k_grime_wrap, "water.slang takes either wrapped place as the camera's");
 
 struct Renderer::FrameData {
     rhi::TransientMemory frame;
@@ -531,6 +534,7 @@ struct Renderer::FrameData {
     u32 tree_levels = 0; // deepest LOD tree of any mesh drawn
     bool occlusion = false;
     bool use_mesh_shaders = false;
+    bool glass_back_walls = false; // glass is drawn a second time, its last surfaces kept (RenderSettings::glass_back_walls)
     // CPU culling: the chosen (instance, cluster) pairs and their range.
     rhi::TransientMemory entries;
     rhi::TransientMemory range;
@@ -583,6 +587,7 @@ namespace {
 // The foam's pattern, begun on a thread of its own the first time a renderer is made (it takes some ten
 // milliseconds: made on the first frame water was drawn it was a frame's hitch), once for the process.
 const std::shared_future<std::vector<float>>& foam_pattern_made();
+const std::shared_future<std::vector<u8>>& foam_levels_made(u32 which);
 const std::vector<u8>* sea_ice_made(u32 picture); // (the sea ice's likewise)
 } // namespace
 
@@ -592,14 +597,14 @@ Renderer::Renderer(ConstructKey, rhi::Device& device, const RendererDesc& desc)
       m_light_depth_meta(std::make_unique<DepthSnapshot[]>(3)), m_light_depth(std::make_unique<DepthSnapshot>()) {
     m_mirror = std::make_unique<MirrorView>();
     m_mirror_bins = std::make_unique<LightBins>();
-    foam_pattern_made();
+    foam_levels_made(0); // (the pattern and the pictures, both)
     sea_ice_made(0);
 }
 
 Renderer::~Renderer() {
     // Deferred by the device until the GPU is done with them.
     for (const rhi::PipelineHandle p :
-         {m_raster_mesh[0], m_raster_mesh[1], m_raster_mesh[2], m_raster_mesh[3], m_raster_vertex[0],
+         {m_glass_far_vertex, m_glass_far_mesh, m_raster_mesh[0], m_raster_mesh[1], m_raster_mesh[2], m_raster_mesh[3], m_raster_vertex[0],
           m_raster_vertex[1], m_raster_vertex[2], m_raster_vertex[3], m_shadow_mesh_cut, m_shadow_vertex_cut,
           m_raster_mesh_samples[0], m_raster_mesh_samples[1], m_raster_mesh_samples[2], m_raster_mesh_samples[3],
           m_raster_vertex_samples[0], m_raster_vertex_samples[1], m_raster_vertex_samples[2],
@@ -625,7 +630,7 @@ Renderer::~Renderer() {
     m_device.destroy(m_skin_color);
     m_device.destroy(m_water_light);
     m_device.destroy(m_water_depth);
-    for (const rhi::TextureHandle t : {m_glass_vis, m_glass_depth, m_glass_light}) m_device.destroy(t);
+    for (const rhi::TextureHandle t : {m_glass_vis, m_glass_depth, m_glass_light, m_glass_far_vis, m_glass_far_depth}) m_device.destroy(t);
     m_device.destroy(m_glass);
     for (u32 i = 0; m_grooms != nullptr && i < m_groom_slots_made; ++i) m_device.destroy(m_grooms->slot(i).buffer);
     for (const rhi::TextureHandle t :
@@ -667,7 +672,7 @@ Renderer::~Renderer() {
                                       m_histogram_readback[2]}) {
         m_device.destroy(b);
     }
-    for (const rhi::TextureHandle t : {m_sky_view, m_cloud_map, m_high_cloud_map, m_high_cloud_kinds[0], m_high_cloud_kinds[1], m_high_cloud_kinds[2], m_cloud_noise, m_cloud_stir[0], m_cloud_stir[1], m_cloud_shadow, m_clouds_a, m_clouds_raw, m_clouds_raw_b, m_clouds_b, m_shelter[0], m_shelter[1], m_cover, m_cover_falling, m_shore[0], m_shore[1], m_chop_move[0][0], m_chop_move[0][1], m_chop_move[0][2], m_chop_move[1][0], m_chop_move[1][1], m_chop_move[1][2], m_chop_move[2][0], m_chop_move[2][1], m_chop_move[2][2], m_chop_lean[0][0], m_chop_lean[0][1], m_chop_lean[0][2], m_chop_lean[1][0], m_chop_lean[1][1], m_chop_lean[1][2], m_chop_lean[2][0], m_chop_lean[2][1], m_chop_lean[2][2], m_ripples[0], m_ripples[1], m_foam_pattern, m_sea_ice[0], m_sea_ice[1], m_sky_multi,
+    for (const rhi::TextureHandle t : {m_sky_view, m_cloud_map, m_high_cloud_map, m_high_cloud_kinds[0], m_high_cloud_kinds[1], m_high_cloud_kinds[2], m_cloud_noise, m_cloud_stir[0], m_cloud_stir[1], m_cloud_shadow, m_clouds_a, m_clouds_raw, m_clouds_raw_b, m_clouds_b, m_shelter[0], m_shelter[1], m_cover, m_cover_falling, m_shore[0], m_shore[1], m_chop_move[0][0], m_chop_move[0][1], m_chop_move[0][2], m_chop_move[1][0], m_chop_move[1][1], m_chop_move[1][2], m_chop_move[2][0], m_chop_move[2][1], m_chop_move[2][2], m_chop_lean[0][0], m_chop_lean[0][1], m_chop_lean[0][2], m_chop_lean[1][0], m_chop_lean[1][1], m_chop_lean[1][2], m_chop_lean[2][0], m_chop_lean[2][1], m_chop_lean[2][2], m_ripples[0], m_ripples[1], m_foam_pattern, m_foam_pictures, m_sea_ice[0], m_sea_ice[1], m_sky_multi,
                                        m_sky_aerial, m_sky_aerial_through, m_sky_ambient, m_air_light, m_zone_fog[0], m_zone_fog[1], m_aurora_map}) {
         m_device.destroy(t);
     }
@@ -927,11 +932,23 @@ bool Renderer::init() {
         d.pixel = cut ? shaders::raster_cut_ps() : shaders::raster_ps();
         d.name = k_kind_names[kind];
         pipelines.add(m_raster_vertex[kind], d);
+        if (kind == 1) { // (glass's last surfaces: glass_back_walls)
+            rhi::GraphicsPipelineDesc far = d;
+            far.depth = rhi::DepthMode::test_write_far;
+            far.name = "glass's last surfaces to visibility (vertex)";
+            pipelines.add(m_glass_far_vertex, far);
+        }
         if (m_device.adapter().mesh_shaders) {
             d.geometry = rhi::GeometryStage::mesh;
             d.mesh = cut ? shaders::raster_cut_ms() : shaders::raster_ms();
             d.name = k_kind_names[gpu::k_material_kinds + kind];
             pipelines.add(m_raster_mesh[kind], d);
+            if (kind == 1) {
+                rhi::GraphicsPipelineDesc far = d;
+                far.depth = rhi::DepthMode::test_write_far;
+                far.name = "glass's last surfaces to visibility (mesh)";
+                pipelines.add(m_glass_far_mesh, far);
+            }
         }
     }
     // Multisampling: the same into four or eight samples a pixel; cut-out
@@ -2480,7 +2497,7 @@ u64 Renderer::target_bytes() const {
     const rhi::TextureHandle own[] = {
         m_depth, m_vis, m_color, m_edges, m_weights, m_radiance, m_gloss, m_fallback, m_scene, m_super, m_vis_samples, m_depth_samples,
         m_sample_groups, m_dof, m_ao_raw, m_ao, m_bounce_light, m_sun_shadow, m_far_light, m_contact, m_occlusion, m_terrain_surface, m_terrain_normal,
-        m_particle_accum, m_particle_reveal, m_particle_light, m_water_light, m_water_depth, m_glass_vis, m_glass_depth, m_glass_light,
+        m_particle_accum, m_particle_reveal, m_particle_light, m_water_light, m_water_depth, m_glass_vis, m_glass_depth, m_glass_light, m_glass_far_vis, m_glass_far_depth,
         m_hair_depth, m_hair_accum, m_hair_reveal, m_hair_light, m_clouds_a, m_clouds_b, m_clouds_raw, m_clouds_raw_b};
     add(own);
     add(m_bloom_downs);
@@ -2613,7 +2630,7 @@ bool Renderer::ensure_targets(u32 width, u32 height, bool super, bool hdr) {
     m_water_light = {};
     m_device.destroy(m_water_depth);
     m_water_depth = {};
-    for (rhi::TextureHandle* t : {&m_glass_vis, &m_glass_depth, &m_glass_light}) { // and when glass is
+    for (rhi::TextureHandle* t : {&m_glass_vis, &m_glass_depth, &m_glass_light, &m_glass_far_vis, &m_glass_far_depth}) { // and when glass is
         m_device.destroy(*t);
         *t = {};
     }
@@ -3442,6 +3459,37 @@ void Renderer::raster(rhi::CommandList& cmd, const FrameData& data, u32 pass, bo
                       1u << gpu::k_material_kind_glass, data.frame, gpu ? &m_cull : nullptr);
             cmd.end_render_pass();
             m_glass_drawn = true;
+        }
+        // Its last surfaces (glass_back_walls): the same again, the farthest kept.
+        if (pass == 0) m_glass_far_drawn = false;
+        const rhi::PipelineHandle far_pipeline = data.use_mesh_shaders ? m_glass_far_mesh : m_glass_far_vertex;
+        if (m_glass_drawn && data.glass_back_walls && far_pipeline.valid()) {
+            if (!m_glass_far_vis.valid() || !m_glass_far_depth.valid()) {
+                rhi::TextureDesc target;
+                target.width = m_width;
+                target.height = m_height;
+                target.format = rhi::Format::depth32_float;
+                target.usage = rhi::TextureUsage::depth_target | rhi::TextureUsage::sampled;
+                target.name = "glass's last depth";
+                if (!m_glass_far_depth.valid()) m_glass_far_depth = m_device.create_texture(target);
+                target.format = rhi::Format::rg32_uint;
+                target.usage = rhi::TextureUsage::render_target | rhi::TextureUsage::sampled;
+                target.name = "glass's last visibility buffer";
+                if (!m_glass_far_vis.valid()) m_glass_far_vis = m_device.create_texture(target);
+            }
+            if (m_glass_far_vis.valid() && m_glass_far_depth.valid()) { // (else out of memory: the nearest alone)
+                rhi::RenderPassDesc last;
+                const rhi::LoadOp last_load = m_glass_far_drawn ? rhi::LoadOp::load : rhi::LoadOp::clear;
+                last.colors[0] = {m_glass_far_vis, last_load, {0.0f, 0.0f, 0.0f, 0.0f}};
+                last.depth = {m_glass_far_depth, last_load, 1.0f};
+                cmd.begin_render_pass(last);
+                // (Small things alone: a pane's far face is not read, and a window behind a cup must not
+                // take the place of the cup's far wall.)
+                draw_kind(cmd, data, far_pipeline, (1u << gpu::k_material_kind_glass) | gpu::k_kinds_small, data.frame,
+                          gpu ? &m_cull : nullptr);
+                cmd.end_render_pass();
+                m_glass_far_drawn = true;
+            }
         }
     }
     cmd.end_timing();
@@ -5131,6 +5179,7 @@ void Renderer::sway_shadows(const FrameInput& frame) {
         // (wind_reach's max_sway_offset at heights of 1 and 2 m: its slope and where it starts.)
         const float one = max_sway_offset(wind, 1.0f, w.sway, w.flutter);
         const float two = max_sway_offset(wind, 2.0f, w.sway, w.flutter);
+        if (!(one > 0.0f || two > 0.0f)) continue; // (still air: nothing moves, so no instance is looked at)
         m_material_sways[i] = 1;
         m_material_lean[i] = {two - one, one - (two - one)};
         any = true;
@@ -6685,6 +6734,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     }
     data.occlusion = occlusion;
     data.use_mesh_shaders = settings.mesh_shaders && m_raster_mesh[0].valid();
+    data.glass_back_walls = settings.glass && settings.glass_back_walls && settings.debug_view == DebugView::lit;
 
     // The material table, with the default appended (out-of-range indices).
     if (frame.materials.size() > material_limit && !m_materials_logged) {
@@ -6722,6 +6772,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         u32 detail_levels = 0;
         TextureId displacement = k_no_texture; // skin relief's, over the mesh's own uvs
         TextureId through = k_no_texture;      // skin's transmission map, over them too
+        TextureId masks = k_no_texture;        // and its masks
         if ((m_gpu_materials.back().flags & gpu::k_material_skin) != 0u) {
             const gpu::SkinLook g = to_gpu(frame.skin_looks[m.skin_look], rhi::k_no_descriptor);
             // (Only one it can sample: a linear texture.)
@@ -6737,20 +6788,23 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
                 texture_descriptor(frame.skin_looks[m.skin_look].transmission_map, false) != rhi::k_no_descriptor) {
                 through = frame.skin_looks[m.skin_look].transmission_map;
             }
+            masks = frame.skin_looks[m.skin_look].masks;
         }
         // Hair cards' own maps (Character Creator's flow, root and ID maps): over the same uvs
         // as the base colour, so wanted as sharp as it.
-        std::array<TextureId, 3> hair{k_no_texture, k_no_texture, k_no_texture};
+        std::array<TextureId, 4> hair{k_no_texture, k_no_texture, k_no_texture, k_no_texture};
         if ((m_gpu_materials.back().flags & gpu::k_material_hair_cards) != 0u) {
             const HairCardLook& look = frame.hair_card_looks[m.hair_card_look];
-            hair = {look.flow_map, look.root_map, look.id_map};
+            hair = {look.flow_map, look.root_map, look.id_map, look.shine_mask};
         } else {
             // (Else the glow and light-through maps there: over the same uvs, as sharp as the colour.)
-            hair = {m.emissive_texture, m.through_tinted ? m.through_texture : k_no_texture, k_no_texture};
+            hair = {m.emissive_texture, m.through_tinted ? m.through_texture : k_no_texture, k_no_texture, k_no_texture};
         }
         // (A transmission map's glow is soft, an ear's or a finger's breadth: never wanted
         // sharper than k_skin_through_sharpness, so not through the feedback either.)
         note_wanted(through, k_skin_through_sharpness);
+        // (Its masks: where pores show and light spreads, broad areas: never wanted sharper either.)
+        note_wanted(masks, k_skin_masks_sharpness);
         if (m.terrain || (detail == k_no_texture && displacement == k_no_texture &&
                           std::all_of(ids.begin(), ids.end(), [](TextureId id) { return id == k_no_texture; }) &&
                           std::all_of(hair.begin(), hair.end(), [](TextureId id) { return id == k_no_texture; }))) {
@@ -6878,7 +6932,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
                 const SkinLook& look = frame.skin_looks[i];
                 gpu::SkinLook g = to_gpu(look, texture_descriptor(look.detail_normal, false),
                                          texture_descriptor(look.displacement, false),
-                                         texture_descriptor(look.transmission_map, false));
+                                         texture_descriptor(look.transmission_map, false), texture_descriptor(look.masks, false));
                 relief_looks = relief_looks || g.relief_levels > 0;
                 if (look.wrinkles < faces && m_wrinkle_at[look.wrinkles] < 0xFFFFFFFEu) g.wrinkles = m_wrinkle_at[look.wrinkles];
                 if (look.glow < glows && m_glow_at[look.glow] < 0xFFFFFFFEu) g.glow = m_glow_at[look.glow];
@@ -6938,7 +6992,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
                 const HairCardLook& look = frame.hair_card_looks[i];
                 const gpu::HairCardLook g =
                     to_gpu(look, texture_descriptor(look.flow_map, false), texture_descriptor(look.root_map, false),
-                           texture_descriptor(look.id_map, false));
+                           texture_descriptor(look.id_map, false), texture_descriptor(look.shine_mask, false));
                 std::memcpy(data.hair_card_looks.data + i * sizeof(gpu::HairCardLook), &g, sizeof(g));
             }
             data.hair_card_look_count = static_cast<u32>(looks);
@@ -7019,13 +7073,20 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     m_reflector_cover.clear();
     m_mirror_sea = false;
     const bool water_mirrors = settings.planar_reflections && settings.planar_water && settings.water;
+    const auto metres = [](float d) { return std::isfinite(d) ? std::clamp(d, 0.0f, 10000.0f) : 0.0f; };
+    usize own_reflectors = 0; // the frame's own (its glass joined), before the seas'
     if (!settings.planar_reflections && m_mirror_targets[0].width != 0) drop_mirror_targets(0);
     if (!water_mirrors && m_mirror_targets[1].width != 0) drop_mirror_targets(1); // (made again with the setting)
+    // (A window gives back a few hundredths of the light: its image at half a mirror's size each way.)
+    const bool glass_mirrors = settings.planar_reflections && settings.glass_reflections && settings.glass;
+    if (!glass_mirrors && m_mirror_targets[2].width != 0) drop_mirror_targets(2);
     if (settings.planar_reflections && gpu && lit_view) {
         // (Both sets of targets before anything else is asked: neither waits for its first reflector.)
         const bool mirrors = ensure_mirror_targets(0, settings.planar_reflection_scale);
         const bool waters = water_mirrors &&
                             ensure_mirror_targets(1, std::isfinite(settings.planar_water_scale) ? settings.planar_water_scale : 0.5f);
+        const bool glasses = glass_mirrors && mirrors &&
+                             ensure_mirror_targets(2, 0.5f * (std::isfinite(settings.planar_reflection_scale) ? settings.planar_reflection_scale : 1.0f));
         const bool lists = (!m_valid.empty() || m_foliage_grown > 0) &&
                            ensure_cull_buffers(m_mirror_cull, static_cast<u32>(m_valid.size()) + m_assembly_room + m_foliage_grown);
         if (lists && (mirrors || waters)) {
@@ -7036,6 +7097,11 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
             float seen[2] = {0.0f, 0.0f};
             water_seen(seen);
             m_reflectors.assign(frame.reflectors.begin(), frame.reflectors.end());
+            // Glass panes' own (Reflector::glass): none with the setting off; the panes of one
+            // face (a shop front's, a tower's side) as one reflector, so all of them show the image.
+            join_glass(m_reflectors, frame.view,
+                       glasses ? metres(settings.planar_reflection_distance) : 0.0f);
+            own_reflectors = m_reflectors.size();
             for (const Reflector& r : m_reflectors) {
                 m_reflector_cover.push_back(r.water ? seen[1] : 4.0f);
             }
@@ -7059,7 +7125,6 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
             }
         }
         if (!m_reflectors.empty()) {
-            const auto metres = [](float d) { return std::isfinite(d) ? std::clamp(d, 0.0f, 10000.0f) : 0.0f; };
             *m_mirror = plan_mirror(m_reflectors, frame.view, aspect, mirrors ? metres(settings.planar_reflection_distance) : 0.0f,
                                     m_mirror_kept ? &m_mirror_last : nullptr,
                                     waters ? metres(settings.planar_water_distance) : 0.0f, m_reflector_cover);
@@ -7068,8 +7133,8 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     m_mirror_kept = m_mirror->on;
     if (m_mirror->on) {
         m_mirror_last = m_reflectors[m_mirror->reflector].center;
-        m_mirror_set = m_mirror->water ? 1u : 0u;
-        m_mirror_sea = m_mirror->reflector >= frame.reflectors.size();
+        m_mirror_set = m_mirror->water ? 1u : m_reflectors[m_mirror->reflector].glass ? 2u : 0u;
+        m_mirror_sea = m_mirror->reflector >= own_reflectors;
     }
     // Lamps' lit boxes (every frame, lamps or not): what changed since grows them (casters
     // changed: the sun pages' boxes, posed skinned meshes', plants to parts or back), then the
@@ -7756,6 +7821,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     // Skin relief's refined triangles (the visibility buffer names them; none without it).
     push.relief_patches = data.relief ? m_device.read_descriptor(m_relief_patches) : rhi::k_no_descriptor;
     push.relief_triangles = data.relief ? m_device.read_descriptor(m_relief_triangles) : rhi::k_no_descriptor;
+    push.far_vis = rhi::k_no_descriptor;
     push.vis = m_device.read_descriptor(m_vis);
     push.materials = data.materials.descriptor;
     push.material_offset = data.materials.offset;
@@ -7785,7 +7851,10 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         extras.grime_count = data.material_count;
         extras.grime_on = 1u;
     }
-    if (settings.grime) {
+    {
+        // (Whatever is on: the water's foam is patterned by this place where there is no sky to give it one. Read
+        // only from the sky's, with the sky off its froth was drawn from its waves' crests alone, a grid of white
+        // dots down every river and over every shallow of a new scene: PC water_place1, water_place3.)
         const auto wrap = [](double v) {
             const double m = std::fmod(v, gpu::k_grime_wrap);
             return std::isfinite(m) ? static_cast<float>(m < 0.0 ? m + gpu::k_grime_wrap : m) : 0.0f;
@@ -7793,6 +7862,8 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         extras.grime_place[0] = wrap(frame.view.position.x);
         extras.grime_place[1] = wrap(frame.view.position.y);
         extras.grime_place[2] = wrap(frame.view.position.z);
+    }
+    if (settings.grime) {
         // What the weather did to what stands in the open, one value for the view (glass's wear reads it).
         if (frame.sky.on && settings.wet_surfaces) { // (renderer.cpp's cover map counts them on the same terms)
             const auto byte = [](float v) {
@@ -8388,6 +8459,12 @@ rhi::TextureHandle Renderer::draw_glass(rhi::CommandList& cmd, const FrameData& 
     // One draw over the screen: the light as it is, and where glass is nearest, the glass over it.
     gpu::ResolvePush push = *m_glass_push;
     push.vis = m_device.read_descriptor(m_glass_vis);
+    push.far_vis = rhi::k_no_descriptor;
+    if (m_glass_far_drawn) {
+        cmd.barrier(m_glass_far_vis, rhi::ResourceState::shader_read);
+        push.far_vis = m_device.read_descriptor(m_glass_far_vis);
+    }
+    m_stats.glass_back_walls = m_glass_far_drawn;
     push.behind = m_device.read_descriptor(light);
     push.depth = m_device.read_descriptor(m_depth);
     push.tile_columns = 0; // no decals on glass
@@ -8476,6 +8553,11 @@ void Renderer::water_ripples(const FrameInput& frame, gpu::WaterChop& out) {
     }
     out.on |= 2u;
 }
+
+namespace embedded {
+std::span<const u8> water_foam_sea();   // (generated: engine/render/CMakeLists.txt)
+std::span<const u8> water_foam_river();
+} // namespace embedded
 
 namespace {
 // How far the foam's pattern reaches before it repeats, metres.
@@ -8597,43 +8679,116 @@ const std::shared_future<std::vector<float>>& foam_pattern_made() {
     static const std::shared_future<std::vector<float>> made = std::async(std::launch::async, foam_pattern).share();
     return made;
 }
+
 } // namespace
 
-// The foam's pattern into `out`: made and written once (the first frame water is drawn), read from then on.
-void Renderer::water_foam_pattern(const FrameInput& frame, gpu::WaterChop& out) {
-    if (!frame.settings.water) return;
-    if (!m_foam_pattern_in) {
-        if (!m_foam_pattern.valid()) {
-            rhi::TextureDesc desc;
-            desc.width = k_water_chop_size;
-            desc.height = k_water_chop_size;
-            desc.format = rhi::Format::rgba8_unorm; // (0 to 1, and read several times a pixel of foam: the cheapest to filter)
-            desc.usage = rhi::TextureUsage::sampled;
-            desc.mips = rhi::full_mip_count(k_water_chop_size, k_water_chop_size);
-            desc.name = "water: foam pattern";
-            m_foam_pattern = m_device.create_texture(desc);
+// (src/foam_pictures.h.)
+std::vector<float> foam_pictures() {
+    const u32 n = k_foam_pictures_size;
+    const std::span<const u8> sea = embedded::water_foam_sea();
+    const std::span<const u8> river = embedded::water_foam_river();
+    if (sea.size() != static_cast<usize>(n) * n || river.size() != static_cast<usize>(n) * n) return {};
+    std::vector<float> out(static_cast<usize>(n) * n * 4);
+    const std::shared_future<std::vector<float>> held = foam_pattern_made();
+    const std::vector<float>& pattern = held.get();
+    const u32 m = k_water_chop_size;
+    for (u32 j = 0; j < n; ++j) {
+        for (u32 i = 0; i < n; ++i) {
+            // (The pattern's sample centres: (k + 0.5) / m.)
+            const float x = (static_cast<float>(i) + 0.5f) * static_cast<float>(m) / static_cast<float>(n) - 0.5f;
+            const float y = (static_cast<float>(j) + 0.5f) * static_cast<float>(m) / static_cast<float>(n) - 0.5f;
+            const float fx = std::floor(x), fy = std::floor(y);
+            const u32 x0 = static_cast<u32>(static_cast<int>(fx) + static_cast<int>(m)) % m, x1 = (x0 + 1u) % m;
+            const u32 y0 = static_cast<u32>(static_cast<int>(fy) + static_cast<int>(m)) % m, y1 = (y0 + 1u) % m;
+            const auto body = [&pattern](u32 px, u32 py) { return pattern[(static_cast<usize>(py) * k_water_chop_size + px) * 4 + 1]; };
+            const float low = body(x0, y0) + (body(x1, y0) - body(x0, y0)) * (x - fx);
+            const float high = body(x0, y1) + (body(x1, y1) - body(x0, y1)) * (x - fx);
+            float* o = out.data() + (static_cast<usize>(j) * n + i) * 4;
+            o[0] = static_cast<float>(sea[static_cast<usize>(j) * n + i]) * (1.0f / 255.0f);
+            o[1] = low + (high - low) * (y - fy);
+            o[2] = static_cast<float>(river[static_cast<usize>(i) * n + j]) * (1.0f / 255.0f);
+            o[3] = 1.0f;
         }
-        if (!m_foam_pattern.valid()) return;
-        std::vector<float> level = foam_pattern_made().get(); // (long since made: begun with the renderer)
-        std::vector<u8> bytes(level.size());
-        for (u32 side = k_water_chop_size, mip = 0; side > 0; side /= 2, ++mip) {
-            const usize count = static_cast<usize>(side) * side * 4;
-            for (usize i = 0; i < count; ++i) bytes[i] = static_cast<u8>(std::clamp(level[i], 0.0f, 1.0f) * 255.0f + 0.5f);
-            if (!m_device.write_texture(m_foam_pattern, mip, 0, std::span<const u8>(bytes.data(), count))) return; // (asked again next frame)
-            // (The next level's in place: each of its samples is written after the four it is the mean of are read.)
-            for (u32 j = 0; j < side / 2; ++j) {
-                for (u32 i = 0; i < side / 2; ++i) {
-                    const usize a = (static_cast<usize>(2 * j) * side + 2 * i) * 4, b = a + static_cast<usize>(side) * 4;
-                    const usize o = (static_cast<usize>(j) * (side / 2) + i) * 4;
-                    for (usize k = 0; k < 4; ++k) level[o + k] = 0.25f * (level[a + k] + level[a + k + 4] + level[b + k] + level[b + k + 4]);
-                }
+    }
+    return out;
+}
+
+namespace {
+// A square of four floats a sample, `size` a side, as the bytes written: it and its smaller levels after it,
+// each half the last a side down to one sample (its samples' means, taken before they are rounded to bytes).
+std::vector<u8> foam_levels(std::vector<float> level, u32 size) {
+    std::vector<u8> out;
+    if (level.size() != static_cast<usize>(size) * size * 4) return out;
+    for (u32 side = size; side > 0; side /= 2) {
+        const usize count = static_cast<usize>(side) * side * 4;
+        const usize from = out.size();
+        out.resize(from + count);
+        for (usize i = 0; i < count; ++i) out[from + i] = static_cast<u8>(std::clamp(level[i], 0.0f, 1.0f) * 255.0f + 0.5f);
+        // (The next level's in place: each of its samples is written after the four it is the mean of are read.)
+        for (u32 j = 0; j < side / 2; ++j) {
+            for (u32 i = 0; i < side / 2; ++i) {
+                const usize a = (static_cast<usize>(2 * j) * side + 2 * i) * 4, b = a + static_cast<usize>(side) * 4;
+                const usize o = (static_cast<usize>(j) * (side / 2) + i) * 4;
+                for (usize k = 0; k < 4; ++k) level[o + k] = 0.25f * (level[a + k] + level[a + k + 4] + level[b + k] + level[b + k + 4]);
             }
         }
-        m_foam_pattern_in = true;
     }
-    out.foam = m_device.read_descriptor(m_foam_pattern);
+    return out;
+}
+
+// Both as written, worked out off the frame (begun with the renderer). The pictures' is empty if a build's
+// pictures are not whole: the pattern is drawn then.
+// (Each begins the pattern's first, so that is the last of them taken down when the program ends: a task
+// still reading it then would read what was freed.)
+const std::shared_future<std::vector<u8>>& foam_levels_made(u32 which) {
+    foam_pattern_made();
+    static const std::shared_future<std::vector<u8>> made[2] = {
+        std::async(std::launch::async, [] { return foam_levels(foam_pattern_made().get(), k_water_chop_size); }).share(),
+        std::async(std::launch::async, [] { return foam_levels(foam_pictures(), k_foam_pictures_size); }).share(),
+    };
+    return made[which];
+}
+} // namespace
+
+// The foam's pattern into `out`: written once (the first frame water is drawn), read from then on. Both of
+// them, the pattern worked out and the pictures', so that changing RenderSettings::water_foam_pictures makes
+// and writes nothing; each as bytes worked out off the frame, so the frame only hands them over. The pictures
+// not in (a write refused, asked again next frame; a build without them): the pattern.
+void Renderer::water_foam_pattern(const FrameInput& frame, gpu::WaterChop& out) {
+    if (!frame.settings.water) return;
+    const auto written = [this](rhi::TextureHandle& texture, u32 which, u32 size, const char* name) {
+        if (!texture.valid()) {
+            rhi::TextureDesc desc;
+            desc.width = size;
+            desc.height = size;
+            desc.format = rhi::Format::rgba8_unorm; // (0 to 1, and read several times a pixel of foam: the cheapest to filter)
+            desc.usage = rhi::TextureUsage::sampled;
+            desc.mips = rhi::full_mip_count(size, size);
+            desc.name = name;
+            texture = m_device.create_texture(desc);
+        }
+        if (!texture.valid()) return false;
+        const std::vector<u8>& bytes = foam_levels_made(which).get(); // (long since made: begun with the renderer)
+        if (bytes.empty()) return false;
+        usize from = 0;
+        for (u32 side = size, mip = 0; side > 0; side /= 2, ++mip) {
+            const usize count = static_cast<usize>(side) * side * 4;
+            if (!m_device.write_texture(texture, mip, 0, std::span<const u8>(bytes.data() + from, count))) return false;
+            from += count;
+        }
+        return true;
+    };
+    if (!m_foam_pattern_in) m_foam_pattern_in = written(m_foam_pattern, 0, k_water_chop_size, "water: foam pattern");
+    if (!m_foam_pictures_in && !m_foam_pictures_none) {
+        m_foam_pictures_in = written(m_foam_pictures, 1, k_foam_pictures_size, "water: foam pictures");
+        // (No pictures in this build: not asked for again.)
+        m_foam_pictures_none = !m_foam_pictures_in && m_foam_pictures.valid() && foam_levels_made(1).get().empty();
+    }
+    const bool pictures = frame.settings.water_foam_pictures && m_foam_pictures_in;
+    if (!pictures && !m_foam_pattern_in) return;
+    out.foam = m_device.read_descriptor(pictures ? m_foam_pictures : m_foam_pattern);
     out.foam_tile = k_foam_pattern_tile;
-    out.on |= 4u;
+    out.on |= pictures ? 4u | 16u : 4u;
 }
 
 namespace {

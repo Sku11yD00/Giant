@@ -307,6 +307,7 @@ void lay_graphics_quality(RenderSettings& s, GraphicsQuality quality) {
         at_least_unless_off(s.wind_distance, 200.0f);
         return;
     case GraphicsQuality::medium:
+        s.glass_reflections = false; // (a window's mirrored view is a second drawing of the street: High and up)
         at_most(s.cloud_steps, 32u);
         at_most(s.planar_reflection_scale, 0.75f);
         limit(s.planar_reflection_far, 200.0f);
@@ -347,6 +348,8 @@ void lay_graphics_quality(RenderSettings& s, GraphicsQuality quality) {
         s.smooth_reflections = false;
         if (s.gi && s.voxel_world) s.screen_space_reflections = false; // (else water and wet ground would mirror nothing)
         s.glossy_reflections = false;
+        s.glass_reflections = false;
+        s.glass_back_walls = false;
         s.contact_shadows = false;
         s.shadow_softness = 0.0f;
         limit(s.gi_ms_per_frame, 0.75f);

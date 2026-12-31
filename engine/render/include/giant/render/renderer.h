@@ -234,6 +234,8 @@ struct HairCardLook {
     TextureId flow_map = k_no_texture;
     TextureId root_map = k_no_texture;
     TextureId id_map = k_no_texture;
+    // Where it shines (R; k_no_texture: everywhere): both highlights times it.
+    TextureId shine_mask = k_no_texture;
     float id_shift_dark = 0.0f;
     float id_shift_light = 0.0f;
     // `recolor` (0 to 1; 0: the colour map as it is, and no cost) of the colour gives way to one
@@ -294,6 +296,9 @@ struct SkinLook {
     float lobe_mix = 0.15f;   // 0 to 1
     float transmission = 1.0f; // 0 to 1
     TextureId transmission_map = k_no_texture;
+    // Two masks in one linear texture (k_no_texture: none): red, how much of its detail normals
+    // show there (1: all); green, its `strength` there (0.5: as it is, 1: twice it, kept to 1).
+    TextureId masks = k_no_texture;
     TextureId detail_normal = k_no_texture;
     float detail_tiling = 16.0f; // 1 to 256
     float detail_strength = 1.0f; // 0 to 1: how deep its bumps are, of the map's
@@ -991,6 +996,12 @@ struct Reflector {
     // view while none shows. Its own settings:
     // RenderSettings::planar_water, _scale, _distance.
     bool water = false;
+    // A glass pane's own face (a window: the editor gives every large flat
+    // pane of glass one a side, world::Mirror::glass): it gets a view only
+    // with RenderSettings::glass_reflections, and the panes that lie in one
+    // plane count as one reflector (join_glass, mirror.h), so a shop front's
+    // or a tower face's windows all show the image.
+    bool glass = false;
 };
 
 // A part of a character's body for the light round it (characters plan C2):
@@ -1429,6 +1440,16 @@ struct RenderSettings {
     // reflections reach rougher surfaces (whole to roughness 0.3, none from 0.4).
     // Off: every screen reflection mirror sharp.
     bool glossy_reflections = true;
+    // Windows mirror the street (with planar_reflections): glass panes' own reflectors
+    // (Reflector::glass) may take the frame's mirrored view, so a shop window shows a true, sharp
+    // image by glass's own weight. Off (Medium and Low graphics): the voxel cone's soft copy.
+    bool glass_reflections = true;
+    // A small glass thing's far wall shows through its near one (a cup, a bottle, a vase: under 0.6 m
+    // in radius): glass is drawn a second time, the farthest surface in each pixel kept, and where
+    // that is another face of the same thing its tint and its mirror's share dim what shows through,
+    // bent once more. Off (the default until the outline it leaves in a glass is gone): the nearest
+    // glass alone, a cup a single film.
+    bool glass_back_walls = false;
     // Ambient occlusion (lit views): creases, corners and contact darken
     // the ambient light and reflections, from this frame's depth (GTAO at
     // half resolution, a spatial denoise, no history), out to
@@ -1720,6 +1741,11 @@ struct RenderSettings {
     // fine waves from a real sea's slopes, sliding over still water and carried down running water, in place
     // of most of the few made-up waves. Off: those alone.
     bool water_ripples = true;
+    // The foam drawn through pictures of real foam (a sea's lace, a river's white water: built in,
+    // engine/render/data) instead of the pattern worked out from scattered points, whose lace of cells read
+    // as a honeycomb where foam lay thin and wide. Off: that pattern. (Both are made at start-up and written
+    // the first frame water is drawn: changing this makes and writes nothing.)
+    bool water_foam_pictures = true;
     // For measuring what the water's shading costs: the parts of it left out, a bit each (k_water_part_*;
     // 0: all drawn). The picture is wrong with any set: a profiling tool's, never a game's.
     u32 water_parts_off = 0;
@@ -2350,8 +2376,9 @@ struct RenderStats {
     bool reflections = false;        // voxel cones on
     bool screen_reflections = false; // screen-space rays on
     bool glossy_reflections = false; // ...blurred by roughness (glossy_reflections)
+    bool glass_back_walls = false;   // glass's last surfaces drawn as well (glass_back_walls, with glass in view)
     bool planar_reflection = false;  // a reflector's mirrored view drawn
-    u32 planar_reflector = 0;        // which of FrameInput::reflectors (when drawn; past them: a sea, of those the camera is over, in FrameInput::seas' order)
+    u32 planar_reflector = 0;        // which of FrameInput::reflectors, its glass panes' joined by plane first (when drawn; past them: a sea, of those the camera is over, in FrameInput::seas' order)
     bool planar_water = false;       // the view drawn is water's surface's
     bool air_light = false;          // the light in the air (light shafts, lamps in fog) worked out
     bool ambient_occlusion = false;  // GTAO on
@@ -3125,6 +3152,7 @@ private:
     void drop_mirror_targets() {
         drop_mirror_targets(0);
         drop_mirror_targets(1);
+        drop_mirror_targets(2);
     }
     bool raster_mirror(rhi::CommandList& cmd, const FrameData& data, const FrameInput& frame,
                        const gpu::FrameConstants& base);
@@ -3489,6 +3517,13 @@ private:
     rhi::TextureHandle m_glass_vis;
     rhi::TextureHandle m_glass_depth;
     rhi::TextureHandle m_glass_light;
+    // Its last surface in each pixel (RenderSettings::glass_back_walls): the same glass drawn again, the
+    // farthest winning, so a cup's far wall shows through its near one.
+    rhi::TextureHandle m_glass_far_vis;
+    rhi::TextureHandle m_glass_far_depth;
+    rhi::PipelineHandle m_glass_far_vertex;
+    rhi::PipelineHandle m_glass_far_mesh;
+    bool m_glass_far_drawn = false; // this frame's is in m_glass_far_vis
     rhi::PipelineHandle m_glass;
     std::unique_ptr<gpu::ResolvePush> m_glass_push; // shading's, this frame's
     bool m_glass_drawn = false;                     // this frame's glass is in m_glass_vis
@@ -3615,6 +3650,9 @@ private:
     bool m_ripples_in = false;
     rhi::TextureHandle m_foam_pattern; // the foam's lace and bubbles (made and written the first frame water is drawn)
     bool m_foam_pattern_in = false;
+    rhi::TextureHandle m_foam_pictures; // the same from pictures of foam (RenderSettings::water_foam_pictures), written with it
+    bool m_foam_pictures_in = false;
+    bool m_foam_pictures_none = false; // this build has none (never so as built: the pattern is drawn)
     rhi::TextureHandle m_sea_ice[2]; // the sea ice's floes, and its pancakes and drifts (src/sea_ice.h; made with the foam's)
     u32 m_sea_ice_in = 0;            // how many of them are written
     std::array<float, k_water_ripple_fields> m_ripple_tiles{};
@@ -3626,7 +3664,7 @@ private:
     rhi::BufferHandle m_water_seen;       // two u32: water pixels the water pass drew (one in 64), seas' and the rest's
     rhi::BufferHandle m_water_seen_readback[3];
     u64 m_water_seen_frame[3] = {~u64{0}, ~u64{0}, ~u64{0}};
-    MirrorTargets m_mirror_targets[2]; // a mirror's, and water's (smaller: planar_water_scale)
+    MirrorTargets m_mirror_targets[3]; // a mirror's, water's (smaller: planar_water_scale), and glass panes' (half a mirror's)
     u32 m_mirror_set = 0;              // which of them this frame's view draws into
     std::unique_ptr<gpu::SkyParams> m_sky_params; // this frame's (the mirror's view takes a copy)
     rhi::TransientMemory m_mirror_frame;      // its frame constants, this frame's
@@ -3830,7 +3868,7 @@ private:
         TextureId detail = k_no_texture; // skin's detail normals
         u32 detail_levels = 0;           // finer than the uvs' by its tiling
         TextureId displacement = k_no_texture; // skin relief's, over the uvs
-        std::array<TextureId, 3> hair{k_no_texture, k_no_texture, k_no_texture}; // hair cards' flow, root, ID maps
+        std::array<TextureId, 4> hair{k_no_texture, k_no_texture, k_no_texture, k_no_texture}; // hair cards' flow, root, ID maps, shine mask
     };
     std::vector<FeedbackMaterial> m_feedback_materials[3];
     std::vector<FeedbackMaterial> m_feedback_now; // this frame's (moved into its slot)
