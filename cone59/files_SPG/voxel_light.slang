@@ -194,7 +194,8 @@ uint cone_set(int along_u, int along_v) { return uint(((along_u % 3) + 3) % 3 + 
 // round to round (the light would shimmer): one of nine sets that share out a spiral of 45 turns about the
 // normal (its cones are the spiral's m-th, m + 9th, ...; m by fours through the nine, so that neighbours' sets
 // are not drawn in or out in step with where they lie). surface_average weighs the nine alike, so a face's
-// light is the mean of the same 45 cones wherever its neighbours are whole, and nothing of the pattern is left.
+// light is the mean of the same 45 cones wherever its neighbours are whole, and nothing of the pattern is left
+// (but on bent ground near 45 degrees, where neighbours differ in the axis they look along most).
 // (Turned by chance, as they were, each face's 25 neighbours held a different lot: a room lit through small
 // windows had its plain walls and ceilings blotched a metre across for good, the owner's machine, a house of
 // 0.2 m kit walls, 2026-12-29.)
@@ -255,10 +256,12 @@ bool surface_covered(ByteAddressBuffer pool, ByteAddressBuffer table, SurfaceBri
 
 // The light word of the voxel at `v`, its face looking the way of `n`, and how much it is of the same
 // surface (0: empty, not lit yet, covered or facing elsewhere). In the brick this round's gather; next
-// door what the last round left.
+// door what the last round left. `gone`: the surface is not in this voxel (not so where it is but covered or
+// not lit yet: what lies under a covered face must not stand in for it).
 float surface_mate(RWByteAddressBuffer light, ByteAddressBuffer pool, ByteAddressBuffer table, SurfaceBrick from, int3 v,
-                   int3 out_step, float3 n, out uint word) {
+                   int3 out_step, float3 n, out uint word, out bool gone) {
     word = 0u;
+    gone = true;
     uint held;
     uint at;
     uint packed;
@@ -266,7 +269,8 @@ float surface_mate(RWByteAddressBuffer light, ByteAddressBuffer pool, ByteAddres
         return 0.0;
     }
     const float same = same_surface(face_normal(packed, n), n);
-    if (same <= 0.0 || surface_covered(pool, table, from, v, out_step, n)) {
+    gone = same <= 0.0;
+    if (gone || surface_covered(pool, table, from, v, out_step, n)) {
         return 0.0;
     }
     const uint slot = face_slot(held, at, packed, n);
@@ -338,13 +342,14 @@ float3 surface_average(RWByteAddressBuffer light, ByteAddressBuffer pool, ByteAd
                 const float whole = round(climb);
                 at[axis] += int(whole);
                 uint word;
-                float same = surface_mate(light, pool, table, from, at, out_step, n, word);
+                bool gone;
+                float same = surface_mate(light, pool, table, from, at, out_step, n, word, gone);
                 // On a slope the surface may lie in the voxel past it: how high in its own voxel it passes here
                 // is not known. (A quarter of a 35 degree roof's neighbours were missed, others at each face:
                 // streaks along its slope.)
-                if (same <= 0.0 && abs(climb - whole) > 0.01) {
+                if (gone && abs(climb - whole) > 0.02) { // (a flat face's packed normal leans by 0.004)
                     at[axis] += climb > whole ? 1 : -1;
-                    same = surface_mate(light, pool, table, from, at, out_step, n, word);
+                    same = surface_mate(light, pool, table, from, at, out_step, n, word, gone);
                 }
                 if (same > 0.0) {
                     near |= inner ? 1u << bit : 0u;
