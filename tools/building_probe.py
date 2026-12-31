@@ -371,6 +371,13 @@ def main() -> int:
             run("build_building", {"set": "pictured kit", "points": [[-30, 0, 60], [-18, 0, 60], [-18, 0, 66], [-30, 0, 66]], "roof": "hip"})
             probe.look("pictured_hip", [-39.0, 8.0, 54.0], [-27.0, 4.0, 62.0])
             probe.look("pictured_hip_above", [-28.0, 16.0, 62.9], [-28.0, 3.0, 63.0])
+            # A side a module does not fill: its last wall is cut to 1.2 m, its bricks as large as the others'
+            # and in line with them; and the roof's eaves and gable end past the walls, from under them.
+            cut = run("build_building", {"set": "pictured kit", "points": [[-90, 0, 60], [-79.8, 0, 60], [-79.8, 0, 66], [-90, 0, 66]], "roof": "gable"})
+            if cut and not cut.get("walls_cut"):
+                probe.bad("the pictured house of 10.2 m has no wall cut to fit")
+            probe.look("pictured_cut_wall", [-81.5, 1.8, 54.5], [-81.5, 1.6, 60.0])
+            probe.look("pictured_eaves", [-76.0, 1.7, 56.0], [-81.0, 3.4, 61.0])
 
         # 5. A blast in the block's ground storey.
         if block:

@@ -37,14 +37,21 @@ struct KickBuild {
     float ankle = 0.0f; // the ankle over the ground
     float foot = 0.0f;  // the ankle to the tip of its toes, over the ground
     Vec3 hip_at[2]{};   // each hip joint
+    Vec3 hips_at{};     // the hips' own joint, about which the trunk leans
+    Vec3 ankle_at[2]{}; // each ankle, standing
+    float shin = 0.0f;  // radians its shins lean forward of straight down
     bool valid() const { return leg > 0.0f && hip > 0.0f; }
 };
 // Not valid(): no legs to kick with (`joints.legs()`), or legs of no length.
 KickBuild kick_build(const Skeleton& skeleton, const ReachJoints& joints, std::span<const Mat4> rest);
 
-// Where the ankle goes with that goal, wholly in (model space): on an arc about its hip, never
-// lower than it stands. And the swing that brings the ankle to `height` over the ground.
+// Where the ankle goes with that goal, wholly in (model space): on an arc about its hip, where that
+// is once the hips are over the other foot and the trunk leans (from a stand as at rest), never
+// lower than it stands. The tip of its toes then. And the swing that brings the ankle to `height`
+// over the ground.
+Vec3 kick_hip(const KickBuild& build, const KickGoal& goal); // (that hip)
 Vec3 kick_ankle(const KickBuild& build, const KickGoal& goal);
+Vec3 kick_toe(const KickBuild& build, const KickGoal& goal);
 float kick_swing_to(const KickBuild& build, float height);
 
 // Bends `local` (a whole pose, `model` its matrices already) by the goal and brings `model` up to

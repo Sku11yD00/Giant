@@ -3318,7 +3318,12 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
     Filmic, Lottes and both Reinhards; 0.5 to 64, default 6), `tone_contrast` (stops
     from middle grey scaled before the curve, 0.5 to 2) and
     `tone_saturation` (after it, 0 to 2); contrast is per channel, so
-    it moves saturation a little too, as a film's does. Light is held
+    it moves saturation a little too, as a film's does. `tone_toe` (0 to
+    1, default 1; PBR Neutral only) is how much of that curve's
+    subtraction is kept: it takes up to 0.04 off every channel, in dim
+    light nearly all of the weakest, so brown hair in shade came out with
+    two to three times its red over blue and half its light; at 0 dim
+    colours keep their hue and their light. Light is held
     under 65504 before any curve, so a blazing highlight never makes
     inf / inf. Bad values (NaN, out of range)
     are clamped or fall back on the CPU. The picture's look
@@ -4262,9 +4267,31 @@ at what changed, not the scene's size; a moved entity is teleported, a
 resized one remade, and a body that goes or moves wakes what slept on it.
 `Entity::body` says how an entity collides (`fixed`, `dynamic`, `none`)
 and `Entity::mass` its weight (0: from its size, water's density); both
-are saved only when not the default. Meshes and decals do not collide
-yet, and kits stay fixed whatever their body (they break rather than
-fall, N4 part 4).
+are saved only when not the default. Decals do not collide, and kits stay
+fixed whatever their body (they break rather than fall, N4 part 4).
+
+Imported meshes collide by what is made of them once, on a worker
+(`editor/src/mesh_collision.h`, handed to `ScenePhysics` as `MeshShapes`), and
+shared by all that stand there at whatever size. What stands still collides by
+its triangles (`TriangleShape`): all of them up to 262,144, of a finer mesh
+its level of detail just coarse enough. What falls, swings or is driven
+collides by up to eight hulls that follow it, and as many for its sheets (a
+table's top of one side), since triangles do not move. Leaves, grass and hair
+do not collide, told by the material (hair cards, canopy, light through it) or
+by whole words of the part's name; nor does a skinned mesh by itself (ragdolls
+and limbs are its shapes). `Entity::collision` says otherwise for one entity:
+`exact`, `hulls`, `hull`, `box`.
+
+Nothing falls through what is on its way: `ground_waiting` holds walkers and
+new falling bodies off a mesh whose shape is being made (its reach), or whose
+file is being read (12 m for walkers, 150 m for what falls: nobody knows its
+size). An entity that is to have another shape (driven now, its file read
+again, another mesh) keeps the body it has until the new one is there, so what
+stands on it stands. What rolls (balls, capsules) uses Jolt's enhanced internal
+edge removal: without it a ball hopped half its height on level ground at the
+seams between triangles. Rubble and ragdolls do not: with it they kept
+rocking. A falling shape of sheets with no thickness weighs 1 kg a square
+metre.
 
 Simulated motion never goes into the scene. The dynamic bodies' places
 are poses beside it (`ScenePhysics::poses`), and the editor draws those
@@ -4896,7 +4923,11 @@ the other on an arc about its hip. Its stages last by the root of the height,
 so the foot goes faster by that root. While it strikes, `PhysicsState::kick`
 looks along each stretch of the foot's way (0.07 rad at most, whatever the
 frame rate): each thing in its way takes the leg's mass times the foot's
-speed once a kick (`Kicked`), a forest's tree too; what gives is gone through, what holds ends the swing there. From 3 m
+speed once a kick (`Kicked`), a forest's tree too; what gives is gone through, what holds ends the swing there. It looks
+from the ankle to as far as the toes come too (they point on ahead as the leg
+rises), so they stop on a wall and not in it. The ankle is where it is drawn:
+hips over the other foot, trunk leaning, and as far off as its clips stand
+from its rest (`Kick::beside`). From 3 m
 tall it looks from five places over the foot, side to side and down to the
 sole, so a giant's goes through no window and over no roof untouched. Where it
 lands `PhysicsState::stir` tells what has no body to be met (people fall,
@@ -8125,8 +8156,7 @@ movers, below), so a rope strung over a house comes down with its
 roof. A solid put somewhere at once (a kit
 given a taller roof, a hut put back whole when the play stops) does
 not sweep a rope along: one it came to stand over is left under it.
-Imported meshes keep no rope out: they have no collision of any kind
-yet. Solids that move keep it out as well (`RopeMover`,
+Imported meshes keep no rope out yet. Solids that move keep it out as well (`RopeMover`,
 `Ropes::set_movers`, at most 1,024, a line minding the nearest 32 of
 those near it; `movers` in `get_ropes`): the editor gives, each frame
 (`RopeState::set_movers`), the cubes and evenly scaled spheres whose
@@ -10801,6 +10831,26 @@ plane, a deck, not a footing under the floor). `build_tile` is pure (any
 thread): about 1.6 ms a tile, sampling the terrain once on a grid a sample
 wider than the tile for the slopes at its edges.
 
+An obstacle may be solid by its triangles (`Obstacle::solid`, a `nav::Solid`;
+the editor gives the imported meshes, `MeshSolids`): houses are walked into by
+their doorways, stairs, ramps and caves walked, on top of what is built on the
+ground or on its footing. `src/solids.h` holds a tile's triangles: the ground
+under each sample from the faces that look up, what stands within the agent's
+radius between a step and head room, and whether a place is within something
+closed (faces up less faces down over it and beneath it, by their winding). A
+doorway the samples' middles all miss is gone through beside them: such a
+sample is an "aside" (`NavTile::asides`), with bits for the sides a thin wall
+shuts. Ground that only the next tile could tell apart from a rock's inside is
+marked unsure; a search that ends there and finds no way is made once more
+with the ends beside it. 573,440 triangles in one tile take about 0.3 s of a
+worker.
+
+Known limits: a sample has one height, so there is no second storey over
+ground one can walk, and no cave under terrain without a hole in it (the way
+in is where the hole is); stairs with risers over 0.2 m may be lost at some
+angles (two treads between samples are over a step); doorways under 0.85 m may
+be too.
+
 `PathSearch` is A* over the samples of the tiles there are (8 ways, no
 step higher than `step_height`, no corner cut past a blocked sample), in
 slices of `advance(nodes)` (rule 9: about 0.45 us a sample, so a frame's
@@ -11065,7 +11115,10 @@ walks on (`nav::Ground`) it is not pushed off a ledge or a bank: it keeps its
 own width from a drop to one side, steps in from one nearer, and stops on
 none's lip. Its way cutting a corner over a drop (the map's ground reaches a
 little past a real edge), it goes along the edge until past it, and a corner
-is not left behind while the way on from it leads over one. Pure: the caller
+is not left behind while the way on from it leads over one. A drop the map
+claims is looked at with rays before anyone minds it (`Underfoot::ledge`): the
+map's half-metre samples take the yard behind a door post for one. Banks
+steeper than about 46 degrees count as drops. Pure: the caller
 moves it.
 
 The editor's `WalkerState` (editor/src/walker_state.h) makes an entity
@@ -14612,7 +14665,7 @@ unless playing or simulating, forgotten once both stop): while paused the
 game's seconds are 0 (scripts too, and in play the mouse is the
 editor's, so settings can be changed), and each step lets one frame of
 1/60 s through (`GamePause::take`, steps capped at 600); paused in play,
-the player takes no keys or mouse. F7 and F8 are read from the window's
+the player takes no keys or mouse. F7, F8 (and F9, photo mode) are read from the window's
 keys in main, as in play the panels get none; a world that binds either
 in play (`bind_key`) keeps it, and a cutscene export's frames drop the
 pause.
@@ -14728,8 +14781,7 @@ gives a gable roof on a four-sided outline with right angles, else a flat
 one (the set's roof pieces, else its floors). A gable rises from the long
 sides at `pitch` to a ridge along the middle: slope pieces are placed
 turned (yaw) and tilted (pitch) row by row from the ridge, the last column
-and row cut up to whole sixteenths of the module (a little eave and gable
-overhang); a ridge piece runs along it if the set has one; the short ends
+and row cut up to whole sixteenths of the module; a ridge piece runs along it if the set has one; the short ends
 take the set's gable pieces (stretched across the span and up to the rise),
 or, in a set with none, rows of wall an eighth of a storey high cut down
 to sixteenths in a stepped triangle. The grey-box set has a gable piece:
@@ -14819,6 +14871,19 @@ those stairs it keeps them straight (make_grey_box_set says which in
 beside its well, gets no stairs (`no_stairs`), as does a set with the
 landing stairs and another flight beside them.
 
+*Roofs reach past the walls.* A gable or hip roof of build_building goes
+`overhang` metres (default 0.4) past the walls' outer faces: down past them
+at the eaves, and along past a gable's ends, where the gable stays in the
+wall's line. It is the same rows of slabs, only longer, still cut to whole
+sixteenths of the module; what a gable's length gains by that is shared by
+both ends, so they reach equally far. At most half a module, and at the
+eaves no more than hangs a fifth of a storey under the walls' top (a 75
+degree roof would else hang over the windows). Such a roof lies half a
+wall's thickness up its slope higher, so the walls' outer top edges stay in
+its slabs; one with no overhang ends over them. 0 for houses built wall to
+wall, on sides in whole sixteenths of the module: two roofs in one plane
+would show through each other. A flat roof ends at its walls.
+
 *In the editor.* As the editor map places them: the toolbar's Snap and
 Build each have an arrow beside them opening their options (a right-click
 does too), Snap's with "Snap the picked things to the grid" (snap_to_grid);
@@ -14826,7 +14891,7 @@ Build's short list ends in "More...", the Building panel (Scene group,
 ui/building_panel.cpp): the building sets (pick, grey box, from a folder,
 module, each piece's role and weight) and every option for new buildings,
 kept on the viewport tool (build_roof_shape, build_windows, build_door,
-build_stairs). The Details card "Building piece" (order 400) shows a picked
+build_stairs, build_overhang). The Details card "Building piece" (order 400) shows a picked
 piece's set, role and variant (building_piece_of) and swaps them; the Add
 menu's Buildings > Grey-box building runs add_grey_box_building (the
 grey-box set made first if there is none, one undo step; Placeable's
@@ -14972,6 +15037,35 @@ its panel and label without the panel's code asking (a panel's file includes
 `ui/setting_tips.h`), or its own `item_help`, which wins. The File menu
 (`ui/file_menu.h`) opens worlds and brings files in; closing the editor with
 work not saved asks first.
+
+## A character's cards, photo mode and the Leak finder
+
+`ui/animation_cards.cpp` adds two cards for skinned characters (the skin,
+eyes, hair and shape cards are `ui/character_cards.cpp`). Animation:
+the clip played, speed, repeats, matching its movement and the clips picked
+among, the model's animation files, trying clips, mixes and any moment of a
+clip in the view, and saying a recorded line. Body: going limp, getting up,
+a giant's solid limbs and the model's hit zones, each with the bones it
+takes. Its last line says how many foot soles the model was found to have
+(`soles_line`, from `get_animation`): prints take a shoe's shape from them. A number dragged is set once, when it is let go (`HeldNumber`): a
+clip started over or bodies made again on every frame of a drag would show
+nothing. The panel puts the entity's id round each card's controls, so what
+is typed or dragged as another thing is picked is let go, never carried
+over to it. A refused file says why under its box and keeps the path
+(`FileBox`), as `DetailsEdit::run` only logs. A recording's words are read
+again whenever its lip sync is another one, unless new ones are being
+typed, so the button never puts old words over newer ones.
+
+Photo mode is the toolbar's camera, or F9 in play, where the mouse is the
+player's (F7 to F9 leave a key alone that the world binds or one of the
+player's moves uses). Play and Simulate say so beside their icons while the
+toolbar has the room. View > Walking links is `set_nav_view`. File >
+Snapshots and the Leak finder panel (`ui/leak_panel.cpp`) take and compare
+the snapshots of "Finding leaks": they keep what the commands answered, so
+drawing the panel costs its visible rows. The Engine panel's Solid models
+lines are `MeshCollision::stats`. tests/test_animation_cards.cpp draws the
+cards without a window over the real commands and clicks, drags and types
+all over them while the character is hidden, changed, limp or gone.
 
 ## The Outliner's kinds (editor redesign, piece 4)
 
@@ -16006,10 +16100,21 @@ voxels, in the world), so the image is as sharp moving as standing still.
   range over there: else old light lingered along the bricks' edges round
   after round, a grid of lines on a wood's dark ground; one with something standing on it,
   the floor under a wall, is left out and takes its neighbours' instead,
-  the darker more): together they see as with many
+  the darker more). The brick averages three times over (`k_average_times`,
+  in group memory), the next bricks' light coming in the last time alone: together they see as with many
   more cones, for the price of five and a few loads. (With one set for
   all, a room's window was hit by a cone from here and missed from there,
-  and its walls were lit in blocks.) A cone steps
+  and its walls were lit in blocks. Averaged once, a room lit through small
+  windows had plain walls and ceilings blotched a metre across for good. In
+  a house of 0.2 m kit walls at 4K on an RTX 5090, 2026-12-30, the picture's
+  spread against one with 45 cones a voxel averaged once, in stops, over six surfaces:
+  0.56 averaged once, 0.43 so; the light's pass in a wood of maples 1.9 ms
+  both ways. With the next bricks' light in all three times about 0.36, but noon
+  turned to midnight left a bright grid over walls and ground for over a second, and
+  a tighter hold on it left spots of old light round the windows. Sharing
+  one spiral of 45 cones out over each three by three voxels lit some walls twice
+  as bright as they are. `tools/bounce_even_probe.py`
+  measures it.) A cone steps
   out through the clipmap, sampling the level whose voxels are about half
   its width, or up to 2 m finer (never under a quarter: at the 2 m level a
   whole room is solid, and light from its window or a hole in its wall did
@@ -16819,3 +16924,30 @@ window is such a one, as Windows may give it less time than one in front). Where
 | Hair | 1.0 ms |
 | Post and UI | 1.0 ms |
 | Headroom for destruction spikes | 0.1 ms (1.6 ms where no water is seen) |
+
+## The Game panel's sections, and the lip of a bank
+
+`ui/game_sections.cpp` adds three sections to the Game panel. Player start
+sets where a new game begins from the view, looks from it, or takes it
+away. Controls is the player's keys: a cell clicked listens for the next
+key (`KeyList`; Esc, a click elsewhere or the panel hidden stops it), a
+gamepad button is picked from a list, and a key the game already uses is
+refused with the reason shown beside it (asked of a copy first, so nothing
+is half set). Languages lists the game's languages and the picked one's
+strings in a clipped table (`language_rows`, kept until the languages, the
+scene, the pick or the filter change): 32 languages of 16,384 strings cost
+about 0.04 ms a frame. What is changed in a frame is collected and run
+after the table is drawn, so many changes in one frame all take.
+
+A walker wedged among people standing slips through them only past one who
+has arrived and stands in its way, with a free spot beyond and the way
+going on behind it (`room_beyond`, `stood_on`): crowds in a corridor walk
+as they did before, and a crowd at a shut door does not end up inside each
+other. One returning to a place someone else now stands on gives up after
+five tries. Near a bank's lip the walking map shows a drop a sample late,
+and from the last of a sheer lip (its middle over the sample of the ground
+below) not at all: `Underfoot::falls_away` looks a sample farther on the
+map, with the rays of `ledge()` to confirm it, and where the walker's own
+floor is only a neighbouring sample (`over_lip`, all eight) the rays alone
+decide. 120 crowds of 14 shoved to a steep bank, begun a centimetre apart,
+lose nobody; before, one fell in every fifth.

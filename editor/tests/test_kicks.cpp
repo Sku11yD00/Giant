@@ -218,9 +218,9 @@ GIANT_TEST("kicks: a person's kick breaks a pane; brick and concrete hold howeve
     std::printf("    through a pane: ankle came to %.3f m of the wall behind it (held %d, loosened %zu)\n", to_wall, stopped.held ? 1 : 0, stopped.loosened);
     (void)back;
     GIANT_CHECK(stopped.hit && stopped.held && stopped.loosened >= 1);
-    // (At the far end of its reach the foot rises more than it goes on, and its toe may dip a little in: the ankle
-    // stays before the wall, and far nearer it than the pane was.)
-    GIANT_CHECK(to_wall > 0.02 && to_wall < 0.1);
+    // (Its toes on the wall at the far end of its reach, where the foot rises more than it goes on: 0.042 when only
+    // what lay on the foot's way was looked for.)
+    GIANT_CHECK(to_wall > 0.11 && to_wall < 0.16);
     f.kicks.clear_sounds();
     const KickState::Kick through = f.kick(glazier);
     GIANT_CHECK(f.kicks.sounds().size() == 1);
@@ -228,6 +228,159 @@ GIANT_TEST("kicks: a person's kick breaks a pane; brick and concrete hold howeve
     GIANT_CHECK(through.surface == world::Surface::glass);
     GIANT_CHECK(through.speed > 8.0f && through.speed < 25.0f && through.impulse > 60.0f && through.impulse < 300.0f);
     GIANT_CHECK(f.physics.bodies().stats().loose_pieces + f.physics.bodies().stats().rubble >= 1);
+}
+
+GIANT_TEST("kicks: a wall that holds, near or at the far end of a swing, low or high: the toes stop on it, not in it") {
+    Fixture f;
+    struct Case {
+        float size;
+        double wall; // its near side, of the figure's size before it
+        double high; // where it aims, of its size
+        double turn; // degrees the wall is turned
+        world::EntityId id = 0;
+    };
+    std::vector<Case> cases;
+    for (const float size : {0.5f, 1.0f, 3.0f, 10.0f}) {
+        for (const double wall : {0.45, 0.6, 0.75, 0.85, 0.95}) {
+            for (const double high : {0.3, 0.6, 0.9}) cases.push_back({size, wall, high, 0.0});
+        }
+        cases.push_back({size, 0.7, 0.6, 25.0});
+        cases.push_back({size, 0.7, 0.6, -25.0});
+    }
+    double x = 0.0;
+    for (usize i = 0; i < cases.size(); ++i) {
+        Case& c = cases[i];
+        const double s = static_cast<double>(c.size);
+        const DVec3 at{x, 0.0, -100.0};
+        x += 6.0 * s;
+        c.id = f.figure(at.x, at.z, c.size);
+        // (Fixed, and no kit: it holds whoever kicks it. Its near face goes through (0, wall) however it is turned.)
+        const double yaw = c.turn * 3.14159265358979 / 180.0;
+        const double half = 0.1 * s;
+        GIANT_CHECK(f.run("create_entity", {{"shape", "cube"}, {"position", {at.x + std::sin(yaw) * half, 1.5 * s, at.z + c.wall * s + std::cos(yaw) * half}},
+                                            {"scale", {4.0 * s, 3.0 * s, 2.0 * half}}, {"rotation", {{"yaw", c.turn}}}, {"body", "fixed"}}).ok);
+    }
+    f.simulate();
+    for (const double each : {1.0 / 60.0, 1.0 / 20.0}) {
+        double worst = 1e9, loosest = -1e9;
+        usize met = 0;
+        for (const Case& c : cases) {
+            const double s = static_cast<double>(c.size);
+            const DVec3 feet = f.state.scene.find(c.id)->transform.position;
+            // (Too far for so low a kick: refused, as it should be.)
+            const bool far = c.wall > 0.9 || (c.wall > 0.8 && c.high < 0.8) || (c.wall > 0.72 && c.high < 0.4);
+            const bool goes = f.run("kick", {{"id", c.id}, {"at", {feet.x, c.high * s, feet.z + c.wall * s}}, {"walk", false}}).ok;
+            GIANT_CHECK(goes != far);
+            if (!goes) continue;
+            const double yaw = c.turn * 3.14159265358979 / 180.0;
+            double nearest = 1e9;
+            for (int i = 0; i < 4000 && f.kicks.find(c.id) != nullptr; ++i) {
+                f.frame(each);
+                const KickState::Kick* k = f.kicks.find(c.id);
+                const AnimationState::Animated* a = f.animation.find(c.id);
+                if (k == nullptr || a == nullptr) break;
+                // The tip of its toes as it is drawn: as its foot is at rest, turned as that joint is.
+                const u32 joint = k->joints.foot[k->side];
+                // (This figure's joints have no turn of their own at rest.)
+                const Vec4 tip = a->model[joint] * Vec4{0.0f, -k->build.ankle, k->build.foot, 1.0f};
+                const double off = (c.wall - static_cast<double>(tip.z)) * std::cos(yaw) - static_cast<double>(tip.x) * std::sin(yaw);
+                nearest = std::min(nearest, off);
+            }
+            const KickState::Kick& k = f.kicks.done().back();
+            GIANT_CHECK(k.held);
+            if (!k.held) continue;
+            ++met;
+            worst = std::min(worst, nearest);
+            loosest = std::max(loosest, nearest);
+        }
+        std::printf("    at %.0f a second: %zu of %zu met their wall, toes %.3f to %.3f of a person's metre before it\n", 1.0 / each, met, cases.size(), worst, loosest);
+        GIANT_CHECK(met == 44);
+        GIANT_CHECK(worst > -0.005 && loosest < 0.04);
+    }
+}
+
+GIANT_TEST("kicks: a thin post is hit where it is aimed at; a wall behind is not kicked; a kerb before the wall is gone over") {
+    Fixture f;
+    const auto box = [&](double x, double y, double z, const Json& scale, const char* body) {
+        const ai::CommandResult r = f.run("create_entity", {{"shape", "cube"}, {"position", {x, y, z}}, {"scale", scale}, {"body", body}});
+        GIANT_CHECK(r.ok);
+        return r.ok ? r.value["id"].get<world::EntityId>() : 0;
+    };
+    struct Post {
+        world::EntityId id, post;
+        DVec3 at;
+    };
+    std::vector<Post> posts;
+    double x = 0.0;
+    for (const float size : {1.0f, 1.6f, 4.0f}) {
+        const double s = static_cast<double>(size);
+        for (const double beside : {-0.25, -0.1, 0.0, 0.2}) {
+            for (const double off : {0.5, 0.7}) {
+                x += 4.0 * s;
+                const world::EntityId id = f.figure(x, 0.0, size);
+                const world::EntityId post = box(x + beside * s, 1.0 * s, off * s, {0.06 * s, 2.0 * s, 0.06 * s}, "fixed");
+                posts.push_back({id, post, {x + beside * s, 0.5 * s, (off - 0.03) * s}});
+            }
+        }
+    }
+    // A wall close behind one, a pane behind another, and what each kicks before it.
+    const world::EntityId backed = f.figure(-10.0, 0.0);
+    const world::EntityId behind = box(-10.0, 1.5, -0.55, {3.0, 3.0, 0.2}, "fixed");
+    const world::EntityId front = box(-10.0, 1.5, 0.75, {3.0, 3.0, 0.2}, "fixed");
+    const world::EntityId glazed = f.figure(-20.0, 0.0);
+    const world::EntityId pane = f.kit("pane", -20.0, 0.0, -0.53); // (where her toes are drawn back to, not her ankle)
+    // A kerb no higher than its shin on the way to the wall.
+    const world::EntityId curbed = f.figure(-30.0, 0.0);
+    const world::EntityId kerb = box(-30.0, 0.09, 0.42, {3.0, 0.18, 0.1}, "fixed");
+    const world::EntityId wall = box(-30.0, 1.5, 0.8, {3.0, 3.0, 0.2}, "fixed");
+    f.simulate();
+    for (const Post& p : posts) {
+        const KickState::Kick k = f.kick(p.id, {{"at", {p.at.x, p.at.y, p.at.z}}, {"walk", false}});
+        GIANT_CHECK(k.hit && k.held && k.entity_hit == p.post);
+    }
+    const KickState::Kick b = f.kick(backed, {{"at", {-10.0, 0.5, 0.65}}, {"walk", false}});
+    GIANT_CHECK(b.held && b.entity_hit == front && b.entity_hit != behind && b.speed > 5.0f);
+    const KickState::Kick g = f.kick(glazed, {{"at", {-20.0, 0.5, 0.6}}, {"walk", false}});
+    GIANT_CHECK(!g.hit && g.loosened == 0 && f.physics.bodies().stats().loose_pieces == 0);
+    (void)pane;
+    const KickState::Kick c = f.kick(curbed, {{"at", {-30.0, 0.5, 0.7}}, {"walk", false}});
+    GIANT_CHECK(c.held && c.entity_hit == wall && c.entity_hit != kerb);
+}
+
+GIANT_TEST("kicks: one whose clip stands with a foot before the other stops with its toes on the wall as well") {
+    Fixture f;
+    const std::filesystem::path path = std::filesystem::temp_directory_path() / "giant_kick_tests" / "walk.glb";
+    const std::vector<u8> bytes = geometry::testing::creator_walk_in_place();
+    std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    const auto added = f.run("add_animations", {{"path", f.file}, {"files", {path.generic_string()}}});
+    GIANT_CHECK(added.ok);
+    if (!added.ok) std::fprintf(stderr, "%s\n", added.error.c_str());
+    const world::EntityId id = f.figure(0.0, 0.0);
+    GIANT_CHECK(f.run("create_entity", {{"shape", "cube"}, {"position", {0, 1.5, 0.8}}, {"scale", {3, 3, 0.2}}, {"body", "fixed"}}).ok);
+    f.simulate();
+    double worst = 1e9, loosest = -1e9;
+    for (const double at : {0.0, 0.12, 0.25, 0.5, 0.75, 0.9}) { // (of its round: either foot first, or lifted)
+        GIANT_CHECK(f.run("set_animation", {{"id", id}, {"clip", "walk"}, {"speed", 1.0}}).ok);
+        f.frames(1.0 + at);
+        GIANT_CHECK(f.run("set_animation", {{"id", id}, {"clip", "walk"}, {"speed", 0.0}}).ok);
+        f.frames(0.3);
+        GIANT_CHECK(f.run("kick", {{"id", id}, {"at", {0.0, 0.6, 0.7}}, {"walk", false}}).ok);
+        double nearest = 1e9;
+        for (int i = 0; i < 2000 && f.kicks.find(id) != nullptr; ++i) {
+            f.frame();
+            const KickState::Kick* k = f.kicks.find(id);
+            const AnimationState::Animated* a = f.animation.find(id);
+            if (k == nullptr || a == nullptr) break;
+            if (k->stage != KickState::Stage::striking && k->stage != KickState::Stage::recovering) continue;
+            const Vec4 tip = a->model[k->joints.foot[k->side]] * Vec4{0.0f, -k->build.ankle, k->build.foot, 1.0f};
+            nearest = std::min(nearest, 0.7 - static_cast<double>(tip.z));
+        }
+        GIANT_CHECK(f.kicks.done().back().held);
+        std::printf("    standing as %.2f s into a walk: toes %.3f from the wall\n", at, nearest);
+        worst = std::min(worst, nearest);
+        loosest = std::max(loosest, nearest);
+    }
+    GIANT_CHECK(worst > -0.02 && loosest < 0.08);
 }
 
 GIANT_TEST("kicks: glass an earlier blow left in a wall's window goes out before the foot, and does not stop it") {
