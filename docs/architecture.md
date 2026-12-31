@@ -790,6 +790,25 @@ an offline cooker can use it without a device.
   the twilight glow once the moon leads, the moon's own orbit tilt, the
   planets. (Each 0.25 degree step of the sun redraws its shadow pages,
   the old ones standing in meanwhile: "Sun shadows", part L1b.)
+- **Seasons.** The clock's date turns what is green: `world::season_of`
+  gives how far leaves have turned (day 255 to 300) and withered (300 to
+  340; green again by day 75), half a year on in the south, faded out
+  between 35 and 15 degrees of latitude; `Clock::seasons` scales it and
+  `Clock::season_day` holds it at a day. The default day (80) is all
+  green. The colour is one sum, in `season_color.h` for the CPU and
+  `season_color.slang` for shaders (keep them the same): only what is
+  green turns, so bark, flowers and blossom in the same texture stay.
+  Each copy has its own colour from its tone; far woods take it, and when
+  they start, from two smooth fields over the ground. What turns, and as
+  leaves or as grass, is one rule, `turns_as` (`Material::season`;
+  automatic: two-sided with a canopy are leaves, two-sided translucent
+  cut-outs grass, all else and what is named after an evergreen stays), in
+  `render` for materials drawn and in `world` for the scene's with names;
+  near pixels, voxels and far tiles all go by it, or a ring of another
+  colour would follow the camera. Voxels keep the answer in their colour,
+  its blue (a cut voxel's green) over threes (`voxel::mark_turn`), so the
+  year turns far trees without building them again; far grass is coloured
+  on the CPU. No leaves fall yet.
 - **Textures from files (photoreal part 3a-3c).** `world::Material::maps`
   names image files (base colour, normal, glTF metallic-roughness, glTF
   occlusion; `normal_green_down` for DirectX normal maps; and, as FBX

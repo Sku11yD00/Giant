@@ -202,6 +202,18 @@ u32 glow_slot(SceneFrame& out, world::EntityId entity) {
 // A look's scatter within what the renderer takes (so looks it would draw alike are one).
 float skin_scatter(const world::SkinLook& s) { return std::clamp(s.scatter, 0.0005f, 100.0f); }
 
+// While it lives, looks are of the file `mesh` (null: of none): named after an evergreen, its green stays.
+struct OfMesh {
+    OfMesh(SceneFrame& frame, const MeshLibrary::Mesh* mesh) : out(frame), was(frame.evergreen_mesh) {
+        out.evergreen_mesh = mesh != nullptr && world::looks_evergreen(mesh->path);
+    }
+    ~OfMesh() { out.evergreen_mesh = was; }
+    OfMesh(const OfMesh&) = delete;
+    OfMesh& operator=(const OfMesh&) = delete;
+    SceneFrame& out;
+    bool was;
+};
+
 // (`skin_sized`: its skin spreads light over the look's scatter times the size it is drawn at
 // (render::Material::skin_sized): a mesh's; shapes, and scattered things whatever their size,
 // keep the look's own.)
@@ -346,6 +358,14 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
     // (The glow of what carries a lamp lit only at night: a material of its own, lit_at_night's.)
     const bool night_glow = out.carries_night_lamp && !terrain && !(m.emissive == Vec3{});
     key.bits[14] |= night_glow ? 16u : 0u;
+    // How its green turns with the year: a part's own word, else the entity's (every part's, as its wind), else by
+    // name. (Only what is two-sided turns by itself: render::turns_as.)
+    world::SeasonTurn season = terrain ? world::SeasonTurn::automatic : m.season != world::SeasonTurn::automatic ? m.season : bends.season;
+    if (season == world::SeasonTurn::automatic && !terrain && w.two_sided &&
+        (out.evergreen_mesh || world::looks_evergreen(m.maps.base_color))) {
+        season = world::SeasonTurn::evergreen;
+    }
+    key.bits[14] |= static_cast<u32>(season) << 5;
     const auto [it, added] = out.lookup.try_emplace(key, static_cast<u32>(out.materials.size()));
     if (added) {
         render::Material r;
@@ -367,6 +387,9 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
         r.through_color = through_color;
         r.alpha_cutoff = w.alpha_cutoff;
         r.canopy = w.canopy;
+        static_assert(static_cast<int>(world::SeasonTurn::grass) == static_cast<int>(render::SeasonTurn::grass) &&
+                      static_cast<int>(world::SeasonTurn::evergreen) == static_cast<int>(render::SeasonTurn::evergreen));
+        r.season = static_cast<render::SeasonTurn>(season);
         r.copy_tone = grime.copy_tone;
         r.grime_noise = grime.noise;
         r.grime_noise_size = grime.noise_size;
@@ -907,6 +930,7 @@ void emit(world::Shape shape, const std::string& mesh_path, const world::Transfo
     // posed or not they never come and go.)
     const bool bends = world::hangs(shape) || (file != nullptr && file->skinned != nullptr);
     i.blotches = bends ? render::Blotches::none : blotches;
+    const OfMesh of_mesh(out, file);
     if (file != nullptr && !file->parts.empty()) {
         // In parts, each with its look: the first the entity's own, the rest the file's. Animated, each
         // part's posed copy (all of them there, or the file's rest pose).
@@ -1204,6 +1228,7 @@ void emit_scatter(const world::Scene& scene, const ScatterPlacer::Cell& placed, 
                             --out.users[lp.cut_material]; // counted per instance below
                             look.choppable = true;
                         }
+                        const OfMesh of_mesh(out, found);
                         if (lp.mesh != render::k_no_mesh) {
                             // A piece whose file has too many parts to scatter is drawn whole: its
                             // first part's maps (the look pieces take from the file) belong on the
@@ -1224,6 +1249,7 @@ void emit_scatter(const world::Scene& scene, const ScatterPlacer::Cell& placed, 
             }
             const MeshLibrary::Mesh* found = item.shape == world::Shape::mesh ? meshes.find_normalized(item.mesh) : nullptr;
             const bool in_parts = found != nullptr && found->scattered_parts <= room;
+            const OfMesh of_mesh(out, found);
             if (item.shape == world::Shape::mesh) {
                 if (found != nullptr) look.mesh = scattered_first(*found, in_parts);
             } else if (item.shape != world::Shape::decal && item.shape != world::Shape::kit) {
@@ -2451,6 +2477,7 @@ bool same_kit(const world::Kit& a, const world::Kit& b) {
             p.material.through_color != q.material.through_color ||
             p.material.glass != q.material.glass || p.material.refraction != q.material.refraction ||
             p.material.alpha_cutoff != q.material.alpha_cutoff || p.material.canopy != q.material.canopy ||
+            p.material.season != q.material.season ||
             !(p.material.maps == q.material.maps) || !(p.material.skin == q.material.skin) ||
             !(p.material.eye == q.material.eye) || p.material.casts_shadow != q.material.casts_shadow ||
             !(p.material.hair_cards == q.material.hair_cards) || p.material.surface != q.material.surface ||
@@ -2619,6 +2646,7 @@ bool dense_foliage(const world::Scene& scene, const render::Renderer& renderer, 
     for (Item& i : items) {
         const u32 parts = i.file != nullptr ? i.file->scattered_parts : 0;
         const bool in_parts = parts > 0 && parts - 1 <= room;
+        const OfMesh of_mesh(out, i.file);
         render::FoliageKind& f = i.kind;
         if (i.file != nullptr) f.mesh = scattered_first(*i.file, in_parts);
         f.material = material_index(i.item->material, out, has_uvs(i.item->shape, i.file) &&

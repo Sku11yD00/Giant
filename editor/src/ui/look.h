@@ -47,6 +47,11 @@ void room_for_numbers(const char* label);
 void item_help(std::string_view title, std::string_view about, std::string_view keys = {});
 // One text: a trailing "(Ctrl+Z)" or "(F)" becomes the key chip, the rest the card's body.
 void item_help(std::string_view text);
+// A plant's "In autumn" (world::SeasonTurn, in its order), on its card and in the scatter panel.
+inline constexpr const char* k_season_names[] = {"Automatic", "Evergreen", "Turns as leaves", "Turns as grass"};
+inline constexpr const char* k_season_help =
+    "Whether its green turns with the day of the year (Time of day, Seasons). Automatic: leaves go yellow to red and then "
+    "brown, grass to straw, but pines, firs, palms and the like stay green, told by their file's name.";
 // A text from data (a path, a name, what a kind of asset is): shown as it is, never parsed for a shortcut.
 void item_note(std::string_view text);
 // The card's contents alone, inside a tooltip begun some other way.
