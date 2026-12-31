@@ -645,6 +645,9 @@ struct Material {
     // tinted by the base colour) to the side away from it.
     bool two_sided = false;
     float translucency = 0.0f;
+    // Reflections a wide soft glow, never sharp (render::Material::soft_reflections). For what the engine
+    // draws in its thousands (icicles): not an entity's setting, and not saved.
+    bool soft_reflections = false;
     // The colour of that light through it (linear, 0 to 4; times maps.through), in the base
     // colour's place: a leaf's light through it is yellower than its face (a file's
     // KHR_materials_diffuse_transmission, Unreal's subsurface colour). None: its base colour.
