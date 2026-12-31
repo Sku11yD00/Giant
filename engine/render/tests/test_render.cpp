@@ -4396,7 +4396,8 @@ GIANT_TEST("render: d3d12 reflects a block in a mirror floor, from the voxels an
     frame.settings.screen_space_reflections = true;
     const auto both = draw();
     GIANT_CHECK(renderer->last_stats().reflections && renderer->last_stats().screen_reflections);
-    // The same floor with soft reflections: the block a wide faint glow, no picture of it.
+    // The same floor with soft reflections: no picture of the block, a wide glow at most (seen this low along a
+    // floor the cone's voxels are the floor's own by the time they reach it, and the sky's light is left).
     materials[0].soft_reflections = true;
     const auto soft = draw();
     materials[0].soft_reflections = false;
@@ -4440,8 +4441,8 @@ GIANT_TEST("render: d3d12 reflects a block in a mirror floor, from the voxels an
         GIANT_CHECK(px(screen, y, 1) > px(screen, y, 0) + 10);
         GIANT_CHECK(px(moved, y, 1) > px(moved, y, 0) + 10);
         std::printf("mirror floor, soft: %d %d %d\n", px(soft, y, 0), px(soft, y, 1), px(soft, y, 2));
-        GIANT_CHECK(soft.size() == size && px(soft, y, 1) > px(soft, y, 0) + 1);
-        GIANT_CHECK((px(soft, y, 1) - px(soft, y, 0)) * 4 < (px(both, y, 1) - px(both, y, 0)) * 3);
+        GIANT_CHECK(soft.size() == size && px(soft, y, 1) >= px(soft, y, 0) - 1 && px(soft, y, 0) > 20);
+        GIANT_CHECK((px(soft, y, 1) - px(soft, y, 0)) * 2 < px(both, y, 1) - px(both, y, 0));
         // Well to the side, the mirror direction misses the block: the sky
         // reflects (column 78: about 3 m to the side where it passes it).
         const auto side = [](const std::vector<u8>& p, u32 c) {
