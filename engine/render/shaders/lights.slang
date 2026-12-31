@@ -238,7 +238,7 @@ float light_shadow(LocalLights ls, ByteAddressBuffer b, LocalLight light, float3
     const float4 close = max(1.5 - abs(x), 0.0);
     float hard = 0.0;
     float seen = 0.0;
-    [loop] for (int j = -1; j <= 2; ++j) {
+    [unroll] for (int j = -1; j <= 2; ++j) {
         const float y = float(j) - w.y;
         const float4 stored = light_shadow_four(atlas, t, base + int2(-1, j));
         const float4 lit = select(stored <= (t.lifted + max(x * t.slope.x + y * t.slope.y, 0.0)) * 1.0005, ones, none);
