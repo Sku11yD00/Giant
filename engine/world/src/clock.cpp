@@ -148,7 +148,29 @@ std::optional<std::string> check_clock(const Clock& c) {
     if (!in(c.latitude, -90.0, 90.0)) return "latitude must be -90 to 90";
     if (!in(c.north_degrees, 0.0, 360.0)) return "north_degrees must be 0 to 360";
     if (!in(c.speed, 0.0, 86400.0)) return "speed must be 0 to 86400";
+    if (!in(c.seasons, 0.0, 1.0)) return "seasons must be 0 to 1";
+    if (c.season_day < 0 || c.season_day > 365) return "season_day must be 0 to 365";
     return std::nullopt;
+}
+
+Season season_of(const Clock& c) {
+    const bool held = c.season_day >= 1 && c.season_day <= 365;
+    if ((!c.on && !held) || !in(c.seasons, 0.0, 1.0) || !in(c.hours, 0.0, 24.0)) return {};
+    // (By the hour too: a fast clock's leaves turn evenly, not a step a day.)
+    double day = held ? c.season_day : c.day + c.hours / 24.0;
+    float amount = c.seasons;
+    if (!held) {
+        if (!in(c.latitude, -90.0, 90.0)) return {};
+        if (c.latitude < 0.0f) day += 182.5;
+        amount *= smooth(15.0f, 35.0f, std::fabs(c.latitude));
+    }
+    if (day > 366.0) day -= 365.0; // (day 365's last hour runs on into day 1)
+    const auto d = static_cast<float>(day);
+    const float greened = smooth(20.0f, 75.0f, d); // spring
+    Season out;
+    out.turned = amount * (d < 180.0f ? 1.0f - greened : smooth(255.0f, 300.0f, d));
+    out.withered = amount * (d < 180.0f ? 1.0f - greened : smooth(300.0f, 340.0f, d));
+    return out;
 }
 
 Lighting clock_lighting(const Lighting& lighting, const Clock& clock) {

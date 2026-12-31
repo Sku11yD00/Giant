@@ -107,6 +107,34 @@ GIANT_TEST("wind: swaying things bend from the base, harder in a storm, within t
     GIANT_CHECK(max_sway_offset(storm, 10.0f, 1.0f, 0.0f) <= 10.0f * k_max_sway_lean * 1.2f);
 }
 
+GIANT_TEST("wind: what hangs swings whole about where it hangs, rises as it goes out, within its bounds") {
+    const DVec3 base{12.0, 30.0, -7.0};
+    const Vec3 up{0.0f, 1.0f, 0.0f};
+    WindState w;
+    w.velocity = {18.0f, 0.0f, 4.0f};
+    w.gustiness = 0.5f;
+    GIANT_CHECK(hang_offset(w, base, up, 1.2f, base, 3.0f) == Vec3{});
+    GIANT_CHECK(hang_offset(w, base, up, 1.2f, base + DVec3{20.0, 0.0, 0.0}, 3.0f) == Vec3{}); // (an end)
+    GIANT_CHECK(hang_offset(WindState{}, base, up, 1.2f, base - DVec3{0.0, 1.2, 0.0}, 3.0f) == Vec3{});
+    GIANT_CHECK(hang_offset(w, base, up, 0.0f, base - DVec3{0.0, 1.2, 0.0}, 3.0f) == Vec3{});
+    float most = 0.0f, least = 1e9f;
+    for (int i = 0; i < 4096; ++i) {
+        w.sway_clock = static_cast<float>(i) / 16.0f + 0.01f;
+        const Vec3 low = hang_offset(w, base, up, 1.2f, base - DVec3{0.0, 1.2, 0.0}, 3.0f);
+        const Vec3 half = hang_offset(w, base, up, 1.2f, base - DVec3{0.0, 0.6, 0.0}, 3.0f);
+        GIANT_CHECK(length(low - half * 2.0f) < 1e-4f && low.y >= 0.0f);
+        GIANT_CHECK(length(low) <= max_sway_offset(w, 1.2f, 3.0f, 0.0f) + 1e-4f);
+        most = std::max(most, low.x);
+        least = std::min(least, low.x);
+    }
+    GIANT_CHECK(most > 0.15f && most - least > 0.05f);
+    // On as the clock wraps.
+    w.sway_clock = 255.9999f;
+    const Vec3 before = hang_offset(w, base, up, 1.2f, base - DVec3{0.0, 1.2, 0.0}, 3.0f);
+    w.sway_clock = 0.0f;
+    GIANT_CHECK(length(before - hang_offset(w, base, up, 1.2f, base - DVec3{0.0, 1.2, 0.0}, 3.0f)) < 1e-2f);
+}
+
 GIANT_TEST("wind: a place sways the same whatever the origin, and on as the clocks wrap") {
     const WindState w = blowing(12.0f, 0.7f);
     const DVec3 base{17.25, 3.0, -41.5};

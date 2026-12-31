@@ -47,6 +47,9 @@ float rock_rate(float height) {
     return std::clamp(m, 0.125f, 4.0f);
 }
 
+// How fast what hangs that deep swings, in turns of the sway clock (sixteenths, so the clock wraps whole).
+float hang_rate(float depth) { return std::clamp(std::round(16.0f * 0.7f / std::sqrt(std::max(depth, 0.25f))) / 16.0f, 0.125f, 2.0f); }
+
 } // namespace
 
 void WindClock::advance(const Wind& wind, double seconds) {
@@ -138,6 +141,35 @@ Vec3 sway_offset(const WindState& wind, const DVec3& base, float height, const D
                      std::sin(k_tau * 2.0f * f + k * (19.0f * px - 31.0f * py + 47.0f * pz))};
         offset = offset + n * (shake * weight);
     }
+    return offset;
+}
+
+Vec3 hang_offset(const WindState& wind, const DVec3& base, const Vec3& up, float depth, const DVec3& rest, float sway) {
+    const float speed0 = length(wind.velocity);
+    if (!(depth > 0.0f) || !std::isfinite(depth) || !(speed0 > 1e-4f) || !(sway > 0.0f)) return {};
+    sway = std::clamp(sway, 0.0f, 4.0f);
+    const Vec3 dir = wind.velocity * (1.0f / speed0);
+    const Vec3 side{-dir.z, 0.0f, dir.x};
+    const float speed = speed0 * gust_scale(gust_at(wind, base.x, base.z), wind.gustiness);
+    const Vec3 rel{static_cast<float>(rest.x - base.x), static_cast<float>(rest.y - base.y), static_cast<float>(rest.z - base.z)};
+    const float deep = std::clamp(-dot(rel, up), 0.0f, depth);
+    const float bx = static_cast<float>(wrap(base.x, k_gust_tile));
+    const float bz = static_cast<float>(wrap(base.z, k_gust_tile));
+    const float phase = k_tau * (7.0f * bx + 13.0f * bz) / static_cast<float>(k_gust_tile);
+    const float lean = lean_of(sway, speed);
+    const float rock = lean * (0.3f + 0.6f * wind.gustiness);
+    const float m = hang_rate(depth);
+    const float t = wind.sway_clock;
+    const float swing = std::sin(k_tau * m * t + phase) + 0.3f * std::sin(k_tau * 2.0f * m * t + 2.0f * phase);
+    float along = std::clamp(lean + rock * swing, -k_max_sway_lean, k_max_sway_lean);
+    float across = rock * 0.35f * std::sin(k_tau * 1.5f * m * t + 3.0f * phase);
+    const float bent = std::sqrt(along * along + across * across);
+    const float hold = bent > k_max_sway_lean ? k_max_sway_lean / bent : 1.0f;
+    along *= hold;
+    across *= hold;
+    // (Swinging, not stretching: what swings out rises a little.)
+    Vec3 offset = (dir * along + side * across) * deep;
+    offset.y = 0.5f * deep * (along * along + across * across);
     return offset;
 }
 

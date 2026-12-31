@@ -359,6 +359,16 @@ GIANT_TEST("weather: the wind near the ground follows it, gusting harder in a st
     GIANT_CHECK(f.run("get_entity", {{"id", id}}).value["canopy"].get<float>() == 0.7f);
     GIANT_CHECK(!f.run("set_entity", {{"id", id}, {"canopy", -0.1}}).ok);
     GIANT_CHECK(f.run("undo").ok && f.state.scene.find(id)->material.canopy == 0.0f);
+    // The year's turn: automatic, evergreen, leaves or grass; saved when said, undoable.
+    GIANT_CHECK(f.run("get_entity", {{"id", id}}).value["season"] == "automatic");
+    GIANT_CHECK(f.run("set_entity", {{"id", id}, {"season", "evergreen"}}).ok && f.state.scene.find(id)->material.season == world::SeasonTurn::evergreen);
+    {
+        world::Scene back;
+        GIANT_CHECK(!world::load_scene(world::save_scene(f.state.scene), back).has_value());
+        GIANT_CHECK(back.find(id) != nullptr && back.find(id)->material.season == world::SeasonTurn::evergreen);
+    }
+    GIANT_CHECK(!f.run("set_entity", {{"id", id}, {"season", "spring"}}).ok);
+    GIANT_CHECK(f.run("undo").ok && f.state.scene.find(id)->material.season == world::SeasonTurn::automatic);
     // Grime: automatic by surface, given by command (undoable), null automatic again; checked.
     auto read = f.run("get_entity", {{"id", id}}).value;
     GIANT_CHECK(read["grime_drawn"]["copy_tone"].get<float>() == 0.1f && read["grime"]["copy_tone"].is_null());

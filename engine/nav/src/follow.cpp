@@ -127,20 +127,26 @@ bool MapGround::falls_away(const DVec3& from, const DVec3& to, double round) con
 
 Vec3 back_from_drop(const DVec3& at, const Vec3& v, float radius, float speed, const Ground& ground, bool& on_lip) {
     static constexpr float k_x[4] = {1.0f, -1.0f, 0.0f, 0.0f}, k_z[4] = {0.0f, 0.0f, 1.0f, -1.0f};
-    const double look = static_cast<double>(radius) + 0.15, half = 0.5 * static_cast<double>(radius);
+    const double look = static_cast<double>(radius) + 0.15, half = 0.5 * static_cast<double>(radius), close = 0.8 * static_cast<double>(radius);
     Vec3 out_to{};
     bool lip = false;
     for (int k = 0; k < 4; ++k) {
         const DVec3 way{static_cast<double>(k_x[k]), 0.0, static_cast<double>(k_z[k])};
         if (!ground.falls_away(at, at + way * look, 0.0)) continue;
+        // (Held up on a walkway: right up to its edge, or two who meet push into each other's way for good.)
+        if (ground.squeezes_by(at, at + way * look) && !ground.falls_away(at, at + way * close, 0.0)) continue;
         out_to = out_to + Vec3{k_x[k], 0.0f, k_z[k]};
         lip = lip || ground.falls_away(at, at + way * half, 0.0);
     }
     const float l = length(out_to);
     // (A drop on both its sides, a walkway: in from one is out to the other, and here is as good as anywhere.)
     if (!(l > 0.1f)) return v;
-    on_lip = on_lip || lip;
     const Vec3 n = out_to * (1.0f / l);
+    // (Two together point between them: at a corner that is over the edge as well, at the mouth of a walkway that
+    // lies aslant it is the way in, and stepping back from it nobody got on.)
+    const double between = look * 1.5;
+    if (l > 1.1f && !ground.falls_away(at, at + DVec3{static_cast<double>(n.x), 0.0, static_cast<double>(n.z)} * between, 0.0)) return v;
+    on_lip = on_lip || lip;
     const float in = std::min(0.3f * speed, 0.5f), across = dot(v, n);
     const Vec3 kept = across > -in ? v - n * (across + in) : v;
     const float fast = length(kept);

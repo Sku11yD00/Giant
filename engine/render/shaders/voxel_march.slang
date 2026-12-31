@@ -104,6 +104,12 @@ bool water_voxel(uint v) { return (v >> 16) == 0u; }
 bool cut_voxel(uint v) { return ((v >> 16) & 255u) == 0u && (v >> 24) != 0u; }
 // A tree, cut-outs alone, or a far wood (voxel::k_leaf_bit): air passes through.
 bool leaf_voxel(uint v) { return cut_voxel(v) || (v & 32u) != 0u; }
+// How a tree's voxel turns with the year (voxel::Turn), by what is left of its colour's blue (a cut
+// voxel's green) over threes: 0 as leaves, 1 not at all, 2 as grass. A wall's: not at all.
+static const uint k_turn_stays = 1u;
+static const uint k_turn_grass = 2u;
+uint voxel_turn(uint v) { return !leaf_voxel(v) ? k_turn_stays : (cut_voxel(v) ? (v >> 5) & 63u : v & 31u) % 3u; }
+bool turning_voxel(uint v) { return voxel_turn(v) != k_turn_stays; }
 // A thin voxel (voxel::pack_thin_voxel): a wall, floor or roof thinner than it, across an axis
 // (its normal: the axis's positive way); its light is found for each face (voxel_gi.slang's
 // light_slot).

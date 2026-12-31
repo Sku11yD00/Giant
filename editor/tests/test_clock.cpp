@@ -51,6 +51,18 @@ GIANT_TEST("clock commands: set, get, refused out of range, undoable, saved with
     GIANT_CHECK(!f.run("set_time", {{"latitude", -91}}).ok);
     GIANT_CHECK(!f.run("set_time", {{"time", 3}}).ok);
     GIANT_CHECK(f.state.scene.clock.hours == 6.5);
+    // The season: by the date, held at a day, how far; saved only when set, and read back.
+    GIANT_CHECK(f.run("get_time").value["season"]["turned"] == 0.0f);
+    GIANT_CHECK(world::save_scene(f.state.scene).find("season") == std::string::npos);
+    GIANT_CHECK(!f.run("set_time", {{"seasons", 1.5}}).ok && !f.run("set_time", {{"season_day", 366}}).ok);
+    GIANT_CHECK(f.run("set_time", {{"seasons", 0.5}, {"season_day", 345}}).ok);
+    GIANT_CHECK(f.run("get_time").value["season"]["withered"] == 0.5f);
+    {
+        world::Scene back;
+        GIANT_CHECK(!world::load_scene(world::save_scene(f.state.scene), back).has_value());
+        GIANT_CHECK(back.clock == f.state.scene.clock);
+    }
+    GIANT_CHECK(f.run("undo").ok && f.state.scene.clock.season_day == 0 && f.state.scene.clock.seasons == 1.0f);
     // 24 is midnight: the start of the next day.
     GIANT_CHECK(f.run("set_time", {{"hours", 24}}).ok && f.state.scene.clock.hours == 0.0 &&
                 f.state.scene.clock.day == 81);

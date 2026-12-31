@@ -445,6 +445,9 @@ GIANT_TEST("world: ropes save and load, only when set, within their ranges, and 
     plain.shape = Shape::rope; // the default rope: still written (it is one)
     scene.add(plain);
     scene.add(named("Rock"));
+    Entity cable = plain;
+    cable.rope.look = RopeLook::cable;
+    scene.add(cable);
     const std::string text = save_scene(scene);
     GIANT_CHECK(text.find("\"rope\": {") != text.rfind("\"rope\": {"));
     Scene loaded;
@@ -452,6 +455,7 @@ GIANT_TEST("world: ropes save and load, only when set, within their ranges, and 
     GIANT_CHECK(loaded.find(1) && loaded.find(1)->shape == Shape::rope && loaded.find(1)->rope == chain.rope);
     GIANT_CHECK(loaded.find(2) && loaded.find(2)->rope == RopeSettings{});
     GIANT_CHECK(loaded.find(3) && loaded.find(3)->rope == RopeSettings{} && loaded.find(3)->shape == Shape::cube);
+    GIANT_CHECK(loaded.find(4) && loaded.find(4)->rope.look == RopeLook::cable && rope_problem(cable.rope).empty());
     GIANT_CHECK(save_scene(loaded) == text);
     GIANT_CHECK(rope_problem(RopeSettings{}).empty() && rope_problem(chain.rope).empty());
     RopeSettings odd;
@@ -1794,6 +1798,8 @@ GIANT_TEST("world: an eye saves and loads, only when set, is checked, and is nev
     eye.lid_from = -0.1f; // (below the centre)
     eye.lid_to = 0.35f;
     eye.lid_angle = -90.0f;
+    eye.tear_line = 0.75f;
+    eye.tear_width = 0.03125f;
     eye.limbal_from = 0.5f;
     eye.limbal_to = 1.75f;
     eye.white_from = 0.6f;
@@ -1836,13 +1842,14 @@ GIANT_TEST("world: an eye saves and loads, only when set, is checked, and is nev
                 sparse.find(1)->material.eye->white_brightness == 1.0f && sparse.find(1)->material.eye->shade_color == Vec3{});
     // (The colour and brightnesses at their defaults are left out of the file: scenes saved before them read the same.)
     GIANT_CHECK(save_scene(sparse).find("white_brightness") == std::string::npos && save_scene(sparse).find("shade_color") == std::string::npos &&
-                save_scene(sparse).find("lid_") == std::string::npos && save_scene(sparse).find("limbal_to") == std::string::npos &&
+                save_scene(sparse).find("lid_") == std::string::npos && save_scene(sparse).find("tear_") == std::string::npos && save_scene(sparse).find("limbal_to") == std::string::npos &&
                 save_scene(sparse).find("white_to") == std::string::npos);
     for (const char* bad_eye : {R"({"iris_radius": 0.9})", R"({"iris_depth": 0.8})", R"({"iris_color": [1, 2, 0]})",
                                 R"({"iris_color": [1, 1]})", R"({"cornea_roughness": 0.01})", R"({"lashes": 1})",
                                 R"({"white_brightness": 3})", R"({"shade_color": [0, 0, 2]})",
                                 R"({"shade_from": 0.3, "shade_to": 0.2})", R"({"shade_to": 0.01})", R"({"lid_shade": 2})",
                                 R"({"lid_from": 0.4, "lid_to": 0.2})", R"({"lid_from": -1.5})", R"({"lid_angle": 270})",
+                                R"({"tear_line": 1.5})", R"({"tear_width": 0})", R"({"tear_width": 0.5})",
                                 R"({"limbal_from": 1, "limbal_to": 0.5})", R"({"limbal_to": 5})",
                                 R"({"white_from": 1, "white_to": 0.5})", R"({"white_to": 5})", R"({"white_color": [1, 1, 2]})"}) {
         Scene bad;
@@ -1967,7 +1974,7 @@ GIANT_TEST("world: hair cards keep Character Creator's maps, ID shifts, root to 
     plain.add(bare);
     const std::string plain_text = save_scene(plain);
     for (const char* key : {"flow_map", "flow_green_down", "root_map", "id_map", "id_shift_dark", "id_shift_light", "recolor",
-                            "root_tip", "root_color", "tip_color", "dyes"}) {
+                            "root_tip", "root_color", "tip_color", "painted", "painted_color", "dyes"}) {
         GIANT_CHECK(plain_text.find(std::string("\"") + key + "\"") == std::string::npos);
     }
     Scene scene;
@@ -1983,6 +1990,8 @@ GIANT_TEST("world: hair cards keep Character Creator's maps, ID shifts, root to 
     look.root_tip = 0.5f;
     look.root_color = {0.1f, 0.05f, 0.025f};
     look.tip_color = {0.25f, 0.125f, 0.0625f};
+    look.painted = 0.875f;
+    look.painted_color = {0.125f, 0.0625f, 0.25f};
     look.dyes[0].color = {0.75f, 0.5f, 0.25f};
     look.dyes[0].strength = 0.5f;
     look.dyes[0].from = 0.25f;
@@ -2009,7 +2018,7 @@ GIANT_TEST("world: hair cards keep Character Creator's maps, ID shifts, root to 
                 e->material.hair_cards->dyes[0].peak == 0.5f && e->material.hair_cards->dyes[1] == HairDye{});
     for (const char* bad_look :
          {R"({"id_shift_dark": 0.75})", R"({"id_shift_light": -0.6})", R"({"recolor": 2})", R"({"root_tip": -0.5})",
-          R"({"root_color": [2, 0, 0]})", R"({"tip_color": [0, 0]})", R"({"flow_map": 3})", R"({"flow_green_down": 1})",
+          R"({"painted": 1.5})", R"({"painted_color": [0, 0]})", R"({"root_color": [2, 0, 0]})", R"({"tip_color": [0, 0]})", R"({"flow_map": 3})", R"({"flow_green_down": 1})",
           R"({"dyes": {}})", R"({"dyes": [{}, {}, {}]})", R"({"dyes": [{"strength": 2}]})",
           R"({"dyes": [{"from": 0.5, "peak": 0.25, "to": 0.75}]})", R"({"dyes": [{"hue": 1}]})",
           R"({"dyes": [{"root_mask_invert": 1.5}]})"}) {

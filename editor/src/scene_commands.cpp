@@ -148,6 +148,7 @@ Json part_look_json(const world::Material& m) {
               {"refraction", m.refraction},
               {"alpha_cutoff", m.alpha_cutoff},
               {"canopy", m.canopy}};
+    if (m.season != world::SeasonTurn::automatic) j["season"] = world::to_string(m.season);
     if (m.through_color) j["through_color"] = vec3_json(*m.through_color);
     if (!m.maps.empty() || m.maps.normal_green_down) j["maps"] = maps_json(m.maps);
     if (m.skin) j["skin"] = skin_json(*m.skin);
@@ -178,6 +179,7 @@ Json entity_json(const Entity& e) {
             {"refraction", e.material.refraction},
             {"alpha_cutoff", e.material.alpha_cutoff},
             {"canopy", e.material.canopy},
+            {"season", world::to_string(e.material.season)},
             {"visible", e.visible},
             {"body", world::to_string(e.body)}};
     if (e.shape == world::Shape::mesh || e.collision != world::Collision::automatic) j["collision"] = world::to_string(e.collision);
@@ -492,7 +494,7 @@ Json entity_properties_listed() {
             {"hold_end", {{"type", "boolean"}, {"description", "True (the default): that end is held there, the rope sagging between. False: it hangs loose from its origin, as long as `end` is far times `slack`."}}},
             {"slack", number(1, 3, "How many times longer it is than its ends are apart: 1 taut, 1.1 the default, 1.5 hangs deep.")},
             {"thickness", number(0.005, 0.5, "Metres across (a chain: how wide its links are). Default 0.03.")},
-            {"look", {{"enum", {"rope", "chain"}}, {"description", "A three-strand rope (the default) or chain links."}}},
+            {"look", {{"enum", {"rope", "chain", "cable"}}, {"description", "A three-strand rope (the default), chain links, or a smooth cable (a power line, a wire)."}}},
             {"tie_start", tie_schema("the end at its origin")},
             {"tie_end", tie_schema("the other end (`end`); tied, it is held whatever hold_end says")},
             {"weight", number(0.01, 50, "Kilograms a metre: 0.01 string, 0.3 a rope (the default), 3 a chain, 50 a ship's chain. Lighter swings more in the wind.")}}},
@@ -744,6 +746,10 @@ Json entity_properties_listed() {
                                 "thing (its bounding sphere), so a crown of leaf cards is lit as one soft rounded "
                                 "mass, near and far (0.5 to 0.8 for leaves on a tree split from its trunk). "
                                 "Default 0: as modelled.")},
+        {"season", {{"enum", {"automatic", "evergreen", "leaves", "grass"}},
+                    {"description", "How what is green in it turns with the clock's date (set_time's seasons): automatic (default: "
+                                    "leaves and grass turn, but not what its file's name says is a pine, fir, palm and the like), evergreen (never), "
+                                    "leaves (yellow to red, then brown) or grass (to straw). Bark and flowers keep their colours."}}},
         {"grime", grime_schema()},
         {"maps", maps_schema()},
         {"skin", skin_schema()},
@@ -767,6 +773,8 @@ Json entity_properties_listed() {
               {"refraction", number(0, 1, "Glass: how far it bends what is behind it.")},
               {"alpha_cutoff", number(0, 1, "Cut-outs: nothing where the base colour map's alpha is under this.")},
               {"canopy", number(0, 1, "As the entity's.")},
+              {"season", {{"enum", {"automatic", "evergreen", "leaves", "grass"}},
+                          {"description", "How this part's green turns with the date, over the entity's. Default automatic: as the entity's."}}},
               {"maps", maps_schema()},
               {"skin", skin_schema()},
               {"eye", eye_schema()},
@@ -910,6 +918,7 @@ std::string apply_parts(const Json& parts, Entity& e, EditorState& state) {
         if (given.contains("refraction")) look.refraction = given["refraction"].get<float>();
         if (given.contains("alpha_cutoff")) look.alpha_cutoff = given["alpha_cutoff"].get<float>();
         if (given.contains("canopy")) look.canopy = given["canopy"].get<float>();
+        if (given.contains("season")) look.season = world::season_turn_from_string(given["season"].get<std::string>()).value_or(look.season);
         if (given.contains("maps")) {
             if (std::string bad = apply_maps(given["maps"], look.maps); !bad.empty()) return "parts." + name + "." + bad;
         }
@@ -1173,6 +1182,7 @@ std::string apply_fields(const Json& args, Entity& e, EditorState& state) {
     if (args.contains("refraction")) e.material.refraction = args["refraction"].get<float>();
     if (args.contains("alpha_cutoff")) e.material.alpha_cutoff = args["alpha_cutoff"].get<float>();
     if (args.contains("canopy")) e.material.canopy = args["canopy"].get<float>();
+    if (args.contains("season")) e.material.season = world::season_turn_from_string(args["season"].get<std::string>()).value_or(e.material.season);
     if (args.contains("grime")) apply_grime(args["grime"], e.material.grime);
     if (args.contains("maps")) {
         if (std::string bad = apply_maps(args["maps"], e.material.maps); !bad.empty()) return bad;
@@ -4723,7 +4733,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "(none, clipped) or exposure_bands (an exposure check: one-stop colour bands, cyan middle grey). tone_white: the "
          "exposed light that comes out white with aces, filmic, lottes and both reinhards (default 6). tone_contrast: stops from middle "
          "grey scaled before the curve (default 1: none). tone_saturation: colour after it (default 1; 0 grey). tone_toe: how much "
-         "pbr_neutral darkens dim places and strengthens their colours (default 1: its own curve; 0: not at all, and all a little lighter). "
+         "pbr_neutral darkens dim places and strengthens their colours (default 0.5; 1: its own curve; 0: not at all, and all a little lighter). "
          "The picture's look (Unity's and Godot's colour adjustments; in the image's last pass, free when all are their "
          "defaults): grade_temperature (-1 cool to 1 warm) and grade_tint (-1 green to 1 magenta), the white balance before the "
          "tone mapper; grade_lift ([r, g, b], -0.5 to 0.5: added to the darks), grade_gamma ([r, g, b], 0.25 to 4: the "
@@ -4862,7 +4872,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"tone_white", number(0.5, 64, "Exposed light that comes out white with aces, filmic, lottes and both reinhards. Default 6.")},
                 {"tone_contrast", number(0.5, 2, "Contrast around middle grey before the tone mapper. Default 1: none.")},
                 {"tone_saturation", number(0, 2, "Colour after the tone mapper. Default 1; 0 grey.")},
-                {"tone_toe", number(0, 1, "How much pbr_neutral darkens dim places and strengthens their colours. Default 1: its own curve; 0: none.")},
+                {"tone_toe", number(0, 1, "How much pbr_neutral darkens dim places and strengthens their colours. Default 0.5; 1: its own curve, whole; 0: none.")},
                 {"grade_temperature", number(-1, 1, "White balance: -1 cool (blue) to 1 warm (orange). Default 0.")},
                 {"grade_tint", number(-1, 1, "White balance: -1 green to 1 magenta. Default 0.")},
                 {"grade_lift", triple(-0.5, 0.5, "[r, g, b] added to the darks of the tone mapped image, none at white. Default 0.")},

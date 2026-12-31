@@ -1104,7 +1104,8 @@ int run(const Options& options) {
     scene_frame.road_scars = &road_scars;
     scene_frame.road_wear = &road_wear;
     scene_frame.road_props = &road_props;
-    scene_frame.wire_mesh = renderer->builtin(render::BuiltinMesh::cube);
+    editor::RoadWireMeshes road_wire_meshes(renderer.get());
+    scene_frame.wire_meshes = &road_wire_meshes;
     physics.has_cut_meshes = [&meshes](std::string_view path) -> std::optional<bool> {
         const giant::editor::MeshLibrary::Mesh* const mesh = meshes.find(path);
         return mesh != nullptr ? std::optional<bool>(mesh->chop != nullptr) : std::nullopt;
@@ -1410,6 +1411,9 @@ int run(const Options& options) {
             input.lighting.flash = flash * editor::k_lightning_land;
         }
         editor::clock_sky(input.sky, time_of_day.shown());
+        const world::Season season = world::season_of(time_of_day.shown());
+        input.season_turned = season.turned;
+        input.season_withered = season.withered;
         if (!state.scene.terrain.empty()) {
             // (Past the ground's edge, from high up: land of the ground's own colour, not a step to grey.)
             input.sky.ground_color = state.scene.terrain.material.base_color;
@@ -2494,6 +2498,7 @@ int run(const Options& options) {
             prop_near.push_back({state.camera.position, editor::RoadBodies::k_near_camera});
             limbs.each_giant([&](const DVec3& at, double height) { prop_near.push_back({at, editor::RoadBodies::reach(height)}); });
             road_bodies.update(state.scene, road_props, prop_near, physics.simulating(), physics.piece_poses());
+            road_bodies.update_wires(state.scene, road_props, state.camera.position, physics.piece_poses(), ropes);
             // Scatter under deep dents crushed (rocks and roots along a stomped road); stopping
             // (or a new run or scene) brings it back.
             if (!physics.simulating() || physics.runs() != scatter_crush_runs || state.scene.identity() != scatter_crush_scene) {

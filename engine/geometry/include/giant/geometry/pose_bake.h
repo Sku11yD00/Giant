@@ -64,6 +64,11 @@ SimplifiedSkin simplify_skinned(std::span<const Vertex> vertices, std::span<cons
                                 std::span<const SkinWeights> weights, u32 triangles,
                                 std::span<const u8> locked = {});
 
+// The colours painted on a skinned mesh's vertices (`words`: its grow words, pack_paint) as one, each
+// triangle counting by its area at bind, packed the same way: what a baked figure is painted with
+// (ClusterMesh::paint), its own words holding how it grows. 0 (white) when it has none.
+u32 average_paint(std::span<const Vertex> vertices, std::span<const u32> indices, std::span<const u32> words);
+
 // The mesh in a pose: each vertex moved by its joints' skin matrices (one
 // per joint, bind space to the mesh's space: anim::skin_matrices), as the
 // renderer's skinning has a sound mesh (engine/render/shaders/skin.slang;

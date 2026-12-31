@@ -492,14 +492,15 @@ std::vector<ParticleLook> make_looks() {
         l.life_min = 1.5f;
         l.life_max = 3.0f;
         l.size_start = 0.15f;
-        l.size_end = 0.8f;
-        l.color_start = {0.5f, 0.45f, 0.36f};
-        l.color_end = {0.55f, 0.5f, 0.42f};
-        l.opacity_start = 0.35f;
+        l.size_end = 1.2f;
+        l.color_start = {0.36f, 0.31f, 0.24f};
+        l.color_end = {0.4f, 0.35f, 0.28f};
+        l.opacity_start = 0.2f;
         l.opacity_end = 0.0f;
         l.gravity = 0.05f;
         l.drag = 3.0f;
         l.wobble = 0.3f;
+        l.form = ParticleForm::wisp; // (torn to shreds: round puffs read as balls of wool)
         l.soft = 0.3f;
         out.push_back(l);
     }

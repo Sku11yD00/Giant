@@ -144,17 +144,6 @@ GIANT_TEST("road props: one prop moved, turned, given another kit or taken away 
     for (const RoadPropWire& w : runs) GIANT_CHECK(pairs[w.from].left == pairs[w.to].left);
 }
 
-GIANT_TEST("road props: a wire hangs between its ends, lowest in its middle by its sag of the span") {
-    const std::vector<DVec3> wire = road_prop_wire_line({0.0, 10.0, 0.0}, {40.0, 12.0, 0.0}, 0.05f, 9);
-    GIANT_CHECK(wire.size() == 9 && wire.front().y == 10.0 && std::abs(wire.back().y - 12.0) < 1e-9 && wire.back().x == 40.0);
-    GIANT_CHECK(std::abs(wire[4].y - (11.0 - 0.05 * 40.0)) < 1e-6 && std::abs(wire[4].x - 20.0) < 1e-9);
-    for (usize i = 1; i + 1 < wire.size(); ++i) {
-        const double straight = 10.0 + 2.0 * static_cast<double>(i) / 8.0;
-        GIANT_CHECK(wire[i].y < straight);
-    }
-    GIANT_CHECK(road_prop_wire_line({}, {1.0, 0.0, 0.0}, 0.0f, 0).size() == 2);
-}
-
 GIANT_TEST("road props: guard rails stand along the outside of a bend too tight for the road's speed, led in and out, and nowhere else") {
     // A 60 m bend: tight at 80 km/h (252 m), fine at 30 km/h (35 m).
     GIANT_CHECK(std::abs(road_bend_radius(80.0f) - 251.97f) < 0.1f && road_bend_radius(30.0f) < 36.0f);

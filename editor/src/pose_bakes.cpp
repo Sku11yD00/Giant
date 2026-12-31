@@ -114,6 +114,7 @@ void PoseBakes::make(Figure& figure) {
         figure.error = std::max(figure.error, small.error);
         figure.seams_kept = figure.seams_kept && !small.unlocked;
         figure.parts[p] = std::move(small.mesh);
+        figure.paint.push_back(geometry::average_paint(vertices[p], indices[p], sources[p]->mesh.grow));
     }
     figure.made = true;
 }
@@ -189,6 +190,8 @@ void PoseBakes::run(Bake& bake) {
         bake.baked_triangles += static_cast<u32>(posed.indices.size() / 3);
         // (empty when the part came to nothing)
         bake.parts[p] = geometry::build_clusters(posed, {}, geometry::Growing{true, whole});
+        // (Its own words hold which way each vertex grows: what was painted on it, as one colour.)
+        bake.parts[p].paint = p < figure.paint.size() ? figure.paint[p] : 0;
     }
     if (!any || bake.baked_triangles == 0) {
         bake.problem = "nothing was left of its mesh";

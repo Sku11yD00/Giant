@@ -34,6 +34,7 @@ u64 hash_of(const world::Canopy& canopy) {
         h = mix(h ^ (bits(c.ground) | bits(c.height) << 32));
         h = mix(h ^ (bits(c.color.x) | bits(c.color.y) << 32));
         h = mix(h ^ (bits(c.color.z) | bits(c.cover) << 32));
+        h = mix(h ^ (bits(c.stays) | bits(c.grass) << 32));
     }
     return h;
 }
@@ -54,6 +55,8 @@ render::FarTile tile_of(world::CellCoord cell, const world::Canopy& canopy) {
         to.height = from.height;
         to.color = from.color;
         to.cover = from.cover;
+        to.stays = from.stays;
+        to.grass = from.grass;
     }
     return tile;
 }
@@ -129,6 +132,21 @@ ScatterShapes ScatterShapeMaker::shapes(const world::Scene& scene, const render:
         const auto clean = [](float v) { return std::isfinite(v) ? std::clamp(v, 0.0f, 1.0f) : 0.0f; };
         return {clean(m.base_color.x * average.x), clean(m.base_color.y * average.y), clean(m.base_color.z * average.z)};
     };
+    // How it turns with the year: as it does drawn near. (A file in parts by the part that turns, its leaves':
+    // from afar it is those. Its trunk's look is the first, the material's own.)
+    const auto turn_of = [&](const world::Material& m, world::Shape shape, const std::string& mesh) {
+        world::SeasonTurn turn = world::turns_as(m, mesh);
+        if (turn != world::SeasonTurn::evergreen || m.season != world::SeasonTurn::automatic || shape != world::Shape::mesh || meshes == nullptr) return turn;
+        if (const MeshLibrary::Mesh* found = meshes->find_normalized(mesh)) {
+            for (const MeshLibrary::Part& part : found->parts) {
+                if (!part.material) continue;
+                const world::SeasonTurn one = world::turns_as(*part.material, mesh);
+                if (one == world::SeasonTurn::leaves) return one;
+                if (one == world::SeasonTurn::grass) turn = one;
+            }
+        }
+        return turn;
+    };
     ScatterShapes out(scene.scatter.size());
     for (usize l = 0; l < scene.scatter.size(); ++l) {
         const world::ScatterLayer& layer = scene.scatter[l];
@@ -139,7 +157,7 @@ ScatterShapes ScatterShapeMaker::shapes(const world::Scene& scene, const render:
             if (item.shape == world::Shape::kit) {
                 const world::Kit* kit = scene.find_kit(item.kit);
                 if (kit == nullptr) continue;
-                double weight = 0.0;
+                double weight = 0.0, stays = 0.0, grass = 0.0;
                 Vec3 color{};
                 // From afar and from above a tree is its leaves: where a kit has leaves made as
                 // triangles (two-sided, with `canopy`; not a closed crown or cards), the others (a trunk and branches as wide
@@ -162,7 +180,12 @@ ScatterShapes ScatterShapeMaker::shapes(const world::Scene& scene, const render:
                     const float w = e.radius * wide * e.radius * wide * (any_leafy && !leafy(piece) ? 0.1f : 1.0f);
                     color = color + color_of(piece.material) * w;
                     weight += static_cast<double>(w);
+                    const world::SeasonTurn turn = turn_of(piece.material, piece.shape, piece.mesh);
+                    if (turn == world::SeasonTurn::evergreen) stays += static_cast<double>(w);
+                    if (turn == world::SeasonTurn::grass) grass += static_cast<double>(w);
                 }
+                if (weight > 0.0) shape.stays = static_cast<float>(stays / weight);
+                if (weight > 0.0) shape.grass = static_cast<float>(grass / weight);
                 if (weight > 0.0) shape.color = color * static_cast<float>(1.0 / weight);
                 if (any_leafy) shape.color = render::leaves_from_afar(shape.color);
             } else {
@@ -170,6 +193,9 @@ ScatterShapes ScatterShapeMaker::shapes(const world::Scene& scene, const render:
                 shape.radius = e.radius;
                 shape.height = e.height;
                 shape.color = color_of(item.material);
+                const world::SeasonTurn turn = turn_of(item.material, item.shape, item.mesh);
+                shape.stays = turn == world::SeasonTurn::evergreen ? 1.0f : 0.0f;
+                shape.grass = turn == world::SeasonTurn::grass ? 1.0f : 0.0f;
                 if (item.material.two_sided && item.material.canopy > 0.0f) shape.color = render::leaves_from_afar(shape.color);
             }
             // A tree's crown lets light through; so does anything cut out.

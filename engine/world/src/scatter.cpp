@@ -328,6 +328,7 @@ Canopy scatter_canopy(std::span<const ScatterLayer> layers, std::span<const std:
     struct Sum {
         double cover = 0.0, ground = 0.0, height = 0.0;
         double r = 0.0, g = 0.0, b = 0.0;
+        double stays = 0.0, grass = 0.0;
     };
     std::array<Sum, k_canopy_columns * k_canopy_columns> sums{};
     const double x0 = cell.x * k_cell_size, z0 = cell.z * k_cell_size;
@@ -368,6 +369,8 @@ Canopy scatter_canopy(std::span<const ScatterLayer> layers, std::span<const std:
                     sum.r += static_cast<double>(shape.color.x) * w;
                     sum.g += static_cast<double>(shape.color.y) * w;
                     sum.b += static_cast<double>(shape.color.z) * w;
+                    sum.stays += static_cast<double>(shape.stays) * w;
+                    sum.grass += static_cast<double>(shape.grass) * w;
                 }
             }
         });
@@ -381,6 +384,8 @@ Canopy scatter_canopy(std::span<const ScatterLayer> layers, std::span<const std:
         c.height = static_cast<float>(sum.height * inv);
         c.color = {static_cast<float>(sum.r * inv), static_cast<float>(sum.g * inv), static_cast<float>(sum.b * inv)};
         c.cover = static_cast<float>(std::min(sum.cover, 1.0));
+        c.stays = static_cast<float>(sum.stays * inv);
+        c.grass = static_cast<float>(sum.grass * inv);
     }
     return out;
 }
