@@ -131,7 +131,7 @@ struct ClothSettings {
 // An end may be tied to another entity (RopeTie): it goes where that goes
 // (a crate that falls, a lamp that swings, someone walking), and what
 // falls is held back by the rope (it hangs, swings, is towed).
-enum class RopeLook { rope, chain };
+enum class RopeLook { rope, chain, cable }; // (a cable: smooth, a power line or a wire)
 const char* to_string(RopeLook look);
 std::optional<RopeLook> rope_look_from_string(std::string_view name);
 

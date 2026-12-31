@@ -2592,7 +2592,7 @@ void EditorPanels::draw_properties() {
                 set("rope", {{"thickness", std::clamp(thickness, 0.005f, 0.5f)}});
             }
             int look = static_cast<int>(e->rope.look);
-            const char* const looks[] = {"rope", "chain"};
+            const char* const looks[] = {"rope", "chain", "cable"};
             if (ImGui::Combo("Drawn as", &look, looks, IM_ARRAYSIZE(looks))) {
                 set("rope", {{"look", looks[look]}});
             }

@@ -210,12 +210,13 @@ const char* to_string(RopeLook look) {
     switch (look) {
     case RopeLook::rope: return "rope";
     case RopeLook::chain: return "chain";
+    case RopeLook::cable: return "cable";
     }
     return "rope";
 }
 
 std::optional<RopeLook> rope_look_from_string(std::string_view name) {
-    for (const RopeLook l : {RopeLook::rope, RopeLook::chain}) {
+    for (const RopeLook l : {RopeLook::rope, RopeLook::chain, RopeLook::cable}) {
         if (name == to_string(l)) {
             return l;
         }
@@ -232,7 +233,7 @@ std::string rope_problem(const RopeSettings& rope) {
     if (!in(rope.slack, 1.0f, 3.0f)) return "rope: slack must be 1 to 3";
     if (!in(rope.thickness, 0.005f, 0.5f)) return "rope: thickness must be 0.005 to 0.5";
     if (!in(rope.weight, 0.01f, 50.0f)) return "rope: weight must be 0.01 to 50";
-    if (rope.look != RopeLook::rope && rope.look != RopeLook::chain) return "rope: look must be rope or chain";
+    if (rope.look != RopeLook::rope && rope.look != RopeLook::chain && rope.look != RopeLook::cable) return "rope: look must be rope, chain or cable";
     for (const RopeTie* tie : {&rope.tie_start, &rope.tie_end}) {
         if (tie->to != 0 && tie->part != 0) return "rope: an end is tied to an entity or to a part, not both";
         if (!in(tie->at.x, -k_max_rope_tie_at, k_max_rope_tie_at) || !in(tie->at.y, -k_max_rope_tie_at, k_max_rope_tie_at) ||

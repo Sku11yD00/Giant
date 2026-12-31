@@ -4043,7 +4043,8 @@ moved, turned off or given other numbers, and the ground follows.
   only the chunks an edit, another road or ground coming in touches (a still
   frame is a compare). A dent beside a guarded road waits for the run's end,
   so rails do not grow out of a stomp. `scene_render.cpp` draws each 64 m
-  cell's kits' pieces, lamps and wires (eight stretched cubes a wire) with the
+  cell's kits' pieces, lamps and wires (one mesh a wire, the same for every wire of
+  one sag and thickness: `RoadWireMeshes`) with the
   cell, so they are culled, wetted and snowed on as any entity; past 320 m the
   pieces too thin to see are left out, past 800 m the wires and all but the
   big pieces. Guard rails tip with the ground under their ends and stretch to
@@ -4051,7 +4052,11 @@ moved, turned off or given other numbers, and the ground follows.
   (`dress_road`, and every road the path pen lays); the kits are marked
   breakable (the next point). Limits:
   a prop cannot be picked in the viewport; props end where the loaded ground does; a dent draws its
-  whole cell's props again; wires do not sway. Street lamps light at dusk
+  whole cell's props again. A wire swings in the wind on the GPU alone
+  (`hang_offset` in `wind.h`, `prepare_mesh` with a `top` under 0: whole about
+  the line between its ends, 3 m of sag slower than 1), within `wind_distance`;
+  its shadow stays where it hangs still, so no shadow page is drawn again for
+  it. Street lamps light at dusk
   (`Lamp::at_night`, any entity's or kit piece's lamp): `lit_at_night` leaves
   those that are off out of the frame's lights, by the clock's or the scene's
   sun and the cloud over it, all together, and turns the glow
@@ -4072,8 +4077,13 @@ moved, turned off or given other numbers, and the ground follows.
   A whole guest is drawn with its road's other props as before, so its coming
   and going draws nothing again. A broken one is drawn after everything else in
   its cell, and holes are left where it and its wires were in the cell's list:
-  shadows and voxels of the rest stay (as for felled trees). A wire to a prop
-  that lost its top is not drawn. Stopping stands them all up. A prop's id is a
+  shadows and voxels of the rest stay (as for felled trees). The wires
+  of a prop that lost its top come down with it: `RoadBodies::update_wires` puts
+  each in the scene as a guest too, a rope of look `cable` tied to both its props
+  where it hung, and it is drawn as it was strung until the rope's mesh is
+  loaded. It goes with the arm it is on, hangs from the pole that stands and
+  lies on the ground; pulled 5 % longer than it is, it snaps and that end is
+  free. Stopping stands them all up. A prop's id is a
   hash of its road's name (its number among the unnamed), its rule and its
   slot, from 2^52 + 2^51 on (whole in a JSON number, clear of the scene's own):
   what a game's save keeps of a broken one finds it again, unless the road was
@@ -4084,7 +4094,9 @@ moved, turned off or given other numbers, and the ground follows.
   1,697 pieces loose by one blast, 26 ms a frame with all the physics. Limits:
   what is thrown further than 96 m from the camera and no giant near goes
   through props there; a road's props are not in the walkers' ground
-  (`nav_state.cpp`); a broken wire is gone, it does not hang.
+  (`nav_state.cpp`); at most 96 wires are down as ropes at once, those within
+  120 m of the camera when their pole falls, the rest are gone with it for good; a wire
+  hit by itself does not break.
 - **What lands on a road cracks it (roads piece 14).** A blow on the open
   ground of 10,000 N s or more (`PhysicsState::take_knocks`: 1.5 t let fall
   from 2 m) by a body, not a giant's limb (that dents: above), lays one
@@ -7935,6 +7947,12 @@ they rest (the bend is gentle). Culling (instances, clusters, the retest,
 and the CPU's cut) grows each swaying instance's spheres by its reach.
 Skinned meshes never sway (their `top` is 0).
 
+A mesh whose `top` is under 0 hangs instead (a power line): its origin is
+where it hangs from and `-top` how deep it reaches. It swings whole about
+that, each point by its depth, at 0.7 / sqrt(depth) turns of the sway clock,
+and rises as it goes out (`hang_offset`, the same in common.slang). It casts
+its shadow from where it hangs still.
+
 Sway fades out over the last third of `RenderSettings::wind_distance`
 (150 m), so the far field and the voxel world, which hold things at rest,
 match what stands still out there, and cached shadow pages far off stay
@@ -8009,7 +8027,7 @@ far sheet holds still rather than waving.
 `world::Shape::rope` is a line from its entity's origin to `end`
 (`RopeSettings`: `end` in the entity's space, 0.05 to 100 m away;
 `hold_end`, or that end hangs free; `slack`, its length against that
-distance, 1 to 3; `thickness`; `look` rope or chain; `weight` kg a
+distance, 1 to 3; `thickness`; `look` rope, chain or cable; `weight` kg a
 metre). Saved with the entity (`rope`, only when set), a prefab field of
 its own; kit pieces and scatter items cannot be ropes, and the entity's
 scale is unused. `world::hangs` is true of cloth and ropes: neither is a
@@ -8154,7 +8172,8 @@ showing until it is loaded), a new weight does not. A rope is a six-sided
 tube whose section turns along it (at most 512 rings), closed at its
 ends; a chain is links of a ring of wire as wide as `thickness` (never
 wider than the chain is long), every other one turned a quarter, at most
-192 of them: a longer chain has longer links, not fatter ones. Each
+192 of them: a longer chain has longer links, not fatter ones; a cable is a
+smooth six-sided tube of few rings, for power lines seen from far. Each
 vertex is carried by the two points it lies between. The pose carries a
 frame along the rope by the shortest turn from point to point, and the
 first point's frame is kept from step to step (`Line::bound`), so no

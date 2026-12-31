@@ -494,7 +494,7 @@ Json entity_properties_listed() {
             {"hold_end", {{"type", "boolean"}, {"description", "True (the default): that end is held there, the rope sagging between. False: it hangs loose from its origin, as long as `end` is far times `slack`."}}},
             {"slack", number(1, 3, "How many times longer it is than its ends are apart: 1 taut, 1.1 the default, 1.5 hangs deep.")},
             {"thickness", number(0.005, 0.5, "Metres across (a chain: how wide its links are). Default 0.03.")},
-            {"look", {{"enum", {"rope", "chain"}}, {"description", "A three-strand rope (the default) or chain links."}}},
+            {"look", {{"enum", {"rope", "chain", "cable"}}, {"description", "A three-strand rope (the default), chain links, or a smooth cable (a power line, a wire)."}}},
             {"tie_start", tie_schema("the end at its origin")},
             {"tie_end", tie_schema("the other end (`end`); tied, it is held whatever hold_end says")},
             {"weight", number(0.01, 50, "Kilograms a metre: 0.01 string, 0.3 a rope (the default), 3 a chain, 50 a ship's chain. Lighter swings more in the wind.")}}},
