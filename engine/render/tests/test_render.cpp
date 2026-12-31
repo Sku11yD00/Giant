@@ -9923,11 +9923,11 @@ GIANT_TEST("render: d3d12 multisampled, edge pixels' other surfaces shaded in th
     frame.lighting.sun_light = {1.0f, 1.0f, 1.0f};
     frame.lighting.sky_light = {0.4f, 0.4f, 0.4f};
     frame.lighting.ground_light = {0.3f, 0.3f, 0.3f};
-    int least = 3; // frames
+    int frames_least = 3;
     const auto draw = [&](Renderer& r, bool multisampled, bool fine) {
         frame.settings.multisampling = multisampled;
         int quiet = 0;
-        for (int i = 0; i < 64 + least && (i < least || quiet < 4); ++i) {
+        for (int i = 0; i < 60 + frames_least && (i < frames_least || quiet < 4); ++i) {
             rhi::CommandList* cmd = device->begin_frame(nullptr);
             GIANT_CHECK(cmd != nullptr);
             if (cmd != nullptr) {
@@ -10000,9 +10000,9 @@ GIANT_TEST("render: d3d12 multisampled, edge pixels' other surfaces shaded in th
             frame.settings.gi = i >= 2;
             frame.settings.half_size_bounce = i == 3;
             if (i == 2) { // (the light settles over many frames: not between the pictures compared)
-                least = 200;
+                frames_least = 200;
                 draw(*renderer, false, false);
-                least = 3;
+                frames_least = 3;
             }
             look(*renderer);
             const Apart jagged = apart(plain);
