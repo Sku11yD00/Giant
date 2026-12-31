@@ -702,6 +702,27 @@ def main():
                 tool("set_weather", {"preset": "clear", "changes": 0, "frost": 0})
                 editor.hover(30)
                 timed(editor, tool, "the same pane clean", rounds)
+            if "frost_sides" in only:
+                # A frosted window (0.7) of a dim room and a pane in the open: from both sides, the sun behind it and before it.
+                y = GROUND
+                room = [cube("floor", (0, y + 0.05, 0), (4.2, 0.1, 3.2), [0.35, 0.3, 0.25], 0.8), cube("roof", (0, y + 2.65, 0), (4.2, 0.1, 3.2), [0.6, 0.6, 0.6], 0.8),
+                        cube("back", (-2.05, y + 1.35, 0), (0.1, 2.7, 3.2), [0.6, 0.6, 0.6], 0.8),
+                        cube("side1", (0, y + 1.35, 1.55), (4.2, 2.7, 0.1), [0.6, 0.6, 0.6], 0.8), cube("side2", (0, y + 1.35, -1.55), (4.2, 2.7, 0.1), [0.6, 0.6, 0.6], 0.8),
+                        cube("under", (2.05, y + 0.5, 0), (0.1, 0.9, 3.2), [0.6, 0.6, 0.6], 0.8), cube("over", (2.05, y + 2.4, 0), (0.1, 0.5, 3.2), [0.6, 0.6, 0.6], 0.8),
+                        cube("left", (2.05, y + 1.55, 1.1), (0.1, 1.2, 1.0), [0.6, 0.6, 0.6], 0.8), cube("right", (2.05, y + 1.55, -1.1), (0.1, 1.2, 1.0), [0.6, 0.6, 0.6], 0.8),
+                        pane("window", (2.05, y + 1.55, 0), (0.01, 1.2, 1.2)), pane("open", (2.05, y + 1.6, 6.0), (0.01, 1.6, 1.6))]
+                for hours in (8.0, 17.0):
+                    fresh(tool, hours)
+                    tool("create_entities", {"entities": room})
+                    tool("set_render_settings", {"auto_exposure": True})
+                    tool("set_weather", {"preset": "clear", "changes": 0, "wetness": 0, "snow_cover": 0, "rinsed": 0, "spotted": 0, "frost": 0.7})
+                    editor.hover(200)
+                    tag = f"sides_{int(hours)}h_"
+                    shot(tag + "room_outside", (4.0, y + 1.6, 0.4), (2.05, y + 1.55, 0.0))
+                    shot(tag + "room_inside", (0.4, y + 1.6, 0.3), (2.05, y + 1.55, 0.0))
+                    shot(tag + "open_east", (4.0, y + 1.6, 6.3), (2.05, y + 1.6, 6.0))
+                    shot(tag + "open_west", (0.1, y + 1.6, 6.3), (2.05, y + 1.6, 6.0))
+                    shot(tag + "open_sky", (4.0, y + 0.7, 6.3), (2.05, y + 1.7, 6.0))
             if "parts" in only:
                 fresh(tool, 15.0)
                 tower_scene(tool)
