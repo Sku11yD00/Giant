@@ -18,7 +18,10 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <memory>
+#include <optional>
 #include <thread>
+#include <unordered_map>
 
 using namespace giant;
 using namespace giant::editor;
