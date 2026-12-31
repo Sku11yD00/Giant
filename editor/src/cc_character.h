@@ -181,6 +181,12 @@ Vec3 cc_painted_white(u32 width, u32 height, const std::vector<u8>& rgba, float 
 // covered or bare.
 float cc_fair_cutoff(u32 width, u32 height, const std::vector<u8>& rgba, bool of_alpha, float otherwise);
 
+// Whether lash sets worn over the body stand in for this material, the body's own lashes: two or more
+// of the file's materials (`in_file`, their names) are lashes by their "Node Type", an upper and a lower.
+// (One alone may be either lid's.)
+bool cc_lashes_worn_over(const CcCharacter& character, std::string_view own, const std::vector<std::string>& in_file);
+inline constexpr float k_cc_lashes_away = 0.95f; // the cutoff that leaves nothing of them, for a slider to bring back
+
 // Every image file the JSON names that the import may read (each once), from its folder.
 std::vector<std::string> cc_image_names(const CcCharacter& character);
 

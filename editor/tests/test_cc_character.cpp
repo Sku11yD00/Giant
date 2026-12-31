@@ -1103,6 +1103,41 @@ GIANT_TEST("character creator: an eye's opening is measured in its uvs from the 
     GIANT_CHECK(std::isnan(uv_opening(mesh, materials, 7, 1, 180.0f)[1]));
 }
 
+GIANT_TEST("character creator: the body's own lashes are cut away under an upper and a lower set worn over them") {
+    const Folder folder("giant_cc_lashes");
+    for (const char* file : {"lash.png", "lash_Opacity.png", "eye.png"}) folder.put(file);
+    std::string json = k_json;
+    const std::string shirt = "\"Shirt\": {";
+    const usize at = json.find(shirt);
+    GIANT_CHECK(at != std::string::npos);
+    if (at == std::string::npos) return;
+    for (const char* set : {"Lash_Up", "Lash_Low"}) {
+        json.insert(at, std::string("\"") + set + R"(": {"Node Type": "Eyelash", "Custom Shader": {"Shader Name": "RLHair"},
+              "Textures": {"Base Color": {"Texture Path": "textures/lash.png"}, "Opacity": {"Texture Path": "textures/lash_Opacity.png"}}},
+            )");
+    }
+    { std::ofstream(folder.dir / "Hero.json", std::ios::binary) << json; }
+    // The body's own cutoff, with these materials in the file.
+    const auto own_cut = [&](const std::vector<std::pair<const char*, int>>& materials, bool said) {
+        { std::ofstream(folder.dir / "Hero.fbx", std::ios::binary) << parts_fbx(materials); }
+        MeshLibrary meshes{nullptr};
+        const MeshLibrary::Loaded loaded = meshes.load((folder.dir / "Hero.fbx").generic_string());
+        GIANT_CHECK(loaded.mesh != nullptr && warned(loaded.mesh->warnings, "the body's own lashes") == said);
+        float cut = -1.0f;
+        for (const MeshLibrary::Part& p : loaded.mesh->parts) {
+            // (Still a part, drawn as cards, so its cutoff brings it back; the worn ones as they were.)
+            if (p.name == "Std_Eyelash" && p.cut_out && !p.hidden && p.material) cut = p.material->alpha_cutoff;
+            if (std::string_view(p.name).starts_with("Lash_")) GIANT_CHECK(p.cut_out && p.material && p.material->alpha_cutoff == 0.3f);
+        }
+        return cut;
+    };
+    GIANT_CHECK(own_cut({{"Std_Skin_Body", 3}, {"Std_Eyelash", 1}, {"Lash_Up", 2}, {"Lash_Low", 2}}, true) == k_cc_lashes_away);
+    // One set worn may be either lid's, and the JSON may name sets the file has not: hers stay.
+    const float alone = own_cut({{"Std_Skin_Body", 3}, {"Std_Eyelash", 1}}, false);
+    GIANT_CHECK(alone >= 0.2f && alone <= 0.5f);
+    GIANT_CHECK(own_cut({{"Std_Skin_Body", 3}, {"Std_Eyelash", 1}, {"Lash_Up", 2}}, false) == alone);
+}
+
 GIANT_TEST("character creator: strands painted to be blended are cut where they cover as much") {
     // Soft strands: a ramp in every column of 32, black between.
     std::vector<u8> soft(64u * 64u * 4u, 0);

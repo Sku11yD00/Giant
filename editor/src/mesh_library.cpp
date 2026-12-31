@@ -2664,6 +2664,20 @@ std::unique_ptr<MeshLibrary::Prepared> MeshLibrary::prepare(const std::string& a
                 }
                 // Eyelashes cast no shadow (world::Material::casts_shadow); drawn solid they keep theirs.
                 part.material->casts_shadow = !(part.cut_out && (material->lash_node || named_as_lashes(name)));
+                // Her own lashes under lash sets worn over them: Character Creator 5 shows the worn ones
+                // alone (stroke for stroke, the owner's PC, 2026-12-31). Cut away whole, not left out:
+                // the part's cutoff turned down brings them back.
+                if (part.cut_out && named_as_lashes(name)) {
+                    std::vector<std::string> in_file;
+                    for (const PartSource& other : sources) {
+                        if (other.material != geometry::k_default_material) in_file.push_back(imported.materials[other.material].name);
+                    }
+                    if (cc_lashes_worn_over(*cc, name, in_file)) {
+                        part.material->alpha_cutoff = k_cc_lashes_away;
+                        mesh->warnings.push_back("\"" + name + "\", the body's own lashes, is cut away under the lash sets worn over it, as "
+                                                 "Character Creator shows them (its cutoff at 0.4 or under draws it again)");
+                    }
+                }
                 if (was_hidden && !part.hidden) {
                     // (Said of it as a clear shell before the JSON was read: drawn after all.)
                     std::erase_if(mesh->warnings, [&](const std::string& w) { return w.starts_with("\"" + part.name + "\" is a clear shell"); });

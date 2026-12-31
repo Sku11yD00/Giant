@@ -670,6 +670,17 @@ float cc_fair_cutoff(u32 width, u32 height, const std::vector<u8>& rgba, bool of
     return std::clamp(static_cast<float>(cut) / 255.0f, 0.2f, 0.5f);
 }
 
+bool cc_lashes_worn_over(const CcCharacter& character, std::string_view own, const std::vector<std::string>& in_file) {
+    const CcMaterial* body = character.find(std::string(own));
+    if (body == nullptr || body->lash_node || body->shader != CcShader::plain) return false;
+    usize worn = 0;
+    for (const std::string& name : in_file) {
+        const CcMaterial* other = name == own ? nullptr : character.find(name);
+        if (other != nullptr && other->lash_node && !other->opacity.empty()) ++worn;
+    }
+    return worn >= 2;
+}
+
 bool cc_is_cornea(std::string_view name) {
     return name.find("Cornea") != std::string_view::npos;
 }
