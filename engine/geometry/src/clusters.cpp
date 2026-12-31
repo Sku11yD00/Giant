@@ -11,6 +11,8 @@
 #include <cstring>
 #include <limits>
 #include <span>
+#include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace giant::geometry {
@@ -471,6 +473,20 @@ std::vector<u32> relief_words(const ClusterMesh& mesh, std::span<const SkinWeigh
 }
 
 } // namespace
+
+void paint_vertices(ClusterMesh& mesh, std::span<const Vertex> vertices, std::span<const u32> colors) {
+    if (colors.size() != vertices.size()) return;
+    // (Told apart by all they are, as the builder does: it copies them whole and moves none.)
+    const auto bytes = [](const Vertex& v) { return std::string_view(reinterpret_cast<const char*>(&v), sizeof(Vertex)); };
+    std::unordered_map<std::string_view, u32> words;
+    words.reserve(vertices.size());
+    for (usize v = 0; v < vertices.size(); ++v) words.try_emplace(bytes(vertices[v]), pack_paint(colors[v]));
+    mesh.grow.assign(mesh.vertices.size(), 0);
+    for (usize v = 0; v < mesh.vertices.size(); ++v) {
+        if (const auto found = words.find(bytes(mesh.vertices[v])); found != words.end()) mesh.grow[v] = found->second;
+    }
+    mesh.paint = k_paint_in_words;
+}
 
 SkinnedClusterMesh build_skinned_clusters(const SkinnedTriangleMesh& source, bool levels, std::span<const u8> locked) {
     SkinnedClusterMesh out;

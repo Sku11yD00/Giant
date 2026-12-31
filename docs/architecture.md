@@ -5826,7 +5826,10 @@ parts):
   hair goes that far to that colour where its vertices are painted black
   (`geometry::pack_paint`; dark at the scalp), after the colours above. A
   figure baked in a pose for the distance keeps their average, one colour
-  a part (`geometry::average_paint`, `ClusterMesh::paint`).
+  a part (`geometry::average_paint`, `ClusterMesh::paint`); one standing
+  with nothing to play, drawn by the file's plain meshes, each vertex's own
+  (`geometry::paint_vertices`: that hair does not grow where it is thin,
+  as posed hair does not).
 The character's own look, its first part, is its skin with the most
 triangles, never hair, so an entity given the file is skin where the
 file's is (`take_file_look`). An entity's own `parts` still override any

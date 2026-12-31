@@ -320,3 +320,36 @@ GIANT_TEST("pose bake: the colours painted on a mesh become one, by the area the
     v[0].position.x = std::numeric_limits<float>::quiet_NaN();
     GIANT_CHECK(average_paint(v, indices, words) == 0);
 }
+
+GIANT_TEST("clusters: colours painted on the vertices a plain mesh was built from land on its own, at every level") {
+    // A grid whose shade runs from black at x 0 to white, its first vertices used by no triangle.
+    TriangleMesh grid;
+    std::vector<u32> colors;
+    constexpr u32 k_side = 40;
+    grid.vertices.resize(3);
+    colors.resize(3, 0xFF0000FFu);
+    const auto shade = [](float x) { return static_cast<u32>(std::lround(x * 255.0f)) * 0x010101u | 0xFF000000u; };
+    for (u32 y = 0; y < k_side; ++y) {
+        for (u32 x = 0; x < k_side; ++x) {
+            Vertex v;
+            v.position = {static_cast<float>(x) / (k_side - 1), 0.0f, static_cast<float>(y) / (k_side - 1)};
+            v.normal = {0.0f, 1.0f, 0.0f};
+            grid.vertices.push_back(v);
+            colors.push_back(shade(v.position.x));
+            if (x + 1 < k_side && y + 1 < k_side) {
+                const u32 at = 3 + y * k_side + x;
+                grid.indices.insert(grid.indices.end(), {at, at + k_side, at + 1, at + 1, at + k_side, at + k_side + 1});
+            }
+        }
+    }
+    ClusterMesh mesh = build_clusters(grid);
+    GIANT_CHECK(mesh.levels > 1 && mesh.paint == 0);
+    const std::vector<u32> grown = mesh.grow;
+    paint_vertices(mesh, grid.vertices, std::vector<u32>(3)); // (not one each: left as it was)
+    GIANT_CHECK(mesh.paint == 0 && mesh.grow == grown);
+    paint_vertices(mesh, grid.vertices, colors);
+    GIANT_CHECK(mesh.paint == k_paint_in_words && mesh.grow.size() == mesh.vertices.size());
+    for (usize v = 0; v < mesh.grow.size() && v < mesh.vertices.size(); ++v) {
+        GIANT_CHECK(mesh.grow[v] == pack_paint(shade(mesh.vertices[v].position.x)));
+    }
+}

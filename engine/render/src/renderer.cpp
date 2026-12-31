@@ -7356,7 +7356,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         e.box_half[0] = half.x;
         e.box_half[1] = half.y;
         e.box_half[2] = half.z;
-        e.paint = m.skin != nullptr ? 1u : m.data->paint & ~1u;
+        e.paint = m.skin != nullptr ? geometry::k_paint_in_words : m.data->paint;
         if (used[id]) {
             // (No barriers for its buffers: they are only read, and a buffer left in common is
             // promoted to a read state by its first use, for free, decaying when the frame's

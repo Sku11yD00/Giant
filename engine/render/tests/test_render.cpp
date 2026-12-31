@@ -14545,8 +14545,7 @@ GIANT_TEST("render: d3d12 hair cards take the colour painted on their vertices, 
         v.position = {x, 0.0f, z};
         v.normal = {0.0f, 1.0f, 0.0f};
         v.tangent = {1.0f, 0.0f, 0.0f};
-        v.uv[0] = x + 0.5f;
-        v.uv[1] = z + 0.5f;
+        v.uv = {x + 0.5f, z + 0.5f};
         card.mesh.vertices.push_back(v);
         geometry::SkinWeights w{};
         w.weights[0] = 255;
@@ -14629,6 +14628,11 @@ GIANT_TEST("render: d3d12 hair cards take the colour painted on their vertices, 
     // Without bones: the one grey, all over; its vertices' own words (how they grow) not read as paint.
     const auto grey = draw(plain, 1.0f);
     GIANT_CHECK(std::abs(grey[0] - grey[4]) <= 3 && std::abs(grey[1] - grey[5]) <= 3 && std::abs(grey[2] - on[2]) <= 8);
+    // And with each vertex its own: as the one with bones.
+    geometry::ClusterMesh own = geometry::build_clusters(card.mesh);
+    geometry::paint_vertices(own, card.mesh.vertices, card.colors);
+    const auto stood = draw(renderer->add_mesh(std::move(own)), 1.0f);
+    for (usize i = 0; i < 6; ++i) GIANT_CHECK(std::abs(stood[i] - on[i]) <= 2);
     // A mesh nobody painted: as it was.
     materials[0].two_sided = true;
     const auto white = draw(renderer->builtin(BuiltinMesh::plane), 1.0f);

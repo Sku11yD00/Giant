@@ -291,7 +291,7 @@ struct MeshEntry {
     float box_center[4];
     float box_half[3];
     // The colour painted on it (geometry::pack_paint; 0: white): one for the whole mesh, or bit 0: each
-    // vertex's own, in its grow word (skinned meshes).
+    // vertex's own, in its grow word (skinned meshes; geometry::k_paint_in_words).
     u32 paint;
 };
 inline constexpr u32 k_not_resident = 0xFFFF'FFFFu;

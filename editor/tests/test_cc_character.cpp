@@ -4,6 +4,7 @@
 #include "../src/mesh_library.h"
 #include "cc_face_test_files.h"
 #include "fbx_test_files.h"
+#include "giant/render/renderer.h"
 #include "giant_test.h"
 
 #include <algorithm>
@@ -714,6 +715,65 @@ GIANT_TEST("character creator: hair takes its own maps and numbers: flow, root a
     expected.dyes[0].root_mask_invert = 0.75f;
     expected.dyes[1].root_mask_invert = 1.0f;
     GIANT_CHECK(*plain.hair_cards == expected && plain.hair_cards->flow_map.empty() && !plain.hair_cards->flow_green_down);
+}
+
+GIANT_TEST("character creator: hair standing with nothing to play keeps the shade painted on its vertices, and says so only when it is not drawn") {
+    using geometry::testing::fbx_with;
+    // The strip's first quad the body, its second hair painted black but for its two far corners.
+    std::string text = testing::face_fbx();
+    text = fbx_with(text, "Material::Std_Skin_Head", "Material::Hair_Transparency");
+    text = fbx_with(text, "LayerElementMaterial: 0 {",
+                    "LayerElementColor: 0 {\n\t\t\tVersion: 101\n\t\t\tName: \"Col\"\n\t\t\tMappingInformationType: \"ByPolygonVertex\"\n"
+                    "\t\t\tReferenceInformationType: \"Direct\"\n\t\t\tColors: *32 {\n\t\t\t\ta: 1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,"
+                    "0,0,0,1,1,1,1,1,1,1,1,1,0,0,0,1\n\t\t\t}\n\t\t}\n\t\tLayerElementMaterial: 0 {");
+    text = fbx_with(text, "LayerElement:  {\n\t\t\t\tType: \"LayerElementUV\"",
+                    "LayerElement:  {\n\t\t\t\tType: \"LayerElementColor\"\n\t\t\t\tTypedIndex: 0\n\t\t\t}\n\t\t\tLayerElement:  {\n\t\t\t\tType: \"LayerElementUV\"");
+    const Folder folder("giant_cc_painted_hair");
+    for (const char* file : {"hair_Diffuse.png", "hair_Opacity.png"}) folder.put(file);
+    { std::ofstream(folder.dir / "Doll.fbx", std::ios::binary) << text; }
+    { std::ofstream(folder.dir / "Doll.json", std::ios::binary) << k_hair_json; }
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::null;
+    auto device = rhi::create_device(desc);
+    auto renderer = render::Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    MeshLibrary meshes{renderer.get()};
+    const std::string file = (folder.dir / "Doll.fbx").generic_string();
+    const MeshLibrary::Loaded loaded = meshes.load(file);
+    GIANT_CHECK(loaded.mesh != nullptr && loaded.mesh->parts.size() == 2);
+    if (loaded.mesh == nullptr || loaded.mesh->parts.size() != 2) {
+        std::fprintf(stderr, "    %s\n", loaded.error.c_str());
+        return;
+    }
+    usize hairs = 0;
+    for (const MeshLibrary::Part& part : loaded.mesh->parts) {
+        const geometry::ClusterMesh* mesh = renderer->mesh(part.id);
+        GIANT_CHECK(mesh != nullptr);
+        if (mesh == nullptr) continue;
+        if (part.name != "Hair_Transparency") {
+            GIANT_CHECK(mesh->paint == 0); // (grows as before)
+            continue;
+        }
+        ++hairs;
+        GIANT_CHECK(part.material && part.material->hair_cards && part.material->hair_cards->painted == 0.5f);
+        GIANT_CHECK(mesh->paint == geometry::k_paint_in_words && mesh->grow.size() == mesh->vertices.size());
+        usize black = 0, white = 0;
+        for (const u32 word : mesh->grow) {
+            black += geometry::unpack_paint(word) == 0xFF000000u ? 1u : 0u;
+            white += geometry::unpack_paint(word) == geometry::k_no_paint ? 1u : 0u;
+        }
+        GIANT_CHECK(black == 2 && white == 2);
+    }
+    GIANT_CHECK(hairs == 1 && !warned(loaded.mesh->warnings, "painted on its vertices"));
+    // Without the JSON it is no hair card: said, and the mesh grows as any.
+    std::filesystem::remove(folder.dir / "Doll.json");
+    const MeshLibrary::Loaded plain = meshes.reload(file);
+    GIANT_CHECK(plain.mesh != nullptr && warned(plain.mesh->warnings, "only drawn on hair cards"));
+    for (usize p = 0; plain.mesh != nullptr && p < plain.mesh->parts.size(); ++p) {
+        const geometry::ClusterMesh* mesh = renderer->mesh(plain.mesh->parts[p].id);
+        GIANT_CHECK(mesh != nullptr && mesh->paint == 0);
+    }
 }
 
 GIANT_TEST("character creator: an FBX with the export's JSON beside it comes in with its skin and the JSON's maps") {
