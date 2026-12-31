@@ -1250,6 +1250,11 @@ BuildingLoads& loads_of(EditorState& state) {
     return *state.building_loads;
 }
 
+// Whether `piece` may be laid: it weighs something, or nothing of its role does (each alike then, pick_variant).
+bool may_be_laid(const BuildingSet& set, const BuildingPiece& piece) {
+    return piece.weight > 0.0f || std::none_of(set.pieces.begin(), set.pieces.end(), [&](const BuildingPiece& p) { return p.role == piece.role && p.weight > 0.0f; });
+}
+
 // The files a command needs: read where they are asked for, or (`later`, a command's `background`) on their way
 // in the background, noted in `waiting`, and the command, having asked for all it can, answers that it waits.
 struct Fetch {
@@ -1290,11 +1295,13 @@ struct Fetch {
         answer = CommandResult::success({{"loading", true}, {"meshes", std::move(meshes)}});
         return true;
     }
-    // All of a set's files that are laid (those weighed 0 only if `every`).
-    void load_all(const BuildingSet& set, bool every) {
+    // Every file of a set; `measured`: those a building is planned by (its stairs, gable, roof and what runs along it).
+    void load_all(const BuildingSet& set, bool measured) {
         if (!later) return;
         for (const BuildingPiece& p : set.pieces) {
-            if (!p.mesh.empty() && (every || p.weight > 0.0f)) (void)load(p.mesh);
+            const bool by = p.role == BuildingRole::stairs || p.role == BuildingRole::gable || p.role == BuildingRole::roof ||
+                            (p.role == BuildingRole::roof_edge && may_be_laid(set, p));
+            if (!p.mesh.empty() && (!measured || by)) (void)load(p.mesh);
         }
     }
 };
@@ -1311,7 +1318,8 @@ struct KitMaker {
     Fetch* fetch = nullptr; // where its files come from (none: read here). One on its way: its kit's name is ""
     std::unordered_set<std::string> cuts_waiting{};
     ~KitMaker() {
-        if (any_cut) MeshLibrary::forget_cuts();
+        // (Not from under those being cut in the background: MeshLibrary::poll lets go of them all when it is done.)
+        if (any_cut && (fetch == nullptr || !fetch->later || state.meshes->loading().empty())) MeshLibrary::forget_cuts();
     }
 
     std::optional<std::string> kit_for(const BuildingPiece& piece, std::string& why) {
@@ -1388,7 +1396,7 @@ struct KitMaker {
                 }
             }
             // (The files as they are now, not as a step before read them.)
-            if (!any_cut) MeshLibrary::forget_cuts();
+            if (!any_cut && !later) MeshLibrary::forget_cuts();
             any_cut = true;
             if (std::optional<std::vector<world::KitPiece>> pieces = not_cut.empty() ? cut_building_piece(*state.meshes, piece.mesh, fit, not_cut) : std::nullopt) {
                 kit.pieces = std::move(*pieces);
@@ -2294,7 +2302,7 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
              if (set.pieces.empty()) return CommandResult::failure("no file's name says what it is for: give `roles`");
              // (In the background: every file first, the walls to measure and the rest to build with.)
              Fetch fetch(state, args);
-             fetch.load_all(set, true);
+             fetch.load_all(set, false);
              if (CommandResult waits; fetch.holds(waits)) return waits;
              // The module from the walls: the middle of their sizes (one odd piece changes nothing).
              Json measured = Json::object();
@@ -2818,7 +2826,7 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
                               : roof_name == "hip"                         ? RoofKind::hip
                                                                            : RoofKind::automatic;
         Fetch fetch(state, args);
-        fetch.load_all(*set, false);
+        fetch.load_all(*set, true);
         if (CommandResult waits; fetch.holds(waits)) return waits;
         // A gable piece's own height (the first one's, when it is a mesh file), to raise it to the roof.
         double gable_height = 0.0;
@@ -2878,7 +2886,7 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
         if (fetch.later && !no_edges.empty()) {
             // (Read in the background: what was wrong with the first that could not be.)
             for (const BuildingPiece& p : set->pieces) {
-                if (p.role != BuildingRole::roof_edge || p.mesh.empty() || !(p.weight > 0.0f)) continue;
+                if (p.role != BuildingRole::roof_edge || p.mesh.empty() || !may_be_laid(*set, p)) continue;
                 if (const std::string error = fetch.load(p.mesh).error; !error.empty()) {
                     no_edges = stem_of(p.mesh) + ": " + error;
                     break;
@@ -3166,6 +3174,21 @@ std::string building_set_name_for(const std::vector<BuildingSet>& sets, const st
     }
 }
 
+std::string building_set_name_for(const EditorState& state, const std::string& folder, bool* replace) {
+    std::vector<BuildingSet> sets = state.scene.building_sets;
+    if (state.building_loads != nullptr) {
+        for (const BuildingLoads::Ask& ask : state.building_loads->asks) {
+            if (ask.command != "make_building_set" || !ask.args.contains("folder") || ask.scene != state.scene_generation) continue;
+            std::string dir = ask.args["folder"].get<std::string>();
+            while (dir.size() > 1 && (dir.back() == '/' || dir.back() == '\\')) dir.pop_back();
+            BuildingSet& set = sets.emplace_back();
+            set.name = ask.args["name"].get<std::string>();
+            set.pieces.push_back({BuildingRole::wall, MeshLibrary::normalize(dir + "/piece.glb"), std::string(), 1.0f});
+        }
+    }
+    return building_set_name_for(sets, folder, replace);
+}
+
 namespace {
 
 // Rounds of loading an ask may take (files, their cuts, their stretches, and what a change to the set adds)
@@ -3190,22 +3213,48 @@ bool waits(const CommandResult& result, BuildingLoads::Ask& ask) {
 void tell(const BuildingLoads::Ask& ask, const CommandResult& result) {
     if (ask.then) ask.then(result);
 }
+// Given up before it could run.
+void tell_dropped(EditorState& state, const BuildingLoads::Ask& ask, const char* why) {
+    const std::shared_ptr<BuildingLoads> loads = state.building_loads;
+    loads->dropping = true;
+    tell(ask, CommandResult::failure(why));
+    loads->dropping = false;
+}
 
-// Reads and cuts the Build tool's set ahead (files first: how one is cut depends on its size).
+// No more of a set's files are cut before they are built with (each is a dozen meshes to keep).
+constexpr usize k_warm_cuts = 64;
+
+// Reads and cuts the Build tool's set ahead (files first: how one is cut depends on its size), each role's first
+// file, then each one's second and so on.
 void warm_up(EditorState& state, BuildingLoads& loads) {
     const std::vector<BuildingSet>& sets = state.scene.building_sets;
-    if (state.tool.kind != ViewportTool::Kind::build || sets.empty()) return;
+    const auto stop = [&] {
+        if (loads.warm_next < loads.warm_files.size()) state.meshes->forget_ahead();
+        loads.warm = {};
+        loads.warm_files.clear();
+        loads.warm_next = 0;
+    };
+    if (state.tool.kind != ViewportTool::Kind::build || sets.empty()) {
+        if (loads.warm_next < loads.warm_files.size()) stop();
+        return;
+    }
     const auto at = std::find_if(sets.begin(), sets.end(), [&](const BuildingSet& s) { return s.name == state.tool.build_set; });
     const BuildingSet& set = at != sets.end() ? *at : sets.front(); // (as the tool takes)
     if (loads.warm_scene != state.scene_generation || !(loads.warm == set)) {
+        stop();
         loads.warm = set;
         loads.warm_scene = state.scene_generation;
-        loads.warm_files.clear();
-        loads.warm_next = 0;
+        std::map<BuildingRole, usize> count;
+        std::vector<std::pair<usize, std::string>> files;
         for (const BuildingPiece& p : set.pieces) {
-            if (p.mesh.empty() || !(p.weight > 0.0f) || std::find(loads.warm_files.begin(), loads.warm_files.end(), p.mesh) != loads.warm_files.end()) continue;
-            loads.warm_files.push_back(p.mesh);
-            if (state.meshes->find_normalized(p.mesh) == nullptr) (void)state.meshes->load_later(p.mesh);
+            if (!p.mesh.empty() && may_be_laid(set, p)) files.emplace_back(count[p.role]++, p.mesh);
+        }
+        std::stable_sort(files.begin(), files.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+        std::unordered_set<std::string> seen;
+        for (auto& [turn, file] : files) {
+            if (!seen.insert(file).second) continue;
+            if (state.meshes->find_normalized(file) == nullptr) (void)state.meshes->load_later(file, false, true);
+            loads.warm_files.push_back(std::move(file));
         }
     }
     // (Several a frame: those ready together go into the library, and so into the scene's lists, in one.)
@@ -3214,12 +3263,19 @@ void warm_up(EditorState& state, BuildingLoads& loads) {
         const MeshLibrary::Mesh* const mesh = state.meshes->find_normalized(file);
         if (mesh == nullptr && state.meshes->is_loading(file)) return;
         ++loads.warm_next;
-        if (mesh == nullptr || !set.breakable || mesh->box_min.x > mesh->box_max.x) continue; // (one that cannot be read is said when it is built with)
+        // (One that cannot be read is said when it is built with, read anew then.)
+        if (mesh == nullptr) state.meshes->forget_loading(file);
+        if (mesh == nullptr || !set.breakable || loads.warm_next > k_warm_cuts || mesh->box_min.x > mesh->box_max.x) continue;
         const bool has_kit = std::any_of(state.scene.kits.begin(), state.scene.kits.end(), [&](const world::Kit& k) {
             return !k.pieces.empty() && k.pieces[0].whole && k.pieces[0].mesh == file;
         });
-        if (!has_kit) (void)state.meshes->cut_later(building_piece_cut(*mesh));
+        if (!has_kit) (void)state.meshes->cut_later(building_piece_cut(*mesh), true);
     }
+}
+
+// Not to be built after all: what of it could not be read is read anew when next asked for.
+void let_go_of(EditorState& state, const BuildingLoads::Ask& ask) {
+    for (const std::string& path : ask.waiting) state.meshes->forget_loading(path);
 }
 
 } // namespace
@@ -3234,7 +3290,7 @@ CommandResult build_when_ready(ai::CommandRegistry& registry, EditorState& state
     }
     args["background"] = true;
     BuildingLoads& loads = loads_of(state);
-    BuildingLoads::Ask ask{command, std::move(args), state.scene_generation, {}, 0, 0, std::move(then)};
+    BuildingLoads::Ask ask{command, std::move(args), state.scene_generation, registry.undo_step(), {}, 0, 0, std::move(then)};
     if (loads.asks.empty()) {
         const CommandResult result = registry.execute(ask.command, ask.args, {});
         if (!waits(result, ask)) {
@@ -3248,9 +3304,32 @@ CommandResult build_when_ready(ai::CommandRegistry& registry, EditorState& state
     return CommandResult::success({{"loading", true}, {"meshes", Json::array()}});
 }
 
-void build_next_frame(EditorState& state, const std::string& command, Json args) {
+void build_next_frame(ai::CommandRegistry& registry, EditorState& state, const std::string& command, Json args) {
     args["background"] = true;
-    loads_of(state).asks.push_back({command, std::move(args), state.scene_generation, {}, 0, 0, {}});
+    loads_of(state).asks.push_back({command, std::move(args), state.scene_generation, registry.undo_step(), {}, 0, 0, {}});
+}
+
+bool drop_waiting_build(EditorState& state) {
+    if (state.building_loads == nullptr) return false;
+    std::vector<BuildingLoads::Ask>& asks = state.building_loads->asks;
+    const auto last = std::find_if(asks.rbegin(), asks.rend(), [](const BuildingLoads::Ask& ask) { return ask.args.contains("points"); });
+    if (last == asks.rend()) return false;
+    const BuildingLoads::Ask ask = std::move(*last);
+    asks.erase(std::next(last).base());
+    let_go_of(state, ask);
+    log_info("editor", ask.command + ": not built, it was still loading");
+    return true;
+}
+
+std::optional<std::string> undo_waiting_build(ai::CommandRegistry& registry, EditorState& state) {
+    if (state.building_loads == nullptr || state.building_loads->asks.empty()) return std::nullopt;
+    std::vector<BuildingLoads::Ask>& asks = state.building_loads->asks;
+    if (asks.back().scene != state.scene_generation || registry.undo_step() > asks.back().undo_step) return std::nullopt;
+    const BuildingLoads::Ask ask = std::move(asks.back());
+    asks.pop_back();
+    let_go_of(state, ask);
+    tell_dropped(state, ask, "undone while its files were read");
+    return ask.command;
 }
 
 void building_frame(ai::CommandRegistry& registry, EditorState& state) {
@@ -3266,7 +3345,8 @@ void building_frame(ai::CommandRegistry& registry, EditorState& state) {
     if (!dropped.empty()) {
         std::erase_if(loads.asks, [&](const BuildingLoads::Ask& ask) { return ask.scene != state.scene_generation; });
         for (const BuildingLoads::Ask& ask : dropped) {
-            tell(ask, CommandResult::failure("another scene was opened while its files were read"));
+            let_go_of(state, ask);
+            tell_dropped(state, ask, "another scene was opened while its files were read");
         }
     }
     if (loads.asks.empty() || pictures_reading(loads)) return;
@@ -3277,12 +3357,17 @@ void building_frame(ai::CommandRegistry& registry, EditorState& state) {
     BuildingLoads::Ask ask = std::move(front);
     loads.asks.erase(loads.asks.begin());
     if (++ask.rounds > k_most_rounds) ask.args.erase("background");
+    const u64 step = registry.undo_step();
     const CommandResult result = registry.execute(ask.command, ask.args, {});
+    // (Those asked after it are still the last thing done, if they were.)
+    for (BuildingLoads::Ask& later : loads.asks) {
+        if (later.undo_step >= step) later.undo_step = registry.undo_step();
+    }
     if (waits(result, ask)) {
         loads.asks.insert(loads.asks.begin(), std::move(ask));
         return;
     }
-    if (!result.ok) log_warning("editor", ask.command + ": " + result.error);
+    if (!result.ok && !ask.then) log_warning("editor", ask.command + ": " + result.error);
     tell(ask, result);
 }
 

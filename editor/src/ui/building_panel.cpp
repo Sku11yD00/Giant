@@ -56,11 +56,11 @@ BuildingPanel::BuildingPanel(ai::CommandRegistry& commands, EditorState& state) 
          .settings = {"Role", "Variant", "Next variant"},
          .order = 50,
          .shows = [s](const world::Entity& e) { return building_piece_of(s->scene, e).has_value(); },
-         .draw = [s](const world::Entity& e, DetailsEdit& edit) {
+         .draw = [s, &commands](const world::Entity& e, DetailsEdit& edit) {
              // (A file not read yet is read in the background; in play none is, and nothing waits.)
              const auto swap = [&](Json args) {
                  if (s->play != nullptr && s->play->playing()) edit.run("swap_building_pieces", std::move(args));
-                 else build_next_frame(*s, "swap_building_pieces", std::move(args));
+                 else build_next_frame(commands, *s, "swap_building_pieces", std::move(args));
              };
              const std::optional<PlacedPiece> of = building_piece_of(s->scene, e);
              if (!of) return;
@@ -210,7 +210,7 @@ void BuildingPanel::draw_sets() {
     if (clicked || (entered && m_folder[0] != '\0')) {
         const std::string folder = m_folder.data();
         bool replace = false;
-        const std::string name = building_set_name_for(m_state.scene.building_sets, folder, &replace);
+        const std::string name = building_set_name_for(m_state, folder, &replace);
         m_note = "Reading the pieces of " + folder + "...";
         m_note_bad = false;
         (void)build_when_ready(m_commands, m_state, "make_building_set", {{"name", name}, {"folder", folder}, {"replace", replace}},
@@ -219,6 +219,7 @@ void BuildingPanel::draw_sets() {
                                        made(result.value);
                                        return;
                                    }
+                                   log_warning("editor", "make_building_set: " + result.error);
                                    m_note = result.error;
                                    m_note_bad = true;
                                });

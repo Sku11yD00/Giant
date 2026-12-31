@@ -1,5 +1,6 @@
 #include "ground_wait.h"
 
+#include "building_commands.h"
 #include "editor_commands.h"
 #include "world_streaming.h"
 
@@ -35,6 +36,9 @@ void GroundWait::check(EditorState& state) {
 ai::CommandResult GroundWait::run(EditorState& state, ai::CommandRegistry& commands, std::string_view command, const ai::Json& args,
                                   ai::ExecuteOptions options) {
     check(state);
+    if (command == "undo") {
+        if (const std::optional<std::string> dropped = undo_waiting_build(commands, state)) return ai::CommandResult::success({{"dropped", *dropped}});
+    }
     if (command == "undo" && !m_edits.empty() && commands.undo_step() <= m_undo_step) {
         // (Nothing was done since: the last thing done is the one that waits.)
         const std::string dropped = m_edits.front().command;

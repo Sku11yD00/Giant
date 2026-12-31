@@ -31,12 +31,14 @@ struct BuildingLoads {
         std::string command;
         ai::Json args;
         u64 scene = 0;                    // the scene it is for (EditorState::scene_generation)
+        u64 undo_step = 0;                // the last undo step when it was asked (CommandRegistry::undo_step)
         std::vector<std::string> waiting; // the meshes it said it waits for (MeshLibrary::is_loading)
         usize next = 0;                   // the first of them not known to be there
         u32 rounds = 0;
         std::function<void(const ai::CommandResult&)> then; // told how it went
     };
     std::vector<Ask> asks;
+    bool dropping = false; // while a `then` is told that its ask was given up (undone, another scene), not refused
     // A file's picture map (a made gable takes its wall's), read on a thread of its own: by file and role.
     struct Picture {
         u64 serial = 0; // of the mesh it was read for
@@ -57,7 +59,11 @@ struct BuildingLoads {
 ai::CommandResult build_when_ready(ai::CommandRegistry& registry, EditorState& state, const std::string& command, ai::Json args,
                                    std::function<void(const ai::CommandResult&)> then = {});
 // The same, never before the next frame: for a card drawn from what it would change.
-void build_next_frame(EditorState& state, const std::string& command, ai::Json args);
+void build_next_frame(ai::CommandRegistry& registry, EditorState& state, const std::string& command, ai::Json args);
+// The last wall, room or building asked for that waits for its files is not built after all; false when none waits.
+bool drop_waiting_build(EditorState& state);
+// "undo" while the last thing done waits for its files: that is dropped (its command returned), nothing undone.
+std::optional<std::string> undo_waiting_build(ai::CommandRegistry& registry, EditorState& state);
 // Each frame but in play, after MeshLibrary::poll: runs what waited and is ready, and with the Build tool in
 // hand reads and cuts its set's files ahead, so that the first building stands at once.
 void building_frame(ai::CommandRegistry& registry, EditorState& state);
@@ -156,6 +162,8 @@ bool is_grey_box_set(const world::BuildingSet& set);
 // name came from another folder, the first free "<name> 2", "<name> 3"... `replace` (if given) says whether
 // the name is that folder's own set already (make_building_set's replace).
 std::string building_set_name_for(const std::vector<world::BuildingSet>& sets, const std::string& folder, bool* replace);
+// The same, beside the scene's sets those whose files are still being read.
+std::string building_set_name_for(const EditorState& state, const std::string& folder, bool* replace);
 
 // How a building is topped (build_building): `automatic` a gable roof on a four-sided outline with
 // right angles, else flat.

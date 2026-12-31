@@ -446,7 +446,7 @@ void AssetBrowser::folder_menu(const std::string& folder) {
                     path = path_to_utf8(root / path_from_utf8(folder));
                 }
                 bool replace = false;
-                const std::string name = building_set_name_for(m_state.scene.building_sets, path, &replace);
+                const std::string name = building_set_name_for(m_state, path, &replace);
                 (void)build_when_ready(m_commands, m_state, "make_building_set", {{"name", name}, {"folder", path}, {"replace", replace}},
                                        [this, name](const ai::CommandResult& result) {
                                            if (!result.ok) {

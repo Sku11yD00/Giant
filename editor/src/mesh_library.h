@@ -436,7 +436,8 @@ public:
         u32 meshes_made = 0;      // a choppable tree's cut meshes and itself, made so far
         u32 meshes = 0;           // of so many (0: not known yet)
     };
-    Loading load_later(std::string_view path, bool again = false);
+    // `ahead`: nobody waits for it yet: it comes after all that is waited for, and joins it once asked for without.
+    Loading load_later(std::string_view path, bool again = false, bool ahead = false);
     void forget_loading(std::string_view path);
     // Cuts a file in the background as `cut` does and makes every piece's mesh, on other threads, then
     // hands them over (poll) as one: asked again until it is done. Then `made` is the cut without its
@@ -448,12 +449,17 @@ public:
         std::shared_ptr<const CutMade> made;
         std::string error;
     };
-    Cutting cut_later(const CutAsk& ask);
+    // (While the whole is loaded again because the file changed, `path` is the file's.)
+    Cutting cut_later(const CutAsk& ask, bool ahead = false);
+    // What was asked for ahead and has not started is not made.
+    void forget_ahead();
+    // Files read and made by whoever asked, not in the background (made shapes, "@...", not counted).
+    u64 read_here() const { return m_read_here; }
     // That kept cut, if there is one (cut_later has made it and it still is the file's).
     std::shared_ptr<const CutMade> ready_cut(const CutAsk& ask);
     // Once a frame, on the main thread: hands over what is made, for about `ms` at most, and
     // starts the next that waits, in the order asked for: small files up to k_poll_files at once, a tree or
-    // a big file (k_big_file) alone, on up to five threads below the frame's. Several done close together go
+    // a big file (k_big_file) alone, on a few threads below the frame's. Several done close together go
     // into the library together (k_hand_over_seconds): each time, the scene's draw lists are made anew.
     void poll(double ms = k_poll_ms);
     // What is on its way, in the order asked for: path and how far.
@@ -468,6 +474,7 @@ public:
     static constexpr usize k_poll_files = 3;
     static constexpr u64 k_big_file = 32ull << 20;
     static constexpr float k_hand_over_seconds = 0.2f;
+    static constexpr float k_hand_over_ahead_seconds = 2.0f; // with none there that is waited for
     // Done and not asked about for so long: let go (the mesh stays), so the same asked again much
     // later (a file exported anew) is read again.
     static constexpr float k_forget_seconds = 120.0f;
@@ -573,6 +580,8 @@ private:
         std::uintmax_t bytes = 0;
     };
     std::vector<ReadyCut> m_ready_cuts;
+    std::vector<std::string> m_read_again; // files read again in the background, their stretches not yet
+    u64 m_read_here = 0;
     std::chrono::steady_clock::time_point m_handed_over{}; // when the last background loads went into the library
     std::vector<std::unique_ptr<Mesh>> m_meshes; // stable addresses
     std::unordered_map<std::string, Mesh*> m_by_path;
