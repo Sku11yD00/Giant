@@ -693,16 +693,33 @@ std::vector<RoadStrip> RoadMeshes::strips_of(const world::Terrain& terrain, worl
         o.sz /= o.half;
         return o;
     };
-    // (By what shows of the other road: in the corner between two, where both their soft edges have
-    // given way to the ground, each edge turning hard at the other's full width left a sharp spike
-    // of road standing in the grass; the owner's PC, 2026-12-31. And from half way in to where this
-    // one's own edge shows, for roads that meet at a slant.)
-    const auto edge_joined = [&](const Row& r, double side) {
-        const double in = 0.5 * frayed(2.0 * r.half, road.soft, terrain.spacing());
-        const auto on = [&](double off) {
-            return on_another(r.x + r.sx * side * off, r.z + r.sz * side * off, r.along, 2.0 * r.half, true);
-        };
-        return on(r.half) || (in > 0.0 && on(r.half - in));
+    // By what shows of the other road: in the corner between two, where both their soft edges have
+    // given way to the ground, each edge turning hard at the other's full width left a sharp spike of
+    // road standing in the grass (the owner's PC, 2026-12-31).
+    const auto on_shown = [&](const Row& r, double side, double at_side) {
+        return on_another(r.x + r.sx * side * at_side, r.z + r.sz * side * at_side, r.along, 2.0 * r.half, true);
+    };
+    const auto edge_joined = [&](const Row& r, double side) { return on_shown(r, side, r.half); };
+    // How soft a row's edge is (`joined`: on another road). Hard once the edge and all of its fray
+    // lie on the other road. At a slant one of the two comes first. The fray's inner side: the edge
+    // is softer by as much as lies there, so what shows of it follows the other road's side out into
+    // the corner. The edge itself: soft still, but dipped under the other road, which so covers just
+    // what is on it. (Cut square, either was a step in the corner.)
+    const double own_fray = frayed(static_cast<double>(widest), road.soft, terrain.spacing());
+    const auto further = [&](const Row& r, double side) {
+        return own_fray > 0.0 && !about.empty() && on_shown(r, side, std::max(r.half - own_fray, 0.0));
+    };
+    const auto softness = [&](const Row& r, double side, bool joined) -> u8 {
+        if (!further(r, side)) return joined && !(own_fray > 0.0) ? u8{0} : soft_level;
+        if (joined) return 0;
+        double off = 0.0, on = own_fray; // metres in from the edge: not on the other road, and on it
+        for (int k = 0; k < 8; ++k) {
+            const double mid = 0.5 * (off + on);
+            (on_shown(r, side, std::max(r.half - mid, 0.0)) ? on : off) = mid;
+        }
+        const double step_in = 2.0 * r.half / static_cast<double>(across - 1);
+        const double level = 0.5 / std::max(1.0 - on / step_in, 0.5) * static_cast<double>(k_road_soft_levels);
+        return static_cast<u8>(std::clamp<long>(std::lround(level), 1, soft_level));
     };
     // Puts a row down (`i`: the sample it counts as, for the run's ends); false where there is no ground.
     // `joined`: whether its two sides lie on another road.
@@ -725,7 +742,7 @@ std::vector<RoadStrip> RoadMeshes::strips_of(const world::Terrain& terrain, worl
             const bool joined = edge_point ? joined_sides[c == 0 ? 0 : 1]
                                            : road_end && on_another(row_at[c][0], row_at[c][1], r.along, 2.0 * r.half);
             if (edge_point) {
-                strip.soft.push_back(!joined ? soft_level : u8{0});
+                strip.soft.push_back(softness(r, c == 0 ? -1.0 : 1.0, joined));
                 // A soft edge's foot stands out from it, under the ground there; straight down
                 // where it would come to lie on a road, or past the ground's end.
                 Vec3 foot = row[c];
@@ -747,6 +764,7 @@ std::vector<RoadStrip> RoadMeshes::strips_of(const world::Terrain& terrain, worl
     };
     std::optional<Row> last;
     std::array<bool, 2> last_joined{}; // its two sides (as the first and last points of its row)
+    std::array<bool, 2> last_met{};    // and whether they are on another road further in (`further`)
     for (u32 i = from; i <= to; ++i) {
         const std::optional<Row> here = row_of(i);
         if (!here) {
@@ -759,23 +777,28 @@ std::vector<RoadStrip> RoadMeshes::strips_of(const world::Terrain& terrain, worl
         // side's own verge lay across the other road's surface, a pale strip with dark flecks in it.
         std::array<bool, 2> joined{};
         if (!about.empty()) joined = {edge_joined(*here, -1.0), edge_joined(*here, 1.0)};
-        if (last && joined != last_joined) {
-            std::array<double, 4> cuts{};
+        std::array<bool, 2> met{};
+        if (!about.empty() && own_fray > 0.0) met = {further(*here, -1.0), further(*here, 1.0)};
+        if (last && (joined != last_joined || met != last_met)) {
+            std::array<double, 8> cuts{};
             usize count = 0;
             for (const usize e : {usize{0}, usize{1}}) {
-                const bool was = last_joined[e];
-                if (was == joined[e]) continue;
                 const double side = e == 0 ? -1.0 : 1.0;
-                double lo = 0.0, hi = 1.0;
                 const double fine = 0.01 / std::max(here->along - last->along, 0.01); // to a centimetre
-                while (hi - lo > fine) {
-                    const double mid = 0.5 * (lo + hi);
-                    (edge_joined(between(*last, *here, mid), side) == was ? lo : hi) = mid;
-                }
-                cuts[count++] = lo;
-                cuts[count++] = hi;
+                // (Where its fray's inner side comes onto the other road, or off it: a row either side too.)
+                const auto cut_where = [&](bool was, const auto& is) {
+                    double lo = 0.0, hi = 1.0;
+                    while (hi - lo > fine) {
+                        const double mid = 0.5 * (lo + hi);
+                        (is(between(*last, *here, mid), side) == was ? lo : hi) = mid;
+                    }
+                    cuts[count++] = lo;
+                    cuts[count++] = hi;
+                };
+                if (met[e] != last_met[e]) cut_where(last_met[e], further);
+                if (joined[e] != last_joined[e]) cut_where(last_joined[e], edge_joined);
             }
-            // (In order, four at most. std::sort's code for longer lists is an error to GCC here.)
+            // (In order, eight at most. std::sort's code for longer lists is an error to GCC here.)
             for (usize k = 1; k < count; ++k) {
                 for (usize j = k; j > 0 && cuts[j] < cuts[j - 1]; --j) std::swap(cuts[j], cuts[j - 1]);
             }
@@ -794,6 +817,7 @@ std::vector<RoadStrip> RoadMeshes::strips_of(const world::Terrain& terrain, worl
         }
         last = here;
         last_joined = joined;
+        last_met = met;
     }
     close();
     return out;

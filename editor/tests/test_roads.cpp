@@ -940,16 +940,12 @@ GIANT_TEST("road meshes: a road's edges are soft by its setting, hard where they
                     const bool a = s.under[r * n + edge] != 0, b = s.under[(r + 1) * n + edge] != 0;
                     if (a == b) continue;
                     ++changes;
-                    // Both within 2 cm of where the other road shows, 0.75 m in from its side (its soft
-                    // edge), by the point itself or one half as far in from it, whichever is on it first.
+                    // Both within 2 cm of where the other road shows, 0.75 m in from its side (its soft edge).
                     for (const usize k : {r, r + 1}) {
                         const Vec3 p = s.points[k * n + edge];
-                        const Vec3 in = (s.points[k * n + (n - 1 - edge)] - p) * (0.375f / 6.0f);
-                        const auto off = [&](const Vec3& at) {
-                            return level ? std::abs((static_cast<double>(at.x) - 12.0) * 56.0 - (static_cast<double>(at.z) - 4.0) * 40.0) / len
-                                         : std::abs(static_cast<double>(at.z) - 30.0);
-                        };
-                        GIANT_CHECK(std::abs(std::min(off(p), off(p + in)) - 2.25) < 0.02);
+                        const double off = level ? std::abs((static_cast<double>(p.x) - 12.0) * 56.0 - (static_cast<double>(p.z) - 4.0) * 40.0) / len
+                                                 : std::abs(static_cast<double>(p.z) - 30.0);
+                        GIANT_CHECK(std::abs(off - 2.25) < 0.02);
                     }
                 }
             }
@@ -1015,6 +1011,77 @@ GIANT_TEST("road meshes: a road's edges are soft by its setting, hard where they
         }
     }
     GIANT_CHECK(end_left_hard == 0);
+}
+
+GIANT_TEST("road meshes: what shows of two roads that meet, square or at a slant, crossing or ending there, is the two roads and no more, corners too") {
+    Fixture f;
+    GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {63, 63}}, {"samples", 64}, {"height", 5}}).ok);
+    const world::Terrain& terrain = f.state.scene.terrain;
+    // One along x, 7 m wide; another 6 m wide through (32, 30) turned from it, whole or from its middle on.
+    // Points 1 m apart across: their edges show 0.5 m in.
+    for (const double turn : {90.0, 65.0, 50.0, 125.0}) {
+        for (const bool tee : {false, true}) {
+            const double dx = std::cos(turn * 0.017453292519943295), dz = std::sin(turn * 0.017453292519943295);
+            world::GroundRecipe recipe;
+            for (int k = 0; k < 2; ++k) {
+                world::RecipeStep s;
+                s.kind = world::RecipeStepKind::path;
+                s.surface = world::PathSurface::road;
+                s.road_soft_edge = 1.0f;
+                const double back = tee ? 0.0 : 26.0;
+                s.path = k == 0 ? std::vector<world::RecipePathPoint>{{4.0, 30.0, 7.0f}, {60.0, 30.0, 7.0f}}
+                                : std::vector<world::RecipePathPoint>{{32.0 - back * dx, 30.0 - back * dz, 6.0f}, {32.0 + 26.0 * dx, 30.0 + 26.0 * dz, 6.0f}};
+                recipe.steps.push_back(std::move(s));
+            }
+            RoadMeshes roads(nullptr);
+            roads.finish(terrain, recipe);
+            const std::vector<RoadStrip> strips = roads.strips(terrain, {0, 0});
+            // The topmost of the roads at a point, and how soft it is there (over a half: the ground shows).
+            const auto shows = [&](float x, float z) {
+                float top = -1e9f, soft = 1.0f;
+                for (const RoadStrip& s : strips) {
+                    const usize n = s.across;
+                    for (usize r = 0; r + 1 < s.along.size(); ++r) {
+                        for (usize c = 0; c + 1 < n; ++c) {
+                            const usize a = r * n + c;
+                            for (const std::array<usize, 3>& t : {std::array<usize, 3>{a, a + n, a + 1}, std::array<usize, 3>{a + 1, a + n, a + n + 1}}) {
+                                const Vec3 &p = s.points[t[0]], &q = s.points[t[1]], &w = s.points[t[2]];
+                                const float area = (q.x - p.x) * (w.z - p.z) - (w.x - p.x) * (q.z - p.z);
+                                if (std::abs(area) < 1e-9f) continue;
+                                const float v = ((x - p.x) * (w.z - p.z) - (w.x - p.x) * (z - p.z)) / area;
+                                const float u = ((q.x - p.x) * (z - p.z) - (x - p.x) * (q.z - p.z)) / area;
+                                if (v < 0.0f || u < 0.0f || u + v > 1.0f) continue;
+                                const auto level = [&](usize k) {
+                                    const usize col = k % n;
+                                    return col == 0 || col + 1 == n ? static_cast<float>(s.soft[k / n * 2 + (col == 0 ? 0 : 1)]) / static_cast<float>(k_road_soft_levels) : 0.0f;
+                                };
+                                const float y = p.y * (1.0f - u - v) + q.y * v + w.y * u;
+                                if (y <= top) continue;
+                                top = y;
+                                soft = level(t[0]) * (1.0f - u - v) + level(t[1]) * v + level(t[2]) * u;
+                            }
+                        }
+                    }
+                }
+                return soft < 0.5f;
+            };
+            usize wrong = 0, seen = 0;
+            for (float z = 22.0f; z <= 38.0f; z += 0.1f) {
+                for (float x = 22.0f; x <= 42.0f; x += 0.1f) {
+                    const double from_x = static_cast<double>(x) - 32.0, from_z = static_cast<double>(z) - 30.0;
+                    const double in_first = 3.0 - std::abs(from_z); // metres inside what shows of each
+                    double in_second = 2.5 - std::abs(from_x * dz - from_z * dx);
+                    if (tee) in_second = std::min(in_second, from_x * dx + from_z * dz);
+                    const double in = std::max(in_first, in_second);
+                    if (std::abs(in) < 0.12) continue; // (at the very edge: it narrows in seven steps)
+                    ++seen;
+                    wrong += shows(x, z) != (in > 0.0) ? usize{1} : usize{0};
+                }
+            }
+            if (wrong > 0) std::printf("  turn %.0f %s: %zu of %zu points\n", turn, tee ? "ending" : "crossing", wrong, seen);
+            GIANT_CHECK(seen > 20000 && wrong == 0);
+        }
+    }
 }
 
 GIANT_TEST("ground recipe: a road's colour or wear changed alone is one undo step") {
