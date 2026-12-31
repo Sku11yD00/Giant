@@ -1107,7 +1107,7 @@ PhysicsState::Kick PhysicsState::kick(world::EntityId from, const DVec3& origin,
         if (mass > 0.0f) {
             // (It had its blow, and is in the way still, whichever part of the foot met it first.)
             if (std::find(kicked.heavy.begin(), kicked.heavy.end(), hit->body) != kicked.heavy.end()) {
-                out.held = true;
+                out.held = true, out.held_at = hit->point;
                 return out;
             }
             // Loose: sent off no faster than the foot goes, whatever is behind it, and gone by.
@@ -1121,14 +1121,14 @@ PhysicsState::Kick PhysicsState::kick(world::EntityId from, const DVec3& origin,
             (stops ? kicked.heavy : kicked.loose).push_back(hit->body);
             out.loosened += m_bodies.knock(hit->body, hit->part, impulse, along);
             if (stops) {
-                out.held = true;
+                out.held = true, out.held_at = hit->point;
                 return out;
             }
             continue;
         }
         const std::pair<world::EntityId, u32> thing{owner.entity, owner.entity != 0 ? owner.piece.value_or(~0u) : hit->body};
         if (std::find(kicked.stood.begin(), kicked.stood.end(), thing) != kicked.stood.end()) {
-            out.held = true; // (it had its blow, and stands)
+            out.held = true, out.held_at = hit->point; // (it had its blow, and stands)
             return out;
         }
         // One blow a foot gives what stands: told once, for what reacts with no body of its own.
@@ -1151,7 +1151,7 @@ PhysicsState::Kick PhysicsState::kick(world::EntityId from, const DVec3& origin,
         out.loosened += loosened;
         if (loosened == 0) {
             kicked.stood.push_back(thing);
-            out.held = true;
+            out.held = true, out.held_at = hit->point;
             return out;
         }
         kicked.gave = true;

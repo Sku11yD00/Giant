@@ -69,7 +69,7 @@ void grime_rows(const world::Material& material, GrimeRows rows, const SetGrime&
     value(set, "Ground dirt height", "ground_height", automatic.ground_height, given.ground_height,
           world::k_grime_ground_height_min, world::k_grime_ground_height_max, "%.2f m", "How far up the dirt reaches.");
     value(set, "Ground creep", "seam", automatic.seam, given.seam, 0.0f, world::k_grime_seam_max, "%.2f m",
-          "How far the terrain's own grass, sand or snow creeps up its foot, so it meets the ground in no hard line. "
+          "How far up its foot the ground reaches: soil against it, earth splashed in specks above, ending at this height. "
           "Less on small things, none on what stands on a road. 0 on inside walls keeps them clean.");
 }
 

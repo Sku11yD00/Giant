@@ -31,7 +31,7 @@ in a panel 300 points wide (`beside()`, `room_for_numbers()` in `ui/look.h`).
 | Scene | Assets | Files |
 | Scene | Timeline | Cutscenes |
 | World | Lighting | Sun, sky light, time of day; bounce light, shadows, light shafts |
-| World | Weather | Presets, clouds, wind and fog, rain and snow, storms, the ground now; whether zones or the same weather everywhere |
+| World | Weather | Presets, clouds, wind and fog, rain and snow, storms, the ground now, what rain and frost leave on glass; whether zones or the same weather everywhere |
 | World | Picture | Tone, HDR, colour, depth of field, grime on or off for the whole view |
 | World | Terrain | Brush, ground layers, the ground recipe |
 | World | Scatter, Scatter graph | Plants and stones by rule |
@@ -48,7 +48,7 @@ in a panel 300 points wide (`beside()`, `room_for_numbers()` in `ui/look.h`).
 Transform, Shape, Look, Light, Physics, Effect and Hair are built in. A card
 that says what the thing is has an `order` under 100 and comes right under
 Transform, seen without scrolling: building piece 50. The other added
-cards follow the built-in ones by `order`: skin 100, eyes and hair cards 110, face and body
+cards follow the built-in ones by `order`: skin 100, eyes and hair cards 110, mouth and face shading 115, face and body
 shapes 120, animation 130, body 135, jiggle and growth 140, foliage 200,
 grime 300, breaking 500. A road's: road 700, its look 710, wear and
 weather 720, roadside 730, bake 740.

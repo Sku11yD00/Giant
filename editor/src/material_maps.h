@@ -61,6 +61,49 @@ inline ai::Json maps_schema() {
     j["properties"]["through"] = path("Colour image of the sun's light through a thin surface (a leaf's, "
                                       "yellower than its face), multiplying through_color. Read only where "
                                       "through_color is given.");
+    // The colour's shading (world::ColourShade), built a level at a time for the same reason.
+    const auto number = [](double least, double most, const char* about) {
+        ai::Json n = ai::Json::object();
+        n["type"] = "number";
+        n["minimum"] = least;
+        n["maximum"] = most;
+        n["description"] = about;
+        return n;
+    };
+    ai::Json shade = ai::Json::object();
+    shade["type"] = "object";
+    shade["additionalProperties"] = false;
+    shade["description"] = "Shading worked into the base_color texture as it is cooked, so drawing it costs nothing more "
+                           "(a mouth's teeth, gums and tongue, a head's nostrils and mouth). Fields left out are kept; "
+                           "read only with a base_color map.";
+    shade["properties"]["gradient"] = path("Image running from the front (white) to the back (black), as a mouth's; \"\" for none.");
+    ai::Json channel = ai::Json::object();
+    channel["type"] = "integer";
+    channel["minimum"] = 0;
+    channel["maximum"] = 2;
+    channel["description"] = "Which channel of gradient is read: 0 red, 1 green, 2 blue. Default 0.";
+    shade["properties"]["gradient_channel"] = std::move(channel);
+    shade["properties"]["front"] = number(0, 4, "The colour times this at the front (all over without a gradient). Default 1.");
+    shade["properties"]["back"] = number(0, 4, "The colour times this at the gradient's black end. Default 1.");
+    shade["properties"]["kinds"] = path("Image whose green tells two kinds of surface apart (white the first, as teeth; black "
+                                        "the second, as gums); \"\" for none: the first all over.");
+    shade["properties"]["brightness"] = number(0, 4, "The first kind's brightness. Default 1.");
+    shade["properties"]["saturation"] = number(0, 4, "The first kind's saturation (1 as painted, 0 grey). Default 1.");
+    shade["properties"]["second_brightness"] = number(0, 4, "The second kind's brightness. Default 1.");
+    shade["properties"]["second_saturation"] = number(0, 4, "The second kind's saturation. Default 1.");
+    shade["properties"]["hollows"] = path("Image whose green, blue and alpha are white outside a hollow each and darker in it "
+                                          "(a head's mouth, nostrils and the gap of its lips); \"\" for none.");
+    shade["properties"]["hollow_green"] = number(0, 8, "How dark the hollow in green (a mouth) is drawn: the colour times that "
+                                                        "channel raised to this. Default 0: not darkened.");
+    shade["properties"]["hollow_blue"] = number(0, 8, "The same for the hollow in blue (nostrils). Default 0.");
+    shade["properties"]["hollow_alpha"] = number(0, 8, "The same for the hollow in alpha (the gap of the lips). Default 0.");
+    shade["properties"]["overlay"] = path("A second colour layer laid over the colour as an overlay (dark darkens, light lightens, mid "
+                                          "grey leaves it); \"\" for none.");
+    shade["properties"]["overlay_strength"] = number(0, 1, "How much of the overlay is laid on. Default 0: none.");
+    j["properties"]["shade"] = std::move(shade);
+    j["properties"]["normal_second"] = path("A second normal map over normal's (the same uvs and green): its slopes are added, worked "
+                                            "into the normal texture as it is cooked. Nothing without normal. \"\" for none.");
+    j["properties"]["normal_second_strength"] = number(0, 2, "How deep the second normal map's bumps are. Default 1.");
     return j;
 }
 
@@ -99,10 +142,42 @@ inline std::string apply_maps(const ai::Json& json, world::MaterialMaps& maps) {
                                    {"metallic", &maps.metallic},
                                    {"opacity", &maps.opacity},
                                    {"emissive", &maps.emissive},
-                                   {"through", &maps.through}}) {
+                                   {"through", &maps.through},
+                                   {"normal_second", &maps.normal_second}}) {
         if (std::string bad = field(key, *out); !bad.empty()) return bad;
     }
+    maps.normal_second_strength = json.value("normal_second_strength", maps.normal_second_strength);
     maps.normal_green_down = json.value("normal_green_down", maps.normal_green_down);
+    if (const auto shade = json.find("shade"); shade != json.end()) {
+        world::ColourShade& s = maps.shade;
+        // (The same checks, reading from the shade's own keys.)
+        const auto image = [&](const char* key, std::string& out) -> std::string {
+            if (!shade->contains(key)) return {};
+            world::MaterialMaps probe;
+            ai::Json as_base = ai::Json::object();
+            as_base["base_color"] = (*shade)[key];
+            if (std::string bad = apply_maps(as_base, probe); !bad.empty()) {
+                return "maps.shade." + std::string(key) + bad.substr(std::string("maps.base_color").size());
+            }
+            out = probe.base_color;
+            return {};
+        };
+        if (std::string bad = image("gradient", s.gradient); !bad.empty()) return bad;
+        if (std::string bad = image("kinds", s.kinds); !bad.empty()) return bad;
+        if (std::string bad = image("hollows", s.hollows); !bad.empty()) return bad;
+        if (std::string bad = image("overlay", s.overlay); !bad.empty()) return bad;
+        s.overlay_strength = shade->value("overlay_strength", s.overlay_strength);
+        s.gradient_channel = shade->value("gradient_channel", s.gradient_channel);
+        s.front = shade->value("front", s.front);
+        s.back = shade->value("back", s.back);
+        s.brightness[0] = shade->value("brightness", s.brightness[0]);
+        s.saturation[0] = shade->value("saturation", s.saturation[0]);
+        s.brightness[1] = shade->value("second_brightness", s.brightness[1]);
+        s.saturation[1] = shade->value("second_saturation", s.saturation[1]);
+        s.hollow_power[0] = shade->value("hollow_green", s.hollow_power[0]);
+        s.hollow_power[1] = shade->value("hollow_blue", s.hollow_power[1]);
+        s.hollow_power[2] = shade->value("hollow_alpha", s.hollow_power[2]);
+    }
     return {};
 }
 
@@ -804,6 +879,27 @@ inline ai::Json maps_json(const world::MaterialMaps& maps) {
     if (!maps.emissive.empty()) j["emissive"] = maps.emissive;
     if (!maps.through.empty()) j["through"] = maps.through;
     if (maps.normal_green_down) j["normal_green_down"] = true;
+    if (const world::ColourShade& s = maps.shade; s.kept()) {
+        ai::Json shade = ai::Json::object();
+        if (!s.gradient.empty()) shade["gradient"] = s.gradient;
+        shade["gradient_channel"] = s.gradient_channel;
+        shade["front"] = s.front;
+        shade["back"] = s.back;
+        if (!s.kinds.empty()) shade["kinds"] = s.kinds;
+        shade["brightness"] = s.brightness[0];
+        shade["saturation"] = s.saturation[0];
+        shade["second_brightness"] = s.brightness[1];
+        shade["second_saturation"] = s.saturation[1];
+        if (!s.hollows.empty()) shade["hollows"] = s.hollows;
+        shade["hollow_green"] = s.hollow_power[0];
+        shade["hollow_blue"] = s.hollow_power[1];
+        shade["hollow_alpha"] = s.hollow_power[2];
+        if (!s.overlay.empty()) shade["overlay"] = s.overlay;
+        shade["overlay_strength"] = s.overlay_strength;
+        j["shade"] = std::move(shade);
+    }
+    if (!maps.normal_second.empty()) j["normal_second"] = maps.normal_second;
+    if (!maps.normal_second.empty() || maps.normal_second_strength != 1.0f) j["normal_second_strength"] = maps.normal_second_strength;
     return j;
 }
 
@@ -868,11 +964,13 @@ inline ai::Json grime_schema() {
                {{"type", {"number", "null"}},
                 {"minimum", 0},
                 {"maximum", world::k_grime_seam_max},
-                {"description", "How far up it the terrain's own look (grass, sand, snow) creeps, metres, with a "
-                                "ragged edge, so nothing meets the ground in a hard line; a rock's shoulders too, "
+                {"description", "How far up it the ground reaches, metres, as dirt does at a real wall's foot, not as a band: "
+                                "the terrain's own look as soil against it (a crust a few centimetres high at most), specks "
+                                "of earth splashed higher and a film under them, gone by this height (the height the specks "
+                                "end at, not the soil's), so nothing meets the ground in a hard line; a rock's shoulders too, "
                                 "not flat tops, nor what stands on a road; 0 on inside walls whose floor lies flush with "
-                                "the terrain keeps them clean. Automatic by surface (dirt 0.15, brick, concrete, "
-                                "stone and plaster 0.1, wood and standard 0.08, metal 0.05, foliage, drywall and flesh 0); 0 turns it off; null: automatic again."}}},
+                                "the terrain keeps them clean. Automatic by surface (dirt 0.25, brick, concrete, "
+                                "stone and plaster 0.22, wood and standard 0.18, metal 0.12, foliage, drywall and flesh 0); 0 turns it off; null: automatic again."}}},
               {"smudges", glass_wear("Glass only: greasy wipes and smears that haze its reflections and a little of "
                                      "what shows through. Automatic 0.3; 0 turns it off; null: automatic again.")},
               {"prints", glass_wear("Glass only: fingerprints, ridged up close, a faint oval haze further off; many "

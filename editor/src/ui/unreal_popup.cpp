@@ -100,6 +100,12 @@ void UnrealPopup::draw() {
 void UnrealPopup::draw_project() {
     const std::vector<std::string> recent = m_state.unreal->projects().value_or(std::vector<std::string>{});
     m_list_open = false;
+    // The project opened last in Unreal is most likely the one meant: it is picked once, so the folders show without
+    // a click. (Once: a box emptied by hand stays empty.)
+    if (!m_first_picked && !recent.empty() && m_project[0] == '\0') {
+        m_first_picked = true;
+        pick(recent.front());
+    }
     ImGui::TextUnformatted("Project");
     const float arrow = recent.empty() ? 0.0f : ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.x;
     ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - arrow);
@@ -196,7 +202,8 @@ void UnrealPopup::draw_progress() {
     const int seconds = static_cast<int>(m_state.unreal->seconds());
     const u32 files = m_state.unreal->files_written();
     ImGui::Text("Bringing the assets over: %d:%02d, %u file%s so far", seconds / 60, seconds % 60, files, files == 1 ? "" : "s");
-    ImGui::TextWrapped("%s", files == 0 ? "Unreal is starting. The first time it opens a project this can take several minutes."
+    ImGui::TextWrapped("%s", files == 0 ? "Unreal is starting. The first time it opens a project this can take several minutes. "
+                                          "You can close this and go on working."
                                         : "You can close this and go on working.");
 }
 

@@ -348,3 +348,167 @@ GIANT_TEST("explosives: a big one keeps its fireball among many small ones at on
     }
     GIANT_CHECK(biggest > 9.0f && f.effects.stats().breaks <= f.effects.break_births_per_frame / 2);
 }
+
+GIANT_TEST("glass: a plain box of glass, a mirror and a kit's own pane shatter when struck with nothing asked for first; off, they stand") {
+    Fixture f;
+    const auto cube = [&f](double x, const Json& more) {
+        Json e{{"shape", "cube"}, {"position", {x, 1.0, 0.0}}, {"scale", {2.0, 2.0, 0.02}}};
+        e.update(more);
+        return f.ok("create_entity", e)["id"].get<world::EntityId>();
+    };
+    const world::EntityId pane = cube(0.0, {{"glass", true}});
+    const world::EntityId mirror = cube(10.0, {{"mirror", {{"on", true}}}, {"metallic", 1.0}, {"roughness", 0.03}});
+    const world::EntityId thrown = cube(20.0, {{"surface", "glass"}, {"body", "dynamic"}, {"mass", 5}});
+    const world::EntityId brick = cube(30.0, {{"surface", "brick"}});
+    // Left as they are: one hidden (a barrier), a bead, a sheet of ice.
+    const world::EntityId hidden = cube(50.0, {{"glass", true}, {"visible", false}});
+    const world::EntityId bead = f.ok("create_entity", {{"shape", "cube"}, {"position", {60, 1, 0}}, {"scale", {0.05, 0.05, 0.05}}, {"glass", true}})["id"].get<world::EntityId>();
+    const world::EntityId ice = f.ok("create_entity", {{"shape", "cube"}, {"position", {0, -5, 200}}, {"scale", {40, 0.5, 40}}, {"surface", "glass"}})["id"].get<world::EntityId>();
+    // A wall with a window written by hand: two jambs, a sill, a lintel and the pane between them.
+    world::Kit wall;
+    wall.name = "window wall";
+    wall.breakable = true;
+    const auto add = [&wall](const char* name, const DVec3& at, const Vec3& size, world::Surface of) {
+        world::KitPiece p;
+        p.name = name;
+        p.shape = world::Shape::cube;
+        p.transform.position = at;
+        p.transform.scale = size;
+        p.material.surface = of;
+        wall.pieces.push_back(p);
+    };
+    add("sill", {0.0, 0.5, 0.0}, {2.0f, 1.0f, 0.2f}, world::Surface::brick);
+    add("pane", {0.0, 1.5, 0.0}, {2.0f, 1.0f, 0.02f}, world::Surface::glass);
+    add("lintel", {0.0, 2.25, 0.0}, {3.0f, 0.5f, 0.2f}, world::Surface::brick);
+    add("left", {-1.25, 1.0, 0.0}, {0.5f, 2.0f, 0.2f}, world::Surface::brick);
+    add("right", {1.25, 1.0, 0.0}, {0.5f, 2.0f, 0.2f}, world::Surface::brick);
+    f.state.scene.kits.push_back(wall);
+    // A shop front by hand: one large pane, turned a quarter round, on a kerb.
+    world::Kit front;
+    front.name = "shop front";
+    front.breakable = true;
+    {
+        world::KitPiece kerb, large;
+        kerb.shape = large.shape = world::Shape::cube;
+        kerb.transform.position = {0.0, 0.1, 0.0};
+        kerb.transform.scale = {0.2f, 0.2f, 3.0f};
+        kerb.material.surface = world::Surface::concrete;
+        large.name = "front";
+        large.transform.position = {0.0, 1.7, 0.0};
+        large.transform.scale = {3.0f, 3.0f, 0.02f};
+        large.transform.rotation = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, 1.5707963f);
+        large.material.glass = true;
+        front.pieces = {kerb, large};
+    }
+    f.state.scene.kits.push_back(front);
+    world::Entity placed;
+    placed.shape = world::Shape::kit;
+    placed.kit = "window wall";
+    placed.transform.position = {40.0, 0.0, 0.0};
+    const world::EntityId house = f.state.scene.add(placed);
+    const usize steps = f.ok("get_history")["undo"].size();
+
+    // Off: simulating starts and all is as it was made; a blow leaves the pane standing.
+    GIANT_CHECK(f.ok("set_break_effects", {{"glass_shatters", false}})["glass_shatters"] == false);
+    (void)f.ok("simulate", {{"on", true}});
+    f.frames(2);
+    GIANT_CHECK(f.state.scene.find(pane)->shape == world::Shape::cube && f.state.scene.find_kit("window wall")->pieces.size() == 5);
+    f.state.camera.position = {0.0, 1.0, 2.0};
+    GIANT_CHECK(f.ok("swing")["hit"] == true);
+    f.frames(5);
+    GIANT_CHECK(f.state.scene.find(pane)->shape == world::Shape::cube && f.physics.piece_poses().empty());
+    (void)f.ok("simulate", {{"on", false}});
+    GIANT_CHECK(f.commands.undo() && f.state.scene.destruction.glass_shatters);
+    GIANT_CHECK(f.ok("get_history")["undo"].size() == steps);
+    // In the editor only a command cuts (a step of its own); a game, which has no steps, at its start.
+    GIANT_CHECK(shatter_glass_by_default(f.state) == 0 && f.state.scene.find(pane)->shape == world::Shape::cube);
+
+    // On (as a world is made): cut as simulating starts, in one step that can be undone.
+    (void)f.ok("simulate", {{"on", true}});
+    GIANT_CHECK(f.ok("get_history")["undo"].size() == steps + 1);
+    const world::Entity& glass = *f.state.scene.find(pane);
+    GIANT_CHECK(glass.shape == world::Shape::kit && glass.kit == "Glass" && f.state.scene.find(mirror)->kit == "Mirror");
+    GIANT_CHECK(f.state.scene.find(mirror)->mirror.on && f.state.scene.kit_of(glass)->pieces.size() > 35);
+    // What moves and what is not glass stay the boxes they are.
+    GIANT_CHECK(f.state.scene.find(thrown)->shape == world::Shape::cube && f.state.scene.find(brick)->shape == world::Shape::cube);
+    GIANT_CHECK(f.state.scene.find(hidden)->shape == world::Shape::cube && f.state.scene.find(bead)->shape == world::Shape::cube && f.state.scene.find(ice)->shape == world::Shape::cube);
+    // The shop front: no more shards than may be cut from one piece, turned as the pane is (thin along x).
+    {
+        const world::Kit& shop = *f.state.scene.find_kit("shop front");
+        GIANT_CHECK(shop.pieces.size() > 2 + 24 && shop.pieces.size() <= 2 + world::k_max_piece_children);
+        float wide = 0.0f, deep = 0.0f;
+        for (usize i = 2; i < shop.pieces.size(); ++i) {
+            GIANT_CHECK(shop.pieces[i].parent == 1 && shop.pieces[i].material.glass && shop.pieces[i].material.surface == world::Surface::glass);
+            wide = std::max(wide, std::abs(static_cast<float>(shop.pieces[i].transform.position.x)));
+            deep = std::max(deep, std::abs(static_cast<float>(shop.pieces[i].transform.position.z)));
+        }
+        GIANT_CHECK(wide < 0.02f && deep > 1.0f && deep < 1.5f);
+    }
+    // The wall's pane: still the one box, with the shards cut from it after the wall's own pieces, filling it.
+    const world::Kit& cut = *f.state.scene.find_kit("window wall");
+    GIANT_CHECK(cut.pieces.size() >= 5 + 24 && std::equal(wall.pieces.begin(), wall.pieces.end(), cut.pieces.begin()));
+    Vec3 low{99, 99, 99}, high{-99, -99, -99};
+    for (usize i = 5; i < cut.pieces.size(); ++i) {
+        const world::KitPiece& p = cut.pieces[i];
+        GIANT_CHECK(p.parent == 1 && p.shape == world::Shape::mesh && p.material.surface == world::Surface::glass && !p.whole && p.hull.size() >= 4);
+        for (const Vec3& q : p.hull) {
+            const Vec3 at{static_cast<float>(p.transform.position.x) + q.x * p.transform.scale.x, static_cast<float>(p.transform.position.y) + q.y * p.transform.scale.y,
+                          static_cast<float>(p.transform.position.z) + q.z * p.transform.scale.z};
+            low = {std::min(low.x, at.x), std::min(low.y, at.y), std::min(low.z, at.z)};
+            high = {std::max(high.x, at.x), std::max(high.y, at.y), std::max(high.z, at.z)};
+        }
+    }
+    GIANT_CHECK(length(low - Vec3{-1.0f, 1.0f, -0.01f}) < 0.01f && length(high - Vec3{1.0f, 2.0f, 0.01f}) < 0.01f);
+    // Saved and loaded: the same pieces.
+    world::Scene loaded;
+    GIANT_CHECK(!world::load_scene(world::save_scene(f.state.scene), loaded) && loaded.kits == f.state.scene.kits);
+    f.frames(2);
+    GIANT_CHECK(f.down(pane) == 0 && f.down(house) == 0);
+
+    // A hammer blow: the pane is shards on the ground; the mirror too; the wall's pane goes and its bricks stand.
+    Json blow = f.ok("swing");
+    GIANT_CHECK(blow["hit"] == true && blow["entity"] == pane && blow["surface"] == "glass" && blow["loosened"] > 0);
+    f.state.camera.position = {10.0, 1.0, 2.0};
+    blow = f.ok("swing");
+    GIANT_CHECK(blow["hit"] == true && blow["entity"] == mirror && blow["loosened"] > 0);
+    f.state.camera.position = {40.0, 1.5, 2.0};
+    blow = f.ok("swing");
+    GIANT_CHECK(blow["hit"] == true && blow["entity"] == house && blow["piece"] == 1 && blow["loosened"] > 0);
+    f.frames(90);
+    GIANT_CHECK(f.down(pane) > 3 && f.down(mirror) > 3);
+    usize shards = 0, bricks = 0, split = 0;
+    for (const sim::PiecePose& p : f.physics.piece_poses().at(house)) (p.split ? split : p.piece >= 5 ? shards : bricks) += 1;
+    GIANT_CHECK(shards > 3 && bricks == 0 && split == 1); // (the pane itself: gone as its shards)
+
+    // Started again: nothing more to cut, no step more. Undone while stopped: the boxes they were.
+    (void)f.ok("simulate", {{"on", false}});
+    (void)f.ok("simulate", {{"on", true}});
+    GIANT_CHECK(f.ok("get_history")["undo"].size() == steps + 1 && f.state.scene.find_kit("window wall")->pieces.size() == cut.pieces.size());
+    (void)f.ok("simulate", {{"on", false}});
+    const std::vector<world::Kit> as_cut = f.state.scene.kits;
+    GIANT_CHECK(f.commands.undo());
+    GIANT_CHECK(f.state.scene.find(pane)->shape == world::Shape::cube && f.state.scene.find(mirror)->shape == world::Shape::cube);
+    GIANT_CHECK(f.state.scene.find_kit("window wall")->pieces == wall.pieces && f.state.scene.kits.size() == 2);
+    // Done again: as it was cut, kits and placements.
+    GIANT_CHECK(f.commands.redo() && f.state.scene.kits == as_cut && f.state.scene.find(pane)->kit == "Glass" && f.state.scene.find(mirror)->kit == "Mirror");
+    GIANT_CHECK(f.commands.undo() && f.state.scene.kits.size() == 2);
+    // A game: cut at its start with no step, the same pieces.
+    f.state.game_mode = true;
+    GIANT_CHECK(shatter_glass_by_default(f.state) == 4 && f.state.scene.kits == as_cut && f.ok("get_history")["undo"].size() == steps);
+    f.state.game_mode = false;
+}
+
+GIANT_TEST("glass: a pane made to stand whole by its kit is left alone when simulating starts again") {
+    Fixture f;
+    const world::EntityId pane = f.ok("create_entity", {{"shape", "cube"}, {"position", {0, 1, 0}}, {"scale", {2, 2, 0.02}}, {"glass", true}})["id"].get<world::EntityId>();
+    // One made to stand whole by its kit (set_kit_breakable) is left alone.
+    (void)f.ok("simulate", {{"on", true}});
+    (void)f.ok("simulate", {{"on", false}});
+    GIANT_CHECK(f.ok("set_kit_breakable", {{"name", "Glass"}, {"breakable", false}}).is_object());
+    (void)f.ok("simulate", {{"on", true}});
+    f.frames(2);
+    f.state.camera.position = {0.0, 1.0, 2.0};
+    GIANT_CHECK(f.ok("swing")["hit"] == true);
+    f.frames(5);
+    GIANT_CHECK(f.down(pane) == 0 && f.state.scene.find(pane)->kit == "Glass");
+}

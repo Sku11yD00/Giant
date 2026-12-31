@@ -22,6 +22,11 @@ Scenes, on flat ground under a clear sky:
           from a pane and inside a glass box; a city of 6,000 panes; 2,000 cups each worn differently
           (as many materials); a cup's wear changed every frame and glass switched on and off every
           frame (worst frames told)
+  coated  five panes coated 0 to 1 (their metallic) before a red bar, a green wall behind the viewer:
+          face on, at a glance and from behind (how much each mirrors and lets through), and the cost
+  sharp   a shop window with coloured things on the street before it, seen along the pane, with
+          windows mirroring the street (glass_reflections) on and off, and their cost there and on the tower
+  frost   a clean pane frosted 0.45, 0.7 and 1 (its feathers) at 30 cm, 1.5 m and 6 m, and its cost
   shards  (only when named) broken glass on the ground: a window pane, the bathroom mirror and a glass
           slab on a table made breakable and struck; pictures of the shards lying there (do they
           reflect the sky, the room?) close, at 3 m and from above, and the frame's cost with them
@@ -548,6 +553,15 @@ def main():
                     tool("set_render_settings", {"glass": False})
                     shot("table_front_glass_off", (0.02, y + 0.03, 0.55), (0.0, y - 0.02, 0.0))
                     tool("set_render_settings", {"glass": True})
+                    # The far walls (glass_back_walls) off, the same views: a cup a single film.
+                    tool("set_render_settings", {"glass_back_walls": False})
+                    shot("table_close_no_back", (0.0, y + 0.02, 0.28), (0.0, y - 0.03, 0.05))
+                    shot("table_bottle_no_back", (0.25, y + 0.1, 0.3), (0.2, TABLE_TOP + 0.12, -0.08))
+                    shot("table_wine_no_back", (-0.2, y + 0.06, 0.3), (-0.18, TABLE_TOP + 0.13, 0.02))
+                    tool("set_render_settings", {"glass_back_walls": True})
+                    tool("set_camera", {"position": [0.0, y + 0.02, 0.28], "look_at": [0.0, y - 0.03, 0.05]})
+                    editor.hover(30)
+                    timed(editor, tool, "the table's glasses close up, far walls", rounds, "glass_back_walls")
                     tool("set_time", {"on": True, "hours": 19.6, "day": 172, "latitude": 40})
                     editor.hover(200)
                     shot("table_dusk", (0.02, y + 0.03, 0.55), (0.0, y - 0.02, 0.0))
@@ -571,9 +585,87 @@ def main():
                 shot("tower_far", (12.0, GROUND + 20.0, 70.0), (0.0, GROUND + 35.0, 0.0))
                 shot("tower_face", (0.0, GROUND + 9.0, 7.0), (0.0, GROUND + 9.0, 0.0))
                 timed(editor, tool, "tower face (screen full of glass, glass behind glass)", rounds)
+                timed(editor, tool, "tower face, far walls (panes are too large: the second drawing alone)", rounds, "glass_back_walls")
                 tool("set_camera", {"position": [-25.0, GROUND + 2.0, 20.0], "look_at": [5.0, GROUND + 30.0, 0.0]})
                 editor.hover(60)
                 timed(editor, tool, "tower up from the street", rounds)
+            if not only or "coated" in only:
+                # Five panes in a row before a red column and a back wall, coated 0 to 1 (their metallic),
+                # a green column on the viewer's side for them to mirror: looked at face on and at a glance.
+                fresh(tool, 14.0)
+                things = [cube("floor", (0, GROUND + 0.05, 0), (16.0, 0.1, 12.0), [0.35, 0.33, 0.3], 0.6, "stone"),
+                          cube("back", (0, GROUND + 1.5, -3.0), (12.0, 3.0, 0.2), [0.75, 0.72, 0.66], 0.8, "plaster"),
+                          cube("red", (0.0, GROUND + 0.9, -1.5), (9.0, 0.5, 0.3), [0.7, 0.08, 0.05], 0.5),
+                          cube("green", (0.0, GROUND + 0.9, 3.0), (9.0, 1.8, 0.3), [0.08, 0.6, 0.1], 0.5)]
+                for k, coat in enumerate((0.0, 0.15, 0.3, 0.6, 1.0)):
+                    things.append({**pane(f"coated {coat}", (-4.0 + 2.0 * k, GROUND + 1.2, 0.0), (1.6, 2.0, 0.008)), "metallic": coat})
+                tool("create_entities", {"entities": things})
+                tool("set_render_settings", {"auto_exposure": True})
+                editor.hover(300)
+                shot("coated_front", (0.0, GROUND + 1.4, 2.2), (0.0, GROUND + 1.2, 0.0))
+                shot("coated_glance", (-6.5, GROUND + 1.5, 1.2), (2.0, GROUND + 1.2, 0.0))
+                shot("coated_behind", (0.0, GROUND + 1.4, -2.0), (0.0, GROUND + 1.2, 0.0))
+                timed(editor, tool, "five coated panes", rounds)
+            if not only or "sharp" in only:
+                # A shop front: a dark room behind a wide window, coloured things on the street before it,
+                # seen along the pane so the things and their copies in the glass are both on screen. The
+                # same view with glass's sharp reflections off (the voxel cone's soft copy), and the cost
+                # there and on the tower's face.
+                fresh(tool, 15.0)
+                things = [cube("street", (0, GROUND + 0.05, 2.0), (24.0, 0.1, 16.0), [0.3, 0.3, 0.32], 0.7, "stone"),
+                          cube("shop back", (0, GROUND + 1.6, -4.0), (8.4, 3.2, 0.2), [0.08, 0.08, 0.09], 0.8, "plaster"),
+                          cube("shop left", (-4.2, GROUND + 1.6, -2.0), (0.2, 3.2, 4.2), [0.08, 0.08, 0.09], 0.8, "plaster"),
+                          cube("shop right", (4.2, GROUND + 1.6, -2.0), (0.2, 3.2, 4.2), [0.08, 0.08, 0.09], 0.8, "plaster"),
+                          cube("shop roof", (0, GROUND + 3.3, -2.0), (8.6, 0.2, 4.4), [0.2, 0.2, 0.2], 0.8, "plaster"),
+                          cube("sill", (0, GROUND + 0.3, 0.0), (8.4, 0.5, 0.2), [0.5, 0.48, 0.44], 0.8, "stone"),
+                          cube("red post", (-2.0, GROUND + 1.1, 1.6), (0.25, 2.0, 0.25), [0.8, 0.06, 0.04], 0.5),
+                          cube("yellow box", (0.2, GROUND + 0.6, 2.2), (1.0, 1.0, 1.0), [0.9, 0.75, 0.05], 0.6),
+                          cube("blue van", (2.6, GROUND + 0.9, 3.0), (2.2, 1.6, 1.2), [0.05, 0.2, 0.8], 0.4),
+                          cube("white sign", (1.4, GROUND + 2.2, 1.4), (0.8, 0.5, 0.05), [0.95, 0.95, 0.95], 0.6),
+                          pane("shop window", (0, GROUND + 1.8, 0.0), (8.2, 2.6, 0.01))]
+                tool("create_entities", {"entities": things})
+                tool("set_render_settings", {"auto_exposure": True})
+                editor.hover(300)
+                for on in (True, False):
+                    tool("set_render_settings", {"glass_reflections": on})
+                    tag = "on" if on else "off"
+                    shot(f"sharp_along_{tag}", (-5.5, GROUND + 1.6, 3.2), (1.5, GROUND + 1.4, 0.0))
+                    shot(f"sharp_slant_{tag}", (-1.5, GROUND + 1.6, 6.5), (1.0, GROUND + 1.5, 0.0))
+                tool("set_render_settings", {"glass_reflections": True})
+                tool("set_camera", {"position": [-5.5, GROUND + 1.6, 3.2], "look_at": [1.5, GROUND + 1.4, 0.0]})
+                editor.hover(60)
+                timed(editor, tool, "shop window, mirrored view", rounds, "glass_reflections")
+                fresh(tool, 15.0)
+                tower_scene(tool)
+                editor.hover(300)
+                tool("set_camera", {"position": [0.0, GROUND + 9.0, 7.0], "look_at": [0.0, GROUND + 9.0, 0.0]})
+                editor.hover(60)
+                timed(editor, tool, "tower face, mirrored view", rounds, "glass_reflections")
+                tool("set_camera", {"position": [-25.0, GROUND + 2.0, 20.0], "look_at": [5.0, GROUND + 30.0, 0.0]})
+                editor.hover(60)
+                timed(editor, tool, "tower up from the street, mirrored view", rounds, "glass_reflections")
+            if not only or "frost" in only:
+                # Frost's feathers: a clean pane in the open before a dark board, frosted 0.45, 0.7 and 1
+                # (set by hand), seen at 30 cm, 1.5 m and 6 m, and the cost of a frosted pane close up.
+                fresh(tool, 11.0)
+                tool("create_entities", {"entities": [cube("ground", (0, GROUND + 0.05, 0), (12.0, 0.1, 12.0), [0.3, 0.3, 0.3], 0.8, "stone"),
+                                                      pane("frosted", (0.0, GROUND + 1.6, 0.0), (1.6, 1.6, 0.01)),
+                                                      cube("board", (0.0, GROUND + 1.6, -1.0), (2.4, 2.2, 0.1), [0.04, 0.05, 0.08], 0.6)]})
+                tool("set_render_settings", {"auto_exposure": True})
+                editor.hover(200)
+                for amount in (0.45, 0.7, 1.0):
+                    tool("set_weather", {"preset": "clear", "changes": 0, "wetness": 0, "snow_cover": 0, "rinsed": 0, "spotted": 0, "frost": amount})
+                    editor.hover(60)
+                    tag = f"{int(amount * 100)}"
+                    shot(f"frost_{tag}_close", (0.0, GROUND + 1.6, 0.3), (0.0, GROUND + 1.6, 0.0))
+                    shot(f"frost_{tag}_near", (0.3, GROUND + 1.6, 1.5), (0.0, GROUND + 1.6, 0.0))
+                    shot(f"frost_{tag}_far", (1.0, GROUND + 1.6, 6.0), (0.0, GROUND + 1.6, 0.0))
+                tool("set_camera", {"position": [0.0, GROUND + 1.6, 0.3], "look_at": [0.0, GROUND + 1.6, 0.0]})
+                editor.hover(30)
+                timed(editor, tool, "a frosted pane filling the screen", rounds)
+                tool("set_weather", {"preset": "clear", "changes": 0, "frost": 0})
+                editor.hover(30)
+                timed(editor, tool, "the same pane clean", rounds)
             if "parts" in only:
                 fresh(tool, 15.0)
                 tower_scene(tool)
@@ -599,6 +691,7 @@ def main():
                 editor.hover(300)
                 shot("cups", (0.0, TABLE_TOP + 1.0, 2.5), (0.0, TABLE_TOP, -4.0))
                 timed(editor, tool, "400 cups", rounds)
+                timed(editor, tool, "400 cups, far walls", rounds, "glass_back_walls")
             if "shards" in only:
                 fresh(tool, 15.0)
                 tool("set_render_settings", {"auto_exposure": True})

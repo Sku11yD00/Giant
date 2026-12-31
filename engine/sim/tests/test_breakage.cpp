@@ -313,6 +313,11 @@ GIANT_TEST("breakage: far from the camera loose pieces come down at once as rubb
         GIANT_CHECK(std::fabs(std::fabs(up.y) - 1.0f) < 1e-3f);
     }
     GIANT_CHECK(dust.puffs().size() == 1);
+    // A small house's dust is thin (a whole block's hides what is behind it: density times radius 1.5).
+    if (dust.puffs().size() == 1) {
+        const float thick = dust.puffs()[0].density * dust.puffs()[0].radius;
+        GIANT_CHECK(thick >= 0.29f && thick < 0.9f);
+    }
     // Rubble lies still: steps move nothing of it.
     const PiecePose before = *loose(follow, h, 4);
     run(physics, follow, scene, 30);
@@ -1669,6 +1674,108 @@ GIANT_TEST("breakage: glass shatters round where it is struck, farther for a har
     std::printf("  of 144: a shot takes %zu, a kick %zu\n", shot, kicked);
     GIANT_CHECK(shot > 4 && shot < 40 && kicked > 2 * shot && kicked < 144);
     GIANT_CHECK(broke(world::Surface::brick, 12.0f) == 1);
+}
+
+GIANT_TEST("breakage: a broken pane keeps glass only where its edge or its face is held; standing free or in the air, none") {
+    // A pane of 8 x 8 shards of 25 cm, 1 cm thick, its foot at `foot`; `frame`: fixed boxes about it.
+    struct Held {
+        usize down = 0, low = 0, high = 0; // loose in all, of the lowest row, of the top row
+        u32 slabs = 0;                     // bodies of several shards still in one piece
+    };
+    const auto broke = [](double foot, const std::vector<std::pair<DVec3, Vec3>>& frame, u32 struck, world::Surface of = world::Surface::glass, float thick = 0.01f,
+                         bool weighed = false, float yaw = 0.0f, int anchor = -1) {
+        world::Kit k;
+        k.name = "pane";
+        k.breakable = true;
+        k.hold = weighed ? 1.0f : 0.0f;
+        k.strength = 100.0f;
+        for (int y = 0; y < 8; ++y) {
+            for (int x = 0; x < 8; ++x) {
+                k.pieces.push_back(cube({0.25 * x - 0.875, 0.25 * y + 0.125, 0.0}, {0.25f, 0.25f, thick}));
+                k.pieces.back().material.surface = of;
+            }
+        }
+        if (anchor >= 0) k.pieces[static_cast<usize>(anchor)].anchor = true;
+        const Quat turn = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, yaw);
+        JobSystem jobs{2};
+        PhysicsWorld physics{jobs};
+        ScenePhysicsSettings how;
+        how.stress = weighed;
+        ScenePhysics follow(physics, how);
+        Scene scene;
+        ground(scene);
+        for (const auto& [at, size] : frame) {
+            Entity e;
+            e.shape = world::Shape::cube;
+            const Vec3 turned = rotate(turn, Vec3{static_cast<float>(at.x), 0.0f, static_cast<float>(at.z)});
+            e.transform.position = {static_cast<double>(turned.x), at.y, static_cast<double>(turned.z)};
+            e.transform.rotation = turn;
+            e.transform.scale = size;
+            scene.add(e);
+        }
+        scene.kits.push_back(k);
+        Entity pane;
+        pane.shape = world::Shape::kit;
+        pane.kit = "pane";
+        pane.transform.position = {0.0, foot, 0.0};
+        pane.transform.rotation = turn;
+        const EntityId id = scene.add(pane);
+        run(physics, follow, scene, 5);
+        std::vector<ScenePhysics::Strike> blow{{id, struck, 1.0e4f, rotate(turn, Vec3{0.0f, 0.0f, 1.0f}), 0.0f}};
+        follow.strike(blow);
+        run(physics, follow, scene, weighed ? 180 : 2);
+        Held h;
+        h.slabs = follow.stats().chunks;
+        const auto it = follow.piece_poses().find(id);
+        if (it == follow.piece_poses().end()) return h;
+        for (const PiecePose& p : it->second) {
+            ++h.down;
+            h.low += p.piece < 8 ? 1u : 0u;
+            h.high += p.piece >= 56 ? 1u : 0u;
+        }
+        return h;
+    };
+    const u32 middle = 4 * 8 + 4, top = 7 * 8 + 4;
+    // Standing on the floor with nothing else: struck at the top, all goes but the jagged row at the floor.
+    const Held on_floor = broke(0.0, {}, top);
+    GIANT_CHECK(on_floor.down == 56 && on_floor.low == 0 && on_floor.high == 8);
+    // What it lets go falls shard by shard: no slab of glass comes down in one piece.
+    GIANT_CHECK(on_floor.slabs == 0);
+    // In the air, held by nothing (a pane left where its wall was taken away): all of it.
+    GIANT_CHECK(broke(5.0, {}, middle).down == 64);
+    // Hung from a beam above only: the row at the beam stays.
+    const Held hung = broke(3.0, {{{0.0, 5.1, 0.0}, {2.4f, 0.2f, 0.2f}}}, middle);
+    GIANT_CHECK(hung.down == 56 && hung.high == 0 && hung.low == 8 && hung.slabs == 0);
+    // In an opening, held all round: the hole of the blow and no more; what is left bridges it.
+    const std::vector<std::pair<DVec3, Vec3>> opening{{{0.0, 2.9, 0.0}, {2.4f, 0.2f, 0.2f}}, {{0.0, 5.1, 0.0}, {2.4f, 0.2f, 0.2f}},
+                                                      {{-1.1, 4.0, 0.0}, {0.2f, 2.0f, 0.2f}}, {{1.1, 4.0, 0.0}, {0.2f, 2.0f, 0.2f}}};
+    const Held framed = broke(3.0, opening, middle);
+    GIANT_CHECK(framed.down >= 1 && framed.down < 30 && framed.low == 0 && framed.high == 0);
+    // Between two posts (two sides): the same; what hangs between them stays.
+    const Held between = broke(3.0, {opening[2], opening[3]}, middle);
+    GIANT_CHECK(between.down == framed.down);
+    // A mirror on a wall, its back against it: each shard sticks; only what the blow took falls.
+    const Held backed = broke(3.0, {{{0.0, 4.0, -0.11}, {3.0f, 3.0f, 0.2f}}}, middle);
+    GIANT_CHECK(backed.down == framed.down);
+    // A kerb against the face of one shard holds no pane: in the air beside it, all of it comes down.
+    GIANT_CHECK(broke(5.0, {{{-0.875, 5.125, -0.06}, {0.1f, 0.1f, 0.1f}}}, middle).down == 64);
+    // A piece made to hold (anchor) holds what hangs on it, as ever.
+    const Held anchored = broke(5.0, {}, middle, world::Surface::glass, 0.01f, false, 0.0f, 7 * 8 + 1);
+    GIANT_CHECK(anchored.down == framed.down);
+    // Turned a quarter round with its beam: the same as not turned.
+    const Held hung_turned = broke(3.0, {{{0.0, 5.1, 0.0}, {2.4f, 0.2f, 0.2f}}}, middle, world::Surface::glass, 0.01f, false, 1.5707964f);
+    GIANT_CHECK(hung_turned.down == hung.down && hung_turned.low == 8 && hung_turned.high == 0);
+    // Weighed too (as games run): in its opening the pane with a hole stays up over three seconds; hung from a
+    // beam, the strip at the beam stays and no more goes.
+    const Held framed_weighed = broke(3.0, opening, middle, world::Surface::glass, 0.01f, true);
+    GIANT_CHECK(framed_weighed.down == framed.down);
+    const Held hung_weighed = broke(3.0, {{{0.0, 5.1, 0.0}, {2.4f, 0.2f, 0.2f}}}, middle, world::Surface::glass, 0.01f, true);
+    GIANT_CHECK(hung_weighed.down == 56 && hung_weighed.high == 0);
+    // Not a pane: a thin wall of brick stands on its lowest row as ever, and so does a block of glass.
+    GIANT_CHECK(broke(0.0, {}, top, world::Surface::brick).down == 1);
+    const Held block = broke(0.0, {}, top, world::Surface::glass, 0.5f);
+    GIANT_CHECK(block.down >= 1 && block.down < 30);
+    std::printf("  of 64: on the floor %zu, framed %zu, a block %zu\n", on_floor.down, framed.down, block.down);
 }
 
 GIANT_TEST("breakage: a pole squeezed between two fingers is crushed there and falls; too weak a grip, or one finger, only holds it") {

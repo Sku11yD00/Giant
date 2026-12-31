@@ -320,6 +320,28 @@ Sound synth_thud(u32 seed) {
     return s;
 }
 
+Sound synth_swing(u32 seed) {
+    Sound s;
+    constexpr float whole = 0.45f;
+    s.samples.resize(static_cast<usize>(whole * k_sample_rate));
+    Noise noise(seed);
+    float high = 0.0f, soft = 0.0f, softer = 0.0f, low = 0.0f;
+    for (usize i = 0; i < s.samples.size(); ++i) {
+        const float t = static_cast<float>(i) / static_cast<float>(k_sample_rate);
+        // (Fastest two thirds through: there it is loudest and highest.)
+        const float fast = std::sin(k_pi * std::pow(t / whole, 1.5f));
+        const float x = noise.next();
+        const float top = pole(350.0f + 1100.0f * fast * fast);
+        high += top * (x - high); // (three poles: air, not hiss)
+        soft += top * (high - soft);
+        softer += top * (soft - softer);
+        low += pole(120.0f + 250.0f * fast) * (softer - low);
+        s.samples[i] = (softer - low) * fast * fast * faded(t, whole, 0.03f, 0.08f);
+    }
+    normalize(s, 1.0f);
+    return s;
+}
+
 Sound synth_explosion(u32 seed) {
     Sound s;
     constexpr float whole = 2.4f;

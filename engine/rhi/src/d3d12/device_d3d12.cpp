@@ -2192,11 +2192,13 @@ HRESULT D3D12Device::compile_pipeline(const GraphicsPipelineDesc& desc, DxPipeli
     pso.RasterizerState.FrontCounterClockwise = TRUE;
     pso.RasterizerState.DepthClipEnable = TRUE;
     pso.DepthStencilState.DepthEnable = desc.depth != DepthMode::none;
-    pso.DepthStencilState.DepthWriteMask = desc.depth == DepthMode::test_write || desc.depth == DepthMode::write
-                                               ? D3D12_DEPTH_WRITE_MASK_ALL
-                                               : D3D12_DEPTH_WRITE_MASK_ZERO;
-    pso.DepthStencilState.DepthFunc = desc.depth == DepthMode::write ? D3D12_COMPARISON_FUNC_ALWAYS
-                                                                     : D3D12_COMPARISON_FUNC_GREATER; // reverse-Z
+    pso.DepthStencilState.DepthWriteMask =
+        desc.depth == DepthMode::test_write || desc.depth == DepthMode::write || desc.depth == DepthMode::test_write_far
+            ? D3D12_DEPTH_WRITE_MASK_ALL
+            : D3D12_DEPTH_WRITE_MASK_ZERO;
+    pso.DepthStencilState.DepthFunc = desc.depth == DepthMode::write            ? D3D12_COMPARISON_FUNC_ALWAYS
+                                      : desc.depth == DepthMode::test_write_far ? D3D12_COMPARISON_FUNC_LESS
+                                                                                : D3D12_COMPARISON_FUNC_GREATER; // reverse-Z
     pso.DSVFormat = desc.depth_format != Format::unknown ? DXGI_FORMAT_D32_FLOAT : DXGI_FORMAT_UNKNOWN;
     pso.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
     pso.NumRenderTargets = desc.color_count;

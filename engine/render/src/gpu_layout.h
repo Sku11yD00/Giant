@@ -128,6 +128,7 @@ inline constexpr u32 k_material_seam_shift = 19; // (bits 19 to 26)
 inline constexpr float k_seam_most = 0.5f;
 // RasterPush::kinds: the pass draws a shadow (its materials with k_material_no_shadow left out).
 inline constexpr u32 k_kinds_shadow = 1u << 8;
+inline constexpr u32 k_kinds_small = 1u << 9; // raster.slang: instances under 0.6 m in radius alone (glass's last surfaces)
 // A material's kind, as the visibility raster draws it in its own pass
 // (RasterPush::kinds): opaque one-sided 0, opaque two-sided 1, cut-out
 // one-sided 2, cut-out two-sided 3.
@@ -181,12 +182,12 @@ struct MaterialGrime {
     float pad;
 };
 // A road's section by material (render::Material::road_repeat and the rest): resolve.slang's
-// road_shape. All 0: not a road.
+// road_shape. Repeat 0: not a road's mesh (a slab thrown off one keeps its `dry`).
 struct MaterialRoad {
     float repeat;  // metres a repeat of its uv (0: not a road)
     float puddles; // how much water gathers on it, times
     float tracks;  // 0 to 1: how packed the snow is where wheels run
-    float pad;
+    float dry;     // what its roughness texture's values are shifted by (road_dry_rough; kept though repeat is 0)
 };
 static_assert(sizeof(MaterialRoad) == 16);
 inline constexpr double k_grime_wrap = 4096.0; // metres: ResolveExtras::grime_place wraps at it
@@ -653,8 +654,9 @@ struct ResolvePush {
     u32 depth;
     u32 relief_patches;   // skin relief's patches and refined triangles (k_no_descriptor: none)
     u32 relief_triangles;
+    u32 far_vis; // ps_glass: read descriptor of glass's last surfaces (k_no_descriptor: none)
 };
-static_assert(sizeof(ResolvePush) == 116);
+static_assert(sizeof(ResolvePush) == 120);
 
 // Where the ground's heights are (ground_heights.slang's WaterBed): the foliage's tiles, a hashed table of
 // them and their pool, GroundTileStore. For the sea's bed, right before the swell in the water's upload; for
@@ -1229,7 +1231,7 @@ struct SkyParams {
     float fall_near; // metres from the camera what falls in the zones is fog
     u32 zone_fog;    // the zones' fog over the view (sky.slang cs_zone_fog): its read descriptor and 1 (0: none made)
     GpuSkyZone zones[8]; // render::k_max_sky_zones
-    float under[4];            // x: how far under the ground the camera is, 0 to 1 (its haze is lit over the land only; negative: no fog_light.slang to tell where)
+    float under[4];            // x: how far under the ground the camera is, 0 to 1 (its haze is lit over the land only; negative: no fog_light.slang to tell where); yzw: the read descriptors of the high clouds' three kinds, as numbers
     float shelter[4];          // xyz: the frame's camera in air_shelter.slang's cells (metres from their lowest corner); w: their read descriptor, as a number (-1: none)
 };
 static_assert(sizeof(SkyParams) == 432 + 12 * sizeof(GpuStormCell) + 16 + 172 * 16 + 28 * 16 + 16 + 16 + 16 + 16 + 48 + 8 * sizeof(GpuSkyZone) + 16 + 16);

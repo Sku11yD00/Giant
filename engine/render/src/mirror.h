@@ -30,6 +30,7 @@
 #include "giant/render/renderer.h"
 
 #include <span>
+#include <vector>
 
 namespace giant::render {
 
@@ -75,6 +76,20 @@ struct MirrorView {
 // seen, it gets no view).
 u32 choose_reflector(std::span<const Reflector> reflectors, const View& view, float aspect, float distance,
                      const DVec3* last = nullptr, float water_distance = -1.0f, std::span<const float> cover = {});
+
+// Glass panes' reflectors (Reflector::glass) joined, in place: those whose
+// middles are further than `distance` plus their own size from the camera
+// are dropped (all of them at 0), and those left that lie in one plane (the
+// same way round, within k_glass_plane metres) become one rectangle round
+// them all, its sides along the first's. The others keep their order. No
+// allocation.
+inline constexpr float k_glass_plane = 0.01f;
+// A glass reflector gets a view only when its box covers more than this of
+// the screen (all of it: 4; so 2%), and counts for this share of its cover
+// against the others.
+inline constexpr float k_glass_cover = 0.08f;
+inline constexpr float k_glass_weight = 0.25f;
+void join_glass(std::vector<Reflector>& reflectors, const View& view, float distance);
 
 // The mirrored view of one reflector (on false: it faces away, is out of
 // view or too far; `reflector` is left 0).

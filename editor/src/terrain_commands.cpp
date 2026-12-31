@@ -406,6 +406,9 @@ Json layer_schema() {
     maps["properties"].erase("opacity");
     maps["properties"].erase("emissive");
     maps["properties"].erase("through");
+    maps["properties"].erase("shade");
+    maps["properties"].erase("normal_second");
+    maps["properties"].erase("normal_second_strength");
     maps["properties"]["roughness"]["description"] =
         "A grey roughness image of its own (as ground scans ship: ..._Roughness.jpg), multiplying roughness. Read "
         "where there is no roughness_metal.";
@@ -1302,7 +1305,9 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
          "texture repeat, default 4), maps (as a material's), soft_edge (0 a hard edge to 1, default 1: its outermost strip "
          "frays into the ground's own layers; not where its edge lies on another road, so roads join), puddles (how much rain "
          "gathers in its wheel tracks and along its sides, 0 to 2, default 1), snow_tracks (how packed the snow is where "
-         "wheels run, 0 to 1, default 1)}; scatter layers keep off trails, roads and the poles and wires along them (keep_off_paths); "
+         "wheels run, 0 to 1, default 1), dry_roughness (what its roughness image comes to on a dry road, as a mean, its "
+         "detail kept: left out, automatic: an image that reads as wet or polished, a mean under 0.5, is brought to 0.8, "
+         "any other left as it is; 0: as the image has it; else the mean, to 1; rain, ice and snow still wet it)}; scatter layers keep off trails, roads and the poles and wires along them (keep_off_paths); "
          "both fade out over `falloff` past their edge, and a change under any of a river's or path's length "
          "moves all of it. A river carries water unless `water` is false: river bodies at its levels and a lake "
          "over each pool, marked from_recipe and made again whenever the recipe changes (`water` in the result "

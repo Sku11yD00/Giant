@@ -2157,6 +2157,7 @@ GIANT_TEST("world: how much of a show breaking makes saves and loads with a scen
     scene.destruction.dust = 0.25f;
     scene.destruction.fire = false;
     scene.destruction.most_marks = 77;
+    scene.destruction.glass_shatters = false;
     GIANT_CHECK(contains(save_scene(scene), "destruction") && !contains(save_scene(scene), "fire_spread"));
     Scene loaded;
     GIANT_CHECK(!load_scene(save_scene(scene), loaded).has_value() && loaded.destruction == scene.destruction);
@@ -2169,7 +2170,7 @@ GIANT_TEST("world: how much of a show breaking makes saves and loads with a scen
     GIANT_CHECK(!contains(save_world_index(world), "destruction"));
     world.destruction = scene.destruction;
     GIANT_CHECK(!load_world_index(save_world_index(world), back).has_value() && back.destruction == world.destruction);
-    for (const char* bad : {R"({"dust": 5})", R"({"smoke": -1})", R"({"fire": 1})", R"({"most_marks": 1.5})", R"({"most_marks": 99999})", R"({"rubble": 1})", R"(3)"}) {
+    for (const char* bad : {R"({"dust": 5})", R"({"smoke": -1})", R"({"fire": 1})", R"({"most_marks": 1.5})", R"({"most_marks": 99999})", R"({"glass_shatters": 1})", R"({"rubble": 1})", R"(3)"}) {
         Scene refused;
         const auto error = load_scene(std::string(R"({"format": "giant-scene", "version": 1, "destruction": )") + bad + "}", refused);
         GIANT_CHECK(error.has_value() && contains(error->message, "destruction") && refused.destruction == Destruction{});

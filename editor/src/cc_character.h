@@ -60,6 +60,13 @@ struct CcMaterial {
     std::string transmission; // "Custom Shader"."Image"."Transmission Map": where skin is thin (white)
     std::string specular_mask; // "Specular Mask": how much of its highlights skin keeps
     std::string cavity;       // "Cavity Map": dark in the pores and creases
+    // A mouth's and a head's shading maps: "Gradient AO" (teeth, tongue: front to back),
+    // "Gums Mask" (teeth: green white on the teeth), "Mouth Cavity Mask and AO" (a head: its
+    // mouth, nostrils and lips' gap in green, blue and alpha).
+    std::string gradient_ao, gums_mask, mouth_cavity;
+    // A head's second layers: "BaseColor Blend2" (laid over its colour) and "NormalMap Blend"
+    // (added to its normal map).
+    std::string color_blend, normal_blend;
     // Masks of the skin's areas with roughness scales of their own (a head's three, then a body's one).
     std::array<std::string, 4> areas;
     // "Textures"."Displacement" (exports with Bake Normal to Displacement): its height map, and

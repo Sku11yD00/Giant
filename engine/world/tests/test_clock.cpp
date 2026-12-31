@@ -169,14 +169,17 @@ GIANT_TEST("clock: the light by day is the sun, by night the moon by its phase; 
     }
     // Through the dusk of a moonless night the sky's light never falls to under a third in three
     // minutes (a straight fall to the stars' dropped seven times over in its last three); by
-    // k_dusk_ends the sun's share is the stars', and a degree and a half on next to nothing.
+    // k_dusk_ends the sun's share is the stars', and four and a half degrees on next to nothing.
+    // And it lasts: with the sun 6 degrees under (the end of a real civil dusk, light enough to
+    // see by) the sky's light is still several times the stars' (it was the stars' from 3).
     float before = ambient_scale(sky_bodies(at(16.0, 1, 45.0f)));
     for (double h = 16.05; h < 23.0; h += 0.05) {
         const SkyBodies b = sky_bodies(at(h, 1, 45.0f));
         const float now = ambient_scale(b);
         GIANT_CHECK(now <= before * 1.0001f && now > before * 0.33f);
         if (b.sun_elevation_degrees < k_dusk_ends) GIANT_CHECK(now <= k_star_light * 2.001f);
-        if (b.sun_elevation_degrees < k_dusk_ends - 1.5f) GIANT_CHECK(now < k_star_light * 1.15f);
+        if (b.sun_elevation_degrees < k_dusk_ends - 4.5f) GIANT_CHECK(now < k_star_light * 1.15f);
+        if (b.sun_elevation_degrees > -6.0f) GIANT_CHECK(now > k_star_light * 4.0f);
         before = now;
     }
     GIANT_CHECK(before >= k_star_light);

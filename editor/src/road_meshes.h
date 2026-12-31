@@ -45,6 +45,7 @@ struct RoadLook {
     float tiling = 4.0f;
     float puddles = 1.0f;
     float tracks = 1.0f;
+    float dry_roughness = -1.0f; // (RecipeStep::road_dry_roughness)
     bool operator==(const RoadLook&) const = default;
 };
 

@@ -1445,6 +1445,7 @@ void EditorPanels::draw_toolbar() {
         }
         item_help("Layout", "Which panels show and where, made for a kind of work. Window > Layout puts panels back.");
         draw_save_as();
+        if (std::exchange(m_state.show_unreal_import, false)) m_unreal.open();
         m_unreal.draw();
     }
     ImGui::End();
@@ -2391,8 +2392,16 @@ void EditorPanels::draw_outliner() {
     ImGui::EndChild();
 }
 
+// A mirror never set up (its glass choice aside): turning it on gives it its shape's face.
+static bool mirror_unset(world::Mirror m) {
+    m.glass = true;
+    return m == world::Mirror{};
+}
+
 void EditorPanels::draw_properties() {
     const world::Entity* e = m_state.scene.find(m_state.selected);
+    // (find_setting: taken here, so a placed thing's cards and the next thing picked are found in as well)
+    if (m_state.find_setting) m_details_cards.set_filter(*std::exchange(m_state.find_setting, std::nullopt));
     if (e == nullptr && m_viewport.placed().draw_details(m_details_cards)) return; // (a zone, a sound, a place...)
     if (e == nullptr) {
         ImGui::PushTextWrapPos(0.0f);
@@ -2645,7 +2654,7 @@ void EditorPanels::draw_properties() {
         cards.end();
     }
     if (cards.begin("Look", icons::palette, {"Base colour", "Colour", "Roughness", "Metallic", "Emissive", "Glow", "Glow map", "Glass",
-                                              "Glass bends", "Two-sided", "Cut-out", "Light through", "Light through colour",
+                                              "Glass bends", "Glass tint", "Coating", "Two-sided", "Cut-out", "Light through", "Light through colour",
                                               "Light through map", "Visible", "Mirror", "Mirror faces", "Mirror size", "Mirror offset"})) {
         const world::Material plain{};
         float color[3] = {e->material.base_color.x, e->material.base_color.y, e->material.base_color.z};
@@ -2706,6 +2715,14 @@ void EditorPanels::draw_properties() {
             if (ImGui::SliderFloat("Glass bends", &refraction, 0.0f, 1.0f)) {
                 set("refraction", std::clamp(refraction, 0.0f, 1.0f));
             }
+            // (Glass's colour is its tint and its metallic its coating: the same values under the names they have on glass.)
+            float tint[3] = {e->material.base_color.x, e->material.base_color.y, e->material.base_color.z};
+            if (ImGui::ColorEdit3("Glass tint", tint, ImGuiColorEditFlags_Float)) {
+                for (float& v : tint) v = std::clamp(v, 0.0f, 1.0f);
+                set("base_color", triple_json(tint));
+            }
+            float coating = e->material.metallic;
+            if (ImGui::SliderFloat("Coating", &coating, 0.0f, 1.0f)) set("metallic", std::clamp(coating, 0.0f, 1.0f));
         }
         bool two_sided = e->material.two_sided;
         if (Cards::reset_dot(two_sided, "Two-sided")) set("two_sided", false);
@@ -2759,11 +2776,11 @@ void EditorPanels::draw_properties() {
             set("visible", visible);
         }
         if (e->shape == world::Shape::cube || e->shape == world::Shape::plane || e->shape == world::Shape::mesh ||
-            (e->shape == world::Shape::kit && !(e->mirror == world::Mirror{}))) { // (one made breakable)
+            (e->shape == world::Shape::kit && !mirror_unset(e->mirror))) { // (one made breakable)
             const world::Mirror& mirror = e->mirror;
             bool on = mirror.on;
             if (ImGui::Checkbox("Mirror", &on)) {
-                if (on && mirror == world::Mirror{}) {
+                if (on && mirror_unset(mirror)) {
                     // First turned on: where this shape's surface is (a plane's as it lies, a cube's front face).
                     if (e->shape == world::Shape::plane) {
                         set("mirror", {{"on", true}, {"facing", "up"}});
@@ -2797,6 +2814,18 @@ void EditorPanels::draw_properties() {
                 }
                 if (e->material.roughness > 0.2f) {
                     hint("Too rough to show its image: set Roughness under 0.1.");
+                }
+            }
+            if (!mirror.on && e->shape == world::Shape::cube && e->material.glass) {
+                bool by_itself = mirror.glass;
+                if (ImGui::Checkbox("Glass mirrors by itself", &by_itself)) {
+                    set("mirror", {{"glass", by_itself}});
+                }
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip("A large flat pane of glass shows a true image of what is\n"
+                                      "in front of it (a shop window, a tower's side).\n"
+                                      "Off: this pane keeps its soft reflections, unless it lies\n"
+                                      "in one flat face with panes that do mirror.");
                 }
             }
         }
@@ -3996,10 +4025,30 @@ void EditorPanels::draw_engine(const FrameInfo& frame) {
         }
         ImGui::EndDisabled();
         ImGui::EndDisabled();
+        bool back_walls = r.glass_back_walls;
+        if (ImGui::Checkbox("Back walls of glass cups", &back_walls)) {
+            run("set_render_settings", {{"glass_back_walls", back_walls}});
+        }
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+            ImGui::SetTooltip("A cup, a bottle or a vase shows its far wall through\n"
+                              "its near one. Off (the default for now): its nearest glass alone.");
+        }
         bool mirrors = r.planar_reflections;
         if (ImGui::Checkbox("Mirrors", &mirrors)) {
             run("set_render_settings", {{"planar_reflections", mirrors}});
         }
+        ImGui::BeginDisabled(!r.planar_reflections);
+        bool glass_sharp = r.glass_reflections;
+        if (ImGui::Checkbox("Windows mirror the street", &glass_sharp)) {
+            run("set_render_settings", {{"glass_reflections", glass_sharp}});
+        }
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+            ImGui::SetTooltip("A large flat pane of glass shows a true, sharp image of\n"
+                              "what is in front of it, as a mirror does, by itself.\n"
+                              "Off: a soft copy only. Medium and Low graphics turn it off.\n"
+                              "One pane can opt out on its Details (Glass mirrors by itself).");
+        }
+        ImGui::EndDisabled();
         if (r.planar_reflections) {
             // (Set when the slider is let go: each new size makes the image's targets again.)
             static float mirror_scale_drag = -1.0f;
@@ -4069,13 +4118,6 @@ void EditorPanels::draw_engine(const FrameInfo& frame) {
         }
         if (ImGui::IsItemHovered()) {
             ImGui::SetTooltip("Glass materials are seen through. Off: drawn solid.");
-        }
-        bool cover = r.weather_cover;
-        if (ImGui::Checkbox("Roofs keep the weather out", &cover)) {
-            run("set_render_settings", {{"weather_cover", cover}});
-        }
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Rain, snow, puddles and the haze of fog stay out of closed rooms.\nOff: they come in everywhere.");
         }
         bool characters = r.character_occlusion;
         if (ImGui::Checkbox("Characters shade the light round them", &characters)) {

@@ -44,6 +44,11 @@ struct PiecePlace {
     u32 side = k_no_side;
     u32 along = 0;
     static constexpr u32 k_no_side = ~u32{0};
+    // Its turn whole, instead of yaw and pitch (a hip's triangles, turned in the slope's plane).
+    std::optional<Quat> turn = std::nullopt;
+    // A hip's triangle at its row's far end: a made one's picture is turned to lie as the slabs' there (the
+    // triangle itself is the near end's, a quarter turn round).
+    bool far_end = false;
 };
 
 // Walls along `points` (a line through them; `closed`: back to the first), each stretch from one
@@ -78,6 +83,7 @@ struct PlacedPiece {
     world::BuildingRole role = world::BuildingRole::wall;
     usize variant = 0;
     Vec3 by{1.0f, 1.0f, 1.0f};
+    bool far_end = false; // a hip's triangle cut for its row's far end (PiecePlace::far_end)
 };
 // The set's pieces of a role, listed once (for many lookups in one step).
 class PieceLookup {
@@ -99,7 +105,7 @@ std::string building_set_name_for(const std::vector<world::BuildingSet>& sets, c
 
 // How a building is topped (build_building): `automatic` a gable roof on a four-sided outline with
 // right angles, else flat.
-enum class RoofKind : u8 { automatic, none, flat, gable };
+enum class RoofKind : u8 { automatic, none, flat, gable, hip };
 
 // A building on the closed outline `points`: `storeys` of walls (as plan_walls), a floor on each
 // (`floors`), and its roof: flat (the set's roof pieces, else its floors, at the top) or gable (a
@@ -120,10 +126,11 @@ inline constexpr float k_default_roof_pitch = 35.0f;
 // well on the floor tile farthest from the door (else from the first point), the tile left open on every
 // storey over the ground; flights switch back, rising along the tile's x on even storeys and back on odd
 // ones from its far corner. `landings`: the set's stairs turn back at a half landing within their module
-// (stairs_have_landings), so each stands as the one under it, by a side that has floor.
+// (stairs_have_landings), so each stands as the one under it, by a side that has floor. `roof_thickness`: the
+// roof files' own (0: the set's thickness), which a made gable's top is kept inside.
 BuildingPlan plan_building(const world::BuildingSet& set, std::span<const DVec3> points, usize storeys, bool floors, RoofKind roof,
                            float pitch, usize most, double gable_height = 0.0, usize window_every = 0, bool door = false,
-                           bool stairs = false, bool landings = false);
+                           bool stairs = false, bool landings = false, double roof_thickness = 0.0);
 // Whether the set's stairs are a grey box's two flights and a half landing in one module (made since
 // landings were; a set saved before has one straight flight): they come back to the side they left, so
 // `landings` stands every storey's alike instead of switching back.

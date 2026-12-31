@@ -38,6 +38,7 @@
 #include <array>
 #include <deque>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <span>
@@ -457,6 +458,11 @@ struct Material {
     float road_repeat = 0.0f;
     float road_puddles = 1.0f;
     float road_tracks = 1.0f;
+    // What a road's roughness texture's values are shifted by (-1 to 1, added before the
+    // material's own roughness multiplies them; 0: as they are), so a texture that reads as wet
+    // draws as a dry road's with its detail kept. The weather wets the road after it. Also on what
+    // is not laid (a slab thrown off the road); nothing without a roughness texture.
+    float road_dry_shift = 0.0f;
     // Skin: an index into FrameInput::skin_looks (k_no_skin_look, or past
     // them: not skin). Light under skin spreads out before it leaves
     // (subsurface scattering) and its highlight has two lobes.
@@ -513,8 +519,9 @@ struct Material {
     bool through_tinted = false;
     Vec3 through_color{1.0f, 1.0f, 1.0f}; // linear
     TextureId through_texture = k_no_texture;
-    // The ground's own look (its layers') creeps this many metres (0 to 0.5) up what stands on it, with a
-    // ragged edge, where grime_ground would show: no hard line where a mesh meets the ground.
+    // The ground reaches this many metres (0 to 0.5) up what stands on it, where grime_ground would show: its own
+    // look as soil against its foot, specks of earth and a film above (ground_heights.slang's seam_cover): no hard
+    // line where a mesh meets the ground.
     float grime_seam = 0.0f;
     // Glass's own wear (0 to 1 each; world::Grime::smudges, prints, dust, spots), with glass alone:
     // greasy smears, fingerprints, a dry dust film heaviest on faces turned up, dried water spots;
@@ -983,6 +990,12 @@ struct Reflector {
     // view while none shows. Its own settings:
     // RenderSettings::planar_water, _scale, _distance.
     bool water = false;
+    // A glass pane's own face (a window: the editor gives every large flat
+    // pane of glass one a side, world::Mirror::glass): it gets a view only
+    // with RenderSettings::glass_reflections, and the panes that lie in one
+    // plane count as one reflector (join_glass, mirror.h), so a shop front's
+    // or a tower face's windows all show the image.
+    bool glass = false;
 };
 
 // A part of a character's body for the light round it (characters plan C2):
@@ -1421,6 +1434,16 @@ struct RenderSettings {
     // reflections reach rougher surfaces (whole to roughness 0.3, none from 0.4).
     // Off: every screen reflection mirror sharp.
     bool glossy_reflections = true;
+    // Windows mirror the street (with planar_reflections): glass panes' own reflectors
+    // (Reflector::glass) may take the frame's mirrored view, so a shop window shows a true, sharp
+    // image by glass's own weight. Off (Medium and Low graphics): the voxel cone's soft copy.
+    bool glass_reflections = true;
+    // A small glass thing's far wall shows through its near one (a cup, a bottle, a vase: under 0.6 m
+    // in radius): glass is drawn a second time, the farthest surface in each pixel kept, and where
+    // that is another face of the same thing its tint and its mirror's share dim what shows through,
+    // bent once more. Off (the default until the outline it leaves in a glass is gone): the nearest
+    // glass alone, a cup a single film.
+    bool glass_back_walls = false;
     // Ambient occlusion (lit views): creases, corners and contact darken
     // the ambient light and reflections, from this frame's depth (GTAO at
     // half resolution, a spatial denoise, no history), out to
@@ -1590,6 +1613,9 @@ struct RenderSettings {
     float exposure_min = -16.0f;        // stops, -20 to 20
     float exposure_max = 3.6f;
     float exposure_dark = 2.5f;         // stops, 0 to 20; negative: none
+    // By day the view's bright part is kept from burning where the mean was metered from the dark round it:
+    // sunlit ground under a wood's crowns (src/exposure.h, bright_part_kept). Off: the mean alone, as before.
+    bool exposure_bright = true;
     float exposure_speed_up = 3.0f;     // stops a second, 0 (held) to 100
     float exposure_speed_down = 1.5f;
     // Bloom (lit views): light spread round bright things as a lens does,
@@ -2339,8 +2365,9 @@ struct RenderStats {
     bool reflections = false;        // voxel cones on
     bool screen_reflections = false; // screen-space rays on
     bool glossy_reflections = false; // ...blurred by roughness (glossy_reflections)
+    bool glass_back_walls = false;   // glass's last surfaces drawn as well (glass_back_walls, with glass in view)
     bool planar_reflection = false;  // a reflector's mirrored view drawn
-    u32 planar_reflector = 0;        // which of FrameInput::reflectors (when drawn; past them: a sea, of those the camera is over, in FrameInput::seas' order)
+    u32 planar_reflector = 0;        // which of FrameInput::reflectors, its glass panes' joined by plane first (when drawn; past them: a sea, of those the camera is over, in FrameInput::seas' order)
     bool planar_water = false;       // the view drawn is water's surface's
     bool air_light = false;          // the light in the air (light shafts, lamps in fog) worked out
     bool ambient_occlusion = false;  // GTAO on
@@ -2358,7 +2385,12 @@ struct RenderStats {
     bool auto_exposure = false;   // the scene's brightness measured this frame
     float exposure = 0.0f;        // the light's multiplier before tone mapping (Lighting::exposure included)
     float scene_stops = 0.0f;     // the brightness auto exposure last read (log2 of the light, before exposure)
+    float bright_stops = 0.0f;    // and of the view's bright part (its 90th to 98th pixels of a hundred), by day; no number: not read
+    float outside_stops = 0.0f;   // about how bright open ground is in this light (exposure.h); -infinity: no light
     bool exposure_measured = false; // a measurement has been read back (scene_stops holds it)
+    // That measurement's counts: lit pixels by brightness, 64 bins (bin 0: black; bins 1 to 63 even in stops from
+    // -16 to 8, exposure.h). For tuning the metering from a script; all 0 before the first.
+    std::array<u32, 64> exposure_bins{};
     bool bloom = false;
     // HDR output (this frame): drawn into an HDR10 target, with the peak
     // and paper white used (nits).
@@ -3109,6 +3141,7 @@ private:
     void drop_mirror_targets() {
         drop_mirror_targets(0);
         drop_mirror_targets(1);
+        drop_mirror_targets(2);
     }
     bool raster_mirror(rhi::CommandList& cmd, const FrameData& data, const FrameInput& frame,
                        const gpu::FrameConstants& base);
@@ -3473,6 +3506,13 @@ private:
     rhi::TextureHandle m_glass_vis;
     rhi::TextureHandle m_glass_depth;
     rhi::TextureHandle m_glass_light;
+    // Its last surface in each pixel (RenderSettings::glass_back_walls): the same glass drawn again, the
+    // farthest winning, so a cup's far wall shows through its near one.
+    rhi::TextureHandle m_glass_far_vis;
+    rhi::TextureHandle m_glass_far_depth;
+    rhi::PipelineHandle m_glass_far_vertex;
+    rhi::PipelineHandle m_glass_far_mesh;
+    bool m_glass_far_drawn = false; // this frame's is in m_glass_far_vis
     rhi::PipelineHandle m_glass;
     std::unique_ptr<gpu::ResolvePush> m_glass_push; // shading's, this frame's
     bool m_glass_drawn = false;                     // this frame's glass is in m_glass_vis
@@ -3522,6 +3562,9 @@ private:
     float m_exposure_stops = 0.0f; // auto exposure's (log2 of its multiplier)
     float m_exposure_target = 0.0f;
     float m_scene_stops = 0.0f;    // the last measurement
+    float m_bright_stops = std::numeric_limits<float>::quiet_NaN(); // and of the view's bright part, by day
+    std::array<u32, 64> m_scene_bins{}; // the counts both were read from
+    float m_outside_stops = 0.0f;      // open ground in the frame's light (outside_stops), as of the last target
     bool m_scene_measured = false; // m_scene_stops holds one
     bool m_auto_on = false;        // auto exposure on this frame
     bool m_bloom_ready = false;    // bloom's levels made for this size
@@ -3607,7 +3650,7 @@ private:
     rhi::BufferHandle m_water_seen;       // two u32: water pixels the water pass drew (one in 64), seas' and the rest's
     rhi::BufferHandle m_water_seen_readback[3];
     u64 m_water_seen_frame[3] = {~u64{0}, ~u64{0}, ~u64{0}};
-    MirrorTargets m_mirror_targets[2]; // a mirror's, and water's (smaller: planar_water_scale)
+    MirrorTargets m_mirror_targets[3]; // a mirror's, water's (smaller: planar_water_scale), and glass panes' (half a mirror's)
     u32 m_mirror_set = 0;              // which of them this frame's view draws into
     std::unique_ptr<gpu::SkyParams> m_sky_params; // this frame's (the mirror's view takes a copy)
     rhi::TransientMemory m_mirror_frame;      // its frame constants, this frame's
@@ -3698,7 +3741,8 @@ private:
     bool m_air_light_on = false;    // this frame's sky reads it: filled before shading
     rhi::TextureHandle m_sky_ambient;  // rgba16_float, 9 by 1: the sky's light from all round (spherical harmonics)
     rhi::TextureHandle m_cloud_map;    // rgba8_unorm, the clouds' pattern (made once)
-    rhi::TextureHandle m_high_cloud_map; // rgba8_unorm, the high clouds' heads and tails (made once, in rows)
+    rhi::TextureHandle m_high_cloud_map; // rgba8_unorm, where the high clouds are of which kind (made once, in rows)
+    rhi::TextureHandle m_high_cloud_kinds[3]; // bc4, with mips: ice seen from below, wispy, streaky and round (built in: assets/cirrus_*.bc4)
     rhi::TextureHandle m_cloud_noise;  // rgba8_unorm, the clouds' billows: a 3D noise's slices (made with the pattern)
     // The cloud stir map, two kept in turn (each frame's made from the last):
     // rgba16_float, r cleared, g piled up, b and a the heights reached; the

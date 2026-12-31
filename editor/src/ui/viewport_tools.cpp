@@ -293,7 +293,7 @@ void ViewportTools::draw_build(bool in_view) {
             m_build_plan.problem = "too long: more than 20,000 pieces";
         } else if (building_mode && next.size() >= 3) {
             // (As build_building plans it: the stairwell, windows and door too.)
-            const RoofKind shape = tool.build_roof_shape == "flat" ? RoofKind::flat : tool.build_roof_shape == "gable" ? RoofKind::gable : RoofKind::automatic;
+            const RoofKind shape = tool.build_roof_shape == "flat" ? RoofKind::flat : tool.build_roof_shape == "gable" ? RoofKind::gable : tool.build_roof_shape == "hip" ? RoofKind::hip : RoofKind::automatic;
             const BuildingPlan whole = plan_building(*set, next, tool.build_storeys, true, tool.build_roof ? shape : RoofKind::none,
                                                      tool.build_pitch, 20000, 0.0, tool.build_windows, tool.build_door, tool.build_stairs);
             m_build_plan.pieces = whole.places.size();

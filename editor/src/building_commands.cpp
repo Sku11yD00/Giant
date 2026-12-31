@@ -17,6 +17,8 @@
 #include "giant/core/math.h"
 #include "giant/core/text.h"
 #include "giant/geometry/breakable.h"
+#include "giant/geometry/fbx.h"
+#include "giant/geometry/gltf.h"
 #include "giant/world/building_set.h"
 
 #include <algorithm>
@@ -140,7 +142,7 @@ world::Transform fit_building_piece(BuildingRole role, const Vec3& lo, const Vec
     const DVec3 mid = (b.lo + b.hi) * 0.5;
     DVec3 to{};
     if (runs(role)) to = {-b.lo.x, -b.lo.y, -mid.z};
-    else if (role == BuildingRole::floor || role == BuildingRole::ceiling || role == BuildingRole::roof) to = {-b.lo.x, -b.hi.y, -b.lo.z};
+    else if (role == BuildingRole::floor || role == BuildingRole::ceiling || role == BuildingRole::roof || role == BuildingRole::roof_hip) to = {-b.lo.x, -b.hi.y, -b.lo.z};
     else if (stands(role)) to = {-mid.x, -b.lo.y, -mid.z};
     else to = {-b.lo.x, -b.lo.y, -b.lo.z};
     t.position = to;
@@ -156,9 +158,12 @@ constexpr std::string_view k_landing = "landing";
 
 // Whether the set's gable is the one made for a grey box (its own kit of wedges, a storey high), whatever
 // else the set has been given since.
+std::string kit_name(const std::string& set, const std::string& what);
+// (Its name: "<set>: gable", numbered on when a set from files had to make it anew beside one in use.)
 bool made_gable(const BuildingSet& set) {
+    const std::string base = kit_name(set.name, std::string(world::to_string(BuildingRole::gable)));
     return std::any_of(set.pieces.begin(), set.pieces.end(), [&](const BuildingPiece& p) {
-        return p.role == BuildingRole::gable && p.mesh.empty() && p.kit == set.name + ": gable";
+        return p.role == BuildingRole::gable && p.mesh.empty() && p.kit.starts_with(base);
     });
 }
 
@@ -354,6 +359,40 @@ std::vector<std::pair<BuildingRole, world::Kit>> grey_box_kits(const std::string
         wedge_piece(0.0, width * 0.5, true);
         wedge_piece(width * 0.5, width, true);
         for (usize i = 0; i < n; ++i) wedge_piece(step * static_cast<double>(i), step * static_cast<double>(i + 1), false);
+    }
+    {
+        // A hip's triangle of roof: lying as the floor slab does (its top at the origin's height, the slab
+        // under it), its right angle at the origin, a module along x and along z. Strips along z, each a wedge
+        // on its side (sixteen at most; drawn whole as one triangle).
+        world::Kit& k = make(BuildingRole::roof_hip);
+        const usize n = std::clamp<usize>(static_cast<usize>(std::lround(width)), 1, 16);
+        const double step = width / static_cast<double>(n);
+        const Quat flat = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, 1.57079632679489661923f); // (a wedge's y along z, its depth down)
+        const auto strip = [&](double from, double to, bool whole) {
+            const MeshLibrary::Wedge wedge{static_cast<float>(to - from), static_cast<float>(width - from), static_cast<float>(width - to),
+                                           static_cast<float>(t)};
+            world::KitPiece p;
+            p.name = std::string(whole ? "hip whole " : "hip ") + std::to_string(k.pieces.size() + 1);
+            p.shape = world::Shape::mesh;
+            p.whole = whole;
+            p.mesh = MeshLibrary::wedge_path(wedge);
+            p.transform.position = {from, -t * 0.5, 0.0};
+            p.transform.rotation = flat;
+            p.material.surface = world::Surface::concrete;
+            p.material.base_color = k_floor_grey;
+            p.material.roughness = 0.85f;
+            const float z = wedge.depth * 0.5f;
+            for (const float side : {-z, z}) {
+                if (whole) break;
+                p.hull.push_back({0.0f, 0.0f, side});
+                p.hull.push_back({wedge.width, 0.0f, side});
+                if (wedge.from > 0.001f) p.hull.push_back({0.0f, wedge.from, side});
+                if (wedge.to > 0.001f) p.hull.push_back({wedge.width, wedge.to, side});
+            }
+            k.pieces.push_back(std::move(p));
+        };
+        strip(0.0, width, true);
+        for (usize i = 0; i < n; ++i) strip(step * static_cast<double>(i), step * static_cast<double>(i + 1), false);
     }
     return out;
 }
@@ -576,7 +615,8 @@ bool rectangle(std::span<const DVec3> points) {
 } // namespace
 
 BuildingPlan plan_building(const BuildingSet& set, std::span<const DVec3> points, usize storeys, bool floors, RoofKind roof, float pitch,
-                           usize most, double gable_height, usize window_every, bool door, bool stairs, bool landings) {
+                           usize most, double gable_height, usize window_every, bool door, bool stairs, bool landings,
+                           double roof_thickness) {
     BuildingPlan plan;
     const double h = static_cast<double>(set.height);
     const double w = static_cast<double>(set.width);
@@ -718,6 +758,19 @@ BuildingPlan plan_building(const BuildingSet& set, std::span<const DVec3> points
         plan.problem = "a gable roof takes a four-sided outline with right angles (roof: flat for others)";
         return plan;
     }
+    if (roof == RoofKind::hip && !has_role(set, BuildingRole::roof_hip)) {
+        // (Said first, before the outline is whole: the Build tool shows it from the first points.)
+        plan.problem = is_grey_box_set(set)
+                           ? "this grey box was made before hip roofs: make_grey_box_set with its name and replace: true adds its "
+                             "hip piece (its module is kept), or roof: gable"
+                           : "the set has no roof_hip piece: a flat triangle of roof, its right angle at its low corner, a module "
+                             "along x and along z (set a file's role to roof_hip by hand), or roof: gable";
+        return plan;
+    }
+    if (roof == RoofKind::hip && !rectangle(points)) {
+        plan.problem = "a hip roof takes a four-sided outline with right angles (roof: flat for others)";
+        return plan;
+    }
     const BuildingRole slab = has_role(set, BuildingRole::roof) ? BuildingRole::roof : BuildingRole::floor;
     if (roof != RoofKind::none && !has_role(set, slab)) {
         plan.problem = "the set has no roof or floor piece for a roof (roof: none)";
@@ -731,7 +784,7 @@ BuildingPlan plan_building(const BuildingSet& set, std::span<const DVec3> points
         if (over) return too_many();
         return plan;
     }
-    if (roof != RoofKind::gable) return plan;
+    if (roof != RoofKind::gable && roof != RoofKind::hip) return plan;
 
     // The gable: the ridge along the middle of the long sides, from q0 along u for `length`, the slopes
     // down to the long sides `span` apart.
@@ -749,7 +802,9 @@ BuildingPlan plan_building(const BuildingSet& set, std::span<const DVec3> points
     const DVec3 v = along_a ? b * (1.0 / lb) : a * (-1.0 / la); // from q0's long side across to the other
     const double length = along_a ? la : lb;
     const double span = along_a ? lb : la;
-    const double slope = static_cast<double>(std::clamp(pitch, 5.0f, 75.0f)) * 3.14159265358979323846 / 180.0;
+    // (A hip's pieces are cut to its pitch: to half a degree, so roofs of nearly one pitch share them.)
+    const float pitch_used = roof == RoofKind::hip ? std::round(std::clamp(pitch, 5.0f, 75.0f) * 2.0f) * 0.5f : std::clamp(pitch, 5.0f, 75.0f);
+    const double slope = static_cast<double>(pitch_used) * 3.14159265358979323846 / 180.0;
     const double half = span * 0.5;
     const double rise = half * std::tan(slope);
     const double run = half / std::cos(slope);
@@ -759,6 +814,84 @@ BuildingPlan plan_building(const BuildingSet& set, std::span<const DVec3> points
     const auto count = [&](double d) { return std::max<usize>(1, static_cast<usize>(std::ceil(d / w - 1.0 / 16.0))); };
     const usize along = count(length);
     const usize down = count(run);
+    if (roof == RoofKind::hip) {
+        // The hip: four slopes at one pitch, so in plan each hip runs at 45 degrees from a corner to the ridge,
+        // which is the span shorter than the house at each end (a square's is a point: a pyramid). Each slope
+        // is laid in rows a module deep from the ridge down (the last cut to sixteenths, a little eave all
+        // round): slabs along the row's middle, the last cut to end at the hip, and at each end a triangle
+        // (the set's roof_hip piece) whose slanting side is the hip, turned in the slope's plane and cut to
+        // the row's depth and the pitch.
+        const double c = std::cos(slope);
+        const double ridge = std::max(0.0, length - span);
+        const DVec3 h0 = r0 + u * half;
+        const DVec3 h1 = h0 + u * ridge;
+        const float pitch_degrees = static_cast<float>(slope * 180.0 / 3.14159265358979323846);
+        struct Face {
+            DVec3 d;      // down the slope, flat
+            double along; // its ridge's length
+        };
+        const Face faces[4] = {{v * -1.0, ridge}, {v, ridge}, {u * -1.0, 0.0}, {u, 0.0}};
+        for (const Face& face : faces) {
+            const DVec3 d = face.d;
+            const DVec3 e{d.z, 0.0, -d.x};
+            // (Its ridge end to lay from: the one its rows run on from, along e; an end's own.)
+            const bool long_side = &face < &faces[2];
+            const double toward = long_side ? e.x * u.x + e.z * u.z : -(d.x * u.x + d.z * u.z);
+            const DVec3 start = toward > 0.0 ? h0 : h1;
+            const DVec3 down_slope{d.x * c, -std::sin(slope), d.z * c};
+            const float yaw = yaw_along(e.x, e.z);
+            const Quat lies = normalize(quat_from_euler({pitch_degrees, yaw, 0.0f}));
+            for (usize k = 0; k < down; ++k) {
+                const double s0 = w * static_cast<double>(k);
+                const double deep = k + 1 == down ? static_cast<double>(sixteenths_up((run - s0) / w)) * w : w;
+                const double left = -s0 * c;
+                const double across = face.along + 2.0 * s0 * c;
+                if (across > w * 2e-3) { // (a ridge of a few millimetres: the triangles meet near enough)
+                    // (A leftover under a sixteenth of the module is no piece of its own: the one before reaches over it.)
+                    const usize n = count(across);
+                    if (plan.places.size() + n + 2 > most) return too_many();
+                    for (usize i = 0; i < n; ++i) {
+                        PiecePlace p;
+                        p.role = slab;
+                        p.at = start + e * (left + w * static_cast<double>(i)) + down_slope * s0;
+                        p.yaw = yaw;
+                        p.pitch = pitch_degrees;
+                        if (i + 1 == n) p.stretch = static_cast<float>((across - w * static_cast<double>(n - 1)) / w);
+                        p.stretch_z = static_cast<float>(deep / w);
+                        plan.places.push_back(p);
+                    }
+                }
+                if (plan.places.size() + 2 > most) return too_many();
+                // The triangles: their right angle at the row's low edge, where the slabs end; one side up the
+                // slope (the row's depth), one along the eave outwards (the depth times the pitch's cosine).
+                PiecePlace low;
+                low.role = BuildingRole::roof_hip;
+                low.at = start + e * left + down_slope * (s0 + deep);
+                low.turn = normalize(lies * quat_from_axis_angle({0.0f, 1.0f, 0.0f}, 3.14159265358979323846f)); // x back along the eave, z up the slope
+                low.stretch = static_cast<float>(deep * c / w);
+                low.stretch_z = static_cast<float>(deep / w);
+                plan.places.push_back(low);
+                PiecePlace high = low;
+                high.at = start + e * (left + across) + down_slope * (s0 + deep);
+                high.turn = normalize(lies * quat_from_axis_angle({0.0f, 1.0f, 0.0f}, 1.57079632679489661923f)); // x up the slope, z on along the eave
+                high.stretch = static_cast<float>(deep / w);
+                high.stretch_z = static_cast<float>(deep * c / w);
+                high.far_end = true;
+                plan.places.push_back(high);
+            }
+        }
+        if (has_role(set, BuildingRole::roof_ridge) && ridge > 1e-3) {
+            // (To the ridge's end exactly: past it is air over the end's slope.)
+            const usize n = count(ridge);
+            if (plan.places.size() + n > most) return too_many();
+            for (usize i = 0; i < n; ++i) {
+                PiecePlace p{BuildingRole::roof_ridge, h0 + u * (w * static_cast<double>(i)), yaw_along(u.x, u.z), 1.0f, {}};
+                if (i + 1 == n) p.stretch = static_cast<float>((ridge - w * static_cast<double>(n - 1)) / w);
+                plan.places.push_back(p);
+            }
+        }
+        return plan;
+    }
     if (along * down * 2 + plan.places.size() > most) return too_many();
     for (const double side : {-1.0, 1.0}) {
         const DVec3 d = v * side; // down the slope, flat
@@ -800,7 +933,8 @@ BuildingPlan plan_building(const BuildingSet& set, std::span<const DVec3> points
             // Its top anywhere in the slab's depth will do, so it is raised in steps (a 32nd of its height: a town
             // of roofs of any pitch shares a bounded set of gable cuts a span), to the step nearest the slab's
             // middle; a slab thinner than a step takes the exact height.
-            const double under = made_gable(set) ? std::min(static_cast<double>(set.thickness) / std::cos(slope), rise * 0.5) : 0.0;
+            const double slab_thick = roof_thickness > 1e-4 ? roof_thickness : static_cast<double>(set.thickness);
+            const double under = made_gable(set) ? std::min(slab_thick / std::cos(slope), rise * 0.5) : 0.0;
             if (gable_height > 1e-3) {
                 const double step = gable_height / 32.0;
                 double high = rise - under;
@@ -1039,7 +1173,8 @@ struct KitMaker {
     // last row): each piece's place, and its size along whichever of its own axes lies along each, so a
     // turned wall is shortened, not thinned (a placement's scale would be taken in each piece's own
     // frame). Made once a size.
-    std::optional<std::string> stretched_kit_for(const std::string& name, Vec3 by, std::string& why) {
+    // `far_end`: a hip triangle's for its row's far end, " far" after its name (its made wedges' picture turned).
+    std::optional<std::string> stretched_kit_for(const std::string& name, Vec3 by, std::string& why, bool far_end = false) {
         // (To a ten-thousandth: sixteenths stay exact, a 4 m wall's cut within half a millimetre.)
         const auto rounded = [](float v) { return std::round(v * 10000.0f) / 10000.0f; };
         by = {rounded(by.x), rounded(by.y), rounded(by.z)};
@@ -1048,8 +1183,9 @@ struct KitMaker {
             return std::nullopt;
         }
         char tail[64];
-        if (by.y == 1.0f && by.z == 1.0f) std::snprintf(tail, sizeof tail, " cut %.4f", static_cast<double>(by.x));
-        else std::snprintf(tail, sizeof tail, " cut %.4f %.4f %.4f", static_cast<double>(by.x), static_cast<double>(by.y), static_cast<double>(by.z));
+        const char* const end_of_row = far_end ? " far" : "";
+        if (by.y == 1.0f && by.z == 1.0f) std::snprintf(tail, sizeof tail, " cut %.4f%s", static_cast<double>(by.x), end_of_row);
+        else std::snprintf(tail, sizeof tail, " cut %.4f %.4f %.4f%s", static_cast<double>(by.x), static_cast<double>(by.y), static_cast<double>(by.z), end_of_row);
         const std::string cut_name = clipped(name, world::k_max_name_bytes - std::strlen(tail)) + tail;
         if (cuts_done.contains(cut_name)) return cut_name;
         const world::Kit* source = state.scene.find_kit(name);
@@ -1063,6 +1199,8 @@ struct KitMaker {
         }
         world::Kit cut = *source;
         cut.name = cut_name;
+        // (Pieces drawn by a mesh stretched with its picture kept, in place of the scaled ones in `cut`.)
+        std::vector<std::pair<usize, world::KitPiece>> with_picture;
         for (world::KitPiece& p : cut.pieces) {
             p.transform.position = {p.transform.position.x * static_cast<double>(by.x), p.transform.position.y * static_cast<double>(by.y),
                                     p.transform.position.z * static_cast<double>(by.z)};
@@ -1071,28 +1209,125 @@ struct KitMaker {
             const Vec3 axes[3] = {rotate(p.transform.rotation, Vec3{1.0f, 0.0f, 0.0f}), rotate(p.transform.rotation, Vec3{0.0f, 1.0f, 0.0f}),
                                   rotate(p.transform.rotation, Vec3{0.0f, 0.0f, 1.0f})};
             float* sizes[3] = {&p.transform.scale.x, &p.transform.scale.y, &p.transform.scale.z};
+            const DVec3 was = source->pieces[static_cast<usize>(&p - cut.pieces.data())].transform.position;
             for (usize a = 0; a < 3; ++a) {
                 const float ax = std::abs(axes[a].x), ay = std::abs(axes[a].y), az = std::abs(axes[a].z);
                 *sizes[a] *= ax >= ay && ax >= az ? by.x : ay >= az ? by.y : by.z;
             }
-        }
-        if (const world::Kit* had = state.scene.find_kit(cut_name)) {
-            // (Its pieces' places to a tenth of a millimetre: a kit cut again from its file anew was placed
-            // by another sum.)
-            world::Kit like = cut;
-            if (like.pieces.size() == had->pieces.size()) {
-                for (usize i = 0; i < like.pieces.size(); ++i) {
-                    const DVec3 off = like.pieces[i].transform.position - had->pieces[i].transform.position;
-                    if (std::abs(off.x) < 1e-4 && std::abs(off.y) < 1e-4 && std::abs(off.z) < 1e-4) {
-                        like.pieces[i].transform.position = had->pieces[i].transform.position;
+            // A file's mesh that carries a picture is stretched with the picture kept its size (a mesh of its
+            // own, not a scale, which would squeeze the picture with it): the whole look of a piece, what is
+            // drawn of it until it breaks. (Its pieces cut to break are scaled as before: MeshLibrary stretches
+            // no cut piece.)
+            const world::KitPiece& before = source->pieces[static_cast<usize>(&p - cut.pieces.data())];
+            const Vec3 factors{p.transform.scale.x / before.transform.scale.x, p.transform.scale.y / before.transform.scale.y, p.transform.scale.z / before.transform.scale.z};
+            const auto in_range = [](float f) { return std::isfinite(f) && f >= 0.0001f && f <= 10000.0f; };
+            const bool of_file = p.shape == world::Shape::mesh && !p.mesh.empty() && p.mesh[0] != '@' && p.mesh.find('#') == std::string::npos && !MeshLibrary::is_assembly_file(p.mesh);
+            if (of_file && state.meshes != nullptr && in_range(factors.x) && in_range(factors.y) && in_range(factors.z) &&
+                (std::abs(factors.x - 1.0f) > 1e-4f || std::abs(factors.y - 1.0f) > 1e-4f || std::abs(factors.z - 1.0f) > 1e-4f)) {
+                const MeshLibrary::Mesh* file = state.meshes->find(p.mesh);
+                if (file != nullptr && file->has_uvs && file->skinned == nullptr) {
+                    // (What the kit's own origin shows stays: the point of the mesh that lies there.)
+                    const Vec3 to_origin = rotate(conjugate(before.transform.rotation), Vec3{static_cast<float>(-before.transform.position.x), static_cast<float>(-before.transform.position.y),
+                                                                                           static_cast<float>(-before.transform.position.z)});
+                    const Vec3 about{to_origin.x / before.transform.scale.x, to_origin.y / before.transform.scale.y, to_origin.z / before.transform.scale.z};
+                    const std::optional<std::string> stretched = MeshLibrary::stretched_path(p.mesh, factors, about);
+                    if (stretched && stretched->size() <= world::k_max_mesh_path_bytes) {
+                        world::KitPiece kept = p;
+                        kept.mesh = *stretched;
+                        for (Vec3& point : kept.hull) point = {point.x * factors.x, point.y * factors.y, point.z * factors.z};
+                        kept.transform.scale = before.transform.scale;
+                        with_picture.emplace_back(static_cast<usize>(&p - cut.pieces.data()), std::move(kept));
+                    }
+                }
+                continue;
+            }
+            // A wedge that maps its picture by the metre is made at its new size, not scaled to it (scaled, its
+            // picture would stretch with it): the same picture a metre, starting where its new place in the kit
+            // puts it (the kit's picture stays where it was at the kit's origin).
+            std::optional<MeshLibrary::Wedge> wedge = MeshLibrary::wedge_size(p.mesh);
+            if (!wedge || !wedge->mapped) continue;
+            const Vec3 scale = p.transform.scale;
+            // (Its place as its own x and y count it, before and now: quarter turns, so each is one of the kit's axes.)
+            const auto own = [&](const DVec3& at, const Vec3& axis) {
+                return at.x * static_cast<double>(axis.x) + at.y * static_cast<double>(axis.y) + at.z * static_cast<double>(axis.z);
+            };
+            const double dx = own(p.transform.position, axes[0]) - own(was, axes[0]);
+            const double dy = own(p.transform.position, axes[1]) - own(was, axes[1]);
+            wedge->uv[2] += wedge->uv[0] * dx + wedge->uv[1] * dy;
+            wedge->uv[5] += wedge->uv[3] * dx + wedge->uv[4] * dy;
+            if (far_end) {
+                // The picture as it lies over the kit's x and z, turned a quarter and moved a module: what the
+                // near end shows at (x, z) the far end shows at (-z - width, x), so both lie as the slabs between.
+                const double j[2][2] = {{static_cast<double>(axes[0].x), static_cast<double>(axes[1].x)}, {static_cast<double>(axes[0].z), static_cast<double>(axes[1].z)}};
+                if (std::abs(std::abs(j[0][0] * j[1][1] - j[0][1] * j[1][0]) - 1.0) < 1e-3) {
+                    const double x0 = p.transform.position.x, z0 = p.transform.position.z;
+                    for (const usize row : {usize{0}, usize{3}}) {
+                        const double l0 = wedge->uv[row], l1 = wedge->uv[row + 1];
+                        const double a0 = l0 * j[0][0] + l1 * j[0][1], a1 = l0 * j[1][0] + l1 * j[1][1]; // over the kit's x and z
+                        const double b0 = a1, b1 = -a0;                                                 // turned
+                        const double at_origin = wedge->uv[row + 2] - (a0 * x0 + a1 * z0);
+                        wedge->uv[row] = b0 * j[0][0] + b1 * j[1][0];
+                        wedge->uv[row + 1] = b0 * j[0][1] + b1 * j[1][1];
+                        wedge->uv[row + 2] = b0 * x0 + b1 * z0 - a0 * static_cast<double>(set.width) + at_origin;
                     }
                 }
             }
-            if (*had != like) {
+            // (Its width never short of its place: a millimetre's rounding overlaps the next, it leaves no gap.)
+            wedge->width = std::ceil(wedge->width * scale.x * 1000.0f - 0.01f) * 0.001f;
+            wedge->from *= scale.y;
+            wedge->to *= scale.y;
+            wedge->depth *= scale.z;
+            p.mesh = MeshLibrary::wedge_path(*wedge);
+            for (Vec3& point : p.hull) point = {point.x * scale.x, point.y * scale.y, point.z * scale.z};
+            p.transform.scale = {1.0f, 1.0f, 1.0f};
+            // (Made now, playing too: no file is read for it, and nothing else would make it.)
+            if (state.meshes != nullptr) (void)state.meshes->load(p.mesh);
+        }
+        // The kit both ways: its file pieces scaled to the cut (as every cut was made before pictures were kept,
+        // and is still while playing, when no mesh is made), and with those pieces stretched by name.
+        const world::Kit scaled = cut;
+        for (auto& [index, piece] : with_picture) cut.pieces[index] = piece;
+        const auto same = [](const world::Kit& had, world::Kit like) {
+            // (Its pieces' places to a tenth of a millimetre: a kit cut again from its file anew was placed
+            // by another sum.)
+            if (like.pieces.size() == had.pieces.size()) {
+                for (usize i = 0; i < like.pieces.size(); ++i) {
+                    const DVec3 off = like.pieces[i].transform.position - had.pieces[i].transform.position;
+                    if (std::abs(off.x) < 1e-4 && std::abs(off.y) < 1e-4 && std::abs(off.z) < 1e-4) {
+                        like.pieces[i].transform.position = had.pieces[i].transform.position;
+                    }
+                }
+            }
+            return had == like;
+        };
+        const world::Kit* had = state.scene.find_kit(cut_name);
+        if (had == nullptr) {
+            const auto m = std::find_if(made.begin(), made.end(), [&](const world::Kit& k) { return k.name == cut_name; });
+            if (m != made.end()) had = &*m;
+        }
+        if (had != nullptr) {
+            // (One a scene made before holds its pieces scaled: it stands as it is, its buildings with it.)
+            if (!same(*had, cut) && !same(*had, scaled)) {
                 why = "a kit named \"" + cut_name + "\" is something else: rename it";
                 return std::nullopt;
             }
         } else {
+            // The stretched meshes now, while editing (a file is read for them); playing, or where one cannot
+            // be made, the piece is scaled.
+            const bool editing = state.meshes != nullptr && (state.play == nullptr || !state.play->playing());
+            for (const auto& [index, piece] : with_picture) {
+                MeshLibrary::Loaded made_mesh;
+                if (editing) {
+                    made_mesh = state.meshes->load(piece.mesh);
+                    any_cut = true; // (the file's kept copy is let go with the maker)
+                } else if (state.meshes != nullptr) {
+                    made_mesh.mesh = state.meshes->find(piece.mesh);
+                }
+                if (made_mesh.mesh == nullptr) {
+                    if (editing) log_warning("editor", "building piece " + scaled.pieces[index].mesh + " is scaled to its cut, its picture with it: " + made_mesh.error);
+                    cut.pieces[index] = scaled.pieces[index];
+                }
+            }
             made.push_back(std::move(cut));
         }
         cuts_done.insert(cut_name);
@@ -1112,8 +1347,8 @@ CommandResult place_pieces(EditorState& state, CommandContext& context, const st
          KitMaker maker{state, set, {}, {}, {}};
          std::vector<world::Kit>& made = maker.made;
          const auto kit_for = [&](const BuildingPiece& piece, std::string& why) { return maker.kit_for(piece, why); };
-         const auto stretched_kit_for = [&](const std::string& name, Vec3 by, std::string& why) {
-             return maker.stretched_kit_for(name, by, why);
+         const auto stretched_kit_for = [&](const std::string& name, Vec3 by, std::string& why, bool far_end) {
+             return maker.stretched_kit_for(name, by, why, far_end);
          };
          std::vector<world::Entity> placed;
          placed.reserve(places.size());
@@ -1146,10 +1381,12 @@ CommandResult place_pieces(EditorState& state, CommandContext& context, const st
              e.shape = world::Shape::kit;
              e.kit = *kit;
              e.transform.position = at;
-             e.transform.rotation = normalize(quat_from_euler({place.pitch, place.yaw, 0.0f}));
+             e.transform.rotation = place.turn ? *place.turn : normalize(quat_from_euler({place.pitch, place.yaw, 0.0f}));
              const Vec3 by{place.stretch, place.stretch_y, place.stretch_z};
-             if (std::abs(by.x - 1.0f) > 1e-4f || std::abs(by.y - 1.0f) > 1e-4f || std::abs(by.z - 1.0f) > 1e-4f) {
-                 const std::optional<std::string> cut = stretched_kit_for(*kit, by, why);
+             // (A made hip triangle's far end is a kit of its own at any size: its picture lies another way.)
+             const bool far_end = place.far_end && role == BuildingRole::roof_hip && piece->mesh.empty();
+             if (far_end || std::abs(by.x - 1.0f) > 1e-4f || std::abs(by.y - 1.0f) > 1e-4f || std::abs(by.z - 1.0f) > 1e-4f) {
+                 const std::optional<std::string> cut = stretched_kit_for(*kit, by, why, far_end);
                  if (!cut) return CommandResult::failure(at_index() + why);
                  e.kit = *cut;
              }
@@ -1254,8 +1491,9 @@ std::optional<PlacedPiece> building_piece_of(const world::Scene& scene, const wo
     PieceLookup& l = lookup != nullptr ? *lookup : own;
     const world::Kit* kit = scene.find_kit(e.kit);
     // (A cut kit is a copy: its mesh is the piece's. One cut to break names the file in its whole piece.)
-    const std::string mesh = kit != nullptr && !kit->pieces.empty() && (kit->pieces.size() == 1 || kit->pieces[0].whole) ? kit->pieces[0].mesh
-                                                                                                                         : std::string();
+    std::string mesh = kit != nullptr && !kit->pieces.empty() && (kit->pieces.size() == 1 || kit->pieces[0].whole) ? kit->pieces[0].mesh : std::string();
+    // (A cut piece's whole look stretched with its picture kept is the piece's file.)
+    if (const std::optional<MeshLibrary::Stretched> stretched = MeshLibrary::stretched_name(mesh)) mesh = stretched->mesh;
     // The whole name first; else a cut of a piece's kit, read back only when it names itself again.
     std::optional<PlacedPiece> of = find_piece(scene, l, e.kit, mesh, e.name);
     if (of) return of;
@@ -1263,9 +1501,10 @@ std::optional<PlacedPiece> building_piece_of(const world::Scene& scene, const wo
     if (at == std::string::npos) return std::nullopt;
     const std::string base = e.kit.substr(0, at);
     const char* tail = e.kit.c_str() + at + 5;
-    // One factor or three, spaced, and nothing after (the round trip below checks the spelling).
+    // One factor or three, spaced, and nothing after but a hip's " far" (the round trip below checks the spelling).
     float x = 0.0f, y = 1.0f, z = 1.0f;
-    const char* end = e.kit.c_str() + e.kit.size();
+    const bool far_end = e.kit.ends_with(" far");
+    const char* end = e.kit.c_str() + e.kit.size() - (far_end ? 4 : 0);
     int n = 0;
     const char* at_number = tail;
     for (float* v : {&x, &y, &z}) {
@@ -1280,11 +1519,293 @@ std::optional<PlacedPiece> building_piece_of(const world::Scene& scene, const wo
     char again[64];
     if (n == 1) std::snprintf(again, sizeof again, " cut %.4f", static_cast<double>(x));
     else std::snprintf(again, sizeof again, " cut %.4f %.4f %.4f", static_cast<double>(x), static_cast<double>(y), static_cast<double>(z));
-    if (std::string_view(tail - 5) != again) return std::nullopt;
+    if (std::string_view(tail - 5, static_cast<usize>(end - (tail - 5))) != again) return std::nullopt;
     of = find_piece(scene, l, base, mesh, e.name);
-    if (of) of->by = {x, y, z};
+    if (of) of->by = {x, y, z}, of->far_end = far_end;
     return of;
 }
+
+namespace {
+
+// How a file's picture lies on its face: u = a p + b q + c, v = d p + e q + f, p and q metres along the face
+// as the piece is fitted in its set (a wall's: along it and up; a roof's: along x and z).
+struct PictureMap {
+    double a = 0, b = 0, c = 0, d = 0, e = 0, f = 0;
+};
+
+// The map of `file`'s face as its role fits it, by least squares over that face's corners (exact for a picture
+// laid flat on it, as modular pieces' are): the face of its busiest material (the look the made pieces take) that
+// looks one way, the side with more of it (a wall's two sides are often mapped apart, the far one mirrored). None
+// for a file without uvs, one piece of a file ("file|node": its frame is its own), a face with no picture to
+// speak of, or one the picture does not lie flat on (the fit would be a picture of no size the file shows).
+std::optional<PictureMap> picture_map_of(const std::string& file, BuildingRole role, const world::Transform& fit) {
+    if (file.find('|') != std::string::npos) return std::nullopt;
+    const std::filesystem::path path = path_from_utf8(file);
+    const geometry::ImportResult read = geometry::is_fbx_path(path) ? geometry::import_fbx_file(path) : geometry::import_gltf_file(path);
+    if (!read.ok() || !read.has_uvs) return std::nullopt;
+    const bool flat = role == BuildingRole::roof; // (its face looks up; a wall's along its thickness, z as fitted)
+    const usize triangles = read.mesh.indices.size() / 3;
+    std::vector<usize> of_material;
+    for (usize t = 0; t < triangles; ++t) {
+        const usize m = t < read.triangle_materials.size() ? read.triangle_materials[t] : 0;
+        if (m >= of_material.size()) of_material.resize(m + 1, 0);
+        ++of_material[m];
+    }
+    if (of_material.empty()) return std::nullopt;
+    const usize busiest = static_cast<usize>(std::max_element(of_material.begin(), of_material.end()) - of_material.begin());
+    struct Corner {
+        double p, q, u, v;
+    };
+    // Its corners by the way their triangle looks: [0] along the face's normal, [1] against it, [2] any other way.
+    std::vector<Corner> corners[3];
+    double area[3] = {};
+    for (usize t = 0; t < triangles; ++t) {
+        if ((t < read.triangle_materials.size() ? read.triangle_materials[t] : 0) != busiest) continue;
+        Vec3 at[3];
+        bool whole = true;
+        for (usize k = 0; k < 3; ++k) {
+            const u32 index = read.mesh.indices[t * 3 + k];
+            if (index >= read.mesh.vertices.size()) {
+                whole = false;
+                break;
+            }
+            at[k] = rotate(fit.rotation, read.mesh.vertices[index].position);
+        }
+        if (!whole) continue;
+        const Vec3 across = cross(at[1] - at[0], at[2] - at[0]);
+        const float size = length(across);
+        if (!(size > 1e-12f)) continue;
+        const float facing = (flat ? across.y : across.z) / size;
+        const usize side = facing > 0.9f ? 0 : facing < -0.9f ? 1 : 2;
+        area[side] += static_cast<double>(size);
+        for (usize k = 0; k < 3; ++k) {
+            const geometry::Vertex& v = read.mesh.vertices[read.mesh.indices[t * 3 + k]];
+            const double p = static_cast<double>(at[k].x) + fit.position.x;
+            const double q = flat ? static_cast<double>(at[k].z) + fit.position.z : static_cast<double>(at[k].y) + fit.position.y;
+            corners[side].push_back({p, q, static_cast<double>(v.uv.u), static_cast<double>(v.uv.v)});
+        }
+    }
+    const std::vector<Corner>& face = area[0] <= 0.0 && area[1] <= 0.0 ? corners[2] : area[0] >= area[1] ? corners[0] : corners[1];
+    if (face.size() < 3) return std::nullopt;
+    // (Normal equations of u and v = [p q 1] . x.)
+    double sums[6] = {}, us[3] = {}, vs[3] = {};
+    for (const Corner& c : face) {
+        sums[0] += c.p * c.p, sums[1] += c.p * c.q, sums[2] += c.p, sums[3] += c.q * c.q, sums[4] += c.q, sums[5] += 1.0;
+        us[0] += c.p * c.u, us[1] += c.q * c.u, us[2] += c.u;
+        vs[0] += c.p * c.v, vs[1] += c.q * c.v, vs[2] += c.v;
+    }
+    const std::array<std::array<double, 3>, 3> m{{{sums[0], sums[1], sums[2]}, {sums[1], sums[3], sums[4]}, {sums[2], sums[4], sums[5]}}};
+    const auto det3 = [](const std::array<std::array<double, 3>, 3>& x) {
+        return x[0][0] * (x[1][1] * x[2][2] - x[1][2] * x[2][1]) - x[0][1] * (x[1][0] * x[2][2] - x[1][2] * x[2][0]) +
+               x[0][2] * (x[1][0] * x[2][1] - x[1][1] * x[2][0]);
+    };
+    const double det = det3(m);
+    if (!(std::abs(det) > 1e-9)) return std::nullopt; // (its corners in a line)
+    const auto solve = [&](const double rhs[3], double out[3]) {
+        for (usize col = 0; col < 3; ++col) {
+            std::array<std::array<double, 3>, 3> with = m;
+            for (usize i = 0; i < 3; ++i) with[i][col] = rhs[i];
+            out[col] = det3(with) / det;
+        }
+    };
+    double u[3], v[3];
+    solve(us, u);
+    solve(vs, v);
+    for (usize i = 0; i < 3; ++i) {
+        if (!std::isfinite(u[i]) || !std::isfinite(v[i])) return std::nullopt;
+    }
+    // (A picture that does not change across the face is no map: every corner one spot of it.)
+    if (std::abs(u[0] * v[1] - u[1] * v[0]) < 1e-8) return std::nullopt;
+    // (Not laid flat, an atlas or a face unwrapped in parts: off by more than a hundredth of a repeat.)
+    double off = 0.0;
+    for (const Corner& c : face) {
+        const double du = u[0] * c.p + u[1] * c.q + u[2] - c.u, dv = v[0] * c.p + v[1] * c.q + v[2] - c.v;
+        off += du * du + dv * dv;
+    }
+    if (!(std::sqrt(off / static_cast<double>(face.size())) < 0.01)) return std::nullopt;
+    return PictureMap{u[0], u[1], u[2], v[0], v[1], v[2]};
+}
+
+// Gives a made kit's wedges the picture `map` lays over the kit's own plane (a gable's: x along and y up; a hip
+// triangle's: x and z), so they show it at its size and carry on from one another.
+void map_wedges(world::Kit& kit, const PictureMap& map, bool flat) {
+    for (world::KitPiece& p : kit.pieces) {
+        std::optional<MeshLibrary::Wedge> wedge = MeshLibrary::wedge_size(p.mesh);
+        if (!wedge) continue;
+        // The kit's plane coordinates of the wedge's origin and of a metre along its own x and y.
+        const auto plane = [&](const Vec3& local) {
+            const Vec3 at = rotate(p.transform.rotation, Vec3{local.x * p.transform.scale.x, local.y * p.transform.scale.y, local.z * p.transform.scale.z});
+            const double x = p.transform.position.x + static_cast<double>(at.x);
+            const double y = (flat ? p.transform.position.z : p.transform.position.y) + static_cast<double>(flat ? at.z : at.y);
+            return std::pair<double, double>{x, y};
+        };
+        const auto [x0, y0] = plane({0.0f, 0.0f, 0.0f});
+        const auto [x1, y1] = plane({1.0f, 0.0f, 0.0f});
+        const auto [x2, y2] = plane({0.0f, 1.0f, 0.0f});
+        const auto u = [&](double x, double y) { return map.a * x + map.b * y + map.c; };
+        const auto v = [&](double x, double y) { return map.d * x + map.e * y + map.f; };
+        wedge->mapped = true;
+        wedge->uv = {u(x1, y1) - u(x0, y0), u(x2, y2) - u(x0, y0), u(x0, y0), v(x1, y1) - v(x0, y0), v(x2, y2) - v(x0, y0), v(x0, y0)};
+        p.mesh = MeshLibrary::wedge_path(*wedge);
+    }
+}
+
+// The pieces made for a set from files: their kits, what the scene had under those names, and what to say.
+struct MadePieces {
+    std::vector<world::Kit> kits;
+    KitsBefore before;
+    Json made = Json::array();
+    Json not_made = Json::array();
+};
+
+bool made_role(BuildingRole role) { return role == BuildingRole::gable || role == BuildingRole::roof_hip; }
+
+// Whether `piece` is one made for `set` (make_missing_pieces), not a file's and not a kit given by hand.
+bool made_piece(const BuildingSet& set, const BuildingPiece& piece) {
+    return made_role(piece.role) && piece.mesh.empty() && piece.kit.starts_with(kit_name(set.name, std::string(world::to_string(piece.role))));
+}
+
+// Gives `set` what a roof needs and its files lack: a gable (a true triangle under the slope, where rows of
+// wall would leave steps and gaps) and a hip's flat triangle, each the grey box's made kit at the set's module
+// and breaking as it does, in the look of its first wall or roof file (its pictures too, at the size and place
+// they have on that file where the file maps them flat: picture_map_of). The set's made pieces now (and `existing`'s, the set under the name
+// before) are made anew: a kit in use by what stands, or another's under the name, is left as it is and the new
+// one numbered on beside it, so nothing placed changes shape and its cut kits stay its own.
+void make_missing_pieces(EditorState& state, BuildingSet& set, const BuildingSet* existing, const std::vector<BuildingSet>& sets, MadePieces& out) {
+    const bool editing = state.meshes != nullptr && (state.play == nullptr || !state.play->playing());
+    struct Was {
+        std::string kit;
+        float weight = 1.0f;
+    };
+    std::unordered_map<int, Was> was;
+    for (const BuildingSet* from : {existing, static_cast<const BuildingSet*>(&set)}) {
+        if (from == nullptr) continue;
+        for (const BuildingPiece& p : from->pieces) {
+            if (made_piece(*from, p)) was[static_cast<int>(p.role)] = {p.kit, p.weight};
+        }
+    }
+    std::erase_if(set.pieces, [&](const BuildingPiece& p) { return made_piece(set, p); });
+    for (auto& [role, kit] : grey_box_kits(set.name, set.width, set.height, set.thickness)) {
+        if (!made_role(role) || has_role(set, role)) continue;
+        const std::string role_name(world::to_string(role));
+        const auto refuse = [&](const std::string& why) { out.not_made.push_back({{"role", role_name}, {"why", why}}); };
+        if (set.pieces.size() >= world::k_max_building_pieces) {
+            refuse("the set has 512 pieces already");
+            continue;
+        }
+        if (kit.pieces.empty() || kit.pieces.size() > world::k_max_kit_pieces) {
+            refuse("the module is too big for a kit's blocks");
+            continue;
+        }
+        kit.breakable = set.breakable;
+        const bool roofing = role == BuildingRole::roof_hip;
+        std::string failed;
+        if (editing) {
+            for (const BuildingPiece& p : set.pieces) {
+                if (p.mesh.empty() || (roofing ? p.role != BuildingRole::roof : p.role != BuildingRole::wall)) continue;
+                const MeshLibrary::Loaded m = state.meshes->load(p.mesh);
+                if (m.mesh == nullptr) continue; // (the next file of the kind)
+                const world::Material look = m.mesh->material.value_or(world::Material{});
+                for (world::KitPiece& k : kit.pieces) k.material = look;
+                // Its picture as the file's lies on it: a gable's carries on up from the wall under it (a
+                // storey up the wall's own), a hip triangle's lies as a roof slab's from its low corner.
+                if (m.mesh->box_min.x <= m.mesh->box_max.x) {
+                    const world::Transform fit = fit_building_piece(p.role, m.mesh->box_min, m.mesh->box_max);
+                    if (std::optional<PictureMap> map = picture_map_of(p.mesh, p.role, fit)) {
+                        if (roofing) {
+                            // (The triangle at a row's near end lies half a turn round from the slabs, its
+                            // corner on their low edge: what a slab shows at (x, z) it shows at (-x, width - z).)
+                            const double w = static_cast<double>(set.width);
+                            *map = {-map->a, -map->b, map->c + map->b * w, -map->d, -map->e, map->f + map->e * w};
+                        } else {
+                            const double h = static_cast<double>(set.height);
+                            map->c += map->b * h;
+                            map->f += map->e * h;
+                        }
+                        map_wedges(kit, *map, roofing);
+                    }
+                }
+                break;
+            }
+            // (Its made meshes now: their boxes are known to snapping and picking at once.)
+            for (const world::KitPiece& k : kit.pieces) {
+                if (k.mesh.empty() || !failed.empty()) continue;
+                if (const MeshLibrary::Loaded m = state.meshes->load(k.mesh); m.mesh == nullptr) failed = k.mesh + ": " + m.error;
+            }
+        }
+        if (!failed.empty()) {
+            refuse(failed);
+            continue;
+        }
+        const std::string base = kit_name(set.name, role_name);
+        const auto found = was.find(static_cast<int>(role));
+        const std::string own = found != was.end() ? found->second.kit : std::string();
+        std::string name = own.empty() ? base : own;
+        bool write = true;
+        for (usize n = 2; n < 100000; ++n) {
+            const world::Kit* had = state.scene.find_kit(name);
+            if (had == nullptr) break;
+            kit.name = name;
+            if (*had == kit && name == own) {
+                write = false; // (as it was)
+                break;
+            }
+            // Its own to change: the set's under this name, or one left by a set of this name (wedges only, in
+            // no other set), and nothing placed from it or cut from it.
+            const bool left = std::all_of(had->pieces.begin(), had->pieces.end(), [](const world::KitPiece& k) { return k.mesh.starts_with(MeshLibrary::k_wedge_prefix); }) &&
+                              std::none_of(sets.begin(), sets.end(), [&](const BuildingSet& b) {
+                                  return b.name != set.name && std::any_of(b.pieces.begin(), b.pieces.end(), [&](const BuildingPiece& p) { return p.kit == name; });
+                              });
+            // (A cut kit's name is its kit's, clipped to leave room, then " cut " and how: of a long name the
+            // start only.)
+            const auto cut_of_it = [&](const std::string& cut_name) {
+                const usize cut = cut_name.rfind(" cut ");
+                if (cut == std::string::npos || !name.starts_with(std::string_view(cut_name).substr(0, cut))) return false;
+                return cut == name.size() || cut_name.size() + 8 >= world::k_max_name_bytes;
+            };
+            const bool used = std::any_of(state.scene.entities().begin(), state.scene.entities().end(), [&](const world::Entity& e) {
+                                  return e.shape == world::Shape::kit && (e.kit == name || cut_of_it(e.kit));
+                              }) ||
+                              std::any_of(state.scene.kits.begin(), state.scene.kits.end(), [&](const world::Kit& k) { return cut_of_it(k.name); });
+            if ((name == own || left) && !used) break;
+            const std::string number = " " + std::to_string(n);
+            name = clipped(base, world::k_max_name_bytes - number.size()) + number;
+        }
+        kit.name = name;
+        set.pieces.push_back({role, std::string(), name, found != was.end() ? found->second.weight : 1.0f});
+        out.made.push_back(role_name);
+        if (!write) continue;
+        const world::Kit* had = state.scene.find_kit(name);
+        out.before.kits.emplace_back(name, had != nullptr ? std::optional<world::Kit>(*had) : std::nullopt);
+        out.kits.push_back(std::move(kit));
+    }
+}
+
+// The sets as `to` and the made kits with them, in one undo step.
+void put_sets_and_kits(EditorState& state, CommandContext& context, std::vector<BuildingSet> to, const MadePieces& made) {
+    if (made.kits.empty()) {
+        put_sets(state, context, std::move(to));
+        return;
+    }
+    auto kits = std::make_shared<std::vector<world::Kit>>(made.kits);
+    auto before = std::make_shared<KitsBefore>(made.before);
+    auto sets_before = std::make_shared<std::vector<BuildingSet>>(state.scene.building_sets);
+    auto sets_after = std::make_shared<std::vector<BuildingSet>>(std::move(to));
+    put_kits(state.scene, *kits);
+    state.scene.building_sets = *sets_after;
+    context.record(scene_change(
+        state,
+        [&state, before, sets_before] {
+            before->put_back(state.scene);
+            state.scene.building_sets = *sets_before;
+        },
+        [&state, kits, sets_after] {
+            put_kits(state.scene, *kits);
+            state.scene.building_sets = *sets_after;
+        }));
+}
+
+} // namespace
 
 void register_building_commands(ai::CommandRegistry& registry, EditorState& state) {
     add(registry,
@@ -1293,12 +1814,17 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
          "snap together) from a `folder` of mesh files (.glb .gltf .fbx .obj, not its subfolders) or a list of "
          "`files`. Each file's role is guessed from its name's words (SM_Wall_Window_01 a window, InnerCorner an "
          "inner_corner, Floor/Tile/Foundation a floor, Roof_Edge a roof_edge, Stairs, Pillar/Column, Door, Gable, "
-         "Ridge, Trim/Beam/Cornice, Half/Short wall); `roles` {file name: role} sets any by hand. Files no word "
-         "places are left out and listed as `unsorted`; a folder's files whose names cannot be kept (not UTF-8, with a "
+         "Ridge, Trim/Beam/Cornice, Half/Short wall; roof_hip, a hip roof's flat triangle, only by hand); `roles` {file name: role} sets any by hand. Files no word "
+         "places are left out and listed as `unsorted`; a file named as a wall, window, door or half wall but not the module's size "
+         "(three or more wall files measured; over 15% off the module's width or a storey's height) is left out and listed as `misfits`, but a wall half "
+         "as wide is a half_wall and a half wall a module wide a wall, and the set's last walls are never left out; a folder's files whose names cannot be kept (not UTF-8, with a "
          "|, too long) as `skipped`. The module (`width` of a wall piece, `height` of a storey, "
          "`thickness` of a wall, metres) is measured from the wall pieces' boxes (the middle of them) unless given; "
          "measuring imports them. `breakable` (default true): pieces placed from it are breakable kits. `replace` "
-         "true changes a set of this name. At most 256 sets, 512 pieces each. Saved with the scene or world. "
+         "true changes a set of this name. `fill` (default true): a gable and a hip roof's triangle are made for a set "
+         "whose files have none (kits \"<set>: gable\", \"<set>: roof_hip\" at its module, coloured as its first wall or "
+         "roof file; numbered on beside one that buildings stand with), so its gable ends are true triangles and it can have a hip roof; returned as "
+         "`made`, and `not_made` with why. set_building_set makes them anew when the module or breakable changes. At most 256 sets, 512 pieces each. Saved with the scene or world. "
          "Undoable. Returns the set as get_building_sets shows it, with `unsorted`.",
          Json{{"type", "object"},
               {"additionalProperties", false},
@@ -1316,6 +1842,7 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
                 {"height", number_schema(0.1, 100)},
                 {"thickness", number_schema(0, 10)},
                 {"breakable", {{"type", "boolean"}}},
+                {"fill", {{"type", "boolean"}}},
                 {"replace", {{"type", "boolean"}}}}}},
          false,
          [&state](const Json& args, CommandContext& context) {
@@ -1395,44 +1922,122 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
              if (set.pieces.empty()) return CommandResult::failure("no file's name says what it is for: give `roles`");
              // The module from the walls: the middle of their sizes (one odd piece changes nothing).
              Json measured = Json::object();
+             Json misfits = Json::array();
              const bool all_given = args.contains("width") && args.contains("height") && args.contains("thickness");
-             if (!all_given && state.meshes != nullptr) {
-                 if (state.play != nullptr && state.play->playing()) {
-                     return CommandResult::failure("playing: a file is imported while editing (play off first)");
-                 }
-                 std::vector<float> widths, heights, thicks;
+             const bool playing = state.play != nullptr && state.play->playing();
+             if (!all_given && state.meshes != nullptr && playing) {
+                 return CommandResult::failure("playing: a file is imported while editing (play off first)");
+             }
+             struct Sized {
+                 std::string file;
+                 Vec3 size;
+             };
+             std::vector<Sized> sizes; // (each wall, window, door and half wall file's box size)
+             usize measured_walls = 0;
+             if (state.meshes != nullptr && !playing) {
+                 std::vector<float> widths, heights, thicks, wall_widths, wall_heights, wall_thicks;
                  for (const BuildingPiece& p : set.pieces) {
-                     if (p.role != BuildingRole::wall && p.role != BuildingRole::window && p.role != BuildingRole::door) continue;
+                     const bool half = p.role == BuildingRole::half_wall;
+                     if (p.role != BuildingRole::wall && p.role != BuildingRole::window && p.role != BuildingRole::door && !half) continue;
                      const MeshLibrary::Loaded m = state.meshes->load(p.mesh);
                      if (m.mesh == nullptr || m.mesh->box_min.x > m.mesh->box_max.x) continue;
                      const Vec3 size = m.mesh->box_max - m.mesh->box_min;
+                     sizes.push_back({p.mesh, size});
+                     if (half) continue;
+                     ++measured_walls;
                      widths.push_back(std::max(size.x, size.z));
                      heights.push_back(size.y);
                      thicks.push_back(std::min(size.x, size.z));
+                     if (p.role != BuildingRole::wall) continue;
+                     wall_widths.push_back(widths.back());
+                     wall_heights.push_back(heights.back());
+                     wall_thicks.push_back(thicks.back());
                  }
                  const auto middle = [](std::vector<float>& v) {
                      std::nth_element(v.begin(), v.begin() + static_cast<std::ptrdiff_t>(v.size() / 2), v.end());
                      return v[v.size() / 2];
                  };
-                 if (!widths.empty()) {
+                 // (From the whole walls alone where there are any: a pack's windows and doors may be narrower
+                 // and more than its walls.)
+                 if (!wall_widths.empty()) {
+                     widths = std::move(wall_widths);
+                     heights = std::move(wall_heights);
+                     thicks = std::move(wall_thicks);
+                 }
+                 if (!all_given && !widths.empty()) {
                      set.width = std::clamp(middle(widths), 0.1f, 100.0f);
                      set.height = std::clamp(middle(heights), 0.1f, 100.0f);
                      set.thickness = std::clamp(middle(thicks), 0.0f, 10.0f);
-                     measured = {{"from_walls", widths.size()}};
+                     measured = {{"from_walls", measured_walls}};
                  }
              }
              if (args.contains("width")) set.width = args["width"].get<float>();
              if (args.contains("height")) set.height = args["height"].get<float>();
              if (args.contains("thickness")) set.thickness = args["thickness"].get<float>();
+             // A file whose name made it a wall, a window, a door or a half wall and whose size is not the
+             // module's as it now is, given or measured (a crate named Panel, a parapet named Wall_Low, a wall
+             // of two modules) would stand in a wall as a hole or through its neighbour, for pieces are placed
+             // at their own size: a wall half as wide is a half wall, a half wall a module wide a wall, the
+             // rest are left out and said (`roles` puts one back). Only with three wall files or more measured:
+             // of two, neither is the odd one. And never down to no wall at all: then the names are trusted.
+             if (measured_walls >= 3) {
+                 std::vector<BuildingPiece> kept = set.pieces;
+                 Json out_of = Json::array();
+                 for (const Sized& sized : sizes) {
+                     const std::string file_name = path_to_utf8(path_from_utf8(sized.file).filename());
+                     if (std::find(named_by_hand.begin(), named_by_hand.end(), file_name) != named_by_hand.end()) continue;
+                     const auto at = std::find_if(kept.begin(), kept.end(), [&](const BuildingPiece& p) { return p.mesh == sized.file; });
+                     if (at == kept.end()) continue;
+                     const float wide = std::max(sized.size.x, sized.size.z) / set.width;
+                     const float high = sized.size.y / set.height;
+                     const bool storey = std::abs(high - 1.0f) <= 0.15f;
+                     const bool whole = storey && std::abs(wide - 1.0f) <= 0.15f;
+                     const bool half = storey && std::abs(wide - 0.5f) <= 0.075f;
+                     const BuildingRole named = at->role;
+                     if (named == BuildingRole::half_wall ? half : whole) continue;
+                     if (named == BuildingRole::wall && half) {
+                         at->role = BuildingRole::half_wall;
+                         continue;
+                     }
+                     if (named == BuildingRole::half_wall && whole) {
+                         at->role = BuildingRole::wall;
+                         continue;
+                     }
+                     kept.erase(at);
+                     out_of.push_back({{"file", sized.file},
+                                       {"why", "a " + std::string(named == BuildingRole::half_wall ? "half wall" : world::to_string(named)) +
+                                                   " by its name, but " + std::to_string(std::lround(wide * 100.0f)) + "% of the module wide and " +
+                                                   std::to_string(std::lround(high * 100.0f)) + "% of a storey high"}});
+                 }
+                 const auto walls = [](const std::vector<BuildingPiece>& pieces) {
+                     return std::any_of(pieces.begin(), pieces.end(), [](const BuildingPiece& p) { return p.role == BuildingRole::wall; });
+                 };
+                 if (walls(kept) || !walls(set.pieces)) {
+                     set.pieces = std::move(kept);
+                     misfits = std::move(out_of);
+                 }
+             }
              if (const std::string problem = world::building_set_problem(set); !problem.empty()) {
                  return CommandResult::failure(problem);
              }
+             // What a roof needs and the files lack is made (make_missing_pieces); `fill` false leaves them out.
+             MadePieces made_pieces;
+             if (args.value("fill", true)) make_missing_pieces(state, set, existing, to, made_pieces);
              if (existing != nullptr) *existing = set;
              else to.push_back(set);
-             put_sets(state, context, std::move(to));
+             put_sets_and_kits(state, context, std::move(to), made_pieces);
              Json out = set_json(set);
+             out["made"] = std::move(made_pieces.made);
+             if (!made_pieces.not_made.empty()) out["not_made"] = std::move(made_pieces.not_made);
              out["unsorted"] = std::move(unsorted);
              if (!skipped.empty()) out["skipped"] = std::move(skipped);
+             if (!misfits.empty()) {
+                 // (Said in the log too: the Assets panel's "Make a building set" shows no result.)
+                 std::string names;
+                 for (const Json& m : misfits) names += (names.empty() ? "" : ", ") + path_to_utf8(path_from_utf8(m["file"].get<std::string>()).filename());
+                 log_warning("editor", "building set " + set.name + ": left out, not the size of its walls: " + names);
+                 out["misfits"] = std::move(misfits);
+             }
              if (!measured.empty()) out["measured"] = std::move(measured);
              return CommandResult::success(std::move(out));
          }});
@@ -1441,11 +2046,13 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
 [&state](const Json& args, CommandContext& context) {
         BuildingSet set;
         set.name = args.value("name", std::string("grey box"));
-        set.width = args.value("width", 4.0f);
-        set.height = args.value("height", 3.0f);
-        set.thickness = args.value("thickness", 0.2f);
         std::vector<BuildingSet> sets = state.scene.building_sets;
         BuildingSet* existing = find_set(sets, set.name);
+        // (Made anew, a set keeps its module unless told another: an older grey box gets its new pieces, a
+        // gable, a hip's triangle, at the size its buildings stand at.)
+        set.width = args.value("width", existing != nullptr ? existing->width : 4.0f);
+        set.height = args.value("height", existing != nullptr ? existing->height : 3.0f);
+        set.thickness = args.value("thickness", existing != nullptr ? existing->thickness : 0.2f);
         if (existing == nullptr && sets.size() >= world::k_max_building_sets) {
             return CommandResult::failure("there are 256 building sets already (the most): remove one");
         }
@@ -1608,8 +2215,14 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
              if (const std::string problem = world::building_set_problem(*set); !problem.empty()) {
                  return CommandResult::failure(problem);
              }
+             // (A set from files keeps its made gable and hip piece at its module and breaking as it does.)
+             MadePieces made_pieces;
+             const bool has_made = !is_grey_box_set(*set) && std::any_of(set->pieces.begin(), set->pieces.end(), [&](const BuildingPiece& p) { return made_piece(*set, p); });
+             if (has_made && (args.contains("width") || args.contains("height") || args.contains("thickness") || args.contains("breakable"))) {
+                 make_missing_pieces(state, *set, nullptr, to, made_pieces);
+             }
              Json out = set_json(*set);
-             put_sets(state, context, std::move(to));
+             put_sets_and_kits(state, context, std::move(to), made_pieces);
              return CommandResult::success(std::move(out));
          }});
 
@@ -1819,6 +2432,7 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
         const std::string roof_name = args.value("roof", std::string("auto"));
         const RoofKind roof = roof_name == "none" ? RoofKind::none : roof_name == "flat" ? RoofKind::flat
                               : roof_name == "gable"                       ? RoofKind::gable
+                              : roof_name == "hip"                         ? RoofKind::hip
                                                                            : RoofKind::automatic;
         // A gable piece's own height (the first one's, when it is a mesh file), to raise it to the roof.
         double gable_height = 0.0;
@@ -1847,6 +2461,15 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
                 no_stairs = stem_of(p.mesh) + " is not a flight half a module wide climbing along x within one module";
             }
         }
+        // A roof file's own thickness (the thinnest's: a made gable's top must lie inside every slab over it).
+        double roof_thickness = 0.0;
+        for (const BuildingPiece& p : set->pieces) {
+            if (p.role != BuildingRole::roof || p.mesh.empty() || state.meshes == nullptr) continue;
+            const MeshLibrary::Loaded m = state.meshes->load(p.mesh);
+            if (m.mesh == nullptr || m.mesh->box_max.y <= m.mesh->box_min.y) continue;
+            const double thick = static_cast<double>(m.mesh->box_max.y - m.mesh->box_min.y);
+            roof_thickness = roof_thickness > 0.0 ? std::min(roof_thickness, thick) : thick;
+        }
         const bool landings = stairs_have_landings(state.scene, *set);
         // (Stairs with a landing fill their tile and stand every storey alike: not among flights that switch back.)
         if (stairs && !landings) {
@@ -1861,12 +2484,12 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
         }
         const BuildingPlan plan = plan_building(*set, points, storeys, args.value("floors", true), roof,
                                                 args.value("pitch", k_default_roof_pitch), k_max_placed, gable_height,
-                                                args.value("windows", usize{2}), args.value("door", true), stairs, landings);
+                                                args.value("windows", usize{2}), args.value("door", true), stairs, landings, roof_thickness);
         if (!plan.problem.empty()) return CommandResult::failure(plan.problem);
         if (plan.places.empty()) return CommandResult::failure("the outline makes nothing (too small, or all in one place)");
         CommandResult r = result(place_pieces(state, context, set->name, plan.places), plan.cut);
         if (r.ok) {
-            r.value["roof"] = plan.roof == RoofKind::gable ? "gable" : plan.roof == RoofKind::flat ? "flat" : "none";
+            r.value["roof"] = plan.roof == RoofKind::gable ? "gable" : plan.roof == RoofKind::hip ? "hip" : plan.roof == RoofKind::flat ? "flat" : "none";
             r.value["storeys"] = storeys;
             if (plan.no_stair_side) no_stairs = "no floor beside a stairwell to step onto the stairs from (one tile of floor)";
             if (!no_stairs.empty()) r.value["no_stairs"] = no_stairs;
@@ -1881,7 +2504,11 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
          "a gable roof on a four-sided outline with right angles, else flat), gable (two slopes at `pitch` degrees, "
          "5 to 75, default 35, rising from the long sides to a ridge along the middle, a ridge piece along it if "
          "the set has one, the short ends closed by its gable pieces or by rows of wall cut to a stepped "
-         "triangle), flat (the set's roof pieces, else its floors, on top) or none. A roof's last row and column are "
+         "triangle), hip (four slopes at `pitch` on a four-sided outline with right angles, meeting along hips "
+         "from the corners to a ridge the span shorter than the house, a square's a pyramid; rows of roof pieces "
+         "with the set's roof_hip triangle at each end, which the grey box has; a mesh one is a flat triangle, its right "
+         "angle at its low corner, a module along x and z, laid a quarter turn round at each row's far end; the pitch "
+         "to half a degree and rows' ends cut exactly, so hip roofs share cut pieces by footprint and pitch), flat (the set's roof pieces, else its floors, on top) or none. A roof's last row and column are "
          "cut up to whole sixteenths of the module (a little eave and gable overhang), so buildings share their cut "
          "pieces; walls cut to fit are counted in walls_cut. Windows and a door by rule (when the set has them): "
          "on each side, from its middle wall out, every `windows`th wall a window (default 2, 0 none; a side's end "
@@ -1902,7 +2529,7 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
                 {"points", building_points},
                 {"storeys", {{"type", "integer"}, {"minimum", 1}, {"maximum", 50}}},
                 {"floors", {{"type", "boolean"}}},
-                {"roof", {{"type", "string"}, {"enum", {"auto", "none", "flat", "gable"}}}},
+                {"roof", {{"type", "string"}, {"enum", {"auto", "none", "flat", "gable", "hip"}}}},
                 {"pitch", number_schema(5, 75)},
                 {"windows", {{"type", "integer"}, {"minimum", 0}, {"maximum", 16}}},
                 {"door", {{"type", "boolean"}}},
@@ -1991,7 +2618,8 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
                  KitMaker& maker = maker_of(*of->set);
                  std::string why;
                  std::optional<std::string> kit = maker.kit_for(*piece, why);
-                 if (kit && (of->by.x != 1.0f || of->by.y != 1.0f || of->by.z != 1.0f)) kit = maker.stretched_kit_for(*kit, of->by, why);
+                 const bool far_end = of->far_end && piece->mesh.empty();
+                 if (kit && (far_end || of->by.x != 1.0f || of->by.y != 1.0f || of->by.z != 1.0f)) kit = maker.stretched_kit_for(*kit, of->by, why, far_end);
                  if (!kit) return CommandResult::failure(at_index() + why);
                  const std::string name = e->name == world::to_string(of->role) ? std::string(world::to_string(role)) : e->name;
                  // (Already that piece: nothing to do, no undo step for it.)

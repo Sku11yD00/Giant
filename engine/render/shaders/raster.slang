@@ -59,6 +59,8 @@ static const uint k_material_cut_out = 4u;
 static const uint k_material_glass = 64u; // gpu::k_material_glass: kind 4, its own pass (never the solid world's or a shadow's)
 static const uint k_material_no_shadow = 1u << 17; // gpu::k_material_no_shadow: left out of shadow passes
 static const uint k_kinds_shadow = 1u << 8;        // gpu::k_kinds_shadow: push.kinds of a shadow's pass
+static const uint k_kinds_small = 1u << 9;         // gpu::k_kinds_small: small things alone (glass's last surfaces)
+static const float k_small_radius = 0.6;           // metres: resolve.slang's k_held
 
 uint material_at(Instance inst) {
     return push.material_offset + min(inst.material, push.material_count) * k_material_bytes;
@@ -113,7 +115,8 @@ Drawn drawn_cluster_flat(uint id) {
     // Never not resident (culling checks it); combined without a branch. An entry drawn as
     // skin relief is not drawn plain (vs_relief draws it).
     d.valid = (uint(d.valid) & uint(d.base != k_not_resident) & uint(drawn_kind(d.inst)) &
-               uint((e.y & k_relief_refined) == 0u)) != 0;
+               uint((e.y & k_relief_refined) == 0u) &
+               uint((push.kinds & k_kinds_small) == 0u || d.mesh.bounds.w * d.inst.max_scale < k_small_radius)) != 0;
     return d;
 }
 
@@ -132,7 +135,8 @@ Drawn drawn_cluster(uint id) {
     d.cluster = load_cluster(read_buffer_nonuniform(d.mesh.clusters), e.y & ~k_relief_refined);
     d.base = group_offset(d.mesh, d.cluster.group);
     // (Resident: culling checks it. Drawn as skin relief: by vs_relief instead.)
-    d.valid = d.base != k_not_resident && drawn_kind(d.inst) && (e.y & k_relief_refined) == 0u;
+    d.valid = d.base != k_not_resident && drawn_kind(d.inst) && (e.y & k_relief_refined) == 0u &&
+              ((push.kinds & k_kinds_small) == 0u || d.mesh.bounds.w * d.inst.max_scale < k_small_radius);
     return d;
 }
 

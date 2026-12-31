@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 #include <utility>
 
 namespace giant::editor {
@@ -304,6 +305,7 @@ void KickState::strike(const Around& around, Kick& k, const world::Transform& ro
     const u32 looks = std::clamp(static_cast<u32>((swing_at(last) - swing_at(first)) / k_step) + 1u, 1u, 64u);
     const float mass = 80.0f * k.tall * k.tall * k.tall * k_leg_share;
     DVec3 before = pose::place(root, anim::kick_ankle(k.build, goal_at(first)));
+    float was = first;
     for (u32 n = 1; n <= looks; ++n) {
         const float t = mix(first, last, static_cast<float>(n) / static_cast<float>(looks));
         const anim::KickGoal g = goal_at(t);
@@ -324,6 +326,7 @@ void KickState::strike(const Around& around, Kick& k, const world::Transform& ro
             const Vec3 across = normalize_or_zero(cross(Vec3{0.0f, 1.0f, 0.0f}, along));
             const std::array<Vec3, 5> parts{Vec3{}, Vec3{0.0f, -0.45f * ankle, 0.0f} + across * half, Vec3{0.0f, -0.45f * ankle, 0.0f} - across * half,
                                             Vec3{0.0f, -0.85f * ankle, 0.0f} + across * (0.5f * half), Vec3{0.0f, -0.85f * ankle, 0.0f} - across * (0.5f * half)};
+            float stopped = std::numeric_limits<float>::max(); // from where a part of it was to what held it
             for (usize part = 0; part < (half > 0.0f ? parts.size() : 1); ++part) {
                 const DVec3 from = before + DVec3{static_cast<double>(parts[part].x), static_cast<double>(parts[part].y), static_cast<double>(parts[part].z)};
                 const PhysicsState::Kick met = around.base.physics.kick(k.entity, from, way, went + k.build.foot * scale, mass * speed, speed, k.kicked);
@@ -338,7 +341,11 @@ void KickState::strike(const Around& around, Kick& k, const world::Transform& ro
                     k.surface = met.surface;
                     k.impulse = mass * speed;
                 }
-                k.held |= met.held && part < 3; // (what only its sole meets it goes over)
+                if (met.held && part < 3) { // (what only its sole meets it goes over)
+                    k.held = true;
+                    const DVec3 to = met.held_at - from;
+                    stopped = std::min(stopped, static_cast<float>(std::sqrt(dot(to, to))));
+                }
             }
             // Where it lands: people there are knocked over, what hangs swings.
             if (!k.stirred && (k.held || g.swing >= k.to)) {
@@ -346,13 +353,24 @@ void KickState::strike(const Around& around, Kick& k, const world::Transform& ro
                 around.base.physics.stir(k.entity, now, k_stirs * k.tall, mass * speed);
             }
             if (k.held) {
-                // (Her foot stops there, and is drawn back.)
+                // Her foot stops there, its toe on what held (not as far in as this look went), and is
+                // drawn back.
+                const float share = went > 1e-6f ? std::clamp((stopped - k.build.foot * scale) / went, 0.0f, 1.0f) : 0.0f;
+                k.shown = goal_at(mix(was, t, share));
                 k.t = 1.0f;
                 return;
             }
         }
         before = now;
+        was = t;
     }
+}
+
+float KickState::swing_rate(float tall) { return std::clamp(std::pow(std::max(tall, 0.01f), -0.2f), 0.4f, 2.5f); }
+
+void KickState::sounded(const Sound& sound) {
+    if (m_sounds.size() >= k_most_sounds) m_sounds.erase(m_sounds.begin());
+    m_sounds.push_back(sound);
 }
 
 void KickState::update(const Around& around, double seconds) {
@@ -376,6 +394,16 @@ void KickState::update(const Around& around, double seconds) {
             const float scale = std::fabs(root.scale.y);
             k.tall = std::max(1.9f * k.build.hip * scale / 1.8f, 1e-3f); // (it may be growing)
             const float slower = std::sqrt(k.tall);
+            // Its rush through the air, told so early that it is loudest as the foot arrives: `left`
+            // seconds of this stage and the next to go from `t` of it.
+            const auto swing_due = [&](float t, float whole) {
+                // (For the first stage `whole` is both; its own share is what t runs over.)
+                const float own = k.stage == Stage::winding ? k_wind_seconds * slower : whole;
+                const float left = whole - t * own;
+                if (k.swung || left > k_swing_peak / swing_rate(k.tall)) return;
+                k.swung = true;
+                sounded({pose::place(root, anim::kick_ankle(k.build, k.shown)), k.tall, 12.0f * slower * k.power});
+            };
             const float dt = static_cast<float>(seconds);
             switch (k.stage) {
             case Stage::approaching: {
@@ -469,6 +497,7 @@ void KickState::update(const Around& around, double seconds) {
             }
             case Stage::winding: {
                 if (k.t <= 0.0f) aim(around, k, root); // (as it stands now)
+                swing_due(k.t, k_wind_seconds * slower + k_strike_seconds * slower / k.power);
                 k.t = std::min(k.t + dt / (k_wind_seconds * slower), 1.0f);
                 k.shown.weight = smooth(1.5f * k.t);
                 k.shown.swing = mix(0.0f, anim::k_kick_back, smooth(k.t));
@@ -483,6 +512,7 @@ void KickState::update(const Around& around, double seconds) {
                 break;
             }
             case Stage::striking:
+                swing_due(k.t, k_strike_seconds * slower / k.power);
                 strike(around, k, root, dt);
                 if (k.t >= 1.0f) {
                     k.stage = Stage::recovering;

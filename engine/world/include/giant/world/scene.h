@@ -244,6 +244,10 @@ struct Mirror {
     float width = 1.0f;  // 0.01 to 1000, before the entity's scale
     float height = 1.0f; // 0.01 to 1000
     Vec3 offset{};       // -100 to 100 each
+    // A large flat pane of glass (a cube with a glass material, thin one way) mirrors by itself, with
+    // no mirror on: a window shows the street's image (the renderer's glass_reflections). Off: this
+    // one does not (its soft reflections stay).
+    bool glass = true;
     bool operator==(const Mirror&) const = default;
 };
 
@@ -550,12 +554,14 @@ struct Grime {
     // How far up it reaches: metres (0.05 to 10). Automatic by surface: brick and concrete 0.8, wood
     // and standard 0.6, metal 0.4.
     std::optional<float> ground_height;
-    // The ground's own look (its layers: grass, sand, snow) creeps up the foot of what stands on it, metres
-    // (0 to 0.5) with a ragged edge, so nothing meets the terrain in a hard line. Where `ground` shows,
+    // The ground reaches up the foot of what stands on it, metres (0 to 0.5: where its specks end, not its
+    // soil), so nothing meets the terrain in a hard line. Where `ground` shows,
     // and on a rock's shoulders; not on flat tops, on a small thing at most a tenth of its size, on what
     // stands on a road none. Inside walls whose floor lies flush with the terrain take it too: 0 on those.
-    // From the terrain's own heights: relief under 0.1 m or so. Automatic by surface: dirt 0.15, brick and concrete
-    // 0.1, wood and standard 0.08, metal 0.05, foliage and flesh 0.
+    // From the terrain's own heights: relief under 0.1 m or so. Automatic by surface: dirt 0.25, brick, concrete,
+    // stone and plaster 0.22, wood and standard 0.18, metal 0.12, foliage and flesh 0. Not a band: the terrain's own
+    // look as soil against it (a crust centimetres high), specks of earth splashed higher and a film under them, none
+    // from this height up (seam_cover).
     std::optional<float> seam;
     // Glass's own wear (0 to 1 each; only on glass, Material::glass: the values above leave it clean),
     // laid in its own space so it rides with it, each copy of one thing its own:
@@ -1269,6 +1275,9 @@ struct Destruction {
     float fire_spread = 1.0f;  // times how fast it goes from one thing to the next (0: it does not)
     bool marks = true;         // blows leave cracks, dents and gouges
     u32 most_marks = 2048;     // kept at once; the oldest make way
+    // Plain boxes of glass (and a breakable kit's own) shatter into shards when struck, with nothing asked
+    // for first: they are cut as simulating starts. Off: they stand as they are till made breakable.
+    bool glass_shatters = true;
     bool operator==(const Destruction&) const = default;
 };
 

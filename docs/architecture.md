@@ -748,13 +748,14 @@ an offline cooker can use it without a device.
   from the sun, new on day 1, twelve times a 365-day year so its phase
   carries over the year's end) and the sky's own
   (equatorial) frame; `clock_lighting` puts Lighting's light where the
-  sun is, or, once the sun is 6 degrees under the horizon, where the moon
+  sun is, or, once the sun is 10 degrees under the horizon, where the moon
   is (k_moon_light of the sun's intensity, by the share of its disc lit,
-  fading in to 12 degrees under so the handover shows no jump: the sun's
+  fading in to 16 degrees under so the handover shows no jump: the sun's
   light fades out from the horizon to 2 under, `world::sun_share`), so
   shadows follow whichever leads. The sky's sun above the air
-  (`Sky::sun_top`) lasts longer, `world::twilight_share`: all of it to 4
-  degrees under and none from 6, so the dusk's sky is lit (the sky's
+  (`Sky::sun_top`) lasts longer, `world::twilight_share`: raised as the sun sinks
+  (as real dusk's glow is, against a model that darkens too soon), eased
+  out from 6 degrees under to none at 10, so the dusk's sky is lit (the sky's
   model darkens it as the earth's shadow climbs) where it used to be
   drawn black from 2 degrees under.
   `ambient_scale` (the day sky's light from the sun's and moon's heights
@@ -762,7 +763,7 @@ an offline cooker can use it without a device.
   and `scene_lighting`'s `daylight`), and the sky ambient pass takes the
   flat night colours while the moon leads. Under the horizon the sun's
   share of it falls by an even ratio a degree, down to as much as the
-  stars' at `k_dusk_ends` (3 degrees under, where the sky ambient pass
+  stars' at `k_dusk_ends` (9 degrees under; from 7 the sky ambient pass
   starts to go over to the flat colours: by then they are the night's
   own, and about what the sky's model has fallen to, so the hand-over
   neither jumps nor brightens); the moon's share starts a degree before
@@ -771,7 +772,7 @@ an offline cooker can use it without a device.
   and `k_night_glow` in sky_common.slang; a third under clouds), so the
   land under the horizon, lit by it, is the darker of the two and the
   stars still stand out. The renderer's `Sky` gets
-  `stars` (their brightness, out from 4 to 12 degrees under), `celestial`
+  `stars` (their brightness, out from 6 to 13 degrees under), `celestial`
   (world to the sky's frame) and `moon` / `moon_sun`: `sky_background`
   draws a fixed hashed star field in the sky's frame (about 7000 above the
   horizon, each kept in one grid cell and a pixel or so wide by
@@ -3081,7 +3082,7 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
       takes out;
     - the lower half is the ground (albedo 0.2), lit by the sun through
       the clouds' mean shade and by that sky above;
-    - in the dusk (the sun 3 to 6 degrees under the horizon) it goes
+    - in the dusk (the sun 7 to 10 degrees under the horizon) it goes
       over to the flat `sky_light`/`ground_light` (the night's; no moon
       or stars yet).
 
@@ -3135,7 +3136,9 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   glass is nearer than the solid world, the surface is rebuilt from its
   triangle as shading does and shown as its own light (highlights of the
   sun and lamps with their shadows, the sky's and voxel world's
-  reflection by its Fresnel term: 4% face on, all of it at a glance)
+  reflection by its Fresnel term: 4% face on, all of it at a glance;
+  with a coating, the material's metallic, up to 60% face on: `glass_f0`,
+  the same in ps_glass and in shade_surface's lobe)
   over what is behind, times its colour (and colour map: stained
   glass) and what the Fresnel term lets through. What is behind is the
   lit frame itself, looked up to the side the glass bends the view
@@ -3257,7 +3260,16 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
     for more than that is left `exposure_dark`, 2.5, stops under at
     most, so a moonless night, 11 stops under day, is not black; but no
     further than the dark outside asks, `outside_stops` from the sun and
-    sky, so an unlit tunnel by day stays dark to eyes used to the day). The exposure eases there at `exposure_speed_up` stops a second
+    sky, so an unlit tunnel by day stays dark to eyes used to the day). By day the
+    view's bright part, its 90th to 98th pixels of a hundred, is read too
+    (`exposure_bright`, `bright_part_kept`): where it would come out over a
+    stop above middle grey and is daylight, as bright as open ground in
+    this light (`outside_stops`; less down to 1.5 stops under it, none
+    below, and none with the sun near the horizon), the exposure is held
+    down by up to 2.5 stops: sunlit ground between a wood's trunks, most of
+    the view in shade, stays ground coloured. A room's walls by a window
+    and a lamp's pool are far under the open, so rooms are metered as they
+    were. The exposure eases there at `exposure_speed_up` stops a second
     brightening (default 3) and `exposure_speed_down` darkening (1.5), over
     `FrameInput::delta_seconds` (the editor passes its real frame time, so
     eyes adapt while paused too; a screenshot's extra frame passes 0). The
@@ -3462,20 +3474,33 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   places let through is taken as cloud light (no sun's disc through them). High clouds
   (`Weather::high_clouds`, 0.3 by default) are one flat
   layer at `k_high_cloud_height` (9 km) behind everything else in the sky
-  (`high_clouds` in sky_common.slang, sky pixels only), made as cirrus is:
-  ice falls out of small dense heads and is drawn out behind them in curving
-  tails. `cs_high_cloud_map` (sky.slang) sums that once into a wrapping map
-  (1024 texels a side, rgba8: 4 MB): 96 steps back up the wind from every
-  texel, all of it in the first sky if that has high clouds, else 8 rows a
-  frame (64 once they are wanted; they show when it is whole). The map keeps the clouds with all fibres, broad ones and none, of one
-  mean, in place of mips (no shimmer at the horizon). A pixel reads it at two
-  sizes, 32 by 37 and 51 km (one or, between, both), where two broad reads of
-  the clouds' pattern say there is a field of it, with hairs of the pattern on
-  it for a close look, in a frame of its own turned 20 degrees from +x, bent
+  (`high_clouds` in sky_common.slang, sky pixels only) of three kinds, as
+  cirrus is: feathers (mares' tails), long narrow streaks, and fields of small
+  round clouds. Each kind is a texture made from a picture of the real thing
+  seen from below (`engine/render/assets/cirrus_*.bc4`, 2048 a side, BC4 with
+  mips, 2.8 MB each, built into the renderer;
+  `tools/make_cirrus_textures.py` makes them: black floor off, edges
+  cross-faded to repeat, square roots of the density kept, a smaller copy
+  the root of the mean so there is as much ice far off as near), mixed by a
+  map of where each is (three kinds mixed by a type map and the flat layer
+  shaded toward the sun, after Horizon Forbidden West's cirrus).
+  `cs_high_cloud_map` (sky.slang) makes that wrapping map once (1024 texels
+  a side, rgba8: the kind, how much, and a push of some hundred metres so a
+  texture does not lie the same in each repeat): all of it in the
+  first sky if that has high clouds, else 8 rows a frame (64 once they are
+  wanted; they show when it is whole). A pixel reads the map (32 by 37 km)
+  and one kind's texture at the mip of its width (two where kinds meet; the
+  textures 15.8 km turned, 21 by 18 km and 9.3 km turned), where two broad reads of
+  the clouds' pattern say there is a field of it, in a frame of its own turned 20 degrees from +x, bent
   by sums of sines, the camera's place in it wrapped on the CPU
   (`SkyParams::high_cloud_at`:
-  no seam, carried by the wind with the rest); smears of the clouds' pattern were
-  brush strokes, and bundles of hair without heads all of one kind, beside photographs. Lit by the sun as it is up there (the
+  no seam, carried by the wind with the rest); kinds drawn by rule looked painted beside photographs; smears of the clouds' pattern were
+  brush strokes, bundles of hair without heads all of one kind, and ice summed
+  back along lanes parallel bands from end to end, beside photographs. A lower
+  amount takes the thin ice first (a power of it, gentle), and from 0.6 up a
+  thin veil lies between the feathers, so 1 is a veiled sky; never more than
+  0.8 of what is behind is hidden. One more place of the map, toward the sun,
+  says how much ice the light came through (their own shade). Lit by the sun as it is up there (the
   moon's light at night) plus a little of the sky's, brightest round the
   sun, never hiding all behind them, off with
   the clouds, under a shut deck and from above their height.
@@ -3488,13 +3513,17 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   crosses over a line between the curtains' foot and top is found, not
   stepped through (no bands): the stretch is cut in 24, the waves taken once
   at the cuts for all five lines, and each change of side closed in on with
-  three Illinois steps and one of Newton's, so a curtain folded back along the view shows each of
+  three Illinois steps and one of Newton's; over those broad waves the line
+  ripples (three shorter waves, 31 to 226 km, running at 2 to 2.5 km a second,
+  livelier in some stretches than others, so its shape changes from second to
+  second as a real one's does: the crossing is pushed along the ray by the
+  ripple there, eased out where the ray runs along the line), so a curtain folded back along the view shows each of
   its faces (a first version took one crossing a curtain and lost the folds'
   bright edges looking along them; a second took eight cuts, and the pairs
   of folds missed between them drew every edge as a row of even scallops, a
   twisted rope). The light is taken by the ray's height
   there: green from the foot, a violet hem in a strong display, red far
-  above, brighter where the ray runs along the curtain, in fine rays with
+  above, brighter where the ray runs along the curtain, in fine rays (in stretches of it, smooth between) with
   ragged feet, fading out just over the horizon. Flat mirrors show it as they
   show the stars, and water as it does the sky (`aurora_seen` along the mirror
   direction, hidden by the clouds' cover). It lights the land green by the
@@ -3796,6 +3825,18 @@ moved, turned off or given other numbers, and the ground follows.
   gives how much of the ground is such soil (with its roughness, `terrain_rough_soil`)
   and `weather_surface` makes it darker and slicker by the wetness there. All of it follows the weather's own wetness, snow and ice,
   a weather zone's too; `road.puddles` and `road.snow_tracks` override it.
+  A road's roughness image is brought to a dry road's on the way (`road_dry_rough` in
+  resolve.slang, `RecipeStep::road_dry_roughness`, `gpu::MaterialRoad::dry`): some texture
+  sets ship the roughness of a wet or polished surface (a mean of 0.3 on tarmac), and a dry
+  road drawn with it shines like one after rain. The image's plain mean is measured when it
+  is cooked (`texture::mean_roughness`, on its finest level: the coarser ones are rougher by
+  the normal map's bumps and say nothing of the mean; `TextureLibrary::Entry::roughness_mean`),
+  the editor turns it into one shift for the road's material (`world::road_dry_shift`,
+  `render::Material::road_dry_shift`) and every pixel is shifted by it, so the image's
+  detail stays; automatic only for an image whose mean is under a half (to 0.8), 0 leaves any
+  image as it is, a number names the mean. It is done before `weather_surface`, so rain,
+  puddles and ice shine as on any road, and a slab a stomp throws off the road takes it too.
+  The pictures road wear lays (`wear_pictures`) keep their own roughness.
   A road's side frays into the ground (`road.soft_edge`, 0 to 1): the
   mesh's edge vertices, and its wall's, carry a mark in their u, a whole
   4096 texture repeats out for each of up to 7 levels (`k_road_soft_shift`;
@@ -4744,6 +4785,65 @@ before a blow, so a town at rest costs what it did.
   entity's mirror: its image shows until something comes loose, then each
   shard reflects by its own material (screen and voxel reflections).
   `tools/glass_shatter_stress_probe.py`.
+- Glass shatters by itself (`world::Destruction::glass_shatters`, on as a
+  world is made; `set_break_effects`, the Destruction panel's "Glass
+  shatters by itself"): nobody has to ask for a pane to be made breakable.
+  As simulating starts (`simulate`, `play`, a game's start, a saved game's
+  load: `shatter_glass_by_default`, editor), every cube entity that is of
+  glass (its surface, its material drawn as glass, or a mirror), stands
+  still and collides is made a placement of a kit of its shards exactly as
+  `make_breakable` would, and every cube of glass among a breakable kit's
+  own pieces (a window written into a wall by hand, `create_kit`) gets the
+  shards it breaks into after the kit's pieces, each with the pane as its
+  `KitPiece::parent`: the pane stands and is drawn as the one box it is
+  till it is struck, then its shards fall in its place (64 at most, what
+  may be cut from one piece). Left as they are: kits that are cut already
+  (a whole look, other cuts), what moves (dynamic, swinging, moved by a
+  cutscene), what is hidden, a prefab's part, glass under 10 cm or over
+  60 m, a slab over 20 m each way (a sheet of ice). In the editor it is one
+  undo step of the command that starts simulating (which so marks the scene
+  changed and clears what could be redone, the first time there is glass to
+  cut); a saved game loaded in the editor, or its menus' own start, cuts
+  nothing, since no step would know of it. A game cuts as it starts and as
+  a saved game loads. Started again there is nothing more to do: a walk over
+  the scene's own entities and kits. A pane that is to stand whole: its
+  kit's `breakable` off once it is cut (every pane of that size and look
+  shares the kit), or the switch off before. Limits: each size and look is
+  cut on the main thread the first time (four ways of up to 96 shards;
+  kept on disk after, `giant_cache`), so a scene of many sizes of pane
+  starts simulating slowly once, and a game whose world was saved before
+  its glass was cut does so at its first start: simulate once in the
+  editor and save the world, and the game has them cut. In an open world
+  only what is loaded as simulating starts is cut (cells that come in
+  later during that play, and boxes a script makes while it runs, keep
+  their boxes; saved from the editor after simulating there, they are cut
+  for good), and saving the world with new kits makes it another world to
+  the game saves made before (`load_game`'s `force`). A kit that would pass
+  `k_max_kit_pieces` keeps its pane whole and says so in the log; a pane's
+  decal is not on its shards.
+
+- A pane of glass standing by itself (a placement all of glass, at most 10 cm
+  thick and four times as wide and high: a window, a mirror, joined to no
+  building) stands as any kit does until shards are out of it. From then on
+  it is held by its rim and its face, not by being the lowest of its kit
+  (`ScenePhysics::hold_pane`, at each loosening, with or without a blow): a
+  shard of the rim has footing where something fixed that is not the pane
+  is within 4 cm past the pane's edge (a frame, the sides of an opening in a
+  plain wall, a sill, the floor), found by rays from the shards of the rim.
+  What is left in one piece and held along two sides or more stays (a pane
+  with a hole in it), and so does what hangs on a piece marked `anchor`, or
+  lies with half or more of its shards against something fixed within 4 cm
+  of its face (a mirror on a wall; a kerb beside one shard holds nothing).
+  Held along one side only, the shards whose middle is within 30 cm of that
+  side (a quarter of the pane, if that is less) stay as jagged glass and the
+  rest comes down; held nowhere, all of it comes down. What a pane lets go
+  falls shard by shard, never as a slab of glass in one piece. The weighing goes by
+  the same footing. Limits: it is asked when the pane loosens, not when
+  what held it goes (a pane whose wall is taken away comes down at its next
+  blow); a game loaded with a broken pane keeps the old footing until then;
+  the rim is the pane's box, so a round pane is held where it touches that
+  box. Not panes: blocks of glass, thin walls of other stuff, glass in a
+  joined building (which stands by the building's own footing).
 
 ### Limbs that strike, and the marks blows leave (destruction PR 2)
 
@@ -5687,9 +5787,22 @@ parts):
   blur the lid's edge: a highlight-only shell is a follow-up.) What is no
   part is not built, posed or counted;
 - skin's gloss: see "Skin at giant sizes";
-- teeth (`RLTeethGum`): non-metal, dimmed by the JSON's "Teeth
-  Brightness" as its shader dims them, as rough as its "Front Roughness";
-  the tongue (`RLTongue`): flesh, a skin look with less scatter;
+- teeth (`RLTeethGum`): non-metal, as rough as its "Front Roughness"; the
+  tongue (`RLTongue`): flesh, a skin look with less scatter. What their
+  shaders do to the colour is a `maps.shade` (world::ColourShade) worked
+  into the colour texture as it is cooked: teeth and gums apart by "Gums
+  Mask" (each its brightness, and a saturation of 1 less its
+  "Desaturation"), times "Back AO" to "Front AO" along "Gradient AO" (red
+  for the lower teeth, green for the upper, blue for the tongue). Teeth
+  with no colour map are dimmed by "Teeth Brightness" alone, as before;
+- the head: its colour times "Mouth Cavity Mask and AO"'s green, blue and
+  alpha raised to "Inner Mouth Ao", "Nostril Ao" and "Lips Gap Ao"; its
+  "BaseColor Blend2" an overlay by its strength (both in `maps.shade`);
+  its "NormalMap Blend" `maps.normal_second`, added to the normal texture.
+  A face's wrinkle maps take the same shade and second normal map (they
+  lie over the skin's own). A part an entity already has a look of its
+  own for (set before these were read) keeps that look: put it back to
+  the file's, or place the character again, for the new shading;
 - hair (`RLHair`), and lashes, brows and a hairstyle's scalp and base
   layers by their names or the JSON's "Node Type" (Hair, Eyelash, Brow,
   Beard): hair on cards, cut out by the opacity image at a low cutoff
@@ -5745,8 +5858,9 @@ vertex's moves only, so the cost is by what moves a vertex, not by the
 count). Not read yet: each
 map's "Strength", the materials' "Diffuse Color", the sclera's own image
 and brightness, the masks that vary roughness and scatter over the face,
-the cavity and specular masks, the teeth and tongue's gradient occlusion
-and masks, hair's vertex colour tint and specular maps. The expression wrinkle maps are
+the teeth's back roughness, the skin's "MicroNormalMask", "SSS Map" and
+"Blend Mask", the eye's sclera and iris normal maps, "EyeBlendMap2" and
+"Inner Iris Mask", hair's vertex colour tint and specular maps. The expression wrinkle maps are
 "Expression wrinkles" below.
 Two meshes of one character that share a material's name draw alike (the
 JSON is read by material name).
@@ -8915,7 +9029,11 @@ while a visible sea swells, with or without foliage (and to
 `k_grime_ground_reach`, 128 m, for shading's dirt splashed up from the
 ground, `ResolveExtras::grime_ground`, and for the terrain's layers
 creeping up the foot of what stands on it, `gpu::TerrainSeam` and
-`seam_share` in terrain.slang; the crush only with foliage). The sea's vertex
+`seam_share` in terrain.slang, laid as dirt lies at a real wall's foot
+by `seam_cover`: a crumbled crust of soil, specks of earth splashed
+higher and a film under them, lit as the wall they are on, each grain
+size given as its mean once a pixel is as large (`seam_reach` is the
+part without noise, for terrain.slang's "any here"); the crush only with foliage). The sea's vertex
 shader reads the ground under each corner (`shoaling` in water.slang):
 the swell's height fades to nothing over the last `k_shoal_depth` (2.5 m,
 times the sea's `waves`) of water and on dry ground, rising a little
@@ -14519,7 +14637,7 @@ found again only when it or the scene changes.
 **Building sets** (`world/building_set.h`, `editor/src/building_commands.cpp`).
 A set names a modular kit's pieces by role (wall, window, door, corner,
 inner_corner, half_wall, floor, ceiling, roof, roof_edge, roof_ridge,
-gable, stairs, pillar, trim) and its module (a wall piece's width, a
+gable, stairs, pillar, trim, roof_hip) and its module (a wall piece's width, a
 storey's height, a wall's thickness). `make_building_set` takes a folder:
 each file's role comes from the words of its name (`role_from_file_name`,
 the most telling word winning: a window wall is a window), files no word
@@ -14548,6 +14666,33 @@ is one piece, solid by the hull round its shape except windows, doors and
 gables, whose hull would fill their hole. Variants of a role are picked by weight from a
 hash of the place, so placing again picks the same. Undo keeps only the
 ids; what it takes away is what redo puts back.
+
+**What a folder lacks is made, what does not fit is left out.**
+
+**The made pieces carry the set's picture.** A made gable takes the first wall file's texture mapping and a made hip piece the first roof file's: u and v by the metre, fitted to the corners of the file's face of its busiest material on the side with more of it, and refused where the picture is not laid flat there (an atlas, a face unwrapped in parts: more than a hundredth of a repeat off). The mapping is written into each wedge's name (`@wedge/...~a_b_c_d_e_f`, millionths), so the picture is the size it is on the wall and runs on from the pieces below: a gable's from the wall's top, a hip triangle's from the slabs' low edge, the far end's triangle a kit of its own (`... cut ... far`) because it lies a quarter turn round. A cut to a roof's span and rise makes such wedges anew at their size instead of scaling them, which would stretch the picture; each is a mesh of 12 triangles, so a town's roofs hold about five small meshes a cut kit where scaled wedges shared a handful (a mapping carried beside the mesh instead would share them again: not built). A file without texture coordinates leaves the made pieces as a grey box's. A wall whose far side is mapped mirrored shows the near side's picture on both sides of its gable.
+
+**Pieces cut to fit keep their picture's size.** A wall cut to a gap or a roof slab cut to a row used to be the file's mesh scaled, its picture squeezed with it. A file's mesh that has texture coordinates is now drawn by a mesh of its own, `<file>#by=<x>x<y>x<z>[@<point>]` (MeshLibrary): the corners moved as the scale would move them, each corner's uv moved on by the picture's own run across its faces times how far the corner moved, anchored where the kit has its origin, so a wall cut shorter shows fewer bricks that start where the whole wall's do. One such mesh a cut of a file (the cut kit's piece names it), made while editing from the file read once for all its cuts in a step; while a game plays no file is read and a new cut is scaled as before. A cut kit from a scene saved before this holds its pieces scaled and stands as it is. A file read again (`reload`) makes its stretches again, and a packaged game takes the file a stretched mesh names. A piece cut to break keeps this for its whole look only: its broken pieces are the file's cut pieces scaled as before, so the picture changes size on them when it breaks. Meshes without texture coordinates, made boxes and wedges are scaled as before.
+`make_building_set` gives a set whose files have no gable or no `roof_hip`
+the grey box's made ones as kits of its own ("<set>: gable", "<set>:
+roof_hip": wedges at its module, in the look of its first wall or roof
+file, its pictures too, at the file's own size (below); breakable as the set), so a
+mesh set's gable ends are true triangles, not rows of cut wall, and it can
+have a hip roof (`fill` false leaves them out; returned as `made`, with
+`not_made` and why). A made kit that buildings stand with, or that has cut
+kits, is never changed under them: made anew (the set made again, or
+`set_building_set` changing its module or breakable) it is numbered on
+beside it ("<set>: gable 2"). A made gable's top is kept inside the roof
+files' own thickness (the thinnest's), not the walls'. The module is
+measured from the whole walls alone where there are any. A file whose name
+made it a wall, a window, a door or a half wall but whose box is not the
+module's as given or measured (three or more wall files measured; over 15%
+off the module's width or a storey's height) is left out and listed as
+`misfits`, for pieces are placed at their own size: a crate named Panel
+would stand in a wall as a hole with a box in it. A wall half as wide is a
+`half_wall` instead, a half wall a module wide a `wall`; a set is never
+left with no wall this way (then the names are trusted); `roles` by hand
+always wins. The Building panel's note and the log name the files left
+out.
 
 *Drawing walls and rooms.* `build_walls` fills a line of points with a
 set's walls end to end from each side's first point (`plan_walls`): a
@@ -14583,7 +14728,27 @@ depth, in steps of a 32nd of its height (so a town's roofs of any pitch
 share a bounded set of gable cuts a span), so its slope lies inside the
 slabs from eave to ridge (no
 teeth, no gap, no two faces in one plane). A kit's made meshes are loaded
-when the kit is made, so picking and snapping know their boxes at once. Cutting in sixteenths bounds the cut kits a whole town
+when the kit is made, so picking and snapping know their boxes at once.
+A `hip` roof slopes all four sides of such an outline at one pitch, so in
+plan each hip runs at 45 degrees from a corner to a ridge the span shorter
+than the house (a square's is a point: a pyramid). Each slope is rows a
+module deep from the ridge down: roof pieces along the row's middle, the
+last cut to end at the hip, and at each end the set's `roof_hip` piece, a
+triangle of roof with its right angle at its low corner (a module along x
+and z), turned whole in the slope's plane (`PiecePlace::turn`) and cut to
+the row's depth and to the pitch's cosine along the eave, so its slanting
+side is the hip and the slopes' tops meet there with no gap or step. The
+grey box has that piece (strips of wedges on their side, drawn whole as
+one triangle); a set without one is told so, an older grey box how to get
+it (made anew, a grey box keeps its module). A mesh set's `roof_hip` is
+set by hand (no file name is guessed to be one: packs' hips are corner
+pieces of their own pitch) and is laid a quarter turn round at each row's
+far end, so a pattern on it runs up the slope there. The pitch is taken to
+half a degree and rows' end cuts are exact (the last slab reaching up to a
+sixteenth further rather than leaving a sliver), so hip roofs share cut
+kits by footprint and pitch (300 houses of 12 footprints at 7 pitches: 94
+kits), not by sixteenths as gables do: a town of many odd footprints makes
+about a dozen a footprint and pitch. Cutting in sixteenths bounds the cut kits a whole town
 makes (a few hundred at most a set, whatever its buildings) where exact
 cuts made one or more a building; only walls off the module's grid are cut
 exactly, to close. Cutting a kit to a size (`stretched_kit_for`, inside
@@ -14690,7 +14855,8 @@ Look, Light, Physics, Effect and Hair (for what can wear it), each a
 raised, rounded group with its icon and title in bold, folding when the
 title is clicked. A "Find a setting" box over them keeps only the cards
 whose title or settings hold every word typed, any case
-(`setting_matches`, tested), shown open; Esc empties it. A setting that
+(`setting_matches`, tested), shown open; Esc empties it, and
+`find_setting` sets it from a script. A setting that
 differs from its default (rotation, scale, colour, roughness, metallic,
 emissive, glass, visible, body) has a dot in its card's margin: a click
 puts the default back, one undo step through `set_entity`. Any panel can
@@ -14728,8 +14894,14 @@ stand (`repaint`), nearest first, a few thousand instances a frame.
 
 ## A character's cards (skin, eyes, hair cards, shapes, jiggle)
 
-`editor/src/ui/character_cards.*` adds four Details cards: Skin, Eyes and
-hair cards, Face and body shapes, Jiggle and growth. The look settings are
+`editor/src/ui/character_cards.*` adds five Details cards: Skin, Eyes and
+hair cards, Mouth and face shading, Face and body shapes, Jiggle and growth.
+(Mouth and face shading sets a part's `maps.shade`, world::ColourShade: what
+Character Creator's teeth, tongue and head shaders do to the colour map,
+worked into the colour texture when it is cooked, TextureLibrary::pack_shade,
+so drawing it costs nothing; each value cooks that one texture again. A
+head's "NormalMap Blend" is `maps.normal_second`, added to the normal
+texture the same way, TextureLibrary::add_normals.) The look settings are
 tables (name, the look's json field, limits, which are the command's own
 schema's in double: 0.02f widened is under 0.02 and refused), drawn as
 automatic settings whose automatic value is the file's look. One control
@@ -15037,7 +15209,9 @@ with it; links are not followed and build trees are left out; a drop stops at
 copied. When a copy finishes (`take_imports`, once a frame) the list is
 looked at again and the first file picked.
 
-File > Import from Unreal project (`import_unreal`, `UnrealImport`) brings
+File > Import from Unreal project (`import_unreal`, `UnrealImport`;
+`show_unreal_import` opens the window, which starts on the project
+opened last in Unreal) brings
 assets out of an Unreal project on this computer: `tools/unreal/giant_export.py`,
 which the package holds in `unreal/`, runs the project's own Unreal without a
 window and writes .glb, .assembly and .png files into `assets/unreal/<project>`.
@@ -16131,6 +16305,34 @@ reflections are as sharp moving as standing still.
   it), timed apart from shading as "screen reflections" (photoreal part
   4d); with screen reflections off, shading writes the light alone
   (`ps_direct`). Either way the post pass then exposes and tone maps.
+- Windows mirror the street (`glass_reflections`, on by default, off at
+  Medium and Low graphics): the editor gives every large flat pane of
+  glass (a cube with a glass material, thin one way; `glass_pane` in
+  `scene_render.cpp`; `world::Mirror::glass` false opts one out) a
+  `render::Reflector` a face, marked `glass`. Each frame `join_glass`
+  (`mirror.h`) drops those out of the mirrors' reach and joins the ones
+  that lie in one plane into one rectangle, so a shop front or a tower's
+  side counts, and is mirrored, as one; the frame's one mirrored view
+  then goes to whichever reflector covers the most, as for a mirror, and
+  shading shows the image on smooth surfaces in its plane by glass's own
+  Fresnel weight. Rays from the screen were tried first and dropped: where
+  a ray missed, the voxel cone's blocky copy stayed beside the sharp one.
+  Kit pieces and file meshes of glass get no reflector yet.
+- Glass's far walls (`glass_back_walls`, off by default for now): after glass is drawn into its own visibility buffer (the
+  nearest in each pixel), it is drawn once more with
+  `rhi::DepthMode::test_write_far` into a second one over a depth
+  cleared to 1, small things alone (`gpu::k_kinds_small`: no facade is
+  drawn twice), so that holds their last surface in each pixel. `ps_glass`
+  (`ResolvePush::far_vis`) reads it under small things alone (bounding
+  radius under 0.6 m: a cup, a bottle, a shard): where it is another
+  face of the same instance with nothing solid before it, what shows
+  through is multiplied by that face's colour and by what bare glass's
+  mirror leaves, and the view is bent by its lean as well, which on a
+  hollow cup undoes most of the near wall's bend (a solid glass ball
+  loses its lens with it). The far wall's own
+  highlights and wear are not drawn, and walls between the first and
+  the last (a bottle inside a vase) are skipped.
+  `RenderStats::glass_back_walls`.
 - Blurry reflections (`glossy_reflections`, on by default): a rough
   surface reflects a cone, not a ray. Before the pass above, this frame's
   radiance is halved six times (bloom's 13-tap pass into bloom's own
