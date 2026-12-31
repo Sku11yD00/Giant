@@ -1,3 +1,4 @@
+#include "giant/geometry/clusters.h"
 #include "giant/geometry/fbx.h"
 #include "giant/geometry/gltf.h"
 
@@ -572,4 +573,93 @@ GIANT_TEST("fbx: a file of a skeleton and its clips alone gives them for a chara
     GIANT_CHECK(close3(posed[1].translation, {1, 0, 0}, 1e-3f));
     GIANT_CHECK(close3(strip.rest[1].translation, {1, 0, 0}));
     std::filesystem::remove(motion);
+}
+
+GIANT_TEST("fbx: colours painted on a skinned mesh's vertices are kept, by corner, through its parts and every level of detail") {
+    // Corners in polygon order: the left quad dark red but for the seam's two corners, the right quad white.
+    const std::string layer = R"(LayerElementColor: 0 {
+			Version: 101
+			Name: "Col"
+			MappingInformationType: "ByPolygonVertex"
+			ReferenceInformationType: "Direct"
+			Colors: *32 {
+				a: @
+			}
+		}
+		LayerElementMaterial: 0 {)";
+    const auto painted = [&layer](const std::string& colors) {
+        std::string l = layer;
+        l.replace(l.find('@'), 1, colors);
+        std::string f = fbx_with(skinned_strip_fbx(), "LayerElementMaterial: 0 {", l);
+        return fbx_with(f, "LayerElement:  {\n\t\t\t\tType: \"LayerElementUV\"",
+                        "LayerElement:  {\n\t\t\t\tType: \"LayerElementColor\"\n\t\t\t\tTypedIndex: 0\n\t\t\t}\n\t\t\tLayerElement:  {\n\t\t\t\tType: \"LayerElementUV\"");
+    };
+    const std::string white = "1,1,1,1", red = "0.4,0.2,0,1";
+    const std::string half = red + "," + red + "," + red + "," + red + "," + white + "," + white + "," + white + "," + white;
+    const ImportResult r = import_fbx_memory(bytes_of(painted(half)));
+    GIANT_CHECK(r.ok() && r.skinned.has_value() && r.painted);
+    if (!r.ok() || !r.skinned) return;
+    const SkinnedTriangleMesh& m = r.skinned->mesh;
+    GIANT_CHECK(m.colors.size() == m.mesh.vertices.size() && m.weights.size() == m.mesh.vertices.size());
+    GIANT_CHECK(m.mesh.vertices.size() == 8); // (the seam's two places have a vertex of each colour)
+    if (m.colors.size() != m.mesh.vertices.size()) return;
+    const u32 dark = 102u | 51u << 8 | 0u << 16 | 0xFFu << 24;
+    usize dark_ones = 0;
+    for (usize v = 0; v < m.colors.size(); ++v) {
+        GIANT_CHECK(m.colors[v] == dark || m.colors[v] == k_no_paint);
+        dark_ones += m.colors[v] == dark ? 1u : 0u;
+        if (m.mesh.vertices[v].position.x < 0.5f) GIANT_CHECK(m.colors[v] == dark);
+        if (m.mesh.vertices[v].position.x > 1.5f) GIANT_CHECK(m.colors[v] == k_no_paint);
+    }
+    GIANT_CHECK(dark_ones == 4);
+    // A part's vertices take theirs along, in the part's own order.
+    const std::vector<u16> parts(m.mesh.indices.size() / 3, 3);
+    const SkinnedTriangleMesh part = part_of(m, parts, 3);
+    GIANT_CHECK(part.colors.size() == part.mesh.vertices.size());
+    const std::vector<u16> halves{0, 0, 1, 1};
+    const SkinnedTriangleMesh right = part_of(m, halves, 1);
+    GIANT_CHECK(right.colors.size() == 4 && std::all_of(right.colors.begin(), right.colors.end(), [](u32 c) { return c == k_no_paint; }));
+    // Shades that are one in the word do not keep a vertex apart.
+    SkinnedTriangleMesh near = m;
+    for (usize v = 0; v < near.colors.size(); ++v) near.colors[v] = 0x00FFFFFFu | static_cast<u32>(v) << 24;
+    GIANT_CHECK(build_skinned_clusters(near).mesh.vertices.size() == 6);
+    for (const bool levels : {false, true}) {
+        const SkinnedClusterMesh built = build_skinned_clusters(part, levels);
+        GIANT_CHECK(!built.mesh.empty() && built.mesh.grow.size() == built.mesh.vertices.size());
+        // (The seam's places keep a vertex of each colour.)
+        GIANT_CHECK(built.mesh.vertices.size() == 8);
+        GIANT_CHECK(std::count_if(built.mesh.grow.begin(), built.mesh.grow.end(), [](u32 w) { return unpack_paint(w) == k_no_paint; }) == 4);
+        for (usize v = 0; v < built.mesh.grow.size(); ++v) {
+            const u32 word = built.mesh.grow[v];
+            const float x = built.mesh.vertices[v].position.x;
+            // (Still a vertex skin relief may read: marked as one, and of no length.)
+            GIANT_CHECK((word & k_relief_vertex) != 0 && (word >> 24) == 0);
+            const u32 c = unpack_paint(word);
+            for (u32 k = 0; k < 24 && x < 0.5f; k += 8) {
+                GIANT_CHECK(std::abs(static_cast<int>((c >> k) & 0xFFu) - static_cast<int>((dark >> k) & 0xFFu)) <= 1);
+            }
+            if (x > 1.5f) GIANT_CHECK(c == k_no_paint);
+        }
+    }
+    // Painted white all over is as not painted: no colours kept, no vertex split.
+    const ImportResult plain = import_fbx_memory(bytes_of(painted(white + "," + white + "," + white + "," + white + "," + white + "," + white + "," + white + "," + white)));
+    GIANT_CHECK(plain.ok() && plain.skinned.has_value() && !plain.painted);
+    if (plain.skinned) GIANT_CHECK(plain.skinned->mesh.colors.empty() && plain.skinned->mesh.mesh.vertices.size() == 6);
+    // Without bones it says the colours are there, and has nowhere to keep them.
+    const ImportResult still = import_fbx_memory(bytes_of(fbx_with(painted(half), "C: \"OO\",300,100", "")));
+    GIANT_CHECK(still.ok() && !still.skinned.has_value() && still.painted && still.mesh.vertices.size() == 6);
+}
+
+GIANT_TEST("fbx: a painted colour in a vertex's word comes back within a step of what it was, and white costs nothing") {
+    GIANT_CHECK(pack_paint(k_no_paint) == 0 && unpack_paint(0) == k_no_paint && unpack_paint(k_relief_vertex | k_relief_fixed | k_relief_flat) == k_no_paint);
+    for (u32 c = 0; c < 256; ++c) {
+        const u32 rgba = c | (255u - c) << 8 | (c ^ 0x55u) << 16;
+        const u32 word = pack_paint(rgba);
+        GIANT_CHECK((word >> 24) == 0 && (word & 7u) == 0);
+        const u32 back = unpack_paint(word | 7u);
+        for (u32 k = 0; k < 24; k += 8) {
+            GIANT_CHECK(std::abs(static_cast<int>((back >> k) & 0xFFu) - static_cast<int>((rgba >> k) & 0xFFu)) <= 1);
+        }
+        GIANT_CHECK((back >> 24) == 255u);
+    }
 }

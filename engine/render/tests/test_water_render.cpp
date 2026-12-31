@@ -5,6 +5,8 @@
 // water its own colour, and seen flat it mirrors the sky. Under water (W3):
 // the camera's water dims the view where the near plane is under it,
 // the surface from below shows Snell's window, waves gather caustics.
+#include "measured_frame.h"
+
 #include "giant/render/renderer.h"
 
 #include "giant_test.h"
@@ -152,7 +154,7 @@ GIANT_TEST("water render: drawn after shading in lit views, two passes, only wit
     std::vector<WaterVertex> v;
     std::vector<u32> idx;
     square(v, idx, {0.0, -1.0, -6.0}, 20.0);
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.instances = instances;
     const auto draw = [&] {
         rhi::CommandList* cmd = device->begin_frame(nullptr);
@@ -238,7 +240,7 @@ GIANT_TEST("water render: d3d12 shallow water shows its bed, deep water its own 
     square(v, idx, {500.0, 0.3, 0.0}, 400.0);
     std::vector<WaterLook> looks(1);
     looks[0].waves = 0.0f; // still: a clean mirror
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.shadows = false;
@@ -411,7 +413,7 @@ GIANT_TEST("water render: d3d12 far water fades into the fog as the ground does"
     std::vector<WaterVertex> v;
     std::vector<u32> idx;
     square(v, idx, {0.0, 0.5, 0.0}, 5000.0);
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.physical_sky = false;
@@ -662,7 +664,7 @@ GIANT_TEST("water render: the camera's water dims the view with no surfaces draw
     target_desc.format = rhi::Format::rgba8_srgb;
     target_desc.usage = rhi::TextureUsage::render_target;
     const rhi::TextureHandle target = device->create_texture(target_desc);
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.view.position = {0.0, 5.0, 0.0};
     const auto draw = [&] {
         rhi::CommandList* cmd = device->begin_frame(nullptr);
@@ -732,7 +734,7 @@ GIANT_TEST("water render: d3d12 under water: far things hidden, near seen, split
     std::vector<Material> materials(1);
     materials[0].base_color = {0.8f, 0.8f, 0.8f};
     materials[0].roughness = 0.9f;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.shadows = false;
@@ -876,7 +878,7 @@ GIANT_TEST("water render: d3d12 running water carries its waves; rapids foam; a 
     std::vector<WaterVertex> v;
     std::vector<u32> idx;
     square(v, idx, {0.0, 0.0, 0.0}, 200.0);
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.shadows = false;
@@ -1147,7 +1149,7 @@ GIANT_TEST("water render: d3d12 a fall's sheet goes over its lip whole and break
         const u32 at = 2 * k;
         idx.insert(idx.end(), {at, at + 2, at + 1, at + 1, at + 2, at + 3});
     }
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.shadows = false;
@@ -1275,7 +1277,7 @@ GIANT_TEST("water render: d3d12 surf runs in and breaks where the bed shelves, n
     std::vector<WaterVertex> v;
     std::vector<u32> idx;
     square(v, idx, {0.0, 0.0, 0.0}, 200.0);
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.shadows = false;
@@ -1431,7 +1433,7 @@ GIANT_TEST("water render: d3d12 the sea rises with the swell over the horizon; t
     std::vector<Material> materials(1);
     materials[0].base_color = {0.8f, 0.8f, 0.8f};
     materials[0].roughness = 0.9f;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.shadows = false;
@@ -1687,7 +1689,7 @@ GIANT_TEST("water render: the sea's rings are fine out to 2 km and reach past th
     target_desc.format = rhi::Format::rgba8_srgb;
     target_desc.usage = rhi::TextureUsage::render_target;
     const rhi::TextureHandle target = device->create_texture(target_desc);
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.antialiasing = false;
@@ -1871,7 +1873,7 @@ GIANT_TEST("water render: d3d12 rain rings the water near by and roughens it; a 
     square(v, idx, {0.0, 0.0, 0.0}, 200.0);
     std::vector<WaterLook> looks(1);
     looks[0].color = {0.01f, 0.02f, 0.03f};
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.shadows = false;
@@ -2005,7 +2007,7 @@ GIANT_TEST("water render: a sea or a lake's reflector gets the mirrored view, wa
     instances[0].position = {0.0, 2.0, -6.0};
     std::vector<SeaSurface> seas(1);
     seas[0].level = -1.0;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.instances = instances;
     const auto draw = [&] {
         rhi::CommandList* cmd = device->begin_frame(nullptr);
@@ -2107,7 +2109,7 @@ GIANT_TEST("water render: d3d12 still water mirrors a glowing post by the mirror
     reflectors[0].across = {300.0f, 0.0f, 0.0f};
     reflectors[0].up = {0.0f, 0.0f, -300.0f};
     reflectors[0].water = true;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.shadows = false;
@@ -2395,7 +2397,7 @@ GIANT_TEST("water render: ice on the seas once its pattern is in, none without f
     const rhi::TextureHandle target = device->create_texture(target_desc);
     const std::vector<SeaSurface> seas{{0.0, 0}, {-3.0, 0}, {-4.0, 99}}; // (two of one look, one of none)
     std::vector<WaterLook> looks(1);
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.view.position = {0.0, 5.0, 0.0};
     frame.seas = seas;
     frame.water_looks = looks;
@@ -2453,7 +2455,7 @@ GIANT_TEST("water render: d3d12 a sea part frozen is floes and dark water, a clo
     std::vector<WaterLook> looks(1);
     looks[0].color = {0.01f, 0.02f, 0.03f};
     const std::vector<SeaSurface> seas{{0.0, 0}};
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.shadows = false;

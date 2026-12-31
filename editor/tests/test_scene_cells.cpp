@@ -185,7 +185,9 @@ GIANT_TEST("scene cells: roadside props draw their kits and wires on the ground,
     c.scene.recipe.steps = {road};
     RoadProps props;
     c.frame.road_props = &props;
-    c.frame.wire_mesh = c.renderer->builtin(render::BuiltinMesh::cube);
+    RoadWireMeshes wire_meshes(c.renderer.get());
+    c.frame.wire_meshes = &wire_meshes;
+    const auto is_wire = [](const render::Instance& i) { return i.moves && i.scale.x > 30.0f; }; // (its span)
     const world::TerrainChanges none;
     const auto ms = [](auto from) { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count(); };
     const auto t0 = std::chrono::steady_clock::now();
@@ -196,17 +198,17 @@ GIANT_TEST("scene cells: roadside props draw their kits and wires on the ground,
     const double built = ms(t1);
     const RoadPropsStats s = props.stats();
     GIANT_CHECK(s.props > 4900 && s.wires > 115);
-    // Every pole's two pieces, every post's one, every wire's eight; all on or over the ground.
+    // Every pole's two pieces, every post's one, every wire's one; all on or over the ground.
     const usize posts = props.of_step(0).size() - (s.wires + 1);
-    GIANT_CHECK(c.live().size() <= 2 * (s.wires + 1) + posts + (RoadProps::k_wire_points - 1) * s.wires);
-    GIANT_CHECK(c.live().size() >= 2 * (s.wires + 1) + posts); // (far wires in fewer pieces, or none)
+    GIANT_CHECK(c.live().size() <= 2 * (s.wires + 1) + posts + s.wires);
+    GIANT_CHECK(c.live().size() >= 2 * (s.wires + 1) + posts); // (far wires: none)
     usize wire_pieces = 0;
     bool low = false, sunk = false;
     for (const render::Instance& i : c.live()) {
-        if (i.scale.y == RoadProps::k_wire_width) {
+        if (is_wire(i)) {
             ++wire_pieces;
-            // (Hung 8 m over the ground at 3 m, sagging 3 % of 40 m.)
-            low = low || i.position.y < 3.0 + 8.0 - 1.3 || i.position.y > 11.01;
+            // (Hung 8 m over the ground at 3 m; its mesh sags under it.)
+            low = low || std::abs(i.position.y - 11.0) > 0.01;
         } else {
             sunk = sunk || i.position.y < 3.99;
         }
@@ -215,7 +217,8 @@ GIANT_TEST("scene cells: roadside props draw their kits and wires on the ground,
     usize kept_out = 0;
     for (const render::Instance& i : c.live()) kept_out += i.moves;
     GIANT_CHECK(kept_out == wire_pieces);
-    GIANT_CHECK(wire_pieces > 0 && wire_pieces < (RoadProps::k_wire_points - 1) * s.wires && !low && !sunk);
+    GIANT_CHECK(wire_pieces > 0 && wire_pieces < s.wires && !low && !sunk);
+    GIANT_CHECK(wire_meshes.count() == 1); // (one mesh for them all)
     // Still: nothing made, nothing built; its cost a compare of the rules.
     const auto t2 = std::chrono::steady_clock::now();
     for (int k = 0; k < 100; ++k) {
@@ -240,7 +243,7 @@ GIANT_TEST("scene cells: roadside props draw their kits and wires on the ground,
     const auto wires_by = [&](double x) {
         usize n = 0;
         for (const render::Instance& i : c.live()) {
-            n += i.scale.y == RoadProps::k_wire_width && std::abs(i.position.x - x) < 200.0;
+            n += is_wire(i) && std::abs(i.position.x - x) < 200.0;
         }
         return n;
     };
@@ -1135,4 +1138,74 @@ GIANT_TEST("mesh parts: a file whose materials are woven through each other is w
     GIANT_CHECK(halves.mesh != nullptr && halves.mesh->parts.size() == 2 && seam_warnings(*halves.mesh) == 0);
     const MeshLibrary::Loaded checkered = grid(true);
     GIANT_CHECK(checkered.mesh != nullptr && checkered.mesh->parts.size() == 2 && seam_warnings(*checkered.mesh) == 2);
+}
+
+GIANT_TEST("scene cells: how things turn with the year goes from the scene to what is drawn, near as from afar") {
+    // Every kind of material: drawn near it turns as the far scatter's shapes say (world::turns_as).
+    Cells c;
+    if (c.renderer == nullptr) return;
+    std::vector<world::Material> all;
+    for (u32 k = 0; k < 256; ++k) {
+        world::Material m;
+        m.base_color = {static_cast<float>(k) / 256.0f, 0.5f, 0.1f};
+        m.two_sided = (k & 1u) != 0u;
+        m.canopy = (k & 2u) != 0u ? 0.5f : 0.0f;
+        m.alpha_cutoff = (k & 4u) != 0u ? 0.5f : 0.0f;
+        m.translucency = (k & 8u) != 0u ? 0.5f : 0.0f;
+        m.sway = (k & 16u) != 0u ? 1.0f : 0.0f;
+        m.flutter = (k & 32u) != 0u ? 1.0f : 0.0f;
+        m.season = static_cast<world::SeasonTurn>(k >> 6);
+        world::Entity e;
+        e.transform.position = {1.0 + static_cast<double>(k % 16) * 3.0, 0.0, 1.0 + static_cast<double>(k / 16) * 3.0};
+        e.material = m;
+        c.scene.add(e);
+        all.push_back(m);
+    }
+    c.build();
+    const std::vector<render::Instance> drawn = c.live();
+    GIANT_CHECK(drawn.size() == all.size());
+    usize same = 0;
+    for (const render::Instance& i : drawn) {
+        const render::Material& r = c.frame.materials[i.material];
+        const usize k = static_cast<usize>(std::lround(r.base_color.x * 256.0f));
+        if (k < all.size() && static_cast<int>(render::turns_as(r)) == static_cast<int>(world::turns_as(all[k], ""))) ++same;
+    }
+    GIANT_CHECK(same == all.size());
+    // By its file's name; another file of the same looks turns (a material each); a part's own word over the
+    // entity's, and the entity's over the name.
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "giant_scene_cells_season_tests";
+    std::filesystem::create_directories(dir);
+    const std::vector<u8> glb = geometry::testing::two_material_quad("n.png", "PNGDATA1", R"({"name":"paint","pbrMetallicRoughness":{"metallicFactor":0}})");
+    Cells t;
+    std::vector<world::EntityId> ids;
+    for (const char* name : {"pine.glb", "oak.glb"}) {
+        std::ofstream(dir / name, std::ios::binary).write(reinterpret_cast<const char*>(glb.data()), static_cast<std::streamsize>(glb.size()));
+        const MeshLibrary::Loaded loaded = t.meshes->load((dir / name).generic_string());
+        GIANT_CHECK(loaded.mesh != nullptr && loaded.mesh->parts.size() == 2);
+        if (loaded.mesh == nullptr) return;
+        world::Entity e;
+        e.shape = world::Shape::mesh;
+        e.mesh = loaded.mesh->path;
+        e.transform.position = {ids.empty() ? 10.0 : 20.0, 0.0, 10.0};
+        e.material.two_sided = true;
+        e.material.canopy = 0.5f;
+        ids.push_back(t.scene.add(e));
+    }
+    const auto turns = [&] {
+        t.build();
+        std::vector<render::SeasonTurn> out;
+        for (const render::Instance& i : t.live()) out.push_back(render::turns_as(t.frame.materials[i.material]));
+        return out;
+    };
+    using S = render::SeasonTurn;
+    GIANT_CHECK((turns() == std::vector<S>{S::evergreen, S::evergreen, S::leaves, S::leaves}));
+    t.scene.modify(ids[0])->material.season = world::SeasonTurn::grass;
+    GIANT_CHECK((turns() == std::vector<S>{S::grass, S::grass, S::leaves, S::leaves}));
+    world::PartLook look;
+    look.name = t.meshes->find_normalized(t.scene.find(ids[1])->mesh)->parts[1].name;
+    look.material.two_sided = true;
+    look.material.canopy = 0.5f;
+    look.material.season = world::SeasonTurn::evergreen;
+    t.scene.modify(ids[1])->parts = {look};
+    GIANT_CHECK((turns() == std::vector<S>{S::grass, S::grass, S::leaves, S::evergreen}));
 }

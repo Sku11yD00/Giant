@@ -170,6 +170,9 @@ struct ImportResult {
     std::optional<SkinnedImport> skinned; // the file had a skin
     std::vector<std::string> warnings; // things that were skipped
     bool has_uvs = false;              // some primitive had texture coordinates (else all are 0)
+    // A vertex has a colour painted on it that is not white. A skinned mesh keeps them
+    // (SkinnedTriangleMesh::colors); one without a skin has nowhere to, and is drawn without.
+    bool painted = false;
     // The file's materials that the shown meshes use, most triangles first
     // (a primitive without one uses glTF's default, which is not listed:
     // its triangles are counted apart).

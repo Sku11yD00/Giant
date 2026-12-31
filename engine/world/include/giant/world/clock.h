@@ -73,6 +73,19 @@ Clock midnight_wrapped(const Clock& clock);
 // Why it cannot be used (a value out of range), or none.
 std::optional<std::string> check_clock(const Clock& clock);
 
+// How far the year has turned what is green (0 to 1 each).
+struct Season {
+    float turned = 0.0f;   // leaves gone yellow, orange and red (from day 255, all of them by 300)
+    float withered = 0.0f; // and on to brown; grass to straw (from day 300, all by 340)
+    bool operator==(const Season&) const = default;
+};
+
+// The season on the clock's date: both 0 from day 75 to 255 (spring's equinox and midsummer are as
+// green as the materials are), green again over days 20 to 75. South of the equator half a year
+// on; none within 15 degrees of it, all of it from 35. None with the clock off, unless it is held
+// at a day by hand (Clock::season_day), then anywhere.
+Season season_of(const Clock& clock);
+
 // Whether the moon is the light (the sun under k_moon_leads_below).
 bool moon_leads(const SkyBodies& bodies);
 

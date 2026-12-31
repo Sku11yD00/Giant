@@ -53,6 +53,7 @@
 #include <atomic>
 #include <deque>
 #include <map>
+#include <set>
 #include <memory>
 #include <optional>
 #include <span>
@@ -258,6 +259,8 @@ public:
     bool owns(BodyId body) const { return m_by_body.contains(body) || m_piece_bodies.contains(body); }
     // Whether the body is what stands of a breakable kit: it gives way to a blow hard enough.
     bool breaks(BodyId body) const;
+    // The same, or glass left in its frame by an earlier blow (a part of what lies: `strike` breaks it out).
+    bool breaks(BodyId body, u32 part) const;
     // Bullets' blows (N s) on breakable kit placements' standing pieces:
     // a piece's blows add up (wear), and once they come to the kit's
     // strength it comes loose, pushed along `direction`, with what it held
@@ -277,6 +280,9 @@ public:
         // Under this share of what the piece takes it wears it by nothing, however often it comes
         // (a boot or a shoulder on brick: k_least_wear_share).
         float least = 0.0f;
+        // Where it met the piece, if at a point: a window that is one piece of a wall's kit keeps what
+        // glass its frame holds past the reach of the blow (none: all of it goes).
+        std::optional<DVec3> at{};
     };
     static constexpr float k_least_wear_share = 0.2f;
     std::vector<usize> strike(std::span<const Strike> strikes);
@@ -451,7 +457,7 @@ private:
         DVec3 middle{};
         Vec3 half{};
     };
-    usize wake_kept(world::EntityId id, Tracked& t, std::span<const Box> touched);
+    usize wake_kept(world::EntityId id, Tracked& t, std::span<const Box> touched, bool glass = false); // `glass`: that in frames too
     static Box turned(const Vec3& middle, const Vec3& half, const world::Transform& at); // round a box of its own frame (unscaled)
     static bool meet(const Box& x, const Box& y); // nearer than touching pieces lie
     // These of its poses, which lie: loose bodies, and down as rubble. Returns how many are bodies.
@@ -472,6 +478,7 @@ private:
             DVec3 at{};
             Box box;
             bool seen = false;
+            bool framed = false; // (glass where it was cut)
         };
         u64 began = 0, stirred = 0;          // steps
         std::vector<world::EntityId> sites;  // to go over (none: not looking)
@@ -539,6 +546,20 @@ private:
     // A pane of glass with shards out: held by its frame alone. The pieces that hang on nothing by it.
     std::optional<std::vector<u32>> hold_pane(Tracked& t, const world::Kit& kit);
     std::vector<u32> hold_joined_panes(const Tracked& t, const Joined& j, std::vector<u8>& shard) const;
+    // The shards of a pane that is one piece of a kit, struck: those its frame holds stay in it, as what lies.
+    std::vector<u32> hold_shards(const Tracked& t, const world::Kit& kit, u32 pane_piece, const Vec3& push, bool cracked, std::span<const PiecePose> left) const;
+    const PiecePose* framed(world::EntityId id, const Tracked& t, const world::Kit& kit, u32 piece) const; // none: not glass left in its frame
+    struct KnockedOut {
+        u32 piece = 0;
+        Vec3 push{};
+        std::optional<DVec3> at{};
+    };
+    usize knock_out(world::EntityId id, const KnockedOut& blow); // such glass, and what is within the blow's reach of it
+    static bool in_frame(const Tracked& t, const world::Kit& kit, const PiecePose& pose);
+    void hold_again();
+    std::vector<DVec3> m_struck_at; // where the blows being dealt met things
+    std::map<world::EntityId, std::vector<Box>> m_hold_again; // whose glass in frames is judged anew: about what went
+    std::set<std::pair<world::EntityId, u32>> m_hold_panes; // and the windows of it still to look at
     struct Joining;
     Joining joining(world::EntityId id, const world::Transform& base);
     std::vector<Joining> gather(std::vector<Joining> first, const world::Transform& base, usize solid, usize count);

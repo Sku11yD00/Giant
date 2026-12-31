@@ -81,6 +81,11 @@ Vec3 wind_at(const WindState& wind, const DVec3& point);
 // Zero at the base and for still things.
 Vec3 sway_offset(const WindState& wind, const DVec3& base, float height, const DVec3& rest, float sway,
                  float flutter);
+// The same for what hangs (a wire between two poles): `base` is where it hangs from (a wire's: the middle
+// between its ends), `up` its own up there (unit) and `depth` how far under that it reaches (> 0). It swings
+// whole about where it hangs, further the deeper a point is, slower than a tree rocks. max_sway_offset
+// with its depth is the most it moves.
+Vec3 hang_offset(const WindState& wind, const DVec3& base, const Vec3& up, float depth, const DVec3& rest, float sway);
 // The most sway_offset can be for a thing that tall under this wind, at
 // any point and any gust (for its bounds).
 float max_sway_offset(const WindState& wind, float height, float sway, float flutter);

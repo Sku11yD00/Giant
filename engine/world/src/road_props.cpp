@@ -415,16 +415,4 @@ std::vector<RoadPropWire> road_prop_wires(std::span<const RoadPropPlace> places,
     return out;
 }
 
-std::vector<DVec3> road_prop_wire_line(const DVec3& a, const DVec3& b, float sag, u32 points) {
-    points = std::max<u32>(points, 2);
-    std::vector<DVec3> out(points);
-    const double dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z;
-    const double span = std::sqrt(dx * dx + dz * dz);
-    for (u32 i = 0; i < points; ++i) {
-        const double t = static_cast<double>(i) / static_cast<double>(points - 1);
-        out[i] = {a.x + dx * t, a.y + dy * t - 4.0 * static_cast<double>(sag) * span * t * (1.0 - t), a.z + dz * t};
-    }
-    return out;
-}
-
 } // namespace giant::world

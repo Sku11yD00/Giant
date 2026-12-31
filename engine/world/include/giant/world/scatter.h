@@ -85,6 +85,8 @@ struct ScatterShape {
     float height = 0.0f;
     Vec3 color{1.0f, 1.0f, 1.0f};
     float coverage = 1.0f;
+    float stays = 0.0f; // the share of it that keeps its green all year, and the share that turns as
+    float grass = 0.0f; // grass (turns_as); the rest turns as leaves
     bool operator==(const ScatterShape&) const = default;
 };
 inline constexpr u32 k_canopy_columns = 8; // a side
@@ -95,6 +97,8 @@ struct CanopyColumn {
     float height = 0.0f; // how high it reaches over that (its mean, by cover)
     Vec3 color{};
     float cover = 0.0f;  // the share of the square covered, 0 to 1; 0: nothing there
+    float stays = 0.0f; // of that, the share which keeps its green all year
+    float grass = 0.0f; // and which turns as grass
 };
 struct Canopy {
     // Square (i, j) is at the cell's corner plus (i, j) * k_canopy_square, at [j * k_canopy_columns + i].

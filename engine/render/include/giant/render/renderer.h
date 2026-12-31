@@ -190,6 +190,10 @@ struct EyeLook {
     float white_from = 0.0f;
     float white_to = 0.0f;
     Vec3 white_color{0.85f, 0.8f, 0.78f};
+    // The wet line where the eye meets the lower lid (opposite lid_angle; the lid is whatever skin
+    // is drawn there): how high it stands (0 to 1, 0 none) and how wide it is (uv, 0.002 to 0.1).
+    float tear_line = 0.0f;
+    float tear_width = 0.02f;
 };
 
 inline constexpr u32 k_no_hair_card_look = ~0u;
@@ -256,6 +260,11 @@ struct HairCardLook {
         float root_mask_invert = 0.0f; // 0 to 1: toward the tips instead
     };
     Dye dyes[2];
+    // The colour painted on the mesh's vertices (geometry::pack_paint; ClusterMesh::paint, one for the
+    // whole mesh, on one without bones): `painted` (0 to 1) of the way to `painted_color` (linear)
+    // where it is black, not at all where it is white.
+    float painted = 0.0f;
+    Vec3 painted_color{0.0f, 0.0f, 0.0f};
 };
 
 inline constexpr u32 k_no_skin_look = ~0u;
@@ -392,6 +401,8 @@ inline Vec3 leaves_from_afar(const Vec3& c) {
 // How a surface looks (metal/roughness PBR). Instances share them by index
 // into FrameInput::materials, so a kit used a thousand times sends its few
 // materials once.
+enum class SeasonTurn : u8 { automatic, evergreen, leaves, grass };
+
 struct Material {
     Vec3 base_color{0.8f, 0.8f, 0.8f}; // linear
     float roughness = 0.5f;
@@ -536,7 +547,22 @@ struct Material {
     float glass_prints = 0.0f;
     float glass_dust = 0.0f;
     float glass_spots = 0.0f;
+    // How it turns with the year (FrameInput::season): what is green in it, by the colour itself
+    // (bark and flowers stay). Automatic: two-sided leaves (with `canopy`, each copy a colour of its
+    // own by Instance::seed) and what else is two-sided, thin and cut out, or grown by the GPU
+    // (FoliageKind), as grass. Not the ground, skin, an eye, hair cards or glass.
+    SeasonTurn season = SeasonTurn::automatic;
 };
+
+// How a material's green turns with the year, automatic worked out: near (a pixel's), in the far field and
+// in the light it gives back alike. (world::turns_as says the same of a scene's material, and knows names.)
+inline SeasonTurn turns_as(const Material& m) {
+    if (m.glass || m.terrain) return SeasonTurn::evergreen;
+    if (m.season != SeasonTurn::automatic) return m.season;
+    const auto some = [](float v) { return v > 0.0f && v < std::numeric_limits<float>::infinity(); };
+    if (m.two_sided && some(m.canopy)) return SeasonTurn::leaves;
+    return m.two_sided && some(m.alpha_cutoff) && some(m.translucency) ? SeasonTurn::grass : SeasonTurn::evergreen;
+}
 
 // One of the ground's layers (FrameInput::terrain_layers), for materials
 // with `terrain`. Layers stack in order like paint: the first covers
@@ -1644,10 +1670,12 @@ struct RenderSettings {
     // none). tone_toe: how much PBR Neutral takes off the darks (0 to 1; 1:
     // its own curve, dim places darker and their colours stronger than they
     // are lit; 0: none, and all a little lighter; the others have their own).
+    // Half: night streets and shaded walls show, dark hair keeps its hue, and
+    // a wood's greens do not turn grey, as they begin to at a quarter.
     float tone_white = 6.0f;
     float tone_contrast = 1.0f;
     float tone_saturation = 1.0f;
-    float tone_toe = 1.0f;
+    float tone_toe = 0.5f;
     // The picture's look (lit views; Unity's and Godot's colour
     // adjustments), all of it in the image's last pass, on the pixel it
     // already shades: no pass, no texture, and nothing at all when every
@@ -2126,6 +2154,8 @@ struct FarTileColumn {
     float height = 0.0f; // how high it reaches over that; 0 or less: nothing there
     Vec3 color{};        // linear RGB
     float cover = 0.0f;  // the share of the square it covers, 0 to 1
+    float stays = 0.0f; // of that, the share which keeps its green all year (SeasonTurn::evergreen), 0 to 1
+    float grass = 0.0f; // and the share which turns as grass; the rest as leaves
 };
 struct FarTileKey {
     i32 x = 0;
@@ -2238,6 +2268,10 @@ struct FrameInput {
     std::span<const u32> water_indices;
     std::span<const WaterLook> water_looks;
     double water_seconds = 0.0;
+    // How far the year has turned what is green (world::season_of; 0 to 1 each, both 0: not at all):
+    // leaves gone yellow, orange and red, and on to brown (grass to straw). See Material::season.
+    float season_turned = 0.0f;
+    float season_withered = 0.0f;
     // What stands in the water (see WaterObstacle).
     std::span<const WaterObstacle> water_obstacles;
     // Skin looks (Material::skin_look; at most k_max_skin_looks count).
@@ -2717,7 +2751,9 @@ public:
     // its triangles). None, and k_no_mesh, for a mesh add_mesh refuses.
     // `top`: how high the thing it is a part of stands, where that is higher than its own highest
     // corner: sway bends by the height over the foot as a share of it, so a plant's stem, leaves
-    // and flowers, each a mesh, bend as one only when they share it.
+    // and flowers, each a mesh, bend as one only when they share it. Under 0: it hangs from its origin
+    // and reaches that far down (a wire between two poles): with a material that sways it swings about
+    // there (hang_offset), and its shadow keeps still.
     static std::shared_ptr<PreparedMesh> prepare_mesh(geometry::ClusterMesh mesh, float top = 0.0f);
     MeshId add_mesh(std::shared_ptr<PreparedMesh> prepared);
     // A skinned mesh (geometry::build_skinned_clusters, its original
@@ -2895,7 +2931,7 @@ public:
     const geometry::ClusterMesh* mesh(MeshId mesh) const;
     // The same, held for as long as it is wanted (by a worker, past its removal here).
     std::shared_ptr<const geometry::ClusterMesh> shared_mesh(MeshId mesh) const;
-    float mesh_top(MeshId mesh) const; // the height it bends in the wind by (prepare_mesh's `top`); 0: no such mesh
+    float mesh_top(MeshId mesh) const; // the height it bends in the wind by (prepare_mesh's `top`; under 0: it hangs); 0: no such mesh
 
     // Records the frame into `target`: an rgba8_srgb render target (the
     // swap chain's back buffer or an offscreen image). Clears it to the
@@ -3715,6 +3751,7 @@ private:
     std::unique_ptr<LandMap> m_land_map;         // and round the camera
     rhi::TransientMemory m_land_memory;          // this frame's copy of it (land_heights)
     std::unique_ptr<VoxelLightBudget> m_gi_budget; // bricks a frame held to gi_ms_per_frame
+    float m_gi_turned_before = 0.0f, m_gi_withered_before = 0.0f; // and how far the year had turned (FrameInput::season_turned, _withered)
     Lighting m_gi_light_before{};   // the last frame's light outside, with m_gi_light_known (VoxelLight::jumped)
     bool m_gi_light_known = false;
     std::array<u32, 2> m_gi_lit_before{}; // bricks lit the last two frames (the GPU's timings are a frame or two late)

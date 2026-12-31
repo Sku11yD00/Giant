@@ -17,14 +17,14 @@ void add_foliage_card(EditorState& state) {
     state.details_cards.add(
         {.title = "Foliage",
          .icon = icons::trees,
-         .about = "How a plant bends and shakes in the wind, and how its crown is lit.",
-         .settings = {"Bends in wind", "Leaves shake", "Soft crown"},
+         .about = "How a plant bends and shakes in the wind, how its crown is lit, and whether it turns in autumn.",
+         .settings = {"Bends in wind", "Leaves shake", "Soft crown", "In autumn"},
          .order = 200,
          .shows =
              [&state, shown](const world::Entity& e) {
                  if (e.id != 0 && e.id == *shown && e.id == state.selected) return true;
                  const world::Material& m = e.material;
-                 if (m.sway > 0.0f || m.flutter > 0.0f || m.canopy > 0.0f || m.surface == world::Surface::foliage) return true;
+                 if (m.sway > 0.0f || m.flutter > 0.0f || m.canopy > 0.0f || m.season != world::SeasonTurn::automatic || m.surface == world::Surface::foliage) return true;
                  if (e.shape != world::Shape::mesh) return false;
                  if (m.alpha_cutoff > 0.0f) return true;
                  // (A person's hair and lashes are cut out too.)
@@ -48,6 +48,12 @@ void add_foliage_card(EditorState& state) {
                  slider("Leaves shake", "flutter", e.material.flutter, 4.0f, "How much its tips shake in the wind.");
                  slider("Soft crown", "canopy", e.material.canopy, 1.0f,
                         "Lights a leafy crown as one rounded mass instead of many flat leaves.");
+                 int season = static_cast<int>(e.material.season);
+                 if (Cards::reset_dot(season != 0, "In autumn")) edit.set("season", "automatic");
+                 if (ImGui::Combo("In autumn", &season, k_season_names, IM_ARRAYSIZE(k_season_names))) {
+                     edit.set("season", world::to_string(static_cast<world::SeasonTurn>(season)));
+                 }
+                 item_help("In autumn", k_season_help);
              }});
 }
 

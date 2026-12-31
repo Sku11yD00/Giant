@@ -1334,6 +1334,35 @@ GIANT_TEST("textures: skin looks go to the renderer, one per skin material; thei
     GIANT_CHECK(frame.materials.size() < rows && plain() == 2);
 }
 
+GIANT_TEST("textures: eyes alike but for their tear line have looks of their own") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::null;
+    auto device = rhi::create_device(desc);
+    auto renderer = render::Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    MeshLibrary meshes(renderer.get());
+    SceneFrame frame;
+    world::Scene scene;
+    world::Entity eye;
+    eye.shape = world::Shape::sphere;
+    eye.material.eye = world::EyeLook{};
+    scene.add(eye);
+    eye.material.eye->tear_line = 0.5f;
+    scene.add(eye);
+    eye.material.eye->tear_width = 0.05f;
+    scene.add(eye);
+    scene.add(eye); // (and one alike)
+    scene_frame(scene, *renderer, meshes, frame);
+    usize none = 0, line = 0, wide = 0;
+    for (const render::EyeLook& l : frame.eye_looks) {
+        none += l.tear_line == 0.0f && l.tear_width == 0.02f ? 1u : 0u;
+        line += l.tear_line == 0.5f && l.tear_width == 0.02f ? 1u : 0u;
+        wide += l.tear_line == 0.5f && l.tear_width == 0.05f ? 1u : 0u;
+    }
+    GIANT_CHECK(frame.eye_looks.size() == 3 && none == 1 && line == 1 && wide == 1);
+}
+
 GIANT_TEST("textures: eye looks go to the renderer, shared by eyes alike; an eye is not skin; a full table draws plain") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::null;
@@ -1690,6 +1719,8 @@ GIANT_TEST("textures: set_entity takes maps, refuses missing files, and get_text
                           {"root_tip", 0.5},
                           {"root_color", {0.25, 0.125, 0.0625}},
                           {"tip_color", {0.5, 0.25, 0.125}},
+                          {"painted", 0.75},
+                          {"painted_color", {0.25, 0.5, 0.125}},
                           {"dyes", Json::array({Json{{"color", {0.0, 1.0, 0.0}}, {"strength", 0.5}, {"from", 0.25},
                                                      {"peak", 0.5}, {"to", 0.75}, {"root_mask", 0.5},
                                                      {"root_mask_invert", 0.25}}})}};
@@ -1701,6 +1732,7 @@ GIANT_TEST("textures: set_entity takes maps, refuses missing files, and get_text
                     h["id_shift_dark"].get<float>() == -0.125f && h["id_shift_light"].get<float>() == 0.25f &&
                     h["recolor"].get<float>() == 1.0f && h["root_tip"].get<float>() == 0.5f &&
                     h["root_color"][1].get<float>() == 0.125f && h["tip_color"][2].get<float>() == 0.125f &&
+                    h["painted"].get<float>() == 0.75f && h["painted_color"][1].get<float>() == 0.5f &&
                     h["backlight"].get<float>() == 0.75f);
         GIANT_CHECK(h["dyes"].size() == 2 && h["dyes"][0]["peak"].get<float>() == 0.5f &&
                     h["dyes"][0]["root_mask_invert"].get<float>() == 0.25f && h["dyes"][1]["strength"].get<float>() == 0.0f);

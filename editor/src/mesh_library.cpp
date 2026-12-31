@@ -2382,6 +2382,13 @@ std::unique_ptr<MeshLibrary::Prepared> MeshLibrary::prepare(const std::string& a
     for (const geometry::Vertex& v : imported.mesh.vertices) {
         if (std::isfinite(v.position.y)) top = std::max(top, v.position.y);
     }
+    // (A painted character as it stands, with its colours: put on its plain meshes below.)
+    geometry::SkinnedTriangleMesh painted;
+    if (imported.skinned && !imported.skinned->mesh.colors.empty()) {
+        painted.colors = imported.skinned->mesh.colors;
+        painted.mesh = std::move(imported.mesh);
+        painted.weights.resize(painted.mesh.vertices.size());
+    }
     imported.mesh = {}; // free the source triangles before uploading
     if (clusters.empty()) {
         return fail(path + ": the file has no usable triangles");
@@ -2653,6 +2660,7 @@ std::unique_ptr<MeshLibrary::Prepared> MeshLibrary::prepare(const std::string& a
                 // itself is not drawn: blended over the eye), the lid's way read off its uvs.
                 if (part.material->eye && !part.hidden && !std::isnan(lid_angles[p])) {
                     cc_lid_shade(*cc, name, lid_angles[p], openings[p][0], openings[p][1], *part.material->eye);
+                    cc_tear_line(*cc, name, lid_angles[p], *part.material->eye);
                 }
                 // Eyelashes cast no shadow (world::Material::casts_shadow); drawn solid they keep theirs.
                 part.material->casts_shadow = !(part.cut_out && (material->lash_node || named_as_lashes(name)));
@@ -2789,6 +2797,24 @@ std::unique_ptr<MeshLibrary::Prepared> MeshLibrary::prepare(const std::string& a
         mesh->named_mirror = ascii_lower(imported.materials[first].name).find("mirror") != std::string::npos;
     }
     if (mesh->parts.empty()) mesh->whole_material = mesh->material;
+    if (imported.painted) {
+        // (Character Creator's hair is drawn by them: nothing to say then.)
+        const auto drawn = [](const std::optional<world::Material>& m) { return m && m->hair_cards && m->hair_cards->painted > 0.0f; };
+        const bool used = drawn(mesh->material) || std::any_of(mesh->parts.begin(), mesh->parts.end(), [&](const Part& p) { return drawn(p.material); });
+        // (Standing with nothing to play, it is drawn by these meshes.)
+        for (usize p = 0; p < part_clusters.size() && p < mesh->parts.size(); ++p) {
+            if (!drawn(mesh->parts[p].material) || painted.colors.empty()) continue;
+            // (By its own triangles' vertices: another part's may lie at the same place, painted otherwise.)
+            const geometry::SkinnedTriangleMesh own = geometry::part_of(painted, imported.triangle_materials, sources[p].material);
+            geometry::paint_vertices(part_clusters[p], own.mesh.vertices, own.colors);
+        }
+        if (part_clusters.empty() && !painted.colors.empty() && drawn(mesh->material)) geometry::paint_vertices(clusters, painted.mesh.vertices, painted.colors);
+        if (!imported.skinned) {
+            mesh->warnings.push_back("the colours painted on its vertices are not drawn (only a mesh with bones keeps them)");
+        } else if (!used) {
+            mesh->warnings.push_back("the colours painted on its vertices are only drawn on hair cards, by their Painted shade");
+        }
+    }
     if (m_renderer != nullptr) {
         out->whole = render::Renderer::prepare_mesh(std::move(clusters));
         if (!out->whole) return fail(path + ": could not upload the mesh to the GPU");

@@ -135,7 +135,9 @@ std::string person_why(const EditorState& state, const world::Person& person) {
     } else if (person.routine.empty()) {
         out += "It has no routine. ";
     } else if (!does) {
-        out += "Its routine \"" + person.routine + "\" has not had it do anything yet (the world is not running, or its turn has not come). ";
+        // (The reason is the behaviour's too: said once.)
+        const bool said = !behaves && !person.behaviour.empty();
+        out += "Its routine \"" + person.routine + "\" has not had it do anything yet" + (said ? " either. " : " (the world is not running, or its turn has not come). ");
     } else {
         // (What it last acted on: the senses' alarm now may have moved on before its turn comes again.)
         out += "Its routine \"" + person.routine + "\" last had it " + std::string(doing.activity);

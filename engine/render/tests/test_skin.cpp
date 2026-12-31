@@ -1,6 +1,8 @@
 // Skinned meshes (renderer.h: add_skinned_mesh, set_pose): refused when
 // unsound, posed on the GPU only when the pose changes, culled by the
 // pose, kept out of the voxel world, and drawn where the pose puts them.
+#include "measured_frame.h"
+
 #include "giant/geometry/clusters.h"
 #include "giant/geometry/mesh.h"
 #include "giant/render/renderer.h"
@@ -189,7 +191,7 @@ GIANT_TEST("skin: a pose is put on the GPU once, after the mesh loads, and again
     std::vector<Instance> instances(1);
     instances[0].mesh = id;
     instances[0].position = {0.0, 1.5, -10.0};
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.instances = instances;
     frame.settings.gpu_culling = false;
     RenderStats st = s.draw(frame);
@@ -225,7 +227,7 @@ GIANT_TEST("skin: the CPU cut takes every cluster when the pose is in view, none
     std::vector<Instance> instances(1);
     instances[0].mesh = id;
     instances[0].position = {0.0, 0.0, -1000.0}; // far: a plain mesh would draw a few coarse clusters
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.instances = instances;
     frame.settings.gpu_culling = false;
     frame.view.vertical_fov_degrees = 30.0f;
@@ -256,7 +258,7 @@ GIANT_TEST("skin: a skinned mesh is never left to the far field nor held by the 
     instances[1].mesh = r.builtin(BuiltinMesh::sphere);
     instances[1].scale = {10, 10, 10};
     instances[1].position = {300.0, 0.0, -1000.0};
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.instances = instances;
     frame.settings.gpu_culling = false;
     frame.settings.far_field_distance = 500.0f;
@@ -324,7 +326,7 @@ GIANT_TEST("skin: d3d12 draws the pose, culled by refit clusters, and moves its 
     std::vector<Material> materials(1);
     materials[0].base_color = {0.0f, 0.0f, 0.0f};
     materials[0].emissive = {0.0f, 0.8f, 0.0f};
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false; // (Lighting::exposure alone, no bloom: the colours checked hold)
     frame.settings.bloom = false;
     frame.view.position = origin + DVec3{3.0, 0.0, 4.0};
@@ -431,7 +433,7 @@ GIANT_TEST("skin: poses set before loading are put on once; slots go between ski
     std::vector<Instance> instances(1);
     instances[0].mesh = id;
     instances[0].position = {0.0, 0.0, -10.0};
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.instances = instances;
     // GPU culling, with shadows (their tracking of skinned meshes runs).
     frame.settings.gpu_culling = true;
@@ -469,7 +471,7 @@ GIANT_TEST("skin: a pose changing under a lamp draws the lamp's shadow again") {
     lights[0].position = {0.0, 2.0, -4.0};
     lights[0].range = 8.0f;
     lights[0].shadow_id = 3;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.instances = instances;
     frame.lights = lights;
     RenderStats st = s.draw(frame);
@@ -501,7 +503,7 @@ GIANT_TEST("skin: a giant's shadows are tracked joint by joint: a pose dirties u
     lights[0].position = {0.0, 8.0, -100.0};
     lights[0].range = 8.0f;
     lights[0].shadow_id = 3;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.instances = instances;
     frame.lights = lights;
     const auto settle = [&] {
@@ -627,7 +629,7 @@ GIANT_TEST("skin: a giant's joint dirties round the joints it shares triangles w
     lights[0].position = {10.0, 0.0, -100.0};
     lights[0].range = 6.0f;
     lights[0].shadow_id = 3;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.instances = instances;
     frame.lights = lights;
     frame.lighting.sun_direction = {0.0f, 1.0f, 0.0f};
@@ -713,7 +715,7 @@ GIANT_TEST("skin: a giant's face shapes dirty under the joints they move, and ad
     lights[1] = lights[0];
     lights[1].position = {0.0, 30.0, -108.0};
     lights[1].shadow_id = 4;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.instances = instances;
     frame.lights = lights;
     const geometry::Sphere wide{{0.0f, 1.5f, 0.0f}, 8.0f};
@@ -996,7 +998,7 @@ GIANT_TEST("skin: with levels, far draws and poses coarse, near fine, and the po
     std::vector<Instance> instances(1);
     instances[0].mesh = id;
     instances[0].position = {0.0, 1.5, -1000.0};
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.instances = instances;
     frame.settings.gpu_culling = false;
     frame.view.vertical_fov_degrees = 30.0f;
@@ -1119,7 +1121,7 @@ GIANT_TEST("skin: terminal groups finer than the rest are always posed, and do n
     std::vector<Instance> instances(1);
     instances[0].mesh = id;
     instances[0].position = {0.0, 0.0, -1000.0};
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.instances = instances;
     frame.settings.gpu_culling = false;
     frame.view.vertical_fov_degrees = 30.0f;
@@ -1152,7 +1154,7 @@ GIANT_TEST("skin: copies share the geometry, pose on their own and outlive the o
     instances[0].position = {-2.0, 0.0, -12.0};
     instances[1].mesh = b;
     instances[1].position = {2.0, 0.0, -12.0};
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.instances = instances;
     frame.settings.gpu_culling = false;
     frame.view.vertical_fov_degrees = 40.0f;
@@ -1249,7 +1251,7 @@ GIANT_TEST("skin: morph targets: unsound ones refused, weights checked, a change
     std::vector<Instance> instances(1);
     instances[0].mesh = id;
     instances[0].position = {0.0, 1.5, -10.0};
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.instances = instances;
     frame.settings.gpu_culling = false;
     RenderStats st = s.draw(frame);
@@ -1339,7 +1341,7 @@ GIANT_TEST("skin: relief's passes run for skin with relief, with GPU culling and
     std::vector<Material> materials(1);
     materials[0].skin_look = 0;
     std::vector<SkinLook> looks(1);
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.instances = instances;
     frame.materials = materials;
     frame.skin_looks = looks;
@@ -1421,7 +1423,7 @@ GIANT_TEST("skin: d3d12 relief rounds a coarse skinned ball up close, with no ho
     materials[0].emissive = {0.0f, 0.8f, 0.0f};
     materials[0].skin_look = 0;
     std::vector<SkinLook> looks(1);
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.shadows = false;

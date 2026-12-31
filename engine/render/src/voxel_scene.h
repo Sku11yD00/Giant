@@ -334,6 +334,7 @@ private:
         bool leafy = false;    // its material's: a tree's leaves (leafy_of)
         bool leaves = false;   // and leaves made as triangles (leaves_of)
         bool sways = false;    // it bends in the wind (a tree's wood too): air passes through it
+        voxel::Turn turn = voxel::Turn::stays; // how its green turns with the year (turns_as)
         Box box;      // world bounds (empty: no mesh)
         bool large = false; // in m_large, not the grid
         bool stand_in = false; // small enough for the far field to stand in for
@@ -366,6 +367,7 @@ private:
             bool leafy = false;
             bool leaves = false;
             bool sways = false;
+            voxel::Turn turn = voxel::Turn::stays;
             bool stand_in = false;
             bool ground = false; // Instance::ground
             u32 mesh = 0; // into meshes
@@ -404,6 +406,7 @@ private:
             Vec3 lo{}, hi{}; // in the brick's frame
             Vec3 color{};
             float cover = 0.0f;
+            voxel::Turns turns;
         };
         std::vector<Block> blocks;
         std::unique_ptr<const voxel::Brick> result; // (built) null: nothing in it
@@ -492,6 +495,7 @@ private:
     // A tree's leaves (a crown that bends its light out, or leaves that flutter): where it stands
     // in, a far wood (voxel::BrickBuilder::set_canopy).
     bool leafy_of(const Instance& in, std::span<const Material> materials) const;
+    static voxel::Turn turn_of(const Instance& in, std::span<const Material> materials);
     bool sways_of(const Instance& in, std::span<const Material> materials) const;
     // Leaves made as triangles (two-sided, with canopy): a crown's voxel is their colour alone.
     bool leaves_of(const Instance& in, std::span<const Material> materials) const;
@@ -688,6 +692,7 @@ private:
         bool leafy = false;
         bool leaves = false;
         bool sways = false;
+        voxel::Turn turn = voxel::Turn::stays;
         bool operator==(const MaterialLook&) const = default;
     };
     std::vector<MaterialLook> m_material_looks; // per material row, as last seen
@@ -727,6 +732,7 @@ private:
         FarTileKey key;
         float base = 0.0f; // the lowest column's ground
         std::array<FarColumn, k_far_tile_columns * k_far_tile_columns> columns{};
+        std::array<u16, k_far_tile_columns> turns{}; // two bits a column (row by row): voxel::Turn, most of it
         FarTileColumn whole; // (cover: of the whole tile)
         FarTileColumn column(u32 k) const; // as it was given, to the steps above
     };
