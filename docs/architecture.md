@@ -9309,7 +9309,7 @@ them over still water (a tile every turn of the surf's clock, each field
 twice, crossing) and carries them down running water from two starts
 cross-faded, scaled by the water's own waves and speed.
 What moves in the water makes waves (`RenderSettings::water_wakes`).
-After each physics step the editor's `WaterMovers` turns every body and
+After each physics step the editor's `WaterMovers` turns every dynamic body and
 character with some of it under water into an oval at the surface and a
 depth; `world::WakeField` presses them into two squares of 256 samples
 round the view (16 m and 80 m a side), and each step turns a square into

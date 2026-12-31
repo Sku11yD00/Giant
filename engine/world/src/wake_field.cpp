@@ -196,6 +196,8 @@ void WakeField::clear() {
         s.placed = false;
     }
     m_before.clear();
+    m_known.clear();
+    m_first = true;
     m_awake = false;
 }
 
@@ -208,20 +210,51 @@ bool WakeField::ready(double x, double z, float current_x, float current_z, std:
         current_z *= 15.0f / speed;
     }
     if (steps == 0) return false;
-    m_now.clear();
+    const auto by_key = [](const WakeSource& a, const WakeSource& b) { return a.key < b.key; };
+    const auto find = [&by_key](const std::vector<WakeSource>& in, u64 key) -> const WakeSource* {
+        const auto at = std::lower_bound(in.begin(), in.end(), WakeSource{key}, by_key);
+        return at != in.end() && at->key == key ? &*at : nullptr;
+    };
+    m_given.clear();
     for (const WakeSource& s : sources) {
-        if (sound(s)) m_now.push_back(s);
+        if (sound(s)) m_given.push_back(s);
     }
-    if (m_now.size() > k_wake_sources) {
-        const auto off = [x, z](const WakeSource& s) { return (s.x - x) * (s.x - x) + (s.z - z) * (s.z - z); };
-        std::nth_element(m_now.begin(), m_now.begin() + k_wake_sources, m_now.end(), [&off](const WakeSource& a, const WakeSource& b) {
-            const double da = off(a), db = off(b);
-            return da != db ? da < db : a.key < b.key;
-        });
-        m_now.resize(k_wake_sources);
+    std::stable_sort(m_given.begin(), m_given.end(), by_key);
+    m_given.erase(std::unique(m_given.begin(), m_given.end(), [](const WakeSource& a, const WakeSource& b) { return a.key == b.key; }), m_given.end());
+    // Those the squares can show, the nearest of them (one followed so far keeps its place against one a little
+    // nearer: two at the same distance don't change places back and forth).
+    m_ranked.clear();
+    for (u32 i = 0; i < m_given.size(); ++i) {
+        const WakeSource& s = m_given[i];
+        const double off = std::max(std::fabs(s.x - x), std::fabs(s.z - z));
+        const double most = static_cast<double>(0.5f * side(k_wake_fields - 1) + std::max(s.half_along, s.half_across));
+        const bool followed = find(m_before, s.key) != nullptr;
+        if (off < most + (followed ? 1.0 : 0.0)) m_ranked.push_back({off * (followed ? 0.8 : 1.0), i});
     }
-    std::sort(m_now.begin(), m_now.end(), [](const WakeSource& a, const WakeSource& b) { return a.key < b.key; });
-    m_now.erase(std::unique(m_now.begin(), m_now.end(), [](const WakeSource& a, const WakeSource& b) { return a.key == b.key; }), m_now.end());
+    if (m_ranked.size() > k_wake_sources) {
+        std::nth_element(m_ranked.begin(), m_ranked.begin() + k_wake_sources, m_ranked.end());
+        m_ranked.resize(k_wake_sources);
+    }
+    m_now.clear();
+    for (const auto& [off, i] : m_ranked) m_now.push_back(m_given[i]);
+    std::sort(m_now.begin(), m_now.end(), by_key);
+    // One followed from now that was in the water all along did not fall in, nor was one no longer followed
+    // taken out: neither moves any water.
+    std::erase_if(m_before, [&](const WakeSource& s) { return find(m_now, s.key) == nullptr && find(m_given, s.key) != nullptr; });
+    const usize followed = m_before.size();
+    for (const WakeSource& s : m_now) {
+        const auto end = m_before.begin() + static_cast<std::ptrdiff_t>(followed);
+        const auto at = std::lower_bound(m_before.begin(), end, s, by_key);
+        if (at != end && at->key == s.key) continue;
+        if (m_first) {
+            m_before.push_back(s);
+        } else if (const WakeSource* was = find(m_known, s.key)) {
+            m_before.push_back(*was);
+        }
+    }
+    std::sort(m_before.begin(), m_before.end(), by_key);
+    m_known.swap(m_given);
+    m_first = false;
     // Asleep, and nothing in the water has moved nor the water past it: as it was.
     const bool running = speed > 0.02f && !m_now.empty();
     if (!m_awake && !running && m_now == m_before) return false;
@@ -230,6 +263,7 @@ bool WakeField::ready(double x, double z, float current_x, float current_z, std:
     m_work.current_x = current_x;
     m_work.current_z = current_z;
     m_work.steps = std::min(steps, k_wake_most_steps);
+    m_work.moved_in = static_cast<double>(steps) * k_wake_step;
     const double passed = m_work.steps * k_wake_step;
     m_drift_x += static_cast<double>(current_x) * passed;
     m_drift_z += static_cast<double>(current_z) * passed;
@@ -245,6 +279,11 @@ void WakeField::build(u32 square) {
     const float cell = k_wake_cells[square];
     const float side = WakeField::side(square);
     const Work& w = m_work;
+    const auto new_ones = [](long long from, long long to, auto&& each) {
+        if (std::abs(to - from) >= static_cast<long long>(n)) from = to + n;
+        if (to > from) for (long long i = from + n; i < to + static_cast<long long>(n); ++i) each(wrapped(i));
+        if (to < from) for (long long i = to; i < from; ++i) each(wrapped(i));
+    };
     // The square moved with the view: what comes in on one side is still.
     const auto low = [cell](double at) { return static_cast<long long>(std::floor(at / static_cast<double>(cell))) - static_cast<long long>(n / 2); };
     const long long to_x = low(w.x), to_z = low(w.z);
@@ -254,10 +293,6 @@ void WakeField::build(u32 square) {
         std::fill(q.foam.begin(), q.foam.end(), 0.0f);
         q.placed = true;
     } else {
-        const auto new_ones = [](long long from, long long to, auto&& each) {
-            if (to > from) for (long long i = from + n; i < to + static_cast<long long>(n); ++i) each(wrapped(i));
-            if (to < from) for (long long i = to; i < from; ++i) each(wrapped(i));
-        };
         new_ones(q.low_z, to_z, [&q](u32 row) {
             std::fill_n(q.re.begin() + static_cast<std::ptrdiff_t>(row) * n, n, 0.0f);
             std::fill_n(q.im.begin() + static_cast<std::ptrdiff_t>(row) * n, n, 0.0f);
@@ -346,6 +381,12 @@ void WakeField::build(u32 square) {
     const float left = static_cast<float>(std::exp(-passed / static_cast<double>(k_wake_foam_life)));
     const auto foam_low = [cell](long long at, double drift) { return at - static_cast<long long>(std::floor(drift / static_cast<double>(cell))); };
     const long long foam_x = foam_low(q.low_x, w.drift_x), foam_z = foam_low(q.low_z, w.drift_z);
+    new_ones(q.foam_z, foam_z, [&q](u32 row) { std::fill_n(q.foam.begin() + static_cast<std::ptrdiff_t>(row) * n, n, 0.0f); });
+    new_ones(q.foam_x, foam_x, [&q](u32 col) {
+        for (u32 row = 0; row < n; ++row) q.foam[static_cast<usize>(row) * n + col] = 0.0f;
+    });
+    q.foam_x = foam_x;
+    q.foam_z = foam_z;
     for (u32 j = 0; j < n; ++j) {
         const float z_kept = std::min(1.0f, keep_z[wrapped(q.low_z + j)]);
         float* __restrict f = q.foam.data() + static_cast<usize>(wrapped(foam_z + j)) * n;
@@ -358,7 +399,7 @@ void WakeField::build(u32 square) {
         while (before < m_before.size() && m_before[before].key < s.key) ++before;
         if (before >= m_before.size() || m_before[before].key != s.key) continue;
         const WakeSource& was = m_before[before];
-        const double through = std::hypot(s.x - was.x - static_cast<double>(w.current_x) * passed, s.z - was.z - static_cast<double>(w.current_z) * passed) / passed;
+        const double through = std::hypot(s.x - was.x - static_cast<double>(w.current_x) * passed, s.z - was.z - static_cast<double>(w.current_z) * passed) / w.moved_in;
         const float churn = std::clamp((static_cast<float>(through) - k_foam_from) / (k_foam_full - k_foam_from), 0.0f, 1.0f);
         if (!(churn > 0.0f) || through > 60.0) continue; // (put somewhere else: not driven there)
         const float laid = std::exp(-2.0f * s.under / std::min(s.half_along, s.half_across)) * churn * k_foam_rate * static_cast<float>(passed);

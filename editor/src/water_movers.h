@@ -5,7 +5,8 @@
 // makes an even wake at any frame rate.
 //
 // Not here: a grown character's feet (WaterWake's live water parts round
-// those), and what stands fixed in a river (WaterRocks').
+// those), what stands fixed in a river (WaterRocks'), and bodies moved by
+// hand (kinematic: the physics looks for water round dynamic ones alone).
 #pragma once
 
 #include "giant/core/types.h"
@@ -20,7 +21,6 @@ namespace giant::editor {
 class WaterMovers {
 public:
     static constexpr float k_tallest = 4.0f; // metres: a taller character's feet stir the live water instead
-    static constexpr usize k_most = 256;     // followed at once (a WakeField takes the nearest of them)
 
     // After a step() call that ran `steps` fixed steps.
     void after_step(const sim::PhysicsWorld& physics, u32 steps);

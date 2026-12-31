@@ -19,6 +19,7 @@
 
 #include <array>
 #include <span>
+#include <utility>
 #include <vector>
 
 namespace giant::world {
@@ -48,9 +49,10 @@ struct WakeSource {
 class WakeField {
 public:
     WakeField();
-    // `steps` steps on (none: only what is given is kept for the next), the squares round (x, z), the water
-    // running at current (m/s). A source not among those given the last time went in now; one no longer given is
-    // out. Bad numbers: the source left out.
+    // `steps` steps on (none: nothing is looked at), the squares round (x, z), the water running at current
+    // (m/s). A source not among those given the last time went in now; one no longer given was taken out. (Those
+    // given the first time, or the first after clear(), were in it all along.) Any number may be given: the
+    // nearest k_wake_sources in reach of the squares are followed. Bad numbers: the source left out.
     void update(double x, double z, float current_x, float current_z, std::span<const WakeSource> sources, u32 steps);
     // The same on `jobs`' threads, a square a job; between the two nothing else here may be called.
     void begin(double x, double z, float current_x, float current_z, std::span<const WakeSource> sources, u32 steps,
@@ -82,6 +84,7 @@ private:
         std::vector<u16> out;
         std::vector<float> levels;     // (scratch: what `out` is made from)
         long long low_x = 0, low_z = 0; // the first sample's place, in samples
+        long long foam_x = 0, foam_z = 0; // and the foam's
         bool placed = false;
         float most = 0.0f;             // the highest wave and thickest foam left
         float most_foam = 0.0f;
@@ -91,6 +94,7 @@ private:
         double drift_x = 0.0, drift_z = 0.0; // the foam's
         float current_x = 0.0f, current_z = 0.0f;
         u32 steps = 0;
+        double moved_in = 0.0; // seconds what is in the water took to get where it is (steps left out counted)
     };
     bool ready(double x, double z, float current_x, float current_z, std::span<const WakeSource> sources, u32 steps);
     void build(u32 square);
@@ -99,6 +103,10 @@ private:
     std::array<Square, k_wake_fields> m_squares;
     std::vector<WakeSource> m_before; // by key
     std::vector<WakeSource> m_now;
+    std::vector<WakeSource> m_known; // all given the last time, followed or not (by key)
+    std::vector<WakeSource> m_given; // (kept: no allocation each update)
+    std::vector<std::pair<double, u32>> m_ranked;
+    bool m_first = true;
     std::vector<float> m_cos, m_sin; // a full circle in k_wake_size steps
     Work m_work;
     double m_x = 0.0, m_z = 0.0;

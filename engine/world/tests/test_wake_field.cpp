@@ -30,6 +30,7 @@ GIANT_TEST("wake field: still things in still water make nothing, and it sleeps"
     const auto f = std::make_unique<WakeField>();
     f->update(0.0, 0.0, 0.0f, 0.0f, {}, 1);
     GIANT_CHECK(!f->awake() && f->version() == 0);
+    f->update(0.0, 0.0, 0.0f, 0.0f, {}, 1);
     const std::vector<WakeSource> one = {round_one(7, 1.0, 1.0, 0.3f, 1.0f)};
     f->update(0.0, 0.0, 0.0f, 0.0f, one, 1);
     GIANT_CHECK(f->awake()); // (it went in)
@@ -47,6 +48,7 @@ GIANT_TEST("wake field: still things in still water make nothing, and it sleeps"
 GIANT_TEST("wake field: a ring runs out at its waves' own speed, alike every way, and dies at the edge") {
     const auto f = std::make_unique<WakeField>();
     const std::vector<WakeSource> one = {round_one(1, 0.0, 0.0, 0.3f, 0.5f)};
+    f->update(0.0, 0.0, 0.0f, 0.0f, {}, 1);
     f->update(0.0, 0.0, 0.0f, 0.0f, one, 1);
     // Every wave the splash holds runs its energy out at half its own speed: 0.5 sqrt(g / k). Two seconds on,
     // nothing longer than a few metres is left inside a metre, and the train's front has passed two.
@@ -147,6 +149,57 @@ GIANT_TEST("wake field: the view moving changes no wave, and the foam stays on i
         return sum;
     };
     GIANT_CHECK(foam(*still) > 50.0 && std::fabs(foam(*still) - foam(*moved)) < 0.05 * foam(*still));
+}
+
+GIANT_TEST("wake field: what is far off, or one of too many, makes no waves by being followed or let go") {
+    const auto f = std::make_unique<WakeField>();
+    // In the water when first looked at: it did not fall in.
+    std::vector<WakeSource> many;
+    for (u64 k = 0; k < 90; ++k) many.push_back(round_one(k, -9.0 + 0.2 * static_cast<double>(k), 1.0, 0.3f, 0.5f));
+    f->update(-9.0, 0.0, 0.0f, 0.0f, many, 1);
+    GIANT_CHECK(!f->awake() && f->version() == 0);
+    // The view passes along them: others are the nearest, and none has moved.
+    for (int i = 0; i < 60; ++i) f->update(-9.0 + 0.3 * i, 0.0, 0.0f, 0.0f, many, 1);
+    for (int i = 0; i < 20; ++i) f->update(9.0 + 5.0 * i, 0.0, 0.0f, 0.0f, many, 1); // (out of reach, and back)
+    f->update(0.0, 0.0, 0.0f, 0.0f, many, 1);
+    GIANT_CHECK(!f->awake() && f->version() == 0);
+    // Something moving a hundred metres off, in a river: nothing to make here.
+    std::vector<WakeSource> far = many;
+    far.push_back(round_one(500, 100.0, 0.0, 0.5f, 0.5f));
+    for (int i = 0; i < 20; ++i) {
+        far.back().x += 0.05;
+        f->update(0.0, 0.0, 0.0f, 0.0f, far, 1);
+    }
+    GIANT_CHECK(f->version() == 0);
+    // One of them lifted out: that is a wave.
+    many.erase(many.begin() + 45);
+    f->update(0.0, 0.0, 0.0f, 0.0f, many, 1);
+    GIANT_CHECK(f->awake());
+}
+
+GIANT_TEST("wake field: a view keeping up with a fast boat sees its foam behind it alone") {
+    for (const bool along_x : {false, true}) {
+        const auto f = std::make_unique<WakeField>();
+        float ahead = 0.0f, behind = 0.0f;
+        std::vector<WakeSource> boat = {{1, 0.0, 0.0, 1.2f, 0.5f, along_x ? 1.5707963f : 0.0f, 0.3f}};
+        for (int i = 0; i < 80; ++i) {
+            const double at = i * 12.0 / 30.0;
+            (along_x ? boat[0].x : boat[0].z) = at;
+            f->update(boat[0].x, boat[0].z, 0.0f, 0.0f, boat, 2);
+        }
+        const double x = boat[0].x, z = boat[0].z;
+        const auto foam_at = [&f](double px, double pz) {
+            const auto sample = [](double p) { return static_cast<usize>(static_cast<long long>(std::floor(p / static_cast<double>(k_wake_cells[0]))) & 255); };
+            const u16 h = f->field(0)[(sample(pz) * k_wake_size + sample(px)) * 4 + 2];
+            return h < 0x0400 ? 0.0f : std::ldexp(1.0f + static_cast<float>(h & 0x3ff) / 1024.0f, (h >> 10) - 15);
+        };
+        for (double d = 2.0; d < 7.5; d += 0.1) {
+            ahead = std::max(ahead, along_x ? foam_at(x + d, z) : foam_at(x, z + d));
+            behind = std::max(behind, along_x ? foam_at(x - d, z) : foam_at(x, z - d));
+        }
+        std::printf("    foam ahead %.3f, behind %.3f\n", static_cast<double>(ahead), static_cast<double>(behind));
+        GIANT_CHECK(ahead == 0.0f && behind > 0.3f);
+    }
 }
 
 GIANT_TEST("wake field: thrown anything it stays finite, sleeps again, and the same is the same") {

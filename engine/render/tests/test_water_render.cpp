@@ -1061,16 +1061,18 @@ GIANT_TEST("water render: d3d12 running water carries its waves; rapids foam; a 
     std::printf("    strands of foam on a level river, sixteen places: %.0f of one pattern, %.0f halfway, %.0f of the other, %.0f halfway\n",
                 strands[0], strands[1], strands[2], strands[3]);
     GIANT_CHECK(strands[0] + strands[2] > 4000.0 && strands[1] + strands[3] > 0.6 * (strands[0] + strands[2]));
-    // A wake drawn where it lies: the squares tilt the water on one side of the view's middle alone (x over 0), and
-    // change the picture there and nowhere else; past their edge nothing.
+    // A wake drawn where it lies in the world, from either square: tilted or foaming over one half of a square,
+    // the picture changes on that side of the view (which stands at a corner where the squares repeat, off from
+    // 0) and nowhere else; past the squares' edge nothing.
     {
-        const auto half = [](float slope, float foam) {
+        const auto half = [](bool by_z, float slope, float foam) {
             std::vector<u16> field(usize{k_water_wake_samples} * 4, u16{0});
             const auto bits = [](float f) { return f == 0.0f ? u16{0} : static_cast<u16>((std::bit_cast<u32>(f) - 0x38000000u) >> 13); };
             usize from = 0;
             for (u32 side = k_water_wake_size; side > 0; side /= 2) {
                 for (u32 j = 0; j < side; ++j) {
-                    for (u32 i = 0; i < side / 2; ++i) { // (x from 0 to half a side: the first half of the samples)
+                    for (u32 i = 0; i < side; ++i) {
+                        if ((by_z ? j : i) >= side / 2) continue;
                         field[from + (static_cast<usize>(j) * side + i) * 4] = bits(slope);
                         field[from + (static_cast<usize>(j) * side + i) * 4 + 2] = bits(foam);
                     }
@@ -1080,31 +1082,41 @@ GIANT_TEST("water render: d3d12 running water carries its waves; rapids foam; a 
             return field;
         };
         const DVec3 eyes = frame.view.position;
-        frame.view.position = {0.0, 5.0, 0.0};
+        frame.view.position = {-80.0, 5.0, -160.0};
+        frame.water_wakes.sides = {40.0f, 80.0f};
+        frame.water_wakes.centre_x = frame.view.position.x;
+        frame.water_wakes.centre_z = frame.view.position.z;
         const auto calm = draw();
         const std::vector<u16> none(usize{k_water_wake_samples} * 4, u16{0});
-        const std::vector<u16> tilted = half(0.3f, 0.0f), foamy = half(0.0f, 0.9f);
-        const auto apart = [&](const auto& shot, bool right) {
-            double sum = 0.0;
-            for (u32 y = 0; y < k_h; ++y)
-                for (u32 x = right ? k_w / 2 + 4 : 0; x < (right ? k_w : k_w / 2 - 4); ++x) sum += std::abs(green(shot, x, y) - green(calm, x, y));
+        // How far apart from the calm picture on each side of its middle: left, right, top, bottom.
+        const auto apart = [&](const auto& shot) {
+            std::array<double, 4> sum{};
+            for (u32 y = 0; y < k_h; ++y) {
+                for (u32 x = 0; x < k_w; ++x) {
+                    const double off = std::abs(green(shot, x, y) - green(calm, x, y));
+                    if (x + 4 < k_w / 2) sum[0] += off;
+                    if (x > k_w / 2 + 4) sum[1] += off;
+                    if (y + 4 < k_h / 2) sum[2] += off;
+                    if (y > k_h / 2 + 4) sum[3] += off;
+                }
+            }
             return sum;
         };
-        frame.water_wakes.sides = {40.0f, 80.0f};
-        frame.water_wakes.field = {tilted, none};
-        frame.water_wakes.version = 1;
-        const auto leaning = draw();
-        frame.water_wakes.field = {foamy, none};
-        frame.water_wakes.version = 2;
-        const auto churned = draw();
-        frame.water_wakes.centre_x = 1000.0; // (the squares stand elsewhere)
-        const auto away = draw();
-        std::printf("    a wake over half the view: tilted %.0f and %.0f, foam %.0f and %.0f, elsewhere %.0f\n", apart(leaning, false),
-                    apart(leaning, true), apart(churned, false), apart(churned, true), apart(away, false) + apart(away, true));
-        const double less = std::min(apart(leaning, false), apart(leaning, true)), more = std::max(apart(leaning, false), apart(leaning, true));
-        const double less_white = std::min(apart(churned, false), apart(churned, true)), more_white = std::max(apart(churned, false), apart(churned, true));
-        GIANT_CHECK(more > 1000.0 && less < 0.05 * more && more_white > 1000.0 && less_white < 0.05 * more_white);
-        GIANT_CHECK(apart(away, false) + apart(away, true) == 0.0);
+        for (int kind = 0; kind < 8; ++kind) {
+            const bool by_z = (kind & 1) != 0, coarse = (kind & 2) != 0, foaming = (kind & 4) != 0;
+            const std::vector<u16> field = half(by_z, foaming ? 0.0f : 0.3f, foaming ? 0.9f : 0.0f);
+            if (coarse) frame.water_wakes.field = {none, field};
+            else frame.water_wakes.field = {field, none};
+            ++frame.water_wakes.version;
+            const std::array<double, 4> sum = apart(draw());
+            const double a = sum[by_z ? 2 : 0], c = sum[by_z ? 3 : 1];
+            std::printf("    a wake over half the view (%s, the %s square, %s): %.0f and %.0f\n", by_z ? "z" : "x", coarse ? "coarser" : "finer",
+                        foaming ? "foam" : "tilted", a, c);
+            GIANT_CHECK(std::max(a, c) > 1000.0 && std::min(a, c) < 0.05 * std::max(a, c));
+        }
+        frame.water_wakes.centre_x += 1000.0; // (the squares stand elsewhere)
+        const std::array<double, 4> away = apart(draw());
+        GIANT_CHECK(away[0] + away[1] + away[2] + away[3] == 0.0);
         frame.water_wakes = {};
         frame.view.position = eyes;
     }

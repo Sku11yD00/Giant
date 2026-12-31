@@ -9,7 +9,7 @@ namespace giant::editor {
 
 namespace {
 
-constexpr u64 k_character_key = u64{1} << 63;
+constexpr u64 k_character_key = u64{1} << 63; // (a character's id is another's body's)
 
 u64 key_of(const sim::InWater& w) { return w.character != sim::k_no_character ? k_character_key | w.character : static_cast<u64>(w.body); }
 
@@ -24,16 +24,17 @@ std::optional<world::WakeSource> source_of(const sim::PhysicsWorld& physics, con
         out.x = s->position.x;
         out.z = s->position.z;
         out.half_along = out.half_across = d->radius;
-        out.depth = std::min(over, d->height);
+        out.depth = over;
         out.under = std::max(over - d->height, 0.0f);
         if (s->swimming) {
-            // Lying along its way through the water, near the surface.
-            const float speed = std::hypot(s->velocity.x, s->velocity.z);
-            if (speed > 0.2f) {
-                out.yaw = std::atan2(s->velocity.x, s->velocity.z);
-                out.half_along = std::max(0.45f * d->height * std::min(speed, 1.0f), d->radius);
-                out.depth = std::min(out.depth, 1.5f * d->radius);
-            }
+            // The faster it goes through the water (not carried by it), the more it lies along its way.
+            const std::optional<world::WaterHere> here = physics.water_at(s->position.x, s->position.z);
+            const float way_x = s->velocity.x - (here ? here->flow_x : 0.0f), way_z = s->velocity.z - (here ? here->flow_z : 0.0f);
+            const float speed = std::hypot(way_x, way_z);
+            const float lying = std::clamp(speed / 0.8f, 0.0f, 1.0f);
+            if (lying > 0.0f) out.yaw = std::atan2(way_x, way_z);
+            out.half_along = std::max(0.45f * d->height * lying, d->radius);
+            out.depth += lying * (std::min(out.under + 1.5f * d->radius, over) - over);
         }
         return out;
     }
@@ -43,22 +44,29 @@ std::optional<world::WakeSource> source_of(const sim::PhysicsWorld& physics, con
     const Quat r = normalize(s->rotation);
     const Vec3 half = (b->max - b->min) * 0.5f;
     const Vec3 middle = rotate(r, (b->min + b->max) * 0.5f);
-    // Its three half sides as they lie: the one most up is its height, the others the oval it is from above.
-    std::array<Vec3, 3> sides = {rotate(r, Vec3{half.x, 0.0f, 0.0f}), rotate(r, Vec3{0.0f, half.y, 0.0f}), rotate(r, Vec3{0.0f, 0.0f, half.z})};
+    // Its half sides as they lie. (Three alike: a ball, or a cube, which is near enough one, the same whichever
+    // way it is turned: a ball turning in place moves no water.)
+    const float least = std::min({half.x, half.y, half.z}), most = std::max({half.x, half.y, half.z});
+    const bool round = most - least < 0.03f * most;
+    const Quat as_lies = round ? Quat{} : r;
+    const std::array<Vec3, 3> sides = {rotate(as_lies, Vec3{half.x, 0.0f, 0.0f}), rotate(as_lies, Vec3{0.0f, half.y, 0.0f}),
+                                       rotate(as_lies, Vec3{0.0f, 0.0f, half.z})};
     const float reach_y = std::fabs(sides[0].y) + std::fabs(sides[1].y) + std::fabs(sides[2].y);
-    std::sort(sides.begin(), sides.end(), [](const Vec3& p, const Vec3& q) {
-        return std::fabs(p.y) * length(q) < std::fabs(q.y) * length(p);
-    });
-    const auto level_reach = [](const Vec3& v) { return std::hypot(v.x, v.z); };
-    if (level_reach(sides[1]) > level_reach(sides[0])) std::swap(sides[0], sides[1]);
-    // (Leaning, its height's side reaches out over the water as well.)
-    out.half_along = std::hypot(level_reach(sides[0]), level_reach(sides[2]));
-    out.half_across = std::max(level_reach(sides[1]), 0.01f);
-    out.yaw = std::atan2(sides[0].x, sides[0].z);
+    // From above, the oval of all three together: its square's long and short ways (lying level, its own sides).
+    float xx = 0.0f, xz = 0.0f, zz = 0.0f;
+    for (const Vec3& v : sides) {
+        xx += v.x * v.x;
+        xz += v.x * v.z;
+        zz += v.z * v.z;
+    }
+    const float mean = 0.5f * (xx + zz), apart = std::hypot(0.5f * (zz - xx), xz);
+    out.half_along = std::max(std::sqrt(mean + apart), 0.01f);
+    out.half_across = std::max(std::sqrt(std::max(mean - apart, 0.0f)), 0.01f);
+    out.yaw = 0.5f * std::atan2(xz, 0.5f * (zz - xx));
     out.x = s->position.x + static_cast<double>(middle.x);
     out.z = s->position.z + static_cast<double>(middle.z);
     const double centre = s->position.y + static_cast<double>(middle.y);
-    out.depth = static_cast<float>(std::min(w.level - (centre - static_cast<double>(reach_y)), 2.0 * static_cast<double>(reach_y)));
+    out.depth = static_cast<float>(w.level - (centre - static_cast<double>(reach_y)));
     out.under = static_cast<float>(std::max(w.level - (centre + static_cast<double>(reach_y)), 0.0));
     return out;
 }
@@ -72,7 +80,7 @@ void WaterMovers::after_step(const sim::PhysicsWorld& physics, u32 steps) {
     // (One in several of the call's steps: as it was in the last of them.)
     std::stable_sort(m_list.begin(), m_list.end(), [](const sim::InWater& a, const sim::InWater& b) { return key_of(a) < key_of(b); });
     m_next.clear();
-    for (usize i = 0; i < m_list.size() && m_next.size() < k_most; ++i) {
+    for (usize i = 0; i < m_list.size(); ++i) {
         if (i + 1 < m_list.size() && key_of(m_list[i + 1]) == key_of(m_list[i])) continue;
         const std::optional<world::WakeSource> s = source_of(physics, m_list[i]);
         if (s && s->depth > 0.0f) m_next.push_back(*s);
@@ -80,7 +88,7 @@ void WaterMovers::after_step(const sim::PhysicsWorld& physics, u32 steps) {
     // One gone to sleep in the water is not listed but still in it, as it was.
     const usize listed = m_next.size();
     for (const world::WakeSource& was : m_sources) {
-        if (m_next.size() >= k_most || (was.key & k_character_key) != 0) continue;
+        if ((was.key & k_character_key) != 0) continue;
         const auto at = std::lower_bound(m_next.begin(), m_next.begin() + static_cast<std::ptrdiff_t>(listed), was.key,
                                          [](const world::WakeSource& s, u64 key) { return s.key < key; });
         if (at != m_next.begin() + static_cast<std::ptrdiff_t>(listed) && at->key == was.key) continue;
