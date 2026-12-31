@@ -978,21 +978,21 @@ GIANT_TEST("mesh collision: people crossing a dam with steep banks both ways kee
     GIANT_CHECK(came * 100 >= all * 85 && fell * 100 <= all * 10); // (96 and 4 in a hundred; 72 and 30 before)
 }
 
-GIANT_TEST("mesh collision: one alone gets round the bend of a walkway that lies aslant") {
+GIANT_TEST("mesh collision: one alone gets round the bends of a walkway that lies aslant") {
     std::mt19937 rng(6);
     std::uniform_real_distribution<double> any(-1.0, 1.0);
     for (const float width : {1.2f, 2.0f}) {
-        for (int round = 0; round < 10; ++round) { // (there and back: the bend from both its sides)
+        for (int round = 0; round < 10; ++round) { // (there and back: each bend from both its sides)
             Walks f;
             const DVec3 at{40.0 + 0.25 * any(rng), 0.0, 40.0 + 0.25 * any(rng)};
             const float half = 0.5f * width, turned = 30.0f;
-            put_deck(f, at, {{-6.0f, -half, half, half}, {-half, half, half, 6.0f}, {-12.0f, -3.0f, -6.0f, 3.0f}, {-3.0f, 6.0f, 3.0f, 12.0f}}, turned);
+            put_deck(f, at, {{-8.0f, -half, half, half}, {-half, half, half, 8.0f}, {half, 8.0f - width, 8.0f, 8.0f}}, turned);
             const Quat turn = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, degrees_to_radians(turned));
             const auto spot = [&](float x, float z) {
                 const Vec3 p = rotate(turn, {x, k_deck, z});
                 return at + DVec3{static_cast<double>(p.x), static_cast<double>(p.y), static_cast<double>(p.z)};
             };
-            const DVec3 one = spot(-9.0f, static_cast<float>(any(rng))), other = spot(static_cast<float>(any(rng)), 9.0f);
+            const DVec3 one = spot(-7.0f, 0.3f * half * static_cast<float>(any(rng))), other = spot(7.0f, 8.0f - half);
             const world::EntityId id = f.person(one + DVec3{0.0, 0.02, 0.0});
             GIANT_CHECK(f.commands.execute("simulate", {{"on", true}}).ok);
             f.physics.flush(f.state.scene);
