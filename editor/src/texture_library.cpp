@@ -782,6 +782,7 @@ TextureLibrary::~TextureLibrary() {
     m_jobs->wait(m_group);
     if (m_renderer != nullptr) {
         for (const Entry& e : m_entries) m_renderer->remove_texture(e.id);
+        m_renderer->remove_texture(m_clear);
     }
 }
 
@@ -1032,6 +1033,21 @@ render::TextureId TextureLibrary::id(Ref ref) const {
 
 const TextureLibrary::Entry* TextureLibrary::entry(Ref ref) const {
     return ref < m_entries.size() ? &m_entries[ref] : nullptr;
+}
+
+render::TextureId TextureLibrary::clear_until_ready(Ref ref) {
+    if (m_renderer == nullptr || ref >= m_entries.size()) return render::k_no_texture;
+    const Entry& e = m_entries[ref];
+    if (e.id != render::k_no_texture || (e.status != Status::cooking && e.status != Status::unloaded)) return render::k_no_texture;
+    if (m_clear == render::k_no_texture) {
+        rhi::TextureDesc desc;
+        desc.width = desc.height = 1;
+        desc.format = rhi::Format::rgba8_srgb;
+        desc.usage = rhi::TextureUsage::sampled;
+        const std::array<u8, 4> texel{255, 255, 255, 0};
+        m_clear = m_renderer->add_texture(desc, texel);
+    }
+    return m_clear;
 }
 
 usize TextureLibrary::pending() const {

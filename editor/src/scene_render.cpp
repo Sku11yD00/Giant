@@ -99,9 +99,9 @@ bool has_uvs(world::Shape shape, const MeshLibrary::Mesh* mesh) {
 }
 
 // `alpha_cutoff`: the material's own (the row's may be 0 while unused).
-// `road_dry`: SceneFrame::MaterialKind's.
-void set_textures(render::Material& r, const TextureLibrary::MaterialRefs& refs, const TextureLibrary& textures,
-                  float alpha_cutoff, float road_dry) {
+// `road_dry`, `glass`: SceneFrame::MaterialKind's.
+void set_textures(render::Material& r, const TextureLibrary::MaterialRefs& refs, TextureLibrary& textures,
+                  float alpha_cutoff, float road_dry, bool glass) {
     // (A road's roughness image, shifted on a dry road by its own mean: known once the image is read.)
     const TextureLibrary::Entry* rough = road_dry != SceneFrame::k_not_a_road ? textures.entry(refs[2]) : nullptr;
     r.road_dry_shift = rough != nullptr ? world::road_dry_shift(road_dry, rough->roughness_mean) : 0.0f;
@@ -116,6 +116,11 @@ void set_textures(render::Material& r, const TextureLibrary::MaterialRefs& refs,
     const TextureLibrary::Entry* e = r.base_color_texture != render::k_no_texture ? textures.entry(refs[0]) : nullptr;
     r.base_color_average = e != nullptr ? e->summary.average_at(alpha_cutoff) : Vec3{1.0f, 1.0f, 1.0f};
     r.coverage = e != nullptr ? e->summary.coverage_at(alpha_cutoff) : 1.0f;
+    // A cut-out draws nothing until its colour image comes (leaves and hair flashed as whole cards).
+    if (alpha_cutoff > 0.0f && !glass && r.base_color_texture == render::k_no_texture) {
+        r.base_color_texture = textures.clear_until_ready(refs[0]);
+        if (r.base_color_texture != render::k_no_texture) r.coverage = 0.0f;
+    }
 }
 
 // The material's index in the table, adding it if new, and one more user.
@@ -571,7 +576,7 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
             }
         }
         const float road_dry = road != nullptr ? road->dry_roughness : SceneFrame::k_not_a_road;
-        if (out.textures != nullptr) set_textures(r, refs, *out.textures, w.alpha_cutoff, road_dry);
+        if (out.textures != nullptr) set_textures(r, refs, *out.textures, w.alpha_cutoff, road_dry, r.glass);
         if (night_glow) out.night_glows.push_back({static_cast<u32>(out.materials.size()), r.emissive});
         out.materials.push_back(r);
         out.material_textures.push_back(refs);
@@ -3067,7 +3072,7 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
         out.textures_version = out.textures->version();
         for (usize i = 0; i < out.materials.size(); ++i) {
             set_textures(out.materials[i], out.material_textures[i], *out.textures, out.material_kind[i].alpha_cutoff,
-                         out.material_kind[i].road_dry);
+                         out.material_kind[i].road_dry, out.material_kind[i].glass);
         }
         for (usize i = 0; i < out.skin_looks.size(); ++i) {
             out.skin_looks[i].detail_normal = out.textures->id(out.skin_detail[i]);

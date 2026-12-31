@@ -16,8 +16,8 @@
 // wanted), finer requests then waiting until they fit. Without a cache, a
 // streamed texture's levels stay in memory to stream from.
 //
-// Until a texture is ready its materials draw their plain values. Like
-// meshes, textures are assets, not scene changes: not undoable.
+// Until a texture is ready its materials draw their plain values (a
+// cut-out nothing: clear_until_ready). Like meshes, textures are assets, not scene changes: not undoable.
 #pragma once
 
 #include "giant/core/jobs.h"
@@ -192,6 +192,10 @@ public:
     // failure, once unloaded, or without a renderer).
     render::TextureId id(Ref ref) const;
     const Entry* entry(Ref ref) const;
+    // For a cut-out whose colour image is on its way (cooking, or read back from the cache): a clear
+    // texel, so it draws nothing until its holes are known, not its cards whole. k_no_texture when it
+    // is not on its way (none asked for, ready, or failed: drawn whole, to be seen), or without a renderer.
+    render::TextureId clear_until_ready(Ref ref);
     const std::vector<Entry>& entries() const { return m_entries; }
     // Changes whenever a texture's id appears, changes or goes.
     u64 version() const { return m_version; }
@@ -319,6 +323,7 @@ private:
     u32 m_workers;
     std::vector<Entry> m_entries;
     std::unordered_map<Key, Ref, KeyHash> m_lookup; // the given spellings too
+    render::TextureId m_clear = render::k_no_texture; // clear_until_ready's, made when first asked for
     u64 m_version = 0;
     u64 m_updates = 0;
     usize m_running = 0; // jobs submitted, not taken back
