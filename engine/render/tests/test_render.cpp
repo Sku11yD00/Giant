@@ -3505,6 +3505,47 @@ GIANT_TEST("render: d3d12 a shut room is dark inside by day, an open one lit") {
     frame.sky = {};
     frame.settings.weather_cover = true;
     frame.settings.debug_view = DebugView::lighting;
+    // A window in the far wall, 1 m wide and 1.2 m tall, the wall beside it looked at level: its last voxel
+    // faces half into the opening and sees the day. A pale rim a voxel wide was round each window of a dim
+    // room (the owner's machine, 2026-12-31). The room and the eye stand off the voxels' grid by 0.1 and 0.2 m: with
+    // the wall's face on it that voxel lies before the wall and looks past the opening, and there is no rim to find.
+    const float side = half - 0.5f, sill = 0.9f, head = tall - sill - 1.2f;
+    const double wall_z = -(half + t / 2.0);
+    instances.erase(instances.begin() + 4);
+    cube(-(0.5 + side / 2.0), t + tall / 2.0, wall_z, side, tall, t);
+    cube(0.5 + side / 2.0, t + tall / 2.0, wall_z, side, tall, t);
+    cube(0.0, t + sill / 2.0, wall_z, 1.0f, sill, t);
+    cube(0.0, t + tall - head / 2.0, wall_z, 1.0f, head, t);
+    const DVec3 off_grid{0.1, 0.0, 0.2};
+    for (usize i = 1; i < instances.size(); ++i) {
+        instances[i].position = instances[i].position + off_grid;
+    }
+    const std::vector<u8> window_view = draw(inside + off_grid, EulerDegrees{});
+    instances = room;
+    // (The wall from `from` to `to` metres off the opening, on its near side and its far one, level with its middle.)
+    const auto beside_window = [&](double from, double to) {
+        const double away = inside.z - origin.z + half;
+        double sum = 0.0;
+        int n = 0;
+        for (u32 y = 0; window_view.size() == k_w * k_h * 4 && y < k_h; ++y) {
+            for (u32 x = 0; x < k_w; ++x) {
+                const double tall_half = away * std::tan(k_pi / 6.0);
+                const double at_x = inside.x - origin.x + ((x + 0.5) / k_w * 2.0 - 1.0) * tall_half * k_w / k_h;
+                const double at_y = inside.y - origin.y - t + (1.0 - (y + 0.5) / k_h * 2.0) * tall_half;
+                const double off = std::abs(at_x) - 0.5;
+                if (off < from || off > to || at_y < 1.1 || at_y > 1.9) continue;
+                const double c = window_view[(static_cast<usize>(y) * k_w + x) * 4 + 1] / 255.0;
+                sum += c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4);
+                ++n;
+            }
+        }
+        return n > 0 ? sum / n : -1.0;
+    };
+    const double rim = beside_window(0.02, 0.10);
+    const double wall_off = beside_window(0.35, 0.65);
+    std::printf("the wall beside a window %.4f, half a metre off %.4f\n", rim, wall_off);
+    GIANT_CHECK(rim >= 0.0 && wall_off > 0.0);
+    GIANT_CHECK(rim < wall_off * 2.0 + 0.005);
     instances.pop_back(); // no roof
     const double open = middle(draw(inside, at_wall));
     std::printf("shut room's far wall under the roof %.4f, lower down %.4f\n", edge, below);
@@ -3598,9 +3639,10 @@ GIANT_TEST("render: d3d12 light that falls at once leaves no bright grid of old 
     const rhi::TextureHandle target = device->create_texture(target_desc);
 
     // Open ground from 6 m above, several bricks across, under a bare sky that falls to a fortieth from one frame
-    // to the next. A brick's faces by its edge are averaged with the next brick's light of the round before
-    // (voxel_light.slang, surface_average), held to thrice their own: at a corner, where that is 45 of the tent's
-    // 81, at most 2.1 times the new light. With that let in each of the three times it averages, 8 times.
+    // to the next. A brick's faces by its edge are averaged with what the next brick alone made of its
+    // light the round before (voxel_light.slang, surface_average), twice over and held to 1.5 times their own: at a
+    // corner, where that is 45 of the tent's 81, at most 1.6 times the new light. One round on it is new there
+    // too, and all of the old is gone; given the next brick's light as shown, it went to and fro for rounds.
     const DVec3 origin{30'000.0, 60.0, 50'000.0};
     std::vector<Instance> instances(1);
     instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
@@ -3655,14 +3697,18 @@ GIANT_TEST("render: d3d12 light that falls at once leaves no bright grid of old 
     const std::vector<double> bright = draw(16);
     sky(0.1f);
     const std::vector<double> first = draw(1); // (each brick lit once since)
+    const std::vector<double> second = draw(1);
     const std::vector<double> settled = draw(16);
-    GIANT_CHECK(bright.size() == k_w * k_h && first.size() == bright.size() && settled.size() == bright.size());
-    if (first.size() == k_w * k_h && settled.size() == first.size() && bright.size() == first.size()) {
+    GIANT_CHECK(bright.size() == k_w * k_h && first.size() == bright.size() && settled.size() == bright.size() &&
+                second.size() == bright.size());
+    if (second.size() == k_w * k_h && first.size() == k_w * k_h && settled.size() == first.size() && bright.size() == first.size()) {
         const usize middle = first.size() / 2;
-        std::printf("light falls: before %.3f, a frame after %.3f to %.3f (middle %.3f), settled %.3f to %.3f\n", bright[middle],
-                    first.front(), first.back(), first[middle], settled.front(), settled.back());
+        std::printf("light falls: before %.3f, a frame after %.3f to %.3f (middle %.3f), two %.3f to %.3f, settled %.3f to %.3f\n",
+                    bright[middle], first.front(), first.back(), first[middle], second.front(), second.back(),
+                    settled.front(), settled.back());
         GIANT_CHECK(settled[middle] > 0.02 && settled[middle] < 0.5 * bright[middle]); // (the light did fall)
-        GIANT_CHECK(first.back() < 3.0 * settled[middle]);
+        GIANT_CHECK(first.back() < 2.0 * settled[middle]);
+        GIANT_CHECK(second.back() < 1.15 * settled.back()); // (no old light left)
     }
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);
@@ -11754,7 +11800,7 @@ GIANT_TEST("render: d3d12 snow and wet ground under the weather, kept off where 
     frame.sky.snow = 0.5f;
     const auto snowy = draw(false);
     const RenderStats st = renderer->last_stats();
-    GIANT_CHECK(st.sky && st.wet_surfaces && st.weather_cover && st.falling && st.voxel_pending == 0);
+    GIANT_CHECK(st.sky && st.wet_surfaces && st.weather_cover && st.falling && st.voxel_pending == 0 && st.open_pass);
     const auto sheltered = draw(true);
     // A 0.6 m box standing on the ground over a cover texel's centre (0.5, 0.5: the map's grid
     // is a metre's), its sides 0.15 m and more from the spots looked at: rain and snow fall
@@ -16131,6 +16177,33 @@ GIANT_TEST("render: d3d12 leaves: a two-sided sheet is seen from behind, and the
     GIANT_CHECK(glow_all[0] > unlit[0] + 40 && glow_all[1] > unlit[1] + 40 && glow_all[2] > unlit[2] + 40);
     GIANT_CHECK(glow_waiting == unlit);
     GIANT_CHECK(only_red(glow_red, unlit));
+    // The ground barely wet, how open the sheet stands comes beside the sun's shares from one pass
+    // (cs_sun_open): lit through from behind as when dry, and as dark under a block over it.
+    materials[0] = {};
+    materials[0].base_color = {0.2f, 0.6f, 0.1f};
+    materials[0].two_sided = true;
+    materials[0].translucency = 0.6f;
+    frame.sky.on = true;
+    frame.settings.clouds = false;
+    const auto wet_or_dry = [&](float wetness) {
+        frame.sky.wetness = wetness;
+        const auto seen = draw();
+        GIANT_CHECK(renderer->last_stats().sun_pass && renderer->last_stats().open_pass == (wetness > 0.0f));
+        return seen;
+    };
+    const auto through_dry = wet_or_dry(0.0f), through_wet = wet_or_dry(0.001f);
+    instances.resize(2);
+    instances[1].mesh = renderer->builtin(BuiltinMesh::cube);
+    instances[1].scale = {4.0f, 1.0f, 4.0f};
+    instances[1].position = DVec3{0.0, 1.5, 0.0};
+    frame.instances = instances;
+    const auto under_dry = wet_or_dry(0.0f), under_wet = wet_or_dry(0.001f);
+    std::printf("    through the sheet: dry %d %d %d, barely wet %d %d %d; under a block: %d %d %d, %d %d %d\n", through_dry[0], through_dry[1],
+                through_dry[2], through_wet[0], through_wet[1], through_wet[2], under_dry[0], under_dry[1], under_dry[2], under_wet[0], under_wet[1], under_wet[2]);
+    GIANT_CHECK(through_dry[1] > under_dry[1] + 20);
+    for (usize c = 0; c < 3; ++c) {
+        GIANT_CHECK(std::abs(through_dry[c] - through_wet[c]) <= 3 && std::abs(under_dry[c] - under_wet[c]) <= 3);
+    }
     GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
     device->destroy(target);
 }
@@ -16453,6 +16526,61 @@ GIANT_TEST("render: the light in the air is worked out before shading, with fog 
     frame.settings.debug_view = DebugView::triangles;
     st = s.draw(frame);
     GIANT_CHECK(!st.air_light);
+}
+
+GIANT_TEST("render: how open the ground stands is looked for only where rain or snow lies, shadows or none") {
+    NullScene s;
+    if (s.renderer == nullptr) return;
+    std::vector<Instance> instances(1);
+    instances[0].mesh = s.renderer->builtin(BuiltinMesh::plane);
+    instances[0].scale = {100.0f, 1.0f, 100.0f};
+    FrameInput frame;
+    frame.instances = instances;
+    frame.view.position = {0.0, 2.0, 0.0};
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{0.3f, 0.8f, -0.4f});
+    frame.sky.on = true;
+    // Dry: the sun's shadows alone.
+    RenderStats st = s.draw(frame);
+    GIANT_CHECK(!st.weather_cover && st.sun_pass && !st.open_pass);
+    // Wet, snowy, both.
+    for (const auto& [wetness, snow] : {std::pair{1.0f, 0.0f}, std::pair{0.0f, 1.0f}, std::pair{0.5f, 0.5f}, std::pair{0.001f, 0.0f}}) {
+        frame.sky.wetness = wetness;
+        frame.sky.snow_cover = snow;
+        st = s.draw(frame);
+        GIANT_CHECK(st.wet_surfaces && st.weather_cover && st.sun_pass && st.open_pass);
+    }
+    // No shadows (a low level, a night without a moon): the same.
+    frame.settings.shadows = false;
+    st = s.draw(frame);
+    GIANT_CHECK(!st.shadows && st.sun_pass && st.open_pass);
+    // Nothing that shelters, no wet surfaces, no sky, another view: not looked for.
+    frame.settings.weather_cover = false;
+    st = s.draw(frame);
+    GIANT_CHECK(!st.sun_pass && !st.open_pass);
+    frame.settings.weather_cover = true;
+    frame.settings.wet_surfaces = false;
+    st = s.draw(frame);
+    GIANT_CHECK(!st.sun_pass && !st.open_pass);
+    frame.settings.wet_surfaces = true;
+    frame.sky.on = false;
+    st = s.draw(frame);
+    GIANT_CHECK(!st.sun_pass && !st.open_pass);
+    frame.sky.on = true;
+    frame.settings.debug_view = DebugView::triangles;
+    st = s.draw(frame);
+    GIANT_CHECK(!st.sun_pass && !st.open_pass);
+    // The shadow views hold how the sun was looked up in its place.
+    frame.settings.shadows = true;
+    frame.settings.debug_view = DebugView::shadow_search;
+    st = s.draw(frame);
+    GIANT_CHECK(st.sun_pass && !st.open_pass);
+    // Nor the light alone, which shows no weather.
+    frame.settings.debug_view = DebugView::lighting;
+    st = s.draw(frame);
+    GIANT_CHECK(st.sun_pass && !st.open_pass);
+    frame.settings.debug_view = DebugView::lit;
+    st = s.draw(frame);
+    GIANT_CHECK(st.sun_pass && st.open_pass);
 }
 
 GIANT_TEST("render: d3d12 light shafts: fog in a wall's shadow is darker; a lamp lights the fog round it") {
@@ -17750,9 +17878,31 @@ GIANT_TEST("render: d3d12 the ground under the water's level and just over it is
     const auto north = draw(0.5f, false, 0, 2);
     frame.settings.wet_shores = false;
     const auto off = draw(0.5f);
+    // Ground with grass on it: green over the water, silt under it; sand stays sand.
+    frame.settings.wet_shores = true;
+    materials[0].terrain = true;
+    std::vector<TerrainLayer> layers(1);
+    layers[0].base_color = {0.10f, 0.30f, 0.06f};
+    frame.terrain_layers = layers;
+    const auto lawn = draw(-1.0f), bed = draw(0.5f);
+    layers[0].base_color = {0.45f, 0.36f, 0.22f};
+    const auto sand = draw(-1.0f), sand_bed = draw(0.5f);
+    // (The same green ground under the level three cells from the water, a hollow behind a dam: still a lawn. And
+    // under a sea's swash or swell but over its still level: no bed either.)
+    layers[0].base_color = {0.10f, 0.30f, 0.06f};
+    const auto hollow = draw(0.5f, false, 3);
+    frame.water_shore.sea_level = origin.y - 0.2;
+    frame.water_shore.swash = 0.7f;
+    const auto beach = draw(0.5f);
+    frame.water_shore.swash = -0.7f;
+    const auto swell = draw(0.5f);
+    frame.water_shore.sea_level = 0.0;
+    frame.water_shore.swash = 0.0f;
+    frame.terrain_layers = {};
+    materials[0].terrain = false;
     const usize size = usize{k_w} * k_h * 4;
     bool whole = true;
-    for (const auto* p : {&under, &lapped, &damp, &high, &nothing, &off, &far_damp, &far_under, &west, &north}) whole = whole && p->size() == size;
+    for (const auto* p : {&under, &lapped, &damp, &high, &nothing, &off, &far_damp, &far_under, &west, &north, &lawn, &bed, &sand, &sand_bed, &hollow, &beach, &swell}) whole = whole && p->size() == size;
     GIANT_CHECK(whole);
     if (whole) {
         const auto px = [](const std::vector<u8>& p) {
@@ -17771,6 +17921,21 @@ GIANT_TEST("render: d3d12 the ground under the water's level and just over it is
         GIANT_CHECK(px(damp) > px(under) + 2 && px(damp) < px(high) - 2); // between
         GIANT_CHECK(std::abs(px(nothing) - px(high)) <= 1 && std::abs(px(off) - px(high)) <= 1);
         GIANT_CHECK(std::abs(px(far_damp) - px(high)) <= 1 && std::abs(px(far_under) - px(high)) <= 1);
+        // (How much greener than red the middle is.)
+        const auto greener = [](const std::vector<u8>& p) {
+            const usize i = (static_cast<usize>(k_h / 2 + 5) * k_w + k_w / 2) * 4;
+            return static_cast<int>(p[i + 1]) - static_cast<int>(p[i]);
+        };
+        std::printf("shore grass: greener by %d over the water, %d under it; sand %d and %d\n", greener(lawn), greener(bed), greener(sand), greener(sand_bed));
+        GIANT_CHECK(greener(lawn) > 25 && greener(bed) < 5);
+        // (Silt has less yellow in it than this sand: red over blue, as shares of the red.)
+        const auto yellow = [](const std::vector<u8>& p) {
+            const usize i = (static_cast<usize>(k_h / 2 + 5) * k_w + k_w / 2) * 4;
+            return 1.0 - static_cast<double>(p[i + 2]) / std::max<double>(p[i], 1.0);
+        };
+        std::printf("shore grass: greener by %d in a hollow, %d under a swash, %d under a swell; sand yellow %.2f and %.2f\n", greener(hollow), greener(beach), greener(swell), yellow(sand), yellow(sand_bed));
+        GIANT_CHECK(greener(hollow) > 25 && greener(beach) > 15 && greener(swell) > 15);
+        GIANT_CHECK(std::abs(yellow(sand) - yellow(sand_bed)) < 0.06);
         // The map lies the right way round: water west of the camera wets the screen's left (the camera looks
         // straight down, its up to the north: -z), water north of it the screen's top; the other side dry.
         const auto at = [](const std::vector<u8>& p, u32 x, u32 y) {

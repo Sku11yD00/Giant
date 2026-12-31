@@ -845,7 +845,7 @@ struct ResolveExtras {
     u32 bounce;
     u32 sun; // the sun's shadows in a pass of their own (rg32_uint), its descriptor
     u32 bounce_on;
-    u32 sun_on; // 1: shading takes the own surface's sun from `sun`
+    u32 sun_on; // 1: shading takes the own surface's sun from `sun`; 2: and how open to the sky it stands
     // The grass's shade (foliage.slang's cs_shade, foliage.h): float4 a texel (leaf a square metre,
     // its top over the ground, the ground's height from the eye, 1: known), grass_side a side of
     // grass_texel metres, texel (0, 0)'s corner at camera-relative (grass_base_x, grass_base_z);
@@ -1608,7 +1608,8 @@ struct WaterLook {
     float absorption[3];
     float waves;
     float surf; // 0 to 1
-    float pad[3];
+    float caps; // 0 to 1
+    float pad[2];
 };
 static_assert(sizeof(WaterLook) == 48);
 // One travelling wave: height steepness / k * sin(k * dot(dir, xz) + phase),

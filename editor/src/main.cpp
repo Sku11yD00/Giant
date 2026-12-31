@@ -1611,8 +1611,8 @@ int run(const Options& options) {
         double sea_reach = state.water_swell;
         double sea_still = 0.0;
         bool swash = false;
-        if (input.settings.water && (input.settings.water_shoaling || input.settings.water_breakers) && !state.scene.terrain.empty()) {
-            bool found = false;
+        bool found = false; // (a sea that rises over its still level at all)
+        if (input.settings.water && !state.scene.terrain.empty()) {
             float most = 0.0f;
             for (const world::Water& w : state.scene.water) {
                 if (w.kind != world::WaterKind::sea || !w.visible || !(world::swell_scale(w) > 0.0f)) continue;
@@ -1634,9 +1634,9 @@ int run(const Options& options) {
             }
         }
         water_shore.update(state.scene.water, water_meshes.version(), state.camera.position, sea_reach, swash);
-        if (water_shore.sea_swash() && water_shore.sea_rise() > 0.0) {
+        if (found && water_shore.sea_rise() > 0.0) {
             input.water_shore.sea_level = sea_still;
-            input.water_shore.swash = static_cast<float>(water_shore.sea_rise());
+            input.water_shore.swash = static_cast<float>(water_shore.sea_swash() ? water_shore.sea_rise() : -water_shore.sea_rise());
         }
         input.water_shore.levels = water_shore.levels();
         input.water_shore.origin_x = water_shore.origin_x();
@@ -2591,6 +2591,7 @@ int run(const Options& options) {
                 [&pw](const DVec3& p) { return editor::WeatherEffects::sheltered_in(pw, p); });
         }
         editor::follow_destruction(state); // (the scene's amounts of it: a world opened, an undo)
+        editor::follow_run_settings(state);
         fire.update(state, game_delta, weather.wind().velocity, weather.shown() ? editor::WeatherEffects::rain(*weather.shown()) : 0.0f);
         smoke.update(state, game_delta, weather.wind().velocity); // (before what broke is taken)
         break_effects.update(state, game_delta); // dust, chips and sound out of the seams that opened
