@@ -29,6 +29,7 @@ struct Shore {
     WetThings wet;
     WaterDrips drips;
     std::vector<DVec3> drops;
+    float biggest = 0.0f;
     DVec3 eye{120.0, 1.0, 3.0};
 
     Shore() {
@@ -43,13 +44,16 @@ struct Shore {
     void run(double seconds) {
         for (int i = 0; i < static_cast<int>(std::lround(seconds * 60.0)); ++i) {
             wet.after_step(physics, physics.step(1.0 / 60.0) * sim::PhysicsWorld::k_step_seconds);
-            drips.update(physics, wet, eye, 1.0 / 60.0, [this](const DVec3& at) { drops.push_back(at); });
+            drips.update(physics, wet, eye, 1.0 / 60.0, [this](const DVec3& at, float size) {
+                drops.push_back(at);
+                biggest = std::max(biggest, size);
+            });
         }
     }
-    sim::CharacterId person(DVec3 at) {
+    sim::CharacterId person(DVec3 at, float tall = 1.8f) {
         sim::CharacterDesc d;
-        d.height = 1.8f;
-        d.radius = 0.3f;
+        d.height = tall;
+        d.radius = tall / 6.0f;
         d.position = at;
         return physics.add_character(d);
     }
@@ -87,6 +91,7 @@ GIANT_TEST("water drips: a person out of the water drips, less by the second, an
         GIANT_CHECK(m.size.z > m.size.x && std::fabs(along.x) > 0.99f);
         if (i > 0) {
             GIANT_CHECK(m.position.z * marks[i - 1].position.z < 0.0);
+            GIANT_CHECK(m.opacity <= marks[i - 1].opacity + 0.02f); // (the older have dried a little, by less)
             GIANT_CHECK(std::fabs(m.position.x - marks[i - 1].position.x - 0.7) < 0.1);
         }
     }
@@ -139,7 +144,7 @@ GIANT_TEST("water drips: a crate drips off its wet sides and wets the ground onc
     s.run(1.0);
     GIANT_CHECK(s.drops.empty() && s.drips.dripping() == 0);
     s.eye = {120.0, 1.0, 3.0};
-    const auto count = [&s](const DVec3& at) { s.drops.push_back(at); };
+    const auto count = [&s](const DVec3& at, float) { s.drops.push_back(at); };
     for (const double t : {0.0, -1.0, std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity()}) {
         for (int i = 0; i < 50; ++i) s.drips.update(s.physics, s.wet, s.eye, t, count);
     }
@@ -165,8 +170,89 @@ GIANT_TEST("water drips: a crowd out of the water stays within its bounds; one t
         GIANT_CHECK(s.drips.marks() <= WaterDrips::k_most_marks);
     }
     GIANT_CHECK(most == WaterDrips::k_most_things);
-    GIANT_CHECK(s.drops.size() < 600 * WaterDrips::k_most_things);
+    GIANT_CHECK(s.drops.size() > 100 && s.drops.size() < 10 * 12 * WaterDrips::k_most_things); // (ten seconds, a dozen a second each at most)
     for (const sim::CharacterId p : people) s.physics.remove_character(p);
     s.run(0.1);
     GIANT_CHECK(s.drips.dripping() == 0);
+}
+
+GIANT_TEST("water drips: feet wet from the shallows leave prints as dark as from the deep; a giant's are as big as it is") {
+    Shore s;
+    world::Water w;
+    w.kind = world::WaterKind::lake;
+    w.level = -0.95f; // five centimetres deep
+    w.outline = {{-50.0, -50.0}, {50.0, -50.0}, {50.0, 50.0}, {-50.0, 50.0}};
+    s.physics.set_water(std::vector<world::Water>{w});
+    const sim::CharacterId p = s.person({0.0, -1.0, 0.0});
+    s.run(0.5);
+    s.physics.set_character_position(p, {118.0, -1.0, 0.0});
+    s.physics.set_character_input(p, {.velocity = {1.5f, 0.0f, 0.0f}});
+    s.run(2.0);
+    std::vector<render::Decal> marks;
+    s.drips.decals(marks);
+    GIANT_CHECK(marks.size() >= 3 && marks[0].opacity > 0.8f);
+    s.physics.remove_character(p);
+    s.run(70.0);
+    GIANT_CHECK(s.drips.marks() == 0);
+    // Thirty metres tall, seen from its head's height and behind; the ground slopes (12 degrees).
+    s.physics.set_water(std::vector<world::Water>{w});
+    const Quat slope = quat_from_axis_angle({0.0f, 0.0f, 1.0f}, 0.2f);
+    sim::BodyDesc hill = box({0.0, 0.0, 400.0}, {150.0f, 0.5f, 150.0f});
+    hill.rotation = slope;
+    s.physics.add(hill);
+    s.eye = {-40.0, 30.0, 400.0};
+    const sim::CharacterId giant = s.person({0.0, -1.0, 0.0}, 30.0f);
+    s.run(0.5);
+    s.drops.clear();
+    s.biggest = 0.0f;
+    s.physics.set_character_position(giant, {0.0, 0.7, 390.0});
+    s.physics.set_character_input(giant, {.velocity = {0.0f, 0.0f, 20.0f}});
+    s.run(3.0);
+    marks.clear();
+    s.drips.decals(marks);
+    GIANT_CHECK(marks.size() >= 3);
+    for (const render::Decal& m : marks) {
+        GIANT_CHECK(m.size.z > 5.0f && m.size.y > 2.0f && m.reach > 600.0f);
+        // On the slope, leaning as it does.
+        const Vec3 up = rotate(m.rotation, {0.0f, 1.0f, 0.0f});
+        GIANT_CHECK(std::fabs(up.x + std::sin(0.2f)) < 0.02f);
+        const double ground = 0.5 / std::cos(0.2) + m.position.x * std::tan(0.2);
+        GIANT_CHECK(std::fabs(m.position.y - ground) < 0.05);
+    }
+    GIANT_CHECK(s.drops.empty() || s.biggest > 10.0f);
+}
+
+GIANT_TEST("water drips: a log's patch is long and thin as it lies, a leaning crate has one, on a lift nobody has any") {
+    Shore s;
+    const sim::BodyId log = s.physics.add(box({0.0, 0.0, 0.0}, {3.0f, 0.15f, 0.15f}, sim::Motion::dynamic, 250.0f));
+    const sim::BodyId crate = s.physics.add(box({0.0, 0.0, 10.0}, {1.0f, 1.0f, 1.0f}, sim::Motion::dynamic, 3000.0f));
+    const sim::CharacterId rider = s.person({5.0, -1.0, 5.0});
+    s.run(2.0);
+    const Quat turned = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, 0.5f);
+    s.physics.set_transform(log, {120.0, -0.85, 0.0}, turned);
+    // The crate on a ramp of 15 degrees.
+    const Quat lean = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, 0.26f);
+    sim::BodyDesc ramp = box({120.0, -1.0, 20.0}, {4.0f, 0.5f, 4.0f});
+    ramp.rotation = lean;
+    s.physics.add(ramp);
+    s.physics.set_transform(crate, DVec3{120.0, -1.0, 20.0} + to_world(rotate(lean, {0.0f, 1.505f, 0.0f}), DVec3{}), lean);
+    // A person carried by a platform that moves.
+    sim::BodyDesc lift = box({110.0, 0.0, 0.0}, {2.0f, 0.1f, 2.0f}, sim::Motion::kinematic);
+    s.physics.add(lift);
+    s.physics.set_character_position(rider, {110.0, 0.1, 0.0});
+    s.run(3.0);
+    std::vector<render::Decal> marks;
+    s.drips.decals(marks);
+    bool long_one = false, leaning = false;
+    for (const render::Decal& m : marks) {
+        GIANT_CHECK(std::fabs(m.position.x - 110.0) > 3.0); // (none under the rider)
+        if (std::fabs(m.position.z) < 2.0) {
+            const Vec3 way = rotate(m.rotation, {0.0f, 0.0f, 1.0f});
+            const Vec3 along = rotate(turned, {1.0f, 0.0f, 0.0f});
+            long_one = m.size.z > 6.0f && m.size.x < 1.2f && std::fabs(dot(way, along)) > 0.99f;
+        }
+        if (std::fabs(m.position.z - 20.0) < 3.0) leaning = rotate(m.rotation, {0.0f, 1.0f, 0.0f}).y < 0.99f && m.size.x > 1.8f;
+    }
+    GIANT_CHECK(long_one);
+    GIANT_CHECK(leaning);
 }

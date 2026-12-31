@@ -28,15 +28,15 @@ class WaterDrips {
 public:
     static constexpr usize k_most_things = 16;
     static constexpr usize k_most_marks = 128;
-    static constexpr double k_reach = 40.0;       // metres from the eye
+    static constexpr double k_reach = 40.0;       // metres from the eye to the nearest of a person (a giant: times its size)
     static constexpr double k_drip_seconds = 40.0; // out of the water, till no more falls
     static constexpr double k_mark_seconds = 60.0; // a soaked mark, till dry
     static constexpr double k_stride = 0.7;        // metres between a person's prints
 
     bool on = true;
 
-    // A few drops let go at `at`.
-    using Drop = std::function<void(const DVec3& at)>;
+    // A few drops let go at `at` by something `size` times a person's (1 at least).
+    using Drop = std::function<void(const DVec3& at, float size)>;
     // `seconds` of the game (0: nothing).
     void update(const sim::PhysicsWorld& physics, const WetThings& wet, const DVec3& eye, double seconds, const Drop& drop);
     // The marks on the ground, oldest first (to the frame's decals).
@@ -50,10 +50,10 @@ public:
 private:
     // One thing dripping.
     struct Run {
-        double out = 0.0;    // seconds since it left the water
         double owed = 0.0;   // drops to let go
         double walked = 0.0; // metres since the last mark
         double stood = 0.0;  // seconds it has stood still
+        float most_across = 0.0f, most_along = 0.0f; // it spreads to
         DVec3 last{};
         bool placed = false; // `last` is known
         bool left = false;
@@ -66,8 +66,9 @@ private:
         float wet = 0.0f;
     };
     float next(); // 0 to 1
-    // A mark on the fixed ground under `at` (none: no ground near, or under water): its id.
-    u64 lay(const sim::PhysicsWorld& physics, const DVec3& at, double yaw, float across, float along, float wet);
+    // A mark on the fixed ground `down` metres or less under `at` (none: no ground there, or under water),
+    // left by something `size` times a person's: its id.
+    u64 lay(const sim::PhysicsWorld& physics, const DVec3& at, double down, double yaw, float across, float along, float wet, double size);
 
     std::unordered_map<u64, Run> m_runs; // by WetThings' key
     std::deque<Mark> m_marks;

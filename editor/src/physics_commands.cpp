@@ -556,7 +556,7 @@ void register_physics_commands(ai::CommandRegistry& registry, EditorState& state
          "step's CPU milliseconds; `fallen`: bodies that fell out of the world, under `fall_floor` (200 m under "
          "the lowest ground or water there was), and were let lie there asleep; `wet`: what went in the water and is wet a while after (drawn darker and "
          "glossier up to how far it went in: `line` 0 to 1 of its height, `amount` 1 in the water drying to "
-         "0 over 90 s of play; `count`, `in_water`, and `things` the wettest first, 64 at most, each its "
+         "0 over `dry_seconds` of play; `count`, `in_water`, `drips` (on; set_wet_things), how many are `dripping`, lots of `drops` let go, wet `marks` on the ground, and `things` the wettest first, 64 at most, each its "
          "`entity` (0: none, as for a loose piece of a kit or a tree's trunk, or the player), `body` (0: a "
          "character), whether a `character` and the `player` (not drawn wet: it has no body to see)); `strikers`: "
          "bodies that strike what is fixed as they move into it (a giant's limbs); `blows`: since the "

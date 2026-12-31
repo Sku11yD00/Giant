@@ -144,7 +144,11 @@ void event_effects_frame(EditorState& state, double seconds) {
     state.physics->clear_dust_events();
     // What came out of the water drips, and wets the ground under it.
     state.physics->drips().update(state.physics->world(), state.physics->wet(), state.camera.position, seconds,
-                                  [&state](const DVec3& at) { spawn(state, "drips", at, {}, 1.0f); });
+                                  [&state](const DVec3& at, float size) {
+                                      // (Off a giant, water falls in gouts, not drops.)
+                                      if (size > 4.0f) spawn(state, "spray", at, {}, std::clamp(size / 40.0f, 0.1f, 1.0f));
+                                      else spawn(state, "drips", at, {}, size);
+                                  });
     // The player's feet: running on dry, bare ground kicks a little dust every stride.
     if (state.effects == nullptr || state.play == nullptr || !state.play->playing() || !(seconds > 0.0)) return;
     const std::optional<sim::CharacterState> p = state.play->player();

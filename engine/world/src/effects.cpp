@@ -166,6 +166,7 @@ std::vector<ParticleLook> make_looks() {
         l.opacity_end = 0.35f;
         l.form = ParticleForm::streak;
         l.wind = 0.1f;
+        l.collide = ParticleCollision::die; // (not through a floor or a bridge)
         l.soft = 0.01f;
         out.push_back(l);
     }

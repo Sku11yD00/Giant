@@ -13388,7 +13388,7 @@ character's description (`character_desc`). The editor's `WetThings`
 got wet: a body along the side of it that was up as it went in (a crate
 floating level is wet to its waterline; one turned over in the water,
 that side no longer up, all over), a character to the water's depth over
-its feet. Out of the water it dries over 90 s of play, the line kept
+its feet. Out of the water it dries over 90 s of play (`dry_seconds`), the line kept
 (back in within 9 s of coming out, the line kept too; later, from the
 new waterline); a
 body asleep is as it was (sunk to the bed or floating in a lake: still
@@ -13401,7 +13401,7 @@ body to see). The shading pass takes the most of the wet decals over a
 pixel and wets it with the rain (the wetter counted, not both), after
 the voxel cones' dry roughness is taken (the cones follow the dry
 roughness: wetting adds none; `wet_surfaces` off leaves wet decals on).
-`get_physics` reports `wet`. Not yet: drips, wet voxel colours,
+`get_physics` reports `wet`. Not yet: wet voxel colours,
 kinematic bodies; what stands near a wet thing inside its box (the
 ground under a crate's corner) is wetted with it.
 
