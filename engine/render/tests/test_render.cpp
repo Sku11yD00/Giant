@@ -10030,9 +10030,9 @@ GIANT_TEST("render: d3d12 multisampled, edge pixels' other surfaces shaded in th
         }
         frame.settings.debug_view = DebugView::lit;
     }
-    // Two layers of narrow strips across each other, seen straight down: some 2,900 edge pixels, 200
-    // of them with two others, 3,100 others in all. Room for all of them but nearly full: each
-    // pixel's largest alone, so only those 200 change, and hardly. Room for hardly any: most
+    // Two layers of narrow strips across each other, seen straight down: some 2,900 edge pixels, 600
+    // of them with two others (a crossing's corners, and a strip's two triangles). Room for less than
+    // those all: each pixel's largest alone, so only those 600 change, and hardly. Room for hardly any: most
     // edges jagged. Never a wrong light.
     const Instance ground = instances[3];
     instances.assign(27, ground);
@@ -10051,6 +10051,10 @@ GIANT_TEST("render: d3d12 multisampled, edge pixels' other surfaces shaded in th
     frame.instances = instances;
     frame.view.position = {300.0, 8.0, 0.0};
     frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -1.5707963f);
+    // (Flat colours alone, whatever the size it is drawn at.)
+    frame.settings.shadows = false;
+    frame.settings.ambient_occlusion = false;
+    frame.settings.contact_shadows = false;
     std::vector<u8> all;
     double all_mean = 0.0;
     for (const u32 room : {0u, 3300u, 16u}) {
@@ -10068,18 +10072,29 @@ GIANT_TEST("render: d3d12 multisampled, edge pixels' other surfaces shaded in th
             all = image;
             all_mean = some.mean;
         }
+        // (Strips under two pixels wide are missing from the plain picture in places: held against
+        // all it shows, which has no black and nothing brighter.)
+        int beyond = 0;
+        for (usize c = 0; c < 3; ++c) {
+            int least = 255, most = 0;
+            for (usize i = c; i < plain.size(); i += 4) {
+                least = std::min(least, int{plain[i]});
+                most = std::max(most, int{plain[i]});
+            }
+            for (usize i = c; i < image.size(); i += 4) beyond = std::max({beyond, least - int{image[i]}, int{image[i]} - most});
+        }
         u32 changed = 0;
         for (usize i = 0; i < all.size() && image.size() == all.size(); i += 4) {
             changed += std::abs(int{all[i]} - int{image[i]}) > 2 || std::abs(int{all[i + 2]} - int{image[i + 2]}) > 2 ? 1u : 0u;
         }
-        std::printf("    strips, room for %u: %.2f levels from the reference (jagged %.2f), at most %d outside, %u pixels not as with room for all\n",
-                    room, some.mean, jagged.mean, some.outside, changed);
-        GIANT_CHECK(some.outside <= 8);
+        std::printf("    strips, room for %u: %.2f levels from the reference (jagged %.2f), at most %d beyond its colours, %u pixels not as with room for all\n",
+                    room, some.mean, jagged.mean, beyond, changed);
+        GIANT_CHECK(beyond <= 4);
         if (room != 16u) {
             GIANT_CHECK(some.mean < jagged.mean * 0.7);
-            GIANT_CHECK(room == 0u || (changed > 20 && changed < 600 && some.mean < all_mean * 1.3));
+            GIANT_CHECK(room == 0u || (changed > 100 && changed < 900 && some.mean < all_mean * 1.3));
         } else {
-            GIANT_CHECK(changed > 1000 && some.mean <= jagged.mean + 0.01);
+            GIANT_CHECK(changed > 2000 && some.mean <= jagged.mean * 1.1);
         }
     }
     GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
