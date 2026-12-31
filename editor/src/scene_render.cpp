@@ -230,7 +230,7 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
     const TextureLibrary::MaterialRefs refs = texture_refs(m, textured, out);
     std::copy(refs.begin(), refs.begin() + 4, key.bits + 10);
     key.bits[14] = (terrain ? 1u : 0u) | (ground ? 8u : 0u);
-    key.bits[15] = (w.two_sided ? 1u : 0u) | (w.casts_shadow ? 0u : 2u);
+    key.bits[15] = (w.two_sided ? 1u : 0u) | (w.casts_shadow ? 0u : 2u) | (m.soft_reflections ? 4u : 0u);
     std::memcpy(&key.bits[16], &w.translucency, 4);
     std::memcpy(&key.bits[17], &w.alpha_cutoff, 4);
     std::memcpy(&key.bits[18], &w.canopy, 4);
@@ -384,6 +384,7 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
         r.two_sided = w.two_sided;
         r.casts_shadow = w.casts_shadow;
         r.translucency = w.translucency;
+        r.soft_reflections = m.soft_reflections;
         r.through_tinted = through_tinted;
         r.through_color = through_color;
         r.alpha_cutoff = w.alpha_cutoff;

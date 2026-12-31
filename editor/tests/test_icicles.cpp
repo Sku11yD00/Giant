@@ -324,7 +324,7 @@ GIANT_TEST("icicles: drawn each as a mesh of its own out of the voxel world, aft
             if (i.mesh == render::k_no_mesh) continue;
             ++hanging;
             GIANT_CHECK(i.moves && i.material < frame.materials.size() && i.scale.y > 0.0f && i.scale.x > 0.0f && i.scale.x < 0.1f);
-            GIANT_CHECK(frame.materials[i.material].roughness < 0.2f && i.position.y > 2.9 && i.position.y < 2.91);
+            GIANT_CHECK(frame.materials[i.material].roughness < 0.2f && frame.materials[i.material].soft_reflections && i.position.y > 2.9 && i.position.y < 2.91);
         }
         return hanging;
     };
