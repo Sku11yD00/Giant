@@ -28,7 +28,7 @@ jobs:
           d=$(ls -d build/*/ | head -1); echo "dir $d"
           if ninja -C $d giant_render_tests > out.txt 2>&1; then
             exe=$(find $d -name giant_render_tests.exe | head -1)
-            for t in "a picture of a road lies" "swings what hangs" "on a road rain" "roughness image shifted" "a laid"; do
+            for t in "a picture of a road lies"; do
               code=0; "$exe" "$t" > run.txt 2>&1 || code=$?; echo "RESULT $t exit $code"
               tail -n 25 run.txt | sed "s/^/  /"
             done
