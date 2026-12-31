@@ -9534,7 +9534,7 @@ level (the physics' water, which has its own rings) is left out; so is one
 whose ray begins inside something tall, and all of them with the camera
 over 30 m under the ground there (a tunnel) or over 100 m above it. In a storm (wind from 8 m/s, the most from 20) leaves (40 a second
 at most) and grit (`grit`, 120, only off dry ground: less by its wetness and
-snow) are blown along from a disc of 25 m centred 12 m upwind of the camera,
+snow, and in blown dust, which is drawn as streams and veils: none from a quarter dust) are blown along from a disc of 25 m centred 12 m upwind of the camera,
 already moving at 0.8 of the wind, at most 16 of each a frame, off the top
 of what lies on the ground (a ray down from 3 m), none over water nor where
 something is overhead (a physics ray up 100 m: indoors, under a bridge);

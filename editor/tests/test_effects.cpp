@@ -1034,6 +1034,19 @@ GIANT_TEST("weather effects: a storm blows leaves and grit past the camera; grit
         }
         GIANT_CHECK(leaves >= 38 && grit >= low && grit <= high);
     }
+    // On damp ground no sand streams, dust or not: grit as ever, by how dry it is.
+    {
+        world::Weather w = rain_of(0.0f);
+        w.dust = 0.8f;
+        grit = 0;
+        for (int i = 0; i < 60; ++i) {
+            fx.update(scene, camera, 1.0 / 60.0, k_flat);
+            wx.update(fx, w, {0.3f, 0.0f}, wind_of(25.0f, 0.0f), camera, 1.0 / 60.0, ground, k_no_water, k_nothing, sheltered);
+            (void)fx.take();
+            grit += wx.stats().grit;
+        }
+        GIANT_CHECK(grit >= 82 && grit <= 85);
+    }
     // Off a slab's top (0.4 m over the ground everywhere), looked under from there.
     WeatherEffects::Surface slab = [](double, double, double, double) { return std::optional<double>(0.4); };
     double sheltered_from = 0.0;
