@@ -405,6 +405,13 @@ bool in_hull(const std::vector<Vec3>& points, const Vec3& p, float slack) {
 
 } // namespace
 
+GIANT_TEST("fracture: collision parts nobody wants any more are given up") {
+    std::atomic<bool> stop{false};
+    GIANT_CHECK(convex_parts(room(), 16, &stop).size() == 6); // (not asked to: as ever)
+    stop.store(true);
+    GIANT_CHECK(convex_parts(room(), 16, &stop).empty());
+}
+
 GIANT_TEST("fracture: collision parts leave rooms and doorways open and cover the walls") {
     GIANT_CHECK(convex_parts(box({0.0f, 0.0f, 0.0f}, {1.0f, 2.0f, 1.0f}), 8).size() == 1);
     GIANT_CHECK(convex_parts(room(), 16).size() == 6); // four walls, a floor and a roof

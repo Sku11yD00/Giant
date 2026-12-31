@@ -343,6 +343,7 @@ private:
     // Scratch: those come to rest where they were sent, and the room each takes up (nav::room_of).
     struct Underfoot; // what one stands on (a nav::Ground)
     Underfoot underfoot(Walker& w) const;
+    bool pressed(const Walker& w) const;
     struct There {
         DVec3 target{};
         double at_height = 0.0; // its feet's

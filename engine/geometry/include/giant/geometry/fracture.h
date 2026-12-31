@@ -25,6 +25,7 @@
 #include "giant/core/types.h"
 #include "giant/geometry/mesh.h"
 
+#include <atomic>
 #include <span>
 #include <string>
 #include <string_view>
@@ -75,7 +76,7 @@ CutResult cut_mesh(const TriangleMesh& mesh, std::span<const u16> materials, u16
 // A closed piece's collision: at most `most` convex hulls (each its corners, hull_points) that
 // together follow its shape, so a corner of a house does not fill the room it stands round, nor
 // a wall its doorway. One for a piece that is about convex; it is parted along its own faces
-// where its hull holds much empty space.
-std::vector<std::vector<Vec3>> convex_parts(const TriangleMesh& piece, usize most);
+// where its hull holds much empty space. `stop` set meanwhile: given up, and none.
+std::vector<std::vector<Vec3>> convex_parts(const TriangleMesh& piece, usize most, const std::atomic<bool>* stop = nullptr);
 
 } // namespace giant::geometry
