@@ -14286,11 +14286,17 @@ GIANT_TEST("render: d3d12 an eye: a black pupil in a coloured iris with a dark r
         GIANT_CHECK(sides_lit == 1 && down != 90.0f && down != -90.0f);
         const auto low = line(0.25, down, 1.0f);
         const auto high = line(0.05, down, 1.0f); // (the lid risen, as in a blink)
-        const auto half = line(0.25, down, 0.2f);
-        std::printf("    tear line: open %d rows to %d, risen %d to %d, a fifth as high by %d of %d\n", low[0], low[1], high[0], high[1], half[2], low[2]);
-        GIANT_CHECK(low[0] >= 4 && low[0] <= 13 && low[2] > 10 && low[3] == 0);
-        GIANT_CHECK(high[0] >= 4 && high[0] <= 13 && high[1] + 8 <= low[1]);
-        GIANT_CHECK(half[2] < low[2]);
+        const auto faint = line(0.25, down, 0.05f); // (leans too little to catch this sun)
+        // (Clear water: it shines, and the white under it is lit as it was. Its plain light alone.)
+        frame.settings.debug_view = DebugView::diffuse_light;
+        const auto plain_light = line(0.25, down, 1.0f);
+        frame.settings.debug_view = DebugView::lit;
+        std::printf("    tear line: open %d rows to %d, risen %d to %d, a twentieth as high by %d of %d; plain light %d rows brighter, %d darker\n",
+                    low[0], low[1], high[0], high[1], faint[2], low[2], plain_light[0], plain_light[3]);
+        GIANT_CHECK(low[0] >= 1 && low[0] <= 13 && low[2] > 6 && low[3] == 0);
+        GIANT_CHECK(high[0] >= 1 && high[0] <= 13 && high[1] + 8 <= low[1]);
+        GIANT_CHECK(faint[2] < low[2]);
+        GIANT_CHECK(plain_light[0] == 0 && plain_light[3] == 0);
         materials[1].skin_look = k_no_skin_look;
         GIANT_CHECK(line(0.25, down, 1.0f)[0] == 0);
         // (Nor beside skin of someone of another size: a person before a giantess's eye.)

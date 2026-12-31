@@ -970,6 +970,8 @@ struct Lobes {
     float3 strand2; // and for the second
     float2 card;    // hair: shine, second_shine
     float backlight;
+    bool film;      // clear water over the surface (an eye's tear line): what shines is the water's,
+    float3 under;   // by its normal; the plain light is the surface's under it, by its own (unit)
 };
 // Skin mirrors 0.028 of the light met face on (its index of refraction, 1.4; plastic's 1.5 gives
 // 0.04). And dry skin, rough and covered in fine hair, does not turn into a mirror along its
@@ -992,6 +994,8 @@ Lobes one_lobe() {
     k.strand2 = k.strand;
     k.card = float2(0.0, 0.0);
     k.backlight = 0.0;
+    k.film = false;
+    k.under = float3(0.0, 1.0, 0.0);
     return k;
 }
 
@@ -1123,9 +1127,9 @@ float3 shade(Extras e, Frame f, float3 world, float3 n, float3 base, float rough
         const float3 energy = 1.0 + f0 * (1.0 / max(ess, 0.05) - 1.0);
         const float3 specular =
             highlight(lobes, alpha, rough, variance, 0.0, n_dot_h, n_dot_v, n_dot_l) * fresnel * energy;
-        const float3 diffuse = (1.0 - fresnel) * diffuse_color / k_pi;
-        color = (diffuse + specular) * f.sun_light.rgb * (n_dot_l * sun);
-        diffuse_part = diffuse * f.sun_light.rgb * (n_dot_l * sun);
+        const float3 diffuse = (1.0 - (lobes.film ? f0 : fresnel)) * diffuse_color / k_pi;
+        diffuse_part = diffuse * f.sun_light.rgb * ((lobes.film ? saturate(dot(lobes.under, l)) : n_dot_l) * sun);
+        color = specular * f.sun_light.rgb * (n_dot_l * sun) + diffuse_part;
     }
 
     // Ambient: the sky's light from all round (or the hemisphere of sky
@@ -1136,7 +1140,7 @@ float3 shade(Extras e, Frame f, float3 world, float3 n, float3 base, float rough
     float3 ambient_specular;
     // (Diffuse from the open direction: the normal bent as the ambient
     // occlusion found the surroundings open.)
-    ambient_light2(f, safe_normalize(n + bend, n), r, ambient_diffuse, ambient_specular);
+    ambient_light2(f, safe_normalize((lobes.film ? lobes.under : n) + bend, n), r, ambient_diffuse, ambient_specular);
     // (Night vision: the sky's own ambient, before the bounce and the
     // voxel cone; what they add past it is lamplight bounced or mirrored.)
     const float3 sky_diffuse = ambient_diffuse;
@@ -1174,7 +1178,7 @@ float3 shade(Extras e, Frame f, float3 world, float3 n, float3 base, float rough
     spec_light = ambient_specular;
     // Diffuse takes what the specular bounces leave; the light bounced
     // between microfacets comes from all round, like diffuse light.
-    const float3 diffuse_weight = diffuse_color * saturate(1.0 - fss_ess - fms_ems);
+    const float3 diffuse_weight = diffuse_color * (lobes.film ? 1.0 - f0 : saturate(1.0 - fss_ess - fms_ems));
     color += (diffuse_weight + fms_ems) * ambient_diffuse + spec_weight * ambient_specular;
     diffuse_part += diffuse_weight * ambient_diffuse;
     // (By night the moon's and the sky's light seen as the rods see it; the
@@ -1242,9 +1246,10 @@ float3 local_lighting(Extras e, Frame f, float2 position, float3 world, float3 s
         const float inv_d = rsqrt(d2);
         const float3 l = to_light * inv_d;
         const float n_dot_l = saturate(dot(n, l));
+        const float plain_dot_l = lobes.film ? saturate(dot(lobes.under, l)) : n_dot_l; // the plain light's
         const bool through =
             skin_through.x > 0.0 && dot(n, l) < 0.3 && light.shadow != 0u && e.local.atlas_on != 0u;
-        if (n_dot_l <= 0.0 && !through && !lobes.hair && !rect) {
+        if (max(n_dot_l, plain_dot_l) <= 0.0 && !through && !lobes.hair && !rect) {
             continue; // (a rect's corners may rise over the horizon where its middle does not)
         }
         float falloff = light_falloff(light, to_light, l);
@@ -1295,6 +1300,7 @@ float3 local_lighting(Extras e, Frame f, float2 position, float3 world, float3 s
                 const LtcFit fit = ltc_lookup(read_buffer(e.dfg), e.dfg_size * e.dfg_size * 8u, sqrt(alpha), n_dot_v);
                 ltc_diffuse = ltc_frame(n, v);
                 ltc_specular = ltc_to_lobe(ltc_diffuse, fit.m);
+                if (lobes.film) ltc_diffuse = ltc_frame(lobes.under, v);
                 ltc_colour = (f0 * fit.fresnel.x + (f90 - f0) * fit.fresnel.y) * energy;
             }
             const float spread = ltc_rect(light, world, ltc_diffuse);
@@ -1307,7 +1313,7 @@ float3 local_lighting(Extras e, Frame f, float2 position, float3 world, float3 s
             diffuse_part += diffuse * face;
             continue;
         }
-        if (n_dot_l <= 0.0) {
+        if (max(n_dot_l, plain_dot_l) <= 0.0) {
             continue;
         }
         if (light.shadow != 0u && e.local.atlas_on != 0u) {
@@ -1323,9 +1329,10 @@ float3 local_lighting(Extras e, Frame f, float2 position, float3 world, float3 s
         const float3 fresnel = f_schlick(f0, v_dot_h, f90);
         const float3 specular =
             highlight(lobes, alpha, rough, variance, widen, n_dot_h, n_dot_v, n_dot_l) * fresnel * energy;
-        const float3 diffuse = (1.0 - fresnel) * diffuse_color / k_pi;
-        sum += (diffuse + specular) * light.color * (falloff * n_dot_l);
-        diffuse_part += diffuse * light.color * (falloff * n_dot_l);
+        const float3 diffuse =
+            (1.0 - (lobes.film ? f0 : fresnel)) * diffuse_color / k_pi * light.color * (falloff * plain_dot_l);
+        sum += specular * light.color * (falloff * n_dot_l) + diffuse;
+        diffuse_part += diffuse;
     }
     return sum;
 }
@@ -2257,19 +2264,21 @@ static const float k_tear_slope = 1.7; // how steeply a whole tear line climbs t
 
 // The wet line along the lower lid (gpu::EyeLook::tear_line): tears stand in the corner between
 // lid and eye, a thin curved film whose normal turns up from the eye's to nearly along it at the
-// lid, so it catches a lamp, the sun or the sky over her as one fine bright line. Where the lid
+// lid, so it catches a lamp, the sun or the sky over her as one fine bright line. Clear water: it
+// shines and no more (Lobes::film), the white under it is lit as beside it; lit by the water's own
+// normal it was a matte white band along the lid, not a glint. Where the lid
 // is, is read from what is drawn beside this pixel: a look's own place for it (uv) would leave the
 // lid as the eye turns or blinks. An eye's pixels alone pay for it: one tap where no lid is near.
-// Bends `n`, and widens the highlight to its pixel (eye.variance).
-void tear_line(Frame f, Hit s, float2 position, float3 to_eye, inout Eye eye, inout float3 n) {
+// Bends `n`, and widens the highlight to its pixel (eye.variance). True where the line is.
+bool tear_line(Frame f, Hit s, float2 position, float3 to_eye, inout Eye eye, inout float3 n) {
     if (g_mirror || !(eye.tear > 0.0)) {
-        return;
+        return false;
     }
     // The way down to the lid on screen, the line's width long: uv's change over the pixels, inverted.
     const float det = s.uv_dx.x * s.uv_dy.y - s.uv_dy.x * s.uv_dx.y;
     const float pixel_uv = max(length(s.uv_dx), length(s.uv_dy));
     if (!(abs(det) > 1e-3 * pixel_uv * pixel_uv)) { // (seen along the surface, or no uvs)
-        return;
+        return false;
     }
     const float2 d = -eye.tear_up * eye.tear_width;
     float2 way = float2(d.x * s.uv_dy.y - d.y * s.uv_dy.x, d.y * s.uv_dx.x - d.x * s.uv_dx.y) / det;
@@ -2278,20 +2287,20 @@ void tear_line(Frame f, Hit s, float2 position, float3 to_eye, inout Eye eye, in
     const float wide = length(way);
     const float shown = saturate(wide);
     if (!(wide > 0.05)) {
-        return;
+        return false;
     }
     way *= max(1.0, 1.0 / wide);
     const float2 size = float2(f.width, f.height);
     const uint first = tear_tap(s, position + way, size);
     if (first == 0u) {
-        return;
+        return false;
     }
     bool lid = first == 1u;
-    // Where the eye ends along it, to about two pixels or a 256th.
+    // Where the eye ends along it, to about a pixel or a 256th.
     float near = 0.0;
     float far = 1.0;
     const float pixels = max(wide, 1.0);
-    [loop] for (uint i = 0u; i < 8u && (far - near) * pixels > 2.0; ++i) {
+    [loop] for (uint i = 0u; i < 8u && (far - near) * pixels > 1.0; ++i) {
         const float mid = 0.5 * (near + far);
         const uint m = tear_tap(s, position + way * mid, size);
         if (m == 0u) {
@@ -2304,7 +2313,7 @@ void tear_line(Frame f, Hit s, float2 position, float3 to_eye, inout Eye eye, in
     // (Skin there: her lid, though a lash lie over its edge. Hair or a thing before the eye has
     // no tears on it.)
     if (!lid) {
-        return;
+        return false;
     }
     const float x = 1.0 - 0.5 * (near + far); // 1 at the lid, 0 at the line's edge
     const float slope = k_tear_slope * eye.tear * shown;
@@ -2313,6 +2322,7 @@ void tear_line(Frame f, Hit s, float2 position, float3 to_eye, inout Eye eye, in
     n = safe_normalize(n + to_eye * max(0.0, 0.05 - dot(n, to_eye)), n);
     const float turn = 2.0 * slope * x / max(eye.tear_width, pixel_uv);
     eye.variance += turn * turn * (dot(s.uv_dx, s.uv_dx) + dot(s.uv_dy, s.uv_dy));
+    return true;
 }
 
 // The eye's colours over the material's (after its textures): the drawn
@@ -2741,7 +2751,8 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     Hit textured = s;
     const float3 from_eye = world - eye_of(f); // (the view's own eye: the origin but in a mirror's view)
     Eye eye = eye_surface(extras, textured, safe_normalize(-from_eye, n), n);
-    tear_line(f, s, position.xy, safe_normalize(-from_eye, n), eye, n);
+    const float3 white_n = n; // (under the tear line's water)
+    const bool wet_line = tear_line(f, s, position.xy, safe_normalize(-from_eye, n), eye, n);
     float skin_shine = 1.0; // how much of its highlights and reflections skin keeps here
     apply_textures(textured, base, rough, metal, occlusion, skin_shine);
     rough = road_dry_rough(extras, s, rough, base_roughness.a);
@@ -2779,6 +2790,8 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     // its thin parts).
     Lobes lobes = one_lobe();
     if (glass) lobes.f0 = glass_f0(glass_coat);
+    lobes.film = wet_line;
+    lobes.under = white_n;
     float scatter = 0.0;
     float scatter_strength = 0.0;
     float4 skin_through = float4(0.0, 0.0, 0.0, -1.0); // how much passes, mm of the profile per metre, least metres, the map's (through_skin)
