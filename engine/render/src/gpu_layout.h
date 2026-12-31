@@ -1602,7 +1602,7 @@ struct WaterLook {
     float surf; // 0 to 1
     float caps; // 0 to 1
     float litter;  // 0 to 1
-    float carried; // metres downstream its litter has gone, wrapped at k_water_course_period
+    float carried; // metres downstream its litter has gone, wrapped at k_water_course_period; under 0: it does not run
 };
 static_assert(sizeof(WaterLook) == 48);
 // One travelling wave: height steepness / k * sin(k * dot(dir, xz) + phase),

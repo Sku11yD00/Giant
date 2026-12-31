@@ -429,6 +429,13 @@ float swell_scale(const Water& water) {
     return std::isfinite(water.waves) ? std::clamp(water.waves, 0.0f, 4.0f) : 0.0f;
 }
 
+float shoal_share(float depth, float scale) {
+    const float s = depth / (2.5f * std::max(scale, 0.25f)); // (water.slang's k_shoal_depth, k_shoal_rise)
+    if (!(s > 0.0f)) return 0.0f;
+    if (s >= 1.0f) return 1.0f;
+    return s * s * (3.0f - 2.0f * s) * (1.0f + 0.3f * 4.0f * s * (1.0f - s) * (1.0f - s));
+}
+
 double water_fetch(const Water& water) {
     if (water.kind == WaterKind::sea) return std::numeric_limits<double>::infinity();
     if (water.kind == WaterKind::river) {

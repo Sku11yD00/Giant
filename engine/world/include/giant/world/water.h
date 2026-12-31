@@ -146,6 +146,10 @@ SwellHere swell_at(const Swell& swell, double x, double z, double seconds);
 float swell_most(const Swell& swell);
 // How much of the swell a sea raises (its `waves`, 0 to 4; a bad number: 0).
 float swell_scale(const Water& water);
+// The share of a sea's waves (scaled by `scale`, swell_scale's) left over water `depth` metres deep: 1 over deep
+// water, a little more as they start to feel the bed, 0 where the ground stands over the level (as water.slang's
+// shoaling draws them; a bad number: 0).
+float shoal_share(float depth, float scale);
 
 // How far the wind runs over a body's open water (its fetch, metres): what
 // lets waves grow high enough to break on a shore (wave height grows about

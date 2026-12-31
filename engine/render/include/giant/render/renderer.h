@@ -1913,8 +1913,8 @@ struct WaterLook {
     // its waves are the current's; a lake the fewer the calmer it is.
     float caps = 1.0f;
     // How many leaves and twigs float on it (0 none to 1 as under trees in autumn): carried down a river's own
-    // course (WaterVertex::course_along) at `flow` m/s, the speed the river runs; on still water at rest in the
-    // shallows.
+    // course (WaterVertex::course_along) at `flow` m/s, the speed the river runs (0: still water, on which they lie
+    // at rest).
     float litter = 0.0f;
     float flow = 0.0f;
 };

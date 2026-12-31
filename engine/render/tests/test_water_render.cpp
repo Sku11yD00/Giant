@@ -664,7 +664,7 @@ GIANT_TEST("water render: under water where the near plane dips under the camera
     GIANT_CHECK(pack_water_look(l).surf == 1.0f);
     // Its litter, and how far the river has carried it: wrapped as its course's place is, smooth days on, never
     // a bad number.
-    GIANT_CHECK(g.litter == 0.0f && g.carried == 0.0f);
+    GIANT_CHECK(g.litter == 0.0f && g.carried == -1.0f); // (it does not run)
     l.litter = 3.0f;
     l.flow = 2.0f;
     GIANT_CHECK(pack_water_look(l, 10.0).litter == 1.0f && pack_water_look(l, 10.0).carried == 20.0f);
@@ -676,7 +676,7 @@ GIANT_TEST("water render: under water where the near plane dips under the camera
     GIANT_CHECK(pack_water_look(l, std::numeric_limits<double>::quiet_NaN()).carried == 0.0f);
     l.litter = std::nanf("");
     l.flow = std::nanf("");
-    GIANT_CHECK(pack_water_look(l, 10.0).litter == 0.0f && pack_water_look(l, 10.0).carried == 0.0f);
+    GIANT_CHECK(pack_water_look(l, 10.0).litter == 0.0f && pack_water_look(l, 10.0).carried == -1.0f);
 }
 
 GIANT_TEST("water render: the camera's water dims the view with no surfaces drawn, only where the near plane is under (null device)") {

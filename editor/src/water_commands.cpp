@@ -64,7 +64,7 @@ Json properties() {
         {"absorption", triple(0, 10, "Light lost a metre through it, per channel (default clear water 0.45, 0.09, 0.065).")},
         {"turbidity", number(0, 1, "0 clear to 1 muddy (default 0.1).")},
         {"waves", number(0, 4, "0 still to 4: how high the wind raises its waves, and the sea's swell (default 1).")},
-        {"litter", number(0, 1, "Lake and river: leaves and twigs afloat on it, carried down a river, at rest in a lake's shallows: 0 none, 1 as under trees in autumn (default 0.3).")},
+        {"litter", number(0, 1, "Lake and river: leaves and twigs afloat on it, carried down a river, at rest on a lake: 0 none, 1 as under trees in autumn (default 0.3).")},
         {"visible", {{"type", "boolean"}, {"description", "Hidden: not there (not drawn, nothing floats)."}}},
         {"bed_depth", number(0, world::k_most_water_bed,
                              "Lake and river: metres of water at the deepest in the bed the editor digs for it, with banks that hold "

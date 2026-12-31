@@ -220,6 +220,30 @@ GIANT_TEST("water movers: what floats rides the waves of what goes by, by its ow
     GIANT_CHECK(last_second < 0.03);
 }
 
+GIANT_TEST("water movers: a thin plank stays in the water over every crest of waves higher than it lies deep") {
+    JobSystem jobs(2);
+    sim::PhysicsWorld physics(jobs);
+    const std::vector<world::Water> water = lake();
+    physics.set_water(water);
+    const sim::BodyId plank = physics.add(box({0.0, 0.0, 0.0}, {0.5f, 0.02f, 0.15f}, sim::Motion::dynamic, 6.0f));
+    WaterMovers movers;
+    double t = 0.0;
+    int dry = 0;
+    double off = 0.0;
+    for (int i = 0; i < 900; ++i, t += 1.0 / 60.0) {
+        const auto wave = [&t](double x, double, bool) { return static_cast<float>(0.03 * std::sin(1.57 * x - 3.9 * t)); };
+        movers.rock(physics, {}, i < 120 ? WaterMovers::Height{} : WaterMovers::Height(wave));
+        movers.after_step(physics, physics.step(1.0 / 60.0));
+        movers.take_steps();
+        if (i < 240) continue; // (in, settled and riding them)
+        const sim::BodyState at = *physics.state(plank);
+        dry += std::none_of(physics.in_water().begin(), physics.in_water().end(), [plank](const auto& b) { return b.body == plank; }) ? 1 : 0;
+        off = std::max(off, std::fabs(at.position.y - static_cast<double>(wave(at.position.x, at.position.z, false))));
+    }
+    std::printf("    a plank 4 cm thick on waves of 3 cm: dry in %d of 660 steps, %.3f m off the surface at most\n", dry, off);
+    GIANT_CHECK(dry == 0 && off < 0.04);
+}
+
 GIANT_TEST("water movers: a sea's chop rocks small things more than big ones; wild waves throw nothing; bad ones are left out") {
     JobSystem jobs(2);
     sim::PhysicsWorld physics(jobs);

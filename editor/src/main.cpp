@@ -2286,7 +2286,7 @@ int run(const Options& options) {
         physics.world().set_swell(swell_track.swell(), water_seconds);
         physics.world().set_water_obstacles(water_rocks.near_physics());
         // What floats rides the small waves as last made: the wakes, and on a sea the wind's chop (dying away over
-        // the last metre and a half of water, as it is drawn).
+        // the shallows as it is drawn).
         wakes.finish(chop_jobs); // (a frame that was not recorded)
         {
             const bool wake_waves = state.render_settings.water && state.render_settings.water_wakes && wakes.awake();
@@ -2302,7 +2302,7 @@ int run(const Options& options) {
                 float h = wake_waves ? wakes.height(x, z) : 0.0f;
                 if (sea && chop_waves && sea_waves > 0.0f) {
                     const std::optional<double> ground = state.scene.terrain.height_at(x, z);
-                    const float deep = ground ? static_cast<float>(std::clamp((sea_level - *ground) / 1.5, 0.0, 1.0)) : 1.0f;
+                    const float deep = ground ? world::shoal_share(static_cast<float>(sea_level - *ground), sea_waves) : 1.0f;
                     if (deep > 0.0f) h += sea_chop.height(x, z) * std::min(sea_waves, 1.0f) * deep;
                 }
                 return h;

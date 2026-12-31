@@ -192,8 +192,8 @@ static const float k_course_period = 512.0;  // metres down the river its place 
 // times into k_course_period and into k_weather_wrap).
 static const float k_litter_cell = 0.64;
 static const float k_litter_most = 1.0;      // of the squares hold one where they gather most, at a litter of 1 (half that on the whole)
-static const float k_litter_across = 62.0;   // metres across a river, at most (its place across is not known past water.h's k_water_course_across_most)
-static const float k_litter_shore = 0.8;     // metres deep: on still water they lie in the shallows, none from here
+static const float k_litter_wide = 63.25;     // metres wide: a wider river's place across is not known (water.h's k_water_course_across_most): none on it
+static const float k_litter_still = 0.6;     // of as many on still water, in wide loose drifts
 static const float k_line_from = 0.5;        // m/s: no foam lines on slower water
 static const float k_line_full = 2.0;        // m/s: as many as there are, from here
 static const float k_line_share = 0.019;     // of a running river's surface under foam lines (about, foam_strand's mean
@@ -1037,7 +1037,7 @@ struct Look {
     float surf; // the share of the surf running in to its shores (a narrow lake's none)
     float caps; // of the wind's whitecaps (a river's none)
     float litter;  // how many leaves and twigs float on it (0 to 1)
-    float carried; // metres downstream they have gone by now, wrapped at k_course_period
+    float carried; // metres downstream they have gone by now, wrapped at k_course_period (under 0: it does not run)
 };
 
 Look load_look(uint index) {
@@ -1598,8 +1598,8 @@ float3 course_foam(float2 place, float speed, float footprint, out FrothMore mor
 // water the ground's), which repeats every `period` metres along x (`period_y` along y; 0: never): how much of
 // the pixel one covers (w) and its colour. `share`: of the squares that hold one where they gather. A pixel is
 // `across` metres wide on the water and `away` metres long down `view` (the way looked, in `place`'s axes: a unit
-// vector). `turned`: radians they have turned since (each its own way, a whole number of times a period).
-float4 litter_here(float2 place, float period, float period_y, float share, float2 view, float across, float away, float turned) {
+// vector). They gather in patches `patch` metres long and wide. `turned`: radians they have turned since (each its own way, a whole number of times a period).
+float4 litter_here(float2 place, float period, float period_y, float share, float2 patch, float2 view, float across, float away, float turned) {
     const float2 at = place / k_litter_cell;
     int2 cell = int2(floor(at));
     const float2 inside = (at - float2(cell)) * k_litter_cell;
@@ -1610,7 +1610,15 @@ float4 litter_here(float2 place, float period, float period_y, float share, floa
         cell.y = ((cell.y % up) + up) % up;
     }
     const uint3 key = uint3(uint(cell.x), uint(cell.y + 4096), 131u);
-    if (weather_unit(key) >= share) {
+    const float unit = weather_unit(key);
+    if (unit >= share) {
+        return float4(0.0, 0.0, 0.0, 0.0);
+    }
+    // (By the square's own middle, all of a leaf alike: by each pixel's, a leaf was cut where the patch ended.)
+    const float2 centre = (float2(cell) + 0.5) * k_litter_cell;
+    const float gather = period_y > 0.0 ? weather_noise(centre, patch.x, 133u) : course_noise(centre, patch, 133u);
+    const float there = saturate((share * gather - unit) / 0.03);
+    if (there <= 0.0) {
         return float4(0.0, 0.0, 0.0, 0.0);
     }
     const uint h = weather_hash(key + uint3(0u, 0u, 1u));
@@ -1648,10 +1656,12 @@ float4 litter_here(float2 place, float period, float period_y, float share, floa
             beside = min(beside, abs(q.y - bent - 0.7 * shoot) + 0.002);
         }
     }
-    // (Thinner than the pixel it covers its share of it: never a pixel wide line that comes and goes.)
-    const float side = saturate((half_wide - beside) / max(reach.y, 1e-4) + 0.5) * min(2.0 * half_wide / max(reach.y, 1e-4), 1.0);
-    const float ends = saturate((half_long - abs(q.x)) / max(reach.x, 1e-4) + 0.5) * min(2.0 * half_long / max(reach.x, 1e-4), 1.0);
-    const float cover = side * ends;
+    // (What of the pixel lies on it, each way: thinner than the pixel it covers its share, never a pixel wide line that
+    // comes and goes.)
+    const float2 pixel = max(reach, 1e-4);
+    const float side = saturate((min(beside + 0.5 * pixel.y, half_wide) - max(beside - 0.5 * pixel.y, -half_wide)) / pixel.y);
+    const float ends = saturate((min(q.x + 0.5 * pixel.x, half_long) - max(q.x - 0.5 * pixel.x, -half_long)) / pixel.x);
+    const float cover = side * ends * there;
     if (cover <= 0.0) {
         return float4(0.0, 0.0, 0.0, 0.0);
     }
@@ -3345,28 +3355,32 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         hidden = max(0.8 * slush, foot);
     }
     // Leaves and twigs afloat: carried down a river's course at its own speed, turning slowly, gathered in loose
-    // patches; on still water at rest over the shallows. White water swallows them; ice lies over them.
+    // patches; on still water at rest, in wide drifts. White water swallows them; ice lies over them.
+    // (Where a river's course lies on still water, a mouth's plume and what is drawn under it, there are none: the
+    // look there is the still water's, which does not carry them.)
     float littered = 0.0;
     const float litter_away = min(footprint, pixel_width * 20.0);
-    if (look.litter > 0.0 && weather && frozen < 1.0 && !sheet && !lip_drawn && pixel_width < 0.04 && (coursed || speed < 0.2)) {
-        float share = look.litter * k_litter_most * (1.0 - saturate(rapids * 5.0));
+    if (look.litter > 0.0 && weather && frozen < 1.0 && !sheet && !lip_drawn && pixel_width < 0.04) {
+        const bool runs = coursed && course_speed > 0.05;
+        float share = look.litter * k_litter_most;
+        float swallowed = saturate(rapids * 5.0);
         float2 place = at;
         float2 ahead = float2(1.0, 0.0);
-        if (coursed) {
-            // (A river too wide for its place across to be known there has none past that.)
+        if (runs) {
             place = float2(i.course.y - look.carried, i.course.x);
-            share *= course_noise(place, float2(8.0, 3.0), 133u);
-            share *= i.course.x < k_litter_across ? 1.0 : 0.0;
-            ahead = course_speed > 1e-3 ? i.flow / course_speed : ahead;
+            share *= look.carried >= 0.0 && i.course.z - 1.0 < k_litter_wide ? 1.0 : 0.0;
+            ahead = i.flow / course_speed;
         } else {
-            share *= saturate(1.0 - bed_depth / k_litter_shore) * weather_noise(at, 4.0, 133u);
+            share *= k_litter_still;
+            swallowed = max(swallowed, saturate((speed - 0.1) / 0.1));
         }
-        if (share > 0.003) {
+        if (share > 0.0 && swallowed < 1.0) {
             const float2 seen_way = v.xz / max(length(v.xz), 1e-4);
             const float2 view = float2(dot(seen_way, ahead), dot(seen_way, float2(-ahead.y, ahead.x)));
-            const float4 leaf = litter_here(place, coursed ? k_course_period : k_weather_wrap, coursed ? 0.0 : k_weather_wrap, share, view,
-                                            pixel_width, litter_away, coursed ? 6.2831853 * 14.0 * look.carried / k_course_period : 0.0);
-            littered = leaf.w * edge * (1.0 - frozen) * saturate(2.0 - pixel_width / 0.02) * (1.0 - 0.8 * saturate(foam));
+            const float4 leaf = litter_here(place, runs ? k_course_period : k_weather_wrap, runs ? 0.0 : k_weather_wrap, share,
+                                            runs ? float2(8.0, 4.0) : float2(32.0, 32.0), view,
+                                            pixel_width, litter_away, runs ? 6.2831853 * 14.0 * look.carried / k_course_period : 0.0);
+            littered = leaf.w * edge * (1.0 - frozen) * saturate(2.0 - pixel_width / 0.02) * (1.0 - 0.8 * saturate(foam)) * (1.0 - swallowed);
             if (littered > 0.0) {
                 float3 lit = sky_up + f.sun_light.rgb * (saturate(l.y) * sun * 0.31830989);
                 if (have) {

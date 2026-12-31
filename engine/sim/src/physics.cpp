@@ -2836,6 +2836,13 @@ struct PhysicsWorld::Impl {
             // between steps): most bodies are in no water.
             std::optional<world::WaterHere> here;
             bool roofed_over = false; // (in a room under the water: not dry)
+            const PhysicsWorld::BodyRipple* ripple = nullptr;
+            if (!ripples.empty()) {
+                const BodyId own = to_id(id);
+                const auto at = std::lower_bound(ripples.begin(), ripples.end(), own,
+                                                 [](const PhysicsWorld::BodyRipple& r, BodyId body) { return r.body < body; });
+                if (at != ripples.end() && at->body == own) ripple = &*at;
+            }
             {
                 const JPH::BodyLockRead look(system.GetBodyLockInterfaceNoLock(), id);
                 if (!look.Succeeded() || !look.GetBody().IsDynamic()) continue;
@@ -2843,7 +2850,9 @@ struct PhysicsWorld::Impl {
                 const JPH::RVec3 centre = b.GetCenterOfMassPosition();
                 const JPH::AABox& box = b.GetWorldSpaceBounds();
                 here = water_over(static_cast<double>(centre.GetX()), static_cast<double>(centre.GetZ()),
-                                  static_cast<double>(box.mMin.GetY()));
+                                  // (A small wave standing over the still level still holds it: a thin plank lies
+                                  // less deep than one lifts it, and fell off every crest.)
+                                  static_cast<double>(box.mMin.GetY()) - (ripple != nullptr ? std::max(static_cast<double>(ripple->height), 0.0) : 0.0));
                 // All under: a roof between it and the surface keeps the water out.
                 if (here && static_cast<double>(box.mMax.GetY()) < static_cast<double>(here->level) &&
                     roofed(JPH::RVec3(centre.GetX(), static_cast<JPH::Real>(box.mMax.GetY()) + 0.01f, centre.GetZ()),
@@ -2856,15 +2865,10 @@ struct PhysicsWorld::Impl {
                 if (!roofed_over) seen_dry(id);
                 continue;
             }
-            if (!ripples.empty()) {
-                const BodyId own = to_id(id);
-                const auto at = std::lower_bound(ripples.begin(), ripples.end(), own,
-                                                 [](const PhysicsWorld::BodyRipple& r, BodyId body) { return r.body < body; });
-                if (at != ripples.end() && at->body == own) {
-                    here->level += at->height;
-                    here->slope_x += at->slope_x;
-                    here->slope_z += at->slope_z;
-                }
+            if (ripple != nullptr) {
+                here->level += ripple->height;
+                here->slope_x += ripple->slope_x;
+                here->slope_z += ripple->slope_z;
             }
             const JPH::BodyLockWrite lock(system.GetBodyLockInterface(), id);
             if (!lock.Succeeded()) continue;

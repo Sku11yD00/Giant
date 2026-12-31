@@ -200,7 +200,7 @@ void draw_look(const EditorState& state, const PlacedItem& item, DetailsEdit& ed
     if (water.kind != WaterKind::sea) {
         float litter = water.litter;
         if (ImGui::SliderFloat("Leaves and twigs", &litter, 0.0f, 1.0f, "%.2f")) edit.set("litter", std::clamp(litter, 0.0f, 1.0f));
-        item_help("Leaves and twigs", "How many float on it: carried down a river, at rest in a lake's shallows. 0 none, 1 as under trees in autumn.");
+        item_help("Leaves and twigs", "How many float on it: carried down a river, at rest on a lake. 0 none, 1 as under trees in autumn.");
     }
     const auto unit = [](float v, float most) { return std::clamp(v, 0.0f, most); };
     float color[3] = {water.color.x, water.color.y, water.color.z};

@@ -30,7 +30,8 @@ gpu::WaterLook look_for_gpu(const WaterLook& l, double seconds) {
     g.litter = clamp_or(l.litter, 0.0f, 1.0f, d.litter);
     // (Worked out in double and wrapped, so it runs on smoothly however late it is.)
     const double gone = std::fmod(seconds * static_cast<double>(clamp_or(l.flow, 0.0f, 20.0f, 0.0f)), static_cast<double>(k_water_course_period));
-    g.carried = std::isfinite(gone) ? static_cast<float>(gone < 0.0 ? gone + static_cast<double>(k_water_course_period) : gone) : 0.0f;
+    g.carried = !(l.flow > 0.0f) ? -1.0f
+                : std::isfinite(gone) ? static_cast<float>(gone < 0.0 ? gone + static_cast<double>(k_water_course_period) : gone) : 0.0f;
     return g;
 }
 
