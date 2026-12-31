@@ -4856,7 +4856,11 @@ the other on an arc about its hip. Its stages last by the root of the height,
 so the foot goes faster by that root. While it strikes, `PhysicsState::kick`
 looks along each stretch of the foot's way (0.07 rad at most, whatever the
 frame rate): each thing in its way takes the leg's mass times the foot's
-speed once a kick (`Kicked`), a forest's tree too; what gives is gone through, what holds ends the swing there. From 3 m
+speed once a kick (`Kicked`), a forest's tree too; what gives is gone through, what holds ends the swing there. It looks
+from the ankle to as far as the toes come too (they point on ahead as the leg
+rises), so they stop on a wall and not in it. The ankle is where it is drawn:
+hips over the other foot, trunk leaning, and as far off as its clips stand
+from its rest (`Kick::beside`). From 3 m
 tall it looks from five places over the foot, side to side and down to the
 sole, so a giant's goes through no window and over no roof untouched. Where it
 lands `PhysicsState::stir` tells what has no body to be met (people fall,

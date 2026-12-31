@@ -49,6 +49,7 @@ KickBuild kick_build(const Skeleton& skeleton, const ReachJoints& joints, std::s
 // is once the hips are over the other foot and the trunk leans (from a stand as at rest), never
 // lower than it stands. The tip of its toes then. And the swing that brings the ankle to `height`
 // over the ground.
+Vec3 kick_hip(const KickBuild& build, const KickGoal& goal); // (that hip)
 Vec3 kick_ankle(const KickBuild& build, const KickGoal& goal);
 Vec3 kick_toe(const KickBuild& build, const KickGoal& goal);
 float kick_swing_to(const KickBuild& build, float height);

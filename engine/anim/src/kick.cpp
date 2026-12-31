@@ -79,6 +79,8 @@ KickBuild kick_build(const Skeleton& skeleton, const ReachJoints& joints, std::s
     return out;
 }
 
+Vec3 kick_hip(const KickBuild& build, const KickGoal& goal) { return build.hip_at[goal.side < 2 ? goal.side : 1] + hip_moved(build, goal); }
+
 Vec3 kick_ankle(const KickBuild& build, const KickGoal& goal) {
     Vec3 at = arc_of(build, goal) + hip_moved(build, goal);
     at.y = std::max(at.y, build.ankle);
@@ -86,11 +88,10 @@ Vec3 kick_ankle(const KickBuild& build, const KickGoal& goal) {
 }
 
 Vec3 kick_toe(const KickBuild& build, const KickGoal& goal) {
-    const usize side = goal.side < 2 ? goal.side : 1;
     const float aside = sound(goal.aside, -k_kick_most_aside, k_kick_most_aside);
     const Vec3 ahead{std::sin(aside), 0.0f, std::cos(aside)};
     const Vec3 ankle = kick_ankle(build, goal);
-    const Vec3 leg = ankle - (build.hip_at[side] + hip_moved(build, goal));
+    const Vec3 leg = ankle - kick_hip(build, goal);
     // Its shin lies behind the line from hip to ankle by half its knee's bend; its foot is as its shin has it, pointed.
     const float bent = std::acos(std::clamp(length(leg) / std::max(build.leg, 1e-6f), 0.0f, 1.0f));
     const float up = std::atan2(dot(leg, ahead), -leg.y) - bent - build.shin - sound(goal.toe, -0.6f, 1.0f);
