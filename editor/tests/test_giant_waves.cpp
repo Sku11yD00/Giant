@@ -196,3 +196,21 @@ GIANT_TEST("giant waves: placed, changed, taken away, undone, saved; as a thing 
     GIANT_CHECK(run("remove_giant_wave", {{"name", "big one"}}).ok && kind.count() == 3 && !run("remove_giant_wave", {{"name", "big one"}}).ok);
     GIANT_CHECK(run("undo", Json::object()).ok && kind.count() == 4 && run("redo", Json::object()).ok && kind.count() == 3);
 }
+
+GIANT_TEST("giant waves: heard coming, loudest as it breaks by you, not once it is gone") {
+    const std::vector<world::Water> water{sea_with({wave()})};
+    GiantWaves waves;
+    const DVec3 ear{120.0, 3.0, 40.0};
+    const auto heard = [&](double seconds) {
+        waves.update(water, seconds, 0.0, ear);
+        const GiantWaves::Roar roar = waves.roar(ear);
+        const DVec3 off = roar.at - ear;
+        return roar.loud > 0.0f ? static_cast<double>(roar.loud) / std::max(std::sqrt(dot(off, off)), 2.0) : 0.0;
+    };
+    const double takes = world::giant_wave_takes(wave());
+    const double far = heard(0.3 * takes), by = heard(0.65 * takes);
+    std::printf("    %.3f as it rises, %.3f as it goes by\n", far, by);
+    GIANT_CHECK(far > 0.0 && far < 0.1 && by > 0.6 && heard(takes + 1.0) == 0.0);
+    waves.update(water, 0.65 * takes, 0.0, {1.0e300, std::numeric_limits<double>::quiet_NaN(), 0.0});
+    GIANT_CHECK(waves.roar({std::numeric_limits<double>::quiet_NaN(), 0.0, 0.0}).loud == 0.0f);
+}

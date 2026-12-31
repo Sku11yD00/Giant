@@ -185,6 +185,29 @@ void GiantWaves::for_render(std::vector<render::GiantWave>& out) const {
     for (const world::GiantWaveNow& n : m_now) out.push_back({n.x, n.z, n.dir_x, n.dir_z, n.height, n.length, n.half_width, n.progress, n.falls, n.seconds});
 }
 
+GiantWaves::Roar GiantWaves::roar(const DVec3& listener) const {
+    constexpr double k_white = 8.0, k_rising = 0.6; // for each metre it stands
+    Roar loudest;
+    double most = 0.0;
+    for (const world::GiantWaveNow& n : m_now) {
+        const double dx = static_cast<double>(n.dir_x), dz = static_cast<double>(n.dir_z), half = static_cast<double>(n.half_width);
+        const double beside = (listener.x - n.x) * -dz + (listener.z - n.z) * dx;
+        // (Its ends come later and lower: the place nearest, and the middle of what there is on that side.)
+        for (const double part : {1.0, 0.5, 0.0}) {
+            const double along = part * std::clamp(beside, -0.9 * half, 0.9 * half);
+            const DVec3 at{n.x - dz * along, m_level, n.z + dx * along};
+            const world::GiantHere crest = world::giant_wave_at(n, at.x, at.z);
+            const double loud = std::max(crest.height, 0.0) * (k_rising + (k_white - k_rising) * crest.broken);
+            const DVec3 off = at - listener;
+            const double heard = loud / std::max(std::sqrt(dot(off, off)), 2.0);
+            if (!(heard > most)) continue;
+            most = heard;
+            loudest = {at, static_cast<float>(loud)};
+        }
+    }
+    return loudest;
+}
+
 void GiantWaves::spray(EffectsState& effects, const DVec3& camera, double seconds) {
     if (m_now.empty() || !(seconds > 0.0)) {
         m_carry = 0.0;

@@ -36,6 +36,13 @@ public:
     double here() const { return m_here; }
     // Their spray for `seconds` of the game (0: none).
     void spray(EffectsState& effects, const DVec3& camera, double seconds);
+    // The loudest of them from `listener`: the nearest place on its crest, and how loud (hear_rush's: by 1 over the
+    // distance; 0: none). White water roars; one still rising only hisses along its top.
+    struct Roar {
+        DVec3 at{};
+        float loud = 0.0f;
+    };
+    Roar roar(const DVec3& listener) const;
     u64 given() const { return m_given; } // bursts since the start
 
 private:

@@ -2801,6 +2801,9 @@ int run(const Options& options) {
                 // Water pouring into a hole, over a lip: heard with the rivers, from where it runs white.
                 editor::hear_rush(heard, state.camera.position, water_wake.rush().at, water_wake.rush().loud);
             }
+            if (const editor::GiantWaves::Roar roar = giant_waves.roar(state.camera.position); roar.loud > 0.0f) {
+                editor::hear_rush(heard, state.camera.position, roar.at, roar.loud);
+            }
             audio.set_water(heard);
             audio.set_fire(fire.heard().gain * (1.0f - 0.9f * outside_shut * fire.heard().outside), fire.heard().direction, fire.heard().spread);
         }
