@@ -107,6 +107,7 @@ public:
         DVec3 sent{};          // where what it kicks was when it was last sent there
         float from_lean = 0.0f;
         float from_toe = 0.0f;
+        Vec3 beside{};         // where its foot is drawn from where it is worked out, on and up (its clips do not stand as it rests)
         PhysicsState::Kicked kicked;
         u32 blows = 0;
         bool stirred = false;  // (people and hanging things about its foot told)

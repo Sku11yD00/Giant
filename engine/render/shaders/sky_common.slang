@@ -162,6 +162,7 @@ struct Sky {
     uint bolt_buffer;     // its points and balls (bolt_glow): the params' buffer
     uint bolt_offset;     // and where in it
     float under;          // how far under the ground the camera is, 0 to 1 (negative: no fog_light.slang to tell its air from the open air: air_unlit)
+    float4 cover_near;    // the cover map's near square: xy: its corner, camera-relative; z: metres to add to its heights; w: to the wide one's
     float4 shelter;       // xyz: the frame's camera in air_shelter.slang's cells, metres; w: their read descriptor (negative: none)
     float rainbow;        // 0 to 1: how plain the rainbow is where rain falls in the sun
     float aurora;         // 0 to 1: the northern lights' strength (0: none)
@@ -225,7 +226,9 @@ static const float k_zone_fog_under = 150.0;
 static const float k_fog_sun_most = 0.75;
 static const uint k_cover_bodies = 64;      // big bodies over the cover map at most (gpu: renderer.h k_cover_bodies)
 static const uint k_cover_size = 256;       // texels a side (gpu: renderer.cpp k_cover_size)
+static const float k_cover_near = 0.25;     // metres a texel of its near square (Sky::cover_near): the finest voxels' size
 static const float k_cover_low = 1.5;       // metres over a surface under which what covers it is a thing, not a roof
+static const float k_cover_own = 2.5;       // metres a leaning surface may climb in its own texels
 static const float k_deck_fill = 0.6;   // an overcast's fill of the gaps between its clouds (the outline's level)
 static const float k_deck_swell = 0.4;  // how far the fill swings with the pattern (thick and thin places)
 static const float k_deck_base = 0.25;  // how far up the layer its base sits where it is thinnest
@@ -388,6 +391,7 @@ Sky load_sky(uint descriptor, uint offset) {
     s.under = under.x;
     s.high_cloud_kinds = uint3(under.yzw);
     s.shelter = load4(b, offset + k_under_at + 16u);
+    s.cover_near = load4(b, offset + k_under_at + 32u);
     return s;
 }
 
@@ -2337,6 +2341,58 @@ float weather_noise(float2 at, float cell, uint seed) {
     return lerp(lerp(n00, n10, w.x), lerp(n01, n11, w.x), w.y);
 }
 
+// The cover map holds two squares, one above the other: k_cover_size texels of a metre, and under
+// them as many of k_cover_near a side round the camera (a roof's edge near by is drawn where it is),
+// each on its own texels' grid in the world, so a texel stays in its place as the camera moves. One is
+// drawn a frame, in turns (renderer.cpp): Sky::cover_near has the near one's corner, and what to add
+// to each one's heights, which are from the camera's as it was then.
+// Under the two are their guides (sky.slang cs_weather_cover_guide): for each texel of both the highest
+// height in the texels round it that a point in it asks (cover_round), then the same with the lowest.
+// Most points on flat ground and floors are over the one or well under the other: one read, or two, is
+// their answer. (A slope climbs in its own texels, so there the wide square is often read as well.)
+static const uint k_cover_rows = 6u * k_cover_size; // the map's rows (gpu: renderer.cpp k_cover_rows)
+int cover_round(bool near) { return near ? 2 : 1; } // texels either side: near by four places a texel aside are asked
+
+// How open to the sky `q` (camera-relative x, z) is for a surface at `p`, facing `n`, by one of the cover
+// map's squares (`corner_at`: its corner; `texel`: metres; `row`: its first row): x: 0 to 1, each of the
+// four texels round it judged by itself and blended (heights do not blend across a roof's edge);
+// y: the same with what is low over the point left out.
+float2 cover_open(Sky s, float2 q, float3 p, float3 n, float2 corner_at, float texel, uint row, float lift) {
+    const float2 st = (q - corner_at) / texel - 0.5;
+    const float2 corner = clamp(floor(st), 0.0, float(k_cover_size) - 2.0);
+    const float2 w = saturate(st - corner);
+    // (One gather: the four heights at (0,1), (1,1), (1,0), (0,0) of the square the point is in, asked
+    // for at the corner the four share, so the card and these weights never disagree on the square.)
+    const float2 at = (corner + 1.0 + float2(0.0, float(row))) / float2(float(k_cover_size), float(k_cover_rows));
+    const float4 h = read_texture_float(s.cover).GatherRed(get_sampler(k_sampler_linear_clamp), at);
+    // What leans is in its own texels higher up its slope: each texel is allowed what the surface's
+    // own plane climbs to within it (to k_cover_own), or every steep bank and leaning wall sheltered
+    // itself in bands.
+    float4 own = float4(0.0, 0.0, 0.0, 0.0);
+    if (n.y > 0.0) {
+        const float2 slope = -n.xz / max(n.y, 0.1); // metres up a metre along x and z
+        const float2 to_corner = (corner + 1.0) * texel + corner_at - p.xz;
+        const float half_texel = 0.5 * texel;
+        const float within = (abs(slope.x) + abs(slope.y)) * half_texel;
+        const float4 dx = to_corner.x + float4(-half_texel, half_texel, half_texel, -half_texel);
+        const float4 dz = to_corner.y + float4(half_texel, half_texel, -half_texel, -half_texel);
+        own = clamp(slope.x * dx + slope.y * dz + within, 0.0, k_cover_own) * smoothstep(0.0, 0.3, n.y);
+    }
+    // At (or above) what is on top (the map is a voxel low already): open.
+    const float4 over = h + lift - (p.y + max(n.y, 0.0) * 0.25) - own;
+    const float4 plain = saturate((0.25 - over) / 0.5);
+    const float4 thing = 1.0 - smoothstep(k_cover_low, k_cover_low + 1.0, over);
+    const float4 share = float4((1.0 - w.x) * w.y, w.x * w.y, w.x * (1.0 - w.y), (1.0 - w.x) * (1.0 - w.y));
+    return float2(dot(plain, share), dot(max(plain, thing), share));
+}
+
+// What is low over the point (under k_cover_low: a box, a crate, a car, and fading out a metre higher:
+// crates stacked) is a thing standing there, not a roof, wherever there is also open sky close by:
+// its texels left a dry (or snowless) band round each (a box sat in a pale square after rain), where
+// the rain falls slanted and splashes anyway. Under a ceiling nothing close by is open, and a table,
+// a shelf, a low loft stay as dry as the room.
+float cover_past_things(float2 open) { return lerp(open.x, open.y, saturate(open.x * 6.0)); }
+
 // How open to the sky a camera-relative point on a surface with normal `n`
 // is (1: rain and snow reach it; 0: something above shelters it), from the
 // cover map. A wall is judged from the open air just in front of it.
@@ -2345,7 +2401,10 @@ float weather_noise(float2 at, float cell, uint seed) {
 // too; what lies on surfaces (wet, snow) goes by roofs alone, so the ground
 // does not dry under her as she walks over it, nor her own skin under her
 // own bones.
-float open_sky_for(Sky s, float3 p, float3 n, bool falling) {
+// `plain`: by the nearest texel alone (always so for what falls), for the far field. The rest is
+// for what is near on the ground and it is long: call it once in a shader (three copies of it in the shading
+// cost every pixel 0.2 ms at 4K, dry weather too, PC 2026-12-30).
+float open_sky_for(Sky s, float3 p, float3 n, bool falling, bool plain = false) {
     if ((s.weather_flags & 4u) == 0u) {
         return 1.0;
     }
@@ -2354,37 +2413,99 @@ float open_sky_for(Sky s, float3 p, float3 n, bool falling) {
     if (any(uv < 0.0) || any(uv >= 1.0)) {
         return 1.0;
     }
-    // The nearest texel: heights do not blend across a roof's edge.
-    const int2 t = clamp(int2(uv * float(k_cover_size)), int2(0, 0), int2(int(k_cover_size) - 1, int(k_cover_size) - 1));
-    float h;
-    if (falling) {
-        h = read_texture_float(s.cover_falling).Load(int3(t, 0));
-    } else {
-        // For the surfaces. Where the texel says something low stands over the point (under
-        // k_cover_low above it: a box, a crate, not a roof), the lowest of the eight round it is
-        // taken too: a metre's texel left a dry (or snowless) band that wide round anything
-        // standing on the ground (a box sat in a pale square after rain), where the rain falls
-        // slanted and splashes anyway. Under a roof, an eave or a bridge the texel alone counts.
+    const float reach = 0.5 * k_cover_near * float(k_cover_size); // metres the near square goes to
+    const float aside = max(abs(q.x), abs(q.y));
+    if (falling || plain) {
+        // The nearest texel: heights do not blend across a roof's edge.
+        const bool close = aside < reach - 2.0;
+        const float2 texel = close ? (q - s.cover_near.xy) / k_cover_near : uv * float(k_cover_size);
+        const int2 t = clamp(int2(texel), int2(0, 0), int2(int(k_cover_size) - 1, int(k_cover_size) - 1));
+        const float h = read_texture_float(falling ? s.cover_falling : s.cover).Load(int3(t.x, t.y + (close ? int(k_cover_size) : 0), 0)) +
+                        (close ? s.cover_near.z : s.cover_near.w);
+        // At (or above) what is on top (the map is a voxel low already): open.
+        return saturate((p.y + max(n.y, 0.0) * 0.25 - h + 0.25) / 0.5);
+    }
+    // For the surfaces: the guide first. Over all there is round the point, or well under it: the answer
+    // the rest would give.
+    const float by_near = saturate((reach - 4.0 - aside) / 6.0); // (the finest voxels end up to two bricks short of the near square's rim)
+    {
+        const bool near = by_near >= 1.0;
+        const float2 texel = near ? (q - s.cover_near.xy) / k_cover_near : uv * float(k_cover_size);
+        const int2 t = clamp(int2(texel), int2(0, 0), int2(int(k_cover_size) - 1, int(k_cover_size) - 1));
+        const int row = t.y + int(k_cover_size) * (near ? 3 : 2);
+        const float level = p.y + max(n.y, 0.0) * 0.25 - (near ? s.cover_near.z : s.cover_near.w);
         Texture2D<float> cover = read_texture_float(s.cover);
-        h = cover.Load(int3(t, 0));
-        const float over = h - p.y;
-        if (over > 0.0 && over < k_cover_low) {
-            const int last = int(k_cover_size) - 1;
-            [unroll] for (int j = -1; j <= 1; ++j) {
-                [unroll] for (int i = -1; i <= 1; ++i) {
-                    if (i != 0 || j != 0) {
-                        h = min(h, cover.Load(int3(clamp(t + int2(i, j), int2(0, 0), int2(last, last)), 0)));
-                    }
-                }
+        if (cover.Load(int3(t.x, row, 0)) - level <= -0.24995) { // (as the sum below takes 0.9999 for all)
+            return 1.0;
+        }
+        if (near || by_near <= 0.0) {
+            // (Not what a leaning surface may climb in its own texels, cover_open's `own` at its most.)
+            const float across = near ? k_cover_near : s.cover_size / float(k_cover_size);
+            const float climbs = n.y > 0.0 ? min((abs(n.x) + abs(n.z)) / max(n.y, 0.1) * (2.0 * across + 1.0), k_cover_own) : 0.0;
+            if (cover.Load(int3(t.x, row + 2 * int(k_cover_size), 0)) - level - climbs >= 0.25) {
+                return 0.0;
             }
         }
     }
-    // At (or above) what is on top (the map is a voxel low already): open.
-    return saturate((p.y + max(n.y, 0.0) * 0.25 - h + 0.25) / 0.5);
+    // Then the wide square. All open round the point is the answer.
+    const float2 wide = cover_open(s, q, p, n, s.cover_origin, s.cover_size / float(k_cover_size), 0u, s.cover_near.w);
+    // (All open but for the sum's rounding. All shut is not the answer near by: the first texel under a roof
+    // may be a hand in from its edge, where the near square still says open, and the edge between the two
+    // was a straight line along the metres.)
+    if (wide.x >= 0.9999 || (wide.x <= 0.0 && by_near <= 0.0)) {
+        return wide.x >= 0.9999 ? 1.0 : 0.0;
+    }
+    // Near by: how much of the metre round the point is open, from four places in the near square. A
+    // roof's edge has half of it open whichever way it runs, and so has a wall's foot, a little less for
+    // the voxels being fatter than the wall: shut only where most of it is covered, a hand or two in.
+    float2 close = float2(0.0, 0.0);
+    if (by_near > 0.0) {
+        [loop] for (int i = 0; i < 4; ++i) {
+            const float2 aside_by = float2((i & 1) != 0 ? 0.25 : -0.25, (i & 2) != 0 ? 0.25 : -0.25);
+            close += 0.25 * cover_open(s, q + aside_by, p, n, s.cover_near.xy, k_cover_near, k_cover_size, s.cover_near.z);
+        }
+        if (by_near >= 1.0 && (close.x <= 0.0 || close.x >= 0.9999)) {
+            return close.x <= 0.0 ? 0.0 : 1.0; // (well under a roof, or out from under it)
+        }
+    }
+    // Rain and snow blow a little way in under an edge, further here than there: two sizes of noise,
+    // 0.5 m and 0.125 m, that wrap with the weather's; each its mean where it is too far off to
+    // resolve, and on a wall, whose every height has the one place. No ruler's line.
+    float ragged = 0.0; // -0.5 to 0.5
+    const float2 keep = saturate(2.0 - length(p) / float2(80.0, 20.0)) * saturate(n.y * 3.0);
+    if (keep.x > 0.0) {
+        const float2 at = s.place + q;
+        ragged += (weather_noise(at, 0.5, 79u) - 0.5) * 0.7 * keep.x;
+        if (keep.y > 0.0) ragged += (weather_noise(at, 0.125, 73u) - 0.5) * 0.3 * keep.y;
+    }
+    // By the wide square alone: where a roof's edge falls between two texels a metre apart is not known,
+    // so only what is well under it is shut (or a wall's foot was bare to its texel's middle).
+    const float far_open = smoothstep(0.04, 0.2, cover_past_things(wide) * (1.0 + 1.2 * ragged));
+    if (by_near <= 0.0) {
+        return far_open;
+    }
+    const float near_open = smoothstep(0.1, 0.24, cover_past_things(close) + 0.2 * ragged);
+    return lerp(far_open, near_open, by_near);
 }
 
 float open_sky(Sky s, float3 p, float3 n) {
     return open_sky_for(s, p, n, false);
+}
+// For glass (its two faces): one look at the finest square there, blended, no ragged edge. What is low before
+// a pane (a planter) is no roof, and a wall's own thick voxels in a texel or two do not shut the pane in it.
+float open_sky_glass(Sky s, float3 p, float3 n) {
+    if ((s.weather_flags & 4u) == 0u) {
+        return 1.0;
+    }
+    const float2 q = p.xz + n.xz * 0.75;
+    const float2 uv = (q - s.cover_origin) / s.cover_size;
+    if (any(uv < 0.0) || any(uv >= 1.0)) {
+        return 1.0;
+    }
+    const bool close = max(abs(q.x), abs(q.y)) < 0.5 * k_cover_near * float(k_cover_size) - 4.0;
+    const float2 open = cover_open(s, q, p, n, close ? s.cover_near.xy : s.cover_origin, close ? k_cover_near : s.cover_size / float(k_cover_size),
+                                   close ? k_cover_size : 0u, close ? s.cover_near.z : s.cover_near.w);
+    return smoothstep(0.04, 0.2, cover_past_things(open));
 }
 
 // Rain on the water and on puddles (W5c): rings spreading from where drops land. Three
@@ -2605,10 +2726,11 @@ float snow_lies(float2 at, float cover, float tilt, float pixel) {
 // `moves`: it may move (render::Blotches not `world`): snow lies evenly on it, or the ground's patches slid over it.
 // `film`: how much of it a film of water lies over (0 to 1), snow aside.
 // `buried`: how much of what sinks there (shape.deep) is filled with snow, level with what lies round it.
+// `afar`: the far field's (a constant: how open it stands by the nearest texel alone).
 // `shape`: the ground's own there (GroundShape): what lies low holds water first and longest.
 void weather_surface(Sky s, float3 p, float wet_already, GroundShape shape, inout float3 base, inout float rough, inout float metal,
                      inout float3 n, float3 surface_n, float pixel, bool moves, out float puddle, out float covered,
-                     out float buried, out float film) {
+                     out float buried, out float film, bool afar = false) {
     puddle = 0.0;
     covered = 0.0;
     buried = 0.0;
@@ -2617,7 +2739,7 @@ void weather_surface(Sky s, float3 p, float wet_already, GroundShape shape, inou
         wet_surface(wet_already, base, rough, metal);
         return;
     }
-    const float open = open_sky(s, p, n);
+    const float open = open_sky_for(s, p, n, false, afar);
     if (open <= 0.0) {
         wet_surface(wet_already, base, rough, metal);
         return;

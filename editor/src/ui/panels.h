@@ -16,6 +16,7 @@
 #include "scatter_panel.h"
 #include "unreal_popup.h"
 #include "destruction_panel.h"
+#include "people_editors.h"
 #include "timeline_panel.h"
 #include "leak_panel.h"
 #include "profiler_panel.h"
@@ -84,7 +85,8 @@ private:
     void draw_path_pen();       // the path pen's points over the viewport
     void draw_water();         // all water: moving water, sea and surf, waterfalls (water_panel.cpp)
     void draw_effects();       // effects running, and buttons playing each once
-    void draw_people();        // the People panel: list, filter, follow one, what it does and why
+    void draw_people();        // the People panel: its tabs (people_editors.h) and
+    void draw_people_list();   // the people: list, filter, follow one, what it does and why
     void draw_chat();          // the Chat panel: the conversation with Claude, and a box to write in
     void draw_log();
     void draw_picture();  // the Picture panel: the look, then the sections added to it (panel_sections.h)
@@ -115,6 +117,7 @@ private:
     ScatterPanel m_scatter;            // the Scatter panel (after the graph panel, which it opens)
     UnrealPopup m_unreal;              // File > Import from Unreal project
     TimelinePanel m_timeline;          // the Timeline panel: a cutscene's keys and events, its playhead
+    PeopleEditors m_people_editors;    // the People panel's looks, routines, behaviours and one person's fields
     DestructionPanel m_destruction;    // the Destruction panel: how much breaking makes, in this world and on this PC
     AssetBrowser m_assets;    // the Assets panel
     QuickFind m_quick;        // Ctrl+P's find box and Ctrl+Space's asset drawer

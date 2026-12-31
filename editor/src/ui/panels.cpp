@@ -132,7 +132,7 @@ bool contains_ignoring_case(const std::string& text, const std::string& needle) 
 } // namespace
 
 EditorPanels::EditorPanels(ai::CommandRegistry& commands, EditorState& state, const LogHistory& log)
-    : m_commands(commands), m_state(state), m_log(log), m_viewport(commands, state), m_scatter_graph(commands, state), m_scatter(commands, state, m_scatter_graph), m_unreal(commands, state), m_timeline(commands, state), m_destruction(commands, state), m_assets(commands, state), m_quick(commands, state),
+    : m_commands(commands), m_state(state), m_log(log), m_viewport(commands, state), m_scatter_graph(commands, state), m_scatter(commands, state, m_scatter_graph), m_unreal(commands, state), m_timeline(commands, state), m_people_editors(commands, state), m_destruction(commands, state), m_assets(commands, state), m_quick(commands, state),
       m_leaks(commands), m_profiler(commands, state), m_weather(commands, state), m_building(commands, state), m_commands_panel(commands, state),
       m_file_menu(commands, state,
                   {[this] { return work_unsaved(); }, [this] { return m_commands.execute("save_world", ai::Json::object(), {0, true}).ok; },
@@ -185,7 +185,7 @@ EditorPanels::EditorPanels(ai::CommandRegistry& commands, EditorState& state, co
     add(DestructionPanel::k_name, "World", DockSlot::left_bottom, "Breaking, blasts and fire: how much at once, dust, marks and smoke.",
         [this] { m_destruction.draw(); }, false);
     add_breaking_card(commands, state);
-    add(k_people, "World", DockSlot::right_bottom, "The people: who they are, what they do and why.", [this] { draw_people(); });
+    add(k_people, "World", DockSlot::right_bottom, "The people: who they are, how they look, what they do through the day and as things happen.", [this] { draw_people(); });
     add(k_game, "World", DockSlot::right_bottom, "The game's own rules: falling, subtitles, bullets, footsteps, what people notice, crowds.",
         {}, false);
     add(k_chat, "Tools", DockSlot::right_bottom, "Talk with Claude, who can drive the editor.", [this] { draw_chat(); });
@@ -3393,6 +3393,22 @@ void EditorPanels::draw_clock() {
 }
 
 void EditorPanels::draw_people() {
+    if (!ImGui::BeginTabBar("people tabs", ImGuiTabBarFlags_FittingPolicyScroll)) return;
+    const auto tab = [](const char* name, const char* about, const auto& draw) {
+        const bool open = ImGui::BeginTabItem(name);
+        item_help(name, about);
+        if (!open) return;
+        draw();
+        ImGui::EndTabItem();
+    };
+    tab("Everyone", "Who is in the world: find one, change it, follow it.", [this] { draw_people_list(); });
+    tab("Looks", "How the kinds of people look.", [this] { m_people_editors.draw_looks(); });
+    tab("Routines", "What people do through the day.", [this] { m_people_editors.draw_routines(); });
+    tab("Behaviours", "What people do as things happen to them.", [this] { m_people_editors.draw_behaviours(); });
+    ImGui::EndTabBar();
+}
+
+void EditorPanels::draw_people_list() {
     const world::Scene& scene = m_state.scene;
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 12.0f);
     if (ImGui::InputTextWithHint("##people_filter", "Find a person", m_people_filter_buffer.data(),
@@ -3414,6 +3430,10 @@ void EditorPanels::draw_people() {
     if (m_person_scene != scene.identity()) { // another scene's ids are other people
         m_person_scene = scene.identity();
         m_person_shown = 0;
+    }
+    if (const std::optional<world::PersonId> made = m_people_editors.draw_add_person()) {
+        m_person_shown = *made;
+        m_person_why_frame = -1;
     }
 
     const std::vector<world::PersonId>& shown = m_people_list.shown();
@@ -3487,13 +3507,12 @@ void EditorPanels::draw_people() {
     const world::Person* person = m_person_shown != 0 ? world::find_person(scene.people, m_person_shown) : nullptr;
     if (person == nullptr) {
         m_person_shown = 0;
-        hint("Pick a person to see what it does and why.");
+        hint("Pick a person to change it, and to see what it does and why.");
     } else {
         ImGui::Separator();
         ImGui::TextUnformatted(person->name.empty() ? "(no name)" : person->name.c_str());
-        ImGui::Text("Id %llu   look %s   home %s", static_cast<unsigned long long>(person->id),
-                    person->look.empty() ? "-" : person->look.c_str(),
-                    person->home.empty() ? "-" : person->home.c_str());
+        ImGui::SameLine();
+        ImGui::TextDisabled("number %llu", static_cast<unsigned long long>(person->id));
         // The words are made anew six times a second or so, not every frame.
         if (m_person_why_frame < 0 || frame - m_person_why_frame >= 10) {
             m_person_why = person_why(m_state, *person);
@@ -3521,6 +3540,7 @@ void EditorPanels::draw_people() {
             }
         }
         ImGui::EndDisabled();
+        m_people_editors.draw_person(*person); // (last: it may be removed)
     }
 }
 

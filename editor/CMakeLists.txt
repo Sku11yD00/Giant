@@ -214,6 +214,7 @@ add_executable(giant_editor
   src/ui/water_panel.cpp
   src/ui/water_things.cpp
   src/ui/destruction_panel.cpp
+  src/ui/people_editors.cpp
   src/ui/profiler_panel.cpp
   src/ui/weather_controls.cpp
   src/ui/weather_panel.cpp
@@ -451,6 +452,7 @@ if(GIANT_BUILD_TESTS)
     tests/test_weather_zone_things.cpp
     tests/test_cards.cpp
     tests/test_destruction_panel.cpp
+    tests/test_people_editors.cpp
     tests/test_animation_cards.cpp tests/test_game_sections.cpp
     tests/test_character_cards.cpp
     tests/test_placed_things.cpp
@@ -475,7 +477,7 @@ if(GIANT_BUILD_TESTS)
                  src/ui/dock_layout.cpp
                  src/panel_sections.cpp src/placed_things.cpp src/placed_kinds.cpp src/placed_commands.cpp src/ui/command_form.cpp src/ui/file_menu.cpp src/ui/engine_sections.cpp src/editor_commands.cpp
                  src/look_zone_commands.cpp src/building_commands.cpp src/ui/animation_cards.cpp src/ui/leak_panel.cpp src/ui/water_things.cpp src/ui/light_sections.cpp src/ui/game_sections.cpp
-                 src/profiler.cpp src/profiler_commands.cpp src/ui/theme.cpp src/ui/bars.cpp src/ui/setting_filter.cpp src/ui/setting_tips.cpp src/ui/weather_controls.cpp src/ui/weather_panel.cpp src/ui/weather_zone_things.cpp src/ui/cards.cpp src/ui/character_cards.cpp src/ui/destruction_panel.cpp src/ui/building_panel.cpp src/ui/look.cpp src/ui/entity_kinds.cpp src/ui/imgui_layer.cpp src/ui/start_screen.cpp src/ui/soft_ui.cpp src/ui/placed_view.cpp src/ui/road_cards.cpp)
+                 src/profiler.cpp src/profiler_commands.cpp src/ui/theme.cpp src/ui/bars.cpp src/ui/setting_filter.cpp src/ui/setting_tips.cpp src/ui/weather_controls.cpp src/ui/weather_panel.cpp src/ui/weather_zone_things.cpp src/ui/cards.cpp src/ui/character_cards.cpp src/ui/destruction_panel.cpp src/ui/people_editors.cpp src/ui/building_panel.cpp src/ui/look.cpp src/ui/entity_kinds.cpp src/ui/imgui_layer.cpp src/ui/start_screen.cpp src/ui/soft_ui.cpp src/ui/placed_view.cpp src/ui/road_cards.cpp)
   target_link_libraries(giant_editor_tests PRIVATE giant_editor_fonts giant::core giant::platform giant::rhi giant::geometry giant::texture
                         giant::render giant::world giant::sim giant::nav giant::audio giant::save giant::ui giant::ai giant::test_main third_party::imgui third_party::imguizmo SDL3::SDL3-static)
   target_include_directories(giant_editor_tests PRIVATE ${PROJECT_SOURCE_DIR}/engine/geometry/tests) # gltf_test_files.h
