@@ -4880,7 +4880,9 @@ before a blow, so a town at rest costs what it did.
   shards it breaks into after the kit's pieces, each with the pane as its
   `KitPiece::parent`: the pane stands and is drawn as the one box it is
   till it is struck, then its shards fall in its place (64 at most, what
-  may be cut from one piece). Left as they are: kits that are cut already
+  may be cut from one piece); the kit gets other ways to break as a cut
+  kit does (`Kit::other_cuts`, two to four, each pane cut anew), so walls
+  of one kit side by side do not break alike. Left as they are: kits that are cut already
   (a whole look, other cuts), what moves (dynamic, swinging, moved by a
   cutscene), what is hidden, a prefab's part, glass under 10 cm or over
   60 m, a slab over 20 m each way (a sheet of ice). In the editor it is one
@@ -4965,8 +4967,7 @@ before a blow, so a town at rest costs what it did.
   over 10 cm thick, of fewer than three shards, or whose shards are cut
   again lose all; the frame of a neighbour that is no part of the building,
   once gone, is noticed by `look_at_lying` alone (within two seconds, and
-  only where nothing at all touches what is left); every wall of one kit has
-  its window cut the same way, only the blows differ.
+  only where nothing at all touches what is left).
 
 ### Limbs that strike, and the marks blows leave (destruction PR 2)
 
@@ -13521,7 +13522,7 @@ entity is not in the scene yet, has no body yet, or whose ground (the
 tile, or a game's still waiting) is not in yet waits, one moved in the world since (its transform not
 `of`) or not dynamic any more is skipped, and all of them go if that
 simulation stops. Autosave: while playing, every `autosave_seconds` of
-play (300; set_autosave, 0 off), a save to slot `autosave`, not while a
+play (300; `world::RunSettings`, set_run_settings, 0 off; set_autosave for a session), a save to slot `autosave`, not while a
 save or load is under way or the player is being put down;
 bodies still waiting are saved as they were; it has its own base (a save to
 the user's slot after it is still of changes), it shows in get_save's
