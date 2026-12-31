@@ -54,7 +54,7 @@ struct Frame {
     // z: supersampling, the frame's pixels down one of the target's (shown_pixels below; 0 in a shadow's frame).
     float4 grow;
     // The tone mapper's look (tone_map.slang tone_map_by): x the white
-    // point, y contrast, z saturation.
+    // point, y contrast, z saturation, w PBR Neutral's toe.
     float4 tone;
     // The screen (tone_map.slang display_output): x 1 HDR10, y paper
     // white nits, z the brightest shown over it.

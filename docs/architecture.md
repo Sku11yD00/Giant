@@ -3318,7 +3318,12 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
     Filmic, Lottes and both Reinhards; 0.5 to 64, default 6), `tone_contrast` (stops
     from middle grey scaled before the curve, 0.5 to 2) and
     `tone_saturation` (after it, 0 to 2); contrast is per channel, so
-    it moves saturation a little too, as a film's does. Light is held
+    it moves saturation a little too, as a film's does. `tone_toe` (0 to
+    1, default 1; PBR Neutral only) is how much of that curve's
+    subtraction is kept: it takes up to 0.04 off every channel, in dim
+    light nearly all of the weakest, so brown hair in shade came out with
+    two to three times its red over blue and half its light; at 0 dim
+    colours keep their hue and their light. Light is held
     under 65504 before any curve, so a blazing highlight never makes
     inf / inf. Bad values (NaN, out of range)
     are clamped or fall back on the CPU. The picture's look

@@ -1636,10 +1636,13 @@ struct RenderSettings {
     // own).
     // tone_contrast: stops from middle grey scaled before the curve (0.5
     // to 2; 1: none). tone_saturation: colour after it (0 grey to 2; 1:
-    // none).
+    // none). tone_toe: how much PBR Neutral takes off the darks (0 to 1; 1:
+    // its own curve, shade dark and strongly coloured; 0: none, shade as
+    // light and as coloured as it is lit; the others have their own).
     float tone_white = 6.0f;
     float tone_contrast = 1.0f;
     float tone_saturation = 1.0f;
+    float tone_toe = 1.0f;
     // The picture's look (lit views; Unity's and Godot's colour
     // adjustments), all of it in the image's last pass, on the pixel it
     // already shades: no pass, no texture, and nothing at all when every

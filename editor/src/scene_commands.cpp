@@ -1467,6 +1467,7 @@ Json render_settings_json(const EditorState& state) {
             {"tone_white", state.render_settings.tone_white},
             {"tone_contrast", state.render_settings.tone_contrast},
             {"tone_saturation", state.render_settings.tone_saturation},
+            {"tone_toe", state.render_settings.tone_toe},
             {"grade_temperature", state.render_settings.grade_temperature},
             {"grade_tint", state.render_settings.grade_tint},
             {"grade_lift", vec3_json(state.render_settings.grade_lift)},
@@ -4699,7 +4700,8 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "(Uchimura's), lottes (AMD's), reinhard, reinhard_luminance (hue kept), unreal_classic (Unreal Engine 3's), linear "
          "(none, clipped) or exposure_bands (an exposure check: one-stop colour bands, cyan middle grey). tone_white: the "
          "exposed light that comes out white with aces, filmic, lottes and both reinhards (default 6). tone_contrast: stops from middle "
-         "grey scaled before the curve (default 1: none). tone_saturation: colour after it (default 1; 0 grey). "
+         "grey scaled before the curve (default 1: none). tone_saturation: colour after it (default 1; 0 grey). tone_toe: how much "
+         "pbr_neutral darkens and colours shade (default 1: its own curve; 0: shade as light and as coloured as it is lit). "
          "The picture's look (Unity's and Godot's colour adjustments; in the image's last pass, free when all are their "
          "defaults): grade_temperature (-1 cool to 1 warm) and grade_tint (-1 green to 1 magenta), the white balance before the "
          "tone mapper; grade_lift ([r, g, b], -0.5 to 0.5: added to the darks), grade_gamma ([r, g, b], 0.25 to 4: the "
@@ -4836,6 +4838,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"tone_white", number(0.5, 64, "Exposed light that comes out white with aces, filmic, lottes and both reinhards. Default 6.")},
                 {"tone_contrast", number(0.5, 2, "Contrast around middle grey before the tone mapper. Default 1: none.")},
                 {"tone_saturation", number(0, 2, "Colour after the tone mapper. Default 1; 0 grey.")},
+                {"tone_toe", number(0, 1, "How much pbr_neutral darkens and colours shade. Default 1: its own curve; 0: none.")},
                 {"grade_temperature", number(-1, 1, "White balance: -1 cool (blue) to 1 warm (orange). Default 0.")},
                 {"grade_tint", number(-1, 1, "White balance: -1 green to 1 magenta. Default 0.")},
                 {"grade_lift", triple(-0.5, 0.5, "[r, g, b] added to the darks of the tone mapped image, none at white. Default 0.")},
@@ -5023,6 +5026,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.tone_white = args.value("tone_white", r.tone_white);
              r.tone_contrast = args.value("tone_contrast", r.tone_contrast);
              r.tone_saturation = args.value("tone_saturation", r.tone_saturation);
+             r.tone_toe = args.value("tone_toe", r.tone_toe);
              r.grade_temperature = args.value("grade_temperature", r.grade_temperature);
              r.grade_tint = args.value("grade_tint", r.grade_tint);
              if (args.contains("grade_lift")) r.grade_lift = vec3_from(args["grade_lift"]);

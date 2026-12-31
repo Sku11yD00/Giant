@@ -290,6 +290,13 @@ GIANT_TEST("editor: render settings are view state") {
     GIANT_CHECK(!f.run("set_render_settings", {{"tone_contrast", 3}}).ok);
     GIANT_CHECK(!f.run("set_render_settings", {{"tone_saturation", -1}}).ok && rs.tone_saturation == 0.5f);
     GIANT_CHECK(f.run("set_render_settings", {{"tone_white", 6}, {"tone_contrast", 1}, {"tone_saturation", 1}}).ok);
+    // PBR Neutral's toe: whole by default, kept when others change, out of range refused.
+    GIANT_CHECK(shown.value["tone_toe"] == 1.0);
+    GIANT_CHECK(f.run("set_render_settings", {{"tone_toe", 0.25}}).ok && rs.tone_toe == 0.25f);
+    GIANT_CHECK(f.run("set_render_settings", {{"bloom", true}}).ok && rs.tone_toe == 0.25f);
+    GIANT_CHECK(!f.run("set_render_settings", {{"tone_toe", 1.5}}).ok && !f.run("set_render_settings", {{"tone_toe", -0.1}}).ok &&
+                rs.tone_toe == 0.25f);
+    GIANT_CHECK(f.run("set_render_settings", {{"tone_toe", 1}}).ok && rs.tone_toe == 1.0f);
     // The picture's look: neutral by default, set, read back, and held to its ranges.
     GIANT_CHECK(shown.value["grade_temperature"] == 0.0 && shown.value["vignette"] == 0.0 && shown.value["film_grain"] == 0.0 &&
                 shown.value["grade_gain"] == Json::array({1.0, 1.0, 1.0}) && render::picture_look(rs).neutral);
