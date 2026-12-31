@@ -61,7 +61,16 @@ def main():
         pond = tool("place_water", {"name": "pond", "preset": "calm_pond", "x": 0.0, "z": 0.0})
         level = pond["level"]
         say("pond " + json.dumps(pond)[:300])
+        if os.environ.get("MV_SKY", "1") == "1": # (a sky to mirror: against one flat colour a ring hardly shows)
+            for name, args in (("set_weather", {"preset": "fair"}), ("set_weather", {"preset": "clear"})):
+                try:
+                    tool(name, args)
+                    break
+                except RuntimeError as problem:
+                    say(f"{name}: {str(problem)[:300]}")
+            tool("set_time", {"on": True, "hours": 15.5, "speed": 0})
         wait(2.0)
+        say("sky " + json.dumps(tool("get_weather").get("sky", {})))
         look([7.0, level + 2.6, 7.0], [0.0, level, 0.0])
         wait(1.0)
         cost("pond still")
@@ -83,10 +92,10 @@ def main():
         # Wading out from the shore, then swimming: seen from behind and over the shoulder.
         look([0.0, level + 1.8, 13.0], [0.0, level + 1.0, 0.0])
         wait(0.5)
-        tool("set_player_view", {"view": "third", "distance": 5.0})
+        tool("set_player_view", {"view": "third", "distance": 9.0})
         tool("play", {"on": True})
         wait(1.0)
-        tool("set_player_input", {"forward": 1.0, "yaw": 0.0, "pitch": -25.0})
+        tool("set_player_input", {"forward": 1.0, "yaw": 0.0, "pitch": -35.0})
         for k in range(8):
             wait(0.7)
             shot(f"mv_wade_{k}")
