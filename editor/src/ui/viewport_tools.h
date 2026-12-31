@@ -143,6 +143,7 @@ private:
         u32 windows = 0;
         bool door = false, stairs = false;
         u64 changes = 0; // the scene's (a set's pieces edited plan anew)
+        float overhang = 0.0f;
     };
     BuildPlan m_build_plan;
 };

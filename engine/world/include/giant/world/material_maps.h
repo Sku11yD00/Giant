@@ -54,8 +54,12 @@ struct ColourShade {
     // A second colour layer (an image, sRGB) laid over the colour as an overlay (dark darkens,
     // light lightens, mid grey leaves it; on the colours as painted), by `overlay_strength` (0 to 1): a head's "BaseColor
     // Blend2". Before the rest. "" or 0 for none.
+    // `overlay_multiplies`: the layer multiplies the colour instead (white leaves it, dark
+    // darkens): Character Creator's "Blend" map of the Multiply mode, as on hair, where it
+    // darkens the strands lying deep.
     std::string overlay;
     float overlay_strength = 0.0f;
+    bool overlay_multiplies = false;
     bool empty() const {
         return (overlay.empty() || overlay_strength == 0.0f) && (gradient.empty() || (front == 1.0f && back == 1.0f)) && front == 1.0f && brightness[0] == 1.0f && saturation[0] == 1.0f &&
                (kinds.empty() || (brightness[1] == 1.0f && saturation[1] == 1.0f)) &&
@@ -75,7 +79,7 @@ struct ColourShade {
             s.hollows.clear();
             s.hollow_power[0] = s.hollow_power[1] = s.hollow_power[2] = 0.0f;
         }
-        if (s.overlay.empty() || s.overlay_strength == 0.0f) s.overlay.clear(), s.overlay_strength = 0.0f;
+        if (s.overlay.empty() || s.overlay_strength == 0.0f) s.overlay.clear(), s.overlay_strength = 0.0f, s.overlay_multiplies = false;
         return s;
     }
     bool operator==(const ColourShade&) const = default;

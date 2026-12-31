@@ -67,6 +67,8 @@ struct CcMaterial {
     // A head's second layers: "BaseColor Blend2" (laid over its colour) and "NormalMap Blend"
     // (added to its normal map).
     std::string color_blend, normal_blend;
+    // Skin's "MicroNormalMask" (where its pores show) and "SSS Map" (where its light spreads).
+    std::string micro_normal_mask, sss_map;
     // Masks of the skin's areas with roughness scales of their own (a head's three, then a body's one).
     std::array<std::string, 4> areas;
     // "Textures"."Displacement" (exports with Bake Normal to Displacement): its height map, and
@@ -75,6 +77,15 @@ struct CcMaterial {
     double displacement_strength = 100.0;
     // Hair's own maps ("Custom Shader"."Image": "Hair Flow Map", "Hair Root Map", "Hair ID Map").
     std::string hair_flow, hair_root, hair_id;
+    // An eye's own images: "EyeBlendMap2" (a second colour layer), "Sclera Normal", "Iris Normal",
+    // "Inner Iris Mask".
+    std::string eye_blend, sclera_normal, iris_normal, inner_iris_mask;
+    // Hair's "Hair Specular Mask Map": where it shines.
+    std::string hair_shine_mask;
+    // "Textures"."Blend": a second colour layer over the colour, its "Strength" (0 to 100) and
+    // its "Blend Mode" ("Multiply", "Overlay"; others are not drawn, and said).
+    std::string blend, blend_mode;
+    double blend_strength = 100.0;
     // The shader's numbers by their names in the file ("MicroNormal Tiling",
     // "Iris UV Radius"): the finite ones.
     std::map<std::string, double, std::less<>> numbers;

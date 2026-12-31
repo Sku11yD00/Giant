@@ -33,6 +33,19 @@ giant_module(render
     src/graphics_quality.cpp
   DEPENDS core rhi geometry voxel
 )
+# The foam's pictures, built in (giant::render::embedded::water_foam_sea(), water_foam_river()): 512 x 512
+# samples each of one byte, rows from the top (data/README.md says where they are from).
+foreach(picture water_foam_sea water_foam_river)
+  set(picture_cpp ${CMAKE_CURRENT_BINARY_DIR}/${picture}.cpp)
+  add_custom_command(
+    OUTPUT ${picture_cpp}
+    COMMAND ${CMAKE_COMMAND} -DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/data/${picture}.r8 -DOUTPUT=${picture_cpp} -DNAME=${picture}
+            -DNAMESPACE=render::embedded -P ${PROJECT_SOURCE_DIR}/cmake/embed_file.cmake
+    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/data/${picture}.r8 ${PROJECT_SOURCE_DIR}/cmake/embed_file.cmake
+    VERBATIM)
+  target_sources(giant_render PRIVATE ${picture_cpp})
+endforeach()
+
 giant_shaders(render
   SHADERS
     shaders/cull.slang:cs_reset:compute:cull_reset_cs

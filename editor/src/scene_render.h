@@ -87,7 +87,8 @@ struct SceneFrame {
     std::vector<u32> skin_detail;
     std::vector<u32> skin_displacement;
     std::vector<u32> skin_transmission;
-    std::vector<u32> skin_key; // each look's key words (k_skin_key_words: MaterialKey bits 19 to 27, 52 to 55, its gloss, its transmission map)
+    std::vector<u32> skin_masks; // (its masks texture's: SkinLook::detail_mask and spread_mask cooked as one)
+    std::vector<u32> skin_key; // each look's key words (k_skin_key_words: MaterialKey bits 19 to 27, 52 to 55, its gloss, its transmission map, its masks)
     // Faces with expression wrinkles (FaceWrinkles): an animated entity whose mesh has them
     // takes a slot (at most render::k_max_skin_wrinkles; later ones show none), its head's
     // skin look names it, and pose_faces fills its grid from the entity's pose each frame.
@@ -122,9 +123,9 @@ struct SceneFrame {
     // Hair card materials' looks (render::Material::hair_card_look), shared
     // and capped the same way.
     std::vector<render::HairCardLook> hair_card_looks;
-    std::vector<std::array<u32, 3>> hair_card_maps; // each look's flow, root and ID maps (TextureLibrary refs)
+    std::vector<std::array<u32, 4>> hair_card_maps; // each look's flow, root and ID maps and shine mask (TextureLibrary refs)
     // Each look's key words: MaterialKey bits 42 to 51, then the k_hair_key_more_words from 56.
-    static constexpr usize k_hair_key_more_words = 31;
+    static constexpr usize k_hair_key_more_words = 32;
     std::vector<u32> hair_card_key;
     std::vector<render::Decal> decals;
     std::vector<render::LocalLight> lights; // the lamps entities and kit pieces carry (world::Lamp)
@@ -206,6 +207,7 @@ struct SceneFrame {
         u32 light_first = 0; // its lamps (the entity's, or its kit pieces' in order)
         u32 lights = 0;
         bool mirrors = false; // it has a reflector in the cell (`reflectors`)
+        bool glass = false;   // a kit that lies broken and has glass: standing again, its panes get their reflectors
     };
 
     // Material image files are cooked by `textures` (set by the owner; null:
@@ -249,9 +251,9 @@ struct SceneFrame {
     // Each material's maps' refs, by address, within one scene_frame call.
     std::unordered_map<const world::MaterialMaps*, TextureLibrary::MaterialRefs> maps_seen;
     // Each skin's detail, displacement and transmission maps' refs, by address, the same way.
-    std::unordered_map<const world::SkinLook*, std::array<u32, 3>> skin_seen;
+    std::unordered_map<const world::SkinLook*, std::array<u32, 4>> skin_seen;
     // Each hair card look's maps' refs (flow, root, ID), by address, the same way.
-    std::unordered_map<const world::HairCardLook*, std::array<u32, 3>> hair_seen;
+    std::unordered_map<const world::HairCardLook*, std::array<u32, 4>> hair_seen;
     // A skin material found the looks full (the table is made again when
     // an unused material holds one, freeing it).
     bool skin_refused = false;
@@ -283,7 +285,7 @@ struct SceneFrame {
         // then skin's transmission map's ref (k_skin_through_word); then its grime's
         // (world::Grime, k_grime_word on); then its glow and light-through maps' refs, whether it
         // has a through_color, and that colour (k_glow_word on); then a road's section (k_road_word on).
-        u32 bits[99 + k_hair_key_more_words];
+        u32 bits[100 + k_hair_key_more_words];
         bool operator==(const MaterialKey&) const = default;
     };
     struct MaterialHash {

@@ -182,6 +182,9 @@ constexpr std::array k_shade{
     Setting{"shade.overlay_strength", "Second colour layer", 0.0, 1.0, "%.2f",
             "How much of the second colour picture is laid over the first: its darks darken, its lights lighten.", 1.0, Kind::number, false,
             "shade.overlay", true},
+    Setting{"shade.overlay_multiplies", "Second layer only darkens", 0.0, 1.0, "",
+            "On: the second colour picture only darkens (white leaves the colour alone), as on hair's deep strands.", 1.0, Kind::toggle, false,
+            "shade.overlay", true},
     Setting{"normal_second_strength", "Second bump layer", 0.0, 2.0, "%.2f", "How deep the second layer of fine bumps is, on top of the first.",
             1.0, Kind::number, false, "normal_second", true},
 };
@@ -668,7 +671,9 @@ void draw_skin(EditorState& state, CharacterCardsState& keep, const world::Entit
     draw_settings(keep, e, edit, parts, CharacterLook::skin);
     draw_lobes(e, edit, parts);
     draw_areas(keep, e, edit, parts);
-    static constexpr std::array<std::pair<const char*, const char*>, 5> maps{{{"detail_normal", "Pores"},
+    static constexpr std::array<std::pair<const char*, const char*>, 7> maps{{{"detail_normal", "Pores"},
+                                                                              {"detail_mask", "Where pores show"},
+                                                                              {"spread_mask", "Where light spreads"},
                                                                               {"transmission_map", "Thin parts"},
                                                                               {"shine.mask", "Shine"},
                                                                               {"shine.cavity_map", "Pore shine"},
@@ -690,9 +695,10 @@ void draw_eyes_and_hair(EditorState& state, CharacterCardsState& keep, const wor
         const auto parts = choose_part("Part", hair, keep.part[2]);
         draw_settings(keep, e, edit, parts, CharacterLook::hair_cards);
         draw_dyes(e, edit, parts);
-        static constexpr std::array<std::pair<const char*, const char*>, 3> maps{{{"flow_map", "Strand direction"},
+        static constexpr std::array<std::pair<const char*, const char*>, 4> maps{{{"flow_map", "Strand direction"},
                                                                                   {"root_map", "Root to tip"},
-                                                                                  {"id_map", "Strand numbers"}}};
+                                                                                  {"id_map", "Strand numbers"},
+                                                                                  {"shine_mask", "Where it shines"}}};
         draw_maps(look_now(parts.front(), CharacterLook::hair_cards), maps);
         ImGui::PopID();
     }
@@ -870,7 +876,8 @@ void add_character_cards(EditorState& state) {
     mouth.title = "Mouth and face shading";
     mouth.icon = icons::droplet;
     mouth.about = "How bright the teeth, gums and tongue are, how dark the back of the mouth is, the shade inside the nostrils and "
-                  "between the lips, and a face's second colour and bump layers. These are painted into the part's pictures: a "
+                  "between the lips, a second colour layer (a face's, or the one that darkens hair's deep strands) and a face's second "
+                  "bump layer. These are painted into the part's pictures: a "
                   "change shows a moment after the slider is let go, and costs nothing while the game runs.";
     mouth.settings = labels_of({k_shade}, {"Part", "Teeth", "Gums", "Tongue", "Pictures"});
     mouth.order = 115;

@@ -36,7 +36,7 @@ static const uint k_relief_flat = 4u;
 // --- Which skin has relief ------------------------------------------------------
 
 static const uint k_relief_material_bytes = 64; // gpu::Material; flags at +48
-static const uint k_relief_skin_look_bytes = 64; // gpu::SkinLook; relief at +48
+static const uint k_relief_skin_look_bytes = 80; // gpu::SkinLook; relief at +48
 static const uint k_relief_no_texture = 0xFFFFFFFFu;
 
 struct ReliefLook {
