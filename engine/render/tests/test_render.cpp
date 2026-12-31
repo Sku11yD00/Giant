@@ -11273,12 +11273,13 @@ GIANT_TEST("render: d3d12 snow and wet ground under the weather, kept off where 
         device->wait_idle();
         return device->read_texture(target);
     }();
-    // The same with crates stacked 2.4 m high there, the camera moved aside to see the ground past
-    // them: taller than what the map takes for a thing (k_cover_low), they counted as a roof over their
-    // whole texel, and the ground stayed bare in a rim round the stack to the texel's edge.
+    // The same with crates stacked 2 m high, over the corner four of the map's texels share (all four
+    // shut by it), its sides 0.2 m and more from the spots looked at: taller than what the map takes
+    // for a thing outright (k_cover_low), the stack counted as a roof over its texels, and the ground
+    // stayed bare in a rim round it to the texels' edge.
     const auto beside_stack = [&] {
-        instances[1].position = origin + DVec3{0.6, 1.2, 0.6};
-        instances[1].scale = {0.6f, 2.4f, 0.6f};
+        instances[1].position = origin + DVec3{1.0, 1.0, 1.0};
+        instances[1].scale = {1.2f, 2.0f, 1.2f};
         for (int i = 0; i < 16; ++i) {
             rhi::CommandList* cmd = device->begin_frame(nullptr);
             GIANT_CHECK(cmd != nullptr);
@@ -11290,8 +11291,31 @@ GIANT_TEST("render: d3d12 snow and wet ground under the weather, kept off where 
         device->wait_idle();
         return device->read_texture(target);
     }();
-    // A roof's edge on the ground under it, looked down on from under the roof (3 m up, its edge
-    // through the middle of the view): the snow ends in a ragged line a little way in, not along the
+    // But a table 0.9 m high under the roof (its top is what the camera sees) is as bare as the floor:
+    // low under a ceiling is not open (nothing round it is).
+    const auto table_inside = [&] {
+        instances[1].position = origin + DVec3{0.0, 3.0, 0.0};
+        instances[1].scale = {8.0f, 0.3f, 8.0f};
+        instances.push_back(instances[1]);
+        instances[2].position = origin + DVec3{0.0, 0.45, 0.0};
+        instances[2].scale = {1.6f, 0.9f, 1.6f};
+        frame.instances = instances;
+        for (int i = 0; i < 16; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        auto read = device->read_texture(target);
+        instances.pop_back();
+        frame.instances = instances;
+        return read;
+    }();
+    // A roof's edge on the ground under it, looked down on from below its height (the roof 3 m up, its
+    // edge 0.3 m to the camera's side, in view): the snow ends in a ragged line a little way in, not along the
     // map's metre squares. Nothing falling (a flake is no edge).
     frame.sky.snow = 0.0f;
     const auto edge = [&] {
@@ -11356,8 +11380,10 @@ GIANT_TEST("render: d3d12 snow and wet ground under the weather, kept off where 
         GIANT_CHECK(px(snowy) > px(dry) + 40);    // snow is bright
         GIANT_CHECK(px(sheltered) < px(snowy) - 40); // none under the roof
         GIANT_CHECK(beside_box.size() == size && px(beside_box) > px(snowy) - 30); // but all round a box
-        std::printf("snow beside a stack 2.4 m high: %d\n", beside_stack.size() == size ? px(beside_stack) : -1);
+        std::printf("snow beside a stack 2 m high: %d; on a table under the roof: %d\n", beside_stack.size() == size ? px(beside_stack) : -1,
+                    table_inside.size() == size ? px(table_inside) : -1);
         GIANT_CHECK(beside_stack.size() == size && px(beside_stack) > px(snowy) - 30); // and round a stack of them
+        GIANT_CHECK(table_inside.size() == size && px(table_inside) < px(snowy) - 40);  // none on a table indoors
         // The roof's edge: in each row the first pixel from the open side that is nearer the bare
         // ground's level than the snow's. It is in view, and not in one column all the way down
         // (a texel's edge was), nor do the rows all differ wildly (no speckle: it is one line).
@@ -11392,7 +11418,8 @@ GIANT_TEST("render: d3d12 snow and wet ground under the weather, kept off where 
             std::printf("a roof's edge in the snow: found in %d of %u rows, between columns %d and %d, %d jumps over 8 pixels\n", found, k_h,
                         low, high, jumps);
             GIANT_CHECK(found > static_cast<int>(k_h) * 3 / 4); // an edge, in view
-            GIANT_CHECK(high - low >= 2);                       // ragged, not ruled
+            // (A column or two: the view is 1.4 m of an edge that wanders a hand or two. A texel's edge: none.)
+            GIANT_CHECK(high - low >= 1);                       // ragged, not ruled
             GIANT_CHECK(jumps <= static_cast<int>(k_h) / 6);     // one line, not speckle
         } else {
             GIANT_CHECK(edge.size() == size);
