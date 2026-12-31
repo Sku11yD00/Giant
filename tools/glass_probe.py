@@ -680,6 +680,8 @@ def main():
                     tag = "on" if on else "off"
                     shot(f"facade_street_{tag}", (-9.0, GROUND + 1.7, 7.0), (4.0, GROUND + 3.0, 0.0))
                     shot(f"facade_up_{tag}", (-14.0, GROUND + 1.7, 5.0), (8.0, GROUND + 16.0, 0.0))
+                    # (Along the wall, where glass gives back most of the light: the surest sign of the image.)
+                    shot(f"facade_along_{tag}", (-11.0, GROUND + 2.0, 1.2), (3.0, GROUND + 1.9, 0.0))
                     shot(f"facade_far_{tag}", (-20.0, GROUND + 6.0, 18.0), (4.0, GROUND + 9.0, 0.0))
                 tool("set_render_settings", {"glass_reflections": True})
                 for label, at, to in (("facade from the street", (-9.0, GROUND + 1.7, 7.0), (4.0, GROUND + 3.0, 0.0)),
