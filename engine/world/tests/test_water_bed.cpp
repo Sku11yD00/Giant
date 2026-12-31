@@ -372,3 +372,36 @@ GIANT_TEST("water bed: a mouth cuts no bank of higher water, and a river out of 
         }
     }
 }
+
+GIANT_TEST("water bed: the shore of a wide river lying aslant is a line, not the stairs of the ground's samples") {
+    // On level ground, in a cutting and on a dam: where the ground comes out of the water, looked for across the shore.
+    for (const double over : {0.3, 8.0, -3.0}) {
+        for (const float width : {10.0f, 18.0f, 24.0f, 60.0f}) {
+            const double level = 20.0;
+            Terrain t = ground(4, [&](double, double) { return level + over; });
+            const double angle = 0.47, cx = std::cos(angle), cz = std::sin(angle);
+            const Water w = river({{-110 * cx, -110 * cz, width, 20}, {110 * cx, 110 * cz, width, 20}});
+            std::vector<CellCoord> changed;
+            dig_water_bed(t, w, {}, {}, changed);
+            double most = 0.0, sum = 0.0;
+            int places = 0;
+            for (const double side : {-1.0, 1.0}) {
+                for (double along = -60; along <= 60; along += 0.37) {
+                    double out = -3.0;
+                    const auto dry = [&](double o) {
+                        const double off = side * (0.5 * static_cast<double>(width) + o);
+                        return height(t, along * cx - off * cz, along * cz + off * cx) >= level;
+                    };
+                    while (out < 3.0 && !dry(out)) out += 0.02;
+                    most = std::max(most, std::abs(out));
+                    sum += out * out;
+                    ++places;
+                }
+            }
+            const double mean = std::sqrt(sum / places);
+            std::printf("    ground %+.1f m, %.0f m wide: the shore %.2f m off its line, %.2f at most\n", over, static_cast<double>(width), mean, most);
+            // (The ground's samples are 2 m apart: 0.35 m off with a step at the shore. On a dam the bed stays as deep as the ground was.)
+            if (over > 0.0 && width >= 18.0f) GIANT_CHECK(mean < 0.15 && most < 0.5);
+        }
+    }
+}

@@ -15,7 +15,8 @@ namespace {
 
 constexpr double k_reach = 48.0;     // metres past the shore its banks are shaped at most
 constexpr double k_raised_side = 0.5; // a raised bank's outer slope, metres a metre
-constexpr float k_shore_depth = 0.15f; // metres of water at the shore itself
+constexpr float k_shore_depth = 0.15f; // metres of water at the shore itself (a narrow river's: `Shore`)
+constexpr double k_shore_slope = 0.12;  // the ground's slope at least where it runs through a wide water's surface
 // A bank cut back everywhere alike is a road's cutting. So along the water it changes: here it rises at
 // WaterBed::bank from the water's edge, there it starts with a strip and climbs so gently that grass holds most of the
 // way up, k_bank_set_back metres lower than the other in the end. (Set back 4 m, a cut 8 m high still had its bare band
@@ -51,6 +52,29 @@ double bank_most(const WaterBed& bed, double reach, double x, double z, double o
     const double back = k_bank_set_back * gentle * (1.0 - smooth01((out / reach - k_bank_even_from) / (1.0 - k_bank_even_from)));
     return slope * up - back * (1.0 - std::exp(-(1.0 - k_bank_gentlest) * slope * up / k_bank_set_back));
 }
+
+// How the ground runs through the water's surface at a shore. The ground is drawn straight between its samples: where
+// it stepped from under the water to over it from one to the next, a shore lying aslant came out as their staircase,
+// saw teeth along every bank (PC water_place8). One even slope from `wide` metres inside the shore to as far outside
+// comes out as the line it is. A river a few samples wide has no room for that and keeps the step (`even`: 0); so does ground that lay under the
+// water already and is dammed: what is deeper stays.
+struct Shore {
+    double wide = 0.0, slope = 0.0, even = 0.0, rim = 0.0, depth = 0.0;
+
+    Shore(const WaterBed& bed, double spacing, double half_width) {
+        wide = 1.5 * spacing;
+        slope = std::max(static_cast<double>(bed.rim) / wide, std::min(k_shore_slope, static_cast<double>(bed.side)));
+        even = smooth01((half_width / wide - 1.5) / 1.5);
+        rim = static_cast<double>(bed.rim);
+        depth = static_cast<double>(k_shore_depth);
+    }
+    // The bank over the water `out` metres outside the shore, no higher ground to cut; the water's depth `in` metres inside.
+    double over(double out) const { return rim + (slope * std::min(out, wide) - rim) * even; }
+    double under(double in, double side) const {
+        const double step = depth + side * in;
+        return step + (slope * std::min(in, wide) + side * std::max(0.0, in - wide) - step) * even;
+    }
+};
 
 // The bed with every number one to work with.
 WaterBed checked(WaterBed bed) {
@@ -94,6 +118,7 @@ std::vector<Box> boxes_of(const Terrain& terrain, const Water& water, const Wate
 struct Near {
     float inside = -std::numeric_limits<float>::infinity();
     float level = 0.0f;
+    float half = std::numeric_limits<float>::infinity(); // half the river's width there (a lake: as wide as can be)
     // The lowest the ground may stand here to hold the water of every stretch near it (over a bend's inner side two
     // stretches meet at two heights, and the bank is the higher one's).
     float lowest = -std::numeric_limits<float>::infinity();
@@ -258,8 +283,8 @@ void dig_water_bed(Terrain& terrain, const Water& water, const WaterBed& given, 
     for (const CellCoord c : *cells) tiles.emplace(c, Tile(n * n));
     const std::vector<Box> boxes = boxes_of(terrain, water, bed);
     const double flat = 1.5 * s; // (the ground is drawn between its samples: a bank one wide would dip to the water)
-    const auto bank_least = [&](double level, double inside) {
-        return static_cast<float>(level + static_cast<double>(bed.rim) - k_raised_side * std::max(0.0, -inside - flat));
+    const auto bank_least = [&](double level, double inside, double half) {
+        return static_cast<float>(level + Shore(bed, s, half).over(std::max(0.0, -inside)) - k_raised_side * std::max(0.0, -inside - flat));
     };
     // The other water near it, so a place far from any is not asked about each.
     std::vector<Water> beside;
@@ -337,10 +362,11 @@ void dig_water_bed(Terrain& terrain, const Water& water, const WaterBed& given, 
                     inside = std::min(inside, (1.0 - std::hypot(aside / half, 1.0 - along * length / round)) * round);
                 }
                 const double level = static_cast<double>(a.level) + (static_cast<double>(b.level) - static_cast<double>(a.level)) * t;
-                if (!mouth) near.lowest = std::max(near.lowest, bank_least(level, square));
+                if (!mouth) near.lowest = std::max(near.lowest, bank_least(level, square, half));
                 if (static_cast<float>(inside) > near.inside) {
                     near.inside = static_cast<float>(inside);
                     near.level = static_cast<float>(level);
+                    near.half = static_cast<float>(half);
                     near.mouth = mouth;
                 }
             });
@@ -394,15 +420,15 @@ void dig_water_bed(Terrain& terrain, const Water& water, const WaterBed& given, 
             if (!(near.inside > -reach) || std::isnan(height)) continue;
             float to = height;
             if (near.inside >= 0.0f) {
-                to = std::min(height, near.level - std::min(bed.depth, k_shore_depth + bed.side * near.inside));
+                to = std::min(height, near.level - std::min(bed.depth, static_cast<float>(Shore(bed, s, static_cast<double>(near.half)).under(static_cast<double>(near.inside), static_cast<double>(bed.side)))));
             } else {
                 if (near.mouth && !open_mouth) continue;
                 const float out = std::max(0.0f, -near.inside - static_cast<float>(flat));
-                const float lowest = water.kind == WaterKind::lake ? bank_least(static_cast<double>(near.level), static_cast<double>(near.inside)) :
+                const float lowest = water.kind == WaterKind::lake ? bank_least(static_cast<double>(near.level), static_cast<double>(near.inside), static_cast<double>(near.half)) :
                                      near.mouth                          ? -most :
                                                                            near.lowest;
                 // (Most ground stands no higher than the foot, and asks no more.)
-                const float foot = near.level + bed.rim;
+                const float foot = near.level + static_cast<float>(Shore(bed, s, static_cast<double>(near.half)).over(static_cast<double>(-near.inside)));
                 float highest = std::max(lowest, foot);
                 if (height > highest) {
                     const auto [x, z] = place(k);
