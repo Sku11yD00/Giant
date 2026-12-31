@@ -2195,6 +2195,9 @@ struct FrameInput {
     // The ground's layers, for materials with `terrain` (the first
     // k_max_terrain_layers).
     std::span<const TerrainLayer> terrain_layers;
+    // Ground without layers (its materials not `terrain`): the look it has, its colour and roughness alone, for the
+    // soil it leaves at the foot of what stands on it. Not read with terrain_layers.
+    std::optional<TerrainLayer> plain_ground;
     std::span<const Decal> decals;
     std::span<const Decal> decals_over; // more, drawn over those (what comes and goes: the scene's need no copy)
     // Dust in the air, nearest first (lit views; past k_max_dust_puffs left out).

@@ -2646,13 +2646,12 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   mask tiles end a tile past it); one kept out of water alone counts on to
   the horizon where no tile is (so far riverbeds take its colour). Only
   on terrain ground and while GPU foliage grows; ground with no layers is
-  always shaded in the terrain pass as one layer of its plain look (the
-  editor's `ground_layered`), so far grass shows there too, and so does
-  what creeps up the foot of things, which reads the ground's look from
-  the pass (once only under dense grass: plain ground had no soil line).
-  A plain ground so takes the pass's large soft brightness drift (0.82 to
-  1.18 over 32 m and 128 m) as layered ground does; views that are not lit
-  and the far voxel stand-ins keep its flat colour.
+  shaded in the terrain pass as one layer of its plain look while dense
+  grass grows on it (the editor's `ground_layered`), so far grass shows
+  there too. Plain ground without grass goes through no such pass (0.35 to
+  0.46 ms at 4K on a 5090): what creeps up the foot of things takes its one
+  colour and roughness from `FrameInput::plain_ground` (`terrain_on` 2 in
+  resolve.slang), its slope from the ground's heights.
   **Grass shade (`RenderSettings::grass_shade`).** Grown foliage casts no
   shadow of its own (the shadow cache plans from CPU instances, and a page
   a blade would cost what a field cannot pay), so the light a field of
@@ -9101,6 +9100,11 @@ the side faces, with the pixel's own footprint for the sampler's
 gradients. Only where the cover map shows the side stands outdoors: a
 metre out from it, four texels vote, so a room's walls take none, though
 within a hand's width of an outside corner the vote can go either way.
+A pixel reads its material's row first (16 bytes) and nothing more unless
+that asks: the ground's heights for splashes, soil, algae or streaks, the
+cover map only within their reach of the ground or for streaks. Glass
+reads none of it, and the cover map is made in dry weather only for
+streaks or where there is ground.
 
 Breakers (`RenderSettings::water_breakers`, on by default; `breaking` in
 water.slang). Where the bed shelves the surf's waves (one every

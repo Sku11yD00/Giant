@@ -739,7 +739,8 @@ struct ResolveExtras {
     u32 lights;
     u32 light_count;
     // Terrain layers (terrain.slang): the ground's colour and roughness
-    // and its shading normal, full size rgba16_float (terrain_on 0: off).
+    // and its shading normal, full size rgba16_float (terrain_on 0: off; 2: plain
+    // ground without that pass, its colour and roughness in these two, 16 bits each from the lowest).
     u32 terrain_surface;
     u32 terrain_normal;
     u32 terrain_on;

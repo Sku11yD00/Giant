@@ -496,6 +496,7 @@ struct Renderer::FrameData {
     bool grime_ground = false; // some material has dirt splashed up from the ground, or a seam (the heights are wanted)
     bool grime_seam = false;   // the ground creeps up some material
     bool grime_wear = false;   // some material has rain streaks or algae
+    bool grime_streaks = false; // rain streaks (the rest of what stands outdoors take needs ground under it)
     rhi::TransientMemory grime; // a gpu::MaterialGrime per material, the default last (none: no grime anywhere)
     rhi::TransientMemory glow;  // a gpu::MaterialGlow per material, the default last (none: no glow map or tint anywhere)
     rhi::TransientMemory relief_reach; // with relief: a float per material, the default last (gpu::CullPush::relief_reach)
@@ -6866,6 +6867,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     data.grime_ground = false;
     data.grime_seam = false;
     data.grime_wear = false;
+    data.grime_streaks = false;
     for (usize i = 0; i < material_limit; ++i) {
         // (The ground creeping up it: in its flags, terrain.slang's pass reads no table for it.)
         if (const u32 seam = frame.settings.grime ? seam_bits(frame.materials[i], m_gpu_materials[i].flags) : 0u; seam != 0u) {
@@ -6878,6 +6880,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
                     m_gpu_grime.back().ground > 0.0f || m_gpu_grime.back().glass_wear != 0u || m_gpu_grime.back().wear != 0u;
         data.grime_ground = data.grime_ground || m_gpu_grime.back().ground > 0.0f || (m_gpu_grime.back().wear >> 8u) != 0u;
         data.grime_wear = data.grime_wear || m_gpu_grime.back().wear != 0u;
+        data.grime_streaks = data.grime_streaks || (m_gpu_grime.back().wear & 255u) != 0u;
     }
     m_gpu_grime.push_back(gpu::MaterialGrime{});
     data.grime = any_grime ? cmd.upload(bytes_of(m_gpu_grime)) : rhi::TransientMemory{};
@@ -7398,7 +7401,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     const bool weather_cover = frame.sky.on && settings.weather_cover && settings.voxel_world &&
                                (frame.sky.rain > 0.0f || frame.sky.snow > 0.0f || frame.sky.wetness > 0.0f ||
                                 frame.sky.snow_cover > 0.0f || frame.sky.dust_blown > 0.0f || frame.sky.zone_count > 0u || haze_sheltered(frame) ||
-                                (settings.grime && (data.grime_wear || data.grime_ground)) ||
+                                (settings.grime && (data.grime_streaks || (data.grime_ground && m_foliage_heights->tiles() > 0))) ||
                                 (settings.grime && settings.wet_surfaces &&
                                  (frame.sky.rinsed > 0.0f || frame.sky.spotted > 0.0f || frame.sky.frost > 0.0f)));
     if (far_field || m_gi_on || settings.debug_view == DebugView::voxels || weather_cover) {
@@ -7896,7 +7899,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         extras.grime_place[2] = wrap(frame.view.position.z);
     }
     if (settings.grime) {
-        if ((data.grime_wear || data.grime_seam) && wear_pictures()) {
+        if ((data.grime_streaks || ((data.grime_wear || data.grime_seam) && m_foliage_heights->tiles() > 0)) && wear_pictures()) {
             extras.wear_snow = m_device.read_descriptor(m_wear[0]);
             extras.wear_streaks = m_device.read_descriptor(m_wear[1]);
             extras.wear_algae = m_device.read_descriptor(m_wear[2]);
@@ -8061,6 +8064,14 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     extras.terrain_surface = terrain ? m_device.read_descriptor(m_terrain_surface) : data.frame.descriptor;
     extras.terrain_normal = terrain ? m_device.read_descriptor(m_terrain_normal) : data.frame.descriptor;
     extras.terrain_on = terrain ? 1u : 0u;
+    if (!terrain && lit_view && frame.plain_ground && settings.grime && data.grime_seam) {
+        // Plain ground: its look for what of it lies at the foot of things (no pass over the whole view for that).
+        const auto word = [](float v) { return static_cast<u32>(std::lround((std::isfinite(v) ? std::clamp(v, 0.0f, 1.0f) : 0.0f) * 65535.0f)); };
+        const TerrainLayer& g = *frame.plain_ground;
+        extras.terrain_surface = word(g.base_color.x) | word(g.base_color.y) << 16u;
+        extras.terrain_normal = word(g.base_color.z) | word(g.roughness) << 16u;
+        extras.terrain_on = 2u;
+    }
     extras.sample_groups = m_multisampled ? m_device.read_descriptor(m_sample_groups) : rhi::k_no_descriptor;
     extras.sample_vis = m_multisampled ? m_device.read_descriptor(m_vis_samples) : data.frame.descriptor;
     extras.lights = data.light_count != 0 ? data.lights.descriptor : data.frame.descriptor;
@@ -11001,7 +11012,7 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
     // (and for what the weather did to what stands in the open: glass's wear asks how open it stands)
     const bool weathered = settings.grime && settings.wet_surfaces && (sky.rinsed > 0.0f || sky.spotted > 0.0f || sky.frost > 0.0f);
     // (and for grime: rain streaks, algae and dirt from the ground are for what stands outdoors)
-    const bool worn = settings.grime && (data.grime_wear || data.grime_ground);
+    const bool worn = settings.grime && (data.grime_streaks || (data.grime_ground && m_foliage_heights->tiles() > 0));
     const bool cover = settings.weather_cover && (falling || surfaces || weathered || worn || sand) && (voxels || p.cover_bodies != 0);
     p.weather_flags = (falling ? 1u : 0u) | (surfaces ? 2u : 0u) | (cover ? 4u : 0u) | (sand ? 8u : 0u);
     p.cover = m_device.read_descriptor(m_cover);

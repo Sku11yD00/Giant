@@ -559,13 +559,16 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
 // The ground's layers for the renderer, their textures requested (and
 // their ids as ready now). Made again each frame: at most a few.
 // Returns whether their textures changed (so the textures in use are told again).
-// Whether the ground is shaded in the terrain pass: wherever there is ground. Without layers, as one
-// layer of the plain look: the pass gives the ground past dense grass its colour from afar
-// (RenderSettings::far_grass), and its look to what creeps up the foot of whatever stands on it (soil,
-// a snow drift: resolve.slang reads them from the pass). Only with layers or dense grass once: on a
-// plain ground with neither, nothing had a soil line or a drift.
-// (With layers whether or not a tile is in yet: the far ground's pieces are drawn before the first comes.)
-bool ground_layered(const world::Scene& scene) { return !scene.terrain.material.layers.empty() || !scene.terrain.empty(); }
+// Whether the ground is shaded in the terrain pass: with layers, or with dense grass grown on it (the
+// pass gives the ground past the grass its colour from afar: RenderSettings::far_grass), as one layer
+// of the plain look then. A plain ground with neither is drawn as anything else is: the pass would cost
+// the whole view half a millisecond at 4K for what creeps up the foot of things, which takes the plain look
+// from FrameInput::plain_ground instead.
+bool ground_layered(const world::Scene& scene) {
+    if (!scene.terrain.material.layers.empty()) return true;
+    return std::any_of(scene.scatter.begin(), scene.scatter.end(),
+                       [](const world::ScatterLayer& l) { return l.dense && l.visible && !l.items.empty(); });
+}
 
 // Whether a trail is painted with layer `i` (its ground is bare soil: mud in rain).
 bool trail_layer(const world::GroundRecipe& recipe, u32 i) {
@@ -578,6 +581,12 @@ bool terrain_layers(const world::Scene& scene, SceneFrame& out) {
     const std::vector<std::array<u32, 4>> before = std::move(out.terrain_layer_textures);
     out.terrain_layers.clear();
     out.terrain_layer_textures.clear();
+    out.plain_ground.reset();
+    if (!ground_layered(scene) && !scene.terrain.empty()) {
+        render::TerrainLayer& g = out.plain_ground.emplace();
+        g.base_color = scene.terrain.material.base_color;
+        g.roughness = scene.terrain.material.roughness;
+    }
     std::vector<world::TerrainLayer> plain;
     if (scene.terrain.material.layers.empty() && ground_layered(scene)) {
         world::TerrainLayer l;

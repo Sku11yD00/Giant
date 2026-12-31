@@ -2251,6 +2251,23 @@ GIANT_TEST("render: d3d12 the ground lies at the foot of what stands on it as di
     GIANT_CHECK(strength(on, off, 0.3, 0.5) < strength(on, off, 0.02, 0.2) * 0.5);
     GIANT_CHECK(greens(on, 0.55, 1.5) == 0 && touched(on, off, 0.45, 1.5) == 0);
     GIANT_CHECK(greens(rides, 0.0, 0.5) == 0);
+    // Plain ground, without layers and so without their pass: its one colour lies there the same way.
+    {
+        const std::vector<TerrainLayer> kept = std::exchange(layers, {});
+        materials[0].terrain = false;
+        frame.plain_ground = kept[0];
+        const auto plain_off = draw(0.0f, Blotches::world), plain = draw(0.5f, Blotches::world);
+        frame.plain_ground.reset();
+        const auto untold = draw(0.5f, Blotches::world);
+        std::printf("plain ground at its foot: the join %d, over it touched %d, middle green %d, past the lip %d; not told of %d\n",
+                    greens(plain, -0.02, 0.03), touched(plain, plain_off, 0.0, 0.07), greens(plain, 0.12, 0.38),
+                    touched(plain, plain_off, 0.55, 1.5), greens(untold, 0.03, 0.5));
+        GIANT_CHECK(greens(plain, -0.02, 0.03) >= 80 && touched(plain, plain_off, 0.0, 0.07) >= 80);
+        GIANT_CHECK(greens(plain, 0.12, 0.38) <= 25 && touched(plain, plain_off, 0.45, 1.5) == 0);
+        GIANT_CHECK(greens(untold, 0.03, 0.5) == 0);
+        materials[0].terrain = true;
+        layers = kept;
+    }
     frame.settings.grime = false;
     GIANT_CHECK(greens(draw(0.5f, Blotches::world), 0.0, 0.5) == 0);
     frame.settings.grime = true;

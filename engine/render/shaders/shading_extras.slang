@@ -43,7 +43,7 @@ struct Extras {
     uint contact_on;
     uint terrain_surface;    // terrain.slang's colour and roughness, full size (terrain_on 0: off)
     uint terrain_normal;     // and its shading normal
-    uint terrain_on;
+    uint terrain_on;         // 2: plain ground without that pass: its colour and roughness, 16 bits each, are in the two above
     uint sample_groups;      // multisampling (samples.slang): each pixel's other surfaces, r32_uint (0xFFFFFFFF: off)
     uint sample_vis;         // and the visibility buffer with its samples (four or eight a pixel)
     LocalLights local;       // lamps (lights.slang; count 0: none)

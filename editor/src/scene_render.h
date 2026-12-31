@@ -397,11 +397,12 @@ struct SceneFrame {
     u64 scene_identity = 0;
     u64 meshes_version = ~u64{0};
     world::TerrainMaterial terrain_material; // as last built
-    bool ground_layered = false;             // as last built: shaded in the terrain pass (any ground)
+    bool ground_layered = false;             // as last built: shaded in the terrain pass
     // The ground's layers (render::FrameInput::terrain_layers), made again
     // each scene_frame call, with their TextureLibrary refs (base colour,
     // normal, roughness-metal, none).
     std::vector<render::TerrainLayer> terrain_layers;
+    std::optional<render::TerrainLayer> plain_ground; // (render::FrameInput::plain_ground)
     std::vector<std::array<u32, 4>> terrain_layer_textures;
 };
 

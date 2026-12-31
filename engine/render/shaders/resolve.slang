@@ -703,7 +703,8 @@ float ground_dirt(Hit s, float up, float reach, float ragged, float3 place, floa
 // Over both, on what stands in the world outdoors (`outdoors`: stands_outdoors), dirt splashed up from the ground
 // (ground_dirt) and the runs rain leaves down it; `green`: how much of it algae covers, at its damp foot.
 // (1, 1, 1, 0) where its material has none (or no material has any grime this frame).
-float4 grime_over(Extras e, Hit s, WearSpot w, Outdoors outdoors, float up, float footprint, float rough, out float green) {
+// `weathers`: its row's second half (its splashes, wear). `view`: the way the eye looks at it, `edge_on` and `pixel`: wear_spot's.
+float4 grime_over(Extras e, Hit s, uint4 weathers, float3 view, float edge_on, float pixel, Outdoors outdoors, float up, float rough, out float green) {
     green = 0.0;
     if (e.grime_on == 0u) {
         return float4(1.0, 1.0, 1.0, 0.0);
@@ -711,6 +712,7 @@ float4 grime_over(Extras e, Hit s, WearSpot w, Outdoors outdoors, float up, floa
     const uint at = e.grime_offset + min(s.material, e.grime_count) * 32u;
     const uint4 g = read_buffer(e.grime).Load4(at);
     const float copy_tone = asfloat(g.x);
+    const float footprint = pixel / max(edge_on, 1e-3);
     const float takes = s.blotches_none ? 0.0 : smoothstep(0.1, 0.35, rough);
     const float noise = asfloat(g.y) * takes;
     // (Evenly from -1/2 to just under 1/2; the middle tone, a copy with no seed, exactly 0.)
@@ -733,17 +735,21 @@ float4 grime_over(Extras e, Hit s, WearSpot w, Outdoors outdoors, float up, floa
     if (s.blotches_own || takes <= 0.0) {
         return over;
     }
-    const uint4 weathers = read_buffer(e.grime).Load4(at + 16u);
+    const float3 place = s.blotch_at + e.grime_place;
     const float2 splashed = asfloat(weathers.xy); // how much, metres up
     // (Rain streaks, algae; on its sides, as ground_dirt's.)
     float2 wear = e.wear.w == 0u || !outdoors.known ? float2(0.0, 0.0) : float2(uint2(weathers.w, weathers.w >> 8u) & 255u) * (1.0 / 255.0);
     wear *= takes * float2(outdoors.rain, outdoors.ground) * (1.0 - smoothstep(80.0, 120.0, length(s.blotch_at))) *
             (1.0 - smoothstep(0.35, 0.8, s.n.y)) * smoothstep(-0.8, -0.35, s.n.y);
     if (splashed.x * outdoors.ground > 0.0) {
-        const float d = splashed.x * takes * outdoors.ground * ground_dirt(s, up, splashed.y, -dirt, w.place, footprint);
+        const float d = splashed.x * takes * outdoors.ground * ground_dirt(s, up, splashed.y, -dirt, place, footprint);
         over.xyz *= lerp(float3(1.0, 1.0, 1.0), k_grime_ground_tint, d);
         over.w += 0.3 * d;
     }
+    [branch] if (wear.x + wear.y <= 0.0) {
+        return over;
+    }
+    const WearSpot w = wear_spot(place, s.face_n, view, edge_on, pixel);
     // (Where along the wall: turned across the axes, so a wall along either runs through it.)
     const float2 along = float2(w.place.x + w.place.z, w.place.x - w.place.z);
     if (wear.x > 0.0) {
@@ -2857,17 +2863,35 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     const float eye_far = length(from_eye);
     const float edge_on = abs(dot(s.face_n, from_eye)) / max(eye_far, 1e-6); // (1 seen face on, 0 along it)
     const float eye_pixel = eye_far * 2.0 / max(f.p11 * f.height, 1e-6); // (metres a pixel covers there, face on)
-    const WearSpot spot = wear_spot(s.blotch_at + extras.grime_place, s.face_n, from_eye / max(eye_far, 1e-6), edge_on, eye_pixel);
-    // (On sides that stand in the world alone, within its reach: nothing else reads the ground's heights or the cover map.)
-    const bool stands = (extras.grime_on != 0u || seam_lip(s.flags) > 0.0) && !s.laid && !s.blotches_own && !s.blotches_none &&
-                        (material_flags & k_material_terrain) == 0u && abs(s.n.y) < 0.95 && eye_far < k_grime_ground_reach;
-    const float up = stands ? over_ground(s) : 1e6;
+    const float3 view = from_eye / max(eye_far, 1e-6);
+    float up = 1e6; // (over_ground's, where asked)
     Outdoors outdoors = { 1.0, 0.0, 0.0, false };
-    if (stands) {
-        outdoors = stands_outdoors(sky, sky_on, s, dot(s.face_n, from_eye) > 0.0 ? -s.n : s.n, up);
+    float green = 0.0;
+    float4 grime = float4(1.0, 1.0, 1.0, 0.0);
+    // (Glass has its own wear alone, ps_glass's.)
+    [branch] if (!g_glass_pass && (extras.grime_on != 0u || extras.terrain_on != 0u)) {
+        // Its sides that stand in the world. What its own material asks for is told first, by its row: only for that
+        // are the ground's heights read, and the cover map only by the ground or where rain streaks may run.
+        const bool stands = !s.laid && !s.blotches_own && !s.blotches_none && (material_flags & k_material_terrain) == 0u &&
+                            abs(s.n.y) < 0.95 && eye_far < k_grime_ground_reach;
+        uint4 weathers = uint4(0u, 0u, 0u, 0u);
+        [branch] if (stands) {
+            if (extras.grime_on != 0u) {
+                weathers = read_buffer(extras.grime).Load4(extras.grime_offset + min(s.material, extras.grime_count) * 32u + 16u);
+            }
+            const bool runs = extras.wear.w != 0u && (weathers.w & 255u) != 0u;
+            // How high over the ground any of the rest reaches: its splashes, the soil against it, algae.
+            const float reach = max(max(asfloat(weathers.x) > 0.0 ? asfloat(weathers.y) * 1.9 : 0.0, extras.terrain_on != 0u ? seam_lip(s.flags) : 0.0),
+                                    (weathers.w >> 8u) != 0u ? 0.7 : 0.0);
+            [branch] if (runs || reach > 0.0) {
+                up = over_ground(s);
+                [branch] if (runs || up < reach) {
+                    outdoors = stands_outdoors(sky, sky_on, s, dot(s.face_n, from_eye) > 0.0 ? -s.n : s.n, up);
+                }
+            }
+        }
+        grime = grime_over(extras, s, weathers, view, edge_on, eye_pixel, outdoors, up, rough, green);
     }
-    float green;
-    const float4 grime = grime_over(extras, s, spot, outdoors, up, eye_pixel / max(edge_on, 1e-3), rough, green);
     base = lerp(base * grime.xyz, float3(0.085, 0.135, 0.03), 0.85 * green);
     metal *= 1.0 - green;
     rough = saturate(rough + grime.w);
@@ -2895,11 +2919,17 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         far_grass_light = tn.a < 0.0 ? 1.0 : saturate(tn.a); // (negative: a road's soft edge over it, terrain.slang)
         n = from_behind ? -n : n;
         metal = 0.0;
-    } else if (extras.terrain_on != 0u &&
-               (s.laid_soft > 0.0 || (!s.laid && !s.blotches_own && !s.blotches_none && !s.paved && seam_lip(s.flags) > 0.0))) {
+    } else if (extras.terrain_on != 0u && !g_glass_pass &&
+               ((s.laid_soft > 0.0 && extras.terrain_on == 1u) || (!s.laid && !s.blotches_own && !s.blotches_none && !s.paved && seam_lip(s.flags) > 0.0))) {
         // A road's soft edge: the ground's own shading there (terrain.slang's pass shades it as the
         // ground under it, and gives how much of it shows), so the surface frays into the ground.
-        const float4 tn = read_texture(extras.terrain_normal).Load(int3(int2(pixel), 0));
+        // (Plain ground, terrain_on 2, has no such pass: one colour and roughness, given in its images' place, and
+        // its slope from the heights. Its roads end as they are cut.)
+        const bool plain = extras.terrain_on == 2u;
+        float4 tn = float4(0.0, 0.0, 1.0, 0.0);
+        [branch] if (!plain) {
+            tn = read_texture(extras.terrain_normal).Load(int3(int2(pixel), 0));
+        }
         // (Kept negative, apart from the ground's own far grass light. Over 1: nothing of the
         // ground's was shaded here. Else the pixel's own surface is the ground and this the
         // road's share of the pixel, at its very edge: the ground's look by its softness, or
@@ -2909,6 +2939,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         float lies = ground; // how much of it lies as the ground does (a road's edge: all of it)
         float shade = 1.0;   // (its soil's own lighter and darker lumps)
         bool heaped = false; // (soil against what stands, not a road's edge)
+        float4 foot = float4(0.0, 1.0, 0.0, 0.0); // (the ground's slope there, metres up from it)
         // (Where snow lies it drifts against the foot too, higher than the soil reaches: also where the ground's
         // own look was not shaded.)
         const bool snows = !s.laid && (sky.weather_flags & 2u) != 0u;
@@ -2925,7 +2956,6 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
             if (clings > 0.0) {
                 snowed = saturate(ground_here(sky, s.world.xz).y);
             }
-            float4 foot;
             float soil_part = 0.0;
             float share = 0.0;
             if (tn.a <= 1.5 || snowed > 0.0) {
@@ -2943,7 +2973,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                 const float height = snow_up / reaches;
                 if (height < 1.0) {
                     seam_white.y = clings * saturate(snowed * 4.0) * (1.0 - smoothstep(0.85, 1.0, height)) *
-                                   wear_picture(extras.wear.x, spot, 2.0, clamp(1.0 - height, 0.01, 0.99), reaches);
+                                   wear_picture(extras.wear.x, wear_spot(s.blotch_at + extras.grime_place, s.face_n, view, edge_on, eye_pixel), 2.0, clamp(1.0 - height, 0.01, 0.99), reaches);
                 }
             }
             if (seam_white.x + seam_white.y > 0.0) {
@@ -2955,7 +2985,11 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
             }
         }
         if (ground > 0.0) {
-            const float4 sr = read_texture(extras.terrain_surface).Load(int3(int2(pixel), 0));
+            float4 sr = float4(float(extras.terrain_surface & 0xFFFFu), float(extras.terrain_surface >> 16u), float(extras.terrain_normal & 0xFFFFu),
+                               float(extras.terrain_normal >> 16u)) * (1.0 / 65535.0);
+            [branch] if (!plain) {
+                sr = read_texture(extras.terrain_surface).Load(int3(int2(pixel), 0));
+            }
             // What is splashed on it is soil, whatever grows on the ground: grass does not splash (green specks
             // on a wall read as paint), so over green ground the specks and film are earth of its brightness.
             const float grown = saturate((sr.g - max(sr.r, sr.b)) / max(sr.g, 1e-3) * 4.0);
@@ -2967,7 +3001,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
             rough = lerp(rough, ground_rough, ground);
             metal *= 1.0 - ground;
             emissive *= 1.0 - ground;
-            const float3 ground_n = safe_normalize(ao_octahedral(tn.xy).xzy, surface_n);
+            const float3 ground_n = plain ? foot.xyz : safe_normalize(ao_octahedral(tn.xy).xzy, surface_n);
             // (What is splashed on a wall lies on the wall and is lit as it: lit as the ground, the specks and the
             // band's upper edge stood out pale. A road's soft edge has the ground's own slope.)
             // (The soil against it too: thin on the side, it has the side's light. Lit as flat ground there it was
