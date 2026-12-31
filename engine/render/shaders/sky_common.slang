@@ -2383,6 +2383,15 @@ float weather_noise(float2 at, float cell, uint seed) {
     return lerp(lerp(n00, n10, w.x), lerp(n01, n11, w.x), w.y);
 }
 
+// How far through its slide a layer of what blows along is (0 to 1; two layers, half a slide apart,
+// each faded out as it starts again). `fresh`: what to add to the noise's seed, another every slide
+// (with one seed the same four seconds played over and over). The time wraps at 896 slides whole.
+float drift_phase(float time, int layer, out uint fresh) {
+    const float slides = time / k_drift_cycle + 0.5 * float(layer);
+    fresh = (uint(max(slides, 0.0)) % 896u) * 256u;
+    return frac(slides);
+}
+
 // The cover map holds two squares, one above the other: k_cover_size texels of a metre, and under
 // them as many of k_cover_near a side round the camera (a roof's edge near by is drawn where it is),
 // each on its own texels' grid in the world, so a texel stays in its place as the camera moves. One is
@@ -2526,7 +2535,9 @@ float open_sky_for(Sky s, float3 p, float3 n, bool falling, bool plain = false) 
     if (by_near <= 0.0) {
         return far_open;
     }
-    const float near_open = smoothstep(0.1, 0.24, cover_past_things(close) + 0.2 * ragged);
+    // (By a share, as the far one: a turned roof's edge has the texels' own even waves, a hand deep and half a
+    // metre long, and they were plain to see until these were as deep.)
+    const float near_open = smoothstep(0.1, 0.24, cover_past_things(close) * (1.0 + ragged));
     return lerp(far_open, near_open, by_near);
 }
 
@@ -2768,11 +2779,15 @@ float snow_lies(float2 at, float cover, float tilt, float pixel) {
 // `moves`: it may move (render::Blotches not `world`): snow lies evenly on it, or the ground's patches slid over it.
 // `film`: how much of it a film of water lies over (0 to 1), snow aside.
 // `buried`: how much of what sinks there (shape.deep) is filled with snow, level with what lies round it.
-// `afar`: the far field's (a constant: how open it stands by the nearest texel alone).
+// `looks`: the way it faces as how open it stands is judged: its own normal, a leafy crown's bent out from the
+// crown's middle, not a normal map's (its grain leant the look aside); as cs_sun_open has it.
+// `plain`: how open it stands by the cover map's nearest texel alone (a constant: the far field, and
+// what shading shades without cs_sun_open).
+// `known`: how open it stands, where that was found already (0 to 1; below 0: not).
 // `shape`: the ground's own there (GroundShape): what lies low holds water first and longest.
 void weather_surface(Sky s, float3 p, float wet_already, GroundShape shape, inout float3 base, inout float rough, inout float metal,
                      inout float3 n, float3 surface_n, float pixel, bool moves, out float puddle, out float covered,
-                     out float buried, out float film, bool afar = false) {
+                     out float buried, out float film, float3 looks, bool plain = false, float known = -1.0) {
     puddle = 0.0;
     covered = 0.0;
     buried = 0.0;
@@ -2781,7 +2796,7 @@ void weather_surface(Sky s, float3 p, float wet_already, GroundShape shape, inou
         wet_surface(wet_already, base, rough, metal);
         return;
     }
-    const float open = open_sky_for(s, p, n, false, afar);
+    const float open = known >= 0.0 ? known : open_sky_for(s, p, looks, false, plain);
     if (open <= 0.0) {
         wet_surface(wet_already, base, rough, metal);
         return;
@@ -2923,22 +2938,42 @@ void weather_surface(Sky s, float3 p, float wet_already, GroundShape shape, inou
             // (The camera's place along and across the wind from the CPU, in doubles, wrapped where
             // the streaks' cells repeat whole: turning the 4096 m wrapped place made them jump.)
             const float2 q = s.drift_place + float2(dot(p.xz, along), dot(p.xz, float2(-along.y, along.x)));
-            float drift = 0.0;
-            [unroll] for (int layer = 0; layer < 2; ++layer) {
-                const float phase = frac(s.time / k_drift_cycle + 0.5 * float(layer));
-                const float weight = 1.0 - abs(2.0 * phase - 1.0);
-                // (Their slide capped: at gale speeds past it they strobed, half a cell a frame.)
-                const float2 moved = float2(q.x - min(wind, 30.0) * 0.7 * phase * k_drift_cycle, q.y);
-                const float n = weather_noise(float2(moved.x * 0.2, moved.y * 2.5), 1.0, 31u + uint(layer)) * 0.7 +
-                                weather_noise(float2(moved.x * 0.5, moved.y * 6.0), 1.0, 41u + uint(layer)) * 0.3;
-                drift += weight * smoothstep(0.5, 0.8, n);
+            // (Where a pixel is too wide for the fine threads they are their mean, and farther off so is the
+            // whole pattern: 0.17.)
+            float drift = 0.17;
+            [branch] if (pixel < 0.6) {
+                const float fine = 1.0 - smoothstep(0.06, 0.25, pixel);
+                const float least = 0.467 + 0.033 * fine; // (the same share of the ground without the threads)
+                float blown = 0.0;
+                [unroll] for (int layer = 0; layer < 2; ++layer) {
+                    uint fresh;
+                    const float phase = drift_phase(s.time, layer, fresh);
+                    const float weight = 1.0 - abs(2.0 * phase - 1.0);
+                    // (Their slide capped: at gale speeds past it they strobed, half a cell a frame.)
+                    const float slide = min(wind, 30.0) * 0.7 * phase * k_drift_cycle;
+                    const float2 moved = float2(q.x - slide, q.y);
+                    // (Bent aside, or they ran as straight rays to the point the wind blows to. The bends
+                    // creep at a tenth of the speed and the sand runs along them: carried with it, they swept
+                    // the fine threads across a pixel, and those strobed. Every scale is a whole number
+                    // of tenths: drift_place's wrap needs it.)
+                    const float bend = weather_noise(float2((q.x - 0.1 * slide) * 0.3, q.y * 0.2), 1.0, 61u + uint(layer) + fresh);
+                    const float side = q.y + (bend - 0.5) * 1.6; // (well under half a right angle off the wind: at 2.4 they folded like wood grain)
+                    const float gust = weather_noise(float2(moved.x * 0.1, moved.y * 0.2), 1.0, 63u + uint(layer) + fresh);
+                    float n = 0.25 + weather_noise(float2(moved.x * 0.2, side * 2.5), 1.0, 31u + uint(layer) + fresh) * 0.5;
+                    [branch] if (fine > 0.0) {
+                        n += (weather_noise(float2(moved.x * 0.4, side * 8.0), 1.0, 41u + uint(layer) + fresh) - 0.5) * 0.5 * fine;
+                    }
+                    // (In gusts: some patches run thick, some nearly clear.)
+                    blown += weight * smoothstep(least, least + 0.32, n) * (0.4 + 1.1 * smoothstep(0.25, 0.7, gust));
+                }
+                drift = lerp(saturate(blown), drift, smoothstep(0.2, 0.6, pixel));
             }
-            const float amount = saturate(drift) * s.blown * snow * (1.0 - 0.5 * packed);
+            const float amount = drift * s.blown * snow * (1.0 - 0.5 * packed);
             base = lerp(base, float3(0.97, 0.98, 1.0), amount * 0.7);
             rough = lerp(rough, 0.95, amount);
-            // (Too fine for the pixels far off: their mean there. What lay on metal hides it.)
+            // (What lay on metal hides it.)
             // (And a film of it over everything open that faces up: the grass stayed green in a sandstorm.)
-            const float streak = lerp(lerp(saturate(drift), 0.2, smoothstep(0.15, 0.4, pixel)), 1.0, 0.45) * sand;
+            const float streak = lerp(drift, 1.0, 0.45) * sand;
             base = lerp(base, s.dust_color, streak * 0.6);
             rough = lerp(rough, 0.95, streak);
             metal = lerp(metal, 0.0, streak * 0.6);
@@ -3431,10 +3466,11 @@ float3 sand_veils(Sky s, float3 color, float3 dir, float distance) {
         const float fine_rows = frac((height + p.y) * k_veil_rows[k] * 2.5 / 4096.0) * 4096.0;
         float veil = 0.0;
         [unroll] for (int layer = 0; layer < 2; ++layer) {
-            const float phase = frac(s.time / k_drift_cycle + 0.5 * float(layer));
+            uint fresh;
+            const float phase = drift_phase(s.time, layer, fresh);
             const float weight = 1.0 - abs(2.0 * phase - 1.0);
             const float x = q.x - slide * phase;
-            const uint seed = 131u + uint(layer) + 4u * uint(k);
+            const uint seed = 131u + uint(layer) + 4u * uint(k) + fresh;
             const float n = weather_noise(float2(x * 0.1, rows + q.y * 0.3), 1.0, seed) * 0.65 +
                             weather_noise(float2(x * 0.3, fine_rows + q.y * 0.8), 1.0, seed + 2u) * 0.35;
             veil += weight * smoothstep(0.36, 0.72, n);
