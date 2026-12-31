@@ -578,9 +578,14 @@ uint voxel_faces(Level l, uint level, int n_axis, ByteAddressBuffer pool, ByteAd
 // (a wall's other side, or the floor under a wall, does not count). rgb:
 // the weighted sum, a: the weights' (0: nothing lit there).
 // `beside`: a solid surface's (voxel_bounce). `around`: the same over the lit voxels that do not face away (those
-// side on count in full). rgb: the sum, a: the weights'.
+// side on count in full). `flat`: a flat solid surface's; `edges`: then what the voxels turned past some 18 to 25
+// degrees give, and they are not in the sum. They stand at an edge, between two of its faces, and their cones look
+// round the corner: a dark room's wall had a pale rim a voxel wide round each window. (Not for a round thing: all of
+// a trunk's voxels are turned, and a wood's bounce light took a twentieth longer.) rgb: the sum, a: the weights'.
 float4 bounce_on_level(VoxelWorld w, RWByteAddressBuffer light, ByteAddressBuffer levels, ByteAddressBuffer pool,
-                       ByteAddressBuffer table, uint level, float3 p, float3 n, bool beside, out float4 around) {
+                       ByteAddressBuffer table, uint level, float3 p, float3 n, bool beside, bool flat,
+                       out float4 edges, out float4 around) {
+    edges = float4(0.0, 0.0, 0.0, 0.0);
     around = float4(0.0, 0.0, 0.0, 0.0);
     const Level l = load_level(levels, w.levels_offset, level);
     const int n_axis = int(w.bricks_per_axis);
@@ -633,8 +638,10 @@ float4 bounce_on_level(VoxelWorld w, RWByteAddressBuffer light, ByteAddressBuffe
         if (beside && turned > 0.0 && facing < 0.95 && voxel_faces(l, level, n_axis, pool, table, v + int3(round(n))) != 0u) {
             turned = 0.0;
         }
-        const float wt = near * turned;
+        const float whole = near * turned;
+        const float wt = flat ? whole * saturate(facing * 20.0 - 18.0) : whole;
         const float3 lit = unpack_light(lw);
+        edges += (whole - wt) * float4(lit, 1.0);
         sum += wt * lit;
         weight += wt;
         around += (near * saturate(facing * 2.0 + 1.0)) * float4(lit, 1.0);
@@ -808,7 +815,9 @@ static const uint k_deep_levels = 6u;
 // owner's machine, 2026-12-23), of the sky's light along `n` (`f`'s) where
 // there is something to fill. Before that and before a blend's coarser levels: the same surface's
 // voxels a little farther off (bounce_along), where its first level alone does not do.
-float4 voxel_bounce(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3 p, float3 n, bool beside) {
+// `flat`: a solid surface's triangle is flat (resolve.slang's flat_faced), a wall's or a crate's, not a trunk's: its
+// edges' voxels come after bounce_along's, on the finest level (bounce_on_level).
+float4 voxel_bounce(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3 p, float3 n, bool beside, bool flat) {
     ByteAddressBuffer levels = read_buffer(w.levels);
     ByteAddressBuffer pool = read_buffer(w.pool);
     ByteAddressBuffer table = read_buffer(w.table);
@@ -854,7 +863,8 @@ float4 voxel_bounce(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3 p, 
         // there and all round for each of its points: the bounce light 8.2 ms at 4K on an RTX 5090, 3.6 without.)
         const bool edges = beside && level == 0u && k == 0u;
         float4 beside_here;
-        float4 here = bounce_on_level(w, light, levels, pool, table, level + k, p, n, edges, beside_here);
+        float4 turned;
+        float4 here = bounce_on_level(w, light, levels, pool, table, level + k, p, n, edges, edges && flat, turned, beside_here);
         if (level + k >= k_deep_levels) {
             here.rgb *= 1.0 - g_deep;
         }
@@ -872,6 +882,7 @@ float4 voxel_bounce(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3 p, 
         // The surface a little farther off before a level up.
         if (edges && have < 1.0) {
             bounce_add(bounce_along(w, light, levels, pool, table, 0u, p, n), sum, have);
+            bounce_add(turned, sum, have); // (a flat thing no wider than its edges)
         }
     }
     if (beside) {
