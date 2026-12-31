@@ -330,6 +330,8 @@ GIANT_TEST("people editors: a day made, its hours dragged, its places picked, it
     const float from = routines[0].entries[1].from;
     GIANT_CHECK(from > 7.0f && from < 18.0f && from != 8.0f && std::fabs(from * 12.0f - std::round(from * 12.0f)) < 0.001f);
     GIANT_CHECK(f.pick({"routines", "Day", 1, "##part", "Does"}, "Grind flour") && routines[0].entries[1].activity == "grind_flour");
+    // Enter with nothing typed takes the only one there is, never nothing.
+    GIANT_CHECK(f.pick({"routines", "Day", 1, "##part", "Kind of place"}, "") && routines[0].entries[1].name == "work" && f.panel.problem().empty());
     GIANT_CHECK(f.click({"routines", "Day", 1, "##part", "Where"}));
     f.take(2); // (to a place: the first there is)
     GIANT_CHECK(routines[0].entries[1].at == world::RoutineAt::place && routines[0].entries[1].name == "The mill");
@@ -405,7 +407,7 @@ GIANT_TEST("people editors: a person added, given a look, home, routine and beha
 }
 
 GIANT_TEST("people editors stress: clicks, drags and typing everywhere while the scene changes; nothing asked is refused") {
-    for (u32 seed = 1; seed <= 3; ++seed) {
+    for (u32 seed = 1; seed <= 8; ++seed) {
         Fixture f;
         std::mt19937 random(seed);
         f.state.selected = f.model;
@@ -420,7 +422,8 @@ GIANT_TEST("people editors stress: clicks, drags and typing everywhere while the
         std::string said;
         for (int n = 0; n < 2500; ++n) {
             f.tab = tabs[n / 125 % 4];
-            f.mouse = ImVec2(static_cast<float>(random() % 300u), static_cast<float>(random() % 1000u) * std::min(f.bottom + 40.0f, 1590.0f) / 1000.0f);
+            f.mouse.x = static_cast<float>(random() % 300u); // (one at a time: the same on every compiler)
+            f.mouse.y = static_cast<float>(random() % 1000u) * std::min(f.bottom + 40.0f, 1590.0f) / 1000.0f;
             const u32 what = static_cast<u32>(random() % 24u);
             if (what < 14) f.press();
             else if (what < 19) {

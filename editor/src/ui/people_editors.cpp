@@ -469,7 +469,7 @@ bool PeopleEditors::choose(const char* label, std::string& value, const char* no
     }
     const std::string written = typed == Typed::word ? word_of(m_find) : std::string(m_find);
     const bool new_one = typed != Typed::no && !written.empty() && std::find(m_found.begin(), m_found.end(), written) == m_found.end();
-    if (entered && (new_one || m_found.size() == 1 || (typed != Typed::no && !written.empty()))) take(typed != Typed::no ? written : m_found.front());
+    if (entered && (new_one || m_found.size() == 1 || (typed != Typed::no && !written.empty()))) take(typed != Typed::no && !written.empty() ? written : m_found.front());
     if (new_one && ImGui::Selectable(("Use \"" + written + "\"###use").c_str())) take(written);
     if (none != nullptr && ImGui::Selectable(none, value.empty())) take({});
     for (usize i = 0; i < m_found.size(); ++i) {
