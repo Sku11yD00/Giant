@@ -470,8 +470,11 @@ GIANT_TEST("figures: settings by command; another pose, or the poses forgotten, 
     f.draw();
     // (None drawn, or all with the new meshes: a quick worker has them baked again within that very update.
     // Which is not asked of the bake after the draw: the worker may have finished in between.)
-    GIANT_CHECK((f.drawn() == 0 || f.drawn() == 30) && f.renderer->mesh(old) == nullptr);
-    GIANT_CHECK(std::none_of(f.frame.instances.begin(), f.frame.instances.end(), [old](const render::Instance& i) { return i.mesh == old; }));
+    // (Baked again already, the new mesh may have the old one's number: numbers are given out again.)
+    const std::vector<render::MeshId> now = f.poses->poses().empty() ? std::vector<render::MeshId>{} : f.poses->poses()[0].meshes;
+    const bool reused = f.drawn() == 30 && std::find(now.begin(), now.end(), old) != now.end();
+    GIANT_CHECK((f.drawn() == 0 || f.drawn() == 30) && (reused || f.renderer->mesh(old) == nullptr));
+    GIANT_CHECK(reused || std::none_of(f.frame.instances.begin(), f.frame.instances.end(), [old](const render::Instance& i) { return i.mesh == old; }));
     f.frames(4);
     f.draw();
     GIANT_CHECK(f.drawn() == 30);

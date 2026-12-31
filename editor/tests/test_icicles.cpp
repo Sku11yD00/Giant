@@ -345,7 +345,7 @@ GIANT_TEST("icicles: drawn each as a mesh of its own out of the voxel world, aft
     const u32 rebuilt = frame.cells_rebuilt;
     run(icicles, yard, {0.0, 1.7, 9.0}, 60);
     GIANT_CHECK(draw() == icicles.all().size() && frame.cells_rebuilt == 0 && rebuilt > 0); // (nothing changed: nothing sent)
-    run(icicles, yard, {0.0, 1.7, 9.0}, 300, 0.4f);
+    run(icicles, yard, {0.0, 1.7, 9.0}, 300, 0.1f); // (the small ones gone first)
     const u32 some = draw();
     GIANT_CHECK(some > 0 && some < icicles.all().size());
     run(icicles, yard, {0.0, 1.7, 9.0}, 300, 0.0f);
