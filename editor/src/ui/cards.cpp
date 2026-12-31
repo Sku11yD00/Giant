@@ -158,8 +158,8 @@ void auto_help(const std::string& name, std::string_view about, bool automatic, 
 }
 
 // The dot of a chosen setting: puts it back to automatic.
-bool auto_dot(bool chosen, const std::string& name) {
-    return Cards::reset_dot(chosen, name, "Chosen by hand. Click the dot to put it back to automatic (one undo step).");
+bool auto_dot(bool chosen, const std::string& name, bool undone = true) {
+    return Cards::reset_dot(chosen, name, undone ? "Chosen by hand. Click the dot to put it back to automatic (one undo step)." : "Chosen by hand. Click the dot to put it back to automatic.");
 }
 
 // "Auto" after an automatic setting's control, dimmed, on the same row (inside the control's group).
@@ -203,12 +203,12 @@ AutoEdit<float> Cards::auto_float(std::string_view label, float automatic, std::
 }
 
 AutoEdit<int> Cards::auto_choice(std::string_view label, int automatic, std::optional<int> chosen, std::span<const char* const> names,
-                                 std::string_view about) {
+                                 std::string_view about, bool undone) {
     AutoEdit<int> out;
     const std::string name(label);
     const int count = static_cast<int>(names.size());
     const auto name_of = [&](int i) { return i >= 0 && i < count ? names[static_cast<std::size_t>(i)] : "?"; };
-    if (auto_dot(chosen.has_value(), name)) out.changed = true;
+    if (auto_dot(chosen.has_value(), name, undone)) out.changed = true;
     char auto_label[96];
     std::snprintf(auto_label, sizeof auto_label, "Auto (%s)", name_of(automatic));
     const char* preview = chosen ? name_of(*chosen) : auto_label;
