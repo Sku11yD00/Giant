@@ -1103,7 +1103,7 @@ GIANT_TEST("character creator: an eye's opening is measured in its uvs from the 
     GIANT_CHECK(std::isnan(uv_opening(mesh, materials, 7, 1, 180.0f)[1]));
 }
 
-GIANT_TEST("character creator: the body's own lashes are cut away under an upper and a lower set worn over them") {
+GIANT_TEST("character creator: the body's own lashes are not drawn while sets worn over them reach over them all") {
     const Folder folder("giant_cc_lashes");
     for (const char* file : {"lash.png", "lash_Opacity.png", "eye.png"}) folder.put(file);
     std::string json = k_json;
@@ -1117,25 +1117,30 @@ GIANT_TEST("character creator: the body's own lashes are cut away under an upper
             )");
     }
     { std::ofstream(folder.dir / "Hero.json", std::ios::binary) << json; }
-    // The body's own cutoff, with these materials in the file.
-    const auto own_cut = [&](const std::vector<std::pair<const char*, int>>& materials, bool said) {
+    // Whether the body's own are drawn, with these materials in the file.
+    const auto drawn = [&](const std::vector<std::pair<const char*, int>>& materials) {
         { std::ofstream(folder.dir / "Hero.fbx", std::ios::binary) << parts_fbx(materials); }
         MeshLibrary meshes{nullptr};
         const MeshLibrary::Loaded loaded = meshes.load((folder.dir / "Hero.fbx").generic_string());
-        GIANT_CHECK(loaded.mesh != nullptr && warned(loaded.mesh->warnings, "the body's own lashes") == said);
-        float cut = -1.0f;
+        GIANT_CHECK(loaded.mesh != nullptr);
+        if (loaded.mesh == nullptr) return false;
+        bool shown = false, found = false;
         for (const MeshLibrary::Part& p : loaded.mesh->parts) {
-            // (Still a part, drawn as cards, so its cutoff brings it back; the worn ones as they were.)
-            if (p.name == "Std_Eyelash" && p.cut_out && !p.hidden && p.material) cut = p.material->alpha_cutoff;
-            if (std::string_view(p.name).starts_with("Lash_")) GIANT_CHECK(p.cut_out && p.material && p.material->alpha_cutoff == 0.3f);
+            if (p.name == "Std_Eyelash") {
+                // (A part all the same, its look whole for when it is asked for.)
+                found = p.cut_out && p.material && p.material->hair_cards && p.material->alpha_cutoff >= 0.2f;
+                shown = !p.hidden;
+            }
+            if (std::string_view(p.name).starts_with("Lash_")) GIANT_CHECK(p.cut_out && !p.hidden);
         }
-        return cut;
+        GIANT_CHECK(found && warned(loaded.mesh->warnings, "the body's own lashes") == !shown);
+        return shown;
     };
-    GIANT_CHECK(own_cut({{"Std_Skin_Body", 3}, {"Std_Eyelash", 1}, {"Lash_Up", 2}, {"Lash_Low", 2}}, true) == k_cc_lashes_away);
-    // One set worn may be either lid's, and the JSON may name sets the file has not: hers stay.
-    const float alone = own_cut({{"Std_Skin_Body", 3}, {"Std_Eyelash", 1}}, false);
-    GIANT_CHECK(alone >= 0.2f && alone <= 0.5f);
-    GIANT_CHECK(own_cut({{"Std_Skin_Body", 3}, {"Std_Eyelash", 1}, {"Lash_Up", 2}}, false) == alone);
+    // (The file's quads lie in a row along x, in the order given: the worn ones to either side reach over hers.)
+    GIANT_CHECK(!drawn({{"Std_Skin_Body", 3}, {"Lash_Up", 1}, {"Std_Eyelash", 1}, {"Lash_Low", 1}}));
+    GIANT_CHECK(drawn({{"Std_Skin_Body", 3}, {"Std_Eyelash", 1}}));
+    // Sets that leave some of hers bare, however many.
+    GIANT_CHECK(drawn({{"Std_Skin_Body", 3}, {"Lash_Up", 1}, {"Lash_Low", 1}, {"Std_Eyelash", 1}}));
 }
 
 GIANT_TEST("character creator: strands painted to be blended are cut where they cover as much") {
@@ -1153,6 +1158,10 @@ GIANT_TEST("character creator: strands painted to be blended are cut where they 
     for (usize i = 0; i < soft.size(); i += 4) over += static_cast<float>(soft[i]) >= cut * 255.0f - 0.01f ? 255u : 0u;
     GIANT_CHECK(cut > 0.3f && cut < 0.5f && over <= sum && over + 255u * 128u > sum); // (to a column's texels)
     GIANT_CHECK(cc_fair_cutoff(64, 64, soft, true, 0.25f) == 0.25f);                  // (alpha: all covered)
+    // Flat paint, no strands: kept, never lost whole.
+    std::vector<u8> flat(64u, 0);
+    for (usize i = 0; i < 8; ++i) flat[i * 4] = 77;
+    GIANT_CHECK(cc_fair_cutoff(4, 4, flat, false, 0.3f) < 77.0f / 255.0f);
     // Held to its range: faint all over, and hard-edged.
     std::vector<u8> faint(64u, 10), hard(64u, 0);
     faint[0] = 200;

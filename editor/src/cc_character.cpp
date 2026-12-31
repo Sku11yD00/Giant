@@ -666,19 +666,38 @@ float cc_fair_cutoff(u32 width, u32 height, const std::vector<u8>& rgba, bool of
     // (Texels at or over a value, times 255, against the sum of them all.)
     u64 over = texels;
     u32 cut = 0;
-    while (cut < 255 && over * 255 > sum) over -= held[cut++];
-    return std::clamp(static_cast<float>(cut) / 255.0f, 0.2f, 0.5f);
+    while (cut < 255 && over * 255 > sum) {
+        // (Flat paint, a step taking most of what is left: kept, not lost whole.)
+        if ((over - held[cut]) * 510 < sum) break;
+        over -= held[cut++];
+    }
+    return std::clamp((static_cast<float>(cut) - 0.5f) / 255.0f, 0.2f, 0.5f);
 }
 
-bool cc_lashes_worn_over(const CcCharacter& character, std::string_view own, const std::vector<std::string>& in_file) {
-    const CcMaterial* body = character.find(std::string(own));
-    if (body == nullptr || body->lash_node || body->shader != CcShader::plain) return false;
-    usize worn = 0;
-    for (const std::string& name : in_file) {
-        const CcMaterial* other = name == own ? nullptr : character.find(name);
-        if (other != nullptr && other->lash_node && !other->opacity.empty()) ++worn;
+bool cc_lashes_worn_over(const geometry::TriangleMesh& mesh, std::span<const u16> triangle_materials, u16 own, std::span<const u16> worn) {
+    constexpr float k_far = std::numeric_limits<float>::max();
+    std::array<float, 3> own_low{k_far, k_far, k_far}, own_high{-k_far, -k_far, -k_far}, low = own_low, high = own_high;
+    for (usize t = 0; t < triangle_materials.size() && t * 3 + 2 < mesh.indices.size(); ++t) {
+        const bool is_own = triangle_materials[t] == own;
+        if (!is_own && std::find(worn.begin(), worn.end(), triangle_materials[t]) == worn.end()) continue;
+        for (usize c = 0; c < 3; ++c) {
+            const auto& at = mesh.vertices[mesh.indices[t * 3 + c]].position;
+            const std::array<float, 3> v{at.x, at.y, at.z};
+            for (usize axis = 0; axis < 3; ++axis) {
+                float& l = is_own ? own_low[axis] : low[axis];
+                float& h = is_own ? own_high[axis] : high[axis];
+                l = std::min(l, v[axis]);
+                h = std::max(h, v[axis]);
+            }
+        }
     }
-    return worn >= 2;
+    for (usize axis = 0; axis < 3; ++axis) {
+        if (own_low[axis] > own_high[axis] || low[axis] > high[axis]) return false; // (one of them has no triangles)
+        const float size = own_high[axis] - own_low[axis];
+        const float shared = std::min(high[axis], own_high[axis]) - std::max(low[axis], own_low[axis]);
+        if (shared < 0.8f * size) return false;
+    }
+    return true;
 }
 
 bool cc_is_cornea(std::string_view name) {
