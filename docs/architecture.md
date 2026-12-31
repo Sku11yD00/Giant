@@ -9125,7 +9125,9 @@ metre out from it, four texels vote, so a room's walls take none, though
 within a hand's width of an outside corner the vote can go either way.
 A pixel reads its material's row first (16 bytes) and nothing more unless
 that asks: the ground's heights for splashes, soil, algae or streaks, the
-cover map only within their reach of the ground or for streaks. Glass
+cover map only within their reach of the ground or for streaks. Each tile
+of heights has its highest in the table (`GroundTileStore`), so a wall that
+stands over all of its tile's ground stops at the table. Glass
 reads none of it, and the cover map is made in dry weather only for
 streaks or where there is ground.
 

@@ -634,6 +634,10 @@ float4 cover_round(Sky sky, float2 xz, out float4 share) {
     return read_texture_float(sky.cover).GatherRed(get_sampler(k_sampler_linear_clamp),
                                                    (corner + 1.0) / float2(float(k_cover_size), float(k_cover_rows))) + sky.cover_near.w;
 }
+// How open they say it is, for dirt from the ground (`low`: metres that stands over the ground, of what is no roof) and for rain.
+float2 cover_votes(float4 over, float4 share, float low) {
+    return float2(dot(share, saturate((k_cover_low - over - low) * 2.0 + 0.5)), dot(share, saturate((0.25 - over) * 2.0)));
+}
 // `rains`: what rain brings is asked for too (else `rain` and `under_top` stay 0, for a look less).
 Outdoors stands_outdoors(Sky sky, bool sky_on, Hit s, float3 n, float up, bool rains) {
     Outdoors o = { 1.0, 0.0, 0.0, false };
@@ -648,17 +652,21 @@ Outdoors stands_outdoors(Sky sky, bool sky_on, Hit s, float3 n, float up, bool r
     float4 share;
     float4 high = cover_round(sky, s.world.xz + out_from * before, share);
     const float highest = max(max(high.x, high.y), max(high.z, high.w));
+    const float low = grounded ? clamp(up, 0.0, 2.0) : 0.0;
+    float2 open = cover_votes(high - s.world.y, share, low);
     [branch] if (highest > 128.0) {
-        // (A top over 128 m up is met in voxels of 2 m and more, a tower's own standing out before it: as far out.)
+        // (A top over 128 m up is met in voxels of 2 m and more, a tower's own standing out before it: as far out. The
+        // more open of the two, or a tower across a lane from a low wall roofed it.)
         high = cover_round(sky, s.world.xz + out_from * max(before, exp2(ceil(log2(highest / 128.0)))), share);
+        open = max(open, cover_votes(high - s.world.y, share, low));
     }
-    float4 over = high - s.world.y;
-    o.ground = smoothstep(0.5, 0.75, dot(share, saturate((k_cover_low - over - (grounded ? clamp(up, 0.0, 2.0) : 0.0)) * 2.0 + 0.5)));
+    open = smoothstep(0.5, 0.75, open);
+    o.ground = open.x;
     o.known = true;
     [branch] if (rains) {
-        o.rain = smoothstep(0.5, 0.75, dot(share, saturate((0.25 - over) * 2.0)));
+        o.rain = open.y;
         // (A hand's width inside it: what is on top of the side itself. The bare ground beside a thin wall is not.)
-        over = cover_round(sky, s.world.xz - out_from * 0.25, share) - s.world.y;
+        const float4 over = cover_round(sky, s.world.xz - out_from * 0.25, share) - s.world.y;
         const float4 stands = grounded ? step(0.7, over + up) : step(-0.3, over);
         o.under_top = saturate(1.6 * dot(share, stands * exp(-0.35 * max(over, 0.0))));
     }
@@ -2866,7 +2874,8 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     const float3 view = from_eye / max(eye_far, 1e-6);
     // (How far up the ground's soil may lie on it, or where snow lies what clings over its drift, seam_cling_reach's:
     // most of a wall is higher, and is done with it here, by the height it has looked up.)
-    const float seam_up = (sky.weather_flags & 2u) != 0u ? min(seam_lip(s.flags) * 7.0, 1.1) : seam_lip(s.flags);
+    const bool snow_about = (sky.weather_flags & 2u) != 0u && (sky.zone_count != 0u || sky.snow_cover > 0.0); // (that flag: also merely wet)
+    const float seam_up = snow_about ? min(seam_lip(s.flags) * 7.0, 1.1) : seam_lip(s.flags);
     float up = 1e6; // (over_ground's, where asked)
     Outdoors outdoors = { 1.0, 0.0, 0.0, false };
     float green = 0.0;
@@ -2946,7 +2955,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         float4 foot = float4(0.0, 1.0, 0.0, 0.0); // (the ground's slope there, metres up from it)
         // (Where snow lies it drifts against the foot too, higher than the soil reaches: also where the ground's
         // own look was not shaded.)
-        const bool snows = !s.laid && (sky.weather_flags & 2u) != 0u;
+        const bool snows = !s.laid && snow_about;
         if (!s.laid && (tn.a <= 1.5 || snows)) {
             // What stands on the ground: how much of it creeps up it here, worked out for this surface
             // itself (a pixel at an edge has others: the ground at its foot, a wall far behind it).
