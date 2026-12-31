@@ -10934,7 +10934,10 @@ room over the water, or within 3.5 m of one (a stairwell). A search looks at
 the floor nearest its ends' heights, and walkers ask for the ground of the
 floor they stand on (`Underfoot`, walker_state.cpp).
 
-Known limits: doorways under 0.85 m may be lost, and so may a pavement
+Known limits: a flight with steps over 0.2 m high and treads under 0.5 m
+deep, lying right along the map's samples, is lost 6 times in 10 (two of
+its treads lie between one sample and the next; turned, none is lost);
+doorways under 0.85 m may be lost, and so may a pavement
 narrower than 0.8 m between a wall and a kerb with a 0.3 m doorstep; a cellar
 under the sea's level whose stairs a tile's edge cuts off is lost in about 1
 of 20 placings; a deck in the water within 3.5 m of a footbridge low over it
