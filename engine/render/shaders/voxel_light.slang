@@ -175,7 +175,9 @@ float lit_ball(float c) {
 
 groupshared uint g_filled[k_light_slots]; // a face to light: voxel, + 512 for a thin voxel's back face
 groupshared uint g_count;
-groupshared uint g_gathered[k_light_slots]; // each face's own gather (a light word), before the averaging
+// Each face's light (a light word): first its own gather, then what each time of averaging made of it
+// (surface_average), from one half to the other and back.
+groupshared uint g_gathered[2 * k_light_slots];
 groupshared float g_body_sun[k_max_voxel_bodies]; // per listed body: whether the sun reaches it
 
 // How a voxel's cones are turned: anything that differs from each neighbour's and stays the same from
@@ -238,10 +240,10 @@ bool surface_covered(ByteAddressBuffer pool, ByteAddressBuffer table, SurfaceBri
 }
 
 // The light word of the voxel at `v`, its face looking the way of `n`, and how much it is of the same
-// surface (0: empty, not lit yet, covered or facing elsewhere). In the brick this round's gather; next
-// door what the last round left.
+// surface (0: empty, not lit yet, covered or facing elsewhere). In the brick what this round has so far
+// (`half_from`: where its half of g_gathered starts); next door what the last round left.
 float surface_mate(RWByteAddressBuffer light, ByteAddressBuffer pool, ByteAddressBuffer table, SurfaceBrick from, int3 v,
-                   int3 out_step, float3 n, out uint word) {
+                   int3 out_step, float3 n, uint half_from, out uint word) {
     word = 0u;
     uint held;
     uint at;
@@ -254,7 +256,7 @@ float surface_mate(RWByteAddressBuffer light, ByteAddressBuffer pool, ByteAddres
         return 0.0;
     }
     const uint slot = face_slot(held, at, packed, n);
-    word = held == from.index ? g_gathered[slot - held * k_light_slots] : light.Load(slot * 4);
+    word = held == from.index ? g_gathered[half_from + slot - held * k_light_slots] : light.Load(slot * 4);
     return light_lit(word) ? same : 0.0;
 }
 
@@ -265,8 +267,15 @@ float surface_mate(RWByteAddressBuffer light, ByteAddressBuffer pool, ByteAddres
 // the street's under the wall, the light must not come in.
 static const int k_mates = 2;
 static const float k_beyond = 3.0;
+// ...and that so many times over, in place (loads, no more cones): after one time the 25 lots of cones still
+// differ from place to place, and a room lit through small windows had its plain walls and ceilings blotched a
+// metre across for good (the owner's machine, a house of 0.2 m kit walls, 2026-12-29). Next door's light comes
+// in the last time alone (`next_door`): let in every time, old light raised the very limit k_beyond is taken
+// from, and noon turned to midnight left a bright grid on walls and ground for over a second. (The cost: light
+// that fades steadily along a wall does so a little less within a brick and more across its edge.)
+static const uint k_average_times = 3;
 float3 surface_average(RWByteAddressBuffer light, ByteAddressBuffer pool, ByteAddressBuffer table, SurfaceBrick from, int3 v,
-                       float3 n, uint own) {
+                       float3 n, uint half_from, bool next_door, uint own) {
     const float3 size = abs(n);
     const uint axis = size.x > size.y ? (size.x > size.z ? 0u : 2u) : (size.y > size.z ? 1u : 2u);
     const uint ua = (axis + 1u) % 3u;
@@ -281,7 +290,7 @@ float3 surface_average(RWByteAddressBuffer light, ByteAddressBuffer pool, ByteAd
     // Those next door hold what they had a round ago, averaged with this brick's of the round before: old
     // light (a wood grown over a sunny field) died away in the bricks and lingered along their edges, round
     // after round, as a grid of lines on the ground. So together they count for no more than k_beyond times
-    // the most of this brick's own gathers here, nor less than that part of the least (nearer to them, steady
+    // the most of this brick's own light here, nor less than that part of the least (nearer to them, steady
     // light changed at the edges too, as a few of the cones hit a window). A covered face only for no more:
     // the dark room past a wall is what it is to take.
     float3 beyond = float3(0.0, 0.0, 0.0);
@@ -309,7 +318,7 @@ float3 surface_average(RWByteAddressBuffer light, ByteAddressBuffer pool, ByteAd
                 at[va] += j;
                 at[axis] += int(round(rise_u * float(i) + rise_v * float(j)));
                 uint word;
-                const float same = surface_mate(light, pool, table, from, at, out_step, n, word);
+                const float same = surface_mate(light, pool, table, from, at, out_step, n, half_from, word);
                 if (same > 0.0) {
                     near |= inner ? 1u << bit : 0u;
                     const float3 lit = unpack_light(word);
@@ -318,6 +327,9 @@ float3 surface_average(RWByteAddressBuffer light, ByteAddressBuffer pool, ByteAd
                         share /= dot(lit, float3(0.2126, 0.7152, 0.0722)) + 1e-3;
                     }
                     if (any((at >> 3) != int3(0, 0, 0))) {
+                        if (!next_door) {
+                            continue;
+                        }
                         beyond += share * lit;
                         beyond_weight += share;
                     } else {
@@ -572,21 +584,33 @@ void cs_light(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
             write_buffer(push.lamps).Store(slot * 4, pack_light(lamp, false));
         }
     }
-    // Each face's own gather, averaged with its neighbours' (one round's: the brick's own are all here).
-    GroupMemoryBarrierWithGroupSync();
+    // Each face's own gather, averaged with its neighbours' (the brick's own are all here), and what that made
+    // of them again.
     ByteAddressBuffer table = read_buffer(push.table);
     SurfaceBrick from;
     from.index = index;
     from.level = level;
     from.in_window = brick - l.brick;
     from.first = l.brick;
-    for (uint m = lane; m < count; m += k_light_threads) {
-        const uint i = g_filled[m] & (k_brick_voxels - 1u);
-        const bool back = g_filled[m] >= k_brick_voxels;
-        const uint packed = pool.Load(base + 64 + i * 4);
-        const float3 n = back ? -unpack_normal(packed) : unpack_normal(packed);
-        const uint own = g_gathered[g_filled[m]];
-        const float3 bounce = surface_average(light, pool, table, from, int3(int(i & 7u), int((i >> 3) & 7u), int(i >> 6)), n, own);
-        light.Store(light_slot(index, i, back) * 4, pack_light(bounce, (own & 0x80000000u) != 0u));
+    [unroll]
+    for (uint r = 0; r < k_average_times; ++r) {
+        GroupMemoryBarrierWithGroupSync();
+        const uint half_from = (r & 1u) * k_light_slots;
+        const uint half_to = k_light_slots - half_from;
+        for (uint m = lane; m < count; m += k_light_threads) {
+            const uint i = g_filled[m] & (k_brick_voxels - 1u);
+            const bool back = g_filled[m] >= k_brick_voxels;
+            const uint packed = pool.Load(base + 64 + i * 4);
+            const float3 n = back ? -unpack_normal(packed) : unpack_normal(packed);
+            const uint own = g_gathered[half_from + g_filled[m]];
+            const float3 bounce = surface_average(light, pool, table, from, int3(int(i & 7u), int((i >> 3) & 7u), int(i >> 6)), n,
+                                                  half_from, r + 1u == k_average_times, own);
+            const uint word = pack_light(bounce, (own & 0x80000000u) != 0u);
+            if (r + 1u < k_average_times) {
+                g_gathered[half_to + g_filled[m]] = word;
+            } else {
+                light.Store(light_slot(index, i, back) * 4, word);
+            }
+        }
     }
 }

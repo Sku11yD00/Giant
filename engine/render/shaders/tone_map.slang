@@ -8,13 +8,18 @@
 #include "common.slang"
 #include "giant/display.slang"
 
-// Khronos PBR Neutral tone mapping.
-float3 tone_map(float3 color) {
+// Khronos PBR Neutral tone mapping. It takes the grey a surface's own
+// reflection lays over its colour (4% of the light) back off: made for a
+// product in full light. In dim light that is nearly all of a colour's
+// weakest channel (at 0.02, seven eighths of it), so shade goes darker and
+// far more coloured than it is lit. `toe` is how much of it is taken: 1 all
+// (Khronos's curve), 0 none (colours keep their hue all the way down).
+float3 tone_map(float3 color, float toe) {
     const float start = 0.8 - 0.04;
     const float desaturation = 0.15;
     const float x = min(color.r, min(color.g, color.b));
     const float offset = x < 0.08 ? x - 6.25 * x * x : 0.04;
-    color -= offset;
+    color -= offset * toe;
     const float peak = max(color.r, max(color.g, color.b));
     if (peak < start) {
         return color;
@@ -214,7 +219,8 @@ static const uint k_tone_exposure_bands = 13u;
 // tone.x the white point (ACES, Filmic, Lottes and both Reinhards: the
 // exposed light that comes out white), tone.y contrast (around middle
 // grey, before the curve; 1: none), tone.z saturation (after it; 1: none,
-// 0: grey). The exposure check takes no look.
+// 0: grey), tone.w how much PBR Neutral takes off the darks (tone_map).
+// The exposure check takes no look.
 float3 tone_map_by(uint mapper, float4 tone, float3 color) {
     const float3 k_most = float3(65504.0, 65504.0, 65504.0);
     color = clamp(color, float3(0.0, 0.0, 0.0), k_most); // (no curve meets inf / inf)
@@ -254,7 +260,7 @@ float3 tone_map_by(uint mapper, float4 tone, float3 color) {
     } else [branch] if (mapper == k_tone_linear) {
         shown = color;
     } else {
-        shown = tone_map(color);
+        shown = tone_map(color, tone.w);
     }
     shown = max(shown, float3(0.0, 0.0, 0.0));
     if (tone.z != 1.0) {
