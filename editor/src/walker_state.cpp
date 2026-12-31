@@ -111,12 +111,15 @@ struct WalkerState::Underfoot final : nav::Ground {
         return hit->distance > 1e-4 ? hit->point.y : height; // (inside something: a wall, no drop)
     }
     bool in_the_way(const DVec3& from, const DVec3& to) const override { return on_map && nav::walled(map, from, to); }
-    bool squeezes_by(const DVec3& from, const DVec3& to) const override { return wary < k_wary && walkway(from, to, 2.0 * k_give); }
+    bool squeezes_by(const DVec3& from, const DVec3& to) const override {
+        // (Not on one too narrow for two abreast: nobody gets by there, and the edge is all there is to give.)
+        return wary < k_wary && walkway(from, to, 2.0 * k_give) && !ledge(from, {from.x - 1.25 * (to.x - from.x), from.y, from.z - 1.25 * (to.z - from.z)}, 0.0);
+    }
     // Whether the ground ends behind it too, no farther off than `wide`, or cornerwise on both sides (the bend of one).
     bool walkway(const DVec3& from, const DVec3& to, double wide) const {
         const double dx = to.x - from.x, dz = to.z - from.z, way = std::hypot(dx, dz);
-        const auto ends = [&](double back, double aside) { return ledge(from, {from.x - (dx * back + dz * aside) / way, from.y, from.z - (dz * back - dx * aside) / way}); };
-        return way > 1e-6 && (ends(wide, 0.0) || (ends(k_give, k_give) && ends(k_give, -k_give)));
+        const auto ends = [&](double back, double aside, double past = k_wary) { return ledge(from, {from.x - (dx * back + dz * aside) / way, from.y, from.z - (dz * back - dx * aside) / way}, past); };
+        return way > 1e-6 && (ends(wide, 0.0, 0.0) || (ends(k_give, k_give) && ends(k_give, -k_give)));
     }
     bool falls_away(const DVec3& from, const DVec3& to, double round) const override {
         if (level != nullptr && std::fabs(to.x - level->x) + round <= k_level && std::fabs(to.z - level->z) + round <= k_level) return false;

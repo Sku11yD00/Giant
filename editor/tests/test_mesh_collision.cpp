@@ -1053,5 +1053,5 @@ GIANT_TEST("mesh collision: crowds pass each other on narrow walkways that lie a
     }
     std::printf("  %d of %d came across, %d fell\n", came, all, fell);
     // (45 in a hundred before; 96 now, and a metre is as wide as two of them: which of them jam is chance.)
-    GIANT_CHECK(came * 100 >= all * 80 && fell * 50 <= all);
+    GIANT_CHECK(came * 100 >= all * 80 && fell <= 1);
 }
