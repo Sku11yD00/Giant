@@ -16230,6 +16230,34 @@ reflections are as sharp moving as standing still.
   it), timed apart from shading as "screen reflections" (photoreal part
   4d); with screen reflections off, shading writes the light alone
   (`ps_direct`). Either way the post pass then exposes and tone maps.
+- Windows mirror the street (`glass_reflections`, on by default, off at
+  Medium and Low graphics): the editor gives every large flat pane of
+  glass (a cube with a glass material, thin one way; `glass_pane` in
+  `scene_render.cpp`; `world::Mirror::glass` false opts one out) a
+  `render::Reflector` a face, marked `glass`. Each frame `join_glass`
+  (`mirror.h`) drops those out of the mirrors' reach and joins the ones
+  that lie in one plane into one rectangle, so a shop front or a tower's
+  side counts, and is mirrored, as one; the frame's one mirrored view
+  then goes to whichever reflector covers the most, as for a mirror, and
+  shading shows the image on smooth surfaces in its plane by glass's own
+  Fresnel weight. Rays from the screen were tried first and dropped: where
+  a ray missed, the voxel cone's blocky copy stayed beside the sharp one.
+  Kit pieces and file meshes of glass get no reflector yet.
+- Glass's far walls (`glass_back_walls`, off by default for now): after glass is drawn into its own visibility buffer (the
+  nearest in each pixel), it is drawn once more with
+  `rhi::DepthMode::test_write_far` into a second one over a depth
+  cleared to 1, small things alone (`gpu::k_kinds_small`: no facade is
+  drawn twice), so that holds their last surface in each pixel. `ps_glass`
+  (`ResolvePush::far_vis`) reads it under small things alone (bounding
+  radius under 0.6 m: a cup, a bottle, a shard): where it is another
+  face of the same instance with nothing solid before it, what shows
+  through is multiplied by that face's colour and by what bare glass's
+  mirror leaves, and the view is bent by its lean as well, which on a
+  hollow cup undoes most of the near wall's bend (a solid glass ball
+  loses its lens with it). The far wall's own
+  highlights and wear are not drawn, and walls between the first and
+  the last (a bottle inside a vase) are skipped.
+  `RenderStats::glass_back_walls`.
 - Blurry reflections (`glossy_reflections`, on by default): a rough
   surface reflects a cone, not a ray. Before the pass above, this frame's
   radiance is halved six times (bloom's 13-tap pass into bloom's own

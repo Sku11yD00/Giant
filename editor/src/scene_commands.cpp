@@ -272,7 +272,8 @@ Json entity_json(const Entity& e) {
                        {"facing", world::to_string(m.facing)},
                        {"width", m.width},
                        {"height", m.height},
-                       {"offset", vec3_json(m.offset)}};
+                       {"offset", vec3_json(m.offset)},
+                       {"glass", m.glass}};
     }
     if (!(e.hair == world::Hair{})) {
         const world::Hair& h = e.hair; // kept while off
@@ -569,6 +570,13 @@ Json entity_properties_listed() {
           {"additionalProperties", false},
           {"properties",
            {{"on", {{"type", "boolean"}, {"description", "It carries a mirror. Default off."}}},
+            {"glass",
+             {{"type", "boolean"},
+              {"description", "A large flat pane of glass (a cube with a glass material, under 10 cm and an eighth of its "
+                              "other sides thick, those 0.5 m or more) mirrors by itself with no mirror on: a window shows "
+                              "the street's true image (render setting glass_reflections; smooth glass, roughness under "
+                              "0.15). Default on; off: this pane keeps its soft reflections (one lying in one flat face "
+                              "with panes that mirror still shows their image)."}}},
             {"facing",
              {{"enum", {"front", "up"}},
               {"description", "front: the mirror reflects on the entity's own +z side, its height up the entity's "
@@ -1095,6 +1103,7 @@ std::string apply_fields(const Json& args, Entity& e, EditorState& state) {
         e.mirror.width = m.value("width", e.mirror.width);
         e.mirror.height = m.value("height", e.mirror.height);
         if (m.contains("offset")) e.mirror.offset = vec3_from(m["offset"]);
+        e.mirror.glass = m.value("glass", e.mirror.glass);
     }
     if (args.contains("hair")) {
         const Json& h = args["hair"];
@@ -1408,6 +1417,8 @@ Json render_settings_json(const EditorState& state) {
             {"reflections", state.render_settings.reflections},
             {"screen_space_reflections", state.render_settings.screen_space_reflections},
             {"glossy_reflections", state.render_settings.glossy_reflections},
+            {"glass_reflections", state.render_settings.glass_reflections},
+            {"glass_back_walls", state.render_settings.glass_back_walls},
             {"ambient_occlusion", state.render_settings.ambient_occlusion},
             {"ambient_occlusion_radius", state.render_settings.ambient_occlusion_radius},
             {"half_size_bounce", state.render_settings.half_size_bounce},
@@ -1554,7 +1565,7 @@ Json render_settings_json(const EditorState& state) {
                {{"on", s.gi}, {"lit", s.gi_lit}, {"cleared", s.gi_cleared}, {"waiting", s.gi_waiting},
                 {"allowed", s.gi_allowed}, {"ms_per_brick", s.gi_ms_per_brick}, {"fixed_ms", s.gi_fixed_ms}, {"lamps", s.gi_lamps},
                 {"bodies", s.gi_bodies}}},
-              {"reflections", {{"voxel", s.reflections}, {"screen", s.screen_reflections}, {"glossy", s.glossy_reflections}}},
+              {"reflections", {{"voxel", s.reflections}, {"screen", s.screen_reflections}, {"glossy", s.glossy_reflections}, {"glass_back_walls", s.glass_back_walls}}},
               {"ambient_occlusion", s.ambient_occlusion},
               {"half_size_bounce", s.half_size_bounce},
               {"sun_pass", s.sun_pass},
@@ -4579,7 +4590,13 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "(default on) a sharp reflection from the image itself where what it meets is on screen; with "
          "glossy_reflections (default on) that one is blurred as wide as a rougher surface's highlight (from "
          "this frame's light halved six times, nothing from earlier frames) and reaches roughness 0.5 instead "
-         "of 0.4; off, every screen reflection is mirror sharp; "
+         "of 0.4; off, every screen reflection is mirror sharp; glass_reflections (default on; Medium "
+         "and Low graphics turn it off; needs planar_reflections): large flat panes of glass mirror by "
+         "themselves, the panes of one plane sharing the frame's mirrored view (set_entity's mirror.glass "
+         "false opts a pane out), a soft copy elsewhere; "
+         "glass_back_walls (default off for now): a small glass thing's far wall (a cup, a "
+         "bottle: under 0.6 m in radius) shows through its near one, glass drawn a second time for its last "
+         "surface in each pixel (last_frame.reflections.glass_back_walls: it was); "
          "last_frame.reflections says which are on. "
          "ambient_occlusion: creases, corners and contact darken the ambient light and reflections, found "
          "in this frame's depth out to ambient_occlusion_radius metres (default 1), and the ambient light "
@@ -4755,6 +4772,8 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"reflections", {{"type", "boolean"}}},
                 {"screen_space_reflections", {{"type", "boolean"}}},
                 {"glossy_reflections", {{"type", "boolean"}}},
+                {"glass_reflections", {{"type", "boolean"}}},
+                {"glass_back_walls", {{"type", "boolean"}}},
                 {"ambient_occlusion", {{"type", "boolean"}}},
                 {"ambient_occlusion_radius", number(0.1, 4, "Metres creases and contact are looked for out to. Default 1.")},
                 {"half_size_bounce", {{"type", "boolean"}}},
@@ -4936,6 +4955,8 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.reflections = args.value("reflections", r.reflections);
              r.screen_space_reflections = args.value("screen_space_reflections", r.screen_space_reflections);
              r.glossy_reflections = args.value("glossy_reflections", r.glossy_reflections);
+             r.glass_reflections = args.value("glass_reflections", r.glass_reflections);
+             r.glass_back_walls = args.value("glass_back_walls", r.glass_back_walls);
              r.ambient_occlusion = args.value("ambient_occlusion", r.ambient_occlusion);
              r.ambient_occlusion_radius = args.value("ambient_occlusion_radius", r.ambient_occlusion_radius);
              r.half_size_bounce = args.value("half_size_bounce", r.half_size_bounce);

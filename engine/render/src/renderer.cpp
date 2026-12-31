@@ -531,6 +531,7 @@ struct Renderer::FrameData {
     u32 tree_levels = 0; // deepest LOD tree of any mesh drawn
     bool occlusion = false;
     bool use_mesh_shaders = false;
+    bool glass_back_walls = false; // glass is drawn a second time, its last surfaces kept (RenderSettings::glass_back_walls)
     // CPU culling: the chosen (instance, cluster) pairs and their range.
     rhi::TransientMemory entries;
     rhi::TransientMemory range;
@@ -599,7 +600,7 @@ Renderer::Renderer(ConstructKey, rhi::Device& device, const RendererDesc& desc)
 Renderer::~Renderer() {
     // Deferred by the device until the GPU is done with them.
     for (const rhi::PipelineHandle p :
-         {m_raster_mesh[0], m_raster_mesh[1], m_raster_mesh[2], m_raster_mesh[3], m_raster_vertex[0],
+         {m_glass_far_vertex, m_glass_far_mesh, m_raster_mesh[0], m_raster_mesh[1], m_raster_mesh[2], m_raster_mesh[3], m_raster_vertex[0],
           m_raster_vertex[1], m_raster_vertex[2], m_raster_vertex[3], m_shadow_mesh_cut, m_shadow_vertex_cut,
           m_raster_mesh_samples[0], m_raster_mesh_samples[1], m_raster_mesh_samples[2], m_raster_mesh_samples[3],
           m_raster_vertex_samples[0], m_raster_vertex_samples[1], m_raster_vertex_samples[2],
@@ -625,7 +626,7 @@ Renderer::~Renderer() {
     m_device.destroy(m_skin_color);
     m_device.destroy(m_water_light);
     m_device.destroy(m_water_depth);
-    for (const rhi::TextureHandle t : {m_glass_vis, m_glass_depth, m_glass_light}) m_device.destroy(t);
+    for (const rhi::TextureHandle t : {m_glass_vis, m_glass_depth, m_glass_light, m_glass_far_vis, m_glass_far_depth}) m_device.destroy(t);
     m_device.destroy(m_glass);
     for (u32 i = 0; m_grooms != nullptr && i < m_groom_slots_made; ++i) m_device.destroy(m_grooms->slot(i).buffer);
     for (const rhi::TextureHandle t :
@@ -927,11 +928,23 @@ bool Renderer::init() {
         d.pixel = cut ? shaders::raster_cut_ps() : shaders::raster_ps();
         d.name = k_kind_names[kind];
         pipelines.add(m_raster_vertex[kind], d);
+        if (kind == 1) { // (glass's last surfaces: glass_back_walls)
+            rhi::GraphicsPipelineDesc far = d;
+            far.depth = rhi::DepthMode::test_write_far;
+            far.name = "glass's last surfaces to visibility (vertex)";
+            pipelines.add(m_glass_far_vertex, far);
+        }
         if (m_device.adapter().mesh_shaders) {
             d.geometry = rhi::GeometryStage::mesh;
             d.mesh = cut ? shaders::raster_cut_ms() : shaders::raster_ms();
             d.name = k_kind_names[gpu::k_material_kinds + kind];
             pipelines.add(m_raster_mesh[kind], d);
+            if (kind == 1) {
+                rhi::GraphicsPipelineDesc far = d;
+                far.depth = rhi::DepthMode::test_write_far;
+                far.name = "glass's last surfaces to visibility (mesh)";
+                pipelines.add(m_glass_far_mesh, far);
+            }
         }
     }
     // Multisampling: the same into four or eight samples a pixel; cut-out
@@ -2480,7 +2493,7 @@ u64 Renderer::target_bytes() const {
     const rhi::TextureHandle own[] = {
         m_depth, m_vis, m_color, m_edges, m_weights, m_radiance, m_gloss, m_fallback, m_scene, m_super, m_vis_samples, m_depth_samples,
         m_sample_groups, m_dof, m_ao_raw, m_ao, m_bounce_light, m_sun_shadow, m_far_light, m_contact, m_occlusion, m_terrain_surface, m_terrain_normal,
-        m_particle_accum, m_particle_reveal, m_particle_light, m_water_light, m_water_depth, m_glass_vis, m_glass_depth, m_glass_light,
+        m_particle_accum, m_particle_reveal, m_particle_light, m_water_light, m_water_depth, m_glass_vis, m_glass_depth, m_glass_light, m_glass_far_vis, m_glass_far_depth,
         m_hair_depth, m_hair_accum, m_hair_reveal, m_hair_light, m_clouds_a, m_clouds_b, m_clouds_raw, m_clouds_raw_b};
     add(own);
     add(m_bloom_downs);
@@ -2613,7 +2626,7 @@ bool Renderer::ensure_targets(u32 width, u32 height, bool super, bool hdr) {
     m_water_light = {};
     m_device.destroy(m_water_depth);
     m_water_depth = {};
-    for (rhi::TextureHandle* t : {&m_glass_vis, &m_glass_depth, &m_glass_light}) { // and when glass is
+    for (rhi::TextureHandle* t : {&m_glass_vis, &m_glass_depth, &m_glass_light, &m_glass_far_vis, &m_glass_far_depth}) { // and when glass is
         m_device.destroy(*t);
         *t = {};
     }
@@ -3442,6 +3455,37 @@ void Renderer::raster(rhi::CommandList& cmd, const FrameData& data, u32 pass, bo
                       1u << gpu::k_material_kind_glass, data.frame, gpu ? &m_cull : nullptr);
             cmd.end_render_pass();
             m_glass_drawn = true;
+        }
+        // Its last surfaces (glass_back_walls): the same again, the farthest kept.
+        if (pass == 0) m_glass_far_drawn = false;
+        const rhi::PipelineHandle far_pipeline = data.use_mesh_shaders ? m_glass_far_mesh : m_glass_far_vertex;
+        if (m_glass_drawn && data.glass_back_walls && far_pipeline.valid()) {
+            if (!m_glass_far_vis.valid() || !m_glass_far_depth.valid()) {
+                rhi::TextureDesc target;
+                target.width = m_width;
+                target.height = m_height;
+                target.format = rhi::Format::depth32_float;
+                target.usage = rhi::TextureUsage::depth_target | rhi::TextureUsage::sampled;
+                target.name = "glass's last depth";
+                if (!m_glass_far_depth.valid()) m_glass_far_depth = m_device.create_texture(target);
+                target.format = rhi::Format::rg32_uint;
+                target.usage = rhi::TextureUsage::render_target | rhi::TextureUsage::sampled;
+                target.name = "glass's last visibility buffer";
+                if (!m_glass_far_vis.valid()) m_glass_far_vis = m_device.create_texture(target);
+            }
+            if (m_glass_far_vis.valid() && m_glass_far_depth.valid()) { // (else out of memory: the nearest alone)
+                rhi::RenderPassDesc last;
+                const rhi::LoadOp last_load = m_glass_far_drawn ? rhi::LoadOp::load : rhi::LoadOp::clear;
+                last.colors[0] = {m_glass_far_vis, last_load, {0.0f, 0.0f, 0.0f, 0.0f}};
+                last.depth = {m_glass_far_depth, last_load, 1.0f};
+                cmd.begin_render_pass(last);
+                // (Small things alone: a pane's far face is not read, and a window behind a cup must not
+                // take the place of the cup's far wall.)
+                draw_kind(cmd, data, far_pipeline, (1u << gpu::k_material_kind_glass) | gpu::k_kinds_small, data.frame,
+                          gpu ? &m_cull : nullptr);
+                cmd.end_render_pass();
+                m_glass_far_drawn = true;
+            }
         }
     }
     cmd.end_timing();
@@ -6685,6 +6729,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     }
     data.occlusion = occlusion;
     data.use_mesh_shaders = settings.mesh_shaders && m_raster_mesh[0].valid();
+    data.glass_back_walls = settings.glass && settings.glass_back_walls && settings.debug_view == DebugView::lit;
 
     // The material table, with the default appended (out-of-range indices).
     if (frame.materials.size() > material_limit && !m_materials_logged) {
@@ -7019,13 +7064,20 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     m_reflector_cover.clear();
     m_mirror_sea = false;
     const bool water_mirrors = settings.planar_reflections && settings.planar_water && settings.water;
+    const auto metres = [](float d) { return std::isfinite(d) ? std::clamp(d, 0.0f, 10000.0f) : 0.0f; };
+    usize own_reflectors = 0; // the frame's own (its glass joined), before the seas'
     if (!settings.planar_reflections && m_mirror_targets[0].width != 0) drop_mirror_targets(0);
     if (!water_mirrors && m_mirror_targets[1].width != 0) drop_mirror_targets(1); // (made again with the setting)
+    // (A window gives back a few hundredths of the light: its image at half a mirror's size each way.)
+    const bool glass_mirrors = settings.planar_reflections && settings.glass_reflections && settings.glass;
+    if (!glass_mirrors && m_mirror_targets[2].width != 0) drop_mirror_targets(2);
     if (settings.planar_reflections && gpu && lit_view) {
         // (Both sets of targets before anything else is asked: neither waits for its first reflector.)
         const bool mirrors = ensure_mirror_targets(0, settings.planar_reflection_scale);
         const bool waters = water_mirrors &&
                             ensure_mirror_targets(1, std::isfinite(settings.planar_water_scale) ? settings.planar_water_scale : 0.5f);
+        const bool glasses = glass_mirrors && mirrors &&
+                             ensure_mirror_targets(2, 0.5f * (std::isfinite(settings.planar_reflection_scale) ? settings.planar_reflection_scale : 1.0f));
         const bool lists = (!m_valid.empty() || m_foliage_grown > 0) &&
                            ensure_cull_buffers(m_mirror_cull, static_cast<u32>(m_valid.size()) + m_assembly_room + m_foliage_grown);
         if (lists && (mirrors || waters)) {
@@ -7036,6 +7088,11 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
             float seen[2] = {0.0f, 0.0f};
             water_seen(seen);
             m_reflectors.assign(frame.reflectors.begin(), frame.reflectors.end());
+            // Glass panes' own (Reflector::glass): none with the setting off; the panes of one
+            // face (a shop front's, a tower's side) as one reflector, so all of them show the image.
+            join_glass(m_reflectors, frame.view,
+                       glasses ? metres(settings.planar_reflection_distance) : 0.0f);
+            own_reflectors = m_reflectors.size();
             for (const Reflector& r : m_reflectors) {
                 m_reflector_cover.push_back(r.water ? seen[1] : 4.0f);
             }
@@ -7059,7 +7116,6 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
             }
         }
         if (!m_reflectors.empty()) {
-            const auto metres = [](float d) { return std::isfinite(d) ? std::clamp(d, 0.0f, 10000.0f) : 0.0f; };
             *m_mirror = plan_mirror(m_reflectors, frame.view, aspect, mirrors ? metres(settings.planar_reflection_distance) : 0.0f,
                                     m_mirror_kept ? &m_mirror_last : nullptr,
                                     waters ? metres(settings.planar_water_distance) : 0.0f, m_reflector_cover);
@@ -7068,8 +7124,8 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     m_mirror_kept = m_mirror->on;
     if (m_mirror->on) {
         m_mirror_last = m_reflectors[m_mirror->reflector].center;
-        m_mirror_set = m_mirror->water ? 1u : 0u;
-        m_mirror_sea = m_mirror->reflector >= frame.reflectors.size();
+        m_mirror_set = m_mirror->water ? 1u : m_reflectors[m_mirror->reflector].glass ? 2u : 0u;
+        m_mirror_sea = m_mirror->reflector >= own_reflectors;
     }
     // Lamps' lit boxes (every frame, lamps or not): what changed since grows them (casters
     // changed: the sun pages' boxes, posed skinned meshes', plants to parts or back), then the
@@ -7756,6 +7812,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     // Skin relief's refined triangles (the visibility buffer names them; none without it).
     push.relief_patches = data.relief ? m_device.read_descriptor(m_relief_patches) : rhi::k_no_descriptor;
     push.relief_triangles = data.relief ? m_device.read_descriptor(m_relief_triangles) : rhi::k_no_descriptor;
+    push.far_vis = rhi::k_no_descriptor;
     push.vis = m_device.read_descriptor(m_vis);
     push.materials = data.materials.descriptor;
     push.material_offset = data.materials.offset;
@@ -8388,6 +8445,12 @@ rhi::TextureHandle Renderer::draw_glass(rhi::CommandList& cmd, const FrameData& 
     // One draw over the screen: the light as it is, and where glass is nearest, the glass over it.
     gpu::ResolvePush push = *m_glass_push;
     push.vis = m_device.read_descriptor(m_glass_vis);
+    push.far_vis = rhi::k_no_descriptor;
+    if (m_glass_far_drawn) {
+        cmd.barrier(m_glass_far_vis, rhi::ResourceState::shader_read);
+        push.far_vis = m_device.read_descriptor(m_glass_far_vis);
+    }
+    m_stats.glass_back_walls = m_glass_far_drawn;
     push.behind = m_device.read_descriptor(light);
     push.depth = m_device.read_descriptor(m_depth);
     push.tile_columns = 0; // no decals on glass

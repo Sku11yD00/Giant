@@ -139,6 +139,66 @@ bool usable(float aspect, float distance) { return aspect > 0.0f && distance > 0
 
 } // namespace
 
+void join_glass(std::vector<Reflector>& reflectors, const View& view, float distance) {
+    // A reflector's unit sides and normal as measure() takes them (false: it has none).
+    const auto sides = [](const Reflector& r, Vec3& across, Vec3& up, float& half_width, float& half_height) {
+        if (!finite(r.across) || !finite(r.up)) return false;
+        half_width = length(r.across);
+        if (!(half_width > 1e-3f)) return false;
+        across = r.across / half_width;
+        const Vec3 straight = r.up - across * dot(r.up, across);
+        half_height = length(straight);
+        if (!(half_height > 1e-3f)) return false;
+        up = straight / half_height;
+        return true;
+    };
+    usize kept = 0;
+    for (usize i = 0; i < reflectors.size(); ++i) {
+        const Reflector r = reflectors[i];
+        if (!r.glass) {
+            reflectors[kept++] = r;
+            continue;
+        }
+        Vec3 across, up;
+        float half_width = 0.0f, half_height = 0.0f;
+        if (!(distance > 0.0f) || !sides(r, across, up, half_width, half_height)) continue;
+        const Vec3 c = to_camera_relative(r.center, view.position);
+        if (!finite(c) || !(length(c) < distance + half_width + half_height)) continue;
+        const Vec3 normal = cross(across, up);
+        bool joined = false;
+        for (usize g = 0; g < kept && !joined; ++g) {
+            Reflector& group = reflectors[g];
+            if (!group.glass) continue;
+            Vec3 a, u;
+            float w = 0.0f, h = 0.0f;
+            sides(group, a, u, w, h); // (one kept: it has them)
+            if (!(dot(cross(a, u), normal) > 0.9999f)) continue;
+            const DVec3 apart = r.center - group.center;
+            const Vec3 d{static_cast<float>(apart.x), static_cast<float>(apart.y), static_cast<float>(apart.z)};
+            if (!(std::abs(dot(d, cross(a, u))) < k_glass_plane)) continue;
+            // The box round both, along the group's sides (this one's may be turned in the plane).
+            const float along = dot(d, a);
+            const float above = dot(d, u);
+            const float reach_a = std::abs(dot(across, a)) * half_width + std::abs(dot(up, a)) * half_height;
+            const float reach_u = std::abs(dot(across, u)) * half_width + std::abs(dot(up, u)) * half_height;
+            const float a0 = std::min(-w, along - reach_a), a1 = std::max(w, along + reach_a);
+            const float u0 = std::min(-h, above - reach_u), u1 = std::max(h, above + reach_u);
+            const Vec3 shift = a * (0.5f * (a0 + a1)) + u * (0.5f * (u0 + u1));
+            group.center = group.center + DVec3{shift.x, shift.y, shift.z};
+            group.across = a * (0.5f * (a1 - a0));
+            group.up = u * (0.5f * (u1 - u0));
+            joined = true;
+        }
+        if (!joined) {
+            Reflector first = r;
+            first.across = across * half_width;
+            first.up = up * half_height;
+            reflectors[kept++] = first;
+        }
+    }
+    reflectors.resize(kept);
+}
+
 u32 choose_reflector(std::span<const Reflector> reflectors, const View& view, float aspect, float distance,
                      const DVec3* last, float water_distance, std::span<const float> cover) {
     if (reflectors.empty() || !(aspect > 0.0f)) {
@@ -155,6 +215,14 @@ u32 choose_reflector(std::span<const Reflector> reflectors, const View& view, fl
         if (!usable(aspect, reach) || !measure(reflectors[i], view, lens, reach, k)) {
             continue;
         }
+        // A window: none for a sliver of the screen, and a true mirror of a quarter its cover
+        // comes first (the pane gives back a few hundredths of the light, the mirror all of it).
+        if (reflectors[i].glass) {
+            if (!(k.area > k_glass_cover)) {
+                continue;
+            }
+            k.area *= k_glass_weight;
+        }
         // (No more of the screen than it was seen to cover.)
         if (i < cover.size()) {
             if (!(cover[i] > 0.0f)) {
@@ -169,8 +237,15 @@ u32 choose_reflector(std::span<const Reflector> reflectors, const View& view, fl
         }
         // (Water's by its level near where it was: a sea's square follows the camera.)
         const DVec3& at = reflectors[i].center;
+        // (A window group's by its plane and box: its middle moves as panes come into reach.)
+        bool same_glass = false;
+        if (last != nullptr && reflectors[i].glass) {
+            const Vec3 d = to_camera_relative(*last, view.position) - k.center;
+            same_glass = std::abs(dot(d, k.normal)) < 2.0f * k_glass_plane && std::abs(dot(d, k.across)) <= k.half_width &&
+                         std::abs(dot(d, k.up)) <= k.half_height;
+        }
         const bool same = last != nullptr &&
-                          (at == *last || (reflectors[i].water && at.y == last->y &&
+                          (at == *last || same_glass || (reflectors[i].water && at.y == last->y &&
                                            std::abs(at.x - last->x) + std::abs(at.z - last->z) < 64.0));
         if (same && kept_index == ~0u) {
             kept = k;

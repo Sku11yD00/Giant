@@ -128,6 +128,7 @@ inline constexpr u32 k_material_seam_shift = 19; // (bits 19 to 26)
 inline constexpr float k_seam_most = 0.5f;
 // RasterPush::kinds: the pass draws a shadow (its materials with k_material_no_shadow left out).
 inline constexpr u32 k_kinds_shadow = 1u << 8;
+inline constexpr u32 k_kinds_small = 1u << 9; // raster.slang: instances under 0.6 m in radius alone (glass's last surfaces)
 // A material's kind, as the visibility raster draws it in its own pass
 // (RasterPush::kinds): opaque one-sided 0, opaque two-sided 1, cut-out
 // one-sided 2, cut-out two-sided 3.
@@ -653,8 +654,9 @@ struct ResolvePush {
     u32 depth;
     u32 relief_patches;   // skin relief's patches and refined triangles (k_no_descriptor: none)
     u32 relief_triangles;
+    u32 far_vis; // ps_glass: read descriptor of glass's last surfaces (k_no_descriptor: none)
 };
-static_assert(sizeof(ResolvePush) == 116);
+static_assert(sizeof(ResolvePush) == 120);
 
 // Where the ground's heights are (ground_heights.slang's WaterBed): the foliage's tiles, a hashed table of
 // them and their pool, GroundTileStore. For the sea's bed, right before the swell in the water's upload; for
