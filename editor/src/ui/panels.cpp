@@ -1,5 +1,6 @@
 #include "panels.h"
 
+#include "../building_commands.h"
 #include "../mesh_library.h"
 #include "../path_draw_tool.h"
 #include "../road_edit.h"
@@ -762,7 +763,7 @@ void EditorPanels::draw_menu_bar() {
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Edit")) {
-        if (ImGui::MenuItem("Undo", "Ctrl+Z", false, m_commands.can_undo())) {
+        if (ImGui::MenuItem("Undo", "Ctrl+Z", false, m_commands.can_undo() || undo_can_drop(m_state))) {
             run("undo");
         }
         item_help("Takes back the last change.");
@@ -1395,7 +1396,7 @@ void EditorPanels::draw_toolbar() {
         }
 
         ImGui::SameLine(places.right);
-        ImGui::BeginDisabled(!m_commands.can_undo());
+        ImGui::BeginDisabled(!m_commands.can_undo() && !undo_can_drop(m_state));
         if (bar_button(icons::undo_2, nullptr, "undo", false, "Undo", "Take back the last change.", "Ctrl+Z")) run("undo");
         ImGui::EndDisabled();
         ImGui::SameLine(0.0f, tight);

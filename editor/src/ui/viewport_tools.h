@@ -110,6 +110,8 @@ private:
     // the camera moved).
     static constexpr usize k_max_build_points = 1024; // (build_walls' and build_building's most)
     void draw_waiting();
+    bool m_popup_before = false; // the last frame ended with a popup open or a field typed in
+    bool m_escape_taken = false; // so Esc is its, not the viewport's
     std::vector<DVec3> m_build_points;
     std::string m_build_refused; // why the last was not built, beside the pointer until the next click
     bool m_build_double = false; // the press was a double click

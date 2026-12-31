@@ -3229,13 +3229,13 @@ constexpr usize k_warm_cuts = 64;
 void warm_up(EditorState& state, BuildingLoads& loads) {
     const std::vector<BuildingSet>& sets = state.scene.building_sets;
     const auto stop = [&] {
-        if (loads.warm_next < loads.warm_files.size()) state.meshes->forget_ahead();
+        state.meshes->forget_ahead();
         loads.warm = {};
         loads.warm_files.clear();
         loads.warm_next = 0;
     };
     if (state.tool.kind != ViewportTool::Kind::build || sets.empty()) {
-        if (loads.warm_next < loads.warm_files.size()) stop();
+        if (!loads.warm_files.empty()) stop();
         return;
     }
     const auto at = std::find_if(sets.begin(), sets.end(), [&](const BuildingSet& s) { return s.name == state.tool.build_set; });
@@ -3290,7 +3290,7 @@ CommandResult build_when_ready(ai::CommandRegistry& registry, EditorState& state
     }
     args["background"] = true;
     BuildingLoads& loads = loads_of(state);
-    BuildingLoads::Ask ask{command, std::move(args), state.scene_generation, registry.undo_step(), {}, 0, 0, std::move(then)};
+    BuildingLoads::Ask ask{command, std::move(args), state.scene_generation, std::chrono::steady_clock::now(), registry.undo_step(), {}, 0, 0, std::move(then)};
     if (loads.asks.empty()) {
         const CommandResult result = registry.execute(ask.command, ask.args, {});
         if (!waits(result, ask)) {
@@ -3306,8 +3306,10 @@ CommandResult build_when_ready(ai::CommandRegistry& registry, EditorState& state
 
 void build_next_frame(ai::CommandRegistry& registry, EditorState& state, const std::string& command, Json args) {
     args["background"] = true;
-    loads_of(state).asks.push_back({command, std::move(args), state.scene_generation, registry.undo_step(), {}, 0, 0, {}});
+    loads_of(state).asks.push_back({command, std::move(args), state.scene_generation, std::chrono::steady_clock::now(), registry.undo_step(), {}, 0, 0, {}});
 }
+
+bool undo_can_drop(const EditorState& state) { return state.building_loads != nullptr && !state.building_loads->asks.empty(); }
 
 bool drop_waiting_build(EditorState& state) {
     if (state.building_loads == nullptr) return false;
@@ -3321,10 +3323,10 @@ bool drop_waiting_build(EditorState& state) {
     return true;
 }
 
-std::optional<std::string> undo_waiting_build(ai::CommandRegistry& registry, EditorState& state) {
+std::optional<std::string> undo_waiting_build(ai::CommandRegistry& registry, EditorState& state, std::chrono::steady_clock::time_point since) {
     if (state.building_loads == nullptr || state.building_loads->asks.empty()) return std::nullopt;
     std::vector<BuildingLoads::Ask>& asks = state.building_loads->asks;
-    if (asks.back().scene != state.scene_generation || registry.undo_step() > asks.back().undo_step) return std::nullopt;
+    if (asks.back().scene != state.scene_generation || registry.undo_step() > asks.back().undo_step || asks.back().asked < since) return std::nullopt;
     const BuildingLoads::Ask ask = std::move(asks.back());
     asks.pop_back();
     let_go_of(state, ask);

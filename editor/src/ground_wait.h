@@ -15,6 +15,7 @@
 #include "giant/core/types.h"
 #include "giant/world/ground_recipe.h"
 
+#include <chrono>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -50,6 +51,7 @@ private:
     void check(EditorState& state);
 
     std::vector<Edit> m_edits; // the one waiting, then what goes with it
+    std::chrono::steady_clock::time_point m_asked{}; // when the first began to wait
     u64 m_undo_step = 0;       // the last one when the first began to wait: a later one is undone before it
     u64 m_scene = 0;           // the scene and recipe they were made on
     world::GroundRecipe m_on;

@@ -1543,7 +1543,10 @@ MeshLibrary::Loaded MeshLibrary::reload(std::string_view path) {
     for (const std::unique_ptr<Job>& j : m_jobs) {
         if (const std::optional<Stretched> of = stretched_name(j->path); of && of->mesh == file && !j->done) on_their_way.push_back(j->path);
     }
-    for (const std::string& stretch : on_their_way) (void)load_later(stretch, true);
+    for (const std::string& stretch : on_their_way) {
+        let_go(stretch);
+        (void)load_later(stretch, true);
+    }
     return again;
 }
 
@@ -3095,7 +3098,7 @@ MeshLibrary::Loading MeshLibrary::load_later(std::string_view path, bool again, 
         // again, nor one that failed where the file has been loaded since.
         // Nor one that failed on a file that has been changed since.
         const bool failed = known->done && known->loaded.mesh == nullptr;
-        const bool answers = (known->again || !again) && !(failed && (there != nullptr || on_disk(file_of(file)) != std::pair{known->written, known->bytes}));
+        const bool answers = (known->again || !again) && !(failed && ((there != nullptr && !known->again) || on_disk(file_of(file)) != std::pair{known->written, known->bytes}));
         if (answers) {
             if (known->done) known->ended = std::chrono::steady_clock::now(); // (still asked about)
             known->ahead = known->ahead && ahead;
@@ -3328,7 +3331,10 @@ void MeshLibrary::poll(double ms) {
     std::erase_if(m_ending, [](const std::unique_ptr<Job>& j) { return j->making.wait_for(std::chrono::seconds(0)) == std::future_status::ready; });
     for (const std::string& file : std::exchange(m_read_again, {})) {
         for (const std::unique_ptr<Mesh>& m : m_meshes) {
-            if (const std::optional<Stretched> of = stretched_name(m->path); of && of->mesh == file) (void)load_later(m->path, true);
+            if (const std::optional<Stretched> of = stretched_name(m->path); of && of->mesh == file) {
+                let_go(m->path); // (one of the last time the file was read again is not the answer)
+                (void)load_later(m->path, true);
+            }
         }
     }
     if (m_jobs.empty()) return;

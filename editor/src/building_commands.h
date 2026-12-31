@@ -7,6 +7,7 @@
 
 #include "giant/world/building_set.h"
 
+#include <chrono>
 #include <functional>
 #include <future>
 #include <map>
@@ -31,6 +32,7 @@ struct BuildingLoads {
         std::string command;
         ai::Json args;
         u64 scene = 0;                    // the scene it is for (EditorState::scene_generation)
+        std::chrono::steady_clock::time_point asked = std::chrono::steady_clock::now();
         u64 undo_step = 0;                // the last undo step when it was asked (CommandRegistry::undo_step)
         std::vector<std::string> waiting; // the meshes it said it waits for (MeshLibrary::is_loading)
         usize next = 0;                   // the first of them not known to be there
@@ -63,7 +65,10 @@ void build_next_frame(ai::CommandRegistry& registry, EditorState& state, const s
 // The last wall, room or building asked for that waits for its files is not built after all; false when none waits.
 bool drop_waiting_build(EditorState& state);
 // "undo" while the last thing done waits for its files: that is dropped (its command returned), nothing undone.
-std::optional<std::string> undo_waiting_build(ai::CommandRegistry& registry, EditorState& state);
+// Not one asked for before `since` (another edit waits since then).
+std::optional<std::string> undo_waiting_build(ai::CommandRegistry& registry, EditorState& state, std::chrono::steady_clock::time_point since = {});
+// Whether anything waits that "undo" may drop, with nothing done yet to take back too.
+bool undo_can_drop(const EditorState& state);
 // Each frame but in play, after MeshLibrary::poll: runs what waited and is ready, and with the Build tool in
 // hand reads and cuts its set's files ahead, so that the first building stands at once.
 void building_frame(ai::CommandRegistry& registry, EditorState& state);

@@ -68,6 +68,8 @@ void ViewportTools::draw(float view_min_x, float view_min_y, float view_max_x, f
     keys();
     draw_links();
     const bool building = m_state.tool.kind == ViewportTool::Kind::build;
+    // (A popup or a field open the last frame takes Esc: by the time it reads as pressed it is closed.)
+    m_escape_taken = std::exchange(m_popup_before, any_popup() || ImGui::IsAnyItemActive());
     draw_waiting();
     if (!building) {
         m_build_points.clear();
@@ -239,7 +241,7 @@ void ViewportTools::draw_build(bool in_view) {
     if (m_state.mouse_tool_active()) return;
     // Keys only with the pointer over the viewport and nothing typed or open (Esc closing a popup is not Esc here).
     const bool keys = in_view && !io.WantTextInput && !ImGui::IsAnyItemActive();
-    if (keys && ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+    if (keys && !m_escape_taken && ImGui::IsKeyPressed(ImGuiKey_Escape)) {
         // (With no points down: the last that waits for its files is not built.)
         if (m_build_points.empty()) (void)drop_waiting_build(m_state);
         m_build_points.clear();
@@ -415,7 +417,7 @@ void ViewportTools::draw_waiting() {
     if (m_state.building_loads == nullptr || m_state.building_loads->asks.empty()) return;
     const ImGuiIO& io = ImGui::GetIO();
     // (With the Build tool in hand Esc takes its points first: draw_build.)
-    if (m_state.tool.kind != ViewportTool::Kind::build && !io.WantTextInput && !any_popup() && ImGui::IsKeyPressed(ImGuiKey_Escape)) (void)drop_waiting_build(m_state);
+    if (m_state.tool.kind != ViewportTool::Kind::build && !m_escape_taken && !io.WantTextInput && over_viewport() && !m_state.mouse_tool_active() && ImGui::IsKeyPressed(ImGuiKey_Escape)) (void)drop_waiting_build(m_state);
     ImDrawList* const draw = ImGui::GetBackgroundDrawList();
     const float ui = ImGui::GetFontSize() / 13.0f;
     const float width = io.DisplaySize.x;

@@ -3841,6 +3841,16 @@ GIANT_TEST("building sets in the background: with a small set in the tool's hand
         building_frame(f.commands, f.state);
         GIANT_CHECK(f.meshes.loading().size() <= MeshLibrary::k_poll_files);
         (void)frames_until_built(f);
+        // (Cuts that wait too, all files read.)
+        for (const world::BuildingPiece& p : f.state.scene.building_sets[0].pieces) {
+            if (!p.mesh.empty()) GIANT_CHECK(f.meshes.load(p.mesh).mesh != nullptr);
+        }
+        f.state.tool.kind = ViewportTool::Kind::build;
+        for (int i = 0; i < 3; ++i) building_frame(f.commands, f.state);
+        GIANT_CHECK(f.meshes.loading().size() > 5);
+        f.state.tool.kind = ViewportTool::Kind::position;
+        building_frame(f.commands, f.state);
+        GIANT_CHECK(f.meshes.loading().empty());
         // Taken again: read on.
         f.state.tool.kind = ViewportTool::Kind::build;
         building_frame(f.commands, f.state);
@@ -3871,6 +3881,23 @@ GIANT_TEST("building sets in the background: a file exported again after it was 
             const MeshLibrary::Mesh* const got = later.meshes.find(other);
             const MeshLibrary::Loaded want = now.meshes.load(other);
             GIANT_CHECK(got != nullptr && want.mesh != nullptr && later.meshes.loading().empty());
+            // Exported twice more and read again in the background each time: its stretch follows each time.
+            for (const float repeat : {3.0f, 4.0f}) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(20));
+                wall(repeat);
+                const u64 was = later.meshes.find(other)->serial;
+                (void)later.meshes.load_later(file, true);
+                (void)frames_until_built(later);
+                later.meshes.forget_loading(file);
+                (void)frames_until_built(later);
+                GIANT_CHECK(later.meshes.find(other)->serial != was);
+            }
+            // Broken, it is not read over and over: the answer is that it failed, and what was loaded stays.
+            std::ofstream(now.folder / "Wall.glb", std::ios::binary | std::ios::trunc) << "no model";
+            (void)later.meshes.load_later(file, true);
+            (void)frames_until_built(later);
+            const MeshLibrary::Loading said = later.meshes.load_later(file, true);
+            GIANT_CHECK(said.done && said.loaded.mesh == nullptr && !said.loaded.error.empty() && later.meshes.find(file) != nullptr);
             continue;
         }
         const u64 read = later.meshes.read_here();
