@@ -930,8 +930,10 @@ float3 wind_offset(Frame f, Swayer w, float3 rest) {
     const float bend = w.hangs ? h : h * h;
 
     const float phase = k_tau * (7.0 * base.x + 13.0 * base.z) / k_gust_tile;
-    const float lean = wind_lean(w.sway, speed);
-    const float rock = lean * (0.3 + 0.6 * f.wind.w);
+    const float share = 0.3 + 0.6 * f.wind.w;
+    // (What hangs is left room to swing in: held at the most it leans, it hung still in the hardest storm.)
+    const float lean = min(wind_lean(w.sway, speed), w.hangs ? k_max_sway_lean / (1.0 + 1.3 * share) : 1e9);
+    const float rock = lean * share;
     const float m = w.hangs ? wind_hang_rate(w.height) : wind_rock_rate(w.height);
     const float t = f.wind_clock.z;
     const float swing = sin(k_tau * m * t + phase) + 0.3 * sin(k_tau * 2.0 * m * t + 2.0 * phase);
