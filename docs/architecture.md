@@ -1100,8 +1100,8 @@ an offline cooker can use it without a device.
   inside. Each lamp shadow face drawn is measured on the GPU (one group
   a face): the box of all points its taps could call lit (each texel's
   ray out to what it holds there, `* 1.0005`, or the range where it holds
-  nothing, over the texel and its neighbours, as `light_shadow` reads
-  them bilinearly), read back through a ring like L6's. Once all of a
+  nothing, over the texel and a half each way within which `light_shadow`
+  lets it light a point), read back through a ring like L6's. Once all of a
   lamp's faces are read, drawn from where it is now, it has a lit box
   (the faces' boxes, each a texel and a half wider at its far end, 5 cm
   more, and round the lamp to its shadow's near distance; within its
@@ -1245,7 +1245,17 @@ an offline cooker can use it without a device.
   for 600 frames give their tiles back, and when tiles run out the oldest
   not wanted this frame give theirs. Shading picks the face (a point
   light's by its major axis), moves the point off the surface by a texel
-  and a half along the surface normal and filters four taps bilinearly.
+  and a half along the surface normal and filters 3 x 3 taps (the air's, drops' and hair's: four taps
+  bilinearly). An edge found is read again from 12 x 12 texels with a
+  filter laid along it (`shadow_edge_lit`, shared with the sun's; how is
+  under the sun's soft edges): with four taps alone, shadows on a wall with its lamp right by it had
+  saw teeth a hand high. Each tap is held against the surface's own depth
+  at its texel where that is nearer the lamp (`LightTexel::slope`), and a point is lit
+  only where a texel within one and a half is as far as the point itself
+  (a floor carried on under a wall would let the light through). Known
+  limit: within half a texel of a wall's foot the floor may be a fifth
+  darker. 4 loads of four texels a lamp, 40 at an
+  edge; where a texel covers less than a pixel the four taps alone.
   They go with sun shadows (lit views, GPU culling). No contact shadows
   for local lights yet, and foliage swaying in the wind casts the pose
   it had when the face was last drawn (faces are not redrawn for swaying
@@ -16019,7 +16029,27 @@ the view, so every mesh casts at the detail its shadow texels need.
   as the search's, on what faces away from the sun, for hair strands and
   particles, for the other surfaces of a multisampled edge pixel (its own
   surface alone takes the soft edge; they hold a share of the pixel each),
-  or with softness 0. One filter body in a loop (the shader
+  or with softness 0. Where a texel of the
+  point's own level covers more than a pixel (all of it from one and a
+  half) a sharp edge is read once more (`shadow_edge`, with softness 0
+  too): the 3 x 3 filter is narrower than the steps a slanting edge is
+  drawn in, and showed them as saw teeth (the owner's PC, 2026-12-31, a
+  cube under a slab). `shadow_edge_lit` (common.slang) reads 12 x 12
+  texels, sums how light changes over each 2 x 2 of them (a bar's far
+  side turned round) for the edge's direction, and filters 12 texels
+  along it and one and a quarter each way across: steps up to nine texels
+  long run straight (a tenth to a quarter of the stairs left; of longer
+  ones, under 5 degrees off the texels' rows, a third to two thirds),
+  the edge stays as sharp, and wires and a railing's bars keep apart. At
+  a corner's tip or where shadows cross, the changes disagree and it is
+  about as round as wide. (Tried first: a round 12 x 12 tent cut steep
+  about its middle, the 3 x 3's answer kept where the two differ much:
+  a railing's shadow by a lamp ran together and wires kept their steps.)
+  Not where one of
+  the pages under it is not drawn. 40 loads (76 across a page's side), in
+  such an edge only. (Giving the 3 x 3 filter the face's slope too, for less slack,
+  was tried: a wall's foot went speckled, its lower texels holding the
+  ground before it.) One filter body in a loop (the shader
   is inlined wherever the sun is looked up). Known limits: the ground
   and skinned meshes are not grown, so their soft edges sit half a
   coarse texel in; in a far caster's soft edge, ground at the foot of a
