@@ -21,13 +21,17 @@ constexpr float k_least_wave = 1.5e-4f; // metres: lower is still water
 constexpr float k_least_foam = 0.01f;
 constexpr float k_reach = 1.5f;      // of its half width: how deep under the surface a thing still pushes waves up
 constexpr float k_dent = 0.8f;       // of that dent the water answers to (it runs round a blunt thing as well as piling up on it)
-constexpr float k_plunge = 0.6f;     // of its reach times its speed in waves of that length: the hole a falling thing opens
+constexpr float k_plunge = 0.4f;     // of its reach times its speed in waves of that length: the hole a falling thing opens
+constexpr float k_plunge_from = 0.5f; // m/s: let in slower it opens none
+constexpr float k_plunge_lasts = 1.2f; // times sqrt(reach / g): how long it stays open (0.25 s for a crate)
 constexpr float k_plunge_most = 2.5f; // (those speeds at most: faster only throws more spray)
 constexpr float k_plunge_wide = 2.2f; // times as wide as the thing
-constexpr float k_plunge_foam = 0.6f; // of its fall counted as speed through the water, for the foam it churns up
+constexpr float k_plunge_reached = 1.5f; // times as deep as what fell in has gone: the hole at most (a puddle opens none)
+constexpr float k_plunge_foam = 0.6f; // of that speed counted as speed through the water, for the foam it churns up
+constexpr usize k_most_holes = 64;
 constexpr float k_steepest = 0.6f;  // metres a metre: a face steeper than this breaks, losing its height over
 constexpr float k_break = 12.0f;     // 1 / this seconds (times how much steeper)
-constexpr float k_foam_from = 1.4f;  // m/s through the water: foam is churned up from here,
+constexpr float k_foam_from = 1.1f;  // m/s through the water: foam is churned up from here,
 constexpr float k_foam_full = 5.0f;  // and all it can from here
 constexpr float k_foam_rate = 6.0f;  // a second
 
@@ -124,14 +128,6 @@ float dent_of(const WakeSource& s) {
     return k_dent * reach * (std::exp(-s.under / reach) - std::exp(-s.depth / reach));
 }
 
-// And the hole its fall opens over it.
-float hole_of(const WakeSource& s) {
-    if (!(s.fall > 0.3f)) return 0.0f; // (bobbing: its own dent alone)
-    const float reach = k_reach * std::min(s.half_along, s.half_across);
-    const float speed = std::min(s.fall / std::sqrt(static_cast<float>(k_gravity) * reach), k_plunge_most);
-    return k_plunge * reach * speed * std::exp(-s.under / reach);
-}
-
 bool sound(const WakeSource& s) {
     return std::isfinite(s.fall) && std::isfinite(s.x) && std::isfinite(s.z) && std::isfinite(s.yaw) && std::isfinite(s.half_along) &&
            std::isfinite(s.half_across) && std::isfinite(s.depth) && std::isfinite(s.under) && s.under >= 0.0f && s.half_along > 0.0f && s.half_across > 0.0f &&
@@ -209,6 +205,7 @@ void WakeField::clear() {
     }
     m_before.clear();
     m_known.clear();
+    m_holes.clear();
     m_first = true;
     m_awake = false;
 }
@@ -262,6 +259,14 @@ bool WakeField::ready(double x, double z, float current_x, float current_z, std:
             m_before.push_back(s);
         } else if (const WakeSource* was = find(m_known, s.key)) {
             m_before.push_back(*was);
+        } else if (s.fall > k_plunge_from && m_holes.size() < k_most_holes) {
+            const float reach = k_reach * std::min(s.half_along, s.half_across);
+            Hole hole;
+            hole.by = s;
+            hole.speed = s.fall - k_plunge_from;
+            hole.deep = k_plunge * reach * std::min(hole.speed / std::sqrt(static_cast<float>(k_gravity) * reach), k_plunge_most);
+            hole.lasts = std::max(static_cast<double>(k_plunge_lasts * std::sqrt(reach / static_cast<float>(k_gravity))), 4.0 * k_wake_step);
+            m_holes.push_back(hole);
         }
     }
     std::sort(m_before.begin(), m_before.end(), by_key);
@@ -269,7 +274,7 @@ bool WakeField::ready(double x, double z, float current_x, float current_z, std:
     m_first = false;
     // Asleep, and nothing in the water has moved nor the water past it: as it was.
     const bool running = speed > 0.02f && !m_now.empty();
-    if (!m_awake && !running && m_now == m_before) return false;
+    if (!m_awake && !running && m_holes.empty() && m_now == m_before) return false;
     m_work.x = x;
     m_work.z = z;
     m_work.current_x = current_x;
@@ -279,6 +284,13 @@ bool WakeField::ready(double x, double z, float current_x, float current_z, std:
     const double passed = m_work.steps * k_wake_step;
     m_drift_x += static_cast<double>(current_x) * passed;
     m_drift_z += static_cast<double>(current_z) * passed;
+    std::erase_if(m_holes, [](const Hole& h) { return h.age >= h.lasts && h.now == 0.0f; });
+    for (Hole& h : m_holes) {
+        if (const WakeSource* by = find(m_now, h.by.key)) h.reached = std::max(h.reached, by->depth);
+        h.age += passed;
+        h.was = h.now;
+        h.now = h.age < h.lasts ? std::min(h.deep, k_plunge_reached * h.reached) * static_cast<float>(std::sin(0.5 * k_two_pi * h.age / h.lasts)) : 0.0f;
+    }
     m_work.drift_x = m_drift_x;
     m_work.drift_z = m_drift_z;
     m_x = x;
@@ -321,26 +333,24 @@ void WakeField::build(u32 square) {
     const double passed = w.steps * k_wake_step;
     // The coarser square is given it smoothed over k_wake_split, the finer what that leaves out: between them the
     // whole dent, and neither a hard cut in its waves' lengths (which rang: a hatching all over the water).
-    const auto dent = [&](const WakeSource& s, double x, double z, float by) {
-        const auto press = [&](float along, float across, float deep) {
-            const float half_along = std::max(along, 2.0f * cell), half_across = std::max(across, 2.0f * cell);
-            deep *= (along / half_along) * (across / half_across); // (as much water in all)
-            under_oval(x, z, half_along, half_across, s.yaw, cell, q.low_x, q.low_z,
-                       [&q, deep](usize at, float r2) { q.re[at] += deep * (1.0f - r2) * (1.0f - r2); });
+    const auto dent = [&](double x, double z, float yaw, float half_along, float half_across, float deep) {
+        const auto press = [&](float as_along, float as_across, float by) {
+            const float along = std::max(as_along, 2.0f * cell), across = std::max(as_across, 2.0f * cell);
+            const float down = by * (half_along / along) * (half_across / across); // (as much water in all)
+            under_oval(x, z, along, across, yaw, cell, q.low_x, q.low_z,
+                       [&q, down](usize at, float r2) { q.re[at] += down * (1.0f - r2) * (1.0f - r2); });
         };
-        const auto pressed = [&](float half_along, float half_across, float deep) {
-            const float wide_along = std::hypot(half_along, k_wake_split), wide_across = std::hypot(half_across, k_wake_split);
-            const float thin = (half_along / wide_along) * (half_across / wide_across); // (as much water in all)
-            press(wide_along, wide_across, (square == 0 ? -deep : deep) * thin);
-            if (square == 0) press(half_along, half_across, deep);
-        };
-        pressed(s.half_along, s.half_across, by * dent_of(s));
-        const float hole = hole_of(s);
-        if (hole > 0.0f) pressed(k_plunge_wide * s.half_along, k_plunge_wide * s.half_across, by * hole);
+        press(std::hypot(half_along, k_wake_split), std::hypot(half_across, k_wake_split), square == 0 ? -deep : deep);
+        if (square == 0) press(half_along, half_across, deep);
     };
-    for (const WakeSource& s : m_before) dent(s, s.x, s.z, 1.0f);
+    for (const WakeSource& s : m_before) dent(s.x, s.z, s.yaw, s.half_along, s.half_across, dent_of(s));
     for (const WakeSource& s : m_now) {
-        dent(s, s.x - static_cast<double>(w.current_x) * passed, s.z - static_cast<double>(w.current_z) * passed, -1.0f);
+        dent(s.x - static_cast<double>(w.current_x) * passed, s.z - static_cast<double>(w.current_z) * passed, s.yaw, s.half_along,
+             s.half_across, -dent_of(s));
+    }
+    for (const Hole& h : m_holes) { // (carried with the water: as deep as it has come by where it lay)
+        if (h.was != h.now)
+            dent(h.by.x, h.by.z, h.by.yaw, k_plunge_wide * h.by.half_along, k_plunge_wide * h.by.half_across, h.was - h.now);
     }
 
     // Every wave on by its own speed.
@@ -411,21 +421,30 @@ void WakeField::build(u32 square) {
         for (u32 i = 0; i < n; ++i) f[i] *= rim ? 0.0f : left * z_kept;
         for (const u32 i : {0u, 1u, n - 2u, n - 1u}) f[wrapped(foam_x + i)] = 0.0f;
     }
+    const auto lay = [&](double x, double z, float yaw, float half_along, float half_across, float laid, float churn) {
+        const float along = std::max(half_along, 2.0f * cell), across = std::max(half_across, 2.0f * cell);
+        const float thin = (half_along / along) * (half_across / across); // (wider than it is: as much foam in all)
+        under_oval(x - w.drift_x, z - w.drift_z, along, across, yaw, cell, foam_x, foam_z, [&q, laid, churn, thin](usize at, float r2) {
+            q.foam[at] = std::max(q.foam[at], std::min(q.foam[at] + thin * laid * (1.0f - r2), thin * (0.35f + 0.65f * churn)));
+        });
+    };
     usize before = 0;
     for (const WakeSource& s : m_now) {
         while (before < m_before.size() && m_before[before].key < s.key) ++before;
         if (before >= m_before.size() || m_before[before].key != s.key) continue;
         const WakeSource& was = m_before[before];
-        const double through = std::hypot(s.x - was.x - static_cast<double>(w.current_x) * passed, s.z - was.z - static_cast<double>(w.current_z) * passed) / w.moved_in +
-                               static_cast<double>(k_plunge_foam * std::max(s.fall, 0.0f));
+        const double through = std::hypot(s.x - was.x - static_cast<double>(w.current_x) * passed, s.z - was.z - static_cast<double>(w.current_z) * passed) / w.moved_in;
         const float churn = std::clamp((static_cast<float>(through) - k_foam_from) / (k_foam_full - k_foam_from), 0.0f, 1.0f);
         if (!(churn > 0.0f) || through > 60.0) continue; // (put somewhere else: not driven there)
         const float laid = std::exp(-2.0f * s.under / std::min(s.half_along, s.half_across)) * churn * k_foam_rate * static_cast<float>(passed);
-        const double fx = w.drift_x, fz = w.drift_z;
-        under_oval(s.x - fx, s.z - fz, std::max(1.15f * s.half_along, 2.0f * cell), std::max(1.15f * s.half_across, 2.0f * cell), s.yaw,
-                   cell, foam_x, foam_z, [&q, laid, churn](usize at, float r2) {
-            q.foam[at] = std::max(q.foam[at], std::min(q.foam[at] + laid * (1.0f - r2), 0.35f + 0.65f * churn));
-        });
+        lay(s.x, s.z, s.yaw, 1.15f * s.half_along, 1.15f * s.half_across, laid, churn);
+    }
+    for (const Hole& h : m_holes) {
+        const float churn = std::clamp((k_plunge_foam * h.speed - k_foam_from) / (k_foam_full - k_foam_from), 0.0f, 1.0f);
+        if (!(churn > 0.0f) || !(h.now > 0.0f)) continue;
+        lay(h.by.x + static_cast<double>(w.current_x) * passed, h.by.z + static_cast<double>(w.current_z) * passed, h.by.yaw,
+            0.7f * k_plunge_wide * h.by.half_along, 0.7f * k_plunge_wide * h.by.half_across,
+            churn * k_foam_rate * static_cast<float>(passed), churn);
     }
 
     // What the renderer reads.
@@ -495,6 +514,10 @@ void WakeField::build(u32 square) {
 
 void WakeField::settle() {
     m_before = m_now;
+    for (Hole& h : m_holes) {
+        h.by.x += static_cast<double>(m_work.current_x) * m_work.steps * k_wake_step;
+        h.by.z += static_cast<double>(m_work.current_z) * m_work.steps * k_wake_step;
+    }
     float most = 0.0f, foam = 0.0f;
     for (const Square& q : m_squares) {
         most = std::max(most, q.most);

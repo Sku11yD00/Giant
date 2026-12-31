@@ -9325,7 +9325,8 @@ round the view (25.6 m and 102.4 m a side), and each step turns a square into
 its waves by a Fourier transform, turns each on by exactly the distance
 it runs at its own speed (deep water, `sqrt(g / k)`), carries them with
 the current and turns them back. What falls in opens a hole too, by its
-speed (`WakeSource::fall`), whose closing sends out the big rings. So rings spread into trains, a boat's
+speed as it goes in (`WakeSource::fall`), whose closing a quarter of a second
+on sends out the big rings. So rings spread into trains, a boat's
 wake is Kelvin's V, and what stands in a current has its wake standing
 below it, with no step limit and nothing to blow up. The coarser square is
 given each dent smoothed over a metre, the finer what that leaves out;

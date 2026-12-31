@@ -83,7 +83,7 @@ constexpr u64 k_staging_alignment = D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT; // 5
 // is left), so a large buffer never needs a chunk of its own.
 constexpr u64 k_staging_min_piece = 64u << 10;
 // Timestamp queries per frame slot: the frame list's start and end, the
-// upload list's start, then a start and end per timing scope.
+// upload list's start and end, then a start and end per timing scope.
 constexpr u32 k_query_frame_begin = 0;
 constexpr u32 k_query_frame_end = 1;
 constexpr u32 k_query_upload_begin = 2;
@@ -2658,7 +2658,7 @@ void D3D12Device::end_frame() {
             m_queue->ExecuteCommandLists(1, uploads);
         } else {
             // The frame's list would read resources never filled, and the
-            // upload's start time was never written: stop using the device.
+            // upload's times were never written: stop using the device.
             frame.upload_timed = false;
             if (!m_lost) {
                 log_error("rhi", "d3d12: the frame's upload list failed; treating the device as lost");

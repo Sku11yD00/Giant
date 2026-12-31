@@ -1,6 +1,7 @@
 // What makes waves in the water: each body and character the physics finds
 // with some of it under water, as the oval it is at the surface and how deep
-// it reaches (world::WakeSource), for world::WakeField to make the rings and
+// it reaches (world::WakeSource; how fast it falls, for the hole it opens
+// going in), for world::WakeField to make the rings and
 // wakes of. Followed in the physics' own fixed steps, so what moves evenly
 // makes an even wake at any frame rate.
 //

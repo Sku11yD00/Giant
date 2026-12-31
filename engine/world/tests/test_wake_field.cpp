@@ -3,6 +3,7 @@
 
 #include "giant_test.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -75,28 +76,50 @@ GIANT_TEST("wake field: a ring runs out at its waves' own speed, alike every way
     GIANT_CHECK(left < 1.5e-4f); // (still water, as it counts it)
 }
 
-GIANT_TEST("wake field: what falls in fast throws a bigger ring than what is let down, and foam") {
-    // A crate 0.6 m across, under in a tenth of a second and up again to float.
-    const auto ring = [](float fall, float& foam) {
+GIANT_TEST("wake field: what falls in throws a ring by its speed, once; bobbing, or in a puddle, it throws none") {
+    // A crate 0.6 m across, a third as heavy as water, dropped in at a speed (m/s) and left to bob: the highest its
+    // ring stands 1.5 m out in three seconds, and the most foam.
+    struct Splash {
+        float ring = 0.0f;
+        bool foam = false;
+    };
+    const auto drop = [](double speed, bool tell, u32 steps, float bed) {
         const auto f = std::make_unique<WakeField>();
         f->update(0.0, 0.0, 0.0f, 0.0f, {}, 1);
-        float most = 0.0f;
-        foam = 0.0f;
-        for (int i = 0; i < 90; ++i) {
-            std::vector<WakeSource> one = {round_one(1, 0.0, 0.0, 0.3f, i < 12 ? 0.05f * static_cast<float>(i + 1) : 0.35f)};
-            one[0].fall = i < 8 ? fall : 0.0f;
-            f->update(0.0, 0.0, 0.0f, 0.0f, one, 1);
-            most = std::max(most, round_circle(*f, 1.2));
-            for (usize s = 0; s < static_cast<usize>(k_wake_size) * k_wake_size; ++s) foam = std::max(foam, static_cast<float>(f->field(0)[s * 4 + 2]));
+        double y = 0.3, v = -speed;
+        Splash out;
+        for (int i = 0; i < 180; i += static_cast<int>(steps)) {
+            for (u32 step = 0; step < steps; ++step) {
+                const double in = std::clamp((0.3 - y) / 0.6, 0.0, 1.0);
+                v = (v + (-9.81 + 9.81 * in / 0.37) / 60.0) / (1.0 + (4.0 + 3.0 * std::fabs(v)) * in / 60.0);
+                y += v / 60.0;
+                if (0.3 - y > static_cast<double>(bed)) {
+                    y = 0.3 - static_cast<double>(bed);
+                    v = 0.0;
+                }
+            }
+            std::vector<WakeSource> one;
+            if (y < 0.3) {
+                one.push_back(round_one(1, 0.0, 0.0, 0.3f, static_cast<float>(0.3 - y)));
+                one[0].under = static_cast<float>(std::max(-y - 0.3, 0.0));
+                one[0].fall = tell ? static_cast<float>(std::max(-v, 0.0)) : 0.0f;
+            }
+            f->update(0.0, 0.0, 0.0f, 0.0f, one, steps);
+            out.ring = std::max(out.ring, round_circle(*f, 1.5));
+            for (usize s = 0; s < static_cast<usize>(k_wake_size) * k_wake_size; ++s) out.foam = out.foam || f->field(0)[s * 4 + 2] != 0;
         }
-        return most;
+        return out;
     };
-    float still_foam = 0.0f, fast_foam = 0.0f, foam = 0.0f;
-    const float let_down = ring(0.0f, still_foam), slow = ring(2.0f, foam), fast = ring(7.0f, fast_foam), faster = ring(200.0f, foam);
-    const bool grows = slow > let_down && fast > 1.4f * let_down && fast > 0.02f && faster < 3.0f * fast;
-    if (!grows) std::printf("let down %.3f, slow %.3f, fast %.3f, faster %.3f\n", static_cast<double>(let_down), static_cast<double>(slow), static_cast<double>(fast), static_cast<double>(faster));
-    GIANT_CHECK(grows);
-    GIANT_CHECK(still_foam == 0.0f && fast_foam > 0.0f);
+    const Splash plain = drop(7.0, false, 1, 10.0f), slow = drop(2.0, true, 1, 10.0f), fast = drop(7.0, true, 1, 10.0f);
+    const Splash late = drop(7.0, true, 4, 10.0f), faster = drop(40.0, true, 4, 10.0f), puddle = drop(7.0, true, 1, 0.05f);
+    const Splash bob = drop(0.3, true, 1, 10.0f), bob_plain = drop(0.3, false, 1, 10.0f);
+    const bool right = fast.ring > 1.7f * plain.ring && fast.ring > 1.2f * slow.ring && slow.ring > bob.ring && fast.ring > 0.025f && fast.ring < 0.1f &&
+                       std::fabs(late.ring - fast.ring) < 0.3f * fast.ring && faster.ring > 0.7f * fast.ring && faster.ring < 2.0f * fast.ring &&
+                       puddle.ring < 0.4f * fast.ring && bob.ring == bob_plain.ring;
+    if (!right)
+        for (const Splash* s : {&plain, &slow, &fast, &late, &faster, &puddle, &bob, &bob_plain}) std::printf("    ring %.1f mm\n", static_cast<double>(s->ring) * 1000.0);
+    GIANT_CHECK(right);
+    GIANT_CHECK(fast.foam && faster.foam && !plain.foam && !bob.foam);
 }
 
 GIANT_TEST("wake field: a boat's wake is Kelvin's V whatever its speed") {

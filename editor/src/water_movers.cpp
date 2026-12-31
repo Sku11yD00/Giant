@@ -26,7 +26,7 @@ std::optional<world::WakeSource> source_of(const sim::PhysicsWorld& physics, con
         out.half_along = out.half_across = d->radius;
         out.depth = over;
         out.under = std::max(over - d->height, 0.0f);
-        out.fall = std::max(-s->velocity.y, 0.0f);
+        out.fall = s->on_ground ? 0.0f : std::max(-s->velocity.y, 0.0f); // (one that walks in falls down no bank)
         if (s->swimming) {
             // The faster it goes through the water (not carried by it), the more it lies along its way.
             const std::optional<world::WaterHere> here = physics.water_at(s->position.x, s->position.z);

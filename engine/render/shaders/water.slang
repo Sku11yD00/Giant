@@ -487,6 +487,7 @@ float3 wake_at(WaterChop c, float2 xz, float footprint) {
     if (in_square.y <= 0.0) {
         return sum;
     }
+    float2 foam = float2(0.0, 0.0);
     [unroll]
     for (uint s = 0u; s < 2u; ++s) {
         [branch] if (in_square[s] > 0.0) {
@@ -495,9 +496,11 @@ float3 wake_at(WaterChop c, float2 xz, float footprint) {
             const float2 uv = (xz + float2(c.wake_at_x[s], c.wake_at_z[s])) / c.wake_side[s] + 0.5 / k_wake_samples;
             const float4 w = field.SampleLevel(get_sampler(k_sampler_linear_wrap), uv, level);
             sum.xy += w.xy * in_square[s];
-            sum.z = max(sum.z, w.z * in_square[s]);
+            foam[s] = w.z;
         }
     }
+    // (The finer square's where it is: the coarser's, wider than what laid it, put a flat rim round it.)
+    sum.z = lerp(foam.y * in_square.y, foam.x, in_square.x);
     sum.xy /= sqrt(1.0 + dot(sum.xy, sum.xy) / (k_wake_steep * k_wake_steep));
     return sum;
 }

@@ -7,7 +7,9 @@
 // Each step the square is turned into its waves (a Fourier transform), each wave turned on by exactly how far
 // it runs in the step (so any step holds, and nothing rings or blows up), carried with the current, dimmed a
 // little, and turned back. What is in the water is a dent as deep as it stands in it: where it was, water runs
-// back in; where it is now, it is pushed out. What falls in opens a hole as well, by its speed. One lying still in still water makes none.
+// back in; where it is now, it is pushed out. What falls in also opens a hole wider than itself, by its speed as
+// it goes in, which closes again a quarter of a second on and sends the big rings out. One lying still in still
+// water makes none.
 //
 // Lengths from two samples of the finer square up; about k_wake_split they pass from it to the coarser. Made on the
 // CPU, off the frame (begin/finish), only while something moves in the water or waves are left.
@@ -43,8 +45,7 @@ struct WakeSource {
     float yaw = 0.0f;
     float depth = 0.0f; // metres it reaches under the surface
     float under = 0.0f; // metres its top lies under it (0: it stands out of it): the deeper, the less shows
-    float fall = 0.0f;  // m/s it goes down through the surface at: what falls in fast opens a hole wider and deeper
-                        // than itself, which closing sends the big rings out (0 for one that rises or lies)
+    float fall = 0.0f;  // m/s it falls at: read as it goes in, for the hole it opens in the water (0: let in gently)
     bool operator==(const WakeSource&) const = default;
 };
 
@@ -98,6 +99,15 @@ private:
         u32 steps = 0;
         double moved_in = 0.0; // seconds what is in the water took to get where it is (steps left out counted)
     };
+    // The hole a thing opened as it fell in: opening and closing over `lasts` seconds, lying in the water.
+    struct Hole {
+        WakeSource by;
+        float deep = 0.0f;  // metres, at its most
+        float speed = 0.0f; // m/s it was opened at
+        float reached = 0.0f; // metres down what opened it has been since (a hole is no deeper than its water)
+        double age = 0.0, lasts = 0.0; // seconds
+        float was = 0.0f, now = 0.0f; // metres deep before this update and after it
+    };
     bool ready(double x, double z, float current_x, float current_z, std::span<const WakeSource> sources, u32 steps);
     void build(u32 square);
     void settle();
@@ -108,6 +118,7 @@ private:
     std::vector<WakeSource> m_known; // all given the last time, followed or not (by key)
     std::vector<WakeSource> m_given; // (kept: no allocation each update)
     std::vector<std::pair<double, u32>> m_ranked;
+    std::vector<Hole> m_holes;
     bool m_first = true;
     std::vector<float> m_cos, m_sin; // a full circle in k_wake_size steps
     Work m_work;
