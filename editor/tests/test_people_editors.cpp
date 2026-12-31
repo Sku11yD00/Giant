@@ -310,6 +310,10 @@ GIANT_TEST("people editors: a look from the picked model, dressed, coloured, cop
     GIANT_CHECK(f.pick({"looks", "Villager", "##new activity"}, "Sit Down") && looks[0].activities.size() == 1 && looks[0].activities[0].activity == "sit_down");
     GIANT_CHECK(f.click({"looks", "Villager", 0, "##activity"}) && f.pick({"looks", "Villager", 0, "##activity", "Plays"}, "Sit Loop") && looks[0].activities[0].clip == "Sit Loop");
     GIANT_CHECK(f.click({"looks", "Villager", 0, "##activity", "Repeats"}) && !looks[0].activities[0].loop);
+    // One taken out: the next, now in its place, is closed as it was.
+    GIANT_CHECK(f.pick({"looks", "Villager", "##new activity"}, "Wave") && looks[0].activities.size() == 2);
+    GIANT_CHECK(f.click({"looks", "Villager", 0, "##activity", "Take it out"}) && looks[0].activities.size() == 1 && looks[0].activities[0].activity == "wave");
+    GIANT_CHECK(!f.shows({"looks", "Villager", 0, "##activity", "Repeats"}));
     f.ok("set_entity", {{"id", f.model}, {"roughness", 0.25}});
     GIANT_CHECK(f.click({"looks", "Villager", "Dress it as the picked model"}) && looks[0].material.roughness == 0.25f && looks[0].tints.size() == 2 && looks[0].height == 1.0f);
     f.ok("set_person_look", {{"name", "Villager"}, {"matched", {"walk", "idle"}}});
@@ -380,9 +384,11 @@ GIANT_TEST("people editors: a behaviour's states and changes; one renamed or tak
     GIANT_CHECK(f.click({"behaviours", name, 1, "##state", 1, "##change", 1, "Take this out"}) && all[0].states[1].transitions[1].conditions.size() == 1);
     GIANT_CHECK(f.click({"behaviours", name, 1, "##state", 1, "##change", "Remove"}) && all[0].states[1].transitions.size() == 1);
     GIANT_CHECK(f.click({"behaviours", name, "Add a state"}) && f.click({"behaviours", name, "Add a state"}) && all[0].states.size() == 5 && f.sound());
+    GIANT_CHECK(f.shows({"behaviours", name, 1, "##state", 0, "##change", "Goes to"}));
     GIANT_CHECK(f.click({"behaviours", name, 1, "##state", "Begin here"}) && all[0].states[0].name == "run_home" && all[0].states[1].name == "day");
     // (The one that was open moved up, open still; the one now in its place is as it was, closed.)
     GIANT_CHECK(f.shows({"behaviours", name, 0, "##state", "Add a change"}) && !f.shows({"behaviours", name, 1, "##state", "Add a change"}));
+    GIANT_CHECK(f.shows({"behaviours", name, 0, "##state", 0, "##change", "Goes to"})); // (its change too)
     GIANT_CHECK(f.click({"behaviours", name, 1, "##state"}));
     GIANT_CHECK(f.click({"behaviours", name, 1, "##state", "Remove state"}) && all[0].states.size() == 4 && f.sound());
     for (const world::BehaviourState& s : all[0].states) {

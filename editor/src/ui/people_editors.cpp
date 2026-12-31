@@ -2,6 +2,7 @@
 
 #include "icons.h"
 #include "look.h"
+#include "setting_tips.h" // (its Checkbox: a box with a border, seen when off)
 
 #include "../clock_state.h"
 #include "../mesh_library.h"
@@ -231,6 +232,30 @@ void keep_open(const char* node, usize count, const F& change) {
 }
 void close_one(const char* node, usize count, usize at) {
     keep_open(node, count, [at](std::vector<int>& open) { open.erase(open.begin() + static_cast<std::ptrdiff_t>(at)); });
+}
+
+// The same for a behaviour's states, each with the changes shown inside it.
+template <typename F>
+void keep_states_open(usize count, const F& change) {
+    using Rows = std::array<int, 1 + world::k_max_behaviour_transitions>; // the state's own, then its changes'
+    ImGuiStorage& storage = *ImGui::GetStateStorage();
+    const auto each = [&storage](usize state, const auto& row) {
+        ImGui::PushID(static_cast<int>(state));
+        row(usize{0}, storage.GetIntRef(ImGui::GetID("##state"), 0));
+        ImGui::PushID("##state");
+        for (usize t = 0; t < world::k_max_behaviour_transitions; ++t) {
+            ImGui::PushID(static_cast<int>(t));
+            row(t + 1, storage.GetIntRef(ImGui::GetID("##change"), 0));
+            ImGui::PopID();
+        }
+        ImGui::PopID();
+        ImGui::PopID();
+    };
+    std::vector<Rows> open(count);
+    for (usize i = 0; i < count; ++i) each(i, [&](usize n, const int* is) { open[i][n] = *is; });
+    change(open);
+    open.resize(count, Rows{});
+    for (usize i = 0; i < count; ++i) each(i, [&](usize n, int* is) { *is = open[i][n]; });
 }
 
 // How the parts of a kind's commands are called.
@@ -696,9 +721,9 @@ bool PeopleEditors::draw_activities(PersonLook& look) {
             item_help("Take it out", "Doing this, it just stands.");
             ImGui::TreePop();
             if (out) {
+                ImGui::PopID();
                 close_one("##activity", look.activities.size(), i);
                 look.activities.erase(look.activities.begin() + static_cast<std::ptrdiff_t>(i));
-                ImGui::PopID();
                 return true;
             }
         }
@@ -1203,14 +1228,14 @@ void PeopleEditors::draw_behaviours() {
         ImGui::PopID();
     }
     if (first) {
-        keep_open("##state", b.states.size(), [&first](std::vector<int>& open) {
+        keep_states_open(b.states.size(), [&first](auto& open) {
             std::rotate(open.begin(), open.begin() + static_cast<std::ptrdiff_t>(*first), open.begin() + static_cast<std::ptrdiff_t>(*first) + 1);
         });
         std::rotate(b.states.begin(), b.states.begin() + static_cast<std::ptrdiff_t>(*first), b.states.begin() + static_cast<std::ptrdiff_t>(*first) + 1);
         done = true;
     } else if (gone) {
         const std::string name = b.states[*gone].name;
-        close_one("##state", b.states.size(), *gone);
+        keep_states_open(b.states.size(), [&gone](auto& open) { open.erase(open.begin() + static_cast<std::ptrdiff_t>(*gone)); });
         b.states.erase(b.states.begin() + static_cast<std::ptrdiff_t>(*gone));
         for (BehaviourState& s : b.states) std::erase_if(s.transitions, [&name](const BehaviourTransition& t) { return t.to == name; });
         done = true;

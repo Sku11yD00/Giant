@@ -3,6 +3,7 @@
 #include "cards.h"
 #include "icons.h"
 #include "look.h"
+#include "setting_tips.h" // (its Checkbox: a box with a border, seen when off)
 
 #include "../far_ground.h"
 #include "../game_menus.h"
@@ -28,6 +29,8 @@ using ai::Json;
 namespace {
 
 constexpr const char* k_tried = "For this session: not saved with the world, and Undo does not bring the old value back.";
+
+constexpr const char* k_dot = "Not as it comes. Click the dot to put the default back.";
 
 // What they are as they come (GameSaves::autosave_seconds, ScatterPlacer::radius: a test holds them together).
 constexpr double k_fresh_autosave = 300.0, k_fresh_plants = 2048.0;
@@ -56,7 +59,7 @@ void autosave(EditorState& state, HeldSlider& minutes, DetailsEdit& edit) {
     if (ImGui::Checkbox("Saves by itself", &on)) edit.run("set_autosave", {{"seconds", on ? fresh : 0.0}});
     item_help("Saves by itself", "While playing, the game is saved now and then to a slot of its own, beside the player's saves.");
     if (seconds > 0.0) {
-        if (Cards::reset_dot(seconds != fresh, "Every")) edit.run("set_autosave", {{"seconds", fresh}});
+        if (Cards::reset_dot(seconds != fresh, "Every", k_dot)) edit.run("set_autosave", {{"seconds", fresh}});
         if (const std::optional<float> to = minutes.draw("Every", seconds / 60.0, 0.5f, 120.0f, "%.1f minutes", "How long it plays between two saves. Time in menus and out of play does not count.")) {
             edit.run("set_autosave", {{"seconds", static_cast<double>(*to) * 60.0}});
         }
@@ -67,6 +70,7 @@ void autosave(EditorState& state, HeldSlider& minutes, DetailsEdit& edit) {
         ImGui::TextWrapped("The last one failed: %s", s.autosave_error.c_str());
         ImGui::PopStyleColor();
     }
+    if (state.world != nullptr && !state.world->active(state.scene_generation)) hint("Only in a world: this scene is not saved as one, so nothing is saved while it is played.");
     hint("%s", k_tried);
 }
 
@@ -81,16 +85,18 @@ void graphics(EditorState& state, DetailsEdit& edit) {
     const GameMenus::Settings& now = state.menus->settings();
     const auto at = [](GraphicsQuality q) { return static_cast<int>(std::find(k_levels.begin(), k_levels.end(), q) - k_levels.begin()) % static_cast<int>(k_levels.size()); };
     const int level = at(now.graphics);
-    const AutoEdit<int> to = Cards::auto_choice("Level", level, now.graphics_auto ? std::nullopt : std::optional<int>(level), k_names,
-                                                "How much the graphics card is asked for. High is the world as you made it; Medium and Low cost less, Ultra shows more. "
-                                                "Auto picks for the PC the game runs on.");
-    if (to.changed) edit.run("set_graphics", {{"level", to.value ? render::to_string(k_levels[static_cast<usize>(*to.value)]) : "auto"}});
     const render::GraphicsPick& pick = state.menus->graphics_pick();
+    // (On automatic, what is in force: a game may have lowered it.)
+    const AutoEdit<int> to = Cards::auto_choice("Level", now.graphics_auto ? level : at(pick.quality), now.graphics_auto ? std::nullopt : std::optional<int>(level), k_names,
+                                                "How much the graphics card is asked for. High is the world as you made it; Medium and Low cost less, Ultra shows more. "
+                                                "Auto picks for the PC the game runs on.", false);
+    if (to.changed) edit.run("set_graphics", {{"level", to.value ? render::to_string(k_levels[static_cast<usize>(*to.value)]) : "auto"}});
     hint("This PC: %s. Auto picks %s here.", render::hardware_text(state.menus->hardware()).c_str(), k_names[static_cast<usize>(at(pick.quality))]);
     std::string why;
     for (const std::string& line : pick.why) why += (why.empty() ? "" : "\n") + line;
     item_help("Why", why);
-    hint("Kept with the game's settings, as the player's own choice would be: not with the world. While you edit you see High; a level picked here shows when you play, Auto only in the game itself.");
+    hint("While you edit you see High; a level picked here shows when you play, Auto only in the game itself, where each player's own choice is kept.");
+    hint("%s", k_tried);
 }
 
 struct Distances {
@@ -103,7 +109,7 @@ void streaming(EditorState& state, Distances& held, DetailsEdit& edit) {
         return;
     }
     const auto distance = [&](HeldSlider& slider, const char* label, const char* field, double now, double fresh, float least, float most, const char* about) {
-        if (Cards::reset_dot(now != fresh, label)) edit.run("set_world_streaming", {{field, fresh}});
+        if (Cards::reset_dot(now != fresh, label, k_dot)) edit.run("set_world_streaming", {{field, fresh}});
         if (const std::optional<float> to = slider.draw(label, now, least, most, "%.0f m", about)) edit.run("set_world_streaming", {{field, static_cast<double>(*to)}});
     };
     distance(held.world, "Things and ground", "load_radius", state.world->settings.load_radius, StreamingSettings{}.load_radius, 64.0f, 8192.0f,
@@ -114,7 +120,7 @@ void streaming(EditorState& state, Distances& held, DetailsEdit& edit) {
     }
     if (state.far_ground != nullptr) {
         distance(held.far, "Far ground", "far_radius_2", state.far_ground->settings.radius[1], FarGroundSettings{}.radius[1], 8192.0f, 131072.0f,
-                 "How far the land goes on toward the horizon, roughly drawn.");
+                 "How far the land goes on toward the horizon, roughly drawn. Always at least 5.8 km past Things and ground.");
     }
     const StreamingStats s = state.world->stats();
     if (state.world->active(state.scene_generation)) hint("%u of the world's %u squares are loaded.", s.loaded, s.cells);

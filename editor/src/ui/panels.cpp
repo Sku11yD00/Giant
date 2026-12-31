@@ -3791,7 +3791,8 @@ void EditorPanels::draw_sections(const std::string& panel) {
     const std::vector<const PanelSection*> sections = m_state.sections.of(panel);
     if (sections.empty()) return;
     Cards& cards = m_section_cards[panel];
-    if (sections.size() > 1) cards.find_box(); // (one card needs no finding: the Picture panel's Grime)
+    // (One card needs no finding, and on the Picture panel most settings are above the cards: the box would not find them.)
+    if (sections.size() > 1 && panel != "Picture") cards.find_box();
     // (What a control changed runs once the sections are drawn: a command may add or take one away.)
     std::vector<std::tuple<std::string, ai::Json, u64>> todo;
     DetailsEdit edit;
