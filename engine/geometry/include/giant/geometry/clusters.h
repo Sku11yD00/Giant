@@ -76,7 +76,7 @@ struct ClusterMesh {
     // (mesh.h's pack_grow), one per vertex; empty: none grow (the ground).
     // A skinned mesh's vertices never grow (their normals turn with the
     // pose): theirs hold how skin relief may move them (mesh.h's
-    // k_relief_vertex and its pins).
+    // k_relief_vertex and its pins) and the colour painted on it (pack_paint).
     std::vector<u32> grow;
     std::vector<u32> indices;     // per cluster, into vertices
     std::vector<Cluster> clusters;
@@ -191,7 +191,8 @@ inline constexpr float k_piece_area_kept = 0.95f;
 // bounds: a renderer widening or refitting them for the pose must treat
 // the roots the same way.
 // Every vertex's grow word holds its relief pins (mesh.h's k_relief_*):
-// seams and open borders found by place over the original triangles.
+// seams and open borders found by place over the original triangles; and the
+// colour painted on it, where the mesh has any (mesh.h's pack_paint).
 struct SkinnedClusterMesh {
     ClusterMesh mesh;
     std::vector<SkinWeights> weights;
