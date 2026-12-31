@@ -2254,6 +2254,10 @@ struct FrameInput {
     // leaves gone yellow, orange and red, and on to brown (grass to straw). See Material::season.
     float season_turned = 0.0f;
     float season_withered = 0.0f;
+    // How many of the leaves that turn have fallen (0 none to 1 all but a few, twig by twig, each tree in
+    // its own time): meshes drawn and their shadows, their light and shelter in the voxel world; far woods
+    // take the grey of bare twigs. Not grass, nor what stays green.
+    float season_fallen = 0.0f;
     // What stands in the water (see WaterObstacle).
     std::span<const WaterObstacle> water_obstacles;
     // Skin looks (Material::skin_look; at most k_max_skin_looks count).
@@ -3731,7 +3735,8 @@ private:
     std::unique_ptr<LandMap> m_land_map;         // and round the camera
     rhi::TransientMemory m_land_memory;          // this frame's copy of it (land_heights)
     std::unique_ptr<VoxelLightBudget> m_gi_budget; // bricks a frame held to gi_ms_per_frame
-    float m_gi_turned_before = 0.0f, m_gi_withered_before = 0.0f; // and how far the year had turned (FrameInput::season_turned, _withered)
+    float m_gi_turned_before = 0.0f, m_gi_withered_before = 0.0f, m_gi_fallen_before = 0.0f; // and how far the year had turned (FrameInput::season_turned, _withered, _fallen)
+    float m_shadow_fallen = 0.0f;   // the leaves fallen in the shadow pages kept (fallen_of)
     Lighting m_gi_light_before{};   // the last frame's light outside, with m_gi_light_known (VoxelLight::jumped)
     bool m_gi_light_known = false;
     std::array<u32, 2> m_gi_lit_before{}; // bricks lit the last two frames (the GPU's timings are a frame or two late)

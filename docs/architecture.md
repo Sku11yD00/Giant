@@ -792,7 +792,7 @@ an offline cooker can use it without a device.
   the old ones standing in meanwhile: "Sun shadows", part L1b.)
 - **Seasons.** The clock's date turns what is green: `world::season_of`
   gives how far leaves have turned (day 255 to 300) and withered (300 to
-  340; green again by day 75), half a year on in the south, faded out
+  340; green again by day 55, on trees still bare), half a year on in the south, faded out
   between 35 and 15 degrees of latitude; `Clock::seasons` scales it and
   `Clock::season_day` holds it at a day. The default day (80) is all
   green. The colour is one sum, in `season_color.h` for the CPU and
@@ -808,7 +808,15 @@ an offline cooker can use it without a device.
   colour would follow the camera. Voxels keep the answer in their colour,
   its blue (a cut voxel's green) over threes (`voxel::mark_turn`), so the
   year turns far trees without building them again; far grass is coloured
-  on the CPU. No leaves fall yet.
+  on the CPU. And the leaves
+  fall (`Season::fallen`, day 300 to 335, back by 75; `Frame::bare`):
+  raster.slang draws no triangle of theirs whose middle lies in a bare
+  cell of the tree (k_twig; the same cells at every level of detail),
+  shadow pages are drawn again at each 64th of it, and the voxel march
+  lets their voxels through for bounce light, reflections and the
+  weather's cover map (`VoxelWorld::stand_ins`' top byte). Far voxel
+  trees lose half and go the grey of twigs, for their twigs are in them.
+  The dense foliage's ground cover keeps its leaves, brown.
 - **Textures from files (photoreal part 3a-3c).** `world::Material::maps`
   names image files (base colour, normal, glTF metallic-roughness, glTF
   occlusion; `normal_green_down` for DirectX normal maps; and, as FBX

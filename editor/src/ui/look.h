@@ -51,7 +51,7 @@ void item_help(std::string_view text);
 inline constexpr const char* k_season_names[] = {"Automatic", "Evergreen", "Turns as leaves", "Turns as grass"};
 inline constexpr const char* k_season_help =
     "Whether its green turns with the day of the year (Time of day, Seasons). Automatic: leaves go yellow to red and then "
-    "brown, grass to straw, but pines, firs, palms and the like stay green, told by their file's name.";
+    "brown and fall till spring, grass to straw, but pines, firs, palms and the like stay green, told by their file's name.";
 // A text from data (a path, a name, what a kind of asset is): shown as it is, never parsed for a shortcut.
 void item_note(std::string_view text);
 // The card's contents alone, inside a tooltip begun some other way.

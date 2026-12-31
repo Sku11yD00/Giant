@@ -69,8 +69,10 @@ struct FrameConstants {
     // to brown (FrameInput::season_turned, season_withered; 0, 0: nothing turns); then the camera's
     // place (x, z) wrapped at 4096 m, for far leaves' tones.
     float season[4];
+    // How many of the leaves that turn have fallen (FrameInput::season_fallen; y to w unused).
+    float bare[4];
 };
-static_assert(sizeof(FrameConstants) == 576);
+static_assert(sizeof(FrameConstants) == 592);
 inline constexpr float k_no_sea = -1.0e30f;
 
 // 64 bytes, kept on the GPU from frame to frame (InstanceStore). The

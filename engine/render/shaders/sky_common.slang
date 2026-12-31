@@ -120,7 +120,7 @@ struct Sky {
     uint cover;           // read descriptor: camera-relative height of what is on top (r32)
     float2 cover_origin;  // camera-relative x, z of the cover map's corner
     float cover_size;     // metres
-    uint weather_flags;   // bit 0: falling; bit 1: wet and snowy surfaces; bit 2: the cover map; bit 3: sand in the air
+    uint weather_flags;   // bit 0: falling; bit 1: wet and snowy surfaces; bit 2: the cover map; bit 3: sand in the air; top byte: leaves fallen (voxel_march.slang fallen_leaves)
     float blown;          // 0 to 1: dry snow lifted off the ground by a gale (atmosphere bits 8-15)
     float high_clouds;    // 0 to 1: thin ice cloud at k_high_cloud_height
     float2 high_at;       // the camera's place in the high clouds' pattern, in repeats of it

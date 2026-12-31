@@ -62,6 +62,8 @@ struct Frame {
     // How far the year has turned what is green (season_color.slang; 0, 0: not); then the camera's
     // place (x, z) wrapped at 4096 m.
     float4 season;
+    // x: how many of the leaves that turn have fallen, 0 to 1 (fallen_leaf); y to w unused.
+    float4 bare;
 };
 static const float k_no_sea = -1.0e30;
 
@@ -84,7 +86,7 @@ float3 night_seen_by(float amount, float3 c) {
 }
 
 float3 night_seen(Frame f, float3 c, float share = 1.0) { return night_seen_by(f.sky_light.w * share, c); }
-static const uint k_frame_bytes = 576;
+static const uint k_frame_bytes = 592;
 
 float4 load4(ByteAddressBuffer b, uint at) { return asfloat(b.Load4(at)); }
 
@@ -158,7 +160,8 @@ Frame load_frame(uint descriptor, uint offset) {
     f.grow = load4(b, at); at += 16;
     f.tone = load4(b, at); at += 16;
     f.display = load4(b, at); at += 16;
-    f.season = load4(b, at);
+    f.season = load4(b, at); at += 16;
+    f.bare = load4(b, at);
     f.wind_table = w.x;
     f.wind_table_offset = w.y;
     f.wind_table_count = w.z;
@@ -226,6 +229,19 @@ void ambient_light2(Frame f, float3 n, float3 r, out float3 along_n, out float3 
 // Kept from frame to frame, by world cell: the translation is from the
 // instance's cell anchor, whose camera-relative position (rewritten each
 // frame) sits in the same buffer at byte offset `anchor`.
+// Leaves coming down (Frame::bare): in clumps of k_twig metres, each tree in its own time, a few hanging on.
+static const float k_twig = 0.35;
+float fallen_of_copy(float fallen, float tone) { return 0.97 * smoothstep(0.0, 1.0, fallen * 1.6 - 0.6 * frac(tone * 53.0)); }
+bool fallen_leaf(int3 cell, uint copy, float fallen) {
+    uint3 v = uint3(cell) * uint3(1664525u, 1013904223u, 2654435761u) + uint3(copy * 374761393u + 1013904223u, 1664525u, 374761393u);
+    v.x += v.y * v.z;
+    v.y += v.z * v.x;
+    v.z += v.x * v.y;
+    v ^= v >> 16u;
+    v.x += v.y * v.z;
+    return float((v.x ^ (v.x >> 13u)) & 0xFFFFFFu) / 16777216.0 < fallen;
+}
+
 struct Instance {
     float4 model[3]; // rows of the 3x4 mesh-to-camera-relative matrix (once loaded)
     uint mesh;

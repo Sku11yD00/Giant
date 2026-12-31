@@ -77,11 +77,13 @@ std::optional<std::string> check_clock(const Clock& clock);
 struct Season {
     float turned = 0.0f;   // leaves gone yellow, orange and red (from day 255, all of them by 300)
     float withered = 0.0f; // and on to brown; grass to straw (from day 300, all by 340)
+    float fallen = 0.0f;   // leaves come down (from day 300, all but a few by 335), and grown again in spring (days 42 to 75)
     bool operator==(const Season&) const = default;
 };
 
-// The season on the clock's date: both 0 from day 75 to 255 (spring's equinox and midsummer are as
-// green as the materials are), green again over days 20 to 75. South of the equator half a year
+// The season on the clock's date: all 0 from day 75 to 255 (spring's equinox and midsummer are as
+// green as the materials are), green again over days 15 to 55 (the branches bare meanwhile, so leaves grow
+// back green). South of the equator half a year
 // on; none within 15 degrees of it, all of it from 35. None with the clock off, unless it is held
 // at a day by hand (Clock::season_day), then anywhere.
 Season season_of(const Clock& clock);

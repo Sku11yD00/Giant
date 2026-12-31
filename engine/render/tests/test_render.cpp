@@ -15092,6 +15092,37 @@ GIANT_TEST("render: d3d12 leaves: a two-sided sheet is seen from behind, and the
         GIANT_CHECK(winter[0] > winter[1] && winter[0] < autumn[0]);
         GIANT_CHECK(straw[0] > summer[0] + 10 && straw[2] > winter[2]);
         GIANT_CHECK(pine == summer && sheet == plain);
+        // Fallen: a crown of 400 leaves is whole in summer, half bare as they come down, and all but bare after; what
+        // stays green, and what is no leaf, keeps every one.
+        std::vector<Instance> crown(400);
+        for (usize i = 0; i < crown.size(); ++i) {
+            crown[i].mesh = renderer->builtin(BuiltinMesh::plane);
+            crown[i].scale = {0.12f, 1.0f, 0.12f};
+            crown[i].position = DVec3{-1.14 + 0.12 * static_cast<double>(i % 20), 0.0, -1.14 + 0.12 * static_cast<double>(i / 20)};
+            crown[i].seed = static_cast<u32>(i + 1);
+        }
+        materials[0].canopy = 0.5f;
+        frame.instances = crown;
+        const auto leaves_left = [&](float fallen) {
+            frame.season_fallen = fallen;
+            (void)draw();
+            const std::vector<u8> image = device->read_texture(target);
+            long left = 0;
+            for (usize i = 0; i < image.size(); i += 4) left += image[i + 2] < image[i + 1] + 60 ? 1 : 0; // (not the blue behind)
+            return left;
+        };
+        const long whole = leaves_left(0.0f), half = leaves_left(0.5f), bare = leaves_left(1.0f);
+        materials[0].season = SeasonTurn::evergreen;
+        const long pines = leaves_left(1.0f);
+        materials[0].season = SeasonTurn::grass;
+        const long blades = leaves_left(1.0f);
+        std::printf("    leaves fallen: %ld pixels of leaves whole, %ld half fallen, %ld fallen; an evergreen's %ld, grass %ld\n", whole, half, bare,
+                    pines, blades);
+        GIANT_CHECK(whole > 3000 && pines == whole && blades == whole);
+        GIANT_CHECK(half * 4 > whole && half * 4 < whole * 3);
+        GIANT_CHECK(bare * 10 < whole);
+        frame.season_fallen = 0.0f;
+        frame.instances = instances;
         materials[0] = was;
         frame.lighting.sun_direction = sun;
     }

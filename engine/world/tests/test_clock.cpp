@@ -209,14 +209,18 @@ GIANT_TEST("clock: the season is green from spring to autumn, turns, withers and
     for (const i32 day : {75, 80, 172, 254}) GIANT_CHECK(on(day) == Season{});
     GIANT_CHECK(on(280).turned > 0.4f && on(280).withered == 0.0f);
     GIANT_CHECK(on(300).turned == 1.0f && on(320).withered > 0.4f && on(340).withered == 1.0f);
-    GIANT_CHECK(on(10) == (Season{1.0f, 1.0f}));
+    GIANT_CHECK(on(10) == (Season{1.0f, 1.0f, 1.0f}));
+    // Leaves come down as they brown, after the colours, and grow back green: few on the trees while they are not.
+    GIANT_CHECK(on(300).fallen == 0.0f && on(318).fallen > 0.4f && on(335).fallen == 1.0f && on(62).fallen > 0.1f && on(62).fallen < 0.9f);
+    for (i32 day = 1; day < 75; ++day) GIANT_CHECK(on(day).turned < 0.1f || on(day).fallen > 0.95f);
     // Round the whole year by the hour, both hemispheres: no step over a hundredth, the year's end included.
     for (const float latitude : {45.0f, -45.0f, 25.0f}) {
         Season before = on(365, 23.0, latitude);
         for (i32 day = 1; day <= 365; ++day) {
             for (int hour = 0; hour < 24; ++hour) {
                 const Season now = on(day, hour, latitude);
-                GIANT_CHECK(std::fabs(now.turned - before.turned) < 0.01f && std::fabs(now.withered - before.withered) < 0.01f);
+                GIANT_CHECK(std::fabs(now.turned - before.turned) < 0.01f && std::fabs(now.withered - before.withered) < 0.01f &&
+                            std::fabs(now.fallen - before.fallen) < 0.01f);
                 GIANT_CHECK(now.withered <= now.turned && now.turned >= 0.0f && now.turned <= 1.0f);
                 before = now;
             }
@@ -231,9 +235,9 @@ GIANT_TEST("clock: the season is green from spring to autumn, turns, withers and
     GIANT_CHECK(season_of(c) == Season{});
     c.season_day = 345;
     c.latitude = 0.0f;
-    GIANT_CHECK(season_of(c) == (Season{1.0f, 1.0f}));
+    GIANT_CHECK(season_of(c) == (Season{1.0f, 1.0f, 1.0f}));
     c.seasons = 0.5f;
-    GIANT_CHECK(season_of(c) == (Season{0.5f, 0.5f}));
+    GIANT_CHECK(season_of(c) == (Season{0.5f, 0.5f, 0.5f}));
     c.seasons = 0.0f;
     GIANT_CHECK(season_of(c) == Season{});
     // What cannot be used is refused, and turns nothing.

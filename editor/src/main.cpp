@@ -1413,6 +1413,7 @@ int run(const Options& options) {
         const world::Season season = world::season_of(time_of_day.shown());
         input.season_turned = season.turned;
         input.season_withered = season.withered;
+        input.season_fallen = season.fallen;
         if (!state.scene.terrain.empty()) {
             // (Past the ground's edge, from high up: land of the ground's own colour, not a step to grey.)
             input.sky.ground_color = state.scene.terrain.material.base_color;

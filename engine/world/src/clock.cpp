@@ -166,10 +166,11 @@ Season season_of(const Clock& c) {
     }
     if (day > 366.0) day -= 365.0; // (day 365's last hour runs on into day 1)
     const auto d = static_cast<float>(day);
-    const float greened = smooth(20.0f, 75.0f, d); // spring
+    const float greened = smooth(15.0f, 55.0f, d); // spring (before the leaves are back: fallen)
     Season out;
     out.turned = amount * (d < 180.0f ? 1.0f - greened : smooth(255.0f, 300.0f, d));
     out.withered = amount * (d < 180.0f ? 1.0f - greened : smooth(300.0f, 340.0f, d));
+    out.fallen = amount * (d < 180.0f ? 1.0f - smooth(42.0f, 75.0f, d) : smooth(300.0f, 335.0f, d));
     return out;
 }
 
