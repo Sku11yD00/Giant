@@ -24,6 +24,16 @@ void spawn(EditorState& state, const char* effect, const DVec3& at, const Quat& 
     }
 }
 
+// (Bubbles are drawn over the water: seen from above they would show through its surface.)
+bool camera_under_water(const EditorState& state) {
+    const DVec3& eyes = state.camera.position;
+    const std::optional<world::WaterHere> water = state.physics->world().water_at(eyes.x, eyes.z);
+    if (!water || !(eyes.y < static_cast<double>(water->level) - 0.05)) return false;
+    return true;
+}
+
+constexpr double k_breath = 3.5; // seconds between a diver's breaths out
+
 } // namespace
 
 HitEffect hit_effect(world::Surface surface, float energy) {
@@ -93,11 +103,13 @@ void connect_event_effects(EditorState& state) {
     state.physics->on_splashes = [&state, before_splash](std::span<const sim::WaterEntry> entries) {
         if (before_splash) before_splash(entries);
         if (state.effects == nullptr) return;
+        const bool eyes_under = camera_under_water(state);
         for (const sim::WaterEntry& e : entries) {
             ++state.effects->events.splashes;
             // A person jumping in (1 m at 4 m/s) throws the effect as built; a boulder more.
             const float bursts = std::clamp(std::max(e.size, 0.1f) * e.speed / 4.0f, 0.3f, 4.0f);
             spawn(state, "spray", e.point, {}, bursts);
+            if (eyes_under) spawn(state, "bubbles", e.point, {}, bursts);
         }
     };
 }
@@ -123,7 +135,21 @@ void event_effects_frame(EditorState& state, double seconds) {
     const std::optional<sim::CharacterState> p = state.play->player();
     if (!p) {
         state.effects->walked = 0.0;
+        state.effects->breath = 0.0;
         return;
+    }
+    // A diver's breath: from the mouth, a hand ahead of the face.
+    if (p->water_depth > 0.95f * state.play->settings().body.height && camera_under_water(state)) {
+        state.effects->breath += seconds;
+        if (state.effects->breath >= k_breath) {
+            state.effects->breath = 0.0;
+            ++state.effects->events.breaths;
+            const double yaw = static_cast<double>(degrees_to_radians(state.play->yaw()));
+            const double mouth = 0.9 * static_cast<double>(state.play->settings().body.height) + 0.25; // (the effect starts a little under)
+            spawn(state, "bubbles", p->position + DVec3{0.35 * -std::sin(yaw), mouth, 0.35 * -std::cos(yaw)}, {}, 0.3f);
+        }
+    } else {
+        state.effects->breath = 0.0;
     }
     const world::Ground ground = state.weather != nullptr ? state.weather->ground_at(p->position.x, p->position.z) : world::Ground{};
     sim::RayHit stood;

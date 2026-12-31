@@ -9335,6 +9335,10 @@ blows: `still_water_wind`), as the caustics on the bed do, dimmed by the
 water on the way and stopped by what shades it. Specks drift in the
 water (`water_specks`): one to a cell of the world about six shells
 round the eye, drawn by the pixels they cross, with nothing to update.
+What goes into the water carries air down with it, and a diver breathes
+out: the built-in effect `bubbles`, set off only while the camera is
+under water (it is drawn over the water, so from above it would show
+through it).
 The foam the chop lays and the breakers' froth are drawn through one
 pattern, a square of a froth's cells (`renderer.cpp`'s `foam_pattern`:
 the distances to the nearest two of points scattered one to a grid cell,
@@ -9609,7 +9613,7 @@ editor turns one into the other). An `Effect` is a named list of up to 16
 cone round a direction, at a speed, stopping on the ground or not. A spawned
 effect runs its rates for its `duration` after its bursts; an entity's
 `EntityEffect` (on, effect name, rate scale) runs it while on, turned with
-the entity. A built-in library (smoke, fire, sparks, dust_kick, spray, surf_spray, mist, splash,
+the entity. A built-in library (smoke, fire, sparks, dust_kick, spray, bubbles, surf_spray, mist, splash,
 embers, debris_chips, splinters, brick_chips, plaster_chips, glass_shards, break_dust, brick_dust,
 plaster_dust, explosion, blast_smoke, leaves, rain_splash, grit: a look and an effect of each name, made once per
 process) is always there; the scene's own of a name stands in for the

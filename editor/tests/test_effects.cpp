@@ -613,6 +613,24 @@ GIANT_TEST("effects from events: shots' hits, splashes and dust thrown up spawn 
     physics.on_splashes(big);
     tick(fx, state.scene, {}, 1.0 / 60.0, k_flat);
     GIANT_CHECK(born(fx) == 240); // four times, at most
+    // Seen from under the water, bubbles too.
+    world::Water pond;
+    pond.kind = world::WaterKind::lake;
+    pond.level = 0.0f;
+    pond.outline = {{-20.0, -20.0}, {20.0, -20.0}, {20.0, 20.0}, {-20.0, 20.0}};
+    const std::vector<world::Water> ponds{pond};
+    physics.world().set_water(ponds);
+    const DVec3 eyes = state.camera.position;
+    state.camera.position = {4.0, 1.0, 0.0};
+    physics.on_splashes(in);
+    tick(fx, state.scene, {}, 1.0 / 60.0, k_flat);
+    GIANT_CHECK(born(fx) == 60);
+    state.camera.position.y = -1.0;
+    physics.on_splashes(in);
+    tick(fx, state.scene, {}, 1.0 / 60.0, k_flat);
+    GIANT_CHECK(born(fx) == 60 + 80);
+    state.camera.position = eyes;
+    physics.world().set_water({});
 
     // A crater throws up earth: dust and chips, once (the events taken).
     world::Terrain& t = state.scene.terrain;
