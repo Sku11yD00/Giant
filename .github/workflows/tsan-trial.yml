@@ -1,0 +1,34 @@
+# Trial only, never merged: the thread sanitizer job of ci.yml on a fixed state of main, which merges
+# into main do not cancel.
+name: tsan-trial
+
+on:
+  push:
+    branches: [claude/project-thread-iwpya1]
+
+permissions:
+  contents: read
+
+jobs:
+  linux-clang-tsan:
+    runs-on: ubuntu-24.04
+    env:
+      CC: clang-18
+      CXX: clang++-18
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install tools
+        run: |
+          grep -l packages.microsoft.com /etc/apt/sources.list.d/* 2>/dev/null | xargs -r sudo rm -f
+          sudo apt-get update && sudo apt-get install -y ninja-build clang-18 libclang-rt-18-dev libx11-dev libxext-dev
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/cache/restore@v4
+        with:
+          path: .downloads
+          key: downloads-${{ runner.os }}-plain-${{ hashFiles('third_party/CMakeLists.txt') }}
+          restore-keys: downloads-${{ runner.os }}-plain-
+      - run: cmake --preset tsan -DGIANT_REQUIRE_DOTNET=ON
+      - run: cmake --build --preset tsan
+      - run: ctest --preset tsan
