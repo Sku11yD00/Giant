@@ -17,6 +17,7 @@ namespace giant::editor {
 namespace {
 
 constexpr float k_wound = 0.75f;       // how folded its knee is, drawn back
+constexpr float k_lean = 0.32f;        // radians its trunk leans back as its foot arrives
 constexpr float k_through = 0.35f;     // radians it goes on past what it aims at
 constexpr float k_turn_first = 0.6f;   // radians off straight before it from which it turns to it
 constexpr float k_turned = 0.04f;      // radians: near enough
@@ -146,11 +147,15 @@ void KickState::clear(const Around& around) {
 // Where its leg goes for what it aims at, from where it stands. False: too far off to one side for its leg alone.
 bool KickState::aim(const Around&, Kick& k, const world::Transform& root) const {
     const Vec3 m = to_model(root, k.at);
-    const Vec3 hip = k.build.hip_at[k.side];
+    // (From where its hip is by then: over its other foot.)
+    k.shown.side = k.side;
+    anim::KickGoal there = k.shown;
+    there.over = 1.0f;
+    there.lean = k_lean;
+    const Vec3 hip = anim::kick_hip(k.build, there);
     k.to = anim::kick_swing_to(k.build, m.y);
     k.end = std::min(k.to + k_through, anim::k_kick_highest);
     const float aside = std::atan2(m.x - hip.x, m.z - hip.z);
-    k.shown.side = k.side;
     k.shown.aside = std::clamp(aside, -anim::k_kick_most_aside, anim::k_kick_most_aside);
     return std::fabs(aside) <= anim::k_kick_most_aside;
 }
@@ -295,7 +300,7 @@ void KickState::strike(const Around& around, Kick& k, const world::Transform& ro
         const float there = std::clamp((g.swing - anim::k_kick_back) / std::max(k.to - anim::k_kick_back, 0.1f), 0.0f, 1.0f);
         g.bend = k_wound * (1.0f - there * there);
         g.over = 1.0f;
-        g.lean = mix(-0.08f, 0.32f, there);
+        g.lean = mix(-0.08f, k_lean, there);
         g.toe = mix(0.5f, 0.1f, there);
         g.weight = 1.0f;
         return g;
@@ -304,12 +309,24 @@ void KickState::strike(const Around& around, Kick& k, const world::Transform& ro
     const float last = std::min(first + seconds / takes, 1.0f);
     const u32 looks = std::clamp(static_cast<u32>((swing_at(last) - swing_at(first)) / k_step) + 1u, 1u, 64u);
     const float mass = 80.0f * k.tall * k.tall * k.tall * k_leg_share;
-    DVec3 before = pose::place(root, anim::kick_ankle(k.build, goal_at(first)));
+    // Where its foot was drawn last, from where it was worked out to be: as far off as its clips have it stand
+    // from how it rests (one foot before the other, knees bent). Not to the side: it goes for what it aims at.
+    const Vec3 on{std::sin(k.shown.aside), 0.0f, std::cos(k.shown.aside)};
+    if (const AnimationState::Animated* a = around.base.animation.find(k.entity);
+        a != nullptr && k.shown.weight >= 1.0f && k.joints.foot[k.side] < a->model.size()) {
+        const Mat4& m = a->model[k.joints.foot[k.side]];
+        const Vec3 off = Vec3{m.at(0, 3), m.at(1, 3), m.at(2, 3)} - anim::kick_ankle(k.build, k.shown);
+        const float most = 0.3f * k.build.leg;
+        if (length(off) < 2.0f * most) k.beside = on * std::clamp(dot(off, on), -most, most) + Vec3{0.0f, std::clamp(off.y, -most, most), 0.0f};
+    }
+    DVec3 before = pose::place(root, anim::kick_ankle(k.build, goal_at(first)) + k.beside);
+    DVec3 toe_before = pose::place(root, anim::kick_toe(k.build, goal_at(first)) + k.beside);
     float was = first;
     for (u32 n = 1; n <= looks; ++n) {
         const float t = mix(first, last, static_cast<float>(n) / static_cast<float>(looks));
         const anim::KickGoal g = goal_at(t);
-        const DVec3 now = pose::place(root, anim::kick_ankle(k.build, g));
+        const DVec3 now = pose::place(root, anim::kick_ankle(k.build, g) + k.beside);
+        const DVec3 toe = pose::place(root, anim::kick_toe(k.build, g) + k.beside);
         const Vec3 way = narrow(now - before);
         const float went = length(way);
         const float took = (last - first) * takes / static_cast<float>(looks);
@@ -326,26 +343,53 @@ void KickState::strike(const Around& around, Kick& k, const world::Transform& ro
             const Vec3 across = normalize_or_zero(cross(Vec3{0.0f, 1.0f, 0.0f}, along));
             const std::array<Vec3, 5> parts{Vec3{}, Vec3{0.0f, -0.45f * ankle, 0.0f} + across * half, Vec3{0.0f, -0.45f * ankle, 0.0f} - across * half,
                                             Vec3{0.0f, -0.85f * ankle, 0.0f} + across * (0.5f * half), Vec3{0.0f, -0.85f * ankle, 0.0f} - across * (0.5f * half)};
-            float stopped = std::numeric_limits<float>::max(); // from where a part of it was to what held it
+            float share = 1.0f; // of this look, until what held it
+            // Back out by as deep as the toes went into what held (its face goes on past where it was met).
+            const auto back_out = [&](const PhysicsState::Kick& met, const Vec3& side) {
+                const float deep = -dot(narrow(toe - met.held_at) + side, met.held_out);
+                const float came = -dot(narrow(toe - toe_before), met.held_out);
+                if (deep <= 0.0f) return;
+                share = std::min(share, came > 1e-6f ? std::clamp(1.0f - deep / came, 0.0f, 1.0f) : 0.0f);
+            };
+            const auto took_blow = [&](const PhysicsState::Kick& met) {
+                k.blows += met.blows;
+                k.loosened += met.loosened;
+                if (k.hit) return;
+                k.hit = true;
+                k.point = met.point;
+                k.entity_hit = met.entity;
+                k.piece = met.piece;
+                k.surface = met.surface;
+                k.impulse = mass * speed;
+            };
             for (usize part = 0; part < (half > 0.0f ? parts.size() : 1); ++part) {
                 const DVec3 from = before + DVec3{static_cast<double>(parts[part].x), static_cast<double>(parts[part].y), static_cast<double>(parts[part].z)};
                 const PhysicsState::Kick met = around.base.physics.kick(k.entity, from, way, went + k.build.foot * scale, mass * speed, speed, k.kicked);
                 if (!met.hit) continue;
-                k.blows += met.blows;
-                k.loosened += met.loosened;
-                if (!k.hit) {
-                    k.hit = true;
-                    k.point = met.point;
-                    k.entity_hit = met.entity;
-                    k.piece = met.piece;
-                    k.surface = met.surface;
-                    k.impulse = mass * speed;
-                }
+                took_blow(met);
                 if (met.held && part < 3) { // (what only its sole meets it goes over)
                     k.held = true;
                     const DVec3 to = met.held_at - from;
-                    stopped = std::min(stopped, static_cast<float>(std::sqrt(dot(to, to))));
+                    const float stopped = static_cast<float>(std::sqrt(dot(to, to)));
+                    share = std::min(share, went > 1e-6f ? std::clamp((stopped - k.build.foot * scale) / went, 0.0f, 1.0f) : 0.0f);
+                    back_out(met, {});
                 }
+            }
+            // And its toes, which point on ahead as its ankle rises: what lies between the ankle and as far as
+            // they come is met too, and struck the way the foot goes. (Looked for no lower than the ankle: a
+            // kerb is gone over. And not while the leg is behind her, where they point back.)
+            Vec3 ahead = narrow(toe - now);
+            ahead.y = std::max(ahead.y, 0.0f);
+            const bool leads = g.swing > 0.0f && ahead.x * way.x + ahead.z * way.z > 0.0f;
+            for (usize part = 0; leads && !k.held && part < (half > 0.0f ? 3 : 1); ++part) {
+                const Vec3 side = across * (part == 0 ? 0.0f : part == 1 ? half : -half);
+                const DVec3 from = now + DVec3{static_cast<double>(side.x), static_cast<double>(side.y), static_cast<double>(side.z)};
+                const PhysicsState::Kick met = around.base.physics.kick(k.entity, from, ahead, length(ahead), mass * speed, speed, k.kicked, way);
+                if (!met.hit) continue;
+                took_blow(met);
+                if (!met.held) continue;
+                k.held = true;
+                back_out(met, side);
             }
             // Where it lands: people there are knocked over, what hangs swings.
             if (!k.stirred && (k.held || g.swing >= k.to)) {
@@ -355,13 +399,13 @@ void KickState::strike(const Around& around, Kick& k, const world::Transform& ro
             if (k.held) {
                 // Her foot stops there, its toe on what held (not as far in as this look went), and is
                 // drawn back.
-                const float share = went > 1e-6f ? std::clamp((stopped - k.build.foot * scale) / went, 0.0f, 1.0f) : 0.0f;
                 k.shown = goal_at(mix(was, t, share));
                 k.t = 1.0f;
                 return;
             }
         }
         before = now;
+        toe_before = toe;
         was = t;
     }
 }

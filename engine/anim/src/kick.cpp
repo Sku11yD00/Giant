@@ -10,19 +10,53 @@ namespace {
 
 float sound(float v, float lo, float hi) { return std::isfinite(v) ? std::clamp(v, lo, hi) : std::clamp(0.0f, lo, hi); }
 
+// The ankle on its arc about its hip, that where it is at rest.
+Vec3 arc_of(const KickBuild& build, const KickGoal& goal) {
+    const usize side = goal.side < 2 ? goal.side : 1;
+    const float swing = sound(goal.swing, -1.5f, k_kick_highest);
+    const float aside = sound(goal.aside, -k_kick_most_aside, k_kick_most_aside);
+    const float bend = sound(goal.bend, 0.0f, 1.0f);
+    const Vec3 hip = build.hip_at[side];
+    // Over the ground as it goes by: its leg gives that much.
+    const float clear = build.ankle + 0.04f * build.leg;
+    float reach = build.leg * (0.995f - 0.5f * bend);
+    const float down = std::cos(swing);
+    if (down > 1e-3f) reach = std::min(reach, std::max((hip.y - clear) / down, 0.3f * build.leg));
+    const float out = std::sin(swing) * reach;
+    return {hip.x + std::sin(aside) * out, hip.y - down * reach, hip.z + std::cos(aside) * out};
+}
+
+// How far its hip has gone from where it is at rest: apply_kick's moves of the hips, from a stand as at rest.
+Vec3 hip_moved(const KickBuild& build, const KickGoal& goal) {
+    const usize side = goal.side < 2 ? goal.side : 1;
+    const Vec3 planted = build.ankle_at[1 - side];
+    const float over = sound(goal.over, 0.0f, 1.0f);
+    const Quat leant = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -sound(goal.lean, -0.8f, 0.8f));
+    const Vec3 hips = build.hips_at + Vec3{0.8f * (planted.x - build.hips_at.x) * over, 0.0f, 0.5f * (planted.z - build.hips_at.z) * over};
+    const auto now = [&](usize s) { return hips + rotate(leant, build.hip_at[s] - build.hips_at); };
+    const Vec3 top = now(1 - side);
+    const float flat = std::hypot(planted.x - top.x, planted.z - top.z);
+    const float leg = 0.995f * build.leg;
+    const float more = (top.y - planted.y) - (flat < leg ? std::sqrt(leg * leg - flat * flat) : 0.0f);
+    return now(side) - Vec3{0.0f, std::max(more, 0.0f), 0.0f} - build.hip_at[side];
+}
+
 } // namespace
 
 KickBuild kick_build(const Skeleton& skeleton, const ReachJoints& joints, std::span<const Mat4> rest) {
     KickBuild out;
     const usize n = skeleton.size();
     if (!joints.legs() || rest.size() != n || !in(joints.hips, n)) return out;
-    float leg = 0.0f, hip = 0.0f, ankle = 0.0f;
+    float leg = 0.0f, hip = 0.0f, ankle = 0.0f, shin = 0.0f;
+    out.hips_at = place_of(rest[joints.hips]);
     for (usize s = 0; s < 2; ++s) {
         if (!in(joints.thigh[s], n) || !in(joints.calf[s], n) || !in(joints.foot[s], n)) return out;
         const Vec3 top = place_of(rest[joints.thigh[s]]);
         const Vec3 knee = place_of(rest[joints.calf[s]]);
         const Vec3 end = place_of(rest[joints.foot[s]]);
         out.hip_at[s] = top;
+        out.ankle_at[s] = end;
+        shin += 0.5f * std::atan2(end.z - knee.z, knee.y - end.y);
         leg += 0.5f * (length(knee - top) + length(end - knee));
         hip += 0.5f * top.y;
         ankle += 0.5f * end.y;
@@ -31,6 +65,7 @@ KickBuild kick_build(const Skeleton& skeleton, const ReachJoints& joints, std::s
     out.leg = leg;
     out.hip = hip;
     out.ankle = std::max(ankle, 0.0f);
+    out.shin = std::isfinite(shin) ? std::clamp(shin, -0.5f, 0.5f) : 0.0f;
     // Its toes, from the joints under its foot (a rig without them: as long as a foot is for such a leg).
     float toes = 0.0f;
     for (usize j = 0; j < n; ++j) {
@@ -44,19 +79,27 @@ KickBuild kick_build(const Skeleton& skeleton, const ReachJoints& joints, std::s
     return out;
 }
 
+Vec3 kick_hip(const KickBuild& build, const KickGoal& goal) { return build.hip_at[goal.side < 2 ? goal.side : 1] + hip_moved(build, goal); }
+
 Vec3 kick_ankle(const KickBuild& build, const KickGoal& goal) {
-    const usize side = goal.side < 2 ? goal.side : 1;
-    const float swing = sound(goal.swing, -1.5f, k_kick_highest);
+    Vec3 at = arc_of(build, goal) + hip_moved(build, goal);
+    at.y = std::max(at.y, build.ankle);
+    return at;
+}
+
+Vec3 kick_toe(const KickBuild& build, const KickGoal& goal) {
     const float aside = sound(goal.aside, -k_kick_most_aside, k_kick_most_aside);
-    const float bend = sound(goal.bend, 0.0f, 1.0f);
-    const Vec3 hip = build.hip_at[side];
-    // Over the ground as it goes by: its leg gives that much.
-    const float clear = build.ankle + 0.04f * build.leg;
-    float reach = build.leg * (0.995f - 0.5f * bend);
-    const float down = std::cos(swing);
-    if (down > 1e-3f) reach = std::min(reach, std::max((hip.y - clear) / down, 0.3f * build.leg));
-    const float out = std::sin(swing) * reach;
-    return {hip.x + std::sin(aside) * out, hip.y - down * reach, hip.z + std::cos(aside) * out};
+    const Vec3 ahead{std::sin(aside), 0.0f, std::cos(aside)};
+    const Vec3 ankle = kick_ankle(build, goal);
+    const Vec3 leg = ankle - kick_hip(build, goal);
+    // Its shin lies behind the line from hip to ankle by half its knee's bend; its foot is as its shin has it, pointed.
+    const float bent = std::acos(std::clamp(length(leg) / std::max(build.leg, 1e-6f), 0.0f, 1.0f));
+    const float up = std::atan2(dot(leg, ahead), -leg.y) - bent - build.shin - sound(goal.toe, -0.6f, 1.0f);
+    // (A leg going aside swings; it does not turn: its foot goes on pointing before her.)
+    const Vec3 across{std::cos(aside), 0.0f, -std::sin(aside)};
+    const float on = build.foot * std::cos(aside);
+    return ankle + ahead * (on * std::cos(up) + build.ankle * std::sin(up)) - across * (build.foot * std::sin(aside)) +
+           Vec3{0.0f, on * std::sin(up) - build.ankle * std::cos(up), 0.0f};
 }
 
 float kick_swing_to(const KickBuild& build, float height) {
@@ -106,7 +149,7 @@ void apply_kick(const Skeleton& skeleton, const ReachJoints& joints, const KickB
     }
     // The arc is about its hip where that is now.
     const Vec3 moved = place_of(model[joints.thigh[side]]) - build.hip_at[side];
-    Vec3 to = kick_ankle(build, goal) + moved * w;
+    Vec3 to = arc_of(build, goal) + moved * w;
     to.y = std::max(to.y, build.ankle);
     const Vec3 ankle = lifted + (to - lifted) * w;
     const float aside = sound(goal.aside, -k_kick_most_aside, k_kick_most_aside);

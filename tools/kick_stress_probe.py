@@ -430,7 +430,8 @@ def main() -> int:
 
         whole = heights()
         for n in range(3):
-            check(kick(big, at=[1.8, 4.0, -4.0 + n])["hit"], "H: a kick missed the building")
+            # (Where two walls and a floor meet: more comes down than of the middle of one wall.)
+            check(kick(big, at=[2.5, 4.0, -4.0 + n])["hit"], "H: a kick missed the building")
             rest(10)
         tool("delete_entities", {"ids": [big]})  # (she is not what is measured)
         p = rest()
@@ -466,7 +467,7 @@ def main() -> int:
         big = giant((1.8, -5.5 - 6.2), 10)
         editor.hover(30)
         for n in range(3):
-            kick(big, at=[1.8, 4.0, -4.0 + n])
+            kick(big, at=[2.5, 4.0, -4.0 + n])
             rest(10)
         tool("delete_entities", {"ids": [big]})
         rest()
