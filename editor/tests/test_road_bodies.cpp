@@ -90,7 +90,10 @@ struct Fixture {
             std::vector<world::EntityId> redraw = physics.take_redraw();
             props.update(state.scene.recipe, state.scene.terrain, state.scene.terrain.take_changes(), physics.simulating(), camera);
             bodies.update(state.scene, props, near, physics.simulating(), physics.piece_poses());
+            const giant::test::Work work;
             bodies.update_wires(state.scene, props, near[0].at, physics.piece_poses(), *ropes);
+            wires_worst = std::max(wires_worst, work.ms());
+            wires_all += work.ms();
             ropes->follow(state.scene, state.scene.untaken_changes());
             const std::vector<world::EntityId> hung = ropes->take_redraw();
             redraw.insert(redraw.end(), hung.begin(), hung.end());
@@ -100,9 +103,11 @@ struct Fixture {
             ropes->follow_ties(state.scene, drawn);
             const sim::Ropes::Ground ground = [this](double x, double z) { return state.scene.terrain.height_at(x, z); };
             ropes->update(wind, near[0].at, seconds, state.scene.terrain.empty() ? nullptr : &ground);
-            if (ropes->count() != 0) draw(); // (a rope's mesh is loaded by the frames drawn)
+            if (ropes->count() != 0 && drawing) draw(); // (a rope's mesh is loaded by the frames drawn)
         }
     }
+    double wires_worst = 0.0, wires_all = 0.0; // ms in update_wires
+    bool drawing = true;
     WindState wind;
     void draw() {
         render::FrameInput input;
@@ -148,7 +153,7 @@ struct Fixture {
     }
     usize wires() const {
         return static_cast<usize>(std::count_if(frame.instances.begin(), frame.instances.end(), [](const render::Instance& i) {
-            return i.mesh != render::k_no_mesh && i.moves && i.scale.x > 15.0f && i.scale.x == i.scale.y && i.scale.x == i.scale.z;
+            return i.mesh != render::k_no_mesh && i.moves && i.scale.x > 5.0f && i.scale.x == i.scale.y && i.scale.x == i.scale.z;
         }));
     }
     bool broken(world::EntityId id) const {
@@ -312,30 +317,115 @@ GIANT_TEST("road bodies: a wire pulled longer than it is snaps, and hangs from t
     GIANT_CHECK(f.guests(world::Shape::rope) == 0 && f.bodies.stats().wires == 0);
 }
 
-GIANT_TEST("road bodies stress: 4 km of power line flattened at once: no more come down than may, at a small cost a frame, and all is strung again") {
+GIANT_TEST("road bodies: a wire that snaps before its rope can be drawn is not left strung in the air") {
     Fixture f;
-    f.lay(4000.0);
-    f.near = {{{2000.0, 0.0, 60.0}, RoadBodies::reach(400.0)}};
-    f.camera = {2000.0, 5.0, 60.0};
+    f.lay();
+    const RoadProp pole = f.pole(2);
+    const usize whole = f.wires(), hung = f.wires_of(pole).size();
+    f.near[0].at = {pole.x, 3.0, pole.z};
+    GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
+    f.turn(20);
+    f.drawing = false; // (no mesh is loaded)
+    GIANT_CHECK(f.run("impact", {{"point", {pole.x - 0.2, 3.0, pole.z}}, {"radius", 1.0}, {"impulse", 60000}}).value["loosened"].get<int>() > 0);
+    f.turn(10);
+    GIANT_CHECK(f.guests(world::Shape::rope) == hung && f.wires() == whole);
+    // (As a snap leaves them.)
+    for (const RoadPropWire& w : f.wires_of(pole)) {
+        const world::Entity* was = f.state.scene.find_here(road_wire_id(w));
+        GIANT_CHECK(was != nullptr);
+        if (was == nullptr) return;
+        world::Entity rope = *was;
+        rope.rope.tie_end = {};
+        f.state.scene.put_guest(std::move(rope));
+    }
+    f.turn(10);
+    f.drawing = true;
+    f.turn(40);
+    GIANT_CHECK(f.wires() == whole - hung && f.frame.wires_waiting.empty());
+}
+
+GIANT_TEST("road bodies: a wire whose far pole was not near enough to be struck is tied to it once it falls too; one gone with its pole does not come back") {
+    Fixture f;
+    f.lay();
+    const RoadProp pole = f.pole(4), far = f.pole(5);
+    GIANT_CHECK(far.x > pole.x);
+    const auto fell = [&](const RoadProp& p) {
+        GIANT_CHECK(f.run("impact", {{"point", {p.x - 0.2, 3.0, p.z}}, {"radius", 1.0}, {"impulse", 60000}}).value["loosened"].get<int>() > 0);
+    };
+    f.near[0].at = {pole.x - 80.0, 3.0, pole.z};
+    GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
+    f.turn(20);
+    GIANT_CHECK(f.state.scene.find_here(pole.id) != nullptr && f.state.scene.find_here(far.id) == nullptr);
+    fell(pole);
+    f.turn(20);
+    usize between = 0;
+    const auto shared = [&](auto&& check) {
+        between = 0;
+        for (const RoadPropWire& w : f.wires_of(pole)) {
+            if (w.a != far.id && w.b != far.id) continue;
+            const world::Entity* rope = f.state.scene.find_here(road_wire_id(w));
+            GIANT_CHECK(rope != nullptr);
+            if (rope != nullptr) check(*rope);
+            ++between;
+        }
+    };
+    shared([&](const world::Entity& rope) { GIANT_CHECK(rope.rope.tie_start.to == 0 && rope.rope.tie_end.to == pole.id); });
+    GIANT_CHECK(between == 3);
+    f.near[0].at = {far.x, 3.0, far.z};
+    f.turn(20);
+    fell(far);
+    f.turn(200);
+    shared([&](const world::Entity& rope) {
+        const auto* line = f.ropes->ropes().find(rope.id);
+        GIANT_CHECK(line != nullptr);
+        if (line == nullptr) return;
+        const double start = rope.transform.position.y + static_cast<double>(line->points().front().y);
+        if (rope.rope.tie_end.to != 0) GIANT_CHECK(rope.rope.tie_start.to == far.id && start < rope.transform.position.y - 1.5);
+    });
+    GIANT_CHECK(f.run("simulate", {{"on", false}}).ok);
+    f.turn(5);
+    // Too far off when it fell: gone, and stays gone when the camera comes and others fall.
+    f.near = {{{pole.x - 400.0, 3.0, pole.z}, RoadBodies::k_near_camera}, {{pole.x, 3.0, pole.z}, RoadBodies::k_near_camera}};
+    GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
+    f.turn(20);
+    fell(pole);
+    f.turn(20);
+    GIANT_CHECK(f.broken(pole.id) && f.guests(world::Shape::rope) == 0);
+    f.near[0].at = {pole.x, 3.0, pole.z};
+    f.turn(20);
+    fell(f.pole(2));
+    f.turn(20);
+    const usize others = f.guests(world::Shape::rope);
+    GIANT_CHECK(others == 6);
+    for (const RoadPropWire& w : f.wires_of(pole)) GIANT_CHECK(f.state.scene.find_here(road_wire_id(w)) == nullptr);
+}
+
+GIANT_TEST("road bodies stress: a thick power line flattened at once: no more come down than may, at a small cost a frame, and all is strung again") {
+    Fixture f;
+    f.lay(1000.0);
+    // (Poles every 6 m, three wires each: some 120 within reach.)
+    Json steps = Json::parse(world::save_ground_recipe(f.state.scene.recipe));
+    for (Json& rule : steps[0]["props"]) {
+        if (rule["kit"].get<std::string>().find("pole") != std::string::npos) rule["spacing"] = 6.0;
+    }
+    GIANT_CHECK(f.run("set_ground_recipe", {{"steps", steps}}).ok);
+    f.near = {{{500.0, 0.0, 60.0}, RoadBodies::reach(200.0)}};
+    f.camera = {500.0, 5.0, 60.0};
     f.turn(3, 0.0);
     const usize whole = f.wires(), still = f.drawn();
     GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
     f.turn(20);
-    GIANT_CHECK(f.run("impact", {{"point", {2000.0, 3.0, 60.0}}, {"radius", 390.0}, {"impulse", 4000000}}).value["loosened"].get<int>() > 20);
-    double worst = 0.0, all = 0.0;
+    f.wires_worst = f.wires_all = 0.0;
+    GIANT_CHECK(f.run("impact", {{"point", {500.0, 3.0, 60.0}}, {"radius", 250.0}, {"impulse", 4000000}}).value["loosened"].get<int>() > 20);
     usize most = 0;
-    for (int i = 0; i < 200; ++i) {
-        const auto t = std::chrono::steady_clock::now();
-        f.bodies.update_wires(f.state.scene, f.props, f.near[0].at, f.physics.piece_poses(), *f.ropes);
-        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count();
-        worst = std::max(worst, ms);
-        all += ms;
+    for (int i = 0; i < 120; ++i) {
         f.turn(1);
         most = std::max(most, f.guests(world::Shape::rope));
     }
     log_info("test", std::to_string(whole) + " wires, " + std::to_string(most) + " come down as ropes, " + std::to_string(f.bodies.stats().snapped) + " snapped, " +
-                         std::to_string(f.wires()) + " still strung; " + std::to_string(all / 200.0) + " ms a frame, worst " + std::to_string(worst));
-    GIANT_CHECK(most > 10 && most <= RoadBodies::k_most_wires && f.wires() < whole);
+                         std::to_string(f.wires()) + " still strung; " + std::to_string(f.wires_all / 120.0) + " ms a frame, worst " + std::to_string(f.wires_worst));
+    GIANT_CHECK(most == RoadBodies::k_most_wires && f.wires() < whole);
+    GIANT_CHECK(f.wires_all / 120.0 < 5.0); // (measured 0.2, checks on)
     GIANT_CHECK(f.run("simulate", {{"on", false}}).ok);
     f.turn(5);
     GIANT_CHECK(f.state.scene.guests().empty() && f.wires() == whole && f.drawn() == still);

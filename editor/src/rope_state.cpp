@@ -37,7 +37,6 @@ void band(std::vector<u32>& indices, u32 a, u32 b, u32 sides) {
 }
 
 constexpr u32 k_tube_sides = 6;
-constexpr u32 k_cable_sides = 4; // (a wire is a pixel or two across: seldom seen nearer)
 constexpr u32 k_link_around = 8; // points round a link
 constexpr u32 k_link_sides = 4;  // of its wire
 
@@ -59,7 +58,7 @@ u32 chain_links(const sim::Ropes::Line& line) {
 usize rope_vertices(const sim::Ropes::Line& line) {
     switch (line.settings().look) {
     case world::RopeLook::chain: return static_cast<usize>(chain_links(line)) * k_link_around * k_link_sides;
-    case world::RopeLook::cable: return static_cast<usize>(tube_rings(line)) * k_cable_sides + 2;
+    case world::RopeLook::cable: return static_cast<usize>(tube_rings(line)) * k_tube_sides + 2;
     case world::RopeLook::rope: break;
     }
     return static_cast<usize>(tube_rings(line)) * k_tube_sides + 2;
@@ -80,9 +79,9 @@ geometry::SkinnedTriangleMesh rope_mesh(const sim::Ropes::Line& line) {
     };
     if (s.look != world::RopeLook::chain) {
         // Three strands: a six-sided section, out and in by turns, that turns along the rope. A cable: a plain
-        // round one, four-sided and lit as round.
+        // round one.
         const bool strands = s.look == world::RopeLook::rope;
-        const u32 sides = strands ? k_tube_sides : k_cable_sides;
+        constexpr u32 sides = k_tube_sides;
         const float radius = 0.5f * s.thickness;
         const u32 rings = tube_rings(line);
         const float step = metres / static_cast<float>(rings - 1);

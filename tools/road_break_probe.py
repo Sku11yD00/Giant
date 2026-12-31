@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Road break probe (a real GPU): a dressed road whose roadside props are kicked, walked through and blown
-down, with pictures and frame times, then a road edited by command. Rows and pictures to road_break_out/.
+down with its wires, with pictures and frame times, then a road edited by command. Rows and pictures to road_break_out/.
 
     python road_break_probe.py giant_editor.exe [--hidden ...]"""
 import json
@@ -67,7 +67,7 @@ def main() -> int:
         tool("create_terrain", {"from": [-64, -64], "to": [575, 191], "samples": 64, "height": 3})
         path = [{"x": 0 + 20 * k, "z": 60 + 25 * math.sin(k * 0.45), "width": 7} for k in range(25)]
         tool("set_ground_recipe", {"steps": [{"kind": "path", "name": "High Street", "surface": "road", "path": path}]})
-        got = tool("dress_road", {"name": "High Street", "style": "highway"})
+        got = tool("dress_road", {"name": "High Street", "style": "country"})
         row("dressed", count=got.get("count"))
         tool("set_time", {"on": True, "hours": 15, "day": 172, "latitude": 48, "speed": 0.0})
         time.sleep(4.0)
@@ -123,6 +123,11 @@ def main() -> int:
             if size == 1 and k.get("loosened"):
                 problem(f"a person's kick broke a {p['kit']}")
         row("kicks_frames", worst_ms=round(worst, 2))
+        # The wires of a pole that is down hang from its neighbours as ropes.
+        wires, down = tool("get_road_props", {"step": 0, "limit": 1})["wires"], tool("get_ropes")
+        row("wires", strung=wires, down=down["lines"], drawn=down["drawn"])
+        if wires and not down["lines"]:
+            problem("poles are down and no wire came down with them")
         shot("kicked", [p0["x"] - 30, y + 14, p0["z"] - 45], [p0["x"], y + 5, p0["z"]])
         shot("kicked_close", [near[2]["x"] - 9, y + 4, near[2]["z"] - 12], [near[2]["x"], y + 2, near[2]["z"]])
 
@@ -159,6 +164,8 @@ def main() -> int:
         # Stopping stands everything up again.
         tool("simulate", {"on": False})
         editor.hover(60)
+        if tool("get_ropes")["lines"]:
+            problem("wires are still down after stopping")
         shot("whole_after", [p0["x"] - 25, y + 6, p0["z"] - 22], [p0["x"], y + 3, p0["z"]])
 
         # Editing: a point moved, a prop moved by hand and put back.

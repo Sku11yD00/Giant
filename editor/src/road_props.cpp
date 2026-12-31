@@ -562,8 +562,8 @@ std::optional<std::pair<DVec3, DVec3>> road_wire_ends(const RoadPropWire& w, con
 }
 
 geometry::TriangleMesh road_wire_mesh(float sag, float thin) {
-    // A four-sided tube, lit as round, along a parabola (as a taut wire's hang is to the eye).
-    constexpr u32 k_pieces = 12, k_sides = 4;
+    // A six-sided tube, lit as round, along a parabola (as a taut wire's hang is to the eye).
+    constexpr u32 k_pieces = 10, k_sides = 6; // (120 triangles: one cluster)
     geometry::TriangleMesh out;
     out.vertices.reserve((k_pieces + 1) * k_sides);
     for (u32 r = 0; r <= k_pieces; ++r) {
@@ -572,7 +572,7 @@ geometry::TriangleMesh road_wire_mesh(float sag, float thin) {
         const Vec3 up{-along.y, along.x, 0.0f};
         const Vec3 middle{x, -4.0f * sag * (0.25f - x * x), 0.0f};
         for (u32 k = 0; k < k_sides; ++k) {
-            const float turn = 1.5707963f * static_cast<float>(k);
+            const float turn = 2.0f * k_pi * static_cast<float>(k) / static_cast<float>(k_sides);
             const Vec3 from = up * std::cos(turn) + Vec3{0.0f, 0.0f, 1.0f} * std::sin(turn);
             geometry::Vertex v;
             v.position = middle + from * (0.5f * thin);

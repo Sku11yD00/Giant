@@ -1562,6 +1562,7 @@ void emit_road_props(const world::Scene& scene, const render::Renderer& renderer
         if (fell && out.ropes != nullptr) {
             const world::EntityId rope = road_wire_id(*w);
             fell = scene.find_here(rope) == nullptr || out.ropes->contains(rope);
+            if (!fell) out.wires_waiting[rope] = coord;
         }
         const std::optional<std::pair<DVec3, DVec3>> ends = road_wire_ends(*w, scene.terrain);
         if (!ends) continue;
@@ -2081,6 +2082,7 @@ void start_over(const world::Scene& scene, const TerrainMeshes* terrain, const F
         out.where[e.id] = c;
     }
     out.props_broken.clear();
+    out.wires_waiting.clear();
     for (const auto& [id, e] : scene.guests()) {
         if (mind_prop(scene, id, out) || e.shape == world::Shape::kit) continue;
         const world::CellCoord c = world::cell_of(e.transform.position); // (a wire come down)
@@ -2678,17 +2680,13 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
         for (const world::EntityId id : redraw) {
             const auto was = out.where.find(id);
             if (was != out.where.end()) out.grid[was->second].dirty = true;
-            // (A wire come down, drawn from now on: the ones it takes the place of are drawn with their poles' cells.)
-            const world::Entity* e = world::is_guest(id) ? scene.find_here(id) : nullptr;
-            if (e == nullptr || e->shape != world::Shape::rope) continue;
-            for (const world::RopeTie* tie : {&e->rope.tie_start, &e->rope.tie_end}) {
-                const auto prop = out.props_broken.find(tie->to);
-                if (prop == out.props_broken.end()) continue;
-                for (const world::CellCoord c : prop->second.wired) {
-                    if (const auto it = out.grid.find(c); it != out.grid.end()) it->second.dirty = true;
-                }
-            }
+            // (A wire come down, drawn from now on: the one it takes the place of is drawn with its pole's cell.)
+            const auto waited = out.wires_waiting.find(id);
+            if (waited == out.wires_waiting.end()) continue;
+            if (const auto it = out.grid.find(waited->second); it != out.grid.end()) it->second.dirty = true;
+            out.wires_waiting.erase(waited);
         }
+        if (out.props_broken.empty()) out.wires_waiting.clear();
         // Roadside props broken since, or whole again.
         for (const std::span<const world::EntityId> ids : {std::span<const world::EntityId>(changes.ids), std::span<const world::EntityId>(redraw), std::span<const world::EntityId>(moved)}) {
             for (const world::EntityId id : ids) {

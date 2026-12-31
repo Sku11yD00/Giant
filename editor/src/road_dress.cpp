@@ -228,10 +228,10 @@ std::optional<world::Kit> roadside_kit(std::string_view name) {
         kit.strength = 300.0f;
     } else if (name == k_rail) {
         // 2 m of W-beam held off its post by a block, toward the road (-z): the sheet, and the two folds
-        // standing out of it (a square bar on its edge each: far off, the sheet alone is left of it).
+        // standing out of it (a square bar on its edge each). All of it is slight enough to be left out past 800 m.
         piece(kit, "post", Shape::cube, {0.0f, 0.06f, 0.13f}, {0.1f, 1.32f, 0.14f}, k_steel);
         piece(kit, "block", Shape::cube, {0.0f, 0.55f, 0.015f}, {0.12f, 0.36f, 0.1f}, k_wood);
-        piece(kit, "sheet", Shape::cube, {0.0f, 0.55f, -0.042f}, {2.06f, 0.32f, 0.012f}, k_steel);
+        piece(kit, "sheet", Shape::cube, {0.0f, 0.55f, -0.042f}, {2.06f, 0.19f, 0.012f}, k_steel);
         for (const float up : {-1.0f, 1.0f}) {
             piece(kit, "fold", Shape::cube, {0.0f, 0.55f + up * 0.083f, -0.045f}, {2.06f, 0.1f, 0.1f}, k_steel, about({1.0f, 0.0f, 0.0f}, 45.0f));
         }

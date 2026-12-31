@@ -225,6 +225,8 @@ struct SceneFrame {
     // and the wires between them (`wire_meshes`; null: none drawn), drawn with their cells.
     RoadProps* road_props = nullptr;
     RoadWireMeshes* wire_meshes = nullptr;
+    // Wires whose pole is down, still drawn as strung till their rope's mesh is loaded: in which cell each is.
+    std::unordered_map<world::EntityId, world::CellCoord> wires_waiting;
     std::vector<const RoadProp*> prop_scratch;
     std::vector<const RoadPropWire*> wire_scratch;
     std::vector<TextureLibrary::MaterialRefs> material_textures; // per material

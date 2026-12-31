@@ -75,14 +75,18 @@ private:
     std::vector<const RoadPropWire*> m_wires;
     std::vector<world::CellCoord> m_cells;
     std::vector<world::EntityId> m_gone;
-    // The wires come down, by id: whether each has snapped, and whether what it hung from is still down.
+    // The wires come down, by id, kept while a prop each hung from is down: which those are, whether it is a rope
+    // now (else gone for good: too many, or too far off when it fell), and whether that has snapped.
     struct Hung {
-        bool snapped = false, wanted = false;
+        world::EntityId a = 0, b = 0;
+        bool roped = false, snapped = false, seen = false;
     };
     std::unordered_map<world::EntityId, Hung> m_hung;
-    std::vector<world::EntityId> m_down, m_down_now; // the props down, sorted: as last looked at, and now
-    u64 m_wires_makes = ~u64{0}, m_wires_scene = 0;  // and the props and scene then
-    void hang_wires(world::Scene& scene, const RoadProps& props, const DVec3& camera, usize others);
+    std::vector<world::EntityId> m_down, m_down_now, m_down_new; // the props down, sorted: as last looked at, now, and of those the new
+    u64 m_wires_makes = 0, m_wires_scene = 0;                    // and the props made and the scene then
+    u32 m_wires_since = 0;                                       // frames since all of them were looked at
+    void hang_wires(world::Scene& scene, const RoadProps& props, const DVec3& camera, usize others,
+                    std::span<const world::EntityId> of);
     u32 m_since = 0; // frames since the last look
     std::vector<std::pair<world::CellCoord, world::EntityId>> m_kept; // Scene::each_kept_guest's
     u64 m_scene = 0, m_makes = ~u64{0}, m_count = 0, m_ground = ~u64{0}, m_damage = ~u64{0};

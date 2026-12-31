@@ -4044,7 +4044,7 @@ moved, turned off or given other numbers, and the ground follows.
   what is thrown further than 96 m from the camera and no giant near goes
   through props there; a road's props are not in the walkers' ground
   (`nav_state.cpp`); at most 96 wires are down as ropes at once, those within
-  120 m of the camera when their pole falls, the rest are gone with it; a wire
+  120 m of the camera when their pole falls, the rest are gone with it for good; a wire
   hit by itself does not break.
 - **What lands on a road cracks it (roads piece 14).** A blow on the open
   ground of 10,000 N s or more (`PhysicsState::take_knocks`: 1.5 t let fall
@@ -8054,7 +8054,7 @@ tube whose section turns along it (at most 512 rings), closed at its
 ends; a chain is links of a ring of wire as wide as `thickness` (never
 wider than the chain is long), every other one turned a quarter, at most
 192 of them: a longer chain has longer links, not fatter ones; a cable is a
-smooth four-sided tube of few rings, for power lines seen from far. Each
+smooth six-sided tube of few rings, for power lines seen from far. Each
 vertex is carried by the two points it lies between. The pose carries a
 frame along the rope by the shortest turn from point to point, and the
 first point's frame is kept from step to step (`Line::bound`), so no

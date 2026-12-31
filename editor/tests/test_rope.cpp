@@ -177,7 +177,7 @@ GIANT_TEST("rope: a line's mesh is a tube or links along it, each vertex carried
     const sim::Ropes::Line cable(s, {0.0f, -1.0f, 0.0f});
     const geometry::SkinnedTriangleMesh wire = rope_mesh(cable);
     check_mesh(wire, cable);
-    GIANT_CHECK(2 * wire.mesh.vertices.size() < tube.mesh.vertices.size());
+    GIANT_CHECK(wire.mesh.vertices.size() < tube.mesh.vertices.size());
     // The longest and thinnest, and the shortest and thickest, stay within the caps.
     s.end = {world::k_max_rope_span, 0.0f, 0.0f};
     s.slack = 3.0f;
