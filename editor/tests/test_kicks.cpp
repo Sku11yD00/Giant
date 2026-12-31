@@ -290,7 +290,6 @@ GIANT_TEST("kicks: a wall that holds, near or at the far end of a swing, low or 
             GIANT_CHECK(k.held);
             if (!k.held) continue;
             ++met;
-            if (std::getenv("GIANT_KICK_PRINT")) std::printf("    %4.1fx wall %.2f high %.2f turned %3.0f: toes %.3f from it\n", s, c.wall, c.high, c.turn, nearest);
             worst = std::min(worst, nearest);
             loosest = std::max(loosest, nearest);
         }
