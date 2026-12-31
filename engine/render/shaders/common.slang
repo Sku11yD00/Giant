@@ -59,6 +59,9 @@ struct Frame {
     // The screen (tone_map.slang display_output): x 1 HDR10, y paper
     // white nits, z the brightest shown over it.
     float4 display;
+    // How far the year has turned what is green (season_color.slang; 0, 0: not); then the camera's
+    // place (x, z) wrapped at 4096 m.
+    float4 season;
 };
 static const float k_no_sea = -1.0e30;
 
@@ -81,7 +84,7 @@ float3 night_seen_by(float amount, float3 c) {
 }
 
 float3 night_seen(Frame f, float3 c, float share = 1.0) { return night_seen_by(f.sky_light.w * share, c); }
-static const uint k_frame_bytes = 560;
+static const uint k_frame_bytes = 576;
 
 float4 load4(ByteAddressBuffer b, uint at) { return asfloat(b.Load4(at)); }
 
@@ -154,7 +157,8 @@ Frame load_frame(uint descriptor, uint offset) {
     const uint4 w = b.Load4(at); at += 16;
     f.grow = load4(b, at); at += 16;
     f.tone = load4(b, at); at += 16;
-    f.display = load4(b, at);
+    f.display = load4(b, at); at += 16;
+    f.season = load4(b, at);
     f.wind_table = w.x;
     f.wind_table_offset = w.y;
     f.wind_table_count = w.z;
@@ -329,6 +333,7 @@ struct MeshEntry {
     float3 box_half;   // x < 0: none (skinned): only the sphere is tested
 };
 static const uint k_mesh_bytes = 80;
+static const uint k_mesh_paint_at = 76; // gpu::MeshEntry::paint
 
 MeshEntry load_mesh(ByteAddressBuffer b, uint at) {
     MeshEntry m;
@@ -546,6 +551,13 @@ float terrain_soil(float both, out float rough) {
 float4 cluster_laid(ByteAddressBuffer pool, uint base, Cluster c, uint local_vertex) {
     const uint u = pool.Load(cluster_vertex_at(base, c, local_vertex) + 28);
     return float4(float((u >> 8) & 0xffffu) * 0.01, float((u >> 3) & 1u), float((u >> 4) & 1u), float((u >> 5) & 1u));
+}
+// The colour painted on a vertex of a mesh with bones (geometry's pack_paint, in the word others grow by).
+float3 unpack_paint(uint word) {
+    return 1.0 - float3((word >> 3) & 127u, (word >> 10) & 127u, (word >> 17) & 127u) / 127.0;
+}
+float3 cluster_paint(ByteAddressBuffer pool, uint base, Cluster c, uint local_vertex) {
+    return unpack_paint(pool.Load(cluster_vertex_at(base, c, local_vertex) + 28));
 }
 // The way a vertex grows (geometry's pack_grow: two snorm12 octahedral
 // coordinates, the length in 64ths above them), in the mesh's space; zero

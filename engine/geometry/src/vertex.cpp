@@ -124,6 +124,24 @@ u32 pack_grow(const Vec3& grow) {
     return snorm12(x) | (snorm12(y) << 12) | (q << 24);
 }
 
+u32 pack_paint(u32 rgba) {
+    u32 under = 0;
+    for (u32 k = 0; k < 3; ++k) {
+        const u32 c = 255u - ((rgba >> (8 * k)) & 0xFFu);
+        under |= ((c * 127u + 127u) / 255u) << (7 * k);
+    }
+    return under << k_paint_shift;
+}
+
+u32 unpack_paint(u32 word) {
+    u32 rgba = 0xFF000000u;
+    for (u32 k = 0; k < 3; ++k) {
+        const u32 under = (word >> (k_paint_shift + 7 * k)) & 127u;
+        rgba |= (255u - (under * 255u + 63u) / 127u) << (8 * k);
+    }
+    return rgba;
+}
+
 u32 pack_laid(float half, bool joined, bool left, bool right) {
     if (!(half > 0.0f)) return 0;
     const u32 cm = static_cast<u32>(std::lround(std::min(half, 655.0f) * 100.0f));

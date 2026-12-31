@@ -212,6 +212,12 @@ SkinnedTriangleMesh part_of(const SkinnedTriangleMesh& mesh, std::span<const u16
     for (usize v = 0; v < went.size(); ++v) {
         if (went[v] != k_not_kept) out.weights[went[v]] = mesh.weights[v];
     }
+    if (mesh.colors.size() == went.size()) {
+        out.colors.resize(out.mesh.vertices.size());
+        for (usize v = 0; v < went.size(); ++v) {
+            if (went[v] != k_not_kept) out.colors[went[v]] = mesh.colors[v];
+        }
+    }
     out.morphs.reserve(mesh.morphs.size());
     for (const MorphTarget& morph : mesh.morphs) {
         MorphTarget& kept = out.morphs.emplace_back();

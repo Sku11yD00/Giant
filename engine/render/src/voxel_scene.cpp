@@ -528,7 +528,14 @@ bool VoxelScene::leafy_of(const Instance& in, std::span<const Material> material
 }
 
 bool VoxelScene::sways_of(const Instance& in, std::span<const Material> materials) const {
-    return in.material < materials.size() && (materials[in.material].sway > 0.0f || leafy_of(in, materials));
+    // (What is said to turn with the year is a plant, a hedge that stands still too: only a plant's voxels keep how.)
+    const auto plant = [](const Material& m) { return m.season == SeasonTurn::leaves || m.season == SeasonTurn::grass; };
+    return in.material < materials.size() && (materials[in.material].sway > 0.0f || plant(materials[in.material]) || leafy_of(in, materials));
+}
+
+voxel::Turn VoxelScene::turn_of(const Instance& in, std::span<const Material> materials) {
+    const SeasonTurn turn = in.material < materials.size() ? turns_as(materials[in.material]) : SeasonTurn::evergreen;
+    return turn == SeasonTurn::leaves ? voxel::Turn::leaves : turn == SeasonTurn::grass ? voxel::Turn::grass : voxel::Turn::stays;
 }
 
 bool VoxelScene::leaves_of(const Instance& in, std::span<const Material> materials) const {
@@ -542,7 +549,8 @@ bool VoxelScene::material_changes(std::span<const Material> materials) {
     for (u32 i = 0; i < materials.size(); ++i) {
         const Instance probe{.material = i};
         const MaterialLook look{color_of(probe, materials), coverage_of(probe, materials), canopy_of(probe, materials),
-                                leafy_of(probe, materials), leaves_of(probe, materials), sways_of(probe, materials)};
+                                leafy_of(probe, materials), leaves_of(probe, materials), sways_of(probe, materials),
+                                turn_of(probe, materials)};
         if (!(look == m_material_looks[i])) {
             m_material_looks[i] = look;
             m_material_changed[i] = 1;
@@ -561,13 +569,13 @@ bool VoxelScene::differs(const Instance& in, std::span<const Material> materials
                  in.always_mesh == c.always_mesh && in.ground == c.ground && color_of(in, materials) == copy.color &&
                  coverage_of(in, materials) == copy.coverage && canopy_of(in, materials) == copy.canopy &&
                  leafy_of(in, materials) == copy.leafy && leaves_of(in, materials) == copy.leaves &&
-                 sways_of(in, materials) == copy.sways);
+                 sways_of(in, materials) == copy.sways && turn_of(in, materials) == copy.turn);
     }
     return in.moves != c.moves || !(in.position == c.position && in.rotation == c.rotation && in.scale == c.scale && in.mesh == c.mesh &&
              in.material == c.material && in.always_mesh == c.always_mesh && in.ground == c.ground && color_of(in, materials) == copy.color &&
                  coverage_of(in, materials) == copy.coverage && canopy_of(in, materials) == copy.canopy &&
                  leafy_of(in, materials) == copy.leafy && leaves_of(in, materials) == copy.leaves &&
-                 sways_of(in, materials) == copy.sways);
+                 sways_of(in, materials) == copy.sways && turn_of(in, materials) == copy.turn);
 }
 
 void VoxelScene::set_copy(u32 index, const Instance& in, std::span<const Material> materials,
@@ -587,6 +595,7 @@ void VoxelScene::fill_copy(Copy& c, const Instance& in, std::span<const Material
     c.leafy = leafy_of(in, materials);
     c.leaves = leaves_of(in, materials);
     c.sways = sways_of(in, materials);
+    c.turn = turn_of(in, materials);
     c.box = box_of(in, m);
     c.large = false;
     c.stand_in = !c.box.empty() && !in.always_mesh && m->mesh != nullptr &&
@@ -1202,6 +1211,9 @@ FarTileColumn VoxelScene::FarBody::column(u32 k) const {
     out.height = static_cast<float>(c.height) * k_far_height_step;
     out.color = {channel(c.r), channel(c.g), channel(c.b)};
     out.cover = static_cast<float>(c.cover) / 255.0f;
+    const u32 turn = u32{turns[k / k_far_tile_columns]} >> 2u * (k % k_far_tile_columns) & 3u;
+    out.stays = turn == static_cast<u32>(voxel::Turn::stays) ? 1.0f : 0.0f;
+    out.grass = turn == static_cast<u32>(voxel::Turn::grass) ? 1.0f : 0.0f;
     return out;
 }
 
@@ -1355,6 +1367,7 @@ u32 VoxelScene::set_far_tiles(std::span<const FarTile> set, std::span<const FarT
         const double z0 = static_cast<double>(tile.key.z) * k_far_tile_size;
         double ground = 0.0, height = 0.0, cover = 0.0;
         Vec3 color{};
+        float stays = 0.0f, grass = 0.0f;
         for (u32 k = 0; k < tile.columns.size(); ++k) {
             const FarTileColumn& from = tile.columns[k];
             if (!stands(from)) {
@@ -1373,6 +1386,10 @@ u32 VoxelScene::set_far_tiles(std::span<const FarTile> set, std::span<const FarT
             to.g = channel(from.color.y);
             to.b = channel(from.color.z);
             to.cover = static_cast<u8>(std::clamp(std::round(from.cover * 255.0f), 1.0f, 255.0f));
+            const auto share = [](float s) { return s > 0.0f ? std::min(s, 1.0f) : 0.0f; };
+            const u32 turn = static_cast<u32>(voxel::Turns{share(from.stays), share(from.grass)}.most(1.0f));
+            u16& row = body.turns[k / k_far_tile_columns];
+            row = static_cast<u16>(row | turn << 2u * (k % k_far_tile_columns));
             const FarTileColumn c = body.column(k);
             const double cx = x0 + static_cast<double>(k % k_far_tile_columns) * square;
             const double cz = z0 + static_cast<double>(k / k_far_tile_columns) * square;
@@ -1382,11 +1399,15 @@ u32 VoxelScene::set_far_tiles(std::span<const FarTile> set, std::span<const FarT
             ground += static_cast<double>(c.ground) * w;
             height += static_cast<double>(c.height) * w;
             color = color + c.color * c.cover;
+            stays += c.stays * c.cover;
+            grass += c.grass * c.cover;
             cover += w;
         }
         body.whole.ground = static_cast<float>(ground / cover);
         body.whole.height = static_cast<float>(height / cover);
         body.whole.color = color * static_cast<float>(1.0 / cover);
+        body.whole.stays = stays * static_cast<float>(1.0 / cover);
+        body.whole.grass = grass * static_cast<float>(1.0 / cover);
         body.whole.cover = static_cast<float>(cover / static_cast<double>(tile.columns.size()));
         if (m_far_count >= k_max_far_tiles) {
             ++left_out;
@@ -2545,6 +2566,7 @@ void VoxelScene::Build::build_voxels() {
         const Cut& chosen = *cuts[item.cut];
         builder.set_canopy(item.leafy, item.leaves, item.canopy == 0.0f); // (no bend of its own: wood that moves with leaves, or a plain crown) // (a tree's leaves: a far wood where they stand in)
         builder.set_airy(item.sways);
+        builder.set_turn(item.turn);
         const float s = max_abs_scale(item.scale);
         const Vec3 rel = to_camera_relative(item.position, origin); // the brick's frame
         const bool mirrored = item.scale.x * item.scale.y * item.scale.z < 0.0f;
@@ -2624,7 +2646,7 @@ void VoxelScene::Build::build_voxels() {
     }
     // Far tiles' columns over the brick.
     for (const Block& block : blocks) {
-        builder.add_block(block.lo, block.hi, block.color, block.cover);
+        builder.add_block(block.lo, block.hi, block.color, block.cover, block.turns);
     }
     // Water's surfaces over the brick, after everything else.
     for (const WaterTriangle& w : water) {
@@ -3057,7 +3079,7 @@ void VoxelScene::gather_far(Build& b, std::span<const std::shared_ptr<const FarB
         const DVec3 hi{lo.x + side, lo.y + static_cast<double>(c.height), lo.z + side};
         if (overlaps(lo, hi, b.origin, far_corner)) {
             const float shade = far_canopy_shade(lo.x + side * 0.5, lo.z + side * 0.5);
-            b.blocks.push_back({to_camera_relative(lo, b.origin), to_camera_relative(hi, b.origin), c.color * shade, c.cover});
+            b.blocks.push_back({to_camera_relative(lo, b.origin), to_camera_relative(hi, b.origin), c.color * shade, c.cover, {c.stays, c.grass}});
         }
     };
     for (const FarBody* body : sorted) {
@@ -3137,6 +3159,7 @@ bool VoxelScene::gather_item(Build& b, const Copy& copy, GatherRun& run, const M
     item.leafy = copy.leafy;
     item.leaves = copy.leaves;
     item.sways = copy.sways;
+    item.turn = copy.turn;
     item.stand_in = copy.stand_in;
     item.ground = copy.instance.ground;
     item.mesh = static_cast<u32>(b.meshes.size() - 1);

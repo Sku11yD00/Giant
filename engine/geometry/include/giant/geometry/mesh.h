@@ -96,6 +96,14 @@ std::vector<u32> grow_directions(std::span<const Vertex> vertices, std::span<con
 inline constexpr u32 k_relief_vertex = 1;
 inline constexpr u32 k_relief_fixed = 2;
 inline constexpr u32 k_relief_flat = 4;
+// The colour painted on a skinned mesh's vertex (SkinnedTriangleMesh::colors), in the bits its relief
+// word leaves free: 3 to 23, seven bits each of red, green and blue, how far each lies under white, so
+// a word without one is white and the vertices of a mesh nobody painted are as they were. As painted:
+// what it means is the material's (a hair card's, how far to its other colour). The alpha is not in it.
+inline constexpr u32 k_paint_shift = 3;
+u32 pack_paint(u32 rgba);
+u32 unpack_paint(u32 word); // rgba, its alpha 255
+inline constexpr u32 k_no_paint = 0xFFFFFFFFu; // white
 // A road's vertices do not grow either: their word (length 0, no relief) says how far the road's
 // edge lies from its middle there (`half`, metres, to a centimetre) and whether it lies on another
 // road (`joined`: its gutters and wheel tracks end there), and which of its edges do there (`left`,
@@ -144,6 +152,9 @@ struct SkinnedTriangleMesh {
     TriangleMesh mesh;
     std::vector<SkinWeights> weights;
     std::vector<MorphTarget> morphs;
+    // The colours painted on its vertices, as the file has them (rgba, red lowest), one per vertex;
+    // empty: none, or all of them white.
+    std::vector<u32> colors{};
 };
 
 // The triangles of `mesh` whose entry in `triangle_parts` (one per

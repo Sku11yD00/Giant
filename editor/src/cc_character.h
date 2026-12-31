@@ -154,6 +154,11 @@ const CcMaterial* cc_lid_shell(const CcCharacter& cc, std::string_view eye_name)
 void cc_lid_shade(const CcCharacter& cc, std::string_view eye_name, float lid_angle, float open_top, float open_bottom,
                   world::EyeLook& eye);
 
+// An eye's tear line (world::EyeLook::tear_line) from the tear line shell on its side, found as
+// cc_lid_shell finds the other: as strong as its Opacity is of the 0.1 they all come with. No
+// shell, or a lid whose way is not known (NaN), no change.
+void cc_tear_line(const CcCharacter& cc, std::string_view eye_name, float lid_angle, world::EyeLook& eye);
+
 // True if `named` (a path the JSON or the FBX gives, from `folder`) is a file.
 bool cc_is_file(const std::string& folder, const std::string& named);
 

@@ -65,8 +65,12 @@ struct FrameConstants {
     // (0: sRGB), y the paper white (nits), z the brightest shown over the
     // paper white (1 or more), w unused.
     float display[4];
+    // How far the year has turned what is green (season_color.slang): x leaves gone yellow to red, y on
+    // to brown (FrameInput::season_turned, season_withered; 0, 0: nothing turns); then the camera's
+    // place (x, z) wrapped at 4096 m, for far leaves' tones.
+    float season[4];
 };
-static_assert(sizeof(FrameConstants) == 560);
+static_assert(sizeof(FrameConstants) == 576);
 inline constexpr float k_no_sea = -1.0e30f;
 
 // 64 bytes, kept on the GPU from frame to frame (InstanceStore). The
@@ -126,6 +130,9 @@ inline constexpr u32 k_material_ground = 1u << 18;
 // 255 of them k_seam_most metres; 0: not at all.
 inline constexpr u32 k_material_seam_shift = 19; // (bits 19 to 26)
 inline constexpr float k_seam_most = 0.5f;
+// Material::flags: what is green in it turns with the year (render::Material::season), as leaves or as grass.
+inline constexpr u32 k_material_season_leaves = 1u << 27;
+inline constexpr u32 k_material_season_grass = 1u << 28;
 // RasterPush::kinds: the pass draws a shadow (its materials with k_material_no_shadow left out).
 inline constexpr u32 k_kinds_shadow = 1u << 8;
 inline constexpr u32 k_kinds_small = 1u << 9; // raster.slang: instances under 0.6 m in radius alone (glass's last surfaces)
@@ -297,10 +304,13 @@ struct MeshEntry {
     // The box round its vertices (mesh units): centre, then half sizes; half x < 0: none
     // (skinned meshes: a pose moves them), only the sphere is tested.
     float box_center[4];
-    float box_half[4];
+    float box_half[3];
+    // The colour painted on it (geometry::pack_paint; 0: white): one for the whole mesh, or bit 0: each
+    // vertex's own, in its grow word (skinned meshes; geometry::k_paint_in_words).
+    u32 paint;
 };
 inline constexpr u32 k_not_resident = 0xFFFF'FFFFu;
-static_assert(sizeof(MeshEntry) == 80);
+static_assert(sizeof(MeshEntry) == 80 && offsetof(MeshEntry, paint) == 76);
 
 // A loaded group's geometry, in the pool: per cluster, its vertices
 // (geometry::PackedVertex, 32 bytes: position, octahedral normal and
@@ -942,7 +952,7 @@ struct HairCardLook {
         float to;
         float root_mask;
         float root_mask_invert;
-        float pad[3];
+        float more[3]; // (the first's: painted_color; the second's: painted, how far to it)
     };
     Dye dyes[2];
 };
@@ -980,9 +990,12 @@ struct EyeLook {
     float white_from; // iris radii; white_to 0: the painted iris as painted
     float white_to;
     u32 white_color; // linear, 10 bits each: red low, then green, then blue
+    float tear_line; // 0: none
+    float tear_width; // uv
+    float unused[2];
 };
-static_assert(sizeof(EyeLook) == 128 && offsetof(EyeLook, limbal_from) == 108 && offsetof(EyeLook, white_from) == 116);
-inline constexpr u32 k_eye_look_bytes = 128; // resolve.slang's
+static_assert(sizeof(EyeLook) == 144 && offsetof(EyeLook, tear_line) == 128 && offsetof(EyeLook, limbal_from) == 108 && offsetof(EyeLook, white_from) == 116);
+inline constexpr u32 k_eye_look_bytes = 144; // resolve.slang's
 
 // A skin look (render::SkinLook, cleaned): resolve.slang's two-lobe
 // highlight and subsurface.slang's spread.

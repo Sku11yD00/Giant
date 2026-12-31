@@ -790,6 +790,25 @@ an offline cooker can use it without a device.
   the twilight glow once the moon leads, the moon's own orbit tilt, the
   planets. (Each 0.25 degree step of the sun redraws its shadow pages,
   the old ones standing in meanwhile: "Sun shadows", part L1b.)
+- **Seasons.** The clock's date turns what is green: `world::season_of`
+  gives how far leaves have turned (day 255 to 300) and withered (300 to
+  340; green again by day 75), half a year on in the south, faded out
+  between 35 and 15 degrees of latitude; `Clock::seasons` scales it and
+  `Clock::season_day` holds it at a day. The default day (80) is all
+  green. The colour is one sum, in `season_color.h` for the CPU and
+  `season_color.slang` for shaders (keep them the same): only what is
+  green turns, so bark, flowers and blossom in the same texture stay.
+  Each copy has its own colour from its tone; far woods take it, and when
+  they start, from two smooth fields over the ground. What turns, and as
+  leaves or as grass, is one rule, `turns_as` (`Material::season`;
+  automatic: two-sided with a canopy are leaves, two-sided translucent
+  cut-outs grass, all else and what is named after an evergreen stays), in
+  `render` for materials drawn and in `world` for the scene's with names;
+  near pixels, voxels and far tiles all go by it, or a ring of another
+  colour would follow the camera. Voxels keep the answer in their colour,
+  its blue (a cut voxel's green) over threes (`voxel::mark_turn`), so the
+  year turns far trees without building them again; far grass is coloured
+  on the CPU. No leaves fall yet.
 - **Textures from files (photoreal part 3a-3c).** `world::Material::maps`
   names image files (base colour, normal, glTF metallic-roughness, glTF
   occlusion; `normal_green_down` for DirectX normal maps; and, as FBX
@@ -899,7 +918,9 @@ an offline cooker can use it without a device.
   with that map's tiling (KHR_texture_transform; an FBX texture's scaling, turn
   and offset) worked in: a map on another set is left out with a warning, one
   tiled another way drawn with the colour map's tiling. WebP images are read
-  (EXT_texture_webp). Not read yet: KTX2 images.
+  (EXT_texture_webp). Colours painted on the vertices (the first set, FBX or glTF)
+  are kept for a mesh with bones and drawn on its hair cards (the look's
+  `painted`); a mesh without bones drops them, said in its import notes. Not read yet: KTX2 images.
 - **Streaming (N1 part 4, `src/streaming.h`).** Cluster metadata (clusters,
   groups, LOD tree) stays on the GPU for every mesh, but the geometry
   (vertices, triangles) lives group by group in one fixed GPU pool
@@ -3313,17 +3334,19 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
     (hue kept), Unreal classic (Unreal Engine 3's curve, its gamma taken
     out), Linear (clipped) and an exposure check (Filament's display
     range: one-stop colour bands, cyan middle grey; no look). Middle grey
-    (0.18) shows as about sRGB 105 under PBR Neutral, 129 under AgX. The
+    (0.18) shows as about sRGB 112 under PBR Neutral, 129 under AgX. The
     look: `tone_white` (the exposed light that comes out white with ACES,
     Filmic, Lottes and both Reinhards; 0.5 to 64, default 6), `tone_contrast` (stops
     from middle grey scaled before the curve, 0.5 to 2) and
     `tone_saturation` (after it, 0 to 2); contrast is per channel, so
     it moves saturation a little too, as a film's does. `tone_toe` (0 to
-    1, default 1; PBR Neutral only) is how much of that curve's
+    1, default 0.5; PBR Neutral only) is how much of that curve's
     subtraction is kept: it takes up to 0.04 off every channel, in dim
     light nearly all of the weakest, so brown hair in shade came out with
     two to three times its red over blue and half its light; at 0 dim
-    colours keep their hue and their light. Light is held
+    colours keep their hue and their light, and at 0.25 a shaded wood's
+    greens begin to look grey (compared in a wood, a room, by water, at
+    night and in snow). Light is held
     under 65504 before any curve, so a blazing highlight never makes
     inf / inf. Bad values (NaN, out of range)
     are clamped or fall back on the CPU. The picture's look
@@ -4913,9 +4936,33 @@ before a blow, so a town at rest costs what it did.
   with them, and on a sill alone keeps only the jagged strip. Its shards
   fall one by one, whatever lets them go. Limits: a pane is judged when its
   building next loosens; a placement taken out of the scene still holds
-  (as it does the rest of the building); glass that is one piece of a kit
-  of other stuff (a wall with its window in one kit) is no pane by itself
-  and stands and falls by that kit's bonds.
+  (as it does the rest of the building).
+  A window that is one piece of a kit of other stuff (a wall with its window
+  in one kit) stands and falls whole by that kit's bonds until it is struck.
+  Struck at a point (`Strike::at`: a bullet, a hammer, a limb, something
+  thrown) its shards, the pieces cut from it, do not all fly
+  (`ScenePhysics::hold_shards`): those within the blow's reach do, and of
+  the rest the same rule keeps what the standing pieces about the pane, or
+  fixed things past its edge, hold. They stay where they were cut, as pieces
+  that lie: part of the fixed body of what lies (so they are met, however
+  thin), saved and loaded like it. Such a shard takes blows as a standing
+  piece does (`strike`, by whatever strikes: bullets and kicks wear it, a
+  thing thrown breaks it if it hits as hard as the shard's strength) and
+  goes with those within the blow's reach (`knock_out`); a splinter or
+  rubble beside it does not nudge it out. `breaks(body, part)` tells such
+  glass from the rest of what lies. When a piece of the building about them
+  goes, or some of them do, what is left in that frame is asked again from
+  the next update on, 16 windows an update (`hold_again`). A pane beside
+  the struck one that its cracks run into loses a bite at that edge.
+  A blow with no point (a blast, fire, a squeeze, a vehicle's steady push)
+  takes all of the glass. A piece whose box lies about the pane's own depth
+  and all along a side of it (a frame or a wall in one piece with the
+  opening in it) holds that side; glass does not back glass. Limits: panes
+  over 10 cm thick, of fewer than three shards, or whose shards are cut
+  again lose all; the frame of a neighbour that is no part of the building,
+  once gone, is noticed by `look_at_lying` alone (within two seconds, and
+  only where nothing at all touches what is left); every wall of one kit has
+  its window cut the same way, only the blows differ.
 
 ### Limbs that strike, and the marks blows leave (destruction PR 2)
 
@@ -5858,9 +5905,14 @@ parts):
   from "Shadow Hardness" of that, and wet at "_Iris Roughness" (0.045 at
   least). The lids' shade and the tear line (`RLEyeOcclusion`,
   `RLEyeTearline`: blended shells) are no parts: the eye look's own
-  shade stands in. (The tear line as glass would turn on the glass
-  passes, a full-screen pass and its targets, for every character, and
-  blur the lid's edge: a highlight-only shell is a follow-up.) What is no
+  shade and tear line stand in. (The tear line as glass would turn on the
+  glass passes, a full-screen pass and its targets, for every character,
+  and blur the lid's edge. The eye draws it instead, resolve.slang's
+  `tear_line`: an eye's pixel looks the line's width down for the lid, one
+  tap of the visibility buffer where there is none, a few more to find its
+  edge where there is, and bends its normal up as standing tears do. So the
+  line stays on the lid as the eye turns and blinks. A shell's "Opacity"
+  gives its strength, of the 0.1 they all come with.) What is no
   part is not built, posed or counted;
 - skin's gloss: see "Skin at giant sizes";
 - teeth (`RLTeethGum`): non-metal, as rough as its "Front Roughness"; the
@@ -5907,8 +5959,15 @@ parts):
   tangent), the reflection offsets' X and Y, "Hair Specular Map
   Strength" and the "Specular" and "Hair Specular Mask Map" images,
   "RootTipBlendMode", "BaseColorMapStrength", the dyes' blend modes and
-  "add Specular", and "VertexGrayToColor" and "VertexColorStrength" (the
-  engine's meshes keep no vertex colours).
+  "add Specular". "VertexGrayToColor" (bytes, taken as linear too) and
+  "VertexColorStrength" are the look's `painted_color` and `painted`: the
+  hair goes that far to that colour where its vertices are painted black
+  (`geometry::pack_paint`; dark at the scalp), after the colours above. A
+  figure baked in a pose for the distance keeps their average, one colour
+  a part (`geometry::average_paint`, `ClusterMesh::paint`); one standing
+  with nothing to play, drawn by the file's plain meshes, each vertex's own
+  (`geometry::paint_vertices`: that hair does not grow where it is thin,
+  as posed hair does not).
 The character's own look, its first part, is its skin with the most
 triangles, never hair, so an entity given the file is skin where the
 file's is (`take_file_look`). An entity's own `parts` still override any
@@ -5944,10 +6003,10 @@ under 1), an inner iris colour ("Inner Iris Mask", where "Iris Inner Scale" is o
 Not read yet: each other
 map's "Strength", the materials' "Diffuse Color", the sclera's own image
 (the cornea's colour image carries it), the teeth's back roughness, the skin's
-"Blend Mask" (with a second colour layer of strength 0 it changes nothing), the iris's normal map
+"Blend Mask" (with a second colour layer of strength 0 it changes nothing), an eye's own "Normal" image
+(baked with broken slivers, one drew as a black wedge at the corner of her eye) and the iris's normal map
 (Reallusion's own importers leave it out), hair's "Hair Specular Map Strength" (the highlights were
-matched to Character Creator 5 by eye without it), hair's vertex colour tint, and the tear line
-(a blended wet shell: as glass it would turn the glass passes on for every character). The expression wrinkle maps are
+matched to Character Creator 5 by eye without it) and the tear line's own numbers but its Opacity. The expression wrinkle maps are
 "Expression wrinkles" below.
 Two meshes of one character that share a material's name draw alike (the
 JSON is read by material name).
@@ -6381,6 +6440,9 @@ differing normals): to draw a look as before, set its `relief_levels` to
   edges, part borders) or lie on an open border; `flat` (never rounded)
   where the normal, weights or morphs differ or the border is open. Two
   sides of a seam then put the same points on it whatever their maps.
+  The word's bits 3 to 23 hold the colour painted on the vertex, if the
+  file has any (`pack_paint`: 7 bits a channel, how far under white), so
+  painted meshes cost no more than others.
   Places match bit for bit, so a seam welded inexactly (two places a
   hair apart) is two open borders, pinned: safe, only not rounded.
 - Each edge is cut by its own length on screen alone

@@ -173,6 +173,20 @@ GIANT_TEST("hair cards: Character Creator's maps, shifts, colours and dyes go to
     GIANT_CHECK(plain.flow_map == rhi::k_no_descriptor && plain.root_map == rhi::k_no_descriptor &&
                 plain.id_map == rhi::k_no_descriptor && plain.recolor == 0.0f && plain.id_shift_dark == 0.0f &&
                 plain.id_shift_light == 0.0f && plain.dyes[0].strength == 0.0f && plain.dyes[1].strength == 0.0f);
+    GIANT_CHECK(plain.dyes[1].more[0] == 0.0f && plain.dyes[0].more[0] == 0.0f);
+    {
+        HairCardLook shaded;
+        shaded.painted = 3.0f;
+        shaded.painted_color = {0.25f, -1.0f, 2.0f};
+        const gpu::HairCardLook g = to_gpu(shaded);
+        GIANT_CHECK(g.dyes[1].more[0] == 1.0f && g.dyes[0].more[0] == 0.25f && g.dyes[0].more[1] == 0.0f && g.dyes[0].more[2] == 1.0f);
+        shaded.painted = std::numeric_limits<float>::quiet_NaN();
+        shaded.painted_color.x = std::numeric_limits<float>::infinity();
+        GIANT_CHECK(to_gpu(shaded).dyes[1].more[0] == 0.0f && to_gpu(shaded).dyes[0].more[0] == 0.0f);
+        // (Where resolve.slang's hair_cards reads them.)
+        static_assert(offsetof(gpu::HairCardLook, dyes) + offsetof(gpu::HairCardLook::Dye, more) == 132 &&
+                      offsetof(gpu::HairCardLook, dyes) + sizeof(gpu::HairCardLook::Dye) + offsetof(gpu::HairCardLook::Dye, more) == 180);
+    }
     const gpu::HairCardLook mapped = to_gpu(look, 3u, 4u, 5u);
     GIANT_CHECK(mapped.flow_map == 3u && mapped.root_map == 4u && mapped.id_map == 5u);
     look.id_shift_dark = -2.0f;
@@ -219,6 +233,17 @@ GIANT_TEST("eyes: an eye look for the GPU keeps its values in range, the default
         bright.shade_to = 0.001f;
         bright.shade_from = 0.5f;
         GIANT_CHECK(to_gpu(bright).shade_to == 0.02f && to_gpu(bright).shade_from == 0.02f);
+    }
+    {
+        // The tear line: none by default, in range.
+        GIANT_CHECK(plain.tear_line == 0.0f && plain.tear_width == 0.02f);
+        EyeLook tears;
+        tears.tear_line = 7.0f;
+        tears.tear_width = 0.0f;
+        GIANT_CHECK(to_gpu(tears).tear_line == 1.0f && to_gpu(tears).tear_width == 0.002f);
+        tears.tear_line = std::numeric_limits<float>::quiet_NaN();
+        tears.tear_width = std::numeric_limits<float>::infinity();
+        GIANT_CHECK(to_gpu(tears).tear_line == 0.0f && to_gpu(tears).tear_width == 0.02f);
     }
     {
         // The upper lid's shade: none by default; its colour and reach in range, its angle a

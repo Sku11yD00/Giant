@@ -1,6 +1,8 @@
 // Characters in the light (characters plan C2a): which occluders a frame
 // uses (src/occluders.h), the pass through a frame, and on the software
 // adapter what it does to the floor round a capsule.
+#include "measured_frame.h"
+
 #include "occluders.h"
 
 #include "giant/render/renderer.h"
@@ -204,7 +206,7 @@ GIANT_TEST("occluders: a pass of their own before shading, lit views with occlud
     std::vector<Occluder> occluders;
     occluders.push_back(capsule({0.0, -1.0, -5.0}, {0.0, 0.5, -5.0}, 0.2f));
     occluders.push_back(capsule({0.0, -1.0, 50.0}, {0.0, 0.5, 50.0}, 0.2f)); // behind
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.instances = instances;
     const auto draw = [&] {
         rhi::CommandList* cmd = device->begin_frame(nullptr);
@@ -294,7 +296,7 @@ GIANT_TEST("render: d3d12 a character's capsules darken the floor round it and t
     occluders[0].b = DVec3{500.0, 1.6, -4.0};
     occluders[0].radius = 0.2f;
     occluders[0].albedo = {1.0f, 0.0f, 0.0f};
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.shadows = false;

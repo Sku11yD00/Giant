@@ -391,12 +391,29 @@ GIANT_TEST("far scatter: a kit of wood and leaves is its leaves' colour from afa
         GIANT_CHECK(shapes[0][0].color.y > 8.0f * shapes[0][0].color.x);
         // And darker than the leaves' own colour: a crown of leaves shades itself.
         GIANT_CHECK(shapes[0][0].color.y > 0.1f && shapes[0][0].color.y < 0.3f);
+        // And it turns with the year as they do, but for the little the wood counts.
+        GIANT_CHECK(shapes[0][0].stays > 0.0f && shapes[0][0].stays < 0.2f && shapes[0][0].grass == 0.0f);
     }
     // A closed crown with `canopy` (not two-sided) is no such leaves: the pieces count by their width, as before.
     scene.kits[0].pieces[1].material.two_sided = false;
     ScatterShapeMaker plain;
     const ScatterShapes even = plain.shapes(scene, nullptr, nullptr, nullptr);
     GIANT_CHECK(even.size() == 1 && even[0].size() == 1 && std::fabs(even[0][0].color.y - even[0][0].color.x) < 1e-5f);
+    // (And stays green near by, so from afar.) What is said of its material, or a name's word for it, goes here too.
+    GIANT_CHECK(even[0][0].stays == 1.0f);
+    world::Material& leaf = scene.kits[0].pieces[1].material;
+    leaf.two_sided = true;
+    leaf.maps.base_color = "pine_needles.png";
+    GIANT_CHECK(plain.shapes(scene, nullptr, nullptr, nullptr)[0][0].stays == 1.0f);
+    leaf.season = world::SeasonTurn::grass;
+    GIANT_CHECK(plain.shapes(scene, nullptr, nullptr, nullptr)[0][0].grass > 0.8f);
+    world::ScatterItem reeds;
+    reeds.shape = world::Shape::cube;
+    reeds.material.two_sided = true;
+    reeds.material.alpha_cutoff = 0.5f;
+    reeds.material.translucency = 0.5f;
+    scene.scatter[0].items = {reeds};
+    GIANT_CHECK(plain.shapes(scene, nullptr, nullptr, nullptr)[0][0].grass == 1.0f && plain.shapes(scene, nullptr, nullptr, nullptr)[0][0].stays == 0.0f);
 }
 
 #include "../src/editor_commands.h"

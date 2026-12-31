@@ -1139,3 +1139,73 @@ GIANT_TEST("mesh parts: a file whose materials are woven through each other is w
     const MeshLibrary::Loaded checkered = grid(true);
     GIANT_CHECK(checkered.mesh != nullptr && checkered.mesh->parts.size() == 2 && seam_warnings(*checkered.mesh) == 2);
 }
+
+GIANT_TEST("scene cells: how things turn with the year goes from the scene to what is drawn, near as from afar") {
+    // Every kind of material: drawn near it turns as the far scatter's shapes say (world::turns_as).
+    Cells c;
+    if (c.renderer == nullptr) return;
+    std::vector<world::Material> all;
+    for (u32 k = 0; k < 256; ++k) {
+        world::Material m;
+        m.base_color = {static_cast<float>(k) / 256.0f, 0.5f, 0.1f};
+        m.two_sided = (k & 1u) != 0u;
+        m.canopy = (k & 2u) != 0u ? 0.5f : 0.0f;
+        m.alpha_cutoff = (k & 4u) != 0u ? 0.5f : 0.0f;
+        m.translucency = (k & 8u) != 0u ? 0.5f : 0.0f;
+        m.sway = (k & 16u) != 0u ? 1.0f : 0.0f;
+        m.flutter = (k & 32u) != 0u ? 1.0f : 0.0f;
+        m.season = static_cast<world::SeasonTurn>(k >> 6);
+        world::Entity e;
+        e.transform.position = {1.0 + static_cast<double>(k % 16) * 3.0, 0.0, 1.0 + static_cast<double>(k / 16) * 3.0};
+        e.material = m;
+        c.scene.add(e);
+        all.push_back(m);
+    }
+    c.build();
+    const std::vector<render::Instance> drawn = c.live();
+    GIANT_CHECK(drawn.size() == all.size());
+    usize same = 0;
+    for (const render::Instance& i : drawn) {
+        const render::Material& r = c.frame.materials[i.material];
+        const usize k = static_cast<usize>(std::lround(r.base_color.x * 256.0f));
+        if (k < all.size() && static_cast<int>(render::turns_as(r)) == static_cast<int>(world::turns_as(all[k], ""))) ++same;
+    }
+    GIANT_CHECK(same == all.size());
+    // By its file's name; another file of the same looks turns (a material each); a part's own word over the
+    // entity's, and the entity's over the name.
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "giant_scene_cells_season_tests";
+    std::filesystem::create_directories(dir);
+    const std::vector<u8> glb = geometry::testing::two_material_quad("n.png", "PNGDATA1", R"({"name":"paint","pbrMetallicRoughness":{"metallicFactor":0}})");
+    Cells t;
+    std::vector<world::EntityId> ids;
+    for (const char* name : {"pine.glb", "oak.glb"}) {
+        std::ofstream(dir / name, std::ios::binary).write(reinterpret_cast<const char*>(glb.data()), static_cast<std::streamsize>(glb.size()));
+        const MeshLibrary::Loaded loaded = t.meshes->load((dir / name).generic_string());
+        GIANT_CHECK(loaded.mesh != nullptr && loaded.mesh->parts.size() == 2);
+        if (loaded.mesh == nullptr) return;
+        world::Entity e;
+        e.shape = world::Shape::mesh;
+        e.mesh = loaded.mesh->path;
+        e.transform.position = {ids.empty() ? 10.0 : 20.0, 0.0, 10.0};
+        e.material.two_sided = true;
+        e.material.canopy = 0.5f;
+        ids.push_back(t.scene.add(e));
+    }
+    const auto turns = [&] {
+        t.build();
+        std::vector<render::SeasonTurn> out;
+        for (const render::Instance& i : t.live()) out.push_back(render::turns_as(t.frame.materials[i.material]));
+        return out;
+    };
+    using S = render::SeasonTurn;
+    GIANT_CHECK((turns() == std::vector<S>{S::evergreen, S::evergreen, S::leaves, S::leaves}));
+    t.scene.modify(ids[0])->material.season = world::SeasonTurn::grass;
+    GIANT_CHECK((turns() == std::vector<S>{S::grass, S::grass, S::leaves, S::leaves}));
+    world::PartLook look;
+    look.name = t.meshes->find_normalized(t.scene.find(ids[1])->mesh)->parts[1].name;
+    look.material.two_sided = true;
+    look.material.canopy = 0.5f;
+    look.material.season = world::SeasonTurn::evergreen;
+    t.scene.modify(ids[1])->parts = {look};
+    GIANT_CHECK((turns() == std::vector<S>{S::grass, S::grass, S::leaves, S::evergreen}));
+}

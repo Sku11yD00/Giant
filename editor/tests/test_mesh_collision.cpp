@@ -1005,3 +1005,53 @@ GIANT_TEST("mesh collision: one alone gets round the bends of a walkway that lie
         }
     }
 }
+
+GIANT_TEST("mesh collision: crowds pass each other on narrow walkways that lie aslant, straight and bent") {
+    // (At the mouth of one aslant the drops on both its sides lie ahead: all stepped back from it, for good.)
+    std::mt19937 rng(7);
+    const auto any = [&] { return static_cast<double>(rng()) / 2147483648.0 - 1.0; }; // (the same with every library)
+    int came = 0, fell = 0, all = 0;
+    for (const float width : {1.0f, 1.2f}) {
+        for (const float turned : {30.0f, 60.0f, 75.0f}) {
+            for (const bool bent : {false, true}) {
+                for (int round = 0; round < 2; ++round) {
+                    Walks f;
+                    const DVec3 at{40.0 + 0.25 * any(), 0.0, 40.0 + 0.25 * any()};
+                    const float half = 0.5f * width;
+                    if (bent) {
+                        put_deck(f, at, {{-6.0f, -half, half, half}, {-half, half, half, 6.0f}, {-12.0f, -3.0f, -6.0f, 3.0f}, {-3.0f, 6.0f, 3.0f, 12.0f}}, turned);
+                    } else {
+                        put_deck(f, at, {{-6.0f, -half, 6.0f, half}, {-12.0f, -3.0f, -6.0f, 3.0f}, {6.0f, -3.0f, 12.0f, 3.0f}}, turned);
+                    }
+                    const Quat turn = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, degrees_to_radians(turned));
+                    // `along` metres out from the walkway's middle on the one side or the other, `across` to the side.
+                    const auto spot = [&](bool other, float along, float across) {
+                        const Vec3 p = rotate(turn, !other ? Vec3{-along, k_deck, across} : bent ? Vec3{across, k_deck, along} : Vec3{along, k_deck, across});
+                        return at + DVec3{static_cast<double>(p.x), static_cast<double>(p.y), static_cast<double>(p.z)};
+                    };
+                    std::vector<world::EntityId> who;
+                    for (int k = 0; k < 10; ++k) {
+                        const float along = 8.5f + 0.8f * static_cast<float>(k / 2 % 2), across = 0.9f * static_cast<float>(k / 4) - 0.9f;
+                        who.push_back(f.person(spot(k % 2 != 0, along, across) + DVec3{0.0, 0.02, 0.0}));
+                    }
+                    GIANT_CHECK(f.commands.execute("simulate", {{"on", true}}).ok);
+                    f.physics.flush(f.state.scene);
+                    f.walk({}, 1);
+                    for (int k = 0; k < 10; ++k) {
+                        const DVec3 to = spot(k % 2 == 0, 9.0f, 0.5f * static_cast<float>(k / 2) - 1.0f);
+                        GIANT_CHECK(f.commands.execute("walk_to", {{"id", who[static_cast<usize>(k)]}, {"to", {to.x, to.y, to.z}}}).ok);
+                    }
+                    f.walk(who, 90);
+                    for (const world::EntityId id : who) {
+                        came += f.walker(id)["phase"] == "arrived" ? 1 : 0;
+                        fell += on_deck(f, id) ? 0 : 1;
+                        ++all;
+                    }
+                }
+            }
+        }
+    }
+    std::printf("  %d of %d came across, %d fell\n", came, all, fell);
+    // (45 in a hundred before; 96 now, and a metre is as wide as two of them: which of them jam is chance.)
+    GIANT_CHECK(came * 100 >= all * 80 && fell <= 1);
+}
