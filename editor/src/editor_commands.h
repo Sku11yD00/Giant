@@ -167,6 +167,7 @@ class SmokeState;
 class FireState;
 class Explosives;
 class WeatherEffects;
+class WeatherLens;
 class WaterFalls;
 class WaterSurf;
 class WaterRocks;
@@ -638,6 +639,7 @@ struct EditorState {
     // The weather's particles (rain splashes, storm leaves and grit); set by
     // main (and tests). Null: none.
     WeatherEffects* weather_effects = nullptr;
+    const WeatherLens* weather_lens = nullptr; // what is on the camera's lens (get_weather)
     // Dust, chips and sound of what breaks (destruction plan, step 6); set by main.
     BreakEffects* break_effects = nullptr;
     Explosives* explosives = nullptr; // charges planted; set by main

@@ -4,6 +4,7 @@
 // scene holds where it is going).
 #include "editor_commands.h"
 #include "game_saves.h"
+#include "weather_lens.h"
 #include "weather_state.h"
 
 #include "giant/core/assert.h"
@@ -272,11 +273,33 @@ void register_weather_commands(ai::CommandRegistry& registry, EditorState& state
              return CommandResult::success({{"weather", nullptr}});
          }});
     add(registry,
+        {"set_weather_lens",
+         "How much of the weather gets on the camera's lens: `amount` 0 (none, as a scene starts) to 1. Rain leaves drops "
+         "that sit, run down and dry, more the more the camera looks up into it; none under a roof, and coming up out of "
+         "water it streams. Below -3 degrees frost grows in from the picture's edges over a minute or two, further in a "
+         "blizzard, and melts indoors. The view's alone: nothing in the world changes. Saved with the scene or world. "
+         "Undoable. get_weather's on_lens says it and what is on the lens now.",
+         Json{{"type", "object"},
+              {"additionalProperties", false},
+              {"required", {"amount"}},
+              {"properties", {{"amount", number(0, 1, "How much of it, 0 to 1.")}}}},
+         false,
+         [&state](const Json& args, CommandContext& context) {
+             const float amount = args["amount"].get<float>(), before = state.scene.weather_on_lens;
+             if (amount != before) {
+                 state.scene.weather_on_lens = amount;
+                 context.record(scene_change(
+                     state, [&state, before] { state.scene.weather_on_lens = before; },
+                     [&state, amount] { state.scene.weather_on_lens = amount; }));
+             }
+             return CommandResult::success({{"amount", amount}});
+         }});
+    add(registry,
         {"get_weather",
          "The scene's weather (null: none, the flat sky), what the view shows now (mid-blend it differs), "
          "how far a blend has come (1: done), what is falling (rain, snow), the ground now (wetness, "
          "snow_cover, ice, sea_ice), air_temperature (extreme_cold in it) and sea_smoke (0 to 1), the wind near the ground that swaying materials move in (velocity m/s, speed, gustiness 0 to 1: half the clouds' wind, gustier the harder it blows), the thunderstorms nearest the camera (x, z, distance, radius, base, top, anvil metres, strength 0 to 1), how hard one overhead rains (storm_rain), a changing weather's state (changing: seconds on the weather's clock, level now and home level on the ladder 0 clear, 1 fair, 2 cloudy, 3 overcast, 4 rain, 5 storm, spell seconds), the presets, and what the last frame drew (sky: the sky, clouds, their shadows, "
-         "falling rain or snow, wet or snowy surfaces, the cover map).",
+         "falling rain or snow, wet or snowy surfaces, the cover map), and on_lens: how much of it gets on the camera's lens (amount, set_weather_lens), how wet and frosted it is now (0 to 1) and whether the last frame drew it.",
          Json{{"type", "object"}, {"additionalProperties", false}, {"properties", Json::object()}},
          true,
          [&state](const Json&, CommandContext&) {
@@ -357,6 +380,10 @@ void register_weather_commands(ai::CommandRegistry& registry, EditorState& state
                            {"falling", s.falling},
                            {"wet_surfaces", s.wet_surfaces},
                            {"weather_cover", s.weather_cover}};
+             out["on_lens"] = {{"amount", state.scene.weather_on_lens},
+                               {"wet", state.weather_lens != nullptr ? state.weather_lens->wet() : 0.0f},
+                               {"frost", state.weather_lens != nullptr ? state.weather_lens->frost() : 0.0f},
+                               {"drawn", s.lens}};
              return CommandResult::success(std::move(out));
          }});
 }

@@ -1340,7 +1340,7 @@ struct PostPush {
     u32 target; // write descriptor: the level made, or the histogram's bins
     u32 width;  // of what is made (the histogram: the image)
     u32 height;
-    u32 flags;  // (depth of field's pass: a read descriptor, the light its taps gather) bit 0: the first level down; bit 2: bloom; bit 3: the first level uncapped; bit 4: the picture's look; bit 5: depth of field (target: its blur, read); bits 6-7: a colour-blind filter's kind, bits 8-15 its strength in 255ths
+    u32 flags;  // (depth of field's pass: a read descriptor, the light its taps gather) bit 0: the first level down; bit 2: bloom; bit 3: the first level uncapped; bit 4: the picture's look; bit 5: depth of field (target: its blur, read); bits 6-7: a colour-blind filter's kind, bits 8-15 its strength in 255ths; bit 16: weather on the lens
     float strength;
     float levels;
     float grain;       // the image, with flags bit 4: film grain's strength
@@ -1353,8 +1353,12 @@ struct PostPush {
     float grain_cell;  // frame pixels a grain (supersampling's scale)
     float gain[3];
     float aspect;      // width over height
+    float lens_wet;    // the image, with flags bit 16 (FrameInput's lens_*)
+    float lens_frost;
+    float lens_clock;
+    float lens_run;
 };
-static_assert(sizeof(PostPush) == 112);
+static_assert(sizeof(PostPush) == 128);
 static_assert(offsetof(PostPush, balance) == 48 && offsetof(PostPush, lift) == 64 && offsetof(PostPush, inverse_gamma) == 80 &&
               offsetof(PostPush, gain) == 96); // (each three a register's start, as post.slang's float3s)
 

@@ -13027,6 +13027,14 @@ rainbows in a zone's rain, thunderstorms in one zone alone, and the light on
 what lies in a zone the camera is not in is the camera's (only its cloud
 shadows are its own).
 
+The weather on the camera's lens (`Scene::weather_on_lens`, 0 as a scene
+starts; `set_weather_lens`): `WeatherLens` (editor/src/weather_lens.h)
+keeps two numbers, how wet and how frosted it is, by the weather shown at
+the camera, the roof over it, which way it looks and the wind, and the
+clocks the drops live by; `FrameInput::lens_*` hands them to the picture's
+last pass (post.slang, lens.slang), which works out drops and frost at each
+pixel from hashes (no texture, no pass more; off, a bit tested).
+
 In the editor a zone is a placed thing (`ui/weather_zone_things.h`): a ring at
 the land's height at its middle, moved and sized by its handles, with two cards
 in Details; its fields are set_weather_zone's own arguments, so a copy is the

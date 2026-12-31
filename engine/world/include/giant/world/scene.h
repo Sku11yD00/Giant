@@ -2000,6 +2000,9 @@ public:
     std::vector<WeatherZone> weather_zones;
     // The scene's weather is the same everywhere: its zones are kept but none is there.
     bool weather_everywhere = false;
+    // How much of the weather gets on the camera's lens (0 none to 1): drops of rain and spray that run down
+    // and dry, frost from the edges in in the cold. The view's alone.
+    float weather_on_lens = 0.0f;
 
     // Damage kept (damage.h), by cell: copied, saved and loaded with the
     // scene, not undone by itself (commands record it). Setting a cell's
@@ -2168,6 +2171,7 @@ struct WorldIndex {
     std::vector<BuildingSet> building_sets;
     std::vector<WeatherZone> weather_zones;
     bool weather_everywhere = false; // as Scene::weather_everywhere
+    float weather_on_lens = 0.0f;    // as Scene::weather_on_lens
     std::vector<std::string> meshes; // imported when the world opens
     std::vector<CellCoord> cells;    // cells that have a file
     // The ground: one sample spacing and material for every tile, and the

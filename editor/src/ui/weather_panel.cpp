@@ -92,6 +92,10 @@ void WeatherPanel::draw_groups(const world::Weather& w) {
             run("set_render_settings", {{"weather_cover", cover}});
         }
         item_note("Rain, snow, puddles and the haze of fog stay out of closed rooms. Off: they come in everywhere.");
+        if (float lens = m_state.scene.weather_on_lens; ImGui::SliderFloat("On the lens", &lens, 0.0f, 1.0f, "%.2f")) {
+            run("set_weather_lens", {{"amount", std::clamp(lens, 0.0f, 1.0f)}}, edit_group());
+        }
+        item_note("Rain drops on the camera's lens, running down and drying, and frost from the edges in the cold. 0: none.");
     }
     if (ImGui::CollapsingHeader("Storms###storms_group")) {
         slider("Storms", "storms", w.storms, 0.0f, 1.0f, "Thunderstorms that drift by, each with its own rain and lightning.");

@@ -2258,6 +2258,14 @@ struct FrameInput {
     // its own time): meshes drawn and their shadows, their light and shelter in the voxel world; far woods
     // take the grey of bare twigs. Not grass, nor what stays green.
     float season_fallen = 0.0f;
+    // The weather on the camera's lens (0 none to 1 each; lit views): drops of rain, sitting and running
+    // down, and frost in from the edges. The clocks they live by (seconds, a round of 3600: the same seconds
+    // draw the same drops), the second the one drops run down by. Over a flat
+    // background (no sky) only what is lit shows them. See shaders/lens.slang.
+    float lens_wet = 0.0f;
+    float lens_frost = 0.0f;
+    double lens_seconds = 0.0;
+    double lens_run_seconds = 0.0;
     // What stands in the water (see WaterObstacle).
     std::span<const WaterObstacle> water_obstacles;
     // Skin looks (Material::skin_look; at most k_max_skin_looks count).
@@ -2439,6 +2447,7 @@ struct RenderStats {
     bool lightning = false;     // a bolt to the ground lit this frame
     bool falling = false;       // rain or snow drawn falling
     bool wet_surfaces = false;  // wet or snowy surfaces
+    bool lens = false;          // the weather drawn on the camera's lens (FrameInput's lens_*)
     bool weather_cover = false; // the cover map made (sheltered places stay dry)
     bool air_shelter = false;   // how open the air is worked out (the weather's haze kept out of closed rooms)
     bool water_shore = false;   // the shore map read by shading this frame (the ground wet by the water)

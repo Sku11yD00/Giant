@@ -92,25 +92,31 @@ GIANT_TEST("weather zones: saved with scenes and worlds, strictly; bad ones refu
     s.weather_zones[1].enabled = false;
     s.weather_zones[1].strength = 0.25f;
     s.weather_everywhere = true;
+    s.weather_on_lens = 0.75f;
     const std::string text = save_scene(s);
     Scene back;
     GIANT_CHECK(!load_scene(text, back) && back.weather_zones == s.weather_zones && save_scene(back) == text);
     Scene copy(back);
+    GIANT_CHECK(back.weather_on_lens == 0.75f && copy.weather_on_lens == 0.75f && save_scene(Scene{}).find("weather_on_lens") == std::string::npos);
     GIANT_CHECK(back.weather_everywhere && copy.weather_everywhere && copy.weather_zones == s.weather_zones);
     Scene moved;
     moved = std::move(copy);
-    GIANT_CHECK(moved.weather_everywhere && moved.weather_zones == s.weather_zones);
+    GIANT_CHECK(moved.weather_on_lens == 0.75f && moved.weather_everywhere && moved.weather_zones == s.weather_zones);
     Scene built(std::move(moved));
-    GIANT_CHECK(built.weather_everywhere && !Scene{}.weather_everywhere && save_scene(Scene{}).find("weather_everywhere") == std::string::npos);
+    GIANT_CHECK(built.weather_on_lens == 0.75f && built.weather_everywhere && !Scene{}.weather_everywhere && save_scene(Scene{}).find("weather_everywhere") == std::string::npos);
     GIANT_CHECK(save_scene(Scene{}).find("weather_zones") == std::string::npos);
     WorldIndex w;
     w.weather_zones = s.weather_zones;
     w.weather_everywhere = true;
+    w.weather_on_lens = 0.5f;
     WorldIndex world_back;
-    GIANT_CHECK(!load_world_index(save_world_index(w), world_back) && world_back.weather_zones == s.weather_zones && world_back.weather_everywhere);
+    GIANT_CHECK(!load_world_index(save_world_index(w), world_back) && world_back.weather_zones == s.weather_zones && world_back.weather_everywhere && world_back.weather_on_lens == 0.5f);
     Scene none;
     std::string number = text;
     number.replace(number.find("\"weather_everywhere\": true"), 26, "\"weather_everywhere\": 1");
+    GIANT_CHECK(load_scene(number, none).has_value());
+    number = text;
+    number.replace(number.find("\"weather_on_lens\": 0.75"), 23, "\"weather_on_lens\": 1.75");
     GIANT_CHECK(load_scene(number, none).has_value());
     // Damaged text: refused, and named.
     const auto refused = [&](const std::string& from, const std::string& to) {

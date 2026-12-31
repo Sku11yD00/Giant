@@ -63,6 +63,7 @@
 #include "water_surf.h"
 #include "water_rocks.h"
 #include "weather_effects.h"
+#include "weather_lens.h"
 #include "ui/imgui_layer.h"
 #include "ui/start_screen.h"
 #include "viewport_camera.h"
@@ -835,6 +836,8 @@ int run(const Options& options) {
     editor::CutsceneExport cutscene_export; // (after the image: one under way is stopped first)
     state.cutscene_export = &cutscene_export;
     state.export_frames = &export_image;
+    editor::WeatherLens weather_lens; // rain and frost on the camera's lens
+    state.weather_lens = &weather_lens;
     editor::WeatherEffects weather_effects; // rain splashing, a storm's leaves and grit, near the camera
     state.weather_effects = &weather_effects;
     editor::BreakEffects break_effects; // dust, chips and sound of what breaks
@@ -1414,6 +1417,10 @@ int run(const Options& options) {
         input.season_turned = season.turned;
         input.season_withered = season.withered;
         input.season_fallen = season.fallen;
+        input.lens_wet = weather_lens.wet();
+        input.lens_frost = weather_lens.frost();
+        input.lens_seconds = weather_lens.clock();
+        input.lens_run_seconds = weather_lens.run_clock();
         if (!state.scene.terrain.empty()) {
             // (Past the ground's edge, from high up: land of the ground's own colour, not a step to grey.)
             input.sky.ground_color = state.scene.terrain.material.base_color;
@@ -2585,6 +2592,16 @@ int run(const Options& options) {
                     return editor::WeatherEffects::surface_in(pw, x, z, from_y, distance);
                 },
                 [&pw](const DVec3& p) { return editor::WeatherEffects::sheltered_in(pw, p); });
+            // (Only asked for where it is wanted: a look for the water round the camera.)
+            editor::WeatherLens::Camera eye;
+            if (state.scene.weather_on_lens > 0.0f) {
+                eye.position = state.camera.position;
+                eye.forward = rotate(editor::to_view(state.camera).orientation, Vec3{0.0f, 0.0f, -1.0f});
+                eye.roof = weather_cover;
+                const std::optional<double> level = editor::WeatherEffects::water_in(pw, eye.position.x, eye.position.z);
+                eye.under_water = level && eye.position.y < *level && pw.water_reaches(eye.position, *level); // (not in a dry cellar)
+            }
+            weather_lens.update(state.scene.weather_on_lens, weather.shown(), weather.wind().velocity, eye, game_delta);
         }
         editor::follow_destruction(state); // (the scene's amounts of it: a world opened, an undo)
         fire.update(state, game_delta, weather.wind().velocity, weather.shown() ? editor::WeatherEffects::rain(*weather.shown()) : 0.0f);
@@ -2633,7 +2650,7 @@ int run(const Options& options) {
                         if (!hit) return std::nullopt;
                         return hit->distance;
                     },
-                    state.camera.position, static_cast<double>(delta));
+                    state.camera.position, cutscene_export.taking_frames() ? game_delta : static_cast<double>(delta)); // (an export: by its own time)
                 outside_shut = found.cover * (1.0f - found.open);
                 weather_cover = weather.shown() ? found.cover : 0.0f;
                 if (weather.shown()) {

@@ -10026,6 +10026,17 @@ void Renderer::post(rhi::CommandList& cmd, const FrameData& data, const FrameInp
         push.grain_cell = std::max(m_shown_scale, 1.0f);
         push.aspect = static_cast<float>(m_width) / static_cast<float>(std::max(m_height, 1u));
     }
+    // What the weather has left on the lens: the same pass, a bit and four numbers.
+    const float lens_wet = finite_in(frame.lens_wet, 0.0f, 1.0f, 0.0f), lens_frost = finite_in(frame.lens_frost, 0.0f, 1.0f, 0.0f);
+    m_stats.lens = lit_view && (lens_wet > 0.0f || lens_frost > 0.0f);
+    if (m_stats.lens) {
+        push.flags |= 0x10000u;
+        push.lens_wet = lens_wet;
+        push.lens_frost = lens_frost;
+        const auto round = [](double s) { return std::isfinite(s) ? static_cast<float>(std::fmod(std::max(s, 0.0), 3600.0)) : 0.0f; };
+        push.lens_clock = round(frame.lens_seconds);
+        push.lens_run = round(frame.lens_run_seconds);
+    }
     if (lit_view) push.flags |= colour_filter_bits(settings); // (a colour-blind filter: bits alone)
     cmd.push(push);
     cmd.draw(3);

@@ -11721,6 +11721,62 @@ GIANT_TEST("render: d3d12 bloom spreads a bright light round it; AgX keeps grey 
     frame.settings.dof_range = 1.0f;
     w.draw(frame, 1);
     GIANT_CHECK(w.renderer->last_stats().post_draws == draws_before);
+    // The weather on the lens: drops change some of the picture, the same at the same second and others later, and
+    // nothing once dry; frost the corners and not the middle. No draw more, no bad number drawn.
+    const auto unlike = [&](const auto& a, const auto& b) {
+        int n = 0;
+        for (u32 y = 0; y < WarpScene::k_h; ++y) {
+            for (u32 x = 0; x < WarpScene::k_w; ++x) n += WarpScene::px(a, x, y) != WarpScene::px(b, x, y) ? 1 : 0;
+        }
+        return n;
+    };
+    const int lens_all = static_cast<int>(WarpScene::k_w * WarpScene::k_h);
+    const auto dry = w.draw(frame, 2);
+    GIANT_CHECK(!w.renderer->last_stats().lens);
+    frame.lens_wet = 1.0f;
+    frame.lens_seconds = frame.lens_run_seconds = 150.0; // (some 25 of these few pixels under drops)
+    const auto drops = w.draw(frame, 1);
+    GIANT_CHECK(w.renderer->last_stats().lens && w.renderer->last_stats().post_draws == draws_before);
+    const auto drops_again = w.draw(frame, 1);
+    frame.lens_seconds = frame.lens_run_seconds = 55.0;
+    const auto drops_later = w.draw(frame, 1);
+    frame.lens_wet = 0.0f;
+    frame.lens_frost = 0.4f;
+    const auto frosted = w.draw(frame, 1);
+    int corner = 0, middle = 0;
+    for (u32 k = 0; k < 6; ++k) {
+        for (u32 j = 0; j < 6; ++j) {
+            corner += WarpScene::px(frosted, k, WarpScene::k_h - 1 - j) != WarpScene::px(dry, k, WarpScene::k_h - 1 - j) ? 1 : 0;
+            middle += WarpScene::px(frosted, cx + k - 3, cy + j - 3) != WarpScene::px(dry, cx + k - 3, cy + j - 3) ? 1 : 0;
+        }
+    }
+    frame.lens_wet = NAN;
+    frame.lens_frost = -1.0f;
+    const auto lens_bad = w.draw(frame, 1);
+    std::printf("the lens: drops on %d of %d pixels, %d changed later; frost %d of 36 in a corner, %d in the middle\n", unlike(drops, dry),
+                lens_all, unlike(drops, drops_later), corner, middle);
+    GIANT_CHECK(unlike(drops, dry) >= 5 && unlike(drops, dry) < lens_all / 2);
+    GIANT_CHECK(unlike(drops, drops_again) == 0 && unlike(drops, drops_later) >= 5);
+    GIANT_CHECK(corner > 12 && middle == 0);
+    GIANT_CHECK(unlike(lens_bad, dry) == 0 && !w.renderer->last_stats().lens);
+    // With bloom: drops still, and none brighter than the brightest light there was (each look held, none divided up).
+    frame.lens_frost = 0.0f;
+    frame.lens_wet = 0.0f;
+    frame.settings.bloom = true;
+    const auto bloomed_dry = w.draw(frame, 2);
+    frame.lens_wet = 1.0f;
+    frame.lens_seconds = frame.lens_run_seconds = 150.0;
+    const auto bloomed_drops = w.draw(frame, 1);
+    frame.settings.bloom = false;
+    int brightest_dry = 0, brightest_drops = 0;
+    for (u32 y = 0; y < WarpScene::k_h; ++y) {
+        for (u32 x = 0; x < WarpScene::k_w; ++x) {
+            brightest_dry = std::max(brightest_dry, static_cast<int>(WarpScene::px(bloomed_dry, x, y)[1]));
+            brightest_drops = std::max(brightest_drops, static_cast<int>(WarpScene::px(bloomed_drops, x, y)[1]));
+        }
+    }
+    GIANT_CHECK(unlike(bloomed_drops, bloomed_dry) >= 5 && brightest_drops <= brightest_dry + 1);
+    frame.lens_wet = frame.lens_frost = 0.0f;
     // A colour-blind filter. The grey ground: as it was (greys lose nothing). The ground made red by a
     // gain: what a protanope loses of the red goes into green and blue. No strength: no filter.
     frame.settings.colour_filter = ColourFilter::protanopia;
