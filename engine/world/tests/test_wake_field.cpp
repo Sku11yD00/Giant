@@ -75,6 +75,30 @@ GIANT_TEST("wake field: a ring runs out at its waves' own speed, alike every way
     GIANT_CHECK(left < 1.5e-4f); // (still water, as it counts it)
 }
 
+GIANT_TEST("wake field: what falls in fast throws a bigger ring than what is let down, and foam") {
+    // A crate 0.6 m across, under in a tenth of a second and up again to float.
+    const auto ring = [](float fall, float& foam) {
+        const auto f = std::make_unique<WakeField>();
+        f->update(0.0, 0.0, 0.0f, 0.0f, {}, 1);
+        float most = 0.0f;
+        foam = 0.0f;
+        for (int i = 0; i < 90; ++i) {
+            std::vector<WakeSource> one = {round_one(1, 0.0, 0.0, 0.3f, i < 12 ? 0.05f * static_cast<float>(i + 1) : 0.35f)};
+            one[0].fall = i < 8 ? fall : 0.0f;
+            f->update(0.0, 0.0, 0.0f, 0.0f, one, 1);
+            most = std::max(most, round_circle(*f, 1.2));
+            for (usize s = 0; s < static_cast<usize>(k_wake_size) * k_wake_size; ++s) foam = std::max(foam, static_cast<float>(f->field(0)[s * 4 + 2]));
+        }
+        return most;
+    };
+    float still_foam = 0.0f, fast_foam = 0.0f, foam = 0.0f;
+    const float let_down = ring(0.0f, still_foam), slow = ring(2.0f, foam), fast = ring(7.0f, fast_foam), faster = ring(200.0f, foam);
+    const bool grows = slow > let_down && fast > 1.4f * let_down && fast > 0.02f && faster < 3.0f * fast;
+    if (!grows) std::printf("let down %.3f, slow %.3f, fast %.3f, faster %.3f\n", static_cast<double>(let_down), static_cast<double>(slow), static_cast<double>(fast), static_cast<double>(faster));
+    GIANT_CHECK(grows);
+    GIANT_CHECK(still_foam == 0.0f && fast_foam > 0.0f);
+}
+
 GIANT_TEST("wake field: a boat's wake is Kelvin's V whatever its speed") {
     for (const double speed : {2.5, 4.0}) {
         const auto f = std::make_unique<WakeField>();

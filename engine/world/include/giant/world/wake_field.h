@@ -7,7 +7,7 @@
 // Each step the square is turned into its waves (a Fourier transform), each wave turned on by exactly how far
 // it runs in the step (so any step holds, and nothing rings or blows up), carried with the current, dimmed a
 // little, and turned back. What is in the water is a dent as deep as it stands in it: where it was, water runs
-// back in; where it is now, it is pushed out. One lying still in still water makes none.
+// back in; where it is now, it is pushed out. What falls in opens a hole as well, by its speed. One lying still in still water makes none.
 //
 // Lengths from two samples of the finer square up; about k_wake_split they pass from it to the coarser. Made on the
 // CPU, off the frame (begin/finish), only while something moves in the water or waves are left.
@@ -26,7 +26,7 @@ namespace giant::world {
 
 inline constexpr u32 k_wake_size = 256; // samples a side
 inline constexpr u32 k_wake_fields = 2;
-inline constexpr std::array<float, k_wake_fields> k_wake_cells = {0.0625f, 0.3125f}; // metres a sample: 16 and 80 m squares
+inline constexpr std::array<float, k_wake_fields> k_wake_cells = {0.1f, 0.4f}; // metres a sample: 25.6 and 102.4 m squares
 inline constexpr float k_wake_split = 1.1f; // metres a dent is smoothed over in the coarser square; the finer holds the rest
 inline constexpr double k_wake_step = 1.0 / 60.0; // seconds
 inline constexpr u32 k_wake_most_steps = 6;       // in one update (a longer frame: the waves lag)
@@ -43,6 +43,8 @@ struct WakeSource {
     float yaw = 0.0f;
     float depth = 0.0f; // metres it reaches under the surface
     float under = 0.0f; // metres its top lies under it (0: it stands out of it): the deeper, the less shows
+    float fall = 0.0f;  // m/s it goes down through the surface at: what falls in fast opens a hole wider and deeper
+                        // than itself, which closing sends the big rings out (0 for one that rises or lies)
     bool operator==(const WakeSource&) const = default;
 };
 

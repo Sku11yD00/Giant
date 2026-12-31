@@ -9321,10 +9321,11 @@ What moves in the water makes waves (`RenderSettings::water_wakes`).
 After each physics step the editor's `WaterMovers` turns every dynamic body and
 character with some of it under water into an oval at the surface and a
 depth; `world::WakeField` presses them into two squares of 256 samples
-round the view (16 m and 80 m a side), and each step turns a square into
+round the view (25.6 m and 102.4 m a side), and each step turns a square into
 its waves by a Fourier transform, turns each on by exactly the distance
 it runs at its own speed (deep water, `sqrt(g / k)`), carries them with
-the current and turns them back. So rings spread into trains, a boat's
+the current and turns them back. What falls in opens a hole too, by its
+speed (`WakeSource::fall`), whose closing sends out the big rings. So rings spread into trains, a boat's
 wake is Kelvin's V, and what stands in a current has its wake standing
 below it, with no step limit and nothing to blow up. The coarser square is
 given each dent smoothed over a metre, the finer what that leaves out;

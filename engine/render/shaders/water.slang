@@ -2772,10 +2772,14 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         const float broken = lumpy ? lumps : course.x >= 0.0 ? course.x : white_lumps(crest, at, flow, footprint, weather);
         parted_foam = saturate(obstacle_foam * 1.5 - 0.45 + (broken - 0.5) * 1.2) * saturate(obstacle_foam * 4.0);
     }
-    // What is driven through the water churns it white: whole where it is thick, its lace alone as it thins.
+    // What is driven through the water churns it white: the thicker, the more of the foam's lace is there, so it
+    // comes apart into strands at its rim and as it thins (dimmed all alike it was a disc with an edge). Too far
+    // off to tell the strands, their mean.
     if (wake_foam > 0.02 && (parts_off & k_off_whitecaps) == 0u) {
         const float2 cells = (fields.on & 4u) != 0u ? foam_cells(fields, camera_place.xz + p.xz, footprint) : float2(0.5, 1.0);
-        caps = max(caps, max(cells.x * smoothstep(0.02, 0.35, wake_foam), smoothstep(0.4, 1.0, wake_foam)) * cells.y);
+        const float strands = 0.85 * smoothstep(0.0, 1.0, (cells.x - (1.0 - 1.15 * wake_foam)) / 0.35);
+        const float mean = 0.6 * smoothstep(0.1, 0.9, wake_foam);
+        caps = max(caps, lerp(strands, mean, smoothstep(0.02, 0.12, footprint)) * cells.y);
     }
     // On a river's own course all of that is one foam, drawn through its froth's cells.
     float foam_shade = drop.z > 0.0 ? drop.y : 1.0;

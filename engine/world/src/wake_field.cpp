@@ -20,10 +20,14 @@ constexpr float k_edge_put = 0.12f;  // of a wave put out a step at the very edg
 constexpr float k_least_wave = 1.5e-4f; // metres: lower is still water
 constexpr float k_least_foam = 0.01f;
 constexpr float k_reach = 1.5f;      // of its half width: how deep under the surface a thing still pushes waves up
-constexpr float k_dent = 0.6f;       // of that dent the water answers to (it runs round a blunt thing as well as piling up on it)
-constexpr float k_steepest = 0.35f;  // metres a metre: a face steeper than this breaks, losing its height over
+constexpr float k_dent = 0.8f;       // of that dent the water answers to (it runs round a blunt thing as well as piling up on it)
+constexpr float k_plunge = 0.6f;     // of its reach times its speed in waves of that length: the hole a falling thing opens
+constexpr float k_plunge_most = 2.5f; // (those speeds at most: faster only throws more spray)
+constexpr float k_plunge_wide = 2.2f; // times as wide as the thing
+constexpr float k_plunge_foam = 0.6f; // of its fall counted as speed through the water, for the foam it churns up
+constexpr float k_steepest = 0.6f;  // metres a metre: a face steeper than this breaks, losing its height over
 constexpr float k_break = 12.0f;     // 1 / this seconds (times how much steeper)
-constexpr float k_foam_from = 1.2f;  // m/s through the water: foam is churned up from here,
+constexpr float k_foam_from = 1.4f;  // m/s through the water: foam is churned up from here,
 constexpr float k_foam_full = 5.0f;  // and all it can from here
 constexpr float k_foam_rate = 6.0f;  // a second
 
@@ -120,8 +124,16 @@ float dent_of(const WakeSource& s) {
     return k_dent * reach * (std::exp(-s.under / reach) - std::exp(-s.depth / reach));
 }
 
+// And the hole its fall opens over it.
+float hole_of(const WakeSource& s) {
+    if (!(s.fall > 0.3f)) return 0.0f; // (bobbing: its own dent alone)
+    const float reach = k_reach * std::min(s.half_along, s.half_across);
+    const float speed = std::min(s.fall / std::sqrt(static_cast<float>(k_gravity) * reach), k_plunge_most);
+    return k_plunge * reach * speed * std::exp(-s.under / reach);
+}
+
 bool sound(const WakeSource& s) {
-    return std::isfinite(s.x) && std::isfinite(s.z) && std::isfinite(s.yaw) && std::isfinite(s.half_along) &&
+    return std::isfinite(s.fall) && std::isfinite(s.x) && std::isfinite(s.z) && std::isfinite(s.yaw) && std::isfinite(s.half_along) &&
            std::isfinite(s.half_across) && std::isfinite(s.depth) && std::isfinite(s.under) && s.under >= 0.0f && s.half_along > 0.0f && s.half_across > 0.0f &&
            s.depth > s.under && std::fabs(s.x) < 1e9 && std::fabs(s.z) < 1e9;
 }
@@ -312,14 +324,19 @@ void WakeField::build(u32 square) {
     const auto dent = [&](const WakeSource& s, double x, double z, float by) {
         const auto press = [&](float along, float across, float deep) {
             const float half_along = std::max(along, 2.0f * cell), half_across = std::max(across, 2.0f * cell);
-            deep *= (s.half_along / half_along) * (s.half_across / half_across); // (as much water in all)
+            deep *= (along / half_along) * (across / half_across); // (as much water in all)
             under_oval(x, z, half_along, half_across, s.yaw, cell, q.low_x, q.low_z,
                        [&q, deep](usize at, float r2) { q.re[at] += deep * (1.0f - r2) * (1.0f - r2); });
         };
-        const float deep = by * dent_of(s);
-        const float wide_along = std::hypot(s.half_along, k_wake_split), wide_across = std::hypot(s.half_across, k_wake_split);
-        press(wide_along, wide_across, square == 0 ? -deep : deep);
-        if (square == 0) press(s.half_along, s.half_across, deep);
+        const auto pressed = [&](float half_along, float half_across, float deep) {
+            const float wide_along = std::hypot(half_along, k_wake_split), wide_across = std::hypot(half_across, k_wake_split);
+            const float thin = (half_along / wide_along) * (half_across / wide_across); // (as much water in all)
+            press(wide_along, wide_across, (square == 0 ? -deep : deep) * thin);
+            if (square == 0) press(half_along, half_across, deep);
+        };
+        pressed(s.half_along, s.half_across, by * dent_of(s));
+        const float hole = hole_of(s);
+        if (hole > 0.0f) pressed(k_plunge_wide * s.half_along, k_plunge_wide * s.half_across, by * hole);
     };
     for (const WakeSource& s : m_before) dent(s, s.x, s.z, 1.0f);
     for (const WakeSource& s : m_now) {
@@ -399,7 +416,8 @@ void WakeField::build(u32 square) {
         while (before < m_before.size() && m_before[before].key < s.key) ++before;
         if (before >= m_before.size() || m_before[before].key != s.key) continue;
         const WakeSource& was = m_before[before];
-        const double through = std::hypot(s.x - was.x - static_cast<double>(w.current_x) * passed, s.z - was.z - static_cast<double>(w.current_z) * passed) / w.moved_in;
+        const double through = std::hypot(s.x - was.x - static_cast<double>(w.current_x) * passed, s.z - was.z - static_cast<double>(w.current_z) * passed) / w.moved_in +
+                               static_cast<double>(k_plunge_foam * std::max(s.fall, 0.0f));
         const float churn = std::clamp((static_cast<float>(through) - k_foam_from) / (k_foam_full - k_foam_from), 0.0f, 1.0f);
         if (!(churn > 0.0f) || through > 60.0) continue; // (put somewhere else: not driven there)
         const float laid = std::exp(-2.0f * s.under / std::min(s.half_along, s.half_across)) * churn * k_foam_rate * static_cast<float>(passed);
