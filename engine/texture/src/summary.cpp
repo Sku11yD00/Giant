@@ -82,6 +82,27 @@ ColorSummary summarize_color(const Cooked& texture, u32 max_side) {
         ++count_by_alpha[alpha];
         for (u32 c = 0; c < 3; ++c) sum_by_alpha[alpha][c] += linear[t[c]];
     }
+    // The slices, each texel in one across and one down (an image of fewer texels than slices
+    // gives a texel to several).
+    const auto slices = [&](std::array<Vec4, ColorSummary::k_slices>& to, bool across) {
+        const u32 side = across ? w : h, other = across ? h : w;
+        for (u32 k = 0; k < ColorSummary::k_slices; ++k) {
+            const u32 first = static_cast<u32>(u64{k} * side / ColorSummary::k_slices);
+            const u32 last = std::max(static_cast<u32>(u64{k + 1} * side / ColorSummary::k_slices), first + 1);
+            u64 sum[4] = {};
+            for (u32 a = first; a < last; ++a) {
+                for (u32 b = 0; b < other; ++b) {
+                    const u8* t = &texels[(across ? usize{b} * w + a : usize{a} * w + b) * 4];
+                    for (u32 c = 0; c < 4; ++c) sum[c] += c == 3 && bc1 ? 255u : t[c];
+                }
+            }
+            const double d = 255.0 * static_cast<double>(u64{last - first} * other);
+            to[k] = {static_cast<float>(static_cast<double>(sum[0]) / d), static_cast<float>(static_cast<double>(sum[1]) / d),
+                     static_cast<float>(static_cast<double>(sum[2]) / d), static_cast<float>(static_cast<double>(sum[3]) / d)};
+        }
+    };
+    slices(out.across, true);
+    slices(out.down, false);
     for (u32 k = 0; k <= ColorSummary::k_steps; ++k) {
         u64 n = 0;
         double sum[3] = {};
