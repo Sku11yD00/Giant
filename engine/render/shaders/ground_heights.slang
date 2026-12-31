@@ -157,7 +157,7 @@ float seam_noise(float3 p, float period) {
 // `snow`: how much snow lies on the ground there, 0 to 1. `white`: what of it is on the thing, within `snow_lip`
 // metres of the ground (higher than the soil's lip: `up` may be over `lip`, the earth's parts are none there):
 // x, a drift banked against its foot, smooth and rounded, a couple of centimetres under a dusting to 0.7 of
-// snow_lip under deep snow, higher where the wind heaps it; y, snow clinging to the side over it in clumps.
+// snow_lip under deep snow, higher where the wind heaps it; y, snow clinging to the side over it (none yet).
 // Both none without snow (nothing more is read).
 float3 seam_cover(float up, float lip, float pixel, float2 xz, float snow, float snow_lip, out float2 white) {
     const float t = saturate(up / lip);
@@ -193,13 +193,8 @@ float3 seam_cover(float up, float lip, float pixel, float2 xz, float snow, float
         const float bank = 0.7 * snow_lip * saturate((0.05 + 0.95 * snow) * (0.2 + 0.8 * smoothstep(0.2, 0.8, heap)) * (0.85 + 0.3 * lump));
         const float soft = 0.004 + 0.08 * bank;
         white.x = (1.0 - smoothstep(bank - 0.3 * soft, bank + soft, up + (grit - 0.5) * 0.012)) * saturate(snow * 8.0);
-        // Over it snow clings to the side in clumps, white and whole, many just over the drift and none by the
-        // top of its reach. (As the earth's specks it read as white paint, in soft mottles as grey camouflage, as
-        // an even faint bloom as grey dust: thin white over a dark wall is grey.) Far off, their mean cover.
-        const float thins = 1.0 - saturate((up - bank) / max((snow_lip - bank) * (0.35 + 0.65 * snow), 1e-4));
-        const float near_it = thins * thins;
-        const float clumps = smoothstep(0.8 - 0.26 * near_it, 0.84 - 0.26 * near_it, 0.55 * grit + 0.45 * speck);
-        white.y = saturate(snow * 2.0) * lerp(0.25 * near_it * near_it, clumps, see_grit) * (1.0 - smoothstep(0.85, 1.0, up / snow_lip));
+        // (Snow clinging to the side over it: none yet, white.y stays 0. Made of noise it read as white paint
+        // specks, as grey camouflage in soft mottles, as grey dust in an even bloom: it wants a picture of clumps.)
     }
     // (Under snow nothing splashes: the earth's specks and film go as it deepens, or they rimmed the drift brown.)
     const float earth = 1.0 - saturate(snow * 1.5);

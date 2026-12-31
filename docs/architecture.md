@@ -2646,9 +2646,10 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   mask tiles end a tile past it); one kept out of water alone counts on to
   the horizon where no tile is (so far riverbeds take its colour). Only
   on terrain ground and while GPU foliage grows; ground with no layers is
-  shaded in the terrain pass as one layer of its plain look whenever a
-  visible dense layer has items (the editor's `ground_layered`), so far
-  grass shows there too.
+  always shaded in the terrain pass as one layer of its plain look (the
+  editor's `ground_layered`), so far grass shows there too, and so does
+  what creeps up the foot of things, which reads the ground's look from
+  the pass (once only under dense grass: plain ground had no soil line).
   **Grass shade (`RenderSettings::grass_shade`).** Grown foliage casts no
   shadow of its own (the shadow cache plans from CPU instances, and a page
   a blade would cost what a field cannot pay), so the light a field of
@@ -9013,8 +9014,9 @@ by `seam_cover`: a crumbled crust of soil, specks of earth splashed
 higher and a film under them, lit as the wall they are on, each grain
 size given as its mean once a pixel is as large; where snow lies there
 under an open sky (`ground_here`, `open_sky`) a drift banked against
-the foot instead, 2 to 30 cm by the snow's cover, and powder clinging
-above it, laid over the surface after `weather_surface` (`seam_reach` is the
+the foot instead, a couple of centimetres under a dusting to half a
+metre in deep snow (three times the soil's reach, at most 0.75 m), in long
+swells, laid over the surface after `weather_surface` (`seam_reach` is the
 part without noise, for terrain.slang's "any here"); the crush only with foliage). The sea's vertex
 shader reads the ground under each corner (`shoaling` in water.slang):
 the swell's height fades to nothing over the last `k_shoal_depth` (2.5 m,

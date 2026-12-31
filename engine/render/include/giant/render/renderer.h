@@ -521,8 +521,8 @@ struct Material {
     TextureId through_texture = k_no_texture;
     // The ground reaches this many metres (0 to 0.5) up what stands on it, where grime_ground would show: its own
     // look as soil against its foot, specks of earth and a film above (ground_heights.slang's seam_cover): no hard
-    // line where a mesh meets the ground. Where snow lies under an open sky, a drift banked against the foot and
-    // powder clinging above it instead, higher the deeper the snow.
+    // line where a mesh meets the ground. Where snow lies under an open sky, a drift banked against the foot
+    // instead, higher the deeper the snow (to three times as high, at most 0.75 m).
     float grime_seam = 0.0f;
     // Glass's own wear (0 to 1 each; world::Grime::smudges, prints, dust, spots), with glass alone:
     // greasy smears, fingerprints, a dry dust film heaviest on faces turned up, dried water spots;
