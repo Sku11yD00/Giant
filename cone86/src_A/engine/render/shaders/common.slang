@@ -1080,8 +1080,8 @@ float shadow_edge_lit(uint rows[12], float2 f) {
 }
 
 // `hard`: a 3 x 3 filter's answer, `edge`: shadow_edge_lit's, which sees a tip or a wire's end from
-// further off: it comes in within a twentieth of all lit or all dark, not with a line round the tip.
-float shadow_edge_mix(float hard, float edge) { return lerp(hard, edge, saturate(20.0 * min(hard, 1.0 - hard))); }
+// further off: it comes in within a fiftieth of all lit or all dark, not with a line round the tip.
+float shadow_edge_mix(float hard, float edge) { return lerp(hard, edge, saturate(50.0 * min(hard, 1.0 - hard))); }
 
 // Four texels' bits for shadow_edge_lit's rows.
 uint shadow_edge_bits(bool4 lit) {

@@ -7,7 +7,7 @@ MAPLE = r"C:\Users\gagem\Downloads\giant-editor-windows\chop3\pkg\maple2\SM_GV_M
 SPECS = [("resolve.slang", e, s, n) for e, s, n in (("ps_main", "pixel", "resolve_ps"), ("ps_direct", "pixel", "resolve_direct_ps"), ("ps_glass", "pixel", "resolve_glass_ps"),
     ("cs_bounce", "compute", "resolve_bounce_cs"), ("cs_sun", "compute", "resolve_sun_cs"), ("cs_sun_view", "compute", "resolve_sun_view_cs"), ("cs_far", "compute", "resolve_far_cs"),
     ("ps_spread", "pixel", "resolve_spread_ps"), ("ps_direct_spread", "pixel", "resolve_direct_spread_ps"), ("ps_mirror", "pixel", "resolve_mirror_ps"))] + [("fog_light.slang", "cs_fog_light", "compute", "fog_light_cs"), ("lamp_bounds.slang", "cs_faces", "compute", "lamp_bounds_faces_cs")]
-END = time.time() + 480; OUT = os.path.join(NEW, "blotch_out85"); os.makedirs(OUT, exist_ok=True)
+END = time.time() + 480; OUT = os.path.join(NEW, "blotch_out86"); os.makedirs(OUT, exist_ok=True)
 for f in os.listdir(HERE):
     if f.endswith("_probe.py"): shutil.copy(os.path.join(HERE, f), NEW)
 def build(job):
@@ -15,14 +15,14 @@ def build(job):
     r = subprocess.run([SLANGC, os.path.join(src, "render", "shaders", f), "-target", "dxil", "-profile", "sm_6_6", "-entry", e, "-stage", st, "-O3", "-I", os.path.join(src, "rhi", "shaders"), "-o", os.path.join(out, n + ".bin")], capture_output=True, text=True)
     return v, n, r.returncode, (r.stdout + r.stderr)[-400:]
 with ThreadPoolExecutor(8) as pool:
-    done = list(pool.map(build, [(v, s) for v in ("OLD", "NEW") for s in SPECS]))
+    done = list(pool.map(build, [(v, s) for v in ("OLD", "A", "B") for s in SPECS]))
 for d in done:
     if d[2]: print("FAIL", d, flush=True); sys.exit(1)
 print("compiled", time.strftime("%H:%M:%S"), flush=True)
 def go(name, v, args, limit, env2={}):
     began = time.time(); d = os.path.join(OUT, name + "_" + v); os.makedirs(d, exist_ok=True)
     if END - began < 5: print("NO TIME LEFT", name, v, flush=True); return
-    env = dict(os.environ, SDL_AUDIO_DRIVER="dummy", GIANT_SHADER_DIR=os.path.join(HERE, "shaders_" + v[:3]), **env2)
+    env = dict(os.environ, SDL_AUDIO_DRIVER="dummy", GIANT_SHADER_DIR=os.path.join(HERE, "shaders_" + v.split("-")[0]), **env2)
     with open(os.path.join(d, "run.txt"), "w") as o, open(os.path.join(d, "err.txt"), "w") as e:
         p = subprocess.Popen([sys.executable, os.path.join(NEW, name + "_probe.py"), EXE] + args, cwd=NEW, env=env, stdout=o, stderr=e)
         try: rc = p.wait(min(limit, END - began))
@@ -31,8 +31,6 @@ def go(name, v, args, limit, env2={}):
         if os.path.getmtime(f) >= began: shutil.move(f, os.path.join(d, os.path.basename(f)))
     print(name, v, "rc", rc, "%.0f s" % (time.time() - began), "own shaders" if "NOT the built-in" in open(os.path.join(d, "err.txt"), errors="replace").read() else "NO OVERRIDE LINE", flush=True)
 quiet = ["--muted", "--background"]
-for v in ("NEW", "OLD"): go("lamps", v, quiet, 70)
-for v in ("NEW1", "OLD1"): go("night", v, quiet, 60, {"PATCH_WAIT": "2.5"})
-for v in ("NEW1", "OLD1", "OLD2", "NEW2"): go("ab_wood", v, [MAPLE], 60)
-go("teeth", "NEW", quiet, 70)
+for v in ("A-1", "B-1", "OLD-1", "A-2", "B-2", "OLD-2"): go("ab_wood", v, [MAPLE], 60)
+go("teeth", "A-1", quiet, 70)
 print("ALLDONE", time.strftime("%H:%M:%S"), flush=True)
