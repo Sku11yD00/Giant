@@ -4821,7 +4821,23 @@ before a blow, so a town at rest costs what it did.
   blow); a game loaded with a broken pane keeps the old footing until then;
   the rim is the pane's box, so a round pane is held where it touches that
   box. Not panes: blocks of glass, thin walls of other stuff, glass in a
-  joined building (which stands by the building's own footing).
+  joined building that is not a pane by itself.
+  A pane that is one placement of a joined building (a window set in walls
+  that break, a balustrade of glass on a low wall) goes by the same rule and
+  numbers, read from the pieces about it instead of rays
+  (`ScenePhysics::hold_joined_panes`, after the building's own walk of what
+  still stands, so walls brought down by the same blow hold nothing): a
+  shard of its rim is held on a side where a standing piece of another
+  placement lies within 4 cm past that edge and beside the shard (by boxes
+  in the pane's own frame: gaps, a pane set into its frame and walls askew
+  read alike), or where it stands on the ground; a piece against its face
+  backs it. So a window keeps its ring while its walls stand, comes down
+  with them, and on a sill alone keeps only the jagged strip. Its shards
+  fall one by one, whatever lets them go. Limits: a pane is judged when its
+  building next loosens; a placement taken out of the scene still holds
+  (as it does the rest of the building); glass that is one piece of a kit
+  of other stuff (a wall with its window in one kit) is no pane by itself
+  and stands and falls by that kit's bonds.
 
 ### Limbs that strike, and the marks blows leave (destruction PR 2)
 
