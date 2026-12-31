@@ -459,6 +459,41 @@ GIANT_TEST("glass: a plain box of glass, a mirror and a kit's own pane shatter w
         }
     }
     GIANT_CHECK(length(low - Vec3{-1.0f, 1.0f, -0.01f}) < 0.01f && length(high - Vec3{1.0f, 2.0f, 0.01f}) < 0.01f);
+    // And cut in other ways, the wall's own pieces the same in each, so walls side by side do not break alike.
+    GIANT_CHECK(cut.other_cuts.size() + 1 == world::default_kit_cuts(cut.pieces.size()));
+    for (const world::Kit& way : cut.other_cuts) {
+        GIANT_CHECK(way.pieces.size() >= 5 + 24 && std::equal(wall.pieces.begin(), wall.pieces.end(), way.pieces.begin()) && !(way.pieces == cut.pieces));
+        for (usize i = 5; i < way.pieces.size(); ++i) GIANT_CHECK(way.pieces[i].parent == 1 && way.pieces[i].material == cut.pieces[5].material);
+        GIANT_CHECK(world::kit_cut(way) != 0 && world::kit_cut(way) != world::kit_cut(cut));
+    }
+    // (Damage kept before there were other ways is the first one's: no other way's pieces are put where it says.)
+    for (world::EntityId id = 1; id <= 16; ++id) {
+        world::KeptKit old;
+        old.entity = id, old.kit = "window wall";
+        GIANT_CHECK(f.state.scene.cut_as(old) == (&world::cut_for(cut, id) == &cut));
+    }
+    // (A kit of plain blocks has no number for its ways: what is kept of it says none, whichever way it breaks.)
+    {
+        world::Scene blocks;
+        world::Kit k;
+        k.name = "blocks";
+        k.breakable = true;
+        k.pieces.resize(3);
+        for (world::KitPiece& p : k.pieces) p.shape = world::Shape::cube;
+        world::Kit other = k;
+        other.pieces[1].transform.position.x = 1.0;
+        k.other_cuts.set({other});
+        world::match_cuts(k);
+        blocks.kits.push_back(k);
+        usize others = 0;
+        for (world::EntityId id = 1; id <= 16; ++id) {
+            world::KeptKit now;
+            now.entity = id, now.kit = "blocks";
+            others += &world::cut_for(blocks.kits[0], id) != &blocks.kits[0] ? 1u : 0u;
+            GIANT_CHECK(blocks.cut_as(now));
+        }
+        GIANT_CHECK(others > 0);
+    }
     // Saved and loaded: the same pieces.
     world::Scene loaded;
     GIANT_CHECK(!world::load_scene(world::save_scene(f.state.scene), loaded) && loaded.kits == f.state.scene.kits);
