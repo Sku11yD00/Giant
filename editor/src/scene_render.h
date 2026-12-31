@@ -245,6 +245,8 @@ struct SceneFrame {
         // A road's RoadLook::dry_roughness (k_not_a_road: no road's): what materials[i].road_dry_shift is
         // found from, with its roughness texture's mean, each time the textures change.
         float road_dry = k_not_a_road;
+        RoadImageLook road_image; // (and what its road_image is found from, with its colour texture's slices)
+        Vec3 base_color{};        // (its own, for a slab of a road wearing a picture: set_textures)
     };
     static constexpr float k_not_a_road = -2.0f;
     std::vector<MaterialKind> material_kind;
@@ -286,7 +288,7 @@ struct SceneFrame {
         // then skin's transmission map's ref (k_skin_through_word); then its grime's
         // (world::Grime, k_grime_word on); then its glow and light-through maps' refs, whether it
         // has a through_color, and that colour (k_glow_word on); then a road's section (k_road_word on).
-        u32 bits[100 + k_hair_key_more_words];
+        u32 bits[103 + k_hair_key_more_words];
         bool operator==(const MaterialKey&) const = default;
     };
     struct MaterialHash {

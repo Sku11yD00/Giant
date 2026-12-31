@@ -17,6 +17,8 @@
 // out again alone (its spline, the tiles it lies over); the others keep theirs.
 #pragma once
 
+#include "road_picture.h"
+
 #include "giant/core/jobs.h"
 #include "giant/geometry/mesh.h"
 #include "giant/render/renderer.h"
@@ -46,6 +48,7 @@ struct RoadLook {
     float puddles = 1.0f;
     float tracks = 1.0f;
     float dry_roughness = -1.0f; // (RecipeStep::road_dry_roughness)
+    RoadImageLook image;
     bool operator==(const RoadLook&) const = default;
 };
 

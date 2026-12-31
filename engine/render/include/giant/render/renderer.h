@@ -468,6 +468,19 @@ struct Material {
     // draws as a dry road's with its detail kept. The weather wets the road after it. Also on what
     // is not laid (a slab thrown off the road); nothing without a roughness texture.
     float road_dry_shift = 0.0f;
+    // A road's textures are pictures of a road, its verges and painted lines in them, not a tile
+    // (world::RoadImageFit): laid from its left edge to its right whatever its width, or from its
+    // middle to each edge.
+    struct RoadImage {
+        bool strip = false;  // (false: a tile, the rest unread)
+        bool half = false;
+        bool turned = false; // the road runs along the image's width
+        float length = 4.0f; // metres of road an image covers along it
+        float from = 0.0f, to = 1.0f;             // across the image: left edge to right (half: middle to edge)
+        float plain_from = 0.0f, plain_to = 0.0f; // its bare surface, all that is drawn where it lies on
+                                                  // another road (none: from and to the same)
+        bool operator==(const RoadImage&) const = default;
+    } road_image;
     // Skin: an index into FrameInput::skin_looks (k_no_skin_look, or past
     // them: not skin). Light under skin spreads out before it leaves
     // (subsurface scattering) and its highlight has two lobes.

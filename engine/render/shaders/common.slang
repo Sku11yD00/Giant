@@ -541,10 +541,11 @@ float terrain_soil(float both, out float rough) {
     return steps / 15.0;
 }
 // A laid mesh's own numbers at a vertex (geometry's pack_laid, in the word others grow by): metres
-// from a road's middle to its edge, and 1 where it lies on another road.
-float2 cluster_laid(ByteAddressBuffer pool, uint base, Cluster c, uint local_vertex) {
+// from a road's middle to its edge, 1 where it lies on another road, and 1 where its left edge
+// (its uv's u under 0) and its right one do.
+float4 cluster_laid(ByteAddressBuffer pool, uint base, Cluster c, uint local_vertex) {
     const uint u = pool.Load(cluster_vertex_at(base, c, local_vertex) + 28);
-    return float2(float((u >> 8) & 0xffffu) * 0.01, float((u >> 3) & 1u));
+    return float4(float((u >> 8) & 0xffffu) * 0.01, float((u >> 3) & 1u), float((u >> 4) & 1u), float((u >> 5) & 1u));
 }
 // The way a vertex grows (geometry's pack_grow: two snorm12 octahedral
 // coordinates, the length in 64ths above them), in the mesh's space; zero
