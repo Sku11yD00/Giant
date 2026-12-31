@@ -131,6 +131,7 @@ struct Extras {
     uint roads_offset;
     uint road_count;
     uint far_light; // resolve.slang's cs_far: rgb the far field's light, a how far (far_on 0: not made)
+    uint4 wear; // the pictures grime lays on walls: clinging snow, rain streaks, algae; w 0: none is read
 };
 
 Extras load_extras(uint descriptor, uint offset) {
@@ -307,6 +308,7 @@ Extras load_extras(uint descriptor, uint offset) {
     o.roads_offset = rd.y;
     o.road_count = rd.z;
     o.far_light = rd.w;
+    o.wear = b.Load4(offset + 712u);
     return o;
 }
 

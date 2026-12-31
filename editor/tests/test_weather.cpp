@@ -396,6 +396,14 @@ GIANT_TEST("weather: the wind near the ground follows it, gusting harder in a st
     GIANT_CHECK(read["grime_drawn"]["seam"].get<float>() == 0.22f && read["grime"]["seam"].is_null());
     GIANT_CHECK(f.run("set_entity", {{"id", id}, {"grime", {{"seam", 0}}}}).ok && f.state.scene.find(id)->material.grime.seam == 0.0f);
     GIANT_CHECK(!f.run("set_entity", {{"id", id}, {"grime", {{"seam", 0.6}}}}).ok);
+    // Rain streaks and algae: the same.
+    GIANT_CHECK(read["grime_drawn"]["streaks"].get<float>() == 0.35f && read["grime_drawn"]["algae"].get<float>() == 0.35f);
+    GIANT_CHECK(read["grime"]["streaks"].is_null() && read["grime"]["algae"].is_null());
+    GIANT_CHECK(f.run("set_entity", {{"id", id}, {"grime", {{"streaks", 0}, {"algae", 1}}}}).ok);
+    GIANT_CHECK(f.state.scene.find(id)->material.grime.streaks == 0.0f && f.state.scene.find(id)->material.grime.algae == 1.0f);
+    GIANT_CHECK(f.run("set_entity", {{"id", id}, {"grime", {{"streaks", nullptr}, {"algae", nullptr}}}}).ok);
+    GIANT_CHECK(!f.state.scene.find(id)->material.grime.streaks && !f.state.scene.find(id)->material.grime.algae);
+    GIANT_CHECK(!f.run("set_entity", {{"id", id}, {"grime", {{"streaks", 1.5}}}}).ok);
     // Glass's wear: none on the brick; on glass automatic, given, read back and checked.
     GIANT_CHECK(read["grime_drawn"]["prints"].get<float>() == 0.0f);
     GIANT_CHECK(f.run("set_entity", {{"id", id}, {"glass", true}}).ok);

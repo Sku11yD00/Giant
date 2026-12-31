@@ -40,9 +40,9 @@ constexpr usize k_eye_key_words = 12 + k_eye_more_words;
 // Skin's transmission map's ref (then the grime's words, k_grime_word).
 constexpr usize k_skin_through_word = k_eye_more_word + k_eye_more_words;
 // The material's grime (world::Grime: its copy tone, noise and its size, dirt from the ground and its height, its seam,
-// glass's smudges, prints, dust and spots), from here to the key's end.
+// glass's smudges, prints, dust and spots, rain streaks and algae), from here to the key's end.
 constexpr usize k_grime_word = k_skin_through_word + 1;
-constexpr usize k_grime_words = 10;
+constexpr usize k_grime_words = 12;
 // Its glow and light-through maps' refs, 1 if it has a through_color, and that colour.
 constexpr usize k_glow_word = k_grime_word + k_grime_words;
 constexpr usize k_glow_words = 6;
@@ -237,6 +237,8 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
     std::memcpy(&key.bits[k_grime_word + 7], &grime.prints, 4);
     std::memcpy(&key.bits[k_grime_word + 8], &grime.dust, 4);
     std::memcpy(&key.bits[k_grime_word + 9], &grime.spots, 4);
+    std::memcpy(&key.bits[k_grime_word + 10], &grime.streaks, 4);
+    std::memcpy(&key.bits[k_grime_word + 11], &grime.algae, 4);
     // Its glow map and its own colour of the light through it (none on the ground: its layers').
     const bool through_tinted = m.through_color.has_value() && !terrain;
     const Vec3 through_color = through_tinted ? *m.through_color : Vec3{1.0f, 1.0f, 1.0f};
@@ -365,6 +367,8 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
         r.grime_ground = grime.ground;
         r.grime_ground_height = grime.ground_height;
         r.grime_seam = grime.seam;
+        r.grime_streaks = grime.streaks;
+        r.grime_algae = grime.algae;
         r.glass_smudges = grime.smudges;
         r.glass_prints = grime.prints;
         r.glass_dust = grime.dust;
@@ -1203,6 +1207,8 @@ void emit_ground(const world::Scene& scene, const TerrainMeshes* terrain, const 
     m.grime.noise = 0.0f;
     m.grime.ground = 0.0f;
     m.grime.seam = 0.0f;
+    m.grime.streaks = 0.0f;
+    m.grime.algae = 0.0f;
     const auto put = [&](render::MeshId mesh, double x, double z) {
         render::Instance i;
         i.position = {x, 0.0, z};

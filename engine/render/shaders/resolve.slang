@@ -564,28 +564,97 @@ static const float3 k_grime_ground_tint = float3(0.42, 0.34, 0.26);
 static const float k_grime_wrap = 4096.0;   // gpu::k_grime_wrap
 static const uint k_grime_ground_at = 632u; // gpu::ResolveExtras::grime_ground
 
-// How dirty a side of something is from the ground under it, 0 to 1: all at the ground, none `reach`
+// Metres it stands over the ground under it (under 0: a cellar); far over any reach where there is no ground to tell
+// by, or it is laid on it (a road, however steep).
+float over_ground(Hit s) {
+    if (s.laid || length(s.blotch_at) >= k_grime_ground_reach) {
+        return 1e6;
+    }
+    const WaterBed heights = load_ground_heights(read_buffer(push.extras), push.extras_offset + k_grime_ground_at);
+    float ground;
+    float2 rise;
+    return heights.on != 0u && bed_ground(heights, s.blotch_at.xz, ground, rise) ? s.blotch_at.y - ground : 1e6;
+}
+
+// What years of weather leave on walls: three pictures (gpu::ResolveExtras::wear_snow and on; tools/make_wear_textures.py).
+// Where a pixel lies in the world for them, and what it covers of the surface there.
+struct WearSpot {
+    float3 place;  // metres in the world, wrapped at k_grime_wrap
+    float3 n;      // the side's normal
+    float3 longer; // metres the pixel covers, its longer way (seen edge-on) and the way across it
+    float3 across;
+};
+WearSpot wear_spot(float3 place, float3 n, float3 dir, float edge_on, float pixel) {
+    WearSpot w;
+    w.place = place;
+    w.n = n;
+    const float3 along = dir - n * dot(dir, n);
+    const float3 unit = safe_normalize(along, safe_normalize(cross(n, abs(n.y) < 0.9 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0)), float3(1.0, 0.0, 0.0)));
+    w.longer = unit * (pixel / max(edge_on, 0.02));
+    w.across = cross(n, unit) * pixel;
+    return w;
+}
+// One of them on an upright side: `wide` metres along the wall a repeat (a whole number of them in k_grime_wrap), `v` how
+// far down the picture the pixel is, `high` metres its height covers. Along x or z by the way the side faces, blended
+// over the few degrees between.
+float wear_picture(uint picture, WearSpot w, float wide, float v, float high) {
+    const float2 facing = w.n.xz * w.n.xz;
+    const float x_share = saturate((facing.x / max(facing.x + facing.y, 1e-6) - 0.4) * 5.0);
+    float sum = 0.0;
+    [loop] for (uint k = 0u; k < 2u; ++k) {
+        const float share = k == 0u ? x_share : 1.0 - x_share;
+        if (share > 0.0) {
+            const float2 at = float2((k == 0u ? w.place.z : w.place.x) / wide, v);
+            const float2 gx = float2((k == 0u ? w.longer.z : w.longer.x) / wide, w.longer.y / high);
+            const float2 gy = float2((k == 0u ? w.across.z : w.across.x) / wide, w.across.y / high);
+            sum += share * read_texture(picture).SampleGrad(get_sampler(k_sampler_anisotropic_wrap), at, gx, gy).r;
+        }
+    }
+    return sum;
+}
+
+// How far outdoors a side stands, by the weather's cover map a metre and a quarter out from it, blended between its
+// metre texels (each a roof or not: unblended the dirt would end in steps). x: for dirt from the ground (a slope or a low thing
+// before it does not count); y: for what rain brings (0 with no map to tell by); z: metres to the top of what is over
+// the side itself (the wall's own top: the rain runs from there). `n`: the normal of the side seen (a two-sided wall's other).
+float3 stands_outdoors(Sky sky, bool sky_on, Hit s, float3 n) {
+    float3 o = float3(1.0, 0.0, 1e6);
+    if (!sky_on || (sky.weather_flags & 4u) == 0u) {
+        return o;
+    }
+    const float2 out_from = n.xz / max(length(n.xz), 1e-3);
+    const float texels = float(k_cover_size) / sky.cover_size;
+    const float2 at = (s.world.xz + out_from * 1.25 - sky.cover_origin) * texels - 0.5;
+    const float2 low = floor(at);
+    const int last = int(k_cover_size) - 1;
+    if (any(low < 1.0) || any(low >= float(last - 1))) {
+        return o; // (off its edge: past where any of this is drawn)
+    }
+    const float2 part = at - low;
+    Texture2D<float> cover = read_texture_float(sky.cover);
+    float2 open = float2(0.0, 0.0);
+    [loop] for (uint k = 0u; k < 4u; ++k) {
+        const int2 corner = int2(int(k & 1u), int(k >> 1u));
+        const float share = (corner.x != 0 ? part.x : 1.0 - part.x) * (corner.y != 0 ? part.y : 1.0 - part.y);
+        const float over = s.world.y - cover.Load(int3(int2(low) + corner, 0));
+        open += share * saturate((over + float2(1.0, 0.25)) * 2.0);
+    }
+    const int2 inside = clamp(int2((s.world.xz - out_from * 0.5 - sky.cover_origin) * texels), int2(0, 0), int2(last, last));
+    return float3(open, max(cover.Load(int3(inside, 0)) - s.world.y, 0.0));
+}
+
+// How dirty a side of something is from the ground under it (`up`: over_ground's), 0 to 1: all at the ground, none `reach`
 // metres up it, higher and lower along it by splashes of its own (a noise of tufts 0.4 m and
 // 0.14 m across, at `place`: metres in the world, wrapped at k_grime_wrap; fading to its
 // middle where they near a pixel, `footprint`) and by `ragged` (-1 to 1, the blotches' noise). Tops take none (what falls on them is
 // not splashed up; a pavement stays as it is), nor undersides, nor what lies under the ground (a cellar),
 // nor what is laid on it (a road, however steep).
-float ground_dirt(Hit s, float reach, float ragged, float3 place, float footprint) {
+float ground_dirt(Hit s, float up, float reach, float ragged, float3 place, float footprint) {
     const float far = length(s.blotch_at);
     const float near = 1.0 - smoothstep(k_grime_ground_reach * (2.0 / 3.0), k_grime_ground_reach, far);
     // (By the smoothed normal: by the triangle's own a round rock would show its facets.)
     const float side = (1.0 - smoothstep(0.35, 0.8, s.n.y)) * smoothstep(-0.8, -0.35, s.n.y);
-    if (s.laid || near * side <= 0.0) {
-        return 0.0;
-    }
-    const WaterBed heights = load_ground_heights(read_buffer(push.extras), push.extras_offset + k_grime_ground_at);
-    float ground;
-    float2 rise;
-    if (heights.on == 0u || !bed_ground(heights, s.blotch_at.xz, ground, rise)) {
-        return 0.0;
-    }
-    const float up = s.blotch_at.y - ground;
-    if (up >= reach * 1.9) {
+    if (near * side <= 0.0 || up >= reach * 1.9) {
         return 0.0; // (most of what stands there: no noise read)
     }
     const float wide = saturate(0.125 / max(footprint, 1e-6) - 0.5);
@@ -606,9 +675,11 @@ float ground_dirt(Hit s, float reach, float ragged, float3 place, float footprin
 // cells come near a pixel (`footprint`: metres a pixel covers here, its longer way along a surface
 // seen edge-on), so far off nothing sparkles. The smoother it is (`rough`) the fainter they are, none
 // under 0.1: mirrors and polished things stay clean.
-// Over both, dirt splashed up from the ground (ground_dirt) on what stands in the world.
+// Over both, on what stands in the world outdoors (`outdoors`: stands_outdoors), dirt splashed up from the ground
+// (ground_dirt) and the runs rain leaves down it; `green`: how much of it algae covers, at its damp foot.
 // (1, 1, 1, 0) where its material has none (or no material has any grime this frame).
-float4 grime_over(Extras e, Hit s, float footprint, float rough) {
+float4 grime_over(Extras e, Hit s, WearSpot w, float3 outdoors, float footprint, float rough, out float green) {
+    green = 0.0;
     if (e.grime_on == 0u) {
         return float4(1.0, 1.0, 1.0, 0.0);
     }
@@ -634,11 +705,35 @@ float4 grime_over(Extras e, Hit s, float footprint, float rough) {
         over.xyz *= 1.0 + noise * 0.6 * dirt;
         over.w = noise * 0.25 * max(-dirt, 0.0);
     }
-    const float2 splashed = asfloat(read_buffer(e.grime).Load2(at + 16u)); // how much, metres up
-    if (splashed.x * takes > 0.0 && !s.blotches_own) {
-        const float d = splashed.x * takes * ground_dirt(s, splashed.y, -dirt, s.blotch_at + e.grime_place, footprint);
+    if (s.blotches_own || takes <= 0.0) {
+        return over;
+    }
+    const uint4 weathers = read_buffer(e.grime).Load4(at + 16u);
+    const float2 splashed = asfloat(weathers.xy); // how much, metres up
+    // (Rain streaks, algae; on its sides, as ground_dirt's.)
+    float2 wear = e.wear.w == 0u ? float2(0.0, 0.0) : float2(uint2(weathers.w, weathers.w >> 8u) & 255u) * (1.0 / 255.0);
+    wear *= takes * outdoors.y * (1.0 - smoothstep(80.0, 120.0, length(s.blotch_at))) *
+            (1.0 - smoothstep(0.35, 0.8, s.n.y)) * smoothstep(-0.8, -0.35, s.n.y);
+    const bool dirty = splashed.x > 0.0 && outdoors.x > 0.0;
+    const float up = dirty || wear.y > 0.0 ? over_ground(s) : 1e6;
+    if (dirty) {
+        const float d = splashed.x * takes * outdoors.x * ground_dirt(s, up, splashed.y, -dirt, w.place, footprint);
         over.xyz *= lerp(float3(1.0, 1.0, 1.0), k_grime_ground_tint, d);
         over.w += 0.3 * d;
+    }
+    if (wear.x > 0.0) {
+        // (Strongest where the water comes over the top, thinning down the wall, never quite gone.)
+        const float runs = saturate(wear.x * 1.7 * (0.4 + 0.6 * exp(-0.35 * outdoors.z))) *
+                           saturate(1.5 * wear_picture(e.wear.y, w, 4.0, -w.place.y * 0.25, 4.0));
+        over.xyz *= lerp(float3(1.0, 1.0, 1.0), float3(0.36, 0.33, 0.29), runs);
+        over.w += 0.15 * runs;
+    }
+    if (wear.y > 0.0 && up < 0.7 && up > -0.3) {
+        // In patches a metre or two long along the wall: where it stays damp; most of a side turned north.
+        const float where = grime_noise(float3(w.place.x + w.place.z, 0.5, w.place.x - w.place.z) * 0.5, k_grime_wrap.xxx, 11u);
+        const float damp = smoothstep(0.35, 0.75, where + 0.2 * saturate(-s.n.z)) * saturate(1.0 - max(up, 0.0) / (0.3 + 0.4 * where));
+        green = saturate(wear.y * 2.0) * damp * saturate(1.6 * wear_picture(e.wear.z, w, 2.0, -w.place.y * 0.5, 2.0));
+        over.w += 0.1 * green;
     }
     return over;
 }
@@ -2708,8 +2803,14 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     }
     const float eye_far = length(from_eye);
     const float edge_on = abs(dot(s.face_n, from_eye)) / max(eye_far, 1e-6); // (1 seen face on, 0 along it)
-    const float4 grime = grime_over(extras, s, eye_far * 2.0 / max(f.p11 * f.height * max(edge_on, 1e-3), 1e-6), rough);
-    base *= grime.xyz;
+    const float eye_pixel = eye_far * 2.0 / max(f.p11 * f.height, 1e-6); // (metres a pixel covers there, face on)
+    const WearSpot spot = wear_spot(s.blotch_at + extras.grime_place, s.face_n, from_eye / max(eye_far, 1e-6), edge_on, eye_pixel);
+    const bool stands = !s.laid && !s.blotches_own && !s.blotches_none && (material_flags & k_material_terrain) == 0u;
+    const float3 outdoors = stands && (extras.grime_on != 0u || seam_lip(s.flags) > 0.0) ? stands_outdoors(sky, sky_on, s, dot(s.face_n, from_eye) > 0.0 ? -s.n : s.n) : float3(1.0, 0.0, 1e6);
+    float green;
+    const float4 grime = grime_over(extras, s, spot, outdoors, eye_pixel / max(edge_on, 1e-3), rough, green);
+    base = lerp(base * grime.xyz, float3(0.075, 0.105, 0.03), 0.85 * green);
+    metal *= 1.0 - green;
     rough = saturate(rough + grime.w);
     if (s.laid && s.textures.x == k_no_texture) {
         // A road given no images of its own: tarmac's grain, not one flat colour.
@@ -2720,7 +2821,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     float far_grass_light = 1.0; // (the sun and sky through far grass, terrain.slang's far_grass)
     float soil = 0.0;            // (how much of it is soil that rain turns to mud, terrain.slang's)
     float laid_ground = 0.0;     // (how much of the ground shows through a road's soft edge)
-    float2 seam_white = float2(0.0, 0.0); // (snow at the foot of what stands on the ground: its drift; y: clinging over it, none yet)
+    float2 seam_white = float2(0.0, 0.0); // (snow at the foot of what stands on the ground: its drift; y: clinging over it)
     float layer_occlusion = 1.0; // (the ground layers' occlusion images: the sky's light in the hollows)
     if (extras.terrain_on != 0u && (material_flags & k_material_terrain) != 0u) {
         // The ground's layers, from terrain.slang's pass.
@@ -2759,8 +2860,10 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
             const float pixel_size = length(s.world) * 2.0 / max(f.p11 * f.height, 1e-6);
             // (The snow lying there looked up only within a drift's reach of the ground: most of a wall is not.)
             float snowed = 0.0;
-            float snow_up;
-            if (snows && seam_snow_reach(heights, s.world, s.n.y, seam_lip(s.flags), s.radius, pixel_size, snow_up) > 0.0) {
+            float snow_up = 0.0;
+            float snow_high = 1.0;
+            const float clings = snows ? seam_cling_reach(heights, s.world, s.n.y, seam_lip(s.flags), s.radius, pixel_size, snow_up, snow_high) : 0.0;
+            if (clings > 0.0) {
                 snowed = saturate(ground_here(sky, s.world.xz).y);
             }
             float4 foot;
@@ -2771,9 +2874,16 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                                    foot, soil_part, shade, seam_white);
             }
             if (tn.a <= 1.5) {
-                ground = share;
-                lies = soil_part;
+                ground = share * outdoors.x; // (none under a roof)
+                lies = soil_part * outdoors.x;
                 heaped = true;
+            }
+            if (snowed > 0.0 && extras.wear.w != 0u) {
+                // Clumps of it over the drift, fewer higher up and the less snow lies.
+                const float height = snow_up / (snow_high * (0.25 + 0.75 * snowed));
+                if (height < 1.0) {
+                    seam_white.y = clings * saturate(snowed * 4.0) * wear_picture(extras.wear.x, spot, 2.0, clamp(1.0 - height, 0.01, 0.99), snow_high);
+                }
             }
             if (seam_white.x + seam_white.y > 0.0) {
                 // Under an open sky only: a metre out from its side (over its own foot the cover map has the thing

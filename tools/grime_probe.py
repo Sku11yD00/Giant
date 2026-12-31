@@ -182,11 +182,12 @@ def main():
             # What each part of it costs: the walls with one part at 0, in turns with all of it.
             walls = [e["id"] for e in tool("list_entities")["entities"] if e["name"].startswith("wall")]
             parts = {"all": {}, "no ground dirt": {"ground": 0}, "no blotches": {"noise": 0}, "no ground creep": {"seam": 0},
-                     "none": {"ground": 0, "noise": 0, "seam": 0, "copy_tone": 0}}
+                     "no streaks": {"streaks": 0}, "no algae": {"algae": 0},
+                     "none": {"ground": 0, "noise": 0, "seam": 0, "copy_tone": 0, "streaks": 0, "algae": 0}}
             cost = {name: [] for name in parts}
             for _ in range(rounds):
                 for name, given in parts.items():
-                    grime = {k: given.get(k) for k in ("ground", "noise", "seam", "copy_tone")}
+                    grime = {k: given.get(k) for k in ("ground", "noise", "seam", "copy_tone", "streaks", "algae")}
                     for wall in walls:
                         tool("set_entity", {"id": wall, "grime": grime})
                     editor.hover(30)
@@ -197,7 +198,7 @@ def main():
                   f"{mid(shading[True]):.3f}, off {mid(shading[False]):.3f} "
                   f"({mid(shading[True]) - mid(shading[False]):+.3f}); rounds {totals}")
             for wall in walls:  # (automatic again: the snow's pictures are of the walls as they come)
-                tool("set_entity", {"id": wall, "grime": {"ground": None, "noise": None, "seam": None, "copy_tone": None}})
+                tool("set_entity", {"id": wall, "grime": {"ground": None, "noise": None, "seam": None, "copy_tone": None, "streaks": None, "algae": None}})
             lf = editor.last_frame()
             print(f"grime_probe: instances {lf.get('instances')}, triangles {lf.get('triangles')}")
             snow_pictures(editor)

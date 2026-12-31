@@ -65,13 +65,17 @@ void grime_rows(const world::Material& material, GrimeRows rows, const SetGrime&
           world::k_grime_noise_size_max, "%.2f m", "How large the patches are.");
     if (rows == GrimeRows::blotches) return;
     value(set, "Ground dirt", "ground", automatic.ground, given.ground, 0.0f, 1.0f, "%.2f",
-          "Dirt splashed up its sides from the terrain. 0 on inside walls keeps them clean.");
+          "Dirt splashed up its sides from the terrain. None under a roof.");
     value(set, "Ground dirt height", "ground_height", automatic.ground_height, given.ground_height,
           world::k_grime_ground_height_min, world::k_grime_ground_height_max, "%.2f m", "How far up the dirt reaches.");
     value(set, "Ground creep", "seam", automatic.seam, given.seam, 0.0f, world::k_grime_seam_max, "%.2f m",
           "How far up its foot the ground reaches: soil against it, earth splashed in specks above, ending at this height. "
           "Under snow a drift banks against it instead, higher in deep snow. "
-          "Less on small things, none on what stands on a road. 0 on inside walls keeps them clean.");
+          "Less on small things, none on what stands on a road, none under a roof.");
+    value(set, "Rain streaks", "streaks", automatic.streaks, given.streaks, 0.0f, 1.0f, "%.2f",
+          "Dark runs that rainwater leaves down outside walls, strongest under their tops. None indoors.");
+    value(set, "Algae", "algae", automatic.algae, given.algae, 0.0f, 1.0f, "%.2f",
+          "Green patches at the damp foot of outside walls, more on the sides turned north. None indoors.");
 }
 
 void kit_grime_line() {
@@ -87,7 +91,7 @@ void add_grime_card(EditorState& state) {
     card.icon = icons::layers;
     card.about = "Dirt and wear laid over its look, worked out from its surface (brick, wood, metal...).";
     card.settings = {"Brightness spread", "Blotches", "Blotch size", "Ground dirt", "Ground dirt height", "Ground creep",
-                     "Smudges", "Fingerprints", "Dust", "Water spots"};
+                     "Rain streaks", "Algae", "Smudges", "Fingerprints", "Dust", "Water spots"};
     card.order = 300;
     // (A decal has a look of its own; skin, eyes and hair take no grime, glass its own wear: grime_of. A kit says where its pieces' is.)
     card.shows = [](const world::Entity& e) { return e.shape == world::Shape::kit || takes_grime(e.shape, e.material); };
@@ -117,7 +121,7 @@ void add_grime_card(EditorState& state) {
         bool on = state.render_settings.grime;
         if (Cards::reset_dot(!on, "Show grime", "Grime is off. Click the dot to show it again.")) edit.run("set_render_settings", {{"grime", true}});
         if (ImGui::Checkbox("Show grime", &on)) edit.run("set_render_settings", {{"grime", on}});
-        item_help("Show grime", "Brightness spread, blotches, ground dirt and ground creep. Off shows every surface clean, "
+        item_help("Show grime", "Brightness spread, blotches, ground dirt, ground creep, rain streaks and algae. Off shows every surface clean, "
                                 "to compare, and saves a little graphics time. Each thing keeps its values.");
     };
     state.sections.add("Picture", std::move(whole));

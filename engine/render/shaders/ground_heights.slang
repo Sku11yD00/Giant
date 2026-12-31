@@ -157,7 +157,7 @@ float seam_noise(float3 p, float period) {
 // `snow`: how much snow lies on the ground there, 0 to 1. `white`: what of it is on the thing, within `snow_lip`
 // metres of the ground (higher than the soil's lip: `up` may be over `lip`, the earth's parts are none there):
 // x, a drift banked against its foot, smooth and rounded, a couple of centimetres under a dusting to 0.7 of
-// snow_lip under deep snow, higher where the wind heaps it; y, snow clinging to the side over it (none yet).
+// snow_lip under deep snow, higher where the wind heaps it; y, snow clinging to the side over it (0 here: resolve.slang lays its picture).
 // Both none without snow (nothing more is read).
 float3 seam_cover(float up, float lip, float pixel, float2 xz, float snow, float snow_lip, out float2 white) {
     const float t = saturate(up / lip);
@@ -193,8 +193,8 @@ float3 seam_cover(float up, float lip, float pixel, float2 xz, float snow, float
         const float bank = 0.7 * snow_lip * saturate((0.05 + 0.95 * snow) * (0.2 + 0.8 * smoothstep(0.2, 0.8, heap)) * (0.85 + 0.3 * lump));
         const float soft = 0.004 + 0.08 * bank + pixel; // (never under a pixel: a hard top crawls along a far wall)
         white.x = (1.0 - smoothstep(bank - 0.3 * soft, bank + soft, up + (grit - 0.5) * 0.012)) * saturate(snow * 8.0);
-        // (Snow clinging to the side over it: none yet, white.y stays 0. Made of noise it read as white paint
-        // specks, as grey camouflage in soft mottles, as grey dust in an even bloom: it wants a picture of clumps.)
+        // (white.y stays 0: what clings over it is a picture of clumps, resolve.slang's. Made of noise it read as
+        // white paint specks, as grey camouflage in soft mottles, as grey dust in an even bloom.)
     }
     // (Under snow nothing splashes: the earth's specks and film go as it deepens, or they rimmed the drift brown.)
     const float earth = 1.0 - saturate(snow * 1.5);
@@ -243,6 +243,14 @@ float seam_snow_reach(WaterBed heights, float3 world, float n_y, float lip, floa
     float snow_lip = min(lip * 3.0, 0.75);
     float4 foot;
     return seam_reach(heights, world, n_y, snow_lip, radius * 1.75, pixel, foot, up) * saturate(1.0 + 2.0 * n_y);
+}
+// How much snow may cling to its side over that drift: `high` metres up, as far as a wind drives it into rough brick
+// (seven times the soil's lip, to 1.1 m; on a small thing over half its size). Wherever seam_snow_reach's is over 0 so
+// is this one.
+float seam_cling_reach(WaterBed heights, float3 world, float n_y, float lip, float radius, float pixel, out float up, out float high) {
+    high = min(lip * 7.0, 1.1);
+    float4 foot;
+    return seam_reach(heights, world, n_y, high, radius * 2.75, pixel, foot, up) * saturate(1.0 + 2.0 * n_y);
 }
 float seam_share(WaterBed heights, float3 world, float n_y, float lip, float radius, float pixel, float2 wrapped,
                  float snow, out float4 foot, out float soil, out float shade, out float2 white) {

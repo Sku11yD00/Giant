@@ -524,6 +524,11 @@ struct Material {
     // line where a mesh meets the ground. Where snow lies under an open sky, a drift banked against the foot
     // instead, higher the deeper the snow (to three times as high, at most 0.75 m).
     float grime_seam = 0.0f;
+    // What years of weather leave on its outside walls (0 to 1 each; world::Grime::streaks, algae): dark runs of
+    // rainwater, strongest under the wall's top; green algae at its damp foot. Only where the cover map
+    // (RenderSettings::weather_cover) shows it stands outdoors: none under a roof, none without the map.
+    float grime_streaks = 0.0f;
+    float grime_algae = 0.0f;
     // Glass's own wear (0 to 1 each; world::Grime::smudges, prints, dust, spots), with glass alone:
     // greasy smears, fingerprints, a dry dust film heaviest on faces turned up, dried water spots;
     // laid in the instance's own space (copies of one thing differ by Instance::seed). Each hazes
@@ -3595,6 +3600,7 @@ private:
     // The ground's heights this frame, for the sea's bed (draw_water) and grime near the ground (shading).
     // take_ground_heights: moves their store on, where the foliage pass has not this frame.
     void take_ground_heights(rhi::CommandList& cmd);
+    bool wear_pictures(); // m_wear there to be read (made the first time)
     gpu::WaterBed ground_heights_of(const View& view) const;
     u32 m_bed_table = 0, m_bed_table_offset = 0, m_bed_mask = 0;
     rhi::BufferHandle m_bed_pool;
@@ -3718,6 +3724,7 @@ private:
     rhi::TextureHandle m_sky_ambient;  // rgba16_float, 9 by 1: the sky's light from all round (spherical harmonics)
     rhi::TextureHandle m_cloud_map;    // rgba8_unorm, the clouds' pattern (made once)
     rhi::TextureHandle m_high_cloud_map; // rgba8_unorm, where the high clouds are of which kind (made once, in rows)
+    rhi::TextureHandle m_wear[3]; // bc4, with mips: what grime lays on walls: snow, streaks, algae (built in: assets/wear_*.bc4)
     rhi::TextureHandle m_high_cloud_kinds[3]; // bc4, with mips: ice seen from below, wispy, streaky and round (built in: assets/cirrus_*.bc4)
     rhi::TextureHandle m_cloud_noise;  // rgba8_unorm, the clouds' billows: a 3D noise's slices (made with the pattern)
     // The cloud stir map, two kept in turn (each frame's made from the last):

@@ -2279,13 +2279,15 @@ GIANT_TEST("render: d3d12 the ground lies at the foot of what stands on it as di
         const auto dusted = draw(0.5f, Blotches::world);
         std::printf("under snow: at its foot white %d, bare %d, own %d, past the lip %d touched %d; a dusting: low %d, a hand up %d\n",
                     whites(snowed, 0.01, 0.06), whites(snowed_bare, 0.01, 0.5), whites(snowed_rides, 0.01, 0.5),
-                    whites(snowed, 0.8, 1.5), touched(snowed, snowed_bare, 0.8, 1.5), whites(dusted, 0.0, 0.012),
+                    whites(snowed, 1.15, 1.5), touched(snowed, snowed_bare, 1.15, 1.5), whites(dusted, 0.0, 0.012),
                     whites(dusted, 0.15, 0.5));
         GIANT_CHECK(st.sky);
         GIANT_CHECK(whites(snowed, 0.01, 0.06) >= 90);
         GIANT_CHECK(whites(snowed_bare, 0.01, 0.5) == 0 && whites(snowed_rides, 0.01, 0.5) == 0);
-        // (It reaches higher than the soil does, the deepest of it to half a metre, and never past 0.8.)
-        GIANT_CHECK(whites(snowed, 0.8, 1.5) == 0 && touched(snowed, snowed_bare, 0.8, 1.5) == 0);
+        // (It reaches higher than the soil does, the deepest of it to half a metre; clumps of it cling over that, thin
+        // out upwards, and none is past 1.1 m.)
+        GIANT_CHECK(touched(snowed, snowed_bare, 0.6, 0.8) > 0 && whites(snowed, 0.6, 0.8) < 80);
+        GIANT_CHECK(whites(snowed, 1.15, 1.5) == 0 && touched(snowed, snowed_bare, 1.15, 1.5) == 0);
         GIANT_CHECK(touched(snowed, snowed_bare, 0.27, 0.45) > 0);
         // (A dusting: a couple of centimetres of it, not the wall a hand up.)
         GIANT_CHECK(whites(dusted, 0.15, 0.5) <= 10);
@@ -11210,6 +11212,150 @@ GIANT_TEST("render: d3d12 a dust puff hides what is behind it, lit; one behind t
     }
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);
+    device->destroy(target);
+}
+
+GIANT_TEST("render: d3d12 rain streaks, algae and the ground's dirt lie on a wall outdoors; under a roof, none") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) {
+        return; // not on Windows
+    }
+    RendererDesc rd; // a small voxel world (the cover map is made from it)
+    rd.voxel_clipmap.levels = 6;
+    rd.voxel_clipmap.bricks_per_axis = 16;
+    rd.voxel_bricks = 4096;
+    auto renderer = Renderer::create(*device, rd);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) {
+        return;
+    }
+    constexpr u32 k_w = 96, k_h = 96;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    // A pale wall 4 m high and 8 m long on flat ground, seen square on from the north (-z), its foot to its top.
+    const DVec3 foot{-6'400.0 + 20.0, 100.0, 640.0 + 20.0};
+    renderer->set_foliage_ground_grid(64.0, 64);
+    for (i32 z = 9; z <= 11; ++z) {
+        for (i32 x = -101; x <= -99; ++x) {
+            GIANT_CHECK(renderer->set_foliage_heights(x, z, std::vector<float>(usize{64} * 64, 100.0f)));
+        }
+    }
+    std::vector<Material> materials(2);
+    materials[0].base_color = {0.3f, 0.3f, 0.3f};
+    materials[1].base_color = {0.6f, 0.6f, 0.6f};
+    materials[1].roughness = 0.9f;
+    std::vector<Instance> instances(3);
+    instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
+    instances[0].position = foot;
+    instances[0].scale = {40.0f, 1.0f, 40.0f};
+    instances[1].mesh = renderer->builtin(BuiltinMesh::cube);
+    instances[1].position = foot + DVec3{0.0, 2.0, 0.0};
+    instances[1].scale = {8.0f, 4.0f, 0.6f};
+    instances[1].material = 1;
+    instances[2].mesh = renderer->builtin(BuiltinMesh::cube);
+    instances[2].scale = {14.0f, 0.6f, 14.0f};
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.antialiasing = false;
+    frame.settings.gi = false;
+    frame.settings.shadows = false; // (the roof's shade is not what this checks)
+    frame.settings.contact_shadows = false;
+    frame.settings.ambient_occlusion = false;
+    frame.settings.multisampling = false;
+    frame.settings.tone_mapper = ToneMapper::linear;
+    frame.settings.physical_sky = false;
+    frame.settings.voxel_ms_per_frame = 1000.0f;
+    frame.sky.on = true;
+    frame.view.position = foot + DVec3{0.0, 2.0, -4.3};
+    frame.view.orientation = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, k_pi);
+    frame.view.vertical_fov_degrees = 50.0f;
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{0.0f, 1.0f, -1.0f});
+    frame.lighting.sun_light = {1.0f, 1.0f, 1.0f};
+    frame.lighting.sky_light = {0.1f, 0.1f, 0.1f};
+    frame.lighting.ground_light = {0.1f, 0.1f, 0.1f};
+    struct Given {
+        float streaks = 0.0f, algae = 0.0f, ground = 0.0f;
+        bool roof = false;
+        Blotches blotches = Blotches::world;
+    };
+    const auto draw = [&](const Given& g) {
+        materials[1].grime_streaks = g.streaks;
+        materials[1].grime_algae = g.algae;
+        materials[1].grime_ground = g.ground;
+        instances[1].blotches = g.blotches;
+        instances[2].position = foot + (g.roof ? DVec3{0.0, 4.5, 0.0} : DVec3{0.0, 4.5, 60.0});
+        frame.materials = materials;
+        frame.instances = instances;
+        for (int i = 0; i < 16; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        return device->read_texture(target);
+    };
+    // Between two heights up the wall: pixels darker than the bare wall's, and greener than they are red, in hundredths.
+    struct Seen {
+        int darker = -1, green = -1;
+    };
+    const auto look = [&](const std::vector<u8>& p, const std::vector<u8>& bare, double low, double high) {
+        Seen o;
+        if (p.size() != usize{k_w} * k_h * 4 || bare.size() != p.size()) return o;
+        const double across = std::tan(degrees_to_radians(frame.view.vertical_fov_degrees) * 0.5) * 4.0; // (its face 4 m off)
+        int seen = 0, darker = 0, green = 0;
+        for (u32 y = 0; y < k_h; ++y) {
+            const double up = 2.0 + (0.5 - (y + 0.5) / k_h) * 2.0 * across;
+            if (up < low || up > high) continue;
+            for (u32 x = 0; x < k_w; ++x) {
+                const usize i = (usize{y} * k_w + x) * 4;
+                ++seen;
+                darker += int{p[i]} + 6 < int{bare[i]} ? 1 : 0;
+                green += int{p[i + 1]} > int{p[i]} + 6 ? 1 : 0;
+            }
+        }
+        if (seen > 0) o = {darker * 100 / seen, green * 100 / seen};
+        return o;
+    };
+    const auto bare = draw({});
+    const auto streaks = draw({.streaks = 1.0f});
+    const RenderStats st = renderer->last_stats();
+    const auto algae = draw({.algae = 1.0f});
+    const auto dirt = draw({.ground = 1.0f});
+    const auto rides = draw({.streaks = 1.0f, .algae = 1.0f, .ground = 1.0f, .blotches = Blotches::own});
+    const auto bare_under = draw({.roof = true});
+    const auto under = draw({.streaks = 1.0f, .algae = 1.0f, .ground = 1.0f, .roof = true});
+    const Seen high = look(streaks, bare, 2.4, 3.6), low = look(streaks, bare, 0.4, 1.6);
+    const Seen damp = look(algae, bare, 0.1, 0.5), dry = look(algae, bare, 0.8, 3.6);
+    const Seen splashed = look(dirt, bare, 0.1, 0.3), roofed = look(under, bare_under, 0.1, 3.6), moving = look(rides, bare, 0.1, 3.6);
+    std::printf("on a wall outdoors: streaks darken %d high up, %d low down; algae greens %d of its foot, %d over it; dirt darkens %d; "
+                "under a roof darker %d green %d; what moves %d\n",
+                high.darker, low.darker, damp.green, dry.green, splashed.darker, roofed.darker, roofed.green, moving.darker);
+    GIANT_CHECK(st.weather_cover && st.voxel_pending == 0); // (made in dry weather too: grime asks for it)
+    // Runs with wall between them, more to be seen under the top than at the foot.
+    GIANT_CHECK(high.darker >= 10 && high.darker <= 80 && low.darker >= 1 && low.darker < high.darker);
+    GIANT_CHECK(damp.green >= 5 && dry.green == 0 && dry.darker == 0);
+    GIANT_CHECK(splashed.darker >= 80);
+    GIANT_CHECK(roofed.darker == 0 && roofed.green == 0 && moving.darker == 0);
+    // With no map to tell a roof by: the ground's dirt as ever, nothing of what rain brings.
+    frame.settings.weather_cover = false;
+    const auto blind = draw({.streaks = 1.0f, .algae = 1.0f});
+    const auto blind_dirt = draw({.ground = 1.0f});
+    GIANT_CHECK(look(blind, bare, 0.1, 3.6).darker == 0 && look(blind_dirt, bare, 0.1, 0.3).darker >= 80);
+    frame.settings.weather_cover = true;
+    frame.settings.grime = false;
+    GIANT_CHECK(look(draw({.streaks = 1.0f, .algae = 1.0f, .ground = 1.0f}), bare, 0.1, 3.6).darker == 0);
     device->destroy(target);
 }
 

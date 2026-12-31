@@ -56,6 +56,9 @@ namespace giant::render::assets {
 std::span<const std::uint8_t> cirrus_wispy();
 std::span<const std::uint8_t> cirrus_streaky();
 std::span<const std::uint8_t> cirrus_round();
+std::span<const std::uint8_t> wear_snow();
+std::span<const std::uint8_t> wear_streaks();
+std::span<const std::uint8_t> wear_algae();
 } // namespace giant::render::assets
 
 namespace giant::render {
@@ -366,6 +369,8 @@ gpu::MaterialGrime grime_of(const Material& m, u32 flags) {
     g.noise_frequency = static_cast<float>(g.noise_period / gpu::k_grime_wrap);
     g.ground = std::isfinite(m.grime_ground) ? std::clamp(m.grime_ground, 0.0f, 1.0f) : 0.0f;
     g.ground_height = std::isfinite(m.grime_ground_height) ? std::clamp(m.grime_ground_height, 0.05f, 10.0f) : 0.6f;
+    const auto byte = [](float v) { return static_cast<u32>(std::lround((std::isfinite(v) ? std::clamp(v, 0.0f, 1.0f) : 0.0f) * 255.0f)); };
+    g.wear = byte(m.grime_streaks) | byte(m.grime_algae) << 8u;
     return g;
 }
 
@@ -487,6 +492,7 @@ struct Renderer::FrameData {
     rhi::TransientMemory roads; // a gpu::MaterialRoad per material (none: no road)
     bool grime_ground = false; // some material has dirt splashed up from the ground, or a seam (the heights are wanted)
     bool grime_seam = false;   // the ground creeps up some material
+    bool grime_wear = false;   // some material has rain streaks or algae
     rhi::TransientMemory grime; // a gpu::MaterialGrime per material, the default last (none: no grime anywhere)
     rhi::TransientMemory glow;  // a gpu::MaterialGlow per material, the default last (none: no glow map or tint anywhere)
     rhi::TransientMemory relief_reach; // with relief: a float per material, the default last (gpu::CullPush::relief_reach)
@@ -667,7 +673,7 @@ Renderer::~Renderer() {
                                       m_histogram_readback[2]}) {
         m_device.destroy(b);
     }
-    for (const rhi::TextureHandle t : {m_sky_view, m_cloud_map, m_high_cloud_map, m_high_cloud_kinds[0], m_high_cloud_kinds[1], m_high_cloud_kinds[2], m_cloud_noise, m_cloud_stir[0], m_cloud_stir[1], m_cloud_shadow, m_clouds_a, m_clouds_raw, m_clouds_raw_b, m_clouds_b, m_shelter[0], m_shelter[1], m_cover, m_cover_falling, m_shore[0], m_shore[1], m_chop_move[0][0], m_chop_move[0][1], m_chop_move[0][2], m_chop_move[1][0], m_chop_move[1][1], m_chop_move[1][2], m_chop_move[2][0], m_chop_move[2][1], m_chop_move[2][2], m_chop_lean[0][0], m_chop_lean[0][1], m_chop_lean[0][2], m_chop_lean[1][0], m_chop_lean[1][1], m_chop_lean[1][2], m_chop_lean[2][0], m_chop_lean[2][1], m_chop_lean[2][2], m_ripples[0], m_ripples[1], m_foam_pattern, m_sea_ice[0], m_sea_ice[1], m_sky_multi,
+    for (const rhi::TextureHandle t : {m_wear[0], m_wear[1], m_wear[2], m_sky_view, m_cloud_map, m_high_cloud_map, m_high_cloud_kinds[0], m_high_cloud_kinds[1], m_high_cloud_kinds[2], m_cloud_noise, m_cloud_stir[0], m_cloud_stir[1], m_cloud_shadow, m_clouds_a, m_clouds_raw, m_clouds_raw_b, m_clouds_b, m_shelter[0], m_shelter[1], m_cover, m_cover_falling, m_shore[0], m_shore[1], m_chop_move[0][0], m_chop_move[0][1], m_chop_move[0][2], m_chop_move[1][0], m_chop_move[1][1], m_chop_move[1][2], m_chop_move[2][0], m_chop_move[2][1], m_chop_move[2][2], m_chop_lean[0][0], m_chop_lean[0][1], m_chop_lean[0][2], m_chop_lean[1][0], m_chop_lean[1][1], m_chop_lean[1][2], m_chop_lean[2][0], m_chop_lean[2][1], m_chop_lean[2][2], m_ripples[0], m_ripples[1], m_foam_pattern, m_sea_ice[0], m_sea_ice[1], m_sky_multi,
                                        m_sky_aerial, m_sky_aerial_through, m_sky_ambient, m_air_light, m_zone_fog[0], m_zone_fog[1], m_aurora_map}) {
         m_device.destroy(t);
     }
@@ -3822,6 +3828,28 @@ void Renderer::cull_walk(rhi::CommandList& cmd, const CullBuffers& c, const gpu:
     }
 }
 
+// What grime lays on walls (assets/wear_*.bc4). False: one could not be made (none is drawn).
+bool Renderer::wear_pictures() {
+    const std::span<const std::uint8_t> pictures[3] = {assets::wear_snow(), assets::wear_streaks(), assets::wear_algae()};
+    for (u32 k = 0; k < 3; ++k) {
+        if (m_wear[k].valid()) continue;
+        rhi::TextureDesc desc;
+        desc.width = 2048;
+        desc.height = 2048;
+        desc.format = rhi::Format::bc4_unorm;
+        desc.usage = rhi::TextureUsage::sampled;
+        desc.mips = 10; // (2048 to 4)
+        desc.name = "grime: a picture laid on walls";
+        if (pictures[k].size() != rhi::texture_bytes(desc)) {
+            log_error("render", "a built-in grime picture is not the size its description has (assets/wear_*.bc4)");
+            return false;
+        }
+        m_wear[k] = m_device.create_texture(desc, pictures[k]);
+        if (!m_wear[k].valid()) return false;
+    }
+    return true;
+}
+
 // The ground's heights moved on (uploads within the budget) and their table made, in a frame the foliage
 // pass did not run.
 void Renderer::take_ground_heights(rhi::CommandList& cmd) {
@@ -6782,6 +6810,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     bool any_grime = false;
     data.grime_ground = false;
     data.grime_seam = false;
+    data.grime_wear = false;
     for (usize i = 0; i < material_limit; ++i) {
         // (The ground creeping up it: in its flags, terrain.slang's pass reads no table for it.)
         if (const u32 seam = frame.settings.grime ? seam_bits(frame.materials[i], m_gpu_materials[i].flags) : 0u; seam != 0u) {
@@ -6791,8 +6820,9 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         }
         m_gpu_grime.push_back(grime_of(frame.materials[i], m_gpu_materials[i].flags));
         any_grime = any_grime || m_gpu_grime.back().copy_tone > 0.0f || m_gpu_grime.back().noise > 0.0f ||
-                    m_gpu_grime.back().ground > 0.0f || m_gpu_grime.back().glass_wear != 0u;
-        data.grime_ground = data.grime_ground || m_gpu_grime.back().ground > 0.0f;
+                    m_gpu_grime.back().ground > 0.0f || m_gpu_grime.back().glass_wear != 0u || m_gpu_grime.back().wear != 0u;
+        data.grime_ground = data.grime_ground || m_gpu_grime.back().ground > 0.0f || (m_gpu_grime.back().wear >> 8u) != 0u;
+        data.grime_wear = data.grime_wear || m_gpu_grime.back().wear != 0u;
     }
     m_gpu_grime.push_back(gpu::MaterialGrime{});
     data.grime = any_grime ? cmd.upload(bytes_of(m_gpu_grime)) : rhi::TransientMemory{};
@@ -7793,6 +7823,12 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         extras.grime_place[0] = wrap(frame.view.position.x);
         extras.grime_place[1] = wrap(frame.view.position.y);
         extras.grime_place[2] = wrap(frame.view.position.z);
+        if ((data.grime_wear || data.grime_seam) && wear_pictures()) {
+            extras.wear_snow = m_device.read_descriptor(m_wear[0]);
+            extras.wear_streaks = m_device.read_descriptor(m_wear[1]);
+            extras.wear_algae = m_device.read_descriptor(m_wear[2]);
+            extras.wear_on = 1u;
+        }
         // What the weather did to what stands in the open, one value for the view (glass's wear reads it).
         if (frame.sky.on && settings.wet_surfaces) { // (renderer.cpp's cover map counts them on the same terms)
             const auto byte = [](float v) {
@@ -10807,7 +10843,9 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
     }
     // (and for what the weather did to what stands in the open: glass's wear asks how open it stands)
     const bool weathered = settings.grime && settings.wet_surfaces && (sky.rinsed > 0.0f || sky.spotted > 0.0f || sky.frost > 0.0f);
-    const bool cover = settings.weather_cover && (falling || surfaces || weathered || sand) && (voxels || p.cover_bodies != 0);
+    // (and for grime: rain streaks, algae and dirt from the ground are for what stands outdoors)
+    const bool worn = settings.grime && (data.grime_wear || data.grime_ground);
+    const bool cover = settings.weather_cover && (falling || surfaces || weathered || worn || sand) && (voxels || p.cover_bodies != 0);
     p.weather_flags = (falling ? 1u : 0u) | (surfaces ? 2u : 0u) | (cover ? 4u : 0u) | (sand ? 8u : 0u);
     p.cover = m_device.read_descriptor(m_cover);
     p.cover_falling = m_device.read_descriptor(p.cover_bodies != 0 ? m_cover_falling : m_cover);

@@ -178,7 +178,7 @@ struct MaterialGrime {
     // Glass's own wear (render::Material::glass_smudges and on), 8 bits each from the lowest:
     // smudges, prints, dust, spots (0 to 255 for 0 to 1). Read by ps_glass alone.
     u32 glass_wear;
-    float pad;
+    u32 wear; // rain streaks and algae (render::Material::grime_streaks, grime_algae), 8 bits each from the lowest
 };
 // A road's section by material (render::Material::road_repeat and the rest): resolve.slang's
 // road_shape. Repeat 0: not a road's mesh (a slab thrown off one keeps its `dry`).
@@ -886,8 +886,14 @@ struct ResolveExtras {
     u32 road_count;
     // The far field's light from its own pass (resolve.slang's cs_far), the frame's size (far_on 0: none).
     u32 far_light;
+    // The pictures grime lays on walls (assets/wear_*.bc4: clinging snow, rain streaks, algae; wear_on 0: none is read).
+    u32 wear_snow;
+    u32 wear_streaks;
+    u32 wear_algae;
+    u32 wear_on;
 };
-static_assert(sizeof(ResolveExtras) == 712);
+static_assert(sizeof(ResolveExtras) == 728);
+static_assert(offsetof(ResolveExtras, wear_snow) == 712); // (shading_extras.slang's load)
 static_assert(offsetof(ResolveExtras, roads) == 696); // (shading_extras.slang's load; far_light its fourth)
 static_assert(offsetof(ResolveExtras, glow) == 680); // (shading_extras.slang's load)
 static_assert(offsetof(ResolveExtras, grime_ground) == 632); // (resolve.slang's k_grime_ground_at)
