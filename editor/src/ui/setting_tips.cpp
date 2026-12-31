@@ -129,7 +129,7 @@ constexpr Tip k_tips[] = {
     {"Hour", "The time of day, 0 to 24."},
     {"Day of year", "1 to 365: the season decides how high the sun climbs."},
     {"Seasons", "How far leaves and grass turn with the day of the year. 0 keeps them green all year. Near the equator (within 15 degrees) they stay green by the date, whatever this says."},
-    {"Leaves as of day", "Holds leaves and grass at one day of the year, whatever the date, the latitude or the clock: 290 is high autumn, 320 half bare, 350 winter's bare branches. 0 follows the date, half a year on south of the equator."},
+    {"Leaves as of day", "Holds leaves and grass at one day of the year, whatever the date, the latitude or the clock: 290 is high autumn, 320 half bare, 350 bare. 0 follows the date (half a year on south of the equator)."},
     {"Latitude", "How far north or south the world lies: 0 the equator, 90 the pole."},
     {"North", "Which way north is, degrees."},
     {"Speed in play", "How many times faster than real time the day passes while playing. 0 stops it."},
