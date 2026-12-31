@@ -121,6 +121,20 @@ struct BuildingPlan {
     bool no_stair_side = false;     // stairs with a landing left out: no floor beside any tile to step from
     std::string problem;
 };
+// A piece of the set's that runs along a roof's eaves (its trim, fascia or gutter), as its kit has it.
+struct RoofEdgePiece {
+    usize variant = 0;     // its number among the set's roof_edge pieces
+    DVec3 lo{}, hi{};      // its box in the kit's frame, x along it
+    bool turned = false;   // its outer side is the kit's -z: laid turned round
+};
+// The set's roof_edge pieces that can run along an eave: longer than twice their height and depth and a
+// quarter of the module to four long, at most a quarter of a storey high and a third of a module deep, all as
+// long as the first (within a twentieth). A corner, an end cap or a panel named an edge is none (`why`, if
+// given, says so when no piece is left). A file's outer side is the one its body lies on from its own origin
+// (its origin at its back); one made round its origin has it at +z, as a roof piece's low edge. `read`: import
+// files not in memory yet.
+std::vector<RoofEdgePiece> roof_edge_pieces(const EditorState& state, const world::BuildingSet& set, bool read, std::string* why = nullptr);
+
 // `gable_height`: the set's gable piece's own height (0: unknown, not raised).
 inline constexpr float k_default_roof_pitch = 35.0f;
 inline constexpr float k_default_roof_overhang = 0.4f; // metres past the walls (build_building's)
@@ -132,11 +146,12 @@ inline constexpr float k_default_roof_overhang = 0.4f; // metres past the walls 
 // (stairs_have_landings), so each stands as the one under it, by a side that has floor. `roof_thickness`: the
 // roof files' own (0: the set's thickness), which a made gable's top is kept inside. `overhang`: metres a
 // gable or hip roof reaches past the walls at its eaves and a gable's ends (at most half a module; less at
-// a steep roof's eaves).
+// a steep roof's eaves). `edges`: the pieces run along a gable or hip roof's eaves (roof_edge_pieces; none: bare),
+// hung on the slabs' low ends, the tops level, or on the walls' faces where the roof ends over them.
 BuildingPlan plan_building(const world::BuildingSet& set, std::span<const DVec3> points, usize storeys, bool floors, RoofKind roof,
                            float pitch, usize most, double gable_height = 0.0, usize window_every = 0, bool door = false,
                            bool stairs = false, bool landings = false, double roof_thickness = 0.0,
-                           double overhang = 0.0);
+                           double overhang = 0.0, std::span<const RoofEdgePiece> edges = {});
 // Whether the set's stairs are a grey box's two flights and a half landing in one module (made since
 // landings were; a set saved before has one straight flight): they come back to the side they left, so
 // `landings` stands every storey's alike instead of switching back.

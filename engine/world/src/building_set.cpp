@@ -73,6 +73,8 @@ std::optional<BuildingRole> role_from_file_name(std::string_view file_name) {
     if (any({"roof", "roofing", "rooftop"})) {
         return any({"edge", "eave", "eaves", "trim", "end", "side", "corner"}) ? BuildingRole::roof_edge : BuildingRole::roof;
     }
+    // (Along a roof's eaves whatever else it says, but on a wall: "Gutter_A", "Fascia_Board".)
+    if (any({"gutter", "gutters", "guttering", "fascia", "eave", "eaves"}) && !any({"wall", "walls", "facade"})) return BuildingRole::roof_edge;
     // (An opening wins over what it is in: a skylight's ceiling is a window, a hatch's floor a door.)
     if (any({"door", "doors", "doorway", "doorframe", "entrance", "entry", "gate", "gateway", "archway"})) return BuildingRole::door;
     if (any({"window", "windows", "win", "wnd", "glass", "glazed"})) return BuildingRole::window;
