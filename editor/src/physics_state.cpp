@@ -130,7 +130,7 @@ std::vector<PhysicsState::ShotHit> PhysicsState::take(std::span<const sim::Bulle
                         {static_cast<world::EntityId>(hit.owner), hit.piece, hit.point, hit.normal, hit.energy * blow_per_joule, true});
         }
         if (hit.owner != 0 && hit.piece && hit.energy > 0.0f) {
-            strikes.push_back({hit.owner, *hit.piece, hit.energy * blow_per_joule, hit.direction});
+            strikes.push_back({hit.owner, *hit.piece, hit.energy * blow_per_joule, hit.direction, 0.0f, 0.0f, hit.point});
             struck_by.push_back(out.size() - 1);
         }
     }
@@ -173,7 +173,7 @@ void PhysicsState::shove(world::EntityId from, const sim::RayHit& on, const Vec3
     if (owner.entity == 0 || !owner.piece) return;
     add_blow({BlowKind::limb, from, on.point, 0.0f, impulse, way, true});
     if (m_scene_at != nullptr) m_marks.add(*m_scene_at, m_bodies, {owner.entity, owner.piece, on.point, way * -1.0f, impulse, false});
-    const sim::ScenePhysics::Strike strike{owner.entity, *owner.piece, impulse, way, speed};
+    const sim::ScenePhysics::Strike strike{owner.entity, *owner.piece, impulse, way, speed, 0.0f, on.point};
     m_bodies.strike(std::span<const sim::ScenePhysics::Strike>(&strike, 1));
 }
 
@@ -1044,8 +1044,8 @@ PhysicsState::Swing PhysicsState::swing(const DVec3& origin, const Vec3& directi
     told.impulse = impulse;
     m_bodies.tell(told);
     add_blow({BlowKind::limb, 0, out.point, 0.0f, impulse, way, false});
-    if (m_bodies.breaks(out.body) && out.piece) {
-        const sim::ScenePhysics::Strike strike{out.entity, *out.piece, impulse, way, 4.0f};
+    if (m_bodies.breaks(out.body, out.part) && out.piece) {
+        const sim::ScenePhysics::Strike strike{out.entity, *out.piece, impulse, way, 4.0f, 0.0f, out.point};
         out.loosened = m_bodies.strike(std::span<const sim::ScenePhysics::Strike>(&strike, 1)).front();
         return out;
     }
@@ -1141,8 +1141,8 @@ PhysicsState::Kick PhysicsState::kick(world::EntityId from, const DVec3& origin,
             m_marks.add(*m_scene_at, m_bodies, {owner.entity, owner.piece, hit->point, hit->normal, impulse, false});
         }
         usize loosened = 0;
-        if (m_bodies.breaks(hit->body) && owner.piece) {
-            const sim::ScenePhysics::Strike strike{owner.entity, *owner.piece, impulse, along, speed, sim::ScenePhysics::k_least_wear_share};
+        if (m_bodies.breaks(hit->body, hit->part) && owner.piece) {
+            const sim::ScenePhysics::Strike strike{owner.entity, *owner.piece, impulse, along, speed, sim::ScenePhysics::k_least_wear_share, hit->point};
             loosened = m_bodies.strike(std::span<const sim::ScenePhysics::Strike>(&strike, 1)).front();
         } else if (const auto tree = m_forest.tree_of(hit->body)) {
             loosened = m_forest.strike(hit->body, hit->point, along, impulse) ? 1 : 0;

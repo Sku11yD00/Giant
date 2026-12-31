@@ -16,6 +16,8 @@
 
 #include "giant/core/math.h"
 #include "giant/core/types.h"
+#include "giant/geometry/mesh.h"
+#include "giant/render/renderer.h"
 #include "giant/world/cell.h"
 #include "giant/world/ground_recipe.h"
 #include "giant/world/road_props.h"
@@ -23,6 +25,7 @@
 #include "giant/world/scene.h"
 #include "giant/world/terrain.h"
 
+#include <map>
 #include <memory>
 #include <optional>
 #include <span>
@@ -30,6 +33,7 @@
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace giant::editor {
@@ -61,6 +65,28 @@ struct RoadPropWire {
     float aox = 0.0f, aoz = 0.0f, box = 0.0f, boz = 0.0f;
     float height = 8.0f, sag = 0.03f;
     world::EntityId a = 0, b = 0; // the props it hangs from
+    u32 strand = 0;               // which of the wires between them
+};
+// Its id as a guest of the scene, once a prop it hangs from is down (road_bodies.h): the same as long as its props are.
+world::EntityId road_wire_id(const RoadPropWire& wire);
+// Where its two ends are held on the ground as it is; none: no ground there.
+std::optional<std::pair<DVec3, DVec3>> road_wire_ends(const RoadPropWire& wire, const world::Terrain& terrain);
+
+// What draws a wire hanging between two whole props: one mesh a metre from end to end along x (its middle at the
+// origin), sagging under it, stretched evenly to its span by its instance, and hanging in the wind (prepare_mesh's
+// `top` under 0). Wires of nearly one sag and thickness share it: a road's all do.
+geometry::TriangleMesh road_wire_mesh(float sag, float thin); // both shares of the span
+class RoadWireMeshes {
+public:
+    // Without a renderer (tests of the scene alone) there are none.
+    explicit RoadWireMeshes(render::Renderer* renderer) : m_renderer(renderer) {}
+    render::MeshId of(float sag, double span);
+    usize count() const { return m_made.size(); }
+    static constexpr usize k_most = 256; // (past it the nearest made is taken)
+
+private:
+    render::Renderer* m_renderer;
+    std::map<std::pair<i32, i32>, render::MeshId> m_made; // by sag and thickness, in steps
 };
 
 // A prop's id as a guest of the scene (world::Scene::put_guest): from its road's name (road_edit.h path_names), its
@@ -109,7 +135,6 @@ public:
     // The recipe step a prop's path is (RoadProp::path).
     std::optional<u32> step_of(u32 path) const;
 
-    static constexpr u32 k_wire_points = 9;      // a wire's line: 8 straight pieces
     static constexpr float k_wire_width = 0.03f; // metres
     static constexpr double k_chunk = 256.0;     // metres of path
     static constexpr double k_budget_ms = 0.3;

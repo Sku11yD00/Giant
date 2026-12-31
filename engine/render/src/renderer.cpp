@@ -31,6 +31,7 @@
 #include "water_sim.h"
 #include "foliage.h"
 #include "gpu_layout.h"
+#include "season_color.h"
 #include "render_shaders.h"
 #include "shadow_pages.h"
 #include "skin_lod.h"
@@ -194,6 +195,11 @@ gpu::Material to_gpu(const Material& m, Descriptor&& descriptor, usize skin_look
                      (m.skin_sized ? gpu::k_material_skin_sized : 0u);
     } else if (m.hair_card_look < std::min<usize>(hair_card_looks, k_max_hair_card_looks) && !m.terrain) {
         out.flags |= gpu::k_material_hair_cards | ((m.hair_card_look + 1) << gpu::k_material_look_shift);
+    }
+    const u32 own_look = gpu::k_material_skin | gpu::k_material_eye | gpu::k_material_hair_cards | gpu::k_material_ground;
+    if ((out.flags & own_look) == 0u) {
+        const SeasonTurn turn = turns_as(m);
+        out.flags |= turn == SeasonTurn::leaves ? gpu::k_material_season_leaves : turn == SeasonTurn::grass ? gpu::k_material_season_grass : 0u;
     }
     return out;
 }
@@ -400,7 +406,7 @@ u32 seam_bits(const Material& m, u32 flags) {
 // wind_reach with swayer_of): 0 for still ones and past wind_distance.
 float wind_reach(const FrameInput& frame, const Instance& in, float top) {
     const float distance = frame.settings.wind_distance;
-    if (!(distance > 0.0f) || !std::isfinite(distance) || !(top > 0.0f)) return 0.0f;
+    if (!(distance > 0.0f) || !std::isfinite(distance) || top == 0.0f) return 0.0f;
     // (Most are past the distance: told before the material is looked at.)
     const DVec3 rel = in.position - frame.view.position;
     const double away2 = rel.x * rel.x + rel.y * rel.y + rel.z * rel.z;
@@ -417,7 +423,7 @@ float wind_reach(const FrameInput& frame, const Instance& in, float top) {
     WindState wind = frame.wind;
     wind.velocity.y = 0.0f;
     wind.gustiness = std::isfinite(wind.gustiness) ? std::clamp(wind.gustiness, 0.0f, 1.0f) : 0.0f;
-    return max_sway_offset(wind, top * scale, w.sway, w.flutter) * fade;
+    return max_sway_offset(wind, std::fabs(top) * scale, w.sway, w.flutter) * fade; // (under 0: it hangs that deep)
 }
 
 } // namespace
@@ -470,7 +476,7 @@ constexpr double k_cloud_shadow_metres = 32000.0; // the square the cloud shadow
 // k_billow_metres 2600, k_billow_detail_metres 420; sky.slang's storms 1800, 900, 720).
 constexpr double k_billow_period = 327600.0;
 // Metres blown snow's streaks wrap at along and across the wind: their noises (sky_common.slang
-// weather_surface, cells 1/0.2, 1/0.5 along, 1/2.5, 1/6 across) repeat a whole number of times.
+// weather_surface: their scales are whole tenths of a cell a metre) repeat a whole number of times.
 constexpr double k_drift_period = 40960.0;
 constexpr u32 k_cover_size = 256;        // the cover map (sky_common.slang has the same)
 constexpr double k_cover_near = 0.25;    // metres a texel of its near square (sky_common.slang has the same)
@@ -1527,7 +1533,7 @@ std::shared_ptr<PreparedMesh> Renderer::prepare_mesh(geometry::ClusterMesh data,
     for (const geometry::Vertex& v : data.vertices) {
         if (std::isfinite(v.position.y)) out->top = std::max(out->top, v.position.y);
     }
-    if (std::isfinite(top)) out->top = std::max(out->top, top);
+    if (std::isfinite(top)) out->top = top < 0.0f ? top : std::max(out->top, top);
     box_of(data.vertices, out->box_center, out->box_half);
     out->data = std::make_shared<const geometry::ClusterMesh>(std::move(data));
     return out;
@@ -4059,6 +4065,12 @@ void Renderer::grow_foliage(rhi::CommandList& cmd, const FrameData& data, const 
             const Material& m = f.material < frame.materials.size() ? frame.materials[f.material] : fallback;
             const Vec3 a = m.base_color_texture != k_no_texture ? m.base_color_average : Vec3{1.0f, 1.0f, 1.0f};
             c = {m.base_color.x * a.x, m.base_color.y * a.y, m.base_color.z * a.z};
+            // (Turned with the year, as its blades are near by.)
+            const u32 turns = f.material < m_gpu_materials.size() ? m_gpu_materials[f.material].flags : 0u;
+            if ((turns & (gpu::k_material_season_leaves | gpu::k_material_season_grass)) != 0u) {
+                c = season_color(c, finite_in(frame.season_turned, 0.0f, 1.0f, 0.0f), finite_in(frame.season_withered, 0.0f, 1.0f, 0.0f),
+                                 0.4f, 0.5f, (turns & gpu::k_material_season_grass) != 0u);
+            }
         }
         const auto unit = [](float v) { return std::isfinite(v) ? std::clamp(v, 0.0f, 1.0f) : 0.0f; };
         g.far_color[0] = unit(c.x);
@@ -5295,6 +5307,7 @@ void Renderer::sway_shadows(const FrameInput& frame) {
                 float reach = 0.0f;
                 for (u32 k = 0; k < look.mesh_count; ++k) {
                     const float top = m_meshes[look.meshes[k]].top;
+                    if (!(top > 0.0f)) continue; // (it does not sway, or hangs: its shadow keeps still)
                     for (u32 j = 0; j < look.material_count; ++j) {
                         if ((look.pairs[k] >> j & 1u) == 0) continue;
                         const auto& lean = m_material_lean[std::min<usize>(look.materials[j], material_limit)];
@@ -6203,8 +6216,13 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
             m_gi_allowed = std::min(most_bricks, 2u * m_gi_allowed);
         }
         m_gi_allowed = m_gi_budget->vary(m_gi_allowed); // (now and then, for the budget's fit)
-        if (m_gi_light_known && light_jumped(m_gi_light_before, frame.lighting)) m_light_plan->jumped(frame.view.position);
+        const float turned = finite_in(frame.season_turned, 0.0f, 1.0f, 0.0f), withered = finite_in(frame.season_withered, 0.0f, 1.0f, 0.0f);
+        // (Leaves another colour at once, a date set by hand: the light they give back too.)
+        const bool recolored = std::fabs(turned - m_gi_turned_before) + std::fabs(withered - m_gi_withered_before) > 0.1f;
+        if (m_gi_light_known && (recolored || light_jumped(m_gi_light_before, frame.lighting))) m_light_plan->jumped(frame.view.position);
         m_gi_light_before = frame.lighting;
+        m_gi_turned_before = turned;
+        m_gi_withered_before = withered;
         m_gi_light_known = true;
         m_light_plan->plan(*m_voxels, m_gi_allowed, m_voxel_body_lists->changes());
         m_voxel_ground->fill(m_light_plan->jobs(), m_voxels->clipmap(), frame.ground);
@@ -6662,11 +6680,19 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     k.tone[0] = in_range(settings.tone_white, 0.5f, 64.0f, 6.0f);
     k.tone[1] = in_range(settings.tone_contrast, 0.5f, 2.0f, 1.0f);
     k.tone[2] = in_range(settings.tone_saturation, 0.0f, 2.0f, 1.0f);
-    k.tone[3] = in_range(settings.tone_toe, 0.0f, 1.0f, 1.0f);
+    k.tone[3] = in_range(settings.tone_toe, 0.0f, 1.0f, RenderSettings{}.tone_toe);
     // The screen: an HDR10 target's paper white and how far over it the peak is.
     k.display[0] = m_hdr ? 1.0f : 0.0f;
     k.display[1] = m_display.paper;
     k.display[2] = m_display.peak / m_display.paper;
+    k.season[0] = finite_in(frame.season_turned, 0.0f, 1.0f, 0.0f);
+    k.season[1] = finite_in(frame.season_withered, 0.0f, 1.0f, 0.0f);
+    const auto season_place = [](double v) {
+        const double m = std::fmod(v, 4096.0);
+        return std::isfinite(m) ? static_cast<float>(m < 0.0 ? m + 4096.0 : m) : 0.0f;
+    };
+    k.season[2] = season_place(frame.view.position.x);
+    k.season[3] = season_place(frame.view.position.z);
     k.exposure = update_exposure(frame, lit_view);
     k.ground_light[3] = flash_seen(light.flash, k.exposure); // (common.slang ambient_light2)
     k.debug_view = static_cast<u32>(settings.debug_view);
@@ -6832,6 +6858,10 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         const u32 own_look = gpu::k_material_skin | gpu::k_material_eye | gpu::k_material_hair_cards | gpu::k_material_glass;
         if ((m.flags & gpu::k_material_two_sided) != 0u && (m.flags & own_look) == 0u) {
             m.flags |= gpu::k_material_blades;
+            // (Its tufts turn as grass, those of a file that marks them as leaves, for their light, too.)
+            if (frame.materials[f.material].season == SeasonTurn::automatic) {
+                m.flags = (m.flags & ~gpu::k_material_season_leaves) | gpu::k_material_season_grass;
+            }
         }
     }
     m_gpu_materials.push_back(to_gpu(Material{}, texture_descriptor, 0, 0, 0));
@@ -7355,7 +7385,11 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         // (A posed skin moves its vertices off the bind box: the sphere only.)
         const bool boxed = m.skin == nullptr && m.box_half.x >= 0.0f;
         set4(e.box_center, m.box_center, 0.0f);
-        set4(e.box_half, boxed ? m.box_half : Vec3{-1.0f, -1.0f, -1.0f}, 0.0f);
+        const Vec3 half = boxed ? m.box_half : Vec3{-1.0f, -1.0f, -1.0f};
+        e.box_half[0] = half.x;
+        e.box_half[1] = half.y;
+        e.box_half[2] = half.z;
+        e.paint = m.skin != nullptr ? geometry::k_paint_in_words : m.data->paint;
         if (used[id]) {
             // (No barriers for its buffers: they are only read, and a buffer left in common is
             // promoted to a read state by its first use, for free, decaying when the frame's
@@ -10249,13 +10283,14 @@ void Renderer::copy_streaming_stats() {
 bool Renderer::ensure_voxel_light() {
     if (!m_voxel_light.valid() && !m_voxel_light_failed) {
         rhi::BufferDesc desc;
-        // Two slots a voxel (voxel_gi.slang's light_slot): a thin voxel's light for each face.
-        desc.size = u64{m_voxels->capacity()} * voxel::k_brick_voxels * 2 * 4;
+        // Two slots a voxel (voxel_gi.slang's light_slot): a thin voxel's light for each face. A word each, and at
+        // the end a byte each: how bright the face was by its brick alone (voxel_light.slang's own_light).
+        desc.size = u64{m_voxels->capacity()} * voxel::k_brick_voxels * 2 * (4 + 1);
         desc.usage = rhi::BufferUsage::shader_read | rhi::BufferUsage::shader_write;
         desc.name = "voxel light";
         m_voxel_light = m_device.create_buffer(desc);
         if (!m_voxel_light.valid()) {
-            // Not tried again every frame (a failing 128 MiB allocation each
+            // Not tried again every frame (a failing 160 MiB allocation each
             // frame would hitch); turning gi off and on tries again.
             m_voxel_light_failed = true;
             log_error("render", "could not create the voxel light pool (out of GPU memory?); no global illumination");

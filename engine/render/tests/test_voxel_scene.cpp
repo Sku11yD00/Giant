@@ -1536,6 +1536,17 @@ GIANT_TEST("voxel scene: leafy stand-ins are far woods' voxels only in levels of
     ++b.version;
     settle();
     GIANT_CHECK(b.voxel_at(face, packed, 0) && !voxel::cut_voxel(packed) && (packed & voxel::k_leaf_bit) != 0);
+    // Said to turn otherwise: built again, and it says so.
+    // (By itself a one-sided thing with sway stays green near by, so here too.)
+    GIANT_CHECK(voxel::turn_of(packed) == voxel::Turn::stays);
+    for (const SeasonTurn t : {SeasonTurn::leaves, SeasonTurn::grass, SeasonTurn::evergreen}) {
+        b.materials[0].season = t;
+        ++b.version;
+        settle();
+        GIANT_CHECK(b.voxel_at(face, packed, 0) &&
+                    voxel::turn_of(packed) == (t == SeasonTurn::leaves ? voxel::Turn::leaves : t == SeasonTurn::grass ? voxel::Turn::grass : voxel::Turn::stays));
+    }
+    b.materials[0].season = SeasonTurn::automatic;
     b.materials[0].sway = 0.0f;
     // With canopy as well.
     b.materials[0].canopy = 0.5f;

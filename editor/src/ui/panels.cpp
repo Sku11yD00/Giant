@@ -40,6 +40,7 @@
 #include "foliage_card.h"
 #include "icons.h"
 #include "game_sections.h"
+#include "run_sections.h"
 #include "light_sections.h"
 #include "look.h"
 #include "scatter_items.h"
@@ -234,6 +235,7 @@ EditorPanels::EditorPanels(ai::CommandRegistry& commands, EditorState& state, co
     for (Placeable& p : default_placeables()) (void)layout.add_placeable(std::move(p));
     add_engine_sections(m_commands, m_state);
     add_game_sections(m_state);
+    add_run_sections(m_state);
     add_water_things(m_state);
     add_light_sections(m_state);
     add_engine_placed_cards(m_commands, m_state);
@@ -2592,7 +2594,7 @@ void EditorPanels::draw_properties() {
                 set("rope", {{"thickness", std::clamp(thickness, 0.005f, 0.5f)}});
             }
             int look = static_cast<int>(e->rope.look);
-            const char* const looks[] = {"rope", "chain"};
+            const char* const looks[] = {"rope", "chain", "cable"};
             if (ImGui::Combo("Drawn as", &look, looks, IM_ARRAYSIZE(looks))) {
                 set("rope", {{"look", looks[look]}});
             }
@@ -3335,7 +3337,7 @@ void EditorPanels::draw_look() {
                                     {"tone_white", 6.0},
                                     {"tone_contrast", 1.0},
                                     {"tone_saturation", 1.0},
-                                    {"tone_toe", 1.0},
+                                    {"tone_toe", render::RenderSettings{}.tone_toe},
                                     {"exposure_compensation", 0.0},
                                     {"bloom", true},
                                     {"bloom_strength", 0.04},
@@ -3356,6 +3358,15 @@ void EditorPanels::draw_clock() {
     const world::Clock& c = m_state.scene.clock;
     bool on = c.on;
     if (ImGui::Checkbox("Clock places the sun and moon", &on)) run("set_time", {{"on", on}});
+    // (Above the rest: a day held for the leaves holds with the clock off too.)
+    float seasons = c.seasons;
+    if (ImGui::SliderFloat("Seasons", &seasons, 0.0f, 1.0f, "%.2f")) {
+        run("set_time", {{"seasons", std::clamp(seasons, 0.0f, 1.0f)}}, edit_group());
+    }
+    int season_day = c.season_day;
+    if (ImGui::SliderInt("Leaves as of day", &season_day, 0, 365, season_day == 0 ? "the date's" : "%d")) {
+        run("set_time", {{"season_day", std::clamp(season_day, 0, 365)}}, edit_group());
+    }
     if (!c.on) return;
     // What play reached shows (a slider moves the scene's clock there).
     const world::Clock& shown =
@@ -3384,7 +3395,7 @@ void EditorPanels::draw_clock() {
 }
 
 void EditorPanels::draw_people() {
-    if (!ImGui::BeginTabBar("people tabs", ImGuiTabBarFlags_FittingPolicyScroll)) return;
+    if (!begin_inner_tabs("people tabs", ImGuiTabBarFlags_FittingPolicyScroll)) return;
     const auto tab = [](const char* name, const char* about, const auto& draw) {
         const bool open = ImGui::BeginTabItem(name);
         item_help(name, about);
@@ -3396,7 +3407,7 @@ void EditorPanels::draw_people() {
     tab("Looks", "How the kinds of people look.", [this] { m_people_editors.draw_looks(); });
     tab("Routines", "What people do through the day.", [this] { m_people_editors.draw_routines(); });
     tab("Behaviours", "What people do as things happen to them.", [this] { m_people_editors.draw_behaviours(); });
-    ImGui::EndTabBar();
+    end_inner_tabs();
 }
 
 void EditorPanels::draw_people_list() {
@@ -3447,7 +3458,7 @@ void EditorPanels::draw_people_list() {
         ImGui::TableSetupColumn("Name");
         ImGui::TableSetupColumn("Look");
         ImGui::TableSetupColumn("Doing");
-        ImGui::TableSetupColumn("Alarm", ImGuiTableColumnFlags_WidthFixed, 50.0f);
+        ImGui::TableSetupColumn("Alarm", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 3.5f);
         ImGui::TableHeadersRow();
         ImGuiListClipper clipper;
         clipper.Begin(static_cast<int>(shown.size()));
@@ -3484,11 +3495,15 @@ void EditorPanels::draw_people_list() {
                 } else if (const PeopleTravel::Trip* trip = m_state.travel != nullptr ? m_state.travel->trip(id) : nullptr;
                            trip != nullptr && trip->phase != PeopleTravel::Phase::failed) {
                     ImGui::TextUnformatted("travelling");
+                } else {
+                    ImGui::TextDisabled("stands");
                 }
                 ImGui::TableNextColumn();
                 const float alarm = m_state.senses != nullptr ? m_state.senses->alarm_at(scene, index) : 0.0f;
                 if (alarm > 0.0f) {
                     ImGui::Text("%.2f", static_cast<double>(alarm));
+                } else {
+                    ImGui::TextDisabled("0");
                 }
             }
         }
@@ -3504,22 +3519,14 @@ void EditorPanels::draw_people_list() {
         ImGui::TextUnformatted(person->name.empty() ? "(no name)" : person->name.c_str());
         ImGui::SameLine();
         ImGui::TextDisabled("number %llu", static_cast<unsigned long long>(person->id));
-        // The words are made anew six times a second or so, not every frame.
-        if (m_person_why_frame < 0 || frame - m_person_why_frame >= 10) {
-            m_person_why = person_why(m_state, *person);
-            m_person_why_frame = frame;
-        }
-        ImGui::PushTextWrapPos(0.0f);
-        ImGui::TextUnformatted(m_person_why.c_str());
-        ImGui::PopTextWrapPos();
         const bool playing = m_state.play != nullptr && m_state.play->playing();
         ImGui::BeginDisabled(playing);
         if (followed == person->id) {
             if (ImGui::Button("Stop following")) {
                 run("follow_person", {{"id", nullptr}});
             }
-        } else if (ImGui::Button("Follow")) {
-            run("follow_person", {{"id", person->id}});
+        } else {
+            if (ImGui::Button("Follow")) run("follow_person", {{"id", person->id}});
         }
         if (followed == person->id) {
             ImGui::SameLine();
@@ -3531,7 +3538,19 @@ void EditorPanels::draw_people_list() {
             }
         }
         ImGui::EndDisabled();
-        m_people_editors.draw_person(*person); // (last: it may be removed)
+        m_people_editors.draw_person(*person); // (it may be removed)
+        person = world::find_person(scene.people, m_person_shown);
+        if (person == nullptr) return;
+        // Under the controls: its length changes, and would move them from under the pointer.
+        // The words are made anew six times a second or so, not every frame.
+        if (m_person_why_frame < 0 || frame - m_person_why_frame >= 10) {
+            m_person_why = person_why(m_state, *person);
+            m_person_why_frame = frame;
+        }
+        ImGui::SeparatorText("What it does and why");
+        ImGui::PushTextWrapPos(0.0f);
+        ImGui::TextUnformatted(m_person_why.c_str());
+        ImGui::PopTextWrapPos();
     }
 }
 
@@ -3781,7 +3800,8 @@ void EditorPanels::draw_sections(const std::string& panel) {
     const std::vector<const PanelSection*> sections = m_state.sections.of(panel);
     if (sections.empty()) return;
     Cards& cards = m_section_cards[panel];
-    if (sections.size() > 1) cards.find_box(); // (one card needs no finding: the Picture panel's Grime)
+    // (One card needs no finding, and on the Picture panel most settings are above the cards: the box would not find them.)
+    if (sections.size() > 1 && panel != "Picture") cards.find_box();
     // (What a control changed runs once the sections are drawn: a command may add or take one away.)
     std::vector<std::tuple<std::string, ai::Json, u64>> todo;
     DetailsEdit edit;

@@ -345,7 +345,7 @@ void cs_prepare(uint3 id : SV_DispatchThreadID) {
             w.stand_ins = 1u;
             w.lamps = e.gi_lamps;
             w.lamps_on = e.gi_lamps_on;
-            const float4 bounce = voxel_bounce(w, write_buffer(e.gi_light), f, center, -v, false);
+            const float4 bounce = voxel_bounce(w, write_buffer(e.gi_light), f, center, -v, false, false);
             round_light = lerp(round_light, bounce.rgb, bounce.w);
         }
         lit += round_light;

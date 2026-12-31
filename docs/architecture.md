@@ -790,6 +790,25 @@ an offline cooker can use it without a device.
   the twilight glow once the moon leads, the moon's own orbit tilt, the
   planets. (Each 0.25 degree step of the sun redraws its shadow pages,
   the old ones standing in meanwhile: "Sun shadows", part L1b.)
+- **Seasons.** The clock's date turns what is green: `world::season_of`
+  gives how far leaves have turned (day 255 to 300) and withered (300 to
+  340; green again by day 75), half a year on in the south, faded out
+  between 35 and 15 degrees of latitude; `Clock::seasons` scales it and
+  `Clock::season_day` holds it at a day. The default day (80) is all
+  green. The colour is one sum, in `season_color.h` for the CPU and
+  `season_color.slang` for shaders (keep them the same): only what is
+  green turns, so bark, flowers and blossom in the same texture stay.
+  Each copy has its own colour from its tone; far woods take it, and when
+  they start, from two smooth fields over the ground. What turns, and as
+  leaves or as grass, is one rule, `turns_as` (`Material::season`;
+  automatic: two-sided with a canopy are leaves, two-sided translucent
+  cut-outs grass, all else and what is named after an evergreen stays), in
+  `render` for materials drawn and in `world` for the scene's with names;
+  near pixels, voxels and far tiles all go by it, or a ring of another
+  colour would follow the camera. Voxels keep the answer in their colour,
+  its blue (a cut voxel's green) over threes (`voxel::mark_turn`), so the
+  year turns far trees without building them again; far grass is coloured
+  on the CPU. No leaves fall yet.
 - **Textures from files (photoreal part 3a-3c).** `world::Material::maps`
   names image files (base colour, normal, glTF metallic-roughness, glTF
   occlusion; `normal_green_down` for DirectX normal maps; and, as FBX
@@ -899,7 +918,9 @@ an offline cooker can use it without a device.
   with that map's tiling (KHR_texture_transform; an FBX texture's scaling, turn
   and offset) worked in: a map on another set is left out with a warning, one
   tiled another way drawn with the colour map's tiling. WebP images are read
-  (EXT_texture_webp). Not read yet: KTX2 images.
+  (EXT_texture_webp). Colours painted on the vertices (the first set, FBX or glTF)
+  are kept for a mesh with bones and drawn on its hair cards (the look's
+  `painted`); a mesh without bones drops them, said in its import notes. Not read yet: KTX2 images.
 - **Streaming (N1 part 4, `src/streaming.h`).** Cluster metadata (clusters,
   groups, LOD tree) stays on the GPU for every mesh, but the geometry
   (vertices, triangles) lives group by group in one fixed GPU pool
@@ -1232,7 +1253,7 @@ an offline cooker can use it without a device.
   picking the faces that see it).
   In the voxel world (lights part L4, `src/voxel_lamps.h`): each voxel
   has a lamp word beside its light word (a second buffer the size of the
-  light pool, 128 MiB for 32768 bricks, made with it). When a
+  light pool's words, 128 MiB for 32768 bricks, made with it). When a
   brick is lit (`voxel_light.slang`), the CPU lists the lamps whose sphere
   touches it (a 32 m grid; at most 8, the brightest there first; a brick
   of 2 m voxels or more with more lamps takes those in each eighth of it
@@ -3313,17 +3334,19 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
     (hue kept), Unreal classic (Unreal Engine 3's curve, its gamma taken
     out), Linear (clipped) and an exposure check (Filament's display
     range: one-stop colour bands, cyan middle grey; no look). Middle grey
-    (0.18) shows as about sRGB 105 under PBR Neutral, 129 under AgX. The
+    (0.18) shows as about sRGB 112 under PBR Neutral, 129 under AgX. The
     look: `tone_white` (the exposed light that comes out white with ACES,
     Filmic, Lottes and both Reinhards; 0.5 to 64, default 6), `tone_contrast` (stops
     from middle grey scaled before the curve, 0.5 to 2) and
     `tone_saturation` (after it, 0 to 2); contrast is per channel, so
     it moves saturation a little too, as a film's does. `tone_toe` (0 to
-    1, default 1; PBR Neutral only) is how much of that curve's
+    1, default 0.5; PBR Neutral only) is how much of that curve's
     subtraction is kept: it takes up to 0.04 off every channel, in dim
     light nearly all of the weakest, so brown hair in shade came out with
     two to three times its red over blue and half its light; at 0 dim
-    colours keep their hue and their light. Light is held
+    colours keep their hue and their light, and at 0.25 a shaded wood's
+    greens begin to look grey (compared in a wood, a room, by water, at
+    night and in snow). Light is held
     under 65504 before any curve, so a blazing highlight never makes
     inf / inf. Bad values (NaN, out of range)
     are clamped or fall back on the CPU. The picture's look
@@ -3441,7 +3464,8 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   (`world::dust_density`, halving every 350 m) laid into the one fog; `Sky::dust` is the share of the
   fog that it is, and the shaders give that share of the fog's light its colour (`dusty` in
   sky_common.slang; a zone's bank by the zone the ray comes to). `weather_light` takes the sun down and
-  reddens it by the dust above; dry ground in a wind has streaks of it. In the sky passes a cover map (256^2, a metre a
+  reddens it by the dust above; dry ground in a wind has streaks of it (as blown snow does: two layers of noise stretched along the wind,
+  bent aside by slower noise so they snake, thicker in gusts, their mean where a pixel is too wide for them). In the sky passes a cover map (256^2, a metre a
   texel round the camera, and the near square below it, r32) marches the voxel world straight down per
   column (from 800 m above, or the coarsest window's top, to the finest
   window holding it, then down that window) and stores the height of what
@@ -4020,7 +4044,8 @@ moved, turned off or given other numbers, and the ground follows.
   only the chunks an edit, another road or ground coming in touches (a still
   frame is a compare). A dent beside a guarded road waits for the run's end,
   so rails do not grow out of a stomp. `scene_render.cpp` draws each 64 m
-  cell's kits' pieces, lamps and wires (eight stretched cubes a wire) with the
+  cell's kits' pieces, lamps and wires (one mesh a wire, the same for every wire of
+  one sag and thickness: `RoadWireMeshes`) with the
   cell, so they are culled, wetted and snowed on as any entity; past 320 m the
   pieces too thin to see are left out, past 800 m the wires and all but the
   big pieces. Guard rails tip with the ground under their ends and stretch to
@@ -4028,7 +4053,11 @@ moved, turned off or given other numbers, and the ground follows.
   (`dress_road`, and every road the path pen lays); the kits are marked
   breakable (the next point). Limits:
   a prop cannot be picked in the viewport; props end where the loaded ground does; a dent draws its
-  whole cell's props again; wires do not sway. Street lamps light at dusk
+  whole cell's props again. A wire swings in the wind on the GPU alone
+  (`hang_offset` in `wind.h`, `prepare_mesh` with a `top` under 0: whole about
+  the line between its ends, 3 m of sag slower than 1), within `wind_distance`;
+  its shadow stays where it hangs still, so no shadow page is drawn again for
+  it. Street lamps light at dusk
   (`Lamp::at_night`, any entity's or kit piece's lamp): `lit_at_night` leaves
   those that are off out of the frame's lights, by the clock's or the scene's
   sun and the cloud over it, all together, and turns the glow
@@ -4049,8 +4078,13 @@ moved, turned off or given other numbers, and the ground follows.
   A whole guest is drawn with its road's other props as before, so its coming
   and going draws nothing again. A broken one is drawn after everything else in
   its cell, and holes are left where it and its wires were in the cell's list:
-  shadows and voxels of the rest stay (as for felled trees). A wire to a prop
-  that lost its top is not drawn. Stopping stands them all up. A prop's id is a
+  shadows and voxels of the rest stay (as for felled trees). The wires
+  of a prop that lost its top come down with it: `RoadBodies::update_wires` puts
+  each in the scene as a guest too, a rope of look `cable` tied to both its props
+  where it hung, and it is drawn as it was strung until the rope's mesh is
+  loaded. It goes with the arm it is on, hangs from the pole that stands and
+  lies on the ground; pulled 5 % longer than it is, it snaps and that end is
+  free. Stopping stands them all up. A prop's id is a
   hash of its road's name (its number among the unnamed), its rule and its
   slot, from 2^52 + 2^51 on (whole in a JSON number, clear of the scene's own):
   what a game's save keeps of a broken one finds it again, unless the road was
@@ -4061,7 +4095,9 @@ moved, turned off or given other numbers, and the ground follows.
   1,697 pieces loose by one blast, 26 ms a frame with all the physics. Limits:
   what is thrown further than 96 m from the camera and no giant near goes
   through props there; a road's props are not in the walkers' ground
-  (`nav_state.cpp`); a broken wire is gone, it does not hang.
+  (`nav_state.cpp`); at most 96 wires are down as ropes at once, those within
+  120 m of the camera when their pole falls, the rest are gone with it for good; a wire
+  hit by itself does not break.
 - **What lands on a road cracks it (roads piece 14).** A blow on the open
   ground of 10,000 N s or more (`PhysicsState::take_knocks`: 1.5 t let fall
   from 2 m) by a body, not a giant's limb (that dents: above), lays one
@@ -4885,9 +4921,33 @@ before a blow, so a town at rest costs what it did.
   with them, and on a sill alone keeps only the jagged strip. Its shards
   fall one by one, whatever lets them go. Limits: a pane is judged when its
   building next loosens; a placement taken out of the scene still holds
-  (as it does the rest of the building); glass that is one piece of a kit
-  of other stuff (a wall with its window in one kit) is no pane by itself
-  and stands and falls by that kit's bonds.
+  (as it does the rest of the building).
+  A window that is one piece of a kit of other stuff (a wall with its window
+  in one kit) stands and falls whole by that kit's bonds until it is struck.
+  Struck at a point (`Strike::at`: a bullet, a hammer, a limb, something
+  thrown) its shards, the pieces cut from it, do not all fly
+  (`ScenePhysics::hold_shards`): those within the blow's reach do, and of
+  the rest the same rule keeps what the standing pieces about the pane, or
+  fixed things past its edge, hold. They stay where they were cut, as pieces
+  that lie: part of the fixed body of what lies (so they are met, however
+  thin), saved and loaded like it. Such a shard takes blows as a standing
+  piece does (`strike`, by whatever strikes: bullets and kicks wear it, a
+  thing thrown breaks it if it hits as hard as the shard's strength) and
+  goes with those within the blow's reach (`knock_out`); a splinter or
+  rubble beside it does not nudge it out. `breaks(body, part)` tells such
+  glass from the rest of what lies. When a piece of the building about them
+  goes, or some of them do, what is left in that frame is asked again from
+  the next update on, 16 windows an update (`hold_again`). A pane beside
+  the struck one that its cracks run into loses a bite at that edge.
+  A blow with no point (a blast, fire, a squeeze, a vehicle's steady push)
+  takes all of the glass. A piece whose box lies about the pane's own depth
+  and all along a side of it (a frame or a wall in one piece with the
+  opening in it) holds that side; glass does not back glass. Limits: panes
+  over 10 cm thick, of fewer than three shards, or whose shards are cut
+  again lose all; the frame of a neighbour that is no part of the building,
+  once gone, is noticed by `look_at_lying` alone (within two seconds, and
+  only where nothing at all touches what is left); every wall of one kit has
+  its window cut the same way, only the blows differ.
 
 ### Limbs that strike, and the marks blows leave (destruction PR 2)
 
@@ -5830,9 +5890,14 @@ parts):
   from "Shadow Hardness" of that, and wet at "_Iris Roughness" (0.045 at
   least). The lids' shade and the tear line (`RLEyeOcclusion`,
   `RLEyeTearline`: blended shells) are no parts: the eye look's own
-  shade stands in. (The tear line as glass would turn on the glass
-  passes, a full-screen pass and its targets, for every character, and
-  blur the lid's edge: a highlight-only shell is a follow-up.) What is no
+  shade and tear line stand in. (The tear line as glass would turn on the
+  glass passes, a full-screen pass and its targets, for every character,
+  and blur the lid's edge. The eye draws it instead, resolve.slang's
+  `tear_line`: an eye's pixel looks the line's width down for the lid, one
+  tap of the visibility buffer where there is none, a few more to find its
+  edge where there is, and bends its normal up as standing tears do. So the
+  line stays on the lid as the eye turns and blinks. A shell's "Opacity"
+  gives its strength, of the 0.1 they all come with.) What is no
   part is not built, posed or counted;
 - skin's gloss: see "Skin at giant sizes";
 - teeth (`RLTeethGum`): non-metal, as rough as its "Front Roughness"; the
@@ -5879,8 +5944,15 @@ parts):
   tangent), the reflection offsets' X and Y, "Hair Specular Map
   Strength" and the "Specular" and "Hair Specular Mask Map" images,
   "RootTipBlendMode", "BaseColorMapStrength", the dyes' blend modes and
-  "add Specular", and "VertexGrayToColor" and "VertexColorStrength" (the
-  engine's meshes keep no vertex colours).
+  "add Specular". "VertexGrayToColor" (bytes, taken as linear too) and
+  "VertexColorStrength" are the look's `painted_color` and `painted`: the
+  hair goes that far to that colour where its vertices are painted black
+  (`geometry::pack_paint`; dark at the scalp), after the colours above. A
+  figure baked in a pose for the distance keeps their average, one colour
+  a part (`geometry::average_paint`, `ClusterMesh::paint`); one standing
+  with nothing to play, drawn by the file's plain meshes, each vertex's own
+  (`geometry::paint_vertices`: that hair does not grow where it is thin,
+  as posed hair does not).
 The character's own look, its first part, is its skin with the most
 triangles, never hair, so an entity given the file is skin where the
 file's is (`take_file_look`). An entity's own `parts` still override any
@@ -5916,10 +5988,10 @@ under 1), an inner iris colour ("Inner Iris Mask", where "Iris Inner Scale" is o
 Not read yet: each other
 map's "Strength", the materials' "Diffuse Color", the sclera's own image
 (the cornea's colour image carries it), the teeth's back roughness, the skin's
-"Blend Mask" (with a second colour layer of strength 0 it changes nothing), the iris's normal map
+"Blend Mask" (with a second colour layer of strength 0 it changes nothing), an eye's own "Normal" image
+(baked with broken slivers, one drew as a black wedge at the corner of her eye) and the iris's normal map
 (Reallusion's own importers leave it out), hair's "Hair Specular Map Strength" (the highlights were
-matched to Character Creator 5 by eye without it), hair's vertex colour tint, and the tear line
-(a blended wet shell: as glass it would turn the glass passes on for every character). The expression wrinkle maps are
+matched to Character Creator 5 by eye without it) and the tear line's own numbers but its Opacity. The expression wrinkle maps are
 "Expression wrinkles" below.
 Two meshes of one character that share a material's name draw alike (the
 JSON is read by material name).
@@ -6353,6 +6425,9 @@ differing normals): to draw a look as before, set its `relief_levels` to
   edges, part borders) or lie on an open border; `flat` (never rounded)
   where the normal, weights or morphs differ or the border is open. Two
   sides of a seam then put the same points on it whatever their maps.
+  The word's bits 3 to 23 hold the colour painted on the vertex, if the
+  file has any (`pack_paint`: 7 bits a channel, how far under white), so
+  painted meshes cost no more than others.
   Places match bit for bit, so a seam welded inexactly (two places a
   hair apart) is two open borders, pinned: safe, only not rounded.
 - Each edge is cut by its own length on screen alone
@@ -7897,6 +7972,12 @@ they rest (the bend is gentle). Culling (instances, clusters, the retest,
 and the CPU's cut) grows each swaying instance's spheres by its reach.
 Skinned meshes never sway (their `top` is 0).
 
+A mesh whose `top` is under 0 hangs instead (a power line): its origin is
+where it hangs from and `-top` how deep it reaches. It swings whole about
+that, each point by its depth, at 0.7 / sqrt(depth) turns of the sway clock,
+and rises as it goes out (`hang_offset`, the same in common.slang). It casts
+its shadow from where it hangs still.
+
 Sway fades out over the last third of `RenderSettings::wind_distance`
 (150 m), so the far field and the voxel world, which hold things at rest,
 match what stands still out there, and cached shadow pages far off stay
@@ -7971,7 +8052,7 @@ far sheet holds still rather than waving.
 `world::Shape::rope` is a line from its entity's origin to `end`
 (`RopeSettings`: `end` in the entity's space, 0.05 to 100 m away;
 `hold_end`, or that end hangs free; `slack`, its length against that
-distance, 1 to 3; `thickness`; `look` rope or chain; `weight` kg a
+distance, 1 to 3; `thickness`; `look` rope, chain or cable; `weight` kg a
 metre). Saved with the entity (`rope`, only when set), a prefab field of
 its own; kit pieces and scatter items cannot be ropes, and the entity's
 scale is unused. `world::hangs` is true of cloth and ropes: neither is a
@@ -8116,7 +8197,8 @@ showing until it is loaded), a new weight does not. A rope is a six-sided
 tube whose section turns along it (at most 512 rings), closed at its
 ends; a chain is links of a ring of wire as wide as `thickness` (never
 wider than the chain is long), every other one turned a quarter, at most
-192 of them: a longer chain has longer links, not fatter ones. Each
+192 of them: a longer chain has longer links, not fatter ones; a cable is a
+smooth six-sided tube of few rings, for power lines seen from far. Each
 vertex is carried by the two points it lies between. The pose carries a
 frame along the rope by the shortest turn from point to point, and the
 first point's frame is kept from step to step (`Line::bound`), so no
@@ -9597,7 +9679,7 @@ level (the physics' water, which has its own rings) is left out; so is one
 whose ray begins inside something tall, and all of them with the camera
 over 30 m under the ground there (a tunnel) or over 100 m above it. In a storm (wind from 8 m/s, the most from 20) leaves (40 a second
 at most) and grit (`grit`, 120, only off dry ground: less by its wetness and
-snow) are blown along from a disc of 25 m centred 12 m upwind of the camera,
+snow, and in blown dust, which is drawn as streams and veils: none from a quarter dust) are blown along from a disc of 25 m centred 12 m upwind of the camera,
 already moving at 0.8 of the wind, at most 16 of each a frame, off the top
 of what lies on the ground (a ray down from 3 m), none over water nor where
 something is overhead (a physics ray up 100 m: indoors, under a bridge);
@@ -14888,6 +14970,25 @@ its slabs; one with no overhang ends over them. 0 for houses built wall to
 wall, on sides in whole sixteenths of the module: two roofs in one plane
 would show through each other. A flat roof ends at its walls.
 
+*Roof edges.* A set with a trim, fascia or gutter (role roof_edge: files
+named Roof_Edge, Gutter, Roof_Gutter, Fascia, Eaves) gets it along the eaves of every
+gable and hip roof build_building makes, by itself; `roof_edges` false (the
+Building panel's "Roof edges", the tool's build_roof_edges) leaves one
+building bare. roof_edge_pieces picks those that can run along an eave (a
+strip a quarter of a module to four long, at most a quarter of a storey
+high and a third of a module deep) and are alike: the one nearest the module
+long and those of its size, so nothing steps in and out along an eave.
+Corners, caps and panels are passed over; `no_roof_edges` says why when none
+is left (a file that cannot be read by its name).
+They hang on the slabs' low ends, a centimetre in, tops level with them,
+end to end, the last on each side cut to fit. A file's outer side is the
+one its body lies on from its own origin (one made round its origin: +z).
+Round a hip roof the long sides' run past the corners by the edge's depth
+and the ends' butt between them, so no corner piece is needed. A gable's
+slanting ends and flat roofs get none. An edge swapped for another keeps its
+length, its back and its top, turned round if that one's outer side is the
+other.
+
 *In the editor.* As the editor map places them: the toolbar's Snap and
 Build each have an arrow beside them opening their options (a right-click
 does too), Snap's with "Snap the picked things to the grid" (snap_to_grid);
@@ -14895,7 +14996,7 @@ Build's short list ends in "More...", the Building panel (Scene group,
 ui/building_panel.cpp): the building sets (pick, grey box, from a folder,
 module, each piece's role and weight) and every option for new buildings,
 kept on the viewport tool (build_roof_shape, build_windows, build_door,
-build_stairs, build_overhang). The Details card "Building piece" (order 400) shows a picked
+build_stairs, build_overhang, build_roof_edges). The Details card "Building piece" (order 400) shows a picked
 piece's set, role and variant (building_piece_of) and swaps them; the Add
 menu's Buildings > Grey-box building runs add_grey_box_building (the
 grey-box set made first if there is none, one undo step; Placeable's
@@ -16064,8 +16165,9 @@ history of the picture (what is averaged and what builds up is in the
 voxels, in the world), so the image is as sharp moving as standing still.
 
 - Every filled voxel has a light word in the light pool, a buffer beside
-  the brick pool in the same pool indices (two u32 slots per voxel, 4 KiB a
-  brick, 128 MiB for 32768 bricks and twice that for 65536, made on the first
+  the brick pool in the same pool indices (two u32 slots per voxel, and at the
+  buffer's end a byte for each, below: 5 KiB a
+  brick, 160 MiB for 32768 bricks and twice that for 65536, made on the first
   frame with GI; the second slot only a thin voxel's, its back face's light): the
   bounce and sky light reaching it (RGB, 9-bit mantissas over a
   shared exponent, `voxel::pack_light`) and a bit for whether the sun
@@ -16097,25 +16199,35 @@ voxels, in the world), so the image is as sharp moving as standing still.
   the sun (from its own level up) sets the sun bit, and five cones (half angle's tan 0.3) over the
   hemisphere around its normal (a sunflower's spiral, each for the same
   share of the light by its cosine) gather the light. Each voxel's set is
-  turned about its normal and drawn in or out by a hash of its place, and
+  turned about its normal and drawn in or out evenly along the surface
+  (`cone_turn`: so far for each voxel along the one axis, so far along the
+  other, a lattice, so that any few voxels side by side look in directions spread
+  as evenly as can be; by a hash they bunched), and
   each face's gather is then averaged with those round it on the same
-  surface, two voxels each way (`surface_average`; the brick's own of this
-  round, the next bricks' of the last, held within three times what the brick's own
-  range over there: else old light lingered along the bricks' edges round
-  after round, a grid of lines on a wood's dark ground; one with something standing on it,
+  surface, two voxels each way (`surface_average`), four times over
+  (`k_average_times`, in group memory). One with something standing on it,
   the floor under a wall, is left out and takes its neighbours' instead,
-  the darker more). The brick averages three times over (`k_average_times`,
-  in group memory), the next bricks' light coming in the last time alone: together they see as with many
-  more cones, for the price of five and a few loads. (With one set for
+  the darker more. Twice the brick does so by itself, then twice with the next
+  bricks' faces, which count as what *their* brick alone made of them the
+  last round (`own_light`: how much brighter or darker than the face's light word, a byte a
+  face, at the end of the light pool's buffer) and
+  for no more than one and a half times what the brick's own
+  range over there (where it has four faces or more to go by). So light is evened out across bricks and yet goes one
+  brick over and no farther, and the old is gone with the second round (an old
+  tint fades over a few: the byte holds no colour). (Given the next bricks' light as shown,
+  which holds this brick's of the round before, the old went to and fro: noon turned to midnight
+  left a bright grid along the bricks' edges for over a second. Held to the brick's own range
+  instead it faded, but the edges showed as hard lines on walls, and old light stayed round the windows.)
+  Together they see as with many
+  more cones, for the price of five and some loads. (With one set for
   all, a room's window was hit by a cone from here and missed from there,
   and its walls were lit in blocks. Averaged once, a room lit through small
-  windows had plain walls and ceilings blotched a metre across for good. In
-  a house of 0.2 m kit walls at 4K on an RTX 5090, 2026-12-30, the picture's
+  windows had plain walls and ceilings blotched a metre across for good, and so had the dark sides of houses
+  by street lamps. In
+  a house of 0.2 m kit walls at 4K on an RTX 5090, 2026-12-31, the picture's
   spread against one with 45 cones a voxel averaged once, in stops, over six surfaces:
-  0.56 averaged once, 0.43 so; the light's pass in a wood of maples 1.9 ms
-  both ways. With the next bricks' light in all three times about 0.36, but noon
-  turned to midnight left a bright grid over walls and ground for over a second, and
-  a tighter hold on it left spots of old light round the windows. Sharing
+  0.56 with hashed turns averaged once, 0.43 three times, 0.35 so; the light's pass in a wood of maples 1.9, 1.9
+  and 2.0 ms. Sharing
   one spiral of 45 cones out over each three by three voxels lit some walls twice
   as bright as they are. `tools/bounce_even_probe.py`
   measures it.) A cone steps
@@ -16218,7 +16330,11 @@ voxels, in the world), so the image is as sharp moving as standing still.
   the same way as the surface (a wall's other side and the
   floor under it do not count; nor, on a solid surface, a voxel turned past
   18 degrees with a filled one before it: where a wall meets a roof the
-  voxels face between the two and see what is behind the other). Where
+  voxels face between the two and see what is behind the other; and on a
+  flat face, a wall's or a crate's, on the finest level, a voxel turned past
+  some 18 to 25 degrees comes last, where the same surface's flat voxels do
+  not do: at a window's edge it sees the day, a pale rim round each window of
+  a dim room; not on a trunk, all of whose voxels are turned). Where
   those are not enough, a solid surface takes the same surface's voxels up
   to two away on each blend's first level, none with something standing
   between (`bounce_along`, on the finest level alone, 32 m about the eye, as

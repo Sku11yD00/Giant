@@ -2,6 +2,7 @@
 
 #include "icons.h"
 #include "look.h"
+#include "setting_tips.h" // (its Checkbox: a box with a border, seen when off)
 
 #include "../clock_state.h"
 #include "../mesh_library.h"
@@ -156,7 +157,7 @@ constexpr std::array<Condition, 7> k_conditions{{
     {BehaviourWhen::alarm_over, "Alarm at least"},
     {BehaviourWhen::alarm_under, "Alarm under"},
     {BehaviourWhen::arrived, "It got there"},
-    {BehaviourWhen::failed, "It can't get there"},
+    {BehaviourWhen::failed, "It cannot get there"},
     {BehaviourWhen::after, "After a while"},
     {BehaviourWhen::hour, "The time is"},
 }};
@@ -211,6 +212,50 @@ ImU32 activity_colour(const std::string& activity) {
     u32 h = 2166136261u;
     for (const char c : activity) h = (h ^ static_cast<u8>(c)) * 16777619u;
     return ImColor::HSV(static_cast<float>(h % 360u) / 360.0f, 0.42f, 0.82f);
+}
+
+// Which of a row of tree nodes (numbered from 0, each called `node`) are open, changed as the row itself
+// was: a part put in, taken out or moved leaves the others as they were. Called where they are drawn.
+template <typename F>
+void keep_open(const char* node, usize count, const F& change) {
+    ImGuiStorage& storage = *ImGui::GetStateStorage();
+    const auto id = [node](usize i) {
+        ImGui::PushID(static_cast<int>(i));
+        const ImGuiID it = ImGui::GetID(node);
+        ImGui::PopID();
+        return it;
+    };
+    std::vector<int> open(count);
+    for (usize i = 0; i < count; ++i) open[i] = storage.GetInt(id(i), 0);
+    change(open);
+    for (usize i = 0; i < std::max(count, open.size()); ++i) storage.SetInt(id(i), i < open.size() ? open[i] : 0);
+}
+void close_one(const char* node, usize count, usize at) {
+    keep_open(node, count, [at](std::vector<int>& open) { open.erase(open.begin() + static_cast<std::ptrdiff_t>(at)); });
+}
+
+// The same for a behaviour's states, each with the changes shown inside it.
+template <typename F>
+void keep_states_open(usize count, const F& change) {
+    using Rows = std::array<int, 1 + world::k_max_behaviour_transitions>; // the state's own, then its changes'
+    ImGuiStorage& storage = *ImGui::GetStateStorage();
+    const auto each = [&storage](usize state, const auto& row) {
+        ImGui::PushID(static_cast<int>(state));
+        row(usize{0}, storage.GetIntRef(ImGui::GetID("##state"), 0));
+        ImGui::PushID("##state");
+        for (usize t = 0; t < world::k_max_behaviour_transitions; ++t) {
+            ImGui::PushID(static_cast<int>(t));
+            row(t + 1, storage.GetIntRef(ImGui::GetID("##change"), 0));
+            ImGui::PopID();
+        }
+        ImGui::PopID();
+        ImGui::PopID();
+    };
+    std::vector<Rows> open(count);
+    for (usize i = 0; i < count; ++i) each(i, [&](usize n, const int* is) { open[i][n] = *is; });
+    change(open);
+    open.resize(count, Rows{});
+    for (usize i = 0; i < count; ++i) each(i, [&](usize n, int* is) { *is = open[i][n]; });
 }
 
 // How the parts of a kind's commands are called.
@@ -613,7 +658,7 @@ bool PeopleEditors::draw_matched(PersonLook& look) {
         done = true;
     }
     ImGui::EndDisabled();
-    item_help("Walks with any animation", all && !known ? "Its model is not loaded, or has no animations: put someone of this look in view first." : "On: standing, walking, running and turning pick among every animation of the model. Off: only those listed, "
+    item_help("Walks with any animation", all && mesh == nullptr ? "Its model is not loaded: put someone of this look in view to choose among its animations." : all && !known ? "Its model has no animations: whatever it does, it stands." : "On: standing, walking, running and turning pick among every animation of the model. Off: only those listed, "
                                           "to leave out a dance or a wave.");
     if (all) return done;
     ImGui::Indent();
@@ -676,8 +721,9 @@ bool PeopleEditors::draw_activities(PersonLook& look) {
             item_help("Take it out", "Doing this, it just stands.");
             ImGui::TreePop();
             if (out) {
-                look.activities.erase(look.activities.begin() + static_cast<std::ptrdiff_t>(i));
                 ImGui::PopID();
+                close_one("##activity", look.activities.size(), i);
+                look.activities.erase(look.activities.begin() + static_cast<std::ptrdiff_t>(i));
                 return true;
             }
         }
@@ -744,9 +790,10 @@ void PeopleEditors::draw_looks() {
     ImGui::EndDisabled();
     item_help("Dress it as the picked model", picked != nullptr ? "Everyone of this look changes to the picked model's file, colours, parts, hair and size." : why);
     bool done = false;
-    ImGui::SliderFloat("Size", &look.height, 0.1f, 10.0f, "%.2f x", ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
+    // (The slider goes as far as people do; a giant's size is typed.)
+    if (ImGui::SliderFloat("Size", &look.height, 0.5f, 2.0f, "%.2f x", ImGuiSliderFlags_Logarithmic)) look.height = std::clamp(look.height, 0.1f, 10.0f);
     done |= ImGui::IsItemDeactivatedAfterEdit();
-    item_help("Size", "Times the size the model was made.");
+    item_help("Size", "Times the size the model was made. For a dwarf or a giant hold Ctrl, click and type: 0.1 to 10.");
     done |= draw_matched(look);
     done |= draw_activities(look);
     ImGui::SeparatorText("Colours they come in");
@@ -756,7 +803,7 @@ void PeopleEditors::draw_looks() {
         const bool out = ImGui::SmallButton(icons::x);
         item_help("Take it out", "Nobody comes in this colour.");
         ImGui::SameLine();
-        ImGui::ColorEdit3("##tint", &look.tints[i].x, ImGuiColorEditFlags_Float | ImGuiColorEditFlags_NoDragDrop);
+        ImGui::ColorEdit3("Colour", &look.tints[i].x, ImGuiColorEditFlags_Float | ImGuiColorEditFlags_NoDragDrop);
         done |= ImGui::IsItemDeactivatedAfterEdit();
         item_help("Colour", "In place of the model's base colour (a model in parts: its first part's).");
         ImGui::PopID();
@@ -806,6 +853,20 @@ void PeopleEditors::draw_day(Routine& routine) {
         const float x = x_of(static_cast<float>(shown.hours));
         list.AddRectFilled(ImVec2(x - 1.0f, at.y - 2.0f), ImVec2(x + 1.0f, at.y + height + 2.0f), ImGui::GetColorU32(look().text));
     }
+    // The hours under it, as many as fit.
+    const float two = ImGui::CalcTextSize("00").x, line = ImGui::GetTextLineHeight();
+    const int every = width > two * 12.0f ? 3 : 6;
+    for (int h = 0; h <= 24; h += every) {
+        const float x = x_of(static_cast<float>(h));
+        list.AddLine(ImVec2(x, at.y + height), ImVec2(x, at.y + height + 3.0f), ImGui::GetColorU32(ImGuiCol_TextDisabled));
+        char text[16];
+        std::snprintf(text, sizeof text, "%02d", h);
+        list.AddText(ImVec2(std::clamp(x - two * 0.5f, at.x, at.x + width - two), at.y + height + 3.0f), ImGui::GetColorU32(ImGuiCol_TextDisabled), text);
+    }
+    const struct Room { // (left for them last: the tip is the bar's)
+        ImVec2 size;
+        ~Room() { ImGui::Dummy(size); }
+    } room{{width, line}};
     if (parts.empty()) return;
     const float over = std::clamp((ImGui::GetIO().MousePos.x - at.x) / width, 0.0f, 0.9999f) * 24.0f;
     const usize under = world::routine_entry_at(routine, static_cast<double>(over));
@@ -874,13 +935,14 @@ void PeopleEditors::draw_routines() {
         ImGui::PopID();
     }
     if (gone) {
+        close_one("##part", r.entries.size(), *gone);
         r.entries.erase(r.entries.begin() + static_cast<std::ptrdiff_t>(*gone));
         done = true;
     }
     ImGui::BeginDisabled(r.entries.size() >= world::k_max_routine_entries);
     if (ImGui::SmallButton("Add a part of the day")) {
         if (const std::optional<usize> to = add_routine_part(r)) {
-            m_open_part = static_cast<int>(*to);
+            keep_open("##part", r.entries.size() - 1, [&to](std::vector<int>& open) { open.insert(open.begin() + static_cast<std::ptrdiff_t>(*to), 1); });
             done = true;
         }
     }
@@ -896,7 +958,7 @@ void PeopleEditors::draw_routines() {
         ImGui::PushID(static_cast<int>(i));
         char from[32];
         std::snprintf(from, sizeof from, "%.2f", static_cast<double>(a.over));
-        const std::string text = "Alarm " + std::string(from) + "  " + plain(a.does.activity) + ", " + where_text(a.does);
+        const std::string text = "Alarm " + std::string(from) + " or more: " + plain(a.does.activity) + ", " + where_text(a.does);
         if (ImGui::TreeNodeEx("##alarm", ImGuiTreeNodeFlags_SpanAvailWidth, "%s", text.c_str())) {
             const float least = i > 0 ? r.alarmed[i - 1].over + 0.01f : 0.01f;
             const float most = i + 1 < r.alarmed.size() ? r.alarmed[i + 1].over - 0.01f : 1.0f;
@@ -914,6 +976,7 @@ void PeopleEditors::draw_routines() {
         }
         ImGui::PopID();
     }
+    if (gone) close_one("##alarm", r.alarmed.size(), *gone);
     ImGui::PopID();
     if (gone) {
         r.alarmed.erase(r.alarmed.begin() + static_cast<std::ptrdiff_t>(*gone));
@@ -994,7 +1057,7 @@ bool PeopleEditors::draw_condition(BehaviourCondition& c) {
     return done;
 }
 
-bool PeopleEditors::draw_transition(Behaviour& b, usize state, usize which, bool& gone) {
+bool PeopleEditors::draw_transition(Behaviour& b, usize state, usize which, bool& gone, bool& sooner) {
     BehaviourState& s = b.states[state];
     BehaviourTransition& t = s.transitions[which];
     std::string text = "To " + plain(t.to) + " when ";
@@ -1040,7 +1103,7 @@ bool PeopleEditors::draw_transition(Behaviour& b, usize state, usize which, bool
     if (which > 0) {
         beside(button_width("Try it sooner"));
         if (ImGui::SmallButton("Try it sooner")) {
-            std::swap(s.transitions[which - 1], s.transitions[which]);
+            sooner = true;
             done = true;
         }
         item_help("Try it sooner", "They are tried from the top: the first that fits is taken. Moves this one up.");
@@ -1094,7 +1157,7 @@ void PeopleEditors::draw_behaviours() {
     for (usize i = 0; i < b.states.size(); ++i) {
         BehaviourState& s = b.states[i];
         ImGui::PushID(static_cast<int>(i));
-        const std::string text = plain(s.name) + (s.own ? ": " + plain(s.does.activity) + ", " + where_text(s.does) : std::string(": as its routine says")) + (i == 0 ? "  (begins here)" : "");
+        const std::string text = plain(s.name) + (s.own ? ": " + (s.does.activity == s.name ? std::string() : plain(s.does.activity) + ", ") + where_text(s.does) : std::string(": as its routine says")) + (i == 0 ? "  (begins here)" : "");
         if (!ImGui::TreeNodeEx("##state", ImGuiTreeNodeFlags_SpanAvailWidth, "%s", text.c_str())) {
             item_help(text, "Click to change what it does then, and what makes it change to another.");
             ImGui::PopID();
@@ -1126,15 +1189,21 @@ void PeopleEditors::draw_behaviours() {
         }
         item_help("As its routine says", "On: it does what its daily routine says. Off: something of its own, below.");
         if (s.own) done |= does(s.does);
-        std::optional<usize> out;
+        std::optional<usize> out, sooner;
         for (usize t = 0; t < s.transitions.size(); ++t) {
             ImGui::PushID(static_cast<int>(t));
-            bool remove = false;
-            done |= draw_transition(b, i, t, remove);
+            bool remove = false, up = false;
+            done |= draw_transition(b, i, t, remove, up);
             if (remove) out = t;
+            if (up) sooner = t;
             ImGui::PopID();
         }
+        if (sooner) {
+            std::swap(s.transitions[*sooner - 1], s.transitions[*sooner]);
+            keep_open("##change", s.transitions.size(), [&sooner](std::vector<int>& open) { std::swap(open[*sooner - 1], open[*sooner]); });
+        }
         if (out) {
+            close_one("##change", s.transitions.size(), *out);
             s.transitions.erase(s.transitions.begin() + static_cast<std::ptrdiff_t>(*out));
             done = true;
         }
@@ -1159,10 +1228,14 @@ void PeopleEditors::draw_behaviours() {
         ImGui::PopID();
     }
     if (first) {
+        keep_states_open(b.states.size(), [&first](auto& open) {
+            std::rotate(open.begin(), open.begin() + static_cast<std::ptrdiff_t>(*first), open.begin() + static_cast<std::ptrdiff_t>(*first) + 1);
+        });
         std::rotate(b.states.begin(), b.states.begin() + static_cast<std::ptrdiff_t>(*first), b.states.begin() + static_cast<std::ptrdiff_t>(*first) + 1);
         done = true;
     } else if (gone) {
         const std::string name = b.states[*gone].name;
+        keep_states_open(b.states.size(), [&gone](auto& open) { open.erase(open.begin() + static_cast<std::ptrdiff_t>(*gone)); });
         b.states.erase(b.states.begin() + static_cast<std::ptrdiff_t>(*gone));
         for (BehaviourState& s : b.states) std::erase_if(s.transitions, [&name](const BehaviourTransition& t) { return t.to == name; });
         done = true;

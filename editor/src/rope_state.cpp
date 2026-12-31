@@ -41,6 +41,8 @@ constexpr u32 k_link_around = 8; // points round a link
 constexpr u32 k_link_sides = 4;  // of its wire
 
 u32 tube_rings(const sim::Ropes::Line& line) {
+    // (A cable has no twist to show: two rings to each of its pieces.)
+    if (line.settings().look == world::RopeLook::cable) return std::min(2 * static_cast<u32>(line.points().size()) - 1, k_max_rope_rings);
     const float wanted = std::min(0.5f * line.spacing(), 2.5f * line.settings().thickness);
     return std::clamp(static_cast<u32>(std::ceil(line.metres() / wanted)) + 1, 2u, k_max_rope_rings);
 }
@@ -54,8 +56,12 @@ u32 chain_links(const sim::Ropes::Line& line) {
 } // namespace
 
 usize rope_vertices(const sim::Ropes::Line& line) {
-    return line.settings().look == world::RopeLook::rope ? static_cast<usize>(tube_rings(line)) * k_tube_sides + 2
-                                                         : static_cast<usize>(chain_links(line)) * k_link_around * k_link_sides;
+    switch (line.settings().look) {
+    case world::RopeLook::chain: return static_cast<usize>(chain_links(line)) * k_link_around * k_link_sides;
+    case world::RopeLook::cable: return static_cast<usize>(tube_rings(line)) * k_tube_sides + 2;
+    case world::RopeLook::rope: break;
+    }
+    return static_cast<usize>(tube_rings(line)) * k_tube_sides + 2;
 }
 
 geometry::SkinnedTriangleMesh rope_mesh(const sim::Ropes::Line& line) {
@@ -71,14 +77,16 @@ geometry::SkinnedTriangleMesh rope_mesh(const sim::Ropes::Line& line) {
         out.mesh.vertices.push_back({position, normalize_or_zero(normal)});
         out.weights.push_back(between(line, at));
     };
-    if (s.look == world::RopeLook::rope) {
-        // Three strands: a six-sided section, out and in by turns, that turns along the rope.
+    if (s.look != world::RopeLook::chain) {
+        // Three strands: a six-sided section, out and in by turns, that turns along the rope. A cable: a plain
+        // round one.
+        const bool strands = s.look == world::RopeLook::rope;
         constexpr u32 sides = k_tube_sides;
         const float radius = 0.5f * s.thickness;
         const u32 rings = tube_rings(line);
         const float step = metres / static_cast<float>(rings - 1);
         // A turn every 8 thicknesses, but never more than a ninth of a turn from one ring to the next.
-        const float twist = std::min(k_tau / (8.0f * s.thickness), (k_tau / 9.0f) / step);
+        const float twist = strands ? std::min(k_tau / (8.0f * s.thickness), (k_tau / 9.0f) / step) : 0.0f;
         out.mesh.vertices.reserve(static_cast<usize>(rings) * sides + 2);
         out.weights.reserve(static_cast<usize>(rings) * sides + 2);
         for (u32 r = 0; r < rings; ++r) {
@@ -86,7 +94,7 @@ geometry::SkinnedTriangleMesh rope_mesh(const sim::Ropes::Line& line) {
             for (u32 k = 0; k < sides; ++k) {
                 const float angle = k_tau * static_cast<float>(k) / static_cast<float>(sides) + twist * at;
                 const Vec3 out_from = u * std::cos(angle) + v * std::sin(angle);
-                put(along * at + out_from * (radius * ((k & 1u) == 0 ? 1.0f : 0.8f)), out_from, at);
+                put(along * at + out_from * (radius * (!strands || (k & 1u) == 0 ? 1.0f : 0.8f)), out_from, at);
             }
         }
         out.mesh.indices.reserve(static_cast<usize>(rings - 1) * sides * 6 + sides * 6);
@@ -142,6 +150,14 @@ geometry::SkinnedTriangleMesh rope_mesh(const sim::Ropes::Line& line) {
         for (u32 m = 0; m < around; ++m) band(out.mesh.indices, base + m * sides, base + ((m + 1) % around) * sides, sides);
     }
     return out;
+}
+
+geometry::SkinnedClusterMesh rope_clusters(const sim::Ropes::Line& line) {
+    // Coarser levels for the far ones: a long chain is thousands of triangles. Not for a cable: its mesh is
+    // straight and plain, so leaving out all its rings but a few moves nothing in it as it is made, and a level
+    // with triangles ten metres long passed as a millimetre off: a sheet from a pole's top to the ground and along
+    // it once the wire hung down and bent. (It has few triangles as it is: two rings a point.)
+    return geometry::build_skinned_clusters(rope_mesh(line), line.settings().look != world::RopeLook::cable);
 }
 
 RopeState::RopeState(render::Renderer* renderer) : m_renderer(renderer) {
@@ -428,10 +444,14 @@ void RopeState::solids_of(const world::Scene& scene, const world::Entity* e, wor
 
 void RopeState::follow_one(const world::Scene& scene, world::EntityId id) {
     m_refused.erase(id); // changed: tried again
-    const world::Entity* e = scene.find(id);
-    if (e != nullptr && may_move(*e)) m_moving.insert(id);
-    else m_moving.erase(id);
-    solids_of(scene, e, id);
+    // (A guest of the scene may be a rope, a power line come down with its pole: road_bodies.h. What else stands
+    // along a road keeps no rope out.)
+    const world::Entity* e = scene.find_here(id);
+    if (!world::is_guest(id)) {
+        if (e != nullptr && may_move(*e)) m_moving.insert(id);
+        else m_moving.erase(id);
+        solids_of(scene, e, id);
+    }
     if (e == nullptr || !e->visible || e->shape != world::Shape::rope) {
         m_wanted.erase(id);
         m_tied.erase(id);
@@ -574,7 +594,7 @@ void RopeState::follow_ties(const world::Scene& scene, std::span<const Poses* co
         sim::Ropes::Tie ties[2];
         for (u32 k = 0; k < 2; ++k) {
             const std::optional<DVec3> before = std::exchange(t.at[k], std::nullopt);
-            const world::Entity* thing = t.to[k] != 0 && t.to[k] != id ? scene.find(t.to[k]) : nullptr;
+            const world::Entity* thing = t.to[k] != 0 && t.to[k] != id ? scene.find_here(t.to[k]) : nullptr;
             if (thing == nullptr || world::hangs(thing->shape)) continue;
             const world::Transform* place = &thing->transform;
             const Vec3& on = t.tie[k].at;
@@ -617,6 +637,7 @@ std::span<const sim::Tether> RopeState::tethers(const world::Scene& scene, const
     if (m_find_parts) find_parts(scene);
     for (auto& [id, t] : m_tied) {
         if (m_tethers.size() >= sim::k_max_tethers) break;
+        if (world::is_guest(id)) continue; // (a fallen pole's wires snap: they hold nothing up)
         sim::Tether tether;
         tether.length = t.length;
         tether.key = id;
@@ -659,6 +680,13 @@ std::array<world::EntityId, 2> RopeState::tied_to(world::EntityId rope) const {
     return {it->second.at[0] ? it->second.to[0] : 0, it->second.at[1] ? it->second.to[1] : 0};
 }
 
+float RopeState::pulled(world::EntityId rope) const {
+    const auto it = m_tied.find(rope);
+    if (it == m_tied.end() || !it->second.at[0] || !it->second.at[1] || !(it->second.length > 0.0f)) return 0.0f;
+    const DVec3 d = *it->second.at[1] - *it->second.at[0];
+    return static_cast<float>(std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z)) / it->second.length;
+}
+
 void RopeState::follow(const world::Scene& scene, const world::SceneChanges& changed) {
     // Replacements loaded since: drawn instead of the old meshes from this
     // frame's cells on (their cells are built after this).
@@ -691,6 +719,9 @@ void RopeState::catch_up(const world::Scene& scene, const world::SceneChanges& c
             if (may_move(e)) m_moving.insert(e.id);
             if (e.shape == world::Shape::rope) ids.push_back(e.id);
             solids_of(scene, &e, e.id);
+        }
+        for (const auto& [id, guest] : scene.guests()) {
+            if (guest.shape == world::Shape::rope) ids.push_back(id);
         }
         std::sort(ids.begin(), ids.end());
         ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
@@ -746,9 +777,7 @@ void RopeState::catch_up(const world::Scene& scene, const world::SceneChanges& c
 
 RopeState::Drawn RopeState::make(world::EntityId id, const sim::Ropes::Line& line) {
     Drawn d;
-    // (Coarser levels for the far ones: a long chain is thousands of triangles.)
-    d.mesh = m_renderer->add_skinned_mesh(geometry::build_skinned_clusters(rope_mesh(line), true),
-                                          static_cast<u32>(line.points().size()));
+    d.mesh = m_renderer->add_skinned_mesh(rope_clusters(line), static_cast<u32>(line.points().size()));
     if (d.mesh == render::k_no_mesh) {
         log_warning("editor", "rope " + std::to_string(id) + ": the renderer refused its mesh (tried again when it changes)");
         m_refused.insert(id);

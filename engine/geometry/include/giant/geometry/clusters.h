@@ -70,14 +70,19 @@ struct ClusterNode {
     u32 child_count = 0;
 };
 
+inline constexpr u32 k_paint_in_words = 1; // ClusterMesh::paint
 struct ClusterMesh {
     std::vector<Vertex> vertices; // shared by every level
     // The way each vertex grows where it is drawn thinner than a pixel
     // (mesh.h's pack_grow), one per vertex; empty: none grow (the ground).
     // A skinned mesh's vertices never grow (their normals turn with the
     // pose): theirs hold how skin relief may move them (mesh.h's
-    // k_relief_vertex and its pins).
+    // k_relief_vertex and its pins) and the colour painted on it (pack_paint).
     std::vector<u32> grow;
+    // One colour painted over the whole of a mesh without bones (pack_paint; 0: white): a figure baked
+    // in a pose keeps the average of what was painted on its vertices. Or k_paint_in_words: each vertex's
+    // own, in its grow word, which then says nothing of growing (paint_vertices).
+    u32 paint = 0;
     std::vector<u32> indices;     // per cluster, into vertices
     std::vector<Cluster> clusters;
     std::vector<ClusterGroup> groups; // in increasing depth
@@ -104,6 +109,10 @@ struct ClusterMesh {
 // build_piece_clusters, the simplifier, the grow directions): hierarchies kept on disk are named
 // by it, and one built by an older way is built again.
 inline constexpr u32 k_cluster_build_version = 1;
+// Puts the colours painted on `vertices` (rgba, one each) on `mesh`, built from them without bones (a
+// character's hair as it stands with nothing to play): each vertex's in its grow word, so it no longer
+// grows where it is thin, as the same hair posed does not. Vertices that were not among them are white.
+void paint_vertices(ClusterMesh& mesh, std::span<const Vertex> vertices, std::span<const u32> colors);
 inline constexpr u8 k_vertex_locked = 1;
 inline constexpr u8 k_vertex_seam = 2;
 struct Growing {
@@ -191,7 +200,8 @@ inline constexpr float k_piece_area_kept = 0.95f;
 // bounds: a renderer widening or refitting them for the pose must treat
 // the roots the same way.
 // Every vertex's grow word holds its relief pins (mesh.h's k_relief_*):
-// seams and open borders found by place over the original triangles.
+// seams and open borders found by place over the original triangles; and the
+// colour painted on it, where the mesh has any (mesh.h's pack_paint).
 struct SkinnedClusterMesh {
     ClusterMesh mesh;
     std::vector<SkinWeights> weights;
