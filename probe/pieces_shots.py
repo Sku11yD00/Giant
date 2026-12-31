@@ -1,0 +1,238 @@
+"""The water pieces after PR 753, each with a before and after or a close look, and what it costs: PC_ONLY=<names> of
+under, wet, float, plants, fish, tides, giants. Run as place_shots.py. Pictures: screenshots/pc_<piece>_<what>.png; notes
+in pc_shots.txt."""
+import json
+import os
+import sys
+import time
+
+here = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [here, os.path.dirname(here), os.getcwd()]
+from gate_common import Editor
+from n2_gate import set_resolution
+
+WIDE = int(os.environ.get("PC_WIDE", 1920))
+QUICK = float(os.environ.get("PC_QUICK", 1.0))  # (waits times this: to try the script out)
+PIECES = os.environ.get("PC_ONLY", "under wet float plants fish tides giants").split()
+
+
+def main():
+    editor = Editor(sys.argv[1], sys.argv[2:], "pc_shots", timeout=1800)
+    tool = editor.tool
+    lines = []
+
+    def say(text):
+        lines.append(text)
+        with open("pc_shots.txt", "w") as out:
+            out.write("\n".join(lines) + "\n")
+        print("pc_shots: " + text, flush=True)
+
+    def shot(name):
+        editor.call("tools/call", {"name": "capture_screenshot", "arguments": {"max_width": 1920, "file_name": "pc_" + name}})
+
+    def wait(seconds):
+        hold = time.monotonic()
+        while True:
+            editor.hover(2)
+            if time.monotonic() - hold >= seconds * QUICK:
+                return
+
+    def look(eye, at):
+        tool("set_camera", {"position": [round(v, 2) for v in eye], "look_at": [round(v, 2) for v in at]})
+
+    def cost(tag, count=10):
+        water = frame = 0.0
+        for _ in range(count):
+            gpu = tool("get_engine_info").get("gpu", {})
+            frame += gpu.get("frame_ms", 0.0) / count
+            water += sum(p.get("ms", 0.0) for p in gpu.get("passes", []) if "water" in p.get("name", "").lower()) / count
+            editor.hover(2)
+        say(f"{tag}: gpu frame {frame:.2f} ms, water {water:.2f} ms")
+
+    def land(amplitude=1.0, size=220.0):
+        tool("new_scene")
+        tool("create_terrain", {"from": [-512, -512], "to": [500, 500], "hills": {"amplitude": amplitude, "size": size}})
+        tool("set_terrain_layers", {"layers": [{"base_color": [0.10, 0.16, 0.05], "roughness": 0.95},
+                                               {"base_color": [0.28, 0.24, 0.18], "roughness": 0.9, "min_slope": 24, "max_slope": 90}]})
+        tool("set_weather", {"preset": "fair"})
+        tool("set_time", {"on": True, "hours": 14.0, "speed": 0})
+
+    def place(name, preset, x=0.0, z=0.0, **more):
+        put = tool("place_water", {"name": name, "preset": preset, "x": x, "z": z, **more})
+        wait(3.0)
+        return put
+
+    def crate(name, at, size, mass):
+        return tool("create_entity", {"shape": "cube", "name": name, "position": at, "scale": size, "body": "dynamic", "mass": mass,
+                                      "base_color": [0.45, 0.30, 0.16], "roughness": 0.8})["id"]
+
+    def attempt(name, run):
+        """One piece's pictures; what one refuses is told and the rest goes on."""
+        if name not in PIECES:
+            return
+        begun = time.monotonic()
+        try:
+            run()
+        except Exception as error:  # noqa: BLE001
+            say(f"{name}: STOPPED {error!r}")
+        for name_, args in (("play", {"on": False}), ("simulate", {"on": False})):
+            try:
+                tool(name_, args)
+            except Exception:  # noqa: BLE001
+                pass
+        say(f"{name}: {time.monotonic() - begun:.0f} s")
+
+    def under():
+        land()
+        lake = place("lake", "mountain_lake")
+        lv = lake["level"]
+        sun = [30.0, lv + 4.0, 20.0]
+        for tag, y, at in (("sun", lv - 2.5, sun), ("along", lv - 1.8, [20.0, lv - 2.4, 0.0]), ("half", lv, [20.0, lv + 0.3, 3.0]), ("half_down", lv + 0.02, [6.0, lv - 1.2, 2.0])):
+            look([0.0, y, 0.0], at)
+            wait(1.5)
+            shot(f"under_{tag}")
+            cost(f"under {tag}")
+        tool("simulate", {"on": True})
+        look([4.0, lv - 1.2, 4.0], [0.0, lv - 1.0, 0.0])
+        crate("falls", [0.0, lv + 5.0, 0.0], [0.6, 0.6, 0.6], 400.0)
+        for k in range(4):
+            wait(0.5)
+            shot(f"under_bubbles_{k}")
+        cost("under bubbles")
+
+    def wet():
+        land()
+        pond = place("pond", "calm_pond")
+        lv = pond["level"]
+        look([0.0, lv + 1.5, 6.0], [0.0, lv + 1.0, 12.0])
+        wait(0.5)
+        tool("set_player_view", {"view": "third", "distance": 4.0})
+        tool("play", {"on": True})
+        wait(1.0)
+        tool("set_player_input", {"forward": 1.0, "yaw": 180.0, "pitch": -35.0})
+        for k in range(8):
+            wait(0.6)
+            shot(f"wet_out_{k}")
+        tool("set_player_input", {"forward": 0.0, "yaw": 0.0, "pitch": -50.0})
+        wait(1.5)
+        shot("wet_prints")
+        cost("wet prints")
+        tool("play", {"on": False})
+
+    def floats():
+        land()
+        lake = place("lake", "mountain_lake")
+        lv = lake["level"]
+        tool("simulate", {"on": True})
+        crate("still", [0.0, lv + 0.3, 0.0], [1.0, 0.6, 1.0], 200.0)
+        wait(5.0)
+        look([3.5, lv + 1.6, 3.5], [0.0, lv, 0.0])
+        crate("splash", [2.0, lv + 5.0, -1.5], [0.7, 0.7, 0.7], 150.0)
+        for k in range(6):
+            wait(0.4)
+            shot(f"float_rock_{k}")
+        tool("simulate", {"on": False})
+        river = place("river", "muddy_river", 160.0, 0.0)
+        mid = river["path"][len(river["path"]) // 2]
+        for tag, d in (("near", 4.0), ("mid", 12.0), ("far", 40.0)):
+            look([mid["x"] + d, mid["level"] + 0.7 * d, mid["z"] + 0.6 * d], [mid["x"], mid["level"], mid["z"]])
+            wait(1.5)
+            shot(f"float_leaves_{tag}")
+            cost(f"leaves {tag}")
+            tool("set_water", {"name": "river", "litter": 0.0})
+            wait(0.5)
+            cost(f"no leaves {tag}")
+            tool("set_water", {"name": "river", "litter": 0.3})
+        wait(1.0)
+
+    def plants():
+        land()
+        pond = place("pond", "calm_pond")
+        lv = pond["level"]
+        for tag, eye, at in (("near", [8.0, lv + 1.7, 9.0], [4.0, lv, 5.0]), ("above", [10.0, lv + 14.0, 10.0], [0.0, lv, 0.0])):
+            look(eye, at)
+            wait(1.5)
+            shot(f"plants_pads_{tag}")
+            cost(f"pads {tag}")
+            tool("set_water", {"name": "pond", "lilies": 0.0})
+            wait(0.5)
+            cost(f"no pads {tag}")
+            tool("set_water", {"name": "pond", "lilies": 0.6})
+        tool("set_water", {"name": "pond", "plankton": 1.0})
+        tool("set_time", {"on": True, "hours": 0.5, "speed": 0})
+        tool("simulate", {"on": True})
+        look([5.0, lv + 2.2, 5.0], [0.0, lv, 0.0])
+        crate("stir", [0.0, lv + 4.0, 0.0], [0.7, 0.7, 0.7], 120.0)
+        for k in range(5):
+            wait(0.5)
+            shot(f"plants_glow_{k}")
+
+    def fish():
+        land()
+        lake = place("lake", "mountain_lake")
+        lv = lake["level"]
+        tool("set_water", {"name": "lake", "fish": 1.0})
+        look([6.0, lv + 2.5, 6.0], [0.0, lv - 1.0, 0.0])
+        wait(12.0)
+        for k in range(3):
+            wait(1.0)
+            shot(f"fish_above_{k}")
+        look([0.0, lv - 1.2, 0.0], [8.0, lv - 1.5, 4.0])
+        for k in range(4):
+            wait(1.5)
+            shot(f"fish_under_{k}")
+        cost("fish")
+        tool("set_water", {"name": "lake", "fish": 0.0})
+        wait(6.0)
+        cost("no fish")
+
+    def coast():
+        """Land that falls into a sea round it, with a river down to it."""
+        land(14.0)
+        sea = place("sea", "open_ocean")
+        return sea["level"]
+
+    def tides():
+        lv = coast()
+        tool("set_water", {"name": "sea", "tide": 6.0})
+        for hours in (0.0, 3.0, 6.2):
+            tool("set_time", {"on": True, "hours": hours + 12.4 if hours < 11 else hours, "speed": 0, "day": 1})
+            wait(14.0)
+            look([30.0, lv + 14.0, 40.0], [0.0, lv, 0.0])
+            wait(1.0)
+            shot(f"tides_{hours:.0f}h_above")
+            look([8.0, lv + 5.0, 12.0], [-20.0, lv, -20.0])
+            wait(1.0)
+            shot(f"tides_{hours:.0f}h_shore")
+        cost("tide")
+
+    def giants():
+        lv = coast()
+        put = tool("place_giant_wave", {"name": "wave", "position": [0.0, lv, 0.0], "height": 12.0, "yaw": 0.0})
+        say("wave " + json.dumps(put))
+        tool("set_giant_wave", {"name": "wave", "visible": False})
+        eye, at = [70.0, lv + 9.0, -80.0], [0.0, lv + 3.0, 20.0]  # (ahead of it: it breaks before the camera, then runs by)
+        look(eye, at)
+        wait(1.0)
+        cost("no wave")
+        tool("set_giant_wave", {"name": "wave", "visible": True})
+        for k in range(18):
+            wait(3.0)
+            shot(f"giants_{k:02d}")
+            if k in (6, 9, 12):
+                cost(f"wave {k}")
+        say("frame " + json.dumps(tool("get_engine_info").get("last_frame", {}).get("sky", {}))[:600])
+
+    try:
+        set_resolution(editor, WIDE, WIDE * 9 // 16)
+        for name, run in (("under", under), ("wet", wet), ("float", floats), ("plants", plants), ("fish", fish), ("tides", tides), ("giants", giants)):
+            attempt(name, run)
+        log = str(tool("get_log"))
+        say("errors: " + str([l for l in log.split("\\n") if "[error" in l][:8]))
+        say("done")
+    finally:
+        editor.close()
+
+
+if __name__ == "__main__":
+    main()
