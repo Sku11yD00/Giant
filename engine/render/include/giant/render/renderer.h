@@ -1637,8 +1637,8 @@ struct RenderSettings {
     // tone_contrast: stops from middle grey scaled before the curve (0.5
     // to 2; 1: none). tone_saturation: colour after it (0 grey to 2; 1:
     // none). tone_toe: how much PBR Neutral takes off the darks (0 to 1; 1:
-    // its own curve, shade dark and strongly coloured; 0: none, shade as
-    // light and as coloured as it is lit; the others have their own).
+    // its own curve, dim places darker and their colours stronger than they
+    // are lit; 0: none, and all a little lighter; the others have their own).
     float tone_white = 6.0f;
     float tone_contrast = 1.0f;
     float tone_saturation = 1.0f;

@@ -59,7 +59,7 @@ struct FrameConstants {
     // metre it is in front of the eye (raster.slang's clip_position; 0 in
     // shadows' frames).
     float grow[4];
-    // The tone mapper's look: white point, contrast, saturation (w unused).
+    // The tone mapper's look: white point, contrast, saturation, PBR Neutral's toe.
     float tone[4];
     // The screen (tone_map.slang display_output): x 1 for an HDR10 target
     // (0: sRGB), y the paper white (nits), z the brightest shown over the

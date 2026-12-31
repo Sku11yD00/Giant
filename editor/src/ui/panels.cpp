@@ -3196,11 +3196,6 @@ void EditorPanels::draw_look() {
         run("set_render_settings", {{"tone_toe", std::clamp(toe, 0.0f, 1.0f)}});
     }
     ImGui::EndDisabled();
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-        ImGui::SetTooltip("How dark and strongly coloured PBR Neutral makes shade.\n"
-                          "1: its own curve. 0: shade as light and as coloured as it is lit.\n"
-                          "The other tone mappers have their own.");
-    }
     float compensation = r.exposure_compensation;
     if (ImGui::SliderFloat("Exposure compensation", &compensation, -10.0f, 10.0f, "%.2f stops")) {
         run("set_render_settings", {{"exposure_compensation", std::clamp(compensation, -10.0f, 10.0f)}});
