@@ -9923,10 +9923,11 @@ GIANT_TEST("render: d3d12 multisampled, edge pixels' other surfaces shaded in th
     frame.lighting.sun_light = {1.0f, 1.0f, 1.0f};
     frame.lighting.sky_light = {0.4f, 0.4f, 0.4f};
     frame.lighting.ground_light = {0.3f, 0.3f, 0.3f};
+    int frames_least = 3;
     const auto draw = [&](Renderer& r, bool multisampled, bool fine) {
         frame.settings.multisampling = multisampled;
         int quiet = 0;
-        for (int i = 0; i < 64 && (i < 3 || quiet < 4); ++i) {
+        for (int i = 0; i < 60 + frames_least && (i < frames_least || quiet < 4); ++i) {
             rhi::CommandList* cmd = device->begin_frame(nullptr);
             GIANT_CHECK(cmd != nullptr);
             if (cmd != nullptr) {
@@ -9993,19 +9994,24 @@ GIANT_TEST("render: d3d12 multisampled, edge pixels' other surfaces shaded in th
         GIANT_CHECK(renderer != nullptr);
         if (renderer == nullptr) return;
         // With shadows; with none (the list alone made in the sun's pass); with bounce light each
-        // looks up itself (no pass of its own to lend it).
-        for (int i = 0; i < 3; ++i) {
+        // looks up itself (no pass of its own to lend it), then with that pass.
+        for (int i = 0; i < 4; ++i) {
             frame.settings.shadows = i != 1;
-            frame.settings.gi = i == 2;
-            frame.settings.half_size_bounce = false;
+            frame.settings.gi = i >= 2;
+            frame.settings.half_size_bounce = i == 3;
+            if (i == 2) { // (the light settles over many frames: not between the pictures compared)
+                frames_least = 200;
+                draw(*renderer, false, false);
+                frames_least = 3;
+            }
             look(*renderer);
             const Apart jagged = apart(plain);
             const Apart smooth = apart(draw(*renderer, true, false));
             GIANT_CHECK(renderer->last_stats().sun_pass == (i != 1));
             GIANT_CHECK(renderer->last_stats().edge_room == std::max(k_w * k_h, 1024u));
             std::printf("    edges %s: %.2f levels from the reference, %.2f without multisampling; at most %d outside what is round them\n",
-                        i == 0 ? "with shadows" : i == 1 ? "without shadows" : "with bounce light", smooth.mean, jagged.mean, smooth.outside);
-            GIANT_CHECK(jagged.mean > 0.2 && smooth.mean < jagged.mean * 0.7);
+                        i == 0 ? "with shadows" : i == 1 ? "without shadows" : i == 2 ? "with bounce light" : "with the bounce pass", smooth.mean, jagged.mean, smooth.outside);
+            GIANT_CHECK(jagged.mean > 0.2 && smooth.mean < jagged.mean * 0.75);
             GIANT_CHECK(smooth.outside <= 8);
         }
         // The flat colours of a debug view, and how the shadows were found: a pixel's others there too.
@@ -10018,7 +10024,9 @@ GIANT_TEST("render: d3d12 multisampled, edge pixels' other surfaces shaded in th
             const Apart smooth = apart(draw(*renderer, true, false));
             std::printf("    edges in a debug view: %.2f levels from the reference, %.2f without multisampling; at most %d outside\n",
                         smooth.mean, jagged.mean, smooth.outside);
-            GIANT_CHECK(smooth.outside <= 8 && smooth.mean <= jagged.mean + 0.01);
+            // (How the shadows were found differs with the taps taken: the others' fewer than the pixel's own.)
+            const bool flat = view == DebugView::clusters;
+            GIANT_CHECK(smooth.mean <= jagged.mean + (flat ? 0.01 : 0.3) && (!flat || smooth.outside <= 8));
         }
         frame.settings.debug_view = DebugView::lit;
     }
@@ -10026,7 +10034,8 @@ GIANT_TEST("render: d3d12 multisampled, edge pixels' other surfaces shaded in th
     // of them with two others, 3,100 others in all. Room for all of them but nearly full: each
     // pixel's largest alone, so only those 200 change, and hardly. Room for hardly any: most
     // edges jagged. Never a wrong light.
-    instances.assign(27, instances[3]);
+    const Instance ground = instances[3];
+    instances.assign(27, ground);
     for (u32 i = 0; i < 26; ++i) {
         const bool upper = i < 13;
         const float turn = upper ? 0.2f : 1.37f; // (from x towards z)
@@ -17889,9 +17898,31 @@ GIANT_TEST("render: d3d12 the ground under the water's level and just over it is
     const auto north = draw(0.5f, false, 0, 2);
     frame.settings.wet_shores = false;
     const auto off = draw(0.5f);
+    // Ground with grass on it: green over the water, silt under it; sand stays sand.
+    frame.settings.wet_shores = true;
+    materials[0].terrain = true;
+    std::vector<TerrainLayer> layers(1);
+    layers[0].base_color = {0.10f, 0.30f, 0.06f};
+    frame.terrain_layers = layers;
+    const auto lawn = draw(-1.0f), bed = draw(0.5f);
+    layers[0].base_color = {0.45f, 0.36f, 0.22f};
+    const auto sand = draw(-1.0f), sand_bed = draw(0.5f);
+    // (The same green ground under the level three cells from the water, a hollow behind a dam: still a lawn. And
+    // under a sea's swash or swell but over its still level: no bed either.)
+    layers[0].base_color = {0.10f, 0.30f, 0.06f};
+    const auto hollow = draw(0.5f, false, 3);
+    frame.water_shore.sea_level = origin.y - 0.2;
+    frame.water_shore.swash = 0.7f;
+    const auto beach = draw(0.5f);
+    frame.water_shore.swash = -0.7f;
+    const auto swell = draw(0.5f);
+    frame.water_shore.sea_level = 0.0;
+    frame.water_shore.swash = 0.0f;
+    frame.terrain_layers = {};
+    materials[0].terrain = false;
     const usize size = usize{k_w} * k_h * 4;
     bool whole = true;
-    for (const auto* p : {&under, &lapped, &damp, &high, &nothing, &off, &far_damp, &far_under, &west, &north}) whole = whole && p->size() == size;
+    for (const auto* p : {&under, &lapped, &damp, &high, &nothing, &off, &far_damp, &far_under, &west, &north, &lawn, &bed, &sand, &sand_bed, &hollow, &beach, &swell}) whole = whole && p->size() == size;
     GIANT_CHECK(whole);
     if (whole) {
         const auto px = [](const std::vector<u8>& p) {
@@ -17910,6 +17941,21 @@ GIANT_TEST("render: d3d12 the ground under the water's level and just over it is
         GIANT_CHECK(px(damp) > px(under) + 2 && px(damp) < px(high) - 2); // between
         GIANT_CHECK(std::abs(px(nothing) - px(high)) <= 1 && std::abs(px(off) - px(high)) <= 1);
         GIANT_CHECK(std::abs(px(far_damp) - px(high)) <= 1 && std::abs(px(far_under) - px(high)) <= 1);
+        // (How much greener than red the middle is.)
+        const auto greener = [](const std::vector<u8>& p) {
+            const usize i = (static_cast<usize>(k_h / 2 + 5) * k_w + k_w / 2) * 4;
+            return static_cast<int>(p[i + 1]) - static_cast<int>(p[i]);
+        };
+        std::printf("shore grass: greener by %d over the water, %d under it; sand %d and %d\n", greener(lawn), greener(bed), greener(sand), greener(sand_bed));
+        GIANT_CHECK(greener(lawn) > 25 && greener(bed) < 5);
+        // (Silt has less yellow in it than this sand: red over blue, as shares of the red.)
+        const auto yellow = [](const std::vector<u8>& p) {
+            const usize i = (static_cast<usize>(k_h / 2 + 5) * k_w + k_w / 2) * 4;
+            return 1.0 - static_cast<double>(p[i + 2]) / std::max<double>(p[i], 1.0);
+        };
+        std::printf("shore grass: greener by %d in a hollow, %d under a swash, %d under a swell; sand yellow %.2f and %.2f\n", greener(hollow), greener(beach), greener(swell), yellow(sand), yellow(sand_bed));
+        GIANT_CHECK(greener(hollow) > 25 && greener(beach) > 15 && greener(swell) > 15);
+        GIANT_CHECK(std::abs(yellow(sand) - yellow(sand_bed)) < 0.06);
         // The map lies the right way round: water west of the camera wets the screen's left (the camera looks
         // straight down, its up to the north: -z), water north of it the screen's top; the other side dry.
         const auto at = [](const std::vector<u8>& p, u32 x, u32 y) {

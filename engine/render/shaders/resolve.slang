@@ -1262,25 +1262,21 @@ float3 local_lighting(Extras e, Frame f, float2 position, float3 world, float3 s
         if (falloff <= 0.0) {
             continue;
         }
-        // Its shadow, for every kind of surface and light below: asked for in this one place (it is
-        // a long piece of code, and each place holds its own copy: "Shader sizes" in
-        // docs/architecture.md), and not where none of it would show. Hair cards are shadowed on
-        // the light's side.
-        const bool shadowed = light.shadow != 0u && e.local.atlas_on != 0u;
-        const bool faces = lobes.hair ? dot(n, l) > (lobes.backlight > 0.0 ? -2.0 : -0.5)
-                                      : rect || max(n_dot_l, plain_dot_l) > 0.0;
-        float seen = 1.0;
-        if (shadowed && faces) {
-            const float3 side = lobes.hair ? hair_shadow_side(surface_n, l) : surface_n;
-            seen = light_shadow(e.local, b, light, shadow_world, side, pixel_size);
-        }
         if (lobes.hair) {
-            // Hair cards: lit from either side. From behind only by lamps
-            // that cast shadows: of the others nothing says a head is in
-            // the way.
-            falloff *= seen;
-            if (falloff <= 0.0 || !(shadowed ? faces : dot(n, l) > 0.0)) {
+            // Hair cards: lit from either side, shadowed on the light's
+            // (not asked where none of it would show; their shadow's edges plain: thin
+            // cards, and a place of its own here for the longer filter does not fit).
+            // From behind only by lamps that cast shadows: of the others
+            // nothing says a head is in the way.
+            const bool shadowed = light.shadow != 0u && e.local.atlas_on != 0u;
+            if (dot(n, l) <= (shadowed && lobes.backlight > 0.0 ? -2.0 : shadowed ? -0.5 : 0.0)) {
                 continue;
+            }
+            if (shadowed) {
+                falloff *= light_shadow(e.local, b, light, shadow_world, hair_shadow_side(surface_n, l));
+                if (falloff <= 0.0) {
+                    continue;
+                }
             }
             float3 hair_diffuse;
             const float widened = saturate(alpha + light.source_radius * inv_d * 0.5);
@@ -1294,6 +1290,13 @@ float3 local_lighting(Extras e, Frame f, float2 position, float3 world, float3 s
                              (falloff * skin_through.x);
             sum += t;
             diffuse_part += t;
+        }
+        // Its shadow, a panel's (from its middle: a point light's tiles) or a lamp's: asked for in one
+        // place, for each holds its own copy of a long piece of code ("Shader sizes" in
+        // docs/architecture.md).
+        float seen = 1.0;
+        if (light.shadow != 0u && e.local.atlas_on != 0u && (rect || max(n_dot_l, plain_dot_l) > 0.0)) {
+            seen = light_shadow(e.local, b, light, shadow_world, surface_n, pixel_size);
         }
         if (rect) {
             // The whole panel (lights.slang's LTC): its highlight is its
@@ -2994,7 +2997,17 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     if (!lighting_view) {
         const bool ground = (material_flags & (k_material_skin | k_material_eye | k_material_hair_cards | k_material_blades)) == 0u &&
                             !lobes.hair;
-        const float3 shore = shore_wet(extras, world, ground);
+        float2 bed;
+        const float3 shore = shore_wet(extras, world, ground, bed);
+        // No grass grows under water: what of the ground is green there is silt, from a hand's depth on, its edge
+        // uneven. (A pond's bed was a lawn with a bare ring where it was steep, PC water_place9.) As with what is
+        // splashed on a wall: earth of the ground's own brightness; sand, rock and gravel stay as they are.
+        [branch] if (bed.x > 0.0 && (material_flags & k_material_terrain) != 0u) {
+            const float grown = saturate((base.g - max(base.r, base.b)) / max(base.g, 1e-3) * 4.0);
+            const float uneven = weather_noise(extras.grime_place.xz + world.xz, 0.5, 74u);
+            const float3 silt = dot(base, float3(0.2126, 0.7152, 0.0722)) * (k_grime_ground_tint / 0.3513);
+            base = lerp(base, silt, grown * bed.y * smoothstep(0.02, 0.25, bed.x + 0.12 * (uneven - 0.5)));
+        }
         // (Darker by all of it, film and soak together: wet_surface darkens by the film again, taken out here.)
         const float porous = saturate(rough * 1.3) * (1.0 - saturate(metal));
         base *= lerp(1.0, 0.45, (shore.x + shore.y) * porous) / lerp(1.0, 0.45, shore.x * porous);
