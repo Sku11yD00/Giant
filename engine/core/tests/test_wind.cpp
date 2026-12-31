@@ -128,6 +128,17 @@ GIANT_TEST("wind: what hangs swings whole about where it hangs, rises as it goes
         least = std::min(least, low.x);
     }
     GIANT_CHECK(most > 0.15f && most - least > 0.05f);
+    // In the hardest storm it still swings: it is not held at the most it leans.
+    WindState storm = w;
+    storm.velocity = {40.0f, 0.0f, 0.0f};
+    float out = 0.0f, in = 1e9f;
+    for (int i = 0; i < 1024; ++i) {
+        storm.sway_clock = static_cast<float>(i) / 16.0f + 0.01f;
+        const float x = hang_offset(storm, base, up, 1.2f, base - DVec3{0.0, 1.2, 0.0}, 3.0f).x;
+        out = std::max(out, x);
+        in = std::min(in, x);
+    }
+    GIANT_CHECK(out > 0.25f && out <= 1.2f * k_max_sway_lean + 1e-4f && out - in > 0.2f);
     // On as the clock wraps.
     w.sway_clock = 255.9999f;
     const Vec3 before = hang_offset(w, base, up, 1.2f, base - DVec3{0.0, 1.2, 0.0}, 3.0f);

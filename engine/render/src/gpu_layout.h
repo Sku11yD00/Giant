@@ -195,8 +195,16 @@ struct MaterialRoad {
     float puddles; // how much water gathers on it, times
     float tracks;  // 0 to 1: how packed the snow is where wheels run
     float dry;     // what its roughness texture's values are shifted by (road_dry_rough; kept though repeat is 0)
+    // Its textures are pictures of a road (Material::RoadImage; resolve.slang's road_image).
+    u32 image;     // 0: tiles; else k_road_strip and the others
+    float length;  // metres of road an image covers along it
+    u32 span;      // from (low 16 bits) and to (high), of 65535
+    u32 plain;     // plain_from and plain_to, the same
 };
-static_assert(sizeof(MaterialRoad) == 16);
+inline constexpr u32 k_road_strip = 1;
+inline constexpr u32 k_road_half = 2;
+inline constexpr u32 k_road_turned = 4;
+static_assert(sizeof(MaterialRoad) == 32);
 inline constexpr double k_grime_wrap = 4096.0; // metres: ResolveExtras::grime_place wraps at it
 static_assert(sizeof(MaterialGrime) == 32);
 
