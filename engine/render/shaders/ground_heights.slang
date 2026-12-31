@@ -161,7 +161,8 @@ float seam_noise(float3 p, float period) {
 // Both none without snow (nothing more is read).
 float3 seam_cover(float up, float lip, float pixel, float2 xz, float snow, float snow_lip, out float2 white) {
     const float t = saturate(up / lip);
-    const float heap = laid_noise(xz * 0.625, 2560.0) * 0.6 + laid_noise(xz * 2.5, 10240.0) * 0.4;
+    const float swell = laid_noise(xz * 0.625, 2560.0);
+    const float heap = swell * 0.6 + laid_noise(xz * 2.5, 10240.0) * 0.4;
     const float much = 0.3 + 0.7 * heap;
     // (Its cells turned across all three axes, or along a wall they line up as a comb: resolve.slang's ground_dirt.)
     const float3 turned = float3(2.0 * xz.x + up - xz.y, 2.0 * up - xz.x - xz.y, xz.x + up + 2.0 * xz.y);
@@ -190,7 +191,8 @@ float3 seam_cover(float up, float lip, float pixel, float2 xz, float snow, float
     if (snow > 0.0) {
         // (A share of what it may reach, so the deepest is as uneven as the rest: capped, its top ran level. In
         // long swells along the wall, as the wind leaves it.)
-        const float bank = 0.7 * snow_lip * saturate((0.05 + 0.95 * snow) * (0.2 + 0.8 * smoothstep(0.2, 0.8, heap)) * (0.85 + 0.3 * lump));
+        // (Mostly the long swells: snow lies no steeper than it slides, and by the soil's heaps it dropped off in cliffs.)
+        const float bank = 0.7 * snow_lip * saturate((0.05 + 0.95 * snow) * (0.3 + 0.7 * smoothstep(0.15, 0.85, lerp(swell, heap, 0.35))) * (0.85 + 0.3 * lump));
         const float soft = 0.004 + 0.08 * bank + pixel; // (never under a pixel: a hard top crawls along a far wall)
         white.x = (1.0 - smoothstep(bank - 0.3 * soft, bank + soft, up + (grit - 0.5) * 0.012)) * saturate(snow * 8.0);
         // (white.y stays 0: what clings over it is a picture of clumps, resolve.slang's. Made of noise it read as
