@@ -574,6 +574,68 @@ GIANT_TEST("water meshes: rivers of every odd shape (points on top of each other
     GIANT_CHECK(sheets > 10000);
 }
 
+GIANT_TEST("water meshes: a low step a few metres long is less white across a broad river, whole across a brook, or as long as half the river's width") {
+    // Falls 0.09 a metre over `run` metres from 100 on (a point each `apart` of it), level before and after.
+    const auto most_white = [](float width, double run, double apart, double fall) {
+        world::Water r;
+        r.name = "river";
+        r.kind = world::WaterKind::river;
+        for (const double x : {0.0, 40.0, 80.0}) r.path.push_back({x, 0.0, width, 10.0f});
+        for (double x = 0.0; x < run - 1e-6; x += apart) r.path.push_back({100.0 + x, 0.0, width, static_cast<float>(10.0 - fall * x)});
+        for (const double x : {0.0, 40.0, 80.0}) r.path.push_back({100.0 + run + x, 0.0, width, static_cast<float>(10.0 - fall * run)});
+        const std::vector<world::Water> waters{r};
+        WaterMeshes m;
+        m.update(waters);
+        float most = 0.0f;
+        for (const render::WaterVertex& v : m.vertices()) most = std::max(most, v.rapids);
+        return static_cast<double>(most);
+    };
+    const double whole = (0.09 - 0.02) / (0.1 - 0.02);
+    GIANT_CHECK(std::fabs(most_white(4.0f, 4.0, 4.0, 0.09) - whole) < 0.01);           // a brook's
+    GIANT_CHECK(std::fabs(most_white(24.0f, 4.0, 4.0, 0.09) - whole * 4.0 / 12.0) < 0.01); // 4 m of the 12 half its width is
+    GIANT_CHECK(std::fabs(most_white(24.0f, 4.0, 1.0, 0.09) - whole * 4.0 / 12.0) < 0.01); // however many points it has
+    GIANT_CHECK(std::fabs(most_white(24.0f, 20.0, 4.0, 0.09) - whole) < 0.01);          // a long one
+    GIANT_CHECK(most_white(24.0f, 4.0, 4.0, 0.3) > 0.99);                                // a metre down in 4 m is no low step
+    // The most white in each stretch of a river 24 m wide, 10 m high until 100 m on, then down by `steps` (run, drop).
+    const auto whites = [](const std::vector<std::pair<double, double>>& steps, std::vector<double> at) {
+        world::Water r;
+        r.name = "river";
+        r.kind = world::WaterKind::river;
+        double x = 100.0, level = 10.0;
+        r.path = {{0.0, 0.0, 24.0f, 10.0f}, {50.0, 0.0, 24.0f, 10.0f}, {x, 0.0, 24.0f, 10.0f}};
+        for (const auto& [run, drop] : steps) r.path.push_back({x += run, 0.0, 24.0f, static_cast<float>(level -= drop)});
+        r.path.push_back({x + 60.0, 0.0, 24.0f, static_cast<float>(level)});
+        const std::vector<world::Water> waters{r};
+        WaterMeshes m;
+        m.update(waters);
+        for (double& v : at) {
+            const double here = v;
+            v = 0.0;
+            for (const render::WaterVertex& w : m.vertices()) if (std::fabs(w.position.x - here) < 1e-3) v = std::max(v, static_cast<double>(w.rapids));
+        }
+        return at;
+    };
+    // A sheer one is steep still, if less white; a point given twice changes nothing.
+    const double sheer = whites({{0.0, 0.4}}, {100.0})[0];
+    GIANT_CHECK(sheer > 0.2 && sheer < 0.3);
+    GIANT_CHECK(std::fabs(whites({{8.0, 0.4}, {8.0, 0.4}}, {108.0})[0] - whites({{8.0, 0.4}, {0.0, 0.0}, {8.0, 0.4}}, {108.0})[0]) < 1e-3);
+    // A steep crest is no less white than the milder water it runs into, and that water a little steeper no jump.
+    double crest = -1.0;
+    for (double mild = 0.03; mild < 0.1; mild += 0.002) {
+        const std::vector<double> got = whites({{3.0, 0.3}, {8.0, 8.0 * mild}}, {100.0, 111.0});
+        GIANT_CHECK(got[0] >= got[1] - 0.02);
+        if (crest >= 0.0) GIANT_CHECK(std::fabs(got[0] - crest) < 0.15);
+        crest = got[0];
+    }
+    // Wider bit by bit: less white bit by bit, never at a jump.
+    double before = most_white(4.0f, 4.0, 4.0, 0.09);
+    for (float width = 4.5f; width <= 40.0f; width += 0.5f) {
+        const double now = most_white(width, 4.0, 4.0, 0.09);
+        GIANT_CHECK(now <= before + 1e-3 && before - now < 0.06);
+        before = now;
+    }
+}
+
 GIANT_TEST("water meshes: across a broad river a rapid's white thins out over a length to match, over stretches however short; a small step's does not") {
     // Level, 2 m down in 20 m, level again, a point each 4 m; 26 m wide: k_white_broad of the 20 m over
     // k_white_broad_from, 16 m, below it, and half that above.

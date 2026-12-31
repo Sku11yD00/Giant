@@ -1173,6 +1173,40 @@ void WaterMeshes::update(std::span<const world::Water> water, const Ground& grou
                     stretch_rapids[p] =
                         static_cast<float>(std::clamp((fall - k_rapids_from) / (k_rapids_full - k_rapids_from), 0.0, 1.0));
                 }
+                // A low step on a broad river breaks its surface here and there, not from bank to bank: white over a
+                // few metres of a river 24 m wide was a square patch (PC water_place7). So the white of a rapid
+                // shorter than half the river's width is less, the shorter the less (one that comes down a metre
+                // keeps it: Thinning, below, draws that one out). Never none: what is steep stays so for the rest.
+                {
+                    const std::vector<float> as_steep = stretch_rapids;
+                    for (usize q = 0; q + 1 < n; ++q) {
+                        const double white = static_cast<double>(as_steep[q]);
+                        const double width = 0.5 * (static_cast<double>(w.path[q].width) + static_cast<double>(w.path[q + 1].width));
+                        const double broad = std::clamp((width - k_white_broad_from) / k_white_broad_whole, 0.0, 1.0);
+                        if (!(white > 0.0) || !(broad > 0.0)) continue;
+                        const double long_enough = 0.5 * width;
+                        double run = 0.0, drop = 0.0;
+                        // (Its neighbours count as far as they are about as white: by degrees, or a point moved a
+                        // little in height would switch the white on. False: it ends here.)
+                        const auto add = [&](usize p) {
+                            const double along = std::hypot(w.path[p + 1].x - w.path[p].x, w.path[p + 1].z - w.path[p].z);
+                            const double down = std::fabs(static_cast<double>(w.path[p + 1].level) - static_cast<double>(w.path[p].level));
+                            if (!(along > 1e-6) && down == 0.0) return true; // (a point given twice)
+                            const double like = std::clamp((static_cast<double>(as_steep[p]) / white - 0.25) * 2.0, 0.0, 1.0);
+                            const double share = like * like * (3.0 - 2.0 * like);
+                            run += share * along;
+                            drop += share * down;
+                            return share > 0.0 && run < long_enough && drop < 1.0;
+                        };
+                        bool more = add(q);
+                        for (usize p = q; more && p > 0;) more = add(--p);
+                        more = run < long_enough && drop < 1.0;
+                        for (usize p = q + 1; more && p + 1 < n; ++p) more = add(p);
+                        const double low = 1.0 - std::clamp((drop - 0.5) / 0.5, 0.0, 1.0);
+                        const double lost = broad * low * (1.0 - std::clamp(run / long_enough, k_white_short_least, 1.0));
+                        stretch_rapids[q] = static_cast<float>(white * (1.0 - lost));
+                    }
+                }
                 // What the white water above each point has come down by (its stretches one after another), and
                 // that below it: a brook's step churns the pool under it a little way, a long rapid a long way.
                 std::vector<double> rapid_above(n, 0.0), rapid_below(n, 0.0);
