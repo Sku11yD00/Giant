@@ -90,15 +90,23 @@ def main() -> int:
             r = rails[len(rails) // 2]
             shot("rail_close", [r["x"] - 4, y + 2.0, r["z"] - 5], [r["x"], y + 0.6, r["z"]])
             shot("rail_far", [r["x"] - 14, y + 5, r["z"] - 12], [r["x"] + 6, y + 0.6, r["z"]])
-        q = sorted(poles, key=lambda p: abs(p["x"] - p0["x"]))[1]
+        q = min((p for p in poles if p["x"] > p0["x"] + 5), key=lambda p: p["x"])
         mid_x, mid_z = (p0["x"] + q["x"]) / 2, (p0["z"] + q["z"]) / 2
         eye, at = [mid_x, y + 5, mid_z - 26], [mid_x, y + 7, mid_z]
         shot("wires_calm", eye, at)
         tool("set_weather", {"wind_speed": 22, "wind_direction_degrees": 0})
         time.sleep(2.0)
         row("windy", **frames())
-        shot("wires_wind_a", eye, at)
-        shot("wires_wind_b", eye, at)
+        # (Across the wires, seen along them: how far they hang aside.)
+        eye, at = [p0["x"] - 5, y + 6, p0["z"] - 1.5], [q["x"], y + 6.5, q["z"]]
+        tool("set_weather", {"wind_speed": 0})
+        time.sleep(2.0)
+        shot("sway_none", eye, at)
+        tool("set_weather", {"wind_speed": 22})
+        time.sleep(2.0)
+        shot("sway_a", eye, at)
+        time.sleep(0.7)
+        shot("sway_b", eye, at)
         shot("wires_wind_near", [p0["x"] - 6, y + 5, p0["z"] - 8], [mid_x, y + 7, mid_z])
         tool("set_weather", {"wind_speed": 4})
 
