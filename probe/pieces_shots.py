@@ -221,7 +221,7 @@ def main():
             shot(f"giants_{k:02d}")
             if k in (6, 9, 12):
                 cost(f"wave {k}")
-        say("frame " + json.dumps(tool("get_engine_info").get("last_frame", {}).get("sky", {}))[:600])
+        say("frame " + json.dumps(tool("get_render_settings").get("last_frame", {}).get("sky", {}))[:600])
 
     try:
         set_resolution(editor, WIDE, WIDE * 9 // 16)

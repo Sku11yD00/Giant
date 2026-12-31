@@ -44,8 +44,8 @@ def main():
             gpu = info.get("gpu", {})
             frame += gpu.get("frame_ms", 0.0) / count
             water += sum(p.get("ms", 0.0) for p in gpu.get("passes", []) if "water" in p.get("name", "").lower()) / count
-            wakes = info.get("last_frame", {}).get("sky", {}).get("water_wakes", wakes)
             editor.hover(2)
+        wakes = tool("get_render_settings").get("last_frame", {}).get("sky", {}).get("water_wakes")
         say(f"{tag}: gpu frame {frame:.2f} ms, water {water:.2f} ms, wakes {wakes}")
 
     def crate(name, at, size, mass):
