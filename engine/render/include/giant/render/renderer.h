@@ -1778,6 +1778,8 @@ struct RenderSettings {
     // and how much drifts in the water, specks that catch the light (0: none, 1: as much as its turbidity says, to 3).
     float water_shafts = 1.0f;
     float water_specks = 1.0f;
+    // Half under water: how broad the band is where the water clings to the lens (0: a hard edge, 1: as real, to 3).
+    float water_line = 1.0f;
     // The foam drawn through pictures of real foam (a sea's lace, a river's white water: built in,
     // engine/render/data) instead of the pattern worked out from scattered points, whose lace of cells read
     // as a honeycomb where foam lay thin and wide. Off: that pattern. (Both are made at start-up and written
@@ -2546,6 +2548,7 @@ struct RenderStats {
     u32 water_triangles = 0;      // water triangles drawn (in view or not: the GPU clips them)
     bool water_overflow = false;  // past k_max_water_vertices or _triangles: some left out
     u32 water_dropped = 0;        // triangles left out for bad indices or numbers
+    bool water_line = false;      // the waterline was drawn across the lens (RenderSettings::water_line)
     bool underwater = false;      // some of the view was under water (FrameInput::underwater)
     u32 water_sim_steps = 0;      // steps the water that moves took this frame (FrameInput::water_sim)
     u32 water_sim_cells = 0;      // its window's cells (0: none started)
@@ -3422,6 +3425,7 @@ private:
     rhi::PipelineHandle m_water;      // the surfaces, into m_water_light
     rhi::PipelineHandle m_water_sea;  // a sea's surface: tested against and written to m_water_depth
     rhi::PipelineHandle m_water_lip;  // its breakers' lips: tested against it, not written
+    rhi::PipelineHandle m_water_line; // where the lens is half under: the water clinging to it, over all of it
     rhi::PipelineHandle m_water_over; // where other water will cover the seas: only their depth
     rhi::PipelineHandle m_particle_prepare;   // particles (shaders/particles.slang): each lit once,
     rhi::PipelineHandle m_particle_draw;      // their quads into the half-size sums,

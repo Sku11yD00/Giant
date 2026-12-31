@@ -243,6 +243,14 @@ bool near_plane_under(const Quat& orientation, float tan_y, float aspect, float 
     return lowest < level_relative;
 }
 
+bool near_plane_over(const Quat& orientation, float tan_y, float aspect, float near_plane, double level_relative) {
+    if (!std::isfinite(level_relative)) return false;
+    const Vec3 right = rotate(orientation, {1.0f, 0.0f, 0.0f}) * (tan_y * aspect);
+    const Vec3 up = rotate(orientation, {0.0f, 1.0f, 0.0f}) * tan_y;
+    const Vec3 ahead = rotate(orientation, {0.0f, 0.0f, -1.0f});
+    return (ahead.y + std::fabs(right.y) + std::fabs(up.y)) * static_cast<double>(near_plane) > level_relative;
+}
+
 Vec3 still_water_wind(const Vec3& velocity) {
     constexpr float k_most = 1.5f; // m/s
     const float speed = std::hypot(velocity.x, velocity.z);

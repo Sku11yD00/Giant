@@ -127,6 +127,8 @@ gpu::WaterLook pack_water_look(const WaterLook& look);
 // of view, `aspect` its width over its height, `near_plane` metres out.
 // (Its lowest corner: the plane is flat.)
 bool near_plane_under(const Quat& orientation, float tan_y, float aspect, float near_plane, double level_relative);
+// Whether any of it lies over that surface (its highest corner). Both: the waterline crosses the picture.
+bool near_plane_over(const Quat& orientation, float tan_y, float aspect, float near_plane, double level_relative);
 
 // The waves at `seconds` under wind `velocity` (m/s; the sea's waves grow
 // with it, longest about where a sea under that wind peaks, with a little

@@ -9,6 +9,8 @@
 //   light has gone: single scattering), with caustics on what lies under
 //   the surface. Pixel by pixel, so the line where the near plane meets the
 //   surface splits the screen.
+// - vs_copy / ps_line: where that line crosses the picture, the band of
+//   water clinging to the lens there, over everything.
 // - vs_main / ps_main: the water's triangles (src/water.h packs them,
 //   camera-relative, from FrameInput::water_*), each pixel in front of
 //   what shading drew there (the scene depth, reverse-Z, tested here: no
@@ -301,6 +303,16 @@ float under_level_at(float2 xz) {
     return level;
 }
 
+// The surface where it meets the lens, over (or under) the eye along the near plane's `ray`: it laps at the glass
+// in a few low waves, so the line where the view goes under water is never ruled. (A share of the picture's
+// height, whatever the near plane and the field of view; none on water with no waves.)
+float lens_level(Frame f, float3 ray) {
+    const float t = push.surf_clock * (6.2831853 / k_surf_period);
+    const float lap = 0.016 * sin(dot(ray.xz, float2(3.1, 2.3)) + 2.0 * t) + 0.007 * sin(dot(ray.xz, float2(-6.7, 8.9)) + 5.0 * t);
+    return under_level_at(ray.xz * f.near_plane) +
+           lap * saturate(load_look(push.under_look).waves) * f.near_plane / max(f.p11, 1e-3);
+}
+
 [shader("vertex")]
 float4 vs_copy(uint vertex_id : SV_VertexID) : SV_Position {
     const float2 p = float2(vertex_id == 1 ? 3.0 : -1.0, vertex_id == 2 ? 3.0 : -1.0);
@@ -327,7 +339,7 @@ static const float k_shoal_rise = 0.3;     // how much higher the swell stands a
 // samples that repeat, each a band of wave lengths; `move` how far the water there is moved (along x, up,
 // along z; and x's move's slope along z), `lean` the height's slopes (x, z) and the moves' own (x's along
 // x, z's along z: under 0 where the surface is drawn together). Right before the bed in the upload.
-static const uint k_chop_bytes = 160u;      // gpu::WaterChop
+static const uint k_chop_bytes = 176u;      // gpu::WaterChop
 static const float k_chop_samples = 128.0; // a side (renderer.h's k_water_chop_size)
 static const float k_foam_pictures_samples = 512.0; // the foam's pictures' side (renderer.cpp's k_foam_pictures_size)
 static const float k_chop_mesh = 5.0;      // of the mesh's triangles across a cascade's middling wave for it to move the mesh (half that: not at all)
@@ -365,6 +377,7 @@ struct WaterChop {
     float2 wake_centre; // the squares' middle, camera-relative
     float shafts;       // under water: how strong the sun's shafts are, and how many specks drift (RenderSettings)
     float specks;
+    float line;         // the waterline across the lens (ps_line): how broad (RenderSettings::water_line)
 };
 WaterChop load_chop() {
     ByteAddressBuffer b = read_buffer(push.data);
@@ -390,6 +403,7 @@ WaterChop load_chop() {
     c.wake_centre = asfloat(b.Load2(at + 144u));
     c.shafts = asfloat(b.Load(at + 152u));
     c.specks = asfloat(b.Load(at + 156u));
+    c.line = asfloat(b.Load(at + 160u));
     return c;
 }
 float2 chop_uv(WaterChop c, uint k, float2 xz) {
@@ -1963,7 +1977,7 @@ float3 under_camera_water(Frame f, float3 color, float3 v, float distance, float
     if (push.under_on == 0u) {
         return color;
     }
-    const float level = under_level_at(ray.xz * f.near_plane);
+    const float level = lens_level(f, ray);
     if (ray.y * f.near_plane >= level) {
         return color;
     }
@@ -3372,7 +3386,7 @@ float4 ps_copy(float4 position : SV_Position) : SV_Target {
     const Frame f = load_frame(push.frame, push.frame_offset);
     const float3 ray = pixel_ray(f, position.xy);
     // (The surface over this pixel's near point: the swell's there.)
-    const float level = under_level_at(ray.xz * f.near_plane);
+    const float level = lens_level(f, ray);
     if (ray.y * f.near_plane >= level) {
         return c; // this pixel's near plane is above the surface
     }
@@ -3409,4 +3423,43 @@ float4 ps_copy(float4 position : SV_Position) : SV_Target {
     c.rgb = min(under_camera_water(f, c.rgb, v, distance, ray), float3(60000.0, 60000.0, 60000.0));
     c.a = 1.0; // (the sky behind is water now: exposed as everything drawn is)
     return c;
+}
+
+// The waterline: half under, the water climbs the lens a little by its surface tension, and the band where it
+// clings is itself a lens: what is seen through it is upside down and gathered, dark along its upper edge (the
+// light there is bent away) with a thin bright line under it. Over all the water, blended; drawn only where the
+// near plane is part above the surface and part under it.
+[shader("pixel")]
+float4 ps_line(float4 position : SV_Position) : SV_Target {
+    const Frame f = load_frame(push.frame, push.frame_offset);
+    const float3 ray = pixel_ray(f, position.xy);
+    const float over = ray.y * f.near_plane - lens_level(f, ray); // metres over the surface, at the near plane
+    const float2 rise = float2(ddx(over), ddy(over));
+    const float steep = length(rise);
+    if (push.under_on == 0u || !(steep > 1e-9)) {
+        discard;
+    }
+    const WaterChop c = load_chop();
+    // (In pixels from the line, upwards over it; the band 1.3 % of the picture's height to each side.)
+    const float from = over / steep;
+    const float broad = max(0.013 * c.line * f.height, 1.5 * saturate(c.line));
+    const float t = from / max(broad, 1e-3);
+    if (abs(t) >= 1.0) {
+        discard;
+    }
+    // What it shows: from the other side of the line, five times as far off.
+    const float2 q = clamp(position.xy - rise / steep * (from + 5.0 * from), float2(0.5, 0.5),
+                           float2(f.width, f.height) - 0.5);
+    const float4 seen = read_texture(push.light).Load(int3(int2(q), 0));
+    const float3 sky = ambient_light(f, float3(0.0, 1.0, 0.0)) * 0.31830989;
+    // (The sky behind everything is no light of the scene's here: its light from overhead in its place.)
+    const Look look = load_look(push.under_look);
+    const float3 tint = exp(-water_extinction(look) * 0.8);
+    float3 light = lerp(sky, seen.rgb, saturate(seen.a)) * tint * 0.7 + water_source(f, look, 1.0) * (1.0 - tint);
+    light *= lerp(1.0, 0.35, smoothstep(0.0, 0.7, t)); // its upper edge
+    // (Brighter and fainter along it: the water does not cling evenly.)
+    const float along = dot(ray.xz, float2(9.7, -7.3)) + push.surf_clock * (6.2831853 / k_surf_period) * 3.0;
+    light += sky * ((0.38 + 0.2 * sin(along)) * exp(-pow((t + 0.3) / 0.16, 2.0)));
+    const float shown = 1.0 - smoothstep(0.45, 1.0, abs(t));
+    return float4(min(light, float3(60000.0, 60000.0, 60000.0)), shown * min(c.line * 4.0, 1.0) * 0.92);
 }

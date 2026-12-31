@@ -626,7 +626,7 @@ Renderer::~Renderer() {
           m_shadow_clear_pages, m_shadow_clear_words, m_lamp_bounds_faces, m_light_clear, m_light_voxels, m_sky_view_pass,
           m_cloud_map_pass, m_high_cloud_map_pass, m_cloud_shadow_pass, m_cloud_stir_pass, m_clouds_pass, m_cloud_filter_pass, m_cover_pass, m_cover_guide_pass, m_shelter_pass, m_sky_multi_pass, m_sky_aerial_pass,
           m_air_light_pass, m_zone_fog_pass, m_sky_ambient_pass, m_aurora_pass, m_skin, m_histogram_clear, m_histogram, m_bloom_down, m_dof_pass, m_bloom_up, m_post,
-          m_ao_gtao, m_ao_denoise, m_bounce_pass, m_sun_view_pass, m_far_pass, m_sun_pass, m_edge_reset, m_edge_args, m_edge_shade, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy, m_water, m_water_sea, m_water_lip, m_water_over, m_particle_prepare, m_particle_draw, m_particle_composite,
+          m_ao_gtao, m_ao_denoise, m_bounce_pass, m_sun_view_pass, m_far_pass, m_sun_pass, m_edge_reset, m_edge_args, m_edge_shade, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy, m_water, m_water_sea, m_water_lip, m_water_over, m_water_line, m_particle_prepare, m_particle_draw, m_particle_composite,
           m_resolve_spread, m_resolve_direct_spread, m_mirror_pass, m_subsurface_pass, m_hair_pose, m_hair_shadow_front,
           m_hair_shadow_sums, m_hair_light_pass, m_hair_front, m_hair_draw, m_hair_composite, m_hair_depth_pass,
           m_relief_step, m_relief_pick, m_relief_need, m_relief_emit, m_raster_relief[0], m_raster_relief[1],
@@ -1111,6 +1111,11 @@ bool Renderer::init() {
     water.depth = rhi::DepthMode::test_write;
     water.name = "water: over the seas";
     pipelines.add(m_water_over, water);
+    water.vertex = shaders::water_copy_vs();
+    water.pixel = shaders::water_line_ps();
+    water.depth = rhi::DepthMode::none;
+    water.name = "water: its line across the lens";
+    pipelines.add(m_water_line, water);
     rhi::GraphicsPipelineDesc particles;
     particles.vertex = shaders::particles_vs();
     particles.pixel = shaders::particles_ps();
@@ -1289,7 +1294,7 @@ bool Renderer::init() {
           m_light_voxels, m_sky_view_pass, m_cloud_map_pass, m_high_cloud_map_pass, m_cloud_shadow_pass, m_cloud_stir_pass, m_clouds_pass, m_cloud_filter_pass, m_cover_pass, m_cover_guide_pass, m_shelter_pass,
           m_sky_multi_pass, m_sky_aerial_pass, m_air_light_pass, m_zone_fog_pass, m_sky_ambient_pass, m_aurora_pass, m_skin, m_histogram_clear, m_histogram,
           m_bloom_down, m_dof_pass, m_bloom_up, m_post, m_ao_gtao, m_ao_denoise, m_bounce_pass, m_sun_pass, m_sun_view_pass, m_far_pass, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy,
-          m_water, m_water_sea, m_water_lip, m_water_over, m_particle_prepare, m_particle_draw, m_particle_composite, m_resolve_spread,
+          m_water, m_water_sea, m_water_lip, m_water_over, m_water_line, m_particle_prepare, m_particle_draw, m_particle_composite, m_resolve_spread,
           m_resolve_direct_spread, m_mirror_pass, m_subsurface_pass, m_hair_pose, m_hair_shadow_front, m_hair_shadow_sums,
           m_hair_light_pass, m_hair_front, m_hair_draw, m_hair_composite, m_hair_depth_pass, m_glass}) {
         if (!p.valid()) {
@@ -9139,6 +9144,7 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
         const auto amount = [](float a) { return std::isfinite(a) ? std::clamp(a, 0.0f, 3.0f) : 0.0f; };
         chop.shafts = amount(frame.settings.water_shafts);
         chop.specks = amount(frame.settings.water_specks);
+        chop.line = amount(frame.settings.water_line);
         std::memcpy(bytes + chop_at, &chop, sizeof chop);
         if (chop.on != 0u) {
             m_stats.water_chop = (chop.on & 1u) != 0u;
@@ -9304,6 +9310,18 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
     push.whitecap_z = open_water.whitecap_z;
     if (sea_count > 0) cmd.set_pipeline(m_water);
     draw_rest(true);
+    // Half under: the water clinging to the lens along the line, over all of it. (What the surface laps by at the
+    // lens, lens_level: under 3 % of the picture's half height.)
+    if (under_on && std::isfinite(frame.settings.water_line) && frame.settings.water_line > 0.0f &&
+        near_plane_over(frame.view.orientation, tan_y, aspect, std::max(frame.view.near_plane, 1e-4f),
+                        under_level - under_reach - 0.03 * static_cast<double>(tan_y * frame.view.near_plane))) {
+        push.sea_on = 0u;
+        cmd.set_pipeline(m_water_line);
+        cmd.push(push);
+        cmd.draw(3);
+        m_stats.post_draws += 1;
+        m_stats.water_line = true;
+    }
     m_stats.underwater = under_on;
     m_stats.water_triangles = triangles;
     cmd.end_render_pass();

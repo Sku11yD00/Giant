@@ -640,6 +640,9 @@ GIANT_TEST("water render: under water where the near plane dips under the camera
     // Level: the lower half of the near plane is under a surface at the camera.
     const Quat level{};
     GIANT_CHECK(near_plane_under(level, 0.577f, 1.0f, 0.1f, 0.0));
+    GIANT_CHECK(near_plane_over(level, 0.577f, 1.0f, 0.1f, 0.05) && !near_plane_over(level, 0.577f, 1.0f, 0.1f, 0.06));
+    GIANT_CHECK(near_plane_over(level, 0.577f, 1.0f, 0.1f, -5.0) &&
+                !near_plane_over(level, 0.577f, 1.0f, 0.1f, std::numeric_limits<double>::quiet_NaN()));
     GIANT_CHECK(!near_plane_under(level, 0.577f, 1.0f, 0.1f, -0.06)); // its lowest corner is 0.0577 m down
     GIANT_CHECK(near_plane_under(level, 0.577f, 1.0f, 0.1f, -0.05));
     // Looking straight down: all of it 0.1 m down; straight up: 0.1 m up.
@@ -690,6 +693,18 @@ GIANT_TEST("water render: the camera's water dims the view with no surfaces draw
     frame.underwater.level = 10.0;
     RenderStats s = draw();
     GIANT_CHECK(s.underwater && s.post_draws == without + 1 && s.water_triangles == 0);
+    GIANT_CHECK(!s.water_line);
+    // Half under: the line across the lens too, unless off (or bad); not where all of the view is under.
+    const double eye = frame.view.position.y;
+    frame.underwater.level = eye;
+    s = draw();
+    GIANT_CHECK(s.underwater && s.water_line && s.post_draws == without + 2);
+    for (const float off : {0.0f, -1.0f, std::numeric_limits<float>::quiet_NaN()}) {
+        frame.settings.water_line = off;
+        s = draw();
+        GIANT_CHECK(s.underwater && !s.water_line && s.post_draws == without + 1);
+    }
+    frame.settings.water_line = 1.0f;
     // The surface well under the near plane: nothing.
     frame.underwater.level = 4.0;
     s = draw();
@@ -818,6 +833,24 @@ GIANT_TEST("water render: d3d12 under water: far things hidden, near seen, split
     std::printf("    at the surface: top changed by %d, bottom red %d -> %d\n", top_change, pixel(split_dry, 32, 60, 0),
                 pixel(split, 32, 60, 0));
     GIANT_CHECK(top_change <= 2 && pixel(split, 32, 60, 0) < pixel(split_dry, 32, 60, 0) / 2);
+    // Its line across the lens: a band of water at the middle of the picture, nothing of it off the line.
+    frame.underwater.on = true;
+    frame.settings.water_line = 3.0f;
+    const auto lined = draw();
+    GIANT_CHECK(renderer->last_stats().water_line);
+    frame.settings.water_line = 0.0f;
+    const auto bare = draw();
+    frame.settings.water_line = 1.0f;
+    int at_line = 0, off_line = 0;
+    for (u32 y = 0; y < k_h; ++y) {
+        for (u32 x = 0; x < k_w; ++x) {
+            int differs = 0;
+            for (u32 c = 0; c < 3; ++c) differs = std::max(differs, std::abs(pixel(lined, x, y, c) - pixel(bare, x, y, c)));
+            (y + 6 >= k_h / 2 && y < k_h / 2 + 6 ? at_line : off_line) += differs > 8 ? 1 : 0;
+        }
+    }
+    std::printf("    the line across the lens: %d pixels changed at it, %d off it\n", at_line, off_line);
+    GIANT_CHECK(at_line > static_cast<int>(k_w) && off_line == 0);
     // Looking up at the surface from 5 m under, a wide view: the sky through
     // the window overhead, the water mirrored past it (outside 48.75 degrees).
     std::vector<WaterVertex> v;

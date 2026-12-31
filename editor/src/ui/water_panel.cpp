@@ -77,6 +77,7 @@ void EditorPanels::draw_water() {
     };
     slide("Sun shafts", r.water_shafts, "water_shafts", "Beams of sunlight coming down through the water. 1 is as real; 0 is none.");
     slide("Drifting specks", r.water_specks, "water_specks", "Silt and life hanging in the water, more in murky water. 0 is none.");
+    slide("Waterline on the lens", r.water_line, "water_line", "With the view half under, the band of water that clings to the lens. 1 is as real; 0 is a hard edge.");
     if (m_state.water_falls != nullptr) {
         ImGui::SeparatorText("Waterfalls");
         const WaterFalls::Stats& f = m_state.water_falls->stats();

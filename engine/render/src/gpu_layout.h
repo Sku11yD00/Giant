@@ -1667,9 +1667,11 @@ struct WaterChop {
     float wake_centre[2]; // the squares' middle, camera-relative (x, z)
     float shafts;         // RenderSettings::water_shafts and water_specks
     float specks;
+    float line; // RenderSettings::water_line
+    float spare[3];
 };
-static_assert(sizeof(WaterChop) == 160);
-inline constexpr u32 k_water_chop_bytes = 160;
+static_assert(sizeof(WaterChop) == 176);
+inline constexpr u32 k_water_chop_bytes = 176;
 struct WaterPush {
     u32 frame;
     u32 frame_offset;
