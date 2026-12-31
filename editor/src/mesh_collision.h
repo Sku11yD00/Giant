@@ -125,7 +125,7 @@ private:
         u32 triangles = 0;
         float seconds = 0.0f;
         std::atomic<bool> done{false};
-        std::atomic<bool> unwanted{false}; // its mesh was read again meanwhile
+        std::atomic<bool> unwanted{false}; // its mesh was read again meanwhile, or all of this is going
     };
     struct Entry {
         bool there = false;    // the library has it

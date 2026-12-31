@@ -16090,10 +16090,21 @@ voxels, in the world), so the image is as sharp moving as standing still.
   range over there: else old light lingered along the bricks' edges round
   after round, a grid of lines on a wood's dark ground; one with something standing on it,
   the floor under a wall, is left out and takes its neighbours' instead,
-  the darker more): together they see as with many
+  the darker more). The brick averages three times over (`k_average_times`,
+  in group memory), the next bricks' light coming in the last time alone: together they see as with many
   more cones, for the price of five and a few loads. (With one set for
   all, a room's window was hit by a cone from here and missed from there,
-  and its walls were lit in blocks.) A cone steps
+  and its walls were lit in blocks. Averaged once, a room lit through small
+  windows had plain walls and ceilings blotched a metre across for good. In
+  a house of 0.2 m kit walls at 4K on an RTX 5090, 2026-12-30, the picture's
+  spread against one with 45 cones a voxel averaged once, in stops, over six surfaces:
+  0.56 averaged once, 0.43 so; the light's pass in a wood of maples 1.9 ms
+  both ways. With the next bricks' light in all three times about 0.36, but noon
+  turned to midnight left a bright grid over walls and ground for over a second, and
+  a tighter hold on it left spots of old light round the windows. Sharing
+  one spiral of 45 cones out over each three by three voxels lit some walls twice
+  as bright as they are. `tools/bounce_even_probe.py`
+  measures it.) A cone steps
   out through the clipmap, sampling the level whose voxels are about half
   its width, or up to 2 m finer (never under a quarter: at the 2 m level a
   whole room is solid, and light from its window or a hole in its wall did

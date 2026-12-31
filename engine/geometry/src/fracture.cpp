@@ -1400,7 +1400,7 @@ constexpr double k_empty_of_all = 0.01; // of the whole piece, the empty space n
 
 } // namespace
 
-std::vector<std::vector<Vec3>> convex_parts(const TriangleMesh& piece, usize most) {
+std::vector<std::vector<Vec3>> convex_parts(const TriangleMesh& piece, usize most, const std::atomic<bool>* stop) {
     std::vector<std::vector<Vec3>> out;
     const auto hull_of = [](const TriangleMesh& m) {
         std::vector<Vec3> corners;
@@ -1409,7 +1409,8 @@ std::vector<std::vector<Vec3>> convex_parts(const TriangleMesh& piece, usize mos
             if (!seen[i]) seen[i] = 1, corners.push_back(m.vertices[i].position);
         return hull_points(corners);
     };
-    if (piece.indices.empty() || most == 0) return out;
+    const auto stopped = [stop] { return stop != nullptr && stop->load(std::memory_order_relaxed); };
+    if (piece.indices.empty() || most == 0 || stopped()) return out;
     struct Solid {
         Work work;
         double hull = 0.0;  // its hull's volume
@@ -1432,6 +1433,7 @@ std::vector<std::vector<Vec3>> convex_parts(const TriangleMesh& piece, usize mos
     if (nothing(solids[0])) most = 1; // (open, or a sheet: its hull)
     Bench bench;
     while (solids.size() < most) {
+        if (stopped()) return out;
         // The one with the most empty space, where that is worth parting.
         usize pick = solids.size();
         for (usize i = 0; i < solids.size(); ++i) {
@@ -1499,6 +1501,7 @@ std::vector<std::vector<Vec3>> convex_parts(const TriangleMesh& piece, usize mos
         for (const Face& f : faces) {
             // (A halving only where no face's plane helps: it seldom leaves less to part.)
             if (f.area <= 0.0f && best != nullptr) break;
+            if (stopped()) return out;
             const double two = cost(f.plane, true) + cost(f.plane, false);
             if (two < least) least = two, best = &f.plane;
         }
