@@ -16520,7 +16520,7 @@ reflections are as sharp moving as standing still.
   `RenderStats::glass_back_walls`.
 - Frost on glass (`glass_wear` in `resolve.slang`, weather's frost on
   the pane): its ferns are a picture of window frost
-  (`engine/render/assets/frost_ferns.r8`, 1024 by 1024, one byte a
+  (`engine/render/data/frost_ferns.r8`, 1024 by 1024, one byte a
   texel, made to tile; `frost_feathers` in `frost_map.cpp` adds its
   mips, `ResolveExtras::frost_map`), laid 0.3 m wide. Frost grows along
   it: thin frost shows the stems alone, more of it lowers the threshold
