@@ -27,6 +27,8 @@ Scenes, on flat ground under a clear sky:
   sharp   a shop window with coloured things on the street before it, seen along the pane, with
           windows mirroring the street (glass_reflections) on and off, and their cost there and on the tower
   frost   a clean pane frosted 0.45, 0.7 and 1 (its feathers) at 30 cm, 1.5 m and 6 m, and its cost
+  facade  a modular building of 96 wall pieces with 192 windows: its windows mirroring the street, on and
+          off, and the cost from the street, looking up and from 40 m
   shards  (only when named) broken glass on the ground: a window pane, the bathroom mirror and a glass
           slab on a table made breakable and struck; pictures of the shards lying there (do they
           reflect the sky, the room?) close, at 3 m and from above, and the frame's cost with them
@@ -644,6 +646,40 @@ def main():
                 tool("set_camera", {"position": [-25.0, GROUND + 2.0, 20.0], "look_at": [5.0, GROUND + 30.0, 0.0]})
                 editor.hover(60)
                 timed(editor, tool, "tower up from the street, mirrored view", rounds, "glass_reflections")
+            if not only or "facade" in only:
+                # A modular building: one wall piece (a kit: plaster with two windows) placed 12 wide and
+                # 8 floors high, 192 windows in one face, with coloured things on the street. Its windows
+                # mirror the street by themselves; the same with it off, and the cost, close and from afar.
+                fresh(tool, 15.0)
+                tool("create_kit", {"name": "wall piece", "replace": True, "pieces": [
+                    cube("wall", (0, 1.5, -0.12), (4.0, 3.0, 0.2), [0.78, 0.74, 0.66], 0.8, "plaster"),
+                    pane("left window", (-1.0, 1.6, 0.0), (1.3, 1.7, 0.012)),
+                    pane("right window", (1.0, 1.6, 0.0), (1.3, 1.7, 0.012))]})
+                things = [cube("street", (0, GROUND + 0.05, 10.0), (80.0, 0.1, 40.0), [0.3, 0.3, 0.32], 0.7, "stone"),
+                          cube("red post", (-3.0, GROUND + 1.6, 3.0), (0.3, 3.0, 0.3), [0.8, 0.06, 0.04], 0.5),
+                          cube("yellow box", (1.0, GROUND + 0.8, 4.0), (1.4, 1.4, 1.4), [0.9, 0.75, 0.05], 0.6),
+                          cube("blue van", (6.0, GROUND + 1.0, 5.0), (4.5, 1.9, 2.0), [0.05, 0.2, 0.8], 0.4),
+                          cube("house across", (0, GROUND + 6.0, 24.0), (30.0, 12.0, 6.0), [0.6, 0.3, 0.25], 0.8, "plaster")]
+                for floor in range(8):
+                    for bay in range(12):
+                        things.append({"kit": "wall piece", "name": f"bay {floor}-{bay}",
+                                       "position": [(bay - 5.5) * 4.0, GROUND + 0.1 + floor * 3.0, 0.0]})
+                tool("create_entities", {"entities": things})
+                tool("set_render_settings", {"auto_exposure": True})
+                editor.hover(300)
+                for on in (True, False):
+                    tool("set_render_settings", {"glass_reflections": on})
+                    tag = "on" if on else "off"
+                    shot(f"facade_street_{tag}", (-9.0, GROUND + 1.7, 7.0), (4.0, GROUND + 3.0, 0.0))
+                    shot(f"facade_up_{tag}", (-14.0, GROUND + 1.7, 5.0), (8.0, GROUND + 16.0, 0.0))
+                    shot(f"facade_far_{tag}", (0.0, GROUND + 6.0, 40.0), (0.0, GROUND + 10.0, 0.0))
+                tool("set_render_settings", {"glass_reflections": True})
+                for label, at, to in (("facade from the street", (-9.0, GROUND + 1.7, 7.0), (4.0, GROUND + 3.0, 0.0)),
+                                      ("facade looking up", (-14.0, GROUND + 1.7, 5.0), (8.0, GROUND + 16.0, 0.0)),
+                                      ("facade from 40 m", (0.0, GROUND + 6.0, 40.0), (0.0, GROUND + 10.0, 0.0))):
+                    tool("set_camera", {"position": list(at), "look_at": list(to)})
+                    editor.hover(60)
+                    timed(editor, tool, label + ", mirrored view", rounds, "glass_reflections")
             if not only or "frost" in only:
                 # Frost's feathers: a clean pane in the open before a dark board, frosted 0.45, 0.7 and 1
                 # (set by hand), seen at 30 cm, 1.5 m and 6 m, and the cost of a frosted pane close up.
