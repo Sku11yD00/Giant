@@ -2210,6 +2210,55 @@ GIANT_TEST("building sets: made pieces come and go with undo, keep to a name's l
     GIANT_CHECK(problem.empty());
 }
 
+GIANT_TEST("building sets: a made hip triangle is as thick as the slabs it lies among, its underside level with theirs") {
+    struct Case {
+        const char* what;
+        float roof, floor; // the files' thickness (0: no such file)
+        double expect;
+    };
+    // (Tiles thinner and thicker than the 0.2 m walls, a sheet with no thickness to speak of, no roof file: the
+    // floor's, a "roof" as tall as a storey: not a slab, the walls'.)
+    for (const Case& c : {Case{"thin tiles", 0.15f, 0.2f, 0.15}, Case{"thick thatch", 0.45f, 0.2f, 0.45}, Case{"a sheet", 0.004f, 0.2f, 0.01},
+                          Case{"floors for a roof", 0.0f, 0.12f, 0.12}, Case{"no slab", 2.9f, 0.2f, 0.2}}) {
+        Fixture f;
+        write_box(f.folder / "Wall.glb", {0, 0, -0.1f}, {4, 3, 0.1f});
+        write_box(f.folder / "Floor.glb", {0, -c.floor, 0}, {4, 0, 4});
+        if (c.roof > 0.0f) write_box(f.folder / "Roof.glb", {0, -c.roof, 0}, {4, 0, 4});
+        GIANT_CHECK(f.run("make_building_set", {{"name", "art"}, {"folder", path_to_utf8(f.folder)}}).ok);
+        const world::Kit* kit = f.state.scene.find_kit("art: roof_hip");
+        GIANT_CHECK(kit != nullptr);
+        if (kit == nullptr) continue;
+        std::printf("  %s\n", c.what);
+        // Whole and in strips: from the slabs' top (0) down its thickness; a strip's solid shape as thick.
+        for (const world::KitPiece& p : kit->pieces) {
+            const std::optional<MeshLibrary::Wedge> wedge = MeshLibrary::wedge_size(p.mesh);
+            GIANT_CHECK(wedge.has_value());
+            if (!wedge) continue;
+            GIANT_CHECK_NEAR(static_cast<double>(wedge->depth), c.expect, 1e-6);
+            GIANT_CHECK_NEAR(p.transform.position.y, -c.expect * 0.5, 1e-6);
+            for (const Vec3& h : p.hull) GIANT_CHECK_NEAR(std::abs(static_cast<double>(h.z)), c.expect * 0.5, 1e-6);
+        }
+        // The gable's still as thick as the walls.
+        for (const world::KitPiece& p : f.state.scene.find_kit("art: gable")->pieces) GIANT_CHECK_NEAR(static_cast<double>(MeshLibrary::wedge_size(p.mesh)->depth), 0.2, 1e-6);
+        // Built: every hip triangle's underside in the plane of the slabs of its own slope, each cut size.
+        const ai::CommandResult house = f.run("build_building", {{"set", "art"}, {"points", {at(0, 0, 0), at(13.3, 0, 0), at(13.3, 0, 7.1), at(0, 0, 7.1)}}, {"roof", "hip"}});
+        GIANT_CHECK(house.ok);
+        if (!house.ok) continue;
+        usize triangles = 0;
+        for (const Json& id : house.value["ids"]) {
+            const world::Entity& e = *f.state.scene.find(id.get<world::EntityId>());
+            if (e.name != "roof_hip") continue;
+            ++triangles;
+            for (const world::KitPiece& p : f.state.scene.find_kit(e.kit)->pieces) {
+                const std::optional<MeshLibrary::Wedge> wedge = MeshLibrary::wedge_size(p.mesh);
+                GIANT_CHECK(wedge.has_value());
+                if (wedge) GIANT_CHECK_NEAR(p.transform.position.y - static_cast<double>(wedge->depth * p.transform.scale.z) * 0.5, -c.expect, 1e-5);
+            }
+        }
+        GIANT_CHECK(triangles >= usize{8});
+    }
+}
+
 GIANT_TEST("building sets: misfits are judged by the walls and the module given, half walls checked, the walls never all dropped") {
     const auto roles_of = [](const ai::CommandResult& r, const char* role) {
         usize n = 0;

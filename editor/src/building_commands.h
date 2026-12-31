@@ -24,8 +24,10 @@ world::Transform fit_building_piece(world::BuildingRole role, const Vec3& lo, co
 
 // The grey-box set's kits ("<set>: <role>"), breakable, of blocks about a metre each. Its stairs: two
 // flights and a half landing in one module, or (`straight_stairs`, as sets made before landings) one flight.
+// `hip_thickness`: its hip triangle's own (0: `thickness`), as thick as the slabs it lies among.
 std::vector<std::pair<world::BuildingRole, world::Kit>> grey_box_kits(const std::string& set, double width, double height,
-                                                                      double thickness, bool straight_stairs = false);
+                                                                      double thickness, bool straight_stairs = false,
+                                                                      double hip_thickness = 0.0);
 
 // One piece to put down: its role at a place, turned `yaw` degrees about up (then `pitch` about its
 // own x: a roof's slope, its +z going down), stretched along its run (x) by `stretch` (a wall cut to
