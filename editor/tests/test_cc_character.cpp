@@ -64,7 +64,8 @@ const char* k_json = R"({
               "Std_Eye_L": {"Textures": {"Base Color": {"Texture Path": "textures/eye.png"},
                                          "Displacement": {"Texture Path": "textures/eye_Displacement.png"}},
                             "Custom Shader": {"Shader Name": "RLEye", "Variable": {"Iris UV Radius": 0.16}}},
-              "Std_Cornea_L": {"Textures": {"Base Color": {"Texture Path": "textures/eye.png"}},
+              "Std_Cornea_L": {"Textures": {"Base Color": {"Texture Path": "textures/eye.png"},
+                                            "Normal": {"Texture Path": "textures/eye_n.png"}},
                                "Custom Shader": {"Shader Name": "RLEye", "Variable": {"Iris UV Radius": 0.16, "Limbus Dark Scale": 8,
                                  "Limbus UV Width Color": 0.04, "ScleraBrightness": 0.65, "Iris Color Brightness": 0.8,
                                  "Eye Corner Darkness Color": [134, 121, 109], "Sclera Roughness": 0.04, "_Iris Roughness": 0.05}}},
@@ -184,7 +185,7 @@ GIANT_TEST("character creator: the export's JSON is read by material: its maps, 
 
 GIANT_TEST("character creator: skin, eyes, teeth, tongue and hair take the engine's looks; shells the eye's look gives are not drawn") {
     const Folder folder("giant_cc_looks");
-    for (const char* file : {"body_Normal.png", "body_Roughness.png", "body_AO.png", "pores.png", "eye.png", "hair.png",
+    for (const char* file : {"body_Normal.png", "body_Roughness.png", "body_AO.png", "pores.png", "eye.png", "eye_n.png", "hair.png",
                              "hair_Opacity.png", "lash.png", "lash_Opacity.png", "body_Displacement.png", "body_TransMap.png",
                              "body_Cavity.png", "body_Areas.tga"}) {
         folder.put(file);
@@ -244,6 +245,7 @@ GIANT_TEST("character creator: skin, eyes, teeth, tongue and hair take the engin
     // The cornea with a colour map is the eye; the eyeball under it is then not drawn.
     world::Material cornea;
     cornea.alpha_cutoff = 0.4f;
+    cornea.maps.normal = folder.at("eye_n.png"); // (as the FBX names it too)
     part = apply_cc_material(of("Std_Cornea_L"), "Std_Cornea_L", folder.name, false, false, cornea, warnings);
     GIANT_CHECK(!part.hidden && !part.cut_out && cornea.eye.has_value() && cornea.alpha_cutoff == 0.0f);
     if (cornea.eye) {
@@ -270,6 +272,7 @@ GIANT_TEST("character creator: skin, eyes, teeth, tongue and hair take the engin
         GIANT_CHECK(std::abs(cornea.eye->cornea_roughness - 0.05f) < 1e-6f);
     }
     GIANT_CHECK(cornea.maps.base_color == folder.at("eye.png"));
+    GIANT_CHECK(cornea.maps.normal.empty()); // (an eye's baked normals are no use: left out)
     {
         // An eye's own images: its second colour layer is worked into its colour by half its
         // strength (none at 0); bumps on its white and an inner iris colour are said only where

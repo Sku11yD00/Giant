@@ -5905,7 +5905,8 @@ under 1), an inner iris colour ("Inner Iris Mask", where "Iris Inner Scale" is o
 Not read yet: each other
 map's "Strength", the materials' "Diffuse Color", the sclera's own image
 (the cornea's colour image carries it), the teeth's back roughness, the skin's
-"Blend Mask" (with a second colour layer of strength 0 it changes nothing), the iris's normal map
+"Blend Mask" (with a second colour layer of strength 0 it changes nothing), an eye's own "Normal" image
+(baked with broken slivers, one drew as a black wedge at the corner of her eye) and the iris's normal map
 (Reallusion's own importers leave it out), hair's "Hair Specular Map Strength" (the highlights were
 matched to Character Creator 5 by eye without it) and the tear line's own numbers but its Opacity. The expression wrinkle maps are
 "Expression wrinkles" below.

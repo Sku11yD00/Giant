@@ -817,6 +817,11 @@ CcPart apply_cc_material(const CcMaterial& cc, std::string_view name, const std:
             break;
         }
         solid();
+        // (Its "Normal" image is left out, as Reallusion's Unity importer does for an eye and
+        // Character Creator shows no sign of it: as baked it holds
+        // a ring of slivers with normals tipped flat, and one drew as a black wedge at the outer
+        // corner of her eye: the owner's PC against Character Creator 5, 2026-12-31.)
+        maps.normal.clear();
         world::EyeLook eye;
         eye.painted = !maps.base_color.empty();
         // Painted, the iris fills a fixed share of the image whatever the eye's own iris size
