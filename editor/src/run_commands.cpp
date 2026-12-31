@@ -75,11 +75,11 @@ void register_run_commands(ai::CommandRegistry& registry, EditorState& state) {
     fields["autosave_seconds"]["description"] = "Seconds of play between two saves to the slot \"autosave\" (0: never; default 300).";
     fields["load_radius"]["description"] = "How far round the camera the world's things and detailed ground load, metres (default 1536).";
     fields["plant_radius"]["description"] = "How far plants and stones are placed one by one, metres (default 2048); simpler ones stand past it.";
-    fields["far_radius"]["description"] = "How far the roughly drawn land goes on, metres (default 32768; at least about 5800 past load_radius is used).";
+    fields["far_radius"]["description"] = "How far the roughly drawn land goes on, metres (default 32768; never less than far_radius_1, 8192, nor than load_radius + 5800, is used).";
     add(registry, {"set_run_settings",
                               "How this world runs, kept with it and used by the finished game: how often the game saves itself while played, and how much of "
                               "the world is loaded round the camera. Only what is given changes; null puts a default back. What is given is in force at once, "
-                              "over what set_autosave or set_world_streaming set for this session. Undoable. Returns get_run_settings.",
+                              "over what set_autosave or set_world_streaming set for this session (undo puts the world's own back, not the session's). Undoable. Returns get_run_settings.",
                               Json{{"type", "object"}, {"additionalProperties", false}, {"properties", std::move(fields)}},
                    false, [&state](const Json& args, CommandContext& context) {
                       const RunSettings before = state.scene.run;

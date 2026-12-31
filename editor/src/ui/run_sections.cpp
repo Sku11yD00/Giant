@@ -18,6 +18,8 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
+#include <cstdio>
 #include <memory>
 #include <optional>
 #include <string>
@@ -30,7 +32,7 @@ namespace {
 
 constexpr const char* k_tried = "For this session: not saved with the world, and Undo does not bring the old value back.";
 
-constexpr const char* k_kept = "Kept with this world, and used by the finished game.";
+constexpr const char* k_kept = "Saved with the world when you save it, and used by the finished game.";
 
 // A slider whose value is asked for once it is let go: the world is not loaded and let go at every step of a drag.
 struct HeldSlider {
@@ -45,6 +47,22 @@ struct HeldSlider {
     }
 };
 
+std::string every_text(double seconds) {
+    char text[32];
+    if (seconds < 60.0) std::snprintf(text, sizeof text, "%.0f seconds", seconds);
+    else std::snprintf(text, sizeof text, "%.1f minutes", seconds / 60.0);
+    return text;
+}
+
+// This session's own value, set by a command over the world's: said, and one click ends it.
+void session_own(const char* field, double kept, const std::string& now, DetailsEdit& edit) {
+    hint("A command has it %s for now, for this session alone.", now.c_str());
+    ImGui::PushID(field);
+    if (ImGui::SmallButton("Use the world's")) edit.run("set_run_settings", {{field, kept}});
+    ImGui::PopID();
+    item_help("Use the world's", "Puts what is shown here in force again. Nothing kept with the world changes.");
+}
+
 void autosave(EditorState& state, HeldSlider& minutes, DetailsEdit& edit) {
     if (state.saves == nullptr) {
         hint("Not now: there are no game saves here.");
@@ -57,13 +75,12 @@ void autosave(EditorState& state, HeldSlider& minutes, DetailsEdit& edit) {
     item_help("Saves by itself", "While playing, the game is saved now and then to a slot of its own, beside the player's saves.");
     if (seconds > 0.0) {
         if (Cards::reset_dot(seconds != fresh, "Every")) edit.run("set_run_settings", {{"autosave_seconds", nullptr}});
-        if (const std::optional<float> to = minutes.draw("Every", seconds / 60.0, 0.5f, 120.0f, "%.1f minutes", "How long it plays between two saves. Time in menus and out of play does not count.")) {
+        if (const std::optional<float> to = minutes.draw("Every", seconds / 60.0, 0.5f, 120.0f, seconds < 60.0 && !minutes.held ? every_text(seconds).c_str() : "%.1f minutes", "How long it plays between two saves. Time in menus and out of play does not count.")) {
             edit.run("set_run_settings", {{"autosave_seconds", static_cast<double>(*to) * 60.0}});
         }
     }
     if (const double now = state.saves->autosave_seconds; now != seconds) {
-        if (now > 0.0) hint("A command has it at %.1f minutes for now, for this session alone.", now / 60.0);
-        else hint("A command has it off for now, for this session alone.");
+        session_own("autosave_seconds", seconds, now > 0.0 ? "at " + every_text(now) : std::string("off"), edit);
     }
     const GameSaves::Status& s = state.saves->status();
     if (!s.autosave_error.empty()) {
@@ -114,7 +131,7 @@ void streaming(EditorState& state, Distances& held, DetailsEdit& edit) {
     const auto distance = [&](HeldSlider& slider, const char* label, const char* field, double kept, double usual, double now, float least, float most, const char* about) {
         if (Cards::reset_dot(kept != usual, label)) edit.run("set_run_settings", {{field, nullptr}});
         if (const std::optional<float> to = slider.draw(label, kept, least, most, "%.0f m", about)) edit.run("set_run_settings", {{field, static_cast<double>(*to)}});
-        if (now != kept) hint("A command has it at %.0f m for now, for this session alone.", now);
+        if (now != kept) session_own(field, kept, "at " + std::to_string(std::llround(now)) + " m", edit);
     };
     distance(held.world, "Things and ground", "load_radius", run.load_radius, fresh.load_radius, state.world->settings.load_radius, 64.0f, 8192.0f,
              "How near the camera the world's things and its detailed ground are loaded. Farther shows more and takes more memory; past it the far ground stands in.");
@@ -125,6 +142,7 @@ void streaming(EditorState& state, Distances& held, DetailsEdit& edit) {
     if (state.far_ground != nullptr) {
         distance(held.far, "Far ground", "far_radius", run.far_radius, fresh.far_radius, state.far_ground->settings.radius[1], 8192.0f, 131072.0f,
                  "How far the land goes on toward the horizon, roughly drawn. Always at least 5.8 km past Things and ground.");
+        if (const double used = state.far_ground->radius(2, *state.world); used > state.far_ground->settings.radius[1] + 0.5) hint("Drawn to %.0f m: it never ends nearer.", used);
     }
     const StreamingStats s = state.world->stats();
     if (state.world->active(state.scene_generation)) hint("%u of the world's %u squares are loaded.", s.loaded, s.cells);

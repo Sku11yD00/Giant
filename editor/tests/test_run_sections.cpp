@@ -98,8 +98,9 @@ struct Stage {
         ImGui::End();
         ImGui::Render();
     }
-    std::optional<ImVec2> find(const char* label) {
-        const ImGuiID id = ImHashStr(label, 0, ImGui::FindWindowByName("panel")->ID);
+    std::optional<ImVec2> find(const char* label, const char* in = nullptr) {
+        const ImGuiID window = ImGui::FindWindowByName("panel")->ID;
+        const ImGuiID id = ImHashStr(label, 0, in != nullptr ? ImHashStr(in, 0, window) : window);
         for (float y = 2.0f; y < bottom; y += 5.0f) {
             mouse = ImVec2(70.0f, y);
             draw();
@@ -108,6 +109,15 @@ struct Stage {
         }
         std::printf("  no control %s\n", label);
         return std::nullopt;
+    }
+    bool pull_in(const char* in, const char* label) {
+        if (!find(label, in)) return false;
+        down = true;
+        draw();
+        down = false;
+        draw();
+        draw();
+        return true;
     }
     // The dot that puts `label` back as it comes.
     bool reset(const char* label) {
@@ -180,9 +190,15 @@ GIANT_TEST("run sections: autosave off, on, and its time dragged; the world's di
     GIANT_CHECK(ok("undo", Json::object()) && s.saves.autosave_seconds == 300.0 && ok("redo", Json::object()) && s.saves.autosave_seconds == dragged);
     GIANT_CHECK(ok("set_autosave", {{"seconds", 0}}) && s.state.scene.run.autosave_seconds == dragged);
     s.draw();
-    GIANT_CHECK(s.said.find("off for now") != std::string::npos);
+    GIANT_CHECK(s.said.find("off for now") != std::string::npos && s.said.find("[x] Saves by itself") != std::string::npos);
+    const usize steps = s.commands.execute("get_history", Json::object(), {}).value["undo"].size();
+    GIANT_CHECK(s.pull_in("autosave_seconds", "Use the world's") && s.saves.autosave_seconds == dragged && s.said.find("for now") == std::string::npos);
+    GIANT_CHECK(s.commands.execute("get_history", Json::object(), {}).value["undo"].size() == steps);
+    GIANT_CHECK(ok("set_autosave", {{"seconds", 10}}));
+    s.draw();
+    GIANT_CHECK(s.said.find("at 10 seconds for now") != std::string::npos);
     follow_run_settings(s.state);
-    GIANT_CHECK(s.saves.autosave_seconds == 0.0 && ok("set_run_settings", {{"autosave_seconds", dragged}}) && s.saves.autosave_seconds == dragged);
+    GIANT_CHECK(s.saves.autosave_seconds == 10.0 && ok("set_run_settings", {{"autosave_seconds", dragged}}) && s.saves.autosave_seconds == dragged);
     GIANT_CHECK(s.reset("Every") && s.saves.autosave_seconds == 300.0 && !s.reset("Every"));
     GIANT_CHECK(s.said.find("Only in a world") != std::string::npos);
 
@@ -197,9 +213,15 @@ GIANT_TEST("run sections: autosave off, on, and its time dragged; the world's di
     // Put back, each is as a new one of its kind comes, and has no dot any more.
     for (const char* label : {"Things and ground", "Plants", "Far ground"}) GIANT_CHECK(s.reset(label) && !s.reset(label));
     GIANT_CHECK(s.world.settings.load_radius == StreamingSettings{}.load_radius && s.scatter.radius == ScatterPlacer{}.radius && s.far.settings.radius[1] == FarGroundSettings{}.radius[1]);
+    // Nearer than the far ground can end: what is drawn is said.
+    GIANT_CHECK(ok("set_run_settings", {{"far_radius", 0}}));
+    s.draw();
+    GIANT_CHECK(s.said.find("Drawn to 8192 m") != std::string::npos && ok("set_run_settings", {{"far_radius", nullptr}}));
     // Another world opened brings its own, and only what differs is set.
     s.ran.clear();
     GIANT_CHECK(ok("set_world_streaming", {{"scatter_radius", 500}}) && s.scatter.radius == 500.0);
+    s.draw();
+    GIANT_CHECK(s.said.find("at 500 m for now") != std::string::npos && s.said.find("2048 m") != std::string::npos && s.said.find("Drawn to") == std::string::npos);
     s.state.scene.run.load_radius = 4000.0;
     follow_run_settings(s.state);
     GIANT_CHECK(s.world.settings.load_radius == 4000.0 && s.scatter.radius == 500.0);
