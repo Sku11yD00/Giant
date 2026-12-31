@@ -1248,7 +1248,7 @@ float3 local_lighting(Extras e, Frame f, float2 position, float3 world, float3 s
         // the light's side.
         const bool shadowed = light.shadow != 0u && e.local.atlas_on != 0u;
         const bool faces = lobes.hair ? dot(n, l) > (lobes.backlight > 0.0 ? -2.0 : -0.5)
-                                      : rect || max(n_dot_l, plain_dot_l) > 0.0;
+                                      : rect || n_dot_l > 0.0;
         float seen = 1.0;
         if (shadowed && faces) {
             const float3 side = lobes.hair ? hair_shadow_side(surface_n, l) : surface_n;
