@@ -2911,7 +2911,7 @@ void weather_surface(Sky s, float3 p, float wet_already, GroundShape shape, inou
                     // the fine threads across a pixel, and those strobed. Every scale is a whole number
                     // of tenths: drift_place's wrap needs it.)
                     const float bend = weather_noise(float2((q.x - 0.1 * slide) * 0.3, q.y * 0.2), 1.0, 61u + uint(layer) + fresh);
-                    const float side = q.y + (bend - 0.5) * 1.3; // (30 degrees off the wind at most: at 2.4 they folded back on themselves, like wood grain)
+                    const float side = q.y + (bend - 0.5) * 1.6; // (well under half a right angle off the wind: at 2.4 they folded like wood grain)
                     const float gust = weather_noise(float2(moved.x * 0.1, moved.y * 0.2), 1.0, 63u + uint(layer) + fresh);
                     float n = 0.25 + weather_noise(float2(moved.x * 0.2, side * 2.5), 1.0, 31u + uint(layer) + fresh) * 0.5;
                     [branch] if (fine > 0.0) {

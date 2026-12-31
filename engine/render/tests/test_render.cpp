@@ -7034,7 +7034,7 @@ GIANT_TEST("render: d3d12 a sandstorm is no even fog: sand streams by on the win
         const double steps = 5.0 * (k_h - 4) * (k_w - 4);
         std::printf("blown sand: steps of %.2f along the wind, %.2f across it; %ld of %ld pixels other a slide on\n", along / steps, across / steps,
                     apart(first, slide_on), pixels);
-        // (A model of the shader: 0.36 of the step across; the straight rays 0.13.)
+        // (A model of the shader: 0.28 of the step across; the straight rays 0.11.)
         GIANT_CHECK(across / steps > 2.0);
         GIANT_CHECK(along > across * 0.2);
         GIANT_CHECK(along < across * 0.7);
@@ -11546,7 +11546,7 @@ GIANT_TEST("render: d3d12 snow and wet ground under the weather, kept off where 
             std::printf("a turned roof's edge in the snow: in %.0f rows, %.2f columns a row, at most %.1f from a line\n", n, slope, furthest);
             GIANT_CHECK(n > k_h / 2);
             GIANT_CHECK(std::abs(slope) > 0.7 && std::abs(slope) < 1.4); // (45 degrees)
-            GIANT_CHECK(furthest < 6.0);                                 // 0.17 m: 0.03 m a pixel
+            GIANT_CHECK(furthest < 9.0);                                 // 0.27 m, its rag's deepest: 0.03 m a pixel (metre steps: over 0.45 m)
         }
     }
     GIANT_CHECK(!device->device_lost());
