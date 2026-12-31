@@ -117,6 +117,14 @@ CcMaterial read_material(const Json& m) {
         out.metallic = inside(member(*textures, "Metallic"));
         out.occlusion = inside(member(*textures, "AO"));
         out.opacity = inside(member(*textures, "Opacity"));
+        if (const Json* blend = member(*textures, "Blend")) {
+            out.blend = inside(blend);
+            if (const Json* strength = member(*blend, "Strength"); strength != nullptr && strength->is_number() &&
+                                                                  std::isfinite(strength->get<double>())) {
+                out.blend_strength = std::clamp(strength->get<double>(), 0.0, 100.0);
+            }
+            if (const Json* mode = member(*blend, "Blend Mode"); mode != nullptr && mode->is_string()) out.blend_mode = mode->get<std::string>();
+        }
         if (const Json* displacement = member(*textures, "Displacement")) {
             out.displacement = inside(displacement);
             if (const Json* strength = member(*displacement, "Strength"); strength != nullptr && strength->is_number() &&
@@ -140,10 +148,17 @@ CcMaterial read_material(const Json& m) {
             out.mouth_cavity = inside(member(*images, "Mouth Cavity Mask and AO"));
             out.color_blend = inside(member(*images, "BaseColor Blend2"));
             out.normal_blend = inside(member(*images, "NormalMap Blend"));
+            out.micro_normal_mask = inside(member(*images, "MicroNormalMask"));
+            out.sss_map = inside(member(*images, "SSS Map"));
             for (usize i = 0; i < k_shine_areas.size(); ++i) out.areas[i] = inside(member(*images, k_shine_areas[i].image));
             out.hair_flow = inside(member(*images, "Hair Flow Map"));
             out.hair_root = inside(member(*images, "Hair Root Map"));
             out.hair_id = inside(member(*images, "Hair ID Map"));
+            out.hair_shine_mask = inside(member(*images, "Hair Specular Mask Map"));
+            out.eye_blend = inside(member(*images, "EyeBlendMap2"));
+            out.sclera_normal = inside(member(*images, "Sclera Normal"));
+            out.iris_normal = inside(member(*images, "Iris Normal"));
+            out.inner_iris_mask = inside(member(*images, "Inner Iris Mask"));
         }
         if (const Json* variables = member(*custom, "Variable"); variables != nullptr && variables->is_object()) {
             for (auto it = variables->begin(); it != variables->end() && out.numbers.size() + out.triples.size() + out.pairs.size() < 512; ++it) {
@@ -232,6 +247,9 @@ world::HairCardLook cc_hair_look(const CcMaterial& cc, const File& file) {
     h.flow_green_down = !h.flow_map.empty() && cc.number("TangentMapFlipGreen", 1.0) > 0.5;
     h.root_map = file(cc.hair_root);
     h.id_map = file(cc.hair_id);
+    // (Its "Hair Specular Map Strength" is not taken: the highlights' strengths below were
+    // matched by eye to Character Creator 5 without it.)
+    h.shine_mask = file(cc.hair_shine_mask);
     // Its shine: the white highlight, the coloured one, the light through it (the engine's
     // backlight of 0.4 is Character Creator's usual 0.2), and whether its occlusion map
     // shades the lights too.
@@ -407,6 +425,13 @@ std::optional<CcCharacter> read_cc_character_beside(const std::filesystem::path&
     return read;
 }
 
+namespace {
+// Whether its "Blend" layer is one that is worked into a colour image: of some strength, and of a mode that is drawn.
+bool blend_drawn(const CcMaterial& m) {
+    return !m.blend.empty() && m.blend_strength > 0.0 && (m.blend_mode.empty() || m.blend_mode == "Multiply" || m.blend_mode == "Overlay");
+}
+} // namespace
+
 std::vector<std::string> cc_image_names(const CcCharacter& character) {
     std::vector<std::string> names;
     for (const auto& [name, m] : character.materials) {
@@ -414,8 +439,10 @@ std::vector<std::string> cc_image_names(const CcCharacter& character) {
             if (!image->empty() && std::find(names.begin(), names.end(), *image) == names.end()) names.push_back(*image);
         }
         // (Hair's own maps only where they are used: hair cards by its shader.)
+        // (A Blend layer wherever it is worked into a colour image: the JSON's or the model's own.)
+        if (blend_drawn(m) && std::find(names.begin(), names.end(), m.blend) == names.end()) names.push_back(m.blend);
         if (m.shader == CcShader::hair) {
-            for (const std::string* image : {&m.hair_flow, &m.hair_root, &m.hair_id}) {
+            for (const std::string* image : {&m.hair_flow, &m.hair_root, &m.hair_id, &m.hair_shine_mask}) {
                 if (!image->empty() && std::find(names.begin(), names.end(), *image) == names.end()) names.push_back(*image);
             }
         }
@@ -427,13 +454,20 @@ std::vector<std::string> cc_image_names(const CcCharacter& character) {
             }
         }
         if (drawn_as(m.shader, name) == CcShader::skin) {
-            for (const std::string* image : {&m.specular_mask, &m.cavity, &m.areas[0], &m.areas[1], &m.areas[2], &m.areas[3]}) {
+            for (const std::string* image : {&m.specular_mask, &m.cavity, &m.areas[0], &m.areas[1], &m.areas[2], &m.areas[3], &m.micro_normal_mask,
+                                             &m.sss_map}) {
+                if (image == &m.micro_normal_mask && m.micro_normal.empty()) continue; // (a mask of pores it does not have)
                 if (!image->empty() && std::find(names.begin(), names.end(), *image) == names.end()) names.push_back(*image);
             }
         }
         // (A mouth's and a head's shading maps where they are worked into the colour.)
         if (const CcShader as = drawn_as(m.shader, name); as == CcShader::teeth || as == CcShader::tongue || as == CcShader::skin) {
             for (const std::string* image : {&m.gradient_ao, &m.gums_mask, &m.mouth_cavity, &m.color_blend, &m.normal_blend}) {
+                if (!image->empty() && std::find(names.begin(), names.end(), *image) == names.end()) names.push_back(*image);
+            }
+        }
+        if (m.shader == CcShader::eye && !m.eye_blend.empty() && m.number("BlendMap2 Strength", 0.0) > 0.0) {
+            for (const std::string* image : {&m.eye_blend}) {
                 if (!image->empty() && std::find(names.begin(), names.end(), *image) == names.end()) names.push_back(*image);
             }
         }
@@ -722,6 +756,9 @@ CcPart apply_cc_material(const CcMaterial& cc, std::string_view name, const std:
         solid();
         skin_of(cc.number("MicroNormal Tiling", 20.0), 1.0f, skin_gloss("_Specular", true));
         material.skin->shine = skin_shine();
+        // Where its pores show and where its light spreads: its MicroNormalMask and SSS Map.
+        if (!material.skin->detail_normal.empty()) material.skin->detail_mask = file(cc.micro_normal_mask);
+        material.skin->spread_mask = file(cc.sss_map);
         // A head's mouth, nostrils and the gap of its lips, darkened as Character Creator's shader
         // does (its colour times each channel raised to "Inner Mouth Ao", "Nostril Ao", "Lips Gap
         // Ao"): worked into the colour texture.
@@ -848,6 +885,26 @@ CcPart apply_cc_material(const CcMaterial& cc, std::string_view name, const std:
         material.metallic = 0.0f;
         material.skin.reset();
         material.eye = eye;
+        // Its second colour layer ("EyeBlendMap2", by half its "BlendMap2 Strength" as Reallusion's
+        // Unity importer reads it): worked into the colour texture, as a head's is.
+        if (const double laid = 0.5 * cc.number("BlendMap2 Strength", 0.0); laid > 0.0 && !cc.eye_blend.empty()) {
+            if (eye.painted) {
+                maps.shade.overlay = file(cc.eye_blend);
+                if (!maps.shade.overlay.empty()) maps.shade.overlay_strength = unit(laid, 0.0, 1.0);
+            } else {
+                warnings.push_back("the second colour layer of the eye \"" + std::string(name) +
+                                   "\" is not drawn: the eye has no colour image for it to be painted into");
+            }
+        }
+        // Its other images change the picture only by these numbers, and are not drawn: said
+        // where they would. (Flat, the white's bumps are none; with no inner scale, the iris has
+        // no inner colour. The iris's own bump map: Reallusion's own importers leave it out too.)
+        if (!cc.sclera_normal.empty() && cc.number("Sclera Flatten Normal", 1.0) < 1.0) {
+            warnings.push_back("the eye \"" + std::string(name) + "\" has bumps on its white (Sclera Flatten Normal under 1), which are not drawn");
+        }
+        if (!cc.inner_iris_mask.empty() && cc.number("Iris Inner Scale", 0.0) > 0.0) {
+            warnings.push_back("the eye \"" + std::string(name) + "\" has an inner iris colour (Iris Inner Scale over 0), which is not drawn");
+        }
         break;
     }
     case CcShader::eye_occlusion:
@@ -927,6 +984,26 @@ CcPart apply_cc_material(const CcMaterial& cc, std::string_view name, const std:
             }
         }
         break;
+    }
+    // Its "Blend" layer (any material may carry one; hair's darkens the strands lying deep):
+    // worked into the colour texture as the head's second layer is, where that has not taken
+    // the place, by its mode. (A mode that is not drawn, or no colour image to work it into: said.)
+    // (A second colour layer of no strength, kept only for its card, gives its place up.)
+    if (!cc.blend.empty() && cc.blend_strength > 0.0 && !part.hidden) {
+        const bool multiplies = cc.blend_mode.empty() || cc.blend_mode == "Multiply";
+        if (!blend_drawn(cc)) {
+            warnings.push_back("the Blend layer of \"" + std::string(name) + "\" is of the mode " + cc.blend_mode +
+                               ", which is not drawn (Multiply and Overlay are)");
+        } else if (maps.base_color.empty()) {
+            warnings.push_back("the Blend layer of \"" + std::string(name) + "\" is not drawn: the part has no colour image for it to be painted into");
+        } else if (!maps.shade.overlay.empty() && maps.shade.overlay_strength > 0.0f) {
+            warnings.push_back("the Blend layer of \"" + std::string(name) +
+                               "\" is not drawn: this part already has a second colour layer (BaseColor Blend2 or EyeBlendMap2), and one is drawn");
+        } else if (std::string layer = file(cc.blend); !layer.empty()) {
+            maps.shade.overlay = std::move(layer);
+            maps.shade.overlay_strength = unit(cc.blend_strength / 100.0, 0.0, 1.0);
+            maps.shade.overlay_multiplies = multiplies;
+        }
     }
     return part;
 }

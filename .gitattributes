@@ -1,6 +1,7 @@
 * text=auto eol=lf
 *.bat text eol=crlf
 *.png binary
+*.r8 binary
 *.jpg binary
 *.exr binary
 *.dds binary

@@ -369,20 +369,27 @@ bool MeshCollision::look(const std::string& mesh, Entry& e, bool being_read) con
 
 void MeshCollision::make(Made& made, const sim::PhysicsWorld& physics) {
     const float radius = radius_of(made.of);
+    // (Asked between its parts and before each long step: who closes the editor, or reads the file again,
+    // waits for one of those, never for the whole of a town's model.)
+    const auto unwanted = [&made] { return made.unwanted.load(std::memory_order_relaxed); };
     sim::BodyDesc d;
     if (made.way == exact || made.way == exact_all) {
         // (Still too many, a raw scan's noise: coarser; too much for one shape, never met yet: so too.)
         for (float most = k_most_off; most < 0.2f && !made.shape.valid(); most *= 8.0f) {
-            if (made.unwanted.load(std::memory_order_relaxed)) return;
+            if (unwanted()) return;
             sim::TriangleShape t;
             const float error = error_for(made.of, k_exact_triangles, most * radius);
             if (most < 0.01f && triangles_at(made.of, error) > k_exact_triangles) continue;
-            for (const auto& p : made.of) collision_triangles(*p, error, t);
+            for (const auto& p : made.of) {
+                if (unwanted()) return;
+                collision_triangles(*p, error, t);
+            }
             made.triangles = static_cast<u32>(t.corners.size() / 3);
             if (made.triangles == 0) return;
             if (made.both_sides) t.both_sides = true;
             d.parts.clear();
             d.parts.push_back({std::move(t), {}, {}, {}});
+            if (unwanted()) return;
             made.shape = physics.prepare(d);
         }
         return;
@@ -390,7 +397,10 @@ void MeshCollision::make(Made& made, const sim::PhysicsWorld& physics) {
     d.motion = sim::Motion::dynamic;
     sim::TriangleShape t;
     const float error = error_for(made.of, k_hull_triangles, 0.05f * radius);
-    for (const auto& p : made.of) collision_triangles(*p, error, t);
+    for (const auto& p : made.of) {
+        if (unwanted()) return;
+        collision_triangles(*p, error, t);
+    }
     if (t.corners.empty()) return;
     if (made.way == box) {
         Vec3 lo, hi;
@@ -401,13 +411,14 @@ void MeshCollision::make(Made& made, const sim::PhysicsWorld& physics) {
         if (made.way == Way::hulls) {
             geometry::TriangleMesh mesh;
             std::vector<std::vector<Vec3>> sheets = take_open(t, mesh, k_hulls);
-            if (!mesh.indices.empty()) hulls = geometry::convex_parts(mesh, k_hulls);
+            if (!mesh.indices.empty()) hulls = geometry::convex_parts(mesh, k_hulls, &made.unwanted);
             for (std::vector<Vec3>& s : sheets) hulls.push_back(std::move(s));
         }
         std::erase_if(hulls, [](const std::vector<Vec3>& h) { return h.size() < 4; });
         if (hulls.empty()) hulls.push_back(geometry::hull_points(t.points));
         for (std::vector<Vec3>& h : hulls) d.parts.push_back({sim::ConvexShape{std::move(h), -1.0f}, {}, {}, {}});
     }
+    if (unwanted()) return;
     made.shape = physics.prepare(d);
 }
 

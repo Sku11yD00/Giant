@@ -649,6 +649,14 @@ void AssetBrowser::draw_preview(const AssetIndex& index) {
     ImGui::TextDisabled("%s", e->path.c_str());
     ImGui::TextDisabled("%s", type.about.c_str());
     ImGui::PopTextWrapPos();
+    // What its import left out, when it is a model read already.
+    if (const std::vector<std::string>* const left_out = import_notes(e->path)) {
+        ImGui::Spacing();
+        ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.24f, 1.0f), "%s Import notes (%zu)", icons::triangle_alert, left_out->size());
+        ImGui::PushTextWrapPos(0.0f);
+        for (const std::string& note : *left_out) ImGui::TextDisabled("%s", note.c_str());
+        ImGui::PopTextWrapPos();
+    }
 
     // Its tags, and the things to do with it (each a command).
     const std::vector<std::string>& tags = m_state.asset_notes->tags_of(e->path);
@@ -681,6 +689,11 @@ void AssetBrowser::draw_preview(const AssetIndex& index) {
     for (const AssetAction& a : m_state.assets->types().actions()) {
         if (a.for_kind(type.name) && ImGui::Button(a.label.c_str())) run(a.command.c_str(), action_args(a, entry.path));
     }
+}
+
+const std::vector<std::string>* AssetBrowser::import_notes(const std::string& path) const {
+    const MeshLibrary::Mesh* const mesh = m_state.meshes != nullptr ? m_state.meshes->find(path) : nullptr;
+    return mesh != nullptr && !mesh->warnings.empty() ? &mesh->warnings : nullptr;
 }
 
 void AssetBrowser::star(ImDrawList* draw, float cx, float cy, float r, ImU32 colour, bool filled) {
@@ -763,15 +776,28 @@ void AssetBrowser::draw_tiles(const AssetAnswer& answer) {
                 if (hovered && !on_star && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) use(e, type);
                 drag_source(index, e, type);
                 context_menu(e, type);
+                const std::vector<std::string>* const left_out = import_notes(e.path);
                 if (hovered && !(ImGui::GetDragDropPayload() != nullptr)) {
                     if (on_star) {
                         ImGui::SetTooltip("%s", m_state.asset_notes->favorite(e.path) ? "Remove from favourites" : "Add to favourites");
                     } else {
                         std::string tags;
                         for (const std::string& t : m_state.asset_notes->tags_of(e.path)) tags += (tags.empty() ? "#" : "  #") + t;
-                        ImGui::SetTooltip("%s\n%s%s\n%s%s%s", e.path.c_str(), type.label.c_str(),
-                                          e.bytes > 0 ? (", " + size_text(e.bytes)).c_str() : "", type.about.c_str(),
-                                          tags.empty() ? "" : "\n", tags.c_str());
+                        // (And what its import left out, when it is a model read already: the mark on its tile.)
+                        std::string notes;
+                        if (left_out != nullptr) {
+                            notes = "\n\nImport notes (" + std::to_string(left_out->size()) + "):";
+                            for (usize n = 0; n < left_out->size() && n < 4; ++n) notes += "\n- " + (*left_out)[n];
+                            if (left_out->size() > 4) notes += "\n... the rest are in the preview";
+                        }
+                        if (ImGui::BeginTooltip()) {
+                            ImGui::PushTextWrapPos(ImGui::GetFontSize() * 32.0f);
+                            ImGui::Text("%s\n%s%s\n%s%s%s%s", e.path.c_str(), type.label.c_str(),
+                                        e.bytes > 0 ? (", " + size_text(e.bytes)).c_str() : "", type.about.c_str(), tags.empty() ? "" : "\n",
+                                        tags.c_str(), notes.c_str());
+                            ImGui::PopTextWrapPos();
+                            ImGui::EndTooltip();
+                        }
                     }
                 }
                 const float round = style.FrameRounding + 2.0f;
@@ -796,6 +822,12 @@ void AssetBrowser::draw_tiles(const AssetAnswer& answer) {
                 const bool fav = m_state.asset_notes->favorite(e.path);
                 if (fav || hovered) {
                     star(draw, star_at.x, star_at.y, star_r, fav ? IM_COL32(255, 205, 60, 255) : (on_star ? 0xf0ffffffu : 0x90ffffffu), fav);
+                }
+                // A mark in the top left corner when its import left something out (the notes: its tooltip, the preview).
+                if (left_out != nullptr) {
+                    const float mark = std::max(ImGui::GetFontSize(), side * 0.2f);
+                    draw->AddText(ImGui::GetFont(), mark, ImVec2(at.x + mark * 0.25f, at.y + mark * 0.2f), IM_COL32(255, 190, 60, 255),
+                                  icons::triangle_alert);
                 }
                 // The name under it, cut to the tile.
                 const std::string_view name = e.name();

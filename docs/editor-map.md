@@ -35,12 +35,14 @@ in a panel 300 points wide (`beside()`, `room_for_numbers()` in `ui/look.h`).
 | World | Picture | Tone, HDR, colour, depth of field, grime on or off for the whole view |
 | World | Terrain | Brush, ground layers, the ground recipe |
 | World | Scatter, Scatter graph | Plants and stones by rule |
-| World | Water | Live water; lakes, rivers and the sea (these still to move to the Outliner) |
-| World | Effects, People | Particle looks; people and what they do |
+| World | Water | Live water; each lake, river and sea is a row in the Outliner with its own Details card |
+| World | Effects | Particle looks |
+| World | People | Everyone (one person's look, home, routine and behaviour), Looks, Routines (the day), Behaviours (what makes them change what they do); places are Outliner things |
 | World | Destruction | How much breaking makes and how long it stays; everything made breakable at once |
 | World | Game | The game's and the player's rules; where a new game begins (Player start), the player's keys (Controls: click a key, press the new one), the languages of the game's text and their strings (Languages) |
 | Tools | Chat, Commands | Claude; history and a form for every command |
 | Debug | Log, Engine, Profiler | Messages; graphics budgets and scripts; frame times |
+| Debug | Leak finder | Snapshots of what the editor holds alive, and what grew between two of them (also File > Snapshots) |
 
 ## Details cards, in order
 

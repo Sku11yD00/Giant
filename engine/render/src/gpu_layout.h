@@ -59,7 +59,7 @@ struct FrameConstants {
     // metre it is in front of the eye (raster.slang's clip_position; 0 in
     // shadows' frames).
     float grow[4];
-    // The tone mapper's look: white point, contrast, saturation (w unused).
+    // The tone mapper's look: white point, contrast, saturation, PBR Neutral's toe.
     float tone[4];
     // The screen (tone_map.slang display_output): x 1 for an HDR10 target
     // (0: sRGB), y the paper white (nits), z the brightest shown over the
@@ -925,7 +925,7 @@ struct HairCardLook {
     float root_color[3];
     float root_tip;
     float tip_color[3];
-    float pad;
+    u32 shine_mask; // a read descriptor (rhi::k_no_descriptor: none)
     struct Dye {
         float color[3];
         float strength;
@@ -997,12 +997,17 @@ struct SkinLook {
     float displacement_depth;
     u32 relief_levels;
     u32 transmission_map; // read descriptor (rhi::k_no_descriptor: none): where it is thin
+    // Read descriptor (rhi::k_no_descriptor: none): red, the share of its detail normals drawn
+    // there; green, twice the share of `strength` (render::SkinLook::masks).
+    u32 masks;
+    u32 pad[3];
 };
-static_assert(sizeof(SkinLook) == 64);
+static_assert(sizeof(SkinLook) == 80);
+static_assert(offsetof(SkinLook, masks) == 64); // resolve.slang's k_skin_masks_look
 static_assert(offsetof(SkinLook, transmission_map) == 60); // resolve.slang's k_skin_through_look
 static_assert(offsetof(SkinLook, glow) == 40); // resolve.slang's k_skin_glow_look
 static_assert(offsetof(SkinLook, gloss) == 44); // resolve.slang's k_skin_gloss_look
-inline constexpr u32 k_skin_look_bytes = 64; // resolve.slang's and relief.slang's
+inline constexpr u32 k_skin_look_bytes = 80; // resolve.slang's and relief.slang's
 
 // A face's expression wrinkles (render::SkinWrinkles), after the looks in
 // their buffer: the sets' maps (read descriptors; k_no_descriptor: none),
@@ -1633,7 +1638,7 @@ struct WaterChop {
     float tile[3]; // metres each repeats over
     float at_x[3]; // the camera's place in each, metres (0 to its tile)
     float at_z[3];
-    u32 on;             // bit 1: the chop's fields, bit 2: the ripples', bit 4: the foam's pattern, bit 8: the sea ice's
+    u32 on;             // bit 1: the chop's fields, bit 2: the ripples', bit 4: the foam's pattern, bit 8: the sea ice's, bit 16: the pattern is the foam's pictures
     u32 ripple[2];      // descriptors (rgba32_float): the ripples' slopes
     float ripple_tile[2];
     float ripple_at_x[2]; // the camera's place in each

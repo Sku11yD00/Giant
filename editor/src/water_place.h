@@ -43,6 +43,9 @@ public:
     // How many tiles the last finish changed.
     usize tiles_changed() const { return m_tiles_changed; }
 
+    // Whether its bed is no more ground than is dug at once.
+    bool can_dig(const world::Water& water) const;
+
 private:
     struct Tile {
         world::Terrain::Heights heights;
@@ -95,6 +98,8 @@ private:
 
 // About how deep the bed of a river or a lake this wide is, when nobody says (metres).
 float usual_bed_depth(const world::Water& water);
+// A river's width on the whole: its mean from end to end.
+float river_width(const world::Water& water);
 
 // A look water can be given by name: + Add's ready entries, the preset list on its Details card.
 struct WaterPreset {
@@ -110,9 +115,13 @@ struct WaterPreset {
     float size;  // a lake's width, a river's length (metres)
     float width; // a river's (metres)
     float depth; // of its bed (metres; the sea has none)
+    float fall = 0.0f; // a river's: the most it falls a metre where it is put down (0: as the ground does)
 };
 std::span<const WaterPreset> water_presets();
 const WaterPreset* water_preset(std::string_view name);
+// A river's path with its bends rounded, as edit_water_points' `round` leaves it: the same number of points where
+// no corner is left to cut (water_place.cpp `rounded`).
+std::vector<world::RiverPoint> rounded_river(const std::vector<world::RiverPoint>& path);
 // The preset whose look this is (its colour, clearness and waves), or null.
 const WaterPreset* water_preset_of(const world::Water& water);
 // Its look as set_water takes it (color, absorption, turbidity, waves; a river's flow).

@@ -29,8 +29,8 @@ bool glass_cut_edge(const world::Material& look, std::string_view part, world::M
 namespace {
 
 // SceneFrame::skin_key's words a look: MaterialKey bits 19 to 27, 52 to 55, then its gloss's,
-// then its transmission map's ref's.
-constexpr usize k_skin_key_words = 15;
+// then its transmission map's ref's, then its masks' ref's.
+constexpr usize k_skin_key_words = 16;
 constexpr usize k_skin_gloss_word = 56 + SceneFrame::k_hair_key_more_words;
 // SceneFrame::eye_key's words a look: MaterialKey bits 29 to 40, then the k_eye_more_words from
 // k_eye_more_word.
@@ -41,7 +41,8 @@ constexpr usize k_eye_key_words = 12 + k_eye_more_words;
 constexpr usize k_skin_through_word = k_eye_more_word + k_eye_more_words;
 // The material's grime (world::Grime: its copy tone, noise and its size, dirt from the ground and its height, its seam,
 // glass's smudges, prints, dust and spots), from here to the key's end.
-constexpr usize k_grime_word = k_skin_through_word + 1;
+constexpr usize k_skin_masks_word = k_skin_through_word + 1; // skin's masks' ref
+constexpr usize k_grime_word = k_skin_masks_word + 1;
 constexpr usize k_grime_words = 10;
 // Its glow and light-through maps' refs, 1 if it has a through_color, and that colour.
 constexpr usize k_glow_word = k_grime_word + k_grime_words;
@@ -253,13 +254,15 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
     u32 detail = TextureLibrary::k_no_ref;
     u32 displacement = TextureLibrary::k_no_ref;
     u32 through = TextureLibrary::k_no_ref;
+    u32 masks = TextureLibrary::k_no_ref;
     if (m.skin && !m.eye && !terrain) {
         const world::SkinLook& s = *m.skin;
         // Its detail, displacement and transmission maps, as the material's own maps are
         // asked for (only drawn on something with uvs; displacement only with relief to
         // push, transmission only with light to let through).
         if (out.textures != nullptr && textured &&
-            (!s.detail_normal.empty() || !s.displacement.empty() || !s.transmission_map.empty())) {
+            (!s.detail_normal.empty() || !s.displacement.empty() || !s.transmission_map.empty() || !s.detail_mask.empty() ||
+             !s.spread_mask.empty())) {
             const auto [seen, added] = out.skin_seen.try_emplace(&s);
             if (added) {
                 seen->second[0] = s.detail_normal.empty() ? TextureLibrary::k_no_ref : out.textures->request(s);
@@ -269,10 +272,12 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
                 seen->second[2] = s.transmission_map.empty() || !(s.transmission > 0.0f)
                                       ? TextureLibrary::k_no_ref
                                       : out.textures->request_transmission(s);
+                seen->second[3] = out.textures->request_masks(s);
             }
             detail = seen->second[0];
             displacement = seen->second[1];
             through = seen->second[2];
+            masks = seen->second[3];
         }
         key.bits[19] = 1u | (textured && face != k_no_face ? (face + 1u) << 8 : 0u) | // (a face's skin is its own look,
                        (glow != k_no_face ? (glow + 1u) << 16 : 0u);                 // and a glowing one's)
@@ -288,6 +293,7 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
         const float gloss = (std::isfinite(s.gloss) ? std::clamp(s.gloss, 0.0f, 1.0f) + 0.0f : 1.0f) + (s.shine.empty() ? 0.0f : 2.0f);
         std::memcpy(&key.bits[k_skin_gloss_word], &gloss, 4);
         key.bits[k_skin_through_word] = through;
+        key.bits[k_skin_masks_word] = masks;
         key.bits[14] |= skin_sized ? 4u : 0u;
     }
     if (m.eye && !terrain) {
@@ -305,11 +311,11 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
                                               e.white_from,         e.white_to,          e.white_color.x, e.white_color.y, e.white_color.z};
         std::memcpy(&key.bits[k_eye_more_word], more, sizeof(more));
     }
-    std::array<u32, 3> hair_maps{TextureLibrary::k_no_ref, TextureLibrary::k_no_ref, TextureLibrary::k_no_ref};
+    std::array<u32, 4> hair_maps{TextureLibrary::k_no_ref, TextureLibrary::k_no_ref, TextureLibrary::k_no_ref, TextureLibrary::k_no_ref};
     if (m.hair_cards && !m.skin && !m.eye && !terrain) {
         const world::HairCardLook& h = *m.hair_cards;
         // Its own maps, as skin's are asked for (only drawn on something with uvs).
-        if (out.textures != nullptr && textured && (!h.flow_map.empty() || !h.root_map.empty() || !h.id_map.empty())) {
+        if (out.textures != nullptr && textured && (!h.flow_map.empty() || !h.root_map.empty() || !h.id_map.empty() || !h.shine_mask.empty())) {
             const auto [seen, added] = out.hair_seen.try_emplace(&h);
             if (added) seen->second = out.textures->request(h, m.maps);
             hair_maps = seen->second;
@@ -326,7 +332,7 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
                                 d0.peak,         d0.to,            d0.root_mask,    d0.root_mask_invert, d1.color.x,
                                 d1.color.y,      d1.color.z,       d1.strength,     d1.from};
         const float tail[4] = {d1.peak, d1.to, d1.root_mask, d1.root_mask_invert};
-        static_assert(SceneFrame::k_hair_key_more_words == 24 + 4 + 3);
+        static_assert(SceneFrame::k_hair_key_more_words == 24 + 4 + 4);
         std::memcpy(&key.bits[k_hair_key_more], more, sizeof(more));
         std::memcpy(&key.bits[k_hair_key_more + 24], tail, sizeof(tail));
         std::copy(hair_maps.begin(), hair_maps.end(), key.bits + k_hair_key_more + 28);
@@ -383,7 +389,8 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
                 if (std::memcmp(&out.skin_key[l * k_skin_key_words], &key.bits[19], 9 * sizeof(u32)) == 0 &&
                     std::memcmp(&out.skin_key[l * k_skin_key_words + 9], &key.bits[52], 4 * sizeof(u32)) == 0 &&
                     out.skin_key[l * k_skin_key_words + 13] == key.bits[k_skin_gloss_word] &&
-                    out.skin_key[l * k_skin_key_words + 14] == key.bits[k_skin_through_word]) {
+                    out.skin_key[l * k_skin_key_words + 14] == key.bits[k_skin_through_word] &&
+                    out.skin_key[l * k_skin_key_words + 15] == key.bits[k_skin_masks_word]) {
                     look_index = static_cast<u32>(l);
                     break;
                 }
@@ -400,6 +407,7 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
             out.skin_key.insert(out.skin_key.end(), &key.bits[52], &key.bits[56]);
             out.skin_key.push_back(key.bits[k_skin_gloss_word]);
             out.skin_key.push_back(key.bits[k_skin_through_word]);
+            out.skin_key.push_back(key.bits[k_skin_masks_word]);
             render::SkinLook look;
             look.scatter = skin_scatter(s);
             look.strength = s.strength;
@@ -414,6 +422,7 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
             look.detail_normal = out.textures != nullptr ? out.textures->id(detail) : render::k_no_texture;
             look.displacement = out.textures != nullptr ? out.textures->id(displacement) : render::k_no_texture;
             look.transmission_map = out.textures != nullptr ? out.textures->id(through) : render::k_no_texture;
+            look.masks = out.textures != nullptr ? out.textures->id(masks) : render::k_no_texture;
             // (Mesh units, taken as metres: FBX and glTF imports convert to them, so a CC
             // export's millimetres of pores stay millimetres. A mesh made in other units would
             // be displaced by that many of its own.)
@@ -428,6 +437,7 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
             out.skin_detail.push_back(detail);
             out.skin_displacement.push_back(displacement);
             out.skin_transmission.push_back(through);
+            out.skin_masks.push_back(masks);
         }
         // An eye: looks alike shared the same way.
         if (key.bits[28] != 0u) {
@@ -506,6 +516,7 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
                     look.flow_map = out.textures->id(hair_maps[0]);
                     look.root_map = out.textures->id(hair_maps[1]);
                     look.id_map = out.textures->id(hair_maps[2]);
+                    look.shine_mask = out.textures->id(hair_maps[3]);
                 }
                 look.id_shift_dark = h.id_shift_dark;
                 look.id_shift_light = h.id_shift_light;
@@ -722,45 +733,90 @@ void emit_mirror(const world::Mirror& mirror, const world::Transform& t, SceneFr
     cell.reflectors.push_back(r);
 }
 
-// A large flat pane of glass mirrors by itself (world::Mirror::glass): a cube with a glass material,
-// thin one way (`thin`: that axis), wide the other two, that carries no mirror of its own.
-bool glass_pane(const world::Entity& e, u32& thin) {
-    if (e.shape != world::Shape::cube || !e.material.glass || e.mirror.on || !e.mirror.glass) return false;
-    if (!(e.material.roughness < 0.15f)) return false; // (frosted: it shows no image)
-    const float s[3] = {std::abs(e.transform.scale.x), std::abs(e.transform.scale.y), std::abs(e.transform.scale.z)};
+// A large flat pane of glass mirrors by itself (world::Mirror::glass): glass that is a plate (thin one
+// way, wide the other two) carries a reflector a face (render::Reflector::glass). A cube of glass, a
+// file drawn whole with a glass look, and each part of a file whose look is glass (a wall piece's
+// window), by its box in the file: so only panes that lie along the file's axes, and a part whose
+// panes share one plane. Frosted glass (it shows no image) carries none.
+constexpr float k_glass_pane_thick = 0.1f;  // metres at the most
+constexpr float k_glass_pane_side = 0.5f;   // each other side at the least
+constexpr float k_glass_pane_rough = 0.15f; // under this
+bool glass_look(const world::Material& m) { return m.glass && m.roughness < k_glass_pane_rough; }
+// The box `lo` to `hi` (the thing's own space) as it is sized: its thin axis, when it is such a plate.
+bool glass_plate(const Vec3& lo, const Vec3& hi, const Vec3& scale, u32& thin) {
+    const float s[3] = {(hi.x - lo.x) * std::abs(scale.x), (hi.y - lo.y) * std::abs(scale.y), (hi.z - lo.z) * std::abs(scale.z)};
+    if (!(s[0] >= 0.0f) || !(s[1] >= 0.0f) || !(s[2] >= 0.0f)) return false; // (no box, or bad numbers)
     thin = s[0] < s[1] ? (s[0] < s[2] ? 0u : 2u) : (s[1] < s[2] ? 1u : 2u);
-    const float a = s[(thin + 1) % 3];
-    const float b = s[(thin + 2) % 3];
-    return s[thin] < 0.1f && s[thin] * 8.0f < std::min(a, b) && std::min(a, b) >= 0.5f;
+    const float least = std::min(s[(thin + 1) % 3], s[(thin + 2) % 3]);
+    return s[thin] < k_glass_pane_thick && s[thin] * 8.0f < least && least >= k_glass_pane_side && std::isfinite(s[0] + s[1] + s[2]);
 }
-bool glass_pane(const world::Entity& e) {
+void emit_glass_plate(const Vec3& lo, const Vec3& hi, const world::Transform& t, SceneFrame::Cell& cell) {
     u32 thin = 0;
-    return glass_pane(e, thin);
-}
-
-// Its two faces as the renderer's reflectors (render::Reflector::glass).
-void emit_glass_pane(const world::Entity& e, const world::Transform& t, SceneFrame::Cell& cell) {
-    u32 thin = 0;
-    if (!glass_pane(e, thin)) return;
-    const float s[3] = {std::abs(t.scale.x), std::abs(t.scale.y), std::abs(t.scale.z)};
-    const auto axis = [&](u32 i, float length) {
+    if (!glass_plate(lo, hi, t.scale, thin)) return;
+    const float scale[3] = {t.scale.x, t.scale.y, t.scale.z};
+    const float low[3] = {lo.x, lo.y, lo.z}, high[3] = {hi.x, hi.y, hi.z};
+    const auto along = [&](u32 i, float length) {
         Vec3 v{};
         (i == 0 ? v.x : i == 1 ? v.y : v.z) = length;
         return rotate(t.rotation, v);
     };
-    // (across x up = out of the face: x y z in turn.)
+    // (across x up = out of the face: x y z in turn; sizes taken positive, so a mirrored thing's faces swap.)
     const u32 a = (thin + 1) % 3;
     const u32 b = (thin + 2) % 3;
-    const Vec3 out = axis(thin, 0.5f * s[thin]);
+    const Vec3 middle = rotate(t.rotation, Vec3{0.5f * (lo.x + hi.x) * t.scale.x, 0.5f * (lo.y + hi.y) * t.scale.y, 0.5f * (lo.z + hi.z) * t.scale.z});
+    const Vec3 out = along(thin, 0.5f * (high[thin] - low[thin]) * std::abs(scale[thin]));
     for (const float side : {1.0f, -1.0f}) {
         render::Reflector r;
-        r.center = t.position + DVec3{out.x * side, out.y * side, out.z * side};
-        r.across = axis(a, 0.5f * s[a] * side);
-        r.up = axis(b, 0.5f * s[b]);
+        r.center = t.position + DVec3{middle.x + out.x * side, middle.y + out.y * side, middle.z + out.z * side};
+        r.across = along(a, 0.5f * (high[a] - low[a]) * std::abs(scale[a]) * side);
+        r.up = along(b, 0.5f * (high[b] - low[b]) * std::abs(scale[b]));
         r.glass = true;
         cell.reflectors.push_back(r);
     }
 }
+// Those of one drawn thing (an entity, or a kit's piece) of look `m`, where it is drawn; `looks`: an
+// entity's own looks for its file's parts.
+void emit_glass(world::Shape shape, const std::string& mesh_path, const world::Material& m, const std::vector<world::PartLook>* looks,
+                const world::Transform& t, const MeshLibrary& meshes, SceneFrame::Cell& cell) {
+    if (shape == world::Shape::cube) {
+        if (glass_look(m)) emit_glass_plate({-0.5f, -0.5f, -0.5f}, {0.5f, 0.5f, 0.5f}, t, cell);
+        return;
+    }
+    if (shape != world::Shape::mesh) return;
+    const MeshLibrary::Mesh* file = meshes.find_normalized(mesh_path);
+    if (file == nullptr || file->skinned != nullptr) return; // (a character's glasses move with its pose)
+    if (file->parts.empty()) {
+        if (glass_look(m)) emit_glass_plate(file->box_min, file->box_max, t, cell);
+        return;
+    }
+    for (usize p = 0; p < file->parts.size(); ++p) {
+        const MeshLibrary::Part& part = file->parts[p];
+        // (Its look as emit gives it: the first part the thing's own, a named part the entity's, else the file's.)
+        const world::Material* used = p == 0 ? &m : part.hidden || !part.material ? nullptr : &*part.material;
+        if (p > 0 && looks != nullptr) {
+            for (const world::PartLook& named : *looks) {
+                if (named.name == part.name) used = &named.material;
+            }
+        }
+        if (used != nullptr && glass_look(*used)) emit_glass_plate(part.box_min, part.box_max, t, cell);
+    }
+}
+// Whether a drawn thing has a glass look at all, whatever its size (a kit's piece: what a placement's
+// scale makes of it is asked where it is placed).
+bool glass_any(world::Shape shape, const std::string& mesh_path, const world::Material& m, const MeshLibrary& meshes) {
+    if (shape == world::Shape::cube) return glass_look(m);
+    if (shape != world::Shape::mesh) return false;
+    const MeshLibrary::Mesh* file = meshes.find_normalized(mesh_path);
+    if (file == nullptr || file->skinned != nullptr) return false;
+    if (glass_look(m)) return true;
+    for (usize p = 1; p < file->parts.size(); ++p) {
+        const MeshLibrary::Part& part = file->parts[p];
+        if (!part.hidden && part.material && glass_look(*part.material)) return true;
+    }
+    return false;
+}
+// Whether an entity's glass mirrors by itself (not one that carries a mirror, or was told not to).
+bool glass_mirrors(const world::Entity& e) { return e.mirror.glass && !e.mirror.on; }
 
 // One drawable thing (an entity, or a piece of a placed kit).
 // What tells a copy apart for its tone (render::Instance::seed, world::Grime::copy_tone): from what it
@@ -1388,6 +1444,7 @@ struct KitMade {
     std::vector<Piece> pieces;
     std::vector<render::Instance> instances;
     std::vector<render::Decal> decals;
+    bool glass = false; // some piece of it is a pane of glass that mirrors (emit_glass): looked for per placement only then
 };
 
 const KitMade& kit_made(const world::Kit& kit, std::unordered_map<const world::Kit*, KitMade>& made,
@@ -1410,6 +1467,7 @@ const KitMade& kit_made(const world::Kit& kit, std::unordered_map<const world::K
         out.carries_night_lamp = false;
         m.instances = static_cast<u32>(scratch.instances.size()) - m.first_instance;
         m.decals = static_cast<u32>(scratch.decals.size()) - m.first_decal;
+        k.glass = k.glass || glass_any(p.shape, p.mesh, p.material, meshes);
     }
     // What its cut faces show is asked for now, whole as it stands, to be there when it breaks.
     if (whole_kit && kit.breakable && out.textures != nullptr) {
@@ -1639,10 +1697,10 @@ bool rebuild(const world::Scene& scene, const render::Renderer& renderer, const 
         const usize decals = cell.decals.size();
         const usize lights = cell.lights.size();
         const usize reflectors = cell.reflectors.size();
-        const auto slot = [&] {
+        const auto slot = [&](bool glass = false) {
             cell.slots.push_back({id, first, static_cast<u32>(cell.instances.size()) - first, static_cast<u32>(decals),
                                   static_cast<u32>(cell.decals.size() - decals), static_cast<u32>(lights),
-                                  static_cast<u32>(cell.lights.size() - lights), cell.reflectors.size() > reflectors});
+                                  static_cast<u32>(cell.lights.size() - lights), cell.reflectors.size() > reflectors, glass});
         };
         if (e->shape != world::Shape::kit) {
             render::MeshId own = render::k_no_mesh;
@@ -1669,7 +1727,7 @@ bool rebuild(const world::Scene& scene, const render::Renderer& renderer, const 
             out.carries_night_lamp = false;
             emit_lamp(e->lamp, at, cell, lamp_shadow_id(e->lamp, id, 0), e->shape);
             if (mirror_shape(e->shape)) emit_mirror(e->mirror, at, cell);
-            emit_glass_pane(*e, at, cell);
+            if (glass_mirrors(*e) && own == render::k_no_mesh) emit_glass(e->shape, e->mesh, e->material, e->parts.empty() ? nullptr : &e->parts, at, meshes, cell);
             slot();
             return;
         }
@@ -1714,13 +1772,17 @@ bool rebuild(const world::Scene& scene, const render::Renderer& renderer, const 
                     cell.decals.push_back(decal);
                 }
                 emit_lamp(p.lamp, t, cell, lamp_shadow_id(p.lamp, id, i + 1), p.shape);
+                if (made.glass && e->mirror.glass && !(e->mirror.on && kit->breakable)) emit_glass(p.shape, p.mesh, p.material, nullptr, t, meshes, cell);
             }
             slot();
             return;
         }
+        // (Broken, from here on: its glass has no reflectors while its pieces move in place each frame, with
+        // no cell gathered again; the slot remembers it has glass, for when it stands mended.)
         usize next = 0;
         const bool whole_kit = world::has_whole(*kit);
-        const bool broken = loose != nullptr && !loose->empty();
+        const bool broken = true;
+        bool glassy = false;
         for (u32 i = 0; i < kit->pieces.size(); ++i) {
             const world::KitPiece& p = kit->pieces[i];
             while (loose != nullptr && next < loose->size() && (*loose)[next].piece < i) ++next;
@@ -1734,8 +1796,9 @@ bool rebuild(const world::Scene& scene, const render::Renderer& renderer, const 
                  fell ? render::Blotches::own : blotches);
             out.carries_night_lamp = false;
             emit_lamp(p.lamp, t, cell, lamp_shadow_id(p.lamp, id, i + 1), p.shape);
+            glassy = glassy || (e->mirror.glass && !(e->mirror.on && kit->breakable) && glass_any(p.shape, p.mesh, p.material, meshes));
         }
-        slot();
+        slot(glassy);
     };
     for (usize n = 0; n < entities; ++n) draw(cell.ids[n]);
     cell.propped = false;
@@ -1919,7 +1982,7 @@ bool rebuild_moved(const world::Scene& scene, const MeshLibrary& meshes, SceneFr
             slot->light_first + slot->lights > cell.lights.size()) {
             return false;
         }
-        if ((e->mirror.on && mirror_shape(e->shape)) || glass_pane(*e)) {
+        if ((e->mirror.on && mirror_shape(e->shape)) || slot->mirrors) {
             return false; // a mirror that moves: the cell's are gathered again
         }
         const world::Transform& at = drawn_at(out, *e);
@@ -1958,7 +2021,7 @@ bool rebuild_moved(const world::Scene& scene, const MeshLibrary& meshes, SceneFr
             const bool whole_kit = world::has_whole(*kit);
             const bool broken = loose != nullptr && !loose->empty();
             // (A mirror moves with it, goes as it breaks and is there again mended; one that lies broken shows none.)
-            if (slot->mirrors || (e->mirror.on && kit->breakable && !broken)) return false;
+            if (slot->mirrors || (slot->glass && !broken) || (e->mirror.on && kit->breakable && !broken)) return false;
             std::vector<u8>& drawn = out.piece_drawn;
             drawn.assign(kit->pieces.size(), 1);
             if (whole_kit || broken) {
@@ -2066,6 +2129,7 @@ void start_over(const world::Scene& scene, const TerrainMeshes* terrain, const F
     out.skin_detail.clear();
     out.skin_displacement.clear();
     out.skin_transmission.clear();
+    out.skin_masks.clear();
     out.skin_key.clear();
     out.skin_refused = false;
     out.faces.clear();
@@ -2917,6 +2981,7 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
             if (look < out.skin_transmission.size() && out.skin_transmission[look] != TextureLibrary::k_no_ref) {
                 used.push_back(out.skin_transmission[look]);
             }
+            if (look < out.skin_masks.size() && out.skin_masks[look] != TextureLibrary::k_no_ref) used.push_back(out.skin_masks[look]);
             const u32 hair = out.material_kind[i].hair_card_look;
             if (hair < out.hair_card_maps.size()) {
                 for (const u32 ref : out.hair_card_maps[hair]) {
@@ -2975,11 +3040,13 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
             out.skin_looks[i].detail_normal = out.textures->id(out.skin_detail[i]);
             out.skin_looks[i].displacement = out.textures->id(out.skin_displacement[i]);
             out.skin_looks[i].transmission_map = out.textures->id(out.skin_transmission[i]);
+            out.skin_looks[i].masks = out.textures->id(out.skin_masks[i]);
         }
         for (usize i = 0; i < out.hair_card_looks.size(); ++i) {
             out.hair_card_looks[i].flow_map = out.textures->id(out.hair_card_maps[i][0]);
             out.hair_card_looks[i].root_map = out.textures->id(out.hair_card_maps[i][1]);
             out.hair_card_looks[i].id_map = out.textures->id(out.hair_card_maps[i][2]);
+            out.hair_card_looks[i].shine_mask = out.textures->id(out.hair_card_maps[i][3]);
         }
     }
     if (!layout && out.cells_rebuilt == 0) {

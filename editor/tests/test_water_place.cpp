@@ -1,12 +1,16 @@
 // Water put down and moved by hand, with its ground: place_water, edit_water_points, bed_depth.
 #include "../src/editor_commands.h"
 #include "../src/mesh_library.h"
+#include "../src/water_meshes.h"
 #include "../src/water_place.h"
 
 #include "giant/world/water.h"
+#include "giant/world/water_bed.h"
 #include "giant_test.h"
 
 #include <cmath>
+#include <cstdlib>
+#include <cstdio>
 #include <map>
 #include <random>
 #include <string>
@@ -53,7 +57,14 @@ struct Fixture {
                     double nearness = 0.0;
                     for (usize k = 0; k < std::max<usize>(1, w.path.size()); ++k) {
                         const auto here = world::water_part_at(w, k, x, z, nearness);
-                        if (here && nearness < 0.5 && ground(x, z) > static_cast<double>(here->level) + 0.31) ++out;
+                        if (!here || !(nearness < 0.5) || !(ground(x, z) > static_cast<double>(here->level) + 0.31)) continue;
+                        // (Nor by a river's first and last points, however it lies: its ends are not dug, and on
+                        // a steep side the ground beside one stands over it.)
+                        if (!w.path.empty() && (std::hypot(x - w.path.front().x, z - w.path.front().z) < static_cast<double>(w.path.front().width) + in ||
+                                                std::hypot(x - w.path.back().x, z - w.path.back().z) < static_cast<double>(w.path.back().width) + in)) {
+                            continue;
+                        }
+                        ++out;
                     }
                 }
             }
@@ -162,6 +173,76 @@ GIANT_TEST("water place: points put in and taken out, a lake shifted; too few po
     GIANT_CHECK(!f.run("edit_water_points", {{"name", "brook"}, {"op", "remove"}, {"point", 0}}).ok);
     f.state.scene.water[1].from_recipe = true;
     GIANT_CHECK(!f.run("edit_water_points", {{"name", "brook"}, {"op", "shift"}, {"x", 1}, {"z", 0}}).ok);
+    GIANT_CHECK(!f.run("edit_water_points", {{"name", "brook"}, {"op", "round"}}).ok && !f.run("edit_water_points", {{"name", "lake"}, {"op", "round"}}).ok);
+}
+
+GIANT_TEST("water place: a river's bends rounded: each corner cut in two, its levels and its waterfall kept, until its stretches are as short as it is wide") {
+    Fixture f;
+    // Two bends, a waterfall of 4 m between them (points 2 and 3), two bends more.
+    const double xs[] = {-60, -20, 20, 24, 64, 104}, zs[] = {0, 0, 30, 30, 30, 60}, levels[] = {-30, -30.5, -31, -35, -35.2, -35.5};
+    Json path = Json::array();
+    for (int i = 0; i < 6; ++i) path.push_back({{"x", xs[i]}, {"z", zs[i]}, {"width", 6}, {"level", levels[i]}});
+    GIANT_CHECK(f.run("create_water", {{"name", "r"}, {"kind", "river"}, {"path", path}}).ok);
+    GIANT_CHECK(!f.run("edit_water_points", {{"name", "r"}, {"op", "round"}, {"width", 3.0}}).ok);
+    const std::vector<world::RiverPoint> before = f.state.scene.water[0].path;
+    GIANT_CHECK(f.run("edit_water_points", {{"name", "r"}, {"op", "round"}}).ok);
+    {
+        // (Dug, as the editor's button does it: the levels are still its own, not the ground's.)
+        const std::vector<world::RiverPoint>& p = f.state.scene.water[0].path;
+        GIANT_CHECK(p.size() == 8 && f.state.scene.water[0].bed_depth > 0.0f);
+        if (p.size() == 8) {
+            const auto at = [&](usize i, usize from, double t) {
+                const world::RiverPoint &a = before[from], &b = before[from + 1];
+                return std::abs(p[i].x - (a.x + (b.x - a.x) * t)) < 1e-9 && std::abs(p[i].z - (a.z + (b.z - a.z) * t)) < 1e-9 &&
+                       std::abs(static_cast<double>(p[i].level) - (static_cast<double>(a.level) + (static_cast<double>(b.level) - static_cast<double>(a.level)) * t)) < 1e-4;
+            };
+            GIANT_CHECK(at(0, 0, 0.0) && at(1, 0, 0.75) && at(2, 1, 0.25) && at(3, 1, 1.0) && at(4, 3, 0.0) && at(5, 3, 0.75) && at(6, 4, 0.25) && at(7, 4, 1.0));
+            GIANT_CHECK(p[3].level == before[2].level && p[4].level == before[3].level);
+        }
+    }
+    // Again and again: it ends, the fall whole, no stretch shorter than a metre, never uphill.
+    int presses = 1;
+    while (presses < 12 && f.run("edit_water_points", {{"name", "r"}, {"op", "round"}}).ok) ++presses;
+    const std::vector<world::RiverPoint> round = f.state.scene.water[0].path;
+    bool fall = false, down = true;
+    double shortest = 1e9;
+    for (usize i = 0; i + 1 < round.size(); ++i) {
+        fall = fall || (round[i].x == 20.0 && round[i + 1].x == 24.0 && round[i].level == before[2].level && round[i + 1].level == before[3].level);
+        down = down && round[i + 1].level <= round[i].level;
+        shortest = std::min(shortest, std::hypot(round[i + 1].x - round[i].x, round[i + 1].z - round[i].z));
+    }
+    std::printf("    %d presses, %zu points, the shortest stretch %.2f m\n", presses, round.size(), shortest);
+    GIANT_CHECK(presses >= 2 && presses < 12 && fall && down && shortest > 1.0 && round.size() < 96);
+    GIANT_CHECK(rounded_river(round).size() == round.size());
+    // One undo step a press; a path that doubles back on itself has no point twice.
+    GIANT_CHECK(f.commands.undo() && f.state.scene.water[0].path.size() < round.size());
+    const std::vector<world::RiverPoint> back = rounded_river({{0, 0, 2, 5}, {40, 0, 2, 5}, {0, 0, 2, 5}});
+    for (usize i = 0; i + 1 < back.size(); ++i) GIANT_CHECK(back[i].x != back[i + 1].x || back[i].z != back[i + 1].z);
+}
+
+GIANT_TEST("water place: a river made broader as a whole keeps its shape, its levels and its ground; one short or huge is still put down") {
+    Fixture f;
+    GIANT_CHECK(f.run("place_water", {{"name", "r"}, {"preset", "wide_river"}, {"x", -60.0}, {"z", 0.0}}).ok);
+    const world::Water was = f.state.scene.water[0];
+    GIANT_CHECK(std::fabs(river_width(was) - 24.0f) < 3.0f);
+    GIANT_CHECK(f.run("edit_water_points", {{"name", "r"}, {"op", "widen"}, {"width", 36.0}}).ok);
+    const world::Water now = f.state.scene.water[0];
+    GIANT_CHECK(std::fabs(river_width(now) - 36.0f) < 0.01f && now.path.size() == was.path.size() && f.dry("r") == 0);
+    for (usize i = 0; i < now.path.size() && i < was.path.size(); ++i) {
+        GIANT_CHECK(now.path[i].x == was.path[i].x && now.path[i].level == was.path[i].level);
+        GIANT_CHECK(std::fabs(now.path[i].width / was.path[i].width - 36.0f / river_width(was)) < 1e-3f);
+    }
+    GIANT_CHECK(f.commands.undo() && f.state.scene.water[0].path == was.path);
+    GIANT_CHECK(!f.run("edit_water_points", {{"name", "r"}, {"op", "widen"}}).ok);
+    GIANT_CHECK(!f.run("edit_water_points", {{"name", "r"}, {"op", "widen"}, {"width", 9.0}, {"level", 1.0}}).ok);
+    GIANT_CHECK(f.run("remove_water", {{"name", "r"}}).ok);
+    for (const auto& [size, width] : {std::pair{12.0, 60.0}, std::pair{30.0, 24.0}, std::pair{400.0, 3.0}, std::pair{200.0, 1200.0}, std::pair{40.0, 0.5}}) {
+        const auto r = f.run("place_water", {{"name", "r"}, {"preset", "wide_river"}, {"x", 0.0}, {"z", 0.0}, {"size", size}, {"width", width}});
+        GIANT_CHECK(r.ok);
+        if (!r.ok) continue;
+        GIANT_CHECK(!WaterMeshes::steps_in_width(f.state.scene.water[0].path));
+        GIANT_CHECK(f.run("remove_water", {{"name", "r"}}).ok);
+    }
 }
 
 GIANT_TEST("water place: a bed_depth set on water made by create_water fits the ground to it; again it does nothing; 0 lets it go") {
@@ -231,11 +312,22 @@ GIANT_TEST("water place: renamed in a drag; a bed let go of beside one that is k
     const auto both = f.heights();
     GIANT_CHECK(f.run("edit_water_points", {{"name", "a"}, {"op", "shift"}, {"x", 150.0}, {"z", 0.0}, {"dig", false}}).ok && f.heights() == both);
     GIANT_CHECK(f.run("remove_water", {{"name", "river"}}).ok);
-    usize wrong = 0;
+    // (Only where the two lay over each other: the river runs through the lake's hollow, and its bed there is
+    // the ground the lake left. Nowhere else.)
+    usize wrong = 0, astray = 0;
+    const double spacing = f.state.scene.terrain.spacing();
     for (const auto& [cell, h] : f.heights()) {
-        for (usize i = 0; i < h.size(); ++i) wrong += std::abs(h[i] - with_a.at(cell)[i]) > 1e-3f;
+        const auto side = static_cast<usize>(std::lround(std::sqrt(static_cast<double>(h.size()))));
+        for (usize i = 0; i < h.size(); ++i) {
+            if (!(std::abs(h[i] - with_a.at(cell)[i]) > 1e-3f)) continue;
+            ++wrong;
+            const double x = (static_cast<double>(cell.first) * static_cast<double>(side) + static_cast<double>(i % side)) * spacing;
+            const double z = (static_cast<double>(cell.second) * static_cast<double>(side) + static_cast<double>(i / side)) * spacing;
+            astray += std::hypot(x, z) > 30.0 + 48.0 ? usize{1} : usize{0}; // (the lake's half width, and a bed's reach)
+        }
     }
-    GIANT_CHECK(wrong < 40); // (where the two met, the bank between them)
+    std::printf("    %zu samples differ where the two beds lay over each other, %zu away from there\n", wrong, astray);
+    GIANT_CHECK(wrong < 4000 && astray == 0);
     for (int k = 0; k < 3; ++k) GIANT_CHECK(f.commands.undo());
     GIANT_CHECK(f.heights() == with_a);
 
@@ -342,4 +434,84 @@ GIANT_TEST("water place: the pools live water left in a bed go with the bed when
     GIANT_CHECK(f.commands.undo() && has("b") && has("b pool 1"));
     // Let go of its bed, the ground is the author's and the pools with it.
     GIANT_CHECK(f.run("set_water", {{"name", "b"}, {"bed_depth", 0.0}}).ok && has("b pool 1"));
+}
+
+GIANT_TEST("water place: a ready-made river falls no faster than its kind does, on any hillside, and never runs uphill") {
+    std::mt19937 random(7);
+    std::uniform_real_distribution<double> place(-30.0, 30.0);
+    usize eased = 0;
+    double deepest = 0.0;
+    for (const double amplitude : {0.0, 3.0, 14.0, 30.0}) {
+        for (int round = 0; round < 12; ++round) {
+            for (const WaterPreset& p : water_presets()) {
+                if (p.kind != world::WaterKind::river) continue;
+                GIANT_CHECK(p.fall > 0.0f);
+                Fixture f(amplitude);
+                const double x = place(random), z = place(random);
+                const auto r = f.run("place_water", {{"name", "w"}, {"preset", p.name}, {"x", x}, {"z", z}});
+                GIANT_CHECK(r.ok);
+                if (!r.ok) continue;
+                const world::Water w = f.state.scene.water[0];
+                GIANT_CHECK(w.path.size() == 30 && w.path[0].x == x && w.path[0].z == z);
+                // It winds: no stretch turns more than 20 degrees from the last (it ran in zigzags of sharp
+                // corners, a canal's: PC water_place4; its way's 60 at most, halved twice by the rounding), and none turns
+                // back on the first (hooked round on itself).
+                bool winds = w.path.size() == 30;
+                for (usize i = 2; winds && i < w.path.size(); ++i) {
+                    const auto way = [&w](usize k, double& dx, double& dz) {
+                        dx = w.path[k].x - w.path[k - 1].x;
+                        dz = w.path[k].z - w.path[k - 1].z;
+                        const double l = std::hypot(dx, dz);
+                        dx /= l;
+                        dz /= l;
+                    };
+                    double ax, az, bx, bz, fx, fz;
+                    way(i - 1, ax, az);
+                    way(i, bx, bz);
+                    way(1, fx, fz);
+                    winds = ax * bx + az * bz > 0.939 && bx * fx + bz * fz > -1e-6;
+                }
+                GIANT_CHECK(winds);
+                // Its banks are no two parallel lines: broader and narrower about its kind's width, from a narrow
+                // source, and never by a step its banks cannot follow.
+                float least = 1e9f, most = 0.0f;
+                for (usize i = w.path.size() / 3; i < w.path.size(); ++i) least = std::min(least, w.path[i].width), most = std::max(most, w.path[i].width);
+                GIANT_CHECK(w.path[0].width < 0.5f * p.width && least > 0.75f * p.width && most < 1.25f * p.width && most - least > 0.1f * p.width);
+                GIANT_CHECK(!WaterMeshes::steps_in_width(w.path));
+                // (As the ground alone would have laid it, on ground not dug yet.)
+                Fixture bare(amplitude);
+                std::vector<world::RiverPoint> laid = w.path;
+                world::lay_river(bare.state.scene.terrain, laid);
+                for (usize i = 1; i < w.path.size(); ++i) {
+                    const double run = std::hypot(w.path[i].x - w.path[i - 1].x, w.path[i].z - w.path[i - 1].z);
+                    const double fall = static_cast<double>(w.path[i - 1].level) - static_cast<double>(w.path[i].level);
+                    GIANT_CHECK(run > 1.0 && fall >= 0.0);
+                    // Never over where the ground put it, and cut no more than 4 m under: but for that, its kind's fall.
+                    const double cut = static_cast<double>(laid[i - 1].level) - static_cast<double>(w.path[i - 1].level);
+                    GIANT_CHECK(cut >= -1e-3 && cut <= 4.0 + 1e-3);
+                    GIANT_CHECK(fall <= static_cast<double>(p.fall) * run + 1e-3 || cut > 4.0 - 1e-2);
+                    eased += cut > 0.05 ? usize{1} : usize{0};
+                    if (amplitude <= 14.0) deepest = std::max(deepest, cut);
+                }
+                GIANT_CHECK(f.dry("w") == 0);
+                // Moved whole, and fitted to the ground again, it keeps that fall; with a look of its own it takes the ground's.
+                GIANT_CHECK(f.run("edit_water_points", {{"name", "w"}, {"op", "shift"}, {"x", 3.0}, {"z", -2.0}}).ok);
+                const world::Water moved = f.state.scene.water[0];
+                for (usize i = 1; i < moved.path.size(); ++i) {
+                    const double run = std::hypot(moved.path[i].x - moved.path[i - 1].x, moved.path[i].z - moved.path[i - 1].z);
+                    const double fall = static_cast<double>(moved.path[i - 1].level) - static_cast<double>(moved.path[i].level);
+                    GIANT_CHECK(fall >= 0.0 && fall <= std::max(static_cast<double>(p.fall) * run, 12.0) + 1e-3);
+                }
+            }
+        }
+    }
+    std::printf("    %zu points eased under the ground's own level, on hills of 14 m by %.2f m at most\n", eased, deepest);
+    GIANT_CHECK(eased > 20);
+    // (A river of no kind keeps the ground's fall: only what is ready-made is eased.)
+    Fixture f(14.0);
+    GIANT_CHECK(f.run("place_water", {{"name", "plain"}, {"kind", "river"}, {"x", 5.0}, {"z", 5.0}}).ok);
+    std::vector<world::RiverPoint> laid = f.state.scene.water[0].path;
+    Fixture bare(14.0);
+    world::lay_river(bare.state.scene.terrain, laid);
+    for (usize i = 0; i < laid.size(); ++i) GIANT_CHECK(laid[i].level == f.state.scene.water[0].path[i].level);
 }

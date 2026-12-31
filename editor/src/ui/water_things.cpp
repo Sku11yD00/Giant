@@ -248,6 +248,14 @@ void draw_shape(const EditorState& state, const PlacedItem& item, DetailsEdit& e
             item_help("Water level here (m)", "Its height at the picked point. A steep drop to the next point is a waterfall; keep it no higher than the point before, or it runs uphill.");
         }
     } else {
+        if (river) {
+            float width = river_width(water);
+            if (when_let_go("whole width", width, [](float& v) { return ImGui::DragFloat("Width (m)", &v, 0.1f, 0.5f, 2000.0f, "%.1f", ImGuiSliderFlags_AlwaysClamp); })) {
+                PlacedCommand c = edit_points(water, "widen", {{"width", width}});
+                edit.run(c.command, std::move(c.args));
+            }
+            item_help("Width (m)", "How wide it is on the whole. Every part of it grows by the same share, so it stays broader and narrower where it was. Pick a point to set the width there.");
+        }
         hint("%zu points. Pick one in the view to move it%s.", count, river ? " or set its width" : "");
     }
     if (ImGui::Button("Fit to the ground")) {
@@ -256,6 +264,16 @@ void draw_shape(const EditorState& state, const PlacedItem& item, DetailsEdit& e
     }
     item_help("Fit to the ground", river ? "Lays its levels down the ground again, never uphill, and digs its bed."
                                          : "Sets its level by the lowest ground on its shore, and digs its bed.");
+    if (river) {
+        ImGui::SameLine();
+        ImGui::BeginDisabled(rounded_river(water.path).size() == water.path.size());
+        if (ImGui::Button("Round the bends")) {
+            PlacedCommand c = edit_points(water, "round", Json::object());
+            edit.run(c.command, std::move(c.args));
+        }
+        ImGui::EndDisabled();
+        item_help("Round the bends", "Cuts each corner into two bends of half the turn; the water keeps its levels. Press again for rounder ones, until more would not show. Waterfalls stay as they are.");
+    }
     bool dug = water.bed_depth > 0.0f;
     if (ImGui::Checkbox("Digs its own bed", &dug)) edit.set("bed_depth", dug ? usual_bed_depth(water) : 0.0f);
     item_help("Digs its own bed", "The ground under it is kept dug and its banks high enough to hold it, wherever it is moved; the "
@@ -438,7 +456,7 @@ void add_water_things(EditorState& state) {
         look.draw = [&state](const PlacedItem& item, DetailsEdit& edit) { draw_look(state, item, edit); };
         PlacedCard shape{.title = kind == WaterKind::sea ? "Level" : "Shape and bed", .icon = icons::waves, .about = "Its level, its points and the bed it lies in.",
                          .settings = {}, .covers = {"level", "bed_depth"}, .order = 110};
-        if (kind == WaterKind::river) shape.settings = {"Width", "Water level", "Fit to the ground", "Digs its own bed", "Depth"};
+        if (kind == WaterKind::river) shape.settings = {"Width", "Water level", "Fit to the ground", "Round the bends", "Digs its own bed", "Depth"};
         if (kind == WaterKind::lake) shape.settings = {"Water level", "Fit to the ground", "Digs its own bed", "Depth"};
         if (kind == WaterKind::sea) shape.settings = {"Water level"};
         shape.draw = [&state](const PlacedItem& item, DetailsEdit& edit) { draw_shape(state, item, edit); };

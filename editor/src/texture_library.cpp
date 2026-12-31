@@ -346,6 +346,49 @@ void TextureLibrary::pack_grey(texture::Image& image, bool is_metal, const textu
     }
 }
 
+void TextureLibrary::pack_masks(texture::Image& image, const texture::Image* spread) {
+    if (!whole(image)) return;
+    const bool has = spread != nullptr && whole(*spread);
+    // (The larger image's size for both, so that a small flat one beside a painted one does not
+    // blur it away: Character Creator writes a 4 by 4 white image for a mask that is not painted.)
+    const bool wider = has && u64{spread->width} * spread->height > u64{image.width} * image.height;
+    texture::Image out;
+    out.width = wider ? spread->width : image.width;
+    out.height = wider ? spread->height : image.height;
+    // (Broad areas, never drawn sharper than k_masks_side texels a side: larger images are
+    // averaged down to it, a sixteenth of a 4096 image's memory and cooking.)
+    u32 taps = 1;
+    while (std::max(out.width, out.height) > k_masks_side) {
+        out.width = std::max(out.width / 2, 1u);
+        out.height = std::max(out.height / 2, 1u);
+        taps *= 2;
+    }
+    taps = std::min(taps, 4u);
+    out.rgba.assign(static_cast<usize>(out.width) * out.height * 4, 255);
+    // An image's grey under texel (x, y) of the output: the average of taps by taps places in it.
+    const auto under = [&](const texture::Image& from, u32 x, u32 y) -> u8 {
+        if (taps == 1 || (from.width <= out.width && from.height <= out.height)) return grey_at(from, x, y, out.width, out.height);
+        u32 sum = 0;
+        for (u32 j = 0; j < taps; ++j) {
+            for (u32 i = 0; i < taps; ++i) sum += grey_at(from, x * taps + i, y * taps + j, out.width * taps, out.height * taps);
+        }
+        return static_cast<u8>((sum + taps * taps / 2) / (taps * taps));
+    };
+    // (The pore mask as its fourth root: a roughness texture's first channel is averaged to the
+    // fourth power into its smaller levels, so the mask itself is what averages, and the shader
+    // raises it back. With no spread mask, mid grey: the strength as it is.)
+    std::array<u8, 256> root{};
+    for (u32 v = 0; v < 256; ++v) root[v] = static_cast<u8>(std::lround(std::pow(static_cast<double>(v) / 255.0, 0.25) * 255.0));
+    for (u32 y = 0; y < out.height; ++y) {
+        for (u32 x = 0; x < out.width; ++x) {
+            u8* texel = &out.rgba[(static_cast<usize>(y) * out.width + x) * 4];
+            texel[1] = root[under(image, x, y)];
+            texel[2] = has ? under(*spread, x, y) : u8{128};
+        }
+    }
+    image = std::move(out);
+}
+
 void TextureLibrary::pack_occlusion(texture::Image& image, const texture::Image* occlusion, bool beside) {
     if (!whole(image)) return;
     const bool has = occlusion != nullptr && whole(*occlusion);
@@ -506,7 +549,7 @@ void TextureLibrary::pack_shade(texture::Image& image, const world::ColourShade&
             if (over.image != nullptr) {
                 for (u32 c = 0; c < 3; ++c) {
                     const float b = static_cast<float>(texel[c]) / 255.0f, o = over.at(x, c);
-                    const float blended = b <= 0.5f ? 2.0f * b * o : 1.0f - 2.0f * (1.0f - b) * (1.0f - o);
+                    const float blended = shade.overlay_multiplies ? b * o : b <= 0.5f ? 2.0f * b * o : 1.0f - 2.0f * (1.0f - b) * (1.0f - o);
                     texel[c] = static_cast<u8>(std::clamp((b + (blended - b) * laid) * 255.0f + 0.5f, 0.0f, 255.0f));
                 }
             }
@@ -680,7 +723,7 @@ usize TextureLibrary::KeyHash::operator()(const Key& k) const {
     if (!k.shade.empty()) {
         const world::ColourShade& s = k.shade;
         h = hash_text(hash_text(hash_text(hash_text(h ^ 0x73686164u, s.gradient), s.kinds), s.hollows), s.overlay);
-        h = (h ^ s.gradient_channel) * k_fnv_prime;
+        h = (h ^ (s.gradient_channel | (s.overlay_multiplies ? 0x100u : 0u))) * k_fnv_prime;
         for (const float v : {s.front, s.back, s.brightness[0], s.brightness[1], s.saturation[0], s.saturation[1], s.hollow_power[0],
                               s.hollow_power[1], s.hollow_power[2], s.overlay_strength}) {
             const float value = v + 0.0f; // (-0 is 0: equal keys, one hash)
@@ -786,6 +829,8 @@ std::filesystem::path TextureLibrary::cache_file(const Key& key, u32 max_side) c
         // (Colour drawn up to a finer opacity map's size since: cooked again.)
         if (key.slot == Slot::base_color) state = hash_u64(state, 6u);
     }
+    // (A skin's masks: cooked at the larger image's size, the pore mask as its fourth root.)
+    if (key.slot == Slot::roughness_metal && key.grey == 4) state = hash_u64(state, 12u);
     if (!key.occlusion.empty()) {
         bool occlusion_ok = true;
         state = hash_file_state(state, key.occlusion, occlusion_ok);
@@ -864,6 +909,21 @@ TextureLibrary::Ref TextureLibrary::request_displacement(const world::SkinLook& 
     return request(key);
 }
 
+TextureLibrary::Ref TextureLibrary::request_masks(const world::SkinLook& skin) {
+    if (skin.detail_mask.empty() && skin.spread_mask.empty()) return k_no_ref;
+    Key key;
+    key.slot = Slot::roughness_metal; // (two linear channels: the first image's red in the texture's red, the second's in its green)
+    if (skin.detail_mask.empty()) {
+        key.path = skin.spread_mask;
+        key.grey = 2; // (alone, in the second channel: the first white)
+    } else {
+        key.path = skin.detail_mask;
+        key.second = skin.spread_mask;
+        key.grey = 4;
+    }
+    return request(key);
+}
+
 TextureLibrary::Ref TextureLibrary::request_transmission(const world::SkinLook& skin) {
     Key key;
     key.path = skin.transmission_map;
@@ -871,7 +931,7 @@ TextureLibrary::Ref TextureLibrary::request_transmission(const world::SkinLook& 
     return request(key);
 }
 
-std::array<TextureLibrary::Ref, 3> TextureLibrary::request(const world::HairCardLook& hair, const world::MaterialMaps& maps) {
+std::array<TextureLibrary::Ref, 4> TextureLibrary::request(const world::HairCardLook& hair, const world::MaterialMaps& maps) {
     // (A direction, not a colour: never sRGB, and never made unit, so its coarser levels
     // shorten where strands cross; averaged only where there are strands, as what lies between
     // them in such a map is no direction.)
@@ -884,7 +944,8 @@ std::array<TextureLibrary::Ref, 3> TextureLibrary::request(const world::HairCard
     }
     const Key root(hair.root_map, Slot::occlusion);
     const Key id(hair.id_map, Slot::occlusion);
-    return {request(flow), request(root), request(id)};
+    const Key shine(hair.shine_mask, Slot::occlusion);
+    return {request(flow), request(root), request(id), request(shine)};
 }
 
 TextureLibrary::Key TextureLibrary::colour_key(const std::string& path, const world::ColourShade& shade) {
@@ -1139,10 +1200,16 @@ void TextureLibrary::cook_into(const Key& key, u32 max_side, u32 preview_side, D
                     if (!key.second.empty()) {
                         std::string why;
                         has_metal = load_image(key.second, metal, why);
-                        if (!has_metal) done->warning = "metalness map " + key.second + " left out (no metal drawn): " + why;
+                        if (!has_metal) {
+                            done->warning = key.grey == 4 ? "skin's light-spread mask " + key.second + " could not be read, so it is left out: " + why
+                                                          : "metalness map " + key.second + " left out (no metal drawn): " + why;
+                        }
                     }
-                    pack_grey(image, key.grey == 2, key.second.empty() ? nullptr : (has_metal ? &metal : nullptr),
-                              !key.second.empty());
+                    if (key.grey == 4) {
+                        pack_masks(image, has_metal ? &metal : nullptr);
+                    } else {
+                        pack_grey(image, key.grey == 2, key.second.empty() ? nullptr : (has_metal ? &metal : nullptr), !key.second.empty());
+                    }
                 }
                 if (key.slot == Slot::roughness_metal && !key.occlusion.empty()) {
                     texture::Image occlusion;
