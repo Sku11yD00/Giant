@@ -1034,17 +1034,20 @@ render::MeshId scattered_first(const MeshLibrary::Mesh& file, bool in_parts) {
 // Its other pieces (leaves) are drawn whole with what stands or lies, not
 // with the stump. A tree with no such wood is drawn whole.
 // A chopped-down tree's top cut into logs (sim::FallenLog) is drawn as its logs, each the
-// wood's log mesh scaled to its size with its cut ends, after the fallen trees.
+// wood's log mesh scaled to its size with its cut ends, after the fallen trees. One whose trunk
+// broke again where it lies is drawn as its crown (its leaves with it) and, with the logs, its lower
+// trunk, their ends splintered.
 constexpr u32 k_notched_point = 0x80000000u; // in SceneFrame::Cell::fallen_points
 constexpr u32 k_log_point = 0x40000000u;     // a log of the tree at the point
 constexpr u32 k_logged_point = 0x20000000u;  // fallen, its top cut into logs (not drawn)
+constexpr u32 k_butt_point = 0x10000000u;    // the lower trunk of a tree broken where it lies
 
 // The points a cell draws after the rest: the fallen, their logs, then the notched.
 void tail_points(const sim::FallenCell* lying, const std::vector<sim::ChoppedTree>* chopped, std::vector<u32>& out) {
     out.clear();
     if (lying != nullptr) {
         for (const sim::FallenTree& f : lying->trees) out.push_back(f.logged ? f.point | k_logged_point : f.point);
-        for (const sim::FallenLog& l : lying->logs) out.push_back(l.point | k_log_point);
+        for (const sim::FallenLog& l : lying->logs) out.push_back(l.point | (l.butt ? k_butt_point : k_log_point));
     }
     if (chopped != nullptr) {
         for (const sim::ChoppedTree& c : *chopped) {
@@ -1102,22 +1105,23 @@ void emit_scatter(const world::Scene& scene, const ScatterPlacer::Cell& placed, 
     };
     // How a tree is drawn: whole; notched (`stage` of the sim's, opening toward `yaw`); only
     // what is above its cut (it fell); only its stump.
-    enum class Cut : u8 { none, notched, top, stump, log, gone }; // (gone: a top cut into logs)
+    enum class Cut : u8 { none, notched, top, stump, log, gone, crown, butt }; // (gone: a top cut into logs)
     struct Drawn {
         Cut cut = Cut::none;
         u32 stage = 0;
         float yaw = 0.0f;
         bool snapped = false; // (top, stump: its end splintered, not cut flat)
+        bool whole = false;   // (crown, butt: of a tree that fell whole, from its foot, not from a cut)
     };
     const auto id_of = [](const MeshLibrary::Mesh* m) { return m != nullptr ? m->id : render::k_no_mesh; };
     const auto put_if = [&](const world::Transform& t, const MeshLibrary::Mesh* m, u32 material) {
         if (id_of(m) != render::k_no_mesh) put(t, m->id, material);
     };
     // A mesh at `t`, cut as `how` where it can be (`chop`).
-    const auto put_cut = [&](const world::Transform& t, render::MeshId mesh, u32 material, const Chop* chop,
-                             u32 cut_material, const Drawn& how) {
+    const auto put_cut_as = [&](const auto& put_cut, const world::Transform& t, render::MeshId mesh, u32 material, const Chop* chop,
+                             u32 cut_material, const Drawn& how) -> void {
         if (chop == nullptr || how.cut == Cut::none) {
-            if (how.cut != Cut::stump && how.cut != Cut::log) put(t, mesh, material); // (leaves go with what fell)
+            if (how.cut != Cut::stump && how.cut != Cut::log && how.cut != Cut::butt) put(t, mesh, material); // (leaves go with what fell)
             return;
         }
         if (how.cut == Cut::notched) {
@@ -1147,6 +1151,22 @@ void emit_scatter(const world::Scene& scene, const ScatterPlacer::Cell& placed, 
         } else if (how.cut == Cut::top) {
             put_if(t, chop->top, material);
             put_if(t, how.snapped && chop->top_splinters != nullptr ? chop->top_splinters : chop->top_face, cut_material);
+        } else if (how.cut == Cut::crown) {
+            if (chop->crown == nullptr) { // (this wood does not break, or no more: all that fell of it)
+                put_cut(put_cut, t, mesh, material, chop, cut_material, Drawn{how.whole ? Cut::none : Cut::top, 0, 0.0f, how.snapped});
+                return;
+            }
+            put_if(t, chop->crown, material);
+            put_if(t, chop->crown_splinters, cut_material);
+        } else if (how.cut == Cut::butt) {
+            if (chop->crown == nullptr) return;
+            put_if(t, chop->butt, material);
+            put_if(t, chop->butt_splinters, cut_material);
+            if (how.whole) {
+                put_if(t, chop->stump, material);
+            } else {
+                put_if(t, how.snapped && chop->top_splinters != nullptr ? chop->top_splinters : chop->top_face, cut_material);
+            }
         } else if (how.cut == Cut::log) {
             put_if(t, chop->log, material);
             put_if(t, chop->log_face, cut_material);
@@ -1154,6 +1174,10 @@ void emit_scatter(const world::Scene& scene, const ScatterPlacer::Cell& placed, 
             put_if(t, chop->stump, material);
             put_if(t, how.snapped && chop->stump_splinters != nullptr ? chop->stump_splinters : chop->stump_face, cut_material);
         }
+    };
+    const auto put_cut = [&](const world::Transform& t, render::MeshId mesh, u32 material, const Chop* chop,
+                             u32 cut_material, const Drawn& how) {
+        put_cut_as(put_cut_as, t, mesh, material, chop, cut_material, how);
     };
     const ScatterPlacer::Layers& layers = *placed.layers;
     std::vector<usize> first(layers.size() + 1, 0);
@@ -1166,7 +1190,7 @@ void emit_scatter(const world::Scene& scene, const ScatterPlacer::Cell& placed, 
     const u32 heaviest = placed.weights.empty() ? 1u : *std::max_element(placed.weights.begin(), placed.weights.end());
     const usize cut_trees = (fallen != nullptr ? fallen->size() : 0) + (chopped != nullptr ? chopped->size() : 0);
     const usize most = cell.instances.size() + cell.decals.size() + placed.instances + (8 + usize{2} * heaviest) * cut_trees +
-                       2 * (lying != nullptr ? lying->logs.size() : 0);
+                       (2 + usize{2} * heaviest) * (lying != nullptr ? lying->logs.size() : 0);
     // Every point but the fallen and the notched, then those.
     const auto draw = [&](const world::ScatterPoint& p, const world::Transform& at, const Drawn& how) {
         put_seed = copy_seed(p.transform.position); // (where it stood, across: a fallen tree, the ground dented under it, keep its tone)
@@ -1249,7 +1273,7 @@ void emit_scatter(const world::Scene& scene, const ScatterPlacer::Cell& placed, 
         }
         // (Nothing of it can be cut: whole where it stands or lies, and no stump.)
         const Drawn as = look.choppable ? how : Drawn{};
-        if (!look.choppable && (how.cut == Cut::stump || how.cut == Cut::log)) return;
+        if (!look.choppable && (how.cut == Cut::stump || how.cut == Cut::log || how.cut == Cut::butt)) return;
         if (look.choppable && how.cut == Cut::gone) return;
         if (look.kit != nullptr) {
             for (const Piece& lp : look.pieces) {
@@ -1258,7 +1282,7 @@ void emit_scatter(const world::Scene& scene, const ScatterPlacer::Cell& placed, 
                 if (lp.mesh != render::k_no_mesh) {
                     put_cut(t, lp.mesh, lp.material, lp.chop, lp.cut_material, as);
                     for (const ScatteredPart& r : lp.rest) put_cut(t, r.mesh, r.material, nullptr, 0, as);
-                } else if (lp.piece->shape == world::Shape::decal && as.cut != Cut::stump && as.cut != Cut::log && !put_hole) {
+                } else if (lp.piece->shape == world::Shape::decal && as.cut != Cut::stump && as.cut != Cut::log && as.cut != Cut::butt && !put_hole) {
                     emit(lp.piece->shape, lp.piece->mesh, t, lp.piece->material, lp.piece->decal, renderer, meshes,
                          out, cell);
                 }
@@ -1292,12 +1316,12 @@ void emit_scatter(const world::Scene& scene, const ScatterPlacer::Cell& placed, 
             put_moving = f.moving;
             put_blotches = render::Blotches::own;
             if (f.cut > 0.0f) {
-                draw(p, f.at, {f.logged ? Cut::gone : Cut::top, 0, 0.0f, f.snapped});
+                draw(p, f.at, {f.logged ? Cut::gone : f.broken > 0.0f ? Cut::crown : Cut::top, 0, 0.0f, f.snapped});
                 put_moving = false;
                 put_blotches = render::Blotches::world;
                 draw(p, p.transform, {Cut::stump, 0, 0.0f, f.snapped});
             } else {
-                draw(p, f.at, {});
+                draw(p, f.at, {f.broken > 0.0f ? Cut::crown : Cut::none, 0, 0.0f, false, true});
             }
             put_moving = false;
             put_blotches = render::Blotches::world;
@@ -1306,7 +1330,9 @@ void emit_scatter(const world::Scene& scene, const ScatterPlacer::Cell& placed, 
             if (cell.instances.size() + cell.decals.size() >= most) break;
             put_moving = l.moving;
             put_blotches = render::Blotches::own;
-            if (l.point < placed.points.size()) draw(placed.points[l.point], l.at, {Cut::log, 0, 0.0f});
+            if (l.point < placed.points.size()) {
+                draw(placed.points[l.point], l.at, {l.butt ? Cut::butt : Cut::log, 0, 0.0f, l.snapped, !(l.cut > 0.0f)});
+            }
             put_moving = false;
             put_blotches = render::Blotches::world;
         }

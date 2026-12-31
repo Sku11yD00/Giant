@@ -1118,6 +1118,11 @@ int run(const Options& options) {
         const giant::editor::MeshLibrary::Mesh* const mesh = meshes.find(path);
         return mesh != nullptr ? std::optional<bool>(mesh->chop != nullptr) : std::nullopt;
     };
+    physics.break_height = [&meshes](std::string_view path) -> std::optional<float> {
+        const giant::editor::MeshLibrary::Mesh* const mesh = meshes.find(path);
+        if (mesh == nullptr) return std::nullopt;
+        return mesh->chop != nullptr ? mesh->chop->break_at : 0.0f;
+    };
     physics.take_frame_changes = [&scene_frame] { return scene_frame.take_for_followers(); };
     editor::register_animation_cards(commands, state);
     editor::EditorPanels panels(commands, state, log_history);

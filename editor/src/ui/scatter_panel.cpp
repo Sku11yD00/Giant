@@ -233,6 +233,11 @@ void ScatterPanel::draw_item(const ScatterLayer& l, usize index) {
                     set("tree", {{"snap", snap}});
                 }
                 item_help("Snaps at", "A blow this many times its strength breaks the trunk in two and leaves a splintered stump. A lesser one tears it up whole.");
+                float breaks = tree.breaks;
+                if (ImGui::SliderFloat("Breaks when down", &breaks, 0.0f, 5.0f, breaks > 0.0f ? "%.1f x a landing" : "Never", ImGuiSliderFlags_AlwaysClamp)) {
+                    set("tree", {{"breaks", breaks}});
+                }
+                item_help("Breaks when down", "Landing hard, or struck where it lies, its trunk breaks in two again. Lower breaks more of them: at 1 a third to a half do as they land.");
             }
         }
     }

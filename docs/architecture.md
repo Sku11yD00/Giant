@@ -5414,8 +5414,37 @@ player's shake come from `break_effects`. A wood snapped at once has its
 stumps put in cell by cell and their bodies made together: 2048 trees laid
 down far off take 3.4 ms snapped, 2.7 ms whole (release build, a cloud machine).
 
-Known limits: a snapped trunk always breaks at the one height, a fallen one
-does not break further where it lands, trees do not burn, and the foot can slide a little as it
+A tree that is down breaks once more (`ScatterTree::breaks`, 1 by default;
+0 never) when it lands hard or is struck hard where it lies: into its lower
+trunk (from its foot, or from where it was cut) and its crown, which fall,
+roll and rest as bodies of their own (`FallenTree::broken`, and the lower
+trunk as a `FallenLog` with `butt`). What it stands is counted against what
+a tree its size gets landing flat (`Forest::landing`: three tenths of its
+mass at the speed its top comes down), each tree 0.7 to 1.5 of that by where it
+stands, so a third to a half break on level ground, big ones as small, and more
+thrown over a rock, a wall or each other. How hard it was struck is read
+from how much its two ends' speed changed in one fixed step
+(`PhysicsWorld::after_fixed_step`, so the same at any frame rate), whatever did it (the
+ground, a foot, a kick), not from contacts: a tree tipped off its foot
+touches the ground all the way down, and nothing new touches as its crown
+lands (its thud and shake come from this too). `impact` breaks what lies
+within its reach the same way, and far trees with no bodies break as they
+are laid, their crown turned a little. Where a trunk breaks is its mesh's
+(`geometry::break_section`): as near 0.42 of its height as it stands alone,
+under a fork and with at most a tenth of its branches below, asked for only
+when one is about to break (`PhysicsState::break_height`). The crown, lower
+trunk and their splintered ends are made with the other cut meshes at import;
+leaves go with the crown. Broken trees are kept with the scene
+(`KeptTree::broken`), stay so when their cell is placed again, and are cut
+into logs from both parts. At most 32 with bodies break a step, the hardest
+struck first. 6400 trees of 16 m under ten blows 40 m wide: steps of 1.7 ms
+on average with a third broken, 1.35 ms with none (release build, a cloud
+machine).
+
+Known limits: a snapped trunk always breaks at the one height, and so does
+a fallen one, once; a tree kept with the scene does not break again;
+branches a torn up tree has under the axe's cut go as its trunk breaks; trees
+do not burn, and the foot can slide a little as it
 tips since nothing pins it; trunks stand only near the camera, so a tree
 farther than about 450 m never falls; the player's and a giant's kinematic
 bodies make no contacts with fixed trunks (as with buildings: `impact` is
