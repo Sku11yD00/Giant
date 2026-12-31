@@ -1643,7 +1643,8 @@ triangles but draws ~245,000; a conifer ~500,000.
   choppable tree's cut meshes (two whole trees and some hundreds of small
   pieces) are prepared on four threads beside the tree itself, so a first
   import takes about one trunk's time, not three. `load_later` does the
-  first half in the background, one file at a time on threads below the
+  first half in the background, up to three light files at once (a tree, or
+  a file over 32 MB, alone) on threads below the
   frame's; `poll` uploads up to 40 meshes or 2 ms a frame, never in play,
   then puts all of them into the library in one frame (the scene is made
   anew once); a slow import's log line says its seconds step by
@@ -14791,6 +14792,17 @@ one-off), kept in 8 m cells so each frame tries only those near it
 (0.006 ms a frame in that build). The picked thing's box for the grid is
 found again only when it or the scene changes.
 
+
+**Building sets in the background** (`BuildingLoads`, `build_when_ready`, `building_frame` in
+editor/src/building_commands.h). Three things used to hold the frame when a set was first built with:
+each file's import, its cut to break (`MeshLibrary::cut_later`: the file cut and every piece's mesh made
+on a thread) and its stretched copies. The commands take `background`: they ask for all they need, and
+while any of it is on its way they answer `{loading: true, meshes}` and change nothing; asked again when
+it is there they do it as ever, so what stands is the same either way. The editor's own asks (the Build
+tool, V, the Building panel, the piece's card, the Assets panel's folder menu) go through
+`build_when_ready`: in the order asked, one after another, each its own undo step, an outline standing in
+for a house on its way (Esc drops it), all dropped when another scene opens. With the Build tool in hand
+the set's files are read and cut ahead. In play nothing is read, so nothing waits.
 
 **Building sets** (`world/building_set.h`, `editor/src/building_commands.cpp`).
 A set names a modular kit's pieces by role (wall, window, door, corner,

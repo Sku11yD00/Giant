@@ -1577,8 +1577,10 @@ void EditorPanels::draw_status_bar() {
             if (m_state.meshes != nullptr) {
                 if (const auto on_its_way = m_state.meshes->loading(); !on_its_way.empty()) {
                     const auto& [path, far] = on_its_way.front();
-                    const usize slash = path.rfind('/');
-                    std::string text = "Importing " + (slash == std::string::npos ? path : path.substr(slash + 1));
+                    // (A cut's name goes on after its file's: MeshLibrary::cut_path.)
+                    const usize cut = path.find(MeshLibrary::k_cut_marker);
+                    const usize slash = path.rfind('/', cut);
+                    std::string text = cut != std::string::npos ? "Cutting " + path.substr(slash == std::string::npos ? 0 : slash + 1, cut - (slash == std::string::npos ? 0 : slash + 1)) : "Importing " + (slash == std::string::npos ? path : path.substr(slash + 1));
                     if (far.meshes > 0) text += ": " + std::to_string(far.meshes_made) + " of " + std::to_string(far.meshes) + " meshes";
                     text += ", " + std::to_string(static_cast<int>(far.seconds)) + " s";
                     if (on_its_way.size() > 1) text += " (and " + std::to_string(on_its_way.size() - 1) + " more)";

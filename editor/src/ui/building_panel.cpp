@@ -1,6 +1,7 @@
 #include "building_panel.h"
 
 #include "../building_commands.h"
+#include "../play_state.h"
 
 #include "giant/core/assert.h"
 #include "giant/core/log.h"
@@ -56,6 +57,11 @@ BuildingPanel::BuildingPanel(ai::CommandRegistry& commands, EditorState& state) 
          .order = 50,
          .shows = [s](const world::Entity& e) { return building_piece_of(s->scene, e).has_value(); },
          .draw = [s](const world::Entity& e, DetailsEdit& edit) {
+             // (A file not read yet is read in the background; in play none is, and nothing waits.)
+             const auto swap = [&](Json args) {
+                 if (s->play != nullptr && s->play->playing()) edit.run("swap_building_pieces", std::move(args));
+                 else build_next_frame(*s, "swap_building_pieces", std::move(args));
+             };
              const std::optional<PlacedPiece> of = building_piece_of(s->scene, e);
              if (!of) return;
              const world::BuildingSet& set = *of->set;
@@ -66,7 +72,7 @@ BuildingPanel::BuildingPanel(ai::CommandRegistry& commands, EditorState& state) 
                      const auto role = static_cast<BuildingRole>(r);
                      if (world::pieces_of(set, role).empty()) continue;
                      if (ImGui::Selectable(world::to_string(role), role == of->role) && role != of->role) {
-                         edit.run("swap_building_pieces", {{"ids", id}, {"role", world::to_string(role)}});
+                         swap( {{"ids", id}, {"role", world::to_string(role)}});
                      }
                  }
                  ImGui::EndCombo();
@@ -78,7 +84,7 @@ BuildingPanel::BuildingPanel(ai::CommandRegistry& commands, EditorState& state) 
                  for (usize v = 0; v < variants.size(); ++v) {
                      ImGui::PushID(static_cast<int>(v));
                      if (ImGui::Selectable(piece_label(*variants[v]).c_str(), v == of->variant) && v != of->variant) {
-                         edit.run("swap_building_pieces", {{"ids", id}, {"variant", v}});
+                         swap( {{"ids", id}, {"variant", v}});
                      }
                      ImGui::PopID();
                  }
@@ -86,7 +92,7 @@ BuildingPanel::BuildingPanel(ai::CommandRegistry& commands, EditorState& state) 
              }
              item_help("Variant", "Which of the set's pieces of this role it is.");
              ImGui::BeginDisabled(variants.size() < 2);
-             if (ImGui::Button("Next variant")) edit.run("swap_building_pieces", {{"ids", id}});
+             if (ImGui::Button("Next variant")) swap( {{"ids", id}});
              ImGui::EndDisabled();
              item_help("Next variant", "The set's next piece of this role, in its place.", "V");
          }});
@@ -205,8 +211,17 @@ void BuildingPanel::draw_sets() {
         const std::string folder = m_folder.data();
         bool replace = false;
         const std::string name = building_set_name_for(m_state.scene.building_sets, folder, &replace);
-        Json value;
-        if (run("make_building_set", {{"name", name}, {"folder", folder}, {"replace", replace}}, &value)) made(value);
+        m_note = "Reading the pieces of " + folder + "...";
+        m_note_bad = false;
+        (void)build_when_ready(m_commands, m_state, "make_building_set", {{"name", name}, {"folder", folder}, {"replace", replace}},
+                               [this](const ai::CommandResult& result) {
+                                   if (result.ok) {
+                                       made(result.value);
+                                       return;
+                                   }
+                                   m_note = result.error;
+                                   m_note_bad = true;
+                               });
         return;
     }
     if (set == nullptr) return;

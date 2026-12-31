@@ -42,6 +42,7 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <filesystem>
 #include <map>
 #include <memory>
@@ -437,8 +438,23 @@ public:
     };
     Loading load_later(std::string_view path, bool again = false);
     void forget_loading(std::string_view path);
+    // Cuts a file in the background as `cut` does and makes every piece's mesh, on other threads, then
+    // hands them over (poll) as one: asked again until it is done. Then `made` is the cut without its
+    // triangles (each piece's place, hull, parent), its pieces loaded; null with why in `error`. Kept, and
+    // given at once when asked again, while the file on the disk and as loaded is the one it was cut from.
+    struct Cutting {
+        bool done = false;
+        std::string path; // what loading() and is_loading call it while it is on its way
+        std::shared_ptr<const CutMade> made;
+        std::string error;
+    };
+    Cutting cut_later(const CutAsk& ask);
+    // That kept cut, if there is one (cut_later has made it and it still is the file's).
+    std::shared_ptr<const CutMade> ready_cut(const CutAsk& ask);
     // Once a frame, on the main thread: hands over what is made, for about `ms` at most, and
-    // starts the next that waits (one file at a time, on up to five threads below the frame's).
+    // starts the next that waits, in the order asked for: small files up to k_poll_files at once, a tree or
+    // a big file (k_big_file) alone, on up to five threads below the frame's. Several done close together go
+    // into the library together (k_hand_over_seconds): each time, the scene's draw lists are made anew.
     void poll(double ms = k_poll_ms);
     // What is on its way, in the order asked for: path and how far.
     std::vector<std::pair<std::string, Loading>> loading() const;
@@ -449,6 +465,9 @@ public:
     // No more than so many meshes handed over a frame: each is four small copies on the GPU, and
     // the device keeps 256 between two frames before it waits for one.
     static constexpr u32 k_poll_meshes = 40;
+    static constexpr usize k_poll_files = 3;
+    static constexpr u64 k_big_file = 32ull << 20;
+    static constexpr float k_hand_over_seconds = 0.2f;
     // Done and not asked about for so long: let go (the mesh stays), so the same asked again much
     // later (a file exported anew) is read again.
     static constexpr float k_forget_seconds = 120.0f;
@@ -526,6 +545,10 @@ private:
     static Loading how_far(const Job& job);
     // The job's meshes made (waited for) and handed over now, whole; its result.
     Loaded finish(Job& job);
+    // In poll: starts the job's thread; false when none is to be had.
+    bool start(Job& job);
+    // The cut's pieces' meshes made (on a thread), as a Prepared of nothing but them (`chops`).
+    std::unique_ptr<Prepared> prepare_cut(Job& job);
     // The jobs of a path given up.
     void let_go(const std::string& path);
     // The file as read for its clips: kept, or tried, or read now (and kept aside as tried); null with why.
@@ -542,6 +565,15 @@ private:
     u64 m_loading_serial = 0;
     std::vector<std::unique_ptr<Job>> m_jobs;   // after m_clusters: their threads end before it does
     std::vector<std::unique_ptr<Job>> m_ending; // given up, their threads not ended yet
+    // Cuts made in the background, without their triangles, and what their files were then.
+    struct ReadyCut {
+        CutAsk ask; // as asked (its stamp 0)
+        std::shared_ptr<const CutMade> made;
+        std::filesystem::file_time_type written{};
+        std::uintmax_t bytes = 0;
+    };
+    std::vector<ReadyCut> m_ready_cuts;
+    std::chrono::steady_clock::time_point m_handed_over{}; // when the last background loads went into the library
     std::vector<std::unique_ptr<Mesh>> m_meshes; // stable addresses
     std::unordered_map<std::string, Mesh*> m_by_path;
     std::unordered_map<std::string, geometry::ImportResult> m_read_objects; // read_file_objects': "file|object"

@@ -1497,6 +1497,11 @@ struct MeshLibrary::Job {
     std::unique_ptr<Prepared> prepared;            // made, being handed over
     bool done = false;
     Loaded loaded;
+    std::optional<CutAsk> cut; // a cut and its pieces (cut_later), not a file
+    std::shared_ptr<const CutMade> cut_made; // written by its thread, read once `making` is there
+    std::filesystem::file_time_type written{};
+    std::uintmax_t bytes = 0;
+    bool alone = false; // no other beside it (known once it starts)
     float seconds = 0.0f;                          // done: what it took
     std::chrono::steady_clock::time_point ended{};
     ~Job() { stop.store(true); } // (its future's own end waits for the thread)
@@ -3113,8 +3118,26 @@ MeshLibrary::Loaded MeshLibrary::finish(Job& job) {
         job.prepared = job.making.valid() ? job.making.get() : prepare(job.path, nullptr, nullptr, take_read(job.path, job.again));
     }
     while (upload_next(*job.prepared)) {}
-    // (Loaded by hand meanwhile: over it.)
-    job.loaded = commit(*job.prepared, const_cast<Mesh*>(find_normalized(job.path)));
+    if (job.cut) {
+        std::string error = job.prepared->error;
+        for (auto& [what, one] : job.prepared->chops) {
+            if (!error.empty() || one == nullptr) break;
+            // (One loaded by hand meanwhile stays: it is the same.)
+            if (find_normalized(one->path) != nullptr) release(*one);
+            else error = commit(*one, nullptr, true).error;
+        }
+        if (error.empty()) {
+            ++m_version;
+            std::erase_if(m_ready_cuts, [&](const ReadyCut& r) { return r.ask == *job.cut; });
+            m_ready_cuts.push_back({*job.cut, job.cut_made, job.written, job.bytes});
+        } else {
+            release(*job.prepared);
+        }
+        job.loaded = {nullptr, std::move(error)};
+    } else {
+        // (Loaded by hand meanwhile: over it.)
+        job.loaded = commit(*job.prepared, const_cast<Mesh*>(find_normalized(job.path)));
+    }
     job.prepared.reset();
     job.done = true;
     ++m_loading_serial;
@@ -3123,52 +3146,184 @@ MeshLibrary::Loaded MeshLibrary::finish(Job& job) {
     return job.loaded;
 }
 
+namespace {
+
+// What a file is on the disk: when written and how long (nothing for one that is not there).
+std::pair<std::filesystem::file_time_type, std::uintmax_t> on_disk(const std::string& file) {
+    std::error_code error;
+    const std::filesystem::path path = from_utf8(file);
+    const std::uintmax_t bytes = std::filesystem::file_size(path, error);
+    if (error) return {};
+    const auto written = std::filesystem::last_write_time(path, error);
+    return error ? std::pair<std::filesystem::file_time_type, std::uintmax_t>{} : std::pair{written, bytes};
+}
+
+} // namespace
+
+std::shared_ptr<const MeshLibrary::CutMade> MeshLibrary::ready_cut(const CutAsk& asked) {
+    CutAsk ask = asked;
+    ask.file = normalize(ask.file);
+    ask.stamp = 0;
+    const auto at = std::find_if(m_ready_cuts.begin(), m_ready_cuts.end(), [&](const ReadyCut& r) { return r.ask == ask; });
+    if (at == m_ready_cuts.end()) return nullptr;
+    const Mesh* const whole = find_normalized(ask.file);
+    bool good = whole != nullptr && whole->stamp == at->made->ask.stamp && (asked.stamp == 0 || asked.stamp == at->made->ask.stamp) &&
+                on_disk(ask.file) == std::pair{at->written, at->bytes};
+    for (u32 i = 0; good && i < at->made->pieces.size(); ++i) good = find_normalized(cut_path(at->made->ask, i)) != nullptr;
+    if (good) return at->made;
+    m_ready_cuts.erase(at);
+    return nullptr;
+}
+
+MeshLibrary::Cutting MeshLibrary::cut_later(const CutAsk& asked) {
+    CutAsk ask = asked;
+    ask.file = normalize(ask.file);
+    ask.stamp = 0;
+    Cutting out;
+    out.path = cut_path(ask, 0);
+    if (std::shared_ptr<const CutMade> ready = ready_cut(ask)) {
+        forget_loading(out.path);
+        out.done = true;
+        out.made = std::move(ready);
+        return out;
+    }
+    if (Job* const known = job(out.path)) {
+        if (!known->done) return out;
+        if (!known->loaded.error.empty()) {
+            known->ended = std::chrono::steady_clock::now(); // (still asked about)
+            out.done = true;
+            out.error = known->loaded.error;
+            return out;
+        }
+        forget_loading(out.path); // (made, and the file changed since: anew)
+    }
+    auto made = std::make_unique<Job>();
+    made->path = out.path;
+    made->cut = std::move(ask);
+    m_jobs.push_back(std::move(made));
+    ++m_loading_serial;
+    return out;
+}
+
+std::unique_ptr<MeshLibrary::Prepared> MeshLibrary::prepare_cut(Job& job) {
+    auto out = std::make_unique<Prepared>();
+    out->path = job.path;
+    const auto fail = [&](std::string why) {
+        out->error = std::move(why);
+        out->chops.clear();
+        return std::move(out);
+    };
+    std::tie(job.written, job.bytes) = on_disk(job.cut->file);
+    std::string why;
+    const std::shared_ptr<const CutMade> made = cut(*job.cut, false, why);
+    if (made == nullptr) return fail(std::move(why));
+    job.meshes.store(static_cast<u32>(made->pieces.size()), std::memory_order_relaxed);
+    for (u32 i = 0; i < made->pieces.size(); ++i) {
+        if (job.stop.load(std::memory_order_relaxed)) return fail(job.path + ": stopped");
+        std::unique_ptr<Prepared> piece = prepare(cut_path(made->ask, i), nullptr, &job);
+        if (!piece->error.empty()) return fail(piece->error);
+        out->chops.emplace_back(std::string(), std::move(piece));
+    }
+    // (Kept without its triangles, and without the file.)
+    auto light = std::make_shared<CutMade>();
+    light->ask = made->ask;
+    light->open_pieces = made->open_pieces;
+    light->grain_up = made->grain_up;
+    light->pieces.reserve(made->pieces.size());
+    for (const CutMade::Piece& p : made->pieces) {
+        CutMade::Piece& one = light->pieces.emplace_back();
+        one.parent = p.parent;
+        one.level = p.level;
+        one.middle = p.middle;
+        one.hull = p.hull;
+        one.hull_parts = p.hull_parts;
+        one.material = p.material;
+    }
+    job.cut_made = std::move(light);
+    return out;
+}
+
+bool MeshLibrary::start(Job& job) {
+    try {
+        job.making = std::async(std::launch::async, [this, &job] {
+            defer_this_thread();
+            // (What goes wrong in it, memory running out say, is its error, not the editor's end.)
+            std::string why = "it could not be read";
+            try {
+                return job.cut ? prepare_cut(job) : prepare(job.path, nullptr, &job);
+            } catch (const std::bad_alloc&) {
+                why = "not enough memory";
+            } catch (const std::exception& e) {
+                why = e.what();
+            }
+            auto failed = std::make_unique<Prepared>();
+            failed->path = job.path;
+            failed->error = job.path + ": " + why;
+            return failed;
+        });
+    } catch (const std::system_error&) {
+        return false; // (no thread to be had: the next frame asks again)
+    }
+    return true;
+}
+
 void MeshLibrary::poll(double ms) {
     std::erase_if(m_ending, [](const std::unique_ptr<Job>& j) { return j->making.wait_for(std::chrono::seconds(0)) == std::future_status::ready; });
     if (m_jobs.empty()) return;
-    const auto start = std::chrono::steady_clock::now();
-    const auto spent = [&] { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count(); };
+    const auto start_of = std::chrono::steady_clock::now();
+    const auto spent = [&] { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start_of).count(); };
     std::erase_if(m_jobs, [&](const std::unique_ptr<Job>& j) {
-        return j->done && std::chrono::duration<float>(start - j->ended).count() > k_forget_seconds;
+        return j->done && std::chrono::duration<float>(start_of - j->ended).count() > k_forget_seconds;
     });
-    const auto next = std::find_if(m_jobs.begin(), m_jobs.end(), [](const std::unique_ptr<Job>& j) { return !j->done; });
-    // (One at a time, one let go of counted: a big tree takes gigabytes and five threads.)
-    if (next == m_jobs.end()) return;
-    Job& now = **next;
-    if (now.prepared == nullptr) {
-        if (!now.making.valid()) {
-            if (!m_ending.empty()) return;
-            try {
-                now.making = std::async(std::launch::async, [this, &now] {
-                    defer_this_thread();
-                    // (What goes wrong in it, memory running out say, is its error, not the editor's end.)
-                    std::string why = "it could not be read";
-                    try {
-                        return prepare(now.path, nullptr, &now);
-                    } catch (const std::bad_alloc&) {
-                        why = "not enough memory";
-                    } catch (const std::exception& e) {
-                        why = e.what();
-                    }
-                    auto failed = std::make_unique<Prepared>();
-                    failed->path = now.path;
-                    failed->error = now.path + ": " + why;
-                    return failed;
-                });
-            } catch (const std::system_error&) {
-                return; // (no thread to be had: the next frame asks again)
-            }
-        }
-        if (now.making.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
-        now.prepared = now.making.get();
+    // The next that wait, in order, while there is room beside those being made. (One let go of counts as
+    // all the room there is: a big tree takes gigabytes and five threads.)
+    usize making = 0, undone = 0;
+    bool alone = !m_ending.empty();
+    for (const std::unique_ptr<Job>& j : m_jobs) {
+        if (j->done) continue;
+        ++undone;
+        if (j->prepared != nullptr || !j->making.valid()) continue;
+        ++making;
+        alone = alone || j->alone;
     }
-    // Into the renderer a little a frame; then all of it into the library in one, so the scene
+    if (undone == 0) return;
+    for (const std::unique_ptr<Job>& j : m_jobs) {
+        if (alone || making >= k_poll_files) break;
+        if (j->done || j->prepared != nullptr || j->making.valid()) continue;
+        const std::string file = j->cut ? j->cut->file : stretched_name(j->path) ? stretched_name(j->path)->mesh : j->path.substr(0, j->path.find('|'));
+        j->alone = is_assembly_file(file) || file.starts_with(k_assembly_prefix) || file.starts_with(k_tree_prefix) ||
+                   file.find(k_chop_marker) != std::string::npos || on_disk(file).second > k_big_file;
+        if (j->alone && making > 0) break; // (its turn comes when those are made)
+        if (!start(*j)) break;
+        ++making;
+        alone = j->alone;
+    }
+    // What is made into the renderer, a little a frame; then all of it into the library in one, so the scene
     // is made anew once, and a tree is never there without its cut meshes.
-    for (u32 handed = 0; handed < k_poll_meshes && spent() < ms; ++handed) {
-        if (upload_next(*now.prepared)) continue;
-        finish(now);
-        return;
+    usize ready = 0;
+    u32 handed = 0;
+    bool room = true;
+    for (const std::unique_ptr<Job>& j : m_jobs) {
+        if (j->done) continue;
+        if (j->prepared == nullptr) {
+            if (!j->making.valid() || j->making.wait_for(std::chrono::seconds(0)) != std::future_status::ready) continue;
+            j->prepared = j->making.get();
+        }
+        while (room && upload_next(*j->prepared)) room = ++handed < k_poll_meshes && spent() < ms;
+        if (!room) break;
+        ++ready;
     }
+    // (More on their way: those there wait a moment for them, and go in together.)
+    if (ready == 0 || (ready < undone && std::chrono::duration<float>(start_of - m_handed_over).count() < k_hand_over_seconds)) return;
+    m_handed_over = start_of;
+    for (const std::unique_ptr<Job>& j : m_jobs) {
+        if (ready == 0) break;
+        if (j->done || j->prepared == nullptr) continue;
+        finish(*j);
+        --ready;
+    }
+    // (The files kept for the cuts that followed one another.)
+    if (std::all_of(m_jobs.begin(), m_jobs.end(), [](const std::unique_ptr<Job>& j) { return j->done; })) forget_cuts();
 }
 
 void MeshLibrary::commit_chops(Mesh& mesh, Prepared& prepared) {

@@ -3,9 +3,12 @@
 
 #include "editor_commands.h"
 #include "grid_snap.h"
+#include "mesh_library.h"
 
 #include "giant/world/building_set.h"
 
+#include <functional>
+#include <future>
 #include <map>
 #include <optional>
 #include <span>
@@ -14,6 +17,55 @@
 #include <vector>
 
 namespace giant::editor {
+
+// How a file's picture lies on its face: u = a p + b q + c, v = d p + e q + f, p and q metres along the face
+// as the piece is fitted in its set (a wall's: along it and up; a roof's: along x and z).
+struct PictureMap {
+    double a = 0, b = 0, c = 0, d = 0, e = 0, f = 0;
+};
+
+// Building sets' work while their files are read in the background (EditorState::building_loads).
+struct BuildingLoads {
+    // A command that waits for its files: run again (`background`) once they are there, one after another.
+    struct Ask {
+        std::string command;
+        ai::Json args;
+        u64 scene = 0;                    // the scene it is for (EditorState::scene_generation)
+        std::vector<std::string> waiting; // the meshes it said it waits for (MeshLibrary::is_loading)
+        usize next = 0;                   // the first of them not known to be there
+        u32 rounds = 0;
+        std::function<void(const ai::CommandResult&)> then; // told how it went
+    };
+    std::vector<Ask> asks;
+    // A file's picture map (a made gable takes its wall's), read on a thread of its own: by file and role.
+    struct Picture {
+        u64 serial = 0; // of the mesh it was read for
+        std::future<std::optional<PictureMap>> reading;
+        std::optional<PictureMap> map;
+    };
+    std::map<std::pair<std::string, world::BuildingRole>, Picture> pictures;
+    // The set being made ready for the Build tool, and how far.
+    world::BuildingSet warm;
+    u64 warm_scene = 0;
+    std::vector<std::string> warm_files;
+    usize warm_next = 0;
+};
+
+// Runs a building command with `background`: at once when its files are there and nothing asked before it
+// waits, else once they are, on a later frame (building_frame), in the order asked. Its result, or one with
+// `loading` true; `then` is told the last word either way.
+ai::CommandResult build_when_ready(ai::CommandRegistry& registry, EditorState& state, const std::string& command, ai::Json args,
+                                   std::function<void(const ai::CommandResult&)> then = {});
+// The same, never before the next frame: for a card drawn from what it would change.
+void build_next_frame(EditorState& state, const std::string& command, ai::Json args);
+// Each frame but in play, after MeshLibrary::poll: runs what waited and is ready, and with the Build tool in
+// hand reads and cuts its set's files ahead, so that the first building stands at once.
+void building_frame(ai::CommandRegistry& registry, EditorState& state);
+
+// How a building piece's mesh file is cut to break, by what it is made of and its size (cut_building_piece).
+MeshLibrary::CutAsk building_piece_cut(const MeshLibrary::Mesh& whole);
+// A mesh on its way in the background (MeshLibrary::load_later), as commands with `background` list it.
+ai::Json loading_json(const std::string& path, const MeshLibrary::Loading& l);
 
 // How a mesh piece of `role` whose own box is `lo`..`hi` sits in its kit: a wall's kind (wall,
 // window, door, half_wall, gable, trim, roof_edge, roof_ridge) turned to run along x if it was made

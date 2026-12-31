@@ -36,6 +36,7 @@
 // work): the toolbar's speaker button, Ctrl+M or mute_sounds lets them be heard again. Not kept.
 #include "chat_bridge.h"
 #include "unseen_frames.h"
+#include "building_commands.h"
 #include "break_effects.h"
 #include "explosives.h"
 #include "fire_state.h"
@@ -2023,6 +2024,7 @@ int run(const Options& options) {
         editor::take_imports(state); // files copied in from Explorer
         editor::take_unreal_import(state);
         if (!play.playing()) editor::place_loaded(commands, state); // what was dropped before its file was read
+        editor::building_frame(commands, state);                    // and what was built before its set's files were
         thumbnails.new_frame();
         ui->set_theme(state.layout.theme());
         ui->set_ui_scale(state.layout.settled_ui_scale(static_cast<float>(window->point_height()), std::chrono::duration<double>(clock::now().time_since_epoch()).count(),
