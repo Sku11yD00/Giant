@@ -5837,12 +5837,23 @@ shapes, and grafts, soft parts and swells add theirs, so a mesh keeps up
 to 2048 morph targets (`geometry::k_max_morph_targets`, 512 before, 256
 before that; the skinning pass reads a
 vertex's moves only, so the cost is by what moves a vertex, not by the
-count). Not read yet: each
+count). The skin's "MicroNormalMask" and "SSS Map" are its look's
+`detail_mask` and `spread_mask` (one two-channel texture, `TextureLibrary::request_masks`,
+read once on a skin pixel: the detail normals' strength times its red, the
+spread's strength times twice its green, never wanted sharper than 1024 texels a side); a hair
+part's "Hair Specular Mask Map" is its `HairCardLook::shine_mask` (both highlights
+times it); any material's "Blend" map of the Multiply or Overlay mode, by its "Strength", and an
+eye's "EyeBlendMap2", by half its "BlendMap2 Strength", are worked into the colour
+texture (`ColourShade::overlay`, `overlay_multiplies`). Said at import, and not drawn: a Blend map of
+another mode, bumps on an eye's white ("Sclera Normal", where "Sclera Flatten Normal" is
+under 1), an inner iris colour ("Inner Iris Mask", where "Iris Inner Scale" is over 0).
+Not read yet: each other
 map's "Strength", the materials' "Diffuse Color", the sclera's own image
-and brightness, the masks that vary roughness and scatter over the face,
-the teeth's back roughness, the skin's "MicroNormalMask", "SSS Map" and
-"Blend Mask", the eye's sclera and iris normal maps, "EyeBlendMap2" and
-"Inner Iris Mask", hair's vertex colour tint and specular maps. The expression wrinkle maps are
+(the cornea's colour image carries it), the teeth's back roughness, the skin's
+"Blend Mask" (with a second colour layer of strength 0 it changes nothing), the iris's normal map
+(Reallusion's own importers leave it out), hair's "Hair Specular Map Strength" (the highlights were
+matched to Character Creator 5 by eye without it), hair's vertex colour tint, and the tear line
+(a blended wet shell: as glass it would turn the glass passes on for every character). The expression wrinkle maps are
 "Expression wrinkles" below.
 Two meshes of one character that share a material's name draw alike (the
 JSON is read by material name).
@@ -9020,7 +9031,11 @@ under an open sky (`ground_here`, `open_sky`) a drift banked against
 the foot instead, a couple of centimetres under a dusting to half a
 metre in deep snow (three times the soil's reach, at most 0.75 m), in long
 swells, laid over the surface after `weather_surface` (`seam_reach` is the
-part without noise, for terrain.slang's "any here"); the crush only with foliage). The sea's vertex
+part without noise, for terrain.slang's "any here"), and clumps of snow
+clinging to the side over it; none of the dirt or soil under a roof
+(`stands_outdoors` in resolve.slang, by the weather's cover map, which is
+made in dry weather too while any material has grime from the ground or
+wear); the crush only with foliage). The sea's vertex
 shader reads the ground under each corner (`shoaling` in water.slang):
 the swell's height fades to nothing over the last `k_shoal_depth` (2.5 m,
 times the sea's `waves`) of water and on dry ground, rising a little
@@ -9029,6 +9044,16 @@ reach's edge and where no tile is held; the pixel's lean takes the same
 factor. `RenderStats::water_bed` says the bed was read. Physics does not
 shoal yet: a body afloat in the last metres off a beach bobs against a
 sea drawn flat.
+
+What weather leaves on outside walls (`Material::grime_streaks`,
+`grime_algae`; `grime_over` in resolve.slang): dark runs of rainwater,
+strongest under the wall's own top, and algae at its damp foot. They and
+the clinging snow are three pictures built in (`assets/wear_*.bc4`, made
+by tools/make_wear_textures.py), laid by the world's place along the way
+the side faces, with the pixel's own footprint for the sampler's
+gradients. Only where the cover map shows the side stands outdoors: a
+metre out from it, four texels vote, so a room's walls take none, though
+within a hand's width of an outside corner the vote can go either way.
 
 Breakers (`RenderSettings::water_breakers`, on by default; `breaking` in
 water.slang). Where the bed shelves the surf's waves (one every
@@ -9139,6 +9164,13 @@ where a pixel outgrows the pattern), lets the sun glow through peaks
 leaning to the eye, and smears the
 mirrored view by the slopes the pixel cannot show (each cascade's own
 steepness, by the level read). The chop dies away over shallows with the swell.
+The pattern foam is drawn through is, by default, pictures of real foam
+built into the renderer (`RenderSettings::water_foam_pictures`,
+`engine/render/data`: a sea's lace, a river's white water; 512 samples a
+side, one texture with the pattern's body shade); the pattern worked out
+from scattered points is kept beside it; both are worked out off the
+frame at start-up and written the first frame water is drawn, so the
+setting changes which is read and makes nothing.
 Water that is no wind sea (lakes, ponds, rivers, a sea's shallows) takes
 its ripples from the same source (`RenderSettings::water_ripples`):
 `world::chop_ripples` makes the two finer cascades once, under two winds
@@ -14634,6 +14666,8 @@ ids; what it takes away is what redo puts back.
 **What a folder lacks is made, what does not fit is left out.**
 
 **The made pieces carry the set's picture.** A made gable takes the first wall file's texture mapping and a made hip piece the first roof file's: u and v by the metre, fitted to the corners of the file's face of its busiest material on the side with more of it, and refused where the picture is not laid flat there (an atlas, a face unwrapped in parts: more than a hundredth of a repeat off). The mapping is written into each wedge's name (`@wedge/...~a_b_c_d_e_f`, millionths), so the picture is the size it is on the wall and runs on from the pieces below: a gable's from the wall's top, a hip triangle's from the slabs' low edge, the far end's triangle a kit of its own (`... cut ... far`) because it lies a quarter turn round. A cut to a roof's span and rise makes such wedges anew at their size instead of scaling them, which would stretch the picture; each is a mesh of 12 triangles, so a town's roofs hold about five small meshes a cut kit where scaled wedges shared a handful (a mapping carried beside the mesh instead would share them again: not built). A file without texture coordinates leaves the made pieces as a grey box's. A wall whose far side is mapped mirrored shows the near side's picture on both sides of its gable.
+
+**Pieces cut to fit keep their picture's size.** A wall cut to a gap or a roof slab cut to a row used to be the file's mesh scaled, its picture squeezed with it. A file's mesh that has texture coordinates is now drawn by a mesh of its own, `<file>#by=<x>x<y>x<z>[@<point>]` (MeshLibrary): the corners moved as the scale would move them, each corner's uv moved on by the picture's own run across its faces times how far the corner moved, anchored where the kit has its origin, so a wall cut shorter shows fewer bricks that start where the whole wall's do. One such mesh a cut of a file (the cut kit's piece names it), made while editing from the file read once for all its cuts in a step; while a game plays no file is read and a new cut is scaled as before. A cut kit from a scene saved before this holds its pieces scaled and stands as it is. A file read again (`reload`) makes its stretches again, and a packaged game takes the file a stretched mesh names. A piece cut to break keeps this for its whole look only: its broken pieces are the file's cut pieces scaled as before, so the picture changes size on them when it breaks. Meshes without texture coordinates, made boxes and wedges are scaled as before.
 `make_building_set` gives a set whose files have no gable or no `roof_hip`
 the grey box's made ones as kits of its own ("<set>: gable", "<set>:
 roof_hip": wedges at its module, in the look of its first wall or roof
@@ -16238,6 +16272,34 @@ reflections are as sharp moving as standing still.
   it), timed apart from shading as "screen reflections" (photoreal part
   4d); with screen reflections off, shading writes the light alone
   (`ps_direct`). Either way the post pass then exposes and tone maps.
+- Windows mirror the street (`glass_reflections`, on by default, off at
+  Medium and Low graphics): the editor gives every large flat pane of
+  glass (a cube with a glass material, thin one way; `glass_pane` in
+  `scene_render.cpp`; `world::Mirror::glass` false opts one out) a
+  `render::Reflector` a face, marked `glass`. Each frame `join_glass`
+  (`mirror.h`) drops those out of the mirrors' reach and joins the ones
+  that lie in one plane into one rectangle, so a shop front or a tower's
+  side counts, and is mirrored, as one; the frame's one mirrored view
+  then goes to whichever reflector covers the most, as for a mirror, and
+  shading shows the image on smooth surfaces in its plane by glass's own
+  Fresnel weight. Rays from the screen were tried first and dropped: where
+  a ray missed, the voxel cone's blocky copy stayed beside the sharp one.
+  Kit pieces and file meshes of glass get no reflector yet.
+- Glass's far walls (`glass_back_walls`, off by default for now): after glass is drawn into its own visibility buffer (the
+  nearest in each pixel), it is drawn once more with
+  `rhi::DepthMode::test_write_far` into a second one over a depth
+  cleared to 1, small things alone (`gpu::k_kinds_small`: no facade is
+  drawn twice), so that holds their last surface in each pixel. `ps_glass`
+  (`ResolvePush::far_vis`) reads it under small things alone (bounding
+  radius under 0.6 m: a cup, a bottle, a shard): where it is another
+  face of the same instance with nothing solid before it, what shows
+  through is multiplied by that face's colour and by what bare glass's
+  mirror leaves, and the view is bent by its lean as well, which on a
+  hollow cup undoes most of the near wall's bend (a solid glass ball
+  loses its lens with it). The far wall's own
+  highlights and wear are not drawn, and walls between the first and
+  the last (a bottle inside a vase) are skipped.
+  `RenderStats::glass_back_walls`.
 - Blurry reflections (`glossy_reflections`, on by default): a rough
   surface reflects a cone, not a ray. Before the pass above, this frame's
   radiance is halved six times (bloom's 13-tap pass into bloom's own

@@ -68,6 +68,7 @@ struct ResolvePush {
     uint depth;
     uint relief_patches;   // skin relief's patches and refined triangles (relief.slang)
     uint relief_triangles;
+    uint far_vis;      // ps_glass: read descriptor of glass's last surfaces (none: k_no_texture)
 };
 ConstantBuffer<ResolvePush> push : register(b0);
 
@@ -613,34 +614,55 @@ float wear_picture(uint picture, WearSpot w, float wide, float v, float high) {
     return sum;
 }
 
-// How far outdoors a side stands, by the weather's cover map a metre and a quarter out from it, blended between its
-// metre texels (each a roof or not: unblended the dirt would end in steps). x: for dirt from the ground (a slope or a low thing
-// before it does not count); y: for what rain brings (0 with no map to tell by); z: metres to the top of what is over
-// the side itself (the wall's own top: the rain runs from there). `n`: the normal of the side seen (a two-sided wall's other).
-float3 stands_outdoors(Sky sky, bool sky_on, Hit s, float3 n) {
-    float3 o = float3(1.0, 0.0, 1e6);
-    if (!sky_on || (sky.weather_flags & 4u) == 0u) {
+// How far outdoors a side stands, by the weather's cover map (metre texels: the height of what is on top) a metre out from
+// it (`n`: the normal of the side seen, a two-sided wall's other). Blended between four texels and read as a vote: over
+// half of them roofed counts as under one, a quarter as out in the open, so a wall's own roof before it and the open air
+// behind it, each less than half, change nothing. `up`: over_ground's.
+struct Outdoors {
+    float ground; // 0 to 1: dirt from the ground, and algae (what stands no higher over the ground than a box or a hedge is no roof)
+    float rain;   // 0 to 1: what rain brings; 0 with no map to tell by
+    float under_top; // 1 right under its own top, where the rain comes over it, to 0 many metres down or with none found
+    bool known;   // there is a map
+};
+Outdoors stands_outdoors(Sky sky, bool sky_on, Hit s, float3 n, float up) {
+    Outdoors o = { 1.0, 0.0, 0.0, false };
+    const float far = length(s.world);
+    if (!sky_on || (sky.weather_flags & 4u) == 0u || far >= k_grime_ground_reach * 0.98) {
         return o;
     }
     const float2 out_from = n.xz / max(length(n.xz), 1e-3);
     const float texels = float(k_cover_size) / sky.cover_size;
-    const float2 at = (s.world.xz + out_from * 1.25 - sky.cover_origin) * texels - 0.5;
-    const float2 low = floor(at);
     const int last = int(k_cover_size) - 1;
-    if (any(low < 1.0) || any(low >= float(last - 1))) {
-        return o; // (off its edge: past where any of this is drawn)
-    }
-    const float2 part = at - low;
     Texture2D<float> cover = read_texture_float(sky.cover);
+    // (Further out in the distance: the map is made of voxels, up to a metre there, a wall's own standing out before it.)
+    const float before = 1.0 + saturate((far - 24.0) / 64.0);
+    const bool grounded = up < 1e5;
     float2 open = float2(0.0, 0.0);
-    [loop] for (uint k = 0u; k < 4u; ++k) {
-        const int2 corner = int2(int(k & 1u), int(k >> 1u));
+    float top = 0.0;
+    [loop] for (uint k = 0u; k < 8u; ++k) {
+        // (The first four before it, the others a hand's width inside it: what is on top of the side itself.)
+        const bool inside = k >= 4u;
+        const float2 at = (s.world.xz + out_from * (inside ? -0.25 : before) - sky.cover_origin) * texels - 0.5;
+        const float2 low = floor(at);
+        const float2 part = at - low;
+        const int2 corner = int2(int(k & 1u), int((k >> 1u) & 1u));
         const float share = (corner.x != 0 ? part.x : 1.0 - part.x) * (corner.y != 0 ? part.y : 1.0 - part.y);
-        const float over = s.world.y - cover.Load(int3(int2(low) + corner, 0));
-        open += share * saturate((over + float2(1.0, 0.25)) * 2.0);
+        const float over = cover.Load(int3(clamp(int2(low) + corner, int2(0, 0), int2(last, last)), 0)) - s.world.y;
+        if (inside) {
+            // (The bare ground beside a thin wall is not its top.)
+            const bool stands = grounded ? over + up > 0.7 : over > -0.3;
+            top += stands ? share * exp(-0.35 * max(over, 0.0)) : 0.0;
+        } else {
+            open.x += share * saturate((k_cover_low - over - (grounded ? clamp(up, 0.0, 2.0) : 0.0)) * 2.0 + 0.5);
+            open.y += share * saturate((0.25 - over) * 2.0);
+        }
     }
-    const int2 inside = clamp(int2((s.world.xz - out_from * 0.5 - sky.cover_origin) * texels), int2(0, 0), int2(last, last));
-    return float3(open, max(cover.Load(int3(inside, 0)) - s.world.y, 0.0));
+    open = smoothstep(0.5, 0.75, open);
+    o.ground = open.x;
+    o.rain = open.y;
+    o.under_top = saturate(top * 1.6);
+    o.known = true;
+    return o;
 }
 
 // How dirty a side of something is from the ground under it (`up`: over_ground's), 0 to 1: all at the ground, none `reach`
@@ -678,7 +700,7 @@ float ground_dirt(Hit s, float up, float reach, float ragged, float3 place, floa
 // Over both, on what stands in the world outdoors (`outdoors`: stands_outdoors), dirt splashed up from the ground
 // (ground_dirt) and the runs rain leaves down it; `green`: how much of it algae covers, at its damp foot.
 // (1, 1, 1, 0) where its material has none (or no material has any grime this frame).
-float4 grime_over(Extras e, Hit s, WearSpot w, float3 outdoors, float footprint, float rough, out float green) {
+float4 grime_over(Extras e, Hit s, WearSpot w, Outdoors outdoors, float up, float footprint, float rough, out float green) {
     green = 0.0;
     if (e.grime_on == 0u) {
         return float4(1.0, 1.0, 1.0, 0.0);
@@ -711,26 +733,28 @@ float4 grime_over(Extras e, Hit s, WearSpot w, float3 outdoors, float footprint,
     const uint4 weathers = read_buffer(e.grime).Load4(at + 16u);
     const float2 splashed = asfloat(weathers.xy); // how much, metres up
     // (Rain streaks, algae; on its sides, as ground_dirt's.)
-    float2 wear = e.wear.w == 0u ? float2(0.0, 0.0) : float2(uint2(weathers.w, weathers.w >> 8u) & 255u) * (1.0 / 255.0);
-    wear *= takes * outdoors.y * (1.0 - smoothstep(80.0, 120.0, length(s.blotch_at))) *
+    float2 wear = e.wear.w == 0u || !outdoors.known ? float2(0.0, 0.0) : float2(uint2(weathers.w, weathers.w >> 8u) & 255u) * (1.0 / 255.0);
+    wear *= takes * float2(outdoors.rain, outdoors.ground) * (1.0 - smoothstep(80.0, 120.0, length(s.blotch_at))) *
             (1.0 - smoothstep(0.35, 0.8, s.n.y)) * smoothstep(-0.8, -0.35, s.n.y);
-    const bool dirty = splashed.x > 0.0 && outdoors.x > 0.0;
-    const float up = dirty || wear.y > 0.0 ? over_ground(s) : 1e6;
-    if (dirty) {
-        const float d = splashed.x * takes * outdoors.x * ground_dirt(s, up, splashed.y, -dirt, w.place, footprint);
+    if (splashed.x * outdoors.ground > 0.0) {
+        const float d = splashed.x * takes * outdoors.ground * ground_dirt(s, up, splashed.y, -dirt, w.place, footprint);
         over.xyz *= lerp(float3(1.0, 1.0, 1.0), k_grime_ground_tint, d);
         over.w += 0.3 * d;
     }
+    // (Where along the wall: turned across the axes, so a wall along either runs through it.)
+    const float2 along = float2(w.place.x + w.place.z, w.place.x - w.place.z);
     if (wear.x > 0.0) {
-        // (Strongest where the water comes over the top, thinning down the wall, never quite gone.)
-        const float runs = saturate(wear.x * 1.7 * (0.4 + 0.6 * exp(-0.35 * outdoors.z))) *
+        // Strongest where the water comes over the top, thinning down the wall, never quite gone; more on one stretch
+        // than the next (the picture alone would stand in rows up a tower).
+        const float stretch = grime_noise(float3(along.x, w.place.y, along.y) * 0.125, k_grime_wrap.xxx, 12u);
+        const float runs = saturate(wear.x * 1.7 * (0.4 + 0.6 * outdoors.under_top)) * (0.35 + 0.9 * stretch) *
                            saturate(1.5 * wear_picture(e.wear.y, w, 4.0, -w.place.y * 0.25, 4.0));
         over.xyz *= lerp(float3(1.0, 1.0, 1.0), float3(0.36, 0.33, 0.29), runs);
         over.w += 0.15 * runs;
     }
     if (wear.y > 0.0 && up < 0.7 && up > -0.3) {
         // In patches a metre or two long along the wall: where it stays damp; most of a side turned north.
-        const float where = grime_noise(float3(w.place.x + w.place.z, 0.5, w.place.x - w.place.z) * 0.5, k_grime_wrap.xxx, 11u);
+        const float where = grime_noise(float3(along.x, 0.5, along.y) * 0.5, k_grime_wrap.xxx, 11u);
         const float damp = smoothstep(0.35, 0.75, where + 0.2 * saturate(-s.n.z)) * saturate(1.0 - max(up, 0.0) / (0.3 + 0.4 * where));
         green = saturate(wear.y * 2.0) * damp * saturate(1.6 * wear_picture(e.wear.z, w, 2.0, -w.place.y * 0.5, 2.0));
         over.w += 0.1 * green;
@@ -1572,7 +1596,7 @@ Shaded lit_output(float3 color) {
     return o;
 }
 
-static const uint k_skin_look_bytes = 64; // gpu::SkinLook
+static const uint k_skin_look_bytes = 80; // gpu::SkinLook
 static const float k_skin_reach_mm = 8.1664; // src/subsurface.h's skin_profile_reach_mm: the look's scatter
 
 // Skin's look for a material's flags (the CPU keeps the index in range of
@@ -1590,6 +1614,20 @@ uint skin_look_at(Extras e, uint flags) {
 static const uint k_skin_glow_look = 40; // gpu::SkinLook::glow
 static const uint k_skin_gloss_look = 44; // gpu::SkinLook::gloss
 static const uint k_skin_through_look = 60; // gpu::SkinLook::transmission_map
+static const uint k_skin_masks_look = 64; // gpu::SkinLook::masks
+
+// A skin look's masks (gpu::SkinLook::masks; its place in the looks at `at`): x, the share of
+// its detail normals drawn here; y, what its spread's strength is times here (the map's mid
+// grey: 1). (1, 1) without the texture.
+float2 skin_masks(ByteAddressBuffer looks, uint at, Hit s) {
+    const uint masks = looks.Load(at + k_skin_masks_look);
+    if (masks == k_no_texture) {
+        return float2(1.0, 1.0);
+    }
+    const float2 m = material_sample(masks, s).rg;
+    const float shown = m.x * m.x; // (kept as its fourth root, a roughness texture's way)
+    return float2(shown * shown, min(m.y * 2.0, 2.0));
+}
 float glow_hash(float2 p) {
     p = frac(p * float2(123.34, 456.21));
     p += dot(p, p + 45.32);
@@ -1774,8 +1812,13 @@ float3 skin_detail(Extras e, Hit s, float3 n, bool edge, out float lost) {
     }
     ByteAddressBuffer looks = read_buffer(e.skin_looks);
     const uint2 d = looks.Load2(at + 24);
-    const float whole = asfloat(looks.Load(at + 36));
+    float whole = asfloat(looks.Load(at + 36));
     if (d.x == k_no_texture || !(whole > 0.0)) {
+        return n;
+    }
+    // (Less of it where its mask says: lips and lids have no pores.)
+    whole *= skin_masks(looks, at, s).x;
+    if (!(whole > 0.0)) {
         return n;
     }
     // (A giant's: her pores nearer a person's size, the map's drawn shallower as she grows.)
@@ -2139,7 +2182,13 @@ void hair_cards(Extras e, Hit s, float3 n, float depth, inout Lobes k, inout flo
     }
     const float dim = lerp(1.0, saturate(depth), b.w);
     base *= (1.0 - b.x * (1.0 - smoothstep(0.0, 0.5, along))) * (1.0 + vary * lightness) * dim;
-    k.card = float2(a.x, a.y) * dim;
+    // Where it shines (Character Creator's Hair Specular Mask Map): both highlights times it.
+    float shines = 1.0;
+    const uint shine_mask = looks.Load(at + 92);
+    if (shine_mask != k_no_texture) {
+        shines = read_texture_nonuniform(shine_mask).SampleGrad(get_sampler(k_sampler_anisotropic_wrap), s.uv, s.uv_dx, s.uv_dy).r;
+    }
+    k.card = float2(a.x, a.y) * (dim * shines);
     // The white highlight toward the roots, the coloured toward the tips
     // (as on real hair), leant along the mesh's own outward side: seen
     // from behind they keep their places. With an ID map each strand's
@@ -2762,7 +2811,8 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         // the look itself may be, src/subsurface.cpp's to_gpu.)
         const bool sized = (material_flags & k_material_skin_sized) != 0u && s.scale > 0.0;
         scatter = sized ? clamp(a.x * s.scale, 0.0005, 100.0) : a.x;
-        scatter_strength = spread ? saturate(a.y) : 0.0;
+        // (Its strength by its mask: where the light spreads more, and where not.)
+        scatter_strength = spread ? saturate(a.y * skin_masks(looks, skin_at, s).y) : 0.0;
         // (Light through her, though, crosses her own flesh: by the look's own scatter, not one
         // grown with her. A grown hand is as thick as it looks, and lets nothing through: at the
         // grown scatter it glowed red as a person's, and its shade sides speckled red where the
@@ -2805,11 +2855,17 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     const float edge_on = abs(dot(s.face_n, from_eye)) / max(eye_far, 1e-6); // (1 seen face on, 0 along it)
     const float eye_pixel = eye_far * 2.0 / max(f.p11 * f.height, 1e-6); // (metres a pixel covers there, face on)
     const WearSpot spot = wear_spot(s.blotch_at + extras.grime_place, s.face_n, from_eye / max(eye_far, 1e-6), edge_on, eye_pixel);
-    const bool stands = !s.laid && !s.blotches_own && !s.blotches_none && (material_flags & k_material_terrain) == 0u;
-    const float3 outdoors = stands && (extras.grime_on != 0u || seam_lip(s.flags) > 0.0) ? stands_outdoors(sky, sky_on, s, dot(s.face_n, from_eye) > 0.0 ? -s.n : s.n) : float3(1.0, 0.0, 1e6);
+    // (On sides that stand in the world alone, within its reach: nothing else reads the ground's heights or the cover map.)
+    const bool stands = (extras.grime_on != 0u || seam_lip(s.flags) > 0.0) && !s.laid && !s.blotches_own && !s.blotches_none &&
+                        (material_flags & k_material_terrain) == 0u && abs(s.n.y) < 0.95 && eye_far < k_grime_ground_reach;
+    const float up = stands ? over_ground(s) : 1e6;
+    Outdoors outdoors = { 1.0, 0.0, 0.0, false };
+    if (stands) {
+        outdoors = stands_outdoors(sky, sky_on, s, dot(s.face_n, from_eye) > 0.0 ? -s.n : s.n, up);
+    }
     float green;
-    const float4 grime = grime_over(extras, s, spot, outdoors, eye_pixel / max(edge_on, 1e-3), rough, green);
-    base = lerp(base * grime.xyz, float3(0.075, 0.105, 0.03), 0.85 * green);
+    const float4 grime = grime_over(extras, s, spot, outdoors, up, eye_pixel / max(edge_on, 1e-3), rough, green);
+    base = lerp(base * grime.xyz, float3(0.085, 0.135, 0.03), 0.85 * green);
     metal *= 1.0 - green;
     rough = saturate(rough + grime.w);
     if (s.laid && s.textures.x == k_no_texture) {
@@ -2874,15 +2930,17 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                                    foot, soil_part, shade, seam_white);
             }
             if (tn.a <= 1.5) {
-                ground = share * outdoors.x; // (none under a roof)
-                lies = soil_part * outdoors.x;
+                ground = share * outdoors.ground; // (none under a roof)
+                lies = soil_part * outdoors.ground;
                 heaped = true;
             }
             if (snowed > 0.0 && extras.wear.w != 0u) {
                 // Clumps of it over the drift, fewer higher up and the less snow lies.
-                const float height = snow_up / (snow_high * (0.25 + 0.75 * snowed));
+                const float reaches = snow_high * (0.25 + 0.75 * snowed);
+                const float height = snow_up / reaches;
                 if (height < 1.0) {
-                    seam_white.y = clings * saturate(snowed * 4.0) * wear_picture(extras.wear.x, spot, 2.0, clamp(1.0 - height, 0.01, 0.99), snow_high);
+                    seam_white.y = clings * saturate(snowed * 4.0) * (1.0 - smoothstep(0.85, 1.0, height)) *
+                                   wear_picture(extras.wear.x, spot, 2.0, clamp(1.0 - height, 0.01, 0.99), reaches);
                 }
             }
             if (seam_white.x + seam_white.y > 0.0) {
@@ -3933,10 +3991,43 @@ float4 ps_glass(float4 position : SV_Position) : SV_Target {
     g_glass_film = float4(wear.film, wear.rough);
     g_glass_fresnel = fresnel;
     rough = max(rough, wear.blur);
+    // Its far wall (glass's last surface in the pixel, glass_back_walls): where that is another face of
+    // the same small thing (a cup, a bottle; a shard's underside) with nothing solid between, what is
+    // behind passes it as well: its colour and what its own mirror keeps taken once more, and the view
+    // bent by its lean too (a hollow cup's two walls lean against each other, so it bends little, as a
+    // real one). Its own highlights are not drawn. The last surfaces drawn are small things' alone
+    // (raster.slang's k_kinds_small), so a window behind a cup does not stand in for its far wall;
+    // another cup behind it does, and there the near wall is all there is.
+    float3 back_tint = float3(1.0, 1.0, 1.0);
+    float2 back_lean = float2(0.0, 0.0);
+    if (push.far_vis != k_no_texture && s.radius < k_held) {
+        const uint2 last_vis = read_texture_uint2(push.far_vis).Load(int3(pixel, 0));
+        // (Another small glass thing behind it: its instance read first, the surface only for its own.)
+        if (last_vis.x != 0u && any(last_vis != vis) &&
+            read_buffer(push.visible).Load(push.visible_offset + (last_vis.x - 1u) * 8u) == s.instance) {
+            const Hit back = surface_at(f, extras, position, last_vis);
+            const float back_z = depth_ahead(f, back.world);
+            if (back.instance == s.instance && back_z > glass_z && !(d > 0.0 && f.near_plane / d <= back_z)) {
+                const uint back_at = push.material_offset + min(back.material, push.material_count) * k_material_bytes;
+                const float3 back_n = dot(back.n, v) > 0.0 ? -back.n : back.n;
+                // (Bare glass's share: a coating is on one face, and the near one has taken it.)
+                const float back_mirror = 0.04 + 0.96 * pow(1.0 - saturate(-dot(back_n, v)), 5.0);
+                back_tint = load4(materials, back_at).rgb * (1.0 - back_mirror);
+                // (Turned to the viewer it leans against the near wall on a hollow thing, right of a cup's
+                // middle the near one to the right and this one to the left: the two bends undo each
+                // other, as a thin-walled cup's do. A solid ball, which is a lens, loses its bend with it.)
+                back_lean = float2(dot(f.view_rows[0].xyz, back_n), dot(f.view_rows[1].xyz, back_n));
+            }
+        }
+    }
     // What is behind: looked up to the side the glass bends the view (against its normal's lean), over a
     // disc as wide as it is rough; a pixel showing something before the glass is left out.
     const float per_metre = 0.5 * f.p11 * f.height / max(glass_z, 0.1); // pixels a metre spans there
-    const float2 lean = float2(dot(f.view_rows[0].xyz, n), dot(f.view_rows[1].xyz, n));
+    // (The far wall takes off the near one's bend as far as it leans against it, a cup's opposite wall
+    // all of it, and adds none of its own: seen from above the last glass is a cup's base, flat to the
+    // table, whose lean bent the view by half the cup's height.)
+    const float2 near_lean = float2(dot(f.view_rows[0].xyz, n), dot(f.view_rows[1].xyz, n));
+    const float2 lean = near_lean * saturate(1.0 + dot(near_lean, back_lean) / max(dot(near_lean, near_lean), 1e-4));
     const float2 shift = float2(-lean.x, lean.y) * (refraction * k_glass_bend * per_metre);
     const float radius = rough * rough * k_glass_blur * (f.height / 1080.0);
     const uint taps = radius > 0.5 ? k_glass_taps : 1u;
@@ -3965,7 +4056,7 @@ float4 ps_glass(float4 position : SV_Position) : SV_Target {
     bool lendable = false;
     SunLent sun_lent = no_sun_lent();
     const Shaded own = shade_surface(f, extras, position, vis, s, 0.0, false, true, false, lent, lendable, sun_lent);
-    float3 shown = own.radiance.rgb + through * tint * ((1.0 - fresnel) * (1.0 - g_glass_covered) * (1.0 - wear.dim));
+    float3 shown = own.radiance.rgb + through * tint * back_tint * ((1.0 - fresnel) * (1.0 - g_glass_covered) * (1.0 - wear.dim));
     if (f.debug_view == 0) {
         // The air before the glass, which what is behind already carries: once, over the glass's own
         // light (shade_surface leaves it out in this pass), and what it adds taken from what is behind
@@ -3978,7 +4069,33 @@ float4 ps_glass(float4 position : SV_Position) : SV_Target {
         }
         lit = apply_dust(extras, f, lit, v, distance, clear);
         const float3 air = max(lit - own.radiance.rgb * clear, float3(0.0, 0.0, 0.0));
-        shown = lit + max(through - air, float3(0.0, 0.0, 0.0)) * tint * ((1.0 - fresnel) * (1.0 - g_glass_covered) * (1.0 - wear.dim));
+        shown = lit + max(through - air, float3(0.0, 0.0, 0.0)) * tint * back_tint * ((1.0 - fresnel) * (1.0 - g_glass_covered) * (1.0 - wear.dim));
+    }
+    // A pane's edge seen thinner than a pixel (a 1 cm pane's side face from 3 m): glass has one sample a
+    // pixel, so that face came and went along the edge as a bright dashed line. It shows by the share of
+    // the pixel it spans, over what is behind. A plate's alone (its box three times as wide both other
+    // ways as it is thick), on its faces across its thickness.
+    {
+        const Instance inst = load_instance(read_buffer(push.instances), push.instance_offset + s.instance * k_instance_bytes);
+        const MeshEntry mesh = load_mesh(read_buffer(push.meshes), push.mesh_offset + inst.mesh * k_mesh_bytes);
+        if (mesh.box_half.x >= 0.0) {
+            float3 half_size;
+            float3 along[3];
+            [unroll] for (uint k = 0u; k < 3u; ++k) {
+                const float3 axis = float3(inst.model[0][k], inst.model[1][k], inst.model[2][k]);
+                const float length_of = max(length(axis), 1e-6);
+                along[k] = axis / length_of;
+                half_size[k] = mesh.box_half[k] * length_of;
+            }
+            const uint thin = half_size.x < half_size.y ? (half_size.x < half_size.z ? 0u : 2u) : (half_size.y < half_size.z ? 1u : 2u);
+            const float least_other = min(half_size[(thin + 1u) % 3u], half_size[(thin + 2u) % 3u]);
+            if (half_size[thin] * 3.0 < least_other && abs(dot(s.n, along[thin])) < 0.5) {
+                const float across = dot(along[thin], v);
+                const float seen = 2.0 * half_size[thin] * sqrt(saturate(1.0 - across * across));
+                const float share = saturate(seen / max(distance * 2.0 / max(f.p11 * f.height, 1e-6), 1e-9));
+                shown = lerp(behind.a > 0.5 ? behind.rgb : shown, shown, share);
+            }
+        }
     }
     return float4(min(shown, float3(60000.0, 60000.0, 60000.0)), 1.0);
 }

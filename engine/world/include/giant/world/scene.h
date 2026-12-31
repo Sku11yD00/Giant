@@ -244,6 +244,10 @@ struct Mirror {
     float width = 1.0f;  // 0.01 to 1000, before the entity's scale
     float height = 1.0f; // 0.01 to 1000
     Vec3 offset{};       // -100 to 100 each
+    // A large flat pane of glass (a cube with a glass material, thin one way) mirrors by itself, with
+    // no mirror on: a window shows the street's image (the renderer's glass_reflections). Off: this
+    // one does not (its soft reflections stay).
+    bool glass = true;
     bool operator==(const Mirror&) const = default;
 };
 
@@ -375,6 +379,12 @@ struct SkinLook {
     float lobe_mix = 0.15f;
     float transmission = 1.0f;
     std::string transmission_map;
+    // Where its detail normals show (an image's red: white all of them, black none, as lips and
+    // lids have no pores: Character Creator's MicroNormalMask) and where its light spreads (an
+    // image's red: mid grey as `strength` says, black not at all, white twice it, kept to 1:
+    // Character Creator's SSS Map). Cooked into one texture, read once; "" for none.
+    std::string detail_mask;
+    std::string spread_mask;
     std::string detail_normal;
     float detail_tiling = 16.0f;
     float detail_strength = 1.0f;
@@ -507,6 +517,9 @@ struct HairCardLook {
     bool flow_green_down = false;
     std::string root_map;
     std::string id_map;
+    // Where it shines (an image over the mesh's uvs, grey, linear; "" for none: everywhere):
+    // both highlights times it. Character Creator's "Hair Specular Mask Map".
+    std::string shine_mask;
     float id_shift_dark = 0.0f;
     float id_shift_light = 0.0f;
     float recolor = 0.0f;
@@ -562,7 +575,7 @@ struct Grime {
     // Rain streaks (0 to 1): dark runs of dirt that rainwater leaves down outside walls, strongest under the wall's
     // top, fainter all the way down. Only on sides that stand outdoors (never inside a building or under a roof), on what
     // stays put, within 120 m of the camera. Automatic by surface: concrete and plaster 0.5, brick and stone 0.35,
-    // metal 0.3, wood and standard 0.2, the rest 0.
+    // metal 0.3, wood 0.2, the rest 0 (standard too: what it is made of is not known, a car as likely as a wall).
     std::optional<float> streaks;
     // Algae (0 to 1): a green film in patches at an outside wall's damp foot, up to 0.7 m, more on the sides turned
     // north (-z). Where streaks show. Automatic by surface: stone 0.5, brick and concrete 0.35, plaster and wood 0.3, the

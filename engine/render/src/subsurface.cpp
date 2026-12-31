@@ -51,7 +51,7 @@ std::array<float, 3> skin_transmittance(float mm) {
     return out;
 }
 
-gpu::SkinLook to_gpu(const SkinLook& look, u32 detail, u32 displacement, u32 through) {
+gpu::SkinLook to_gpu(const SkinLook& look, u32 detail, u32 displacement, u32 through, u32 masks) {
     gpu::SkinLook out{};
     out.scatter = finite_in(look.scatter, 0.0005f, 100.0f, 0.012f);
     out.strength = finite_in(look.strength, 0.0f, 1.0f, 1.0f);
@@ -69,6 +69,7 @@ gpu::SkinLook to_gpu(const SkinLook& look, u32 detail, u32 displacement, u32 thr
     out.displacement_depth = finite_in(look.displacement_depth, 0.0f, 1.0f, 0.0f);
     out.relief_levels = std::min(look.relief_levels, k_relief_most_levels);
     out.transmission_map = out.transmission > 0.0f ? through : rhi::k_no_descriptor;
+    out.masks = masks;
     return out;
 }
 
@@ -166,7 +167,7 @@ gpu::EyeLook to_gpu(const EyeLook& look) {
     return out;
 }
 
-gpu::HairCardLook to_gpu(const HairCardLook& look, u32 flow, u32 root, u32 id) {
+gpu::HairCardLook to_gpu(const HairCardLook& look, u32 flow, u32 root, u32 id, u32 shine_mask) {
     const HairCardLook d;
     gpu::HairCardLook out{};
     out.shine = finite_in(look.shine, 0.0f, 4.0f, d.shine);
@@ -182,6 +183,7 @@ gpu::HairCardLook to_gpu(const HairCardLook& look, u32 flow, u32 root, u32 id) {
     out.flow_map = flow;
     out.root_map = root;
     out.id_map = id;
+    out.shine_mask = shine_mask;
     out.id_shift_dark = finite_in(look.id_shift_dark, -0.5f, 0.5f, d.id_shift_dark);
     out.id_shift_light = finite_in(look.id_shift_light, -0.5f, 0.5f, d.id_shift_light);
     out.recolor = finite_in(look.recolor, 0.0f, 1.0f, d.recolor);

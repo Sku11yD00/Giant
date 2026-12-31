@@ -128,6 +128,7 @@ inline constexpr u32 k_material_seam_shift = 19; // (bits 19 to 26)
 inline constexpr float k_seam_most = 0.5f;
 // RasterPush::kinds: the pass draws a shadow (its materials with k_material_no_shadow left out).
 inline constexpr u32 k_kinds_shadow = 1u << 8;
+inline constexpr u32 k_kinds_small = 1u << 9; // raster.slang: instances under 0.6 m in radius alone (glass's last surfaces)
 // A material's kind, as the visibility raster draws it in its own pass
 // (RasterPush::kinds): opaque one-sided 0, opaque two-sided 1, cut-out
 // one-sided 2, cut-out two-sided 3.
@@ -653,8 +654,9 @@ struct ResolvePush {
     u32 depth;
     u32 relief_patches;   // skin relief's patches and refined triangles (k_no_descriptor: none)
     u32 relief_triangles;
+    u32 far_vis; // ps_glass: read descriptor of glass's last surfaces (k_no_descriptor: none)
 };
-static_assert(sizeof(ResolvePush) == 116);
+static_assert(sizeof(ResolvePush) == 120);
 
 // Where the ground's heights are (ground_heights.slang's WaterBed): the foliage's tiles, a hashed table of
 // them and their pool, GroundTileStore. For the sea's bed, right before the swell in the water's upload; for
@@ -929,7 +931,7 @@ struct HairCardLook {
     float root_color[3];
     float root_tip;
     float tip_color[3];
-    float pad;
+    u32 shine_mask; // a read descriptor (rhi::k_no_descriptor: none)
     struct Dye {
         float color[3];
         float strength;
@@ -1001,12 +1003,17 @@ struct SkinLook {
     float displacement_depth;
     u32 relief_levels;
     u32 transmission_map; // read descriptor (rhi::k_no_descriptor: none): where it is thin
+    // Read descriptor (rhi::k_no_descriptor: none): red, the share of its detail normals drawn
+    // there; green, twice the share of `strength` (render::SkinLook::masks).
+    u32 masks;
+    u32 pad[3];
 };
-static_assert(sizeof(SkinLook) == 64);
+static_assert(sizeof(SkinLook) == 80);
+static_assert(offsetof(SkinLook, masks) == 64); // resolve.slang's k_skin_masks_look
 static_assert(offsetof(SkinLook, transmission_map) == 60); // resolve.slang's k_skin_through_look
 static_assert(offsetof(SkinLook, glow) == 40); // resolve.slang's k_skin_glow_look
 static_assert(offsetof(SkinLook, gloss) == 44); // resolve.slang's k_skin_gloss_look
-inline constexpr u32 k_skin_look_bytes = 64; // resolve.slang's and relief.slang's
+inline constexpr u32 k_skin_look_bytes = 80; // resolve.slang's and relief.slang's
 
 // A face's expression wrinkles (render::SkinWrinkles), after the looks in
 // their buffer: the sets' maps (read descriptors; k_no_descriptor: none),
@@ -1634,7 +1641,7 @@ struct WaterChop {
     float tile[3]; // metres each repeats over
     float at_x[3]; // the camera's place in each, metres (0 to its tile)
     float at_z[3];
-    u32 on;             // bit 1: the chop's fields, bit 2: the ripples', bit 4: the foam's pattern, bit 8: the sea ice's
+    u32 on;             // bit 1: the chop's fields, bit 2: the ripples', bit 4: the foam's pattern, bit 8: the sea ice's, bit 16: the pattern is the foam's pictures
     u32 ripple[2];      // descriptors (rgba32_float): the ripples' slopes
     float ripple_tile[2];
     float ripple_at_x[2]; // the camera's place in each

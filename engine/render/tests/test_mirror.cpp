@@ -366,3 +366,49 @@ GIANT_TEST("mirror: a big lake seen from just over it mirrors what stands across
         GIANT_CHECK(about(drawn.x, -seen.x, 2e-3f) && about(drawn.y, seen.y, 2e-3f) && drawn.z > 0.0f && drawn.z < 1.0f);
     }
 }
+
+GIANT_TEST("mirror: glass panes in one plane join into one reflector; far ones and all with no distance drop") {
+    View view;
+    view.position = {0.0, 1.0, 5.0};
+    const auto pane = [](double x, double y, double z = 0.0) {
+        Reflector r;
+        r.center = {x, y, z};
+        r.across = {1.0f, 0.0f, 0.0f};
+        r.up = {0.0f, 0.5f, 0.0f};
+        r.glass = true;
+        return r;
+    };
+    // A mirror, three panes of one face (the last a pane's thickness off the plane: its own), one
+    // the other way round, one far off.
+    Reflector back = pane(0.0, 1.0);
+    back.across = {-1.0f, 0.0f, 0.0f};
+    std::vector<Reflector> all{wall_mirror({50.0, 0.0, 0.0}), pane(-3.0, 1.0), pane(3.0, 3.0), back, pane(0.0, 1.0, 0.05), pane(500.0, 1.0)};
+    std::vector<Reflector> none = all;
+    join_glass(all, view, 60.0f);
+    GIANT_CHECK(all.size() == 4);
+    if (all.size() == 4) {
+        GIANT_CHECK(!all[0].glass && all[0].center.x == 50.0);
+        // The two panes' box: x -4 to 4, y 0.5 to 3.5.
+        GIANT_CHECK(all[1].glass && std::abs(all[1].center.x) < 1e-4 && std::abs(all[1].center.y - 2.0) < 1e-4 && all[1].center.z == 0.0);
+        GIANT_CHECK(about(all[1].across.x, 4.0f) && about(all[1].up.y, 1.5f));
+        GIANT_CHECK(all[2].glass && about(all[2].across.x, -1.0f)); // facing the other way: its own
+        GIANT_CHECK(all[3].glass && all[3].center.z == 0.05 && about(all[3].across.x, 1.0f));
+        // The joined one gets a view as a mirror does.
+        const MirrorView m = mirror_view(all[1], view, k_aspect, 60.0f);
+        GIANT_CHECK(m.on && about(m.offset, 5.0f));
+    }
+    // A window gets the view only past a sliver of the screen, and a mirror a third its cover comes first.
+    Reflector window = pane(0.0, 1.0);
+    window.across = {3.0f, 0.0f, 0.0f};
+    window.up = {0.0f, 1.0f, 0.0f};
+    Reflector small = wall_mirror({0.0, 1.0, 0.0});
+    small.across = {1.0f, 0.0f, 0.0f};
+    const std::vector<Reflector> both{window, small};
+    GIANT_CHECK(choose_reflector(both, view, k_aspect, 60.0f) == 1);
+    GIANT_CHECK(choose_reflector(std::span<const Reflector>(both.data(), 1), view, k_aspect, 60.0f) == 0);
+    Reflector sliver = pane(0.0, 1.0);
+    sliver.across = {0.05f, 0.0f, 0.0f};
+    GIANT_CHECK(choose_reflector(std::span<const Reflector>(&sliver, 1), view, k_aspect, 60.0f) == ~0u);
+    join_glass(none, view, 0.0f);
+    GIANT_CHECK(none.size() == 1 && !none[0].glass);
+}

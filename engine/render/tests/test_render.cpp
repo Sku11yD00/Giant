@@ -11257,7 +11257,6 @@ GIANT_TEST("render: d3d12 rain streaks, algae and the ground's dirt lie on a wal
     instances[0].position = foot;
     instances[0].scale = {40.0f, 1.0f, 40.0f};
     instances[1].mesh = renderer->builtin(BuiltinMesh::cube);
-    instances[1].position = foot + DVec3{0.0, 2.0, 0.0};
     instances[1].scale = {8.0f, 4.0f, 0.6f};
     instances[1].material = 1;
     instances[2].mesh = renderer->builtin(BuiltinMesh::cube);
@@ -11279,12 +11278,13 @@ GIANT_TEST("render: d3d12 rain streaks, algae and the ground's dirt lie on a wal
     frame.view.orientation = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, k_pi);
     frame.view.vertical_fov_degrees = 50.0f;
     frame.lighting.sun_direction = normalize_or_zero(Vec3{0.0f, 1.0f, -1.0f});
-    frame.lighting.sun_light = {1.0f, 1.0f, 1.0f};
-    frame.lighting.sky_light = {0.1f, 0.1f, 0.1f};
-    frame.lighting.ground_light = {0.1f, 0.1f, 0.1f};
+    frame.lighting.sun_light = {2.5f, 2.5f, 2.5f};
+    frame.lighting.sky_light = {0.2f, 0.2f, 0.2f};
+    frame.lighting.ground_light = {0.2f, 0.2f, 0.2f};
     struct Given {
         float streaks = 0.0f, algae = 0.0f, ground = 0.0f;
         bool roof = false;
+        float tall = 4.0f; // the wall
         Blotches blotches = Blotches::world;
     };
     const auto draw = [&](const Given& g) {
@@ -11292,6 +11292,8 @@ GIANT_TEST("render: d3d12 rain streaks, algae and the ground's dirt lie on a wal
         materials[1].grime_algae = g.algae;
         materials[1].grime_ground = g.ground;
         instances[1].blotches = g.blotches;
+        instances[1].position = foot + DVec3{0.0, g.tall * 0.5, 0.0};
+        instances[1].scale.y = g.tall;
         instances[2].position = foot + (g.roof ? DVec3{0.0, 4.5, 0.0} : DVec3{0.0, 4.5, 60.0});
         frame.materials = materials;
         frame.instances = instances;
@@ -11309,12 +11311,13 @@ GIANT_TEST("render: d3d12 rain streaks, algae and the ground's dirt lie on a wal
     // Between two heights up the wall: pixels darker than the bare wall's, and greener than they are red, in hundredths.
     struct Seen {
         int darker = -1, green = -1;
+        double by = 0.0; // how much darker, the mean
     };
     const auto look = [&](const std::vector<u8>& p, const std::vector<u8>& bare, double low, double high) {
         Seen o;
         if (p.size() != usize{k_w} * k_h * 4 || bare.size() != p.size()) return o;
         const double across = std::tan(degrees_to_radians(frame.view.vertical_fov_degrees) * 0.5) * 4.0; // (its face 4 m off)
-        int seen = 0, darker = 0, green = 0;
+        int seen = 0, darker = 0, green = 0, by = 0;
         for (u32 y = 0; y < k_h; ++y) {
             const double up = 2.0 + (0.5 - (y + 0.5) / k_h) * 2.0 * across;
             if (up < low || up > high) continue;
@@ -11322,10 +11325,11 @@ GIANT_TEST("render: d3d12 rain streaks, algae and the ground's dirt lie on a wal
                 const usize i = (usize{y} * k_w + x) * 4;
                 ++seen;
                 darker += int{p[i]} + 6 < int{bare[i]} ? 1 : 0;
-                green += int{p[i + 1]} > int{p[i]} + 6 ? 1 : 0;
+                by += int{bare[i]} - int{p[i]};
+                green += int{p[i + 1]} > int{p[i]} + 1 ? 1 : 0; // (the bare wall is grey)
             }
         }
-        if (seen > 0) o = {darker * 100 / seen, green * 100 / seen};
+        if (seen > 0) o = {darker * 100 / seen, green * 100 / seen, double(by) / seen};
         return o;
     };
     const auto bare = draw({});
@@ -11336,15 +11340,18 @@ GIANT_TEST("render: d3d12 rain streaks, algae and the ground's dirt lie on a wal
     const auto rides = draw({.streaks = 1.0f, .algae = 1.0f, .ground = 1.0f, .blotches = Blotches::own});
     const auto bare_under = draw({.roof = true});
     const auto under = draw({.streaks = 1.0f, .algae = 1.0f, .ground = 1.0f, .roof = true});
-    const Seen high = look(streaks, bare, 2.4, 3.6), low = look(streaks, bare, 0.4, 1.6);
+    const auto some = draw({.streaks = 0.4f}), tower = draw({.streaks = 0.4f, .tall = 16.0f}), tower_bare = draw({.tall = 16.0f});
+    const Seen high = look(streaks, bare, 2.4, 3.6), below = look(streaks, bare, 0.4, 1.6);
+    const double under_top = look(some, bare, 2.4, 3.6).by, far_under = look(tower, tower_bare, 2.4, 3.6).by;
     const Seen damp = look(algae, bare, 0.1, 0.5), dry = look(algae, bare, 0.8, 3.6);
     const Seen splashed = look(dirt, bare, 0.1, 0.3), roofed = look(under, bare_under, 0.1, 3.6), moving = look(rides, bare, 0.1, 3.6);
-    std::printf("on a wall outdoors: streaks darken %d high up, %d low down; algae greens %d of its foot, %d over it; dirt darkens %d; "
+    std::printf("on a wall outdoors: streaks darken %d high up, %d low down (by %.1f under the top, %.1f with the top 12 m higher); algae greens %d of its foot, %d over it; dirt darkens %d; "
                 "under a roof darker %d green %d; what moves %d\n",
-                high.darker, low.darker, damp.green, dry.green, splashed.darker, roofed.darker, roofed.green, moving.darker);
+                high.darker, below.darker, under_top, far_under, damp.green, dry.green, splashed.darker, roofed.darker, roofed.green, moving.darker);
     GIANT_CHECK(st.weather_cover && st.voxel_pending == 0); // (made in dry weather too: grime asks for it)
-    // Runs with wall between them, more to be seen under the top than at the foot.
-    GIANT_CHECK(high.darker >= 10 && high.darker <= 80 && low.darker >= 1 && low.darker < high.darker);
+    // Runs with wall between them; the same place far under a higher top has less.
+    GIANT_CHECK(high.darker >= 5 && high.darker <= 80 && below.darker >= 1);
+    GIANT_CHECK(far_under > 0.0 && under_top > far_under * 1.2);
     GIANT_CHECK(damp.green >= 5 && dry.green == 0 && dry.darker == 0);
     GIANT_CHECK(splashed.darker >= 80);
     GIANT_CHECK(roofed.darker == 0 && roofed.green == 0 && moving.darker == 0);
@@ -15773,6 +15780,16 @@ GIANT_TEST("render: glass is drawn in a pass of its own after shading, only with
     frame.instances = instances;
     st = s.settle(frame);
     GIANT_CHECK(st.glass && timed("glass"));
+    // Its far walls (off by default): glass drawn once more for its last surfaces (more draws), and not with the setting off.
+    GIANT_CHECK(!st.glass_back_walls);
+    frame.settings.glass_back_walls = true;
+    st = s.settle(frame);
+    GIANT_CHECK(st.glass_back_walls);
+    const u32 two_layers = st.draws;
+    frame.settings.glass_back_walls = false;
+    st = s.settle(frame);
+    GIANT_CHECK(st.glass && !st.glass_back_walls && st.draws < two_layers);
+    frame.settings.glass_back_walls = true;
     // The setting off, or a debug view: drawn solid, as before.
     frame.settings.glass = false;
     st = s.settle(frame);

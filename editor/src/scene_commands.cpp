@@ -272,7 +272,8 @@ Json entity_json(const Entity& e) {
                        {"facing", world::to_string(m.facing)},
                        {"width", m.width},
                        {"height", m.height},
-                       {"offset", vec3_json(m.offset)}};
+                       {"offset", vec3_json(m.offset)},
+                       {"glass", m.glass}};
     }
     if (!(e.hair == world::Hair{})) {
         const world::Hair& h = e.hair; // kept while off
@@ -569,6 +570,13 @@ Json entity_properties_listed() {
           {"additionalProperties", false},
           {"properties",
            {{"on", {{"type", "boolean"}, {"description", "It carries a mirror. Default off."}}},
+            {"glass",
+             {{"type", "boolean"},
+              {"description", "A large flat pane of glass (a cube with a glass material, under 10 cm and an eighth of its "
+                              "other sides thick, those 0.5 m or more) mirrors by itself with no mirror on: a window shows "
+                              "the street's true image (render setting glass_reflections; smooth glass, roughness under "
+                              "0.15). Default on; off: this pane keeps its soft reflections (one lying in one flat face "
+                              "with panes that mirror still shows their image)."}}},
             {"facing",
              {{"enum", {"front", "up"}},
               {"description", "front: the mirror reflects on the entity's own +z side, its height up the entity's "
@@ -1095,6 +1103,7 @@ std::string apply_fields(const Json& args, Entity& e, EditorState& state) {
         e.mirror.width = m.value("width", e.mirror.width);
         e.mirror.height = m.value("height", e.mirror.height);
         if (m.contains("offset")) e.mirror.offset = vec3_from(m["offset"]);
+        e.mirror.glass = m.value("glass", e.mirror.glass);
     }
     if (args.contains("hair")) {
         const Json& h = args["hair"];
@@ -1408,6 +1417,8 @@ Json render_settings_json(const EditorState& state) {
             {"reflections", state.render_settings.reflections},
             {"screen_space_reflections", state.render_settings.screen_space_reflections},
             {"glossy_reflections", state.render_settings.glossy_reflections},
+            {"glass_reflections", state.render_settings.glass_reflections},
+            {"glass_back_walls", state.render_settings.glass_back_walls},
             {"ambient_occlusion", state.render_settings.ambient_occlusion},
             {"ambient_occlusion_radius", state.render_settings.ambient_occlusion_radius},
             {"half_size_bounce", state.render_settings.half_size_bounce},
@@ -1493,6 +1504,7 @@ Json render_settings_json(const EditorState& state) {
             {"water_breakers", state.render_settings.water_breakers},
             {"water_chop", state.render_settings.water_chop},
             {"water_ripples", state.render_settings.water_ripples},
+            {"water_foam_pictures", state.render_settings.water_foam_pictures},
             {"water_parts_off", state.render_settings.water_parts_off},
             {"last_frame",
              {{"instances", s.instances}, {"draws", s.draws}, {"post_draws", s.post_draws}, {"multisampled", s.multisampled}, {"samples", s.samples},
@@ -1554,7 +1566,7 @@ Json render_settings_json(const EditorState& state) {
                {{"on", s.gi}, {"lit", s.gi_lit}, {"cleared", s.gi_cleared}, {"waiting", s.gi_waiting},
                 {"allowed", s.gi_allowed}, {"ms_per_brick", s.gi_ms_per_brick}, {"fixed_ms", s.gi_fixed_ms}, {"lamps", s.gi_lamps},
                 {"bodies", s.gi_bodies}}},
-              {"reflections", {{"voxel", s.reflections}, {"screen", s.screen_reflections}, {"glossy", s.glossy_reflections}}},
+              {"reflections", {{"voxel", s.reflections}, {"screen", s.screen_reflections}, {"glossy", s.glossy_reflections}, {"glass_back_walls", s.glass_back_walls}}},
               {"ambient_occlusion", s.ambient_occlusion},
               {"half_size_bounce", s.half_size_bounce},
               {"sun_pass", s.sun_pass},
@@ -2081,11 +2093,21 @@ Recut recut_kits(MeshLibrary& meshes, std::vector<world::Kit>& kits,
         const float sway = kit.pieces.front().material.sway;
         const world::Material look = kit.pieces.front().material;
         // (A building piece's kit: its pieces stay fitted to their role, as the whole one was.)
-        const world::Transform fit = !cube && kit.pieces.front().whole ? kit.pieces.front().transform : world::Transform{};
+        world::Transform fit = !cube && kit.pieces.front().whole ? kit.pieces.front().transform : world::Transform{};
+        // (One cut to fit whose whole look is stretched with its picture kept: the cut is in that mesh's name,
+        // not in its scale as it is in its pieces'. The whole look stays that mesh, made again from the file.)
+        const std::optional<MeshLibrary::Stretched> stretched = !cube && kit.pieces.front().whole ? MeshLibrary::stretched_name(kit.pieces.front().mesh) : std::nullopt;
+        if (stretched) fit.scale = {fit.scale.x * stretched->by.x, fit.scale.y * stretched->by.y, fit.scale.z * stretched->by.z};
         const auto cut = [&](const MeshLibrary::CutAsk& how) {
             std::optional<std::vector<world::KitPiece>> made = cut_kit_pieces(meshes, how, one ? std::optional(first) : std::nullopt, false, problems, why, cube);
             if (!made) return made;
             place_cut_pieces(*made, fit);
+            if (stretched && !made->empty() && made->front().whole) {
+                world::KitPiece& whole = made->front();
+                whole.mesh = kit.pieces.front().mesh;
+                whole.transform.scale = kit.pieces.front().transform.scale;
+                for (Vec3& point : whole.hull) point = {point.x * stretched->by.x, point.y * stretched->by.y, point.z * stretched->by.z};
+            }
             for (world::KitPiece& p : *made) p.material.sway = sway;
             if (kit.own_look) {
                 const world::Material of = made->front().material;
@@ -2598,7 +2620,8 @@ void request_scene_textures(EditorState& state) {
         return m.skin && !m.eye &&
                (!m.skin->detail_normal.empty() ||
                 (!m.skin->displacement.empty() && m.skin->relief_levels > 0 && m.skin->displacement_depth > 0.0f) ||
-                (!m.skin->transmission_map.empty() && m.skin->transmission > 0.0f));
+                (!m.skin->transmission_map.empty() && m.skin->transmission > 0.0f) || !m.skin->detail_mask.empty() ||
+                !m.skin->spread_mask.empty());
     };
     const auto ask_skin = [&](const world::SkinLook& s) {
         if (!s.detail_normal.empty()) state.textures->request(s);
@@ -2606,11 +2629,13 @@ void request_scene_textures(EditorState& state) {
             state.textures->request_displacement(s);
         }
         if (!s.transmission_map.empty() && s.transmission > 0.0f) state.textures->request_transmission(s);
+        state.textures->request_masks(s);
     };
     // Hair cards' own maps (Character Creator's flow, root and ID maps), the same way.
     const auto hair_maps = [](const world::Material& m) {
         return m.hair_cards && !m.skin && !m.eye &&
-               (!m.hair_cards->flow_map.empty() || !m.hair_cards->root_map.empty() || !m.hair_cards->id_map.empty());
+               (!m.hair_cards->flow_map.empty() || !m.hair_cards->root_map.empty() || !m.hair_cards->id_map.empty() ||
+                !m.hair_cards->shine_mask.empty());
     };
     const auto ask = [&](world::Shape shape, const std::string& mesh, const world::Material& m) {
         // An eye is never skin too, so its skin (only code can set both) asks for nothing.
@@ -3471,6 +3496,24 @@ std::string land(EditorState& state, Placing& p) {
     Entity e;
     std::string error = new_entity(fields, state, e);
     EntityId id = 0;
+    if (error.empty() && e.shape == world::Shape::mesh) {
+        // A plant moves in the wind by itself, as one strewn from the same file does (scatter_by_kind says which files
+        // are plants and how they move); set_entity or the Foliage card changes it for this one.
+        world::ScatterItem as_strewn;
+        as_strewn.shape = world::Shape::mesh;
+        as_strewn.material = e.material;
+        as_strewn.material.sway = as_strewn.material.flutter = 0.0f;
+        scatter_by_kind(meshes, as_strewn, nullptr);
+        // (Not what is cut out as leaves are but made of metal or glass: a grate, a fence, a window's bars.)
+        // (A metallic factor beside a metal map only scales the map: exporters write 1 there for leaves too.)
+        const world::Material* const file_look = meshes[0]->material ? &*meshes[0]->material : nullptr;
+        const bool metal_map = file_look != nullptr && (!file_look->maps.roughness_metal.empty() || !file_look->maps.metallic.empty());
+        const bool hard = (e.material.metallic >= 0.5f && !metal_map) || e.material.surface == world::Surface::metal || e.material.surface == world::Surface::glass;
+        if (!hard && e.material.sway == 0.0f && e.material.flutter == 0.0f) {
+            e.material.sway = as_strewn.material.sway;
+            e.material.flutter = as_strewn.material.flutter;
+        }
+    }
     if (error.empty()) {
         if (p.args.value("stand", false)) e.transform.position.y += standing_lift(e, state);
         id = state.scene.add(e);
@@ -4408,7 +4451,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              if (state.meshes != nullptr) {
                  for (const auto& m : state.meshes->meshes()) {
                      // (A choppable tree's own cut meshes are part of it: not listed.)
-                     if (m->path.find(MeshLibrary::k_chop_marker) == std::string::npos && m->path.find(MeshLibrary::k_cut_marker) == std::string::npos && !m->path.starts_with(MeshLibrary::k_box_prefix) && !m->path.starts_with(MeshLibrary::k_wedge_prefix)) list.push_back(mesh_json(*m));
+                     if (m->path.find(MeshLibrary::k_chop_marker) == std::string::npos && m->path.find(MeshLibrary::k_cut_marker) == std::string::npos && m->path.find(MeshLibrary::k_stretch_marker) == std::string::npos && !m->path.starts_with(MeshLibrary::k_box_prefix) && !m->path.starts_with(MeshLibrary::k_wedge_prefix)) list.push_back(mesh_json(*m));
                  }
              }
              Json on_the_way = Json::array();
@@ -4579,7 +4622,13 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "(default on) a sharp reflection from the image itself where what it meets is on screen; with "
          "glossy_reflections (default on) that one is blurred as wide as a rougher surface's highlight (from "
          "this frame's light halved six times, nothing from earlier frames) and reaches roughness 0.5 instead "
-         "of 0.4; off, every screen reflection is mirror sharp; "
+         "of 0.4; off, every screen reflection is mirror sharp; glass_reflections (default on; Medium "
+         "and Low graphics turn it off; needs planar_reflections): large flat panes of glass mirror by "
+         "themselves, the panes of one plane sharing the frame's mirrored view (set_entity's mirror.glass "
+         "false opts a pane out), a soft copy elsewhere; "
+         "glass_back_walls (default off for now): a small glass thing's far wall (a cup, a "
+         "bottle: under 0.6 m in radius) shows through its near one, glass drawn a second time for its last "
+         "surface in each pixel (last_frame.reflections.glass_back_walls: it was); "
          "last_frame.reflections says which are on. "
          "ambient_occlusion: creases, corners and contact darken the ambient light and reflections, found "
          "in this frame's depth out to ambient_occlusion_radius metres (default 1), and the ambient light "
@@ -4708,6 +4757,8 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "water_ripples: lakes, ponds and rivers take their fine waves from a real sea's slopes, sliding over still "
          "water and carried down running water (default on; off: a few made-up waves alone; "
          "last_frame.sky.water_ripples says whether water was drawn with them). "
+         "water_foam_pictures: foam is drawn through built-in pictures of real foam, a sea's lace and a river's white "
+         "water (default on; off: through a pattern of cells worked out, which read as a honeycomb where foam lay thin). "
          "water_parts_off: for measuring what the water's shading costs, the parts of it left out, bits added: 1 what "
          "stands in the water, 2 the made-up waves, 4 the chop's slopes, 8 shadows on it, 16 caustics, 32 the water's "
          "own colour, 64 lumps of froth, 128 the chop's whitecaps, 256 the sky in the mirror, 512 lamps, 1024 the air "
@@ -4755,6 +4806,8 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"reflections", {{"type", "boolean"}}},
                 {"screen_space_reflections", {{"type", "boolean"}}},
                 {"glossy_reflections", {{"type", "boolean"}}},
+                {"glass_reflections", {{"type", "boolean"}}},
+                {"glass_back_walls", {{"type", "boolean"}}},
                 {"ambient_occlusion", {{"type", "boolean"}}},
                 {"ambient_occlusion_radius", number(0.1, 4, "Metres creases and contact are looked for out to. Default 1.")},
                 {"half_size_bounce", {{"type", "boolean"}}},
@@ -4796,7 +4849,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"exposure_speed_down", number(0, 100, "Stops a second darkening. Default 1.5.")},
                 {"bloom", {{"type", "boolean"}}},
                 {"bloom_strength", number(0, 1, "Share of each pixel's light spread round. Default 0.04.")},
-                {"grime", {{"type", "boolean"}, {"description", "Materials' grime (copies' brightness, blotches, dirt from the ground, the ground's creep) as each asks. Default true; false to compare or measure."}}},
+                {"grime", {{"type", "boolean"}, {"description", "Materials' grime (copies' brightness, blotches, dirt from the ground, the ground's creep, rain streaks, algae) as each asks. Default true; false to compare or measure."}}},
                 {"night_vision", number(0, 1, "How much light too dim for colour (moon, stars) goes a cool grey, as eyes see in the dark. Default 1; 0 off.")},
                 {"tone_mapper", {{"enum", std::vector<std::string>(std::begin(render::k_tone_mapper_names),
                                                                   std::end(render::k_tone_mapper_names))}}},
@@ -4836,6 +4889,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"water_breakers", {{"type", "boolean"}}},
                 {"water_chop", {{"type", "boolean"}}},
                 {"water_ripples", {{"type", "boolean"}}},
+                {"water_foam_pictures", {{"type", "boolean"}}},
                 {"water_parts_off", number(0, render::k_water_parts, "Bits. Default 0.")},
                 {"wind_distance", number(0, 100000, "Metres from the camera that swaying materials move in the "
                                                     "wind, fading out over the last third. 0: nothing sways. "
@@ -4936,6 +4990,8 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.reflections = args.value("reflections", r.reflections);
              r.screen_space_reflections = args.value("screen_space_reflections", r.screen_space_reflections);
              r.glossy_reflections = args.value("glossy_reflections", r.glossy_reflections);
+             r.glass_reflections = args.value("glass_reflections", r.glass_reflections);
+             r.glass_back_walls = args.value("glass_back_walls", r.glass_back_walls);
              r.ambient_occlusion = args.value("ambient_occlusion", r.ambient_occlusion);
              r.ambient_occlusion_radius = args.value("ambient_occlusion_radius", r.ambient_occlusion_radius);
              r.half_size_bounce = args.value("half_size_bounce", r.half_size_bounce);
@@ -5020,6 +5076,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.water_breakers = args.value("water_breakers", r.water_breakers);
              r.water_chop = args.value("water_chop", r.water_chop);
              r.water_ripples = args.value("water_ripples", r.water_ripples);
+             r.water_foam_pictures = args.value("water_foam_pictures", r.water_foam_pictures);
              r.water_parts_off = static_cast<u32>(std::clamp(args.value("water_parts_off", static_cast<double>(r.water_parts_off)), 0.0, static_cast<double>(render::k_water_parts)));
              r.wind_distance = args.value("wind_distance", r.wind_distance);
              r.grow_pixels = args.value("grow_pixels", r.grow_pixels);

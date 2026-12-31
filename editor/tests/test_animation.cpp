@@ -662,6 +662,15 @@ GIANT_TEST("character light: capsules of characters near the camera, where they 
     GIANT_CHECK(f.run("set_render_settings", {{"glossy_reflections", false}}).value["glossy_reflections"] == false &&
                 !f.state.render_settings.glossy_reflections);
     GIANT_CHECK(f.run("set_render_settings", {{"glossy_reflections", true}}).ok && f.state.render_settings.glossy_reflections);
+    // Glass's sharp reflections, the same way.
+    GIANT_CHECK(settings.ok && settings.value["glass_reflections"] == true);
+    GIANT_CHECK(f.run("set_render_settings", {{"glass_reflections", false}}).value["glass_reflections"] == false &&
+                !f.state.render_settings.glass_reflections);
+    GIANT_CHECK(f.run("set_render_settings", {{"glass_reflections", true}}).ok && f.state.render_settings.glass_reflections);
+    GIANT_CHECK(settings.value["glass_back_walls"] == false && settings.value["last_frame"]["reflections"].contains("glass_back_walls"));
+    GIANT_CHECK(f.run("set_render_settings", {{"glass_back_walls", false}}).value["glass_back_walls"] == false &&
+                !f.state.render_settings.glass_back_walls);
+    GIANT_CHECK(f.run("set_render_settings", {{"glass_back_walls", true}}).ok && f.state.render_settings.glass_back_walls);
     // Skin's spread, the same way.
     GIANT_CHECK(settings.ok && settings.value["subsurface_scattering"] == true &&
                 settings.value["last_frame"].contains("subsurface_scattering"));
