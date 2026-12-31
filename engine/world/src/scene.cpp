@@ -1120,8 +1120,8 @@ void Scene::set_layer(Damage& layer, std::unordered_multimap<EntityId, CellCoord
 }
 
 u32 kit_cut(const Kit& kit) {
-    // (The file uncut first, then the pieces, all of one cut.)
-    for (usize i = 0; i < kit.pieces.size() && i < 2; ++i) {
+    // (The file uncut first, then the pieces, all of one cut; or a wall's own pieces first, then its windows' shards.)
+    for (usize i = 0; i < kit.pieces.size(); ++i) {
         const std::string& mesh = kit.pieces[i].mesh;
         const usize from = mesh.rfind(k_cut_mesh_marker);
         const usize to = mesh.rfind('/');
@@ -1134,9 +1134,11 @@ u32 kit_cut(const Kit& kit) {
 }
 
 bool Scene::cut_as(const KeptKit& kept) const {
-    if (kept.cut == 0) return true;
     const Kit* kit = find_kit(kept.kit);
-    return kit == nullptr || kit_cut(cut_for(*kit, kept.entity)) == kept.cut;
+    if (kit == nullptr) return true;
+    const Kit& way = cut_for(*kit, kept.entity);
+    // (Not said: a kit of plain pieces has no number to say; else from before kits had other ways to break, so the first.)
+    return kit_cut(way) == kept.cut || (kept.cut == 0 && &way == kit);
 }
 
 const KeptKit* Scene::kept_kit(EntityId id, const Transform* placed) const {
