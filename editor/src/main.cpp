@@ -2588,6 +2588,7 @@ int run(const Options& options) {
                 [&pw](const DVec3& p) { return editor::WeatherEffects::sheltered_in(pw, p); });
         }
         editor::follow_destruction(state); // (the scene's amounts of it: a world opened, an undo)
+        editor::follow_run_settings(state);
         fire.update(state, game_delta, weather.wind().velocity, weather.shown() ? editor::WeatherEffects::rain(*weather.shown()) : 0.0f);
         smoke.update(state, game_delta, weather.wind().velocity); // (before what broke is taken)
         break_effects.update(state, game_delta); // dust, chips and sound out of the seams that opened
