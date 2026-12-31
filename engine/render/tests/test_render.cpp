@@ -3323,6 +3323,40 @@ GIANT_TEST("render: d3d12 global illumination bounces colour and shuts out the s
         GIANT_CHECK(light_only[i + 1] > 60 && std::abs(int{light_only[i + 1]} - int{light_only[i + 2]}) <= 3);
         GIANT_CHECK(light_only[i] >= light_only[i + 1]);
     }
+    // A pane of glass lying over the ground beside the wall, under snow: its film's light at half size
+    // (cs_bounce_glass) against each pixel's own, the same picture likewise.
+    frame.settings.debug_view = DebugView::lit;
+    frame.settings.clouds = false;
+    frame.sky.on = true;
+    frame.sky.snow_cover = 1.0f;
+    instances.push_back(instances[1]);
+    instances[2].position = origin + DVec3{-1.0, 1.0, 0.0};
+    instances[2].scale = {4.0f, 0.02f, 4.0f};
+    instances[2].material = 2;
+    materials.emplace_back();
+    materials[2].glass = true;
+    materials[2].roughness = 0.05f;
+    frame.instances = instances;
+    frame.materials = materials;
+    const auto film = draw(true);
+    GIANT_CHECK(renderer->last_stats().glass && renderer->last_stats().glass_film_pass);
+    frame.settings.half_size_bounce = false;
+    const auto film_own = draw(true);
+    GIANT_CHECK(renderer->last_stats().glass && !renderer->last_stats().glass_film_pass);
+    if (film.size() == k_w * k_h * 4 && film_own.size() == film.size()) {
+        int most = 0;
+        double total = 0.0;
+        for (usize i = 0; i < film.size(); ++i) {
+            if (i % 4 == 3) continue;
+            const int d = std::abs(int{film[i]} - int{film_own[i]});
+            most = std::max(most, d);
+            total += d;
+        }
+        const double mean = total / (static_cast<double>(k_w) * k_h * 3.0);
+        std::printf("snowed on glass at half size against each pixel's own: largest step %d, mean %.3f levels\n", most, mean);
+        GIANT_CHECK(most <= 8);
+        GIANT_CHECK(mean <= 0.5);
+    }
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);
     device->destroy(target);
@@ -16336,6 +16370,20 @@ GIANT_TEST("render: glass is drawn in a pass of its own after shading, only with
     st = s.settle(frame);
     GIANT_CHECK(st.glass && !st.glass_back_walls && st.draws < two_layers);
     frame.settings.glass_back_walls = true;
+    // Frosted or snowed on, its film's light in a pass at half size; not on a mild day, nor with half_size_bounce off.
+    GIANT_CHECK(!st.glass_film_pass);
+    frame.sky.on = true;
+    st = s.settle(frame);
+    GIANT_CHECK(st.glass && !st.glass_film_pass);
+    frame.sky.frost = 1.0f;
+    st = s.settle(frame);
+    GIANT_CHECK(st.glass && st.half_size_bounce && st.glass_film_pass);
+    frame.settings.half_size_bounce = false;
+    st = s.settle(frame);
+    GIANT_CHECK(st.glass && !st.glass_film_pass);
+    frame.settings.half_size_bounce = true;
+    frame.sky.frost = 0.0f;
+    frame.sky.on = false;
     // The setting off, or a debug view: drawn solid, as before.
     frame.settings.glass = false;
     st = s.settle(frame);

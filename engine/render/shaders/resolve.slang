@@ -3225,7 +3225,12 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     const float film_light = g_glass_pass ? max(cone_all ? 0.0 : 1.0, saturate(g_glass_matte * k_glass_matte_fade)) : 0.0;
     if (extras.gi_on != 0 && g_glass_pass) {
         if (film_light > 0.0) {
-            bounce = voxel_bounce(w, write_buffer(extras.gi_light), f, world, surface_n, false);
+            // (Under frost or snow from its own pass at half size, cs_bounce_glass.)
+            if ((extras.bounce_on & 2u) != 0u && g_glass_matte > 0.0) {
+                bounce = read_texture(extras.bounce).Load(int3(int2(pixel), 0));
+            } else {
+                bounce = voxel_bounce(w, write_buffer(extras.gi_light), f, world, surface_n, false);
+            }
             bounce.w *= film_light;
         }
     } else if (extras.gi_on != 0 && !g_glass_pass) {
@@ -4145,6 +4150,9 @@ groupshared uint gs_bounce_misses;  // pixels no point fits, queued
 groupshared float4 gs_bounce_miss_at[64];
 groupshared uint gs_bounce_miss_pixel[64];
 
+// Set by cs_bounce_glass (a constant false in cs_bounce): the surfaces are glass's.
+static bool g_glass_bounce = false;
+
 // What shade_surface's lookup works with at a pixel: the point, its normal, whether it is a leaf
 // (two-sided with `canopy`), whether it is solid (no leaf nor blade: voxel_bounce's `beside`).
 // False where nothing is drawn.
@@ -4172,6 +4180,13 @@ bool bounce_surface(Frame f, Extras e, uint2 pixel, out float3 world, out float3
     }
     leaf = two_sided && asfloat(materials.Load(material_at + 60)) > 0.0;
     solid = !leaf && (flags & k_material_blades) == 0u;
+    if (g_glass_bounce) {
+        // Its film has no edges to search along (shade_surface). Glass no face of which stands open to the sky has
+        // no frost and no snow on it: none of its light is asked for.
+        solid = false;
+        const Sky sky = load_sky(e.sky_params, e.sky_params_offset);
+        return max(open_sky(sky, s.world, s.n), open_sky(sky, s.world, -s.n)) > 0.0;
+    }
     return true;
 }
 
@@ -4245,9 +4260,7 @@ float bounce_weight(uint2 odd, uint k) {
     return across * down;
 }
 
-[shader("compute")]
-[numthreads(8, 8, 1)]
-void cs_bounce(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint index : SV_GroupIndex) {
+void bounce_group(uint3 group, uint3 thread, uint index) {
     const Frame f = load_frame(push.frame, push.frame_offset);
     const Extras extras = load_extras(push.extras, push.extras_offset);
     const VoxelWorld w = bounce_world(extras);
@@ -4384,6 +4397,22 @@ void cs_bounce(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint i
         }
         target[first + to] = bounce_given(bounce, deep);
     }
+}
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void cs_bounce(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint index : SV_GroupIndex) {
+    bounce_group(group, thread, index);
+}
+
+// The same for glass under frost or snow, over the frame's own once shading has read it (Renderer::draw_glass;
+// `vis` is glass's): what lights the film (shade_surface's film_light). Each pixel looking it up in ps_glass was
+// some 2 of a frosted full-screen pane's 8.4 ms (the owner's PC at 4K, 2026-12-31).
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void cs_bounce_glass(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint index : SV_GroupIndex) {
+    g_glass_bounce = true;
+    bounce_group(group, thread, index);
 }
 
 
