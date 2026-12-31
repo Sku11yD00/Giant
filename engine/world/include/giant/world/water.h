@@ -151,6 +151,16 @@ float swell_scale(const Water& water);
 // shoaling draws them; a bad number: 0).
 float shoal_share(float depth, float scale);
 
+// The tide (Water::tide): a sea stands `tide` metres (over or under 0) off its `level`, the same everywhere. A river
+// that runs out into it (tidal_river) rises and falls with it at its mouth, the less the higher it lies over the
+// sea: tidal_level, its surface where it stood at `level`. A rising sea backs up into it, level.
+inline constexpr float k_most_tide = 20.0f;
+inline constexpr float k_tidal_over = 1.0f; // metres its end may lie over the sea (as WaterMeshes meets them)
+bool tidal_river(const Water& river, const Water& sea);
+double tidal_level(double level, double sea_level, double tide);
+// The highest a body's still water comes (its level; a sea's at a spring tide's high water): what grows stays over it.
+float high_water(const Water& water);
+
 // How far the wind runs over a body's open water (its fetch, metres): what
 // lets waves grow high enough to break on a shore (wave height grows about
 // as the fetch's square root, JONSWAP). A lake's: 4 x area / shore length

@@ -811,6 +811,7 @@ render::WaterLook water_look(const world::Water& w) {
     l.flow = w.kind == world::WaterKind::river ? w.flow : 0.0f;
     l.lilies = w.kind == world::WaterKind::lake ? w.lilies : 0.0f;
     l.level = static_cast<double>(w.level);
+    l.tidal = w.kind == world::WaterKind::sea && w.tide > 0.0f;
     l.plankton = w.plankton;
     return l;
 }
@@ -1941,6 +1942,11 @@ void WaterMeshes::assemble() {
         if (m_bodies[i].broken) ++m_broken;
         look[i] = static_cast<u32>(m_looks.size());
         m_looks.push_back(water_look(w));
+        for (const Body& sea : m_bodies) { // (a river that runs out into a sea with a tide goes with it)
+            if (!world::tidal_river(w, sea.water)) continue;
+            m_looks.back().tidal = true;
+            m_looks.back().level = static_cast<double>(sea.water.level);
+        }
         order.push_back(i);
     }
     std::stable_sort(order.begin(), order.end(),

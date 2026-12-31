@@ -8784,6 +8784,19 @@ waves' clock is the game's time (not a screenshot's; paused, it stands
 still; it keeps up with physics stepped by a command). `set_render_settings` `water` turns it
 off; `last_frame.water` counts triangles drawn, dropped and overflow.
 
+The tide (`world::Water::tide`, metres from low to high water; editor/src/tides.h):
+the sea stands `world::tide_share` of half of it off its level, by the scene's
+clock: the moon's part and 0.4 of it the sun's, so high about every 12 h 25 min
+and the most at a new and a full moon. No clock: none. A river that runs out
+into it rises and falls with it at its mouth (`world::tidal_level`: all of it at
+the sea's level, none from four times as high over it; a rising sea backs up
+into it). Nothing is made again as it moves: the sea is given where it stands,
+the rivers' corners are moved in water.slang (never under a thin sheet over
+their bed, so at low water a river runs on over the flats) and physics moves
+what it answers by `PhysicsWorld::set_tide`; only the shore map is built anew
+each 0.1 m, and is wet as far up as a falling sea stood. What grows keeps over
+the spring tide's high water (`world::high_water`).
+
 Small fish live in water that is deep and slow enough (editor/src/fish_schools.h,
 `Water::fish`): a square of the world 20 m wide has a school or not, the same
 each time; at most 12 schools (the nearest) and 128 fish within 55 m, drawn as instances of

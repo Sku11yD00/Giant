@@ -68,6 +68,7 @@ Json properties() {
         {"lilies", number(0, 1, "Lake: how much of its shallows (0.1 to 2 m deep) lily pads cover, in rafts: 0 none (default) to 1.")},
         {"fish", number(0, 1, "How many schools of small fish live in it, where it is deep and slow enough: 0 none to 1 (default 0.5). They dart off from who wades in.")},
         {"plankton", number(0, 1, "Glows blue by night where it is stirred (breakers, wakes, someone wading): 0 not (default) to 1 strongly.")},
+        {"tide", number(0, world::k_most_tide, "Sea: metres between low and high water at a spring tide, its level the middle (0 none, default; 1 to 3 usual, 12 the Bay of Fundy). Follows the scene's clock and its moon (set_clock): high about every 12 h 25 min.")},
         {"visible", {{"type", "boolean"}, {"description", "Hidden: not there (not drawn, nothing floats)."}}},
         {"bed_depth", number(0, world::k_most_water_bed,
                              "Lake and river: metres of water at the deepest in the bed the editor digs for it, with banks that hold "
@@ -88,6 +89,7 @@ Json water_json(const Water& w) {
               {"litter", w.litter},
               {"lilies", w.lilies},
               {"plankton", w.plankton},
+              {"tide", w.tide},
               {"fish", w.fish},
               {"visible", w.visible},
               {"bed_depth", w.bed_depth}};
@@ -130,6 +132,7 @@ std::string apply_water(const Json& args, Water& w) {
     w.litter = args.value("litter", w.litter);
     w.lilies = args.value("lilies", w.lilies);
     w.plankton = args.value("plankton", w.plankton);
+    w.tide = args.value("tide", w.tide);
     w.fish = args.value("fish", w.fish);
     w.visible = args.value("visible", w.visible);
     w.bed_depth = args.value("bed_depth", w.bed_depth);

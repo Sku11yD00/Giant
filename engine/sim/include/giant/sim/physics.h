@@ -892,6 +892,11 @@ public:
         float slope_z = 0.0f;
     };
     void set_water_ripples(std::span<const BodyRipple> ripples);
+    // The tide: how far seas with one (Water::tide) stand off their level now (metres, under 0: lower; the caller's
+    // world::tide_share of half their range), and the rivers that run out into them with them. What floats or lies
+    // in them is woken as it moves by another 5 cm. A bad number: 0.
+    void set_tide(double metres);
+    double tide() const;
     const world::Swell& swell() const;
     double swell_seconds() const;
     // Whether water whose surface is at `level` reaches `point` under it:

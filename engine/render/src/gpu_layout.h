@@ -1606,7 +1606,7 @@ struct WaterLook {
     float lilies;   // 0 to 1
     float plankton; // 0 to 1
     float level;    // camera-relative
-    float pad;
+    float tide;     // metres its water is moved by (tidal; 0: none)
 };
 static_assert(sizeof(WaterLook) == 64);
 // One travelling wave: height steepness / k * sin(k * dot(dir, xz) + phase),

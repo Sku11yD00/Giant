@@ -89,9 +89,10 @@ struct WaterBatch {
 // the default's); a vertex's look past the looks given takes the default.
 // `under_seas`: how many of the caller's indices come before the seas
 // (WaterBatch::under_seas: how many of the kept ones those are). `seconds`: the water's
-// clock, for how far each look's litter has been carried.
+// clock, for how far each look's litter has been carried; `tide`: FrameInput::sea_tide, for those `tidal`.
 WaterBatch pack_water(std::span<const WaterVertex> vertices, std::span<const u32> indices,
-                      std::span<const WaterLook> looks, const DVec3& camera, usize under_seas = 0, double seconds = 0.0);
+                      std::span<const WaterLook> looks, const DVec3& camera, usize under_seas = 0, double seconds = 0.0,
+                      double tide = 0.0);
 
 // Running water's clock at `seconds`: seconds into its cycle (0 to
 // k_water_flow_period; worked out in double, so it keeps its precision late on).

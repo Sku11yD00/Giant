@@ -929,6 +929,31 @@ WaterVaryings vs_main(uint vertex_id : SV_VertexID) {
         rapids = asfloat(b.Load(at + 24u));
         slope = b.Load(at + 28u);
     }
+    if (push.sea_on == 0u && (look & k_fall_bit) == 0u) {
+        // The tide: a river's plume goes with the sea it lies on, its mouth as world::tidal_level has it. Down no
+        // farther than a thin sheet over its bed: at low water it runs on over the flats, out to the sea.
+        const float2 tide = asfloat(b.Load2(push.looks_offset + min(look & k_look_mask, push.look_count - 1u) * k_look_bytes + 56u));
+        if (tide.y != 0.0) {
+            const bool plume = (look & k_swell_bit) != 0u;
+            const float over = saturate((p.y - tide.x) / max(-4.0 * tide.y, 0.5));
+            float moved = plume ? p.y + tide.y : tide.y > 0.0 ? max(p.y, tide.x + tide.y) : p.y + tide.y * (1.0 - over * over * (3.0 - 2.0 * over));
+            if (tide.y < 0.0) {
+                const float r = length(p.xz);
+                const WaterBed bed = load_bed();
+                float ground = 0.0;
+                float2 rise = float2(0.0, 0.0);
+                const bool held = r < k_bed_reach && bed.on != 0u && bed.samples != 0u && bed_ground(bed, p.xz, ground, rise);
+                if (held) {
+                    moved = max(moved, min(p.y, ground + (plume ? 0.06 : 0.15)));
+                }
+                if (!plume) {
+                    // (Where no ground is held it may be lower than its bed: left as it was made.)
+                    moved = held ? lerp(moved, p.y, smoothstep(0.8 * k_bed_reach, k_bed_reach, r)) : p.y;
+                }
+            }
+            p.y = moved;
+        }
+    }
     float shoal = 1.0;
     float4 breaker = float4(0.0, 0.0, 0.0, k_no_bed_deep);
     float4 lip = float4(0.0, 0.0, 0.0, 0.0);
@@ -1047,7 +1072,8 @@ struct Look {
     float carried; // metres downstream they have gone by now, wrapped at k_course_period (under 0: it does not run)
     float lilies;   // how much of its shallows lily pads cover (0 to 1; still water)
     float plankton; // how strongly it glows by night where it is stirred (0 to 1)
-    float level;    // where its surface lies still (camera-relative: a lake's), for its lily pads
+    float level;    // where its surface lies still (camera-relative: a lake's), for its lily pads; a river's with a tide in it: the sea's
+    // (And at 60 how far the tide moves it: vs_main's.)
 };
 
 Look load_look(uint index) {

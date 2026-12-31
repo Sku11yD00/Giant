@@ -1839,6 +1839,7 @@ struct Water {
     float lilies = 0.0f;              // lake: how much of its shallows lily pads cover, in rafts (0 none to 1)
     float fish = 0.5f;                // how many schools of small fish live in it (0 none to 1; none where it is shallow or fast)
     float plankton = 0.0f;            // glows blue by night where it is stirred (0 not to 1 strongly)
+    float tide = 0.0f;                // sea: metres between low and high water at a spring tide (0 none to 20), its `level` the middle; needs a Clock
     bool visible = true;              // hidden: not there (not drawn, nothing floats)
     bool from_recipe = false;         // made by the ground recipe's rivers (made again when it changes)
     float bed_depth = 0.0f;           // lake and river: how deep (metres) the editor keeps its bed dug, and its banks; 0: its ground is its author's

@@ -54,11 +54,11 @@ constexpr std::array<WaterPreset, 10> k_presets{{
     // the three first presets were one teal, PC water_place1. The open sea takes the green too within a few
     // metres; the tropical one is clear with bright turquoise in it; the northern one is cloudy grey-green.)
     {"open_ocean", "Open ocean", "Deep blue with a full swell.", WaterKind::sea,
-     {0.004f, 0.022f, 0.085f}, {0.55f, 0.16f, 0.035f}, 0.12f, 1.4f, 1.0f, 0.0f, 8.0f, 0.0f},
+     {0.004f, 0.022f, 0.085f}, {0.55f, 0.16f, 0.035f}, 0.12f, 1.4f, 1.0f, 0.0f, 8.0f, 0.0f, 0.0f, 0.0f, 1.2f},
     {"tropical_sea", "Tropical sea", "Turquoise shallows over sand, light waves.", WaterKind::sea,
-     {0.020f, 0.21f, 0.20f}, {0.30f, 0.035f, 0.045f}, 0.16f, 0.6f, 1.0f, 0.0f, 8.0f, 0.0f},
+     {0.020f, 0.21f, 0.20f}, {0.30f, 0.035f, 0.045f}, 0.16f, 0.6f, 1.0f, 0.0f, 8.0f, 0.0f, 0.0f, 0.0f, 0.4f},
     {"northern_sea", "Northern sea", "Cold, dark green-grey and rough.", WaterKind::sea,
-     {0.040f, 0.060f, 0.052f}, {0.70f, 0.38f, 0.42f}, 0.6f, 2.2f, 1.0f, 0.0f, 8.0f, 0.0f},
+     {0.040f, 0.060f, 0.052f}, {0.70f, 0.38f, 0.42f}, 0.6f, 2.2f, 1.0f, 0.0f, 8.0f, 0.0f, 0.0f, 0.0f, 3.0f},
 }};
 
 Json triple(const Vec3& v) { return Json::array({v.x, v.y, v.z}); }
@@ -739,6 +739,7 @@ Json water_look_args(const WaterPreset& p, WaterKind kind) {
     Json j = {{"color", triple(p.color)}, {"absorption", triple(p.absorption)}, {"turbidity", p.turbidity}, {"waves", p.waves}};
     if (kind == WaterKind::river && p.kind == WaterKind::river) j["flow"] = p.flow;
     if (kind == WaterKind::lake) j["lilies"] = p.lilies;
+    if (kind == WaterKind::sea && p.kind == WaterKind::sea) j["tide"] = p.tide;
     return j;
 }
 
@@ -798,6 +799,7 @@ void register_water_place_commands(ai::CommandRegistry& registry, EditorState& s
                  w.turbidity = preset->turbidity;
                  w.waves = preset->waves;
                  if (w.kind == WaterKind::lake) w.lilies = preset->lilies;
+                 if (w.kind == WaterKind::sea) w.tide = preset->tide;
              }
              if (w.kind == WaterKind::river) w.flow = sizes->flow;
              const double x = args["x"].get<double>(), z = args["z"].get<double>();

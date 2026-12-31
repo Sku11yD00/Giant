@@ -70,6 +70,7 @@ std::optional<std::string> check_water(const Water& w) {
     if (!std::isfinite(w.litter) || w.litter < 0.0f || w.litter > 1.0f) return "litter must be from 0 to 1";
     if (!std::isfinite(w.lilies) || w.lilies < 0.0f || w.lilies > 1.0f) return "lilies must be from 0 to 1";
     if (!std::isfinite(w.plankton) || w.plankton < 0.0f || w.plankton > 1.0f) return "plankton must be from 0 to 1";
+    if (!std::isfinite(w.tide) || w.tide < 0.0f || w.tide > k_most_tide) return "tide must be from 0 to 20 metres";
     if (!std::isfinite(w.fish) || w.fish < 0.0f || w.fish > 1.0f) return "fish must be from 0 to 1";
     if (!std::isfinite(w.bed_depth) || w.bed_depth < 0.0f || w.bed_depth > k_most_water_bed) return "bed_depth must be from 0 to 50 metres";
     if (w.outline.size() > k_max_water_points || w.path.size() > k_max_water_points) {
@@ -437,6 +438,23 @@ float shoal_share(float depth, float scale) {
     if (!(s > 0.0f)) return 0.0f;
     if (s >= 1.0f) return 1.0f;
     return s * s * (3.0f - 2.0f * s) * (1.0f + 0.3f * 4.0f * s * (1.0f - s) * (1.0f - s));
+}
+
+bool tidal_river(const Water& river, const Water& sea) {
+    return river.kind == WaterKind::river && sea.kind == WaterKind::sea && river.visible && sea.visible && sea.tide > 0.0f &&
+           river.path.size() >= 2 && river.path.back().level - sea.level <= k_tidal_over;
+}
+
+double tidal_level(double level, double sea_level, double tide) {
+    if (!std::isfinite(tide) || !std::isfinite(level) || tide == 0.0) return level;
+    if (tide > 0.0) return std::max(level, sea_level + tide);
+    // (All of it at the sea's own level, none from four times as high over it: it never slopes back up.)
+    const double t = std::clamp((level - sea_level) / std::max(-4.0 * tide, 0.5), 0.0, 1.0);
+    return level + tide * (1.0 - t * t * (3.0 - 2.0 * t));
+}
+
+float high_water(const Water& water) {
+    return water.kind == WaterKind::sea && std::isfinite(water.tide) ? water.level + 0.5f * std::clamp(water.tide, 0.0f, k_most_tide) : water.level;
 }
 
 double water_fetch(const Water& water) {

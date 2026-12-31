@@ -1924,6 +1924,9 @@ struct WaterLook {
     // How strongly plankton in it glows by night where it is stirred: breakers, whitecaps, wakes, what stands in a
     // current (0 none to 1; not a river's rapids).
     float plankton = 0.0f;
+    // It rises and falls with the tide (FrameInput::sea_tide): a sea with one, or a river that runs out into it, whose
+    // `level` is then that sea's (world::tidal_level: all of the tide at that level, none well over it).
+    bool tidal = false;
 };
 struct WaterVertex {
     DVec3 position{}; // world, on the surface
@@ -2325,6 +2328,9 @@ struct FrameInput {
     std::span<const EyeLook> eye_looks;
     // Hair card looks (Material::hair_card_look; at most k_max_hair_card_looks count).
     std::span<const HairCardLook> hair_card_looks;
+    // How far the tide has moved what is `tidal` off where it was given (metres, under 0: lower). The `seas` are
+    // given where they stand.
+    double sea_tide = 0.0;
     // The seas (past k_max_seas: left out, RenderStats::water_overflow).
     std::span<const SeaSurface> seas;
     // How many of water_indices (from the first; whole triangles) are

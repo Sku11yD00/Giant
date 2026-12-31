@@ -38,7 +38,9 @@ public:
     // Moves the building on (once a frame). `version`: changes whenever `water` does (WaterMeshes::version).
     // `sea_swell`: metres the sea reaches over its level at most (its swell's crest, world::swell_most, or its
     // breakers' swash where the swell dies away at the shore): its shore is wet as high as the waves reach.
-    void update(std::span<const world::Water> water, u64 version, const DVec3& camera, double sea_swell = 0.0, bool swash = false);
+    // `tide`: which of its steps the sea in `water` stands at (Tides::step; another: built anew).
+    void update(std::span<const world::Water> water, u64 version, const DVec3& camera, double sea_swell = 0.0, bool swash = false,
+                i64 tide = 0);
     // Builds the whole map for here at once (tests).
     void build_now(std::span<const world::Water> water, u64 version, const DVec3& camera, double sea_swell = 0.0, bool swash = false);
     // Forgets the map (another scene: its ground is not the old scene's water's).
@@ -80,6 +82,7 @@ private:
         double x = 0.0, z = 0.0;
         i64 sea = 0; // the swell's crest in k_sea_step
         bool swash = false; // that rise is the breakers' swash (`swash` as given)
+        i64 tide = 0;
         bool operator==(const Key&) const = default;
     };
     void start(std::span<const world::Water> water, const Key& key, double base);

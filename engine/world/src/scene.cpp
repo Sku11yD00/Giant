@@ -1512,6 +1512,7 @@ Json water_json(std::span<const Water> waters) {
                   {"fish", w.fish}};
         if (w.lilies != 0.0f) o["lilies"] = w.lilies;
         if (w.plankton != 0.0f) o["plankton"] = w.plankton;
+        if (w.tide != 0.0f) o["tide"] = w.tide;
         o["level"] = w.level; // (both always: what a body of another kind kept comes back too)
         o["flow"] = w.flow;
         if (!w.outline.empty()) {
@@ -3798,6 +3799,7 @@ void read_water(Reader& root, std::vector<Water>& out, std::string& error) {
         r.number("litter", w.litter, 0, 1);
         r.number("lilies", w.lilies, 0, 1);
         r.number("plankton", w.plankton, 0, 1);
+        r.number("tide", w.tide, 0, k_most_tide);
         r.number("fish", w.fish, 0, 1);
         r.boolean("visible", w.visible);
         r.boolean("from_recipe", w.from_recipe);

@@ -244,7 +244,13 @@ void draw_shape(const EditorState& state, const PlacedItem& item, DetailsEdit& e
         item_help("Water level (m)", water.kind == WaterKind::sea ? "Its height: the shore is where the ground rises over it."
                                                                  : "Its height. With a bed of its own its banks are raised with it.");
     }
-    if (water.kind == WaterKind::sea) return;
+    if (water.kind == WaterKind::sea) {
+        float tide = water.tide;
+        if (when_let_go("tide", tide, [&](float& v) { return ImGui::SliderFloat("Tide (m)", &v, 0.0f, 12.0f, "%.1f", ImGuiSliderFlags_AlwaysClamp); })) edit.set("tide", std::clamp(tide, 0.0f, world::k_most_tide));
+        item_help("Tide (m)", "How far it rises from low to high water, about twice a day by the scene's clock, the most at a new and a full moon. 0: none.");
+        if (tide > 0.0f && !state.scene.clock.on) ImGui::TextWrapped("The scene has no clock: the sea stands at its level (turn on Time of day).");
+        return;
+    }
     const usize count = river ? water.path.size() : water.outline.size();
     if (item.part && *item.part < count) {
         ImGui::TextDisabled("Point %zu of %zu", *item.part + 1, count);
@@ -344,6 +350,7 @@ void add_water_things(EditorState& state) {
             if (kind != WaterKind::sea) j["litter"] = w->litter;
             if (kind == WaterKind::lake) j["lilies"] = w->lilies;
             j["plankton"] = w->plankton;
+            if (kind == WaterKind::sea) j["tide"] = w->tide;
             j["fish"] = w->fish;
             j[kind == WaterKind::river ? "flow" : "level"] = kind == WaterKind::river ? w->flow : w->level;
             return j;
@@ -483,7 +490,7 @@ void add_water_things(EditorState& state) {
                          .settings = {}, .covers = {"level", "bed_depth"}, .order = 110};
         if (kind == WaterKind::river) shape.settings = {"Width", "Water level", "Fit to the ground", "Round the bends", "Digs its own bed", "Depth"};
         if (kind == WaterKind::lake) shape.settings = {"Water level", "Fit to the ground", "Round the shore", "Digs its own bed", "Depth"};
-        if (kind == WaterKind::sea) shape.settings = {"Water level"};
+        if (kind == WaterKind::sea) shape.settings = {"Water level", "Tide"};
         shape.draw = [&state](const PlacedItem& item, DetailsEdit& edit) { draw_shape(state, item, edit); };
         (void)state.placed.add_card(name, std::move(look));
         (void)state.placed.add_card(name, std::move(shape));

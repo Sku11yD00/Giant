@@ -9043,7 +9043,7 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
         return light;
     }
     WaterBatch batch = pack_water(frame.water_vertices, frame.water_indices, frame.water_looks, frame.view.position,
-                                  frame.water_indices_under_seas, frame.water_seconds);
+                                  frame.water_indices_under_seas, frame.water_seconds, frame.sea_tide);
     m_stats.water_dropped = batch.dropped;
     m_stats.water_overflow = batch.overflow || seas_left_out;
     if (!under_on && sea_count == 0 && !sim_on && batch.indices.empty()) return light;
