@@ -1912,6 +1912,11 @@ struct WaterLook {
     // The share of the wind's whitecaps it has (0 to 1; a sea has all of them whatever this says): a river none,
     // its waves are the current's; a lake the fewer the calmer it is.
     float caps = 1.0f;
+    // How many leaves and twigs float on it (0 none to 1 as under trees in autumn): carried down a river's own
+    // course (WaterVertex::course_along) at `flow` m/s, the speed the river runs; on still water at rest in the
+    // shallows.
+    float litter = 0.0f;
+    float flow = 0.0f;
 };
 struct WaterVertex {
     DVec3 position{}; // world, on the surface

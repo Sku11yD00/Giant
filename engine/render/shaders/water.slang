@@ -188,6 +188,12 @@ static const float k_trail_streak = 3.0; // a fall's foam trail's lumps: this ma
 // standing waves are laid out along its course, so they follow its bends (a pattern stretched along the flow
 // over the ground swung about the far origin wherever the flow turned).
 static const float k_course_period = 512.0;  // metres down the river its place wraps at (every cell below divides it)
+// Leaves and twigs afloat (litter_here): at most one to a square of this many metres (it goes a whole number of
+// times into k_course_period and into k_weather_wrap).
+static const float k_litter_cell = 0.64;
+static const float k_litter_most = 1.0;      // of the squares hold one where they gather most, at a litter of 1 (half that on the whole)
+static const float k_litter_across = 62.0;   // metres across a river, at most (its place across is not known past water.h's k_water_course_across_most)
+static const float k_litter_shore = 0.8;     // metres deep: on still water they lie in the shallows, none from here
 static const float k_line_from = 0.5;        // m/s: no foam lines on slower water
 static const float k_line_full = 2.0;        // m/s: as many as there are, from here
 static const float k_line_share = 0.019;     // of a running river's surface under foam lines (about, foam_strand's mean
@@ -1030,6 +1036,8 @@ struct Look {
     float waves;
     float surf; // the share of the surf running in to its shores (a narrow lake's none)
     float caps; // of the wind's whitecaps (a river's none)
+    float litter;  // how many leaves and twigs float on it (0 to 1)
+    float carried; // metres downstream they have gone by now, wrapped at k_course_period
 };
 
 Look load_look(uint index) {
@@ -1042,9 +1050,11 @@ Look load_look(uint index) {
     l.turbidity = a.w;
     l.absorption = c.xyz;
     l.waves = c.w;
-    const float2 e = asfloat(b.Load2(at + 32u));
+    const float4 e = asfloat(b.Load4(at + 32u));
     l.surf = e.x;
     l.caps = e.y;
+    l.litter = e.z;
+    l.carried = e.w;
     return l;
 }
 
@@ -1582,6 +1592,77 @@ float3 course_foam(float2 place, float speed, float footprint, out FrothMore mor
     more.second = second;
     return float3(course_faded(froth[0], froth[1], second, 1.3), course_faded(patch[0], patch[1], second, 1.2),
                   lerp(0.5, lerp(lace[0], lace[1], second), seen.x * seen.y));
+}
+
+// Leaves and twigs afloat at `place` (metres: down a river's course as they are carried, and across it; on still
+// water the ground's), which repeats every `period` metres along x (`period_y` along y; 0: never): how much of
+// the pixel one covers (w) and its colour. `share`: of the squares that hold one where they gather. A pixel is
+// `across` metres wide on the water and `away` metres long down `view` (the way looked, in `place`'s axes: a unit
+// vector). `turned`: radians they have turned since (each its own way, a whole number of times a period).
+float4 litter_here(float2 place, float period, float period_y, float share, float2 view, float across, float away, float turned) {
+    const float2 at = place / k_litter_cell;
+    int2 cell = int2(floor(at));
+    const float2 inside = (at - float2(cell)) * k_litter_cell;
+    const int around = int(period / k_litter_cell + 0.5);
+    cell.x = ((cell.x % around) + around) % around;
+    if (period_y > 0.0) {
+        const int up = int(period_y / k_litter_cell + 0.5);
+        cell.y = ((cell.y % up) + up) % up;
+    }
+    const uint3 key = uint3(uint(cell.x), uint(cell.y + 4096), 131u);
+    if (weather_unit(key) >= share) {
+        return float4(0.0, 0.0, 0.0, 0.0);
+    }
+    const uint h = weather_hash(key + uint3(0u, 0u, 1u));
+    const uint g = weather_hash(key + uint3(0u, 0u, 2u));
+    const float kind = float(h & 0xffu) / 255.0;
+    const float size = float((h >> 8u) & 0xffu) / 255.0;
+    const bool twig = kind > 0.8;
+    // (Half its length; and it lies wholly inside its square, however it is turned.)
+    const float half_long = twig ? lerp(0.06, 0.16, size) : lerp(0.028, 0.055, size);
+    const float room = k_litter_cell - 2.0 * half_long;
+    const float2 middle = half_long + room * float2(float((h >> 16u) & 0xffu), float(h >> 24u)) / 255.0;
+    const float angle = 6.2831853 * float(g & 0xffu) / 255.0 + (((g >> 8u) & 1u) != 0u ? turned : -turned);
+    float s, c;
+    sincos(angle, s, c);
+    const float2 off = inside - middle;
+    const float2 q = float2(dot(off, float2(c, s)), dot(off, float2(-s, c)));
+    const float2 way = float2(dot(view, float2(c, s)), dot(view, float2(-s, c)));
+    // The pixel's reach along it and across it.
+    const float2 reach = sqrt(across * across * way.yx * way.yx + away * away * way * way);
+    const float u = q.x / half_long;
+    float half_wide;
+    if (twig) {
+        // (A bent stick, thinner to its end, with one side shoot.)
+        half_wide = lerp(0.006, 0.003, saturate(0.5 + 0.5 * u));
+    } else {
+        // (A leaf: widest behind its middle, drawn out to its tip, on its stalk.)
+        const float blade = saturate((u + 0.7) / 1.7);
+        half_wide = max(half_long * lerp(0.4, 0.62, float((g >> 9u) & 0xffu) / 255.0) * 2.1 * blade * (1.0 - blade) * (1.35 - 0.7 * blade), 0.0015);
+    }
+    const float bent = twig ? 0.12 * half_long * (u * u - 0.5) * (((g >> 17u) & 1u) != 0u ? 1.0 : -1.0) : 0.0;
+    float beside = abs(q.y - bent);
+    if (twig) {
+        const float shoot = q.x - 0.1 * half_long;
+        if (shoot > 0.0 && shoot < 0.45 * half_long) {
+            beside = min(beside, abs(q.y - bent - 0.7 * shoot) + 0.002);
+        }
+    }
+    // (Thinner than the pixel it covers its share of it: never a pixel wide line that comes and goes.)
+    const float side = saturate((half_wide - beside) / max(reach.y, 1e-4) + 0.5) * min(2.0 * half_wide / max(reach.y, 1e-4), 1.0);
+    const float ends = saturate((half_long - abs(q.x)) / max(reach.x, 1e-4) + 0.5) * min(2.0 * half_long / max(reach.x, 1e-4), 1.0);
+    const float cover = side * ends;
+    if (cover <= 0.0) {
+        return float4(0.0, 0.0, 0.0, 0.0);
+    }
+    float3 color = float3(0.10, 0.065, 0.04); // (wet bark)
+    if (!twig) {
+        const float hue = float((g >> 18u) & 0xffu) / 255.0;
+        color = hue < 0.4 ? float3(0.17, 0.09, 0.035) : (hue < 0.7 ? float3(0.42, 0.27, 0.05) : (hue < 0.85 ? float3(0.27, 0.075, 0.03) : float3(0.11, 0.15, 0.035)));
+        // (Its rib paler, its rim darker: as much as the pixel shows of them.)
+        color *= lerp(1.0, 0.75 + 0.5 * saturate(1.0 - beside / max(0.12 * half_wide, 1e-4)) + 0.25 * saturate(1.0 - beside / half_wide), saturate(1.5 - reach.y / max(half_wide, 1e-4)));
+    }
+    return float4(color * (0.75 + 0.5 * float(g >> 26u) / 63.0), cover);
 }
 
 // A strand of foam on running water at `at` (metres down the river, across it, where it is carried): 0 to 1. The
@@ -3263,10 +3344,43 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         own = lerp(own, k_slush_albedo * lit, 0.8 * slush);
         hidden = max(0.8 * slush, foot);
     }
+    // Leaves and twigs afloat: carried down a river's course at its own speed, turning slowly, gathered in loose
+    // patches; on still water at rest over the shallows. White water swallows them; ice lies over them.
+    float littered = 0.0;
+    const float litter_away = min(footprint, pixel_width * 20.0);
+    if (look.litter > 0.0 && weather && frozen < 1.0 && !sheet && !lip_drawn && pixel_width < 0.04 && (coursed || speed < 0.2)) {
+        float share = look.litter * k_litter_most * (1.0 - saturate(rapids * 5.0));
+        float2 place = at;
+        float2 ahead = float2(1.0, 0.0);
+        if (coursed) {
+            // (A river too wide for its place across to be known there has none past that.)
+            place = float2(i.course.y - look.carried, i.course.x);
+            share *= course_noise(place, float2(8.0, 3.0), 133u);
+            share *= i.course.x < k_litter_across ? 1.0 : 0.0;
+            ahead = course_speed > 1e-3 ? i.flow / course_speed : ahead;
+        } else {
+            share *= saturate(1.0 - bed_depth / k_litter_shore) * weather_noise(at, 4.0, 133u);
+        }
+        if (share > 0.003) {
+            const float2 seen_way = v.xz / max(length(v.xz), 1e-4);
+            const float2 view = float2(dot(seen_way, ahead), dot(seen_way, float2(-ahead.y, ahead.x)));
+            const float4 leaf = litter_here(place, coursed ? k_course_period : k_weather_wrap, coursed ? 0.0 : k_weather_wrap, share, view,
+                                            pixel_width, litter_away, coursed ? 6.2831853 * 14.0 * look.carried / k_course_period : 0.0);
+            littered = leaf.w * edge * (1.0 - frozen) * saturate(2.0 - pixel_width / 0.02) * (1.0 - 0.8 * saturate(foam));
+            if (littered > 0.0) {
+                float3 lit = sky_up + f.sun_light.rgb * (saturate(l.y) * sun * 0.31830989);
+                if (have) {
+                    lit += lamp_diffuse(e, f, i.position.xy, p, own_view_z, float3(0.0, 1.0, 0.0));
+                }
+                own = lerp(own, leaf.rgb * lit, littered);
+                hidden = max(hidden, littered);
+            }
+        }
+    }
     // Ice over it: lit as a rough surface (clear ice darker: the light goes
     // on into the water), a mirror where no snow lies, the sun's glint a
     // little spread; `hidden`: how much it hides what lies under it.
-    float mirror_share = fresnel_e * (1.0 - 0.8 * slush); // how much of the mirror shows (the water's, the ice's where frozen)
+    float mirror_share = fresnel_e * (1.0 - 0.8 * slush) * (1.0 - littered); // how much of the mirror shows (the water's, the ice's where frozen)
     if (frozen > 0.0) {
         const float3 albedo = lerp(sea_iced ? k_floe_albedo : k_ice_albedo, k_ice_snow, snowed / max(frozen, 1e-4));
         // (The sky's light a little shut out by the hollow it lies in, and the light its

@@ -8698,7 +8698,10 @@ holds its own air, which is taken off before the water dims it, and the
 screen's reflection is added over it as reflect.slang's is.
 
 The editor draws its water (W2c, editor/src/water_meshes.h): each visible
-body gets its own look (colour, absorption, turbidity, waves); a lake's
+body gets its own look (colour, absorption, turbidity, waves, litter:
+the leaves and twigs afloat on it, drawn in water.slang's litter_here, one
+at most to a square of 0.64 m, moved down a river's course by its flow, at
+rest in a lake's shallows; none on water that is being simulated live); a lake's
 shore is cut into triangles at its level by ear clipping (a shore that
 crosses itself is not drawn, counted in the stats panel and
 `last_frame.water.broken_lakes`; the water commands refuse one,

@@ -662,6 +662,21 @@ GIANT_TEST("water render: under water where the near plane dips under the camera
     GIANT_CHECK(pack_water_look(l).surf == 0.0f);
     l.surf = std::nanf("");
     GIANT_CHECK(pack_water_look(l).surf == 1.0f);
+    // Its litter, and how far the river has carried it: wrapped as its course's place is, smooth days on, never
+    // a bad number.
+    GIANT_CHECK(g.litter == 0.0f && g.carried == 0.0f);
+    l.litter = 3.0f;
+    l.flow = 2.0f;
+    GIANT_CHECK(pack_water_look(l, 10.0).litter == 1.0f && pack_water_look(l, 10.0).carried == 20.0f);
+    GIANT_CHECK(pack_water_look(l, 257.0).carried == 2.0f);
+    const double days = 256.0 * 4000.0;
+    GIANT_CHECK(std::abs(pack_water_look(l, days + 1.0 / 60.0).carried - pack_water_look(l, days).carried - 2.0f / 60.0f) < 1.0e-4f);
+    const float before = pack_water_look(l, -1.0).carried;
+    GIANT_CHECK(before == k_water_course_period - 2.0f);
+    GIANT_CHECK(pack_water_look(l, std::numeric_limits<double>::quiet_NaN()).carried == 0.0f);
+    l.litter = std::nanf("");
+    l.flow = std::nanf("");
+    GIANT_CHECK(pack_water_look(l, 10.0).litter == 0.0f && pack_water_look(l, 10.0).carried == 0.0f);
 }
 
 GIANT_TEST("water render: the camera's water dims the view with no surfaces drawn, only where the near plane is under (null device)") {
@@ -1154,6 +1169,60 @@ GIANT_TEST("water render: d3d12 running water carries its waves; rapids foam; a 
     std::printf("    strands of foam on a level river, sixteen places: %.0f of one pattern, %.0f halfway, %.0f of the other, %.0f halfway\n",
                 strands[0], strands[1], strands[2], strands[3]);
     GIANT_CHECK(strands[0] + strands[2] > 4000.0 && strands[1] + strands[3] > 0.6 * (strands[0] + strands[2]));
+    // Leaves and twigs on a slow river (no foam at its speed), from a metre up: none at a litter of 0, some at 1;
+    // and followed down the river at its own speed they are the same ones, the river's place seen through them
+    // another (left where the eye was, they have gone by).
+    {
+        const std::vector<WaterVertex> before = v;
+        const DVec3 eyes = frame.view.position;
+        const Quat looked = frame.view.orientation;
+        frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -1.5707f);
+        frame.settings.water_parts_off = 2;
+        for (WaterVertex& w : v) {
+            w.position.x = w.position.x > 0.0 ? 31.5 : -31.5;
+            w.course_along = static_cast<float>(w.position.z + 200.0);
+            w.course_across = static_cast<float>(w.position.x + 31.5);
+            w.course_width = 63.0f;
+            w.rapids = 0.0f;
+            w.flow_z = 0.4f;
+            w.look = 0;
+        }
+        std::vector<WaterLook> littered(1);
+        littered[0].flow = 0.4f;
+        const auto kept_looks = frame.water_looks;
+        frame.water_looks = littered;
+        const auto leaves = [&](double z, double seconds, double x) {
+            frame.view.position = {x, 1.0, z};
+            frame.water_seconds = seconds;
+            littered[0].litter = 0.0f;
+            const auto bare = draw();
+            littered[0].litter = 1.0f;
+            const auto some = draw();
+            std::vector<int> over(usize{k_w} * k_h);
+            for (u32 y = 0; y < k_h; ++y)
+                for (u32 x_at = 0; x_at < k_w; ++x_at) over[static_cast<usize>(y) * k_w + x_at] = green(some, x_at, y) - green(bare, x_at, y);
+            return over;
+        };
+        double shown_by = 0.0, followed = 0.0, left = 0.0;
+        for (int place = 0; place < 12; ++place) {
+            const double x = -20.0 + 3.3 * place, z = -60.0 + 9.7 * place;
+            const auto now = leaves(z, 100.0, x), with = leaves(z + 2.0, 105.0, x), behind = leaves(z, 105.0, x);
+            for (usize i = 0; i < now.size(); ++i) {
+                shown_by += std::abs(now[i]);
+                followed += std::abs(now[i] - with[i]);
+                left += std::abs(now[i] - behind[i]);
+            }
+        }
+        std::printf("    leaves on a slow river, twelve places: %.0f over the bare water; five seconds on %.0f apart followed, %.0f left behind\n",
+                    shown_by, followed, left);
+        GIANT_CHECK(shown_by > 2000.0 && followed < 0.7 * left);
+        v = before;
+        frame.water_looks = kept_looks;
+        frame.view.position = eyes;
+        frame.view.orientation = looked;
+        frame.water_seconds = 10.3;
+        frame.settings.water_parts_off = 0;
+    }
     // A wake drawn where it lies in the world, from either square: tilted or foaming over one half of a square,
     // the picture changes on that side of the view (which stands at a corner where the squares repeat, off from
     // 0) and nowhere else; past the squares' edge nothing.
