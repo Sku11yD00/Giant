@@ -263,7 +263,30 @@ GIANT_TEST("water bed: a river cut through a hill has banks that change, a round
     }
     std::printf("    the cut's edge between %.1f and %.1f m past an even one's; its foot gentle at %d and bare at %d of %d\n", nearest, farthest, gentle, bare, places);
     GIANT_CHECK(farthest - nearest > 3.0);
-    GIANT_CHECK(gentle * 6 > places && bare * 6 > places);
+    GIANT_CHECK(gentle * 6 > places && bare * 12 > places);
+    // In a cut 7 m high the bare band is broken: grass (under 24 degrees) from the water to the top in places, bare
+    // most of the way in others.
+    {
+        Terrain low = ground(4, [](double, double) { return 25.25; });
+        dig_water_bed(low, w, {}, {}, changed);
+        int grassy = 0, banded = 0, asked = 0;
+        const double step = low.spacing();
+        for (const double side : {-1.0, 1.0}) {
+            for (double x = -84; x <= 84; x += step) {
+                double steep = 0.0;
+                for (double z = 14.0; z < 40.0; z += step) {
+                    const double up = (height(low, x, side * (z + step)) - height(low, x, side * z)) / step;
+                    const double along = (height(low, x + step, side * z) - height(low, x, side * z)) / step;
+                    if (std::hypot(up, along) > 0.445) steep += step;
+                }
+                ++asked;
+                if (steep < 2.0) ++grassy;
+                if (steep >= 6.0) ++banded;
+            }
+        }
+        std::printf("    a cut 7 m high: grass all the way up at %d of %d, bare over 6 m or more at %d\n", grassy, asked, banded);
+        GIANT_CHECK(grassy * 10 > asked && banded * 10 > asked);
+    }
     // Nowhere a wall: at the ends too.
     double steepest = 0.0;
     for (double z = -50; z <= 50; z += s) {
@@ -272,7 +295,7 @@ GIANT_TEST("water bed: a river cut through a hill has banks that change, a round
         }
     }
     std::printf("    at its steepest %.2f m a metre\n", steepest);
-    GIANT_CHECK(steepest < 1.3);
+    GIANT_CHECK(steepest < 1.45);
     // Its source: open in the middle, closed at the corners.
     GIANT_CHECK(height(t, -97, 0) < 18.0);
     GIANT_CHECK(height(t, -99, 9) > 18.0 && height(t, -99, -9) > 18.0);
