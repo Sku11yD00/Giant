@@ -1012,7 +1012,7 @@ def main() -> int:
                 # (Blocks of a known grey and of asphalt's own dark grey beside the road: is the road as bright as its image?)
                 h = heights([[b["x"], b["z"] - 6], [b["x"] + 2, b["z"] - 6]])
                 blocks = [tool("create_entity", {"shape": "cube", "position": [b["x"] + 2 * i, (h[i] or 0) + 0.1, b["z"] - 6], "scale": [1.5, 0.4, 1.5],
-                                                 "color": [c, c, c], "roughness": 0.8})["id"] for i, c in enumerate((0.2, 0.1))]
+                                                 "base_color": [c, c, c], "roughness": 0.8})["id"] for i, c in enumerate((0.2, 0.1))]
                 shot(f"{name}_pic_along", [main_path[10]["x"], 1.7, main_path[10]["z"]], [b["x"], 0, b["z"]])
                 shot(f"{name}_pic_above", [b["x"], 16, b["z"] - 12], [b["x"], 0, b["z"]])
                 shot(f"{name}_pic_cross_close", [-6, 3, -62], [5, 0, -49])
