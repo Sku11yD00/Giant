@@ -898,8 +898,14 @@ struct ResolveExtras {
     u32 road_count;
     // The far field's light from its own pass (resolve.slang's cs_far), the frame's size (far_on 0: none).
     u32 far_light;
+    // The near light (near_light.slang): write descriptor of the full-size rgba8 target shading
+    // writes each pixel's diffuse colour left for ambient light into (near_on 0: none written).
+    u32 near_albedo;
+    u32 near_on;
+    u32 pad_near[2];
 };
-static_assert(sizeof(ResolveExtras) == 712);
+static_assert(sizeof(ResolveExtras) == 728);
+static_assert(offsetof(ResolveExtras, near_albedo) == 712); // (shading_extras.slang's load)
 static_assert(offsetof(ResolveExtras, roads) == 696); // (shading_extras.slang's load; far_light its fourth)
 static_assert(offsetof(ResolveExtras, glow) == 680); // (shading_extras.slang's load)
 static_assert(offsetof(ResolveExtras, grime_ground) == 632); // (resolve.slang's k_grime_ground_at)
@@ -1408,6 +1414,23 @@ struct AoPush {
     u32 pad[3];
 };
 static_assert(sizeof(AoPush) == 64);
+
+// near_light.slang's NearPush.
+struct NearPush {
+    u32 frame;
+    u32 frame_offset;
+    u32 depth;
+    u32 radiance; // cs_gather
+    u32 source;   // cs_denoise's input, ps_add's light
+    u32 target;
+    u32 width; // half size
+    u32 height;
+    u32 albedo; // ps_add
+    float radius;
+    float strength;
+    u32 pad;
+};
+static_assert(sizeof(NearPush) == 48);
 
 // terrain.slang's TerrainPush.
 struct TerrainPush {

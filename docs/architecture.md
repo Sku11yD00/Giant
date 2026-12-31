@@ -475,6 +475,51 @@ an offline cooker can use it without a device.
   "ambient occlusion"; `RenderStats::ambient_occlusion`; MCP
   `set_render_settings`. The sun is left alone (its shadows are the
   shadow pages' and the contact shadows').
+  Its helpers that read depth alone (view points, normals from depth,
+  octahedral packing) are in `view_depth.slang`, shared with the near
+  light.
+- **Near light (near bounce).** `near_light.slang`, after shading (and
+  skin's spread) and before the screen reflections, the lit view with
+  ambient occlusion on (`RenderSettings::near_light`, default on;
+  `near_light_strength`, 0 to 4, default 1): light bounced between
+  things nearer than `ambient_occlusion_radius`, which the voxels (0.25 m
+  at their finest) are too coarse to show: a red rug tints the foot of
+  the wall beside it, the sunlit floor lights a table's underside, folds
+  of cloth and the gap between crates light each other. Screen space
+  indirect lighting with a visibility bitmask (Therrien, Levesque and
+  Gilet 2023) on ambient occlusion's slices: `cs_gather` at half size
+  (the full-size pixel 2i, its point and normal from depth, two slices
+  turned by the same fixed 4x4 pattern, 8 steps a side out to the radius
+  as seen, capped at 96 pixels). Each sample is a surface 0.25 m deep
+  (`k_near_thickness`, so a thin pole lets the light behind it through),
+  and the slice's half circle round the normal is 32 sectors; the
+  sectors a sample covers that nothing nearer covered send its light in
+  (this frame's radiance there, before exposure, no tap brighter than 4
+  exposed so a highlight caught by one tap does not shimmer; times the
+  cosine at the receiver in the slice, and at the sample, its normal from
+  depth, so a sunlit crate top lights nothing on the floor beside it;
+  faded towards the radius as ambient occlusion's horizon is, so what that
+  takes out is what comes back), scaled so that a place lit by 1 all
+  round gathers 1. Ambient
+  occlusion takes the ambient light out where things stand that near;
+  this puts back what those things send, and past the radius the voxel
+  bounce light has it. `cs_denoise` averages each 4x4 block (all 16
+  turns) by depth, as ambient occlusion's does; nothing is kept between
+  frames (rule 2). A full-screen draw (`ps_add`, `BlendMode::add`, the
+  radiance's alpha kept) adds it to the radiance: the four half-size
+  texels round the pixel weighted by depth, times what shading left of
+  the pixel's diffuse colour for ambient light, dimmed by the air before
+  it as its other light is (`near_albedo`, rgba8 at
+  the frame's size, written by resolve.slang's `shade_pixel` through
+  `ResolveExtras::near_albedo` for every pixel: 0 where the pixel is
+  shown as it is; mirrored views write none). Hair, water, glass and
+  particles come after and neither give nor take it. What is off the
+  screen gives none (the voxel bounce still does). Targets made the first
+  frame it is on. Off on the Low graphics level. An edge pixel's own
+  surface's colour stands for the pixel; by night its light is not
+  greyed as the ambient light is (night vision). Timed as "near light"; `RenderStats::near_light`
+  (`last_frame.near_light`); MCP `set_render_settings`; the Lighting
+  panel's Bounce light card.
 - **Contact shadows (photoreal part 4c).** `ao.slang`'s `cs_contact`,
   a compute pass of its own at full size after ambient occlusion, lit
   views (`RenderSettings::contact_shadows`, default on;
@@ -16343,7 +16388,7 @@ voxels, in the world), so the image is as sharp moving as standing still.
   those new or rebuilt still waiting. Timed as "gi".
 - Known limits: the light is only as fine as the voxels (0.25 m near the
   camera, doubling outwards), so small gaps and contact shadows are left
-  to later small-scale occlusion; walls thinner than a voxel leak light;
+  to ambient occlusion and the near light (bounce within its radius); walls thinner than a voxel leak light;
   coarse voxels are fuller than what they hold, so cones far out see a
   little too much blocked; emissive surfaces do not light the voxels yet;
   light lags changes by up to a round of the pool.

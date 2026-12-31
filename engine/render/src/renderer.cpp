@@ -597,6 +597,11 @@ namespace {
 const std::shared_future<std::vector<float>>& foam_pattern_made();
 const std::shared_future<std::vector<u8>>& foam_levels_made(u32 which);
 const std::vector<u8>* sea_ice_made(u32 picture); // (the sea ice's likewise)
+// RenderSettings::near_light_strength as used (0 to 4).
+float near_strength(const RenderSettings& settings) {
+    const float strength = settings.near_light_strength;
+    return std::isfinite(strength) ? std::clamp(strength, 0.0f, 4.0f) : 1.0f;
+}
 } // namespace
 
 Renderer::Renderer(ConstructKey, rhi::Device& device, const RendererDesc& desc)
@@ -626,7 +631,7 @@ Renderer::~Renderer() {
           m_shadow_clear_pages, m_shadow_clear_words, m_lamp_bounds_faces, m_light_clear, m_light_voxels, m_sky_view_pass,
           m_cloud_map_pass, m_high_cloud_map_pass, m_cloud_shadow_pass, m_cloud_stir_pass, m_clouds_pass, m_cloud_filter_pass, m_cover_pass, m_cover_guide_pass, m_shelter_pass, m_sky_multi_pass, m_sky_aerial_pass,
           m_air_light_pass, m_zone_fog_pass, m_sky_ambient_pass, m_aurora_pass, m_skin, m_histogram_clear, m_histogram, m_bloom_down, m_dof_pass, m_bloom_up, m_post,
-          m_ao_gtao, m_ao_denoise, m_bounce_pass, m_sun_view_pass, m_far_pass, m_sun_pass, m_edge_reset, m_edge_args, m_edge_shade, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy, m_water, m_water_sea, m_water_lip, m_water_over, m_particle_prepare, m_particle_draw, m_particle_composite,
+          m_ao_gtao, m_ao_denoise, m_near_gather, m_near_denoise, m_near_add, m_bounce_pass, m_sun_view_pass, m_far_pass, m_sun_pass, m_edge_reset, m_edge_args, m_edge_shade, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy, m_water, m_water_sea, m_water_lip, m_water_over, m_particle_prepare, m_particle_draw, m_particle_composite,
           m_resolve_spread, m_resolve_direct_spread, m_mirror_pass, m_subsurface_pass, m_hair_pose, m_hair_shadow_front,
           m_hair_shadow_sums, m_hair_light_pass, m_hair_front, m_hair_draw, m_hair_composite, m_hair_depth_pass,
           m_relief_step, m_relief_pick, m_relief_need, m_relief_emit, m_raster_relief[0], m_raster_relief[1],
@@ -653,6 +658,9 @@ Renderer::~Renderer() {
     m_device.destroy(m_particle_light);
     m_device.destroy(m_ao_raw);
     m_device.destroy(m_ao);
+    m_device.destroy(m_near_albedo);
+    m_device.destroy(m_near_raw);
+    m_device.destroy(m_near);
     m_device.destroy(m_bounce_light);
     m_device.destroy(m_sun_shadow);
     m_device.destroy(m_far_light);
@@ -888,6 +896,8 @@ bool Renderer::init() {
     pipelines.compute(m_edge_args, shaders::resolve_edge_args_cs(), "edge surfaces: counted");
     pipelines.compute(m_edge_shade, shaders::resolve_edges_cs(), "edge surfaces: shaded");
     pipelines.compute(m_ao_denoise, shaders::ao_denoise_cs(), "ambient occlusion: denoise");
+    pipelines.compute(m_near_gather, shaders::near_gather_cs(), "near light");
+    pipelines.compute(m_near_denoise, shaders::near_denoise_cs(), "near light: denoise");
     pipelines.compute(m_contact_pass, shaders::ao_contact_cs(), "contact shadows");
     pipelines.compute(m_occlusion_pass, shaders::occlusion_cs(), "character occlusion");
     pipelines.compute(m_particle_prepare, shaders::particles_prepare_cs(), "particles: light each");
@@ -1078,6 +1088,14 @@ bool Renderer::init() {
     reflect.cull = rhi::CullMode::none;
     reflect.name = "screen reflections";
     pipelines.add(m_reflect, reflect);
+    rhi::GraphicsPipelineDesc near_add;
+    near_add.vertex = shaders::near_vs();
+    near_add.pixel = shaders::near_add_ps();
+    near_add.color_formats[0] = rhi::Format::rgba16_float;
+    near_add.cull = rhi::CullMode::none;
+    near_add.blend = rhi::BlendMode::add;
+    near_add.name = "near light: added";
+    pipelines.add(m_near_add, near_add);
     rhi::GraphicsPipelineDesc water;
     water.vertex = shaders::water_copy_vs();
     water.pixel = shaders::water_copy_ps();
@@ -1288,7 +1306,7 @@ bool Renderer::init() {
           m_reflect, m_resolve_direct, m_shadow_vertex, m_shadow_clear_pages, m_shadow_clear_words, m_lamp_bounds_faces, m_light_clear,
           m_light_voxels, m_sky_view_pass, m_cloud_map_pass, m_high_cloud_map_pass, m_cloud_shadow_pass, m_cloud_stir_pass, m_clouds_pass, m_cloud_filter_pass, m_cover_pass, m_cover_guide_pass, m_shelter_pass,
           m_sky_multi_pass, m_sky_aerial_pass, m_air_light_pass, m_zone_fog_pass, m_sky_ambient_pass, m_aurora_pass, m_skin, m_histogram_clear, m_histogram,
-          m_bloom_down, m_dof_pass, m_bloom_up, m_post, m_ao_gtao, m_ao_denoise, m_bounce_pass, m_sun_pass, m_sun_view_pass, m_far_pass, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy,
+          m_bloom_down, m_dof_pass, m_bloom_up, m_post, m_ao_gtao, m_ao_denoise, m_near_gather, m_near_denoise, m_near_add, m_bounce_pass, m_sun_pass, m_sun_view_pass, m_far_pass, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy,
           m_water, m_water_sea, m_water_lip, m_water_over, m_particle_prepare, m_particle_draw, m_particle_composite, m_resolve_spread,
           m_resolve_direct_spread, m_mirror_pass, m_subsurface_pass, m_hair_pose, m_hair_shadow_front, m_hair_shadow_sums,
           m_hair_light_pass, m_hair_front, m_hair_draw, m_hair_composite, m_hair_depth_pass, m_glass}) {
@@ -2505,7 +2523,7 @@ u64 Renderer::target_bytes() const {
     };
     const rhi::TextureHandle own[] = {
         m_depth, m_vis, m_color, m_edges, m_weights, m_radiance, m_gloss, m_fallback, m_scene, m_super, m_vis_samples, m_depth_samples,
-        m_sample_groups, m_dof, m_ao_raw, m_ao, m_bounce_light, m_sun_shadow, m_far_light, m_contact, m_occlusion, m_terrain_surface, m_terrain_normal,
+        m_sample_groups, m_dof, m_ao_raw, m_ao, m_near_albedo, m_near_raw, m_near, m_bounce_light, m_sun_shadow, m_far_light, m_contact, m_occlusion, m_terrain_surface, m_terrain_normal,
         m_particle_accum, m_particle_reveal, m_particle_light, m_water_light, m_water_depth, m_glass_vis, m_glass_depth, m_glass_light, m_glass_far_vis, m_glass_far_depth,
         m_hair_depth, m_hair_accum, m_hair_reveal, m_hair_light, m_clouds_a, m_clouds_b, m_clouds_raw, m_clouds_raw_b};
     add(own);
@@ -2601,6 +2619,13 @@ bool Renderer::ensure_targets(u32 width, u32 height, bool super, bool hdr) {
     m_ao_raw = {};
     m_ao = {};
     m_ao_ready = false;
+    m_device.destroy(m_near_albedo); // made again below, when the near light is first wanted
+    m_device.destroy(m_near_raw);
+    m_device.destroy(m_near);
+    m_near_albedo = {};
+    m_near_raw = {};
+    m_near = {};
+    m_near_ready = false;
     m_device.destroy(m_bounce_light); // the frame's size: made again below
     m_bounce_light = {};
     m_bounce_ready = false;
@@ -7618,6 +7643,12 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         cmd.barrier(m_ao, rhi::ResourceState::shader_read);
         cmd.end_timing();
     }
+    // The near light (the lit view, over ambient occlusion's slices): shading writes the
+    // diffuse colour it is multiplied by, its passes follow shading.
+    const bool near_light = ambient_occlusion && settings.near_light && settings.debug_view == DebugView::lit &&
+                            near_strength(settings) > 0.0f && ensure_near();
+    if (near_light) cmd.barrier(m_near_albedo, rhi::ResourceState::shader_write);
+    m_stats.near_light = near_light;
     m_stats.ambient_occlusion = ambient_occlusion;
     // Contact shadows (lit views): this frame's depth marched towards the
     // sun for the small shadows the shadow maps miss, at full size.
@@ -8043,6 +8074,8 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     extras.dfg_size = k_dfg_size;
     extras.ao = ambient_occlusion ? m_device.read_descriptor(m_ao) : data.frame.descriptor;
     extras.ao_on = ambient_occlusion ? 1u : 0u;
+    extras.near_albedo = near_light ? m_device.write_descriptor(m_near_albedo) : data.frame.descriptor;
+    extras.near_on = near_light ? 1u : 0u;
     extras.contact = contact_shadows ? m_device.read_descriptor(m_contact) : data.frame.descriptor;
     extras.contact_on = contact_shadows ? 1u : 0u;
     // The grass's shade, grown this frame (lit views).
@@ -8382,6 +8415,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         radiance = m_subsurface[0];
     }
     m_stats.subsurface_scattering = radiance == m_subsurface[0];
+    if (near_light) add_near_light(cmd, data, settings, radiance);
     if (screen_reflections) {
         // Screen reflections from this frame's radiance (timed apart from
         // shading, so the light's cost can be read pass by pass).
@@ -10311,6 +10345,80 @@ bool Renderer::ensure_voxel_light() {
         }
     }
     return m_voxel_light.valid();
+}
+
+bool Renderer::ensure_near() {
+    if (m_near_ready) return true;
+    if (!m_near_albedo.valid()) {
+        rhi::TextureDesc desc;
+        desc.width = m_width;
+        desc.height = m_height;
+        desc.format = rhi::Format::rgba8_unorm;
+        desc.usage = rhi::TextureUsage::sampled | rhi::TextureUsage::shader_write;
+        desc.name = "near light: diffuse colour";
+        m_near_albedo = m_device.create_texture(desc);
+    }
+    for (rhi::TextureHandle* t : {&m_near_raw, &m_near}) {
+        if (t->valid()) continue;
+        rhi::TextureDesc desc;
+        desc.width = m_ao_width;
+        desc.height = m_ao_height;
+        desc.format = rhi::Format::rgba16_float;
+        desc.usage = rhi::TextureUsage::sampled | rhi::TextureUsage::shader_write;
+        desc.name = t == &m_near ? "near light" : "near light (noisy)";
+        *t = m_device.create_texture(desc);
+    }
+    m_near_ready = m_near_albedo.valid() && m_near_raw.valid() && m_near.valid() && m_near_gather.valid() &&
+                   m_near_denoise.valid() && m_near_add.valid();
+    return m_near_ready;
+}
+
+// The near light (near_light.slang): gathered at half size from this frame's radiance, denoised,
+// and added to it over the screen, times what shading left of each pixel's diffuse colour.
+void Renderer::add_near_light(rhi::CommandList& cmd, const FrameData& data, const RenderSettings& settings,
+                              rhi::TextureHandle radiance) {
+    cmd.begin_timing("near light");
+    cmd.barrier(radiance, rhi::ResourceState::shader_read);
+    cmd.barrier(m_depth, rhi::ResourceState::shader_read);
+    cmd.barrier(m_near_raw, rhi::ResourceState::shader_write);
+    gpu::NearPush near{};
+    near.frame = data.frame.descriptor;
+    near.frame_offset = data.frame.offset;
+    near.depth = m_device.read_descriptor(m_depth);
+    near.radiance = m_device.read_descriptor(radiance);
+    near.source = near.depth;
+    near.target = m_device.write_descriptor(m_near_raw);
+    near.width = m_ao_width;
+    near.height = m_ao_height;
+    near.albedo = near.depth;
+    const float radius = settings.ambient_occlusion_radius;
+    near.radius = std::isfinite(radius) ? std::clamp(radius, 0.1f, 4.0f) : 1.0f; // (ambient occlusion's)
+    near.strength = near_strength(settings);
+    cmd.set_pipeline(m_near_gather);
+    cmd.push(near);
+    cmd.dispatch((m_ao_width + 7) / 8, (m_ao_height + 7) / 8);
+    cmd.barrier(m_near_raw, rhi::ResourceState::shader_read);
+    cmd.barrier(m_near, rhi::ResourceState::shader_write);
+    near.source = m_device.read_descriptor(m_near_raw);
+    near.target = m_device.write_descriptor(m_near);
+    cmd.set_pipeline(m_near_denoise);
+    cmd.push(near);
+    cmd.dispatch((m_ao_width + 7) / 8, (m_ao_height + 7) / 8);
+    cmd.barrier(m_near, rhi::ResourceState::shader_read);
+    cmd.barrier(m_near_albedo, rhi::ResourceState::shader_read);
+    cmd.barrier(radiance, rhi::ResourceState::render_target);
+    near.source = m_device.read_descriptor(m_near);
+    near.albedo = m_device.read_descriptor(m_near_albedo);
+    near.target = 0;
+    rhi::RenderPassDesc pass;
+    pass.colors[0] = {radiance, rhi::LoadOp::load, {0.0f, 0.0f, 0.0f, 0.0f}};
+    cmd.begin_render_pass(pass);
+    cmd.set_pipeline(m_near_add);
+    cmd.push(near);
+    cmd.draw(3);
+    ++m_stats.post_draws;
+    cmd.end_render_pass();
+    cmd.end_timing();
 }
 
 bool Renderer::ensure_subsurface() {

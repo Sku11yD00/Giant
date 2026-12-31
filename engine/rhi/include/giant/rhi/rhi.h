@@ -269,6 +269,7 @@ enum class BlendMode {
     // first target adds (src + dst), the second keeps what shows through
     // (dst * (1 - src)).
     weighted_transparency,
+    add, // src + dst on colour; the alpha kept as it was (dst)
 };
 
 constexpr u32 k_max_color_targets = 5;

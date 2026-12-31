@@ -99,9 +99,10 @@ GIANT_TEST("render: the scene is one raster draw, the samples sorted and one sha
     GIANT_CHECK(renderer->last_stats().instances == 3);
     GIANT_CHECK(renderer->last_stats().clusters >= 3);
     GIANT_CHECK(!renderer->last_stats().from_gpu);
-    // Screen reflections; exposure and tone mapping; SMAA: edges, weights, blend.
-    GIANT_CHECK(renderer->last_stats().post_draws == 5);
-    GIANT_CHECK(device->last_frame_stats().draws == 3 + 5);
+    // The near light; screen reflections; exposure and tone mapping; SMAA: edges, weights, blend.
+    GIANT_CHECK(renderer->last_stats().near_light);
+    GIANT_CHECK(renderer->last_stats().post_draws == 6);
+    GIANT_CHECK(device->last_frame_stats().draws == 3 + 6);
     // The background is cleared as linear colour: 0.5 is sRGB byte 188.
     const auto pixels = device->read_texture(target);
     GIANT_CHECK(pixels.size() == 64 * 32 * 4 && pixels[0] == 188 && pixels[1] == 0);
@@ -775,19 +776,28 @@ GIANT_TEST("render: passes are timed on the GPU, in order") {
     };
     frame.settings.gpu_culling = false;
     s.draw(frame);
-    GIANT_CHECK(names() == (std::vector<std::string>{"streaming", "voxels", "gi", "raster", "multisampling", "ambient occlusion", "contact shadows", "bounce light", "shading", "screen reflections", "post",
+    GIANT_CHECK(names() == (std::vector<std::string>{"streaming", "voxels", "gi", "raster", "multisampling", "ambient occlusion", "contact shadows", "bounce light", "shading", "near light", "screen reflections", "post",
                                                      "anti-aliasing"}));
     frame.settings.gpu_culling = true;
     frame.settings.occlusion_culling = true;
     frame.settings.antialiasing = false;
     s.draw(frame);
     GIANT_CHECK(names() == (std::vector<std::string>{"streaming", "voxels", "gi", "culling", "raster", "HZB", "culling",
-                                                     "raster", "HZB", "shadows", "multisampling", "ambient occlusion", "contact shadows", "bounce light", "sun shadows", "edge surfaces", "shading", "screen reflections", "post"}));
+                                                     "raster", "HZB", "shadows", "multisampling", "ambient occlusion", "contact shadows", "bounce light", "sun shadows", "edge surfaces", "shading", "near light", "screen reflections", "post"}));
     GIANT_CHECK(s.renderer->last_stats().ambient_occlusion);
+    GIANT_CHECK(s.renderer->last_stats().near_light);
+    // The near light off (or its strength 0): no pass; with ambient occlusion off it is off too.
+    frame.settings.near_light_strength = 0.0f;
+    s.draw(frame);
+    GIANT_CHECK(!s.renderer->last_stats().near_light);
+    frame.settings.near_light_strength = NAN; // (kept in range: 1)
+    s.draw(frame);
+    GIANT_CHECK(s.renderer->last_stats().near_light);
     // Ambient occlusion off, or a debug view: no pass.
     frame.settings.ambient_occlusion = false;
     s.draw(frame);
     GIANT_CHECK(!s.renderer->last_stats().ambient_occlusion);
+    GIANT_CHECK(!s.renderer->last_stats().near_light);
     GIANT_CHECK(names() == (std::vector<std::string>{"streaming", "voxels", "gi", "culling", "raster", "HZB", "culling",
                                                      "raster", "HZB", "shadows", "multisampling", "contact shadows", "bounce light", "sun shadows", "edge surfaces", "shading", "screen reflections", "post"}));
     frame.settings.ambient_occlusion = true;
@@ -807,14 +817,14 @@ GIANT_TEST("render: passes are timed on the GPU, in order") {
     s.draw(frame);
     GIANT_CHECK(!s.renderer->last_stats().contact_shadows);
     GIANT_CHECK(names() == (std::vector<std::string>{"streaming", "voxels", "gi", "culling", "raster", "HZB", "culling",
-                                                     "raster", "HZB", "shadows", "multisampling", "ambient occlusion", "bounce light", "sun shadows", "edge surfaces", "shading", "screen reflections", "post"}));
+                                                     "raster", "HZB", "shadows", "multisampling", "ambient occlusion", "bounce light", "sun shadows", "edge surfaces", "shading", "near light", "screen reflections", "post"}));
     frame.settings.contact_shadows = true;
     // Screen reflections: timed apart from shading, only when on.
     frame.settings.screen_space_reflections = false;
     s.draw(frame);
     GIANT_CHECK(names() == (std::vector<std::string>{"streaming", "voxels", "gi", "culling", "raster", "HZB", "culling",
                                                      "raster", "HZB", "shadows", "multisampling", "ambient occlusion", "contact shadows",
-                                                     "bounce light", "sun shadows", "edge surfaces", "shading", "post"}));
+                                                     "bounce light", "sun shadows", "edge surfaces", "shading", "near light", "post"}));
     frame.settings.screen_space_reflections = true;
     frame.settings.debug_view = DebugView::clusters;
     s.draw(frame);
@@ -847,12 +857,12 @@ GIANT_TEST("render: skin spreads its light in a pass of its own after shading, w
     GIANT_CHECK(s.renderer->last_stats().subsurface_scattering);
     GIANT_CHECK(names() == (std::vector<std::string>{"streaming", "voxels", "gi", "raster", "multisampling", "ambient occlusion",
                                                      "contact shadows", "bounce light", "shading", "subsurface scattering",
-                                                     "screen reflections", "post"}));
+                                                     "near light", "screen reflections", "post"}));
     // Without screen reflections: straight on to post.
     frame.settings.screen_space_reflections = false;
     s.draw(frame);
     GIANT_CHECK(names() == (std::vector<std::string>{"streaming", "voxels", "gi", "raster", "multisampling", "ambient occlusion",
-                                                     "contact shadows", "bounce light", "shading", "subsurface scattering", "post"}));
+                                                     "contact shadows", "bounce light", "shading", "subsurface scattering", "near light", "post"}));
     frame.settings.screen_space_reflections = true;
     // The setting off, a debug view, no looks, or a look past them: no pass.
     frame.settings.subsurface_scattering = false;
@@ -1027,12 +1037,12 @@ GIANT_TEST("render: reflections trace voxel cones with gi, and the screen in a p
     frame.settings.antialiasing = false;
     RenderStats st = s.draw(frame);
     GIANT_CHECK(st.reflections && st.screen_reflections && st.glossy_reflections);
-    // Shading, then the pass that reflects, then exposure and tone mapping.
-    GIANT_CHECK(st.post_draws == 2);
+    // Shading, then the near light's and the pass that reflects, then exposure and tone mapping.
+    GIANT_CHECK(st.near_light && st.post_draws == 3);
     // Blurry reflections: the light halved before that pass (compute: no draws more), or not.
     frame.settings.glossy_reflections = false;
     st = s.draw(frame);
-    GIANT_CHECK(st.screen_reflections && !st.glossy_reflections && st.post_draws == 2);
+    GIANT_CHECK(st.screen_reflections && !st.glossy_reflections && st.post_draws == 3);
     frame.settings.glossy_reflections = true;
     st = s.draw(frame);
     GIANT_CHECK(s.device->last_frame_stats().draws == st.draws + st.post_draws + st.shadow_draws);
@@ -1043,7 +1053,7 @@ GIANT_TEST("render: reflections trace voxel cones with gi, and the screen in a p
     frame.settings.gi = true;
     frame.settings.screen_space_reflections = false;
     st = s.draw(frame);
-    GIANT_CHECK(st.reflections && !st.screen_reflections && !st.glossy_reflections && st.post_draws == 1); // exposure and tone mapping alone
+    GIANT_CHECK(st.reflections && !st.screen_reflections && !st.glossy_reflections && st.post_draws == 2); // the near light, exposure and tone mapping
     frame.settings.screen_space_reflections = true;
     frame.settings.debug_view = DebugView::lighting;
     st = s.draw(frame);
@@ -4691,12 +4701,12 @@ GIANT_TEST("render: the sky's passes run before shading in lit views, the clouds
     frame.sky.on = true;
     st = s.draw(frame); // no cover: the air alone
     GIANT_CHECK(st.sky && st.physical_sky && !st.clouds && !st.cloud_shadows);
-    GIANT_CHECK(names() == (std::vector<std::string>{"streaming", "voxels", "gi", "raster", "multisampling", "sky", "ambient occlusion", "contact shadows", "bounce light", "air light", "shading", "screen reflections", "post"}));
+    GIANT_CHECK(names() == (std::vector<std::string>{"streaming", "voxels", "gi", "raster", "multisampling", "sky", "ambient occlusion", "contact shadows", "bounce light", "air light", "shading", "near light", "screen reflections", "post"}));
     // The physical sky's passes run inside "sky"; off, the single-scattered sky and the flat ambient colours.
     frame.settings.physical_sky = false;
     st = s.draw(frame);
     GIANT_CHECK(st.sky && !st.physical_sky);
-    GIANT_CHECK(names() == (std::vector<std::string>{"streaming", "voxels", "gi", "raster", "multisampling", "sky", "ambient occlusion", "contact shadows", "bounce light", "air light", "shading", "screen reflections", "post"}));
+    GIANT_CHECK(names() == (std::vector<std::string>{"streaming", "voxels", "gi", "raster", "multisampling", "sky", "ambient occlusion", "contact shadows", "bounce light", "air light", "shading", "near light", "screen reflections", "post"}));
     frame.settings.physical_sky = true;
     frame.settings.aerial_distance = NAN; // (kept in range)
     st = s.draw(frame);
@@ -4706,7 +4716,7 @@ GIANT_TEST("render: the sky's passes run before shading in lit views, the clouds
     st = s.draw(frame);
     GIANT_CHECK(st.sky && st.clouds && st.cloud_shadows);
     GIANT_CHECK(names() ==
-                (std::vector<std::string>{"streaming", "voxels", "gi", "raster", "multisampling", "sky", "clouds", "ambient occlusion", "contact shadows", "bounce light", "air light", "shading", "screen reflections", "post"}));
+                (std::vector<std::string>{"streaming", "voxels", "gi", "raster", "multisampling", "sky", "clouds", "ambient occlusion", "contact shadows", "bounce light", "air light", "shading", "near light", "screen reflections", "post"}));
     // A bolt to the ground: drawn while it is lit, has a length and is near; not with the setting off.
     GIANT_CHECK(!st.lightning);
     frame.sky.bolt_top = {500.0, 1300.0, -3000.0};
@@ -13752,6 +13762,97 @@ GIANT_TEST("render: d3d12 ambient occlusion darkens the crease where a wall meet
     // By the crease they darken (bytes are sRGB: a 5% drop is some 12% of the light).
     GIANT_CHECK(green(on, 90) * 100 < green(off, 90) * 95);
     GIANT_CHECK(green(on, 93) * 100 < green(off, 93) * 95);
+    GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
+    device->destroy(target);
+}
+
+
+GIANT_TEST("render: d3d12 near light: a sunlit red floor tints the foot of a white wall, not the wall high up") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) return; // not on Windows
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    constexpr u32 k_w = 128, k_h = 128;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    // As the ambient occlusion test: the camera 1.5 m up, 6 m from a wall whose foot meets the
+    // floor about row 92; the floor red and in the sun from straight above, the wall white and
+    // edge on to it, lit by the grey sky alone.
+    const DVec3 camera{500.0, 1.5, 4.0};
+    std::vector<Instance> instances(2);
+    instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
+    instances[0].position = DVec3{500.0, 0.0, 0.0};
+    instances[0].scale = {20.0f, 1.0f, 20.0f};
+    instances[0].material = 0;
+    instances[1].mesh = renderer->builtin(BuiltinMesh::cube);
+    instances[1].position = DVec3{500.0, 5.0, -3.0}; // its front face at z -2
+    instances[1].scale = {20.0f, 10.0f, 2.0f};
+    instances[1].material = 1;
+    std::vector<Material> materials(2);
+    materials[0].base_color = {0.8f, 0.05f, 0.05f};
+    materials[0].roughness = 0.9f;
+    materials[1].base_color = {0.8f, 0.8f, 0.8f};
+    materials[1].roughness = 0.9f;
+    FrameInput frame = measured_frame();
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.shadows = false;
+    frame.settings.gi = false;
+    frame.settings.physical_sky = false;
+    frame.settings.reflections = false;
+    frame.settings.screen_space_reflections = false;
+    frame.settings.antialiasing = false;
+    frame.settings.contact_shadows = false;
+    frame.view.position = camera;
+    frame.instances = instances;
+    frame.materials = materials;
+    frame.lighting.background = {0.0f, 0.0f, 0.0f};
+    frame.lighting.sun_direction = {0.0f, 1.0f, 0.0f};
+    frame.lighting.sun_light = {2.0f, 2.0f, 2.0f};
+    frame.lighting.sky_light = {0.15f, 0.15f, 0.15f};
+    frame.lighting.ground_light = {0.15f, 0.15f, 0.15f};
+    const auto draw = [&](bool near) {
+        frame.settings.near_light = near;
+        int quiet = 0;
+        for (int i = 0; i < 64 && (i < 3 || quiet < 4); ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+            const RenderStats& st = renderer->last_stats();
+            quiet = st.streamed_in == 0 && st.waiting == 0 ? quiet + 1 : 0;
+        }
+        GIANT_CHECK(renderer->last_stats().near_light == near);
+        device->wait_idle();
+        return device->read_texture(target);
+    };
+    const auto channel = [](const std::vector<u8>& image, u32 y, u32 c) {
+        const usize i = (static_cast<usize>(y) * k_w + k_w / 2) * 4 + c;
+        return i < image.size() ? static_cast<int>(image[i]) : -1;
+    };
+    const std::vector<u8> off = draw(false);
+    const std::vector<u8> on = draw(true);
+    std::printf("    wall high up red %d -> %d; wall by the crease red %d -> %d, green %d -> %d; open floor red %d -> %d\n",
+                channel(off, 40, 0), channel(on, 40, 0), channel(off, 90, 0), channel(on, 90, 0), channel(off, 90, 1),
+                channel(on, 90, 1), channel(off, 115, 0), channel(on, 115, 0));
+    GIANT_CHECK(channel(off, 90, 0) > 0 && channel(off, 40, 0) > 0);
+    // The wall's foot takes the floor's red: redder, its green hardly changed.
+    GIANT_CHECK(channel(on, 90, 0) >= channel(off, 90, 0) + 8);
+    GIANT_CHECK(channel(on, 90, 0) - channel(off, 90, 0) > 2 * std::abs(channel(on, 90, 1) - channel(off, 90, 1)));
+    // Some 2.8 m up, past the radius: as it was; the open floor (nothing near over it) too.
+    GIANT_CHECK(std::abs(channel(on, 40, 0) - channel(off, 40, 0)) <= 2);
+    GIANT_CHECK(std::abs(channel(on, 115, 0) - channel(off, 115, 0)) <= 3);
     GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
     device->destroy(target);
 }

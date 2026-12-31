@@ -351,6 +351,7 @@ void lay_graphics_quality(RenderSettings& s, GraphicsQuality quality) {
         s.glass_reflections = false;
         s.glass_back_walls = false;
         s.contact_shadows = false;
+        s.near_light = false; // (an estimated 0.5 to 0.8 ms at 1080p on an RTX 3060; to be measured)
         s.shadow_softness = 0.0f;
         limit(s.gi_ms_per_frame, 0.75f);
         at_most(s.gi_bricks_per_frame, 128u);

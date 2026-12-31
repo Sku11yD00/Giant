@@ -131,6 +131,8 @@ struct Extras {
     uint roads_offset;
     uint road_count;
     uint far_light; // resolve.slang's cs_far: rgb the far field's light, a how far (far_on 0: not made)
+    uint near_albedo; // write descriptor: each pixel's diffuse colour left for ambient light (near_light.slang)
+    uint near_on;     // 1: shading writes near_albedo
 };
 
 Extras load_extras(uint descriptor, uint offset) {
@@ -307,6 +309,9 @@ Extras load_extras(uint descriptor, uint offset) {
     o.roads_offset = rd.y;
     o.road_count = rd.z;
     o.far_light = rd.w;
+    const uint2 nr = b.Load2(at + 712);
+    o.near_albedo = nr.x;
+    o.near_on = nr.y;
     return o;
 }
 

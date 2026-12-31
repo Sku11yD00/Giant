@@ -338,6 +338,8 @@ constexpr Tip k_tips[] = {
     {"Dust in the air", "How much there is in clear air for light to show in."},
     {"Characters shade the light round them", "People darken the ground and walls close to them, softly."},
     {"Characters in the bounce light", "People block and give bounce light, as walls do."},
+    {"Near bounce", "Things close together light each other: a red rug tints the wall beside it."},
+    {"Near bounce strength", "How much of that light is added. 1: as real."},
     {"Skin light spreads under its surface", "Light goes a little way into skin, so it does not look like plastic."},
     {"Skin relief near the camera", "Pores and wrinkles are real bumps up close."},
     {"Engine/Water", "Whether water is drawn at all."},
