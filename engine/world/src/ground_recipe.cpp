@@ -358,6 +358,9 @@ std::optional<std::string> check_recipe_step(const RecipeStep& step) {
             if (!(step.road_dry_roughness <= 1.0f) || (step.road_dry_roughness < 0.0f && step.road_dry_roughness != -1.0f)) {
                 return "a road's dry roughness must be 0 to 1";
             }
+            if (!(step.road_image_length >= 0.0f && step.road_image_length <= k_max_road_image_length)) {
+                return "a road's image length must be 0 to 1000";
+            }
             if (!step.props.empty() || !step.prop_changes.empty()) {
                 if (step.surface == PathSurface::plain) return "only a trail or road takes roadside props";
                 if (std::string problem = road_props_problem(step.props, step.prop_changes); !problem.empty()) return problem;
@@ -500,7 +503,9 @@ bool RecipeStep::operator==(const RecipeStep& other) const {
             (surface == other.surface && layer == other.layer && edge == other.edge && dip == other.dip &&
              road_color == other.road_color && road_roughness == other.road_roughness && road_maps == other.road_maps &&
              road_tiling == other.road_tiling && road_soft_edge == other.road_soft_edge &&
-             road_puddles == other.road_puddles && road_snow_tracks == other.road_snow_tracks && road_dry_roughness == other.road_dry_roughness && wear == other.wear && wear_pictures == other.wear_pictures &&
+             road_puddles == other.road_puddles && road_snow_tracks == other.road_snow_tracks && road_dry_roughness == other.road_dry_roughness &&
+             road_image == other.road_image && road_image_way == other.road_image_way &&
+             road_image_length == other.road_image_length && road_clear_crossings == other.road_clear_crossings && wear == other.wear && wear_pictures == other.wear_pictures &&
              baked == other.baked && props == other.props && prop_changes == other.prop_changes)) &&
            recipe_steps_alike(*this, other);
 }

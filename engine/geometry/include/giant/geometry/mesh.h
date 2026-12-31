@@ -98,8 +98,11 @@ inline constexpr u32 k_relief_fixed = 2;
 inline constexpr u32 k_relief_flat = 4;
 // A road's vertices do not grow either: their word (length 0, no relief) says how far the road's
 // edge lies from its middle there (`half`, metres, to a centimetre) and whether it lies on another
-// road (`joined`: its gutters and wheel tracks end there). Read by resolve.slang; 0: not told.
-u32 pack_laid(float half, bool joined);
+// road (`joined`: its gutters and wheel tracks end there), and which of its edges do there (`left`,
+// its uv's u under 0, and `right`: its picture's lines and verges end on that side). Read by
+// resolve.slang; 0: not told.
+u32 pack_laid(float half, bool joined, bool left, bool right);
+inline u32 pack_laid(float half, bool joined) { return pack_laid(half, joined, joined, joined); }
 Vertex unpack_vertex(const PackedVertex& packed);
 
 struct TriangleMesh {

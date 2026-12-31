@@ -19,9 +19,18 @@ bool is_road(const world::RecipeStep& s) {
            s.path.size() >= 2;
 }
 
+// A road's width (metres; its points' mean, to a decimetre, so roads of about one width share a
+// material), 0 without an image to fit to it.
+float width_of(const world::RecipeStep& s) {
+    if (s.road_maps.empty() || s.road_image == world::RoadImageKind::tile) return 0.0f;
+    float sum = 0.0f;
+    for (const world::RecipePathPoint& p : s.path) sum += p.width;
+    return std::max(std::round(sum / static_cast<float>(s.path.size()) * 10.0f) * 0.1f, 0.1f);
+}
+
 RoadLook look_of(const world::RecipeStep& s) {
     return {s.road_color, s.road_roughness, s.road_maps, std::max(s.road_tiling, world::k_min_road_tiling), s.road_puddles,
-            s.road_snow_tracks, s.road_dry_roughness};
+            s.road_snow_tracks, s.road_dry_roughness, {s.road_image, s.road_image_way, s.road_image_length, s.road_clear_crossings, width_of(s)}};
 }
 
 u64 mix(u64 h, u64 v) {
@@ -221,11 +230,16 @@ std::vector<u32> road_words(const std::vector<RoadStrip>& strips, const std::vec
         for (usize r = 0; r < s.along.size(); ++r) {
             // (A cut's outer row with its inner one: what the tracks and puddles do fades out over the
             // road before it, instead of stopping in a line across it.)
-            const auto dipped = [&](usize row) { return s.under[row * n] != 0 || s.under[row * n + n - 1] != 0; };
-            bool joined = dips && dipped(r);
-            for (usize q = r; dips && !joined && q > 0 && one_cut(s, q - 1); --q) joined = dipped(q - 1);
-            for (usize q = r; dips && !joined && q + 1 < s.along.size() && one_cut(s, q); ++q) joined = dipped(q + 1);
-            const u32 word = geometry::pack_laid(s.half[r], joined);
+            const auto dipped = [&](usize side) {
+                if (!dips) return false;
+                const auto at = [&](usize row) { return s.under[row * n + side] != 0; };
+                bool is = at(r);
+                for (usize q = r; !is && q > 0 && one_cut(s, q - 1); --q) is = at(q - 1);
+                for (usize q = r; !is && q + 1 < s.along.size() && one_cut(s, q); ++q) is = at(q + 1);
+                return is;
+            };
+            const bool left = dipped(0), right = dipped(n - 1);
+            const u32 word = geometry::pack_laid(s.half[r], left || right, left, right);
             for (usize c = 0; c < n; ++c) words[place(s.points[r * n + c])] = word;
             if (s.feet.size() == s.along.size() * 2) words[place(s.feet[r * 2])] = words[place(s.feet[r * 2 + 1])] = word;
         }

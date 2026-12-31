@@ -198,7 +198,7 @@ GIANT_TEST("road mesh: its width and where it lies on another road at every vert
     GIANT_CHECK(words.size() == mesh.vertices.size() && !words.empty());
     for (usize k = 0; k < words.size(); ++k) {
         const u32 row = static_cast<u32>(std::lround(mesh.vertices[k].position.z / 2.0f));
-        GIANT_CHECK(words[k] == geometry::pack_laid(2.0f + static_cast<float>(row), row == 3)); // (walls' lower points too)
+        GIANT_CHECK(words[k] == geometry::pack_laid(2.0f + static_cast<float>(row), row == 3, false, row == 3)); // (walls' lower points too)
         GIANT_CHECK(geometry::unpack_grow(words[k]) == Vec3{} && (words[k] & geometry::k_relief_vertex) == 0);
     }
     GIANT_CHECK(geometry::pack_laid(3.5f, false) == 350u << 8 && geometry::pack_laid(0.0f, true) == 0);
@@ -306,6 +306,104 @@ GIANT_TEST("road meshes: a road's puddles, snow tracks and tiling reach what is 
     drawn();
     GIANT_CHECK(near_shifts(0.1f - mean, 0.0f) && roads.stats().built == built);
     frame.textures = nullptr;
+    std::filesystem::remove_all(dir, ec);
+}
+
+GIANT_TEST("road meshes: a picture of a road reaches what is drawn as it lies in it, once it is read; a tile, or one told to be, does not") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::null;
+    auto device = rhi::create_device(desc);
+    auto renderer = render::Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    MeshLibrary meshes(renderer.get());
+    Fixture f;
+    GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {63, 63}}, {"samples", 64}, {"height", 5}}).ok);
+    world::Scene& scene = f.state.scene;
+    world::RecipeStep road;
+    road.kind = world::RecipeStepKind::path;
+    road.surface = world::PathSurface::road;
+    road.path = {{4.0, 20.0, 6.0f}, {60.0, 20.0, 10.0f}};
+    std::error_code ec;
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "giant_road_picture";
+    std::filesystem::remove_all(dir, ec);
+    std::filesystem::create_directories(dir);
+    // Half a road running left to right, twice as wide as high: grey tarmac from its top, a white line at 0.6, a
+    // brown verge that fades out from 0.8 down.
+    {
+        std::vector<u8> rgba(256 * 128 * 4);
+        for (usize y = 0; y < 128; ++y) {
+            for (usize x = 0; x < 256; ++x) {
+                u8* p = &rgba[(y * 256 + x) * 4];
+                const bool line = y >= 76 && y < 80, verge = y >= 84;
+                p[0] = line ? 240 : verge ? 120 : 90;
+                p[1] = line ? 240 : 90;
+                p[2] = line ? 240 : verge ? 50 : 90;
+                p[3] = y < 102 ? 255 : 0;
+            }
+        }
+        const std::string png = encode_png_rgba(256, 128, rgba);
+        std::ofstream(dir / "half.png", std::ios::binary).write(png.data(), static_cast<std::streamsize>(png.size()));
+    }
+    road.road_maps.base_color = (dir / "half.png").generic_string();
+    scene.recipe.steps.push_back(road);
+    TerrainMeshes terrain(renderer.get());
+    RoadMeshes roads(renderer.get());
+    TextureLibrary textures(renderer.get(), {});
+    SceneFrame frame;
+    frame.roads = &roads;
+    frame.textures = &textures;
+    rhi::TextureDesc target_desc;
+    target_desc.width = 64;
+    target_desc.height = 64;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    const auto drawn = [&] {
+        for (int i = 0; i < 6; ++i) {
+            terrain.finish(scene.terrain);
+            roads.finish(scene.terrain, scene.recipe);
+            textures.finish();
+            scene_frame(scene, *renderer, meshes, frame, &terrain);
+            render::FrameInput input;
+            input.view.position = {32.0, 12.0, 60.0};
+            input.instances = frame.instances;
+            input.cells = frame.cells;
+            input.materials = frame.materials;
+            if (rhi::CommandList* cmd = device->begin_frame(nullptr); cmd != nullptr) {
+                renderer->render(*cmd, target, input);
+                device->end_frame();
+            }
+        }
+        render::Material::RoadImage is;
+        int laid = 0;
+        for (const render::Instance& i : frame.instances) {
+            if (i.mesh == render::k_no_mesh || !i.laid) continue;
+            is = frame.materials[i.material].road_image;
+            ++laid;
+        }
+        GIANT_CHECK(laid == 1);
+        return is;
+    };
+    render::Material::RoadImage is = drawn();
+    const u64 built = roads.stats().built;
+    GIANT_CHECK(is.strip && is.half && is.turned && is.from == 0.0f && std::abs(is.to - 0.797f) < 0.02f);
+    GIANT_CHECK(is.plain_from == 0.0f && is.plain_to > 0.5f && is.plain_to < 0.594f); // (the tarmac, short of the line)
+    // Unstretched: 4 m (half its mean width) over 0.797 of the image's height, and its width is twice that.
+    GIANT_CHECK(std::abs(is.length - 4.0f / is.to * 2.0f) < 0.01f);
+    // Its settings, each alone; no mesh made again for any.
+    world::RecipeStep& s = scene.recipe.steps[0];
+    s.road_image_length = 3.0f;
+    GIANT_CHECK(drawn().length == 3.0f);
+    s.road_clear_crossings = false;
+    is = drawn();
+    GIANT_CHECK(is.strip && is.plain_from == is.plain_to);
+    s.road_image = world::RoadImageKind::whole;
+    GIANT_CHECK(drawn().strip && !drawn().half);
+    s.road_image = world::RoadImageKind::tile;
+    GIANT_CHECK(drawn() == render::Material::RoadImage{} && roads.stats().built == built);
+    frame.textures = nullptr;
+    device->destroy(target);
     std::filesystem::remove_all(dir, ec);
 }
 
@@ -2270,7 +2368,8 @@ GIANT_TEST("a road's cards: nothing asked for untouched; every control dragged, 
             const world::RecipeStep usual;
             GIANT_CHECK(f.run("set_path", {{"step", 0}, {"amount", 0.3}, {"layer", 2}, {"edge", 3.0}, {"wear", 0.7},
                                            {"road", {{"color", {0.9, 0.1, 0.1}}, {"roughness", 0.1}, {"soft_edge", 0.77}, {"tiling", 9.0}, {"puddles", 0.2},
-                                                     {"snow_tracks", 0.123}, {"dry_roughness", 0.33},
+                                                     {"snow_tracks", 0.123}, {"dry_roughness", 0.33}, {"image", "half"}, {"image_way", "up"}, {"image_length", 7.0},
+                                                     {"clear_crossings", false},
                                                      {"maps", {{"base_color", "a.png"}, {"normal", "b.png"}, {"roughness", "r.png"}}}}}}).ok);
             for (float y = row; y < 2390.0f; y += row) {
                 frame({13.0f, y}, false);
@@ -2284,6 +2383,7 @@ GIANT_TEST("a road's cards: nothing asked for untouched; every control dragged, 
             GIANT_CHECK(s.road_puddles == usual.road_puddles && s.road_snow_tracks == usual.road_snow_tracks && s.road_maps.base_color.empty() &&
                         s.road_maps.normal.empty() && s.prop_changes.empty());
             GIANT_CHECK(s.road_dry_roughness == usual.road_dry_roughness && s.road_maps.roughness.empty());
+            GIANT_CHECK(s.road_image == usual.road_image && s.road_image_way == usual.road_image_way && s.road_image_length == 0.0f && s.road_clear_crossings);
             GIANT_CHECK(s.path == start.steps[0].path);
         }
         for (const std::string& r : refused) log_warning("test", r.substr(0, 400));

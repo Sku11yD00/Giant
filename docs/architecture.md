@@ -3842,6 +3842,19 @@ moved, turned off or given other numbers, and the ground follows.
   image as it is, a number names the mean. It is done before `weather_surface`, so rain,
   puddles and ice shine as on any road, and a slab a stomp throws off the road takes it too.
   The pictures road wear lays (`wear_pictures`) keep their own roughness.
+  Most road packs ship pictures of a road, not tiles: a whole road wide, or half of one
+  mirrored, its verges and painted lines in them, running along the image's height or its
+  width. `world::fit_road_image` (road_image.h) tells how one lies from its colour's and
+  alpha's means over 64 slices each way (`texture::ColorSummary::across`, `down`, measured
+  with the voxel world's colour): automatic only for an image whose alpha fades out along
+  one side or two opposite ones, `road.image`, `image_way` and `image_length` say otherwise.
+  It finds where the road lies in the image and which part of that is bare surface, with no
+  line or verge. The mesh stays as it is (its uv is metres, which wear and weather go by);
+  `road_image` in resolve.slang turns the uv, its steps and the tangent to the picture's
+  where its textures are read (`render::Material::RoadImage`), so a road that widens
+  widens its picture. Where a side of the road lies on another (`geometry::pack_laid`'s
+  left and right) only the bare part is read, folded back and forth from where it ends: lines
+  stop at a crossing as paint does, with one texture read, no blend.
   A road's side frays into the ground (`road.soft_edge`, 0 to 1): the
   mesh's edge vertices, and its wall's, carry a mark in their u, a whole
   4096 texture repeats out for each of up to 7 levels (`k_road_soft_shift`;

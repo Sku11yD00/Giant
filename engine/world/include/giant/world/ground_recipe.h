@@ -35,6 +35,7 @@
 #include "giant/world/material_maps.h"
 #include "giant/world/road_prop_rules.h"
 #include "giant/world/terrain_brush.h"
+#include "giant/world/road_image.h"
 
 #include <memory>
 #include <optional>
@@ -275,6 +276,16 @@ struct RecipeStep {
     // as it is. 0: as the image has it, whatever it is. Else the mean to bring it to, to 1.
     // Nothing without a roughness image; rain, ice and snow change the road after it.
     float road_dry_roughness = -1.0f;
+    // What its images are of (road_image.h; the colour image tells, the others lie as it does): a
+    // tile, or a picture of a whole road or half of one, and which way the road runs in it.
+    RoadImageKind road_image = RoadImageKind::automatic;
+    RoadImageWay road_image_way = RoadImageWay::automatic;
+    // A picture's length along the road, metres (0: as long as leaves it unstretched on a road
+    // of its width; a tile's is road_tiling).
+    float road_image_length = 0.0f;
+    // Where the road lies on another its picture's bare surface alone is drawn, no painted lines
+    // or verges across the other road (false: the picture as it is).
+    bool road_clear_crossings = true;
     // How worn a trail or road looks, 0 (new) to 1 (RoadWear: a road's cracks, patches and
     // potholes, a trail's ruts and mud holes, scattered along it, the same each time).
     float wear = 0.0f;
