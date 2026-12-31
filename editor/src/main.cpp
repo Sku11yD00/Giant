@@ -1494,6 +1494,14 @@ int run(const Options& options) {
                     }
                 }
             }
+            if (input.settings.water) { // (and a lake's, where lily pads root)
+                for (const world::Water& w : state.scene.water) {
+                    if (w.kind == world::WaterKind::lake && w.visible && w.lilies > 0.0f) {
+                        ground_reach = std::max(ground_reach, static_cast<double>(render::k_water_bed_reach));
+                        break;
+                    }
+                }
+            }
             // (And dirt splashed up from it, on whatever stands on it.)
             if (input.settings.grime) ground_reach = std::max(ground_reach, static_cast<double>(render::k_grime_ground_reach));
             const std::vector<world::CellCoord> crushed = physics.take_crushed();

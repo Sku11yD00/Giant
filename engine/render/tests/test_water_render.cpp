@@ -674,6 +674,9 @@ GIANT_TEST("water render: under water where the near plane dips under the camera
     const float before = pack_water_look(l, -1.0).carried;
     GIANT_CHECK(before == k_water_course_period - 2.0f);
     GIANT_CHECK(pack_water_look(l, std::numeric_limits<double>::quiet_NaN()).carried == 0.0f);
+    l.lilies = 2.0f;
+    l.plankton = -1.0f;
+    GIANT_CHECK(pack_water_look(l).lilies == 1.0f && pack_water_look(l).plankton == 0.0f);
     l.litter = std::nanf("");
     l.flow = std::nanf("");
     GIANT_CHECK(pack_water_look(l, 10.0).litter == 0.0f && pack_water_look(l, 10.0).carried == -1.0f);

@@ -9139,11 +9139,11 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
         std::memcpy(bytes + obstacles_at + 4, around, sizeof(around));
     }
     const bool breakers = m_bed_on && m_foliage_heights->samples() > 0 && frame.settings.water_breakers;
-    if (m_bed_on && m_foliage_heights->samples() > 0 && (frame.settings.water_shoaling || frame.settings.water_breakers)) {
+    if (m_bed_on && m_foliage_heights->samples() > 0) { // (lily pads root by it too, whatever the swell does)
         gpu::WaterBed bed = ground_heights_of(frame.view);
         bed.on = (frame.settings.water_shoaling ? 1u : 0u) | (frame.settings.water_breakers ? 2u : 0u);
         std::memcpy(bytes + bed_at, &bed, sizeof bed);
-        m_stats.water_bed = true;
+        m_stats.water_bed = bed.on != 0;
     }
     {
         gpu::WaterChop chop{};

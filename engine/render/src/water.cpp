@@ -28,6 +28,8 @@ gpu::WaterLook look_for_gpu(const WaterLook& l, double seconds) {
     g.surf = clamp_or(l.surf, 0.0f, 1.0f, d.surf);
     g.caps = clamp_or(l.caps, 0.0f, 1.0f, d.caps);
     g.litter = clamp_or(l.litter, 0.0f, 1.0f, d.litter);
+    g.lilies = clamp_or(l.lilies, 0.0f, 1.0f, d.lilies);
+    g.plankton = clamp_or(l.plankton, 0.0f, 1.0f, d.plankton);
     // (Worked out in double and wrapped, so it runs on smoothly however late it is.)
     const double gone = std::fmod(seconds * static_cast<double>(clamp_or(l.flow, 0.0f, 20.0f, 0.0f)), static_cast<double>(k_water_course_period));
     g.carried = !(l.flow > 0.0f) ? -1.0f

@@ -1917,6 +1917,12 @@ struct WaterLook {
     // at rest).
     float litter = 0.0f;
     float flow = 0.0f;
+    // How much of its shallows (0.1 to 2 m deep, still water, where set_foliage_heights holds the ground) lily pads
+    // cover, in rafts (0 none to 1).
+    float lilies = 0.0f;
+    // How strongly plankton in it glows by night where it is stirred: breakers, whitecaps, wakes, what stands in a
+    // current (0 none to 1).
+    float plankton = 0.0f;
 };
 struct WaterVertex {
     DVec3 position{}; // world, on the surface

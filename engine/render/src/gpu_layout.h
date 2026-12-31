@@ -1603,8 +1603,11 @@ struct WaterLook {
     float caps; // 0 to 1
     float litter;  // 0 to 1
     float carried; // metres downstream its litter has gone, wrapped at k_water_course_period; under 0: it does not run
+    float lilies;   // 0 to 1
+    float plankton; // 0 to 1
+    float pad[2];
 };
-static_assert(sizeof(WaterLook) == 48);
+static_assert(sizeof(WaterLook) == 64);
 // One travelling wave: height steepness / k * sin(k * dot(dir, xz) + phase),
 // xz camera-relative (the camera's own place folded into phase).
 struct WaterWave {

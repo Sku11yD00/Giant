@@ -809,6 +809,8 @@ render::WaterLook water_look(const world::Water& w) {
     }
     l.litter = w.kind == world::WaterKind::sea ? 0.0f : w.litter;
     l.flow = w.kind == world::WaterKind::river ? w.flow : 0.0f;
+    l.lilies = w.kind == world::WaterKind::lake ? w.lilies : 0.0f;
+    l.plankton = w.plankton;
     return l;
 }
 

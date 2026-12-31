@@ -116,6 +116,7 @@ struct WaterPreset {
     float width; // a river's (metres)
     float depth; // of its bed (metres; the sea has none)
     float fall = 0.0f; // a river's: the most it falls a metre where it is put down (0: as the ground does)
+    float lilies = 0.0f; // a lake's lily pads
 };
 std::span<const WaterPreset> water_presets();
 const WaterPreset* water_preset(std::string_view name);
