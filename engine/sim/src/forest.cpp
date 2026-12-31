@@ -21,6 +21,7 @@ constexpr float k_trunk_spin_drag = 0.5f;
 constexpr float k_trunk_spin_left = 0.2f; // radians a second
 constexpr float k_gravity = 9.81f;
 constexpr float k_break_swing = 0.5f;   // radians a second: a broken trunk's two parts, each its way
+constexpr u64 k_dust_wait = 180;       // fixed steps (3 s) between two puffs of one falling tree
 constexpr float k_told_landing = 0.35f; // of a flat landing: heard (a tree tipped off its foot, landing)
 
 // The trunk's axis: the foot's up.
@@ -84,6 +85,7 @@ void tell_landed(BreakEvents& breaks, const TreeSpot& spot, const DVec3& point, 
 
 Forest::Forest(PhysicsWorld& physics, const ForestSettings& settings) : m_physics(physics), m_settings(settings) {
     m_physics.after_fixed_step = [this] {
+        ++m_fixed_steps;
         for (auto& [body, f] : m_falling) feel(body, f);
     };
 }
@@ -834,6 +836,17 @@ void Forest::settle() {
             const Vec3 end = along * (f.by_top ? t.spot.height : cut_of(cell, owner->second.index));
             tell_landed(*m_breaks, t.spot, s->position + DVec3{end.x, end.y, end.z}, blow);
         }
+        // Dust where its crown came down (or its foot), as much as it came down hard, and one puff at a time: a
+        // crown hung up in a standing tree knocks at it for minutes, and its puffs piled up into a solid ball.
+        // (No earth from a crown caught high in another, its trunk still steep.)
+        if (m_dust != nullptr && blow >= k_told_landing * landing(t.spot) && (!f.by_top || along.y < 0.5f) &&
+            (f.dusted == 0 || m_fixed_steps - f.dusted >= k_dust_wait)) {
+            f.dusted = std::max<u64>(m_fixed_steps, 1);
+            const float r = std::clamp(0.25f * t.spot.height, 2.0f, 8.0f);
+            const Vec3 at = along * (f.by_top ? 0.7f * t.spot.height : cut_of(cell, owner->second.index));
+            m_dust->emit(s->position + DVec3{at.x, at.y + 0.3 * r, at.z}, r, 0.5f * std::min(1.0f, blow / landing(t.spot)) / r,
+                         k_dust_earth, DustSource::tree, 0.3f * r);
+        }
         const float stands = withstands(t.spot);
         if (blow >= stands) breaks.push_back({owner->second.cell, owner->second.index, blow / stands});
     }
@@ -1032,20 +1045,16 @@ usize Forest::after_step() {
         const bool snap = snaps(m_cells.at(owner->second.cell), owner->second.index, impulse);
         topples.push_back({owner->second.cell, owner->second.index, away, impulse, snap ? t.spot.chop_at : 0.0f, snap});
     };
-    // A falling tree landing hard throws up dust where it strikes.
+    // A falling tree striking hard is heard where it strikes.
     const auto landed = [&](BodyId body, float impulse, const DVec3& point) {
-        if ((m_dust == nullptr && m_breaks == nullptr) || !m_falling.contains(body)) return;
+        if (m_breaks == nullptr || !m_falling.contains(body)) return;
         const auto owner = m_by_body.find(body);
         if (owner == m_by_body.end()) return;
         const Tree& t = m_cells.at(owner->second.cell).trees[owner->second.index];
-        if (!(impulse >= 0.1f * t.spot.strength)) return;
-        if (m_breaks != nullptr) {
-            tell_landed(*m_breaks, t.spot, point, impulse);
-            m_told.push_back(body);
-        }
-        if (m_dust == nullptr || !(impulse >= 0.25f * t.spot.strength)) return;
-        const float r = std::clamp(0.25f * t.spot.height, 2.0f, 8.0f);
-        m_dust->emit(point + DVec3{0.0, 0.3 * r, 0.0}, r, 0.5f / r, k_dust_earth, DustSource::tree, 0.3f * r);
+        // (Against its own fall too: a big one's every scrape is more than a small one's landing.)
+        if (!(impulse >= 0.1f * std::max(t.spot.strength, landing(t.spot)))) return;
+        tell_landed(*m_breaks, t.spot, point, impulse);
+        m_told.push_back(body);
     };
     m_told.clear();
     for (const ContactHit& h : m_physics.hits()) {

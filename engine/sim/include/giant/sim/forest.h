@@ -361,6 +361,7 @@ private:
         bool seen = false;
         bool by_top = false;
         float blow = 0.0f;
+        u64 dusted = 0; // m_fixed_steps when it last threw up dust (0: not yet)
     };
     void feel(BodyId body, Falling& f) const;
     // A lying (or landing) trunk to break.
@@ -445,6 +446,7 @@ private:
     std::unordered_map<BodyId, LogAt> m_by_log;
     Log* log_of(BodyId body, const LogAt& at);
     u64 m_steps = 0;              // after_step calls
+    u64 m_fixed_steps = 0;        // of the physics
     u32 m_regrown = 0;
     FallenTrees m_fallen;
     ChoppedTrees m_chopped;

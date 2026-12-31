@@ -1248,3 +1248,40 @@ GIANT_TEST("forest: however tall and however hard they are struck, trees come do
         }
     }
 }
+
+GIANT_TEST("forest: a felled tree throws up dust where it lands, and one hung up in another no ball of it") {
+    for (const float height : {12.0f, 28.0f}) {
+        for (const double gap : {1.3, 0.5, 0.25}) { // (the others past its reach: it lands; or it is caught)
+            JobSystem jobs(2);
+            PhysicsWorld physics(jobs);
+            ground(physics);
+            Forest forest(physics);
+            Dust dust;
+            forest.set_dust(&dust);
+            std::vector<TreeSpot> spots;
+            for (u32 i = 0; i < 12; ++i) { // the first falls among the others
+                TreeSpot s = breaker(i, i == 0 ? DVec3{5.0, 0.0, 30.0} : DVec3{5.0 + gap * height, 0.0, 24.0 + 1.1 * i}, 0.0f);
+                s.height = height;
+                s.trunk_radius = height / 60.0f;
+                s.strength = i == 0 ? world::k_default_tree_strength : 1.0e9f;
+                spots.push_back(s);
+            }
+            forest.set_cell({0, 0}, 1, spots);
+            forest.flush({30.0, 0.0, 30.0});
+            GIANT_CHECK(forest.chop({0, 0}, 0, {5.0 + height / 60.0, 1.1, 30.0}, {-1.0f, 0.0f, 0.0f}, 1.0e6f).felled);
+            u32 thrown = 0;
+            float thickest = 0.0f;
+            for (int i = 0; i < 1800; ++i) {
+                physics.step(PhysicsWorld::k_step_seconds);
+                forest.after_step();
+                for (const DustEvent& e : dust.events()) thrown += e.source == DustSource::tree ? 1u : 0u;
+                dust.clear_events();
+                dust.step(static_cast<float>(PhysicsWorld::k_step_seconds), {});
+                for (const DustPuff& p : dust.puffs()) thickest = std::max(thickest, p.density * p.radius);
+            }
+            GIANT_CHECK(gap < 1.0 || (thrown >= 1 && thickest > 0.15f));
+            GIANT_CHECK(thrown <= 4);
+            GIANT_CHECK(thickest < 0.55f);
+        }
+    }
+}
