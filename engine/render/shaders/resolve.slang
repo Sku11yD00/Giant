@@ -2906,6 +2906,9 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     float laid_ground = 0.0;     // (how much of the ground shows through a road's soft edge)
     float2 seam_white = float2(0.0, 0.0); // (snow at the foot of what stands on the ground: its drift; y: clinging over it)
     float layer_occlusion = 1.0; // (the ground layers' occlusion images: the sky's light in the hollows)
+    // (How far up the ground's soil may lie on it, or where snow lies what clings over its drift, seam_cling_reach's:
+    // most of a wall is higher, and is done with it here, by the height it has looked up.)
+    const float seam_up = (sky.weather_flags & 2u) != 0u ? min(seam_lip(s.flags) * 7.0, 1.1) : seam_lip(s.flags);
     if (extras.terrain_on == 1u && (material_flags & k_material_terrain) != 0u) {
         // The ground's layers, from terrain.slang's pass. (terrain_on 2 has none: ground still marked so shows its own colour.)
         const float4 sr = read_texture(extras.terrain_surface).Load(int3(int2(pixel), 0));
@@ -2920,7 +2923,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         n = from_behind ? -n : n;
         metal = 0.0;
     } else if (extras.terrain_on != 0u && !g_glass_pass && (material_flags & k_material_terrain) == 0u &&
-               ((s.laid_soft > 0.0 && extras.terrain_on == 1u) || (!s.laid && !s.blotches_own && !s.blotches_none && !s.paved && seam_lip(s.flags) > 0.0))) {
+               ((s.laid_soft > 0.0 && extras.terrain_on == 1u) || (!s.laid && !s.blotches_own && !s.blotches_none && !s.paved && up < seam_up))) {
         // A road's soft edge: the ground's own shading there (terrain.slang's pass shades it as the
         // ground under it, and gives how much of it shows), so the surface frays into the ground.
         // (Plain ground, terrain_on 2, has no such pass: one colour and roughness, given in its images' place, and
