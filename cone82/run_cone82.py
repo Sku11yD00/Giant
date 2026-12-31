@@ -15,7 +15,7 @@ def build(job):
     r = subprocess.run([SLANGC, os.path.join(src, "render", "shaders", f), "-target", "dxil", "-profile", "sm_6_6", "-entry", e, "-stage", st, "-O3", "-I", os.path.join(src, "rhi", "shaders"), "-o", os.path.join(out, n + ".bin")], capture_output=True, text=True)
     return v, n, r.returncode, (r.stdout + r.stderr)[-400:]
 with ThreadPoolExecutor(8) as pool:
-    done = list(pool.map(build, [(v, s) for v in ("OLD", "NEW", "PLN") for s in SPECS]))
+    done = list(pool.map(build, [(v, s) for v in ("OLD", "NEW") for s in SPECS]))
 for d in done:
     if d[2]: print("FAIL", d, flush=True); sys.exit(1)
 print("compiled", time.strftime("%H:%M:%S"), flush=True)
@@ -31,7 +31,7 @@ def go(name, v, args, limit, env2={}):
         if os.path.getmtime(f) >= began: shutil.move(f, os.path.join(d, os.path.basename(f)))
     print(name, v, "rc", rc, "%.0f s" % (time.time() - began), "own shaders" if "NOT the built-in" in open(os.path.join(d, "err.txt"), errors="replace").read() else "NO OVERRIDE LINE", flush=True)
 quiet = ["--muted", "--background"]
-for v in ("NEW", "PLN"): go("teeth", v, quiet, 90)
-for v in ("PLN1", "NEW1", "OLD1", "NEW2"): go("ab_wood", v, [MAPLE], 80)
-for v in ("NEW",): go("night", v, quiet, 80, {"PATCH_WAIT": "2.5"})
+for v in ("NEW",): go("teeth", v, quiet, 90)
+for v in ("NEW1", "OLD1", "OLD2", "NEW2"): go("ab_wood", v, [MAPLE], 80)
+for v in ("NEW1", "OLD1", "NEW2", "OLD2"): go("night", v, quiet, 80, {"PATCH_WAIT": "2.5"})
 print("ALLDONE", time.strftime("%H:%M:%S"), flush=True)

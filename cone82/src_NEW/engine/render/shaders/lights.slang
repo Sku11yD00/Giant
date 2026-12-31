@@ -192,9 +192,10 @@ bool light_texel(LocalLights ls, ByteAddressBuffer b, LocalLight light, float3 d
 // How much of a light reaches `world` (camera-relative) on a surface
 // facing `surface_n`: 1 lit, 0 shadowed (bilinear between four taps).
 // Moved off the surface by about a texel and a half (no acne), each tap
-// held against the surface's own depth at its texel (near / along is
-// linear over a tile, so exact on a flat face): against the point's
-// alone, a wall with a lamp right by it had every shadow's edge in teeth.
+// held against the surface's own depth at its texel where that is nearer
+// the lamp (near / along is linear over a tile, so exact on a flat face; the
+// point's where it is further: past a wall's foot the tile holds the floor,
+// which would stand over the wall carried on down).
 // Six by six taps under a tent (two loads a row): the four about the point
 // showed the texels' stairs a hand high there (2026-12-31).
 // `full`: that; else the four taps about the point (the air's and drops', where no edge shows).
@@ -230,7 +231,7 @@ float light_shadow(LocalLights ls, ByteAddressBuffer b, LocalLight light, float3
         [unroll] for (int i = 0; i < 6; ++i) {
             const float x = first.x + float(i);
             const float w = max(radius - abs(x), 0.0) * wy;
-            const float receiver = max(t.receiver + x * t.slope.x + y * t.slope.y, 0.0);
+            const float receiver = t.receiver + max(x * t.slope.x + y * t.slope.y, 0.0);
             lit += stored[i] <= receiver * 1.0005 ? w : 0.0;
             weight += w;
         }
