@@ -156,7 +156,7 @@ void WetThings::after_step(const sim::PhysicsWorld& physics, double seconds) {
         if (i > 0 && key_of(m_list[i]) == key_of(m_list[i - 1])) continue;
         soak(physics, m_list[i]);
     }
-    const float dried = static_cast<float>(seconds) / k_dry_seconds;
+    const float dried = static_cast<float>(seconds) / std::clamp(dry_seconds, 1.0f, 3600.0f);
     for (auto it = m_things.begin(); it != m_things.end();) {
         Wet& w = it->second;
         if (w.seen != m_calls) {

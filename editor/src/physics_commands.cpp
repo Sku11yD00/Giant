@@ -110,7 +110,14 @@ Json wet_json(const PhysicsState& p) {
                           {"amount", w.amount},
                           {"in_water", w.in_water}});
     }
-    return {{"count", p.wet().size()}, {"in_water", p.wet().in_water()}, {"things", things}};
+    return {{"count", p.wet().size()},
+            {"in_water", p.wet().in_water()},
+            {"dry_seconds", p.wet().dry_seconds},
+            {"drips", p.drips().on},
+            {"dripping", p.drips().dripping()},
+            {"drops", p.drips().drops()},
+            {"marks", p.drips().marks()},
+            {"things", things}};
 }
 
 Json marks_json(const PhysicsState& p) {
@@ -955,6 +962,24 @@ void register_physics_commands(ai::CommandRegistry& registry, EditorState& state
          [&state](const Json& args, CommandContext&) {
              if (state.physics == nullptr) return no_physics();
              return CommandResult::success(ballistics_json(state, args.value("hits", 16u)));
+         }});
+
+    add(registry,
+        {"set_wet_things",
+         "What comes out of the water: `dry_seconds` it takes to dry (default 90, 1 to 3600), and `drips` whether it drips "
+         "and leaves wet footprints and patches on the ground (default true; false takes them away). By themselves for "
+         "every character and body. View state, not saved or undoable. With no arguments: as it is. Returns get_physics's `wet`.",
+         Json{{"type", "object"},
+              {"additionalProperties", false},
+              {"properties",
+               {{"dry_seconds", {{"type", "number"}, {"minimum", 1}, {"maximum", 3600}}}, {"drips", {{"type", "boolean"}}}}}},
+         false,
+         [&state](const Json& args, CommandContext&) {
+             if (state.physics == nullptr) return no_physics();
+             state.physics->wet().dry_seconds = args.value("dry_seconds", state.physics->wet().dry_seconds);
+             state.physics->drips().on = args.value("drips", state.physics->drips().on);
+             if (!state.physics->drips().on) state.physics->drips().clear();
+             return CommandResult::success(wet_json(*state.physics));
          }});
 
     add(registry,

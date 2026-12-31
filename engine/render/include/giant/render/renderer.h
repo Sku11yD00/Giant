@@ -776,6 +776,9 @@ struct Decal {
     DecalShape shape = DecalShape::disc;
     float softness = 0.1f; // edge fade, as a fraction of the stamp
     u32 seed = 0;          // varies splat and cracks
+    // A wet decal's: a wet patch on what faces its +Y (a footprint, what dripped there), as uneven in
+    // outline as a splat (seeded), fading over `softness` from its rim; not all of the box.
+    bool patch = false;
     // A hole this many metres deep seen in it (0: flat): disc, rectangle and splat stamps look
     // sunk into the surface (a pothole, a crater; a dent, always) by parallax, their walls and floor shaded
     // with the bent normal and darker deeper; the surface itself stays where it is (its

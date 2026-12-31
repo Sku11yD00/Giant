@@ -1,5 +1,6 @@
 // The Water panel: what goes for all water (moving water, the sea and its surf, waterfalls). One lake, river or sea has
 // its settings on its Details cards (water_things.cpp).
+#include "../physics_state.h"
 #include "panels.h"
 
 #include "../editor_commands.h"
@@ -78,6 +79,17 @@ void EditorPanels::draw_water() {
     slide("Sun shafts", r.water_shafts, "water_shafts", "Beams of sunlight coming down through the water. 1 is as real; 0 is none.");
     slide("Drifting specks", r.water_specks, "water_specks", "Silt and life hanging in the water, more in murky water. 0 is none.");
     slide("Waterline on the lens", r.water_line, "water_line", "With the view half under, the band of water that clings to the lens. 1 is as real; 0 is a hard edge.");
+    if (m_state.physics != nullptr) {
+        ImGui::SeparatorText("What comes out of the water");
+        bool drips = m_state.physics->drips().on;
+        if (ImGui::Checkbox("Drips and wet footprints", &drips)) run("set_wet_things", {{"drips", drips}}, 0);
+        item_help("Drips and wet footprints", "Water runs off what was in it, and it leaves wet marks where it walks and stands.");
+        float dry = m_state.physics->wet().dry_seconds;
+        if (ImGui::SliderFloat("Seconds to dry", &dry, 10.0f, 600.0f, "%.0f", ImGuiSliderFlags_Logarithmic)) {
+            run("set_wet_things", {{"dry_seconds", std::clamp(dry, 1.0f, 3600.0f)}}, 0);
+        }
+        item_help("Seconds to dry", "How long people and things stay dark and shiny after they leave the water.");
+    }
     if (m_state.water_falls != nullptr) {
         ImGui::SeparatorText("Waterfalls");
         const WaterFalls::Stats& f = m_state.water_falls->stats();

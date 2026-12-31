@@ -9617,7 +9617,7 @@ editor turns one into the other). An `Effect` is a named list of up to 16
 cone round a direction, at a speed, stopping on the ground or not. A spawned
 effect runs its rates for its `duration` after its bursts; an entity's
 `EntityEffect` (on, effect name, rate scale) runs it while on, turned with
-the entity. A built-in library (smoke, fire, sparks, dust_kick, spray, bubbles, surf_spray, mist, splash,
+the entity. A built-in library (smoke, fire, sparks, dust_kick, spray, bubbles, drips, surf_spray, mist, splash,
 embers, debris_chips, splinters, brick_chips, plaster_chips, glass_shards, break_dust, brick_dust,
 plaster_dust, explosion, blast_smoke, leaves, rain_splash, grit: a look and an effect of each name, made once per
 process) is always there; the scene's own of a name stands in for the
@@ -13368,6 +13368,16 @@ from 4.5 m about 29, a person off 2 m about 9.9, a stone about 1), with a
 knock's echoes (16 rays within 300 m), none past 1 km. `get_audio`
 reports `splashes` and the last one's `splash_loudness` and
 `splash_plop`. Spray and rings on the water wait for the effects part.
+
+What comes out of the water drips (`WaterDrips`, in `PhysicsState`, kept
+by `event_effects_frame`): the 16 wet things nearest the camera let go
+lots of drops (the built-in effect `drips`), a third as many each 12 s,
+none after 40 s, and wet the fixed ground they stand on: a walker's
+trail of prints that thins out, a patch that spreads under what stands.
+The marks (128 kept, dry in a minute) are wet decals that are a patch
+(`Decal::patch`: a splat's outline on what faces up, not all of the
+box). `set_wet_things` turns them off and sets how long things take to
+dry.
 
 Wetting (water plan W5f). The physics lists what had some of it under
 water in each step (`PhysicsWorld::in_water`, `sim::InWater`: dynamic

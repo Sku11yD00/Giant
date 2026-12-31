@@ -155,6 +155,21 @@ std::vector<ParticleLook> make_looks() {
         out.push_back(l);
     }
     {
+        ParticleLook l = look("drips"); // water running off what came out of it: a few drops falling
+        l.life_min = 0.35f;
+        l.life_max = 0.6f;
+        l.size_start = 0.009f;
+        l.size_end = 0.007f;
+        l.color_start = {0.8f, 0.86f, 0.9f};
+        l.color_end = {0.8f, 0.86f, 0.9f};
+        l.opacity_start = 0.65f;
+        l.opacity_end = 0.35f;
+        l.form = ParticleForm::streak;
+        l.wind = 0.1f;
+        l.soft = 0.01f;
+        out.push_back(l);
+    }
+    {
         ParticleLook l = look("mist"); // fine water hanging in the air (a waterfall's foot)
         l.life_min = 4.0f;
         l.life_max = 8.0f;
@@ -577,6 +592,13 @@ std::vector<Effect> make_effects() {
         e.offset = {0.0f, -0.4f, 0.0f}; // (gone before they are back at the surface)
         e.direction = {0.0f, -1.0f, 0.0f};
         out.push_back({"bubbles", {e}, 0.0f, {}});
+    }
+    {
+        Emitter e = emitter("drips", 0.0f, 3, 30.0f, 0.0f, 0.3f, true);
+        e.shape = EmitterShape::sphere;
+        e.size = {0.08f, 0.0f, 0.0f};
+        e.direction = {0.0f, -1.0f, 0.0f};
+        out.push_back({"drips", {e}, 0.0f, {}});
     }
     {
         Emitter e = emitter("surf_spray", 0.0f, 8, 45.0f, 1.5f, 4.0f, true);

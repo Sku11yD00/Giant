@@ -1513,6 +1513,7 @@ int run(const Options& options) {
             physics.marks().decals(state.scene, physics.bodies(), state.camera.position, pixel, wet_decals);
         }
         fire.decals(state, 2.0f * std::tan(0.5f * degrees_to_radians(state.camera.vertical_fov_degrees)) / static_cast<float>(std::max(view_height, 1u)), wet_decals);
+        physics.drips().decals(wet_decals);
         physics.wet().decals(physics.world(), wet_decals);
         input.decals_over = wet_decals; // (after the scene's: wet over a stain)
         input.lights = scene_lights;
