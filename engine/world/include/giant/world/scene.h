@@ -989,7 +989,8 @@ bool piece_drawn(const KitPiece& piece, bool kit_has_whole, bool broken, bool lo
 // a whole forest); one much bigger, a building's wall, a giant's foot do.
 constexpr float k_default_tree_strength = 8000.0f;
 constexpr float k_default_tree_snap = 2.5f;
-constexpr float k_max_tree_snap = 1000.0f;
+constexpr float k_default_tree_breaks = 1.0f;
+constexpr float k_max_tree_snap = 1000.0f; // (and of `breaks`)
 struct ScatterTree {
     float trunk_radius = 0.25f; // metres, at scale 1
     float height = 10.0f;       // metres, at scale 1: the trunk, foot to top (what falls)
@@ -1001,6 +1002,10 @@ struct ScatterTree {
     // a lesser one that fells it tears it up whole, roots and all (each tree a little its own
     // way). 0: it never snaps. Only a tree whose wood can be drawn cut does (an assembly's).
     float snap = k_default_tree_snap;
+    // Once down, a blow this many times what a tree its size gets landing flat breaks its trunk
+    // again, into lower trunk and crown (each tree a little its own way: at 1 a third to a half break
+    // as they land, more thrown over something). 0: never. Only a tree that can snap does.
+    float breaks = k_default_tree_breaks;
     bool operator==(const ScatterTree&) const = default;
 };
 

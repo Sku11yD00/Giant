@@ -431,6 +431,7 @@ GIANT_TEST("scatter trees: an axe notches an assembly tree stage by stage, then 
     l.items[0].shape = world::Shape::kit;
     l.items[0].kit = "maple";
     l.items[0].tree = world::ScatterTree{};
+    l.items[0].tree->breaks = 0.2f; // (once down, a light blow breaks it again)
     scene.scatter.push_back(l);
     ScatterPlacer p;
     place(p, scene);
@@ -639,9 +640,48 @@ GIANT_TEST("scatter trees: an axe notches an assembly tree stage by stage, then 
     GIANT_CHECK(std::any_of(told.begin(), told.end(), [](const sim::BreakEvent& e) {
         return e.kind == sim::BreakKind::torn && e.surface == world::Surface::wood && e.area > 0.0f;
     }));
+    // Struck again where it lies, its trunk breaks where its mesh says: the crown with its leaves,
+    // and the lower trunk, splintered at both ends; no part of it missing, none drawn twice.
+    physics.run_steps(240);
+    if (physics.forest().stats().broken == 0) { // (it did not as it landed)
+        GIANT_CHECK(physics.impact(foot.position, 30.0f, 1.0f).felled == 0 && physics.forest().stats().broken == 0); // (where: not known)
+        physics.break_height = [&](std::string_view path) { return path == wood.mesh->path ? std::optional<float>(chop.break_at) : std::optional<float>(0.0f); };
+        physics.impact(foot.position, 30.0f, 7000.0f); // (under what fells another)
+    }
+    draw(physics.take_tree_redraw());
+    GIANT_CHECK(physics.forest().stats().broken == 1 && physics.forest().stats().fallen == 1);
+    GIANT_CHECK(count(chop.top) == 0 && count(chop.crown) == 1 && count(chop.crown_splinters) == 1 && count(leaves.mesh) == trees);
+    GIANT_CHECK(count(chop.butt) == 1 && count(chop.butt_splinters) == 1 && count(chop.top_splinters) == 1 && count(chop.stump) == 1);
+    // Wood that breaks no more (its file read again): all that fell of it, over its stump, once.
+    {
+        MeshLibrary::Mesh::Chop& now = const_cast<MeshLibrary::Mesh::Chop&>(chop);
+        const MeshLibrary::Mesh* const crown = std::exchange(now.crown, nullptr);
+        SceneFrame fresh;
+        std::swap(frame, fresh);
+        draw({});
+        GIANT_CHECK(count(chop.top) == 1 && count(chop.top_splinters) == 1 && count(chop.butt) == 0 && count(chop.stump) == 1 && count(wood.mesh) == trees - 1);
+        now.crown = crown;
+        std::swap(frame, fresh);
+    }
+    // Rolling apart they are drawn again in place.
+    physics.run_steps(5);
+    draw(physics.take_tree_redraw());
+    GIANT_CHECK(count(chop.crown) == 1 && count(chop.butt) == 1);
     physics.set_simulating(false);
     draw(physics.take_tree_redraw());
     GIANT_CHECK(count(wood.mesh) == trees && count(chop.stump_splinters) == 0 && live() == whole);
+    // Torn up whole, then broken: its stump goes with the lower trunk.
+    physics.set_simulating(true);
+    GIANT_CHECK(physics.impact(blow, 1.5f, 30000.0f * scale * scale).felled == 1 && physics.forest().stats().snapped == 0);
+    physics.run_steps(240);
+    if (physics.forest().stats().broken == 0) physics.impact(foot.position, 30.0f, 7000.0f);
+    draw(physics.take_tree_redraw());
+    GIANT_CHECK(physics.forest().stats().broken == 1);
+    GIANT_CHECK(count(chop.crown) == 1 && count(chop.butt) == 1 && count(chop.stump) == 1 && count(chop.stump_splinters) == 0 &&
+                count(chop.top_splinters) == 0 && count(chop.top_face) == 0 && count(wood.mesh) == trees - 1 && count(leaves.mesh) == trees);
+    physics.set_simulating(false);
+    draw(physics.take_tree_redraw());
+    GIANT_CHECK(live() == whole);
     // Wood whose file turns out to have no trunk to cut: down whole, no stump nobody sees.
     const world::ScatterItem& item = scene.scatter[0].items[0];
     GIANT_CHECK(physics.can_be_drawn_cut(item, &scene));

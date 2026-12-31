@@ -99,7 +99,10 @@ Json item_schema_listed() {
                                                       "fells it. 0 (default): 8000, more than a tree its own size falling on it.")},
                           {"snap", number(0, world::k_max_tree_snap, "A blow this many times its strength snaps the trunk in two and leaves a "
                                                                      "splintered stump; a lesser one tears it up whole. Default 2.5; 0: it "
-                                                                     "never snaps. Trees made of an assembly only.")}}},
+                                                                     "never snaps. Trees made of an assembly only.")},
+                          {"breaks", number(0, world::k_max_tree_snap, "Once down, a blow this many times a flat landing's breaks its trunk "
+                                                                       "again, into lower trunk and crown. Default 1: a third to a half break as "
+                                                                       "they land; 0: never. Trees made of an assembly only.")}}},
                         {"description", "A tree: while simulating its trunk stands as a body, and struck hard "
                                         "enough (or by impact) it topples, or snaps, onto what is there. "
                                         "Null or left out: it never falls."}}}}}};
@@ -356,6 +359,7 @@ std::string apply_item(const Json& j, ScatterItem& i, EditorState& state) {
         tree.height = t.value("height", tree.height);
         tree.strength = t.value("strength", tree.strength);
         tree.snap = t.value("snap", tree.snap);
+        tree.breaks = t.value("breaks", tree.breaks);
         i.tree = tree;
     }
     if (i.shape == world::Shape::kit && state.scene.find_kit(i.kit) == nullptr) {
@@ -468,7 +472,8 @@ Json layer_json(const ScatterLayer& l) {
         j["tree"] = i.tree ? Json{{"trunk_radius", i.tree->trunk_radius},
                                   {"height", i.tree->height},
                                   {"strength", i.tree->strength},
-                                  {"snap", i.tree->snap}}
+                                  {"snap", i.tree->snap},
+                                  {"breaks", i.tree->breaks}}
                            : Json(nullptr);
         items.push_back(std::move(j));
     }

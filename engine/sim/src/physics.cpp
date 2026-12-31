@@ -4908,6 +4908,7 @@ u32 PhysicsWorld::step(double seconds) {
         m_impl->system.GetActiveBodies(JPH::EBodyType::RigidBody, active);
         for (const JPH::BodyID b : active) m_moved.push_back(to_id(b));
         if (last) m_impl->keep_woken(m_impl->steps + run, active);
+        if (after_fixed_step) after_fixed_step();
         if (++m_impl->fall_look >= k_fall_look) {
             m_impl->fall_look = 0;
             m_impl->let_lie(active);

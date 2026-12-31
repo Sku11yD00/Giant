@@ -10,7 +10,10 @@
 // when what it rests on goes. Fallen trees are drawn where they lie
 // (fallen()), until reset() stands them up again. Far off, where trunks
 // have no bodies, a blow lays its trees down at once where they would fall
-// (impact()); a felled tree throws up dust where it lands (set_dust).
+// (impact()); a felled tree throws up dust where it lands (set_dust). A tree
+// that lands hard, or is struck hard where it lies, breaks once more, at
+// TreeSpot::break_at: its lower trunk and its crown lie and roll as bodies of
+// their own (FallenTree::broken, FallenLog::butt).
 //
 //   Forest forest(physics);
 //   forest.set_cell(cell, serial, trees); // a scatter cell's trees, each time it is placed
@@ -41,6 +44,7 @@
 #include "giant/world/damage.h"
 #include "giant/world/scene.h"
 
+#include <functional>
 #include <optional>
 #include <unordered_map>
 #include <unordered_set>
@@ -65,6 +69,11 @@ struct TreeSpot {
     float chop_at = 0.0f;
     // Chopped down, its top can be cut into logs this long (metres; 0: it cannot).
     float log_length = 0.0f;
+    // Down, its trunk breaks at break_at (metres over the foot; 0: it cannot; under 0: asked for
+    // when it is about to, Forest::break_height) under a blow `breaks` times what a tree its size
+    // gets landing flat, each tree 0.7 to 1.5 of that (0: never).
+    float breaks = 0.0f;
+    float break_at = 0.0f;
 };
 
 // A fallen tree: where it is (its foot's transform, moved as its trunk fell).
@@ -82,6 +91,9 @@ struct FallenTree {
     // frame, so whoever draws it keeps it out of what is costly to change (the voxel world)
     // until it lies still.
     bool moving = false;
+    // Its trunk broke again, this high (metres over its foot, as it stood): `at` is the crown's,
+    // all of it above that; the lower trunk is the cell's log with `butt` set. 0: in one piece.
+    float broken = 0.0f;
 };
 
 // A log cut from a chopped-down tree's top (Forest::chop on it where it lies): a cylinder
@@ -91,6 +103,12 @@ struct FallenLog {
     u8 index = 0;  // which of its logs, from the cut up
     world::Transform at;
     bool moving = false; // as FallenTree::moving
+    // Not a log: the lower trunk of a tree broken where it lies (FallenTree::broken), from its foot
+    // (`cut` over 0: from there, splintered if `snapped`) up to the break. `at` is then the tree's
+    // transform as that part of it lies, the tree's own scale in it.
+    bool butt = false;
+    float cut = 0.0f;
+    bool snapped = false;
 };
 
 // A tree with an axe's notch in it (Forest::chop), or the stump of one chopped down. The notch
@@ -124,7 +142,8 @@ struct ForestSettings {
     u32 topples_per_step = 64;   // trees that may start falling in one after_step or impact
     u32 max_falling = 512;       // moving (awake) at once
     u32 max_fallen = 1u << 14;   // fallen at once (resting ones asleep)
-    u32 lays_per_impact = 2048;  // trees with no trunk body an impact lays down at most
+    u32 lays_per_impact = 2048;  // trees with no trunk body an impact lays down at most (or breaks where they lie)
+    u32 breaks_per_step = 32;    // lying trunks (with bodies) that may break in one after_step or impact
     float density = 700.0f;      // kilograms a cubic metre (wood)
     // Falling trees drawn between the last two fixed steps (PhysicsWorld::drawn),
     // smooth at any frame rate; off: where the last step left them.
@@ -167,6 +186,8 @@ struct ForestStats {
     u32 chopped = 0;  // trees with a notch in them, or chopped down, or snapped
     u32 snapped = 0;  // of those, snapped by a blow
     u32 logs = 0;     // logs lying
+    u32 broken = 0;   // fallen trees whose trunk broke again
+    u32 unbroken = 0; // trunks that would have but for breaks_per_step (or lays_per_impact), in all
     u32 regrown = 0;  // chopped-down trees stood up again by chop_regrow, in all
 };
 
@@ -250,6 +271,9 @@ public:
     void set_dust(Dust* dust) { m_dust = dust; }
     // Where trunks snapping, roots giving way and trees landing are told (none: nowhere). Not owned.
     void set_breaks(BreakEvents* breaks) { m_breaks = breaks; }
+    // How high the trunk of the tree at a cell's point breaks (metres over its foot; 0: it cannot;
+    // none: not known yet, it stays whole this time), for spots whose break_at is under 0.
+    std::function<std::optional<float>(world::CellCoord, u32 point)> break_height;
     // Every fallen tree stands again (their bodies go; trunks made again by
     // the next syncs). A simulation stopping.
     void reset();
@@ -283,6 +307,7 @@ private:
         bool fallen = false;
         bool laid = false; // fallen with no body: laid down (lay())
         bool kept = false; // laid as the scene's kept damage says: stays down
+        float broken = 0.0f; // fallen, its trunk broken there: `body` is the crown's, the rest a Log (butt)
     };
     struct Chop {
         u32 index = 0; // in the cell's trees
@@ -303,6 +328,7 @@ private:
         BodyId body = k_no_body; // none: lying where it was cut (far from the camera, or refused)
         world::Transform at;     // scale: radius, length, radius
         bool moving = false;     // FallenLog::moving
+        bool butt = false;       // FallenLog::butt (`at`: the tree's transform)
     };
     struct Cell {
         u64 serial = 0;
@@ -327,15 +353,38 @@ private:
         float cut = 0.0f;   // chopped or snapped: what falls is the tree above this (0: whole)
         bool snap = false;  // snapped by the blow (topple and lay leave its stump)
     };
-    struct Falling {};
+    // How fast its two ends went after the last fixed step (`seen`: known), and the hardest blow it
+    // took in one since the last after_step (N s on its end; `by_top`: its top's speed changed most).
+    struct Falling {
+        Vec3 foot{};
+        Vec3 top{};
+        bool seen = false;
+        bool by_top = false;
+        float blow = 0.0f;
+    };
+    void feel(BodyId body, Falling& f) const;
+    // A lying (or landing) trunk to break.
+    struct Break {
+        world::CellCoord cell;
+        u32 index = 0;
+        float over = 0.0f; // the blow, against what it stands
+    };
 
     void sync(const DVec3& camera, u32 budget);
     // Every body of the cell's trees to go (m_doomed), fallen ones standing again.
     void drop_bodies(world::CellCoord coord, Cell& cell);
     // A cell's standing trunks to go (m_doomed: they leave within the syncs' budget).
     void drop_trunks(Cell& cell);
-    // (`cut`: only the trunk above that height.)
-    BodyDesc trunk(const TreeSpot& spot, Motion motion, float cut = 0.0f) const;
+    // (`cut`: only the trunk above that height; `top`: and under that one.)
+    BodyDesc trunk(const TreeSpot& spot, Motion motion, float cut = 0.0f, float top = 0.0f) const;
+    // How hard a tree lands falling flat (N s), and the blow that breaks its trunk once it is down.
+    float landing(const TreeSpot& spot) const;
+    float withstands(const TreeSpot& spot) const;
+    // Where a felled tree was cut or snapped (0: it fell whole).
+    static float cut_of(const Cell& cell, u32 index);
+    FallenTree* lying(world::CellCoord coord, const Tree& tree);
+    // Trunks that broke where they lie, or landing: each becomes its lower trunk and its crown.
+    usize break_up(std::vector<Break>& breaks);
     // The cell's chops as chopped() shows them.
     void show_chops(world::CellCoord coord, const Cell& cell);
     // Whether a blow of `taken` snaps the tree in two rather than tearing it up.
@@ -356,7 +405,8 @@ private:
     // The logs of one tree (index; all: k_all_trees) to go: moving bodies into `now` (to be
     // removed at once), resting ones within the syncs' budget.
     static constexpr u32 k_all_trees = 0xFFFFFFFFu;
-    void drop_logs(Cell& cell, u32 tree, std::vector<BodyId>& now);
+    // (`keep`: but the lower trunks of trees that stay down as the scene's kept damage says.)
+    void drop_logs(Cell& cell, u32 tree, std::vector<BodyId>& now, bool keep = false);
     // The cell's logs as fallen() shows them.
     void show_logs(world::CellCoord coord, const Cell& cell);
     // A chopped-down tree stands again whole (chop_regrow).
@@ -405,6 +455,8 @@ private:
     u32 m_fallen_count = 0;
     u32 m_refused = 0;
     u32 m_shrugged = 0;
+    u32 m_unbroken = 0;
+    std::vector<BodyId> m_told; // trunks whose landing a contact told of, this step
     float m_spin = 0.0f;
     float m_spin_peak = 0.0f;
     u32 m_laid = 0;

@@ -77,6 +77,9 @@ public:
     // Whether a tree's wood has the meshes that draw it cut (MeshLibrary::Mesh::chop); none: not
     // read yet. Not set: by its name alone.
     std::function<std::optional<bool>(std::string_view mesh)> has_cut_meshes;
+    // Where a tree's trunk breaks once it is down (MeshLibrary::Mesh::Chop::break_at: metres over its
+    // foot at scale 1; 0: it does not; none: not read yet). Not set: no trunk breaks again.
+    std::function<std::optional<float>(std::string_view mesh)> break_height;
     // Whether a scatter tree of this item can be chopped to a stump, or snap.
     bool can_be_drawn_cut(const world::ScatterItem& item, const world::Scene* scene) const;
     // As flush, within the budgets of a frame (starting play): what the
@@ -499,6 +502,8 @@ private:
     void take_splashes();
     void after_step(u32 steps); // the splashes, what is wet
     u64 m_water_entries = 0;
+    // Where the trunk of the tree at a cell's point breaks once down (sim::Forest::break_height).
+    std::optional<float> tree_breaks_at(world::CellCoord cell, u32 point) const;
     std::vector<sim::TreeSpot> trees_of(const ScatterPlacer::Cell& placed, const world::Scene* scene) const;
     // The cell's placement given to the forest, with the scene's kept trees there.
     void give(world::CellCoord cell, const ScatterPlacer::Cell& placed);

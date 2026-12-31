@@ -1009,6 +1009,7 @@ std::optional<ChopName> chop_name(std::string_view path) {
 struct ChopSource {
     u32 part = 0;
     geometry::ChopMeshes meshes;
+    geometry::BreakMeshes broken; // and again where it breaks once down (not ok: it does not)
 };
 // Null: no trunk an axe can cut.
 std::shared_ptr<const ChopSource> chop_source(const geometry::Assembly& a) {
@@ -1025,6 +1026,12 @@ std::shared_ptr<const ChopSource> chop_source(const geometry::Assembly& a) {
             geometry::place_part(a.parts[p], at, trunk);
             made->meshes = geometry::make_chop_meshes(trunk);
             made->part = p;
+            if (!made->meshes.ok) continue;
+            std::vector<float> limbs;
+            for (const geometry::AssemblyPlacement& limb : a.placements) {
+                if (limb.part != p) limbs.push_back(limb.position.y);
+            }
+            made->broken = geometry::make_break_meshes(trunk, made->meshes.cut, std::move(limbs));
         }
     }
     return made->meshes.ok ? made : nullptr;
@@ -1032,8 +1039,11 @@ std::shared_ptr<const ChopSource> chop_source(const geometry::Assembly& a) {
 
 // What an assembly's chop meshes are ("<assembly>#chop/<this>"), of a trunk whose notch opens
 // `turns` ways; the two that draw the whole tree first.
-std::vector<std::string> chop_whats(u32 turns) {
-    std::vector<std::string> whats{"open", "top", "stump", "stump_face", "top_face", "stump_splinters", "top_splinters", "log", "log_face"};
+// (`breaks`: with a fallen trunk's two parts, the crown's as big as the whole tree's, third.)
+std::vector<std::string> chop_whats(u32 turns, bool breaks) {
+    std::vector<std::string> whats{"open", "top"};
+    if (breaks) whats.insert(whats.end(), {"crown", "butt", "crown_splinters", "butt_splinters"});
+    whats.insert(whats.end(), {"stump", "stump_face", "top_face", "stump_splinters", "top_splinters", "log", "log_face"});
     for (u32 turn = 0; turn < turns; ++turn) {
         const std::string turned = turn == 0 ? std::string() : "t" + std::to_string(turn);
         for (u32 stage = 1; stage < geometry::k_chop_stages; ++stage) {
@@ -1066,8 +1076,14 @@ bool apply_chop(const ChopName& name, const AssemblySource& from, const ChopSour
         return false;
     }
     const geometry::ChopMeshes& c = source->meshes;
-    if (name.what == "open" || name.what == "top") {
-        // (Only these two draw the assembly: the stump, faces and notches are meshes of their
+    const geometry::BreakMeshes& broken = source->broken;
+    const bool crown = name.what == "crown", butt = name.what == "butt";
+    if ((crown || butt || name.what.ends_with("_splinters")) && !broken.ok && !name.what.starts_with("stump") && !name.what.starts_with("top")) {
+        error = "its trunk has no height fit to break at once it is down";
+        return false;
+    }
+    if (name.what == "open" || name.what == "top" || crown || butt) {
+        // (Only these draw the assembly: the stump, faces and notches are meshes of their
         // own, and never copy a trunk of millions of triangles to throw it away.)
         const bool top = name.what == "top";
         assembly.emplace();
@@ -1079,18 +1095,41 @@ bool apply_chop(const ChopName& name, const AssemblySource& from, const ChopSour
         a.far_error = from.assembly.far_error;
         // (Its whole trunk, the most of it by far, is not copied to be thrown away.)
         for (usize p = 0; p < from.assembly.parts.size(); ++p) {
-            a.parts.push_back(p == source->part ? (top ? c.top : c.open) : from.assembly.parts[p]);
+            a.parts.push_back(p == source->part ? (top ? c.top : crown ? broken.crown : butt ? broken.butt : c.open) : from.assembly.parts[p]);
         }
+        // (What grows between the cut and the break is the lower trunk's, all above it the crown's.)
+        const float under = top || butt ? c.cut.center.y : crown ? broken.at.center.y : -std::numeric_limits<float>::infinity();
+        const float over = butt ? broken.at.center.y : std::numeric_limits<float>::infinity();
         std::vector<geometry::AssemblyPlacement> kept;
         for (geometry::AssemblyPlacement at : from.assembly.placements) {
             if (at.part == source->part) {
                 at = geometry::AssemblyPlacement{source->part}; // (the trunk was cut where it stands)
-            } else if (top && at.position.y < c.cut.center.y) {
+            } else if (at.position.y < under || at.position.y >= over) {
                 continue; // (what grows under the cut stays with the stump: not drawn)
             }
             kept.push_back(at);
         }
         a.placements = std::move(kept);
+        if (crown || butt) { // (of the tree's parts, those on it: most are not on the lower trunk)
+            std::vector<u32> now(a.parts.size(), ~0u);
+            std::vector<geometry::TriangleMesh> parts;
+            std::vector<u32> leaves;
+            for (geometry::AssemblyPlacement& at : a.placements) {
+                if (now[at.part] == ~0u) {
+                    now[at.part] = static_cast<u32>(parts.size());
+                    parts.push_back(std::move(a.parts[at.part]));
+                    leaves.push_back(at.part < a.leaf_triangles.size() ? a.leaf_triangles[at.part] : 0u);
+                }
+                at.part = now[at.part];
+            }
+            a.parts = std::move(parts);
+            a.leaf_triangles = std::move(leaves);
+            const u32 trunk = now[source->part];
+            cut_heights = {under, butt ? over : under};
+            a.locked.assign(a.parts.size(), {});
+            a.locked[trunk] = geometry::locks_at(a.parts[trunk], cut_heights[0], cut_heights[1]);
+            return true;
+        }
         // Its cut edges stay where the notch's band and the cut faces meet them, at every detail.
         a.locked.assign(a.parts.size(), {});
         a.locked[source->part] = geometry::locks_at(a.parts[source->part], c.cut.center.y, c.over.center.y);
@@ -1130,6 +1169,12 @@ bool apply_chop(const ChopName& name, const AssemblySource& from, const ChopSour
     } else if (name.what == "top_splinters") {
         mesh = c.top_splinters;
         look = cut_wood_look();
+    } else if (name.what == "butt_splinters") {
+        mesh = broken.butt_splinters;
+        look = cut_wood_look();
+    } else if (name.what == "crown_splinters") {
+        mesh = broken.crown_splinters;
+        look = cut_wood_look();
     } else if (name.what == "log") {
         mesh = geometry::make_log();
         look = bark;
@@ -1143,7 +1188,7 @@ bool apply_chop(const ChopName& name, const AssemblySource& from, const ChopSour
         mesh = n2->wood;
         look = cut_wood_look();
     } else {
-        error = "no such chop mesh (open, top, stump, stump_face, top_face, stump_splinters, top_splinters, log, log_face, bark<stage>, wood<stage>, either with t<turn> for a trunk not round)";
+        error = "no such chop mesh (open, top, crown, butt, crown_splinters, butt_splinters, stump, stump_face, top_face, stump_splinters, top_splinters, log, log_face, bark<stage>, wood<stage>, either with t<turn> for a trunk not round)";
         return false;
     }
     assembly.reset();
@@ -1475,6 +1520,7 @@ struct MeshLibrary::Prepared {
     // A choppable assembly: its chop meshes, by what each is, in the order chop_whats gives.
     bool choppable = false;
     u32 turns = 1;
+    float break_at = 0.0f; // Mesh::Chop::break_at
     std::vector<std::pair<std::string, std::unique_ptr<Prepared>>> chops;
     std::string steps; // how long each step took
     float seconds = 0.0f;
@@ -2141,13 +2187,16 @@ std::unique_ptr<MeshLibrary::Prepared> MeshLibrary::prepare(const std::string& a
             if (own.cut != nullptr) {
                 out->choppable = true;
                 out->turns = std::max<u32>(own.cut->meshes.turns, 1);
-                whats = chop_whats(out->turns);
+                if (own.cut->broken.ok) out->break_at = own.cut->broken.at.center.y;
+                whats = chop_whats(out->turns, own.cut->broken.ok);
                 if (job != nullptr) job->meshes.store(static_cast<u32>(whats.size()) + 1, std::memory_order_relaxed);
-                // Its two cut trees, each as long to make as the whole one, on a thread each; the
-                // many small ones (a notch's bands) shared between two more.
-                std::array<std::vector<std::string>, 4> hands;
-                for (usize w = 0; w < whats.size(); ++w) hands[w < 2 ? w : 2 + (w / 2) % 2].push_back(whats[w]);
+                // Its cut trees (two, and the crown of one broken), each as long to make as the whole
+                // one, on a thread each; the many small ones (a notch's bands) shared between two more.
+                std::array<std::vector<std::string>, 5> hands;
+                const usize big = own.cut->broken.ok ? 3 : 2;
+                for (usize w = 0; w < whats.size(); ++w) hands[w < big ? w : 3 + (w / 2) % 2].push_back(whats[w]);
                 for (std::vector<std::string>& hand : hands) {
+                    if (hand.empty()) continue; // (no crown)
                     const auto make = [this, own, base = path, hand = std::move(hand), job] {
                         if (job != nullptr) defer_this_thread(); // (the frame's threads first)
                         std::vector<std::unique_ptr<Prepared>> made;
@@ -3076,7 +3125,7 @@ void MeshLibrary::poll(double ms) {
         return j->done && std::chrono::duration<float>(start - j->ended).count() > k_forget_seconds;
     });
     const auto next = std::find_if(m_jobs.begin(), m_jobs.end(), [](const std::unique_ptr<Job>& j) { return !j->done; });
-    // (One at a time, one let go of counted: a big tree takes gigabytes and five threads.)
+    // (One at a time, one let go of counted: a big tree takes gigabytes and six threads.)
     if (next == m_jobs.end()) return;
     Job& now = **next;
     if (now.prepared == nullptr) {
@@ -3139,6 +3188,21 @@ void MeshLibrary::commit_chops(Mesh& mesh, Prepared& prepared) {
     set->top_face = get("top_face");
     set->stump_splinters = get("stump_splinters");
     set->top_splinters = get("top_splinters");
+    if (prepared.break_at > 0.0f) {
+        // (All four or none: without them it is chopped and snapped as ever, and does not break again.)
+        const bool others = std::exchange(whole, true);
+        set->crown = get("crown");
+        set->butt = get("butt");
+        set->crown_splinters = get("crown_splinters");
+        set->butt_splinters = get("butt_splinters");
+        if (whole) {
+            set->break_at = prepared.break_at;
+        } else {
+            set->crown = set->butt = set->crown_splinters = set->butt_splinters = nullptr;
+            mesh.warnings.push_back("the parts its trunk breaks into could not all be made: it does not break once it is down");
+        }
+        whole = others;
+    }
     set->log = get("log");
     set->log_face = get("log_face");
     set->turns = prepared.turns;

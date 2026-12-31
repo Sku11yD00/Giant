@@ -403,3 +403,67 @@ GIANT_TEST("chop: splinters keep inside the bark of a trunk that is not round") 
         }
     }
 }
+
+GIANT_TEST("chop: a felled trunk breaks where it stands alone, under its crown, into parts that meet") {
+    for (const TreeKind kind : {TreeKind::broadleaf, TreeKind::conifer}) {
+        for (u32 seed = 1; seed <= 6; ++seed) {
+            const AssemblyTree tree = make_assembly_tree(kind, seed);
+            const TriangleMesh& trunk = tree.wood.parts[0];
+            const ChopMeshes c = make_chop_meshes(trunk);
+            std::vector<float> limbs;
+            for (const AssemblyPlacement& at : tree.wood.placements) {
+                if (at.part != 0) limbs.push_back(at.position.y);
+            }
+            const BreakMeshes b = make_break_meshes(trunk, c.cut, limbs);
+            GIANT_CHECK(b.ok);
+            if (!b.ok) continue;
+            const float at = b.at.center.y;
+            float lo = 0.0f, hi = 0.0f, top = 0.0f;
+            heights(trunk, lo, top);
+            GIANT_CHECK(at > k_chop_height + 0.5f && at <= k_break_share * top + 1e-4f);
+            const usize under = static_cast<usize>(std::count_if(limbs.begin(), limbs.end(), [&](float y) { return y < at; }));
+            GIANT_CHECK(under <= limbs.size() / 10 + 1);
+            GIANT_CHECK(std::fabs(area(b.butt) + area(b.crown) - area(c.top)) < 1e-3f * area(c.top));
+            heights(b.butt, lo, hi);
+            GIANT_CHECK(std::fabs(lo - k_chop_height) < 1e-5f && std::fabs(hi - at) < 1e-5f);
+            heights(b.crown, lo, hi);
+            GIANT_CHECK(std::fabs(lo - at) < 1e-5f);
+            // The ends close the trunk: about its bark there.
+            GIANT_CHECK(b.at.radius < c.cut.radius && b.at.radius > 0.25f * c.cut.radius);
+        }
+    }
+    // A leaning pole is followed off its foot's axis; the section is where it stands.
+    TriangleMesh pole = tube(0.3f, 0.2f, 12.0f, 0.0f, 0.0f, 24, 48);
+    for (Vertex& v : pole.vertices) v.position.x += 0.5f * v.position.y;
+    const ChopMeshes c = make_chop_meshes(pole);
+    const BreakMeshes b = make_break_meshes(pole, c.cut);
+    GIANT_CHECK(c.ok && b.ok && std::fabs(b.at.center.y - 0.42f * 12.0f) < 1e-3f && std::fabs(b.at.center.x - 0.5f * b.at.center.y) < 0.02f);
+    // However it leans, or beside the axis, though that passes by its bark: the whole trunk is found.
+    for (int k = 0; k <= 32; ++k) { // (to 39 degrees: past that it leaves trunk_section's reach)
+        TriangleMesh leans = tube(0.3f, 0.15f, 14.0f, k % 2 == 0 ? 0.0f : 0.3f, 0.0f, 24, 48);
+        const float lean = 0.025f * static_cast<float>(k);
+        for (Vertex& v : leans.vertices) v.position.x += lean * v.position.y;
+        const TrunkSection low = trunk_section(leans, 1.1f);
+        GIANT_CHECK(low.found && low.radius > 0.27f && low.radius < 0.3f);
+        const std::optional<TrunkSection> breaks = break_section(leans, low);
+        GIANT_CHECK(breaks && std::fabs(breaks->center.y - 0.42f * 14.0f) < 1e-3f);
+    }
+    // Forked from 3 m up it breaks under the fork; with its branches from low down, or cut to a post, not at all.
+    TriangleMesh fork = tube(0.3f, 0.3f, 3.0f, 0.0f, 0.0f, 24, 12);
+    for (const float side : {-1.0f, 1.0f}) {
+        TriangleMesh limb = tube(0.2f, 0.1f, 9.0f, 0.0f, 0.0f, 24, 36);
+        const u32 base = static_cast<u32>(fork.vertices.size());
+        for (Vertex v : limb.vertices) {
+            v.position.x += side * (0.25f + 0.3f * v.position.y);
+            v.position.y += 3.0f;
+            fork.vertices.push_back(v);
+        }
+        for (const u32 i : limb.indices) fork.indices.push_back(base + i);
+    }
+    const TrunkSection cut = trunk_section(fork, 1.1f);
+    const std::optional<TrunkSection> under = break_section(fork, cut);
+    GIANT_CHECK(under && under->center.y > 2.0f && under->center.y <= 3.0f);
+    GIANT_CHECK(!break_section(pole, c.cut, std::vector<float>(20, 1.5f)));
+    GIANT_CHECK(!break_section(tube(0.3f, 0.2f, 2.0f), trunk_section(tube(0.3f, 0.2f, 2.0f), 1.1f)));
+    GIANT_CHECK(!break_section(pole, TrunkSection{}));
+}
