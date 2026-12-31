@@ -79,9 +79,9 @@ public:
     static AutoEdit<float> auto_float(std::string_view label, float automatic, std::optional<float> chosen, float min,
                                       float max, const char* format, std::string_view about, float speed = 0.0f);
     // One of `names` (an index into it) worked out by itself unless chosen; the list's first entry is
-    // "Auto (<automatic's name>)".
+    // "Auto (<automatic's name>)". `undone`: false for a setting Undo does not bring back.
     static AutoEdit<int> auto_choice(std::string_view label, int automatic, std::optional<int> chosen,
-                                     std::span<const char* const> names, std::string_view about);
+                                     std::span<const char* const> names, std::string_view about, bool undone = true);
     // A switch worked out by itself unless chosen.
     static AutoEdit<bool> auto_check(std::string_view label, bool automatic, std::optional<bool> chosen, std::string_view about);
 

@@ -172,6 +172,7 @@ struct Hit {
     uint flags;     // and its flags (gpu::Material::flags)
     float3 shading_n; // n bent by the material's normal map (shade_pixel sets it)
     float3 face_n; // the triangle's own normal, on the side its corners' normals lean to
+    bool flat_faced; // its corners' normals are one (a wall, a crate; not a trunk or rolling ground), the same all over it
     uint instance; // into the frame's instances
     uint material;
     uint copy_tone; // the instance's tone (common.slang Instance::copy_tone)
@@ -210,6 +211,7 @@ Hit no_hit() {
     h.flags = 0u;
     h.shading_n = h.n;
     h.face_n = h.n;
+    h.flat_faced = false;
     h.instance = 0xFFFFFFFFu;
     h.material = 0;
     h.copy_tone = 0;
@@ -413,6 +415,7 @@ Hit surface_at(Frame f, Extras e, float4 position, uint2 vis) {
     const float3 face = cross(b - a, c - a);
     const float3 corner_sum = to_world_normal(inst, n0 + n1 + n2);
     h.face_n = safe_normalize(dot(face, corner_sum) < 0.0 ? -face : face, h.n);
+    h.flat_faced = min(dot(n0, n1), dot(n0, n2)) > 0.9995; // (within 2 degrees)
     h.world = a * w.x + b * w.y + c * w.z;
     // Shadows are looked up on the flat skin under relief: the sun's and lamps' depths hold that,
     // not the relief (whose own shade comes from contact shadows and ambient occlusion).
@@ -3243,7 +3246,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         } else if (own && g_bounce_pass && extras.bounce_on != 0u) {
             bounce = read_texture(extras.bounce).Load(int3(int2(pixel), 0));
         } else {
-            bounce = voxel_bounce(w, write_buffer(extras.gi_light), f, world, surface_n, !leaf && !lobes.hair);
+            bounce = voxel_bounce(w, write_buffer(extras.gi_light), f, world, surface_n, !leaf && !lobes.hair, s.flat_faced);
         }
     }
     if (own) {
@@ -4116,13 +4119,14 @@ groupshared float4 gs_bounce_miss_at[64];
 groupshared uint gs_bounce_miss_pixel[64];
 
 // What shade_surface's lookup works with at a pixel: the point, its normal, whether it is a leaf
-// (two-sided with `canopy`), whether it is solid (no leaf nor blade: voxel_bounce's `beside`).
+// (two-sided with `canopy`), whether it is solid (no leaf nor blade: voxel_bounce's `beside`), whether flat (its `flat`).
 // False where nothing is drawn.
-bool bounce_surface(Frame f, Extras e, uint2 pixel, out float3 world, out float3 n, out bool leaf, out bool solid) {
+bool bounce_surface(Frame f, Extras e, uint2 pixel, out float3 world, out float3 n, out bool leaf, out bool solid, out bool flat) {
     world = float3(0.0, 0.0, 0.0);
     n = float3(0.0, 1.0, 0.0);
     leaf = false;
     solid = true;
+    flat = false;
     if (any(pixel >= uint2(uint(f.width), uint(f.height)))) {
         return false;
     }
@@ -4142,6 +4146,7 @@ bool bounce_surface(Frame f, Extras e, uint2 pixel, out float3 world, out float3
     }
     leaf = two_sided && asfloat(materials.Load(material_at + 60)) > 0.0;
     solid = !leaf && (flags & k_material_blades) == 0u;
+    flat = s.flat_faced;
     return true;
 }
 
@@ -4235,6 +4240,7 @@ void cs_bounce(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint i
         float3 pn;
         bool unused;
         bool solid;
+        bool flat;
         float4 light = float4(0.0, 0.0, 0.0, 0.0);
         float4 where = float4(0.0, 0.0, 0.0, 0.0);
         uint2 vis = uint2(0u, 0u);
@@ -4242,9 +4248,9 @@ void cs_bounce(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint i
             vis = read_texture_uint2(push.vis).Load(int3(int2(at), 0));
         }
         gs_bounce_vis[index] = vis;
-        if (vis.x != 0u && bounce_surface(f, extras, at, p, pn, unused, solid)) {
+        if (vis.x != 0u && bounce_surface(f, extras, at, p, pn, unused, solid, flat)) {
             g_deep = under_land(land, p);
-            light = voxel_bounce(w, write_buffer(extras.gi_light), f, p, pn, solid);
+            light = voxel_bounce(w, write_buffer(extras.gi_light), f, p, pn, solid, flat);
             where = float4(p, asfloat(pack_vertex_normal(pn) | 1u)); // (never 0)
         }
         gs_bounce_light[index] = light;
@@ -4298,10 +4304,11 @@ void cs_bounce(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint i
         float3 n;
         bool leaf;
         bool solid;
+        bool flat;
         if (same_count > 0.0) {
             const float4 bounce = float4(same_sum / same_trust, same_trust / same_count);
             target[pixel] = bounce_given(bounce, under_land(land, low)); // (its points lie centimetres apart)
-        } else if (vis.x != 0u && bounce_surface(f, extras, pixel, world, n, leaf, solid)) {
+        } else if (vis.x != 0u && bounce_surface(f, extras, pixel, world, n, leaf, solid, flat)) {
             // The four points about it, those close enough and facing the same way, by their trust.
             const float most = max(k_bounce_near, k_bounce_far * length(world));
             const float facing = leaf ? k_bounce_leaf : k_bounce_facing;
@@ -4335,7 +4342,7 @@ void cs_bounce(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint i
                 uint slot;
                 InterlockedAdd(gs_bounce_misses, 1u, slot);
                 gs_bounce_miss_at[slot] = float4(world, asfloat(pack_vertex_normal(n) | 1u));
-                gs_bounce_miss_pixel[slot] = index | (solid ? 64u : 0u);
+                gs_bounce_miss_pixel[slot] = index | (solid ? 64u : 0u) | (flat ? 128u : 0u);
             }
         }
     }
@@ -4344,11 +4351,12 @@ void cs_bounce(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint i
         const float4 at = gs_bounce_miss_at[index];
         const uint who = gs_bounce_miss_pixel[index] & 63u;
         const bool solid = (gs_bounce_miss_pixel[index] & 64u) != 0u;
+        const bool flat = (gs_bounce_miss_pixel[index] & 128u) != 0u;
         const float deep = under_land(land, at.xyz);
         g_deep = deep;
         const uint2 to = uint2(who % 8u, who / 8u);
         float4 bounce =
-            voxel_bounce(w, write_buffer(extras.gi_light), f, at.xyz, unpack_vertex_normal(asuint(at.w)), solid);
+            voxel_bounce(w, write_buffer(extras.gi_light), f, at.xyz, unpack_vertex_normal(asuint(at.w)), solid, flat);
         if (bounce.w <= 0.0 && deep > 0.0) {
             bounce = points_beside(to >> 1u, at.xyz);
         }

@@ -1284,7 +1284,7 @@ an offline cooker can use it without a device.
   picking the faces that see it).
   In the voxel world (lights part L4, `src/voxel_lamps.h`): each voxel
   has a lamp word beside its light word (a second buffer the size of the
-  light pool, 128 MiB for 32768 bricks, made with it). When a
+  light pool's words, 128 MiB for 32768 bricks, made with it). When a
   brick is lit (`voxel_light.slang`), the CPU lists the lamps whose sphere
   touches it (a 32 m grid; at most 8, the brightest there first; a brick
   of 2 m voxels or more with more lamps takes those in each eighth of it
@@ -4953,9 +4953,33 @@ before a blow, so a town at rest costs what it did.
   with them, and on a sill alone keeps only the jagged strip. Its shards
   fall one by one, whatever lets them go. Limits: a pane is judged when its
   building next loosens; a placement taken out of the scene still holds
-  (as it does the rest of the building); glass that is one piece of a kit
-  of other stuff (a wall with its window in one kit) is no pane by itself
-  and stands and falls by that kit's bonds.
+  (as it does the rest of the building).
+  A window that is one piece of a kit of other stuff (a wall with its window
+  in one kit) stands and falls whole by that kit's bonds until it is struck.
+  Struck at a point (`Strike::at`: a bullet, a hammer, a limb, something
+  thrown) its shards, the pieces cut from it, do not all fly
+  (`ScenePhysics::hold_shards`): those within the blow's reach do, and of
+  the rest the same rule keeps what the standing pieces about the pane, or
+  fixed things past its edge, hold. They stay where they were cut, as pieces
+  that lie: part of the fixed body of what lies (so they are met, however
+  thin), saved and loaded like it. Such a shard takes blows as a standing
+  piece does (`strike`, by whatever strikes: bullets and kicks wear it, a
+  thing thrown breaks it if it hits as hard as the shard's strength) and
+  goes with those within the blow's reach (`knock_out`); a splinter or
+  rubble beside it does not nudge it out. `breaks(body, part)` tells such
+  glass from the rest of what lies. When a piece of the building about them
+  goes, or some of them do, what is left in that frame is asked again from
+  the next update on, 16 windows an update (`hold_again`). A pane beside
+  the struck one that its cracks run into loses a bite at that edge.
+  A blow with no point (a blast, fire, a squeeze, a vehicle's steady push)
+  takes all of the glass. A piece whose box lies about the pane's own depth
+  and all along a side of it (a frame or a wall in one piece with the
+  opening in it) holds that side; glass does not back glass. Limits: panes
+  over 10 cm thick, of fewer than three shards, or whose shards are cut
+  again lose all; the frame of a neighbour that is no part of the building,
+  once gone, is noticed by `look_at_lying` alone (within two seconds, and
+  only where nothing at all touches what is left); every wall of one kit has
+  its window cut the same way, only the blows differ.
 
 ### Limbs that strike, and the marks blows leave (destruction PR 2)
 
@@ -16200,8 +16224,9 @@ history of the picture (what is averaged and what builds up is in the
 voxels, in the world), so the image is as sharp moving as standing still.
 
 - Every filled voxel has a light word in the light pool, a buffer beside
-  the brick pool in the same pool indices (two u32 slots per voxel, 4 KiB a
-  brick, 128 MiB for 32768 bricks and twice that for 65536, made on the first
+  the brick pool in the same pool indices (two u32 slots per voxel, and at the
+  buffer's end a byte for each, below: 5 KiB a
+  brick, 160 MiB for 32768 bricks and twice that for 65536, made on the first
   frame with GI; the second slot only a thin voxel's, its back face's light): the
   bounce and sky light reaching it (RGB, 9-bit mantissas over a
   shared exponent, `voxel::pack_light`) and a bit for whether the sun
@@ -16233,25 +16258,35 @@ voxels, in the world), so the image is as sharp moving as standing still.
   the sun (from its own level up) sets the sun bit, and five cones (half angle's tan 0.3) over the
   hemisphere around its normal (a sunflower's spiral, each for the same
   share of the light by its cosine) gather the light. Each voxel's set is
-  turned about its normal and drawn in or out by a hash of its place, and
+  turned about its normal and drawn in or out evenly along the surface
+  (`cone_turn`: so far for each voxel along the one axis, so far along the
+  other, a lattice, so that any few voxels side by side look in directions spread
+  as evenly as can be; by a hash they bunched), and
   each face's gather is then averaged with those round it on the same
-  surface, two voxels each way (`surface_average`; the brick's own of this
-  round, the next bricks' of the last, held within three times what the brick's own
-  range over there: else old light lingered along the bricks' edges round
-  after round, a grid of lines on a wood's dark ground; one with something standing on it,
+  surface, two voxels each way (`surface_average`), four times over
+  (`k_average_times`, in group memory). One with something standing on it,
   the floor under a wall, is left out and takes its neighbours' instead,
-  the darker more). The brick averages three times over (`k_average_times`,
-  in group memory), the next bricks' light coming in the last time alone: together they see as with many
-  more cones, for the price of five and a few loads. (With one set for
+  the darker more. Twice the brick does so by itself, then twice with the next
+  bricks' faces, which count as what *their* brick alone made of them the
+  last round (`own_light`: how much brighter or darker than the face's light word, a byte a
+  face, at the end of the light pool's buffer) and
+  for no more than one and a half times what the brick's own
+  range over there (where it has four faces or more to go by). So light is evened out across bricks and yet goes one
+  brick over and no farther, and the old is gone with the second round (an old
+  tint fades over a few: the byte holds no colour). (Given the next bricks' light as shown,
+  which holds this brick's of the round before, the old went to and fro: noon turned to midnight
+  left a bright grid along the bricks' edges for over a second. Held to the brick's own range
+  instead it faded, but the edges showed as hard lines on walls, and old light stayed round the windows.)
+  Together they see as with many
+  more cones, for the price of five and some loads. (With one set for
   all, a room's window was hit by a cone from here and missed from there,
   and its walls were lit in blocks. Averaged once, a room lit through small
-  windows had plain walls and ceilings blotched a metre across for good. In
-  a house of 0.2 m kit walls at 4K on an RTX 5090, 2026-12-30, the picture's
+  windows had plain walls and ceilings blotched a metre across for good, and so had the dark sides of houses
+  by street lamps. In
+  a house of 0.2 m kit walls at 4K on an RTX 5090, 2026-12-31, the picture's
   spread against one with 45 cones a voxel averaged once, in stops, over six surfaces:
-  0.56 averaged once, 0.43 so; the light's pass in a wood of maples 1.9 ms
-  both ways. With the next bricks' light in all three times about 0.36, but noon
-  turned to midnight left a bright grid over walls and ground for over a second, and
-  a tighter hold on it left spots of old light round the windows. Sharing
+  0.56 with hashed turns averaged once, 0.43 three times, 0.35 so; the light's pass in a wood of maples 1.9, 1.9
+  and 2.0 ms. Sharing
   one spiral of 45 cones out over each three by three voxels lit some walls twice
   as bright as they are. `tools/bounce_even_probe.py`
   measures it.) A cone steps
@@ -16354,7 +16389,11 @@ voxels, in the world), so the image is as sharp moving as standing still.
   the same way as the surface (a wall's other side and the
   floor under it do not count; nor, on a solid surface, a voxel turned past
   18 degrees with a filled one before it: where a wall meets a roof the
-  voxels face between the two and see what is behind the other). Where
+  voxels face between the two and see what is behind the other; and on a
+  flat face, a wall's or a crate's, on the finest level, a voxel turned past
+  some 18 to 25 degrees comes last, where the same surface's flat voxels do
+  not do: at a window's edge it sees the day, a pale rim round each window of
+  a dim room; not on a trunk, all of whose voxels are turned). Where
   those are not enough, a solid surface takes the same surface's voxels up
   to two away on each blend's first level, none with something standing
   between (`bounce_along`, on the finest level alone, 32 m about the eye, as

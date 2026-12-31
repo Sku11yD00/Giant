@@ -1778,6 +1778,294 @@ GIANT_TEST("breakage: a broken pane keeps glass only where its edge or its face 
     std::printf("  of 64: on the floor %zu, framed %zu, a block %zu\n", on_floor.down, framed.down, block.down);
 }
 
+GIANT_TEST("breakage: a window that is one piece of a wall's kit keeps the glass its frame holds, until that goes") {
+    // A wall 3 m wide and 3 m high with a pane of 2 x 2 m in it, 1 m over the floor: 0 the sill, 1 and 2 the jambs,
+    // 3 the lintel, 4 the pane, then its 8 x 8 shards.
+    constexpr u32 k_pane = 4, k_first = 5;
+    const auto wall = [](bool framed) {
+        world::Kit k;
+        k.name = "wall";
+        k.breakable = true;
+        k.hold = 0.0f;
+        k.strength = 100.0f;
+        k.pieces.push_back(cube({0.0, 0.5, 0.0}, {3.0f, 1.0f, 0.2f}));
+        // (Without a frame the jambs and the lintel are elsewhere.)
+        const double off = framed ? 0.0 : 6.0;
+        k.pieces.push_back(cube({-1.25 - off, framed ? 2.0 : 1.0, 0.0}, {0.5f, 2.0f, 0.2f}));
+        k.pieces.push_back(cube({1.25 + off, framed ? 2.0 : 1.0, 0.0}, {0.5f, 2.0f, 0.2f}));
+        k.pieces.push_back(cube({framed ? 0.0 : 12.0, framed ? 3.25 : 0.25, 0.0}, {3.0f, 0.5f, 0.2f}));
+        k.pieces.push_back(cube({0.0, 2.0, 0.0}, {2.0f, 2.0f, 0.01f}));
+        for (int y = 0; y < 8; ++y) {
+            for (int x = 0; x < 8; ++x) {
+                k.pieces.push_back(cube({0.25 * x - 0.875, 1.125 + 0.25 * y, 0.0}, {0.25f, 0.25f, 0.01f}));
+                k.pieces.back().parent = k_pane;
+                k.pieces.back().level = 1;
+            }
+        }
+        for (u32 i = k_pane; i < k.pieces.size(); ++i) k.pieces[i].material.surface = world::Surface::glass;
+        return k;
+    };
+    for (const float yaw : {0.0f, 0.6f, 1.5707964f}) {
+        const Quat turn = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, yaw);
+        const auto at = [&turn](double x, double y) {
+            const Vec3 v = rotate(turn, Vec3{static_cast<float>(x), static_cast<float>(y), 0.0f});
+            return DVec3{v.x, v.y, v.z};
+        };
+        struct Stand {
+            JobSystem jobs{2};
+            PhysicsWorld physics{jobs};
+            ScenePhysics follow{physics};
+            Scene scene;
+            EntityId id = 0;
+        };
+        const auto set = [&](Stand& s, bool framed) {
+            ground(s.scene);
+            s.scene.kits.push_back(wall(framed));
+            Entity e;
+            e.shape = world::Shape::kit;
+            e.kit = "wall";
+            e.transform.rotation = turn;
+            s.id = s.scene.add(e);
+            run(s.physics, s.follow, s.scene, 5);
+        };
+        const auto hit = [&](Stand& s, u32 piece, std::optional<DVec3> where, float speed = 0.0f) {
+            const ScenePhysics::Strike blow{s.id, piece, 1.0e4f, rotate(turn, Vec3{0.0f, 0.0f, 1.0f}), speed, 0.0f, where};
+            return s.follow.strike(std::span<const ScenePhysics::Strike>(&blow, 1)).front();
+        };
+        // Which shards are where they were cut.
+        const auto left = [&](Stand& s) {
+            std::vector<u32> in;
+            const auto poses = s.follow.piece_poses().find(s.id);
+            if (poses == s.follow.piece_poses().end()) return in;
+            for (const PiecePose& p : poses->second) {
+                if (p.piece < k_first) continue;
+                const u32 n = p.piece - k_first;
+                if (length(p.at.position - at(0.25 * (n % 8) - 0.875, 1.125 + 0.25 * (n / 8))) < 0.001) in.push_back(n);
+            }
+            return in;
+        };
+        const auto row = [](const std::vector<u32>& in, u32 y) { return std::count_if(in.begin(), in.end(), [y](u32 n) { return n / 8 == y; }); };
+        const auto column = [](const std::vector<u32>& in, u32 x) { return std::count_if(in.begin(), in.end(), [x](u32 n) { return n % 8 == x; }); };
+        Stand s;
+        set(s, true);
+        // Struck in the middle: a hole there, the ring stays, through ten seconds.
+        GIANT_CHECK(hit(s, k_pane, at(0.0, 2.0)) > 0);
+        run(s.physics, s.follow, s.scene, 600);
+        std::vector<u32> in = left(s);
+        const usize ring = in.size();
+        GIANT_CHECK(ring >= 40 && ring < 64);
+        GIANT_CHECK(row(in, 0) == 8 && row(in, 7) == 8 && column(in, 0) == 8 && column(in, 7) == 8);
+        GIANT_CHECK(std::find(in.begin(), in.end(), 3u * 8 + 3) == in.end());
+        // Kept so in a save, and stood again from it.
+        const std::vector<world::KeptKit> damage = s.follow.damage();
+        GIANT_CHECK(damage.size() == 1 && damage[0].pieces.size() >= ring);
+        if (damage.size() == 1) {
+            world::CellDamage cell;
+            cell.kits = damage;
+            Stand again;
+            set(again, true);
+            again.scene.set_damage(world::cell_of(damage[0].position), cell);
+            run(again.physics, again.follow, again.scene, 300);
+            GIANT_CHECK(left(again) == in);
+            // Its jambs gone, the lintel coming down: only the strip at the sill stays (till the lintel lands on it).
+            GIANT_CHECK(hit(again, 1, std::nullopt) > 0 && hit(again, 2, std::nullopt) > 0);
+            run(again.physics, again.follow, again.scene, 20);
+            const std::vector<u32> strip = left(again);
+            GIANT_CHECK(!strip.empty() && row(strip, 0) == static_cast<std::ptrdiff_t>(strip.size()));
+        }
+        // What is left is glass one can hit: a blow on it takes what is round it, not all.
+        const auto on = s.physics.raycast(at(-0.875, 1.625) + DVec3{rotate(turn, Vec3{0.0f, 0.0f, -2.0f}).x, 0.0, rotate(turn, Vec3{0.0f, 0.0f, -2.0f}).z}, rotate(turn, Vec3{0.0f, 0.0f, 1.0f}), 4.0);
+        GIANT_CHECK(on.has_value());
+        if (on) {
+            GIANT_CHECK(s.follow.owner_of(on->body, on->part).piece == k_first + 2 * 8);
+            GIANT_CHECK(!s.follow.breaks(on->body) && s.follow.breaks(on->body, on->part));
+            s.follow.knock(on->body, on->part, 1.0e4f, rotate(turn, Vec3{0.0f, 0.0f, 1.0f}));
+        }
+        run(s.physics, s.follow, s.scene, 120);
+        in = left(s);
+        GIANT_CHECK(in.size() < ring && in.size() + 20 > ring && row(in, 7) == 8);
+        // Bullets wear it as they wear a whole pane, and each takes no more than is within its reach.
+        const u32 aim = 7 * 8 + 3;
+        const auto shot = [&](float blow) {
+            const ScenePhysics::Strike one{s.id, k_first + aim, blow, rotate(turn, Vec3{0.0f, 0.0f, 1.0f}), 0.0f, 0.0f, at(-0.125, 2.875)};
+            return s.follow.strike(std::span<const ScenePhysics::Strike>(&one, 1)).front();
+        };
+        const float takes = world::piece_strength(s.scene.kits[0], k_first + aim);
+        GIANT_CHECK(shot(0.6f * takes) == 0 && left(s) == in);
+        const usize out = shot(0.6f * takes);
+        GIANT_CHECK(out >= 1 && out <= 6);
+        run(s.physics, s.follow, s.scene, 120);
+        GIANT_CHECK(left(s).size() + out == in.size());
+        // Lintel and jambs and sill gone: none of it hangs in the air.
+        GIANT_CHECK(hit(s, 0, std::nullopt) > 0);
+        run(s.physics, s.follow, s.scene, 240);
+        GIANT_CHECK(left(s).empty());
+        // No point to the blow (a blast): all of it goes at once.
+        Stand blast;
+        set(blast, true);
+        GIANT_CHECK(hit(blast, k_pane, std::nullopt) == 64);
+        run(blast.physics, blast.follow, blast.scene, 2);
+        GIANT_CHECK(left(blast).empty());
+        // On a sill alone: the jagged strip there.
+        Stand low;
+        set(low, false);
+        GIANT_CHECK(hit(low, k_pane, at(0.0, 2.6)) == 56);
+        run(low.physics, low.follow, low.scene, 300);
+        in = left(low);
+        GIANT_CHECK(in.size() == 8 && row(in, 0) == 8);
+        // A harder blow, a bigger hole.
+        Stand hard;
+        set(hard, true);
+        GIANT_CHECK(hit(hard, k_pane, at(0.0, 2.0), 6.0f) > 64 - ring);
+        // A heavy ball thrown at a hole more than a metre about it, the corners stay.
+        Stand thrown;
+        set(thrown, true);
+        BodyDesc ball;
+        ball.parts.push_back({SphereShape{0.15f}});
+        ball.motion = Motion::dynamic;
+        ball.mass = 6.0f;
+        ball.position = at(0.0, 2.0) - DVec3{rotate(turn, Vec3{0.0f, 0.0f, 1.5f}).x, 0.0, rotate(turn, Vec3{0.0f, 0.0f, 1.5f}).z};
+        const BodyId b = thrown.physics.add(ball);
+        thrown.physics.set_velocity(b, rotate(turn, Vec3{0.0f, 1.0f, 12.0f}), {});
+        run(thrown.physics, thrown.follow, thrown.scene, 300);
+        in = left(thrown);
+        GIANT_CHECK(in.size() >= 4 && in.size() < 64 && row(in, 0) >= 2 && row(in, 7) >= 2);
+        // A second ball at what is left of it: it goes out, and the ball goes on through.
+        const std::vector<u32> before = left(thrown);
+        const u32 corner = before.front();
+        BodyDesc second = ball;
+        const DVec3 mark = at(0.25 * (corner % 8) - 0.875, 1.125 + 0.25 * (corner / 8));
+        const Vec3 back = rotate(turn, Vec3{0.0f, 0.0f, 1.5f});
+        second.position = mark - DVec3{back.x, -0.05, back.z};
+        const BodyId b2 = thrown.physics.add(second);
+        thrown.physics.set_velocity(b2, rotate(turn, Vec3{0.0f, 0.0f, 12.0f}), {});
+        run(thrown.physics, thrown.follow, thrown.scene, 60);
+        in = left(thrown);
+        GIANT_CHECK(std::find(in.begin(), in.end(), corner) == in.end());
+        const std::optional<BodyState> gone = thrown.physics.state(b2);
+        GIANT_CHECK(gone && dot(Vec3{static_cast<float>(gone->position.x), 0.0f, static_cast<float>(gone->position.z)}, rotate(turn, Vec3{0.0f, 0.0f, 1.0f})) > 0.5f);
+        // One of a building of such walls, side by side: the same hole, and the window beside it whole.
+        Stand row_of;
+        set(row_of, true);
+        Entity beside;
+        beside.shape = world::Shape::kit;
+        beside.kit = "wall";
+        beside.transform.rotation = turn;
+        beside.transform.position = at(3.0, 0.0);
+        row_of.scene.add(beside);
+        run(row_of.physics, row_of.follow, row_of.scene, 5);
+        GIANT_CHECK(hit(row_of, k_pane, at(0.0, 2.0)) == 64 - ring);
+        run(row_of.physics, row_of.follow, row_of.scene, 300);
+        GIANT_CHECK(left(row_of).size() == ring);
+        std::printf("  yaw %.1f: of 64 a bullet leaves %zu, a ball %zu\n", static_cast<double>(yaw), ring, in.size());
+    }
+}
+
+GIANT_TEST("breakage: two windows side by side, double glazing and a frame in one piece each keep the glass that is held") {
+    // Panes 2 m high and `columns` shards of 25 cm wide, in what `frame` gives; blows on the first at `points` from
+    // its middle, as hard as `speed`.
+    struct Left {
+        std::vector<usize> of; // shards in place, by pane
+        usize then = 0;        // broken by a second blow, on glass still in the first one's frame
+        usize middle = 0;      // of the first, of the four in its middle
+        usize loose = 0;       // let go by the first blow
+    };
+    const auto broke = [](const std::vector<world::KitPiece>& frame, const std::vector<DVec3>& panes, const std::vector<std::pair<DVec3, Vec3>>& fixed,
+                          int columns = 8, float speed = 0.0f, const std::vector<DVec3>& points = {{}}) {
+        const u32 count = static_cast<u32>(8 * columns);
+        world::Kit k;
+        k.name = "wall";
+        k.breakable = true;
+        k.hold = 0.0f;
+        k.strength = 100.0f;
+        k.pieces = frame;
+        std::vector<u32> whole;
+        for (const DVec3& at : panes) {
+            const u32 pane = static_cast<u32>(k.pieces.size());
+            whole.push_back(pane);
+            k.pieces.push_back(cube(at, {0.25f * static_cast<float>(columns), 2.0f, 0.01f}));
+            k.pieces.back().material.surface = world::Surface::glass;
+            for (int n = 0; n < 8 * columns; ++n) {
+                k.pieces.push_back(cube(at + DVec3{0.25 * (n % columns) - 0.125 * (columns - 1), 0.25 * (n / columns) - 0.875, 0.0}, {0.25f, 0.25f, 0.01f}));
+                k.pieces.back().parent = pane;
+                k.pieces.back().level = 1;
+                k.pieces.back().material.surface = world::Surface::glass;
+            }
+        }
+        JobSystem jobs{2};
+        PhysicsWorld physics{jobs};
+        ScenePhysics follow{physics};
+        Scene scene;
+        ground(scene);
+        for (const auto& [at, size] : fixed) {
+            Entity e;
+            e.shape = world::Shape::cube;
+            e.transform.position = at;
+            e.transform.scale = size;
+            scene.add(e);
+        }
+        scene.kits.push_back(k);
+        const EntityId id = place(scene, "wall", {});
+        run(physics, follow, scene, 5);
+        Left left;
+        std::vector<ScenePhysics::Strike> blows;
+        for (const DVec3& p : points) blows.push_back({id, whole[0], 1.0e4f, {0.0f, 0.0f, 1.0f}, speed, 0.0f, panes[0] + p});
+        for (const usize n : follow.strike(blows)) left.loose += n;
+        run(physics, follow, scene, 240);
+        const auto poses = follow.piece_poses().find(id);
+        for (const u32 pane : whole) {
+            usize in = 0;
+            if (poses != follow.piece_poses().end()) {
+                for (const PiecePose& p : poses->second) {
+                    const bool there = p.piece > pane && p.piece <= pane + count && length(p.at.position - k.pieces[p.piece].transform.position) < 0.001;
+                    in += there ? 1u : 0u;
+                    const DVec3 off = k.pieces[p.piece].transform.position - panes[0];
+                    left.middle += there && pane == whole[0] && std::fabs(off.x) < 0.2 && std::fabs(off.y) < 0.2 ? 1u : 0u;
+                }
+            }
+            left.of.push_back(in);
+        }
+        const ScenePhysics::Strike more{id, whole[0] + 1, 1.0e4f, {0.0f, 0.0f, 1.0f}, 0.0f, 0.0f, k.pieces[whole[0] + 1].transform.position};
+        left.then = follow.strike(std::span<const ScenePhysics::Strike>(&more, 1)).front();
+        return left;
+    };
+    const auto brick = [](DVec3 at, Vec3 size) { return cube(at, size); };
+    // Two panes edge to edge in one opening: a blow in the middle of one leaves the other whole; one hard enough for its
+    // cracks to run into the other takes a bite there, not all of its glass.
+    const auto opening = [&](float wide) {
+        const double jamb = 0.5 * static_cast<double>(wide) + 0.25;
+        return std::vector<world::KitPiece>{brick({0.0, 0.5, 0.0}, {wide + 1.0f, 1.0f, 0.2f}), brick({-jamb, 2.0, 0.0}, {0.5f, 2.0f, 0.2f}),
+                                            brick({jamb, 2.0, 0.0}, {0.5f, 2.0f, 0.2f}), brick({0.0, 3.25, 0.0}, {wide + 1.0f, 0.5f, 0.2f})};
+    };
+    const Left pair = broke(opening(4.0f), {{-1.0, 2.0, 0.0}, {1.0, 2.0, 0.0}}, {});
+    GIANT_CHECK(pair.of[0] >= 40 && pair.of[0] < 64 && pair.middle == 0);
+    GIANT_CHECK(pair.of[1] == 0 && pair.loose == 64 - pair.of[0]); // (none out of the other: it is one piece yet)
+    const Left hard = broke(opening(2.0f), {{-0.5, 2.0, 0.0}, {0.5, 2.0, 0.0}}, {}, 4, 15.0f, {{-0.3, 0.0, 0.0}});
+    GIANT_CHECK(hard.of[0] < 20 && hard.of[1] >= 12 && hard.of[1] < 32);
+    // A second pane 3 cm behind, both on the sill alone: glass does not back glass, the strip at the sill is all that
+    // stays of the one struck, and the other stands whole.
+    const Left twice = broke({brick({0.0, 0.5, 0.0}, {3.0f, 1.0f, 0.2f})}, {{0.0, 2.0, 0.0}, {0.0, 2.0, 0.04}}, {});
+    GIANT_CHECK(twice.of[0] == 8 && twice.of[1] == 0 && twice.loose == 56);
+    // A frame in one piece round it (its box covers the pane, as a mesh's with the opening in it does): held on every
+    // side, and what a ring of shot cuts free in the middle is backed by nothing.
+    const std::vector<world::KitPiece> one{brick({0.0, 2.0, 0.0}, {3.0f, 4.0f, 0.2f})};
+    const Left framed = broke(one, {{0.0, 2.0, 0.0}}, {});
+    GIANT_CHECK(framed.of[0] == pair.of[0]);
+    const Left ringed = broke(one, {{0.0, 2.0, 0.0}}, {}, 8, 0.0f,
+                              {{0.6, 0.0, 0.0}, {0.42, 0.42, 0.0}, {0.0, 0.6, 0.0}, {-0.42, 0.42, 0.0}, {-0.6, 0.0, 0.0}, {-0.42, -0.42, 0.0}, {0.0, -0.6, 0.0}, {0.42, -0.42, 0.0}});
+    GIANT_CHECK(ringed.of[0] >= 20 && ringed.of[0] < 50 && ringed.middle == 0);
+    // On a breakable sill, between posts that are no part of the building: they hold it as well.
+    const Left posts = broke({brick({0.0, 0.5, 0.0}, {2.0f, 1.0f, 0.2f})}, {{0.0, 2.0, 0.0}}, {{{-1.13, 1.5, 0.0}, {0.2f, 3.0f, 0.2f}}, {{1.13, 1.5, 0.0}, {0.2f, 3.0f, 0.2f}}});
+    GIANT_CHECK(posts.of[0] == pair.of[0]);
+    // A kit of nothing but the window, in an opening that is no part of it: no piece of it stands once it is struck,
+    // and the glass left can be broken out all the same.
+    const Left alone = broke({}, {{0.0, 2.0, 0.0}}, {{{-1.1, 1.5, 0.0}, {0.2f, 3.0f, 0.2f}}, {{1.1, 1.5, 0.0}, {0.2f, 3.0f, 0.2f}}, {{0.0, 0.5, 0.0}, {2.0f, 1.0f, 0.2f}}});
+    GIANT_CHECK(alone.of[0] == pair.of[0]);
+    GIANT_CHECK(alone.then >= 1 && alone.then <= 6 && pair.then == alone.then);
+    std::printf("  of 64: a pair %zu and %zu, double %zu and %zu, in a frame %zu, ringed %zu, between posts %zu; hard, of 32, %zu and %zu\n", pair.of[0], pair.of[1],
+                twice.of[0], twice.of[1], framed.of[0], ringed.of[0], posts.of[0], hard.of[0], hard.of[1]);
+}
+
 GIANT_TEST("breakage: a pole squeezed between two fingers is crushed there and falls; too weak a grip, or one finger, only holds it") {
     // A pole of 25 cm square and 8 m, in strands of a metre and more side by side.
     world::Kit k;

@@ -411,7 +411,7 @@ bool add_game_sections(EditorState& state) {
                                               return;
                                           }
                                           if (std::optional<Json> to = keys->draw(state.menus->settings().keys, state.scene.key_binds)) edit.run("set_player_keys", std::move(*to));
-                                          wrapped_hint("Kept with the game's settings, as the player's own choice would be: not with the world.");
+                                          wrapped_hint("For this session: not kept with the world. In the game itself each player's own choice is kept.");
                                       }}) && all;
     const auto table = std::make_shared<LanguageTable>();
     all = state.sections.add("Game", {.title = "Languages", .icon = icons::globe, .about = "The languages the game's text is in, and each one's strings. The game UI shows a string where a text holds {#key}.",

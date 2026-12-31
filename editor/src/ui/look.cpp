@@ -32,6 +32,18 @@ void key_chip(std::string_view keys) {
 const Look& look() { return g_look; }
 void set_look(const Look& l) { g_look = l; }
 
+bool begin_inner_tabs(const char* id, ImGuiTabBarFlags flags) {
+    ImGui::PushStyleColor(ImGuiCol_TabSelected, ImGui::GetStyleColorVec4(ImGuiCol_Header));
+    const bool shown = ImGui::BeginTabBar(id, flags | ImGuiTabBarFlags_DrawSelectedOverline);
+    if (!shown) ImGui::PopStyleColor();
+    return shown;
+}
+
+void end_inner_tabs() {
+    ImGui::EndTabBar();
+    ImGui::PopStyleColor();
+}
+
 ImVec4 to_imvec(Rgb rgb, float alpha) {
     return ImVec4(static_cast<float>(rgb.r) / 255.0f, static_cast<float>(rgb.g) / 255.0f, static_cast<float>(rgb.b) / 255.0f, alpha);
 }
