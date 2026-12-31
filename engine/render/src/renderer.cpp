@@ -486,7 +486,7 @@ constexpr double k_cloud_shadow_metres = 32000.0; // the square the cloud shadow
 // k_billow_metres 2600, k_billow_detail_metres 420; sky.slang's storms 1800, 900, 720).
 constexpr double k_billow_period = 327600.0;
 // Metres blown snow's streaks wrap at along and across the wind: their noises (sky_common.slang
-// weather_surface, cells 1/0.2, 1/0.5 along, 1/2.5, 1/6 across) repeat a whole number of times.
+// weather_surface: their scales are whole tenths of a cell a metre) repeat a whole number of times.
 constexpr double k_drift_period = 40960.0;
 constexpr u32 k_cover_size = 256;        // the cover map (sky_common.slang has the same)
 constexpr double k_cover_near = 0.25;    // metres a texel of its near square (sky_common.slang has the same)

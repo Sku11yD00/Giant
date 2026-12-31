@@ -3464,7 +3464,8 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   (`world::dust_density`, halving every 350 m) laid into the one fog; `Sky::dust` is the share of the
   fog that it is, and the shaders give that share of the fog's light its colour (`dusty` in
   sky_common.slang; a zone's bank by the zone the ray comes to). `weather_light` takes the sun down and
-  reddens it by the dust above; dry ground in a wind has streaks of it. In the sky passes a cover map (256^2, a metre a
+  reddens it by the dust above; dry ground in a wind has streaks of it (as blown snow does: two layers of noise stretched along the wind,
+  bent aside by slower noise so they snake, thicker in gusts, their mean where a pixel is too wide for them). In the sky passes a cover map (256^2, a metre a
   texel round the camera, and the near square below it, r32) marches the voxel world straight down per
   column (from 800 m above, or the coarsest window's top, to the finest
   window holding it, then down that window) and stores the height of what
@@ -9694,7 +9695,7 @@ level (the physics' water, which has its own rings) is left out; so is one
 whose ray begins inside something tall, and all of them with the camera
 over 30 m under the ground there (a tunnel) or over 100 m above it. In a storm (wind from 8 m/s, the most from 20) leaves (40 a second
 at most) and grit (`grit`, 120, only off dry ground: less by its wetness and
-snow) are blown along from a disc of 25 m centred 12 m upwind of the camera,
+snow, and in blown dust, which is drawn as streams and veils: none from a quarter dust) are blown along from a disc of 25 m centred 12 m upwind of the camera,
 already moving at 0.8 of the wind, at most 16 of each a frame, off the top
 of what lies on the ground (a ray down from 3 m), none over water nor where
 something is overhead (a physics ray up 100 m: indoors, under a bridge);
