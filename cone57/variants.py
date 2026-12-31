@@ -1,0 +1,3 @@
+"""SPE against OLDB: cost in the maple wood, lamp probes again; SPE in the sealed tunnel and the places."""
+SPECS = [['voxel_light.slang', 'cs_clear', 'compute', 'light_clear_cs'], ['voxel_light.slang', 'cs_light', 'compute', 'light_voxels_cs']]
+VARIANTS = {'SPE': ([], [['woodcost', ['wood_cost_probe.py', 'EXE', 'MAPLE']], ['sealed', ['tunnel_light_probe.py', 'EXE', '--muted']], ['places', ['places.py', 'EXE', '--muted']], ['smear', ['smear_probe.py', 'EXE', '--muted', '--background']]]), 'OLDB': ([], [['woodcost', ['wood_cost_probe.py', 'EXE', 'MAPLE']], ['smear', ['smear_probe.py', 'EXE', '--muted', '--background']]])}
