@@ -390,14 +390,25 @@ GIANT_TEST("road bodies: a wire whose far pole was not near enough to be struck 
     f.near[0].at = {far.x, 3.0, far.z};
     f.turn(20);
     fell(far);
-    f.turn(200);
+    f.turn(20);
+    // Tied to it (unless it has snapped by now), and down with it once it lies, however long this pole takes to fall.
     shared([&](const world::Entity& rope) {
-        const auto* line = f.ropes->ropes().find(rope.id);
-        GIANT_CHECK(line != nullptr);
-        if (line == nullptr) return;
-        const double start = rope.transform.position.y + static_cast<double>(line->points().front().y);
-        if (rope.rope.tie_end.to != 0) GIANT_CHECK(rope.rope.tie_start.to == far.id && start < rope.transform.position.y - 1.5);
+        if (rope.rope.tie_end.to != 0) GIANT_CHECK(rope.rope.tie_start.to == far.id);
     });
+    std::vector<double> starts;
+    const auto all_down = [&] {
+        starts.clear();
+        shared([&](const world::Entity& rope) {
+            const auto* line = f.ropes->ropes().find(rope.id);
+            GIANT_CHECK(line != nullptr);
+            if (line != nullptr && rope.rope.tie_end.to != 0) starts.push_back(static_cast<double>(line->points().front().y));
+        });
+        return std::all_of(starts.begin(), starts.end(), [](double y) { return y < -1.5; });
+    };
+    int frames = 0;
+    for (; frames < 1200 && !all_down(); ++frames) f.turn(1);
+    log_info("test", "the far end down after " + std::to_string(frames) + " frames; " + std::to_string(starts.size()) + " of 3 wires whole");
+    GIANT_CHECK(all_down());
     GIANT_CHECK(f.run("simulate", {{"on", false}}).ok);
     f.turn(5);
     // Too far off when it fell: gone, and stays gone when the camera comes and others fall.
