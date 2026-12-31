@@ -2525,7 +2525,7 @@ float4 far_light(Frame f, Extras extras, uint2 pixel, float3 dir, float mesh_t, 
         float far_covered;
         float far_film;
         float far_buried;
-        weather_surface(sky, world, 0.0, {}, albedo, far_rough, far_metal, far_n, vn, far_pixel, false, far_puddle, far_covered, far_buried, far_film);
+        weather_surface(sky, world, 0.0, {}, albedo, far_rough, far_metal, far_n, vn, far_pixel, false, far_puddle, far_covered, far_buried, far_film, true);
         // (No normal map's spread out here to widen a wet film's highlight: on the
         // voxels' stepped tops it would be a hard glint that crawls.)
         far_rough = max(far_rough, 0.3);
@@ -3867,8 +3867,8 @@ float4 ps_glass(float4 position : SV_Position) : SV_Target {
             // wall deep indoors, what the weather left over days is not laid: only what falls and
             // lies now, as on every other surface.)
             const bool mapped = (sky.weather_flags & 4u) != 0u;
-            const float open_front = open_sky(sky, s.world, s.n);
-            const float open_back = mapped && abs(s.n.y) < 0.9 ? open_sky(sky, s.world, -s.n) : open_front; // (flat: the same texel)
+            const float open_front = open_sky_glass(sky, s.world, s.n);
+            const float open_back = mapped && abs(s.n.y) < 0.9 ? open_sky_glass(sky, s.world, -s.n) : open_front; // (flat: the same texel)
             const float open = max(open_front, open_back);
             const float left = mapped ? open : 0.0;
             weather.rinsed = done.x * left;

@@ -1173,6 +1173,40 @@ void WaterMeshes::update(std::span<const world::Water> water, const Ground& grou
                     stretch_rapids[p] =
                         static_cast<float>(std::clamp((fall - k_rapids_from) / (k_rapids_full - k_rapids_from), 0.0, 1.0));
                 }
+                // A low step on a broad river breaks its surface here and there, not from bank to bank: white over a
+                // few metres of a river 24 m wide was a square patch (PC water_place7). So the white of a rapid
+                // shorter than half the river's width is less, the shorter the less (one that comes down a metre
+                // keeps it: Thinning, below, draws that one out). Never none: what is steep stays so for the rest.
+                {
+                    const std::vector<float> as_steep = stretch_rapids;
+                    for (usize q = 0; q + 1 < n; ++q) {
+                        const double white = static_cast<double>(as_steep[q]);
+                        const double width = 0.5 * (static_cast<double>(w.path[q].width) + static_cast<double>(w.path[q + 1].width));
+                        const double broad = std::clamp((width - k_white_broad_from) / k_white_broad_whole, 0.0, 1.0);
+                        if (!(white > 0.0) || !(broad > 0.0)) continue;
+                        const double long_enough = 0.5 * width;
+                        double run = 0.0, drop = 0.0;
+                        // (Its neighbours count as far as they are about as white: by degrees, or a point moved a
+                        // little in height would switch the white on. False: it ends here.)
+                        const auto add = [&](usize p) {
+                            const double along = std::hypot(w.path[p + 1].x - w.path[p].x, w.path[p + 1].z - w.path[p].z);
+                            const double down = std::fabs(static_cast<double>(w.path[p + 1].level) - static_cast<double>(w.path[p].level));
+                            if (!(along > 1e-6) && down == 0.0) return true; // (a point given twice)
+                            const double like = std::clamp((static_cast<double>(as_steep[p]) / white - 0.25) * 2.0, 0.0, 1.0);
+                            const double share = like * like * (3.0 - 2.0 * like);
+                            run += share * along;
+                            drop += share * down;
+                            return share > 0.0 && run < long_enough && drop < 1.0;
+                        };
+                        bool more = add(q);
+                        for (usize p = q; more && p > 0;) more = add(--p);
+                        more = run < long_enough && drop < 1.0;
+                        for (usize p = q + 1; more && p + 1 < n; ++p) more = add(p);
+                        const double low = 1.0 - std::clamp((drop - 0.5) / 0.5, 0.0, 1.0);
+                        const double lost = broad * low * (1.0 - std::clamp(run / long_enough, k_white_short_least, 1.0));
+                        stretch_rapids[q] = static_cast<float>(white * (1.0 - lost));
+                    }
+                }
                 // What the white water above each point has come down by (its stretches one after another), and
                 // that below it: a brook's step churns the pool under it a little way, a long rapid a long way.
                 std::vector<double> rapid_above(n, 0.0), rapid_below(n, 0.0);
@@ -1226,6 +1260,59 @@ void WaterMeshes::update(std::span<const world::Water> water, const Ground& grou
                             if (pool.white(0.0) > least->white(0.0)) *least = pool;
                         }
                         if (q + 1 < n) pool.from += std::hypot(w.path[q + 1].x - w.path[q].x, w.path[q + 1].z - w.path[q].z);
+                    }
+                }
+                // Across a broad river the white of a rapid of some height thins out over a length to match (a share
+                // of its width, with how far it came down), above it half as far: thinned over its drop alone, 3 m
+                // below one of 1 m, a river 24 m wide had a white patch with a straight edge (PC water_place6). Kept
+                // by stretch like the pools, over as many as it reaches; not past a whiter one (its own reaches
+                // further), nor over a fall.
+                struct Thinning {
+                    double from, length; // metres down the river where it is `white`, and on to where it is none (under 0: up it)
+                    float white;
+                    double at(double s) const { return static_cast<double>(white) * std::clamp(1.0 - (s - from) / length, 0.0, 1.0); }
+                };
+                std::vector<std::vector<Thinning>> thinning(n);
+                const auto drop_of = [&](usize q) { return static_cast<double>(w.path[q].level) - static_cast<double>(w.path[q + 1].level); };
+                const auto run_at = [&](usize q) { return course[q + 1] - course[q]; };
+                const auto no_run = [&](usize q) { return !(run_at(q) > 1e-6) && drop_of(q) == 0.0; }; // (a point given twice)
+                for (usize q = 0; q + 1 < n; ++q) {
+                    if (!(stretch_rapids[q] > 0.0f) || in_fall[q] != 0 || !(drop_of(q) > 0.0)) continue;
+                    const float white = stretch_rapids[q];
+                    // How far it has come down as one rapid with those before it (after it): about as white at least
+                    // (half), so that small steps joined by water a little steep do not add up to a great one.
+                    const auto fell = [&](usize e, bool above) {
+                        double drop = drop_of(q);
+                        const double enough = std::max(1.0, static_cast<double>(w.path[e].width) / k_white_carried);
+                        for (usize p = q; drop < enough;) {
+                            if (above ? p == 0 : p + 2 >= n) break;
+                            p = above ? p - 1 : p + 1;
+                            if (no_run(p)) continue;
+                            if (in_fall[p] != 0 || !(drop_of(p) > 0.0) || !(stretch_rapids[p] >= 0.5f * white)) break;
+                            drop += drop_of(p);
+                        }
+                        return drop;
+                    };
+                    const auto length_at = [&](usize e, double drop, double by_drop) {
+                        const double over = static_cast<double>(w.path[e].width) - k_white_broad_from;
+                        if (!(over > 0.0)) return 0.0;
+                        const double broad = k_white_broad * over;
+                        const double length = broad + std::max(by_drop - broad, 0.0) * std::clamp(over / k_white_broad_whole, 0.0, 1.0);
+                        return std::min(length * std::clamp((drop - 0.5) / 0.5, 0.0, 1.0), k_white_broad_most);
+                    };
+                    const auto next_calmer = [&](usize p) { return in_fall[p] == 0 && !(stretch_rapids[p] >= white); };
+                    if (q + 2 < n && next_calmer(q + 1)) {
+                        const double drop = fell(q + 1, true);
+                        const double by_drop = std::min(std::max(4.0, static_cast<double>(w.path[q + 1].width)), std::max(k_white_carried * drop, 0.5));
+                        const Thinning down{course[q + 1], length_at(q + 1, drop, by_drop), white};
+                        // (No further than its own fade goes in the stretch below: nothing to add.)
+                        if (down.length > std::min(by_drop, 0.5 * run_at(q + 1)) + 1e-6)
+                            for (usize p = q + 1; p + 1 < n && next_calmer(p) && course[p] < down.from + down.length; ++p) thinning[p].push_back(down);
+                    }
+                    if (q > 0 && next_calmer(q - 1)) {
+                        const Thinning up{course[q], -0.5 * length_at(q, fell(q, false), 0.0), white};
+                        if (-up.length > std::min(k_white_gathers, 0.5 * run_at(q - 1)) + 1e-6)
+                            for (usize p = q; p-- > 0 && next_calmer(p) && course[p + 1] > up.from + up.length;) thinning[p].push_back(up);
                     }
                 }
                 // At a point, the whiter of the stretches either side: a stretch
@@ -1297,6 +1384,10 @@ void WaterMeshes::update(std::span<const world::Water> water, const Ground& grou
                     pl.speed = std::max(w.flow, 0.0f);
                     pl.churn = downstream ? std::min(k_churn_most, pl.speed * k_churn_per_speed) : 0.0f;
                     pl.rapids = point_rapids(mouth);
+                    // (And what a rapid not far off still leaves white there, or it stopped at a line across the mouth.)
+                    if (downstream ? mouth > 0 : mouth + 1 < n)
+                        for (const Thinning& thin : thinning[downstream ? mouth - 1 : mouth])
+                            pl.rapids = std::max(pl.rapids, static_cast<float>(thin.at(course[mouth])));
                     pl.course = std::fmod(course[mouth], static_cast<double>(render::k_water_course_period));
                     pl.course_way = downstream ? 1.0 : -1.0;
                     const Still& lies = ends[downstream ? 1 : 0];
@@ -1512,6 +1603,32 @@ void WaterMeshes::update(std::span<const world::Water> water, const Ground& grou
                         }
                         for (Across& c : cuts)
                             for (const Pool& pool : pools[p]) c.rapids = std::max(c.rapids, static_cast<float>(pool.white(run * c.t)));
+                    }
+                    // (A cut where each thinning ends, where it is down to the stretch's own white, and where two cross:
+                    // one down from a rapid above, one up to a rapid below, whose pool is clearest between them.)
+                    if (!sheer && !thinning[p].empty()) {
+                        const auto cut_down = [&](double s) {
+                            if (!(run > 1e-6)) return;
+                            const double t = (s - course[p]) / run;
+                            if (!(t > 1e-6 && t < 1.0 - 1e-6)) return;
+                            usize k = 1;
+                            while (k < cuts.size() && cuts[k].t < t) ++k;
+                            if (k >= cuts.size() || t - cuts[k - 1].t < 1e-6 || cuts[k].t - t < 1e-6) return;
+                            const Across a = cuts[k - 1], c = cuts[k];
+                            cuts.insert(cuts.begin() + static_cast<std::ptrdiff_t>(k),
+                                        {t, a.rapids + (c.rapids - a.rapids) * static_cast<float>((t - a.t) / (c.t - a.t))});
+                        };
+                        for (const Thinning& thin : thinning[p]) {
+                            cut_down(thin.from + thin.length);
+                            if (mine > 0.0f) cut_down(thin.from + thin.length * (1.0 - static_cast<double>(mine) / static_cast<double>(thin.white)));
+                            for (const Thinning& other : thinning[p]) {
+                                if (&other >= &thin || (other.length > 0.0) == (thin.length > 0.0)) continue;
+                                const double a = static_cast<double>(thin.white) / thin.length, c = static_cast<double>(other.white) / other.length;
+                                cut_down((static_cast<double>(thin.white) - static_cast<double>(other.white) + a * thin.from - c * other.from) / (a - c));
+                            }
+                        }
+                        for (Across& c : cuts)
+                            for (const Thinning& thin : thinning[p]) c.rapids = std::max(c.rapids, static_cast<float>(thin.at(course[p] + run * c.t)));
                     }
                     // Its surface slopes as it falls, turning near its ends alone to what the next one does: a pool
                     // between two steps lies level (its ends' averages all along it lit it as a slope, and white).

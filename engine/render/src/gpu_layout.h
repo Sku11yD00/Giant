@@ -1246,8 +1246,11 @@ struct SkyParams {
     GpuSkyZone zones[8]; // render::k_max_sky_zones
     float under[4];            // x: how far under the ground the camera is, 0 to 1 (its haze is lit over the land only; negative: no fog_light.slang to tell where); yzw: the read descriptors of the high clouds' three kinds, as numbers
     float shelter[4];          // xyz: the frame's camera in air_shelter.slang's cells (metres from their lowest corner); w: their read descriptor, as a number (-1: none)
+    // The cover map's near square: camera-relative x, z of its corner; then metres to add to the near
+    // square's heights and to the wide one's (each is drawn every other frame, relative to the camera then).
+    float cover_near[4];
 };
-static_assert(sizeof(SkyParams) == 432 + 12 * sizeof(GpuStormCell) + 16 + 172 * 16 + 28 * 16 + 16 + 16 + 16 + 16 + 48 + 8 * sizeof(GpuSkyZone) + 16 + 16);
+static_assert(sizeof(SkyParams) == 432 + 12 * sizeof(GpuStormCell) + 16 + 172 * 16 + 28 * 16 + 16 + 16 + 16 + 16 + 48 + 8 * sizeof(GpuSkyZone) + 16 + 16 + 16);
 static_assert(offsetof(SkyParams, cold) == offsetof(SkyParams, rainbow) + 16); // sky_common.slang k_cold_at
 static_assert(offsetof(SkyParams, high_cloud) == offsetof(SkyParams, cold) + 16); // sky_common.slang k_high_cloud_at
 static_assert(offsetof(SkyParams, zone_count) == offsetof(SkyParams, high_cloud) + 16); // sky_common.slang k_zones_at
