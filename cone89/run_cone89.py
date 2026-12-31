@@ -14,11 +14,12 @@ def build(job):
     v, (f, e, st, n) = job; src = os.path.join(HERE, "src_" + v, "engine"); out = os.path.join(HERE, "shaders_" + v); os.makedirs(out, exist_ok=True)
     r = subprocess.run([SLANGC, os.path.join(src, "render", "shaders", f), "-target", "dxil", "-profile", "sm_6_6", "-entry", e, "-stage", st, "-O3", "-I", os.path.join(src, "rhi", "shaders"), "-o", os.path.join(out, n + ".bin")], capture_output=True, text=True)
     return v, n, r.returncode, (r.stdout + r.stderr)[-400:]
+SPECS = [x for x in SPECS if x[3] in ('resolve_ps', 'resolve_direct_ps', 'resolve_glass_ps', 'resolve_sun_cs', 'resolve_sun_view_cs', 'resolve_spread_ps', 'resolve_direct_spread_ps')]
 with ThreadPoolExecutor(8) as pool:
-    done = list(pool.map(build, [(v, s) for v in ("A", "L", "P", "E", "N") for s in SPECS]))
+    done = list(pool.map(build, [(v, s) for v in ("A", "L", "P", "E") for s in SPECS]))
 for d in done:
     if d[2]: print("FAIL", d, flush=True); sys.exit(1)
-print("compiled", time.strftime("%H:%M:%S"), flush=True)
+END = time.time() + 390; print("compiled", time.strftime("%H:%M:%S"), flush=True)
 def go(name, v, args, limit, env2={}):
     began = time.time(); d = os.path.join(OUT, name + "_" + v); os.makedirs(d, exist_ok=True)
     if END - began < 5: print("NO TIME LEFT", name, v, flush=True); return
@@ -31,6 +32,6 @@ def go(name, v, args, limit, env2={}):
         if os.path.getmtime(f) >= began: shutil.move(f, os.path.join(d, os.path.basename(f)))
     print(name, v, "rc", rc, "%.0f s" % (time.time() - began), "own shaders" if "NOT the built-in" in open(os.path.join(d, "err.txt"), errors="replace").read() else "NO OVERRIDE LINE", flush=True)
 quiet = ["--muted", "--background"]
-for v in ("A-1", "L-1", "P-1", "E-1", "N-1", "A-2", "L-2", "P-2", "E-2", "N-2"): go("ab_wood", v, [MAPLE], 60)
+for v in ("A-1", "L-1", "P-1", "E-1", "A-2", "L-2", "P-2", "E-2"): go("ab_wood", v, [MAPLE], 60)
 for v in ("A-1", "L-1", "P-1", "E-1"): go("lamps", v, quiet, 60)
 print("ALLDONE", time.strftime("%H:%M:%S"), flush=True)
