@@ -2360,9 +2360,19 @@ std::unique_ptr<MeshLibrary::Prepared> MeshLibrary::prepare(const std::string& a
     std::vector<float> lid_angles(sources.size(), std::numeric_limits<float>::quiet_NaN());
     std::vector<std::array<float, 2>> openings(sources.size(), {std::numeric_limits<float>::quiet_NaN(),
                                                                 std::numeric_limits<float>::quiet_NaN()});
+    std::vector<bool> lashes_under(sources.size(), false); // (the body's own lashes, others worn over them)
     if (cc && in_parts) {
+        std::vector<u16> worn;
+        for (const PartSource& source : sources) {
+            const CcMaterial* material = source.material != geometry::k_default_material ? cc_of(source.material) : nullptr;
+            if (material != nullptr && material->lash_node && !material->opacity.empty()) worn.push_back(source.material);
+        }
         for (usize p = 0; p < sources.size(); ++p) {
             const CcMaterial* material = sources[p].material != geometry::k_default_material ? cc_of(sources[p].material) : nullptr;
+            if (material != nullptr && !worn.empty() && !material->lash_node && material->shader == CcShader::plain &&
+                named_as_lashes(imported.materials[sources[p].material].name)) {
+                lashes_under[p] = cc_lashes_worn_over(imported.mesh, imported.triangle_materials, sources[p].material, worn);
+            }
             if (material != nullptr && material->shader == CcShader::eye) {
                 lid_angles[p] = uv_up_angle(imported.mesh, imported.triangle_materials, sources[p].material);
                 // (The FBX's materials found as the JSON's are, its case aside; one with no
@@ -2664,6 +2674,14 @@ std::unique_ptr<MeshLibrary::Prepared> MeshLibrary::prepare(const std::string& a
                 }
                 // Eyelashes cast no shadow (world::Material::casts_shadow); drawn solid they keep theirs.
                 part.material->casts_shadow = !(part.cut_out && (material->lash_node || named_as_lashes(name)));
+                // The body's own lashes under sets worn over them: Character Creator 5 shows the worn ones
+                // alone (stroke for stroke, the owner's PC, 2026-12-31). Kept as a part, not drawn until
+                // given a look.
+                if (part.cut_out && lashes_under[p]) {
+                    part.hidden = true;
+                    mesh->warnings.push_back("\"" + name + "\", the body's own lashes, is not drawn under the lash sets worn over it, as in "
+                                             "Character Creator (set_entity's parts with any look for it, {} too, draws it)");
+                }
                 if (was_hidden && !part.hidden) {
                     // (Said of it as a clear shell before the JSON was read: drawn after all.)
                     std::erase_if(mesh->warnings, [&](const std::string& w) { return w.starts_with("\"" + part.name + "\" is a clear shell"); });
