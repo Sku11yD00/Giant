@@ -835,12 +835,14 @@ GIANT_TEST("water render: d3d12 under water: far things hidden, near seen, split
     GIANT_CHECK(top_change <= 2 && pixel(split, 32, 60, 0) < pixel(split_dry, 32, 60, 0) / 2);
     // Its line across the lens: a band of water at the middle of the picture, nothing of it off the line.
     frame.underwater.on = true;
+    frame.underwater.look.waves = 1.0f; // (it laps)
     frame.settings.water_line = 3.0f;
     const auto lined = draw();
     GIANT_CHECK(renderer->last_stats().water_line);
     frame.settings.water_line = 0.0f;
     const auto bare = draw();
     frame.settings.water_line = 1.0f;
+    frame.underwater.look.waves = 0.0f;
     int at_line = 0, off_line = 0;
     for (u32 y = 0; y < k_h; ++y) {
         for (u32 x = 0; x < k_w; ++x) {

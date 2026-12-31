@@ -28,11 +28,12 @@ void spawn(EditorState& state, const char* effect, const DVec3& at, const Quat& 
 bool camera_under_water(const EditorState& state) {
     const DVec3& eyes = state.camera.position;
     const std::optional<world::WaterHere> water = state.physics->world().water_at(eyes.x, eyes.z);
-    if (!water || !(eyes.y < static_cast<double>(water->level) - 0.05)) return false;
-    return true;
+    // (Not in a dry room or tunnel under it.)
+    return water && eyes.y < static_cast<double>(water->level) - 0.05 && state.physics->world().water_reaches(eyes, water->level);
 }
 
-constexpr double k_breath = 3.5; // seconds between a diver's breaths out
+constexpr double k_breath = 3.5;        // seconds between a diver's breaths out
+constexpr double k_breath_under = 0.5; // metres of water over the mouth, at least: less and they would rise out into the air
 
 } // namespace
 
@@ -60,6 +61,17 @@ Quat turn_up_to(const Vec3& n) {
     if (!std::isfinite(d) || d > 0.99999f) return {};
     if (d < -0.99999f) return {1.0f, 0.0f, 0.0f, 0.0f}; // upside down: half a turn about x
     return normalize(Quat{n.z, 0.0f, -n.x, 1.0f + d});
+}
+
+bool breath_out(double& breath, double under, double seconds) {
+    if (!(under > k_breath_under) || !std::isfinite(seconds) || seconds < 0.0) {
+        breath = 0.0;
+        return false;
+    }
+    breath += seconds;
+    if (breath < k_breath) return false;
+    breath = 0.0; // (one, however long the frame)
+    return true;
 }
 
 std::optional<DVec3> running_step(double& walked, const sim::CharacterState& player, world::Surface under,
@@ -139,17 +151,12 @@ void event_effects_frame(EditorState& state, double seconds) {
         return;
     }
     // A diver's breath: from the mouth, a hand ahead of the face.
-    if (p->water_depth > 0.95f * state.play->settings().body.height && camera_under_water(state)) {
-        state.effects->breath += seconds;
-        if (state.effects->breath >= k_breath) {
-            state.effects->breath = 0.0;
-            ++state.effects->events.breaths;
-            const double yaw = static_cast<double>(degrees_to_radians(state.play->yaw()));
-            const double mouth = 0.9 * static_cast<double>(state.play->settings().body.height) + 0.25; // (the effect starts a little under)
-            spawn(state, "bubbles", p->position + DVec3{0.35 * -std::sin(yaw), mouth, 0.35 * -std::cos(yaw)}, {}, 0.3f);
-        }
-    } else {
-        state.effects->breath = 0.0;
+    const double yaw = static_cast<double>(degrees_to_radians(state.play->yaw()));
+    const DVec3 mouth = p->position + DVec3{0.35 * -std::sin(yaw), 0.9 * static_cast<double>(state.play->settings().body.height), 0.35 * -std::cos(yaw)};
+    const std::optional<world::WaterHere> over = p->water_depth > 0.0f ? state.physics->world().water_at(mouth.x, mouth.z) : std::nullopt;
+    if (breath_out(state.effects->breath, over ? static_cast<double>(over->level) - mouth.y : 0.0, seconds) && camera_under_water(state)) {
+        ++state.effects->events.breaths;
+        spawn(state, "bubbles", mouth + DVec3{0.0, 0.4, 0.0}, {}, 0.3f); // (the effect starts that far under)
     }
     const world::Ground ground = state.weather != nullptr ? state.weather->ground_at(p->position.x, p->position.z) : world::Ground{};
     sim::RayHit stood;

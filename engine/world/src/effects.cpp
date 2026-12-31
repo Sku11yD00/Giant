@@ -139,7 +139,7 @@ std::vector<ParticleLook> make_looks() {
     {
         ParticleLook l = look("bubbles"); // air carried down with what goes into water: it slows, then rises (seen under water only)
         l.life_min = 0.8f;
-        l.life_max = 1.5f;
+        l.life_max = 1.3f;
         l.size_start = 0.012f;
         l.size_end = 0.03f;
         l.color_start = {0.85f, 0.95f, 1.0f};
@@ -574,7 +574,7 @@ std::vector<Effect> make_effects() {
         Emitter e = emitter("bubbles", 0.0f, 80, 50.0f, 1.0f, 4.0f, false);
         e.shape = EmitterShape::sphere;
         e.size = {0.15f, 0.0f, 0.0f};
-        e.offset = {0.0f, -0.25f, 0.0f};
+        e.offset = {0.0f, -0.4f, 0.0f}; // (gone before they are back at the surface)
         e.direction = {0.0f, -1.0f, 0.0f};
         out.push_back({"bubbles", {e}, 0.0f, {}});
     }

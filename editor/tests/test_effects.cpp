@@ -665,6 +665,17 @@ GIANT_TEST("effects from events: shots' hits, splashes and dust thrown up spawn 
     GIANT_CHECK(heard == 3);
 }
 
+GIANT_TEST("effects from events: a diver breathes out every few seconds, not at the surface") {
+    double breath = 0.0;
+    int out = 0;
+    for (int i = 0; i < 60 * 11; ++i) out += breath_out(breath, 2.0, 1.0 / 60.0) ? 1 : 0; // eleven seconds
+    GIANT_CHECK(out == 3);
+    // Up for air: from the start again.
+    GIANT_CHECK(breath > 0.0 && !breath_out(breath, 0.2, 1.0 / 60.0) && breath == 0.0);
+    GIANT_CHECK(!breath_out(breath, std::nan(""), 10.0) && !breath_out(breath, 2.0, std::nan("")) && breath == 0.0);
+    GIANT_CHECK(breath_out(breath, 2.0, 100.0) && breath == 0.0); // one, however long the frame
+}
+
 GIANT_TEST("effects from events: running on dry bare ground kicks dust each stride; walking, wet, snow or off it none") {
     sim::CharacterState p;
     p.position = {1.0, 2.0, 3.0};

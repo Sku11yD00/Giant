@@ -9335,10 +9335,10 @@ blows: `still_water_wind`), as the caustics on the bed do, dimmed by the
 water on the way and stopped by what shades it. Specks drift in the
 water (`water_specks`): one to a cell of the world about six shells
 round the eye, drawn by the pixels they cross, with nothing to update.
-With the view half under, the line where the near plane meets the
-surface laps in low waves (`lens_level`) and a band of water clings to
-the lens along it (`water_line`, `ps_line`): the picture upside down in
-it, dark above, bright below, drawn only while the line is in view.
+With the view half under, a band of water clings to the lens where the
+near plane meets the surface, lapping in low waves (`water_line`,
+`ps_line`): the picture upside down in it, dark above, bright below,
+drawn only while the line is in view.
 What goes into the water carries air down with it, and a diver breathes
 out: the built-in effect `bubbles`, set off only while the camera is
 under water (it is drawn over the water, so from above it would show

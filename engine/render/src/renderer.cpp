@@ -8995,15 +8995,26 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
     // Riding the swell, the camera's water may be as high as its highest crest.
     const bool under_swell = under.swell && swell_count > 0;
     double under_reach = 0.0;
+    double under_rides = 0.0; // how high the swell stands at the camera now
     if (under_swell) {
         const gpu::WaterLook packed = pack_water_look(under.look);
-        for (u32 i = 0; i < swell_count; ++i) under_reach += static_cast<double>(swell[i].amplitude) * packed.waves;
+        for (u32 i = 0; i < swell_count; ++i) {
+            under_reach += static_cast<double>(swell[i].amplitude) * packed.waves;
+            under_rides += static_cast<double>(swell[i].amplitude) * packed.waves * std::sin(static_cast<double>(swell[i].phase));
+        }
     }
     const float aspect = m_aspect;
     const float tan_y = std::tan(degrees_to_radians(std::clamp(frame.view.vertical_fov_degrees, 1.0f, 170.0f)) * 0.5f);
+    const float near_plane = std::max(frame.view.near_plane, 1e-4f);
+    // The waterline across the lens (ps_line): what it covers to each side of the surface, at the near plane (a
+    // little more than its half breadth and its lap; water.slang's k_line_broad and k_line_lap, of the picture's
+    // height, and its least of 1.5 pixels).
+    constexpr double k_water_line_broad = 0.013;
+    const float line = std::isfinite(frame.settings.water_line) ? std::clamp(frame.settings.water_line, 0.0f, 3.0f) : 0.0f;
+    const double line_reach = line > 0.0f ? 1.6 * 2.0 * std::max(k_water_line_broad * line, 1.5 / std::max(m_height, 1u)) * tan_y * near_plane : 0.0;
     const bool under_on = under.on && std::isfinite(under.level) &&
                           near_plane_under(frame.view.orientation, tan_y, aspect,
-                                           std::max(frame.view.near_plane, 1e-4f), under_level + under_reach);
+                                           near_plane, under_level + under_reach + line_reach);
     // The seas (a bad level: left out).
     std::array<SeaSurface, k_max_seas> seas{};
     u32 sea_count = 0;
@@ -9310,11 +9321,12 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
     push.whitecap_z = open_water.whitecap_z;
     if (sea_count > 0) cmd.set_pipeline(m_water);
     draw_rest(true);
-    // Half under: the water clinging to the lens along the line, over all of it. (What the surface laps by at the
-    // lens, lens_level: under 3 % of the picture's half height.)
-    if (under_on && std::isfinite(frame.settings.water_line) && frame.settings.water_line > 0.0f &&
-        near_plane_over(frame.view.orientation, tan_y, aspect, std::max(frame.view.near_plane, 1e-4f),
-                        under_level - under_reach - 0.03 * static_cast<double>(tan_y * frame.view.near_plane))) {
+    // Half under: the water clinging to the lens along the line, over all of it. (On a swell the surface leans
+    // over the near plane's few centimetres: by half their length at most.)
+    const double line_level = under_level + under_rides;
+    const double line_slack = line_reach + (under_swell ? 0.5 * near_plane * (1.0 + tan_y * std::max(aspect, 1.0f)) : 0.0);
+    if (under_on && line > 0.0f && near_plane_under(frame.view.orientation, tan_y, aspect, near_plane, line_level + line_slack) &&
+        near_plane_over(frame.view.orientation, tan_y, aspect, near_plane, line_level - line_slack)) {
         push.sea_on = 0u;
         cmd.set_pipeline(m_water_line);
         cmd.push(push);
