@@ -1488,7 +1488,7 @@ struct RenderSettings {
     // nearest match works its own out. The same light (it changes over metres), a quarter of the
     // lookups, and out of the shading pass. Off: shading works each pixel's out itself.
     bool half_size_bounce = true;
-    // With multisampling (and shadows, and bounce light at half size when on): an edge
+    // With multisampling (and RenderStats::sun_pass: shadows, or wet or snowy ground; and bounce light at half size when on): an edge
     // pixel's other surfaces listed and shaded in a pass of their own ("edge surfaces" in the
     // GPU's timings), one to a lane, and mixed in by shading: the same picture (but the normal's
     // change for a highlight's anti-aliasing, measured within the pixel), cheaper where edges
@@ -2419,7 +2419,8 @@ struct RenderStats {
     bool air_light = false;          // the light in the air (light shafts, lamps in fog) worked out
     bool ambient_occlusion = false;  // GTAO on
     bool half_size_bounce = false;   // bounce light worked out at half size (RenderSettings::half_size_bounce)
-    bool sun_pass = false;           // sun shadows looked up, in their own pass before shading (lit views with shadows)
+    bool sun_pass = false;           // sun shadows looked up, in their own pass before shading (lit views with shadows, or with open_pass)
+    bool open_pass = false;          // that pass also found how open to the sky each surface stands (rain, snow or blown sand lies, something may shelter)
     bool edge_pass = false;          // edge pixels' other surfaces shaded in their own pass (RenderSettings::edge_pass)
     u32 edge_room = 0;               // the surfaces it has room to list (more are shaded by shading itself)
     bool contact_shadows = false;    // the sun's contact shadows marched
@@ -3420,6 +3421,7 @@ private:
     bool m_bounce_ready = false;
     // The sun's shadows in a pass of their own (resolve.slang's cs_sun).
     rhi::PipelineHandle m_sun_pass;
+    rhi::PipelineHandle m_sun_open_pass; // and how open to the sky: only where rain, snow or blown sand lies
     rhi::PipelineHandle m_sun_view_pass; // (the shadow views')
     // The far field's light in a pass of its own (resolve.slang's cs_far).
     rhi::PipelineHandle m_far_pass;
