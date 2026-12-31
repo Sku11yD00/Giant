@@ -11411,6 +11411,82 @@ GIANT_TEST("render: d3d12 snow and wet ground under the weather, kept off where 
         device->wait_idle();
         return device->read_texture(target);
     }();
+    // The same with crates stacked 2 m high, over the corner four of the map's texels share (all four
+    // shut by it), its sides 0.2 m and more from the spots looked at: taller than what the map takes
+    // for a thing outright (k_cover_low), the stack counted as a roof over its texels, and the ground
+    // stayed bare in a rim round it to the texels' edge.
+    const auto beside_stack = [&] {
+        instances[1].position = origin + DVec3{1.0, 1.0, 1.0};
+        instances[1].scale = {1.2f, 2.0f, 1.2f};
+        for (int i = 0; i < 16; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        return device->read_texture(target);
+    }();
+    // But a table 0.9 m high under the roof (its top is what the camera sees) is as bare as the floor:
+    // low under a ceiling is not open (nothing round it is).
+    const auto table_inside = [&] {
+        instances[1].position = origin + DVec3{0.0, 3.0, 0.0};
+        instances[1].scale = {8.0f, 0.3f, 8.0f};
+        instances.push_back(instances[1]);
+        instances[2].position = origin + DVec3{0.0, 0.45, 0.0};
+        instances[2].scale = {1.6f, 0.9f, 1.6f};
+        frame.instances = instances;
+        for (int i = 0; i < 16; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        auto read = device->read_texture(target);
+        instances.pop_back();
+        frame.instances = instances;
+        return read;
+    }();
+    // A roof's edge on the ground under it, looked down on from below its height (the roof 3 m up, its
+    // edge 0.3 m to the camera's side, in view): the snow ends in a ragged line a little way in, not along the
+    // map's metre squares. Nothing falling (a flake is no edge).
+    frame.sky.snow = 0.0f;
+    const auto edge = [&] {
+        instances[1].position = origin + DVec3{4.3, 3.0, 0.0}; // (its edge 0.3 m to the side: off the map's grid)
+        instances[1].scale = {8.0f, 0.3f, 8.0f};
+        for (int i = 0; i < 16; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        return device->read_texture(target);
+    }();
+    // The same roof turned an eighth round, its edge running slantwise through the view.
+    const auto slant = [&] {
+        const double away = 4.13 / std::sqrt(2.0); // (its edge near the camera, off the map's texel centres)
+        instances[1].position = origin + DVec3{away, 3.0, away};
+        instances[1].rotation = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, k_pi * 0.25f);
+        for (int i = 0; i < 16; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        instances[1].rotation = Quat{};
+        return device->read_texture(target);
+    }();
     // From 4 m up over four places with nothing falling: at a middling cover the snow lies whole in the
     // hollows and leaves the rest bare; it is no see-through white over all of it.
     frame.sky.snow = 0.0f;
@@ -11441,6 +11517,41 @@ GIANT_TEST("render: d3d12 snow and wet ground under the weather, kept off where 
     GIANT_CHECK(share[1] < share[2] && share[2] < share[3] && share[1] < 0.5 && share[3] > 0.6);
     GIANT_CHECK(whole > 0.05 && bare > 0.05); // (see-through snow: neither)
     const usize size = usize{k_w} * k_h * 4;
+    // The roof from 40 m off, past the near square of the map (28 m): the ground under it is bare by the wide
+    // square's guide, white without the roof, and bare still in the one frame after a step aside, when one
+    // of the two squares is held from before it.
+    {
+        const View was = frame.view;
+        frame.view.position = origin + DVec3{0.0, 2.6, 40.0};
+        frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -std::atan(2.6f / 40.0f));
+        frame.view.vertical_fov_degrees = 3.0f;
+        frame.sky.snow_cover = 1.0f;
+        instances[0].scale = {160.0f, 1.0f, 160.0f};
+        const auto middle = [&](const std::vector<u8>& p) {
+            int sum = 0;
+            if (p.size() != size) return -1;
+            for (u32 y = k_h / 2 - 2; y < k_h / 2 + 2; ++y) {
+                for (u32 x = k_w / 2 - 6; x < k_w / 2 + 6; ++x) sum += p[(static_cast<usize>(y) * k_w + x) * 4 + 1];
+            }
+            return sum / 48;
+        };
+        const int far_open = middle(draw(false));
+        const int far_shut = middle(draw(true));
+        frame.view.position.x += 0.6;
+        rhi::CommandList* cmd = device->begin_frame(nullptr);
+        GIANT_CHECK(cmd != nullptr);
+        if (cmd != nullptr) {
+            renderer->render(*cmd, target, frame);
+            device->end_frame();
+        }
+        device->wait_idle();
+        const int far_stepped = middle(device->read_texture(target));
+        std::printf("snow 40 m off: open %d, under the roof %d, a step aside %d\n", far_open, far_shut, far_stepped);
+        GIANT_CHECK(far_open > far_shut + 40 && far_shut >= 0);
+        GIANT_CHECK(std::abs(far_stepped - far_shut) < 15);
+        instances[0].scale = {16.0f, 1.0f, 16.0f};
+        frame.view = was;
+    }
     GIANT_CHECK(dry.size() == size && wet.size() == size && snowy.size() == size && sheltered.size() == size);
     if (dry.size() == size && wet.size() == size && snowy.size() == size && sheltered.size() == size) {
         // The ground a little off centre (no flake on it: falling snow is
@@ -11459,6 +11570,77 @@ GIANT_TEST("render: d3d12 snow and wet ground under the weather, kept off where 
         GIANT_CHECK(px(snowy) > px(dry) + 40);    // snow is bright
         GIANT_CHECK(px(sheltered) < px(snowy) - 40); // none under the roof
         GIANT_CHECK(beside_box.size() == size && px(beside_box) > px(snowy) - 30); // but all round a box
+        std::printf("snow beside a stack 2 m high: %d; on a table under the roof: %d\n", beside_stack.size() == size ? px(beside_stack) : -1,
+                    table_inside.size() == size ? px(table_inside) : -1);
+        GIANT_CHECK(beside_stack.size() == size && px(beside_stack) > px(snowy) - 30); // and round a stack of them
+        GIANT_CHECK(table_inside.size() == size && px(table_inside) < px(snowy) - 40);  // none on a table indoors
+        // The roof's edge: in each row the first pixel from the open side that is nearer the bare
+        // ground's level than the snow's. It is in view, and not in one column all the way down
+        // (a texel's edge was), nor do the rows all differ wildly (no speckle: it is one line).
+        if (edge.size() == size) {
+            const int open_level = px(snowy), shut_level = px(sheltered);
+            const int middle = (open_level + shut_level) / 2;
+            std::array<int, k_h> ends{};
+            int found = 0, low = static_cast<int>(k_w), high = -1, jumps = 0;
+            for (u32 y = 0; y < k_h; ++y) {
+                const auto at = [&](u32 x) {
+                    const usize i = (static_cast<usize>(y) * k_w + x) * 4;
+                    return (edge[i] + edge[i + 1] + edge[i + 2]) / 3;
+                };
+                // (Which side is open is the view's business: from the brighter end.)
+                const bool from_left = at(0) > at(k_w - 1);
+                int end = -1;
+                for (u32 k = 0; k < k_w; ++k) {
+                    const u32 x = from_left ? k : k_w - 1 - k;
+                    if (at(x) < middle) {
+                        end = static_cast<int>(x);
+                        break;
+                    }
+                }
+                ends[y] = end;
+                if (end > 0 && end < static_cast<int>(k_w) - 1) {
+                    ++found;
+                    low = std::min(low, end);
+                    high = std::max(high, end);
+                    if (y > 0 && ends[y - 1] >= 0 && std::abs(end - ends[y - 1]) > 8) ++jumps;
+                }
+            }
+            std::printf("a roof's edge in the snow: found in %d of %u rows, between columns %d and %d, %d jumps over 8 pixels\n", found, k_h,
+                        low, high, jumps);
+            GIANT_CHECK(found > static_cast<int>(k_h) * 3 / 4); // an edge, in view
+            // (A column or two: the view is 1.4 m of an edge that wanders a hand or two. A texel's edge: none.)
+            GIANT_CHECK(high - low >= 1);                       // ragged, not ruled
+            GIANT_CHECK(jumps <= static_cast<int>(k_h) / 6);     // one line, not speckle
+        } else {
+            GIANT_CHECK(edge.size() == size);
+        }
+        // The turned roof's: a slanting line, straight but for its rag (the map's metre squares made
+        // steps of it). Each row's last snowy pixel from the snowy side, against the line through them.
+        GIANT_CHECK(slant.size() == size);
+        if (slant.size() == size) {
+            const int middle = (px(snowy) + px(sheltered)) / 2;
+            const auto at = [&](u32 x, u32 y) {
+                const usize i = (static_cast<usize>(y) * k_w + x) * 4;
+                return (slant[i] + slant[i + 1] + slant[i + 2]) / 3;
+            };
+            double n = 0.0, sy = 0.0, sx = 0.0, syy = 0.0, sxy = 0.0;
+            std::vector<std::pair<double, double>> places;
+            for (u32 y = 0; y < k_h; ++y) {
+                const bool first = at(0, y) >= middle;
+                u32 x = 1;
+                while (x < k_w && (at(x, y) >= middle) == first) ++x;
+                if (x >= k_w) continue; // (no edge in this row)
+                places.emplace_back(y, x);
+                n += 1.0, sy += y, sx += x, syy += double(y) * y, sxy += double(y) * x;
+            }
+            const double slope = n > 2.0 ? (n * sxy - sy * sx) / std::max(n * syy - sy * sy, 1e-6) : 0.0;
+            double furthest = 0.0;
+            for (const auto& [y, x] : places) furthest = std::max(furthest, std::abs(x - (sx / n + slope * (y - sy / n))));
+            std::printf("a turned roof's edge in the snow: in %.0f rows, %.2f columns a row, at most %.1f from a line\n", n, slope, furthest);
+            GIANT_CHECK(n > k_h / 2);
+            GIANT_CHECK(std::abs(slope) > 0.7 && std::abs(slope) < 1.4); // (45 degrees)
+            GIANT_CHECK(furthest < 6.0);                                 // 0.17 m: 0.03 m a pixel
+        }
     }
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);

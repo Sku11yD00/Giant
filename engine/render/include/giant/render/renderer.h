@@ -3782,6 +3782,7 @@ private:
     rhi::PipelineHandle m_cloud_shadow_pass;
     rhi::PipelineHandle m_cloud_stir_pass;
     rhi::PipelineHandle m_cover_pass;
+    rhi::PipelineHandle m_cover_guide_pass;
     rhi::PipelineHandle m_shelter_pass;
     rhi::PipelineHandle m_clouds_pass;
     rhi::PipelineHandle m_cloud_filter_pass; // the march's light and distances over 3x3 texels of like depth (its dither's pattern gone)
@@ -3839,6 +3840,15 @@ private:
     bool m_shelter_held = false;       // the last frame's are there to go on from
     bool m_shelter_on = false;         // made this frame
     rhi::TextureHandle m_cover;        // r32_float, camera-relative height of what is on top (rain and snow)
+    // Each of its squares (0 the wide, 1 the near one) is drawn every other frame: where in the world the
+    // one it holds has its corner, the camera's height its heights are from, and whether there is one.
+    struct CoverSquare {
+        double x = 0.0, y = 0.0, z = 0.0;
+        bool drawn = false;
+    };
+    CoverSquare m_cover_square[2];
+    bool m_cover_next = false;   // the square whose turn it is (true: the near one)
+    bool m_cover_bodied = false; // big bodies were in the last ones drawn
     rhi::TextureHandle m_cover_falling; // the same with big bodies in it (what falls stops at a giant overhead too)
     rhi::TextureHandle m_clouds_a;     // rgba16_float, half resolution: the clouds' light and transmittance
     rhi::TextureHandle m_clouds_raw;   // rgba16_float, half resolution: m_clouds_a as the march leaves it (before the filter)

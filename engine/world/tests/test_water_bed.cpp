@@ -149,7 +149,7 @@ GIANT_TEST("water bed: a river's mouth is left open in the lake it runs into, an
 GIANT_TEST("water bed: 120 random rivers and lakes on random hills hold their water") {
     std::mt19937 rng(11);
     const auto u = [&](double lo, double hi) { return std::uniform_real_distribution<double>(lo, hi)(rng); };
-    int leaks = 0, dry = 0, steep = 0, asked = 0;
+    int leaks = 0, dry = 0, steep = 0, asked = 0, corners = 0;
     for (int round = 0; round < 120; ++round) {
         const double a = u(0.0, 9.0), b = u(0.0, 9.0), lx = u(40, 200), lz = u(40, 200), tilt = u(-0.1, 0.1);
         Terrain t = ground(3, [&](double x, double z) { return tilt * x + a * std::sin(x / lx * 6.28) + b * std::cos(z / lz * 6.28); });
@@ -204,6 +204,11 @@ GIANT_TEST("water bed: 120 random rivers and lakes on random hills hold their wa
                 const double g = height(t, x, z);
                 if (here) {
                     ++asked;
+                    // (The corners at a river's source are the ground's: its bed is round there.)
+                    if (is_river && g >= here->level && std::hypot(x - w.path[0].x, z - w.path[0].z) < 0.8 * std::max(w.path[0].width, w.path[1].width) + s) {
+                        ++corners;
+                        continue;
+                    }
                     if (g >= here->level) ++dry;
                     continue;
                 }
@@ -223,6 +228,124 @@ GIANT_TEST("water bed: 120 random rivers and lakes on random hills hold their wa
             }
         }
     }
-    std::printf("    of %d places under water %d dry, %d leaks, %d cliffs\n", asked, dry, leaks, steep);
-    GIANT_CHECK(asked > 8000 && dry == 0 && leaks == 0 && steep == 0);
+    std::printf("    of %d places under water %d dry, %d leaks, %d cliffs, %d in a source's corners\n", asked, dry, leaks, steep, corners);
+    GIANT_CHECK(asked > 8000 && dry == 0 && leaks == 0 && steep == 0 && corners * 100 < asked);
+}
+
+GIANT_TEST("water bed: a river cut through a hill has banks that change, a round source and no wall at its end") {
+    Terrain t = ground(4, [](double x, double z) { return 30.0 + 8.0 * std::sin(x / 40.0) + 0.05 * z; });
+    const auto before = [](double x, double z) { return 30.0 + 8.0 * std::sin(x / 40.0) + 0.05 * z; };
+    Water w = river({{-100, 0, 20, 0}, {-40, 0, 20, 0}, {40, 0, 20, 0}, {100, 0, 20, 0}});
+    for (RiverPoint& p : w.path) p.level = 18.0f;
+    std::vector<CellCoord> changed;
+    dig_water_bed(t, w, {}, {}, changed);
+    GIANT_CHECK(!changed.empty());
+    const double s = t.spacing();
+    // How far from the shore the cut reaches, and how steep its foot is, along both banks.
+    double nearest = 1e9, farthest = 0.0;
+    int gentle = 0, bare = 0, places = 0;
+    for (const double side : {-1.0, 1.0}) {
+        for (double x = -84; x <= 84; x += s) {
+            double out = 2.0;
+            while (out < 46.0 && std::abs(height(t, x, side * (10.0 + out)) - before(x, side * (10.0 + out))) > 0.05) out += 0.5;
+            // (By the cut's height, as the hill's own waves change its width too.)
+            const double cut = before(x, side * (10.0 + out)) - 18.25;
+            if (cut > 4.0) {
+                const double spread = out - cut / 0.7;
+                nearest = std::min(nearest, spread);
+                farthest = std::max(farthest, spread);
+            }
+            const double foot = (height(t, x, side * 18.0) - height(t, x, side * 14.0)) / 4.0;
+            ++places;
+            if (foot < 0.42) ++gentle;
+            if (foot > 0.58) ++bare;
+        }
+    }
+    std::printf("    the cut's edge between %.1f and %.1f m past an even one's; its foot gentle at %d and bare at %d of %d\n", nearest, farthest, gentle, bare, places);
+    GIANT_CHECK(farthest - nearest > 3.0);
+    GIANT_CHECK(gentle * 6 > places && bare * 6 > places);
+    // Nowhere a wall: at the ends too.
+    double steepest = 0.0;
+    for (double z = -50; z <= 50; z += s) {
+        for (double x = -160; x <= 160; x += s) {
+            for (const double d : {std::abs(height(t, x + s, z) - height(t, x, z)), std::abs(height(t, x, z + s) - height(t, x, z))}) steepest = std::max(steepest, d / s);
+        }
+    }
+    std::printf("    at its steepest %.2f m a metre\n", steepest);
+    GIANT_CHECK(steepest < 1.3);
+    // Its source: open in the middle, closed at the corners.
+    GIANT_CHECK(height(t, -97, 0) < 18.0);
+    GIANT_CHECK(height(t, -99, 9) > 18.0 && height(t, -99, -9) > 18.0);
+}
+
+GIANT_TEST("water bed: a source holds its water at every width, on a dam or in a cutting") {
+    const auto level_ground = [](double h) { return ground(4, [h](double, double) { return h; }); };
+    for (const float width : {10.0f, 20.0f, 40.0f, 60.0f, 100.0f}) {
+        // Raised 4 m over the ground: every place beside its water stands over it, the source's corners too.
+        Terrain t = level_ground(10.0);
+        Water w = river({{-60, 0, width, 14}, {60, 0, width, 14}});
+        std::vector<CellCoord> changed;
+        dig_water_bed(t, w, {}, {}, changed);
+        const double s = t.spacing();
+        int leaks = 0;
+        for (double z = -70; z <= 70; z += s) {
+            for (double x = -80; x < 40; x += s) {
+                if (water_at({&w, 1}, x, z)) continue;
+                bool beside = false;
+                for (const auto& [dx, dz] : {std::pair{s, 0.0}, {-s, 0.0}, {0.0, s}, {0.0, -s}}) beside = beside || water_at({&w, 1}, x + dx, z + dz).has_value();
+                if (beside && height(t, x, z) < 14.0) ++leaks;
+            }
+        }
+        GIANT_CHECK(leaks == 0);
+        // Cut 12 m into it: no fin or wall behind the corners.
+        t = level_ground(30.0);
+        for (RiverPoint& p : w.path) p.level = 18.0f;
+        dig_water_bed(t, w, {}, {}, changed);
+        double steepest = 0.0;
+        for (double z = -110; z <= 110; z += s) {
+            for (double x = -120; x <= 40; x += s) {
+                steepest = std::max({steepest, std::abs(height(t, x + s, z) - height(t, x, z)) / s, std::abs(height(t, x, z + s) - height(t, x, z)) / s});
+            }
+        }
+        std::printf("    %.0f m wide: at its steepest %.2f m a metre\n", static_cast<double>(width), steepest);
+        GIANT_CHECK(steepest < 1.7);
+    }
+}
+
+GIANT_TEST("water bed: a mouth cuts no bank of higher water, and a river out of a lake begins as wide as it is") {
+    // A lake 9 m over the river's end, its shore 8 to 30 m past it.
+    for (const double gap : {8.0, 16.0, 30.0}) {
+        Terrain t = ground(4, [](double, double) { return 17.0; });
+        Water lake;
+        lake.name = "lake";
+        lake.kind = WaterKind::lake;
+        lake.level = 16.0f;
+        lake.outline = {{gap, -40}, {80, -40}, {80, 40}, {gap, 40}};
+        const Water w = river({{-100, 0, 12, 8}, {0, 0, 12, 7}});
+        const std::vector<Water> both{lake, w};
+        std::vector<CellCoord> changed;
+        dig_water_bed(t, lake, {}, both, changed);
+        const Terrain held = t;
+        dig_water_bed(t, w, {}, both, changed);
+        for (double z = -40; z <= 40; z += 2.0) {
+            for (double x = 2; x <= gap; x += 2.0) GIANT_CHECK(height(t, x, z) >= height(held, x, z) - 1e-6);
+        }
+    }
+    // Out of a lake: from its shore on, or from 5 m inside it.
+    for (const double start : {0.0, -5.0}) {
+        Terrain t = ground(4, [](double, double) { return 5.0; });
+        Water lake;
+        lake.name = "lake";
+        lake.kind = WaterKind::lake;
+        lake.level = 4.7f;
+        lake.outline = {{-80, -40}, {0, -40}, {0, 40}, {-80, 40}};
+        const Water w = river({{start, 0, 20, 4.7f}, {100, 0, 20, 4.5f}});
+        const std::vector<Water> both{lake, w};
+        std::vector<CellCoord> changed;
+        dig_water_bed(t, lake, {}, both, changed);
+        dig_water_bed(t, w, {}, both, changed);
+        for (double z = -8; z <= 8; z += 2.0) {
+            for (double x = -8; x <= 40; x += 2.0) GIANT_CHECK(height(t, x, z) < 4.6);
+        }
+    }
 }

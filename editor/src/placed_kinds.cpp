@@ -312,6 +312,7 @@ PlacedKind places(EditorState& state) {
         return s;
     };
     k.set = "set_place";
+    k.rename_field = "new_name";
     k.create = "create_place";
     k.remove = "remove_place";
     k.fresh = [](const DVec3& at) { return Json{{"position", triple(at)}, {"tags", Json::array({"rest"})}}; };
