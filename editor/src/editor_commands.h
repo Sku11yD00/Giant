@@ -402,7 +402,7 @@ struct ViewportTool {
     bool show_grid = true;
     // The build tool: clicks on the ground put down points on the set's module grid, and finishing
     // builds walls along them (build_walls) or, in building mode, a building round them
-    // (build_building: `build_storeys` storeys, floors, and a `build_roof_shape` roof at `build_pitch`
+    // (build_building: `build_storeys` storeys, floors, and a `build_roof_shape` roof at `build_pitch`, `build_overhang` past the walls,
     // unless `build_roof` is off, windows every `build_windows`th wall (0 none), a door and stairs).
     enum class BuildMode : u8 { walls, building };
     std::string build_set;
@@ -410,6 +410,7 @@ struct ViewportTool {
     u32 build_storeys = 1;
     bool build_roof = true;
     float build_pitch = 35.0f;
+    float build_overhang = 0.4f; // metres a gable or hip roof reaches past the walls
     std::string build_roof_shape = "auto"; // auto, flat or gable (build_building's roof)
     u32 build_windows = 2;
     bool build_door = true;
