@@ -8,6 +8,7 @@
 #include "giant/world/terrain_brush.h"
 #include "giant_test.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <span>
@@ -47,6 +48,26 @@ PhysicsState::DentMark press(world::Scene& scene, double x, double z, double rad
     std::vector<world::CellCoord> changed;
     world::apply_dent(scene.terrain, m.dent, x, z, changed);
     return m;
+}
+
+// How long it takes to wake a window by `dents` in `scene`, and in `simple` (the same water told in a few points): the
+// quickest of five each, by turns. One is judged by the other: the clock alone says how busy the machine is.
+struct Woken {
+    double ms = 1e9, simple_ms = 1e9;
+};
+Woken time_waking(const world::Scene& scene, const world::Scene& simple, const std::vector<PhysicsState::DentMark>& dents) {
+    Woken out;
+    const auto once = [&](const world::Scene& in) {
+        WaterWake wake;
+        const giant::test::Work t0;
+        wake.update(in, dents, {}, 0.1, true);
+        return t0.ms();
+    };
+    for (int k = 0; k < 5; ++k) {
+        out.simple_ms = std::min(out.simple_ms, once(simple));
+        out.ms = std::min(out.ms, once(scene));
+    }
+    return out;
 }
 
 } // namespace
@@ -194,14 +215,13 @@ GIANT_TEST("water wake: waking by a big round lake looks its water up in a few m
     }
     WaterWake wake; // (128 cells a side)
     std::vector<PhysicsState::DentMark> dents{press(scene, 128.0, 128.0, 4.0, 1.0f)};
-    const giant::test::Work t0;
+    world::Scene simple = scene;
+    std::erase_if(simple.water[0].outline, [k = 0](const world::WaterPoint&) mutable { return k++ % 50 != 0; });
+    const Woken woken = time_waking(scene, simple, dents);
     wake.update(scene, dents, {}, 0.1, true);
-    const double ms =
-        t0.ms();
     GIANT_CHECK(wake.awake());
-    std::printf("[info] water wake: woken in %.1f ms\n", ms);
-    // (45 ms in a debug build with sanitizers; a release build is several times faster)
-    GIANT_CHECK(ms < 150.0);
+    std::printf("[info] water wake: woken in %.1f ms, %.1f with 8 points\n", woken.ms, woken.simple_ms);
+    GIANT_CHECK(woken.ms < 2.5 * woken.simple_ms); // (asked of every edge at every cell it takes 4 times as long, the river below 60 times)
     // The lake's middle is water, its far edge is not.
     GIANT_CHECK(wake.grid()->depth()[wake.grid()->cell(70, 64)] > 0.5f);
 }
@@ -299,13 +319,13 @@ GIANT_TEST("water wake: waking in a river cut into thousands of stretches (as on
     scene.water = {river};
     WaterWake wake; // (128 cells a side)
     std::vector<PhysicsState::DentMark> dents{press(scene, 128.0, 190.0, 2.0, 0.5f)};
-    const giant::test::Work t0;
+    world::Scene simple = scene;
+    simple.water[0].path = {river.path.front(), river.path.back()};
+    const Woken woken = time_waking(scene, simple, dents);
     wake.update(scene, dents, {}, 0.1, true);
-    const double ms =
-        t0.ms();
     GIANT_CHECK(wake.awake());
-    std::printf("[info] water wake: woken in a river of 4000 stretches in %.1f ms\n", ms);
-    GIANT_CHECK(ms < 150.0); // (a debug build with sanitizers)
+    std::printf("[info] water wake: woken in a river of 4000 stretches in %.1f ms, %.1f in one\n", woken.ms, woken.simple_ms);
+    GIANT_CHECK(woken.ms < 2.5 * woken.simple_ms);
     if (wake.awake()) {
         const ShallowWater& grid = *wake.grid();
         const double spacing = static_cast<double>(grid.spacing());
