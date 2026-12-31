@@ -7,4 +7,5 @@
   engine, scaled down from 2048 x 2048 and their edges eased together.
 - `frost_ferns.r8`: the ferns frost draws on glass (`frost_map.h`, resolve.slang's `glass_wear`). 1024 x 1024
   samples of one byte each, white frost on black, tiling. Made by the project's owner with a picture generator
-  for this engine, scaled down from 2048 x 2048, its edges eased together and its black point lifted out.
+  for this engine, scaled down from 2048 x 2048, its edges joined along
+  winding cuts through its dark gaps (no straight line where copies meet) and its black point lifted out.
