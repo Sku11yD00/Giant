@@ -3089,6 +3089,110 @@ GIANT_TEST("render: d3d12 sways what the wind moves, as the CPU works it out, ne
     device->destroy(target);
 }
 
+GIANT_TEST("render: d3d12 swings what hangs from where it hangs, as the CPU works it out, its shadow still") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) {
+        return; // not on Windows
+    }
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) {
+        return;
+    }
+    constexpr u32 k_w = 96, k_h = 64;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+
+    // A red block 2 m tall hanging from 4 m over pale ground, seen from 8 m straight down (screen right is
+    // +X); the sun low from +X throws its shadow to the left, clear of it.
+    geometry::TriangleMesh hung = geometry::make_cube();
+    for (geometry::Vertex& v : hung.vertices) v.position.y -= 0.5f;
+    const DVec3 origin{-40'000.0, 120.0, 70'000.0};
+    std::vector<Instance> instances(2);
+    instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
+    instances[0].position = origin;
+    instances[0].scale = {40.0f, 1.0f, 40.0f};
+    instances[1].mesh = renderer->add_mesh(Renderer::prepare_mesh(geometry::build_clusters(hung), -1.0f));
+    instances[1].position = origin + DVec3{0.0, 4.0, 0.0};
+    instances[1].scale = {0.3f, 2.0f, 0.3f};
+    instances[1].material = 1;
+    instances[1].moves = true;
+    std::vector<Material> materials(2);
+    materials[0].base_color = {0.8f, 0.8f, 0.8f};
+    materials[1].base_color = {0.9f, 0.05f, 0.05f};
+    materials[1].sway = 4.0f;
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.view.position = origin + DVec3{0.0, 8.0, 0.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -k_pi * 0.5f);
+    frame.instances = instances;
+    frame.materials = materials;
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{1.0f, 1.0f, 0.0f});
+    frame.lighting.sun_light = {3.0f, 3.0f, 3.0f};
+    frame.lighting.sky_light = {0.2f, 0.2f, 0.2f};
+    frame.lighting.ground_light = {0.1f, 0.1f, 0.1f};
+    frame.settings.antialiasing = false;
+    frame.settings.gi = false;
+    WindClock clock;
+    clock.advance({{30.0f, 0.0f, 0.0f}, 0.0f}, 1.0);
+    // The block's rightmost column, and its shadow's leftmost and rightmost.
+    struct Seen {
+        int block = -1, dark_left = 1000, dark_right = -1;
+    };
+    const auto draw = [&](const WindState& wind) {
+        frame.wind = wind;
+        for (int i = 0; i < 12; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        const std::vector<u8> p = device->read_texture(target);
+        Seen s;
+        if (p.size() != k_w * k_h * 4) return s;
+        const u8 lit = p[4 * (k_w * 2 + k_w - 3) + 1];
+        for (u32 y = 0; y < k_h; ++y) {
+            for (u32 x = 0; x < k_w; ++x) {
+                const u8* c = &p[(static_cast<usize>(y) * k_w + x) * 4];
+                const int at = static_cast<int>(x);
+                if (c[0] > 2 * c[1] + 20) {
+                    s.block = std::max(s.block, at);
+                } else if (at < static_cast<int>(k_w) / 2 - 6 && c[1] < lit * 7 / 10) {
+                    s.dark_left = std::min(s.dark_left, at);
+                    s.dark_right = std::max(s.dark_right, at);
+                }
+            }
+        }
+        return s;
+    };
+    const Seen still = draw(WindState{});
+    const Seen blown = draw(clock.state());
+    // Its foot, 6 m away (55.4 pixels a metre at 1 m), out by a third of its 2 m.
+    const Vec3 out = hang_offset(clock.state(), instances[1].position, {0.0f, 1.0f, 0.0f}, 2.0f, instances[1].position + DVec3{0.15, -2.0, 0.0}, 4.0f);
+    const int expect = static_cast<int>(48.0f + 55.4f * (0.15f + out.x) / (6.0f - out.y));
+    std::fprintf(stderr, "    hanging: block's edge %d still, %d blown (expected %d); shadow %d to %d, %d to %d\n", still.block, blown.block, expect,
+                 still.dark_left, still.dark_right, blown.dark_left, blown.dark_right);
+    GIANT_CHECK(out.x > 0.3f && still.block > 48 && blown.block >= still.block + 2 && std::abs(blown.block - expect) <= 1);
+    GIANT_CHECK(still.dark_right >= still.dark_left && blown.dark_left == still.dark_left && blown.dark_right == still.dark_right);
+    frame.settings.gpu_culling = false;
+    GIANT_CHECK(draw(clock.state()).block == blown.block);
+    GIANT_CHECK(!device->device_lost());
+    GIANT_CHECK(device->validation_errors() == 0);
+    device->destroy(target);
+}
+
 GIANT_TEST("render: d3d12 global illumination bounces colour and shuts out the sky") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::d3d12;
