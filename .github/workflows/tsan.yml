@@ -1,5 +1,5 @@
-# The thread sanitizer build with clang, after merging only. It takes over three hours, so it does not
-# belong in ci.yml: there every merge into main cancels the run before it, and on a busy day none ended.
+# The thread sanitizer builds, after merging only. They take over three hours, so they do not belong in
+# ci.yml: there every merge into main cancels the run before it, and on a busy day none ended.
 name: Thread sanitizer
 
 on:
@@ -8,7 +8,7 @@ on:
     # Docs alone need no build.
     paths-ignore: ['**.md', 'docs/**']
 
-# One at a time (Actions minutes), and a run that has begun ends. Of the merges that land meanwhile
+# One run at a time (Actions minutes), and a run that has begun ends. Of the merges that land meanwhile
 # GitHub keeps only the newest waiting, so the next run tests them all together. (No start by hand here: it
 # would push a waiting main out of the queue.)
 concurrency:
@@ -16,11 +16,18 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  linux-clang-tsan:
+  linux:
+    name: linux-${{ matrix.compiler }}-tsan
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { compiler: gcc, cc: gcc, cxx: g++ }
+          - { compiler: clang, cc: clang-18, cxx: clang++-18 }
     env:
-      CC: clang-18
-      CXX: clang++-18
+      CC: ${{ matrix.cc }}
+      CXX: ${{ matrix.cxx }}
     steps:
       - uses: actions/checkout@v4
       - name: Install tools
@@ -31,7 +38,7 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
-      # The downloads ci.yml's jobs keep (they save them; this one only reads).
+      # The downloads ci.yml's jobs keep (they save them; these only read).
       - uses: actions/cache/restore@v4
         with:
           path: .downloads
