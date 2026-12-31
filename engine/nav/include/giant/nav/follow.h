@@ -105,7 +105,7 @@ public:
     // Corners (PathSearch::path): the first where it starts. `from_first`: walked up to first as well, not
     // straight on from where it stands (for one caught on something beside it: the first is clear of all).
     void set_path(std::vector<DVec3> path, bool from_first = false);
-    void clear() { m_path.clear(); m_corner = 0; m_side = 0; m_round = false; }
+    void clear() { m_path.clear(); m_corner = 0; m_side = 0; m_back = 0; m_round = m_off = false; }
     // The velocity to walk at, from `at` (its feet), keeping clear of `near`
     // (at most the few nearest are looked at: rule 9).
     // `ground`: what it walks on, if it is to be looked at: no place beside others and no way round them
@@ -129,6 +129,8 @@ private:
     usize m_corner = 0;
     i8 m_side = 0; // the way round a crowd it took (1 or -1; 0: none yet)
     bool m_round = false; // it went round one the last time
+    bool m_off = false;   // on its way back to its line, off which something is in its way
+    int m_back = 0;       // ... and how far back along it, of the places tried
 };
 
 } // namespace giant::nav

@@ -174,6 +174,132 @@ GIANT_TEST("character: one told to slip goes through another who lets it (told t
     GIANT_CHECK(state(physics, other).position.x > 2.5);
 }
 
+GIANT_TEST("character: told to go past one, it goes through that one alone, whether it lets it or not; the rest, a wall and one far bigger stop it") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    physics.add(ground());
+    CharacterDesc desc;
+    const auto person = [&](double x, double z) {
+        desc.position = {x, 0.0, z};
+        return physics.add_character(desc);
+    };
+    const CharacterId a = person(0.0, 0.0), b = person(1.5, 0.0), third = person(4.0, 0.0);
+    run(physics, 0.5);
+    const auto send = [&](CharacterId who, float pace, CharacterId past) {
+        CharacterInput in;
+        in.velocity = {pace, 0.0f, 0.0f};
+        in.past = past;
+        physics.set_character_input(who, in);
+    };
+    // Face to face, neither told: they hold each other up. One of them told is enough for both.
+    send(a, 1.5f, k_no_character);
+    send(b, -1.5f, k_no_character);
+    run(physics, 2.0);
+    GIANT_CHECK(state(physics, a).position.x < state(physics, b).position.x - 0.5);
+    send(a, 1.5f, b);
+    run(physics, 1.5);
+    GIANT_CHECK(state(physics, a).position.x > state(physics, b).position.x + 1.0);
+    // The third is not the one named.
+    run(physics, 3.0);
+    GIANT_CHECK(state(physics, a).position.x < 3.5 && std::fabs(state(physics, third).position.x - 4.0) < 0.05);
+    // One named that is gone, or itself, is nobody.
+    physics.remove_character(b);
+    run(physics, 0.5);
+    send(a, 1.5f, a);
+    run(physics, 0.5);
+    GIANT_CHECK(state(physics, a).position.x < 3.5);
+    // The world cleared, it still goes past the one named; a wall stops it.
+    send(a, 1.5f, third);
+    physics.clear();
+    physics.add(ground());
+    physics.add(box({8.5, 1.0, 0.0}, {0.5f, 1.0f, 5.0f}));
+    run(physics, 5.0);
+    GIANT_CHECK(state(physics, a).position.x > 7.0 && state(physics, a).position.x < 7.8);
+    // One far bigger is not gone through; and told no more, the next one met stops it.
+    physics.set_character_position(a, {0.0, 0.0, 3.0});
+    const CharacterId next = person(1.5, 0.0);
+    desc.radius = 0.7f;
+    desc.height = 3.0f;
+    const CharacterId big = person(2.0, 3.0);
+    send(a, 1.5f, big);
+    run(physics, 2.0);
+    GIANT_CHECK(state(physics, a).position.x < 1.2);
+    physics.set_character_position(a, {0.0, 0.0, 0.0});
+    send(a, 1.5f, k_no_character);
+    run(physics, 2.0);
+    GIANT_CHECK(state(physics, a).position.x < 1.1 && std::fabs(state(physics, next).position.x - 1.5) < 0.05);
+}
+
+GIANT_TEST("character: told to go past one no more while still in it, the two drift apart, neither flung out, and stop each other again once clear") {
+    JobSystem jobs(2);
+    for (const float into : {0.0f, 0.1f, 0.3f, 0.5f}) {
+        for (const bool wall : {false, true}) {
+            PhysicsWorld physics(jobs);
+            physics.add(ground());
+            if (wall) physics.add(box({1.5, 1.0, 0.85}, {5.0f, 1.0f, 0.5f})); // (right beside them)
+            CharacterDesc desc;
+            const CharacterId a = physics.add_character(desc);
+            desc.position = {1.5, 0.0, 0.0};
+            const CharacterId b = physics.add_character(desc);
+            run(physics, 0.2);
+            CharacterInput in;
+            in.velocity = {1.5f, 0.0f, 0.0f};
+            in.past = b;
+            physics.set_character_input(a, in);
+            for (int k = 0; k < 120 && state(physics, a).position.x < 1.5 - static_cast<double>(into); ++k) physics.step(1.0 / 60.0);
+            physics.set_character_input(a, {});
+            double fastest = 0.0, apart = 0.0;
+            DVec3 at = state(physics, a).position, by = state(physics, b).position;
+            for (int k = 0; k < 180; ++k) {
+                physics.step(1.0 / 60.0);
+                const DVec3 to = state(physics, a).position, gone = state(physics, b).position;
+                if (k > 6) fastest = std::max({fastest, 60.0 * std::hypot(to.x - at.x, to.z - at.z), 60.0 * std::hypot(gone.x - by.x, gone.z - by.z)}); // (its own pace run out)
+                at = to;
+                by = gone;
+            }
+            apart = std::hypot(at.x - by.x, at.z - by.z);
+            if (!(fastest < 0.8 && apart > 0.58)) std::printf("    let go %.1f m short of its middle%s: at most %.2f m/s, %.2f m apart\n", static_cast<double>(into), wall ? " by a wall" : "", fastest, apart);
+            GIANT_CHECK(fastest < 0.8 && apart > 0.58 && apart < 0.75);
+            // Clear of it, it is stopped by it as ever.
+            in.velocity = {at.x < by.x ? 1.5f : -1.5f, 0.0f, 0.0f};
+            in.past = k_no_character;
+            physics.set_character_input(a, in);
+            run(physics, 1.0);
+            GIANT_CHECK((state(physics, a).position.x < state(physics, b).position.x) == (at.x < by.x));
+        }
+    }
+}
+
+GIANT_TEST("character: two let go in each other by an edge: the one with the drop behind it stays, the other goes") {
+    JobSystem jobs(2);
+    for (const double edge : {0.06, 0.1, 0.15, 0.25}) {
+        for (const double into : {0.02, 0.15, 0.3}) {
+            PhysicsWorld physics(jobs);
+            physics.add(box({-5.0, 4.5, 0.0}, {5.0f, 0.5f, 5.0f})); // (a deck 5 m up, its edge at x 0)
+            CharacterDesc desc;
+            desc.position = {-edge - into - 1.5, 5.0, 0.0};
+            const CharacterId a = physics.add_character(desc);
+            desc.position = {-edge, 5.0, 0.0};
+            const CharacterId b = physics.add_character(desc);
+            run(physics, 0.2);
+            CharacterInput in;
+            in.velocity = {1.5f, 0.0f, 0.0f};
+            in.past = b;
+            physics.set_character_input(a, in);
+            for (int k = 0; k < 120 && state(physics, a).position.x < -edge - into - 0.05; ++k) physics.step(1.0 / 60.0);
+            in.velocity = {};
+            physics.set_character_input(a, in);
+            run(physics, 0.2);
+            physics.set_character_input(a, {});
+            run(physics, 3.0);
+            const CharacterState p = state(physics, a), q = state(physics, b);
+            const double apart = std::hypot(p.position.x - q.position.x, p.position.z - q.position.z);
+            if (!(p.position.y > 4.9 && q.position.y > 4.9 && apart > 0.58)) std::printf("    edge %.2f into %.2f: at heights %.2f %.2f, %.2f m apart\n", edge, into, p.position.y, q.position.y, apart);
+            GIANT_CHECK(p.position.y > 4.9 && q.position.y > 4.9 && apart > 0.58);
+        }
+    }
+}
+
 GIANT_TEST("character: walks up a step, not up a wall; down a step without leaving the ground") {
     JobSystem jobs(2);
     PhysicsWorld physics(jobs);

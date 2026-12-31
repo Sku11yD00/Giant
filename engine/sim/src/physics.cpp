@@ -609,6 +609,7 @@ constexpr float k_swim_acceleration = 4.0f;
 constexpr float k_swim_vertical_acceleration = 15.0f;
 constexpr float k_swim_drag = 0.5f; // per metre: a person's drag over their weight
 constexpr float k_swim_float_up = 0.6f;
+constexpr float k_parting_speed = 0.5f; // metres a second two who went past each other drift apart, in each other still
 constexpr float k_swim_hold = 3.0f;
 constexpr float k_swim_leave = 0.3f;
 // Swimming out onto an edge (swim_out): one this much over its feet (m, or
@@ -2429,6 +2430,10 @@ struct PhysicsWorld::Impl {
         // than `calm_speed`, or than it asks to go).
         float calm = 0.0f;
         float calm_speed = 0.0f;
+        // Those it was told to go past (CharacterInput::past) and is still in: gone through until they are clear of
+        // each other, not flung apart when it is told no more; and how it is drawn out of them meanwhile.
+        std::array<CharacterId, 8> passing{};
+        Vec3 parting{};
         std::vector<std::pair<BodyId, u32>> against; // the fixed bodies' parts it touched after its last step
     };
     std::map<CharacterId, Character> characters; // in id order: the same steps every run
@@ -2437,15 +2442,76 @@ struct PhysicsWorld::Impl {
     // (Asked for every body a character's ray meets: looked up, not scanned for.)
     std::unordered_map<JPH::uint32, const Character*> character_bodies;
     u32 slipping = 0; // characters told to slip (none: nothing is looked up as they move)
-    // Whether one of the two slips through the other (CharacterInput::slips).
+    static bool may_slip(const Character& c) { return c.input.slips || c.input.past != k_no_character || c.passing[0] != k_no_character; }
+    const Character* character_at(CharacterId id) const {
+        const auto it = characters.find(id);
+        return it == characters.end() ? nullptr : &it->second;
+    }
+    // Whether one of the two slips through the other (CharacterInput::slips, past).
     bool slip_past(const Character& me, const JPH::BodyID& id) const {
         const auto it = character_bodies.find(id.GetIndexAndSequenceNumber());
         if (it == character_bodies.end()) return false;
         const Character& other = *it->second;
         const bool mine = me.input.slips && (other.input.lets_slip || me.input.gets_out);
         const bool its = other.input.slips && (me.input.lets_slip || other.input.gets_out);
-        if (!mine && !its) return false;
+        const auto goes_past = [this](const Character& a, const Character& b) {
+            if (a.input.past != k_no_character && character_at(a.input.past) == &b) return true;
+            return std::any_of(a.passing.begin(), a.passing.end(), [&](CharacterId in) { return in != k_no_character && character_at(in) == &b; });
+        };
+        const bool one = goes_past(me, other) || goes_past(other, me);
+        if (!mine && !its && !one) return false;
         return std::max(me.desc.radius, other.desc.radius) <= 2.0f * std::min(me.desc.radius, other.desc.radius);
+    }
+    // Where it wants to go over the ground: as told, and out of who it is still in.
+    JPH::Vec3 asks(const Character& c) const {
+        const Vec3 out = slipping > 0 ? c.parting : Vec3{};
+        return {c.input.velocity.x + out.x, 0.0f, c.input.velocity.z + out.z};
+    }
+    // Before a step: who is still in whom (see Character::passing).
+    void part_those_passing() {
+        if (slipping == 0) return;
+        for (auto& [id, c] : characters) c.parting = {};
+        for (auto& [id, c] : characters) {
+            const bool was = may_slip(c);
+            if (c.input.past != k_no_character && c.input.past != id && std::find(c.passing.begin(), c.passing.end(), c.input.past) == c.passing.end()) {
+                // (In more than so many at once: the first of them is let go.)
+                if (c.passing.back() != k_no_character) std::copy(c.passing.begin() + 1, c.passing.end(), c.passing.begin());
+                auto free = std::find(c.passing.begin(), c.passing.end(), k_no_character);
+                *(free != c.passing.end() ? free : c.passing.end() - 1) = c.input.past;
+            }
+            usize kept = 0;
+            for (const CharacterId other : c.passing) {
+                const auto it = other != k_no_character ? characters.find(other) : characters.end();
+                if (it == characters.end()) continue;
+                Character& o = it->second;
+                const JPH::Vec3 off(c.body->GetPosition() - o.body->GetPosition());
+                const float apart = std::hypot(off.GetX(), off.GetZ()), touching = c.desc.radius + o.desc.radius + 2.0f * c.body->GetCharacterPadding();
+                const bool clear = apart > touching || off.GetY() > o.desc.height || -off.GetY() > c.desc.height;
+                if (clear && other != c.input.past) continue;
+                c.passing[kept++] = other;
+                if (clear || other == c.input.past || o.input.past == id) continue; // (on their way through each other still)
+                // (Right in it: to one side, whichever.)
+                const Vec3 away = apart > 1e-3f ? Vec3{off.GetX() / apart, 0.0f, off.GetZ() / apart} : Vec3{1.0f, 0.0f, 0.0f};
+                c.parting = c.parting + away * k_parting_speed;
+                o.parting = o.parting - away * k_parting_speed;
+            }
+            std::fill(c.passing.begin() + static_cast<std::ptrdiff_t>(kept), c.passing.end(), k_no_character);
+            slipping += (may_slip(c) ? 1u : 0u) - (was ? 1u : 0u); // (unsigned: wraps back)
+        }
+        for (auto& [id, c] : characters) {
+            const float l = length(c.parting);
+            if (!(l > 0.0f)) continue;
+            c.parting = c.parting * (std::min(l, k_parting_speed) / l);
+            // (Not over an edge: the other one goes.)
+            if (!c.body->IsSupported()) continue;
+            const Vec3 on = c.parting * (0.6f * c.desc.radius / length(c.parting));
+            const NotItsOwn others(*this, c.desc.user, &c);
+            const NoPeople things(*this, others);
+            const float over = c.desc.step_height + 0.1f;
+            const JPH::RRayCast down{c.body->GetPosition() + JPH::Vec3(on.x, over, on.z), JPH::Vec3(0.0f, -2.0f * over, 0.0f)};
+            JPH::RayCastResult there;
+            if (!system.GetNarrowPhaseQuery().CastRay(down, there, system.GetDefaultBroadPhaseLayerFilter(layers::moving), system.GetDefaultLayerFilter(layers::moving), things)) c.parting = {};
+        }
     }
     bool is_character_body(JPH::BodyID b) const { return character_bodies.contains(b.GetIndexAndSequenceNumber()); }
     void index_character(const Character& c) { character_bodies.insert_or_assign(c.body->GetInnerBodyID().GetIndexAndSequenceNumber(), &c); }
@@ -3671,7 +3737,7 @@ struct PhysicsWorld::Impl {
         JPH::Vec3 v = to_jolt(c.velocity);
         const JPH::Vec3 was = v;
         const JPH::Vec3 ground = cv.GetGroundVelocity();
-        JPH::Vec3 want(c.input.velocity.x, 0.0f, c.input.velocity.z);
+        JPH::Vec3 want = asks(c);
         if (calm) {
             const JPH::Vec3 over_ground(v.GetX() - ground.GetX(), 0.0f, v.GetZ() - ground.GetZ());
             const float most = std::max(c.calm_speed, want.Length());
@@ -3837,7 +3903,7 @@ struct PhysicsWorld::Impl {
         JPH::CharacterVirtual& cv = *c.body;
         const JPH::Vec3 v = to_jolt(c.velocity);
         const JPH::Vec3 flow(wet.flow_x, 0.0f, wet.flow_z);
-        JPH::Vec3 want(c.input.velocity.x, 0.0f, c.input.velocity.z);
+        JPH::Vec3 want = asks(c);
         const float across = want.Length();
         if (across > c.desc.swim_speed) want *= c.desc.swim_speed / across;
         const JPH::Vec3 flat(v.GetX(), 0.0f, v.GetZ());
@@ -4221,7 +4287,7 @@ void PhysicsWorld::clear() {
         moved.mantling = false;
         moved.body = fresh->make_character(c.desc, from_jolt_r(c.body->GetPosition()), c.velocity);
         if (moved.body != nullptr) {
-            fresh->slipping += moved.input.slips ? 1u : 0u;
+            fresh->slipping += Impl::may_slip(moved) ? 1u : 0u;
             fresh->index_character(fresh->characters.emplace(id, std::move(moved)).first->second); // (where it is kept)
         }
     }
@@ -4929,6 +4995,7 @@ u32 PhysicsWorld::step(double seconds) {
         std::sort(m_impl->in_water.begin() + static_cast<std::ptrdiff_t>(step_in_water), m_impl->in_water.end(),
                   [](const InWater& x, const InWater& y) { return x.body < y.body; });
         m_impl->swell_seconds += k_step_seconds;
+        m_impl->part_those_passing();
         for (auto& [id, c] : m_impl->characters) {
             c.previous = from_jolt_r(c.body->GetPosition());
             if (!c.carrier.IsInvalid() || c.held) { // (not stepped: out of the water as far as it knows)
@@ -5210,7 +5277,7 @@ void PhysicsWorld::remove_character(CharacterId id) {
     m_impl->wake_in(it->second.body->GetShape()->GetWorldSpaceBounds(it->second.body->GetCenterOfMassTransform(),
                                                                       JPH::Vec3::sOne()));
     m_impl->character_bodies.erase(it->second.body->GetInnerBodyID().GetIndexAndSequenceNumber());
-    m_impl->slipping -= it->second.input.slips ? 1u : 0u;
+    m_impl->slipping -= Impl::may_slip(it->second) ? 1u : 0u;
     m_impl->characters.erase(it);
 }
 
@@ -5249,8 +5316,9 @@ bool PhysicsWorld::contains_character(CharacterId id) const { return m_impl->cha
 void PhysicsWorld::set_character_input(CharacterId id, const CharacterInput& input) {
     const auto it = m_impl->characters.find(id);
     if (it == m_impl->characters.end() || !valid_input(input)) return;
-    m_impl->slipping += (input.slips ? 1u : 0u) - (it->second.input.slips ? 1u : 0u); // (unsigned: wraps back)
+    const bool was = Impl::may_slip(it->second);
     it->second.input = input;
+    m_impl->slipping += (Impl::may_slip(it->second) ? 1u : 0u) - (was ? 1u : 0u); // (unsigned: wraps back)
 }
 
 void PhysicsWorld::jump(CharacterId id, float speed) {

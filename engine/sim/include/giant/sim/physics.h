@@ -396,6 +396,10 @@ struct CharacterInput {
     // With `slips`: through any about its size, whether they let it or not. For one that has come to stand in
     // others, to get out of them.
     bool gets_out = false;
+    // Slips through this one alone, whether it lets it or not (two who meet in a doorway too narrow for both
+    // brush past each other). 0: none. Told no more while in it, the two go on not stopping each other, and drift
+    // apart, until they are clear.
+    u32 past = 0;
 };
 
 struct CharacterState {

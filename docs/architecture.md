@@ -10936,7 +10936,8 @@ floor they stand on (`Underfoot`, walker_state.cpp).
 
 Known limits: a flight with steps over 0.2 m high and treads under 0.5 m
 deep, lying right along the map's samples, is lost 6 times in 10 (two of
-its treads lie between one sample and the next; turned, none is lost);
+its treads lie between one sample and the next; turned by 5 degrees or
+more, none is lost);
 doorways under 0.85 m may be lost, and so may a pavement
 narrower than 0.8 m between a wall and a kerb with a 0.3 m doorstep; a cellar
 under the sea's level whose stairs a tile's edge cuts off is lost in about 1
@@ -17036,6 +17037,28 @@ strings in a clipped table (`language_rows`, kept until the languages, the
 scene, the pick or the filter change): 32 languages of 16,384 strings cost
 about 0.04 ms a frame. What is changed in a frame is collected and run
 after the table is drawn, so many changes in one frame all take.
+
+Two who meet in a doorway no wider than both brush past each other. One
+found stuck twice (4 s) goes past the one most in its way who comes the
+other way, after 8 s past one who pushes in beside it, after 12 s past
+whoever it is (`WalkerState::held_by`, `CharacterInput::past`: that one
+alone, whether it lets it or not), a second at a time, and only where no
+wall or shut door ends the way (`room_beyond`). The physics remembers up
+to eight it went past (`Character::passing`): they do not stop each other
+until they are clear, and once told no more they drift apart at 0.5 m/s,
+not over an edge, where letting them collide again flung them up to 0.4 m
+in one step. Two streams of 15 through a door 1 m wide all come through in
+about 35 s, of 25 each way 98 of 100; before, nobody did. Known limit: of
+40 each way at once a sixth to two thirds are stuck and give up.
+
+A walker shoved off its line goes back to it, never nearer than it has
+gone back for already, until the way on is free with 0.2 m to spare
+(`m_off`, `m_back` in `PathFollower`): at a door's jamb it turned to and
+fro for good. A place beside a crowd behind a wall is none, nor is one
+standing by the door a reason to stop there. People who find no room in a
+small room push at its door for about 90 s and fail ("stuck") instead of
+arriving outside. Known limit: in about one house of 600 the map loses the
+stairs between its samples, and its upper floors are not walked to.
 
 A walker wedged among people standing slips through them only past one who
 has arrived and stands in its way, with a free spot beyond and the way

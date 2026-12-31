@@ -467,8 +467,8 @@ struct Walks : Fixture {
             if (nav.building() != 0) std::this_thread::sleep_for(std::chrono::milliseconds(2)); // (the workers' turn)
             GIANT_CHECK(commands.execute("step_physics", {{"seconds", 0.1}}).ok);
             if (std::all_of(who.begin(), who.end(), [&](world::EntityId id) {
-                    const std::string phase = walker(id)["phase"];
-                    return phase == "arrived" || phase == "failed";
+                    const ai::Json w = walker(id);
+                    return !w.is_object() || w["phase"] == "arrived" || w["phase"] == "failed"; // (none: refused, it never walked)
                 })) {
                 return;
             }
@@ -1207,66 +1207,84 @@ std::vector<Vec3> tower(int storeys) {
 
 GIANT_TEST("mesh collision: people walk from room to room up and down a building's storeys, at any angle") {
     const std::string seed = giant::environment_path("GIANT_TOWER_SEED").string();
-    std::mt19937 rng(!seed.empty() ? static_cast<u32>(std::atoi(seed.c_str())) : 3u);
-    const auto any = [&](double lo, double hi) { return lo + (hi - lo) * static_cast<double>(rng()) / 4294967296.0; };
+    // (In the last two people who meet in a doorway, and at the side of a stair's foot, had held each other up for good.)
+#ifdef NDEBUG
+    std::vector<u32> seeds = {3, 105, 159};
+#else
+    std::vector<u32> seeds = {3};
+#endif
+    if (!seed.empty()) seeds = {static_cast<u32>(std::atoi(seed.c_str()))};
     int came = 0, all = 0, told = 0;
 #ifdef NDEBUG
     constexpr int k_towers = 12;
 #else
     constexpr int k_towers = 3;
 #endif
-    for (int n = 0; n < k_towers; ++n) {
-        Walks f;
-        world::Entity ground;
-        ground.shape = world::Shape::plane;
-        ground.transform.position = {60.0, 0.0, 60.0};
-        ground.transform.scale = {140.0f, 1.0f, 140.0f};
-        f.state.scene.add(ground);
-        const int storeys = 2 + n % 4;
-        const std::string path = f.file("tower.glb");
-        write_file(path, {{k_plain, tower(storeys)}});
-        GIANT_CHECK(f.meshes->load(path).mesh != nullptr);
-        const DVec3 at{any(50.0, 78.0), 0.0, any(50.0, 78.0)};
-        const Quat turn = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, static_cast<float>(any(0.0, 6.28)));
-        world::Entity e;
-        e.shape = world::Shape::mesh;
-        e.mesh = path;
-        e.transform.position = at;
-        e.transform.rotation = turn;
-        f.state.scene.add(e);
-        const auto spot = [&](int storey, bool right, double across, double z) {
-            const Vec3 p = rotate(turn, Vec3{static_cast<float>(right ? 2.8 + 1.5 * across : -4.2 + 5.4 * across), 0.1f + 3.0f * static_cast<float>(storey), static_cast<float>(z)});
-            return at + DVec3{static_cast<double>(p.x), static_cast<double>(p.y), static_cast<double>(p.z)};
-        };
-        // Two to a storey (or one alone in the house), each sent to four rooms in turn.
-        std::vector<world::EntityId> who;
-        for (int k = 0; k < (n % 8 >= 4 ? 1 : 2 * storeys); ++k) who.push_back(f.person(spot(k / 2, k % 2 != 0, 0.5, -2.0) + DVec3{0.0, 0.02, 0.0}));
-        GIANT_CHECK(f.commands.execute("simulate", {{"on", true}}).ok);
-        f.physics.flush(f.state.scene);
-        f.walk({}, 1);
-        for (int round = 0; round < 4; ++round) {
-            std::vector<DVec3> to;
-            for (usize k = 0; k < who.size(); ++k) {
-                to.push_back(spot(static_cast<int>(rng() % static_cast<u32>(storeys)), rng() % 2 != 0, any(0.0, 1.0), any(-3.2, 1.6)));
-                const auto sent = f.commands.execute("walk_to", {{"id", who[k]}, {"to", {to[k].x, to[k].y, to[k].z}}});
-                GIANT_CHECK(sent.ok);
-            }
-            f.walk(who, 120);
-            for (usize k = 0; k < who.size(); ++k) {
-                const ai::Json w = f.walker(who[k]);
-                const DVec3 feet{w["feet"][0].get<double>(), w["feet"][1].get<double>(), w["feet"][2].get<double>()};
-                const bool there = w["phase"] == "arrived" && std::fabs(feet.y - to[k].y) < 0.3 && std::hypot(feet.x - to[k].x, feet.z - to[k].z) < 1.5;
-                ++all;
-                came += there ? 1 : 0;
-                if (!there && told++ < 10) {
-                    std::printf("  tower %d (%d storeys) one %zu round %d: %s (%s) at height %.2f, %.2f m off, sent to height %.2f\n", n, storeys, k, round, w["phase"].get<std::string>().c_str(), w.value("reason", std::string()).c_str(), feet.y,
-                                std::hypot(feet.x - to[k].x, feet.z - to[k].z), to[k].y);
+    for (const u32 start : seeds) {
+        std::mt19937 rng(start);
+        const auto any = [&](double lo, double hi) { return lo + (hi - lo) * static_cast<double>(rng()) / 4294967296.0; };
+        for (int n = 0; n < k_towers; ++n) {
+            Walks f;
+            world::Entity ground;
+            ground.shape = world::Shape::plane;
+            ground.transform.position = {60.0, 0.0, 60.0};
+            ground.transform.scale = {140.0f, 1.0f, 140.0f};
+            f.state.scene.add(ground);
+            const int storeys = 2 + n % 4;
+            const std::string path = f.file("tower.glb");
+            write_file(path, {{k_plain, tower(storeys)}});
+            GIANT_CHECK(f.meshes->load(path).mesh != nullptr);
+            const DVec3 at{any(50.0, 78.0), 0.0, any(50.0, 78.0)};
+            const Quat turn = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, static_cast<float>(any(0.0, 6.28)));
+            world::Entity e;
+            e.shape = world::Shape::mesh;
+            e.mesh = path;
+            e.transform.position = at;
+            e.transform.rotation = turn;
+            f.state.scene.add(e);
+            const auto spot = [&](int storey, bool right, double across, double z) {
+                const Vec3 p = rotate(turn, Vec3{static_cast<float>(right ? 2.8 + 1.5 * across : -4.2 + 5.4 * across), 0.1f + 3.0f * static_cast<float>(storey), static_cast<float>(z)});
+                return at + DVec3{static_cast<double>(p.x), static_cast<double>(p.y), static_cast<double>(p.z)};
+            };
+            // Two to a storey (or one alone in the house), each sent to four rooms in turn.
+            std::vector<world::EntityId> who;
+            for (int k = 0; k < (n % 8 >= 4 ? 1 : 2 * storeys); ++k) who.push_back(f.person(spot(k / 2, k % 2 != 0, 0.5, -2.0) + DVec3{0.0, 0.02, 0.0}));
+            GIANT_CHECK(f.commands.execute("simulate", {{"on", true}}).ok);
+            f.physics.flush(f.state.scene);
+            f.walk({}, 1);
+            for (int round = 0; round < 4; ++round) {
+                std::vector<DVec3> to;
+                for (usize k = 0; k < who.size(); ++k) {
+                    // (Drawn one by one: in which order a call's arguments are is the compiler's choice.)
+                    const int storey = static_cast<int>(rng() % static_cast<u32>(storeys));
+                    const bool right = rng() % 2 != 0;
+                    const double across = any(0.0, 1.0), z = any(-3.2, 1.6);
+                    to.push_back(spot(storey, right, across, z));
+                    const auto sent = f.commands.execute("walk_to", {{"id", who[k]}, {"to", {to[k].x, to[k].y, to[k].z}}});
+                    if (!sent.ok) std::printf("  tower %d one %zu round %d: refused, %s\n", n, k, round, sent.error.c_str());
+                }
+                f.walk(who, 120);
+                for (usize k = 0; k < who.size(); ++k) {
+                    const ai::Json w = f.walker(who[k]);
+                    if (!w.is_object()) { // (refused before it ever walked: no way there)
+                        ++all;
+                        continue;
+                    }
+                    const DVec3 feet{w["feet"][0].get<double>(), w["feet"][1].get<double>(), w["feet"][2].get<double>()};
+                    const bool there = w["phase"] == "arrived" && std::fabs(feet.y - to[k].y) < 0.3 && std::hypot(feet.x - to[k].x, feet.z - to[k].z) < 1.5;
+                    ++all;
+                    came += there ? 1 : 0;
+                    if (!there && told++ < 10) {
+                        std::printf("  tower %d (%d storeys) one %zu round %d: %s (%s) at height %.2f, %.2f m off, sent to height %.2f\n", n, storeys, k, round, w["phase"].get<std::string>().c_str(), w.value("reason", std::string()).c_str(), feet.y,
+                                    std::hypot(feet.x - to[k].x, feet.z - to[k].z), to[k].y);
+                    }
                 }
             }
         }
     }
     std::printf("  %d of %d came to the room they were sent to\n", came, all);
-    GIANT_CHECK(came * 100 >= all * 98);
+    // (All but two or three in a thousand, over 14,400 walks. 6 before.)
+    GIANT_CHECK(came * 200 >= all * 199);
 }
 
 GIANT_TEST("mesh collision: people walk over a bridge and under it at once, and into a cave under the hill others walk on") {

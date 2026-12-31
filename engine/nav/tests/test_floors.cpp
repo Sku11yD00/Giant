@@ -426,7 +426,7 @@ GIANT_TEST("nav floors: stairs of high steps and doorsteps are walked up as thos
             const bool on_grid = n % 5 == 0;
             b.place({x, 0.0, z}, on_grid ? static_cast<float>(90 * (n / 5)) : static_cast<float>(turned));
             // (Right along the map's samples two such treads lie between one and the next, more than a step: a known limit
-            // of its 0.5 m, 6 of 10 such ways over 160.)
+            // of its 0.5 m, 6 of 10 such ways over 160, and fewer up to some 3 degrees off.)
             const bool two_apart = on_grid && n % 2 == 0 && 2.0f * rise > map_step;
             NavMap map;
             build(map, t, n % 4 >= 2 ? b.pieces() : std::vector<Obstacle>{b.o});
@@ -439,7 +439,7 @@ GIANT_TEST("nav floors: stairs of high steps and doorsteps are walked up as thos
             }
         }
         std::printf("  steps of %.2f m: %d of %d ways lost; right along the samples %d of %d\n", static_cast<double>(rise), lost, ways, along_lost, along);
-        GIANT_CHECK(lost == 0);
+        GIANT_CHECK(lost == 0 && along_lost * 4 <= along * 3);
     }
 }
 

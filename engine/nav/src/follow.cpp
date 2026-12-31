@@ -20,6 +20,8 @@ float clean(float v, float lo, float hi, float otherwise) { return std::isfinite
 void PathFollower::set_path(std::vector<DVec3> path, bool from_first) {
     m_path = std::move(path);
     m_corner = m_path.size() > 1 && !from_first ? 1 : 0;
+    m_off = false;
+    m_back = 0;
 }
 
 double PathFollower::remaining(const DVec3& at) const {
@@ -82,6 +84,7 @@ namespace {
 constexpr double k_on_corner = 0.15;  // metres from a corner within which it has been reached, whatever is beyond
 constexpr double k_right_on = 0.05;   // ... with stairs up or down from it: which tread one stands on tells whether the way on is a step or a drop
 constexpr double k_beside_corner = 0.3; // metres up or down to it, or to the next, that say there are stairs between
+constexpr double k_on_line = 0.1;       // metres from its line within which it is on it again
 constexpr double k_corner_look = 2.0; // metres of the way on from it looked at for a drop
 } // namespace
 
@@ -199,7 +202,8 @@ Steering PathFollower::steer(const DVec3& at, std::span<const Neighbour> near, c
         const DVec3& prev = m_corner > 0 ? m_path[m_corner - 1] : c;
         const double past = (at.x - c.x) * (c.x - prev.x) + (at.z - c.z) * (c.z - prev.z);
         const double off = flat_distance(at, c);
-        if (off > (m_corner > 0 ? static_cast<double>(corner) : std::max(k_on_corner, static_cast<double>(speed) / 60.0)) && !(past > 0.0)) break;
+        // (Its first corner, walked up to for being caught where it stands: a hand's width from there may be caught yet.)
+        if (off > (m_corner > 0 ? static_cast<double>(corner) : std::max(k_right_on, static_cast<double>(speed) / 60.0)) && !(past > 0.0)) break;
         // (Shoved past it to one side, or round it too soon, the way on may lead over a drop, as at the mouth
         // of a bridge, or into a door's jamb: up to the corner itself, then.)
         // (Right over it, or under it, on a flight of stairs it stands beside: not there yet either.)
@@ -210,8 +214,22 @@ Steering PathFollower::steer(const DVec3& at, std::span<const Neighbour> near, c
             if (way > 1e-6 && (ground->falls_away(at, on, 0.0) || ((off <= static_cast<double>(corner) || std::fabs(next.y - at.y) > k_beside_corner) && ground->in_the_way(at, on)))) break;
         }
         ++m_corner;
+        m_off = false;
+        m_back = 0;
     }
     const DVec3& corner_target = m_path[m_corner];
+    if (m_off && ground != nullptr) { // (free with a hand's width to spare on both sides: no more to go back to its line for)
+        const double wx = corner_target.x - at.x, wz = corner_target.z - at.z, l = std::hypot(wx, wz);
+        bool held = false;
+        for (const double aside : {0.0, 0.2, -0.2}) {
+            const DVec3 by = l > 1e-6 ? DVec3{-wz / l * aside, 0.0, wx / l * aside} : DVec3{};
+            held = held || ground->in_the_way(at + by, DVec3{corner_target.x, at.y, corner_target.z} + by);
+        }
+        if (!held) {
+            m_off = false;
+            m_back = 0;
+        }
+    }
     const double left_along = remaining(at);
     const bool last = m_corner + 1 == m_path.size() && !elsewhere(m_path.back());
     const double to_end = flat_distance(at, m_path.back());
@@ -268,6 +286,9 @@ Steering PathFollower::steer(const DVec3& at, std::span<const Neighbour> near, c
         const auto of_crowd = [&](const Body& b) { return b.crowd && square(b.x - end.x, b.z - end.z) <= (reach + b.touching) * (reach + b.touching); };
         bool taken = false;
         for (usize k = 0; k < stands && !taken; ++k) taken = of_crowd(standing[k]) && blocks(standing[k], end.x, end.z);
+        // (Behind a wall from it still, shoved off its line at the doorway: on by its line, not round them, and until it
+        // is on it again, or at the door's jamb it turns to and fro.)
+        if (taken && ground != nullptr && (m_off || ground->in_the_way(at, {end.x, at.y, end.z}))) taken = false;
         if (taken) {
             // (cos and sin of 0, 60 ... 300 degrees: places beside one another's make rows.)
             static constexpr double k_cos[6] = {1.0, 0.5, -0.5, -1.0, -0.5, 0.5};
@@ -293,7 +314,7 @@ Steering PathFollower::steer(const DVec3& at, std::span<const Neighbour> near, c
                     places[found++] = {std::sqrt(out2) + 0.05 * std::sqrt(square(x - at.x, z - at.z)), x, z};
                 }
             }
-            // Free, in sight past those standing, with no ledge or bank on the way, and nobody else's: no other
+            // Free, in sight past those standing, with no wall, ledge or bank on the way, and nobody else's: no other
             // of the crowd still walking is nearer to it, or is all but on it and nearer the end (two face to
             // face, each after a place in the other's way, do not hold each other off).
             const auto free = [&](const Place& c) {
@@ -306,7 +327,7 @@ Steering PathFollower::steer(const DVec3& at, std::span<const Neighbour> near, c
                     const double its2 = square(c.x - b.x, c.z - b.z);
                     if (its2 < away2 || (its2 < b.touching * b.touching && square(b.x - end.x, b.z - end.z) < to_end * to_end)) return false;
                 }
-                return ground == nullptr || !ground->falls_away(at, {c.x, at.y, c.z}, static_cast<double>(radius));
+                return ground == nullptr || (!ground->falls_away(at, {c.x, at.y, c.z}, static_cast<double>(radius)) && !ground->in_the_way(at, {c.x, at.y, c.z}));
             };
             std::make_heap(places, places + found);
             for (usize n = found; n > 0 && !beside; --n) {
@@ -366,22 +387,30 @@ Steering PathFollower::steer(const DVec3& at, std::span<const Neighbour> near, c
             return off_by > 1e-6 && ground->falls_away(at, at + DVec3{to.x - at.x, 0.0, to.z - at.z} * (as_far / off_by), 0.0);
         };
         const bool side = m_corner > 0 && flat_distance(at, m_path[m_corner - 1]) > k_right_on && std::fabs(target.y - at.y) > k_beside_corner && over_side(target);
-        if (way > 1e-6 && (side || (by > static_cast<double>(radius) && ground->in_the_way(at, at + DVec3{target.x - at.x, 0.0, target.z - at.z} * (look / way))))) {
+        if (way > 1e-6 && (side || (m_off && by > k_on_line) || (by > static_cast<double>(radius) && ground->in_the_way(at, at + DVec3{target.x - at.x, 0.0, target.z - at.z} * (look / way))))) {
+            // (All the way: where the way there is only just free it would turn, and be in its way again.)
             // (A little farther on along it, or as far back as it is seen from here.)
             const DVec3& start = m_path[m_corner - 1];
             const double along = flat_distance(start, corner_target), here = flat_distance(start, at - DVec3{static_cast<double>(off.x), 0.0, static_cast<double>(off.z)});
             // (From beside a flight of stairs as far as where it was to come off it.)
             const double back_by[6] = {-0.5 * by, 0.0, 0.5 * by, by, 2.0 * by, along};
             bool found = false;
-            for (int k = 0; k < (side ? 6 : 5) && !found; ++k) {
+            // (Never nearer than it has gone back for already: just free of a door's jamb the one or the other is, from step to step.)
+            for (int k = m_back; k < (side ? 6 : 5) && !found; ++k) {
                 const double t = along > 1e-6 ? std::clamp((here - back_by[k]) / along, 0.0, 1.0) : 0.0;
                 target = {start.x + (corner_target.x - start.x) * t, corner_target.y, start.z + (corner_target.z - start.z) * t};
                 const bool clear = !ground->in_the_way(at, {target.x, at.y, target.z});
                 back_on = side && clear && k == 5; // (its feet hung on the edge of a tread, the foot of the stairs looks as deep as their side)
                 found = clear && !(side && over_side(target));
+                if (found) m_back = k;
             }
+            m_off = true;
+            if (!found) m_back = 0;
             // (Shoved up onto the stairs again after it was off them: the way to the corner before leads off them again.)
             if (!found && !back_on && m_corner > 1 && std::fabs(start.y - at.y) > k_beside_corner) --m_corner;
+        } else {
+            m_off = false;
+            m_back = 0;
         }
     }
     const double left = beside || rounding ? flat_distance(at, goal) : left_along;
