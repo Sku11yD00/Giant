@@ -222,10 +222,9 @@ struct SceneFrame {
     // Wear along roads and trails near the camera (road_wear.h; null: none), with their cells' ground.
     RoadWear* road_wear = nullptr;
     // Roadside props (road_props.h; null: none): the kits its rules stand along trails and roads,
-    // and the wires between them (`wire_mesh`: a unit cube stretched along each piece), drawn with
-    // their cells.
+    // and the wires between them (`wire_meshes`; null: none drawn), drawn with their cells.
     RoadProps* road_props = nullptr;
-    render::MeshId wire_mesh = render::k_no_mesh;
+    RoadWireMeshes* wire_meshes = nullptr;
     std::vector<const RoadProp*> prop_scratch;
     std::vector<const RoadPropWire*> wire_scratch;
     std::vector<TextureLibrary::MaterialRefs> material_textures; // per material

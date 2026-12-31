@@ -398,7 +398,7 @@ u32 seam_bits(const Material& m, u32 flags) {
 // wind_reach with swayer_of): 0 for still ones and past wind_distance.
 float wind_reach(const FrameInput& frame, const Instance& in, float top) {
     const float distance = frame.settings.wind_distance;
-    if (!(distance > 0.0f) || !std::isfinite(distance) || !(top > 0.0f)) return 0.0f;
+    if (!(distance > 0.0f) || !std::isfinite(distance) || top == 0.0f) return 0.0f;
     // (Most are past the distance: told before the material is looked at.)
     const DVec3 rel = in.position - frame.view.position;
     const double away2 = rel.x * rel.x + rel.y * rel.y + rel.z * rel.z;
@@ -415,7 +415,7 @@ float wind_reach(const FrameInput& frame, const Instance& in, float top) {
     WindState wind = frame.wind;
     wind.velocity.y = 0.0f;
     wind.gustiness = std::isfinite(wind.gustiness) ? std::clamp(wind.gustiness, 0.0f, 1.0f) : 0.0f;
-    return max_sway_offset(wind, top * scale, w.sway, w.flutter) * fade;
+    return max_sway_offset(wind, std::fabs(top) * scale, w.sway, w.flutter) * fade; // (under 0: it hangs that deep)
 }
 
 } // namespace
@@ -1520,7 +1520,7 @@ std::shared_ptr<PreparedMesh> Renderer::prepare_mesh(geometry::ClusterMesh data,
     for (const geometry::Vertex& v : data.vertices) {
         if (std::isfinite(v.position.y)) out->top = std::max(out->top, v.position.y);
     }
-    if (std::isfinite(top)) out->top = std::max(out->top, top);
+    if (std::isfinite(top)) out->top = top < 0.0f ? top : std::max(out->top, top);
     box_of(data.vertices, out->box_center, out->box_half);
     out->data = std::make_shared<const geometry::ClusterMesh>(std::move(data));
     return out;
@@ -5287,6 +5287,7 @@ void Renderer::sway_shadows(const FrameInput& frame) {
                 float reach = 0.0f;
                 for (u32 k = 0; k < look.mesh_count; ++k) {
                     const float top = m_meshes[look.meshes[k]].top;
+                    if (!(top > 0.0f)) continue; // (it does not sway, or hangs: its shadow keeps still)
                     for (u32 j = 0; j < look.material_count; ++j) {
                         if ((look.pairs[k] >> j & 1u) == 0) continue;
                         const auto& lean = m_material_lean[std::min<usize>(look.materials[j], material_limit)];

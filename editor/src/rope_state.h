@@ -106,6 +106,9 @@ public:
     std::span<const sim::Tether> tethers(const world::Scene& scene, const sim::ScenePhysics& bodies);
     // The entity each end of a rope is tied to (0: none, or not there).
     std::array<world::EntityId, 2> tied_to(world::EntityId rope) const;
+    // How far apart what its two ends are tied to stands, over its length (as last followed): past 1 it is
+    // pulled longer than it is. 0: not tied at both ends.
+    float pulled(world::EntityId rope) const;
     u32 meshes_per_frame = 4;
 
     // What draws each rope entity (the scene frame's rope meshes), and
@@ -116,6 +119,7 @@ public:
     sim::Ropes& ropes() { return m_ropes; }
     const sim::Ropes& ropes() const { return m_ropes; }
     usize waiting() const; // rope entities with no mesh yet
+    usize count() const { return m_wanted.size(); } // rope entities, guests of the scene too
     u64 poses() const { return m_poses; } // handed to the renderer, ever
 
 private:

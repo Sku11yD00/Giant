@@ -2700,7 +2700,9 @@ public:
     // its triangles). None, and k_no_mesh, for a mesh add_mesh refuses.
     // `top`: how high the thing it is a part of stands, where that is higher than its own highest
     // corner: sway bends by the height over the foot as a share of it, so a plant's stem, leaves
-    // and flowers, each a mesh, bend as one only when they share it.
+    // and flowers, each a mesh, bend as one only when they share it. Under 0: it hangs from its origin
+    // and reaches that far down (a wire between two poles): with a material that sways it swings about
+    // there (hang_offset), and its shadow keeps still.
     static std::shared_ptr<PreparedMesh> prepare_mesh(geometry::ClusterMesh mesh, float top = 0.0f);
     MeshId add_mesh(std::shared_ptr<PreparedMesh> prepared);
     // A skinned mesh (geometry::build_skinned_clusters, its original
@@ -2878,7 +2880,7 @@ public:
     const geometry::ClusterMesh* mesh(MeshId mesh) const;
     // The same, held for as long as it is wanted (by a worker, past its removal here).
     std::shared_ptr<const geometry::ClusterMesh> shared_mesh(MeshId mesh) const;
-    float mesh_top(MeshId mesh) const; // the height it bends in the wind by (prepare_mesh's `top`); 0: no such mesh
+    float mesh_top(MeshId mesh) const; // the height it bends in the wind by (prepare_mesh's `top`; under 0: it hangs); 0: no such mesh
 
     // Records the frame into `target`: an rgba8_srgb render target (the
     // swap chain's back buffer or an offscreen image). Clears it to the

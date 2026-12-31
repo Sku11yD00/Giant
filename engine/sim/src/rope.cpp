@@ -129,7 +129,7 @@ world::RopeSettings clean(const world::RopeSettings& s) {
     c.slack = clamp_or(s.slack, 1.0f, 3.0f, d.slack);
     c.thickness = clamp_or(s.thickness, 0.005f, 0.5f, d.thickness);
     c.weight = clamp_or(s.weight, 0.01f, 50.0f, d.weight);
-    if (c.look != world::RopeLook::rope && c.look != world::RopeLook::chain) c.look = d.look;
+    if (c.look != world::RopeLook::rope && c.look != world::RopeLook::chain && c.look != world::RopeLook::cable) c.look = d.look;
     return c;
 }
 

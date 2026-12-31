@@ -193,7 +193,7 @@ void RoadProps::make(Chunk& chunk, const world::Terrain& terrain) {
                 RoadPropWire& wire = chunk.wires.emplace_back();
                 wire = {a.x, a.z, b.x, b.z, -std::sin(a.yaw) * off, std::cos(a.yaw) * off, -std::sin(b.yaw) * off * flip,
                         std::cos(b.yaw) * off * flip, rule.wire_height, rule.wire_sag,
-                        road_prop_id(path.name, r, a.slot), road_prop_id(path.name, r, b.slot)};
+                        road_prop_id(path.name, r, a.slot), road_prop_id(path.name, r, b.slot), k};
             }
         }
     }
@@ -549,6 +549,62 @@ world::EntityId road_prop_id(u64 road, u32 rule, u32 slot) {
     h = (h ^ (h >> 27)) * 0x94d049bb133111ebull;
     h ^= h >> 31;
     return world::k_guest_entity_base + (h & ((u64{1} << 51) - 1));
+}
+
+world::EntityId road_wire_id(const RoadPropWire& wire) { return road_prop_id(wire.a * 0x9e3779b97f4a7c15ull ^ wire.b, ~0u, wire.strand); }
+
+std::optional<std::pair<DVec3, DVec3>> road_wire_ends(const RoadPropWire& w, const world::Terrain& terrain) {
+    const std::optional<double> ha = terrain.height_at(w.ax, w.az), hb = terrain.height_at(w.bx, w.bz);
+    if (!ha || !hb) return std::nullopt;
+    // (Its height from the prop's own foot: it hangs from the level arm, not over the slope.)
+    return std::pair{DVec3{w.ax + static_cast<double>(w.aox), *ha + static_cast<double>(w.height), w.az + static_cast<double>(w.aoz)},
+                     DVec3{w.bx + static_cast<double>(w.box), *hb + static_cast<double>(w.height), w.bz + static_cast<double>(w.boz)}};
+}
+
+geometry::TriangleMesh road_wire_mesh(float sag, float thin) {
+    // A four-sided tube, lit as round, along a parabola (as a taut wire's hang is to the eye).
+    constexpr u32 k_pieces = 12, k_sides = 4;
+    geometry::TriangleMesh out;
+    out.vertices.reserve((k_pieces + 1) * k_sides);
+    for (u32 r = 0; r <= k_pieces; ++r) {
+        const float x = static_cast<float>(r) / static_cast<float>(k_pieces) - 0.5f;
+        const Vec3 along = normalize_or_zero(Vec3{1.0f, 8.0f * sag * x, 0.0f});
+        const Vec3 up{-along.y, along.x, 0.0f};
+        const Vec3 middle{x, -4.0f * sag * (0.25f - x * x), 0.0f};
+        for (u32 k = 0; k < k_sides; ++k) {
+            const float turn = 1.5707963f * static_cast<float>(k);
+            const Vec3 from = up * std::cos(turn) + Vec3{0.0f, 0.0f, 1.0f} * std::sin(turn);
+            geometry::Vertex v;
+            v.position = middle + from * (0.5f * thin);
+            v.normal = from;
+            out.vertices.push_back(v);
+        }
+    }
+    for (u32 r = 0; r < k_pieces; ++r) {
+        for (u32 k = 0; k < k_sides; ++k) {
+            const u32 n = (k + 1) % k_sides, a = r * k_sides, b = a + k_sides;
+            out.indices.insert(out.indices.end(), {a + k, a + n, b + n, a + k, b + n, b + k});
+        }
+    }
+    return out;
+}
+
+render::MeshId RoadWireMeshes::of(float sag, double span) {
+    if (m_renderer == nullptr || !(span > 0.0)) return render::k_no_mesh;
+    // (Sag in four hundredths of the span; thickness, a share of the span too, in fifths of a doubling.)
+    const i32 s = static_cast<i32>(std::lround(std::clamp(sag, 0.0f, 0.2f) * 400.0f));
+    const i32 t = static_cast<i32>(std::lround(5.0 * std::log2(std::clamp(static_cast<double>(RoadProps::k_wire_width) / span, 1e-6, 1.0))));
+    const auto it = m_made.find({s, t});
+    if (it != m_made.end()) return it->second;
+    if (m_made.size() >= k_most) {
+        const auto near = m_made.lower_bound({s, t});
+        return near != m_made.end() ? near->second : m_made.rbegin()->second;
+    }
+    const float hung = static_cast<float>(s) / 400.0f, thin = static_cast<float>(std::exp2(0.2 * static_cast<double>(t)));
+    // (Straight, it has no depth to swing by.)
+    const render::MeshId mesh = m_renderer->add_mesh(render::Renderer::prepare_mesh(geometry::build_clusters(road_wire_mesh(hung, thin)), -hung));
+    m_made.emplace(std::pair{s, t}, mesh);
+    return mesh;
 }
 
 std::optional<world::Transform> road_prop_transform(const RoadProp& prop, const world::Terrain& terrain) {

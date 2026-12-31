@@ -1,5 +1,6 @@
 #include "scene_render.h"
 
+#include "road_bodies.h"
 #include "drawn_pose.h"
 #include "far_ground.h"
 #include "scatter_placer.h"
@@ -1449,17 +1450,6 @@ bool stand_on_roads(const SceneFrame& out, SceneFrame::Cell& cell, u32 first, u3
     return changed;
 }
 
-// Whether a broken roadside prop has lost its top (what its wires hang from).
-bool prop_down(const world::Scene& scene, const world::Entity& e, const std::vector<sim::PiecePose>& loose) {
-    const world::Kit* kit = scene.kit_of(e);
-    if (kit == nullptr) return true;
-    double top = 0.0;
-    for (const world::KitPiece& p : kit->pieces) top = std::max(top, p.transform.position.y);
-    return std::any_of(loose.begin(), loose.end(), [&](const sim::PiecePose& p) {
-        return p.piece < kit->pieces.size() && kit->pieces[p.piece].transform.position.y >= 0.5 * top;
-    });
-}
-
 // A roadside prop that is a guest of the scene (road_bodies.h): whole, it is drawn with its road's others as if it
 // were none, and its coming and going draws nothing again; broken, it is one of its cell's entities, and the wires
 // to it go once its top is off. True if it is drawn as an entity now.
@@ -1492,7 +1482,7 @@ bool mind_prop(const world::Scene& scene, world::EntityId id, SceneFrame& out) {
         cell.dirty = true;
         out.where[id] = prop.cell;
     }
-    if (const bool down = prop_down(scene, *e, *loose); down != prop.down) {
+    if (const bool down = road_prop_down(scene, *e, *loose); down != prop.down) {
         prop.down = down;
         if (down && out.road_props != nullptr && out.road_props->carries_wires(e->kit)) {
             prop.wired.assign(1, prop.cell);
@@ -1508,8 +1498,7 @@ bool mind_prop(const world::Scene& scene, world::EntityId id, SceneFrame& out) {
 // terrain tile). False if a material lost its last user (the table should
 // be compacted).
 // The cell's roadside props (road_props.h): each the pieces of its kit, stood on the ground where
-// its rule put it, and the wires starting in the cell (straight pieces of a sagging line, a cube
-// stretched along each).
+// its rule put it, and the wires starting in the cell (RoadWireMeshes).
 void emit_road_props(const world::Scene& scene, const render::Renderer& renderer, const MeshLibrary& meshes,
                      world::CellCoord coord, SceneFrame& out, SceneFrame::Cell& cell) {
     std::vector<const RoadProp*>& props = out.prop_scratch;
@@ -1560,41 +1549,37 @@ void emit_road_props(const world::Scene& scene, const render::Renderer& renderer
         cell.decals.resize(decals);
         cell.lights.resize(lights);
     }
-    if (wires.empty() || level >= 2 || out.wire_mesh == render::k_no_mesh) return;
-    world::Material look;
-    look.base_color = {0.02f, 0.02f, 0.02f};
-    look.roughness = 0.6f;
-    const u32 material = material_index(look, out);
+    if (wires.empty() || level >= 2 || out.wire_meshes == nullptr) return;
+    const u32 material = material_index(road_wire_material(), out);
     for (const RoadPropWire* w : wires) {
         const auto down = [&](world::EntityId id) {
             const auto it = out.props_broken.find(id);
             return it != out.props_broken.end() && it->second.down;
         };
-        const bool fell = !out.props_broken.empty() && (down(w->a) || down(w->b)); // (come down with it: holes)
-        const std::optional<double> ha = scene.terrain.height_at(w->ax, w->az), hb = scene.terrain.height_at(w->bx, w->bz);
-        if (!ha || !hb) continue;
-        // (Its height from the prop's own foot: it hangs from the level arm, not over the slope.)
-        const std::vector<DVec3> line = world::road_prop_wire_line(
-            {w->ax + static_cast<double>(w->aox), *ha + static_cast<double>(w->height), w->az + static_cast<double>(w->aoz)},
-            {w->bx + static_cast<double>(w->box), *hb + static_cast<double>(w->height), w->bz + static_cast<double>(w->boz)}, w->sag,
-            level == 0 ? RoadProps::k_wire_points : 5);
-        for (usize k = 0; k + 1 < line.size(); ++k) {
-            const Vec3 d{static_cast<float>(line[k + 1].x - line[k].x), static_cast<float>(line[k + 1].y - line[k].y),
-                         static_cast<float>(line[k + 1].z - line[k].z)};
-            const float length = std::sqrt(length_squared(d));
-            if (!(length > 1e-3f)) continue;
-            render::Instance i;
-            i.position = {0.5 * (line[k].x + line[k + 1].x), 0.5 * (line[k].y + line[k + 1].y), 0.5 * (line[k].z + line[k + 1].z)};
-            // (+x along the piece: turned about up to its heading, then tipped to its rise.)
-            i.rotation = normalize(quat_from_axis_angle({0.0f, 1.0f, 0.0f}, -std::atan2(d.z, d.x)) *
-                                   quat_from_axis_angle({0.0f, 0.0f, 1.0f}, std::asin(std::clamp(d.y / length, -1.0f, 1.0f))));
-            i.scale = {length, RoadProps::k_wire_width, RoadProps::k_wire_width};
-            i.mesh = fell ? render::k_no_mesh : out.wire_mesh;
-            i.material = material;
-            i.moves = true; // (out of the voxel world: slight)
-            cell.instances.push_back(i);
-            if (material < out.users.size()) ++out.users[material];
+        // (Come down with its prop: a rope of its own once that can be drawn, holes here. One too many or too far
+        // to be a rope is gone at once.)
+        bool fell = !out.props_broken.empty() && (down(w->a) || down(w->b));
+        if (fell && out.ropes != nullptr) {
+            const world::EntityId rope = road_wire_id(*w);
+            fell = scene.find_here(rope) == nullptr || out.ropes->contains(rope);
         }
+        const std::optional<std::pair<DVec3, DVec3>> ends = road_wire_ends(*w, scene.terrain);
+        if (!ends) continue;
+        const DVec3 d = ends->second - ends->first;
+        const double span = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
+        if (!(span > 1e-3)) continue;
+        render::Instance i;
+        i.position = (ends->first + ends->second) * 0.5;
+        // (+x along it: turned about up to its heading, then tipped to its rise.)
+        i.rotation = normalize(quat_from_axis_angle({0.0f, 1.0f, 0.0f}, static_cast<float>(-std::atan2(d.z, d.x))) *
+                               quat_from_axis_angle({0.0f, 0.0f, 1.0f}, static_cast<float>(std::asin(std::clamp(d.y / span, -1.0, 1.0)))));
+        const float size = static_cast<float>(span);
+        i.scale = {size, size, size};
+        i.mesh = fell ? render::k_no_mesh : out.wire_meshes->of(w->sag, span);
+        i.material = material;
+        i.moves = true; // (out of the voxel world: slight)
+        cell.instances.push_back(i);
+        if (material < out.users.size()) ++out.users[material];
     }
     if (material < out.users.size()) --out.users[material]; // (material_index counted one use)
 }
@@ -2096,7 +2081,12 @@ void start_over(const world::Scene& scene, const TerrainMeshes* terrain, const F
         out.where[e.id] = c;
     }
     out.props_broken.clear();
-    for (const auto& [id, e] : scene.guests()) mind_prop(scene, id, out);
+    for (const auto& [id, e] : scene.guests()) {
+        if (mind_prop(scene, id, out) || e.shape == world::Shape::kit) continue;
+        const world::CellCoord c = world::cell_of(e.transform.position); // (a wire come down)
+        out.grid[c].ids.push_back(id);
+        out.where[id] = c;
+    }
     if (out.road_props != nullptr) out.road_props->each_cell([&](world::CellCoord c) { out.grid[c]; });
     out.terrain_material = scene.terrain.material;
     out.ground_layered = ground_layered(scene);
@@ -2662,9 +2652,10 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
         out.ground_layered = layered;
         // Entities added, removed, changed or moved to another cell.
         for (const world::EntityId id : changes.ids) {
-            if (world::is_guest(id)) continue; // (below)
-            const world::Entity* e = scene.find(id);
+            const world::Entity* e = scene.find_here(id);
             const auto was = out.where.find(id);
+            // (A roadside prop: below. A wire come down with its pole is drawn as any rope.)
+            if (world::is_guest(id) && (e != nullptr ? e->shape == world::Shape::kit : was == out.where.end() || out.props_broken.contains(id))) continue;
             if (was != out.where.end()) {
                 SceneFrame::Cell& old = out.grid[was->second];
                 old.dirty = true;
@@ -2687,6 +2678,16 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
         for (const world::EntityId id : redraw) {
             const auto was = out.where.find(id);
             if (was != out.where.end()) out.grid[was->second].dirty = true;
+            // (A wire come down, drawn from now on: the ones it takes the place of are drawn with their poles' cells.)
+            const world::Entity* e = world::is_guest(id) ? scene.find_here(id) : nullptr;
+            if (e == nullptr || e->shape != world::Shape::rope) continue;
+            for (const world::RopeTie* tie : {&e->rope.tie_start, &e->rope.tie_end}) {
+                const auto prop = out.props_broken.find(tie->to);
+                if (prop == out.props_broken.end()) continue;
+                for (const world::CellCoord c : prop->second.wired) {
+                    if (const auto it = out.grid.find(c); it != out.grid.end()) it->second.dirty = true;
+                }
+            }
         }
         // Roadside props broken since, or whole again.
         for (const std::span<const world::EntityId> ids : {std::span<const world::EntityId>(changes.ids), std::span<const world::EntityId>(redraw), std::span<const world::EntityId>(moved)}) {

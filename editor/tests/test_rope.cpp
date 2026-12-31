@@ -171,11 +171,18 @@ GIANT_TEST("rope: a line's mesh is a tube or links along it, each vertex carried
     const geometry::SkinnedTriangleMesh links = rope_mesh(chain);
     check_mesh(links, chain);
     GIANT_CHECK(links.mesh.vertices.size() != tube.mesh.vertices.size());
+    // (A cable: the slightest of them, for lines seen from far.)
+    s.look = world::RopeLook::cable;
+    s.thickness = 0.03f;
+    const sim::Ropes::Line cable(s, {0.0f, -1.0f, 0.0f});
+    const geometry::SkinnedTriangleMesh wire = rope_mesh(cable);
+    check_mesh(wire, cable);
+    GIANT_CHECK(2 * wire.mesh.vertices.size() < tube.mesh.vertices.size());
     // The longest and thinnest, and the shortest and thickest, stay within the caps.
     s.end = {world::k_max_rope_span, 0.0f, 0.0f};
     s.slack = 3.0f;
     s.thickness = 0.005f;
-    for (const world::RopeLook look : {world::RopeLook::rope, world::RopeLook::chain}) {
+    for (const world::RopeLook look : {world::RopeLook::rope, world::RopeLook::chain, world::RopeLook::cable}) {
         s.look = look;
         const sim::Ropes::Line longest(s, {0.0f, -1.0f, 0.0f});
         const geometry::SkinnedTriangleMesh m = rope_mesh(longest);
@@ -185,7 +192,7 @@ GIANT_TEST("rope: a line's mesh is a tube or links along it, each vertex carried
     s.end = {0.05f, 0.0f, 0.0f};
     s.slack = 1.0f;
     s.thickness = 0.5f;
-    for (const world::RopeLook look : {world::RopeLook::rope, world::RopeLook::chain}) {
+    for (const world::RopeLook look : {world::RopeLook::rope, world::RopeLook::chain, world::RopeLook::cable}) {
         s.look = look;
         const sim::Ropes::Line shortest(s, {0.0f, -1.0f, 0.0f});
         check_mesh(rope_mesh(shortest), shortest);

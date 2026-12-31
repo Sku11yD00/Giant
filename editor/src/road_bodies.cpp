@@ -29,7 +29,141 @@ world::Entity guest_of(const RoadProp& prop, const std::string& kit, const world
     return e;
 }
 
+// A wire of a prop that is down, as a rope between where it hung: from the end that still stands.
+std::optional<world::Entity> rope_of(const RoadPropWire& wire, const world::Scene& scene, bool a_down) {
+    const auto ends = road_wire_ends(wire, scene.terrain);
+    if (!ends) return std::nullopt;
+    const DVec3 from = a_down ? ends->second : ends->first, to = a_down ? ends->first : ends->second;
+    const DVec3 d = to - from;
+    const double span = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
+    if (!(span >= 0.05 && span <= static_cast<double>(world::k_max_rope_span))) return std::nullopt;
+    world::Entity e;
+    e.id = road_wire_id(wire);
+    e.name = "power line";
+    e.shape = world::Shape::rope;
+    e.transform.position = from;
+    e.body = world::BodyKind::none;
+    e.material = road_wire_material();
+    e.rope.end = {static_cast<float>(d.x), static_cast<float>(d.y), static_cast<float>(d.z)};
+    e.rope.hold_end = false; // (snapped, that end is free)
+    e.rope.slack = std::clamp(1.0f + 8.0f / 3.0f * wire.sag * wire.sag, 1.0f, 3.0f); // (a parabola's length)
+    e.rope.thickness = RoadProps::k_wire_width;
+    e.rope.look = world::RopeLook::cable;
+    e.rope.weight = 0.5f;
+    const auto tie = [&](world::EntityId id, const DVec3& at) {
+        world::RopeTie t;
+        const world::Entity* prop = scene.find_here(id);
+        if (prop == nullptr) return t; // (not near enough to be struck: that end is held where it is)
+        const world::Transform& p = prop->transform;
+        const DVec3 off = at - p.position;
+        const Vec3 local = rotate(conjugate(p.rotation), Vec3{static_cast<float>(off.x), static_cast<float>(off.y), static_cast<float>(off.z)});
+        t.to = id;
+        t.at = {local.x / p.scale.x, local.y / p.scale.y, local.z / p.scale.z};
+        return t;
+    };
+    e.rope.tie_start = tie(a_down ? wire.b : wire.a, from);
+    e.rope.tie_end = tie(a_down ? wire.a : wire.b, to);
+    if (!world::rope_problem(e.rope).empty()) return std::nullopt;
+    return e;
+}
+
 } // namespace
+
+bool road_prop_down(const world::Scene& scene, const world::Entity& prop, std::span<const sim::PiecePose> loose) {
+    const world::Kit* kit = scene.kit_of(prop);
+    if (kit == nullptr) return true;
+    double top = 0.0;
+    for (const world::KitPiece& p : kit->pieces) top = std::max(top, p.transform.position.y);
+    return std::any_of(loose.begin(), loose.end(), [&](const sim::PiecePose& p) {
+        return p.piece < kit->pieces.size() && kit->pieces[p.piece].transform.position.y >= 0.5 * top;
+    });
+}
+
+const world::Material& road_wire_material() {
+    static const world::Material look = [] {
+        world::Material m;
+        m.base_color = {0.02f, 0.02f, 0.02f};
+        m.roughness = 0.6f;
+        m.sway = 3.0f; // (a heavy line: some 5 degrees out in a breeze, 17 in a storm)
+        return m;
+    }();
+    return look;
+}
+
+void RoadBodies::update_wires(world::Scene& scene, const RoadProps& props, const DVec3& camera,
+                              const std::unordered_map<world::EntityId, std::vector<sim::PiecePose>>& pieces, const RopeState& ropes) {
+    if (m_wires_scene != scene.identity()) { // (its guests went with the scene there was)
+        m_wires_scene = scene.identity();
+        m_hung.clear();
+        m_down.clear();
+    }
+    m_down_now.clear();
+    if (props.stats().wires != 0 || !m_hung.empty()) {
+        for (const auto& [id, loose] : pieces) {
+            if (!world::is_guest(id) || loose.empty()) continue;
+            const world::Entity* prop = scene.find_here(id);
+            if (prop != nullptr && props.carries_wires(prop->kit) && road_prop_down(scene, *prop, loose)) m_down_now.push_back(id);
+        }
+        std::sort(m_down_now.begin(), m_down_now.end());
+    }
+    if (m_down_now != m_down || (m_wires_makes != props.stats().makes && !m_down.empty())) {
+        m_down = m_down_now;
+        hang_wires(scene, props, camera, ropes.count() - std::min(ropes.count(), m_hung.size()));
+    }
+    m_wires_makes = props.stats().makes;
+    m_stats.wires = m_hung.size();
+    m_stats.snapped = 0;
+    for (auto& [id, hung] : m_hung) {
+        if (!hung.snapped && ropes.pulled(id) > k_snaps) {
+            const world::Entity* was = scene.find_here(id);
+            if (was == nullptr) continue;
+            world::Entity rope = *was;
+            rope.rope.tie_end = {}; // (the same line, that end let go)
+            scene.put_guest(std::move(rope));
+            hung.snapped = true;
+        }
+        m_stats.snapped += hung.snapped ? 1 : 0;
+    }
+}
+
+void RoadBodies::hang_wires(world::Scene& scene, const RoadProps& props, const DVec3& camera, usize others) {
+    for (auto& [id, hung] : m_hung) hung.wanted = false;
+    const auto is_down = [&](world::EntityId id) { return std::binary_search(m_down.begin(), m_down.end(), id); };
+    const usize room = std::min(k_most_wires, RopeState::k_max_ropes - std::min(RopeState::k_max_ropes, others));
+    for (const world::EntityId id : m_down) {
+        const world::Entity* prop = scene.find_here(id);
+        if (prop == nullptr) continue;
+        m_cells.assign(1, world::cell_of(prop->transform.position));
+        props.wired_from(m_cells.front(), id, m_cells);
+        for (const world::CellCoord c : m_cells) {
+            m_props.clear();
+            m_wires.clear();
+            props.on(c, m_props, m_wires);
+            for (const RoadPropWire* w : m_wires) {
+                if (w->a != id && w->b != id) continue;
+                const world::EntityId wire = road_wire_id(*w);
+                if (const auto had = m_hung.find(wire); had != m_hung.end()) {
+                    had->second.wanted = true;
+                    continue;
+                }
+                const double dx = 0.5 * (w->ax + w->bx) - camera.x, dz = 0.5 * (w->az + w->bz) - camera.z;
+                if (m_hung.size() >= room || !(dx * dx + dz * dz < k_wires_from * k_wires_from)) continue;
+                if (std::optional<world::Entity> rope = rope_of(*w, scene, is_down(w->a))) {
+                    scene.put_guest(std::move(*rope));
+                    m_hung[wire].wanted = true;
+                }
+            }
+        }
+    }
+    for (auto it = m_hung.begin(); it != m_hung.end();) {
+        if (it->second.wanted) {
+            ++it;
+            continue;
+        }
+        scene.remove_guest(it->first);
+        it = m_hung.erase(it);
+    }
+}
 
 void RoadBodies::update(world::Scene& scene, const RoadProps& props, std::span<const Near> near, bool simulating,
                         const std::unordered_map<world::EntityId, std::vector<sim::PiecePose>>& pieces) {
@@ -136,6 +270,7 @@ void RoadBodies::update(world::Scene& scene, const RoadProps& props, std::span<c
     };
     m_gone.clear();
     for (const auto& [id, e] : scene.guests()) {
+        if (e.shape != world::Shape::kit) continue; // (a wire come down: update_wires)
         const auto at = std::lower_bound(m_wanted.begin(), m_wanted.end(), id, [](const Wanted& w, world::EntityId v) { return w.prop->id < v; });
         if (at != m_wanted.end() && at->prop->id == id) continue;
         if (!broken(id)) {

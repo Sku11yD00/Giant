@@ -445,6 +445,9 @@ GIANT_TEST("world: ropes save and load, only when set, within their ranges, and 
     plain.shape = Shape::rope; // the default rope: still written (it is one)
     scene.add(plain);
     scene.add(named("Rock"));
+    Entity cable = plain;
+    cable.rope.look = RopeLook::cable;
+    scene.add(cable);
     const std::string text = save_scene(scene);
     GIANT_CHECK(text.find("\"rope\": {") != text.rfind("\"rope\": {"));
     Scene loaded;
@@ -452,6 +455,7 @@ GIANT_TEST("world: ropes save and load, only when set, within their ranges, and 
     GIANT_CHECK(loaded.find(1) && loaded.find(1)->shape == Shape::rope && loaded.find(1)->rope == chain.rope);
     GIANT_CHECK(loaded.find(2) && loaded.find(2)->rope == RopeSettings{});
     GIANT_CHECK(loaded.find(3) && loaded.find(3)->rope == RopeSettings{} && loaded.find(3)->shape == Shape::cube);
+    GIANT_CHECK(loaded.find(4) && loaded.find(4)->rope.look == RopeLook::cable && rope_problem(cable.rope).empty());
     GIANT_CHECK(save_scene(loaded) == text);
     GIANT_CHECK(rope_problem(RopeSettings{}).empty() && rope_problem(chain.rope).empty());
     RopeSettings odd;
