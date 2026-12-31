@@ -2376,15 +2376,13 @@ float open_sky_for(Sky s, float3 p, float3 n, bool falling) {
     const float own = min(lean / max(n.y, 0.1), k_cover_own) * smoothstep(0.0, 0.3, n.y);
     const float level = p.y + max(n.y, 0.0) * 0.25 + own + k_cover_low + 0.25;
     const float2 st = uv * float(k_cover_size) - 0.5;
-    const int2 t0 = int2(floor(st));
-    const float2 w = st - float2(t0);
-    const int last = int(k_cover_size) - 1;
-    Texture2D<float> cover = read_texture_float(s.cover);
-    const float o00 = saturate((level - cover.Load(int3(clamp(t0, int2(0, 0), int2(last, last)), 0))) / 0.5);
-    const float o10 = saturate((level - cover.Load(int3(clamp(t0 + int2(1, 0), int2(0, 0), int2(last, last)), 0))) / 0.5);
-    const float o01 = saturate((level - cover.Load(int3(clamp(t0 + int2(0, 1), int2(0, 0), int2(last, last)), 0))) / 0.5);
-    const float o11 = saturate((level - cover.Load(int3(clamp(t0 + int2(1, 1), int2(0, 0), int2(last, last)), 0))) / 0.5);
-    const float open = lerp(lerp(o00, o10, w.x), lerp(o01, o11, w.x), w.y);
+    const float2 corner = floor(st);
+    const float2 w = st - corner;
+    // (One gather: the four heights at (0,1), (1,1), (1,0), (0,0) of the square the point is in, asked
+    // for at the corner the four share, so the card and these weights never disagree on the square.)
+    const float4 o = saturate((level - read_texture_float(s.cover).GatherRed(get_sampler(k_sampler_linear_clamp),
+                                                                              (corner + 1.0) / float(k_cover_size))) / 0.5);
+    const float open = lerp(lerp(o.w, o.z, w.x), lerp(o.x, o.y, w.x), w.y);
     if (open <= 0.0 || open >= 1.0) {
         return open;
     }
