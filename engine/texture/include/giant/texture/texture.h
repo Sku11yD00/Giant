@@ -159,7 +159,15 @@ struct ColorSummary {
     // coverage[k]: the share of texels whose alpha is at or over k / 16
     // (coverage[0] is 1). All 1 without alpha.
     std::array<float, k_steps + 1> coverage{};
+    // The mean colour (as stored, sRGB, whatever its alpha) and alpha of even slices of the image:
+    // `across` from its left to its right, `down` from its top to its bottom. What a road finds
+    // its lines and verges by (world::fit_road_image). White and solid when unknown.
+    static constexpr u32 k_slices = 64;
+    std::array<Vec4, k_slices> across{};
+    std::array<Vec4, k_slices> down{};
     ColorSummary() {
+        across.fill({1.0f, 1.0f, 1.0f, 1.0f});
+        down.fill({1.0f, 1.0f, 1.0f, 1.0f});
         average.fill({1.0f, 1.0f, 1.0f});
         coverage.fill(1.0f);
     }
