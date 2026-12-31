@@ -1630,7 +1630,7 @@ struct WaterChop {
     float tile[3]; // metres each repeats over
     float at_x[3]; // the camera's place in each, metres (0 to its tile)
     float at_z[3];
-    u32 on;             // bit 1: the chop's fields, bit 2: the ripples', bit 4: the foam's pattern, bit 8: the sea ice's
+    u32 on;             // bit 1: the chop's fields, bit 2: the ripples', bit 4: the foam's pattern, bit 8: the sea ice's, bit 16: the pattern is the foam's pictures
     u32 ripple[2];      // descriptors (rgba32_float): the ripples' slopes
     float ripple_tile[2];
     float ripple_at_x[2]; // the camera's place in each

@@ -67,6 +67,7 @@ void EditorPanels::draw_water() {
     toggle("Waves feel the bottom", r.water_shoaling, "water_shoaling", "The swell rises, slows and dies away over shallows instead of running through the beach.");
     toggle("Short waves from the wind", r.water_chop, "water_chop", "Thousands of shorter waves over the sea's swell, higher and rougher in more wind.");
     toggle("Fine ripples on lakes and rivers", r.water_ripples, "water_ripples", "Real ripples sliding over still water and running down rivers.");
+    toggle("Foam from pictures of real foam", r.water_foam_pictures, "water_foam_pictures", "Foam is drawn through pictures of a sea's lace and a river's white water. Off: through a pattern worked out.");
     hint("Swell and wind come from the weather.");
     if (m_state.water_falls != nullptr) {
         ImGui::SeparatorText("Waterfalls");

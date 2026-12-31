@@ -9131,6 +9131,13 @@ where a pixel outgrows the pattern), lets the sun glow through peaks
 leaning to the eye, and smears the
 mirrored view by the slopes the pixel cannot show (each cascade's own
 steepness, by the level read). The chop dies away over shallows with the swell.
+The pattern foam is drawn through is, by default, pictures of real foam
+built into the renderer (`RenderSettings::water_foam_pictures`,
+`engine/render/data`: a sea's lace, a river's white water; 512 samples a
+side, one texture with the pattern's body shade); the pattern worked out
+from scattered points is kept beside it; both are worked out off the
+frame at start-up and written the first frame water is drawn, so the
+setting changes which is read and makes nothing.
 Water that is no wind sea (lakes, ponds, rivers, a sea's shallows) takes
 its ripples from the same source (`RenderSettings::water_ripples`):
 `world::chop_ripples` makes the two finer cascades once, under two winds

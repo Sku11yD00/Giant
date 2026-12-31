@@ -325,6 +325,7 @@ static const float k_shoal_rise = 0.3;     // how much higher the swell stands a
 // x, z's along z: under 0 where the surface is drawn together). Right before the bed in the upload.
 static const uint k_chop_bytes = 112u;      // gpu::WaterChop
 static const float k_chop_samples = 128.0; // a side (renderer.h's k_water_chop_size)
+static const float k_foam_pictures_samples = 512.0; // the foam's pictures' side (renderer.cpp's k_foam_pictures_size)
 static const float k_chop_mesh = 5.0;      // of the mesh's triangles across a cascade's middling wave for it to move the mesh (half that: not at all)
 static const float3 k_chop_middling = float3(0.09, 0.075, 0.075); // each cascade's middling wave, of its tile
 static const float k_peak_glow = 0.1;      // of the sun's light a wave's peak passes on to the eye, looking straight toward the sun
@@ -344,7 +345,8 @@ struct WaterChop {
     float3 tile;
     float3 at_x;
     float3 at_z;
-    uint on;            // bit 1: the chop's fields, bit 2: the ripples', bit 4: the foam's pattern, bit 8: the sea ice's
+    uint on;            // bit 1: the chop's fields, bit 2: the ripples', bit 4: the foam's pattern, bit 8: the sea ice's,
+                        // bit 16: the pattern is the foam's pictures (x a sea's lace, y the body, z a river's white water)
     uint2 ripple;       // the ripples' slopes (world/chop.h's chop_ripples)
     float2 ripple_tile;
     float2 ripple_at_x;
@@ -444,11 +446,18 @@ float2 foam_cells(WaterChop c, float2 place, float footprint) {
     // (The larger read: turned 35 degrees and 2.7 times the size, by whole turns over the place's wrap, so it
     // has no seam where the place wraps; its level that much finer, clamped on its own so it too reaches
     // the pattern's mean far off.)
-    const float raw = log2(max(footprint, 1e-4) * k_chop_samples / c.foam_tile);
+    const bool pictures = (c.on & 16u) != 0u;
+    const float last = pictures ? 9.0 : 7.0;
+    const float raw = log2(max(footprint, 1e-4) * (pictures ? k_foam_pictures_samples : k_chop_samples) / c.foam_tile);
     const float2 q = place / k_weather_wrap;
     const float2 turned = float2(q.x * 311.0 - q.y * 218.0, q.x * 218.0 + q.y * 311.0);
-    const float3 fine = cells.SampleLevel(wrap, place / c.foam_tile, clamp(raw, 0.0, 7.0)).xyz;
-    const float3 wide = cells.SampleLevel(wrap, turned, clamp(raw - 1.431, 0.0, 7.0)).xyz;
+    const float3 fine = cells.SampleLevel(wrap, place / c.foam_tile, clamp(raw, 0.0, last)).xyz;
+    const float3 wide = cells.SampleLevel(wrap, turned, clamp(raw - 1.431, 0.0, last)).xyz;
+    if (pictures) {
+        // (A picture of a sea's lace, read at the two sizes: its strands are foam's own, bubbles and all, where the
+        // pattern's net of cells read as a honeycomb. No coarse lace of its own: z is the rivers' picture.)
+        return float2(max(fine.x, wide.x), fine.y * (0.75 + 0.25 * wide.y));
+    }
     return float2(max(max(fine.x, 0.8 * fine.z), max(wide.x, wide.z)), fine.y * (0.75 + 0.25 * wide.y));
 }
 
@@ -1530,20 +1539,29 @@ float3 course_foam(float2 place, float speed, float footprint, out FrothMore mor
 float2 froth_cells(WaterChop c, FrothMore more, float footprint) {
     Texture2D<float4> pattern = read_texture(c.foam);
     SamplerState wrap = get_sampler(k_sampler_linear_wrap);
-    const float2 level = clamp(log2(max(footprint, 1e-4) * k_chop_samples / k_course_cells), 0.0, 7.0);
+    const bool pictures = (c.on & 16u) != 0u;
+    // (The pictures' levels are two finer for the same footprint: the same sight of them, level.y below.)
+    const float finer = pictures ? 2.0 : 0.0;
+    const float2 raw = log2(max(footprint, 1e-4) * k_chop_samples / k_course_cells);
+    const float2 level = clamp(raw, 0.0, 7.0);
     if (level.y >= 4.0) {
         return float2(k_froth_lace, 0.877); // (far off, its means: nothing read)
     }
+    const float2 read = clamp(raw + finer, 0.0, 7.0 + finer);
     float2 cells[2];
     [unroll]
     for (uint k = 0u; k < 2u; ++k) {
         const float2 lies = k == 0u ? more.lies.xy : more.lies.zw;
-        const float3 fine = pattern.SampleLevel(wrap, float2(lies.x * (224.0 / k_course_period), lies.y / k_course_cells.x), level.x).xyz;
+        const float3 fine = pattern.SampleLevel(wrap, float2(lies.x * (224.0 / k_course_period), lies.y / k_course_cells.x), read.x).xyz;
         const float3 wide = pattern.SampleLevel(wrap, float2(lies.x * (103.0 / k_course_period) + 0.05 * lies.y,
-                                                             lies.x * (23.0 / k_course_period) + lies.y / k_course_cells.y), level.y).xyz;
+                                                             lies.x * (23.0 / k_course_period) + lies.y / k_course_cells.y), read.y).xyz;
         // (The most of three reads averages about k_froth_lace, but their coarse levels' means are half that:
         // brought to it as the levels lose the strands, or thin foam would halve with distance.)
-        const float lace = lerp(max(0.85 * fine.x, max(wide.x, 0.9 * wide.z)), k_froth_lace, saturate((level.y - 1.0) / 3.0));
+        // (The pictures': white water's own streaks and clots at the larger size, broken up by the smaller
+        // read's; both average a half, so their product as weighed here does too.)
+        const float most = pictures ? saturate(wide.z * (0.5 + fine.z)) : max(0.85 * fine.x, max(wide.x, 0.9 * wide.z));
+        // (A picture's levels keep its mean: only its last sight is eased to the far value.)
+        const float lace = lerp(most, k_froth_lace, pictures ? saturate((level.y - 2.5) / 1.5) : saturate((level.y - 1.0) / 3.0));
         cells[k] = float2(lace, 0.5 * (fine.y + wide.y));
     }
     return lerp(cells[0], cells[1], more.second);
@@ -2098,6 +2116,11 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     const Extras e = load_extras(have ? push.extras : push.frame, have ? push.extras_offset : 0u);
     const bool sky_on = have && e.sky_on != 0u;
     const Sky sky = load_sky(have ? e.sky_params : push.frame, have ? e.sky_params_offset : 0u);
+    // The camera's place wrapped at k_weather_wrap metres (what the foam's and the ripples' patterns lie by): the
+    // sky's, or with no sky the extras' own (the same place: gpu::k_grime_wrap is that wrap).
+    // (From the sky's alone a scene with no sky had no place, and its froth was its waves' crests, nothing else: a
+    // grid of white dots down every river and over every shallow, PC water_place1 and 3.)
+    const float3 camera_place = sky_on ? float3(sky.place.x, sky.place_y, sky.place.y) : (have ? e.grime_place : float3(0.0, 0.0, 0.0));
     // (For measuring what each part costs: RenderSettings::water_parts_off, a bit a part left out.)
     const uint parts_off = have ? e.water_seen_on >> 8 : 0u;
     // A pixel's width on the surface there (metres).
@@ -2136,7 +2159,7 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     const bool coursed = i.course.z > 0.5 && !sheet;
     float stand_crest = 0.0;
     {
-        const float standing = sky_on ? saturate(max(rapids * 3.0, (speed - k_stand_from) / 1.5)) * saturate(2.0 - length(i.slope) / 0.3) : 0.0;
+        const float standing = have ? saturate(max(rapids * 3.0, (speed - k_stand_from) / 1.5)) * saturate(2.0 - length(i.slope) / 0.3) : 0.0;
         if (coursed && standing > 0.0 && speed > 1e-3 && footprint < 2.0) {
             const float2 place = i.course.yx;
             const float patch = saturate((course_noise(place, k_stand_patch, 85u) - 0.4) * 2.5);
@@ -2204,18 +2227,18 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         n = normalize(n / max(n.y, 1e-3) - float3(wind_sea.slope.x, 0.0, wind_sea.slope.y));
     }
     if (rippled > 0.0 && scale > 0.0) {
-        const float2 ripples = ripple_slope(fields, p.xz, sky.place + p.xz, carried, footprint) *
+        const float2 ripples = ripple_slope(fields, p.xz, camera_place.xz + p.xz, carried, footprint) *
                                (rippled * scale * lerp(k_ripple_still, k_ripple_run, saturate(length(carried) / k_ripple_full)));
         n = normalize(n / max(n.y, 1e-3) - float3(ripples.x, 0.0, ripples.y));
     }
     // Rain's rings where the sky is open over the water (the cover map's
     // shelter, where it is made; push.rain is 0 with the sky's weather off
     // or rain not drawn falling).
-    const bool weather = sky_on;
-    const float2 at = sky.place + p.xz; // the ground place (with the sky's parameters)
+    const bool weather = have; // (the patterns by the camera's place: with or without a sky)
+    const float2 at = camera_place.xz + p.xz; // the ground place (with the sky's parameters)
     float rain_fine = 0.0;
     float rain_here = 0.0;
-    if (weather && push.rain > 0.0) {
+    if (sky_on && push.rain > 0.0) {
         rain_here = push.rain * open_sky_for(sky, p, float3(0.0, 1.0, 0.0), true);
         // (On running water they would ride its flow: faster than half a
         // metre a second, the rain only roughens it.)
@@ -2486,7 +2509,7 @@ float4 ps_main(WaterVaryings i) : SV_Target {
             const float2 face_flow = down * fall;
             const float3 face_n = normalize(float3(-i.slope.x, 1.0, -i.slope.y));
             const float face_footprint = distance * 2.0 / max(f.p11 * f.height, 1e-6) / max(abs(dot(v, face_n)), 0.05);
-            const float u = frac((sky.place_y + p.y) / k_face_period);
+            const float u = frac((camera_place.y + p.y) / k_face_period);
             const float w = abs(2.0 * u - 1.0);
             const float l0 = streaked_lumps(crest, at - down * (u * k_face_period), face_flow, k_streak, face_footprint, weather);
             const float l1 = streaked_lumps(crest, at - down * (frac(u + 0.5) * k_face_period) + float2(5.1, 1.7),
@@ -2565,7 +2588,7 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         float froth = 0.5;
         if ((fields.on & 4u) != 0u) {
             // (Through the same cells as the chop's foam: lace where the white thins, bubbles where it is thick.)
-            const float2 cells = foam_cells(fields, sky.place + p.xz, footprint);
+            const float2 cells = foam_cells(fields, camera_place.xz + p.xz, footprint);
             froth = (0.25 + 0.75 * cells.x) * cells.y;
         } else {
             const float3 wisps = lying_foam(surf_at, footprint);
@@ -2596,14 +2619,14 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     }
     // (Under the chop the whitecaps are the foam its own waves lay, below: the made-up ones, soft patches by
     // the made-up waves' crests, lay over them as smooth grey ovals, PC water_ocean9.)
-    float caps = i.chop.z < 1.0 && (parts_off & k_off_whitecaps) == 0u ? whitecap_foam(push.whitecaps, push.whitecap_z, crest, look.waves, footprint, at, sky_on, sky.wind,
+    float caps = i.chop.z < 1.0 && (parts_off & k_off_whitecaps) == 0u ? whitecap_foam(push.whitecaps, push.whitecap_z, crest, look.waves, footprint, at, weather, sky_on ? sky.wind : float2(0.0, 0.0),
                                                 push.rain_clock) * (1.0 - saturate(i.chop.z)) : 0.0;
     // Where the chop folded the surface over itself it broke: the foam it laid (thick and whole where it
     // has just broken, thinning to torn lace as it fades) lies on the water it was laid on, drawn through the
     // rivers' foam pattern there. More of it under some gusts than others (the fields repeat; the gusts do
     // not), and past where a pixel shows the pattern the sea carries the foam's share evenly.
     if (i.chop.z > 0.0 && (parts_off & k_off_whitecaps) == 0u) {
-        const float2 lies = sky.place + i.chop.xy;
+        const float2 lies = camera_place.xz + i.chop.xy;
         // (The fields' samples are three quarters of a metre apart, and foam read straight from them lay in
         // smooth grey ovals, PC water_ocean9: the place read is pushed about by a metre of noise so its edges
         // tear, and even the thickest foam is drawn through the lace, never as a whole sheet.)

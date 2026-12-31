@@ -16,6 +16,7 @@
 #include "voxel_bodies.h"
 #include "voxel_ground.h"
 #include "voxel_lamps.h"
+#include "foam_pictures.h"
 #include "sea_ice.h"
 #include "water.h"
 #include "aurora_map.h"
@@ -473,6 +474,7 @@ constexpr double k_drift_period = 40960.0;
 constexpr u32 k_cover_size = 256;        // the cover map (sky_common.slang has the same)
 constexpr double k_cover_metres = 256.0; // the square it covers: a metre a texel
 constexpr double k_weather_wrap = 4096.0; // ground patterns repeat this far (sky_common.slang)
+static_assert(k_weather_wrap == gpu::k_grime_wrap, "water.slang takes either wrapped place as the camera's");
 
 struct Renderer::FrameData {
     rhi::TransientMemory frame;
@@ -584,6 +586,7 @@ namespace {
 // The foam's pattern, begun on a thread of its own the first time a renderer is made (it takes some ten
 // milliseconds: made on the first frame water was drawn it was a frame's hitch), once for the process.
 const std::shared_future<std::vector<float>>& foam_pattern_made();
+const std::shared_future<std::vector<u8>>& foam_levels_made(u32 which);
 const std::vector<u8>* sea_ice_made(u32 picture); // (the sea ice's likewise)
 } // namespace
 
@@ -593,7 +596,7 @@ Renderer::Renderer(ConstructKey, rhi::Device& device, const RendererDesc& desc)
       m_light_depth_meta(std::make_unique<DepthSnapshot[]>(3)), m_light_depth(std::make_unique<DepthSnapshot>()) {
     m_mirror = std::make_unique<MirrorView>();
     m_mirror_bins = std::make_unique<LightBins>();
-    foam_pattern_made();
+    foam_levels_made(0); // (the pattern and the pictures, both)
     sea_ice_made(0);
 }
 
@@ -668,7 +671,7 @@ Renderer::~Renderer() {
                                       m_histogram_readback[2]}) {
         m_device.destroy(b);
     }
-    for (const rhi::TextureHandle t : {m_sky_view, m_cloud_map, m_high_cloud_map, m_high_cloud_kinds[0], m_high_cloud_kinds[1], m_high_cloud_kinds[2], m_cloud_noise, m_cloud_stir[0], m_cloud_stir[1], m_cloud_shadow, m_clouds_a, m_clouds_raw, m_clouds_raw_b, m_clouds_b, m_shelter[0], m_shelter[1], m_cover, m_cover_falling, m_shore[0], m_shore[1], m_chop_move[0][0], m_chop_move[0][1], m_chop_move[0][2], m_chop_move[1][0], m_chop_move[1][1], m_chop_move[1][2], m_chop_move[2][0], m_chop_move[2][1], m_chop_move[2][2], m_chop_lean[0][0], m_chop_lean[0][1], m_chop_lean[0][2], m_chop_lean[1][0], m_chop_lean[1][1], m_chop_lean[1][2], m_chop_lean[2][0], m_chop_lean[2][1], m_chop_lean[2][2], m_ripples[0], m_ripples[1], m_foam_pattern, m_sea_ice[0], m_sea_ice[1], m_sky_multi,
+    for (const rhi::TextureHandle t : {m_sky_view, m_cloud_map, m_high_cloud_map, m_high_cloud_kinds[0], m_high_cloud_kinds[1], m_high_cloud_kinds[2], m_cloud_noise, m_cloud_stir[0], m_cloud_stir[1], m_cloud_shadow, m_clouds_a, m_clouds_raw, m_clouds_raw_b, m_clouds_b, m_shelter[0], m_shelter[1], m_cover, m_cover_falling, m_shore[0], m_shore[1], m_chop_move[0][0], m_chop_move[0][1], m_chop_move[0][2], m_chop_move[1][0], m_chop_move[1][1], m_chop_move[1][2], m_chop_move[2][0], m_chop_move[2][1], m_chop_move[2][2], m_chop_lean[0][0], m_chop_lean[0][1], m_chop_lean[0][2], m_chop_lean[1][0], m_chop_lean[1][1], m_chop_lean[1][2], m_chop_lean[2][0], m_chop_lean[2][1], m_chop_lean[2][2], m_ripples[0], m_ripples[1], m_foam_pattern, m_foam_pictures, m_sea_ice[0], m_sea_ice[1], m_sky_multi,
                                        m_sky_aerial, m_sky_aerial_through, m_sky_ambient, m_air_light, m_zone_fog[0], m_zone_fog[1], m_aurora_map}) {
         m_device.destroy(t);
     }
@@ -7842,7 +7845,10 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         extras.grime_count = data.material_count;
         extras.grime_on = 1u;
     }
-    if (settings.grime) {
+    {
+        // (Whatever is on: the water's foam is patterned by this place where there is no sky to give it one. Read
+        // only from the sky's, with the sky off its froth was drawn from its waves' crests alone, a grid of white
+        // dots down every river and over every shallow of a new scene: PC water_place1, water_place3.)
         const auto wrap = [](double v) {
             const double m = std::fmod(v, gpu::k_grime_wrap);
             return std::isfinite(m) ? static_cast<float>(m < 0.0 ? m + gpu::k_grime_wrap : m) : 0.0f;
@@ -7850,6 +7856,8 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         extras.grime_place[0] = wrap(frame.view.position.x);
         extras.grime_place[1] = wrap(frame.view.position.y);
         extras.grime_place[2] = wrap(frame.view.position.z);
+    }
+    if (settings.grime) {
         // What the weather did to what stands in the open, one value for the view (glass's wear reads it).
         if (frame.sky.on && settings.wet_surfaces) { // (renderer.cpp's cover map counts them on the same terms)
             const auto byte = [](float v) {
@@ -8540,6 +8548,11 @@ void Renderer::water_ripples(const FrameInput& frame, gpu::WaterChop& out) {
     out.on |= 2u;
 }
 
+namespace embedded {
+std::span<const u8> water_foam_sea();   // (generated: engine/render/CMakeLists.txt)
+std::span<const u8> water_foam_river();
+} // namespace embedded
+
 namespace {
 // How far the foam's pattern reaches before it repeats, metres.
 constexpr float k_foam_pattern_tile = 4.0f;
@@ -8660,43 +8673,116 @@ const std::shared_future<std::vector<float>>& foam_pattern_made() {
     static const std::shared_future<std::vector<float>> made = std::async(std::launch::async, foam_pattern).share();
     return made;
 }
+
 } // namespace
 
-// The foam's pattern into `out`: made and written once (the first frame water is drawn), read from then on.
-void Renderer::water_foam_pattern(const FrameInput& frame, gpu::WaterChop& out) {
-    if (!frame.settings.water) return;
-    if (!m_foam_pattern_in) {
-        if (!m_foam_pattern.valid()) {
-            rhi::TextureDesc desc;
-            desc.width = k_water_chop_size;
-            desc.height = k_water_chop_size;
-            desc.format = rhi::Format::rgba8_unorm; // (0 to 1, and read several times a pixel of foam: the cheapest to filter)
-            desc.usage = rhi::TextureUsage::sampled;
-            desc.mips = rhi::full_mip_count(k_water_chop_size, k_water_chop_size);
-            desc.name = "water: foam pattern";
-            m_foam_pattern = m_device.create_texture(desc);
+// (src/foam_pictures.h.)
+std::vector<float> foam_pictures() {
+    const u32 n = k_foam_pictures_size;
+    const std::span<const u8> sea = embedded::water_foam_sea();
+    const std::span<const u8> river = embedded::water_foam_river();
+    if (sea.size() != static_cast<usize>(n) * n || river.size() != static_cast<usize>(n) * n) return {};
+    std::vector<float> out(static_cast<usize>(n) * n * 4);
+    const std::shared_future<std::vector<float>> held = foam_pattern_made();
+    const std::vector<float>& pattern = held.get();
+    const u32 m = k_water_chop_size;
+    for (u32 j = 0; j < n; ++j) {
+        for (u32 i = 0; i < n; ++i) {
+            // (The pattern's sample centres: (k + 0.5) / m.)
+            const float x = (static_cast<float>(i) + 0.5f) * static_cast<float>(m) / static_cast<float>(n) - 0.5f;
+            const float y = (static_cast<float>(j) + 0.5f) * static_cast<float>(m) / static_cast<float>(n) - 0.5f;
+            const float fx = std::floor(x), fy = std::floor(y);
+            const u32 x0 = static_cast<u32>(static_cast<int>(fx) + static_cast<int>(m)) % m, x1 = (x0 + 1u) % m;
+            const u32 y0 = static_cast<u32>(static_cast<int>(fy) + static_cast<int>(m)) % m, y1 = (y0 + 1u) % m;
+            const auto body = [&pattern](u32 px, u32 py) { return pattern[(static_cast<usize>(py) * k_water_chop_size + px) * 4 + 1]; };
+            const float low = body(x0, y0) + (body(x1, y0) - body(x0, y0)) * (x - fx);
+            const float high = body(x0, y1) + (body(x1, y1) - body(x0, y1)) * (x - fx);
+            float* o = out.data() + (static_cast<usize>(j) * n + i) * 4;
+            o[0] = static_cast<float>(sea[static_cast<usize>(j) * n + i]) * (1.0f / 255.0f);
+            o[1] = low + (high - low) * (y - fy);
+            o[2] = static_cast<float>(river[static_cast<usize>(i) * n + j]) * (1.0f / 255.0f);
+            o[3] = 1.0f;
         }
-        if (!m_foam_pattern.valid()) return;
-        std::vector<float> level = foam_pattern_made().get(); // (long since made: begun with the renderer)
-        std::vector<u8> bytes(level.size());
-        for (u32 side = k_water_chop_size, mip = 0; side > 0; side /= 2, ++mip) {
-            const usize count = static_cast<usize>(side) * side * 4;
-            for (usize i = 0; i < count; ++i) bytes[i] = static_cast<u8>(std::clamp(level[i], 0.0f, 1.0f) * 255.0f + 0.5f);
-            if (!m_device.write_texture(m_foam_pattern, mip, 0, std::span<const u8>(bytes.data(), count))) return; // (asked again next frame)
-            // (The next level's in place: each of its samples is written after the four it is the mean of are read.)
-            for (u32 j = 0; j < side / 2; ++j) {
-                for (u32 i = 0; i < side / 2; ++i) {
-                    const usize a = (static_cast<usize>(2 * j) * side + 2 * i) * 4, b = a + static_cast<usize>(side) * 4;
-                    const usize o = (static_cast<usize>(j) * (side / 2) + i) * 4;
-                    for (usize k = 0; k < 4; ++k) level[o + k] = 0.25f * (level[a + k] + level[a + k + 4] + level[b + k] + level[b + k + 4]);
-                }
+    }
+    return out;
+}
+
+namespace {
+// A square of four floats a sample, `size` a side, as the bytes written: it and its smaller levels after it,
+// each half the last a side down to one sample (its samples' means, taken before they are rounded to bytes).
+std::vector<u8> foam_levels(std::vector<float> level, u32 size) {
+    std::vector<u8> out;
+    if (level.size() != static_cast<usize>(size) * size * 4) return out;
+    for (u32 side = size; side > 0; side /= 2) {
+        const usize count = static_cast<usize>(side) * side * 4;
+        const usize from = out.size();
+        out.resize(from + count);
+        for (usize i = 0; i < count; ++i) out[from + i] = static_cast<u8>(std::clamp(level[i], 0.0f, 1.0f) * 255.0f + 0.5f);
+        // (The next level's in place: each of its samples is written after the four it is the mean of are read.)
+        for (u32 j = 0; j < side / 2; ++j) {
+            for (u32 i = 0; i < side / 2; ++i) {
+                const usize a = (static_cast<usize>(2 * j) * side + 2 * i) * 4, b = a + static_cast<usize>(side) * 4;
+                const usize o = (static_cast<usize>(j) * (side / 2) + i) * 4;
+                for (usize k = 0; k < 4; ++k) level[o + k] = 0.25f * (level[a + k] + level[a + k + 4] + level[b + k] + level[b + k + 4]);
             }
         }
-        m_foam_pattern_in = true;
     }
-    out.foam = m_device.read_descriptor(m_foam_pattern);
+    return out;
+}
+
+// Both as written, worked out off the frame (begun with the renderer). The pictures' is empty if a build's
+// pictures are not whole: the pattern is drawn then.
+// (Each begins the pattern's first, so that is the last of them taken down when the program ends: a task
+// still reading it then would read what was freed.)
+const std::shared_future<std::vector<u8>>& foam_levels_made(u32 which) {
+    foam_pattern_made();
+    static const std::shared_future<std::vector<u8>> made[2] = {
+        std::async(std::launch::async, [] { return foam_levels(foam_pattern_made().get(), k_water_chop_size); }).share(),
+        std::async(std::launch::async, [] { return foam_levels(foam_pictures(), k_foam_pictures_size); }).share(),
+    };
+    return made[which];
+}
+} // namespace
+
+// The foam's pattern into `out`: written once (the first frame water is drawn), read from then on. Both of
+// them, the pattern worked out and the pictures', so that changing RenderSettings::water_foam_pictures makes
+// and writes nothing; each as bytes worked out off the frame, so the frame only hands them over. The pictures
+// not in (a write refused, asked again next frame; a build without them): the pattern.
+void Renderer::water_foam_pattern(const FrameInput& frame, gpu::WaterChop& out) {
+    if (!frame.settings.water) return;
+    const auto written = [this](rhi::TextureHandle& texture, u32 which, u32 size, const char* name) {
+        if (!texture.valid()) {
+            rhi::TextureDesc desc;
+            desc.width = size;
+            desc.height = size;
+            desc.format = rhi::Format::rgba8_unorm; // (0 to 1, and read several times a pixel of foam: the cheapest to filter)
+            desc.usage = rhi::TextureUsage::sampled;
+            desc.mips = rhi::full_mip_count(size, size);
+            desc.name = name;
+            texture = m_device.create_texture(desc);
+        }
+        if (!texture.valid()) return false;
+        const std::vector<u8>& bytes = foam_levels_made(which).get(); // (long since made: begun with the renderer)
+        if (bytes.empty()) return false;
+        usize from = 0;
+        for (u32 side = size, mip = 0; side > 0; side /= 2, ++mip) {
+            const usize count = static_cast<usize>(side) * side * 4;
+            if (!m_device.write_texture(texture, mip, 0, std::span<const u8>(bytes.data() + from, count))) return false;
+            from += count;
+        }
+        return true;
+    };
+    if (!m_foam_pattern_in) m_foam_pattern_in = written(m_foam_pattern, 0, k_water_chop_size, "water: foam pattern");
+    if (!m_foam_pictures_in && !m_foam_pictures_none) {
+        m_foam_pictures_in = written(m_foam_pictures, 1, k_foam_pictures_size, "water: foam pictures");
+        // (No pictures in this build: not asked for again.)
+        m_foam_pictures_none = !m_foam_pictures_in && m_foam_pictures.valid() && foam_levels_made(1).get().empty();
+    }
+    const bool pictures = frame.settings.water_foam_pictures && m_foam_pictures_in;
+    if (!pictures && !m_foam_pattern_in) return;
+    out.foam = m_device.read_descriptor(pictures ? m_foam_pictures : m_foam_pattern);
     out.foam_tile = k_foam_pattern_tile;
-    out.on |= 4u;
+    out.on |= pictures ? 4u | 16u : 4u;
 }
 
 namespace {
