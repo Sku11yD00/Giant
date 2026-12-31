@@ -3148,9 +3148,18 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                 // Clumps of it over the drift, fewer higher up and the less snow lies.
                 const float reaches = snow_high * (0.25 + 0.75 * snowed);
                 const float height = snow_up / reaches;
-                if (height < 1.0) {
-                    seam_white.y = clings * saturate(snowed * 4.0) * (1.0 - smoothstep(0.85, 1.0, height)) *
-                                   wear_picture(extras.wear.x, wear_spot(s.blotch_at + extras.grime_place, s.face_n, view, edge_on, eye_pixel), 2.0, clamp(1.0 - height, 0.01, 0.99), reaches);
+                [branch] if (height < 1.0) {
+                    // Higher where the wind drove it (over some metres, then some hands' breadths), its upper edge torn:
+                    // it ended in one straight line along the wall, the same clumps every two metres (PC 2026-12-31).
+                    const float2 along = s.world.xz + extras.grime_place.xz;
+                    const float driven = 0.65 * laid_noise(along * 0.3125, 1280.0) + 0.35 * laid_noise(along * 1.25, 5120.0);
+                    const float torn = (seam_noise(float3(along.x, snow_up, along.y) * 7.0, 28672.0) - 0.5) * saturate(height * 4.0) *
+                                       saturate(2.0 - eye_pixel / (max(edge_on, 0.02) * 0.035)); // (gone before a pixel is as large as its cells: it would crawl)
+                    const float over = height / (0.3 + 0.7 * smoothstep(0.2, 0.75, driven)) + 0.9 * torn;
+                    [branch] if (over < 1.0) {
+                        seam_white.y = clings * saturate(snowed * 4.0) * (1.0 - smoothstep(0.85, 1.0, height)) * (1.0 - smoothstep(0.7, 1.0, over)) *
+                                       wear_picture(extras.wear.x, wear_spot(s.blotch_at + extras.grime_place, s.face_n, view, edge_on, eye_pixel), 2.0, clamp(1.0 - height, 0.01, 0.99), reaches);
+                    }
                 }
             }
             [branch] if (snows && seam_white.x + seam_white.y > 0.0) {

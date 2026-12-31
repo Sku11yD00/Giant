@@ -9192,7 +9192,8 @@ the foot instead, a couple of centimetres under a dusting to half a
 metre in deep snow (three times the soil's reach, at most 0.75 m), in long
 swells, laid over the surface after `weather_surface` (`seam_reach` is the
 part without noise, for terrain.slang's "any here"), and clumps of snow
-clinging to the side over it; none of the dirt or soil under a roof
+clinging to the side over it, higher where the wind drove it (noise along
+the wall, its upper edge torn); none of the dirt or soil under a roof
 (`stands_outdoors` in resolve.slang, by the weather's cover map, which is
 made in dry weather too for streaks, or where there is ground for dirt to
 come from); the crush only with foliage). The sea's vertex

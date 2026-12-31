@@ -2311,7 +2311,34 @@ GIANT_TEST("render: d3d12 the ground lies at the foot of what stands on it as di
         GIANT_CHECK(whites(snowed_bare, 0.01, 0.5) == 0 && whites(snowed_rides, 0.01, 0.5) == 0);
         // (It reaches higher than the soil does, the deepest of it to half a metre; clumps of it cling over that, thin
         // out upwards, and none is past 1.1 m.)
-        GIANT_CHECK(touched(snowed, snowed_bare, 0.6, 0.8) > 0 && whites(snowed, 0.6, 0.8) < 80);
+        GIANT_CHECK(whites(snowed, 0.6, 0.8) < 80);
+        // (Its upper edge is no straight line: along 40 m of such walls some half metres have it high up, others hardly
+        // over the drift. By green: the wall is red, and so is snow's own red.)
+        {
+            const DVec3 eye = frame.view.position;
+            const DVec3 wall = instances[1].position;
+            int most = 0, least = 1 << 20;
+            for (int place = 0; place < 5; ++place) {
+                const DVec3 by{place * 8.0, 0.0, 0.0};
+                frame.view.position = eye + by;
+                instances[1].position = wall + by;
+                const auto here = draw(0.5f, Blotches::world);
+                if (here.size() != usize{k_w} * k_h * 4 || snowed_bare.size() != here.size()) continue;
+                int parts[4] = {};
+                usize nth = 0;
+                rows_of(0.6, 0.9, [&](usize i) {
+                    parts[nth++ % k_w * 4 / k_w] += int{here[i + 1]} - int{snowed_bare[i + 1]} > 20 ? 1 : 0;
+                });
+                std::printf("clinging 0.6 to 0.9 m up, %d m along: %d %d %d %d pixels of a quarter\n", place * 8, parts[0], parts[1], parts[2], parts[3]);
+                for (const int part : parts) {
+                    most = std::max(most, part);
+                    least = std::min(least, part);
+                }
+            }
+            frame.view.position = eye;
+            instances[1].position = wall;
+            GIANT_CHECK(most > 10 && most > 3 * least);
+        }
         GIANT_CHECK(whites(snowed, 1.15, 1.5) == 0 && touched(snowed, snowed_bare, 1.15, 1.5) == 0);
         GIANT_CHECK(touched(snowed, snowed_bare, 0.27, 0.45) > 0);
         // (A dusting: a couple of centimetres of it, not the wall a hand up.)
