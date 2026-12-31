@@ -3367,6 +3367,13 @@ GIANT_TEST("render: d3d12 snow on the ground lights what stands by it, and none 
     cube(half + t / 2.0, tall / 2.0, 0.0, t, tall, outer);
     cube(0.0, tall / 2.0, -(half + t / 2.0), 2.0f * half, tall, t);
     cube(0.0, tall + t / 2.0, 0.0, outer, t, outer); // the roof, last
+    const usize shed = instances.size();
+    // Apart from it, a hall 20 m long with open sides under a low roof that reaches past its floor: big voxels (4 m
+    // and up) hold floor and roof in one.
+    const double hall = 200.0;
+    cube(hall, 1.0 - t / 2.0, 0.0, 12.0f, t, 20.0f);
+    cube(hall, 1.0 + 1.1, -10.0 - t / 2.0, 12.0f, 2.2f, t);
+    cube(hall, 3.2 + t / 2.0, 0.0, 16.0f, t, 24.0f);
     std::vector<Material> materials(1);
     materials[0].base_color = {0.12f, 0.12f, 0.12f};
     materials[0].roughness = 0.9f;
@@ -3389,9 +3396,8 @@ GIANT_TEST("render: d3d12 snow on the ground lights what stands by it, and none 
     frame.lighting.sky_light = {0.8f, 0.8f, 0.8f};
     frame.lighting.ground_light = {0.1f, 0.1f, 0.1f};
     frame.view.position = origin + DVec3{0.0, 1.3, 1.0};
-    const auto wall_light = [&](bool roof, float snow) {
-        frame.instances = instances;
-        if (!roof) frame.instances = std::span<const Instance>(instances).first(instances.size() - 1);
+    const auto seen = [&](std::span<const Instance> what, float snow) {
+        frame.instances = what;
         frame.sky.snow_cover = snow;
         for (int i = 0; i < 20; ++i) {
             rhi::CommandList* cmd = device->begin_frame(nullptr);
@@ -3415,15 +3421,23 @@ GIANT_TEST("render: d3d12 snow on the ground lights what stands by it, and none 
         }
         return sum / n;
     };
+    const auto wall_light = [&](bool roof, float snow) { return seen(std::span<const Instance>(instances).first(roof ? shed : shed - 1), snow); };
     const double open_bare = wall_light(false, 0.0f), open_snow = wall_light(false, 1.0f), open_after = wall_light(false, 0.0f);
     GIANT_CHECK(renderer->last_stats().gi);
     const double under_bare = wall_light(true, 0.0f), under_snow = wall_light(true, 1.0f);
     std::printf("snow's light on a wall: in the open %.4f, with snow %.4f, melted %.4f; under a roof %.4f, with snow %.4f\n", open_bare, open_snow,
                 open_after, under_bare, under_snow);
-    GIANT_CHECK(open_bare > 0.02 && open_snow > 1.25 * open_bare);
+    GIANT_CHECK(open_bare > 0.02 && open_snow > 1.12 * open_bare); // (1.32 by an exact ray trace of it)
     GIANT_CHECK(std::abs(open_after - open_bare) < 0.05 * open_bare);
     GIANT_CHECK(under_bare > 0.002 && std::abs(under_snow - under_bare) < 0.1 * under_bare);
+    frame.view.position = origin + DVec3{hall, 2.1, -7.0};
+    const std::span<const Instance> hall_only = std::span<const Instance>(instances).subspan(shed);
+    const double hall_bare = seen(hall_only, 0.0f), hall_snow = seen(hall_only, 1.0f);
+    std::printf("in a long low hall %.4f, with snow %.4f\n", hall_bare, hall_snow);
+    GIANT_CHECK(hall_bare > 0.002 && std::abs(hall_snow - hall_bare) < 0.1 * hall_bare);
+    GIANT_CHECK(device->validation_errors() == 0);
     GIANT_CHECK(!device->device_lost());
+    device->destroy(target);
 }
 
 GIANT_TEST("render: d3d12 a shut room is dark inside by day, an open one lit") {

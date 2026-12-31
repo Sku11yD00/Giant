@@ -90,7 +90,7 @@ float3 night_seen_by(float amount, float3 c) {
 }
 
 float3 night_seen(Frame f, float3 c, float share = 1.0) { return night_seen_by(f.sky_light.w * share, c); }
-static const uint k_frame_bytes = 592;
+static const uint k_frame_bytes = 624;
 
 float4 load4(ByteAddressBuffer b, uint at) { return asfloat(b.Load4(at)); }
 
