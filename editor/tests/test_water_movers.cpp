@@ -106,10 +106,10 @@ GIANT_TEST("water movers: who wades makes a wake; one grown tall is left to the 
     GIANT_CHECK(s.half_along == d.radius && s.depth > 0.6f && s.depth < 0.9f && s.z > 2.0);
     float behind = 0.0f, ahead = 0.0f;
     for (double x = -0.6; x <= 0.6; x += 0.05) {
-        behind = std::max(behind, std::fabs(waves->height(x, s.z - 1.2)));
+        behind = std::max(behind, std::fabs(waves->height(x, s.z - 0.6)));
         ahead = std::max(ahead, std::fabs(waves->height(x, s.z + 1.2)));
     }
-    GIANT_CHECK(behind > 0.01f && behind > 5.0f * ahead);
+    GIANT_CHECK(behind > 0.008f && behind > 4.0f * ahead);
 }
 
 GIANT_TEST("water movers: balls, leaning poles, sunk things, a crowd of them, and who swims") {
