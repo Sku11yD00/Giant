@@ -1671,6 +1671,7 @@ void swap_scene(EditorState& state, world::Scene next, CommandContext& context,
             world->restore(*side.memo, state.scene);
         }
         follow_destruction(state);
+        follow_run_settings(state);
     };
     auto before = std::make_shared<Side>();
     before->generation = state.scene_generation;
@@ -4139,7 +4140,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                      }
                      if (w.unsaved_settings(state.scene)) {
                          return CommandResult::failure(
-                             "the open world's lighting, how much breaking makes, kits, scatter, weather, clock, player start, key binds, characters' animation files, water, people, routes, sound emitters or reverb zones have unsaved changes: "
+                             "the open world's lighting, how much breaking makes, how it runs (autosave, loading distances), kits, scatter, weather, clock, player start, key binds, characters' animation files, water, people, routes, sound emitters or reverb zones have unsaved changes: "
                              "save_world first, or pass discard_unsaved: true");
                      }
                  } else if (w.is_open()) {
@@ -4341,7 +4342,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "(4096 m) chunks load (far_radius_1, far_radius_2; level 1 should reach past load_radius by "
          "about 5800 m), and how far the scatter layers' plants are placed as instances (scatter_radius, "
          "metres, 2048 as it comes; past it their far tiles stand for them: less for trees of many "
-         "triangles, a few hundred metres). Not undoable: a view setting.",
+         "triangles, a few hundred metres). For this session only, each till the world's own is changed or a world with another is opened: set_run_settings keeps the distances with the world. Not undoable: a view setting.",
          Json::parse(R"({"type": "object", "additionalProperties": false, "properties": {
              "load_radius": {"type": "number", "minimum": 64, "maximum": 8192},
              "unload_margin": {"type": "number", "minimum": 0, "maximum": 10000},
