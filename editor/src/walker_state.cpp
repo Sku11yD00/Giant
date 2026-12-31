@@ -1723,6 +1723,8 @@ void WalkerState::stride(Walker& w, u32 steps) {
                 }
             };
             look(r, holds);
+            // (Glass left in a window she goes at gives too.)
+            if (first && tries == 0 && m_physics.bodies().breaks(first->body, first->part)) pushed = true;
             if (!first) {
                 look(core, gives);
                 pushed = first.has_value() && tries == 0;
