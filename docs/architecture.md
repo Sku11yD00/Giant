@@ -3447,8 +3447,9 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   sky_common.slang; a zone's bank by the zone the ray comes to). `weather_light` takes the sun down and
   reddens it by the dust above; dry ground in a wind has streaks of it. In the sky passes a cover map (256^2, a metre a
   texel round the camera, r32) marches the voxel world straight down per
-  column (from 800 m above, or the coarsest window's top, to the finest
-  window holding it, then down that window) and stores the height of what
+  column (from 800 m above, or the coarsest window's top, window by window
+  to the finest holding it, so a tower's top is met in the finest voxels
+  there: one march from up there stays 8 m wide) and stores the height of what
   is on top, less the size of the voxel it hit (the march reports it,
   whichever level or stand-in brick it was found on). Big bodies stop
   what falls too (a giant is not in the voxel world): occluders a metre

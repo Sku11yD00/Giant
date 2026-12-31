@@ -635,13 +635,13 @@ Outdoors stands_outdoors(Sky sky, bool sky_on, Hit s, float3 n, float up) {
     const int last = int(k_cover_size) - 1;
     Texture2D<float> cover = read_texture_float(sky.cover);
     // (Further out in the distance: the map is made of voxels, up to a metre there, a wall's own standing out before it.)
-    const float before = 1.0 + saturate((far - 24.0) / 64.0);
+    float before = 1.0 + saturate((far - 24.0) / 64.0);
     const bool grounded = up < 1e5;
     float2 open = float2(0.0, 0.0);
     float top = 0.0;
     [loop] for (uint k = 0u; k < 8u; ++k) {
-        // (The first four before it, the others a hand's width inside it: what is on top of the side itself.)
-        const bool inside = k >= 4u;
+        // (The first four a hand's width inside it: what is on top of the side itself. The others before it.)
+        const bool inside = k < 4u;
         const float2 at = (s.world.xz + out_from * (inside ? -0.25 : before) - sky.cover_origin) * texels - 0.5;
         const float2 low = floor(at);
         const float2 part = at - low;
@@ -651,6 +651,9 @@ Outdoors stands_outdoors(Sky sky, bool sky_on, Hit s, float3 n, float up) {
         if (inside) {
             // (The bare ground beside a thin wall is not its top.)
             const bool stands = grounded ? over + up > 0.7 : over > -0.3;
+            // (A top over 128 m up is met in voxels of 2 m and more: as far before it as they are wide.)
+            const float high = over + s.world.y;
+            before = high > 128.0 ? max(before, exp2(ceil(log2(high / 128.0)))) : before;
             top += stands ? share * exp(-0.35 * max(over, 0.0)) : 0.0;
         } else {
             open.x += share * saturate((k_cover_low - over - (grounded ? clamp(up, 0.0, 2.0) : 0.0)) * 2.0 + 0.5);
