@@ -73,7 +73,10 @@ if(CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC" AND CMAKE_CXX_COMPILER_ID
 elseif(NOT MSVC)
   set_source_files_properties(src/ground_recipe.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 endif()
-# (Its loops are the whole of its cost: GCC runs them several samples at a time only from -O3; the others do as it is.)
-if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
+# (Its loops are the whole of its cost: GCC runs them several samples at a time only from -O3. In a debug build too,
+# as the editor's walkers: with a sanitizer and nothing worked out ahead a step took 150 ms, its tests a quarter of an hour.)
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
   set_source_files_properties(src/wake_field.cpp PROPERTIES COMPILE_OPTIONS "-O3")
+elseif(NOT CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC" AND CMAKE_BUILD_TYPE STREQUAL "Debug")
+  set_source_files_properties(src/wake_field.cpp PROPERTIES COMPILE_OPTIONS "-O2")
 endif()
