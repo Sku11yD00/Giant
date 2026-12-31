@@ -2219,7 +2219,8 @@ int run(const Options& options) {
                 // (And, settling, for the streaming near the camera alone: what is coming in there, and the
                 // renderer's last drawn frame's voxel light and textures changing. The far ground and canopy
                 // fill in at the horizon over many frames; waiting for them would hold every frame.)
-                u64 busy = near_coming + state.scene_stats.textures_changing;
+                // (Images still cooking or on their way too: a cut-out is not there at all until its own comes.)
+                u64 busy = near_coming + state.scene_stats.textures_changing + textures.pending();
                 if (state.scene_stats.gi) busy += state.scene_stats.gi_waiting;
                 cutscene_export.settle(busy);
                 // (A larger picture waits for the finer clusters it asks for too, and shadows' pages.)

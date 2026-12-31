@@ -53,7 +53,7 @@ inline ai::Json maps_schema() {
              "background the first time they are drawn (at most 4096 texels a side; sharp levels "
              "stream in where drawn up close) and kept "
              "cooked in giant_cache/textures under the working folder; the plain values show "
-             "until then (get_textures)."}};
+             "until then, a cut-out not at all (get_textures)."}};
     // (Added one at a time: a longer nested list costs MSVC much more to read.)
     j["properties"]["emissive"] = path("Glow image (colour), multiplying emissive: where and in what colour it "
                                        "glows (set emissive to the brightness, e.g. [1, 1, 1], to show it as "

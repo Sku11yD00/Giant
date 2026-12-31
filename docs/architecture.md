@@ -715,7 +715,7 @@ an offline cooker can use it without a device.
   cutoff up to 512, exact at 0.5 and close near it above, where the
   measured mip's alpha was scaled to keep 0.5's coverage) and, once the
   texture is drawn, reads both at the material's cutoff (until then:
-  white, solid). `voxel::BrickBuilder` thins cut-outs: each cut-out
+  nothing of it, coverage 0). `voxel::BrickBuilder` thins cut-outs: each cut-out
   triangle adds its coverage times its area inside the brick (clipped to
   it, shared among the voxels it touches there, at most a diagonal slice
   of one) over the voxel's face, and a voxel only cut-outs touch fills
@@ -16991,7 +16991,7 @@ window is such a one, as Windows may give it less time than one in front). Where
   frame if larger than the device's 8 MiB per-frame staging. Cooks are
   capped at 4096 a side for cook memory. Textures are
   asked for when a cell is built, so a cell streamed in draws plain values
-  until its textures are ready.
+  (its cut-outs nothing) until its textures are ready.
   World streaming (N3 part 3): unloading cells is one `Scene::remove_many`,
   a pass over the scene's entities (a few milliseconds at tens of
   thousands of entities, once every `unload_every` frames that unloads
