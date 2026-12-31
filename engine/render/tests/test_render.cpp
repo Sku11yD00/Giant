@@ -6892,7 +6892,7 @@ GIANT_TEST("render: d3d12 a sandstorm is no even fog: sand streams by on the win
     frame.sky.fog_falloff = 0.002f;
     frame.sky.dust = 1.0f;
     frame.sky.dust_color = {0.72f, 0.5f, 0.29f};
-    frame.sky.time = 20.0;
+    frame.sky.time = 12.0;
     const auto draw = [&] {
         for (int i = 0; i < 4; ++i) {
             rhi::CommandList* cmd = device->begin_frame(nullptr);
@@ -6928,16 +6928,17 @@ GIANT_TEST("render: d3d12 a sandstorm is no even fog: sand streams by on the win
     frame.sky.wind = {22.0f, 0.0f, 0.0f};
     const std::vector<u8> blown = draw();
     const std::vector<u8> again = draw();
-    frame.sky.time = 21.0;
+    frame.sky.time = 13.0;
     const std::vector<u8> later = draw();
     // (No wind: nothing streams, whatever is said to be blown.)
     frame.sky.wind = {};
     const std::vector<u8> calm = draw();
+    frame.sky.time = 21.0;
     const long pixels = static_cast<long>(k_w) * k_h;
     std::printf("sandstorm: uneven by %.2f still, %.2f blown; %ld of %ld pixels another a second on, %ld drawn again, %ld calm against still\n",
                 uneven(still), uneven(blown), apart(blown, later), pixels, apart(blown, again), apart(calm, still));
-    // (Measured on the software card: 0.06 still, 0.39 blown; 84 of 6144 pixels another by over 3
-    // levels a second on. Veils are soft: a tenth of the murk's light, not stripes.)
+    // (Measured on the software card, with an older pattern: 0.06 still, 0.39 blown; 84 of 6144
+    // pixels another by over 3 levels a second on. Veils are soft: a tenth of the murk's light, not stripes.)
     GIANT_CHECK(uneven(blown) > uneven(still) * 3.0 + 0.15);
     GIANT_CHECK(apart(blown, later) * 150 > pixels);
     GIANT_CHECK(apart(blown, again) == 0);
@@ -7033,7 +7034,7 @@ GIANT_TEST("render: d3d12 a sandstorm is no even fog: sand streams by on the win
         const double steps = 5.0 * (k_h - 4) * (k_w - 4);
         std::printf("blown sand: steps of %.2f along the wind, %.2f across it; %ld of %ld pixels other a slide on\n", along / steps, across / steps,
                     apart(first, slide_on), pixels);
-        // (A model of the shader: 0.37 of the step across; the straight rays 0.13.)
+        // (A model of the shader: 0.36 of the step across; the straight rays 0.13.)
         GIANT_CHECK(across / steps > 2.0);
         GIANT_CHECK(along > across * 0.2);
         GIANT_CHECK(along < across * 0.7);

@@ -2843,25 +2843,36 @@ void weather_surface(Sky s, float3 p, float wet_already, GroundShape shape, inou
             // (The camera's place along and across the wind from the CPU, in doubles, wrapped where
             // the streaks' cells repeat whole: turning the 4096 m wrapped place made them jump.)
             const float2 q = s.drift_place + float2(dot(p.xz, along), dot(p.xz, float2(-along.y, along.x)));
-            float drift = 0.0;
-            [unroll] for (int layer = 0; layer < 2; ++layer) {
-                uint fresh;
-                const float phase = drift_phase(s.time, layer, fresh);
-                const float weight = 1.0 - abs(2.0 * phase - 1.0);
-                // (Their slide capped: at gale speeds past it they strobed, half a cell a frame.)
-                const float2 moved = float2(q.x - min(wind, 30.0) * 0.7 * phase * k_drift_cycle, q.y);
-                // (Bent aside by two slower noises, or they ran as straight rays to the point the wind
-                // blows to. Every scale is a whole number of tenths: drift_place's wrap needs it.)
-                const float broad = weather_noise(float2(moved.x * 0.2, moved.y * 0.3), 1.0, 61u + uint(layer) + fresh);
-                const float bent = moved.y + (broad - 0.5) * 2.6;
-                const float side = bent + (weather_noise(float2(moved.x * 0.7, bent), 1.0, 63u + uint(layer) + fresh) - 0.5) * 0.5;
-                const float n = weather_noise(float2(moved.x * 0.2, side * 2.5), 1.0, 31u + uint(layer) + fresh) * 0.5 +
-                                weather_noise(float2(moved.x * 0.4, side * 8.0), 1.0, 41u + uint(layer) + fresh) * 0.5;
-                // (In gusts: some patches run thick, some nearly clear.)
-                drift += weight * smoothstep(0.5, 0.82, n) * (0.4 + 1.1 * smoothstep(0.25, 0.7, broad));
+            // (Where a pixel is too wide for the fine threads they are their mean, and farther off so is the
+            // whole pattern: 0.17.)
+            float drift = 0.17;
+            [branch] if (pixel < 0.6) {
+                const float fine = 1.0 - smoothstep(0.06, 0.25, pixel);
+                const float least = 0.467 + 0.033 * fine; // (the same share of the ground without the threads)
+                float blown = 0.0;
+                [unroll] for (int layer = 0; layer < 2; ++layer) {
+                    uint fresh;
+                    const float phase = drift_phase(s.time, layer, fresh);
+                    const float weight = 1.0 - abs(2.0 * phase - 1.0);
+                    // (Their slide capped: at gale speeds past it they strobed, half a cell a frame.)
+                    const float slide = min(wind, 30.0) * 0.7 * phase * k_drift_cycle;
+                    const float2 moved = float2(q.x - slide, q.y);
+                    // (Bent aside, or they ran as straight rays to the point the wind blows to. The bends
+                    // creep at a tenth of the speed and the sand runs along them: carried with it, they swept
+                    // the fine threads across a pixel, and those strobed. Every scale is a whole number
+                    // of tenths: drift_place's wrap needs it.)
+                    const float bend = weather_noise(float2((q.x - 0.1 * slide) * 0.3, q.y * 0.2), 1.0, 61u + uint(layer) + fresh);
+                    const float side = q.y + (bend - 0.5) * 2.4;
+                    const float gust = weather_noise(float2(moved.x * 0.1, moved.y * 0.2), 1.0, 63u + uint(layer) + fresh);
+                    float n = 0.25 + weather_noise(float2(moved.x * 0.2, side * 2.5), 1.0, 31u + uint(layer) + fresh) * 0.5;
+                    [branch] if (fine > 0.0) {
+                        n += (weather_noise(float2(moved.x * 0.4, side * 8.0), 1.0, 41u + uint(layer) + fresh) - 0.5) * 0.5 * fine;
+                    }
+                    // (In gusts: some patches run thick, some nearly clear.)
+                    blown += weight * smoothstep(least, least + 0.32, n) * (0.4 + 1.1 * smoothstep(0.25, 0.7, gust));
+                }
+                drift = lerp(saturate(blown), drift, smoothstep(0.2, 0.6, pixel));
             }
-            // (Too fine for the pixels far off: their mean there.)
-            drift = lerp(saturate(drift), 0.17, smoothstep(0.06, 0.25, pixel));
             const float amount = drift * s.blown * snow * (1.0 - 0.5 * packed);
             base = lerp(base, float3(0.97, 0.98, 1.0), amount * 0.7);
             rough = lerp(rough, 0.95, amount);
