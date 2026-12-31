@@ -30,7 +30,7 @@ namespace {
 
 constexpr const char* k_tried = "For this session: not saved with the world, and Undo does not bring the old value back.";
 
-constexpr const char* k_dot = "Not as it comes. Click the dot to put the default back.";
+constexpr const char* k_dot = "Changed from its default. Click the dot to put the default back.";
 
 // What they are as they come (GameSaves::autosave_seconds, ScatterPlacer::radius: a test holds them together).
 constexpr double k_fresh_autosave = 300.0, k_fresh_plants = 2048.0;
