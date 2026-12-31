@@ -108,13 +108,29 @@ constexpr char k_cut_name = '\x1f'; // between a kit's name and which of its oth
 
 u32 default_kit_cuts(usize pieces) { return static_cast<u32>(std::clamp<usize>(1000 / std::max<usize>(pieces, 1), 2, 4)); }
 
-const Kit& cut_for(const Kit& kit, u64 id) {
-    if (kit.other_cuts.empty()) return kit;
-    u64 h = id * 0x9E3779B97F4A7C15ull; // (ids side by side, any of them)
+namespace {
+u64 scattered(u64 id) {
+    u64 h = id * 0x9E3779B97F4A7C15ull;
     h ^= h >> 32;
     h *= 0xD6E8FEB86659FD93ull;
     h ^= h >> 32;
-    const usize n = static_cast<usize>(h % (kit.other_cuts.size() + 1));
+    return h;
+}
+} // namespace
+
+const Kit& cut_for(const Kit& kit, u64 id) {
+    if (kit.other_cuts.empty()) return kit;
+    const u64 ways = kit.other_cuts.size() + 1;
+    u64 n = 0;
+    if (kit.pieces.empty() || kit.pieces.front().whole) {
+        n = scattered(id) % ways; // (any of them: what games have saved of such kits goes by it)
+    } else {
+        // Walls placed one after another stand side by side: each run of `ways` ids goes through all of them, from
+        // any one, up or down, so no more than two in a row are alike.
+        const u64 h = scattered(id / ways);
+        const u64 along = id % ways;
+        n = (h % ways + ((h >> 32) % 2 == 0 ? along : ways - along)) % ways;
+    }
     return n == 0 ? kit : kit.other_cuts[n - 1];
 }
 
