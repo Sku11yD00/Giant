@@ -43,6 +43,9 @@ public:
     // How many tiles the last finish changed.
     usize tiles_changed() const { return m_tiles_changed; }
 
+    // Whether its bed is no more ground than is dug at once.
+    bool can_dig(const world::Water& water) const;
+
 private:
     struct Tile {
         world::Terrain::Heights heights;
@@ -95,6 +98,8 @@ private:
 
 // About how deep the bed of a river or a lake this wide is, when nobody says (metres).
 float usual_bed_depth(const world::Water& water);
+// A river's width on the whole: its mean from end to end.
+float river_width(const world::Water& water);
 
 // A look water can be given by name: + Add's ready entries, the preset list on its Details card.
 struct WaterPreset {

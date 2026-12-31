@@ -1,11 +1,13 @@
 #include "giant/world/water_bed.h"
 
+#include "giant/world/ground_recipe.h"
 #include "giant/world/water.h"
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
 #include <unordered_map>
+#include <utility>
 
 namespace giant::world {
 
@@ -14,6 +16,14 @@ namespace {
 constexpr double k_reach = 48.0;     // metres past the shore its banks are shaped at most
 constexpr double k_raised_side = 0.5; // a raised bank's outer slope, metres a metre
 constexpr float k_shore_depth = 0.15f; // metres of water at the shore itself
+// A bank cut back everywhere alike is a road's cutting. So along the water it changes: here it rises at
+// WaterBed::bank from the water's edge, there it starts with a strip and a gentle foot where grass holds, up to
+// k_bank_set_back metres lower than the other all the way up. By the place alone, so dug again it is the same bank.
+// (A slope that varied all the way up, not by metres, cut gullies into a high bank.)
+constexpr double k_bank_set_back = 4.0;
+constexpr double k_bank_gentlest = 0.35; // of `bank`, at the foot of the gentlest
+constexpr double k_bank_patch = 24.0;    // metres: about how far apart the gentle and the steep parts are
+constexpr double k_bank_strip = 2.0;     // metres the strip at the foot is wider at most
 
 bool in_i32(i64 v) { return v >= std::numeric_limits<i32>::min() && v <= std::numeric_limits<i32>::max(); }
 i64 floor_div(i64 a, i64 b) {
@@ -23,6 +33,20 @@ i64 floor_div(i64 a, i64 b) {
 
 double reach_of(const WaterBed& bed) {
     return std::max(k_reach, static_cast<double>(bed.depth) / std::max(0.05, static_cast<double>(bed.side)));
+}
+
+double smooth01(double v) {
+    v = std::clamp(v, 0.0, 1.0);
+    return v * v * (3.0 - 2.0 * v);
+}
+
+// How high over the foot of its bank the ground may stand `out` metres past it, at (x, z).
+double bank_most(const WaterBed& bed, double x, double z, double out) {
+    const auto noise = [&](double apart, u32 seed) { return static_cast<double>(recipe_noise(x / apart, z / apart, seed)); };
+    const double gentle = smooth01(0.5 + 0.85 * noise(k_bank_patch, 0x6b616e62u) + 0.2 * noise(0.37 * k_bank_patch, 0x70697274u));
+    const double slope = static_cast<double>(bed.bank);
+    const double up = std::max(0.0, out - k_bank_strip * gentle);
+    return slope * up - k_bank_set_back * gentle * (1.0 - std::exp(-(1.0 - k_bank_gentlest) * slope * up / k_bank_set_back));
 }
 
 // The bed with every number one to work with.
@@ -234,6 +258,43 @@ void dig_water_bed(Terrain& terrain, const Water& water, const WaterBed& given, 
     const auto bank_least = [&](double level, double inside) {
         return static_cast<float>(level + static_cast<double>(bed.rim) - k_raised_side * std::max(0.0, -inside - flat));
     };
+    // The other water near it, so a place far from any is not asked about each.
+    std::vector<Water> beside;
+    for (const Water& o : others) {
+        if (!o.visible || o.name == water.name) continue;
+        double x0, z0, x1, z1;
+        if (water_bounds(o, x0, z0, x1, z1)) {
+            const bool near = std::any_of(boxes.begin(), boxes.end(), [&](const Box& b) { return x0 <= b.x1 && x1 >= b.x0 && z0 <= b.z1 && z1 >= b.z0; });
+            if (!near) continue;
+        }
+        beside.push_back(o);
+    }
+    // A river that begins in other water, or right by it, is as wide there as it is given.
+    const bool source = water.kind == WaterKind::river && [&] {
+        const RiverPoint& p = water.path[0];
+        const Way way = way_at(water.path, 0);
+        const double behind = 0.5 * static_cast<double>(p.width) + 2.0 * flat;
+        for (int k = 0; k <= 16; ++k) {
+            if (water_at(beside, p.x - way.x * behind * k / 16.0, p.z - way.z * behind * k / 16.0)) return false;
+        }
+        return true;
+    }();
+    // Ground past its mouth is cut back as its banks are, or it would end in a wall there; not where higher water is
+    // near, whose bank that ground may be.
+    const bool open_mouth = water.kind == WaterKind::river && [&] {
+        const RiverPoint& p = water.path.back();
+        const double r = reach + 0.5 * static_cast<double>(p.width);
+        return std::none_of(beside.begin(), beside.end(), [&](const Water& o) {
+            float level = o.level;
+            if (o.kind == WaterKind::river) {
+                level = -std::numeric_limits<float>::infinity();
+                for (const RiverPoint& q : o.path) level = std::max(level, q.level);
+            }
+            double x0, z0, x1, z1;
+            const bool near = !water_bounds(o, x0, z0, x1, z1) || (x0 <= p.x + r && x1 >= p.x - r && z0 <= p.z + r && z1 >= p.z - r);
+            return near && level > p.level;
+        });
+    }();
     if (water.kind == WaterKind::river) {
         const usize last = water.path.size() - 2;
         for (usize k = 0; k < boxes.size(); ++k) {
@@ -264,8 +325,16 @@ void dig_water_bed(Terrain& terrain, const Water& water, const WaterBed& given, 
                 };
                 if (along > 1.0 && k != last && past(k + 1, k + 2)) inside = std::min(inside, (1.0 - along) * length);
                 if (along < 0.0 && k != 0 && past(k, k - 1)) inside = std::min(inside, along * length);
+                const double square = inside;
+                // (Its bed is rounded at its source, over half its width, at most half the stretch: a square end is a
+                // dock's. Its water is square there all the same, and is held as such: `lowest`.)
+                const double round = std::min(half, 0.5 * length);
+                if (k == 0 && source && round > 2.0 * s && along * length < round) {
+                    const double aside = std::abs((x - a.x) * dz - (z - a.z) * dx) / length;
+                    inside = std::min(inside, (1.0 - std::hypot(aside / half, 1.0 - along * length / round)) * round);
+                }
                 const double level = static_cast<double>(a.level) + (static_cast<double>(b.level) - static_cast<double>(a.level)) * t;
-                if (!mouth) near.lowest = std::max(near.lowest, bank_least(level, inside));
+                if (!mouth) near.lowest = std::max(near.lowest, bank_least(level, square));
                 if (static_cast<float>(inside) > near.inside) {
                     near.inside = static_cast<float>(inside);
                     near.level = static_cast<float>(level);
@@ -305,17 +374,6 @@ void dig_water_bed(Terrain& terrain, const Water& water, const WaterBed& given, 
             }
         }
     }
-    // The other water near it, so a place far from any is not asked about each.
-    std::vector<Water> beside;
-    for (const Water& o : others) {
-        if (!o.visible || o.name == water.name) continue;
-        double x0, z0, x1, z1;
-        if (water_bounds(o, x0, z0, x1, z1)) {
-            const bool near = std::any_of(boxes.begin(), boxes.end(), [&](const Box& b) { return x0 <= b.x1 && x1 >= b.x0 && z0 <= b.z1 && z1 >= b.z0; });
-            if (!near) continue;
-        }
-        beside.push_back(o);
-    }
     const auto most = static_cast<float>(k_max_terrain_height);
     for (const CellCoord c : *cells) {
         const Tile& tile = tiles.at(c);
@@ -323,6 +381,10 @@ void dig_water_bed(Terrain& terrain, const Water& water, const WaterBed& given, 
         if (now == nullptr) continue;
         Terrain::Heights shaped = *now;
         bool any = false;
+        const auto place = [&](usize k) {
+            return std::pair{(static_cast<double>(c.x) * static_cast<double>(n) + static_cast<double>(k % n)) * s,
+                             (static_cast<double>(c.z) * static_cast<double>(n) + static_cast<double>(k / n)) * s};
+        };
         for (usize k = 0; k < shaped.size(); ++k) {
             const Near& near = tile[k];
             const float height = shaped[k];
@@ -331,14 +393,21 @@ void dig_water_bed(Terrain& terrain, const Water& water, const WaterBed& given, 
             if (near.inside >= 0.0f) {
                 to = std::min(height, near.level - std::min(bed.depth, k_shore_depth + bed.side * near.inside));
             } else {
-                if (near.mouth) continue;
+                if (near.mouth && !open_mouth) continue;
                 const float out = std::max(0.0f, -near.inside - static_cast<float>(flat));
-                const float lowest = water.kind == WaterKind::lake ? bank_least(static_cast<double>(near.level), static_cast<double>(near.inside)) : near.lowest;
-                const float highest = std::max(lowest, near.level + bed.rim + bed.bank * out);
+                const float lowest = water.kind == WaterKind::lake ? bank_least(static_cast<double>(near.level), static_cast<double>(near.inside)) :
+                                     near.mouth                          ? -most :
+                                                                           near.lowest;
+                // (Most ground stands no higher than the foot, and asks no more.)
+                const float foot = near.level + bed.rim;
+                float highest = std::max(lowest, foot);
+                if (height > highest) {
+                    const auto [x, z] = place(k);
+                    highest = std::max(highest, foot + static_cast<float>(bank_most(bed, x, z, static_cast<double>(out))));
+                }
                 if (height <= highest && height >= lowest) continue;
                 if (!beside.empty()) {
-                    const double x = (static_cast<double>(c.x) * static_cast<double>(n) + static_cast<double>(k % n)) * s;
-                    const double z = (static_cast<double>(c.z) * static_cast<double>(n) + static_cast<double>(k / n)) * s;
+                    const auto [x, z] = place(k);
                     // (Under other water, a sea only where the ground is under it, the ground is that water's.)
                     const auto there = water_at(beside, x, z);
                     if (there && height < there->level) continue;
