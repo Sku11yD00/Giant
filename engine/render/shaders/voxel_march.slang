@@ -133,6 +133,12 @@ float cut_keep(uint v) {
 float voxel_fill(uint v) { return cut_voxel(v) ? cut_top(v) - cut_bottom(v) : 1.0; }
 // How much it hides, for cones that take voxels as fog: its fill, a thin wood's by its crowns kept.
 float voxel_opacity(uint v) { return voxel_fill(v) * cut_keep(v); }
+// The same with the leaves fallen (`stand_ins`: VoxelWorld's, fallen_leaves): thinned evenly, as a cone is wider
+// than the voxels a ray finds bare one by one (march_voxels).
+float voxel_opacity_now(uint stand_ins, uint v) {
+    const uint fallen = stand_ins >> 24u;
+    return voxel_opacity(v) * (fallen != 0u && voxel_turn(v) == k_turn_leaves && !cut_voxel(v) ? 1.0 - 0.97 * float(fallen) / 255.0 : 1.0);
+}
 
 // A far wood's crowns over a cut voxel's slab: how high the canopy stands at world (x, z),
 // 1 on a crown's top, 0 between crowns. Crowns `size` metres apart, one a square of that size,

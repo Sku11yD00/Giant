@@ -15121,6 +15121,39 @@ GIANT_TEST("render: d3d12 leaves: a two-sided sheet is seen from behind, and the
         GIANT_CHECK(whole > 3000 && pines == whole && blades == whole);
         GIANT_CHECK(half * 4 > whole && half * 4 < whole * 3);
         GIANT_CHECK(bare * 10 < whole);
+        // Their shade on white ground 2 m under them, seen from below the crown: dappled as they come down, gone after.
+        // (The pages kept are drawn again at each step, down and up.)
+        materials[0].season = SeasonTurn::automatic;
+        materials.push_back(Material{});
+        materials[1].base_color = {0.7f, 0.7f, 0.7f};
+        Instance ground = instances[0];
+        ground.position = DVec3{0.0, -2.0, 0.0};
+        ground.material = 1;
+        crown.push_back(ground);
+        frame.instances = crown;
+        const DVec3 eye = frame.view.position;
+        const Quat up = frame.view.orientation;
+        frame.view.position = DVec3{-0.3, -0.6, -0.15};
+        frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, k_pi * -0.5f);
+        frame.lighting.sun_direction = normalize_or_zero(Vec3{0.2f, 1.0f, 0.1f});
+        const auto ground_light = [&](float fallen) {
+            frame.season_fallen = fallen;
+            (void)draw();
+            const std::vector<u8> image = device->read_texture(target);
+            long sum = 0, n = 0;
+            for (usize y = 24; y < 40; ++y) {
+                for (usize x = 24; x < 40; ++x, ++n) sum += image[(y * k_w + x) * 4 + 1];
+            }
+            return sum / n;
+        };
+        const long shade = ground_light(0.0f), dappled = ground_light(0.5f), open = ground_light(1.0f), shade_again = ground_light(0.0f);
+        std::printf("    the ground under them: %ld in summer, %ld half fallen, %ld bare, %ld in summer again\n", shade, dappled, open,
+                    shade_again);
+        GIANT_CHECK(dappled > shade + 15 && open > dappled + 15);
+        GIANT_CHECK(std::labs(shade_again - shade) <= 2);
+        materials.pop_back();
+        frame.view.position = eye;
+        frame.view.orientation = up;
         frame.season_fallen = 0.0f;
         frame.instances = instances;
         materials[0] = was;

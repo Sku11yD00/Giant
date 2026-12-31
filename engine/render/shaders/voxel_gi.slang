@@ -198,9 +198,9 @@ bool comes_out(float3 origin, float3 dir) {
 static const float k_passed_by = 4.0; // how fast it goes once the sample is in front of the centre (per voxel: all of it a quarter voxel on)
 static const float k_hidden_at = 4.0; // metres under the land from where its top is not seen at all
 static const float k_tops_from = 7.0; // metres a voxel: finer ones hold a tunnel or the land, not both
-float4 voxel_met(Frame f, uint packed, float3 n, uint light, float3 lamp, float3 dir, float3 origin, float3 p,
+float4 voxel_met(Frame f, uint stand_ins, uint packed, float3 n, uint light, float3 lamp, float3 dir, float3 origin, float3 p,
                  float3 centre, float size) {
-    float4 met = voxel_opacity(packed) * float4(voxel_seen_lit_face(f, packed, n, light, lamp, dir), 1.0);
+    float4 met = voxel_opacity_now(stand_ins, packed) * float4(voxel_seen_lit_face(f, packed, n, light, lamp, dir), 1.0);
     if (!water_voxel(packed) && !cut_voxel(packed)) {
         const float away = 1.0 - saturate(k_facing_slope * (k_facing_back - dot(n, dir)));
         const float roof = n.y > 0.5 && centre.y > origin.y + 0.5 * size ? g_under : 0.0;
@@ -408,7 +408,7 @@ float4 voxels_around(VoxelWorld w, RWByteAddressBuffer light, Frame f, ByteAddre
                         lw = stand_in_word(w, light, levels, pool, table, level, centre, vn);
                     }
                     const float3 lamp = voxel_lamp(w, slot);
-                    const float4 here = wt * voxel_met(f, packed, vn, lw, lamp, dir, origin, p, centre, size);
+                    const float4 here = wt * voxel_met(f, w.stand_ins, packed, vn, lw, lamp, dir, origin, p, centre, size);
                     met += here;
                     depth += here.a * voxel_depth(packed, vn, dir);
                 }
@@ -493,7 +493,7 @@ float3 trace_cone(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3 origi
                 lw = stand_in_word(w, light, levels, pool, table, used, centre, vn);
             }
             const float3 lamp = voxel_lamp(w, slot);
-            met = voxel_met(f, packed, vn, lw, lamp, dir, origin, origin + dir * t, centre, size);
+            met = voxel_met(f, w.stand_ins, packed, vn, lw, lamp, dir, origin, origin + dir * t, centre, size);
             depth = met.a * voxel_depth(packed, vn, dir);
         }
         if (g_smooth_cones && used > min_level) {
@@ -988,7 +988,7 @@ bool voxels_around_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, 
         const uint slot = face_slot(index, at, packed, -dir);
         const uint lw = light.Load(slot * 4);
         const float3 lamp = voxel_lamp(w, slot);
-        met += wt * voxel_opacity(packed) * float4(voxel_seen(f, packed, lw, lamp, dir), 1.0);
+        met += wt * voxel_opacity_now(w.stand_ins, packed) * float4(voxel_seen(f, packed, lw, lamp, dir), 1.0);
     }
     return true;
 }
@@ -1121,7 +1121,7 @@ float4 trace_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3
                     const uint slot = face_slot(index, voxel, packed, -dir);
                     const uint lw = light.Load(slot * 4);
                     const float3 lamp = voxel_lamp(w, slot);
-                    const float alpha = k_reflection_alpha * voxel_opacity(packed) * fade;
+                    const float alpha = k_reflection_alpha * voxel_opacity_now(w.stand_ins, packed) * fade;
                     color += (1.0 - a) * alpha * voxel_seen(f, packed, lw, lamp, dir);
                     a += (1.0 - a) * alpha;
                 }

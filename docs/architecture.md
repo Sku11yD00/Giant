@@ -794,7 +794,7 @@ an offline cooker can use it without a device.
   gives how far leaves have turned (day 255 to 300) and withered (300 to
   340; green again by day 55, on trees still bare), half a year on in the south, faded out
   between 35 and 15 degrees of latitude; `Clock::seasons` scales it and
-  `Clock::season_day` holds it at a day. The default day (80) is all
+  `Clock::season_day` holds it at a day. The default day (172) is all
   green. The colour is one sum, in `season_color.h` for the CPU and
   `season_color.slang` for shaders (keep them the same): only what is
   green turns, so bark, flowers and blossom in the same texture stay.
@@ -814,7 +814,11 @@ an offline cooker can use it without a device.
   cell of the tree (k_twig; the same cells at every level of detail),
   shadow pages are drawn again at each 64th of it, and the voxel march
   lets their voxels through for bounce light, reflections and the
-  weather's cover map (`VoxelWorld::stand_ins`' top byte). Far voxel
+  weather's cover map (`VoxelWorld::stand_ins`' top byte; cones, wider
+  than a voxel, take them thinned evenly: `voxel_opacity_now`). The parts
+  of an assembled plant lose other cells each (`Instance::part`); its far
+  mesh, one piece, others again. Storms and felled trees shed fewer
+  leaves by then. Far voxel
   trees lose half and go the grey of twigs, for their twigs are in them.
   The dense foliage's ground cover keeps its leaves, brown.
 - **Textures from files (photoreal part 3a-3c).** `world::Material::maps`

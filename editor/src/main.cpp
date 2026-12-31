@@ -2576,6 +2576,7 @@ int run(const Options& options) {
                        [&state](double x, double z) { return state.scene.terrain.height_at(x, z); });
         {
             const sim::PhysicsWorld& pw = physics.world();
+            weather_effects.set_fallen(world::season_of(time_of_day.shown()).fallen);
             weather_effects.update(
                 effects, weather.shown(), weather.ground(), weather.wind(), state.camera.position, game_delta,
                 [&state](double x, double z) { return state.scene.terrain.height_at(x, z); },

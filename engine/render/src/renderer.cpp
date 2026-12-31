@@ -296,9 +296,10 @@ void set_bounds(float* out, const Vec3& center, float radius) { set4(out, center
 
 float wind_value(float v) { return std::isfinite(v) ? std::clamp(v, 0.0f, 4.0f) : 0.0f; }
 
-// RenderSettings::grow_pixels as used: 0 to 2, 0 if it is no number.
 // Leaves fallen, by steps of a 64th: shadow pages kept are drawn again at each (a season of them, not every frame).
 float fallen_of(const FrameInput& f) { return std::round(finite_in(f.season_fallen, 0.0f, 1.0f, 0.0f) * 64.0f) / 64.0f; }
+
+// RenderSettings::grow_pixels as used: 0 to 2, 0 if it is no number.
 float grow_of(const RenderSettings& s) { return std::isfinite(s.grow_pixels) ? std::clamp(s.grow_pixels, 0.0f, 2.0f) : 0.0f; }
 
 // RenderSettings::air_dust as used: 0 to 0.01, 0 if it is no number.
@@ -4836,7 +4837,11 @@ void Renderer::plan_shadows(const FrameInput& frame, bool on) {
         m_local_shadows->invalidate_all(); // lamps' faces are drawn at it too
     }
     // Leaves come down by steps (fallen_of): pages kept have the shadows of those gone since.
-    if (const float fallen = fallen_of(frame); fallen != m_shadow_fallen) {
+    // (None where no material's leaves fall: a town without a tree keeps its pages.)
+    const float fallen_now = fallen_of(frame);
+    const bool some_fall = fallen_now > 0.0f && std::any_of(frame.materials.begin(), frame.materials.end(),
+                                                            [](const Material& m) { return turns_as(m) == SeasonTurn::leaves; });
+    if (const float fallen = some_fall ? fallen_now : 0.0f; fallen != m_shadow_fallen) {
         m_shadow_fallen = fallen;
         m_shadows->invalidate_all();
         m_local_shadows->invalidate_all();

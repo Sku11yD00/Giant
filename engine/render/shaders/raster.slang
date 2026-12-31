@@ -228,7 +228,7 @@ uint3 leaf_triangle(Frame f, Drawn d, float fallen, uint triangle) {
     [branch] if (fallen > 0.0) {
         const float3 middle = (cluster_position(pool, d.base, d.cluster, c.x) + cluster_position(pool, d.base, d.cluster, c.y) +
                                cluster_position(pool, d.base, d.cluster, c.z)) / 3.0;
-        if (fallen_leaf(int3(floor(middle * (d.inst.max_scale / k_twig))), d.inst.copy_tone, fallen)) {
+        if (fallen_leaf(int3(floor(middle * (d.inst.max_scale / k_twig))), d.inst.copy_tone | (d.inst.part << 8u), fallen)) {
             return c.xxx;
         }
     }

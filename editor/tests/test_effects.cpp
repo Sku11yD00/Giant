@@ -1019,6 +1019,15 @@ GIANT_TEST("weather effects: a storm blows leaves and grit past the camera; grit
         grit += wx.stats().grit;
     }
     GIANT_CHECK(leaves >= 38 && grit == 0);
+    // In winter the trees are bare: a tenth of the leaves.
+    wx.set_fallen(1.0f);
+    leaves = 0;
+    for (int i = 0; i < 60; ++i) {
+        frame(wind_of(25.0f, 0.0f), {1.0f, 0.0f}, 1.0 / 60.0);
+        leaves += wx.stats().leaves;
+    }
+    GIANT_CHECK(leaves >= 3 && leaves <= 5);
+    wx.set_fallen(0.0f);
     // Off a slab's top (0.4 m over the ground everywhere), looked under from there.
     WeatherEffects::Surface slab = [](double, double, double, double) { return std::optional<double>(0.4); };
     double sheltered_from = 0.0;

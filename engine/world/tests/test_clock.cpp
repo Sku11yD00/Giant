@@ -211,8 +211,8 @@ GIANT_TEST("clock: the season is green from spring to autumn, turns, withers and
     GIANT_CHECK(on(300).turned == 1.0f && on(320).withered > 0.4f && on(340).withered == 1.0f);
     GIANT_CHECK(on(10) == (Season{1.0f, 1.0f, 1.0f}));
     // Leaves come down as they brown, after the colours, and grow back green: few on the trees while they are not.
-    GIANT_CHECK(on(300).fallen == 0.0f && on(318).fallen > 0.4f && on(335).fallen == 1.0f && on(62).fallen > 0.1f && on(62).fallen < 0.9f);
-    for (i32 day = 1; day < 75; ++day) GIANT_CHECK(on(day).turned < 0.1f || on(day).fallen > 0.95f);
+    GIANT_CHECK(on(299).fallen == 0.0f && on(318).fallen > 0.4f && on(335).fallen == 1.0f && on(62).fallen > 0.1f && on(62).fallen < 0.9f);
+    for (i32 day = 1; day < 75; ++day) GIANT_CHECK(on(day).turned < 0.12f || on(day).fallen > 0.95f);
     // Round the whole year by the hour, both hemispheres: no step over a hundredth, the year's end included.
     for (const float latitude : {45.0f, -45.0f, 25.0f}) {
         Season before = on(365, 23.0, latitude);

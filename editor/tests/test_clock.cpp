@@ -57,6 +57,7 @@ GIANT_TEST("clock commands: set, get, refused out of range, undoable, saved with
     GIANT_CHECK(!f.run("set_time", {{"seasons", 1.5}}).ok && !f.run("set_time", {{"season_day", 366}}).ok);
     GIANT_CHECK(f.run("set_time", {{"seasons", 0.5}, {"season_day", 345}}).ok);
     GIANT_CHECK(f.run("get_time").value["season"]["withered"] == 0.5f);
+    GIANT_CHECK(f.run("get_time").value["season"]["fallen"] == 0.5f);
     {
         world::Scene back;
         GIANT_CHECK(!world::load_scene(world::save_scene(f.state.scene), back).has_value());

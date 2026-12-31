@@ -226,9 +226,6 @@ void ambient_light2(Frame f, float3 n, float3 r, out float3 along_n, out float3 
 
 // --- Instances (k_instance_bytes each) -----------------------------------------
 
-// Kept from frame to frame, by world cell: the translation is from the
-// instance's cell anchor, whose camera-relative position (rewritten each
-// frame) sits in the same buffer at byte offset `anchor`.
 // Leaves coming down (Frame::bare): in clumps of k_twig metres, each tree in its own time, a few hanging on.
 static const float k_twig = 0.35;
 float fallen_of_copy(float fallen, float tone) { return 0.97 * smoothstep(0.0, 1.0, fallen * 1.6 - 0.6 * frac(tone * 53.0)); }
@@ -242,11 +239,15 @@ bool fallen_leaf(int3 cell, uint copy, float fallen) {
     return float((v.x ^ (v.x >> 13u)) & 0xFFFFFFu) / 16777216.0 < fallen;
 }
 
+// Kept from frame to frame, by world cell: the translation is from the
+// instance's cell anchor, whose camera-relative position (rewritten each
+// frame) sits in the same buffer at byte offset `anchor`.
 struct Instance {
     float4 model[3]; // rows of the 3x4 mesh-to-camera-relative matrix (once loaded)
     uint mesh;
     uint material;   // into the frame's material table
     uint copy_tone;  // this copy's tone, 0 to k_copy_tones - 1 (gpu::k_copy_tone_shift; the material's copy_tone)
+    uint part;       // of an assembled plant's parts, 0 to 3 (assembly.slang): the same branch loses other leaves each time
     float max_scale; // largest absolute axis scale: bounds and errors grow by it
     bool always_mesh; // never left to the far field (terrain tiles)
     bool laid;        // on the ground (a road): its depth raised in the eye's views (raster.slang)
@@ -279,7 +280,8 @@ Instance load_instance(ByteAddressBuffer b, uint at) {
     i.blotches_none = blotches == k_blotches_none_bit;
     i.paved = blotches == (k_blotches_own_bit | k_blotches_none_bit);
     i.max_scale = asfloat(tail.z);
-    const float3 anchor = asfloat(b.Load3(tail.w));
+    i.part = tail.w & 3u; // (an offset's spare bits)
+    const float3 anchor = asfloat(b.Load3(tail.w & ~3u));
     i.model[0].w += anchor.x;
     i.model[1].w += anchor.y;
     i.model[2].w += anchor.z;

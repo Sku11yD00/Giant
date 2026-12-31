@@ -128,7 +128,7 @@ void WeatherEffects::update(EffectsState& effects, const std::optional<world::We
         const double cx = camera.x - static_cast<double>(wind.velocity.x / speed) * k_upwind;
         const double cz = camera.z - static_cast<double>(wind.velocity.z / speed) * k_upwind;
         const float dry = (1.0f - wet) * (1.0f - snow);
-        const u32 leaves = owed(m_leaf_carry, k_leaf_rate * s, seconds, k_max_debris);
+        const u32 leaves = owed(m_leaf_carry, k_leaf_rate * s * (1.0f - 0.9f * m_fallen), seconds, k_max_debris);
         const u32 grit = owed(m_grit_carry, k_grit_rate * s * dry, seconds, k_max_debris);
         const double dx = static_cast<double>(wind.velocity.x / speed), dz = static_cast<double>(wind.velocity.z / speed);
         const auto blow = [&](u32 seed, const char* look, u32 count, float spread, float low, float high,

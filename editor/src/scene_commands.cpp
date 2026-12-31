@@ -749,7 +749,7 @@ Json entity_properties_listed() {
         {"season", {{"enum", {"automatic", "evergreen", "leaves", "grass"}},
                     {"description", "How what is green in it turns with the clock's date (set_time's seasons): automatic (default: "
                                     "leaves and grass turn, but not what its file's name says is a pine, fir, palm and the like), evergreen (never), "
-                                    "leaves (yellow to red, then brown) or grass (to straw). Bark and flowers keep their colours."}}},
+                                    "leaves (yellow to red, then brown, and off the tree till spring) or grass (to straw). Bark and flowers keep their colours."}}},
         {"grime", grime_schema()},
         {"maps", maps_schema()},
         {"skin", skin_schema()},
