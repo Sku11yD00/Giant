@@ -163,6 +163,7 @@ constexpr Tip k_tips[] = {
     {"White point", "How bright a light must be to become pure white. Higher keeps more detail in bright places."},
     {"Contrast", "How far dark and light are apart."},
     {"Saturation", "How strong the colours are: 0 is grey, 1 as they are."},
+    {"Shade depth", "How much PBR Neutral darkens dim places and strengthens their colours. 0: not at all, and all a little lighter. Other tone mappers have their own."},
     {"Exposure compensation", "Brighter or darker than the automatic exposure, in stops: +1 is twice as bright."},
     {"Bloom", "Bright things glow a little into what is round them, as in a camera's lens."},
     {"##bloom_strength", "How strong that glow is."},

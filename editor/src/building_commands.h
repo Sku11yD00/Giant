@@ -121,16 +121,20 @@ struct BuildingPlan {
 };
 // `gable_height`: the set's gable piece's own height (0: unknown, not raised).
 inline constexpr float k_default_roof_pitch = 35.0f;
+inline constexpr float k_default_roof_overhang = 0.4f; // metres past the walls (build_building's)
 // `window_every` and `door`: add_openings on each storey (the door on the ground storey only). `stairs`
 // (with floors, two storeys or more, and a set with stairs): a flight on each storey but the top one in a
 // well on the floor tile farthest from the door (else from the first point), the tile left open on every
 // storey over the ground; flights switch back, rising along the tile's x on even storeys and back on odd
 // ones from its far corner. `landings`: the set's stairs turn back at a half landing within their module
 // (stairs_have_landings), so each stands as the one under it, by a side that has floor. `roof_thickness`: the
-// roof files' own (0: the set's thickness), which a made gable's top is kept inside.
+// roof files' own (0: the set's thickness), which a made gable's top is kept inside. `overhang`: metres a
+// gable or hip roof reaches past the walls at its eaves and a gable's ends (at most half a module; less at
+// a steep roof's eaves).
 BuildingPlan plan_building(const world::BuildingSet& set, std::span<const DVec3> points, usize storeys, bool floors, RoofKind roof,
                            float pitch, usize most, double gable_height = 0.0, usize window_every = 0, bool door = false,
-                           bool stairs = false, bool landings = false, double roof_thickness = 0.0);
+                           bool stairs = false, bool landings = false, double roof_thickness = 0.0,
+                           double overhang = 0.0);
 // Whether the set's stairs are a grey box's two flights and a half landing in one module (made since
 // landings were; a set saved before has one straight flight): they come back to the side they left, so
 // `landings` stands every storey's alike instead of switching back.

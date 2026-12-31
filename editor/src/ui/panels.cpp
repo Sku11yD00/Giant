@@ -3190,6 +3190,12 @@ void EditorPanels::draw_look() {
     if (ImGui::SliderFloat("Saturation", &saturation, 0.0f, 2.0f, "%.2f")) {
         run("set_render_settings", {{"tone_saturation", std::clamp(saturation, 0.0f, 2.0f)}});
     }
+    ImGui::BeginDisabled(r.tone_mapper != render::ToneMapper::pbr_neutral);
+    float toe = r.tone_toe;
+    if (ImGui::SliderFloat("Shade depth", &toe, 0.0f, 1.0f, "%.2f")) {
+        run("set_render_settings", {{"tone_toe", std::clamp(toe, 0.0f, 1.0f)}});
+    }
+    ImGui::EndDisabled();
     float compensation = r.exposure_compensation;
     if (ImGui::SliderFloat("Exposure compensation", &compensation, -10.0f, 10.0f, "%.2f stops")) {
         run("set_render_settings", {{"exposure_compensation", std::clamp(compensation, -10.0f, 10.0f)}});
@@ -3329,6 +3335,7 @@ void EditorPanels::draw_look() {
                                     {"tone_white", 6.0},
                                     {"tone_contrast", 1.0},
                                     {"tone_saturation", 1.0},
+                                    {"tone_toe", 1.0},
                                     {"exposure_compensation", 0.0},
                                     {"bloom", true},
                                     {"bloom_strength", 0.04},
