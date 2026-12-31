@@ -129,19 +129,31 @@ Vec3 back_from_drop(const DVec3& at, const Vec3& v, float radius, float speed, c
     static constexpr float k_x[4] = {1.0f, -1.0f, 0.0f, 0.0f}, k_z[4] = {0.0f, 0.0f, 1.0f, -1.0f};
     const double look = static_cast<double>(radius) + 0.15, half = 0.5 * static_cast<double>(radius);
     Vec3 out_to{};
+    bool lip = false;
     for (int k = 0; k < 4; ++k) {
         const DVec3 way{static_cast<double>(k_x[k]), 0.0, static_cast<double>(k_z[k])};
         if (!ground.falls_away(at, at + way * look, 0.0)) continue;
         out_to = out_to + Vec3{k_x[k], 0.0f, k_z[k]};
-        on_lip = on_lip || ground.falls_away(at, at + way * half, 0.0);
+        lip = lip || ground.falls_away(at, at + way * half, 0.0);
     }
     const float l = length(out_to);
+    // (A drop on both its sides, a walkway: in from one is out to the other, and here is as good as anywhere.)
     if (!(l > 0.1f)) return v;
+    on_lip = on_lip || lip;
     const Vec3 n = out_to * (1.0f / l);
     const float in = std::min(0.3f * speed, 0.5f), across = dot(v, n);
     const Vec3 kept = across > -in ? v - n * (across + in) : v;
     const float fast = length(kept);
     return fast > speed && fast > 0.0f ? kept * (speed / fast) : kept;
+}
+
+// From the straight way to the corner it walks to (from the one before) to where it is.
+static Vec3 off_line(const DVec3& at, std::span<const DVec3> path, usize corner) {
+    if (corner == 0 || corner >= path.size()) return {};
+    const DVec3 &a = path[corner - 1], &b = path[corner];
+    const double dx = b.x - a.x, dz = b.z - a.z, l2 = dx * dx + dz * dz;
+    const double t = l2 > 1e-12 ? std::clamp(((at.x - a.x) * dx + (at.z - a.z) * dz) / l2, 0.0, 1.0) : 0.0;
+    return {static_cast<float>(at.x - a.x - dx * t), 0.0f, static_cast<float>(at.z - a.z - dz * t)};
 }
 
 Steering PathFollower::steer(const DVec3& at, std::span<const Neighbour> near, const FollowSettings& settings, const Ground* ground) {
@@ -409,7 +421,10 @@ Steering PathFollower::steer(const DVec3& at, std::span<const Neighbour> near, c
                 // Its way cuts a corner of the drop (a map's ground reaches a little past the real edge): along
                 // the edge, the side its way leads to, until it is past.
                 Vec3 out_to{};
-                for (const Vec3 axis : {Vec3{1.0f, 0.0f, 0.0f}, Vec3{-1.0f, 0.0f, 0.0f}, Vec3{0.0f, 0.0f, 1.0f}, Vec3{0.0f, 0.0f, -1.0f}}) {
+                // (Cornerwise too: of an edge that lies aslant those four may see nothing, and it stood there for good.)
+                constexpr float k_slant = 0.70710678f;
+                static constexpr Vec3 k_ways[8] = {{1.0f, 0.0f, 0.0f}, {-1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, -1.0f}, {k_slant, 0.0f, k_slant}, {k_slant, 0.0f, -k_slant}, {-k_slant, 0.0f, k_slant}, {-k_slant, 0.0f, -k_slant}};
+                for (const Vec3& axis : k_ways) {
                     const double by = static_cast<double>(radius) + 0.3;
                     if (ground->falls_away(at, at + DVec3{static_cast<double>(axis.x) * by, 0.0, static_cast<double>(axis.z) * by}, 0.0)) out_to = out_to + axis;
                 }
@@ -422,6 +437,20 @@ Steering PathFollower::steer(const DVec3& at, std::span<const Neighbour> near, c
             }
         }
         if (off || count > 0) v = kept_on(v); // (alone it goes as near an edge as its way does)
+        // Beside its way (pushed there, or never quite on it) that says nothing of the ground it is on: with a
+        // drop farther out it comes in.
+        const Vec3 out_by = off_line(at, m_path, m_corner);
+        const float far_out = length(out_by);
+        if (far_out > radius) {
+            const Vec3 n = out_by * (1.0f / far_out);
+            const double by = static_cast<double>(radius) + 0.15;
+            const float in = std::min(0.3f * speed, 0.5f), across = dot(v, n);
+            if (across > -in && ground->falls_away(at, at + DVec3{static_cast<double>(n.x) * by, 0.0, static_cast<double>(n.z) * by}, 0.0)) {
+                v = v - n * (across + in);
+                const float fast = length(v);
+                if (fast > speed) v = v * (speed / fast);
+            }
+        }
     }
     out.velocity = {v.x, 0.0f, v.z};
     return out;
