@@ -899,7 +899,9 @@ an offline cooker can use it without a device.
   with that map's tiling (KHR_texture_transform; an FBX texture's scaling, turn
   and offset) worked in: a map on another set is left out with a warning, one
   tiled another way drawn with the colour map's tiling. WebP images are read
-  (EXT_texture_webp). Not read yet: KTX2 images.
+  (EXT_texture_webp). Colours painted on the vertices (the first set, FBX or glTF)
+  are kept for a mesh with bones and said in its import notes; nothing draws
+  them yet, and a mesh without bones drops them. Not read yet: KTX2 images.
 - **Streaming (N1 part 4, `src/streaming.h`).** Cluster metadata (clusters,
   groups, LOD tree) stays on the GPU for every mesh, but the geometry
   (vertices, triangles) lives group by group in one fixed GPU pool
@@ -5820,7 +5822,8 @@ parts):
   Strength" and the "Specular" and "Hair Specular Mask Map" images,
   "RootTipBlendMode", "BaseColorMapStrength", the dyes' blend modes and
   "add Specular", and "VertexGrayToColor" and "VertexColorStrength" (the
-  engine's meshes keep no vertex colours).
+  colours painted on the vertices are kept, `geometry::pack_paint`, not
+  drawn).
 The character's own look, its first part, is its skin with the most
 triangles, never hair, so an entity given the file is skin where the
 file's is (`take_file_look`). An entity's own `parts` still override any
@@ -6292,6 +6295,9 @@ differing normals): to draw a look as before, set its `relief_levels` to
   edges, part borders) or lie on an open border; `flat` (never rounded)
   where the normal, weights or morphs differ or the border is open. Two
   sides of a seam then put the same points on it whatever their maps.
+  The word's bits 3 to 23 hold the colour painted on the vertex, if the
+  file has any (`pack_paint`: 7 bits a channel, how far under white), so
+  painted meshes cost no more than others.
   Places match bit for bit, so a seam welded inexactly (two places a
   hair apart) is two open borders, pinned: safe, only not rounded.
 - Each edge is cut by its own length on screen alone

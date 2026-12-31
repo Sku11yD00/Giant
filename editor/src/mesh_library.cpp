@@ -2566,6 +2566,10 @@ std::unique_ptr<MeshLibrary::Prepared> MeshLibrary::prepare(const std::string& a
             }
         }
     }
+    if (imported.painted) {
+        imported.warnings.push_back(imported.skinned ? "the colours painted on its vertices are kept but not drawn yet"
+                                                     : "the colours painted on its vertices are not drawn (only a mesh with bones keeps them)");
+    }
     mesh->warnings = std::move(imported.warnings);
     for (std::string& w : seam_warnings) mesh->warnings.push_back(std::move(w));
     mesh->has_uvs = imported.has_uvs;

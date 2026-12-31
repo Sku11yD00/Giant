@@ -112,12 +112,13 @@ bool merged_alike(std::span<const MorphTarget> morphs, std::span<const u32> rema
 }
 
 // build_clusters, and with `weights` (one per source vertex) the skinned
-// form: vertices told apart by their weights and morph keys too
+// form: vertices told apart by their weights, morph keys and `colors` (empty, or one word each) too
 // (`out_weights` gets one per output vertex, `out_morphs` the targets
 // renumbered), and without `levels` the original triangles alone.
 ClusterMesh build(const TriangleMesh& source, std::span<const u8> locked, const SkinWeights* weights,
                   std::vector<SkinWeights>* out_weights, std::span<const MorphTarget> morphs,
-                  std::vector<MorphTarget>* out_morphs, bool levels) {
+                  std::vector<MorphTarget>* out_morphs, bool levels, std::span<const u32> colors = {},
+                  std::vector<u32>* out_colors = nullptr) {
     ClusterMesh out;
     if (source.indices.size() < 3 || source.vertices.empty()) {
         return out;
@@ -139,10 +140,11 @@ ClusterMesh build(const TriangleMesh& source, std::span<const u8> locked, const 
                                              source.vertices.size(), sizeof(Vertex));
     } else {
         static_assert(sizeof(SkinWeights) == 12);
-        const meshopt_Stream streams[3] = {{source.vertices.data(), sizeof(Vertex), sizeof(Vertex)},
-                                           {weights, sizeof(SkinWeights), sizeof(SkinWeights)},
-                                           {keys.all.data(), sizeof(u64), sizeof(u64)}};
-        const usize stream_count = morphs.empty() ? 2 : 3;
+        meshopt_Stream streams[4] = {{source.vertices.data(), sizeof(Vertex), sizeof(Vertex)},
+                                     {weights, sizeof(SkinWeights), sizeof(SkinWeights)}};
+        usize stream_count = 2;
+        if (!colors.empty()) streams[stream_count++] = {colors.data(), sizeof(u32), sizeof(u32)};
+        if (!morphs.empty()) streams[stream_count++] = {keys.all.data(), sizeof(u64), sizeof(u64)};
         unique = meshopt_generateVertexRemapMulti(remap.data(), source.indices.data(), index_count,
                                                   source.vertices.size(), streams, stream_count);
         if (!morphs.empty() && !merged_alike(morphs, remap, unique)) {
@@ -157,6 +159,10 @@ ClusterMesh build(const TriangleMesh& source, std::span<const u8> locked, const 
         out_weights->resize(unique);
         meshopt_remapVertexBuffer(out_weights->data(), weights, source.vertices.size(), sizeof(SkinWeights),
                                   remap.data());
+        if (!colors.empty()) {
+            out_colors->resize(unique);
+            meshopt_remapVertexBuffer(out_colors->data(), colors.data(), source.vertices.size(), sizeof(u32), remap.data());
+        }
         // Each target's deltas on the output vertices (merged vertices had
         // the same deltas: their keys matched); unused vertices dropped.
         out_morphs->resize(morphs.size());
@@ -471,12 +477,21 @@ SkinnedClusterMesh build_skinned_clusters(const SkinnedTriangleMesh& source, boo
     if (source.weights.size() != source.mesh.vertices.size()) {
         return out; // one weight per vertex, or nothing
     }
-    out.mesh = build(source.mesh, locked, source.weights.data(), &out.weights, source.morphs, &out.morphs, levels);
+    // (Told apart by what is kept of them: two shades that pack alike do not part a vertex.)
+    std::vector<u32> paint;
+    if (source.colors.size() == source.mesh.vertices.size()) {
+        paint.resize(source.colors.size());
+        for (usize v = 0; v < paint.size(); ++v) paint[v] = pack_paint(source.colors[v]);
+    }
+    std::vector<u32> colors;
+    out.mesh = build(source.mesh, locked, source.weights.data(), &out.weights, source.morphs, &out.morphs, levels,
+                     paint, &colors);
     if (out.mesh.empty()) {
         out.weights.clear();
         out.morphs.clear();
     } else {
         out.mesh.grow = relief_words(out.mesh, out.weights, out.morphs);
+        for (usize i = 0; i < colors.size(); ++i) out.mesh.grow[i] |= colors[i];
     }
     return out;
 }
