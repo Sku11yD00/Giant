@@ -10859,8 +10859,8 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
     // And a near square of quarter metres in the same texture. One of the two is drawn a frame, in
     // turns, so both cost what the wide one alone did; both when there is none yet, or when the
     // camera has gone past where the one held serves (a jump, a fast flight).
-    const auto cover_corner = [&](double at, double texel) {
-        return std::floor((at - 0.5 * texel * k_cover_size) / texel) * texel;
+    const auto cover_corner = [&](double at, double metres) {
+        return std::floor((at - 0.5 * metres * k_cover_size) / metres) * metres;
     };
     const double cover_texels[2] = {cover_texel, k_cover_near};
     CoverSquare cover_now[2];
