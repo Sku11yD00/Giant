@@ -1262,20 +1262,25 @@ float3 local_lighting(Extras e, Frame f, float2 position, float3 world, float3 s
         if (falloff <= 0.0) {
             continue;
         }
+        // Its shadow, for every kind of surface and light below: asked for in this one place (it is
+        // a long piece of code, and each place holds its own copy: "Shader sizes" in
+        // docs/architecture.md), and not where none of it would show. Hair cards are shadowed on
+        // the light's side.
+        const bool shadowed = light.shadow != 0u && e.local.atlas_on != 0u;
+        const bool faces = lobes.hair ? dot(n, l) > (lobes.backlight > 0.0 ? -2.0 : -0.5)
+                                      : rect || max(n_dot_l, plain_dot_l) > 0.0;
+        float seen = 1.0;
+        if (shadowed && faces) {
+            const float3 side = lobes.hair ? hair_shadow_side(surface_n, l) : surface_n;
+            seen = light_shadow(e.local, b, light, shadow_world, side, pixel_size);
+        }
         if (lobes.hair) {
-            // Hair cards: lit from either side, shadowed on the light's
-            // (not asked where none of it would show).
-            // From behind only by lamps that cast shadows: of the others
-            // nothing says a head is in the way.
-            const bool shadowed = light.shadow != 0u && e.local.atlas_on != 0u;
-            if (dot(n, l) <= (shadowed && lobes.backlight > 0.0 ? -2.0 : shadowed ? -0.5 : 0.0)) {
+            // Hair cards: lit from either side. From behind only by lamps
+            // that cast shadows: of the others nothing says a head is in
+            // the way.
+            falloff *= seen;
+            if (falloff <= 0.0 || !(shadowed ? faces : dot(n, l) > 0.0)) {
                 continue;
-            }
-            if (shadowed) {
-                falloff *= light_shadow(e.local, b, light, shadow_world, hair_shadow_side(surface_n, l), pixel_size);
-                if (falloff <= 0.0) {
-                    continue;
-                }
             }
             float3 hair_diffuse;
             const float widened = saturate(alpha + light.source_radius * inv_d * 0.5);
@@ -1294,10 +1299,7 @@ float3 local_lighting(Extras e, Frame f, float2 position, float3 world, float3 s
             // The whole panel (lights.slang's LTC): its highlight is its
             // shape, its light the broad face's. Its shadow is from its
             // middle (a point light's tiles), the window by its middle too.
-            float reach = light_window(light, d2);
-            if (light.shadow != 0u && e.local.atlas_on != 0u && reach > 0.0) {
-                reach *= light_shadow(e.local, b, light, shadow_world, surface_n, pixel_size);
-            }
+            const float reach = light_window(light, d2) * seen;
             if (reach <= 0.0 || e.dfg_size < 2u) {
                 continue;
             }
@@ -1322,11 +1324,9 @@ float3 local_lighting(Extras e, Frame f, float2 position, float3 world, float3 s
         if (max(n_dot_l, plain_dot_l) <= 0.0) {
             continue;
         }
-        if (light.shadow != 0u && e.local.atlas_on != 0u) {
-            falloff *= light_shadow(e.local, b, light, shadow_world, surface_n, pixel_size);
-            if (falloff <= 0.0) {
-                continue;
-            }
+        falloff *= seen;
+        if (falloff <= 0.0) {
+            continue;
         }
         const float3 h = safe_normalize(v + l, n);
         const float n_dot_h = saturate(dot(n, h));

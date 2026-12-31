@@ -1068,7 +1068,7 @@ float shadow_edge_lit(uint rows[12], float2 f) {
             continue;
         }
         const float wy = max(k_edge_seen - abs(float(j) - 4.5 - f.y), 0.0);
-        [unroll] for (int i = 0; i < 12; i += 4) {
+        [loop] for (int i = 0; i < 12; i += 4) {
             const uint4 at = uint4(i, i + 1, i + 2, i + 3);
             const float4 a = float4((upper >> at) & 1u);
             const float4 b = float4((upper >> (at + 1u)) & 1u);
@@ -1093,7 +1093,7 @@ float shadow_edge_lit(uint rows[12], float2 f) {
     float weight = 0.0;
     [loop] for (int v = 0; v < k_edge_texels; ++v) {
         const float y = float(v) - 5.0 - f.y;
-        [unroll] for (int u = 0; u < 12; u += 4) {
+        [loop] for (int u = 0; u < 12; u += 4) {
             const uint4 at = uint4(u, u + 1, u + 2, u + 3);
             const float4 x = float4(at) - 5.0 - f.x;
             const float4 w = max(1.0 - abs(x * across.x + y * across.y) / k_edge_across, 0.0) *
