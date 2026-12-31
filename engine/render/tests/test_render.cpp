@@ -3328,6 +3328,104 @@ GIANT_TEST("render: d3d12 global illumination bounces colour and shuts out the s
     device->destroy(target);
 }
 
+GIANT_TEST("render: d3d12 snow on the ground lights what stands by it, and none lies under a roof") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) return; // not on Windows
+    RendererDesc rd;
+    rd.voxel_clipmap.levels = 6;
+    rd.voxel_clipmap.bricks_per_axis = 16;
+    rd.voxel_bricks = 4096;
+    auto renderer = Renderer::create(*device, rd);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    constexpr u32 k_w = 96, k_h = 64;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    // A dark floor 4 x 4 m between three walls 2.6 m tall, its fourth side open, with no ground round it: the
+    // light on the far wall is the sky's and what the floor sends on. An overcast day (no sun).
+    const DVec3 origin{25'000.0, 40.0, -18'000.0};
+    const float t = 0.25f, half = 2.0f, tall = 2.6f, outer = 2.0f * (half + t);
+    std::vector<Instance> instances;
+    const auto cube = [&](double x, double y, double z, float sx, float sy, float sz) {
+        Instance i;
+        i.mesh = renderer->builtin(BuiltinMesh::cube);
+        i.position = origin + DVec3{x, y, z};
+        i.scale = {sx, sy, sz};
+        i.material = 0;
+        instances.push_back(i);
+    };
+    cube(0.0, -t / 2.0, 0.0, outer, t, outer);
+    cube(-(half + t / 2.0), tall / 2.0, 0.0, t, tall, outer);
+    cube(half + t / 2.0, tall / 2.0, 0.0, t, tall, outer);
+    cube(0.0, tall / 2.0, -(half + t / 2.0), 2.0f * half, tall, t);
+    cube(0.0, tall + t / 2.0, 0.0, outer, t, outer); // the roof, last
+    std::vector<Material> materials(1);
+    materials[0].base_color = {0.12f, 0.12f, 0.12f};
+    materials[0].roughness = 0.9f;
+    FrameInput frame = measured_frame();
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.antialiasing = false;
+    frame.settings.ambient_occlusion = false;
+    frame.settings.voxel_ms_per_frame = 1000.0f;
+    frame.settings.gi_bricks_per_frame = 4096;
+    frame.settings.gi_ms_per_frame = 0.0f; // (every brick lit each frame)
+    frame.settings.gi = true;
+    frame.settings.physical_sky = false;
+    frame.settings.clouds = false;
+    frame.settings.debug_view = DebugView::lighting; // (the light alone)
+    frame.materials = materials;
+    frame.sky.on = true;
+    frame.lighting.sun_direction = {0.0f, 1.0f, 0.0f};
+    frame.lighting.sun_light = {0.0f, 0.0f, 0.0f};
+    frame.lighting.sky_light = {0.8f, 0.8f, 0.8f};
+    frame.lighting.ground_light = {0.1f, 0.1f, 0.1f};
+    frame.view.position = origin + DVec3{0.0, 1.3, 1.0};
+    const auto wall_light = [&](bool roof, float snow) {
+        frame.instances = instances;
+        if (!roof) frame.instances = std::span<const Instance>(instances).first(instances.size() - 1);
+        frame.sky.snow_cover = snow;
+        for (int i = 0; i < 20; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        const std::vector<u8> p = device->read_texture(target);
+        if (p.size() != k_w * k_h * 4) return -1.0;
+        double sum = 0.0;
+        int n = 0;
+        for (u32 y = 3 * k_h / 8; y < 3 * k_h / 4; ++y) { // (the wall's lower part)
+            for (u32 x = 3 * k_w / 8; x < 5 * k_w / 8; ++x) {
+                const double c = p[(static_cast<usize>(y) * k_w + x) * 4 + 1] / 255.0;
+                sum += c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4);
+                ++n;
+            }
+        }
+        return sum / n;
+    };
+    const double open_bare = wall_light(false, 0.0f), open_snow = wall_light(false, 1.0f), open_after = wall_light(false, 0.0f);
+    GIANT_CHECK(renderer->last_stats().gi);
+    const double under_bare = wall_light(true, 0.0f), under_snow = wall_light(true, 1.0f);
+    std::printf("snow's light on a wall: in the open %.4f, with snow %.4f, melted %.4f; under a roof %.4f, with snow %.4f\n", open_bare, open_snow,
+                open_after, under_bare, under_snow);
+    GIANT_CHECK(open_bare > 0.02 && open_snow > 1.25 * open_bare);
+    GIANT_CHECK(std::abs(open_after - open_bare) < 0.05 * open_bare);
+    GIANT_CHECK(under_bare > 0.002 && std::abs(under_snow - under_bare) < 0.1 * under_bare);
+    GIANT_CHECK(!device->device_lost());
+}
+
 GIANT_TEST("render: d3d12 a shut room is dark inside by day, an open one lit") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::d3d12;

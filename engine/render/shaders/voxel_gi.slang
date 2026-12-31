@@ -85,6 +85,29 @@ float3 voxel_lamp(VoxelWorld w, uint slot) {
     return unpack_light(write_buffer(w.lamps).Load(slot * 4));
 }
 
+// Snow lying on a voxel (Frame::snow): how much of its face `n` it whitens, `centre` and `size` its own
+// (camera-relative). Faces that look up, in the open: with nothing over them in the weather's cover map
+// (a metre a texel, 128 m round the camera; past it all is open), by more than the voxel's own height,
+// so a floor under a roof stays as it is.
+static const float3 k_snow_bounce = float3(0.82, 0.85, 0.9);
+static const uint k_snow_map = 256u; // texels a side, a metre each (sky_common.slang k_cover_size)
+float snowed_at(Frame f, float3 n, float3 centre, float size) {
+    const float up = f.snow.x > 0.0 ? smoothstep(0.35, 0.8, n.y) : 0.0;
+    if (up <= 0.0) {
+        return 0.0;
+    }
+    const int2 t = int2(floor(centre.xz - f.snow_corner.xy));
+    if (all(t >= int2(0, 0)) && all(t < int2(int(k_snow_map), int(k_snow_map)))) {
+        const float over = read_texture_float(asuint(f.snow.y)).Load(int3(t, 0)) + f.snow.z - centre.y;
+        if (over > 0.5 * size + 1.0) {
+            return 0.0;
+        }
+    }
+    return f.snow.x * up;
+}
+// The snow on the voxel voxel_radiance is asked about: set by who knows where that is.
+static float g_snowed = 0.0;
+
 // What a filled voxel sends back (diffuse, the same every way), as shading
 // lights a Lambert surface: its colour times the sun over pi (if it
 // reaches it) plus the light reaching it (ambient-like, as the flat sky
@@ -95,6 +118,9 @@ float3 voxel_radiance(Frame f, uint packed, float3 n, uint light, float3 lamp) {
     // (Leaves as the year has turned them, all by a middling tone: what they send on, not what is seen.)
     if (f.season.x > 0.0 && turning_voxel(packed)) {
         albedo = season_color(albedo, f.season.xy, 0.4, 0.5, voxel_turn(packed) == k_turn_grass);
+    }
+    if (g_snowed > 0.0 && !water_voxel(packed)) {
+        albedo = lerp(albedo, k_snow_bounce, cut_voxel(packed) ? 0.5 * g_snowed : g_snowed); // (a crown: half of it)
     }
     if (!light_lit(light)) {
         return albedo * sky_radiance(f, n);
@@ -200,6 +226,7 @@ static const float k_hidden_at = 4.0; // metres under the land from where its to
 static const float k_tops_from = 7.0; // metres a voxel: finer ones hold a tunnel or the land, not both
 float4 voxel_met(Frame f, uint stand_ins, uint packed, float3 n, uint light, float3 lamp, float3 dir, float3 origin, float3 p,
                  float3 centre, float size) {
+    g_snowed = snowed_at(f, n, centre, size);
     float4 met = voxel_opacity_now(stand_ins, packed) * float4(voxel_seen_lit_face(f, packed, n, light, lamp, dir), 1.0);
     if (!water_voxel(packed) && !cut_voxel(packed)) {
         const float away = 1.0 - saturate(k_facing_slope * (k_facing_back - dot(n, dir)));
@@ -999,6 +1026,7 @@ bool voxels_around_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, 
         const uint slot = face_slot(index, at, packed, -dir);
         const uint lw = light.Load(slot * 4);
         const float3 lamp = voxel_lamp(w, slot);
+        g_snowed = snowed_at(f, seen_normal(packed, dir), l.origin + (float3(v) + 0.5) * size, size);
         met += wt * voxel_opacity_now(w.stand_ins, packed) * float4(voxel_seen(f, packed, lw, lamp, dir), 1.0);
     }
     return true;
@@ -1133,6 +1161,7 @@ float4 trace_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3
                     const uint lw = light.Load(slot * 4);
                     const float3 lamp = voxel_lamp(w, slot);
                     const float alpha = k_reflection_alpha * voxel_opacity_now(w.stand_ins, packed) * fade;
+                    g_snowed = snowed_at(f, seen_normal(packed, dir), centre, size);
                     color += (1.0 - a) * alpha * voxel_seen(f, packed, lw, lamp, dir);
                     a += (1.0 - a) * alpha;
                 }

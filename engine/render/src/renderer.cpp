@@ -6711,6 +6711,17 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     k.season[2] = season_place(frame.view.position.x);
     k.season[3] = season_place(frame.view.position.z);
     k.bare[0] = fallen_of(frame);
+    // Snow on what light bounces off: with the cover map as last drawn (this frame's comes after the voxels'
+    // light), and only where the ground is drawn snowed on.
+    if (settings.wet_surfaces && settings.weather_cover && frame.sky.on && m_cover_square[0].drawn && m_cover.valid()) {
+        // (The open ground's mean share of it: sky_common.slang's snow_lies, its unevenness spread out.)
+        const float t = std::clamp((finite_in(frame.sky.snow_cover, 0.0f, 1.0f, 0.0f) - 0.08f) / 0.62f, 0.0f, 1.0f);
+        k.snow[0] = t * t * (3.0f - 2.0f * t);
+        k.snow[1] = std::bit_cast<float>(m_device.read_descriptor(m_cover));
+        k.snow[2] = static_cast<float>(m_cover_square[0].y - frame.view.position.y);
+        k.snow_corner[0] = static_cast<float>(m_cover_square[0].x - frame.view.position.x);
+        k.snow_corner[1] = static_cast<float>(m_cover_square[0].z - frame.view.position.z);
+    }
     k.exposure = update_exposure(frame, lit_view);
     k.ground_light[3] = flash_seen(light.flash, k.exposure); // (common.slang ambient_light2)
     k.debug_view = static_cast<u32>(settings.debug_view);

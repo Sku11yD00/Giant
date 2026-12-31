@@ -71,8 +71,13 @@ struct FrameConstants {
     float season[4];
     // How many of the leaves that turn have fallen (FrameInput::season_fallen; y to w unused).
     float bare[4];
+    // Snow on what light bounces off (voxel_gi.slang's snowed_at): x how much of the open ground it
+    // covers (0: none is looked for), y the bits of the cover map's read descriptor, z metres to add
+    // to its wide square's heights, w unused; then that square's corner (x, z), camera-relative.
+    float snow[4];
+    float snow_corner[4];
 };
-static_assert(sizeof(FrameConstants) == 592);
+static_assert(sizeof(FrameConstants) == 624);
 inline constexpr float k_no_sea = -1.0e30f;
 
 // 64 bytes, kept on the GPU from frame to frame (InstanceStore). The

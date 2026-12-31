@@ -3516,7 +3516,10 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   (darker by porosity, rougher surfaces most; glossier; puddles from a
   noise that repeats every 4096 m in the hollows of flat ground) and lays
   snow on what faces up, before shading, on meshes and far-field voxels
-  alike (walls judged from the air beside them). The map
+  alike (walls judged from the air beside them). Light bounces off that snow
+  too: `snowed_at` (voxel_gi.slang) whitens what a voxel facing up sends on, by
+  the mean share of it (`Frame::snow`) and where the map, as last drawn, has
+  nothing over it; past the map's 128 m all is open. The map
   holds a second square under the first, a quarter metre a texel over
   64 m (`k_cover_near`), each on its own grid in the world and drawn
   every other frame in turns (`Renderer::CoverSquare`; both after a
