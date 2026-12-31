@@ -15334,6 +15334,9 @@ GIANT_TEST("render: d3d12 leaves: a two-sided sheet is seen from behind, and the
         const Vec3 sun = frame.lighting.sun_direction;
         frame.lighting.sun_direction = normalize_or_zero(Vec3{0.2f, -1.0f, 0.1f});
         materials[0].translucency = 0.0f;
+        // (The sun has jumped: its shadows fade from the old view of it to the new one over some frames,
+        // more than one draw waits for. The pictures under it are compared, so past that first.)
+        for (int i = 0; i < 6; ++i) (void)draw();
         const auto summer = draw();
         frame.season_turned = 1.0f;
         const auto autumn = draw();
@@ -15411,6 +15414,7 @@ GIANT_TEST("render: d3d12 leaves: a two-sided sheet is seen from behind, and the
             }
             return sum / n;
         };
+        for (int i = 0; i < 6; ++i) (void)draw(); // (the sun has jumped again: past its shadows' fade)
         const long shade = ground_light(0.0f), dappled = ground_light(0.5f), open = ground_light(1.0f), shade_again = ground_light(0.0f);
         std::printf("    the ground under them: %ld in summer, %ld half fallen, %ld bare, %ld in summer again\n", shade, dappled, open,
                     shade_again);
