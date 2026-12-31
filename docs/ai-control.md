@@ -749,7 +749,7 @@ LOD error in pixels, debug view (`lit`, `clusters`, `lod_levels`, `triangles`, `
   `last_frame.air_light`; GPU timing "air light")
 - `shadows` (sun shadows, default on: lit view with GPU culling;
   looked up in a pass of their own before shading, "sun shadows" in the GPU's timings,
-  `last_frame.sun_pass`: it ran; `last_frame.open_pass`: where rain or snow lies, that pass also
+  `last_frame.sun_pass`: it ran; `last_frame.open_pass`: where rain, snow or blown sand lies, that pass also
   found how sheltered each surface stands, with shadows off too)
 - `shadow_pages_per_frame` (default 64)
 - `giant_shadow_pages_per_frame` (default 96: past that budget,
@@ -772,7 +772,7 @@ LOD error in pixels, debug view (`lit`, `clusters`, `lod_levels`, `triangles`, `
 - `edge_pass` (default true: with multisampling,
   an edge pixel's other surfaces are listed and shaded in a pass of their own,
   "edge surfaces" in the GPU's timings, every lane busy, then mixed in by shading;
-  the same picture, cheaper where edges crowd, under trees; with `shadows`,
+  the same picture, cheaper where edges crowd, under trees; with `shadows` (or wet or snowy ground),
   and bounce light at half size when `gi` is on; not in the shadow views; false:
   shading shades them in turn after the pixel's own; `last_frame.edge_pass`: it ran, `edge_room`:
   the surfaces it has room to list, a surface for every two pixels,

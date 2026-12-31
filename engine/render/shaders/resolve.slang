@@ -2296,7 +2296,7 @@ static bool g_bounce_pass = false;
 // were half as big again). Not a mirrored view's or glass's: no pass looks theirs up.
 static bool g_lean = false;
 // Set by cs_edges (a constant, likewise): how open to the sky a surface stands is looked for in full there
-// too, as cs_sun_open does for the pixels' own; shading itself holds none of it (surface_open).
+// too, as cs_sun_open does for the pixels' own; shading itself holds none of it (open_from_pass).
 static bool g_edges = false;
 // How much of a glass surface decals cover (a crack, soot, paint): shade_surface's, for ps_glass.
 static float g_glass_covered = 0.0;
@@ -2347,6 +2347,13 @@ static float4 g_glass_film = float4(0.0, 0.0, 0.0, 0.0);
 // eight blended round each (smooth reflections, half the glass pass's cost on a tower's face).
 static float g_glass_fresnel = 1.0;
 static const float k_glass_smooth_fresnel = 0.12;
+
+// A leafy crown's normal: bent out from the middle of the instance (its bounding sphere) by `canopy`, as one
+// rounded mass.
+float3 crown_normal(float3 n, float canopy, float3 world, float3 center) {
+    const float3 out_n = safe_normalize(world - center, n);
+    return safe_normalize(lerp(n, out_n, canopy), out_n);
+}
 
 // What cs_sun found for a pixel's own surface: the sun's share on the side towards it, and through
 // from behind. No pass, for want of shadows: all of it.
@@ -2465,7 +2472,7 @@ float4 far_light(Frame f, Extras extras, uint2 pixel, float3 dir, float mesh_t, 
         float far_covered;
         float far_film;
         float far_buried;
-        weather_surface(sky, world, 0.0, {}, albedo, far_rough, far_metal, far_n, vn, far_pixel, false, far_puddle, far_covered, far_buried, far_film, true);
+        weather_surface(sky, world, 0.0, {}, albedo, far_rough, far_metal, far_n, vn, far_pixel, false, far_puddle, far_covered, far_buried, far_film, vn, true);
         // (No normal map's spread out here to widen a wet film's highlight: on the
         // voxels' stepped tops it would be a hard glint that crawls.)
         far_rough = max(far_rough, 0.3);
@@ -2739,8 +2746,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         // A leafy crown, lit as one rounded mass: the normal bent out from
         // the middle of the instance (its bounding sphere).
         // (The middle at rest: a swaying crown's light shifts a little.)
-        const float3 out_n = safe_normalize(world - s.center, n);
-        n = safe_normalize(lerp(n, out_n, canopy), out_n);
+        n = crown_normal(n, canopy, world, s.center);
         // Never turned away from the viewer (the side of a crown seen
         // edge-on): a normal facing away lights as grazing and sparkles.
         const float3 to_eye = safe_normalize(-from_eye, n);
@@ -2887,7 +2893,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         ground_shape.deep = decal_low;
         // (A road's bank from as high as it is drawn, or the ground over it kept the snow off it.)
         weather_surface(sky, s.laid ? s.shadow_world : world, decal_wet, ground_shape, base, rough, metal, n, surface_n, across_ground, s.blotches_own || s.blotches_none, puddle, covered,
-                        buried, film, g_lean && !g_edges, g_lean && own ? open_from_pass(extras, pixel) : -1.0);
+                        buried, film, canopy > 0.0 ? crown_normal(surface_n, canopy, world, s.center) : surface_n, g_lean && !g_edges, g_lean && own ? open_from_pass(extras, pixel) : -1.0);
         // (Snow fills potholes and cracks: their walls shade nothing any more. A crater it only lines keeps its shade.)
         decal_sun = lerp(decal_sun, 1.0, buried);
         // (Snow and standing water fill the hollows the ground layers' occlusion images shade.)
@@ -4306,7 +4312,8 @@ void sun_of_pixel(uint3 id, bool view, bool open) {
                            : 1.0;
     if (open) {
         const Sky sky = load_sky(extras.sky_params, extras.sky_params_offset);
-        const float stands = open_sky(sky, s.laid ? s.shadow_world : s.world, surface_n);
+        const float stands = open_sky(sky, s.laid ? s.shadow_world : s.world,
+                                      canopy > 0.0 ? crown_normal(surface_n, canopy, s.world, s.center) : surface_n);
         target[pixel] = uint2(asuint(sun), f32tof16(back) | (f32tof16(stands) << 16u));
         return;
     }

@@ -11396,7 +11396,7 @@ GIANT_TEST("render: d3d12 snow and wet ground under the weather, kept off where 
     frame.sky.snow = 0.5f;
     const auto snowy = draw(false);
     const RenderStats st = renderer->last_stats();
-    GIANT_CHECK(st.sky && st.wet_surfaces && st.weather_cover && st.falling && st.voxel_pending == 0);
+    GIANT_CHECK(st.sky && st.wet_surfaces && st.weather_cover && st.falling && st.voxel_pending == 0 && st.open_pass);
     const auto sheltered = draw(true);
     // A 0.6 m box standing on the ground over a cover texel's centre (0.5, 0.5: the map's grid
     // is a metre's), its sides 0.15 m and more from the spots looked at: rain and snow fall
@@ -15534,6 +15534,33 @@ GIANT_TEST("render: d3d12 leaves: a two-sided sheet is seen from behind, and the
     GIANT_CHECK(glow_all[0] > unlit[0] + 40 && glow_all[1] > unlit[1] + 40 && glow_all[2] > unlit[2] + 40);
     GIANT_CHECK(glow_waiting == unlit);
     GIANT_CHECK(only_red(glow_red, unlit));
+    // The ground barely wet, how open the sheet stands comes beside the sun's shares from one pass
+    // (cs_sun_open): lit through from behind as when dry, and as dark under a block over it.
+    materials[0] = {};
+    materials[0].base_color = {0.2f, 0.6f, 0.1f};
+    materials[0].two_sided = true;
+    materials[0].translucency = 0.6f;
+    frame.sky.on = true;
+    frame.settings.clouds = false;
+    const auto wet_or_dry = [&](float wetness) {
+        frame.sky.wetness = wetness;
+        const auto seen = draw();
+        GIANT_CHECK(renderer->last_stats().sun_pass && renderer->last_stats().open_pass == (wetness > 0.0f));
+        return seen;
+    };
+    const auto through_dry = wet_or_dry(0.0f), through_wet = wet_or_dry(0.001f);
+    instances.resize(2);
+    instances[1].mesh = renderer->builtin(BuiltinMesh::cube);
+    instances[1].scale = {4.0f, 1.0f, 4.0f};
+    instances[1].position = DVec3{0.0, 1.5, 0.0};
+    frame.instances = instances;
+    const auto under_dry = wet_or_dry(0.0f), under_wet = wet_or_dry(0.001f);
+    std::printf("    through the sheet: dry %d %d %d, barely wet %d %d %d; under a block: %d %d %d, %d %d %d\n", through_dry[0], through_dry[1],
+                through_dry[2], through_wet[0], through_wet[1], through_wet[2], under_dry[0], under_dry[1], under_dry[2], under_wet[0], under_wet[1], under_wet[2]);
+    GIANT_CHECK(through_dry[1] > under_dry[1] + 20);
+    for (usize c = 0; c < 3; ++c) {
+        GIANT_CHECK(std::abs(through_dry[c] - through_wet[c]) <= 3 && std::abs(under_dry[c] - under_wet[c]) <= 3);
+    }
     GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
     device->destroy(target);
 }
@@ -15902,6 +15929,10 @@ GIANT_TEST("render: how open the ground stands is looked for only where rain or 
     // The shadow views hold how the sun was looked up in its place.
     frame.settings.shadows = true;
     frame.settings.debug_view = DebugView::shadow_search;
+    st = s.draw(frame);
+    GIANT_CHECK(st.sun_pass && !st.open_pass);
+    // Nor the light alone, which shows no weather.
+    frame.settings.debug_view = DebugView::lighting;
     st = s.draw(frame);
     GIANT_CHECK(st.sun_pass && !st.open_pass);
     frame.settings.debug_view = DebugView::lit;

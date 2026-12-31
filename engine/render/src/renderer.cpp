@@ -8145,9 +8145,10 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     m_stats.half_size_bounce = half_bounce;
     // The sun's shadows likewise (in the shadow views it hands on how its lookup went).
     // (No memory for its texture: the sun with no shadows on it, until the next size.)
-    // (Where rain or snow lies and something may shelter from it, how open each surface stands is found there
+    // (Where rain, snow or blown sand lies and something may shelter from it, how open each surface stands is found there
     // too, shadows or none: cs_sun_open. Not in the shadow views, which use all of the target.)
-    const bool open_pass = sky && m_sky_params != nullptr && (m_sky_params->weather_flags & 6u) == 6u && lit_view && !shadow_view && m_sun_shadow.valid();
+    const bool open_pass = sky && m_sky_params != nullptr && (m_sky_params->weather_flags & 6u) == 6u && lit_view && !shadow_view &&
+                           frame.settings.debug_view != DebugView::lighting && m_sun_shadow.valid();
     const bool sun_pass = (m_shadows_on || open_pass) && lit_view && m_sun_shadow.valid();
     extras.sun = sun_pass ? m_device.read_descriptor(m_sun_shadow) : data.frame.descriptor;
     extras.sun_on = open_pass ? 2u : sun_pass ? 1u : 0u;

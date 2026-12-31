@@ -511,7 +511,7 @@ an offline cooker can use it without a device.
   little from the rest: the sun's shadows (`cs_sun`), bounce light
   (`cs_bounce`), the terrain's layers, the far field (`cs_far`).
 - **How open to the sky (rain and snow under roofs).** Looked for beside
-  the sun's shadows (`cs_sun_open`, where rain or snow lies and the cover
+  the sun's shadows (`cs_sun_open`, where rain, snow or blown sand lies and the cover
   map is on, shadows or none), so shading holds only its reading: the
   search inside it cost dry worlds 0.15 ms at 4K for the shader's size.
   An edge pixel's other surfaces look in full in `cs_edges`; what shading
