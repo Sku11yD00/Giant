@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <numeric>
 #include <random>
+#include <tuple>
 #include <vector>
 
 using namespace giant;
@@ -1131,4 +1132,116 @@ GIANT_TEST("joined: a guest of the scene is solid and breaks as a placed kit doe
     GIANT_CHECK(t.scene.remove_guest(b));
     t.run(3);
     GIANT_CHECK(t.top({4.0, 0.0, 0.0}) < 1.0 && t.down(a) == 8);
+}
+
+GIANT_TEST("joined: a window set in walls that break keeps glass round its hole; on a sill alone, only the jagged strip") {
+    // A pane of 8 x 8 shards of 25 cm over a sill 1 m high; jambs and a lintel about it or not, all kits that break.
+    struct Left {
+        usize down = 0, low = 0, high = 0, joined = 0;
+        u32 slabs = 0;
+    };
+    struct Set {
+        bool jambs = false, lintel = false;
+        float gap = 0.005f;    // between the pane and its jambs and lintel (5 mm over the sill always)
+        float turned = 0.0f;   // all of it, about y
+        bool sill_first = false; // a chip off the sill first: the building is in the sill's frame, the pane a quarter turn to it
+        bool sill_out = false;   // after the blow, the sill knocked out
+        bool lintel_too = false; // the lintel struck in the same blow as the pane
+    };
+    const auto broke = [](const Set& set, u32 struck) {
+        Town town;
+        // (The pane's kit runs along z: it is placed a quarter turn to the walls.)
+        std::vector<world::KitPiece> glass;
+        for (int y = 0; y < 8; ++y) {
+            for (int x = 0; x < 8; ++x) glass.push_back(cube({0.0, 0.25 * y + 0.125, 0.875 - 0.25 * x}, {0.01f, 0.25f, 0.25f}, world::Surface::glass));
+        }
+        town.scene.kits.push_back(kit("pane", std::move(glass)));
+        town.scene.kits.push_back(kit("sill", {cube({-0.6, 0.5, 0.0}, {1.2f, 1.0f, 0.2f}, world::Surface::brick), cube({0.6, 0.5, 0.0}, {1.2f, 1.0f, 0.2f}, world::Surface::brick),
+                                               cube({-1.5, 0.1, 0.0}, {0.6f, 0.2f, 0.2f}, world::Surface::brick)}));
+        town.scene.kits.push_back(kit("jamb", {cube({0.0, 1.5, 0.0}, {0.2f, 3.0f, 0.2f}, world::Surface::brick)}));
+        town.scene.kits.push_back(kit("lintel", {cube({0.0, 0.1, 0.0}, {2.0f, 0.2f, 0.2f}, world::Surface::brick)}));
+        const Quat way = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, set.turned);
+        const auto put = [&](const char* name, const Vec3& to, float more = 0.0f) {
+            const Vec3 there = rotate(way, to);
+            return town.place(name, DVec3{10.0, 0.0, 5.0} + DVec3{there.x, there.y, there.z}, set.turned + more);
+        };
+        const EntityId sill = put("sill", {0.0f, 0.0f, 0.0f});
+        const EntityId pane = put("pane", {0.0f, 1.005f, 0.0f}, 0.5f * k_pi);
+        EntityId lintel = 0;
+        if (set.jambs) {
+            put("jamb", {-1.1f - set.gap, 0.0f, 0.0f});
+            put("jamb", {1.1f + set.gap, 0.0f, 0.0f});
+        }
+        if (set.lintel) lintel = put("lintel", {0.0f, 3.005f + set.gap, 0.0f});
+        town.run(5);
+        if (set.sill_first) {
+            std::vector<ScenePhysics::Strike> chip{{sill, 2, 1.0e4f, {0.0f, 0.0f, 1.0f}, 0.0f}};
+            town.follow.strike(chip);
+            town.run(30);
+        }
+        std::vector<ScenePhysics::Strike> blow{{pane, struck, 1.0e4f, rotate(way, Vec3{0.0f, 0.0f, 1.0f}), 0.0f}};
+        if (set.lintel_too) blow.push_back({lintel, 0, 1.0e6f, rotate(way, Vec3{0.0f, 0.0f, 1.0f}), 0.0f});
+        town.follow.strike(blow);
+        Left l;
+        town.run(2);
+        l.slabs = town.follow.stats().chunks;
+        town.settle();
+        town.run(120);
+        if (set.sill_out) {
+            town.out({sill}, 2);
+            town.settle();
+            town.run(120);
+        }
+        l.joined = town.follow.stats().joined;
+        const auto it = town.follow.piece_poses().find(pane);
+        if (it == town.follow.piece_poses().end()) return l;
+        for (const PiecePose& p : it->second) {
+            ++l.down;
+            l.low += p.piece < 8 ? 1u : 0u;
+            l.high += p.piece >= 56 ? 1u : 0u;
+        }
+        return l;
+    };
+    const u32 middle = 4 * 8 + 4, top = 7 * 8 + 4;
+    for (const float turned : {0.0f, 0.9f}) {          // (along the axes, and askew)
+        for (const bool sill_first : {false, true}) { // (in the pane's own frame, and a quarter turn to it)
+            Set set;
+            set.turned = turned;
+            set.sill_first = sill_first;
+            // In its opening: the hole of the blow and no more; what is left hangs between the walls.
+            Set opening = set;
+            opening.jambs = opening.lintel = true;
+            const Left framed = broke(opening, middle);
+            GIANT_CHECK(framed.joined == 5 && framed.down == 9 && framed.low == 0 && framed.high == 0);
+            // The same with its jambs and lintel 3 cm off (the sill 5 mm), or the pane set 3 cm into them.
+            for (const float gap : {0.03f, -0.03f}) {
+                Set uneven = opening;
+                uneven.gap = gap;
+                GIANT_CHECK(broke(uneven, middle).down == framed.down);
+            }
+            // On a sill and nothing else (a balustrade of glass): the jagged row at the sill stays, the rest comes
+            // down shard by shard, wherever it was struck.
+            for (const u32 struck : {middle, top}) {
+                const Left on_sill = broke(set, struck);
+                GIANT_CHECK(on_sill.joined == 2 && on_sill.down == 56 && on_sill.low == 0 && on_sill.high == 8 && on_sill.slabs == 0);
+            }
+            // A sill and a lintel: it hangs between them.
+            Set two = set;
+            two.lintel = true;
+            GIANT_CHECK(broke(two, middle).down == framed.down);
+            // Its lintel brought down by the same blow: on the sill alone from then.
+            Set unroofed = two;
+            unroofed.lintel_too = true;
+            GIANT_CHECK(broke(unroofed, middle).down == 56);
+            // The sill knocked out from under each: in its opening the jambs and the lintel still hold it; with
+            // nothing else, all of it comes down.
+            Set no_sill = opening;
+            no_sill.sill_out = true;
+            GIANT_CHECK(broke(no_sill, middle).down == framed.down);
+            Set none = set;
+            none.sill_out = true;
+            GIANT_CHECK(broke(none, middle).down == 64);
+            std::printf("  turned %.1f, sill first %d: in its opening %zu of 64 down\n", static_cast<double>(turned), sill_first, framed.down);
+        }
+    }
 }

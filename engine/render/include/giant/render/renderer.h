@@ -234,6 +234,8 @@ struct HairCardLook {
     TextureId flow_map = k_no_texture;
     TextureId root_map = k_no_texture;
     TextureId id_map = k_no_texture;
+    // Where it shines (R; k_no_texture: everywhere): both highlights times it.
+    TextureId shine_mask = k_no_texture;
     float id_shift_dark = 0.0f;
     float id_shift_light = 0.0f;
     // `recolor` (0 to 1; 0: the colour map as it is, and no cost) of the colour gives way to one
@@ -294,6 +296,9 @@ struct SkinLook {
     float lobe_mix = 0.15f;   // 0 to 1
     float transmission = 1.0f; // 0 to 1
     TextureId transmission_map = k_no_texture;
+    // Two masks in one linear texture (k_no_texture: none): red, how much of its detail normals
+    // show there (1: all); green, its `strength` there (0.5: as it is, 1: twice it, kept to 1).
+    TextureId masks = k_no_texture;
     TextureId detail_normal = k_no_texture;
     float detail_tiling = 16.0f; // 1 to 256
     float detail_strength = 1.0f; // 0 to 1: how deep its bumps are, of the map's
@@ -1636,10 +1641,13 @@ struct RenderSettings {
     // own).
     // tone_contrast: stops from middle grey scaled before the curve (0.5
     // to 2; 1: none). tone_saturation: colour after it (0 grey to 2; 1:
-    // none).
+    // none). tone_toe: how much PBR Neutral takes off the darks (0 to 1; 1:
+    // its own curve, dim places darker and their colours stronger than they
+    // are lit; 0: none, and all a little lighter; the others have their own).
     float tone_white = 6.0f;
     float tone_contrast = 1.0f;
     float tone_saturation = 1.0f;
+    float tone_toe = 1.0f;
     // The picture's look (lit views; Unity's and Godot's colour
     // adjustments), all of it in the image's last pass, on the pixel it
     // already shades: no pass, no texture, and nothing at all when every
@@ -3862,7 +3870,7 @@ private:
         TextureId detail = k_no_texture; // skin's detail normals
         u32 detail_levels = 0;           // finer than the uvs' by its tiling
         TextureId displacement = k_no_texture; // skin relief's, over the uvs
-        std::array<TextureId, 3> hair{k_no_texture, k_no_texture, k_no_texture}; // hair cards' flow, root, ID maps
+        std::array<TextureId, 4> hair{k_no_texture, k_no_texture, k_no_texture, k_no_texture}; // hair cards' flow, root, ID maps, shine mask
     };
     std::vector<FeedbackMaterial> m_feedback_materials[3];
     std::vector<FeedbackMaterial> m_feedback_now; // this frame's (moved into its slot)
