@@ -15858,6 +15858,57 @@ GIANT_TEST("render: the light in the air is worked out before shading, with fog 
     GIANT_CHECK(!st.air_light);
 }
 
+GIANT_TEST("render: how open the ground stands is looked for only where rain or snow lies, shadows or none") {
+    NullScene s;
+    if (s.renderer == nullptr) return;
+    std::vector<Instance> instances(1);
+    instances[0].mesh = s.renderer->builtin(BuiltinMesh::plane);
+    instances[0].scale = {100.0f, 1.0f, 100.0f};
+    FrameInput frame;
+    frame.instances = instances;
+    frame.view.position = {0.0, 2.0, 0.0};
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{0.3f, 0.8f, -0.4f});
+    frame.sky.on = true;
+    // Dry: the sun's shadows alone.
+    RenderStats st = s.draw(frame);
+    GIANT_CHECK(!st.weather_cover && st.sun_pass && !st.open_pass);
+    // Wet, snowy, both.
+    for (const auto& [wetness, snow] : {std::pair{1.0f, 0.0f}, std::pair{0.0f, 1.0f}, std::pair{0.5f, 0.5f}, std::pair{0.001f, 0.0f}}) {
+        frame.sky.wetness = wetness;
+        frame.sky.snow_cover = snow;
+        st = s.draw(frame);
+        GIANT_CHECK(st.wet_surfaces && st.weather_cover && st.sun_pass && st.open_pass);
+    }
+    // No shadows (a low level, a night without a moon): the same.
+    frame.settings.shadows = false;
+    st = s.draw(frame);
+    GIANT_CHECK(!st.shadows && st.sun_pass && st.open_pass);
+    // Nothing that shelters, no wet surfaces, no sky, another view: not looked for.
+    frame.settings.weather_cover = false;
+    st = s.draw(frame);
+    GIANT_CHECK(!st.sun_pass && !st.open_pass);
+    frame.settings.weather_cover = true;
+    frame.settings.wet_surfaces = false;
+    st = s.draw(frame);
+    GIANT_CHECK(!st.sun_pass && !st.open_pass);
+    frame.settings.wet_surfaces = true;
+    frame.sky.on = false;
+    st = s.draw(frame);
+    GIANT_CHECK(!st.sun_pass && !st.open_pass);
+    frame.sky.on = true;
+    frame.settings.debug_view = DebugView::triangles;
+    st = s.draw(frame);
+    GIANT_CHECK(!st.sun_pass && !st.open_pass);
+    // The shadow views hold how the sun was looked up in its place.
+    frame.settings.shadows = true;
+    frame.settings.debug_view = DebugView::shadow_search;
+    st = s.draw(frame);
+    GIANT_CHECK(st.sun_pass && !st.open_pass);
+    frame.settings.debug_view = DebugView::lit;
+    st = s.draw(frame);
+    GIANT_CHECK(st.sun_pass && st.open_pass);
+}
+
 GIANT_TEST("render: d3d12 light shafts: fog in a wall's shadow is darker; a lamp lights the fog round it") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::d3d12;

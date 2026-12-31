@@ -2386,6 +2386,7 @@ struct RenderStats {
     bool ambient_occlusion = false;  // GTAO on
     bool half_size_bounce = false;   // bounce light worked out at half size (RenderSettings::half_size_bounce)
     bool sun_pass = false;           // sun shadows looked up, in their own pass before shading (lit views with shadows)
+    bool open_pass = false;          // that pass also found how open to the sky each surface stands (rain or snow lies, something may shelter)
     bool edge_pass = false;          // edge pixels' other surfaces shaded in their own pass (RenderSettings::edge_pass)
     u32 edge_room = 0;               // the surfaces it has room to list (more are shaded by shading itself)
     bool contact_shadows = false;    // the sun's contact shadows marched
@@ -3384,6 +3385,7 @@ private:
     bool m_bounce_ready = false;
     // The sun's shadows in a pass of their own (resolve.slang's cs_sun).
     rhi::PipelineHandle m_sun_pass;
+    rhi::PipelineHandle m_sun_open_pass; // and how open to the sky: only where rain or snow lies
     rhi::PipelineHandle m_sun_view_pass; // (the shadow views')
     // The far field's light in a pass of its own (resolve.slang's cs_far).
     rhi::PipelineHandle m_far_pass;

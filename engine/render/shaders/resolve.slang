@@ -2295,6 +2295,9 @@ static bool g_bounce_pass = false;
 // read from cs_sun's, no soft lookup in the shader at all (a constant once inlined; with one they
 // were half as big again). Not a mirrored view's or glass's: no pass looks theirs up.
 static bool g_lean = false;
+// Set by cs_edges (a constant, likewise): how open to the sky a surface stands is looked for in full there
+// too, as cs_sun_open does for the pixels' own; shading itself holds none of it (surface_open).
+static bool g_edges = false;
 // How much of a glass surface decals cover (a crack, soot, paint): shade_surface's, for ps_glass.
 static float g_glass_covered = 0.0;
 // Set by ps_mirror, a mirrored view's shading (Renderer::shade_mirror): what it leaves out is left
@@ -2351,7 +2354,17 @@ float2 sun_from_pass(Extras extras, uint2 pixel) {
     if (extras.sun_on == 0u) {
         return float2(1.0, 1.0); // (`sun` is no texture then: never read)
     }
-    return asfloat(read_texture_uint2(extras.sun).Load(int3(int2(pixel), 0)));
+    const uint2 got = read_texture_uint2(extras.sun).Load(int3(int2(pixel), 0));
+    return float2(asfloat(got.x), extras.sun_on == 2u ? f16tof32(got.y) : asfloat(got.y));
+}
+// How open to the sky a pixel's own surface stands (open_sky), found by cs_sun_open beside its sun; below
+// 0: not known. In shading, dry weather too, that search cost every pixel 0.15 ms at 4K (the owner's
+// PC, 2026-12-31) for the shader's size alone: here dry worlds run cs_sun, which holds none of it.
+float open_from_pass(Extras extras, uint2 pixel) {
+    if (extras.sun_on != 2u) {
+        return -1.0;
+    }
+    return f16tof32(read_texture_uint2(extras.sun).Load(int3(int2(pixel), 0)).y >> 16u);
 }
 
 // The shadow views (DebugView::shadow_search, shadow_filter): how the last sun_visibility went, and how
@@ -2874,7 +2887,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         ground_shape.deep = decal_low;
         // (A road's bank from as high as it is drawn, or the ground over it kept the snow off it.)
         weather_surface(sky, s.laid ? s.shadow_world : world, decal_wet, ground_shape, base, rough, metal, n, surface_n, across_ground, s.blotches_own || s.blotches_none, puddle, covered,
-                        buried, film);
+                        buried, film, g_lean && !g_edges, g_lean && own ? open_from_pass(extras, pixel) : -1.0);
         // (Snow fills potholes and cracks: their walls shade nothing any more. A crater it only lines keeps its shade.)
         decal_sun = lerp(decal_sun, 1.0, buried);
         // (Snow and standing water fill the hollows the ground layers' occlusion images shade.)
@@ -4237,7 +4250,9 @@ void list_edges(Extras extras, uint2 pixel, bool inside) {
 // it, y through from behind for a thin surface that is not a leaf, both as floats; in the shadow
 // views how the first was found instead: pack_shadow_seen).
 // `view`: for the shadow views (cs_sun_view), how the lookup went in the sun's place.
-void sun_of_pixel(uint3 id, bool view) {
+// `open`: how open to the sky it stands as well (cs_sun_open, where rain or snow lies and something may
+// shelter from it): y then two halves, through from behind and that.
+void sun_of_pixel(uint3 id, bool view, bool open) {
     const Frame f = load_frame(push.frame, push.frame_offset);
     const uint2 pixel = id.xy;
     const Extras extras = load_extras(push.extras, push.extras_offset);
@@ -4289,6 +4304,12 @@ void sun_of_pixel(uint3 id, bool view) {
     const float back = translucency > 0.0 && !leaf && !hair && dot(surface_n, l) < 0.7
                            ? sun_visibility(extras.shadows, s.shadow_world, -surface_n, l, pixel_size, true, true, steepest)
                            : 1.0;
+    if (open) {
+        const Sky sky = load_sky(extras.sky_params, extras.sky_params_offset);
+        const float stands = open_sky(sky, s.laid ? s.shadow_world : s.world, surface_n);
+        target[pixel] = uint2(asuint(sun), f32tof16(back) | (f32tof16(stands) << 16u));
+        return;
+    }
     target[pixel] = uint2(asuint(sun), asuint(back));
 }
 
@@ -4363,7 +4384,14 @@ void cs_far(uint3 id : SV_DispatchThreadID) {
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void cs_sun(uint3 id : SV_DispatchThreadID) {
-    sun_of_pixel(id, false);
+    sun_of_pixel(id, false, false);
+}
+
+// (A shader of its own: only wet and snowy worlds pay for it.)
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void cs_sun_open(uint3 id : SV_DispatchThreadID) {
+    sun_of_pixel(id, false, true);
 }
 
 // (A shader of its own: keeping what the views show cost every frame's lookups some 0.04 ms, the
@@ -4371,7 +4399,7 @@ void cs_sun(uint3 id : SV_DispatchThreadID) {
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void cs_sun_view(uint3 id : SV_DispatchThreadID) {
-    sun_of_pixel(id, true);
+    sun_of_pixel(id, true, false);
 }
 
 
@@ -4411,6 +4439,7 @@ void cs_edge_args(uint3 id : SV_DispatchThreadID) {
 [numthreads(64, 1, 1)]
 void cs_edges(uint3 id : SV_DispatchThreadID) {
     g_lean = true;
+    g_edges = true;
     const Extras extras = load_extras(push.extras, push.extras_offset);
     RWByteAddressBuffer edges = write_buffer(extras.edges_write);
     if (id.x >= edges.Load(4)) {
