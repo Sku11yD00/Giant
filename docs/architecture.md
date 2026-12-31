@@ -16030,8 +16030,8 @@ the view, so every mesh casts at the detail its shadow texels need.
   particles, for the other surfaces of a multisampled edge pixel (its own
   surface alone takes the soft edge; they hold a share of the pixel each),
   or with softness 0. Where a texel of the
-  point's own level covers more than a pixel (all of it from one and a
-  half) a sharp edge is read once more (`shadow_edge`, with softness 0
+  point's own level covers more than two pixels (all of it from three
+  and a half) a sharp edge is read once more (`shadow_edge`, with softness 0
   too): the 3 x 3 filter is narrower than the steps a slanting edge is
   drawn in, and showed them as saw teeth (the owner's PC, 2026-12-31, a
   cube under a slab). `shadow_edge_lit` (common.slang) reads 12 x 12

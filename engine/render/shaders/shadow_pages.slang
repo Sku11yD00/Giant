@@ -1085,11 +1085,14 @@ float sun_visibility_from(Shadows s, float3 world, float3 n, float3 l, float pix
         } else {
             lit = shadow_bilinear(table, atlas, own.level_at, own.lv, own.uv, own.depth);
         }
-        // An edge where a texel of the point's level covers more than a pixel (all from one and a half
-        // on) is drawn again, straight; with softness 0 too. By `lit` alone (not
-        // quite 0 or 1 by rounding): `near_lit` lies between them all through a shadow cast from about `reach`.
-        const float shows = saturate(3.0 - 3.0 * pixel_size / own.lv.texel_size);
-        if ((soft_here || (full && soften && s.soft <= 0.0)) && shows > 0.0 && lit > 0.001 && lit < 0.999) {
+        // An edge where a texel of the point's level covers more than two pixels (all from three and a
+        // half on: less shows no teeth, and a wood is all edges) is drawn again, straight; with
+        // softness 0 too. By `lit` alone (not quite 0 or 1 by rounding): `near_lit` lies between them all
+        // through a shadow cast from about `reach`. Not on the finest level where all of it is cast from
+        // over twice `reach`: shadow_soften's wider filter draws that edge.
+        const float shows = saturate((own.lv.texel_size / max(pixel_size, 1e-6) - 2.0) / 1.5);
+        const bool drawn_soft = soft_here && near_lit >= 0.999 && own.level == 0u;
+        if ((soft_here || (full && soften && s.soft <= 0.0)) && !drawn_soft && shows > 0.0 && lit > 0.001 && lit < 0.999) {
             shadow_edge(own, table, atlas, shows, lit, near_lit);
         }
         if (soft_here) {
