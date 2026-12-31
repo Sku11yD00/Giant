@@ -23,6 +23,7 @@ giant_module(world
   src/water.cpp
   src/water_bed.cpp
   src/chop.cpp
+  src/wake_field.cpp
   src/hydrology.cpp
   src/people.cpp
   src/routes.cpp
@@ -54,6 +55,7 @@ giant_module_tests(world
     tests/test_water.cpp
     tests/test_water_bed.cpp
     tests/test_chop.cpp
+    tests/test_wake_field.cpp
     tests/test_hydrology.cpp
     tests/test_people.cpp
     tests/test_routes.cpp
@@ -70,4 +72,8 @@ if(CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC" AND CMAKE_CXX_COMPILER_ID
   set_source_files_properties(src/ground_recipe.cpp PROPERTIES COMPILE_OPTIONS "/clang:-ffp-contract=off")
 elseif(NOT MSVC)
   set_source_files_properties(src/ground_recipe.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+endif()
+# (Its loops are the whole of its cost: GCC runs them several samples at a time only from -O3; the others do as it is.)
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
+  set_source_files_properties(src/wake_field.cpp PROPERTIES COMPILE_OPTIONS "-O3")
 endif()

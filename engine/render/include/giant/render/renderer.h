@@ -1771,6 +1771,9 @@ struct RenderSettings {
     // fine waves from a real sea's slopes, sliding over still water and carried down running water, in place
     // of most of the few made-up waves. Off: those alone.
     bool water_ripples = true;
+    // The waves and the foam what moves in the water makes (FrameInput::water_wakes): rings round what falls
+    // in or bobs, the V behind what wades, swims or sails, over any water, the sea's too. Off: none drawn.
+    bool water_wakes = true;
     // The foam drawn through pictures of real foam (a sea's lace, a river's white water: built in,
     // engine/render/data) instead of the pattern worked out from scattered points, whose lace of cells read
     // as a honeycomb where foam lay thin and wide. Off: that pattern. (Both are made at start-up and written
@@ -2034,6 +2037,23 @@ struct WaterChopInput {
     std::array<std::span<const float>, k_water_chop_cascades> move;
     std::array<std::span<const float>, k_water_chop_cascades> lean;
     std::array<float, k_water_chop_cascades> tiles{};
+    u64 version = 0;
+};
+// What moves in the water: its waves (world::WakeField's squares, by whoever keeps one). `field`: a square of
+// k_water_wake_size samples a side that repeats over `sides` metres (world x and z from 0) and all its smaller
+// levels after it down to one sample, four half floats a sample: the rise a metre along x and z, foam (0 to 1),
+// the height. Drawn only within half a side of (centre_x, centre_z), fading out before it. The finer first: past
+// it the coarser alone, within it both added. `version` 0, a span of another size or a side not over 0: none.
+// A new version: copied to the GPU that frame (k_water_wake_bytes_a_frame).
+inline constexpr u32 k_water_wake_fields = 2;
+inline constexpr u32 k_water_wake_size = 256;
+inline constexpr u32 k_water_wake_samples = (4 * k_water_wake_size * k_water_wake_size - 1) / 3; // with the smaller levels
+inline constexpr u64 k_water_wake_bytes_a_frame = u64{k_water_wake_fields} * k_water_wake_samples * 4 * sizeof(u16);
+struct WaterWakesInput {
+    std::array<std::span<const u16>, k_water_wake_fields> field;
+    std::array<float, k_water_wake_fields> sides{};
+    double centre_x = 0.0;
+    double centre_z = 0.0;
     u64 version = 0;
 };
 inline constexpr u32 k_water_sim_cells = 512; // a window's side at most (its grid wider or taller: not started)
@@ -2304,6 +2324,8 @@ struct FrameInput {
     // The seas' chop (see WaterChopInput).
     WaterChopInput water_chop;
     WaterRipplesInput water_ripples;
+    // What moves in the water (see WaterWakesInput).
+    WaterWakesInput water_wakes;
     // Small foliage the GPU grows (the first k_max_foliage_kinds), and the
     // crush clock's tick now (1 to k_foliage_crush_ticks; 0: nothing bent).
     std::span<const FoliageKind> foliage;
@@ -2459,6 +2481,7 @@ struct RenderStats {
     bool water_bed = false;     // the sea read the ground's heights this frame (its shoaling, its breakers)
     bool water_chop = false;    // the seas were drawn with the chop's fields this frame
     bool water_ripples = false; // the water was drawn with the ripples' fields this frame
+    bool water_wakes = false;   // and with the waves of what moves in it
     bool water_sea_ice = false; // and its seas with ice on them (Sky::sea_ice, its pattern in)
     bool water_lips = false;    // the seas' breakers' lips' drawing was made (water_breakers, with the bed read; not from under water)
     u32 weather_cover_bodies = 0; // big bodies' capsules sheltering in it (k_cover_body_radius)
@@ -3241,6 +3264,7 @@ private:
     void step_water_sim(rhi::CommandList& cmd, const FrameInput& frame);
     void water_chop(const FrameInput& frame, gpu::WaterChop& out);
     void water_ripples(const FrameInput& frame, gpu::WaterChop& out);
+    void water_wakes(const FrameInput& frame, gpu::WaterChop& out);
     void water_foam_pattern(const FrameInput& frame, gpu::WaterChop& out);
     void water_sea_ice(const FrameInput& frame, gpu::WaterChop& out);
     bool write_chop_levels(rhi::TextureHandle t, std::span<const float> from);
@@ -3690,6 +3714,9 @@ private:
     std::array<float, k_water_chop_cascades> m_chop_tiles{};
     rhi::TextureHandle m_ripples[k_water_ripple_fields]; // WaterRipplesInput's, once written
     bool m_ripples_in = false;
+    rhi::TextureHandle m_wakes[3][k_water_wake_fields]; // WaterWakesInput's: three of each, written in turn (as the chop's)
+    u32 m_wakes_live = 0;
+    u64 m_wakes_version = 0; // the fields in [m_wakes_live] (0: none)
     rhi::TextureHandle m_foam_pattern; // the foam's lace and bubbles (made and written the first frame water is drawn)
     bool m_foam_pattern_in = false;
     rhi::TextureHandle m_foam_pictures; // the same from pictures of foam (RenderSettings::water_foam_pictures), written with it

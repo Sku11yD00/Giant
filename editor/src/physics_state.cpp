@@ -206,6 +206,7 @@ void PhysicsState::after_step(u32 steps) {
     }
     take_splashes();
     m_wet.after_step(m_physics, static_cast<double>(steps) * sim::PhysicsWorld::k_step_seconds);
+    m_movers.after_step(m_physics, steps);
 }
 
 void PhysicsState::set_hit_targets(const HitTargets* targets) {
@@ -338,6 +339,7 @@ void PhysicsState::notice_scene(const world::Scene& scene) {
     m_ballistics.clear();
     m_recent.clear();
     m_wet.clear(); // (its bodies' ids made again)
+    m_movers.clear();
     m_marks.clear();
     m_blows.clear();
     m_ground.forget(); // another scene's ground
@@ -382,6 +384,7 @@ void PhysicsState::set_simulating(bool on) {
         m_dust.clear();
         m_ballistics.clear();
         m_wet.clear(); // (the bodies back where they were: dry)
+        m_movers.clear();
         m_marks.clear();
         m_restore_ground = true; // with the scene, at the next update
     }

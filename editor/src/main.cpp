@@ -1185,6 +1185,10 @@ int run(const Options& options) {
     world::Chop sea_chop;                // the wind's shorter waves over it (made only while a sea with waves shows)
     JobSystem chop_jobs{2};              // (made beside the frame's own work: begun when the waves' clock moves, waited for when the frame is recorded)
     bool chop_begun = false;
+    world::WakeField wakes;              // the waves of what moves in the water (made on chop_jobs too, only while there are any)
+    u64 wake_starts = 0;                 // WaterMovers::starts() they were made in
+    double wake_middle[2] = {0.0, 0.0};  // the place their squares stand round
+    static_assert(render::k_water_wake_fields == world::k_wake_fields && render::k_water_wake_size == world::k_wake_size);
     // Ripples for water that is no wind sea: made once (the renderer copies them the first frame it draws water).
     const std::array<world::ChopField, world::k_ripple_fields> water_ripples = world::chop_ripples();
     static_assert(render::k_water_ripple_fields == world::k_ripple_fields);
@@ -1526,6 +1530,17 @@ int run(const Options& options) {
         for (u32 r = 0; r < world::k_ripple_fields; ++r) {
             input.water_ripples.lean[r] = water_ripples[r].lean;
             input.water_ripples.tiles[r] = water_ripples[r].tile;
+        }
+        // What moves in the water.
+        wakes.finish(chop_jobs);
+        if (input.settings.water && input.settings.water_wakes && wakes.awake()) {
+            for (u32 f = 0; f < world::k_wake_fields; ++f) {
+                input.water_wakes.field[f] = wakes.field(f);
+                input.water_wakes.sides[f] = world::WakeField::side(f);
+            }
+            input.water_wakes.centre_x = wakes.centre_x();
+            input.water_wakes.centre_z = wakes.centre_z();
+            input.water_wakes.version = wakes.version();
         }
         // The wind's chop over the seas, at the waves' clock: made while a sea with waves shows.
         if (chop_begun && !(input.settings.water && input.settings.water_chop)) {
@@ -2308,6 +2323,27 @@ int run(const Options& options) {
         // (What hangs from ropes tied to it, held back in this frame's steps: their other ends as last drawn.)
         physics.world().set_tethers(ropes.tethers(state.scene, physics.bodies()));
         physics.update(state.scene, scene_frame.take_for_followers(), game_delta);
+        // The waves of what moves in the water, begun for the frame about to be recorded.
+        {
+            editor::WaterMovers& movers = physics.water_movers();
+            const u32 steps = movers.take_steps();
+            wakes.finish(chop_jobs); // (a frame that was not recorded)
+            if (wake_starts != movers.starts()) {
+                wakes.clear();
+                wake_starts = movers.starts();
+            }
+            if (state.render_settings.water && state.render_settings.water_wakes) {
+                // Round what is a little ahead of the eyes: more of the finer square in view.
+                const Vec3 ahead = rotate(editor::to_view(state.camera).orientation, Vec3{0.0f, 0.0f, -1.0f});
+                wake_middle[0] = state.camera.position.x + 5.0 * static_cast<double>(ahead.x);
+                wake_middle[1] = state.camera.position.z + 5.0 * static_cast<double>(ahead.z);
+                float flow_x = 0.0f, flow_z = 0.0f;
+                movers.current(physics.world(), wake_middle[0], wake_middle[1], flow_x, flow_z);
+                wakes.begin(wake_middle[0], wake_middle[1], flow_x, flow_z, movers.sources(), steps, chop_jobs);
+            } else {
+                wakes.clear();
+            }
+        }
         explosives.update(state, game_delta); // fuses, and what goes off
         walkers.after_step(); // drawn where they walked
         ragdolls.after_step(); // posed by their bones (handed to the animation below)

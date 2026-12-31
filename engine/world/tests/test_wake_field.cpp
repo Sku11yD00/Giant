@@ -1,0 +1,194 @@
+// The waves what moves in the water makes (world/wake_field.h).
+#include "giant/world/wake_field.h"
+
+#include "giant_test.h"
+
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <limits>
+#include <memory>
+#include <vector>
+
+using namespace giant;
+using namespace giant::world;
+
+namespace {
+
+WakeSource round_one(u64 key, double x, double z, float half, float depth) { return {key, x, z, half, half, 0.0f, depth}; }
+
+// The highest wave round a circle about (0, 0).
+float round_circle(const WakeField& f, double radius) {
+    float most = 0.0f;
+    for (int a = 0; a < 48; ++a) most = std::max(most, std::fabs(f.height(radius * std::cos(a * 0.1309), radius * std::sin(a * 0.1309))));
+    return most;
+}
+
+} // namespace
+
+GIANT_TEST("wake field: still things in still water make nothing, and it sleeps") {
+    const auto f = std::make_unique<WakeField>();
+    f->update(0.0, 0.0, 0.0f, 0.0f, {}, 1);
+    GIANT_CHECK(!f->awake() && f->version() == 0);
+    const std::vector<WakeSource> one = {round_one(7, 1.0, 1.0, 0.3f, 1.0f)};
+    f->update(0.0, 0.0, 0.0f, 0.0f, one, 1);
+    GIANT_CHECK(f->awake()); // (it went in)
+    for (int i = 0; i < 4000 && f->awake(); ++i) f->update(0.0, 0.0, 0.0f, 0.0f, one, 6);
+    GIANT_CHECK(!f->awake());
+    const u64 then = f->version();
+    f->update(0.0, 0.0, 0.0f, 0.0f, one, 1);
+    f->update(3.0, 0.0, 0.0f, 0.0f, one, 1); // (the view moved: still nothing)
+    GIANT_CHECK(!f->awake() && f->version() == then);
+    // Water running past it: awake.
+    f->update(0.0, 0.0, 1.0f, 0.0f, one, 1);
+    GIANT_CHECK(f->awake());
+}
+
+GIANT_TEST("wake field: a ring runs out at its waves' own speed, alike every way, and dies at the edge") {
+    const auto f = std::make_unique<WakeField>();
+    const std::vector<WakeSource> one = {round_one(1, 0.0, 0.0, 0.3f, 0.5f)};
+    f->update(0.0, 0.0, 0.0f, 0.0f, one, 1);
+    // Every wave the splash holds runs its energy out at half its own speed: 0.5 sqrt(g / k). Two seconds on,
+    // nothing longer than a few metres is left inside a metre, and the train's front has passed two.
+    for (int i = 0; i < 120; ++i) f->update(0.0, 0.0, 0.0f, 0.0f, one, 1);
+    const float in = round_circle(*f, 0.4), train = std::max({round_circle(*f, 1.6), round_circle(*f, 2.0), round_circle(*f, 2.4)});
+    float least = 1e9f, most = 0.0f;
+    for (int a = 0; a < 24; ++a) {
+        // (The strength along each way out: the squares' samples lie along x and z, the waves must not.)
+        float sum = 0.0f;
+        for (int r = 0; r < 60; ++r) {
+            const float h = f->height((1.0 + 0.05 * r) * std::cos(a * 0.2618), (1.0 + 0.05 * r) * std::sin(a * 0.2618));
+            sum += h * h;
+        }
+        least = std::min(least, sum);
+        most = std::max(most, sum);
+    }
+    std::printf("    two seconds on: %.1f mm at 0.4 m, %.1f mm in the train; ways %.3f of the most\n", 1000.0 * in, 1000.0 * train, least / most);
+    GIANT_CHECK(train > 0.002f && train > 1.5f * in && least > 0.9f * most);
+    // Half a minute on, all of it has run out and nothing came back in on the other side.
+    for (int i = 0; i < 300; ++i) f->update(0.0, 0.0, 0.0f, 0.0f, one, 6);
+    float left = 0.0f;
+    for (int r = 0; r < 30; ++r) left = std::max(left, round_circle(*f, r));
+    std::printf("    half a minute on: %.3f mm\n", 1000.0 * left);
+    GIANT_CHECK(left < 1.5e-4f); // (still water, as it counts it)
+}
+
+GIANT_TEST("wake field: a boat's wake is Kelvin's V whatever its speed") {
+    for (const double speed : {2.5, 4.0}) {
+        const auto f = std::make_unique<WakeField>();
+        std::vector<WakeSource> boat = {{1, 0.0, 0.0, 1.2f, 0.5f, 0.0f, 0.3f}}; // (along z)
+        double z = 0.0;
+        for (int i = 0; i < 1200; ++i) {
+            z += speed / 60.0;
+            boat[0].z = z;
+            f->update(0.0, z, 0.0f, 0.0f, boat, 1);
+        }
+        // Behind it, the waves' strength across: inside 19.5 degrees, not past them.
+        double in = 0.0, out = 0.0;
+        for (double back = 10.0; back < 22.0; back += 0.2) {
+            for (double degrees = 0.0; degrees < 60.0; degrees += 1.0) {
+                const double x = back * std::tan(degrees * 0.0174533);
+                const double h = static_cast<double>(f->height(x, z - back));
+                (degrees < 23.0 ? in : out) += h * h / (degrees < 23.0 ? 23.0 : 37.0);
+            }
+        }
+        std::printf("    %.1f m/s: past the V %.4f of the waves inside it\n", speed, out / in);
+        GIANT_CHECK(in > 1e-5 && out < 0.05 * in);
+    }
+}
+
+GIANT_TEST("wake field: a current past what stands is it moving through still water") {
+    const auto moving = std::make_unique<WakeField>();
+    const auto standing = std::make_unique<WakeField>();
+    std::vector<WakeSource> one = {round_one(1, 0.0, 0.0, 0.4f, 0.8f)};
+    const std::vector<WakeSource> still = one;
+    double z = 0.0;
+    for (int i = 0; i < 240; ++i) {
+        moving->update(0.0, z, 0.0f, 0.0f, one, 1);
+        standing->update(0.0, 0.0, 0.0f, 1.5f, still, 1);
+        z -= 1.5 / 60.0;
+        one[0].z = z;
+    }
+    z += 1.5 / 60.0;
+    double off = 0.0, of = 0.0;
+    for (double x = -3.0; x <= 3.0; x += 0.21) {
+        for (double b = -2.0; b <= 5.0; b += 0.21) {
+            const double a = static_cast<double>(moving->height(x, z + b)), c = static_cast<double>(standing->height(x, b));
+            off += (a - c) * (a - c);
+            of += a * a;
+        }
+    }
+    std::printf("    apart by %.4f of it\n", std::sqrt(off / of));
+    GIANT_CHECK(of > 0.0 && std::sqrt(off / of) < 0.1);
+}
+
+GIANT_TEST("wake field: the view moving changes no wave, and the foam stays on its water") {
+    const auto still = std::make_unique<WakeField>();
+    const auto moved = std::make_unique<WakeField>();
+    std::vector<WakeSource> one = {{1, 0.0, 0.0, 0.6f, 0.3f, 0.7f, 0.3f}};
+    for (int i = 0; i < 90; ++i) {
+        one[0].x = 3.0 / 60.0 * i - 2.0;
+        still->update(0.0, 0.0, 0.0f, 0.4f, one, 1);
+        moved->update(-1.0 + 0.031 * i, 0.017 * i, 0.0f, 0.4f, one, 1);
+    }
+    float off = 0.0f, most = 0.0f;
+    for (double x = -2.0; x <= 3.0; x += 0.1) {
+        for (double y = -2.0; y <= 2.0; y += 0.1) {
+            most = std::max(most, std::fabs(still->height(x, y)));
+            off = std::max(off, std::fabs(still->height(x, y) - moved->height(x, y)));
+        }
+    }
+    std::printf("    apart by %.2f mm of %.1f mm\n", 1000.0 * off, 1000.0 * most);
+    GIANT_CHECK(most > 0.005f && off < 0.05f * most);
+    const auto foam = [](const WakeField& f) {
+        double sum = 0.0;
+        const auto o = f.field(0);
+        for (usize i = 0; i < static_cast<usize>(k_wake_size) * k_wake_size; ++i) sum += o[i * 4 + 2] > 0x3000 ? 1.0 : 0.0;
+        return sum;
+    };
+    GIANT_CHECK(foam(*still) > 50.0 && std::fabs(foam(*still) - foam(*moved)) < 0.05 * foam(*still));
+}
+
+GIANT_TEST("wake field: thrown anything it stays finite, sleeps again, and the same is the same") {
+    u32 seed = 12345;
+    const auto next = [&seed] {
+        seed = seed * 1664525u + 1013904223u;
+        return static_cast<double>(seed >> 8) / 16777216.0;
+    };
+    const auto a = std::make_unique<WakeField>();
+    const auto b = std::make_unique<WakeField>();
+    JobSystem jobs(2);
+    std::vector<WakeSource> list;
+    for (int i = 0; i < 150; ++i) {
+        list.clear();
+        const u32 count = static_cast<u32>(next() * 100.0);
+        for (u32 k = 0; k < count; ++k) {
+            const double bad = next();
+            const float nan = std::numeric_limits<float>::quiet_NaN();
+            list.push_back({static_cast<u64>(next() * 60.0), next() * 200.0 - 100.0, next() * 200.0 - 100.0,
+                            bad < 0.02 ? nan : static_cast<float>(next() * 12.0), bad > 0.98 ? 0.0f : static_cast<float>(next() * 3.0),
+                            static_cast<float>(next() * 7.0), static_cast<float>(next() * 20.0)});
+        }
+        const double x = i % 40 == 39 ? 1e6 * next() : next() * 20.0, z = next() * 20.0;
+        const float run = i % 50 == 49 ? 1e9f : static_cast<float>(next() * 6.0);
+        const u32 steps = static_cast<u32>(next() * 9.0);
+        a->update(x, z, run, -run, list, steps);
+        b->begin(x, z, run, -run, list, steps, jobs);
+        b->finish(jobs);
+        for (u32 q = 0; q < k_wake_fields; ++q) {
+            const auto fa = a->field(q), fb = b->field(q);
+            bool same = true, finite = true;
+            for (usize s = 0; s < fa.size(); ++s) {
+                same = same && fa[s] == fb[s];
+                finite = finite && (fa[s] & 0x7c00u) != 0x7c00u;
+            }
+            GIANT_CHECK(same && finite);
+        }
+    }
+    for (int i = 0; i < 3000 && a->awake(); ++i) a->update(0.0, 0.0, 0.0f, 0.0f, {}, 6);
+    GIANT_CHECK(!a->awake());
+    const auto start = std::chrono::steady_clock::now();
+    const std::vector<WakeSource> one = {round_one(1, 0.0, 0.0, 0.4f, 0.8f)};
+    for (int i = 0; i < 30; ++i) b->update(0.0, 0.0, 1.0f, 0.0f, one, 1);
+    std::printf("    both squares, one step: %.2f ms\n", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() / 30.0);
+}
