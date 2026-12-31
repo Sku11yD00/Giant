@@ -276,6 +276,7 @@ std::optional<std::string> WorldStreaming::open(const std::filesystem::path& fol
     base.weather_zones = index.weather_zones;
     base.weather_everywhere = index.weather_everywhere;
     base.weather_on_lens = index.weather_on_lens;
+    base.icicles = index.icicles;
     base.reserve_ids_below(index.next_id);
     base.terrain.set_samples(index.terrain_samples);
     base.terrain.material = index.terrain_material;
@@ -888,6 +889,7 @@ WorldStreaming::Saved WorldStreaming::create(const std::filesystem::path& folder
     m_index.weather_zones = scene.weather_zones;
     m_index.weather_everywhere = scene.weather_everywhere;
     m_index.weather_on_lens = scene.weather_on_lens;
+    m_index.icicles = scene.icicles;
     m_index.terrain_samples = scene.terrain.samples();
     m_index.terrain_material = scene.terrain.material;
     Saved saved = write(scene, std::move(meshes));
@@ -1287,6 +1289,7 @@ WorldStreaming::Saved WorldStreaming::write(const world::Scene& scene, std::vect
     m_index.weather_zones = scene.weather_zones;
     m_index.weather_everywhere = scene.weather_everywhere;
     m_index.weather_on_lens = scene.weather_on_lens;
+    m_index.icicles = scene.icicles;
     m_index.terrain_cells.assign(m_ground.begin(), m_ground.end());
     m_index.terrain_samples = samples;
     m_index.far_owed.assign(m_far_owed.begin(), m_far_owed.end()); // empty, unless chunks failed
@@ -1512,7 +1515,7 @@ bool WorldStreaming::unsaved_settings(const world::Scene& scene) const {
            !(scene.reverb_zones == m_index.reverb_zones) || !(scene.look_zones == m_index.look_zones) ||
            !(scene.building_sets == m_index.building_sets) ||
            !(scene.weather_zones == m_index.weather_zones) || scene.weather_everywhere != m_index.weather_everywhere ||
-           scene.weather_on_lens != m_index.weather_on_lens;
+           scene.weather_on_lens != m_index.weather_on_lens || scene.icicles != m_index.icicles;
 }
 
 StreamingStats WorldStreaming::stats() const {

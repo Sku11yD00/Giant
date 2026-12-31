@@ -4,6 +4,7 @@
 // scene holds where it is going).
 #include "editor_commands.h"
 #include "game_saves.h"
+#include "icicles.h"
 #include "weather_lens.h"
 #include "weather_state.h"
 
@@ -295,6 +296,25 @@ void register_weather_commands(ai::CommandRegistry& registry, EditorState& state
              return CommandResult::success({{"amount", amount}});
          }});
     add(registry,
+        {"set_icicles",
+         "Icicles under roofs, balconies, decks and whatever else overhangs near the camera: they grow by themselves while "
+         "snow lies and it is below freezing, and melt with it. `amount` 0 (none) to 1 (full length, as a scene starts). "
+         "Saved with the scene or world. Undoable. get_weather's icicles says it and how many hang now.",
+         Json{{"type", "object"},
+              {"additionalProperties", false},
+              {"required", {"amount"}},
+              {"properties", {{"amount", number(0, 1, "How much of their length, 0 to 1.")}}}},
+         false,
+         [&state](const Json& args, CommandContext& context) {
+             const float amount = args["amount"].get<float>(), before = state.scene.icicles;
+             if (amount != before) {
+                 state.scene.icicles = amount;
+                 context.record(scene_change(
+                     state, [&state, before] { state.scene.icicles = before; }, [&state, amount] { state.scene.icicles = amount; }));
+             }
+             return CommandResult::success({{"amount", amount}});
+         }});
+    add(registry,
         {"get_weather",
          "The scene's weather (null: none, the flat sky), what the view shows now (mid-blend it differs), "
          "how far a blend has come (1: done), what is falling (rain, snow), the ground now (wetness, "
@@ -384,6 +404,8 @@ void register_weather_commands(ai::CommandRegistry& registry, EditorState& state
                                {"wet", state.weather_lens != nullptr ? state.weather_lens->wet() : 0.0f},
                                {"frost", state.weather_lens != nullptr ? state.weather_lens->frost() : 0.0f},
                                {"drawn", s.lens}};
+             const Icicles::Stats hanging = state.icicles != nullptr ? state.icicles->stats() : Icicles::Stats{};
+             out["icicles"] = {{"amount", state.scene.icicles}, {"hanging", hanging.icicles}, {"tiles", hanging.tiles}, {"rays", hanging.rays}};
              return CommandResult::success(std::move(out));
          }});
 }

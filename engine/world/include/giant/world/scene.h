@@ -2006,6 +2006,8 @@ public:
     // How much of the weather gets on the camera's lens (0 none to 1): drops of rain and spray that run down
     // and dry, frost from the edges in in the cold. The view's alone.
     float weather_on_lens = 0.0f;
+    // Icicles under what overhangs while snow lies and it freezes, by themselves: how much of their length, 0 none to 1.
+    float icicles = 1.0f;
 
     // Damage kept (damage.h), by cell: copied, saved and loaded with the
     // scene, not undone by itself (commands record it). Setting a cell's
@@ -2175,6 +2177,7 @@ struct WorldIndex {
     std::vector<WeatherZone> weather_zones;
     bool weather_everywhere = false; // as Scene::weather_everywhere
     float weather_on_lens = 0.0f;    // as Scene::weather_on_lens
+    float icicles = 1.0f;            // as Scene::icicles
     std::vector<std::string> meshes; // imported when the world opens
     std::vector<CellCoord> cells;    // cells that have a file
     // The ground: one sample spacing and material for every tile, and the

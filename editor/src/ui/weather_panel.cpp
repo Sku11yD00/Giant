@@ -96,6 +96,10 @@ void WeatherPanel::draw_groups(const world::Weather& w) {
             run("set_weather_lens", {{"amount", std::clamp(lens, 0.0f, 1.0f)}}, edit_group());
         }
         item_note("Rain drops on the camera's lens, running down and drying, and frost from the edges in the cold. 0: none.");
+        if (float icicles = m_state.scene.icicles; ImGui::SliderFloat("Icicles", &icicles, 0.0f, 1.0f, "%.2f")) {
+            run("set_icicles", {{"amount", std::clamp(icicles, 0.0f, 1.0f)}}, edit_group());
+        }
+        item_note("They hang from roof edges by themselves while snow lies and it freezes. 0: none.");
     }
     if (ImGui::CollapsingHeader("Storms###storms_group")) {
         slider("Storms", "storms", w.storms, 0.0f, 1.0f, "Thunderstorms that drift by, each with its own rain and lightning.");

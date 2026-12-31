@@ -13147,6 +13147,15 @@ clocks the drops live by; `FrameInput::lens_*` hands them to the picture's
 last pass (post.slang, lens.slang), which works out drops and frost at each
 pixel from hashes (no texture, no pass more; off, a bit tested).
 
+Icicles (`Scene::icicles`, 1 as a scene starts; `set_icicles`): `Icicles`
+(editor/src/icicles.h) finds the edges that overhang open air within 32 m of
+the camera by rays into the physics, a few dozen a frame, and hangs them
+there while snow lies and it freezes, each from a hash of its place, so the
+same edges always bear the same ones and nothing is saved. Drawn through the
+figures' slots (`FigureDraws`), a chunk of 64 a tile of 4 m, sent again only
+when it changed. Edges with no collision, under another roof, or sloping by
+more than a fifth have none.
+
 In the editor a zone is a placed thing (`ui/weather_zone_things.h`): a ring at
 the land's height at its middle, moved and sized by its handles, with two cards
 in Details; its fields are set_weather_zone's own arguments, so a copy is the
