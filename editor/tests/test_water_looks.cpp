@@ -150,7 +150,8 @@ GIANT_TEST("water looks: with sliding turned off a dent's mud still settles; the
     water.plankton = 0.7f;
     GIANT_CHECK(water_look(water).lilies == 0.0f && water_look(water).plankton == 0.7f);
     water.kind = world::WaterKind::lake;
-    GIANT_CHECK(water_look(water).lilies == 0.4f && water_look(water).plankton == 0.7f);
+    water.level = 12.0f;
+    GIANT_CHECK(water_look(water).lilies == 0.4f && water_look(water).plankton == 0.7f && water_look(water).level == 12.0);
 
     std::vector<render::WaterLook> looks(3), out;
     looks[1].turbidity = 0.2f;

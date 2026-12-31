@@ -1036,7 +1036,6 @@ std::vector<world::Water> WaterWake::leave(const world::Scene& scene) {
             lake.turbidity = from->turbidity;
             lake.waves = from->waves;
             lake.litter = from->litter;
-            lake.lilies = from->lilies;
             lake.plankton = from->plankton;
         }
         lake.kind = world::WaterKind::lake;

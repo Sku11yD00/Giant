@@ -8702,7 +8702,9 @@ body gets its own look (colour, absorption, turbidity, waves, litter:
 the leaves and twigs afloat on it, drawn in water.slang's litter_here, one
 at most to a square of 0.64 m, moved down a river's course by its flow, at
 rest on a lake in loose drifts; none in a river's mouth, on a river over
-63 m wide, or where water simulated live runs); a lake's
+63 m wide, or where water simulated live runs; lilies: the pads that cover
+its shallows, rooted by the ground's heights within 180 m; plankton: what
+glows by night where it is stirred); a lake's
 shore is cut into triangles at its level by ear clipping (a shore that
 crosses itself is not drawn, counted in the stats panel and
 `last_frame.water.broken_lakes`; the water commands refuse one,

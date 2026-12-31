@@ -128,7 +128,7 @@ bool shore_rounds(const std::vector<world::WaterPoint>& shore);
 std::vector<world::WaterPoint> rounded_shore(const std::vector<world::WaterPoint>& shore);
 // The preset whose look this is (its colour, clearness and waves), or null.
 const WaterPreset* water_preset_of(const world::Water& water);
-// Its look as set_water takes it (color, absorption, turbidity, waves; a river's flow).
+// Its look as set_water takes it (color, absorption, turbidity, waves; a river's flow, a lake's lilies).
 ai::Json water_look_args(const WaterPreset& preset, world::WaterKind kind);
 
 // place_water, edit_water_points (register_water_commands registers them with its own).

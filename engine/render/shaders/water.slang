@@ -1047,6 +1047,7 @@ struct Look {
     float carried; // metres downstream they have gone by now, wrapped at k_course_period (under 0: it does not run)
     float lilies;   // how much of its shallows lily pads cover (0 to 1; still water)
     float plankton; // how strongly it glows by night where it is stirred (0 to 1)
+    float level;    // where its surface lies still (camera-relative: a lake's), for its lily pads
 };
 
 Look load_look(uint index) {
@@ -1064,9 +1065,10 @@ Look load_look(uint index) {
     l.caps = e.y;
     l.litter = e.z;
     l.carried = e.w;
-    const float2 g = asfloat(b.Load2(at + 48u));
+    const float3 g = asfloat(b.Load3(at + 48u));
     l.lilies = g.x;
     l.plankton = g.y;
+    l.level = g.z;
     return l;
 }
 
@@ -1706,7 +1708,7 @@ float4 lilies_here(WaterBed bed, float2 at, float3 p, float amount, float2 view,
     const float far = smoothstep(0.12, 0.35, away);
     float4 mean = float4(0.0, 0.0, 0.0, 0.0);
     if (far > 0.0) {
-        mean = float4(0.055, 0.10, 0.025, k_lily_covers * saturate(1.5 * amount) * lily_room(bed, at, p.xz, p.y));
+        mean = float4(0.055, 0.10, 0.025, 0.85 * k_lily_covers * amount * lily_room(bed, at, p.xz, p.y));
         if (far >= 1.0) {
             return mean;
         }
@@ -1722,7 +1724,7 @@ float4 lilies_here(WaterBed bed, float2 at, float3 p, float amount, float2 view,
     const uint h = weather_hash(key);
     const uint g = weather_hash(key + uint3(0u, 0u, 1u));
     const float unit = float(h & 0xffu) / 256.0;
-    const float share = saturate(1.5 * amount);
+    const float share = amount;
     float4 pad = float4(0.0, 0.0, 0.0, 0.0);
     if (unit < share) {
         const float full = lerp(0.085, 0.175, sqrt(float((h >> 8u) & 0xffu) / 255.0));
@@ -1733,13 +1735,16 @@ float4 lilies_here(WaterBed bed, float2 at, float3 p, float amount, float2 view,
         // (Small young ones at a raft's edge.)
         const float there = r < full * 1.03 + away ? saturate((lily_room(bed, at - off, p.xz - off, p.y) * share - unit) / 0.12) : 0.0;
         const float radius = full * lerp(0.4, 1.0, there);
-        const float wide = sqrt(across * across + (away * away - across * across) * (r > 1e-4 ? pow(dot(view, off / r), 2.0) : 1.0));
+        const float away_way = r > 1e-4 ? dot(view, off / r) : 1.0;
+        const float away_part = away_way * away_way;
+        const float wide = sqrt(across * across + (away * away - across * across) * away_part);
         const float angle = atan2(off.y, off.x) - 6.2831853 * float(g & 0xffu) / 255.0;
         const float turned = abs(frac(angle / 6.2831853 + 0.5) - 0.5) * 6.2831853; // (from its cleft, 0 to pi)
         // (Round, its rim a little wavy, cleft to its middle.)
         const float rim = radius * (1.0 + 0.025 * sin(angle * 5.0 + 6.0 * unit) - 0.04 * exp(-turned * 4.0));
         float cover = saturate((min(r + 0.5 * wide, rim) - max(r - 0.5 * wide, -rim)) / max(wide, 1e-4));
-        const float cleft = r * sin(min(turned, 1.5707963)) - (0.012 + 0.1 * r);
+        // (A wedge alone: behind its middle the pad is whole.)
+        const float cleft = max(r * sin(min(turned, 1.5707963)) - (0.012 + 0.1 * r), -r * cos(turned));
         cover *= saturate(cleft / max(wide, 1e-4) + 0.5);
         cover *= saturate(there * 6.0);
         // Green, some yellowed or red at the rim; its veins paler, running out from the middle; darker where it is wet
@@ -3077,6 +3082,7 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         const float2 cells = (fields.on & 4u) != 0u ? foam_cells(fields, camera_place.xz + p.xz, footprint) : float2(0.5, 1.0);
         caps = max(caps, max(cells.x * smoothstep(0.02, 0.35, wake_foam), smoothstep(0.4, 1.0, wake_foam)) * cells.y);
     }
+    const float parted_all = parted_foam; // (glowing plankton's)
     // On a river's own course all of that is one foam, drawn through its froth's cells.
     float foam_shade = drop.z > 0.0 ? drop.y : 1.0;
     if (course.x >= 0.0 && (fields.on & 4u) != 0u && course_face < 1.0) {
@@ -3474,13 +3480,16 @@ float4 ps_main(WaterVaryings i) : SV_Target {
             }
         }
     }
-    // Lily pads over that.
-    if (look.lilies > 0.0 && weather && frozen < 1.0 && !sheet && !lip_drawn && speed < 0.2 && !coursed) {
+    // Lily pads over that, as far as the ground is known (faded out before it is not) and where the lake lies at its own
+    // level: none on what it floods, live.
+    const float lily_here = (1.0 - smoothstep(k_bed_reach * (2.0 / 3.0), k_bed_reach * 0.95, length(p.xz))) *
+                            (1.0 - smoothstep(0.25, 0.4, abs(p.y - look.level)));
+    if (look.lilies > 0.0 && lily_here > 0.0 && weather && frozen < 1.0 && !sheet && !lip_drawn && speed < 0.2 && !coursed) {
         const WaterBed bed = load_bed();
         if (bed.samples != 0u) {
             const float2 seen_way = v.xz / max(length(v.xz), 1e-4);
             const float4 pad = lilies_here(bed, at, p, look.lilies, seen_way, pixel_width, litter_away);
-            const float pads = pad.w * edge * (1.0 - frozen) * saturate(2.0 - speed / 0.1);
+            const float pads = pad.w * edge * (1.0 - frozen) * saturate(2.0 - speed / 0.1) * lily_here * (1.0 - 0.7 * saturate(foam));
             if (pads > 0.0) {
                 float3 lit = sky_up + f.sun_light.rgb * (saturate(l.y) * sun * 0.31830989);
                 if (have) {
@@ -3493,10 +3502,11 @@ float4 ps_main(WaterVaryings i) : SV_Target {
             }
         }
     }
-    // Glowing plankton: by night, where a wave breaks, foam runs up the shore or something moves through it.
+    // Glowing plankton: by night, where a wave breaks, something moves through it or a current runs round what stands
+    // in it. (With no sky, by how little its sun gives.)
     if (look.plankton > 0.0 && frozen < 1.0) {
-        const float dark = sky_on ? sky_night(sky) : 1.0;
-        const float lights = max(stirred, max(caps, max(surf_foam, parted_foam)) * edge);
+        const float dark = sky_on ? sky_night(sky) : 1.0 - saturate(2.0 * dot(f.sun_light.rgb, float3(0.2126, 0.7152, 0.0722)) * saturate(l.y));
+        const float lights = max(stirred, max(caps, max(surf_foam, parted_all * saturate(speed / 0.3))) * edge);
         own += k_plankton_glow * (look.plankton * dark * lights * lights * (3.0 - 2.0 * min(lights, 1.0)) * (1.0 - frozen) * (1.0 - littered));
     }
     // Ice over it: lit as a rough surface (clear ice darker: the light goes

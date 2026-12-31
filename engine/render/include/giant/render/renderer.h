@@ -1920,8 +1920,9 @@ struct WaterLook {
     // How much of its shallows (0.1 to 2 m deep, still water, where set_foliage_heights holds the ground) lily pads
     // cover, in rafts (0 none to 1).
     float lilies = 0.0f;
+    double level = 0.0; // where its surface lies still (world y): pads lie within a hand of it, none on what it floods
     // How strongly plankton in it glows by night where it is stirred: breakers, whitecaps, wakes, what stands in a
-    // current (0 none to 1).
+    // current (0 none to 1; not a river's rapids).
     float plankton = 0.0f;
 };
 struct WaterVertex {
@@ -2499,6 +2500,7 @@ struct RenderStats {
     bool air_shelter = false;   // how open the air is worked out (the weather's haze kept out of closed rooms)
     bool water_shore = false;   // the shore map read by shading this frame (the ground wet by the water)
     bool water_bed = false;     // the sea read the ground's heights this frame (its shoaling, its breakers)
+    bool water_ground = false;  // the water had the ground's heights this frame (the sea's bed, lily pads)
     bool water_chop = false;    // the seas were drawn with the chop's fields this frame
     bool water_ripples = false; // the water was drawn with the ripples' fields this frame
     bool water_wakes = false;   // and with the waves of what moves in it
@@ -3188,6 +3190,7 @@ private:
     bool upload_assemblies(rhi::CommandList& cmd); // the placements and entries, when they changed
     // GPU foliage: its ground uploaded (every frame, within the budget), and this frame's grown
     // into the instance buffer's room after the scene's (m_foliage_kinds, m_foliage_grown).
+    bool lilies_wanted(const FrameInput& frame) const;
     void grow_foliage(rhi::CommandList& cmd, const FrameData& data, const FrameInput& frame, float distance);
     void far_grass(rhi::CommandList& cmd, std::span<const gpu::FoliageGrow> table);
     float far_grass_leaf(const FoliageKind& f, double spacing) const;

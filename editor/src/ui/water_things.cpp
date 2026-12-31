@@ -182,7 +182,7 @@ void draw_look(const EditorState& state, const PlacedItem& item, DetailsEdit& ed
         }
         ImGui::EndCombo();
     }
-    item_help("Kind of water", "Ready-made looks: colour, clearness, murk and waves (a river's flow too). Its shape stays.");
+    item_help("Kind of water", "Ready-made looks: colour, clearness, murk and waves (a river's flow and a lake's lily pads too). Its shape stays.");
     bool visible = water.visible;
     if (ImGui::Checkbox("Shown", &visible)) edit.set("visible", visible);
     item_help("Shown", "Off: neither drawn nor wet, and nothing floats in it.");
