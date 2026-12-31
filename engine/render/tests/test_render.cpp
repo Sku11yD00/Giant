@@ -775,7 +775,7 @@ GIANT_TEST("render: passes are timed on the GPU, in order") {
     };
     frame.settings.gpu_culling = false;
     s.draw(frame);
-    GIANT_CHECK(names() == (std::vector<std::string>{"streaming", "voxels", "gi", "raster", "multisampling", "ambient occlusion", "contact shadows", "bounce light", "shading", "screen reflections", "post",
+    GIANT_CHECK(names() == (std::vector<std::string>{"streaming", "voxels", "gi", "raster", "multisampling", "ambient occlusion", "contact shadows", "bounce light", "edge list", "edge surfaces", "shading", "screen reflections", "post",
                                                      "anti-aliasing"}));
     frame.settings.gpu_culling = true;
     frame.settings.occlusion_culling = true;
@@ -846,13 +846,13 @@ GIANT_TEST("render: skin spreads its light in a pass of its own after shading, w
     s.draw(frame);
     GIANT_CHECK(s.renderer->last_stats().subsurface_scattering);
     GIANT_CHECK(names() == (std::vector<std::string>{"streaming", "voxels", "gi", "raster", "multisampling", "ambient occlusion",
-                                                     "contact shadows", "bounce light", "shading", "subsurface scattering",
+                                                     "contact shadows", "bounce light", "edge list", "edge surfaces", "shading", "subsurface scattering",
                                                      "screen reflections", "post"}));
     // Without screen reflections: straight on to post.
     frame.settings.screen_space_reflections = false;
     s.draw(frame);
     GIANT_CHECK(names() == (std::vector<std::string>{"streaming", "voxels", "gi", "raster", "multisampling", "ambient occlusion",
-                                                     "contact shadows", "bounce light", "shading", "subsurface scattering", "post"}));
+                                                     "contact shadows", "bounce light", "edge list", "edge surfaces", "shading", "subsurface scattering", "post"}));
     frame.settings.screen_space_reflections = true;
     // The setting off, a debug view, no looks, or a look past them: no pass.
     frame.settings.subsurface_scattering = false;
@@ -4846,12 +4846,12 @@ GIANT_TEST("render: the sky's passes run before shading in lit views, the clouds
     frame.sky.on = true;
     st = s.draw(frame); // no cover: the air alone
     GIANT_CHECK(st.sky && st.physical_sky && !st.clouds && !st.cloud_shadows);
-    GIANT_CHECK(names() == (std::vector<std::string>{"streaming", "voxels", "gi", "raster", "multisampling", "sky", "ambient occlusion", "contact shadows", "bounce light", "air light", "shading", "screen reflections", "post"}));
+    GIANT_CHECK(names() == (std::vector<std::string>{"streaming", "voxels", "gi", "raster", "multisampling", "sky", "ambient occlusion", "contact shadows", "bounce light", "edge list", "air light", "edge surfaces", "shading", "screen reflections", "post"}));
     // The physical sky's passes run inside "sky"; off, the single-scattered sky and the flat ambient colours.
     frame.settings.physical_sky = false;
     st = s.draw(frame);
     GIANT_CHECK(st.sky && !st.physical_sky);
-    GIANT_CHECK(names() == (std::vector<std::string>{"streaming", "voxels", "gi", "raster", "multisampling", "sky", "ambient occlusion", "contact shadows", "bounce light", "air light", "shading", "screen reflections", "post"}));
+    GIANT_CHECK(names() == (std::vector<std::string>{"streaming", "voxels", "gi", "raster", "multisampling", "sky", "ambient occlusion", "contact shadows", "bounce light", "edge list", "air light", "edge surfaces", "shading", "screen reflections", "post"}));
     frame.settings.physical_sky = true;
     frame.settings.aerial_distance = NAN; // (kept in range)
     st = s.draw(frame);
@@ -4861,7 +4861,7 @@ GIANT_TEST("render: the sky's passes run before shading in lit views, the clouds
     st = s.draw(frame);
     GIANT_CHECK(st.sky && st.clouds && st.cloud_shadows);
     GIANT_CHECK(names() ==
-                (std::vector<std::string>{"streaming", "voxels", "gi", "raster", "multisampling", "sky", "clouds", "ambient occlusion", "contact shadows", "bounce light", "air light", "shading", "screen reflections", "post"}));
+                (std::vector<std::string>{"streaming", "voxels", "gi", "raster", "multisampling", "sky", "clouds", "ambient occlusion", "contact shadows", "bounce light", "edge list", "air light", "edge surfaces", "shading", "screen reflections", "post"}));
     // A bolt to the ground: drawn while it is lit, has a length and is near; not with the setting off.
     GIANT_CHECK(!st.lightning);
     frame.sky.bolt_top = {500.0, 1300.0, -3000.0};
@@ -9973,7 +9973,9 @@ GIANT_TEST("render: d3d12 multisampled, edge pixels' other surfaces shaded in th
         return a;
     };
     const auto look = [&](Renderer& r) { // the plain picture and the reference, as `frame` is set
-        for (u32 i = 0; i < 4; ++i) instances[i].mesh = r.builtin(i == 2 ? BuiltinMesh::sphere : BuiltinMesh::plane);
+        for (usize i = 0; i < instances.size(); ++i) {
+            instances[i].mesh = r.builtin(i == 2 && instances.size() == 4 ? BuiltinMesh::sphere : BuiltinMesh::plane);
+        }
         plain = draw(r, false, false);
         const std::vector<u8> fine = draw(r, false, true);
         reference.assign(plain.size(), 0);
@@ -10006,17 +10008,43 @@ GIANT_TEST("render: d3d12 multisampled, edge pixels' other surfaces shaded in th
             GIANT_CHECK(jagged.mean > 0.2 && smooth.mean < jagged.mean * 0.7);
             GIANT_CHECK(smooth.outside <= 8);
         }
-        // The shadow views too: every edge pixel's others there.
+        // The flat colours of a debug view, and how the shadows were found: a pixel's others there too.
         frame.settings.shadows = true;
         frame.settings.gi = false;
-        frame.settings.debug_view = DebugView::shadow_filter;
-        draw(*renderer, true, false);
+        for (const DebugView view : {DebugView::clusters, DebugView::shadow_filter}) {
+            frame.settings.debug_view = view;
+            look(*renderer);
+            const Apart jagged = apart(plain);
+            const Apart smooth = apart(draw(*renderer, true, false));
+            std::printf("    edges in a debug view: %.2f levels from the reference, %.2f without multisampling; at most %d outside\n",
+                        smooth.mean, jagged.mean, smooth.outside);
+            GIANT_CHECK(smooth.outside <= 8 && smooth.mean <= jagged.mean + 0.01);
+        }
         frame.settings.debug_view = DebugView::lit;
     }
-    // More of them than there is room for: a pixel's largest other alone, and with room for hardly
-    // any, most edges jagged. Never a wrong light.
-    double before = 0.0;
-    for (const u32 room : {16u, 300u}) {
+    // Two layers of narrow strips across each other, seen straight down: some 2,900 edge pixels, 200
+    // of them with two others, 3,100 others in all. Room for all of them but nearly full: each
+    // pixel's largest alone, so only those 200 change, and hardly. Room for hardly any: most
+    // edges jagged. Never a wrong light.
+    instances.assign(27, instances[3]);
+    for (u32 i = 0; i < 26; ++i) {
+        const bool upper = i < 13;
+        const float turn = upper ? 0.2f : 1.37f; // (from x towards z)
+        const double along = 0.6 * (double(i % 13) - 6.0);
+        instances[i].position = DVec3{300.0 + along * std::cos(turn), upper ? 1.0 : 0.0, along * std::sin(turn)};
+        instances[i].rotation = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, -turn);
+        instances[i].scale = {0.17f, 1.0f, 40.0f};
+        instances[i].material = upper ? 0u : 2u;
+    }
+    materials.resize(3);
+    materials[2].base_color = {0.1f, 0.2f, 0.7f};
+    frame.materials = materials;
+    frame.instances = instances;
+    frame.view.position = {300.0, 8.0, 0.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -1.5707963f);
+    std::vector<u8> all;
+    double all_mean = 0.0;
+    for (const u32 room : {0u, 3300u, 16u}) {
         RendererDesc rd;
         rd.edge_surfaces = room;
         auto renderer = Renderer::create(*device, rd);
@@ -10024,12 +10052,26 @@ GIANT_TEST("render: d3d12 multisampled, edge pixels' other surfaces shaded in th
         if (renderer == nullptr) return;
         look(*renderer);
         const Apart jagged = apart(plain);
-        const Apart some = apart(draw(*renderer, true, false));
-        GIANT_CHECK(renderer->last_stats().edge_room == room);
-        std::printf("    room for %u: %.2f levels from the reference (jagged %.2f), at most %d outside\n", room, some.mean, jagged.mean, some.outside);
-        GIANT_CHECK(some.outside <= 8 && some.mean <= jagged.mean + 0.01);
-        if (room == 300u) GIANT_CHECK(some.mean < before);
-        before = some.mean;
+        const std::vector<u8> image = draw(*renderer, true, false);
+        const Apart some = apart(image);
+        GIANT_CHECK(room == 0u || renderer->last_stats().edge_room == room);
+        if (room == 0u) {
+            all = image;
+            all_mean = some.mean;
+        }
+        u32 changed = 0;
+        for (usize i = 0; i < all.size() && image.size() == all.size(); i += 4) {
+            changed += std::abs(int{all[i]} - int{image[i]}) > 2 || std::abs(int{all[i + 2]} - int{image[i + 2]}) > 2 ? 1u : 0u;
+        }
+        std::printf("    strips, room for %u: %.2f levels from the reference (jagged %.2f), at most %d outside, %u pixels not as with room for all\n",
+                    room, some.mean, jagged.mean, some.outside, changed);
+        GIANT_CHECK(some.outside <= 8);
+        if (room != 16u) {
+            GIANT_CHECK(some.mean < jagged.mean * 0.7);
+            GIANT_CHECK(room == 0u || (changed > 20 && changed < 600 && some.mean < all_mean * 1.3));
+        } else {
+            GIANT_CHECK(changed > 1000 && some.mean <= jagged.mean + 0.01);
+        }
     }
     GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
     device->destroy(target);

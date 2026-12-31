@@ -8204,12 +8204,13 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
                      m_width <= 16384 && m_height <= 16384 &&
                      m_edge_reset.valid() && m_edge_args.valid() && m_edge_shade.valid();
     if (edge_pass && !m_edge_surfaces.valid() && !m_edges_failed) {
-        // Room for a surface a pixel (a wood at 4K lists about one in three, more the fewer the
-        // pixels); with more than that each pixel's largest alone (cs_edge_args).
-        // (At most 65,535 groups of 64 to shade them with: a dispatch's most, and about one in two
-        // pixels at 4K.)
-        const u32 wanted = m_desc.edge_surfaces != 0 ? m_desc.edge_surfaces : std::max(m_width * m_height, 1024u);
-        m_edge_room = std::clamp(wanted, 1u, 65535u * 64u);
+        // Room for a surface a pixel up to 4.2 million (50 MB), for half the pixels from about 4K up
+        // (a wood at 4K lists about one in three, more the fewer the pixels); near its end each
+        // pixel's largest alone (cs_edge_args).
+        const u32 pixels = m_width * m_height;
+        m_edge_room = m_desc.edge_surfaces != 0
+                          ? std::min(m_desc.edge_surfaces, pixels * 3)
+                          : std::max({std::min(pixels, 1u << 22), pixels / 2, 1024u});
         rhi::BufferDesc desc;
         desc.size = gpu::edge_buffer_bytes(m_width, m_height, m_edge_room);
         desc.usage = rhi::BufferUsage::shader_read | rhi::BufferUsage::shader_write;

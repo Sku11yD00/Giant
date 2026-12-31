@@ -3427,6 +3427,7 @@ static const uint k_edge_most_now = 8u; // others a pixel lists at most this fra
 static const uint k_edge_most_used = 16u; // (as this frame's list was made: k_edge_most_now is the next one's once cs_edge_args ran)
 static const uint k_edge_wanted = 12u;  // how many there were to list where that is 1
 static const uint k_edge_none = 0xFFFFFFFFu;
+static const uint k_edge_row = 1024u; // groups across cs_edges' dispatch (65,535 on an axis are the most: 4 million surfaces)
 uint edge_list_at(Extras e) { return k_edge_header + e.edge_width * e.edge_height * 4u; }
 uint edge_light_at(Extras e) { return edge_list_at(e) + e.edge_room * 4u; }
 // A surface's light as kept, in 8 bytes: rgb as halves (clamped to a half's largest), and
@@ -4329,7 +4330,7 @@ void list_edges(Extras extras, uint2 pixel, bool inside) {
         others += group_samples(groups, g) != 0u ? 1u : 0u;
     }
     RWByteAddressBuffer edges = write_buffer(extras.edges_write);
-    // (More than there is room for last frame: only each pixel's largest other, cs_edge_args.)
+    // (Nearly more than there is room for last frame: only each pixel's largest other, cs_edge_args.)
     const uint most = edges.Load(k_edge_most_now);
     if (most < 3u) {
         const uint wanted = WaveActiveSum(others);
@@ -4559,11 +4560,13 @@ void cs_edge_args(uint3 id : SV_DispatchThreadID) {
     const uint most = edges.Load(k_edge_most_now);
     const uint wanted = most < 3u ? edges.Load(k_edge_wanted) : listed;
     // The next frame's: its list starts empty, and holds each pixel's largest other surface alone
-    // where this one had more than there is room for (until a tenth of the room would stay free).
-    const uint room = most < 3u ? extras.edge_room - extras.edge_room / 10u : extras.edge_room;
+    // once nine tenths of the room are asked for (before the room runs out: what comes after its end
+    // is drawn jagged), until a quarter of it would stay free.
+    const uint room = extras.edge_room - extras.edge_room / (most < 3u ? 4u : 10u);
     edges.Store4(0, uint4(0u, count, wanted > room ? 1u : 3u, 0u));
     edges.Store(k_edge_most_used, most);
-    write_buffer(push.behind).Store3(0, uint3((count + 63u) / 64u, 1u, 1u));
+    const uint groups = (count + 63u) / 64u;
+    write_buffer(push.behind).Store3(0, uint3(min(groups, k_edge_row), (groups + k_edge_row - 1u) / k_edge_row, 1u));
 }
 
 // One listed surface a lane: shaded as shade_pixel shades a pixel's other surfaces, with what it
@@ -4575,11 +4578,12 @@ void cs_edges(uint3 id : SV_DispatchThreadID) {
     g_edges = true;
     const Extras extras = load_extras(push.extras, push.extras_offset);
     RWByteAddressBuffer edges = write_buffer(extras.edges_write);
-    if (id.x >= edges.Load(4)) {
+    const uint slot = id.y * (k_edge_row * 64u) + id.x;
+    if (slot >= edges.Load(4)) {
         return;
     }
     const Frame f = load_frame(push.frame, push.frame_offset);
-    const uint word = edges.Load(edge_list_at(extras) + id.x * 4u);
+    const uint word = edges.Load(edge_list_at(extras) + slot * 4u);
     if (word == k_edge_none) {
         return; // (a slot of a pixel the list had no room for)
     }
@@ -4646,5 +4650,5 @@ void cs_edges(uint3 id : SV_DispatchThreadID) {
         }
     }
     const Shaded shaded = shade_surface(f, extras, through, v, h, change, false, false, beside, lent, lendable, sun_lent);
-    edges.Store2(edge_light_at(extras) + id.x * k_edge_light_bytes, edge_word(shaded.radiance));
+    edges.Store2(edge_light_at(extras) + slot * k_edge_light_bytes, edge_word(shaded.radiance));
 }

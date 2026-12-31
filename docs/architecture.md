@@ -1355,13 +1355,13 @@ an offline cooker can use it without a device.
   particles, hair and the screen's reflections work as before, on the
   pixel's main surface. The other surfaces, the ones with
   the most samples first, go into a word a pixel (`m_sample_groups`),
-  and `resolve.slang` shades each of them once more, along one of its
-  samples, and mixes them all as their samples stand to each other
+  and `resolve.slang`'s `cs_edges` shades each of them, along one of its
+  samples, and shading mixes them with the pixel's own as their samples stand to each other
   (`multisampling_surfaces`, 2 to 4, says how many of a pixel's surfaces
   are listed and shaded, its own with them: 3 as it comes, so a third
   surface, the inside of a far crown mostly, is shaded too and a fourth
-  left out; in one loop over the pixel's surfaces so that the shading
-  is in the shader once), each lit one weighed by 1 over 1 + its exposed brightness so
+  left out; the list has room for one a pixel, half that above 4 million
+  pixels, and near its end each pixel lists its largest alone), each lit one weighed by 1 over 1 + its exposed brightness so
   that one bright sample does not leave the edge jagged (giving way to
   the plain mean where something is many times white, a lamp, so that
   bloom gets a small bright thing's whole light wherever it sits in the

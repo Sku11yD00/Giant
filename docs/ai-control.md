@@ -967,7 +967,7 @@ LOD error in pixels, debug view (`lit`, `clusters`, `lod_levels`, `triangles`, `
   at as many shadings each)
   With multisampling an edge pixel's other surfaces are listed and shaded in a pass of their own
   ("edge surfaces" in the GPU's timings), then mixed in by shading; `last_frame.edge_pass`: it ran,
-  `edge_room`: the surfaces it has room for (one a pixel, 4.2 million at most). Past that each
+  `edge_room`: the surfaces it has room for (one a pixel up to 4.2 million, half the pixels above). Past nine tenths of it each
   pixel's largest other alone, until the frame's fit again.
 - `multisampling_hair_layers` (default on: a hairstyle's cut-out cards near each other in depth are
   one surface, and a pixel of hair shades one other surface at most,

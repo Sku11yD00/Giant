@@ -2416,7 +2416,7 @@ struct RenderStats {
     bool sun_pass = false;           // sun shadows looked up, in their own pass before shading (lit views with shadows, or with open_pass)
     bool open_pass = false;          // that pass also found how open to the sky each surface stands (rain, snow or blown sand lies, something may shelter)
     bool edge_pass = false;          // with multisampling: edge pixels' other surfaces listed and shaded in their own pass, one to a GPU lane ("edge surfaces" in the timings), and mixed in by shading
-    u32 edge_room = 0;               // the surfaces it has room to list (past it each pixel's largest other alone; past that too, none: jagged there)
+    u32 edge_room = 0;               // the surfaces it has room to list (near its end each pixel's largest other alone; past it none: jagged there)
     bool contact_shadows = false;    // the sun's contact shadows marched
     bool subsurface_scattering = false; // skin's light spread this frame
     u32 occluders = 0;               // characters' capsules shading the light round them
@@ -2578,7 +2578,7 @@ struct RendererDesc {
     // only what shading asks for (tests that count pages).
     bool shadow_cover = true;
     // Multisampling's edge surfaces a frame has room for (RenderStats::edge_room; 12 bytes each).
-    // 0: one a pixel, 4.2 million at most (one in two at 4K, where a wood lists one in three).
+    // 0: one a pixel up to 4.2 million, half the pixels above that (4K and more; a wood there lists one in three).
     u32 edge_surfaces = 0;
     // Local lights' shadow tiles of 256 x 256 depths (256 KiB each; the
     // default is 48 MiB): a spot light takes one, a point light six; one
