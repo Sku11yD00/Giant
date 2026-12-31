@@ -2394,11 +2394,14 @@ GIANT_TEST("a road's cards: nothing asked for untouched; every control dragged, 
                                                      {"snow_tracks", 0.123}, {"dry_roughness", 0.33}, {"image", "half"}, {"image_way", "up"}, {"image_flipped", true}, {"image_length", 7.0},
                                                      {"clear_crossings", false},
                                                      {"maps", {{"base_color", "a.png"}, {"normal", "b.png"}, {"roughness", "r.png"}}}}}}).ok);
-            for (float y = row; y < 2990.0f; y += row) {
-                frame({13.0f, y}, false);
-                frame({13.0f, y}, true);
-                frame({13.0f, y}, false);
-                frame({-100, -100}, false);
+            // (Twice down: a setting that goes with what it is of, as Dry roughness with its image, moves the rest up a row.)
+            for (int pass = 0; pass < 2; ++pass) {
+                for (float y = row; y < 2990.0f; y += row) {
+                    frame({13.0f, y}, false);
+                    frame({13.0f, y}, true);
+                    frame({13.0f, y}, false);
+                    frame({-100, -100}, false);
+                }
             }
             const world::RecipeStep& s = f.road();
             GIANT_CHECK(near(s.amount, 0.1f) && s.layer == 0 && s.edge == usual.edge && s.wear == usual.wear && s.road_color == usual.road_color);
