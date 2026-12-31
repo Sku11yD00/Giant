@@ -17627,9 +17627,31 @@ GIANT_TEST("render: d3d12 the ground under the water's level and just over it is
     const auto north = draw(0.5f, false, 0, 2);
     frame.settings.wet_shores = false;
     const auto off = draw(0.5f);
+    // Ground with grass on it: green over the water, silt under it; sand stays sand.
+    frame.settings.wet_shores = true;
+    materials[0].terrain = true;
+    std::vector<TerrainLayer> layers(1);
+    layers[0].base_color = {0.10f, 0.30f, 0.06f};
+    frame.terrain_layers = layers;
+    const auto lawn = draw(-1.0f), bed = draw(0.5f);
+    layers[0].base_color = {0.45f, 0.36f, 0.22f};
+    const auto sand = draw(-1.0f), sand_bed = draw(0.5f);
+    // (The same green ground under the level three cells from the water, a hollow behind a dam: still a lawn. And
+    // under a sea's swash or swell but over its still level: no bed either.)
+    layers[0].base_color = {0.10f, 0.30f, 0.06f};
+    const auto hollow = draw(0.5f, false, 3);
+    frame.water_shore.sea_level = origin.y - 0.2;
+    frame.water_shore.swash = 0.7f;
+    const auto beach = draw(0.5f);
+    frame.water_shore.swash = -0.7f;
+    const auto swell = draw(0.5f);
+    frame.water_shore.sea_level = 0.0;
+    frame.water_shore.swash = 0.0f;
+    frame.terrain_layers = {};
+    materials[0].terrain = false;
     const usize size = usize{k_w} * k_h * 4;
     bool whole = true;
-    for (const auto* p : {&under, &lapped, &damp, &high, &nothing, &off, &far_damp, &far_under, &west, &north}) whole = whole && p->size() == size;
+    for (const auto* p : {&under, &lapped, &damp, &high, &nothing, &off, &far_damp, &far_under, &west, &north, &lawn, &bed, &sand, &sand_bed, &hollow, &beach, &swell}) whole = whole && p->size() == size;
     GIANT_CHECK(whole);
     if (whole) {
         const auto px = [](const std::vector<u8>& p) {
@@ -17648,6 +17670,21 @@ GIANT_TEST("render: d3d12 the ground under the water's level and just over it is
         GIANT_CHECK(px(damp) > px(under) + 2 && px(damp) < px(high) - 2); // between
         GIANT_CHECK(std::abs(px(nothing) - px(high)) <= 1 && std::abs(px(off) - px(high)) <= 1);
         GIANT_CHECK(std::abs(px(far_damp) - px(high)) <= 1 && std::abs(px(far_under) - px(high)) <= 1);
+        // (How much greener than red the middle is.)
+        const auto greener = [](const std::vector<u8>& p) {
+            const usize i = (static_cast<usize>(k_h / 2 + 5) * k_w + k_w / 2) * 4;
+            return static_cast<int>(p[i + 1]) - static_cast<int>(p[i]);
+        };
+        std::printf("shore grass: greener by %d over the water, %d under it; sand %d and %d\n", greener(lawn), greener(bed), greener(sand), greener(sand_bed));
+        GIANT_CHECK(greener(lawn) > 25 && greener(bed) < 5);
+        // (Silt has less yellow in it than this sand: red over blue, as shares of the red.)
+        const auto yellow = [](const std::vector<u8>& p) {
+            const usize i = (static_cast<usize>(k_h / 2 + 5) * k_w + k_w / 2) * 4;
+            return 1.0 - static_cast<double>(p[i + 2]) / std::max<double>(p[i], 1.0);
+        };
+        std::printf("shore grass: greener by %d in a hollow, %d under a swash, %d under a swell; sand yellow %.2f and %.2f\n", greener(hollow), greener(beach), greener(swell), yellow(sand), yellow(sand_bed));
+        GIANT_CHECK(greener(hollow) > 25 && greener(beach) > 15 && greener(swell) > 15);
+        GIANT_CHECK(std::abs(yellow(sand) - yellow(sand_bed)) < 0.06);
         // The map lies the right way round: water west of the camera wets the screen's left (the camera looks
         // straight down, its up to the north: -z), water north of it the screen's top; the other side dry.
         const auto at = [](const std::vector<u8>& p, u32 x, u32 y) {

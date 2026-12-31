@@ -1897,6 +1897,9 @@ struct WaterLook {
     // grow high enough to break where the wind has room (world::surf_share:
     // a narrow lake's none).
     float surf = 1.0f;
+    // The share of the wind's whitecaps it has (0 to 1; a sea has all of them whatever this says): a river none,
+    // its waves are the current's; a lake the fewer the calmer it is.
+    float caps = 1.0f;
 };
 struct WaterVertex {
     DVec3 position{}; // world, on the surface
@@ -1971,7 +1974,8 @@ struct WaterShoreInput {
     u64 version = 0;
     // The sea's swash: where the map's sea stands `swash` metres over its still level `sea_level` (world) for
     // the breakers' sheet running up the beach (water_swash), the ground from the still level up to it is
-    // filmed with water, fading out toward its top: wet sand that mirrors the sky. 0: none.
+    // filmed with water, fading out toward its top: wet sand that mirrors the sky. 0: none. Under 0: the map's
+    // sea stands that far over its still level for another reason (its swell's crests), nothing filmed.
     double sea_level = 0.0;
     float swash = 0.0f;
 };
