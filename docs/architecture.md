@@ -5397,8 +5397,17 @@ strikes far softer than its whole mass, and the default strength keeps a
 tree of the same size from felling its neighbour: no chain through a whole
 forest. `impact` reaches trees as well (the distance is to the trunk's
 segment, foot to top). At most 64 trees start falling a step, the hardest
-struck first, 512 move at once and 16384 lie fallen; blows past that are
-shrugged off (counted). A fallen tree at rest sleeps (costing the steps
+struck first, and 512 move at once as bodies. The rest a blow is enough for
+wait their turn (`ForestStats::queued`): more bodies the next steps, and
+once 512 move, trees tipped over with none (`Forest::Tip`: a rod about its
+foot, 3/2 g sin(angle) / height, to where a tree laid far off would lie, one
+small spring back; 256 a step). So a wood stamped flat goes down in one
+sweep from the blow outward, 6000 trees started within half a second and
+down in two to four (the tall ones last), where waiting for bodies to
+come to rest would take minutes. They strike nothing on their way and lie
+with no body. A cell placed again meanwhile (the stomp dents its ground)
+carries both along; kept or saved meanwhile, each is kept as it will lie.
+16384 lie fallen; blows past that are shrugged off (counted). A fallen tree at rest sleeps (costing the steps
 nothing) and wakes, falling on, when what it rests on goes (a tree it leant
 on felled, a building's piece come loose).
 
@@ -5408,9 +5417,9 @@ body's pose with the point's scale). `emit_scatter` draws a cell's fallen
 trees after all its other points, so while the same trees are falling only
 their instances are made again, in place (`rebuild_fallen`, telling the
 renderer only that range changed, as a ground-only change does); a tree
-starting to fall or standing up again rebuilds the cell once, at most 8
+starting to fall or standing up again rebuilds the cell, at most 8
 cells a frame (`SceneFrame::fallen_rebuilds_per_frame`; the rest wait for
-the next frames, drawn as they were). A stale list
+the next frames, drawn as they were, those that waited longest first). A stale list
 (another serial) is never drawn. Stopping simulating stands every tree up
 again; a cell placed again does so for its trees; a new scene forgets the
 forest's ids as the scene's bodies clear the world whole
@@ -5529,7 +5538,8 @@ What breaks costs by distance from the camera, in rings:
   by `impact` is laid down at once (`Forest::lay`): tipped about its foot
   away from the blow until its top meets the first fixed body a ray down
   finds there that is not a standing trunk (45 to 108 degrees over), at most `lays_per_impact`
-  (2048) a blow, hardest first. The editor gives the forest the scatter
+  (2048) a blow at once, hardest first (the rest tip over in the next steps,
+  and so does one near the camera whose trunk is not made yet). The editor gives the forest the scatter
   cells the blow reaches first (`PhysicsState::impact`, nearest first, at
   most 65536 points), and keeps a far cell only while trees in it lie.
 - Far: the voxel world follows the instances, so rubble and fallen trees
