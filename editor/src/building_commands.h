@@ -128,9 +128,9 @@ struct RoofEdgePiece {
     bool turned = false;   // its outer side is the kit's -z: laid turned round
 };
 // The set's roof_edge pieces that can run along an eave: longer than twice their height and depth and a
-// quarter of the module to four long, at most a quarter of a storey high and a third of a module deep, all as
-// long as the first (within a twentieth). A corner, an end cap or a panel named an edge is none (`why`, if
-// given, says so when no piece is left). A file's outer side is the one its body lies on from its own origin
+// quarter of the module to four long, at most a quarter of a storey high and a third of a module deep, alike:
+// of those not named an end or a corner, the one nearest the module long and its like (a twentieth in length,
+// a quarter in height and depth). `why`, if given, says why no piece is left. A file's outer side is the one its body lies on from its own origin
 // (its origin at its back); one made round its origin has it at +z, as a roof piece's low edge. `read`: import
 // files not in memory yet.
 std::vector<RoofEdgePiece> roof_edge_pieces(const EditorState& state, const world::BuildingSet& set, bool read, std::string* why = nullptr);

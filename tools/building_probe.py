@@ -381,7 +381,7 @@ def main() -> int:
             cut = run("build_building", {"set": "pictured kit", "points": [[-90, 0, 60], [-79.8, 0, 60], [-79.8, 0, 66], [-90, 0, 66]], "roof": "gable"})
             gutters = [i for i in (cut or {}).get("ids", []) if tool("get_entity", {"id": i}).get("name") == "roof_edge"]
             say(f"  its eaves have {len(gutters)} gutters")
-            if cut and len(gutters) < 6:
+            if cut and len(gutters) != 8:
                 probe.bad("the pictured house's eaves are not all lined with its gutter")
             if cut and not cut.get("walls_cut"):
                 probe.bad("the pictured house of 10.2 m has no wall cut to fit")

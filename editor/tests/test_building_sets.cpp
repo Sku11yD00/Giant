@@ -411,6 +411,12 @@ GIANT_TEST("building sets: roles are guessed from file names, the most telling w
     GIANT_CHECK(role_from_file_name("foundation.gltf") == BuildingRole::floor);
     GIANT_CHECK(role_from_file_name("Roof_Edge_A.glb") == BuildingRole::roof_edge);
     GIANT_CHECK(role_from_file_name("SM_Gutter_A.glb") == BuildingRole::roof_edge);
+    for (const char* edge : {"SM_Roof_Gutter_01.glb", "Roof_Fascia.glb", "RoofGutter.fbx", "Facia_Board.glb", "Fascias.glb", "Gutter_Corner.glb"}) {
+        GIANT_CHECK(role_from_file_name(edge) == BuildingRole::roof_edge);
+    }
+    for (const char* street : {"Curb_Gutter.glb", "Street_Gutter_Straight.glb"}) GIANT_CHECK(!role_from_file_name(street).has_value());
+    GIANT_CHECK(role_from_file_name("Eaves_Window.glb") == BuildingRole::window);
+    GIANT_CHECK(role_from_file_name("Door_Fascia.glb") == BuildingRole::door);
     GIANT_CHECK(role_from_file_name("Fascia_Board.fbx") == BuildingRole::roof_edge);
     GIANT_CHECK(role_from_file_name("Wall_Eaves.glb") == BuildingRole::wall);
     GIANT_CHECK(role_from_file_name("RoofRidge.glb") == BuildingRole::roof_ridge);
@@ -2585,6 +2591,15 @@ GIANT_TEST("building swaps: mesh pieces step to the next variant, and a wall of 
         const std::string now = f.state.scene.find(short_one)->kit;
         GIANT_CHECK(now != was && now.ends_with(" cut 0.3000"));
         const std::optional<PlacedPiece> piece = building_piece_of(f.state.scene, *f.state.scene.find(short_one));
+        // (Spelled with three decimals, as scenes saved in the first days have it: the same.)
+        world::Kit old = *f.state.scene.find_kit(now);
+        old.name.pop_back();
+        world::Entity as_old = *f.state.scene.find(short_one);
+        as_old.kit = old.name;
+        f.state.scene.kits.push_back(old);
+        const std::optional<PlacedPiece> of_old = building_piece_of(f.state.scene, as_old);
+        GIANT_CHECK(of_old.has_value() && std::abs(of_old->by.x - 0.3f) < 1e-6f);
+        f.state.scene.kits.pop_back();
         GIANT_CHECK(piece.has_value() && std::abs(piece->by.x - 0.3f) < 1e-6f && world::to_string(piece->role) == std::string_view(role));
     }
 }
@@ -2902,7 +2917,7 @@ GIANT_TEST("building roof edges: a set's gutter runs along every eave, level wit
         GIANT_CHECK(pieces.size() == usize{1});
         if (pieces.empty()) continue;
         GIANT_CHECK_NEAR(pieces[0].hi.x - pieces[0].lo.x, make.run, 1e-4);
-        if (std::string_view(make.what) != "along z") GIANT_CHECK(pieces[0].turned == make.lip_at_low);
+        GIANT_CHECK(pieces[0].turned == make.lip_at_low);
         usize laid = 0;
         for (usize n = 0; n < std::size(houses); ++n) {
             const House& h = houses[n];
@@ -2919,6 +2934,7 @@ GIANT_TEST("building roof edges: a set's gutter runs along every eave, level wit
             if (!r.ok) continue;
             // The slabs' lowest top corner (the eave) and how far out it lies.
             double eave_y = 1e9;
+            DVec3 roof_lo{1e9, 1e9, 1e9}, roof_hi{-1e9, -1e9, -1e9}; // the slabs' top faces, in the house's frame
             for (const Json& id : r.value["ids"]) {
                 const world::Entity& e = *f.state.scene.find(id.get<world::EntityId>());
                 if (e.name != "roof") continue;
@@ -2927,6 +2943,12 @@ GIANT_TEST("building roof edges: a set's gutter runs along every eave, level wit
                 if (!piece) continue;
                 const Vec3 low = rotate(e.transform.rotation, Vec3{0.0f, 0.0f, 4.0f * piece->by.z});
                 eave_y = std::min(eave_y, e.transform.position.y + static_cast<double>(low.y));
+                for (int c = 0; c < 4; ++c) {
+                    const Vec3 t = rotate(e.transform.rotation, Vec3{c & 1 ? 4.0f * piece->by.x : 0.0f, 0.0f, c & 2 ? 4.0f * piece->by.z : 0.0f});
+                    const DVec3 p = local(e.transform.position + DVec3{t.x, t.y, t.z});
+                    roof_lo = {std::min(roof_lo.x, p.x), std::min(roof_lo.y, p.y), std::min(roof_lo.z, p.z)};
+                    roof_hi = {std::max(roof_hi.x, p.x), std::max(roof_hi.y, p.y), std::max(roof_hi.z, p.z)};
+                }
             }
             // Each edge piece's box in the house's own frame, by the side it hangs on.
             struct Run {
@@ -2971,6 +2993,15 @@ GIANT_TEST("building roof edges: a set's gutter runs along every eave, level wit
             GIANT_CHECK(sides.size() == (hip ? usize{4} : usize{2}));
             if (sides.size() != (hip ? usize{4} : usize{2})) continue;
             for (const auto& [name, run] : sides) GIANT_CHECK_NEAR(run.sum, run.to - run.from, 3e-3); // end to end: no gap, no overlap
+            for (const auto& [name, run] : sides) {
+                // On the slabs' low edge, a centimetre in (or on the walls' faces, where the roof ends over them).
+                const double low = name == "-z" ? -roof_lo.z : name == "+z" ? roof_hi.z - h.b : name == "-x" ? -roof_lo.x : roof_hi.x - h.a;
+                GIANT_CHECK_NEAR(run.back, std::max(low, 0.1) - 0.01, 3e-3);
+                if (hip) continue;
+                const bool on_x = name[1] == 'z'; // (it runs along x: from end to end of the slabs)
+                GIANT_CHECK_NEAR(run.from, on_x ? roof_lo.x : roof_lo.z, 3e-3);
+                GIANT_CHECK_NEAR(run.to, on_x ? roof_hi.x : roof_hi.z, 3e-3);
+            }
             if (hip) {
                 // The corners closed: one pair of sides runs to the other's outer faces, the other between their backs.
                 const Run &xl = sides["-x"], &xh = sides["+x"], &zl = sides["-z"], &zh = sides["+z"];
@@ -3062,6 +3093,91 @@ GIANT_TEST("building roof edges: only strips run along an eave, corners and pane
     GIANT_CHECK(!edges_in(f.run("build_building", {{"set", "grey box"}, {"points", plain}, {"roof", "gable"}})).empty());
 }
 
+GIANT_TEST("building roof edges: an end cap never tiles an eave, a file gone is named, no file is read for a flat roof, the tool keeps the switch") {
+    Fixture f;
+    write_box(f.folder / "Wall.glb", {0, 0, -0.1f}, {4, 3, 0.1f});
+    write_box(f.folder / "Floor.glb", {0, -0.2f, 0}, {4, 0, 4});
+    write_box(f.folder / "Roof.glb", {0, -0.15f, 0}, {4, 0, 4});
+    write_box(f.folder / "Gutter_Bit.glb", {0, -0.15f, 0}, {1, 0, 0.12f});       // short, first by name
+
+    write_box(f.folder / "Gutter_End.glb", {0, -0.15f, 0}, {4, 0, 0.12f});       // as long, but an end
+    write_box(f.folder / "Gutter_Straight.glb", {0, -0.15f, 0}, {4, 0, 0.12f});
+    GIANT_CHECK(f.run("make_building_set", {{"name", "art"}, {"folder", path_to_utf8(f.folder)}}).ok);
+    const Json plain = {at(0, 0, 0), at(12, 0, 0), at(12, 0, 8), at(0, 0, 8)};
+    const std::string gutter = path_to_utf8(f.folder / "Gutter_Straight.glb");
+    GIANT_CHECK(f.run("build_building", {{"set", "art"}, {"points", plain}, {"roof", "none"}}).ok);
+    GIANT_CHECK(f.run("build_building", {{"set", "art"}, {"points", plain}, {"roof", "flat"}}).ok);
+    GIANT_CHECK(std::none_of(f.state.scene.building_sets[0].pieces.begin(), f.state.scene.building_sets[0].pieces.end(), [&](const world::BuildingPiece& p) {
+        return p.role == BuildingRole::roof_edge && f.meshes.find(p.mesh) != nullptr;
+    }));
+    const ai::CommandResult r = f.run("build_building", {{"set", "art"}, {"points", plain}, {"roof", "gable"}});
+    GIANT_CHECK(r.ok);
+    usize edges = 0;
+    for (const Json& id : r.value["ids"]) {
+        const world::Entity& e = *f.state.scene.find(id.get<world::EntityId>());
+        if (e.name != "roof_edge") continue;
+        ++edges;
+        GIANT_CHECK(e.kit.starts_with("art: roof_edge Gutter_Straight"));
+    }
+    GIANT_CHECK(edges >= usize{6} && edges <= usize{8});
+    // Its file gone (a set of its own, never read): the build stands, and the file is named.
+    write_box(f.folder / "Fascia_Gone.glb", {0, -0.15f, 0}, {4, 0, 0.12f});
+    for (world::BuildingSet& s : f.state.scene.building_sets) {
+        std::erase_if(s.pieces, [](const world::BuildingPiece& p) { return p.role == BuildingRole::roof_edge; });
+        s.pieces.push_back({BuildingRole::roof_edge, path_to_utf8(f.folder / "Fascia_Gone.glb"), "", 1.0f});
+    }
+    std::filesystem::remove(f.folder / "Fascia_Gone.glb");
+    const ai::CommandResult gone = f.run("build_building", {{"set", "art"}, {"points", plain}, {"roof", "gable"}});
+    GIANT_CHECK(gone.ok && gone.value.contains("no_roof_edges") && gone.value["no_roof_edges"].get<std::string>().starts_with("Fascia_Gone: "));
+    register_viewport_commands(f.commands, f.state);
+    const ai::CommandResult t = f.run("set_viewport_tool", {{"build_roof_edges", false}});
+    GIANT_CHECK(t.ok && t.value["build_roof_edges"] == false && !f.state.tool.build_roof_edges);
+}
+
+GIANT_TEST("building roof edges: one swapped for another keeps its length, back and top, its outer side out, and comes back exactly") {
+    Fixture f;
+    write_box(f.folder / "Wall.glb", {0, 0, -0.1f}, {4, 3, 0.1f});
+    write_box(f.folder / "Floor.glb", {0, -0.2f, 0}, {4, 0, 4});
+    write_box(f.folder / "Roof.glb", {0, -0.15f, 0}, {4, 0, 4});
+    write_box(f.folder / "Gutter_A.glb", {0, -0.15f, 0}, {4, 0, 0.12f});
+    write_box(f.folder / "Gutter_B.glb", {0, 0, -0.3f}, {3, 0.25f, 0}); // its body the other side, deeper, taller, shorter
+    GIANT_CHECK(f.run("make_building_set", {{"name", "art"}, {"folder", path_to_utf8(f.folder)}}).ok);
+    const ai::CommandResult r = f.run("build_building", {{"set", "art"}, {"points", {at(0, 0, 0), at(13.3, 0, 0), at(13.3, 0, 7.1), at(0, 0, 7.1)}}, {"roof", "hip"}});
+    GIANT_CHECK(r.ok);
+    std::vector<world::EntityId> ids;
+    for (const Json& id : r.value["ids"]) {
+        if (f.state.scene.find(id.get<world::EntityId>())->name == "roof_edge") ids.push_back(id.get<world::EntityId>());
+    }
+    GIANT_CHECK(ids.size() >= usize{8});
+    const auto boxes = [&] {
+        std::vector<WorldBox> out;
+        for (const world::EntityId id : ids) out.push_back(*entity_box(f.state.scene, &f.meshes, *f.state.scene.find(id)));
+        return out;
+    };
+    const std::vector<WorldBox> a = boxes();
+    GIANT_CHECK(f.run("swap_building_pieces", {{"ids", ids}}).ok);
+    const std::vector<WorldBox> b = boxes();
+    for (usize i = 0; i < ids.size(); ++i) {
+        GIANT_CHECK(f.state.scene.find(ids[i])->kit.starts_with("art: roof_edge Gutter_B"));
+        GIANT_CHECK_NEAR(b[i].hi.y, a[i].hi.y, 2e-3);
+        // Only its outer face moves (0.3 m deep for 0.12), and that away from the house.
+        const DVec3 lo = a[i].lo - b[i].lo, hi = b[i].hi - a[i].hi;
+        const DVec3 mid = (a[i].lo + a[i].hi) * 0.5;
+        const double out[4] = {lo.x, hi.x, lo.z, hi.z};
+        const double far[4] = {-mid.x, mid.x - 13.3, -mid.z, mid.z - 7.1};
+        const usize side = static_cast<usize>(std::max_element(std::begin(far), std::end(far)) - std::begin(far));
+        for (usize k = 0; k < 4; ++k) GIANT_CHECK_NEAR(out[k], k == side ? 0.18 : 0.0, 3e-3);
+    }
+    GIANT_CHECK(f.commands.undo());
+    const std::vector<WorldBox> undone = boxes();
+    GIANT_CHECK(f.run("swap_building_pieces", {{"ids", ids}}).ok && f.run("swap_building_pieces", {{"ids", ids}}).ok);
+    const std::vector<WorldBox> back = boxes();
+    for (usize i = 0; i < ids.size(); ++i) {
+        for (const WorldBox& box : {undone[i], back[i]}) GIANT_CHECK(length(box.lo - a[i].lo) < 2e-3 && length(box.hi - a[i].hi) < 2e-3);
+    }
+}
+
+// (That they touch the tiles is the placing test's to say: what is built hanging in the air stands as built.)
 GIANT_TEST("building roof edges stand: simulated, gutters hold on gable and hip eaves, steep and at the walls, and a blast takes some") {
     for (const double pitch : {15.0, 35.0, 60.0}) {
         for (const double past : {0.0, 0.4, 1.0}) {
@@ -3093,7 +3209,7 @@ GIANT_TEST("building roof edges stand: simulated, gutters hold on gable and hip 
     }
 }
 
-GIANT_TEST("building roof edges stress: a town of 300 roofs with gutters builds quickly and shares their cut kits") {
+GIANT_TEST("building roof edges stress: a town of 300 roofs with gutters shares their cut kits") {
     Fixture f;
     write_box(f.folder / "Wall.glb", {0, 0, -0.1f}, {4, 3, 0.1f});
     write_box(f.folder / "Floor.glb", {0, -0.2f, 0}, {4, 0, 4});
@@ -3120,7 +3236,7 @@ GIANT_TEST("building roof edges stress: a town of 300 roofs with gutters builds 
     std::printf("  300 roofs, %zu edge pieces of %zu kits, %zu kits in all: %.2f s\n", edges, kits.size(), f.state.scene.kits.size(), took);
     GIANT_CHECK(edges > usize{1500});
     // (Two files whole; a gable's cuts are the module's sixteenths, a hip's one or two a footprint and pitch.)
-    GIANT_CHECK(kits.size() <= usize{2 + 2 * (16 + 2 * 60)});
+    GIANT_CHECK(kits.size() <= usize{80});
 }
 
 GIANT_TEST("building roofs stand: simulated, roofs reaching far past the walls hold, a small blast by a wall takes no more of them") {
