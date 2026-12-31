@@ -10,6 +10,7 @@
 
 #include "material_maps.h"
 #include "mesh_library.h"
+#include "physics_state.h"
 #include "play_state.h"
 #include "viewport_pick.h"
 
@@ -1349,6 +1350,32 @@ struct KitMaker {
         return kit_of[&piece] = name;
     }
 
+    // Each of a piece's own axes takes the factor of the kit's axis it lies most along (exact for pieces turned by
+    // quarter turns).
+    static void scale_along(world::Transform& t, const Vec3& by) {
+        const Vec3 axes[3] = {rotate(t.rotation, Vec3{1.0f, 0.0f, 0.0f}), rotate(t.rotation, Vec3{0.0f, 1.0f, 0.0f}), rotate(t.rotation, Vec3{0.0f, 0.0f, 1.0f})};
+        float* sizes[3] = {&t.scale.x, &t.scale.y, &t.scale.z};
+        for (usize a = 0; a < 3; ++a) {
+            const float ax = std::abs(axes[a].x), ay = std::abs(axes[a].y), az = std::abs(axes[a].z);
+            *sizes[a] *= ax >= ay && ax >= az ? by.x : ay >= az ? by.y : by.z;
+        }
+    }
+    // A kit without the shards shatter_glass_by_default gave its panes, and so without the other ways they are cut in.
+    static world::Kit without_shards(const world::Kit& kit) {
+        world::Kit out = kit;
+        if (out.pieces.empty() || out.pieces.front().whole) return out;
+        usize own = out.pieces.size(); // (they come after all of its own)
+        while (own > 0) {
+            const world::KitPiece& p = out.pieces[own - 1];
+            if (p.parent >= own || out.pieces[p.parent].shape != world::Shape::cube || p.shape != world::Shape::mesh || p.mesh.find(world::k_cut_mesh_marker) == std::string::npos) break;
+            --own;
+        }
+        if (own == out.pieces.size()) return out;
+        out.pieces.resize(own);
+        out.other_cuts = {};
+        return out;
+    }
+
     // A kit cut to `by` of it along its own x, y and z (a wall filling a gap, a gable's row, a roof's
     // last row): each piece's place, and its size along whichever of its own axes lies along each, so a
     // turned wall is shortened, not thinned (a placement's scale would be taken in each piece's own
@@ -1377,23 +1404,22 @@ struct KitMaker {
             why = "no kit \"" + name + "\"";
             return std::nullopt;
         }
-        world::Kit cut = *source;
+        // (The shards its windows were given, shatter_glass_by_default, are of its own size: the cut one gets its own.)
+        // While the game runs nothing cuts them (shatter_glass_by_default), so it takes these, as long as it is.
+        const bool running = (state.play != nullptr && state.play->playing()) || (state.physics != nullptr && state.physics->simulating());
+        const world::Kit plain = running ? *source : without_shards(*source);
+        source = &plain;
+        world::Kit cut = plain;
         cut.name = cut_name;
         // (Pieces drawn by a mesh stretched with its picture kept, in place of the scaled ones in `cut`.)
         std::vector<std::pair<usize, world::KitPiece>> with_picture;
         for (world::KitPiece& p : cut.pieces) {
             p.transform.position = {p.transform.position.x * static_cast<double>(by.x), p.transform.position.y * static_cast<double>(by.y),
                                     p.transform.position.z * static_cast<double>(by.z)};
-            // Each of its own axes takes the factor of the kit's axis it lies most along (exact for pieces
-            // turned by quarter turns).
             const Vec3 axes[3] = {rotate(p.transform.rotation, Vec3{1.0f, 0.0f, 0.0f}), rotate(p.transform.rotation, Vec3{0.0f, 1.0f, 0.0f}),
                                   rotate(p.transform.rotation, Vec3{0.0f, 0.0f, 1.0f})};
-            float* sizes[3] = {&p.transform.scale.x, &p.transform.scale.y, &p.transform.scale.z};
+            scale_along(p.transform, by);
             const DVec3 was = source->pieces[static_cast<usize>(&p - cut.pieces.data())].transform.position;
-            for (usize a = 0; a < 3; ++a) {
-                const float ax = std::abs(axes[a].x), ay = std::abs(axes[a].y), az = std::abs(axes[a].z);
-                *sizes[a] *= ax >= ay && ax >= az ? by.x : ay >= az ? by.y : by.z;
-            }
             // A file's mesh that carries a picture is stretched with the picture kept its size (a mesh of its
             // own, not a scale, which would squeeze the picture with it): the whole look of a piece, what is
             // drawn of it until it breaks. (Its pieces cut to break are scaled as before: MeshLibrary stretches
@@ -1467,7 +1493,29 @@ struct KitMaker {
         // and is still while playing, when no mesh is made), and with those pieces stretched by name.
         const world::Kit scaled = cut;
         for (auto& [index, piece] : with_picture) cut.pieces[index] = piece;
-        const auto same = [](const world::Kit& had, world::Kit like) {
+        // The other ways it breaks (Kit::other_cuts), cut to the same length.
+        if (!plain.other_cuts.empty()) {
+            std::vector<world::Kit> ways(plain.other_cuts.begin(), plain.other_cuts.end());
+            for (world::Kit& way : ways) {
+                for (usize i = 0; i < way.pieces.size(); ++i) {
+                    world::KitPiece& p = way.pieces[i];
+                    if (i < plain.pieces.size() && p == plain.pieces[i]) { // (what they share, the whole look)
+                        p = cut.pieces[i];
+                        continue;
+                    }
+                    p.transform.position = {p.transform.position.x * static_cast<double>(by.x), p.transform.position.y * static_cast<double>(by.y),
+                                            p.transform.position.z * static_cast<double>(by.z)};
+                    scale_along(p.transform, by);
+                }
+            }
+            cut.other_cuts.set(std::move(ways));
+            world::match_cuts(cut);
+        }
+        const auto same = [](const world::Kit& there, world::Kit like) {
+            // (By its own pieces: how its windows shatter and in what other ways it breaks is made from them.)
+            world::Kit had = without_shards(there);
+            like = without_shards(like);
+            had.other_cuts = like.other_cuts = {};
             // (Its pieces' places to a tenth of a millimetre: a kit cut again from its file anew was placed
             // by another sum.)
             if (like.pieces.size() == had.pieces.size()) {
