@@ -127,18 +127,19 @@ struct WalkerState::Underfoot final : nav::Ground {
         bool water = false;
         if (over_lip) return ledge(from, to); // (the map sees none from the lower ground: by what is under it alone)
         if (!on_map) return false;
-        if (nav::drops_away(map, from, to, &water)) return water || ledge(from, to);
+        const bool near_by = nav::drops_away(map, from, to, &water);
+        if (near_by && water) return true;
         // (A bank's face may take up the whole of the sample next the lip, and the map's drop lies a sample
         // farther out than the real one: looked for that much farther, as the ledge itself is where others may
         // shove it. By itself it goes as near the edge as it was sent.)
         if (!(way > 1e-6)) return false;
         const DVec3 past{to.x + dx / way * nav::k_nav_spacing, to.y, to.z + dz / way * nav::k_nav_spacing};
-        if (!nav::drops_away(map, from, past, &water)) return false;
+        if (!near_by && !nav::drops_away(map, from, past, &water)) return false;
         if (ledge(from, to, 0.0)) return true;
-        if (!pressed || !ledge(from, to)) return false;
+        if ((!pressed && !near_by) || !ledge(from, to)) return false;
         // (With a drop as near behind it, a walkway: all kept to its middle, no two would pass each other.)
         const double back = -k_give / way;
-        return !ledge(from, {from.x + dx * back, from.y, from.z + dz * back}); // (a quay over deep water as well; a shore is no ledge)
+        return !ledge(from, {from.x + dx * back, from.y, from.z + dz * back});
     }
     // Where the map says so, half a metre at a time: whether there is a ledge indeed, more than a step down, and
     // not the ground on the other side of a door's jamb, or a flight of stairs come down aslant.
@@ -166,7 +167,7 @@ struct WalkerState::Underfoot final : nav::Ground {
     }
     static constexpr double k_close = 0.125;
     static constexpr double k_wary = 0.5;
-    static constexpr double k_give = 1.0;    // metres of ground to give way to (and k_wary), or it is a walkway
+    static constexpr double k_give = 1.3;    // metres of ground to give way to (and k_wary), or it is a walkway (one aslant is looked across aslant)
     static constexpr float k_steep = 0.695f; // the cosine of 46 degrees (a character stands on 45)
     static constexpr double k_stretch = 0.5; // metres looked at a time
     static constexpr double k_level = 1.75;
@@ -674,10 +675,10 @@ WalkerState::Underfoot WalkerState::underfoot(Walker& w) const {
         w.level = on_map && Underfoot::level_round(map, w.feet);
     }
     Underfoot ground(m_physics.world(), map, step * static_cast<double>(std::max(w.size, 1.0f)), on_map, on_map && w.level ? &w.level_at : nullptr);
-    // Shoved to the very lip of a bank, its middle is over the sample of the ground below, and the map knows of
-    // no drop from there: it went over. Its own floor is the map's a sample away (a crate in a yard is not: one
+    // Shoved to the very lip of a bank, its middle is over the sample of the ground below, or of the bank's face
+    // (no height: not to be stood on), and the map knows of no drop from there: it went over. Its own floor is the map's a sample away (a crate in a yard is not: one
     // steps off that as before).
-    if (!on_map && !w.striding && here.built && static_cast<double>(here.height) < w.feet.y - (step + 0.36)) {
+    if (!on_map && !w.striding && here.built && !(static_cast<double>(here.height) >= w.feet.y - (step + 0.36))) {
         // (All eight round it: over a bank's corner its floor is the one cornerwise. Walked on or not: a post by the lip.)
         for (int k = 0; k < 9 && !ground.over_lip; ++k) {
             if (k == 4) continue;

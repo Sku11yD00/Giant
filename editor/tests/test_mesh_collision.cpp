@@ -393,6 +393,7 @@ GIANT_TEST("mesh collision: closing in the middle of heavy work, at any moment, 
         }
         // (Not at all, or up to about as long as all of it takes.)
         if (round % 3 != 0) std::this_thread::sleep_for(std::chrono::microseconds(rng() % 200000));
+        physics.update(f.state.scene, {}, 0.0); // (what is made by now is taken)
         cut_short += shapes->stats().waiting != 0 ? 1 : 0;
         physics.set_mesh_shapes(nullptr);
         const auto start = std::chrono::steady_clock::now();
@@ -871,7 +872,7 @@ GIANT_TEST("mesh collision: on a narrow walkway one who rests lets others by, an
         }
     }
     int came = 0, fell = 0;
-    for (const float width : {1.2f, 1.5f}) {
+    for (const float width : {1.0f, 1.2f, 1.5f}) {
         for (int round = 0; round < 3; ++round) {
             Walks f;
             const DVec3 at{40.0 + 0.25 * any(rng), 0.0, 40.0 + 0.25 * any(rng)};
@@ -892,7 +893,7 @@ GIANT_TEST("mesh collision: on a narrow walkway one who rests lets others by, an
             }
         }
     }
-    GIANT_CHECK(came >= 57 && fell == 0); // (of 60; 50 or so with a crowd's room kept from both its edges)
+    GIANT_CHECK(came >= 87 && fell == 0); // (of 90; 60 or so with a crowd's room kept from both its edges)
 }
 
 GIANT_TEST("mesh collision: one sent to an edge goes to it, and stays up") {
@@ -919,4 +920,59 @@ GIANT_TEST("mesh collision: one sent to an edge goes to it, and stays up") {
             }
         }
     }
+}
+
+GIANT_TEST("mesh collision: people crossing a dam with steep banks both ways keep on its top") {
+    // (Beside their way, the bank's face level along it: 3 in 10 walked off onto it.)
+    std::mt19937 rng(5);
+    std::uniform_real_distribution<double> any(-1.0, 1.0);
+    constexpr float k_high = 0.9f;
+    const auto side = [](int k) { return k % 2 != 0 ? 1.0 : -1.0; };
+    int came = 0, fell = 0, all = 0;
+    for (const auto& [width, degrees] : {std::pair{3.0f, 48.0f}, std::pair{3.0f, 65.0f}, std::pair{1.0f, 48.0f}}) {
+        for (int round = 0; round < 5; ++round) {
+            Walks f;
+            const DVec3 at{40.0 + 0.25 * any(rng), 0.0, 40.0 + 0.25 * any(rng)};
+            world::Entity ground;
+            ground.shape = world::Shape::plane;
+            ground.transform.position = {40.0, 0.0, 40.0};
+            ground.transform.scale = {140.0f, 1.0f, 140.0f};
+            f.state.scene.add(ground);
+            const float half = width * 0.5f, out = half + k_high / std::tan(degrees_to_radians(degrees));
+            std::vector<Vec3> dam;
+            add_box(dam, {-12.0f, -0.5f, -3.0f}, {-6.0f, k_high, 3.0f});
+            add_box(dam, {6.0f, -0.5f, -3.0f}, {12.0f, k_high, 3.0f});
+            add_box(dam, {-6.0f, -0.5f, -half}, {6.0f, k_high, half});
+            for (const float z : {1.0f, -1.0f}) {
+                const Vec3 a{-6.0f, k_high, z * half}, b{6.0f, k_high, z * half}, c{6.0f, 0.0f, z * out}, d{-6.0f, 0.0f, z * out};
+                if (z > 0.0f) dam.insert(dam.end(), {a, c, b, a, d, c});
+                else dam.insert(dam.end(), {a, b, c, a, c, d});
+            }
+            const std::string path = f.file("dam.glb");
+            write_file(path, {{k_plain, dam}});
+            GIANT_CHECK(f.meshes->load(path).mesh != nullptr);
+            world::Entity e;
+            e.shape = world::Shape::mesh;
+            e.mesh = path;
+            e.transform.position = at;
+            f.state.scene.add(e);
+            std::vector<world::EntityId> who;
+            for (int k = 0; k < 10; ++k) who.push_back(f.person(at + DVec3{side(k) * (8.5 + 0.8 * (k / 2 % 2)), static_cast<double>(k_high) + 0.02, 0.9 * (k / 4) - 0.9}));
+            GIANT_CHECK(f.commands.execute("simulate", {{"on", true}}).ok);
+            f.physics.flush(f.state.scene);
+            f.walk({}, 1);
+            for (int k = 0; k < 10; ++k) {
+                GIANT_CHECK(f.commands.execute("walk_to", {{"id", who[static_cast<usize>(k)]}, {"to", {at.x - side(k) * 9.0, k_high, at.z + 0.5 * (k / 2) - 1.0}}}).ok);
+            }
+            f.walk(who, 90);
+            for (const world::EntityId id : who) {
+                const ai::Json w = f.walker(id);
+                came += w["phase"] == "arrived" ? 1 : 0;
+                fell += w["feet"][1].get<double>() < static_cast<double>(k_high) - 0.3 ? 1 : 0;
+                ++all;
+            }
+        }
+    }
+    std::printf("  %d of %d came across, %d walked off\n", came, all, fell);
+    GIANT_CHECK(came * 100 >= all * 85 && fell * 100 <= all * 10); // (96 and 4 in a hundred; 72 and 30 before)
 }

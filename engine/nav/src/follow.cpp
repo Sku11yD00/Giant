@@ -147,6 +147,15 @@ Vec3 back_from_drop(const DVec3& at, const Vec3& v, float radius, float speed, c
     return fast > speed && fast > 0.0f ? kept * (speed / fast) : kept;
 }
 
+// From the straight way to the corner it walks to (from the one before) to where it is.
+static Vec3 off_line(const DVec3& at, std::span<const DVec3> path, usize corner) {
+    if (corner == 0 || corner >= path.size()) return {};
+    const DVec3 &a = path[corner - 1], &b = path[corner];
+    const double dx = b.x - a.x, dz = b.z - a.z, l2 = dx * dx + dz * dz;
+    const double t = l2 > 1e-12 ? std::clamp(((at.x - a.x) * dx + (at.z - a.z) * dz) / l2, 0.0, 1.0) : 0.0;
+    return {static_cast<float>(at.x - a.x - dx * t), 0.0f, static_cast<float>(at.z - a.z - dz * t)};
+}
+
 Steering PathFollower::steer(const DVec3& at, std::span<const Neighbour> near, const FollowSettings& settings, const Ground* ground) {
     const FollowSettings d;
     // (Up to a giant's: a thousand times a person's.)
@@ -425,6 +434,20 @@ Steering PathFollower::steer(const DVec3& at, std::span<const Neighbour> near, c
             }
         }
         if (off || count > 0) v = kept_on(v); // (alone it goes as near an edge as its way does)
+        // Beside its way (pushed there, or never quite on it) that says nothing of the ground it is on: with a
+        // drop farther out it comes in.
+        const Vec3 out_by = off_line(at, m_path, m_corner);
+        const float far_out = length(out_by);
+        if (far_out > radius) {
+            const Vec3 n = out_by * (1.0f / far_out);
+            const double by = static_cast<double>(radius) + 0.15;
+            const float in = std::min(0.3f * speed, 0.5f), across = dot(v, n);
+            if (across > -in && ground->falls_away(at, at + DVec3{static_cast<double>(n.x) * by, 0.0, static_cast<double>(n.z) * by}, 0.0)) {
+                v = v - n * (across + in);
+                const float fast = length(v);
+                if (fast > speed) v = v * (speed / fast);
+            }
+        }
     }
     out.velocity = {v.x, 0.0f, v.z};
     return out;
