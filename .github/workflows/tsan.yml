@@ -7,11 +7,10 @@ on:
     branches: [main]
     # Docs alone need no build.
     paths-ignore: ['**.md', 'docs/**']
-  # By hand on any branch, for work on threads.
-  workflow_dispatch:
 
 # One at a time (Actions minutes), and a run that has begun ends. Of the merges that land meanwhile
-# GitHub keeps only the newest waiting, so the next run tests them all together.
+# GitHub keeps only the newest waiting, so the next run tests them all together. (No start by hand here: it
+# would push a waiting main out of the queue.)
 concurrency:
   group: thread-sanitizer
   cancel-in-progress: false
