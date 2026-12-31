@@ -14725,7 +14725,12 @@ have a hip roof (`fill` false leaves them out; returned as `made`, with
 kits, is never changed under them: made anew (the set made again, or
 `set_building_set` changing its module or breakable) it is numbered on
 beside it ("<set>: gable 2"). A made gable's top is kept inside the roof
-files' own thickness (the thinnest's), not the walls'. The module is
+files' own thickness (the thinnest's), not the walls'; a made hip triangle is
+as thick as the thinnest roof file that is laid (floor file where floors are
+the roof; a centimetre at least, the walls' thickness where no file is a
+slab), so it never hangs below the slabs beside it and shows no strip of its
+side from inside; it follows when the set is made again, not when its pieces
+are only edited. The module is
 measured from the whole walls alone where there are any. A file whose name
 made it a wall, a window, a door or a half wall but whose box is not the
 module's as given or measured (three or more wall files measured; over 15%

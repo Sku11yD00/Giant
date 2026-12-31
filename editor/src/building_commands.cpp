@@ -231,7 +231,7 @@ void wall_with_hole(world::Kit& kit, double width, double height, double t, std:
 } // namespace
 
 std::vector<std::pair<BuildingRole, world::Kit>> grey_box_kits(const std::string& set, double width, double height,
-                                                               double thickness, bool straight_stairs) {
+                                                               double thickness, bool straight_stairs, double hip_thickness) {
     std::vector<std::pair<BuildingRole, world::Kit>> out;
     const auto make = [&](BuildingRole role) -> world::Kit& {
         world::Kit k;
@@ -365,18 +365,19 @@ std::vector<std::pair<BuildingRole, world::Kit>> grey_box_kits(const std::string
         // under it), its right angle at the origin, a module along x and along z. Strips along z, each a wedge
         // on its side (sixteen at most; drawn whole as one triangle).
         world::Kit& k = make(BuildingRole::roof_hip);
+        const double thick = hip_thickness > 0.0 ? std::max(hip_thickness, 0.01) : t;
         const usize n = std::clamp<usize>(static_cast<usize>(std::lround(width)), 1, 16);
         const double step = width / static_cast<double>(n);
         const Quat flat = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, 1.57079632679489661923f); // (a wedge's y along z, its depth down)
         const auto strip = [&](double from, double to, bool whole) {
             const MeshLibrary::Wedge wedge{static_cast<float>(to - from), static_cast<float>(width - from), static_cast<float>(width - to),
-                                           static_cast<float>(t)};
+                                           static_cast<float>(thick)};
             world::KitPiece p;
             p.name = std::string(whole ? "hip whole " : "hip ") + std::to_string(k.pieces.size() + 1);
             p.shape = world::Shape::mesh;
             p.whole = whole;
             p.mesh = MeshLibrary::wedge_path(wedge);
-            p.transform.position = {from, -t * 0.5, 0.0};
+            p.transform.position = {from, -thick * 0.5, 0.0};
             p.transform.rotation = flat;
             p.material.surface = world::Surface::concrete;
             p.material.base_color = k_floor_grey;
@@ -1710,7 +1711,26 @@ void make_missing_pieces(EditorState& state, BuildingSet& set, const BuildingSet
         }
     }
     std::erase_if(set.pieces, [&](const BuildingPiece& p) { return made_piece(set, p); });
-    for (auto& [role, kit] : grey_box_kits(set.name, set.width, set.height, set.thickness)) {
+    // The hip triangle as thick as the slabs it lies among: the thinnest of the roof files that are laid (without
+    // roof pieces of the floor files, which roofs are then laid with). Thicker, its underside would hang below
+    // theirs and its side show as a strip along the hips from inside. None of them a file (kits by hand), or
+    // taller than half a module (no slab): the walls' thickness.
+    double hip_thickness = 0.0;
+    if (state.meshes != nullptr) {
+        const BuildingRole slab = has_role(set, BuildingRole::roof) ? BuildingRole::roof : BuildingRole::floor;
+        const bool weighed = std::any_of(set.pieces.begin(), set.pieces.end(), [&](const BuildingPiece& p) { return p.role == slab && p.weight > 0.0f; });
+        for (const BuildingPiece& p : set.pieces) {
+            if (p.role != slab || p.mesh.empty() || (weighed && !(p.weight > 0.0f))) continue; // (weighed 0: never laid)
+            // (While a game plays no file is read: those in memory.)
+            const MeshLibrary::Mesh* mesh = editing ? state.meshes->load(p.mesh).mesh : state.meshes->find(p.mesh);
+            if (mesh == nullptr || !(mesh->box_max.y >= mesh->box_min.y)) continue;
+            // (To the wedges' whole millimetres, a sheet with no thickness a centimetre.)
+            const double thick = std::max(std::round(static_cast<double>(mesh->box_max.y - mesh->box_min.y) * 1000.0) * 0.001, 0.01);
+            if (thick >= static_cast<double>(set.width) * 0.5) continue;
+            hip_thickness = hip_thickness > 0.0 ? std::min(hip_thickness, thick) : thick;
+        }
+    }
+    for (auto& [role, kit] : grey_box_kits(set.name, set.width, set.height, set.thickness, false, hip_thickness)) {
         if (!made_role(role) || has_role(set, role)) continue;
         const std::string role_name(world::to_string(role));
         const auto refuse = [&](const std::string& why) { out.not_made.push_back({{"role", role_name}, {"why", why}}); };
@@ -1848,7 +1868,7 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
          "measuring imports them. `breakable` (default true): pieces placed from it are breakable kits. `replace` "
          "true changes a set of this name. `fill` (default true): a gable and a hip roof's triangle are made for a set "
          "whose files have none (kits \"<set>: gable\", \"<set>: roof_hip\" at its module, coloured as its first wall or "
-         "roof file; numbered on beside one that buildings stand with), so its gable ends are true triangles and it can have a hip roof; returned as "
+         "roof file, the triangle as thick as its thinnest roof file; numbered on beside one that buildings stand with), so its gable ends are true triangles and it can have a hip roof; returned as "
          "`made`, and `not_made` with why. set_building_set makes them anew when the module or breakable changes. At most 256 sets, 512 pieces each. Saved with the scene or world. "
          "Undoable. Returns the set as get_building_sets shows it, with `unsorted`.",
          Json{{"type", "object"},
