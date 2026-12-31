@@ -17,7 +17,6 @@
 // m / 512 * 2^(e - 9); 0: not lit yet), then the sun bit (voxel::pack_light).
 #pragma once
 #include "land_map.slang"
-#include "season_color.slang"
 #include "voxel_march.slang"
 
 static const uint k_brick_voxels = 512;
@@ -91,11 +90,7 @@ float3 voxel_lamp(VoxelWorld w, uint slot) {
 // colours are) and the lamps'. Not lit yet: the sky colours stand in.
 // `n`: the face's normal (a thin voxel's: the face its light word is of).
 float3 voxel_radiance(Frame f, uint packed, float3 n, uint light, float3 lamp) {
-    float3 albedo = unpack_color(packed);
-    // (Leaves as the year has turned them, all by a middling tone: what they send on, not what is seen.)
-    if (f.season.x > 0.0 && turning_voxel(packed)) {
-        albedo = season_color(albedo, f.season.xy, 0.4, 0.5, voxel_turn(packed) == k_turn_grass);
-    }
+    const float3 albedo = unpack_color(packed);
     if (!light_lit(light)) {
         return albedo * sky_radiance(f, n);
     }
