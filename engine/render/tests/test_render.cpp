@@ -5981,7 +5981,7 @@ GIANT_TEST("render: d3d12 a picture of a road lies on it as a tile of the same r
     const auto lean = [](float x, float z) {
         const float off = std::abs(x);
         const float out = off > 1.0f && off < 4.0f ? 0.5f : 0.0f;
-        return Vec2{x < 0.0f ? -out : out, z > 7.0f && z < 12.0f ? 0.4f : 0.0f};
+        return Vec3{x < 0.0f ? -out : out, z > 7.0f && z < 12.0f ? 0.4f : 0.0f, 0.0f};
     };
     const auto texture = [&](const auto& texel) {
         std::vector<u8> texels(usize{k_n} * k_n * 4, 255);
@@ -6008,31 +6008,31 @@ GIANT_TEST("render: d3d12 a picture of a road lies on it as a tile of the same r
     };
     const auto tile = [&](bool lopsided) {
         return Maps{texture([&](float u, float v) { return color(of_tile(u), v * k_repeat, lopsided); }),
-                    texture([&](float u, float v) { const Vec2 l = lean(of_tile(u), v * k_repeat); return normal(l.x, -l.y); }), {}};
+                    texture([&](float u, float v) { const Vec3 l = lean(of_tile(u), v * k_repeat); return normal(l.x, -l.y); }), {}};
     };
     const Maps tiled = tile(false), tiled_lopsided = tile(true);
     // Half of it, running left to right, its middle at the top; the same upside down; running up.
     const float bare0 = 0.6f / k_side, bare1 = 4.4f / k_side;
     const Maps half_turned{texture([&](float u, float v) { return color(v * k_side, u * k_repeat, false); }),
-                           texture([&](float u, float v) { const Vec2 l = lean(v * k_side, u * k_repeat); return normal(l.y, -l.x); }),
+                           texture([&](float u, float v) { const Vec3 l = lean(v * k_side, u * k_repeat); return normal(l.y, -l.x); }),
                            {true, true, true, k_repeat, 0.0f, 1.0f, bare0, bare1}};
     const Maps half_flipped{texture([&](float u, float v) { return color((1.0f - v) * k_side, u * k_repeat, false); }),
-                            texture([&](float u, float v) { const Vec2 l = lean((1.0f - v) * k_side, u * k_repeat); return normal(l.y, l.x); }),
+                            texture([&](float u, float v) { const Vec3 l = lean((1.0f - v) * k_side, u * k_repeat); return normal(l.y, l.x); }),
                             {true, true, true, k_repeat, 1.0f, 0.0f, 1.0f - bare1, 1.0f - bare0}};
     const Maps half_up{texture([&](float u, float v) { return color(u * k_side, v * k_repeat, false); }),
-                       texture([&](float u, float v) { const Vec2 l = lean(u * k_side, v * k_repeat); return normal(l.x, -l.y); }),
+                       texture([&](float u, float v) { const Vec3 l = lean(u * k_side, v * k_repeat); return normal(l.x, -l.y); }),
                        {true, true, false, k_repeat, 0.0f, 1.0f, bare0, bare1}};
     // All of it, up and lying; and in the middle half of its image alone.
     const auto whole_x = [&](float a) { return (a * 2.0f - 1.0f) * k_side; };
     const float lane0 = 0.5f + 0.5f * bare0, lane1 = 0.5f + 0.5f * bare1;
     const Maps whole_up{texture([&](float u, float v) { return color(whole_x(u), v * k_repeat, true); }),
-                        texture([&](float u, float v) { const Vec2 l = lean(whole_x(u), v * k_repeat); return normal(l.x, -l.y); }),
+                        texture([&](float u, float v) { const Vec3 l = lean(whole_x(u), v * k_repeat); return normal(l.x, -l.y); }),
                         {true, false, false, k_repeat, 0.0f, 1.0f, lane0, lane1}};
     const Maps whole_turned{texture([&](float u, float v) { return color(whole_x(v), u * k_repeat, true); }),
-                            texture([&](float u, float v) { const Vec2 l = lean(whole_x(v), u * k_repeat); return normal(l.y, -l.x); }),
+                            texture([&](float u, float v) { const Vec3 l = lean(whole_x(v), u * k_repeat); return normal(l.y, -l.x); }),
                             {true, false, true, k_repeat, 0.0f, 1.0f, lane0, lane1}};
     const Maps whole_inner{texture([&](float u, float v) { return color(whole_x(u * 2.0f - 0.5f), v * k_repeat, true); }),
-                           texture([&](float u, float v) { const Vec2 l = lean(whole_x(u * 2.0f - 0.5f), v * k_repeat); return normal(l.x, -l.y); }),
+                           texture([&](float u, float v) { const Vec3 l = lean(whole_x(u * 2.0f - 0.5f), v * k_repeat); return normal(l.x, -l.y); }),
                            {true, false, false, k_repeat, 0.25f, 0.75f, 0.25f + 0.5f * lane0, 0.25f + 0.5f * lane1}};
     std::vector<Instance> instances(1);
     instances[0].laid = true;
@@ -6056,7 +6056,8 @@ GIANT_TEST("render: d3d12 a picture of a road lies on it as a tile of the same r
     frame.view.vertical_fov_degrees = 50.0f;
     frame.instances = instances;
     frame.materials = materials;
-    frame.lighting.sun_direction = normalize(Vec3{0.6f, 0.7f, 0.35f}); // (from the right and along: bumps tell both ways)
+    const Vec3 sun{0.6f, 0.7f, 0.35f};
+    frame.lighting.sun_direction = sun * (1.0f / length(sun)); // (from the right and along: bumps tell both ways)
     frame.lighting.sun_light = {0.8f, 0.8f, 0.8f};
     frame.lighting.sky_light = {0.1f, 0.1f, 0.1f};
     frame.lighting.ground_light = {0.05f, 0.05f, 0.05f};
@@ -6106,15 +6107,21 @@ GIANT_TEST("render: d3d12 a picture of a road lies on it as a tile of the same r
         for (const double share : {a, b, c, d, e, g}) GIANT_CHECK(share < 0.012);
     }
     // Where it lies on another road: no line, no verge, its bare surface's own marks kept.
+    // (Told by the brightest there is: its lines.)
+    int line = 0;
+    {
+        const std::vector<u8> seen = draw(tiled, true, open);
+        for (usize i = 0; i < seen.size(); i += 4) line = std::max(line, static_cast<int>(std::min(seen[i], seen[i + 2])));
+    }
     const auto kinds = [&](const std::vector<u8>& p, u32 x0, u32 x1) {
         std::array<double, 3> of{}; // white, brown, blue
         for (u32 y = 0; y < k_h; ++y) {
             for (u32 x = x0; x < x1; ++x) {
                 const u8* t = &p[(usize{y} * k_w + x) * 4];
-                const int r = t[0], g = t[1], b = t[2];
-                of[0] += b > 185 && r > 185 ? 1 : 0;
-                of[1] += r > b + 60 ? 1 : 0;
-                of[2] += b > r + 60 ? 1 : 0;
+                const int r = t[0], b = t[2];
+                of[0] += std::min(b, r) * 100 > line * 85 ? 1 : 0;
+                of[1] += r * 100 > b * 135 ? 1 : 0;
+                of[2] += b * 100 > r * 135 ? 1 : 0;
             }
         }
         for (double& v : of) v /= static_cast<double>((x1 - x0) * k_h);

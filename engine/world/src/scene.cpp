@@ -6608,11 +6608,11 @@ void read_recipe(Reader& root, GroundRecipe& out, std::string& error) {
                     rr.number("image_length", s.road_image_length, 0.0, k_max_road_image_length);
                     rr.boolean("clear_crossings", s.road_clear_crossings);
                     if (error.empty()) {
-                        const std::optional<RoadImageKind> kind = road_image_kind_of(image);
+                        const std::optional<RoadImageKind> shows = road_image_kind_of(image);
                         const std::optional<RoadImageWay> runs = road_image_way_of(way);
-                        if (!kind) rr.fail("image", "must be auto, tile, whole or half");
+                        if (!shows) rr.fail("image", "must be auto, tile, whole or half");
                         else if (!runs) rr.fail("image_way", "must be auto, up or right");
-                        else s.road_image = *kind, s.road_image_way = *runs;
+                        else s.road_image = *shows, s.road_image_way = *runs;
                     }
                     read_maps(rr, path + ".road", s.road_maps, error);
                     rr.finish();
