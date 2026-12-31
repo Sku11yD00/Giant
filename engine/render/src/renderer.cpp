@@ -7435,10 +7435,10 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     data.meshes = cmd.upload(bytes_of(table));
     mark(CpuSection::tables);
     // The weather's cover map reads the voxel world too.
-    const bool weather_cover = frame.sky.on && settings.weather_cover && settings.voxel_world &&
-                               (frame.sky.rain > 0.0f || frame.sky.snow > 0.0f || frame.sky.wetness > 0.0f ||
+    const bool worn = settings.grime && (data.grime_streaks || (data.grime_ground && m_foliage_heights->tiles() > 0)); // (sky or none)
+    const bool weather_cover = (frame.sky.on || worn) && settings.weather_cover && settings.voxel_world &&
+                               (worn || frame.sky.rain > 0.0f || frame.sky.snow > 0.0f || frame.sky.wetness > 0.0f ||
                                 frame.sky.snow_cover > 0.0f || frame.sky.dust_blown > 0.0f || frame.sky.zone_count > 0u || haze_sheltered(frame) ||
-                                (settings.grime && (data.grime_streaks || (data.grime_ground && m_foliage_heights->tiles() > 0))) ||
                                 (settings.grime && settings.wet_surfaces &&
                                  (frame.sky.rinsed > 0.0f || frame.sky.spotted > 0.0f || frame.sky.frost > 0.0f)));
     if (far_field || m_gi_on || settings.debug_view == DebugView::voxels || weather_cover) {
@@ -7622,6 +7622,8 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         m_sky_ambient_made = false; // (not kept up: the flat colours until it is filled again)
         m_air_light_on = false;
     }
+    // (No sky, a scene with no weather: grime still asks what stands under a roof.)
+    const bool cover_alone = !sky && !frame.sky.on && lit_view && draw_cover_alone(cmd, data, frame, sky_params);
     mark(CpuSection::sky);
     // Ambient occlusion (lit views) from this frame's depth, at half size.
     const bool ambient_occlusion = settings.ambient_occlusion && lit_view && m_ao_ready;
@@ -7997,8 +7999,9 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     }
     extras.reflect_on = (voxel_reflections ? 1u : 0u) | (screen_reflections ? 2u : 0u) | (glossy_reflections ? 4u : 0u) |
                         (settings.smooth_reflections ? 8u : 0u) | (settings.planar_water_cone ? 16u : 0u); // (16: water.slang's alone)
-    extras.sky_params = sky ? sky_params.descriptor : data.frame.descriptor;
-    extras.sky_params_offset = sky ? sky_params.offset : 0u;
+    extras.sky_params = sky || cover_alone ? sky_params.descriptor : data.frame.descriptor;
+    extras.sky_params_offset = sky || cover_alone ? sky_params.offset : 0u;
+    if (cover_alone && extras.grime_on != 0u) extras.grime_on = 2u; // (sky_on 0, but its params hold the cover map)
     extras.sky_on = sky ? 1u : 0u;
     m_soft_reach = 0.0f;
     if (shadows) {
@@ -10672,6 +10675,103 @@ bool Renderer::ensure_sky_targets() {
     return true;
 }
 
+// The cover map's two squares round the camera, each snapped to its own texels, and which of them this frame draws.
+void Renderer::place_cover(const DVec3& cam, CoverSquare (&now)[2], bool (&draw)[2]) const {
+    // One of the two is drawn a frame, in turns, so both cost what the wide one alone did; both when there is
+    // none yet, or when the camera has gone past where the one held serves (a jump, a fast flight).
+    const double texels[2] = {k_cover_metres / k_cover_size, k_cover_near};
+    const auto corner = [](double at, double metres) {
+        return std::floor((at - 0.5 * metres * k_cover_size) / metres) * metres;
+    };
+    for (int i = 0; i < 2; ++i) {
+        now[i] = {corner(cam.x, texels[i]), cam.y, corner(cam.z, texels[i]), true};
+        draw[i] = (i == 1) == m_cover_next;
+        const CoverSquare& held = m_cover_square[i];
+        const double slack = i == 0 ? 4.0 : 1.0; // metres
+        if (!held.drawn || !(std::abs(held.x - now[i].x) <= slack) || !(std::abs(held.z - now[i].z) <= slack)) draw[i] = true;
+    }
+}
+
+// Those drawn are held from now on, and `p` told where both lie.
+void Renderer::hold_cover(gpu::SkyParams& p, const DVec3& cam, const CoverSquare (&now)[2], const bool (&draw)[2]) {
+    for (int i = 0; i < 2; ++i) {
+        if (draw[i]) m_cover_square[i] = now[i];
+    }
+    p.cover_origin[0] = static_cast<float>(m_cover_square[0].x - cam.x);
+    p.cover_origin[1] = static_cast<float>(m_cover_square[0].z - cam.z);
+    p.cover_near[0] = static_cast<float>(m_cover_square[1].x - cam.x);
+    p.cover_near[1] = static_cast<float>(m_cover_square[1].z - cam.z);
+    p.cover_near[2] = static_cast<float>(m_cover_square[1].y - cam.y);
+    p.cover_near[3] = static_cast<float>(m_cover_square[0].y - cam.y);
+    m_cover_next = !m_cover_next;
+}
+
+// Draws them, and their guides. `to`: the params (and the big bodies, with `bodies`).
+void Renderer::draw_cover(rhi::CommandList& cmd, const gpu::SkyPush& to, const bool (&draw)[2], bool bodies) {
+    gpu::SkyPush push = to;
+    const u32 groups = (k_cover_size + 7) / 8;
+    cmd.barrier(m_cover, rhi::ResourceState::shader_write);
+    if (bodies) cmd.barrier(m_cover_falling, rhi::ResourceState::shader_write);
+    push.target = m_device.write_descriptor(m_cover);
+    push.target_b = m_device.write_descriptor(m_cover_falling); // (written only with bodies)
+    for (const rhi::PipelineHandle pass : {m_cover_pass, m_cover_guide_pass}) {
+        cmd.set_pipeline(pass);
+        for (u32 i = 0; i < 2; ++i) {
+            if (!draw[i]) continue;
+            push.frame_offset = i * k_cover_size; // (these passes read no frame: the square's first row)
+            cmd.push(push);
+            cmd.dispatch(groups, groups);
+        }
+        if (pass == m_cover_pass) cmd.barrier(m_cover, rhi::ResourceState::shader_write); // (the guides read what was just drawn)
+    }
+    cmd.barrier(m_cover, rhi::ResourceState::shader_read);
+    if (bodies) cmd.barrier(m_cover_falling, rhi::ResourceState::shader_read);
+}
+
+// The cover map with no sky (a scene with no weather), for grime alone: `params` hold it and nothing else.
+bool Renderer::draw_cover_alone(rhi::CommandList& cmd, const FrameData& data, const FrameInput& frame,
+                                rhi::TransientMemory& params) {
+    const RenderSettings& settings = frame.settings;
+    const bool voxels = m_voxels != nullptr && data.voxel_levels.data != nullptr && m_voxels->levels() > 0;
+    const bool worn = settings.grime && (data.grime_streaks || (data.grime_ground && m_foliage_heights->tiles() > 0));
+    if (!settings.weather_cover || !worn || !voxels || !ensure_sky_targets()) {
+        m_cover_square[0].drawn = m_cover_square[1].drawn = false; // (what it holds goes stale unseen)
+        return false;
+    }
+    gpu::SkyParams p{};
+    CoverSquare now[2];
+    bool draw[2];
+    place_cover(frame.view.position, now, draw);
+    if (m_cover_bodied) draw[0] = draw[1] = true;
+    m_cover_bodied = false;
+    p.cover_size = static_cast<float>(k_cover_metres);
+    hold_cover(p, frame.view.position, now, draw);
+    p.weather_flags = 4u;
+    p.cover = m_device.read_descriptor(m_cover);
+    p.cover_falling = p.cover;
+    p.voxel_pool = m_device.read_descriptor(m_voxels->pool());
+    p.voxel_table = m_device.read_descriptor(m_voxels->table());
+    p.voxel_levels = data.voxel_levels.descriptor;
+    p.voxel_levels_offset = data.voxel_levels.offset;
+    p.voxel_level_count = m_voxels->levels();
+    p.voxel_bricks_per_axis = static_cast<u32>(m_voxels->clipmap().desc().bricks_per_axis);
+    params = cmd.upload(bytes_of_one(p));
+    if (params.data == nullptr) {
+        m_cover_square[0].drawn = m_cover_square[1].drawn = false; // (not drawn after all)
+        return false;
+    }
+    gpu::SkyPush push{};
+    push.params = params.descriptor;
+    push.params_offset = params.offset;
+    push.frame = data.frame.descriptor;
+    push.bodies = data.frame.descriptor;
+    cmd.begin_timing("sky");
+    draw_cover(cmd, push, draw, false);
+    cmd.end_timing();
+    m_stats.weather_cover = true;
+    return true;
+}
+
 bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const FrameInput& frame,
                         rhi::TransientMemory& params) {
     if (!ensure_sky_targets()) {
@@ -11032,22 +11132,9 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
     const bool voxels = m_voxels != nullptr && data.voxel_levels.data != nullptr && m_voxels->levels() > 0;
     // The cover map: a square on the camera snapped to its metre texels. Made from the voxel
     // world, and from big bodies over it (a giant: not in the voxel world), which shelter too.
-    const double cover_texel = k_cover_metres / k_cover_size;
-    // And a near square of quarter metres in the same texture. One of the two is drawn a frame, in
-    // turns, so both cost what the wide one alone did; both when there is none yet, or when the
-    // camera has gone past where the one held serves (a jump, a fast flight).
-    const auto cover_corner = [&](double at, double metres) {
-        return std::floor((at - 0.5 * metres * k_cover_size) / metres) * metres;
-    };
-    const double cover_texels[2] = {cover_texel, k_cover_near};
     CoverSquare cover_now[2];
-    bool cover_draw[2] = {!m_cover_next, m_cover_next};
-    for (int i = 0; i < 2; ++i) {
-        cover_now[i] = {cover_corner(cam.x, cover_texels[i]), cam.y, cover_corner(cam.z, cover_texels[i]), true};
-        const CoverSquare& held = m_cover_square[i];
-        const double slack = i == 0 ? 4.0 : 1.0; // metres
-        if (!held.drawn || !(std::abs(held.x - cover_now[i].x) <= slack) || !(std::abs(held.z - cover_now[i].z) <= slack)) cover_draw[i] = true;
-    }
+    bool cover_draw[2];
+    place_cover(cam, cover_now, cover_draw);
     p.cover_origin[0] = static_cast<float>(cover_now[0].x - cam.x); // (for the bodies' pick: set below by the square held)
     p.cover_origin[1] = static_cast<float>(cover_now[0].z - cam.z);
     p.cover_size = static_cast<float>(k_cover_metres);
@@ -11069,16 +11156,7 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
     if (cover) {
         if ((p.cover_bodies != 0) != m_cover_bodied) cover_draw[0] = cover_draw[1] = true; // (their map: not kept without them)
         m_cover_bodied = p.cover_bodies != 0;
-        for (int i = 0; i < 2; ++i) {
-            if (cover_draw[i]) m_cover_square[i] = cover_now[i];
-        }
-        p.cover_origin[0] = static_cast<float>(m_cover_square[0].x - cam.x);
-        p.cover_origin[1] = static_cast<float>(m_cover_square[0].z - cam.z);
-        p.cover_near[0] = static_cast<float>(m_cover_square[1].x - cam.x);
-        p.cover_near[1] = static_cast<float>(m_cover_square[1].z - cam.z);
-        p.cover_near[2] = static_cast<float>(m_cover_square[1].y - cam.y);
-        p.cover_near[3] = static_cast<float>(m_cover_square[0].y - cam.y);
-        m_cover_next = !m_cover_next;
+        hold_cover(p, cam, cover_now, cover_draw);
     } else {
         m_cover_square[0].drawn = m_cover_square[1].drawn = false; // (what it holds goes stale unseen)
     }
@@ -11274,31 +11352,7 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
         cmd.dispatch(groups(k_cloud_shadow_size), groups(k_cloud_shadow_size));
         cmd.barrier(m_cloud_shadow, rhi::ResourceState::shader_read);
     }
-    if (cover) {
-        cmd.barrier(m_cover, rhi::ResourceState::shader_write);
-        if (p.cover_bodies != 0) cmd.barrier(m_cover_falling, rhi::ResourceState::shader_write);
-        cmd.set_pipeline(m_cover_pass);
-        push.target = m_device.write_descriptor(m_cover);
-        push.target_b = m_device.write_descriptor(m_cover_falling); // (written only with bodies)
-        for (u32 i = 0; i < 2; ++i) {
-            if (!cover_draw[i]) continue;
-            gpu::SkyPush square = push;
-            square.frame_offset = i * k_cover_size; // (this pass reads no frame: the square's first row)
-            cmd.push(square);
-            cmd.dispatch(groups(k_cover_size), groups(k_cover_size));
-        }
-        cmd.barrier(m_cover, rhi::ResourceState::shader_write); // (the guides read what was just drawn)
-        cmd.set_pipeline(m_cover_guide_pass);
-        for (u32 i = 0; i < 2; ++i) {
-            if (!cover_draw[i]) continue;
-            gpu::SkyPush square = push;
-            square.frame_offset = i * k_cover_size;
-            cmd.push(square);
-            cmd.dispatch(groups(k_cover_size), groups(k_cover_size));
-        }
-        cmd.barrier(m_cover, rhi::ResourceState::shader_read);
-        if (p.cover_bodies != 0) cmd.barrier(m_cover_falling, rhi::ResourceState::shader_read);
-    }
+    if (cover) draw_cover(cmd, push, cover_draw, p.cover_bodies != 0);
     cmd.end_timing();
     if (m_shelter_on) {
         cmd.begin_timing("air shelter");

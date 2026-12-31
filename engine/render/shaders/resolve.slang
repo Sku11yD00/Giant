@@ -3016,7 +3016,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     const float3 view = from_eye / max(eye_far, 1e-6);
     // (How far up the ground's soil may lie on it, or where snow lies what clings over its drift, seam_cling_reach's:
     // most of a wall is higher, and is done with it here, by the height it has looked up.)
-    const bool snow_about = (sky.weather_flags & 2u) != 0u && (sky.zone_count != 0u || sky.snow_cover > 0.0); // (that flag: also merely wet)
+    const bool snow_about = sky_on && (sky.weather_flags & 2u) != 0u && (sky.zone_count != 0u || sky.snow_cover > 0.0); // (that flag: also merely wet)
     const float seam_up = snow_about ? min(seam_lip(s.flags) * 7.0, 1.1) : seam_lip(s.flags);
     float up = 1e6; // (over_ground's, where asked)
     Outdoors outdoors = { 1.0, 0.0, 0.0, false };
@@ -3041,7 +3041,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                 // (Streaks ask for it however high: the open air is told by it.)
                 up = over_ground(s, runs ? 1e6 : max(reach, seam_up));
                 [branch] if (runs || up < reach) {
-                    outdoors = stands_outdoors(sky, sky_on, s, dot(s.face_n, from_eye) > 0.0 ? -s.n : s.n, up, runs);
+                    outdoors = stands_outdoors(sky, sky_on || extras.grime_on == 2u, s, dot(s.face_n, from_eye) > 0.0 ? -s.n : s.n, up, runs);
                 }
             }
         }

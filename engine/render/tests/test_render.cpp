@@ -11634,6 +11634,20 @@ GIANT_TEST("render: d3d12 rain streaks, algae and the ground's dirt lie on a wal
     const auto blind_dirt = draw({.ground = 1.0f});
     GIANT_CHECK(look(blind, bare, 0.1, 3.6).darker == 0 && look(blind_dirt, bare, 0.1, 0.3).darker >= 80);
     frame.settings.weather_cover = true;
+    // With no sky (a scene with no weather) the map is made for them all the same.
+    {
+        frame.sky.on = false;
+        const auto plain = draw({}), worn = draw({.streaks = 1.0f, .algae = 1.0f});
+        const RenderStats alone = renderer->last_stats();
+        const auto plain_under = draw({.roof = true});
+        const auto worn_under = draw({.streaks = 1.0f, .algae = 1.0f, .ground = 1.0f, .roof = true});
+        const Seen up_high = look(worn, plain, 2.4, 3.6), at_foot = look(worn, plain, 0.1, 0.5), inside = look(worn_under, plain_under, 0.1, 3.6);
+        std::printf("the same with no sky: streaks darken %d, algae greens %d; under a roof darker %d green %d\n", up_high.darker, at_foot.green,
+                    inside.darker, inside.green);
+        GIANT_CHECK(alone.weather_cover && !alone.sky);
+        GIANT_CHECK(up_high.darker >= 5 && at_foot.green >= 5 && inside.darker == 0 && inside.green == 0);
+        frame.sky.on = true;
+    }
     frame.settings.grime = false;
     GIANT_CHECK(look(draw({.streaks = 1.0f, .algae = 1.0f, .ground = 1.0f}), bare, 0.1, 3.6).darker == 0);
     // The map is made in dry weather only where it is asked: not for the ground's dirt where no ground is given.

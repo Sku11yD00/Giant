@@ -69,6 +69,7 @@ struct HairPush;
 struct ResolvePush;
 struct ResolveExtras;
 struct SkyParams;
+struct SkyPush;
 }
 class GeometryStreamer; // src/streaming.h
 class VoxelScene;       // src/voxel_scene.h
@@ -3850,6 +3851,10 @@ private:
         bool drawn = false;
     };
     CoverSquare m_cover_square[2];
+    void place_cover(const DVec3& cam, CoverSquare (&now)[2], bool (&draw)[2]) const;
+    void hold_cover(gpu::SkyParams& p, const DVec3& cam, const CoverSquare (&now)[2], const bool (&draw)[2]);
+    void draw_cover(rhi::CommandList& cmd, const gpu::SkyPush& to, const bool (&draw)[2], bool bodies);
+    bool draw_cover_alone(rhi::CommandList& cmd, const FrameData& data, const FrameInput& frame, rhi::TransientMemory& params);
     bool m_cover_next = false;   // the square whose turn it is (true: the near one)
     bool m_cover_bodied = false; // big bodies were in the last ones drawn
     rhi::TextureHandle m_cover_falling; // the same with big bodies in it (what falls stops at a giant overhead too)
