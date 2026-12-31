@@ -3721,6 +3721,7 @@ private:
     rhi::PipelineHandle m_cloud_shadow_pass;
     rhi::PipelineHandle m_cloud_stir_pass;
     rhi::PipelineHandle m_cover_pass;
+    rhi::PipelineHandle m_cover_guide_pass;
     rhi::PipelineHandle m_shelter_pass;
     rhi::PipelineHandle m_clouds_pass;
     rhi::PipelineHandle m_cloud_filter_pass; // the march's light and distances over 3x3 texels of like depth (its dither's pattern gone)

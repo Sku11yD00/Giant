@@ -1923,3 +1923,27 @@ void cs_weather_cover(uint3 id : SV_DispatchThreadID) {
         write_texture_float(push.target_b)[pixel] = height;
     }
 }
+
+// The guide of one of the cover map's squares (sky_common.slang k_cover_rows), from its heights as just drawn.
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void cs_weather_cover_guide(uint3 id : SV_DispatchThreadID) {
+    if (id.x >= k_cover_size || id.y >= k_cover_size) {
+        return;
+    }
+    RWTexture2D<float> cover = write_texture_float(push.target);
+    const uint first_row = push.frame_offset;
+    const int round = cover_round(first_row != 0u);
+    float highest = -1.0e9;
+    float lowest = 1.0e9;
+    for (int y = -round; y <= round; ++y) {
+        for (int x = -round; x <= round; ++x) {
+            const int2 at = clamp(int2(id.xy) + int2(x, y), int2(0, 0), int2(int(k_cover_size) - 1, int(k_cover_size) - 1));
+            const float h = cover[uint2(at) + uint2(0u, first_row)];
+            highest = max(highest, h);
+            lowest = min(lowest, h);
+        }
+    }
+    cover[id.xy + uint2(0u, first_row + 2u * k_cover_size)] = highest;
+    cover[id.xy + uint2(0u, first_row + 4u * k_cover_size)] = lowest;
+}

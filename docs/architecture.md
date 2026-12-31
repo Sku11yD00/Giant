@@ -3460,8 +3460,13 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   holds a second square under the first, a quarter metre a texel over
   64 m (`k_cover_near`), each on its own grid in the world and drawn
   every other frame in turns (`Renderer::CoverSquare`; both after a
-  jump), so the two cost what one did. For surfaces the wide square is
-  read first (`open_sky_for`, one gather: how open each of the four
+  jump), so the two cost what one did. Under them in the same
+  texture is their guide (`cs_weather_cover_guide`): the highest and the
+  lowest height round each texel, so on flat ground a point over all of
+  it is open and one well under it shut after a read or two; only edges
+  and slopes pay for what follows. (The far field goes by the nearest
+  texel alone, glass by one gather, `open_sky_glass`.) For surfaces the
+  wide square is then read (`open_sky_for`, one gather: how open each of the four
   texels round the point is, blended); all open is the answer.
   Otherwise, within 28 m the near square is asked at four places
   round the point, and what has most of the metre round it covered is

@@ -472,6 +472,7 @@ constexpr double k_billow_period = 327600.0;
 constexpr double k_drift_period = 40960.0;
 constexpr u32 k_cover_size = 256;        // the cover map (sky_common.slang has the same)
 constexpr double k_cover_near = 0.25;    // metres a texel of its near square (sky_common.slang has the same)
+constexpr u32 k_cover_rows = 6 * k_cover_size; // its two squares, then the highest round each texel of both, then the lowest (sky_common.slang)
 constexpr double k_cover_metres = 256.0; // the square it covers: a metre a texel
 constexpr double k_weather_wrap = 4096.0; // ground patterns repeat this far (sky_common.slang)
 
@@ -613,7 +614,7 @@ Renderer::~Renderer() {
           m_cull_traverse, m_cull_retest, m_hzb_first, m_hzb_down, m_smaa_edges, m_smaa_weights,
           m_smaa_blend, m_shrink, m_voxel_view, m_smaa_blend_hdr, m_shrink_hdr, m_voxel_view_hdr, m_post_hdr, m_reflect, m_resolve_direct, m_shadow_mesh, m_shadow_vertex,
           m_shadow_clear_pages, m_shadow_clear_words, m_lamp_bounds_faces, m_light_clear, m_light_voxels, m_sky_view_pass,
-          m_cloud_map_pass, m_high_cloud_map_pass, m_cloud_shadow_pass, m_cloud_stir_pass, m_clouds_pass, m_cloud_filter_pass, m_cover_pass, m_shelter_pass, m_sky_multi_pass, m_sky_aerial_pass,
+          m_cloud_map_pass, m_high_cloud_map_pass, m_cloud_shadow_pass, m_cloud_stir_pass, m_clouds_pass, m_cloud_filter_pass, m_cover_pass, m_cover_guide_pass, m_shelter_pass, m_sky_multi_pass, m_sky_aerial_pass,
           m_air_light_pass, m_zone_fog_pass, m_sky_ambient_pass, m_aurora_pass, m_skin, m_histogram_clear, m_histogram, m_bloom_down, m_dof_pass, m_bloom_up, m_post,
           m_ao_gtao, m_ao_denoise, m_bounce_pass, m_sun_view_pass, m_far_pass, m_sun_pass, m_edge_reset, m_edge_args, m_edge_shade, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy, m_water, m_water_sea, m_water_lip, m_water_over, m_particle_prepare, m_particle_draw, m_particle_composite,
           m_resolve_spread, m_resolve_direct_spread, m_mirror_pass, m_subsurface_pass, m_hair_pose, m_hair_shadow_front,
@@ -855,6 +856,7 @@ bool Renderer::init() {
     pipelines.compute(m_clouds_pass, shaders::clouds_cs(), "sky: clouds");
     pipelines.compute(m_cloud_filter_pass, shaders::cloud_filter_cs(), "sky: clouds filtered");
     pipelines.compute(m_cover_pass, shaders::weather_cover_cs(), "weather: cover from above");
+    pipelines.compute(m_cover_guide_pass, shaders::weather_cover_guide_cs(), "weather: cover from above, its guide");
     pipelines.compute(m_shelter_pass, shaders::air_shelter_cs(), "weather: how open the air is");
     pipelines.compute(m_sky_multi_pass, shaders::sky_multi_cs(), "sky: light scattered many times");
     pipelines.compute(m_sky_aerial_pass, shaders::sky_aerial_cs(), "sky: the air over the view");
@@ -1274,7 +1276,7 @@ bool Renderer::init() {
           m_shadow_vertex_cut, m_resolve, m_smaa_edges, m_smaa_weights, m_smaa_blend, m_shrink, m_voxel_view,
           m_smaa_blend_hdr, m_shrink_hdr, m_voxel_view_hdr, m_post_hdr,
           m_reflect, m_resolve_direct, m_shadow_vertex, m_shadow_clear_pages, m_shadow_clear_words, m_lamp_bounds_faces, m_light_clear,
-          m_light_voxels, m_sky_view_pass, m_cloud_map_pass, m_high_cloud_map_pass, m_cloud_shadow_pass, m_cloud_stir_pass, m_clouds_pass, m_cloud_filter_pass, m_cover_pass, m_shelter_pass,
+          m_light_voxels, m_sky_view_pass, m_cloud_map_pass, m_high_cloud_map_pass, m_cloud_shadow_pass, m_cloud_stir_pass, m_clouds_pass, m_cloud_filter_pass, m_cover_pass, m_cover_guide_pass, m_shelter_pass,
           m_sky_multi_pass, m_sky_aerial_pass, m_air_light_pass, m_zone_fog_pass, m_sky_ambient_pass, m_aurora_pass, m_skin, m_histogram_clear, m_histogram,
           m_bloom_down, m_dof_pass, m_bloom_up, m_post, m_ao_gtao, m_ao_denoise, m_bounce_pass, m_sun_pass, m_sun_view_pass, m_far_pass, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy,
           m_water, m_water_sea, m_water_lip, m_water_over, m_particle_prepare, m_particle_draw, m_particle_composite, m_resolve_spread,
@@ -10452,7 +10454,7 @@ bool Renderer::ensure_sky_targets() {
     make(m_cloud_stir[0], k_stir_size, k_stir_size, rhi::Format::rgba16_float, "cloud stir");
     make(m_cloud_stir[1], k_stir_size, k_stir_size, rhi::Format::rgba16_float, "cloud stir");
     make(m_cloud_shadow, k_cloud_shadow_size, k_cloud_shadow_size, rhi::Format::rgba16_float, "cloud shadows");
-    make(m_cover, k_cover_size, 2 * k_cover_size, rhi::Format::r32_float, "weather: cover from above");
+    make(m_cover, k_cover_size, k_cover_rows, rhi::Format::r32_float, "weather: cover from above");
     make(m_cover_falling, k_cover_size, 2 * k_cover_size, rhi::Format::r32_float, "weather: cover from above, with big bodies");
     for (rhi::TextureHandle& t : m_shelter) {
         if (!t.valid()) m_shelter_held = false;
@@ -11105,6 +11107,15 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
             if (!cover_draw[i]) continue;
             gpu::SkyPush square = push;
             square.frame_offset = i * k_cover_size; // (this pass reads no frame: the square's first row)
+            cmd.push(square);
+            cmd.dispatch(groups(k_cover_size), groups(k_cover_size));
+        }
+        cmd.barrier(m_cover, rhi::ResourceState::shader_write); // (the guides read what was just drawn)
+        cmd.set_pipeline(m_cover_guide_pass);
+        for (u32 i = 0; i < 2; ++i) {
+            if (!cover_draw[i]) continue;
+            gpu::SkyPush square = push;
+            square.frame_offset = i * k_cover_size;
             cmd.push(square);
             cmd.dispatch(groups(k_cover_size), groups(k_cover_size));
         }

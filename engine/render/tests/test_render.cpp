@@ -11379,6 +11379,41 @@ GIANT_TEST("render: d3d12 snow and wet ground under the weather, kept off where 
     GIANT_CHECK(share[1] < share[2] && share[2] < share[3] && share[1] < 0.5 && share[3] > 0.6);
     GIANT_CHECK(whole > 0.05 && bare > 0.05); // (see-through snow: neither)
     const usize size = usize{k_w} * k_h * 4;
+    // The roof from 40 m off, past the near square of the map (28 m): the ground under it is bare by the wide
+    // square's guide, white without the roof, and bare still in the one frame after a step aside, when one
+    // of the two squares is held from before it.
+    {
+        const View was = frame.view;
+        frame.view.position = origin + DVec3{0.0, 2.6, 40.0};
+        frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -std::atan(2.6f / 40.0f));
+        frame.view.vertical_fov_degrees = 3.0f;
+        frame.sky.snow_cover = 1.0f;
+        instances[0].scale = {160.0f, 1.0f, 160.0f};
+        const auto middle = [&](const std::vector<u8>& p) {
+            int sum = 0;
+            if (p.size() != size) return -1;
+            for (u32 y = k_h / 2 - 2; y < k_h / 2 + 2; ++y) {
+                for (u32 x = k_w / 2 - 6; x < k_w / 2 + 6; ++x) sum += p[(static_cast<usize>(y) * k_w + x) * 4 + 1];
+            }
+            return sum / 48;
+        };
+        const int far_open = middle(draw(false));
+        const int far_shut = middle(draw(true));
+        frame.view.position.x += 0.6;
+        rhi::CommandList* cmd = device->begin_frame(nullptr);
+        GIANT_CHECK(cmd != nullptr);
+        if (cmd != nullptr) {
+            renderer->render(*cmd, target, frame);
+            device->end_frame();
+        }
+        device->wait_idle();
+        const int far_stepped = middle(device->read_texture(target));
+        std::printf("snow 40 m off: open %d, under the roof %d, a step aside %d\n", far_open, far_shut, far_stepped);
+        GIANT_CHECK(far_open > far_shut + 40 && far_shut >= 0);
+        GIANT_CHECK(std::abs(far_stepped - far_shut) < 15);
+        instances[0].scale = {16.0f, 1.0f, 16.0f};
+        frame.view = was;
+    }
     GIANT_CHECK(dry.size() == size && wet.size() == size && snowy.size() == size && sheltered.size() == size);
     if (dry.size() == size && wet.size() == size && snowy.size() == size && sheltered.size() == size) {
         // The ground a little off centre (no flake on it: falling snow is
