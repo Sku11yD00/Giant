@@ -99,8 +99,56 @@ void WaterMovers::after_step(const sim::PhysicsWorld& physics, u32 steps) {
     m_sources.swap(m_next);
 }
 
+void WaterMovers::rock(sim::PhysicsWorld& physics, const DVec3& eye, const Height& height) {
+    m_ripples.clear();
+    m_near.clear();
+    if (height) {
+        for (u32 i = 0; i < m_sources.size(); ++i) {
+            const world::WakeSource& s = m_sources[i];
+            // (A character walks or swims by itself; what lies well under feels nothing of the small waves.)
+            if ((s.key & k_character_key) != 0 || s.under > 0.5f * s.half_across) continue;
+            const double away = std::hypot(s.x - eye.x, s.z - eye.z);
+            if (away < k_rock_reach) m_near.push_back({away, i});
+        }
+        std::sort(m_near.begin(), m_near.end());
+        if (m_near.size() > k_most_rocked) m_near.resize(k_most_rocked);
+    }
+    for (const auto& [away, i] : m_near) {
+        const world::WakeSource& s = m_sources[i];
+        const std::optional<world::WaterHere> here = physics.water_at(s.x, s.z);
+        if (!here || here->water == nullptr) continue; // (the live water has its own surface)
+        const bool sea = here->water->kind == world::WaterKind::sea;
+        const double sy = std::sin(static_cast<double>(s.yaw)), cy = std::cos(static_cast<double>(s.yaw));
+        const double a = std::max(1.2 * static_cast<double>(s.half_along), 0.12), c = std::max(1.2 * static_cast<double>(s.half_across), 0.12);
+        double sum = 0.0, along = 0.0, across = 0.0;
+        for (int k = 0; k < 8; ++k) {
+            const double turn = 0.25 * 3.14159265358979 * k;
+            const double u = std::cos(turn), v = std::sin(turn);
+            // (Along (sin yaw, cos yaw), and across it.)
+            const double h = static_cast<double>(height(s.x + a * u * sy + c * v * cy, s.z + a * u * cy - c * v * sy, sea));
+            sum += h;
+            along += h * u;
+            across += h * v;
+        }
+        // (Least squares: the squares of eight cosines add up to four.)
+        const double lean_a = along / (4.0 * a), lean_c = across / (4.0 * c);
+        sim::PhysicsWorld::BodyRipple r;
+        r.body = static_cast<sim::BodyId>(s.key);
+        // (Never more than lifts it half out or lays it over: a wave taller than the thing breaks over it.)
+        const double most = 0.05 + 0.5 * static_cast<double>(s.depth);
+        r.height = static_cast<float>(std::clamp(sum / 8.0, -most, most));
+        r.slope_x = static_cast<float>(std::clamp(lean_a * sy + lean_c * cy, -0.35, 0.35));
+        r.slope_z = static_cast<float>(std::clamp(lean_a * cy - lean_c * sy, -0.35, 0.35));
+        // (Next to nothing: left out, so it can sleep.)
+        if (!(std::fabs(r.height) > 0.002f || std::hypot(r.slope_x, r.slope_z) > 0.004f)) continue;
+        m_ripples.push_back(r);
+    }
+    physics.set_water_ripples(m_ripples);
+}
+
 void WaterMovers::clear() {
     m_sources.clear();
+    m_ripples.clear();
     m_steps = 0;
     ++m_starts;
 }

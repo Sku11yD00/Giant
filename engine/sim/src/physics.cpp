@@ -2453,6 +2453,7 @@ struct PhysicsWorld::Impl {
     // how high it lifts the seas at most (sea_lift: the highest sea's waves).
     world::Swell swell;
     double swell_seconds = 0.0;
+    std::vector<PhysicsWorld::BodyRipple> ripples; // set_water_ripples, by body
     float sea_lift = 0.0f;
     double woken_reach = 0.0; // the swell's reach when sleepers in the seas were last woken
     // How far over its still level any sea may rise now.
@@ -2854,6 +2855,16 @@ struct PhysicsWorld::Impl {
             if (!here) {
                 if (!roofed_over) seen_dry(id);
                 continue;
+            }
+            if (!ripples.empty()) {
+                const BodyId own = to_id(id);
+                const auto at = std::lower_bound(ripples.begin(), ripples.end(), own,
+                                                 [](const PhysicsWorld::BodyRipple& r, BodyId body) { return r.body < body; });
+                if (at != ripples.end() && at->body == own) {
+                    here->level += at->height;
+                    here->slope_x += at->slope_x;
+                    here->slope_z += at->slope_z;
+                }
             }
             const JPH::BodyLockWrite lock(system.GetBodyLockInterface(), id);
             if (!lock.Succeeded()) continue;
@@ -5470,6 +5481,22 @@ void PhysicsWorld::set_swell(const world::Swell& swell, double seconds) {
         m_impl->woken_reach = reach;
     } else if (reach < m_impl->woken_reach) {
         m_impl->woken_reach = reach; // (fallen: what it left falls, awake as it rides)
+    }
+}
+
+void PhysicsWorld::set_water_ripples(std::span<const BodyRipple> given) {
+    std::vector<BodyRipple>& ripples = m_impl->ripples;
+    ripples.clear();
+    for (const BodyRipple& r : given) {
+        if (r.body == k_no_body || !std::isfinite(r.height) || !std::isfinite(r.slope_x) || !std::isfinite(r.slope_z)) continue;
+        ripples.push_back(r);
+    }
+    std::sort(ripples.begin(), ripples.end(), [](const BodyRipple& a, const BodyRipple& b) { return a.body < b.body; });
+    for (const BodyRipple& r : ripples) {
+        if (std::fabs(r.height) < 0.01f && std::hypot(r.slope_x, r.slope_z) < 0.02f) continue;
+        const JPH::BodyID id = from_id(r.body);
+        if (!m_impl->bodies_interface().IsAdded(id) || m_impl->bodies_interface().IsActive(id)) continue;
+        if (m_impl->bodies_interface().GetMotionType(id) == JPH::EMotionType::Dynamic) m_impl->bodies_interface().ActivateBody(id);
     }
 }
 

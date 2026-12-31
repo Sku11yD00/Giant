@@ -9323,8 +9323,13 @@ faces too steep break, waves die over a square's rim, and what is driven
 fast leaves foam lying in its own water. It runs on two worker threads,
 a square each, only while something stirs or waves are left, and is
 copied to the GPU as half floats with its smaller levels. The waves are
-in the water's slope alone (the surface's own height stays), pass
-through banks, and do not rock what floats: known gaps.
+in the water's slope alone (the surface's own height stays) and pass
+through banks: known gaps. What floats rides them, and a sea's chop with
+them (`WaterMovers::rock`, `PhysicsWorld::set_water_ripples`): the
+height at eight places round each floating body's waterline gives how
+high the water stands there and how it leans, so a crate bobs and tips
+where a raft wider than the waves lies still; round it, not under it, as
+the field holds the body's own dent there. The nearest 256 within 120 m.
 Under water the sun comes down in shafts (`RenderSettings::water_shafts`,
 `sun_shafts` in `water.slang`). The beams all run along the bent sun's
 way, so each is looked up on eight round walls about the line from the

@@ -2285,6 +2285,31 @@ int run(const Options& options) {
         swell_track.update(weather.wind().velocity, water_seconds, weather.ground().sea_ice);
         physics.world().set_swell(swell_track.swell(), water_seconds);
         physics.world().set_water_obstacles(water_rocks.near_physics());
+        // What floats rides the small waves as last made: the wakes, and on a sea the wind's chop (dying away over
+        // the last metre and a half of water, as it is drawn).
+        wakes.finish(chop_jobs); // (a frame that was not recorded)
+        {
+            const bool wake_waves = state.render_settings.water && state.render_settings.water_wakes && wakes.awake();
+            const bool chop_waves = !chop_begun && state.render_settings.water && state.render_settings.water_chop && sea_chop.roughness() > 0.0f;
+            double sea_level = 0.0;
+            float sea_waves = 0.0f; // the sea's own share of the waves (its `waves` setting)
+            for (const world::Water& w : state.scene.water) {
+                if (w.kind != world::WaterKind::sea || !w.visible) continue;
+                sea_level = static_cast<double>(w.level);
+                sea_waves = world::swell_scale(w);
+            }
+            const auto small_waves = [&](double x, double z, bool sea) {
+                float h = wake_waves ? wakes.height(x, z) : 0.0f;
+                if (sea && chop_waves && sea_waves > 0.0f) {
+                    const std::optional<double> ground = state.scene.terrain.height_at(x, z);
+                    const float deep = ground ? static_cast<float>(std::clamp((sea_level - *ground) / 1.5, 0.0, 1.0)) : 1.0f;
+                    if (deep > 0.0f) h += sea_chop.height(x, z) * std::min(sea_waves, 1.0f) * deep;
+                }
+                return h;
+            };
+            physics.water_movers().rock(physics.world(), state.camera.position,
+                                        wake_waves || chop_waves ? editor::WaterMovers::Height(small_waves) : editor::WaterMovers::Height{});
+        }
         water_seconds += game_delta;
         // The wind's chop for the frame about to be recorded, begun now beside the rest of the frame's work.
         if (!chop_begun && state.render_settings.water && state.render_settings.water_chop) {
