@@ -59,6 +59,8 @@ struct Ground {
     virtual bool falls_away(const DVec3& from, const DVec3& to, double round) const = 0;
     // Whether something stands in that way (a door's jamb).
     virtual bool in_the_way(const DVec3&, const DVec3&) const { return false; }
+    // Whether it was held up on a walkway, the drop at `to` one side of it: nearer that edge, then, to get by others.
+    virtual bool squeezes_by(const DVec3&, const DVec3&) const { return false; }
 };
 // Whether the straight way from `from` (where one stands, near a wall perhaps) to `to` leads over a sample one does
 // not stand on, or up more than a step.
