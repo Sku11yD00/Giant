@@ -11334,7 +11334,7 @@ GIANT_TEST("render: d3d12 snow and wet ground under the weather, kept off where 
     }();
     // The same roof turned an eighth round, its edge running slantwise through the view.
     const auto slant = [&] {
-        const double away = 4.0 / std::sqrt(2.0); // (its edge over the camera)
+        const double away = 4.13 / std::sqrt(2.0); // (its edge near the camera, off the map's texel centres)
         instances[1].position = origin + DVec3{away, 3.0, away};
         instances[1].rotation = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, k_pi * 0.25f);
         for (int i = 0; i < 16; ++i) {
@@ -11466,7 +11466,7 @@ GIANT_TEST("render: d3d12 snow and wet ground under the weather, kept off where 
             std::printf("a turned roof's edge in the snow: in %.0f rows, %.2f columns a row, at most %.1f from a line\n", n, slope, furthest);
             GIANT_CHECK(n > k_h / 2);
             GIANT_CHECK(std::abs(slope) > 0.7 && std::abs(slope) < 1.4); // (45 degrees)
-            GIANT_CHECK(furthest < 9.0);                                 // a quarter metre: 0.03 m a pixel
+            GIANT_CHECK(furthest < 6.0);                                 // 0.17 m: 0.03 m a pixel
         }
     }
     GIANT_CHECK(!device->device_lost());

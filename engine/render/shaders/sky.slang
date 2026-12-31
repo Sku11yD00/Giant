@@ -1820,15 +1820,15 @@ void cs_cloud_stir(uint3 id : SV_DispatchThreadID) {
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void cs_weather_cover(uint3 id : SV_DispatchThreadID) {
-    if (id.x >= k_cover_size || id.y >= 2u * k_cover_size) {
+    if (id.x >= k_cover_size || id.y >= k_cover_size) {
         return;
     }
     const Sky s = load_sky(push.params, push.params_offset);
-    // (Two squares, the near one under the wide one: sky_common.slang's cover_near_origin.)
-    const bool near_square = id.y >= k_cover_size;
-    const float texel = near_square ? k_cover_near : s.cover_size / float(k_cover_size);
-    const float2 column = (near_square ? cover_near_origin(s) : s.cover_origin) +
-                          (float2(id.x, id.y - (near_square ? k_cover_size : 0u)) + 0.5) * texel;
+    // (One of its two squares: the wide one, or the near one under it, by its first row.)
+    const uint first_row = push.frame_offset;
+    const uint2 pixel = uint2(id.x, id.y + first_row);
+    const float2 column = first_row != 0u ? s.cover_near.xy + (float2(id.xy) + 0.5) * k_cover_near
+                                          : s.cover_origin + (float2(id.xy) + 0.5) * (s.cover_size / float(k_cover_size));
     VoxelWorld w;
     w.pool = s.voxel_pool;
     w.table = s.voxel_table;
@@ -1884,7 +1884,7 @@ void cs_weather_cover(uint3 id : SV_DispatchThreadID) {
             height = hit.y - voxel_fill(packed) * hit_voxel; // the voxel it met, whichever level (a cut one: its slab)
         }
     }
-    write_texture_float(push.target)[id.xy] = height;
+    write_texture_float(push.target)[pixel] = height;
     // Big bodies (a giant's capsules: she is not in the voxel world) stop what falls too,
     // in a map of its own (`target_b`: surfaces stay as wet and snowy under her as beside
     // her): under a capsule's axis, within its radius of it across the ground. (The axis's
@@ -1920,6 +1920,6 @@ void cs_weather_cover(uint3 id : SV_DispatchThreadID) {
                 height = max(height, max(lerp(a.y, b.y, t0), lerp(a.y, b.y, t1)));
             }
         }
-        write_texture_float(push.target_b)[id.xy] = height;
+        write_texture_float(push.target_b)[pixel] = height;
     }
 }

@@ -3458,11 +3458,12 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   snow on what faces up, before shading, on meshes and far-field voxels
   alike (walls judged from the air beside them). The map
   holds a second square under the first, a quarter metre a texel over
-  64 m (`k_cover_near`, on the world's own grid: `cover_near_origin`).
-  For surfaces the wide square is read first (`open_sky_for`, one
-  gather: how open each of the four texels round the point is,
-  blended); all open or all shut is the answer. Between, an edge is
-  within a metre: within 32 m the near square is asked at four places
+  64 m (`k_cover_near`), each on its own grid in the world and drawn
+  every other frame in turns (`Renderer::CoverSquare`; both after a
+  jump), so the two cost what one did. For surfaces the wide square is
+  read first (`open_sky_for`, one gather: how open each of the four
+  texels round the point is, blended); all open is the answer.
+  Otherwise, within 28 m the near square is asked at four places
   round the point, and what has most of the metre round it covered is
   shut, so rain and snow end a hand or two inside a roof's edge
   whichever way it runs, and a wall's foot is not bare; farther off the
