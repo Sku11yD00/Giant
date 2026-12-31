@@ -278,7 +278,7 @@ JPH::RefConst<JPH::Shape> make_triangles(const TriangleShape& shape) {
     }
     JPH::IndexedTriangleList triangles;
     triangles.reserve(shape.corners.size() / 3);
-    std::vector<u64> edges; // each way once: a closed mesh has every one both ways
+    std::vector<u64> edges; // its ends, the lower first (30 bits each), and which way: a closed mesh has every one both ways
     if (!shape.both_sides) edges.reserve(shape.corners.size());
     for (usize t = 0; t + 2 < shape.corners.size(); t += 3) {
         u32 c[3];
@@ -289,14 +289,22 @@ JPH::RefConst<JPH::Shape> make_triangles(const TriangleShape& shape) {
         if (c[0] == c[1] || c[1] == c[2] || c[2] == c[0]) continue;
         triangles.push_back(JPH::IndexedTriangle(c[0], c[1], c[2]));
         if (shape.both_sides) continue;
-        for (u32 k = 0; k < 3; ++k) edges.push_back(u64{c[k]} << 32 | c[(k + 1) % 3]);
+        for (u32 k = 0; k < 3; ++k) {
+            const u32 from = c[k], to = c[(k + 1) % 3];
+            edges.push_back(u64{std::min(from, to)} << 31 | u64{std::max(from, to)} << 1 | u64{from > to});
+        }
     }
     if (triangles.empty()) return nullptr;
     bool both = shape.both_sides.value_or(false);
     if (!shape.both_sides) {
+        // (Sorted once, each beside its other way, not a search for each: checked iterators walk the whole
+        // list for every search, many minutes for a ball of 65,000 triangles.)
         std::sort(edges.begin(), edges.end());
-        for (usize k = 0; k < edges.size() && !both; ++k) {
-            both = !std::binary_search(edges.begin(), edges.end(), edges[k] << 32 | edges[k] >> 32);
+        for (usize k = 0; k < edges.size() && !both;) {
+            const u64 edge = edges[k] >> 1;
+            u64 ways = 0; // bit 0: from its lower end, bit 1: from its higher
+            for (; k < edges.size() && edges[k] >> 1 == edge; ++k) ways |= u64{1} << (edges[k] & 1);
+            both = ways != 3;
         }
     }
     if (both) {

@@ -1088,11 +1088,12 @@ bool PhysicsState::felt(const sim::ScenePhysics::Owner& on, sim::BodyId body, fl
 }
 
 PhysicsState::Kick PhysicsState::kick(world::EntityId from, const DVec3& origin, const Vec3& way, float reach, float impulse, float speed,
-                                      Kicked& kicked) {
+                                      Kicked& kicked, std::optional<Vec3> push) {
     Kick out;
-    const Vec3 along = normalize_or_zero(way);
+    const Vec3 looks = normalize_or_zero(way);
+    const Vec3 along = push ? normalize_or_zero(*push) : looks;
     if (!m_on || !std::isfinite(impulse) || !(impulse > 0.0f) || !std::isfinite(speed) || !(speed > 0.0f) ||
-        !std::isfinite(reach) || !(reach > 0.0f) || length(along) < 0.5f) {
+        !std::isfinite(reach) || !(reach > 0.0f) || !(length(looks) > 0.5f) || !(length(along) > 0.5f)) {
         return out;
     }
     sim::PhysicsWorld::RayFilter filter;
@@ -1100,9 +1101,11 @@ PhysicsState::Kick PhysicsState::kick(world::EntityId from, const DVec3& origin,
         return stand_in(body) != from && !m_physics.is_character_body(body) && !(m_physics.ragdoll_bone(body) && m_physics.user(body) == from) &&
                std::find(kicked.loose.begin(), kicked.loose.end(), body) == kicked.loose.end();
     };
+    // (A sheet may be met from behind.)
+    const auto faces = [&looks](const Vec3& normal) { return dot(normal, looks) > 0.0f ? normal * -1.0f : normal; };
     // Through what gives, to what holds (a wall, what stood behind it, ...).
     for (u32 k = 0; k < k_most_kicked; ++k) {
-        const std::optional<sim::RayHit> hit = m_physics.raycast(origin, along, static_cast<double>(reach), filter);
+        const std::optional<sim::RayHit> hit = m_physics.raycast(origin, looks, static_cast<double>(reach), filter);
         if (!hit) return out;
         const sim::ScenePhysics::Owner owner = m_bodies.owner_of(hit->body, hit->part);
         const float mass = m_physics.mass(hit->body);
@@ -1133,7 +1136,7 @@ PhysicsState::Kick PhysicsState::kick(world::EntityId from, const DVec3& origin,
         if (mass > 0.0f) {
             // (It had its blow, and is in the way still, whichever part of the foot met it first.)
             if (std::find(kicked.heavy.begin(), kicked.heavy.end(), hit->body) != kicked.heavy.end()) {
-                out.held = true, out.held_at = hit->point;
+                out.held = true, out.held_at = hit->point, out.held_out = faces(hit->normal);
                 return out;
             }
             // Loose: sent off no faster than the foot goes, whatever is behind it, and gone by.
@@ -1147,14 +1150,14 @@ PhysicsState::Kick PhysicsState::kick(world::EntityId from, const DVec3& origin,
             (stops ? kicked.heavy : kicked.loose).push_back(hit->body);
             out.loosened += m_bodies.knock(hit->body, hit->part, impulse, along);
             if (stops) {
-                out.held = true, out.held_at = hit->point;
+                out.held = true, out.held_at = hit->point, out.held_out = faces(hit->normal);
                 return out;
             }
             continue;
         }
         const std::pair<world::EntityId, u32> thing{owner.entity, owner.entity != 0 ? owner.piece.value_or(~0u) : hit->body};
         if (std::find(kicked.stood.begin(), kicked.stood.end(), thing) != kicked.stood.end()) {
-            out.held = true, out.held_at = hit->point; // (it had its blow, and stands)
+            out.held = true, out.held_at = hit->point, out.held_out = faces(hit->normal); // (it had its blow, and stands)
             return out;
         }
         // One blow a foot gives what stands: told once, for what reacts with no body of its own.
@@ -1177,7 +1180,7 @@ PhysicsState::Kick PhysicsState::kick(world::EntityId from, const DVec3& origin,
         out.loosened += loosened;
         if (loosened == 0) {
             kicked.stood.push_back(thing);
-            out.held = true, out.held_at = hit->point;
+            out.held = true, out.held_at = hit->point, out.held_out = faces(hit->normal);
             return out;
         }
         kicked.gave = true;

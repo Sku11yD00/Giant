@@ -171,6 +171,7 @@ public:
         bool held = false;
         DVec3 point{};   // where it first met something
         DVec3 held_at{}; // held: where what held it did (it may have gone through a pane first)
+        Vec3 held_out{}; // and which way what held it faces there
         Vec3 normal{};
         world::Surface surface = world::Surface::standard;
         world::EntityId entity = 0;
@@ -193,7 +194,8 @@ public:
     static constexpr float k_most_kick_told = 60000.0f; // N s: the most a kick's own dust and sound are sized by
     static constexpr float k_stops = 8.0f;    // times the weight behind a foot: heavier, a loose thing stops it
     static constexpr usize k_most_sent = 256; // loose things a kick sends off
-    Kick kick(world::EntityId from, const DVec3& origin, const Vec3& way, float reach, float impulse, float speed, Kicked& kicked);
+    Kick kick(world::EntityId from, const DVec3& origin, const Vec3& way, float reach, float impulse, float speed, Kicked& kicked,
+              std::optional<Vec3> push = {});
     // A limb's blow told round `point` to what has no body of its own to be met there (on_impact:
     // people, who fall, ropes, cloth, what swings): it breaks and marks nothing, and is no bang
     // (stirring(), while it is told).
