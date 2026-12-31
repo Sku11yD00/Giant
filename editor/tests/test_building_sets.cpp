@@ -1106,7 +1106,7 @@ GIANT_TEST("building sets: a made gable and hip piece carry the wall's and roof'
         GIANT_CHECK(b.has_value());
         const double rise = 4.0 * std::tan(pitch * 3.14159265358979323846 / 180.0);
         GIANT_CHECK_NEAR(std::max(b->hi.x - b->lo.x, b->hi.z - b->lo.z), 8.0, 2e-3);
-        GIANT_CHECK(b->hi.y - 3.0 > rise * 0.9 && b->hi.y - 3.0 <= rise + 1e-3);
+        GIANT_CHECK(b->hi.y - 3.0 > rise * 0.9 && b->hi.y - 3.0 <= rise + 0.1 * rise / 4.0 + 0.011); // (the roof as much higher as covers the walls' outer edges)
         // (Its hulls at the new size too: what it breaks into is what is drawn.)
         for (const world::KitPiece& p : f.state.scene.find_kit(e.kit)->pieces) {
             const std::optional<MeshLibrary::Wedge> wedge = MeshLibrary::wedge_size(p.mesh);
@@ -1654,7 +1654,7 @@ GIANT_TEST("building roofs: a hip roof slopes all four sides, its pieces' tops o
         // The roof's height over a point: by how far inside the nearest side it is (outside: under the eave).
         const auto high = [&](const DVec3& p) {
             const double inside = std::min(std::min(p.x - h.x0, h.x0 + h.a - p.x), std::min(p.z, h.b - p.z));
-            return walls + inside * std::tan(slope);
+            return walls + inside * std::tan(slope) + (h.past > 0.0 ? 0.1 * std::tan(slope) + 0.01 : 0.0); // (over the walls' outer edges)
         };
         std::vector<std::vector<DVec3>> tops;
         usize slabs = 0, triangles = 0;
@@ -1676,10 +1676,14 @@ GIANT_TEST("building roofs: a hip roof slopes all four sides, its pieces' tops o
             }
         }
         // To the ridge, and a little past the walls all round (an eave under a sixteenth of the module down the slope).
-        GIANT_CHECK_NEAR(highest, walls + half * std::tan(slope), 2e-3);
-        const double out_least = std::min(h.past, 0.6 / std::tan(slope));
-        GIANT_CHECK(farthest_out > out_least - 1e-3 && farthest_out < out_least + 0.26);
+        GIANT_CHECK_NEAR(highest, high(DVec3{h.x0 + h.a * 0.5, 0.0, h.b * 0.5}), 2e-3);
+        const double out_least = h.past > 0.0 ? 0.1 + std::min(h.past, 0.6 / std::tan(slope)) : 0.0; // (past the walls' faces)
+        // (Where a whole step down the slope more would hang too low, up to a step less, but past the walls' faces.)
+        const double less = h.past > 0.0 && 0.6 / std::tan(slope) < h.past + 0.25 * std::cos(slope) ? 0.25 * std::cos(slope) : 0.0;
+        if (h.past > 0.0) GIANT_CHECK(farthest_out >= 0.1 - 1e-3);
+        GIANT_CHECK(farthest_out > out_least - less - 1e-3 && farthest_out < out_least + 0.26);
         GIANT_CHECK(lowest < walls + 1e-3);
+        if (h.past > 0.0) GIANT_CHECK(lowest > walls - 0.6 - 1e-3); // (no eave hangs over the windows)
         // Every spot of the roof is under one piece's top and no more: no gap, nothing doubled (spots within
         // 3 mm of a piece's edge aside: pieces meet there).
         usize spots = 0, bare = 0, doubled = 0;
@@ -1769,18 +1773,22 @@ GIANT_TEST("building roofs: a hip roof slopes all four sides, its pieces' tops o
     for (const auto& [w, t] : {std::pair{2.0, 0.1}, std::pair{6.0, 0.8}}) {
         Fixture other;
         GIANT_CHECK(other.run("make_grey_box_set", {{"width", w}, {"thickness", t}}).ok);
-        const ai::CommandResult r = other.run("build_building", {{"set", "grey box"}, {"points", {at(0, 0, 0), at(6 * w, 0, 0), at(6 * w, 0, 4 * w), at(0, 0, 4 * w)}}, {"roof", "hip"}});
+        const ai::CommandResult r = other.run("build_building", {{"set", "grey box"}, {"points", {at(0, 0, 0), at(6 * w, 0, 0), at(6 * w, 0, 4 * w), at(0, 0, 4 * w)}}, {"roof", "hip"}, {"overhang", 2.0}});
         GIANT_CHECK(r.ok);
         if (!r.ok) continue;
         double area = 0.0, out = 0.0;
-        for (const RoofTop& top : roof_tops(other.state.scene, r.value["ids"], 2.5)) {
+        const double steep = std::tan(35.0 * 3.14159265358979323846 / 180.0);
+        for (const RoofTop& top : roof_tops(other.state.scene, r.value["ids"], 2.0)) {
             area += top.area;
             for (const DVec3& c : top.corners) {
                 out = std::max(out, -c.z);
                 const double inside = std::min(std::min(c.x, 6 * w - c.x), std::min(c.z, 4 * w - c.z));
-                GIANT_CHECK_NEAR(c.y, 3.0 + inside * std::tan(35.0 * 3.14159265358979323846 / 180.0), 2e-3);
+                GIANT_CHECK_NEAR(c.y, 3.0 + inside * steep + t * 0.5 * steep + 0.01, 2e-3);
             }
         }
+        // (Asked 2 m: half a module at most, and no more than hangs a fifth of a storey under the walls.)
+        const double most = std::min(std::min(2.0, w * 0.5), 0.6 / steep);
+        GIANT_CHECK(out > t * 0.5 + most - w / 16.0 && out < t * 0.5 + most + w / 16.0);
         GIANT_CHECK_NEAR(area / ((6 * w + 2 * out) * (4 * w + 2 * out) / std::cos(35.0 * 3.14159265358979323846 / 180.0)), 1.0, 2e-3);
     }
 }
@@ -1796,7 +1804,7 @@ GIANT_TEST("building roofs: a gable roof reaches past the walls by itself, both 
     };
     const House houses[] = {{0, 12, 8, 35, std::nullopt},   {100, 12, 8, 35, 0.0},      {200, 13.3, 6.7, 35, 0.4},      {300, 8, 20, 50, 1.0, 33.0},
                             {400, 12, 8, 75, 0.4},          {500, 12, 8, 5, 2.0, -70.0, 1}, {600, 4.4, 4, 45, 0.3, 0.0, 1}, {700, 12.2, 8, 35, 2.0},
-                            {800, 15.9, 11.1, 28.7, 0.75, 111.0, 1}};
+                            {800, 15.9, 11.1, 28.7, 0.75, 111.0, 1}, {900, 12, 6.2, 35, std::nullopt}, {1000, 16, 8, 72, 0.05}};
     for (const House& h : houses) {
         const double turn = h.turned * 3.14159265358979323846 / 180.0;
         const auto world_point = [&](double x, double z) { return at(h.x0 + x * std::cos(turn) - z * std::sin(turn), 0, x * std::sin(turn) + z * std::cos(turn)); };
@@ -1815,6 +1823,10 @@ GIANT_TEST("building roofs: a gable roof reaches past the walls by itself, both 
             double l0 = 1e9, l1 = -1e9, s0 = 1e9, s1 = -1e9;
         };
         std::vector<Slab> slabs;
+        const double asked = std::min(h.past.value_or(static_cast<double>(k_default_roof_overhang)), 2.0);
+        // (Reaching past them it lies over the walls' outer top edges, 0.1 m out: a centimetre over, inside its slabs.)
+        const double lift = asked > 0.0 ? 0.1 * std::tan(slope) + 0.01 : 0.0;
+        double lowest = 1e9;
         double l0 = 1e9, l1 = -1e9, s0 = 1e9, s1 = -1e9;
         for (const RoofTop& top : roof_tops(f.state.scene, r.value["ids"], 3.0 - 0.7)) {
             Slab slab;
@@ -1823,21 +1835,24 @@ GIANT_TEST("building roofs: a gable roof reaches past the walls by itself, both 
                 const double dx = c.x - h.x0;
                 const double x = dx * std::cos(turn) + c.z * std::sin(turn), z = -dx * std::sin(turn) + c.z * std::cos(turn);
                 const double l = along_x ? x : z, s = along_x ? z : x;
-                GIANT_CHECK_NEAR(c.y, 3.0 + (span * 0.5 - std::abs(s - span * 0.5)) * std::tan(slope), 3e-3); // on its slope, past the walls too
+                GIANT_CHECK_NEAR(c.y, 3.0 + (span * 0.5 - std::abs(s - span * 0.5)) * std::tan(slope) + lift, 3e-3); // on its slope, past the walls too
+                lowest = std::min(lowest, c.y);
                 slab.l0 = std::min(slab.l0, l), slab.l1 = std::max(slab.l1, l), slab.s0 = std::min(slab.s0, s), slab.s1 = std::max(slab.s1, s);
             }
             l0 = std::min(l0, slab.l0), l1 = std::max(l1, slab.l1), s0 = std::min(s0, slab.s0), s1 = std::max(s1, slab.s1);
             slabs.push_back(slab);
         }
-        const double asked = std::min(h.past.value_or(static_cast<double>(k_default_roof_overhang)), 2.0);
-        const double eave = std::min(asked, 0.6 / std::tan(slope));
+        const double eave = asked > 0.0 ? 0.1 + std::min(asked, 0.6 / std::tan(slope)) : 0.0;
+        const double step = 0.25 * std::cos(slope);
+        const bool steep = asked > 0.0 && 0.1 + 0.6 / std::tan(slope) < 0.1 + asked + step;
         // The eaves: alike, as far as asked and no more than the cut's step down the slope further.
         GIANT_CHECK_NEAR(-s0, s1 - span, 2e-3);
-        GIANT_CHECK(-s0 > eave - 2e-3 && -s0 < eave + 0.25 * std::cos(slope) + 2e-3);
+        GIANT_CHECK(-s0 > eave - (steep ? step : 0.0) - 2e-3 && -s0 < eave + step + 2e-3);
+        if (asked > 0.0) GIANT_CHECK(-s0 >= 0.1 - 2e-3 && lowest > 3.0 - 0.6 - 2e-3); // past the walls' faces, not over the windows
         // The ends: alike where it reaches past them, as far as asked, the step shared.
         if (asked > 0.0) {
             GIANT_CHECK_NEAR(-l0, l1 - length, 2e-3);
-            GIANT_CHECK(-l0 > asked - 2e-3 && -l0 < asked + 0.125 + 2e-3);
+            GIANT_CHECK(-l0 > asked + 0.1 - 2e-3 && -l0 < asked + 0.1 + 0.125 + 2e-3);
         }
         // One slab's top over every spot of it: none bare, none doubled.
         usize bare = 0, doubled = 0;
@@ -1867,6 +1882,17 @@ GIANT_TEST("building roofs: a gable roof reaches past the walls by itself, both 
             const double x = dx * std::cos(turn) + e.transform.position.z * std::sin(turn), z = -dx * std::sin(turn) + e.transform.position.z * std::cos(turn);
             const double l = along_x ? x : z;
             GIANT_CHECK(std::abs(l) < 2e-3 || std::abs(l - length) < 2e-3);
+            // Its slanting top inside the slabs from end to end: at its foot and at its peak.
+            const world::Kit* kit = f.state.scene.find_kit(e.kit);
+            GIANT_CHECK(kit != nullptr);
+            double peak = 0.0;
+            for (const world::KitPiece& p : kit->pieces) {
+                if (const std::optional<MeshLibrary::Wedge> wedge = MeshLibrary::wedge_size(p.mesh)) {
+                    peak = std::max(peak, static_cast<double>(std::max(wedge->from, wedge->to) * p.transform.scale.y));
+                }
+            }
+            const double ridge = span * 0.5 * std::tan(slope) + lift, deep = 0.2 / std::cos(slope);
+            GIANT_CHECK(peak < ridge + 1e-3 && peak > ridge - deep - 2e-3 && lift < deep);
         }
         GIANT_CHECK(gables == usize{2});
         std::printf("    %.1f x %.1f m at %.0f degrees, %.2f asked: %.3f past the ends, %.3f past the eaves, %zu slabs\n", h.a, h.b, h.pitch, asked, -l0, -s0, slabs.size());
@@ -1997,6 +2023,7 @@ GIANT_TEST("building roofs: varied buildings share a few cut kits, gable and rid
         const ai::CommandResult r = f.run("build_building", {{"set", "m"}, {"points", rect}, {"pitch", 45}, {"overhang", clockwise ? 0.4 : 0.0}});
         GIANT_CHECK(r.ok && r.value["roof"] == "gable");
         usize gables = 0, ridges = 0;
+        double ridge_from = 1e9, ridge_to = -1e9;
         KitBoxes boxes;
         for (const Json& id : r.value["ids"]) {
             const world::Entity& e = *f.state.scene.find(id.get<world::EntityId>());
@@ -2009,11 +2036,16 @@ GIANT_TEST("building roofs: varied buildings share a few cut kits, gable and rid
             }
             if (e.name == "roof_ridge") {
                 ++ridges;
-                GIANT_CHECK_NEAR(e.transform.position.y, 7.0, 1e-6);
+                GIANT_CHECK_NEAR(e.transform.position.y, clockwise ? 7.0 + 0.1 + 0.01 : 7.0, 1e-6);
+                const std::optional<WorldBox> b = entity_box(f.state.scene, &f.meshes, e, &boxes);
+                GIANT_CHECK(b.has_value());
+                ridge_from = std::min(ridge_from, b->lo.x), ridge_to = std::max(ridge_to, b->hi.x);
                 GIANT_CHECK_NEAR(e.transform.position.z, 104.0, 1e-6);
             }
         }
         GIANT_CHECK(gables == usize{2} && ridges == (clockwise ? usize{4} : usize{3})); // (12 m, and past both ends)
+        GIANT_CHECK_NEAR(-ridge_from, ridge_to - 12.0, 2e-3);
+        GIANT_CHECK(-ridge_from > (clockwise ? 0.5 : 0.0) - 2e-3);
     }
 }
 
@@ -2094,7 +2126,7 @@ GIANT_TEST("building sets: a folder with no gable and no hip piece gets them mad
         GIANT_CHECK(b.has_value());
         GIANT_CHECK_NEAR(b->lo.y, h, 1e-3);
         const double rise = w * std::tan(40.0 * 3.14159265358979323846 / 180.0);
-        GIANT_CHECK(b->hi.y - b->lo.y > rise * 0.8 && b->hi.y - b->lo.y <= rise + 1e-3);
+        GIANT_CHECK(b->hi.y - b->lo.y > rise * 0.8 && b->hi.y - b->lo.y <= rise + static_cast<double>(art->thickness) * 0.5 * rise / w + 0.011); // (as the roof covers the walls' outer edges)
         GIANT_CHECK_NEAR(std::max(b->hi.x - b->lo.x, b->hi.z - b->lo.z), w * 2, 1e-3);
     }
     GIANT_CHECK(placed == usize{2});
@@ -2700,10 +2732,11 @@ GIANT_TEST("building roofs stand: simulated, roofs reaching far past the walls h
     for (const char* shape : {"gable", "hip"}) {
         usize lost[3] = {};
         usize n = 0;
-        for (const double past : {0.0, 0.4, 2.0}) {
+        // (At 0.4 m: its lowest row of slabs lies wholly outside the walls, held by the row over it.)
+        for (const auto& [past, b] : {std::pair{0.0, 8.0}, std::pair{0.4, 6.2}, std::pair{2.0, 8.0}}) {
             BreakFixture f;
             GIANT_CHECK(f.run("make_grey_box_set").ok);
-            const ai::CommandResult r = f.run("build_building", {{"set", "grey box"}, {"points", {at(0, 0, 0), at(13.3, 0, 0), at(13.3, 0, 8), at(0, 0, 8)}},
+            const ai::CommandResult r = f.run("build_building", {{"set", "grey box"}, {"points", {at(0, 0, 0), at(13.3, 0, 0), at(13.3, 0, b), at(0, 0, b)}},
                                                                  {"roof", shape}, {"overhang", past}});
             GIANT_CHECK(r.ok);
             if (!r.ok) return;

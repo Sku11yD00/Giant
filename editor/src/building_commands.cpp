@@ -807,11 +807,28 @@ BuildingPlan plan_building(const BuildingSet& set, std::span<const DVec3> points
     const double slope = static_cast<double>(pitch_used) * 3.14159265358979323846 / 180.0;
     const double half = span * 0.5;
     const double rise = half * std::tan(slope);
-    // (Past the walls, along the ground: at most half a module, and at the eaves no lower than a fifth of a storey
-    // under the walls' top, or a steep roof would hang over the windows.)
-    const double past = std::isfinite(overhang) ? std::clamp(overhang, 0.0, w * 0.5) : 0.0;
-    const double run = (half + std::min(past, 0.2 * h / std::tan(slope))) / std::cos(slope);
-    const DVec3 r0{q0.x + v.x * half, top + rise, q0.z + v.z * half};
+    // How far past the outline (the walls' middle) it reaches along the ground: past their outer faces as asked, at
+    // most half a module.
+    const double wall_face = std::max(0.0, static_cast<double>(set.thickness)) * 0.5;
+    const double asked = std::isfinite(overhang) ? std::clamp(overhang, 0.0, w * 0.5) : 0.0;
+    const double past = asked > 0.0 ? asked + wall_face : 0.0;
+    const double slab_thick = roof_thickness > 1e-4 ? roof_thickness : static_cast<double>(set.thickness);
+    double run = half / std::cos(slope);
+    // Reaching past them it lies as high as covers their outer top edges (a roof ending over the walls leaves those
+    // at its edge; one running on would have them stick up through it), but still down onto the outline.
+    double lift = 0.0;
+    if (past > 0.0) {
+        lift = std::min(wall_face * std::tan(slope) + 0.01, 0.9 * slab_thick / std::cos(slope));
+        // The eaves, in whole sixteenths of a module down the slope: no lower than a fifth of a storey under the
+        // walls' top, or a steep roof would hang over the windows (but past the walls' faces all the same).
+        const double lowest = wall_face + 0.2 * h / std::tan(slope);
+        const double sixteenth = w / 16.0;
+        double steps = std::ceil((half + std::min(past, lowest)) / std::cos(slope) / sixteenth - 1e-6);
+        const double most_steps = std::floor((half + lowest) / std::cos(slope) / sixteenth + 1e-6);
+        if (most_steps < steps && most_steps * sixteenth * std::cos(slope) >= half + wall_face) steps = most_steps;
+        run = steps * sixteenth;
+    }
+    const DVec3 r0{q0.x + v.x * half, top + rise + lift, q0.z + v.z * half};
     const DVec3 r1 = r0 + u * length;
     // (A leftover under a sixteenth of the module is no piece: the one before reaches over it.)
     const auto count = [&](double d) { return std::max<usize>(1, static_cast<usize>(std::ceil(d / w - 1.0 / 16.0))); };
@@ -940,13 +957,14 @@ BuildingPlan plan_building(const BuildingSet& set, std::span<const DVec3> points
             // Its top anywhere in the slab's depth will do, so it is raised in steps (a 32nd of its height: a town
             // of roofs of any pitch shares a bounded set of gable cuts a span), to the step nearest the slab's
             // middle; a slab thinner than a step takes the exact height.
-            const double slab_thick = roof_thickness > 1e-4 ? roof_thickness : static_cast<double>(set.thickness);
-            const double under = made_gable(set) ? std::min(slab_thick / std::cos(slope), rise * 0.5) : 0.0;
+            const bool made = made_gable(set);
+            const double peak = made ? rise + lift : rise;
+            const double under = made ? std::min(slab_thick / std::cos(slope), rise * 0.5) : 0.0;
             if (gable_height > 1e-3) {
                 const double step = gable_height / 32.0;
-                double high = rise - under;
-                if (under > step) high = std::max(1.0, std::round((rise - under * 0.5) / step)) * step;
-                if (high > rise || high < rise - under) high = rise - under;
+                double high = peak - under;
+                if (under > step) high = std::max(1.0, std::round((peak - under * 0.5) / step)) * step;
+                if (high > peak || high < peak - under) high = peak - under;
                 p.stretch_y = static_cast<float>(high / gable_height);
             }
             plan.places.push_back(p);
@@ -2518,9 +2536,9 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
          "angle at its low corner, a module along x and z, laid a quarter turn round at each row's far end; the pitch "
          "to half a degree and rows' ends cut exactly, so hip roofs share cut pieces by footprint and pitch), flat (the set's roof pieces, else its floors, on top) or none. A roof's last row and column are "
          "cut up to whole sixteenths of the module, so buildings share their cut "
-         "pieces; walls cut to fit are counted in walls_cut. `overhang`: how far a gable or hip roof reaches past the walls, "
+         "pieces; walls cut to fit are counted in walls_cut. `overhang`: how far a gable or hip roof reaches past the walls' faces, "
          "at the eaves and a gable's ends (metres, 0 to 2, default 0.4, and up to a sixteenth of the module more; at most half a module, and less at a steep roof's eaves, "
-         "which hang no lower than about a fifth of a storey; 0 for houses built wall to wall). Windows and a door by rule (when the set has them): "
+         "which hang about a fifth of a storey under the walls' top at most; 0 for houses built wall to wall, on sides in whole sixteenths of the module). Windows and a door by rule (when the set has them): "
          "on each side, from its middle wall out, every `windows`th wall a window (default 2, 0 none; a side's end "
          "walls kept solid when it has three or more), and with `door` (default true) the middle wall of the longest "
          "side on the ground storey a door. With `stairs` (default true; with floors, two storeys or more and a set "
@@ -2679,7 +2697,7 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
          "Puts a grey-box house at `position` [x, y, z] (the Add menu's Buildings > Grey-box building): the grey-box "
          "set made first if the scene has none (make_grey_box_set), then build_building round a 12 x 8 m outline on "
          "its grid centred there and dropped onto the ground or whatever stands under it, 2 storeys with windows, a "
-         "door, stairs and a gable roof. One undo step. Returns what build_building does, and `id` its first piece "
+         "door, stairs and a gable roof that reaches past the walls (build_building with `overhang` 0 for houses wall to wall). One undo step. Returns what build_building does, and `id` its first piece "
          "(what the Add menu selects).",
          Json{{"type", "object"},
               {"additionalProperties", false},
