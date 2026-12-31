@@ -83,6 +83,7 @@ static const uint k_material_glass = 64u;     // gpu::k_material_glass (how far 
 static const uint k_material_look_shift = 8u;
 static const uint k_material_season_leaves = 1u << 27; // gpu::k_material_season_leaves (what is green in it turns with the year)
 static const uint k_material_season_grass = 1u << 28;  // gpu::k_material_season_grass (to straw)
+static const uint k_material_soft_reflections = 1u << 29; // gpu::k_material_soft_reflections (a wide glow, no sharp ray)
 static const uint k_material_ground = 0x40000u; // gpu::k_material_ground (the ground itself: what a print is laid on)
 static const uint k_material_blades = 0x10000u; // gpu::k_material_blades (GPU foliage's two-sided: shaded as leaves)
 static const uint k_no_texture = 0xFFFFFFFFu; // rhi::k_no_descriptor
@@ -3271,6 +3272,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                      saturate((dot(surface_n, extras.planar_plane.xyz) - 0.99) * 200.0);
         }
     }
+    const bool soft_reflections = (material_flags & k_material_soft_reflections) != 0u;
     if (own && (extras.reflect_on & 1u) != 0u && planar < 0.999) {
         // (Not for hair cards: a card's mirror direction says nothing of
         // strands; the hemisphere's light does for them.)
@@ -3280,9 +3282,10 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
             const float3 r = reflect(-safe_normalize(-from_eye, n), n);
             VoxelWorld all_voxels = w;
             all_voxels.stand_ins = fallen_leaves(f.bare.x); // everything reflects, not only the far field's stand-ins
-            g_smooth_reflections = (extras.reflect_on & 8u) != 0u && !(g_glass_pass && g_glass_fresnel < k_glass_smooth_fresnel);
+            g_smooth_reflections = (extras.reflect_on & 8u) != 0u && !soft_reflections &&
+                                   !(g_glass_pass && g_glass_fresnel < k_glass_smooth_fresnel);
             cone = trace_reflection(all_voxels, write_buffer(extras.gi_light), f, world, surface_n, r,
-                                    clamp(roughness * roughness, 0.03, 0.577));
+                                    soft_reflections ? 0.577 : clamp(roughness * roughness, 0.03, 0.577));
         }
     }
     if (planar > 0.0) {
@@ -3392,7 +3395,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         o.subsurface = float4(min(spread_light * through / o.skin_color, float3(60000.0, 60000.0, 60000.0)), scatter);
     }
     const float screen_weight =
-        (extras.reflect_on & 2u) != 0u && !lobes.hair && !blade && !leaf // (blades and leaves: wet ones show no images, a ray each a pixel)
+        (extras.reflect_on & 2u) != 0u && !lobes.hair && !blade && !leaf && !soft_reflections // (blades and leaves: wet ones show no images, a ray each a pixel)
             ? ((extras.reflect_on & 4u) != 0u ? saturate((k_glossy_reflection_rough - rough) / k_glossy_reflection_fade)
                                               : saturate((k_screen_reflection_rough - rough) / k_reflection_fade)) *
                   (1.0 - planar) // (a mirror has its image)

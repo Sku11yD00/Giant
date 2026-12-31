@@ -101,6 +101,7 @@ void Icicles::make_shapes(render::Renderer* renderer) {
     m_material.roughness = 0.12f;
     m_material.translucency = 0.6f; // (the sun behind one lights it up)
     m_material.two_sided = false;
+    m_material.soft_reflections = true; // (thousands of thin ones: a sharp ray for each of their pixels was 2 to 4 ms at 4K)
 }
 
 std::optional<Icicles::Key> Icicles::next(bool& fresh) {

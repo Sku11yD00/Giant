@@ -4396,6 +4396,10 @@ GIANT_TEST("render: d3d12 reflects a block in a mirror floor, from the voxels an
     frame.settings.screen_space_reflections = true;
     const auto both = draw();
     GIANT_CHECK(renderer->last_stats().reflections && renderer->last_stats().screen_reflections);
+    // The same floor with soft reflections: the block a wide faint glow, no picture of it.
+    materials[0].soft_reflections = true;
+    const auto soft = draw();
+    materials[0].soft_reflections = false;
     // The screen alone (no voxel world to trace).
     frame.settings.gi = false;
     const auto screen = draw();
@@ -4435,6 +4439,9 @@ GIANT_TEST("render: d3d12 reflects a block in a mirror floor, from the voxels an
         GIANT_CHECK(px(both, y, 1) > px(both, y, 0) + 10);
         GIANT_CHECK(px(screen, y, 1) > px(screen, y, 0) + 10);
         GIANT_CHECK(px(moved, y, 1) > px(moved, y, 0) + 10);
+        std::printf("mirror floor, soft: %d %d %d\n", px(soft, y, 0), px(soft, y, 1), px(soft, y, 2));
+        GIANT_CHECK(soft.size() == size && px(soft, y, 1) > px(soft, y, 0) + 1);
+        GIANT_CHECK((px(soft, y, 1) - px(soft, y, 0)) * 4 < (px(both, y, 1) - px(both, y, 0)) * 3);
         // Well to the side, the mirror direction misses the block: the sky
         // reflects (column 78: about 3 m to the side where it passes it).
         const auto side = [](const std::vector<u8>& p, u32 c) {
@@ -12276,6 +12283,28 @@ GIANT_TEST("render: d3d12 bloom spreads a bright light round it; AgX keeps grey 
     GIANT_CHECK(unlike(drops, drops_again) == 0 && unlike(drops, drops_later) >= 5);
     GIANT_CHECK(corner > 12 && middle == 0);
     GIANT_CHECK(unlike(lens_bad, dry) == 0 && !w.renderer->last_stats().lens);
+    // Frost before something black: white ice still, by the sky's light.
+    const auto lens_materials = materials;
+    const auto lens_light = frame.lighting;
+    for (Material& m : materials) m.base_color = m.emissive = {0.0f, 0.0f, 0.0f};
+    frame.lighting.sun_light = {0.0f, 0.0f, 0.0f};
+    frame.lighting.sky_light = frame.lighting.ground_light = {0.5f, 0.5f, 0.5f};
+    frame.lens_wet = frame.lens_frost = 0.0f;
+    const auto black = w.draw(frame, 2);
+    frame.lens_frost = 1.0f;
+    const auto black_frosted = w.draw(frame, 1);
+    int ice = 0, bare = 0;
+    for (u32 k = 0; k < 6; ++k) {
+        for (u32 j = 0; j < 6; ++j) {
+            ice += WarpScene::px(black_frosted, k, WarpScene::k_h - 1 - j)[1];
+            bare += WarpScene::px(black, k, WarpScene::k_h - 1 - j)[1];
+        }
+    }
+    std::printf("frost before black: %d against %d\n", ice / 36, bare / 36);
+    GIANT_CHECK(ice > bare + 36 * 15);
+    materials = lens_materials;
+    frame.materials = materials;
+    frame.lighting = lens_light;
     // With bloom: drops still, and none brighter than the brightest light there was (each look held, none divided up).
     frame.lens_frost = 0.0f;
     frame.lens_wet = 0.0f;

@@ -444,6 +444,10 @@ struct Material {
     // Thin surfaces (leaves): how much of the sun shines through to the
     // side away from it (0 to 1), tinted by the base colour.
     float translucency = 0.0f;
+    // Small shiny things in their thousands (icicles): reflections as a rough surface's, a wide glow, however
+    // smooth it is; the sun's and lamps' glints stay sharp. A sharp ray a pixel costs the most just where
+    // its picture is too thin to be seen.
+    bool soft_reflections = false;
     // Cut-outs (leaves on cards, grass, fences): where the base colour
     // texture's alpha is under this (0 to 1), nothing is there, in the
     // image and in shadows. 0, or no base colour texture (yet): solid.
