@@ -1229,6 +1229,7 @@ float3 local_lighting(Extras e, Frame f, float2 position, float3 world, float3 s
     const float f90 = lerp(lobes.f90, 1.0, metallic);
     const float3 diffuse_color = base * (1.0 - metallic);
     const float n_dot_v = max(dot(n, v), 1e-4);
+    const float pixel_size = depth * 2.0 / max(f.p11 * f.height, 1e-6) * shown_pixels(f);
     const float2 ab = dfg_lookup(e, n_dot_v, sqrt(alpha));
     const float3 energy = 1.0 + f0 * (1.0 / max(ab.x + ab.y, 0.05) - 1.0);
     // Rects' lobe (lights.slang's LTC): the pixel's, made at its first rect.
@@ -1261,47 +1262,45 @@ float3 local_lighting(Extras e, Frame f, float2 position, float3 world, float3 s
         if (falloff <= 0.0) {
             continue;
         }
+        // Its shadow, for every kind of surface and light below: asked for in this one place (it is
+        // a long piece of code, and each place holds its own copy: "Shader sizes" in
+        // docs/architecture.md), and not where none of it would show. Hair cards are shadowed on
+        // the light's side.
         const bool shadowed = light.shadow != 0u && e.local.atlas_on != 0u;
+        const bool faces = lobes.hair ? dot(n, l) > (lobes.backlight > 0.0 ? -2.0 : -0.5)
+                                      : rect || max(n_dot_l, plain_dot_l) > 0.0;
+        float seen = 1.0;
+        if (shadowed && faces) {
+            const float3 side = lobes.hair ? hair_shadow_side(surface_n, l) : surface_n;
+            seen = light_shadow(e.local, b, light, shadow_world, side, pixel_size);
+        }
         if (lobes.hair) {
-            // Hair cards: lit from either side, shadowed on the light's
-            // (not asked where none of it would show).
-            // From behind only by lamps that cast shadows: of the others
-            // nothing says a head is in the way.
-            if (dot(n, l) <= (shadowed && lobes.backlight > 0.0 ? -2.0 : shadowed ? -0.5 : 0.0)) {
+            // Hair cards: lit from either side. From behind only by lamps
+            // that cast shadows: of the others nothing says a head is in
+            // the way.
+            falloff *= seen;
+            if (falloff <= 0.0 || !(shadowed ? faces : dot(n, l) > 0.0)) {
                 continue;
             }
-        } else if (through) {
-            const float thickness = light_thickness(e.local, b, light, shadow_world, surface_n);
-            const float3 t = through_skin(diffuse_color, n, l, light.color, thickness, skin_through) *
-                             (falloff * skin_through.x);
-            sum += t;
-            diffuse_part += t;
-        }
-        if (rect && !lobes.hair) {
-            // (Its shadow is from its middle, a point light's tiles, the window by its middle too.)
-            falloff = light_window(light, d2);
-        } else if (!lobes.hair && max(n_dot_l, plain_dot_l) <= 0.0) {
-            continue;
-        }
-        // One lookup in the shader for every kind of light and surface: each copy of it is a large
-        // part of the whole (three made it too large, cmake/embed_file.cmake).
-        if (shadowed && falloff > 0.0) {
-            falloff *= light_shadow(e.local, b, light, shadow_world, lobes.hair ? hair_shadow_side(surface_n, l) : surface_n);
-        }
-        if (falloff <= 0.0) {
-            continue;
-        }
-        if (lobes.hair) {
             float3 hair_diffuse;
             const float widened = saturate(alpha + light.source_radius * inv_d * 0.5);
             sum += hair_light(lobes, diffuse_color, widened, n, v, l, hair_diffuse) * light.color * falloff;
             diffuse_part += hair_diffuse * light.color * falloff;
             continue;
         }
+        if (through) {
+            const float thickness = light_thickness(e.local, b, light, shadow_world, surface_n);
+            const float3 t = through_skin(diffuse_color, n, l, light.color, thickness, skin_through) *
+                             (falloff * skin_through.x);
+            sum += t;
+            diffuse_part += t;
+        }
         if (rect) {
             // The whole panel (lights.slang's LTC): its highlight is its
-            // shape, its light the broad face's.
-            if (e.dfg_size < 2u) {
+            // shape, its light the broad face's. Its shadow is from its
+            // middle (a point light's tiles), the window by its middle too.
+            const float reach = light_window(light, d2) * seen;
+            if (reach <= 0.0 || e.dfg_size < 2u) {
                 continue;
             }
             if (!ltc_ready) {
@@ -1315,11 +1314,18 @@ float3 local_lighting(Extras e, Frame f, float2 position, float3 world, float3 s
             const float spread = ltc_rect(light, world, ltc_diffuse);
             const float shine = ltc_rect(light, world, ltc_specular);
             // The face's brightness: the light's intensity (straight out) over its area.
-            const float3 face = light.color * (falloff / max(4.0 * light.half_width * light.half_height, 1e-8));
+            const float3 face = light.color * (reach / max(4.0 * light.half_width * light.half_height, 1e-8));
             const float3 diffuse = (1.0 - (lobes.film ? f0 : f_schlick(f0, n_dot_v, f90))) * diffuse_color * spread;
             const float3 specular = ltc_colour * shine;
             sum += (diffuse + specular) * face;
             diffuse_part += diffuse * face;
+            continue;
+        }
+        if (max(n_dot_l, plain_dot_l) <= 0.0) {
+            continue;
+        }
+        falloff *= seen;
+        if (falloff <= 0.0) {
             continue;
         }
         const float3 h = safe_normalize(v + l, n);
