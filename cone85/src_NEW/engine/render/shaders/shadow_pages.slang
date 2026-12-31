@@ -434,7 +434,8 @@ float shadow_tent12(ShadowAt a, ByteAddressBuffer table, ByteAddressBuffer atlas
 // further: past a wall's foot the texels hold the ground, which would stand over the wall carried
 // on down). `lit`: all that casts; `near`: what casts from within `reach` (both in and out; the
 // same share of the shadow as before). `share`: how much of the new answer. Nothing changes where
-// a page under it is not drawn. 40 loads at most: a row lies on one page or two, read four texels at once.
+// a page under it is not drawn. A row lies on one page or two, read four texels
+// at once: 40 loads, 76 where a page's side falls inside four.
 void shadow_edge(ShadowAt a, ByteAddressBuffer table, ByteAddressBuffer atlas, float share, inout float lit, inout float near) {
     const float2 from = floor(a.uv - 0.5);
     const int2 base = int2(from) - 5;
@@ -477,8 +478,8 @@ void shadow_edge(ShadowAt a, ByteAddressBuffer table, ByteAddressBuffer atlas, f
             rows[j] |= shadow_edge_bits(stored <= a.depth + max(x * a.slope.x + y * a.slope.y, 0.0)) << uint(i);
         }
     }
-    const float edge = lerp(lit, shadow_edge_lit(rows, a.uv - 0.5 - from), share);
-    near = 1.0 - (1.0 - near) * saturate((1.0 - edge) / max(1.0 - lit, 1e-3));
+    const float edge = lerp(lit, shadow_edge_mix(lit, shadow_edge_lit(rows, a.uv - 0.5 - from)), share);
+    near = saturate(1.0 - (1.0 - near) * (1.0 - edge) / max(1.0 - lit, 1e-3));
     lit = edge;
 }
 

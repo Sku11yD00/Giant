@@ -76,7 +76,7 @@ float3 lamps_in_air(Extras e, Frame f, float2 position, float3 eye, float3 dir, 
             continue;
         }
         if (lamp.shadow != 0u && e.local.atlas_on != 0u) {
-            reach *= light_shadow(e.local, b, lamp, p, l, false);
+            reach *= light_shadow(e.local, b, lamp, p, l);
         }
         // The ray passes the lamp `c` away (no nearer than its own size, or a hand's width).
         const float beside2 = max(dot(to_lamp, to_lamp) - along * along, 0.0);

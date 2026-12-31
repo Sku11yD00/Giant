@@ -1210,6 +1210,7 @@ float3 local_lighting(Extras e, Frame f, float2 position, float3 world, float3 s
     const float f90 = lerp(lobes.f90, 1.0, metallic);
     const float3 diffuse_color = base * (1.0 - metallic);
     const float n_dot_v = max(dot(n, v), 1e-4);
+    const float pixel_size = depth * 2.0 / max(f.p11 * f.height, 1e-6) * shown_pixels(f);
     const float2 ab = dfg_lookup(e, n_dot_v, sqrt(alpha));
     const float3 energy = 1.0 + f0 * (1.0 / max(ab.x + ab.y, 0.05) - 1.0);
     // Rects' lobe (lights.slang's LTC): the pixel's, made at its first rect.
@@ -1251,7 +1252,7 @@ float3 local_lighting(Extras e, Frame f, float2 position, float3 world, float3 s
                 continue;
             }
             if (shadowed) {
-                falloff *= light_shadow(e.local, b, light, shadow_world, hair_shadow_side(surface_n, l));
+                falloff *= light_shadow(e.local, b, light, shadow_world, hair_shadow_side(surface_n, l), pixel_size);
                 if (falloff <= 0.0) {
                     continue;
                 }
@@ -1275,7 +1276,7 @@ float3 local_lighting(Extras e, Frame f, float2 position, float3 world, float3 s
             // middle (a point light's tiles), the window by its middle too.
             float reach = light_window(light, d2);
             if (light.shadow != 0u && e.local.atlas_on != 0u && reach > 0.0) {
-                reach *= light_shadow(e.local, b, light, shadow_world, surface_n);
+                reach *= light_shadow(e.local, b, light, shadow_world, surface_n, pixel_size);
             }
             if (reach <= 0.0 || e.dfg_size < 2u) {
                 continue;
@@ -1301,7 +1302,7 @@ float3 local_lighting(Extras e, Frame f, float2 position, float3 world, float3 s
             continue;
         }
         if (light.shadow != 0u && e.local.atlas_on != 0u) {
-            falloff *= light_shadow(e.local, b, light, shadow_world, surface_n);
+            falloff *= light_shadow(e.local, b, light, shadow_world, surface_n, pixel_size);
             if (falloff <= 0.0) {
                 continue;
             }

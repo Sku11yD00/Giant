@@ -369,7 +369,7 @@ void cs_light(uint3 id : SV_DispatchThreadID) {
             const float3 to_middle = lamp.position - middle;
             float reaches = 1.0;
             if (lamp.shadow != 0u && e.local.atlas_on != 0u) {
-                reaches = light_shadow(e.local, lb, lamp, middle, safe_normalize(to_middle, float3(0.0, 1.0, 0.0)), false);
+                reaches = light_shadow(e.local, lb, lamp, middle, safe_normalize(to_middle, float3(0.0, 1.0, 0.0)));
             }
             if (reaches <= 0.0) {
                 continue;

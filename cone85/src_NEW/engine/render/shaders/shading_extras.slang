@@ -592,7 +592,7 @@ float3 lamps_on_ball(Extras e, Frame f, float2 position, float3 p, float view_z,
             continue;
         }
         if (lamp.shadow != 0u && e.local.atlas_on != 0u) {
-            falloff *= light_shadow(e.local, b, lamp, p, l, false);
+            falloff *= light_shadow(e.local, b, lamp, p, l);
         }
         const float wrap = 0.25 + 0.75 * saturate(0.5 - 0.5 * dot(v, l));
         sum += lamp.color * (falloff * wrap / 3.14159265);
