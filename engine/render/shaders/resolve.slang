@@ -1161,7 +1161,7 @@ float3 shade(Extras e, Frame f, float3 world, float3 n, float3 base, float rough
     // Lightning's flash: from above, as much as the sky is open from here (not in the
     // bounce light, which would keep it; so added after it).
     if (f.ground_light.w > 0.0) {
-        ambient_diffuse += flash_light(f, n) * sky_open;
+        ambient_diffuse += flash_light(f, lobes.film ? lobes.under : n) * sky_open;
         ambient_specular += flash_light(f, r) * sky_open;
     }
     // The material's occlusion: small creases the voxels are too coarse to
@@ -1307,7 +1307,7 @@ float3 local_lighting(Extras e, Frame f, float2 position, float3 world, float3 s
             const float shine = ltc_rect(light, world, ltc_specular);
             // The face's brightness: the light's intensity (straight out) over its area.
             const float3 face = light.color * (reach / max(4.0 * light.half_width * light.half_height, 1e-8));
-            const float3 diffuse = (1.0 - f_schlick(f0, n_dot_v, f90)) * diffuse_color * spread;
+            const float3 diffuse = (1.0 - (lobes.film ? f0 : f_schlick(f0, n_dot_v, f90))) * diffuse_color * spread;
             const float3 specular = ltc_colour * shine;
             sum += (diffuse + specular) * face;
             diffuse_part += diffuse * face;
