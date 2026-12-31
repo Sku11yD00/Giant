@@ -16529,9 +16529,10 @@ reflections are as sharp moving as standing still.
   cone fades out, gone at a quarter covered (`g_glass_matte`: half
   frosted, the film's roughness lies in the cone's widest, blended
   reach), and the film takes the bounce light of the nearest lit voxels
-  without a solid surface's search along its edges. A frosted pane
-  filling a 4K screen takes 8.2 ms of glass pass, 12.7 before (a clean
-  one 5.3; RTX 5090).
+  without a solid surface's search along its edges, looked up once for
+  2 x 2 pixels (`cs_bounce_glass`, as `cs_bounce` for walls, over its
+  texture once shading has read it). A frosted pane filling a 4K screen
+  takes 7.1 ms of glass pass, 12.7 at first (a clean one 4.8; RTX 5090).
 - Blurry reflections (`glossy_reflections`, on by default): a rough
   surface reflects a cone, not a ray. Before the pass above, this frame's
   radiance is halved six times (bloom's 13-tap pass into bloom's own
