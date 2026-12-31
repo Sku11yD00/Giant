@@ -6996,6 +6996,50 @@ GIANT_TEST("render: d3d12 a sandstorm is no even fog: sand streams by on the win
         GIANT_CHECK(apart(clouded, bare) * 100 < pixels);
         frame = noon;
     }
+    // Sand blown over the ground snakes: from 4 m straight over it, its light changes along the wind
+    // too, not only across it (it lay in straight rays), and one slide later (4 s) it is not the
+    // same picture over again.
+    {
+        const FrameInput storm = frame;
+        std::vector<Instance> ground(1);
+        ground[0].mesh = renderer->builtin(BuiltinMesh::plane);
+        ground[0].scale = {16.0f, 1.0f, 16.0f};
+        std::vector<Material> grey(1);
+        grey[0].base_color = {0.1f, 0.1f, 0.1f};
+        grey[0].roughness = 0.9f;
+        frame.instances = ground;
+        frame.materials = grey;
+        frame.view.position = {0.0, 4.0, 0.0};
+        frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -k_pi * 0.5f);
+        frame.settings.precipitation = false; // (no veils in the air before it)
+        frame.settings.ambient_occlusion = false;
+        frame.sky.fog_density = 1e-5f;
+        frame.sky.wind = {22.0f, 0.0f, 0.0f};
+        frame.sky.dust_blown = 1.0f;
+        double along = 0.0, across = 0.0;
+        std::vector<u8> first, slide_on;
+        for (int t = 0; t < 5; ++t) {
+            frame.sky.time = 20.0 + t;
+            const std::vector<u8> p = draw();
+            for (u32 y = 0; y + 4 < k_h; ++y)
+                for (u32 x = 0; x + 4 < k_w; ++x) {
+                    const int here = p[(y * k_w + x) * 4 + 1];
+                    along += std::abs(here - p[(y * k_w + x + 4) * 4 + 1]);
+                    across += std::abs(here - p[((y + 4) * k_w + x) * 4 + 1]);
+                }
+            if (t == 0) first = p;
+            if (t == 4) slide_on = p;
+        }
+        const double steps = 5.0 * (k_h - 4) * (k_w - 4);
+        std::printf("blown sand: steps of %.2f along the wind, %.2f across it; %ld of %ld pixels other a slide on\n", along / steps, across / steps,
+                    apart(first, slide_on), pixels);
+        // (A model of the shader: 0.37 of the step across; the straight rays 0.13.)
+        GIANT_CHECK(across / steps > 2.0);
+        GIANT_CHECK(along > across * 0.2);
+        GIANT_CHECK(along < across * 0.7);
+        GIANT_CHECK(apart(first, slide_on) * 4 > pixels);
+        frame = storm;
+    }
     // A wall of dust seen from outside: its face in billows, where a bank of fog is smooth.
     frame.sky.dust = 0.0f;
     frame.sky.dust_blown = 0.0f;
