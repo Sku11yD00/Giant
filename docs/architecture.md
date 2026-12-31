@@ -5979,8 +5979,10 @@ parts):
 - hair (`RLHair`), and lashes, brows and a hairstyle's scalp and base
   layers by their names or the JSON's "Node Type" (Hair, Eyelash, Brow,
   Beard): hair on cards, cut out by the opacity image at a low cutoff
-  (0.3, the plain layers 0.2: they are painted to be blended, and
-  nothing is), from both sides. `RLHair` also brings its own look
+  (0.3; the plain layers, painted to be blended, where they cover as
+  much as they would blended, 0.2 to 0.5, `cc_fair_cutoff`; the body's
+  own lashes are not drawn while worn sets reach over all of them, as in
+  Character Creator 5, until given a look), from both sides. `RLHair` also brings its own look
   ("Custom Shader": "Image" and "Variable"): "Hair Flow Map", "Hair Root
   Map" and "Hair ID Map" as the look's maps (TangentMapFlipGreen:
   `flow_green_down`); "Specular Strength" as `shine`, "Secondary
@@ -9021,7 +9023,7 @@ rapids more: running water ripples even with `waves` 0) and foams on its
 crests from 2 m/s (at the water's edge its surface, mirror, glint and
 shore foam, fades into the bed over the last 8 cm of depth across it, the
 line lapping in and out over 6 s with waves, never on white water or a
-steep face; a lake's or river's shore foam reaches 0.2 m deep, a sea's
+steep face; a lake's or river's shore foam reaches 0.2 m deep (less on a bed gentler than 0.4 m a metre), a sea's
 0.6 m); rapids foam on most of their crests (white water),
 the crests mixed with lumps of froth carried with the flow, drawn out
 along it in streaks on fast water (up to 4 times as long as wide by 8 m/s:
@@ -13577,7 +13579,7 @@ entity is not in the scene yet, has no body yet, or whose ground (the
 tile, or a game's still waiting) is not in yet waits, one moved in the world since (its transform not
 `of`) or not dynamic any more is skipped, and all of them go if that
 simulation stops. Autosave: while playing, every `autosave_seconds` of
-play (300; set_autosave, 0 off), a save to slot `autosave`, not while a
+play (300; `world::RunSettings`, set_run_settings, 0 off; set_autosave for a session), a save to slot `autosave`, not while a
 save or load is under way or the player is being put down;
 bodies still waiting are saved as they were; it has its own base (a save to
 the user's slot after it is still of changes), it shows in get_save's

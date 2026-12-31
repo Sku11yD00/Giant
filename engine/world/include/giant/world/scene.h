@@ -1334,6 +1334,20 @@ struct Destruction {
     bool operator==(const Destruction&) const = default;
 };
 
+// How this world runs, in the editor and in the finished game: how often the game saves itself, and how much
+// of the world is loaded round the camera (set_run_settings). Metres, and seconds of play.
+struct RunSettings {
+    double autosave_seconds = 300.0; // between two (0: never)
+    double load_radius = 1536.0;     // the things and the detailed ground
+    double plant_radius = 2048.0;    // plants and stones placed one by one; simpler ones past it
+    double far_radius = 32768.0;     // the roughly drawn land (the far ground's level 2)
+    bool operator==(const RunSettings&) const = default;
+};
+constexpr double k_max_autosave_seconds = 86400.0;
+constexpr double k_min_load_distance = 64.0, k_max_load_distance = 8192.0;
+constexpr double k_min_plant_distance = 128.0, k_max_plant_distance = 16384.0;
+constexpr double k_max_far_distance = 131072.0;
+
 // A camera rig (Cinemachine's virtual cameras, s&box's camera components):
 // how the view is set while the world is played, once use_camera_rig turns
 // to it (a game's logic: a key, a trigger zone, a cutscene's event), in
@@ -1959,6 +1973,7 @@ public:
     // How far down the player may fall while playing (none: no end; not tracked: compare).
     std::optional<FallLimit> fall_limit;
     Destruction destruction; // (not tracked: compare)
+    RunSettings run;         // (not tracked: compare)
     // Camera rigs, by name in the order made (not tracked: compare).
     std::vector<CameraRig> camera_rigs;
     // Keys that run commands while playing, by key (sorted), one a key, at
@@ -2166,6 +2181,7 @@ struct WorldIndex {
     std::optional<PlayerStart> player_start;
     std::optional<FallLimit> fall_limit;
     Destruction destruction; // (not tracked: compare)
+    RunSettings run;         // (not tracked: compare)
     std::vector<CameraRig> camera_rigs;
     std::vector<KeyBind> key_binds;
     std::vector<Language> languages;

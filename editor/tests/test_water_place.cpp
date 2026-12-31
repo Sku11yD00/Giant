@@ -173,7 +173,7 @@ GIANT_TEST("water place: points put in and taken out, a lake shifted; too few po
     GIANT_CHECK(!f.run("edit_water_points", {{"name", "brook"}, {"op", "remove"}, {"point", 0}}).ok);
     f.state.scene.water[1].from_recipe = true;
     GIANT_CHECK(!f.run("edit_water_points", {{"name", "brook"}, {"op", "shift"}, {"x", 1}, {"z", 0}}).ok);
-    GIANT_CHECK(!f.run("edit_water_points", {{"name", "brook"}, {"op", "round"}}).ok && !f.run("edit_water_points", {{"name", "lake"}, {"op", "round"}}).ok);
+    GIANT_CHECK(!f.run("edit_water_points", {{"name", "brook"}, {"op", "round"}}).ok);
 }
 
 GIANT_TEST("water place: a river's bends rounded: each corner cut in two, its levels and its waterfall kept, until its stretches are as short as it is wide") {
@@ -218,6 +218,72 @@ GIANT_TEST("water place: a river's bends rounded: each corner cut in two, its le
     GIANT_CHECK(f.commands.undo() && f.state.scene.water[0].path.size() < round.size());
     const std::vector<world::RiverPoint> back = rounded_river({{0, 0, 2, 5}, {40, 0, 2, 5}, {0, 0, 2, 5}});
     for (usize i = 0; i + 1 < back.size(); ++i) GIANT_CHECK(back[i].x != back[i + 1].x || back[i].z != back[i + 1].z);
+}
+
+GIANT_TEST("water place: a lake's corners rounded, its level kept, until none would show; a ready-made one is round to the eye") {
+    Fixture f;
+    GIANT_CHECK(f.run("create_water", {{"name", "l"}, {"kind", "lake"}, {"level", 0.0}, {"outline", {{-20, -15}, {20, -15}, {20, 15}, {-20, 15}}}}).ok);
+    GIANT_CHECK(f.run("edit_water_points", {{"name", "l"}, {"op", "shift"}, {"x", 0.0}, {"z", 0.0}}).ok);
+    const auto ground = f.heights();
+    const world::Water before = f.state.scene.water[0];
+    GIANT_CHECK(f.run("edit_water_points", {{"name", "l"}, {"op", "round"}}).ok);
+    const world::Water once = f.state.scene.water[0];
+    GIANT_CHECK(once.outline.size() == 8 && once.level == before.level && once.bed_depth == before.bed_depth && f.dry("l") == 0);
+    // Every new point on a side of the old shore, a quarter from its corner.
+    for (const world::WaterPoint& p : once.outline) GIANT_CHECK(std::abs(p.x) == 20.0 ? std::abs(p.z) == 7.5 : std::abs(p.z) == 15.0 && std::abs(p.x) == 10.0);
+    GIANT_CHECK(f.commands.undo() && f.state.scene.water[0].outline == before.outline && f.heights() == ground && f.commands.redo());
+    int presses = 1;
+    while (presses < 12 && f.run("edit_water_points", {{"name", "l"}, {"op", "round"}}).ok) ++presses;
+    const std::vector<world::WaterPoint> round = f.state.scene.water[0].outline;
+    double shortest = 1e9;
+    for (usize i = 0; i < round.size(); ++i) {
+        const world::WaterPoint& q = round[(i + 1) % round.size()];
+        shortest = std::min(shortest, std::hypot(q.x - round[i].x, q.z - round[i].z));
+    }
+    std::printf("    %d presses, %zu points, the shortest side %.2f m\n", presses, round.size(), shortest);
+    GIANT_CHECK(presses >= 2 && presses < 8 && round.size() < 100 && shortest > 0.6 && !shore_rounds(round) && rounded_shore(round) == round && f.dry("l") == 0);
+    // Too small to show, and of too few points: as they are. A ring given closed, a point given twice: no corner kept for it.
+    GIANT_CHECK(rounded_shore({{0, 0}, {0.4, 0}, {0.4, 0.4}, {0, 0.4}}).size() == 4 && rounded_shore({{0, 0}, {40, 0}, {40, 0}, {40, 30}, {0, 30}, {0, 0}}).size() == 8 && rounded_shore({{0, 0}, {20, 0}}).size() == 2 && rounded_shore({}).empty());
+    // A headland reaching into the corner by it: that corner is left, and the shore never crosses itself.
+    std::vector<world::WaterPoint> bay{{0, 0}, {60, 0}, {60, 60}, {12, 14}, {6, 7}, {5, 6}, {5, 7}, {6, 9}, {12, 20}, {0, 60}};
+    for (int k = 0; k < 10 && shore_rounds(bay); ++k) {
+        bay = rounded_shore(bay);
+        world::Water w;
+        w.name = "bay";
+        w.kind = world::WaterKind::lake;
+        w.outline = bay;
+        GIANT_CHECK(!world::check_water(w) && !world::check_lake_shore(w));
+    }
+    GIANT_CHECK(!shore_rounds(bay) && bay.size() > 20);
+    // A ready-made pond with one point dragged out: the spike goes too.
+    GIANT_CHECK(f.run("place_water", {{"name", "d"}, {"preset", "calm_pond"}, {"x", 90.0}, {"z", 90.0}, {"size", 10.0}}).ok);
+    const world::WaterPoint pulled = f.state.scene.water.back().outline[0];
+    GIANT_CHECK(f.run("edit_water_points", {{"name", "d"}, {"op", "move"}, {"point", 0}, {"x", pulled.x + 3.5}, {"z", pulled.z}}).ok);
+    for (int k = 0; k < 10 && f.run("edit_water_points", {{"name", "d"}, {"op", "round"}}).ok; ++k) {}
+    const std::vector<world::WaterPoint> spike = f.state.scene.water.back().outline;
+    double sharpest = 0.0; // radians the shore turns at a point (124 degrees before)
+    for (usize i = 0; i < spike.size(); ++i) {
+        const world::WaterPoint &a = spike[i], &b = spike[(i + 1) % spike.size()], &c = spike[(i + 2) % spike.size()];
+        const double x0 = b.x - a.x, z0 = b.z - a.z, x1 = c.x - b.x, z1 = c.z - b.z;
+        sharpest = std::max(sharpest, std::abs(std::atan2(x0 * z1 - z0 * x1, x0 * x1 + z0 * z1)));
+    }
+    std::printf("    a pond with a point dragged out, rounded: %zu points, turning %.0f degrees at most\n", spike.size(), sharpest * 57.3);
+    GIANT_CHECK(sharpest < 1.0 && spike.size() < 80);
+    // Ready-made: round to the eye, whatever its size.
+    int n = 0;
+    for (const double size : {4.0, 18.0, 60.0, 200.0, 1000.0}) {
+        const std::string name = "p" + std::to_string(++n);
+        GIANT_CHECK(f.run("place_water", {{"name", name}, {"preset", "calm_pond"}, {"x", 0.0}, {"z", 0.0}, {"size", size}, {"dig", false}}).ok);
+        const std::vector<world::WaterPoint>& o = f.state.scene.water.back().outline;
+        double stray = 0.0;
+        for (usize i = 0; i < o.size(); ++i) { // how far a point lies off the line past it: twice what a side strays, or so
+            const world::WaterPoint &a = o[i], &b = o[(i + 1) % o.size()], &c = o[(i + 2) % o.size()];
+            const double l = std::hypot(c.x - a.x, c.z - a.z);
+            stray = std::max(stray, std::abs((b.x - a.x) * (c.z - a.z) - (b.z - a.z) * (c.x - a.x)) / std::max(l, 1e-9) / 4.0);
+        }
+        std::printf("    %.0f m across: %zu points, sides within %.2f m of the curve\n", size, o.size(), stray);
+        GIANT_CHECK(stray < 0.3 && o.size() <= 256);
+    }
 }
 
 GIANT_TEST("water place: a river made broader as a whole keeps its shape, its levels and its ground; one short or huge is still put down") {

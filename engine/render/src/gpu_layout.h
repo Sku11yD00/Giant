@@ -1609,7 +1609,8 @@ struct WaterLook {
     float absorption[3];
     float waves;
     float surf; // 0 to 1
-    float pad[3];
+    float caps; // 0 to 1
+    float pad[2];
 };
 static_assert(sizeof(WaterLook) == 48);
 // One travelling wave: height steepness / k * sin(k * dot(dir, xz) + phase),
