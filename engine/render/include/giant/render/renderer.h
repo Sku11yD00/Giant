@@ -2168,6 +2168,21 @@ struct SwellWave {
     float amplitude = 0.0f; // metres (0: none)
     float phase = 0.0f;     // radians
 };
+// A giant wave on the seas now (world::GiantWaveNow, as physics has it): its crest's middle, the way it runs (unit),
+// how high, how long and how wide it is to each side, how far through its run (-1 to 1, its place 0) and how much of
+// it its lip takes to fall.
+struct GiantWave {
+    double x = 0.0;
+    double z = 0.0;
+    float dir_x = 0.0f;
+    float dir_z = -1.0f;
+    float height = 0.0f;
+    float length = 0.0f;
+    float half_width = 0.0f;
+    float progress = 0.0f;
+    float falls = 0.1f;
+};
+inline constexpr u32 k_max_giant_waves = 4;
 inline constexpr u32 k_swell_waves = 8; // (world::k_swell_waves: a set and the one fading out)
 // The water the camera is in (water plan W3), as the caller finds it at the
 // camera (x, z): wherever the camera's near plane dips under `level`, the
@@ -2342,6 +2357,10 @@ struct FrameInput {
     u64 water_version = 0;
     // The sea's swell (WaterVertex::swell): none when every amplitude is 0.
     std::array<SwellWave, k_swell_waves> swell{};
+    // The giant waves on the seas now (past k_max_giant_waves: left out; bad numbers too), and how high they stand
+    // over the camera's place (metres; for what is under water).
+    std::span<const GiantWave> giant_waves;
+    double giant_here = 0.0;
     // The water the camera is in (lit views, with RenderSettings::water).
     Underwater underwater;
     // Water that moves (see WaterSimInput).

@@ -112,6 +112,7 @@
 #include "play_state.h"
 #include "clock_state.h"
 #include "water_meshes.h"
+#include "giant_waves.h"
 #include "tides.h"
 #include "water_shore.h"
 #include "river_below.h"
@@ -1186,6 +1187,8 @@ int run(const Options& options) {
     editor::ViewJump view_jump;          // the world coming in round a view that jumped
     editor::WaterMeshes water_meshes;    // the scene's lakes, rivers and sea, drawn
     double water_seconds = 0.0;          // the waves' clock (the game's time)
+    editor::GiantWaves giant_waves;      // those of the sea, where they are now
+    std::vector<render::GiantWave> frame_giants;
     editor::Tides tides;                 // how the sea stands by the scene's clock
     world::SwellTrack swell_track;       // the sea's swell following the wind
     world::Chop sea_chop;                // the wind's shorter waves over it (made only while a sea with waves shows)
@@ -1597,6 +1600,10 @@ int run(const Options& options) {
             input.swell[i] = {w.dir_x, w.dir_z, w.k, w.amplitude, w.phase};
         }
         state.water_swell = world::swell_most(swell);
+        giant_waves.update(state.scene.water, water_seconds, tides.metres(), state.camera.position);
+        giant_waves.for_render(frame_giants);
+        input.giant_waves = frame_giants;
+        input.giant_here = giant_waves.here();
         // The water's surfaces: drawn in the lit view with the water on,
         // in the voxel world (lakes and rivers) whatever is drawn.
         water_meshes.update(state.scene.water, [&state](double x, double z) { return state.scene.terrain.height_at(x, z); });
@@ -1699,10 +1706,11 @@ int run(const Options& options) {
                 }
             }
             if (shoaled) crest = 0.0f;
-            input.underwater = editor::camera_water(tided, state.camera.position, crest);
-            if (shoaled) input.underwater.swell = false;
+            input.underwater = editor::camera_water(tided, state.camera.position, crest, giant_waves.here());
+            // (Under a giant wave it rides that, over shallows and land too.)
+            if (shoaled && !(giant_waves.here() > 0.05)) input.underwater.swell = false;
             const double top = input.underwater.level +
-                               (input.underwater.swell ? crest * static_cast<double>(input.underwater.look.waves) : 0.0);
+                               (input.underwater.swell ? crest * static_cast<double>(input.underwater.look.waves) + std::max(giant_waves.here(), 0.0) : 0.0);
             if (input.underwater.on && !physics.world().water_reaches(state.camera.position, top)) {
                 input.underwater.on = false;
             }
@@ -2712,6 +2720,7 @@ int run(const Options& options) {
             }
             water_surf.update(effects, [&state](double x, double z) { return state.scene.terrain.height_at(x, z); }, sea, breakers,
                               state.camera.position, game_delta * static_cast<double>(std::min(water_falls.settings().amount, 1.0f)));
+            if (state.render_settings.water) giant_waves.spray(effects, state.camera.position, static_cast<double>(game_delta));
         }
         // The pulses' sparkles, stones and dust (after the weather's: they never take its share), sound, shake, swell.
         editor::pulse_world(state);

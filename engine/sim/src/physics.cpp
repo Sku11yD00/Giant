@@ -2461,6 +2461,44 @@ struct PhysicsWorld::Impl {
     float sea_lift = 0.0f;
     double woken_reach = 0.0; // the swell's reach when sleepers in the seas were last woken
     // How far over its still level any sea may rise now.
+    // The giant waves of the seas (Water::giants) at `seconds` on the swell's clock.
+    struct Giant {
+        u32 water = 0;
+        world::GiantWaveNow now;
+    };
+    std::vector<Giant> giants; // those there now
+    double giants_at = std::numeric_limits<double>::quiet_NaN(); // the clock they were worked out for
+    bool any_giants = false;
+    double giants_rise() const {
+        double most = 0.0;
+        for (const Giant& g : giants) most = std::max(most, static_cast<double>(g.now.height));
+        return most;
+    }
+    void move_giants() {
+        if (!any_giants || giants_at == swell_seconds) return;
+        giants_at = swell_seconds;
+        giants.clear();
+        for (u32 i = 0; i < water.size(); ++i) {
+            if (water[i].kind != world::WaterKind::sea || !water[i].visible) continue;
+            for (const world::GiantWave& g : water[i].giants) {
+                const world::GiantWaveNow now = world::giant_wave_now(g, swell_seconds);
+                if (now.height > 0.0f) giants.push_back({i, now});
+            }
+        }
+    }
+    // What lies still where one comes is woken before it is there (a box round each: four times a second).
+    void wake_before_giants() {
+        if (giants.empty() || floated % 15 != 0) return;
+        for (const Giant& g : giants) {
+            const double ahead = 0.5 * static_cast<double>(g.now.length), half = static_cast<double>(g.now.half_width);
+            const double rx = ahead * std::fabs(static_cast<double>(g.now.dir_x)) + half * std::fabs(static_cast<double>(g.now.dir_z));
+            const double rz = ahead * std::fabs(static_cast<double>(g.now.dir_z)) + half * std::fabs(static_cast<double>(g.now.dir_x));
+            const double top = static_cast<double>(water[g.water].level) + tide_rise() + swell_reach() + static_cast<double>(g.now.height);
+            constexpr float far = static_cast<float>(2.0 * k_world_reach);
+            wake_in(JPH::AABox(JPH::Vec3(static_cast<float>(g.now.x - rx), -far, static_cast<float>(g.now.z - rz)),
+                               JPH::Vec3(static_cast<float>(g.now.x + rx), static_cast<float>(top), static_cast<float>(g.now.z + rz))));
+        }
+    }
     double tide_rise() const { return any_tidal ? std::max(tide, 0.0) : 0.0; }
     double swell_reach() const { return static_cast<double>(sea_lift) * static_cast<double>(world::swell_most(swell)); }
 
@@ -2610,6 +2648,10 @@ struct PhysicsWorld::Impl {
         sea_lift = 0.0f;
         tidal.assign(water.size(), std::numeric_limits<double>::quiet_NaN());
         any_tidal = false;
+        giants.clear();
+        giants_at = std::numeric_limits<double>::quiet_NaN();
+        any_giants = std::any_of(water.begin(), water.end(), [](const world::Water& body) { return !body.giants.empty(); });
+        move_giants();
         for (const world::Water& sea : water) {
             if (sea.kind != world::WaterKind::sea || !sea.visible || !(sea.tide > 0.0f)) continue;
             for (usize i = 0; i < water.size(); ++i) {
@@ -2712,7 +2754,7 @@ struct PhysicsWorld::Impl {
             if (!(static_cast<double>(here.level) > bottom)) return std::nullopt;
             return here;
         }
-        if (!moves && !(static_cast<double>(water_top) + swell_reach() + tide_rise() > bottom)) {
+        if (!moves && !(static_cast<double>(water_top) + swell_reach() + tide_rise() + giants_rise() > bottom)) {
             return std::nullopt;
         }
         found.clear();
@@ -2736,6 +2778,16 @@ struct PhysicsWorld::Impl {
                     h->level = static_cast<float>(static_cast<double>(h->level) + scale * sw.height);
                     h->slope_x = static_cast<float>(scale * sw.slope_x);
                     h->slope_z = static_cast<float>(scale * sw.slope_z);
+                }
+                for (const Giant& g : giants) {
+                    if (g.water != part.water) continue;
+                    const world::GiantHere big = world::giant_wave_at(g.now, x, z);
+                    const float dx = g.now.dir_x, dz = g.now.dir_z;
+                    h->level += static_cast<float>(big.height);
+                    h->slope_x += dx * static_cast<float>(big.slope);
+                    h->slope_z += dz * static_cast<float>(big.slope);
+                    h->flow_x += dx * static_cast<float>(big.flow);
+                    h->flow_z += dz * static_cast<float>(big.flow);
                 }
             }
             for (WaterFound& f : found) {
@@ -2833,15 +2885,20 @@ struct PhysicsWorld::Impl {
     float surface_fall(const world::WaterHere& here, double x, double z, double dt) const {
         if (here.water == nullptr || here.water->kind != world::WaterKind::sea) return 0.0f;
         const double scale = world::swell_scale(*here.water);
-        if (!(scale > 0.0) || !(dt > 0.0)) return 0.0f;
-        const double before = world::swell_height(swell, x, z, swell_seconds - dt);
-        const double now = world::swell_height(swell, x, z, swell_seconds);
-        const double fall = scale * (before - now) / dt;
+        if (!(dt > 0.0)) return 0.0f;
+        double fall = scale > 0.0 ? scale * (world::swell_height(swell, x, z, swell_seconds - dt) - world::swell_height(swell, x, z, swell_seconds)) / dt : 0.0;
+        for (const Giant& g : giants) { // (it runs on as it is: where it was a moment ago is ahead of here now)
+            if (here.water != &water[g.water]) continue;
+            const double on = static_cast<double>(g.now.speed) * dt, dx = static_cast<double>(g.now.dir_x), dz = static_cast<double>(g.now.dir_z);
+            fall += (world::giant_wave_at(g.now, x + dx * on, z + dz * on).height - world::giant_wave_at(g.now, x, z).height) / dt;
+        }
         return std::isfinite(fall) ? static_cast<float>(fall) : 0.0f;
     }
 
     void float_bodies(float dt) {
         ++floated;
+        move_giants();
+        wake_before_giants();
         if (water_parts.empty() && !moving_water.on) return; // (no water: nothing seen dry; water set, the first step makes none)
         if (moving_water.on) {
             moving_water.since += static_cast<double>(dt);
@@ -5498,6 +5555,7 @@ void PhysicsWorld::set_swell(const world::Swell& swell, double seconds) {
     m_impl->swell = swell;
     // Its clock where the steps are: the time not yet stepped is still to come.
     m_impl->swell_seconds = (std::isfinite(seconds) ? seconds : 0.0) - m_impl->carried;
+    m_impl->move_giants();
     // Risen by a quarter metre since the sleepers were last woken (from
     // none: at once): woken where it now reaches, so they float or bob.
     const double reach = m_impl->swell_reach();

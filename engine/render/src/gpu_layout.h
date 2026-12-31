@@ -1630,6 +1630,21 @@ struct SwellWave {
     float pad[3];
 };
 static_assert(sizeof(SwellWave) == 32);
+// A giant wave there now (FrameInput::giant_waves; world::GiantWaveNow), its middle camera-relative. Right after the
+// swell's k_swell_waves in the water's upload: how many (16 bytes), then k_max_giant_waves of them.
+struct GiantWave {
+    float x;
+    float z;
+    float dir_x;
+    float dir_z;
+    float height;
+    float length;
+    float half_width;
+    float progress;
+    float falls;
+    float pad[3];
+};
+static_assert(sizeof(GiantWave) == 48);
 // What stands in the water (render::WaterObstacle), camera-relative: after
 // the waves, 16 bytes (a count, then a circle round all any of them reaches:
 // its middle's x and z and its radius, -1 with none) then k_max_water_obstacles of these.

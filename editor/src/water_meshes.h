@@ -41,9 +41,10 @@ render::WaterLook water_look(const world::Water& water);
 // splits the view where the near plane meets it); off where there is none,
 // or the camera is more than k_camera_water_margin over every surface (a
 // sea's over its highest crest: `swell_most` metres, world::swell_most,
-// times its waves). The sea rides the swell (render::Underwater::swell).
+// times its waves; and `giants` metres of giant waves). The sea rides the swell (render::Underwater::swell).
 inline constexpr double k_camera_water_margin = 2.0;
-render::Underwater camera_water(std::span<const world::Water> water, const DVec3& camera, float swell_most = 0.0f);
+render::Underwater camera_water(std::span<const world::Water> water, const DVec3& camera, float swell_most = 0.0f,
+                                double giants = 0.0);
 
 class WaterMeshes {
 public:

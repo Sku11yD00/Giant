@@ -816,7 +816,8 @@ render::WaterLook water_look(const world::Water& w) {
     return l;
 }
 
-render::Underwater camera_water(std::span<const world::Water> water, const DVec3& camera, float swell_most) {
+render::Underwater camera_water(std::span<const world::Water> water, const DVec3& camera, float swell_most,
+                                double giants) {
     render::Underwater u;
     // Over every surface (with room for the near plane): none, and no search.
     const double crest = std::isfinite(swell_most) ? std::max(static_cast<double>(swell_most), 0.0) : 0.0;
@@ -826,7 +827,7 @@ render::Underwater camera_water(std::span<const world::Water> water, const DVec3
         if (w.kind == world::WaterKind::river) {
             for (const world::RiverPoint& p : w.path) highest = std::max(highest, static_cast<double>(p.level));
         } else {
-            const double lift = w.kind == world::WaterKind::sea ? crest * world::swell_scale(w) : 0.0;
+            const double lift = w.kind == world::WaterKind::sea ? crest * world::swell_scale(w) + (std::isfinite(giants) ? std::max(giants, 0.0) : 0.0) : 0.0;
             highest = std::max(highest, static_cast<double>(w.level) + lift);
         }
     }

@@ -8797,6 +8797,21 @@ what it answers by `PhysicsWorld::set_tide`; only the shore map is built anew
 each 0.1 m, and is wet as far up as a falling sea stood. What grows keeps over
 the spring tide's high water (`world::high_water`).
 
+Giant waves (`world::GiantWave`, up to four a sea, in `Water::giants`;
+editor/src/giant_waves.h: `place_giant_wave`, `set_giant_wave`,
+`remove_giant_wave`): a wall of water that comes in every `every` seconds, by the
+water's clock alone (`world::giant_wave_now`: the same picture at the same time).
+It rises over the first of its run, its crest is pushed on until its front stands
+nearly upright at its place, throws its lip over as fast as water falls from
+there and runs on as a bore, its middle first and its ends later. What it does
+at a place is one function, in `world::giant_wave_at` for physics (what floats,
+swims and lies in its way is lifted and carried on; sleepers are woken before
+it is there) and in water.slang's `giant_at` for the sea's corners and pixels:
+keep them in step. It floods whatever ground is lower than it, so it runs up a
+beach by itself. Its lip is a second drawing of the corners ahead of the crest,
+as the breakers', its white water stands in tumbling lumps and is thrown up as
+spray (within 350 m, the water's share of the particles).
+
 Small fish live in water that is deep and slow enough (editor/src/fish_schools.h,
 `Water::fish`): a square of the world 20 m wide has a school or not, the same
 each time; at most 12 schools (the nearest) and 128 fish within 55 m, drawn as instances of

@@ -1291,7 +1291,7 @@ void PhysicsState::sync_water(const world::Scene& scene) {
     // a new colour wakes nothing.
     const auto same = [](const world::Water& a, const world::Water& b) {
         return a.kind == b.kind && a.visible == b.visible && a.level == b.level && a.flow == b.flow &&
-               a.outline == b.outline && a.path == b.path && world::swell_scale(a) == world::swell_scale(b) && a.tide == b.tide;
+               a.outline == b.outline && a.path == b.path && world::swell_scale(a) == world::swell_scale(b) && a.tide == b.tide && a.giants == b.giants;
     };
     // (Not simulating: nothing woken while the water is edited, frame after
     // frame; set_simulating wakes what it reaches once, as the steps begin.)

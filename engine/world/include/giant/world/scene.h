@@ -1631,6 +1631,23 @@ struct RiverPoint {
     bool operator==(const RiverPoint&) const = default;
 };
 
+// A giant wave placed on a sea: a wall of water that comes in every `every` seconds, rises, stands up and breaks at
+// its place (its middle first, then out along the crest), and runs on as a bore until it is gone (world::giant_wave_now).
+struct GiantWave {
+    std::string name;       // unique in its sea
+    double x = 0.0;         // where it breaks
+    double z = 0.0;
+    float yaw = 0.0f;       // degrees it runs to: 0 down -Z, 90 down -X (as a camera's)
+    float height = 12.0f;   // metres its crest stands over the sea (1 to 60)
+    float length = 0.0f;    // metres of sea it takes from foot to back (0: ten times its height; at least four)
+    float width = 300.0f;   // metres along its crest, end to end (20 to 5000)
+    float run = 400.0f;     // metres it is there before its place, and after (50 to 5000)
+    float every = 60.0f;    // seconds from one to the next (at least the time one takes; 5 to 3600)
+    bool visible = true;
+    bool operator==(const GiantWave&) const = default;
+};
+inline constexpr usize k_max_giant_waves = 4; // a sea
+
 struct WaterPoint {
     double x = 0.0;
     double z = 0.0;
@@ -1840,6 +1857,7 @@ struct Water {
     float fish = 0.5f;                // how many schools of small fish live in it (0 none to 1; none where it is shallow or fast)
     float plankton = 0.0f;            // glows blue by night where it is stirred (0 not to 1 strongly)
     float tide = 0.0f;                // sea: metres between low and high water at a spring tide (0 none to 20), its `level` the middle; needs a Clock
+    std::vector<GiantWave> giants;    // sea: the giant waves placed on it
     bool visible = true;              // hidden: not there (not drawn, nothing floats)
     bool from_recipe = false;         // made by the ground recipe's rivers (made again when it changes)
     float bed_depth = 0.0f;           // lake and river: how deep (metres) the editor keeps its bed dug, and its banks; 0: its ground is its author's

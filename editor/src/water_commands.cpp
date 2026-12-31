@@ -1,6 +1,7 @@
 // Water commands: lakes, rivers and the sea (world/water.h). Scene data
 // (saved with the scene and the world's world.json, undoable).
 #include "editor_commands.h"
+#include "giant_waves.h"
 #include "water_place.h"
 #include "water_wake.h"
 #include "physics_state.h"
@@ -90,6 +91,7 @@ Json water_json(const Water& w) {
               {"lilies", w.lilies},
               {"plankton", w.plankton},
               {"tide", w.tide},
+              {"giant_waves", w.giants.size()},
               {"fish", w.fish},
               {"visible", w.visible},
               {"bed_depth", w.bed_depth}};
@@ -122,6 +124,7 @@ std::string apply_water(const Json& args, Water& w) {
         }
         w.kind = *kind;
     }
+    if (w.kind != world::WaterKind::sea) w.giants.clear(); // (they are a sea's)
     if (args.contains("name")) w.name = args["name"].get<std::string>();
     w.level = args.value("level", w.level);
     w.flow = args.value("flow", w.flow);
@@ -273,6 +276,7 @@ Json live_water_json(const WaterWake& wake) {
 void register_water_commands(ai::CommandRegistry& registry, EditorState& state) {
     const auto shaping = std::make_shared<WaterShaping>(state);
     register_water_place_commands(registry, state, shaping);
+    register_giant_wave_commands(registry, state);
     add(registry, state,
         {"create_water",
          "Adds a body of water: a lake (`level` inside its `outline`), a river (a strip down its `path`, "

@@ -310,10 +310,108 @@ void draw_shape(const EditorState& state, const PlacedItem& item, DetailsEdit& e
     }
 }
 
+const Water* sea_of(const EditorState& state) { return body(state, WaterKind::sea, 0); }
+
+const world::GiantWave* giant_of(const EditorState& state, usize index) {
+    const Water* sea = sea_of(state);
+    return sea != nullptr && index < sea->giants.size() ? &sea->giants[index] : nullptr;
+}
+
+void draw_giant(const EditorState& state, const PlacedItem& item, DetailsEdit& edit) {
+    const world::GiantWave* given = giant_of(state, item.index);
+    if (given == nullptr) return;
+    const world::GiantWave g = *given;
+    const auto slider = [&](const char* label, const char* field, float value, float least, float most, const char* format, const char* help, int flags = 0) {
+        if (ImGui::SliderFloat(label, &value, least, most, format, flags | ImGuiSliderFlags_AlwaysClamp)) edit.set(field, std::clamp(value, least, most));
+        item_help(label, help);
+    };
+    bool comes = g.visible;
+    if (ImGui::Checkbox("Comes", &comes)) edit.set("visible", comes);
+    item_help("Comes", "Off: it is not there. A game can turn it on when it wants the wave (set_giant_wave).");
+    slider("Height (m)", "height", g.height, 1.0f, 60.0f, "%.1f", "How high its crest stands over the sea.");
+    slider("Width (m)", "width", g.width, 20.0f, 5000.0f, "%.0f", "From one end of its crest to the other. It breaks in the middle first, then out to the ends.", ImGuiSliderFlags_Logarithmic);
+    slider("Length (m)", "length", g.length, 0.0f, 2000.0f, g.length > 0.0f ? "%.0f" : "By its height", "From its foot to its back. Longer: it rises more gently and runs faster. 0: ten times its height.", ImGuiSliderFlags_Logarithmic);
+    slider("Run (m)", "run", g.run, 50.0f, 5000.0f, "%.0f", "How far out it starts to rise, and how far past its place its white water runs.", ImGuiSliderFlags_Logarithmic);
+    slider("Every (s)", "every", g.every, 5.0f, 3600.0f, "%.0f", "Seconds from one to the next.", ImGuiSliderFlags_Logarithmic);
+    const double takes = world::giant_wave_takes(g);
+    ImGui::TextDisabled("It takes %.0f s to come through, at %.0f km/h.", takes, takes > 0.0 ? 7.2 * static_cast<double>(g.run) / takes : 0.0);
+    if (takes > static_cast<double>(g.every)) hint("The next comes when it is gone: every %.0f s.", takes);
+}
+
+void add_giant_waves(EditorState& state, i32 order) {
+    PlacedKind k;
+    k.kind = "giant_wave";
+    k.title = "Giant wave";
+    k.group = "Water";
+    k.icon = icons::waves;
+    k.hue = {0x5a, 0xb0, 0xf0};
+    k.about = "A wall of water that comes in over and over and breaks where you put it, then runs on as white water. It needs a sea and runs to the nearest shore; turn it to send it elsewhere.";
+    k.order = order;
+    k.count = [&state] { return sea_of(state) != nullptr ? sea_of(state)->giants.size() : usize{0}; };
+    const auto place = [&state](const world::GiantWave& g) { return DVec3{g.x, static_cast<double>(sea_of(state)->level), g.z}; };
+    k.row = [&state, place](usize i) {
+        const world::GiantWave* g = giant_of(state, i);
+        return g == nullptr ? PlacedRow{} : PlacedRow{g->name, place(*g), g->visible};
+    };
+    k.fields = [&state, place](usize i) {
+        const world::GiantWave* g = giant_of(state, i);
+        if (g == nullptr) return Json::object();
+        const DVec3 at = place(*g);
+        return Json{{"position", Json::array({at.x, at.y, at.z})}, {"yaw", g->yaw}, {"height", g->height}, {"length", g->length}, {"width", g->width}, {"run", g->run}, {"every", g->every}, {"visible", g->visible}};
+    };
+    // Its crest where it breaks, and the way it comes and goes.
+    k.shape = [&state, place](usize i) {
+        const world::GiantWave* g = giant_of(state, i);
+        if (g == nullptr) return PlacedShape{};
+        const double yaw = static_cast<double>(g->yaw) * 0.017453292519943295, dx = -std::sin(yaw), dz = -std::cos(yaw);
+        const double half = 0.5 * static_cast<double>(g->width), run = static_cast<double>(g->run), high = static_cast<double>(g->height);
+        const DVec3 at = place(*g);
+        const auto beside = [&](double along, double across, double up) { return DVec3{at.x + dx * along - dz * across, at.y + up, at.z + dz * along + dx * across}; };
+        return PlacedShape::line({beside(-run, 0.0, 0.0), beside(0.0, 0.0, 0.0), beside(0.0, -half, 0.0), beside(0.0, -0.5 * half, 0.56 * high), beside(0.0, 0.0, high),
+                                  beside(0.0, 0.5 * half, 0.56 * high), beside(0.0, half, 0.0), beside(0.0, 0.0, 0.0), beside(run, 0.0, 0.0)});
+    };
+    k.turns = true;
+    k.set = "set_giant_wave";
+    k.remove = "remove_giant_wave";
+    k.rename_field = "new_name";
+    k.create = "place_giant_wave";
+    const auto at = [](const DVec3& p) { return Json{{"position", Json::array({p.x, p.y, p.z})}}; };
+    k.fresh = at;
+    k.ready.push_back({"Huge wave", icons::waves, "Thirty metres, as at Nazare in Portugal: slow to rise, a wall as it breaks.", [at](const DVec3& p) {
+        Json j = at(p);
+        j["height"] = 30.0;
+        j["width"] = 600.0;
+        j["run"] = 700.0;
+        j["every"] = 90.0;
+        return j;
+    }});
+    k.ready.push_back({"Flood wave", icons::waves, "Low and very broad: it runs far up the land, as a tsunami does.", [at](const DVec3& p) {
+        Json j = at(p);
+        j["height"] = 7.0;
+        j["length"] = 400.0;
+        j["width"] = 2000.0;
+        j["run"] = 1200.0;
+        j["every"] = 180.0;
+        return j;
+    }});
+    k.refuses = [&state]() -> std::string {
+        const Water* sea = sea_of(state);
+        if (sea == nullptr) return "It needs a sea: add one first.";
+        return sea->giants.size() >= world::k_max_giant_waves ? "A sea has at most four giant waves." : "";
+    };
+    if (!state.placed.add(std::move(k))) return;
+    PlacedCard card{.title = "Giant wave", .icon = icons::waves, .about = "How big it is, how far it runs and how often it comes.",
+                    .settings = {"Comes", "Height", "Width", "Length", "Run", "Every"},
+                    .covers = {"visible", "height", "width", "length", "run", "every"}, .order = 100};
+    card.draw = [&state](const PlacedItem& item, DetailsEdit& edit) { draw_giant(state, item, edit); };
+    (void)state.placed.add_card("giant_wave", std::move(card));
+}
+
 } // namespace
 
 void add_water_things(EditorState& state) {
     i32 order = 700;
+    add_giant_waves(state, order + 10 * static_cast<i32>(std::size(k_kinds)));
     for (const WaterKind kind : k_kinds) {
         const std::string name(world::water_kind_name(kind));
         PlacedKind k;

@@ -161,6 +161,43 @@ double tidal_level(double level, double sea_level, double tide);
 // The highest a body's still water comes (its level; a sea's at a spring tide's high water): what grows stays over it.
 float high_water(const Water& water);
 
+// A giant wave (GiantWave) at a moment, and what it does at a place. The renderer draws the same from the same
+// numbers (water.slang's giant_at) and physics floats, throws and carries by it.
+//
+// Its crest stands `at` the middle, `progress` (-1 to 1) of its run past its place, and runs down `dir`. It rises over
+// the first of its run, leans on as it nears its place until its front stands nearly upright, throws its lip over (while
+// it falls, `falls` of the run) and runs on as a bore, lower, to nothing. Away from its middle all of that comes later
+// (k_giant_peel): it breaks from the middle out. Bad numbers: none (`height` 0).
+struct GiantWaveNow {
+    double x = 0.0;
+    double z = 0.0;
+    float dir_x = 0.0f;
+    float dir_z = -1.0f;
+    float height = 0.0f;
+    float length = 0.0f;
+    float half_width = 0.0f;
+    float progress = 0.0f;
+    float falls = 0.0f;
+    float speed = 0.0f; // m/s it runs at (deep water's, of its length)
+};
+inline constexpr float k_giant_peel = 0.25f;  // of its run, how much later its ends break than its middle
+inline constexpr float k_giant_front = 0.1f;  // of its length: how broad its front is, and
+inline constexpr float k_giant_back = 0.2f;   // its back
+inline constexpr float k_giant_lean = 0.93f;  // of what stands its front upright: how far on its crest is pushed as it breaks
+inline constexpr float k_giant_trough = 0.1f; // of its height: the water drawn down ahead of it
+GiantWaveNow giant_wave_now(const GiantWave& wave, double seconds);
+// How long one takes from first to last, and how long from one to the next (the longer of that and `every`).
+double giant_wave_takes(const GiantWave& wave);
+struct GiantHere {
+    double height = 0.0;  // metres over the sea there
+    double slope = 0.0;   // its rise a metre down `dir`
+    double flow = 0.0;    // m/s the water runs down `dir` (carried on in the bore, a little as an unbroken one passes)
+    double broken = 0.0;  // 0 to 1: white water
+};
+GiantHere giant_wave_at(const GiantWaveNow& now, double x, double z);
+// What is wrong with one, or nothing.
+std::optional<std::string> check_giant_wave(const GiantWave& wave);
+
 // How far the wind runs over a body's open water (its fetch, metres): what
 // lets waves grow high enough to break on a shore (wave height grows about
 // as the fetch's square root, JONSWAP). A lake's: 4 x area / shore length

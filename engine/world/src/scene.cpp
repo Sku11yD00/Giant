@@ -1513,6 +1513,10 @@ Json water_json(std::span<const Water> waters) {
         if (w.lilies != 0.0f) o["lilies"] = w.lilies;
         if (w.plankton != 0.0f) o["plankton"] = w.plankton;
         if (w.tide != 0.0f) o["tide"] = w.tide;
+        for (const GiantWave& g : w.giants) {
+            o["giants"].push_back({{"name", g.name}, {"x", g.x}, {"z", g.z}, {"yaw", g.yaw}, {"height", g.height}, {"length", g.length},
+                                   {"width", g.width}, {"run", g.run}, {"every", g.every}, {"visible", g.visible}});
+        }
         o["level"] = w.level; // (both always: what a body of another kind kept comes back too)
         o["flow"] = w.flow;
         if (!w.outline.empty()) {
@@ -3804,6 +3808,27 @@ void read_water(Reader& root, std::vector<Water>& out, std::string& error) {
         r.boolean("visible", w.visible);
         r.boolean("from_recipe", w.from_recipe);
         r.number("bed_depth", w.bed_depth, 0, k_most_water_bed);
+        if (const Json* giants = r.get("giants", false); giants != nullptr && r.ok()) {
+            if (!giants->is_array() || giants->size() > k_max_giant_waves) {
+                r.fail("giants", "must be an array of at most " + std::to_string(k_max_giant_waves) + " waves");
+            }
+            for (usize k = 0; r.ok() && k < giants->size(); ++k) {
+                Reader gr((*giants)[k], path + ".giants[" + std::to_string(k) + "]", error);
+                GiantWave g;
+                gr.string("name", g.name, true, 256);
+                gr.number("x", g.x, -k_world_reach, k_world_reach);
+                gr.number("z", g.z, -k_world_reach, k_world_reach);
+                gr.number("yaw", g.yaw, -360, 360);
+                gr.number("height", g.height, 1, 60);
+                gr.number("length", g.length, 0, 2000);
+                gr.number("width", g.width, 20, 5000);
+                gr.number("run", g.run, 50, 5000);
+                gr.number("every", g.every, 5, 3600);
+                gr.boolean("visible", g.visible);
+                gr.finish();
+                if (gr.ok()) w.giants.push_back(std::move(g));
+            }
+        }
         if (const Json* outline = r.get("outline", false); outline != nullptr && r.ok()) {
             if (!outline->is_array() || outline->size() > k_max_water_points) {
                 r.fail("outline", "must be an array of at most " + std::to_string(k_max_water_points) + " [x, z] points");
