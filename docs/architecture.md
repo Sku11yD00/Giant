@@ -16528,12 +16528,10 @@ reflections are as sharp moving as standing still.
   closes the gaps to a white film. Under frost or snow glass's reflection
   cone fades out, gone at a quarter covered (`g_glass_matte`: half
   frosted, the film's roughness lies in the cone's widest, blended
-  reach), and the film never takes the bounce light's whole gather: it
-  is lit from both sides, half by one wide cone before the pane and half
-  by the bounce light the frame already holds for what stands behind it
-  (nothing of that where the sky is behind). A frosted pane filling a 4K
-  screen cost 12.7 ms of glass pass with the blended cones and the
-  gather (a clean one 5.3; RTX 5090).
+  reach), and the film takes the bounce light of the nearest lit voxels
+  without a solid surface's search along its edges. A frosted pane
+  filling a 4K screen cost 12.7 ms of glass pass before (a clean one
+  5.3; RTX 5090).
 - Blurry reflections (`glossy_reflections`, on by default): a rough
   surface reflects a cone, not a ray. Before the pass above, this frame's
   radiance is halved six times (bloom's 13-tap pass into bloom's own

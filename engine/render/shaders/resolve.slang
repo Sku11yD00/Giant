@@ -2473,9 +2473,6 @@ static float g_glass_fresnel = 1.0;
 // those cones were 3 ms of the glass pass.
 static float g_glass_matte = 0.0;
 static const float k_glass_matte_fade = 4.0;
-static const float k_glass_film_cone = 0.577; // the film's one cone before the pane: half as wide as the hemisphere it stands for
-// Whether something stands behind the glass in this pixel (ps_glass's: not the sky).
-static bool g_glass_behind = false;
 static const float k_glass_smooth_fresnel = 0.12;
 static const float k_glass_hollow_bend = 0.2; // of the near wall's bend, left on a hollow thing: with none a bowl reads as a flat pane
 
@@ -3220,23 +3217,16 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     // voxel cone's at full weight, which knows the sky hidden as well as the bounce light would:
     // none looked up. Frosted or worn glass past the cone's fade, and glass under frost or snow by as
     // much as it is covered (g_glass_matte: its cone fades out there), still needs the place's light,
-    // to dim the sky on its film. A film is lit from both sides: before the pane one wide cone
-    // (k_glass_film_cone; not the whole gather, 3.4 ms of a frosted pane's 12.7 filling a 4K screen),
-    // behind it the bounce light the frame has already for what stands there (g_glass_behind: not the
-    // sky, where that image holds nothing of this frame), half each.
+    // to dim the sky on its film: the nearest lit voxels', without a solid surface's search along its
+    // edges (`beside`), which a film a hair thick has no use for. Cheaper stand-ins looked wrong: one
+    // wide cone out of the pane lit it by the ground alone, and the frame's bounce light behind the
+    // pane by the room behind a window seen from the street.)
     const bool cone_all = (extras.reflect_on & 1u) != 0u && dry_rough <= k_voxel_reflection_rough - k_reflection_fade;
     const float film_light = g_glass_pass ? max(cone_all ? 0.0 : 1.0, saturate(g_glass_matte * k_glass_matte_fade)) : 0.0;
     if (extras.gi_on != 0 && g_glass_pass) {
         if (film_light > 0.0) {
-            VoxelWorld all_voxels = w;
-            all_voxels.stand_ins = 0u;
-            g_smooth_reflections = false;
-            const float4 front = trace_reflection(all_voxels, write_buffer(extras.gi_light), f, world, surface_n, surface_n, k_glass_film_cone);
-            float4 back = float4(0.0, 0.0, 0.0, 0.0);
-            if (own && g_glass_behind && extras.bounce_on != 0u) back = read_texture(extras.bounce).Load(int3(int2(pixel), 0));
-            // (front.rgb: the light met, by how much of the cone it filled already.)
-            const float trust = front.a + back.w;
-            bounce = float4((front.rgb + back.rgb * back.w) / max(trust, 1e-3), 0.5 * trust * film_light);
+            bounce = voxel_bounce(w, write_buffer(extras.gi_light), f, world, surface_n, false);
+            bounce.w *= film_light;
         }
     } else if (extras.gi_on != 0 && !g_glass_pass) {
         // (One leaf's bounce light does for the others in its pixel: it changes over metres,
@@ -4016,7 +4006,6 @@ float4 ps_glass(float4 position : SV_Position) : SV_Target {
     g_glass_film = float4(saturate(wear.film), wear.rough); // (frost under snow: no brighter than white)
     g_glass_fresnel = fresnel;
     g_glass_matte = wear.matte;
-    g_glass_behind = d > 0.0;
     rough = max(rough, wear.blur);
     // Its far wall (glass's last surface in the pixel, glass_back_walls): where that is another face of
     // the same small thing (a cup, a bottle; a shard's underside) with nothing solid between, what is
