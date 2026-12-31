@@ -936,7 +936,16 @@ def main() -> int:
             return maps
         base = os.path.join(here, roads_dir)
         looks = {}
-        for name in sorted(os.listdir(base)):
+        pictures = os.environ.get("TRAILS_P") == "picture"  # (the exporter's images as they are: NAME_D_cut.png + NAME_N.png)
+        if pictures:
+            for file in sorted(os.listdir(base)):
+                if file.endswith("_D_cut.png"):
+                    name = file[:-len("_D_cut.png")]
+                    looks[name] = {"base_color": f"{roads_dir}/{file}"}
+                    if os.path.isfile(os.path.join(base, name + "_N.png")):
+                        looks[name].update(normal=f"{roads_dir}/{name}_N.png", normal_green_down=True)
+                    row(f"P maps {name}", maps=looks[name])
+        for name in [] if pictures else sorted(os.listdir(base)):
             if os.path.isdir(os.path.join(base, name)):
                 maps = maps_of(os.path.join(base, name))
                 row(f"P maps {name}", maps=maps)
@@ -990,6 +999,31 @@ def main() -> int:
         tool("set_weather", {"precipitation": 0, "wetness": 0, "snow_cover": 0, "ice": 0, "temperature": 15, "cloud_cover": 0.2})
         names = sorted(looks)
         first_set = True
+        if pictures:
+            clear = {"precipitation": 0, "wetness": 0, "snow_cover": 0, "ice": 0, "temperature": 15, "cloud_cover": 0.2}
+            tee_path = [{"x": 66 + 4 * k, "z": 50 * math.sin(26 * 0.22) - 8 * k, "width": 6} for k in range(12)]
+            t = tee_path[0]
+            for name in names:
+                steps = roads(name, name, third=name)
+                steps.append({"kind": "path", "name": "tee road", "path": tee_path, "surface": "road", "layer": 1,
+                              "falloff": 6, "road": dict(steps[0]["road"])})
+                tool("set_ground_recipe", {"steps": steps})
+                time.sleep(8.0)
+                # (Blocks of a known grey and of asphalt's own dark grey beside the road: is the road as bright as its image?)
+                h = heights([[b["x"], b["z"] - 6], [b["x"] + 2, b["z"] - 6]])
+                blocks = [tool("create_entity", {"shape": "cube", "position": [b["x"] + 2 * i, (h[i] or 0) + 0.1, b["z"] - 6], "scale": [1.5, 0.4, 1.5],
+                                                 "color": [c, c, c], "roughness": 0.8})["id"] for i, c in enumerate((0.2, 0.1))]
+                shot(f"{name}_pic_along", [main_path[10]["x"], 1.7, main_path[10]["z"]], [b["x"], 0, b["z"]])
+                shot(f"{name}_pic_above", [b["x"], 16, b["z"] - 12], [b["x"], 0, b["z"]])
+                shot(f"{name}_pic_cross_close", [-6, 3, -62], [5, 0, -49])
+                shot(f"{name}_pic_cross_above", [5, 22, -50], [5.5, 0, -49])
+                shot(f"{name}_pic_cross_far", [-60, 14, -100], [5, 0, -49])
+                shot(f"{name}_pic_tee_above", [t["x"] + 2, 20, t["z"] - 6], [t["x"] + 2, 0, t["z"] - 3])
+                tool("delete_entities", {"ids": blocks})
+            tool("set_weather", {**clear, "precipitation": 0.8, "wetness": 1.0, "cloud_cover": 1.0})
+            time.sleep(8.0)
+            shot(f"{names[-1]}_pic_wet_cross", [5, 22, -50], [5.5, 0, -49])
+            return
         if os.environ.get("TRAILS_P") == "strip":  # images a whole road wide (turned and rolled: roadtex_strip)
             clear = {"precipitation": 0, "wetness": 0, "snow_cover": 0, "ice": 0, "temperature": 15, "cloud_cover": 0.2}
             for name in names:
