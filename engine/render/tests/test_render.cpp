@@ -9893,12 +9893,10 @@ GIANT_TEST("render: d3d12 multisampled, edge pixels' other surfaces shaded in th
     FrameInput frame = measured_frame();
     std::vector<Instance> instances(4);
     for (u32 i = 0; i < 3; ++i) {
-        instances[i].mesh = renderer->builtin(i == 2 ? BuiltinMesh::sphere : BuiltinMesh::plane);
         instances[i].scale = {1.3f, 1.0f, 2.1f};
         instances[i].position = DVec3{299.3 + 0.9 * i, 0.4 * i, 0.3 * i - 0.2};
         instances[i].rotation = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, 0.37f * float(i + 1));
     }
-    instances[3].mesh = renderer->builtin(BuiltinMesh::plane);
     instances[3].scale = {200.0f, 1.0f, 200.0f};
     instances[3].position = {300.0, -1.0, 0.0};
     instances[3].material = 1;
@@ -9975,6 +9973,7 @@ GIANT_TEST("render: d3d12 multisampled, edge pixels' other surfaces shaded in th
         return a;
     };
     const auto look = [&](Renderer& r) { // the plain picture and the reference, as `frame` is set
+        for (u32 i = 0; i < 4; ++i) instances[i].mesh = r.builtin(i == 2 ? BuiltinMesh::sphere : BuiltinMesh::plane);
         plain = draw(r, false, false);
         const std::vector<u8> fine = draw(r, false, true);
         reference.assign(plain.size(), 0);
