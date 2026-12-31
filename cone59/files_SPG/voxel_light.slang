@@ -342,7 +342,7 @@ float3 surface_average(RWByteAddressBuffer light, ByteAddressBuffer pool, ByteAd
                 // On a slope the surface may lie in the voxel past it: how high in its own voxel it passes here
                 // is not known. (A quarter of a 35 degree roof's neighbours were missed, others at each face:
                 // streaks along its slope.)
-                if (same <= 0.0 && abs(climb - whole) > 0.1) {
+                if (same <= 0.0 && abs(climb - whole) > 0.01) {
                     at[axis] += climb > whole ? 1 : -1;
                     same = surface_mate(light, pool, table, from, at, out_step, n, word);
                 }
