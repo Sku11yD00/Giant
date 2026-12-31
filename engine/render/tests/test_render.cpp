@@ -3504,6 +3504,104 @@ GIANT_TEST("render: d3d12 a shut room is dark inside by day, an open one lit") {
     device->destroy(target);
 }
 
+GIANT_TEST("render: d3d12 light that falls at once leaves no bright grid of old light along the bricks' edges") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) {
+        return; // not on Windows
+    }
+    RendererDesc rd;
+    rd.voxel_clipmap.levels = 6;
+    rd.voxel_clipmap.bricks_per_axis = 16;
+    rd.voxel_bricks = 4096;
+    auto renderer = Renderer::create(*device, rd);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) {
+        return;
+    }
+    constexpr u32 k_w = 96, k_h = 64;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+
+    // Open ground from 6 m above, several bricks across, under a bare sky that falls to a fortieth from one frame
+    // to the next. A brick's faces by its edge are averaged with the next brick's light of the round before
+    // (voxel_light.slang, surface_average), held to thrice their own: at a corner, where that is 45 of the tent's
+    // 81, at most 2.1 times the new light. With that let in each of the three times it averages, 8 times.
+    const DVec3 origin{30'000.0, 60.0, 50'000.0};
+    std::vector<Instance> instances(1);
+    instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
+    instances[0].position = origin;
+    instances[0].scale = {30.0f, 1.0f, 30.0f};
+    instances[0].material = 0;
+    std::vector<Material> materials(1);
+    materials[0].base_color = {0.5f, 0.5f, 0.5f};
+    materials[0].roughness = 0.9f;
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.antialiasing = false;
+    frame.settings.ambient_occlusion = false; // (the voxels' light alone)
+    frame.settings.contact_shadows = false;
+    frame.settings.voxel_ms_per_frame = 1000.0f;
+    frame.settings.gi = true;
+    frame.settings.gi_bricks_per_frame = 4096;
+    frame.settings.gi_ms_per_frame = 0.0f; // (every brick lit each frame)
+    frame.settings.tone_mapper = ToneMapper::linear; // (ratios of the picture are ratios of light)
+    frame.settings.debug_view = DebugView::lighting;
+    frame.view.position = origin + DVec3{0.0, 6.0, 0.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -k_pi * 0.5f);
+    frame.instances = instances;
+    frame.materials = materials;
+    frame.lighting.sun_light = {0.0f, 0.0f, 0.0f};
+    const auto sky = [&](float light) {
+        frame.lighting.sky_light = {light, light, light};
+        frame.lighting.ground_light = {light, light, light};
+    };
+    // The picture's green as linear light, least first.
+    const auto draw = [&](int frames) {
+        for (int i = 0; i < frames; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        std::vector<double> light;
+        const std::vector<u8> p = device->read_texture(target);
+        for (usize i = 1; p.size() == k_w * k_h * 4 && i < p.size(); i += 4) {
+            const double c = p[i] / 255.0;
+            light.push_back(c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4));
+        }
+        std::sort(light.begin(), light.end());
+        return light;
+    };
+    sky(4.0f);
+    const std::vector<double> bright = draw(16);
+    sky(0.1f);
+    const std::vector<double> first = draw(1); // (each brick lit once since)
+    const std::vector<double> settled = draw(16);
+    GIANT_CHECK(bright.size() == k_w * k_h && first.size() == bright.size() && settled.size() == bright.size());
+    if (first.size() == k_w * k_h && settled.size() == first.size() && bright.size() == first.size()) {
+        const usize middle = first.size() / 2;
+        std::printf("light falls: before %.3f, a frame after %.3f to %.3f (middle %.3f), settled %.3f to %.3f\n", bright[middle],
+                    first.front(), first.back(), first[middle], settled.front(), settled.back());
+        GIANT_CHECK(settled[middle] > 0.02 && settled[middle] < 0.5 * bright[middle]); // (the light did fall)
+        GIANT_CHECK(first.back() < 3.0 * settled[middle]);
+    }
+    GIANT_CHECK(!device->device_lost());
+    GIANT_CHECK(device->validation_errors() == 0);
+    device->destroy(target);
+}
+
 GIANT_TEST("render: d3d12 bounce light on shaded ground changes smoothly, not in voxel-wide steps") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::d3d12;
