@@ -1103,6 +1103,33 @@ GIANT_TEST("character creator: an eye's opening is measured in its uvs from the 
     GIANT_CHECK(std::isnan(uv_opening(mesh, materials, 7, 1, 180.0f)[1]));
 }
 
+GIANT_TEST("character creator: strands painted to be blended are cut where they cover as much") {
+    // Soft strands: a ramp in every column of 32, black between.
+    std::vector<u8> soft(64u * 64u * 4u, 0);
+    u64 sum = 0;
+    for (usize i = 0; i < 64u * 64u; ++i) {
+        const u32 x = static_cast<u32>(i % 32u);
+        soft[i * 4] = static_cast<u8>(x < 16u ? x * 12u : 0u); // up to 180
+        soft[i * 4 + 3] = 255;
+        sum += soft[i * 4];
+    }
+    const float cut = cc_fair_cutoff(64, 64, soft, false, 0.2f);
+    u64 over = 0;
+    for (usize i = 0; i < soft.size(); i += 4) over += static_cast<float>(soft[i]) >= cut * 255.0f - 0.01f ? 255u : 0u;
+    GIANT_CHECK(cut > 0.3f && cut < 0.5f && over <= sum && over + 255u * 128u > sum); // (to a column's texels)
+    GIANT_CHECK(cc_fair_cutoff(64, 64, soft, true, 0.25f) == 0.25f);                  // (alpha: all covered)
+    // Held to its range: faint all over, and hard-edged.
+    std::vector<u8> faint(64u, 10), hard(64u, 0);
+    faint[0] = 200;
+    for (usize i = 0; i < 8; ++i) hard[i * 4] = 255;
+    GIANT_CHECK(cc_fair_cutoff(4, 4, faint, false, 0.3f) == 0.2f);
+    const float hard_cut = cc_fair_cutoff(4, 4, hard, false, 0.3f);
+    GIANT_CHECK(hard_cut >= 0.2f && hard_cut <= 0.5f);
+    // Bare, empty or of the wrong size: as told.
+    GIANT_CHECK(cc_fair_cutoff(4, 4, std::vector<u8>(64u, 0), false, 0.3f) == 0.3f);
+    GIANT_CHECK(cc_fair_cutoff(0, 0, {}, false, 0.3f) == 0.3f && cc_fair_cutoff(9, 4, hard, false, 0.3f) == 0.3f);
+}
+
 GIANT_TEST("character creator: a painted eye's iris is measured where its map's iris ends") {
     // An eye map: a black pupil (0.05) in an iris, a dark ring fading into the white over 0.015
     // past the iris's edge (0.12), thin veins in the white, a little noise; any size, square or not.

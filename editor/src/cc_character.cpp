@@ -653,6 +653,23 @@ void cc_lid_shade(const CcCharacter& cc, std::string_view eye_name, float lid_an
     eye.lid_angle = unit(lid_angle, -180.0, 180.0);
 }
 
+float cc_fair_cutoff(u32 width, u32 height, const std::vector<u8>& rgba, bool of_alpha, float otherwise) {
+    const u64 texels = u64{width} * height;
+    if (texels == 0 || rgba.size() != texels * 4) return otherwise;
+    std::array<u64, 256> held{};
+    u64 sum = 0;
+    for (usize i = of_alpha ? 3 : 0; i < rgba.size(); i += 4) {
+        ++held[rgba[i]];
+        sum += rgba[i];
+    }
+    if (sum == 0 || sum == texels * 255) return otherwise;
+    // (Texels at or over a value, times 255, against the sum of them all.)
+    u64 over = texels;
+    u32 cut = 0;
+    while (cut < 255 && over * 255 > sum) over -= held[cut++];
+    return std::clamp(static_cast<float>(cut) / 255.0f, 0.2f, 0.5f);
+}
+
 bool cc_is_cornea(std::string_view name) {
     return name.find("Cornea") != std::string_view::npos;
 }
@@ -677,6 +694,17 @@ CcPart apply_cc_material(const CcMaterial& cc, std::string_view name, const std:
             return {};
         }
         return path;
+    };
+    const auto read_image = [](const std::string& path, texture::Image& image) {
+        std::vector<u8> bytes;
+        std::string error, holder;
+        u32 index = 0;
+        if (TextureLibrary::split_image_ref(path, holder, index)) {
+            if (!geometry::read_gltf_image(from_utf8(holder), index, bytes, error)) bytes.clear();
+        } else if (auto read = read_binary_file(from_utf8(path))) {
+            bytes = std::move(*read);
+        }
+        return !bytes.empty() && texture::decode_image(bytes, image, error);
     };
     world::MaterialMaps& maps = material.maps;
     if (maps.base_color.empty()) {
@@ -844,16 +872,8 @@ CcPart apply_cc_material(const CcMaterial& cc, std::string_view name, const std:
         // map alone: the eyeball under a painted cornea is not drawn.) The edge and
         // white measured from the map; one that can't be read or told: as painted.
         if (eye.painted && cornea) {
-            std::vector<u8> bytes;
-            std::string error, inside;
-            u32 index = 0;
-            if (TextureLibrary::split_image_ref(maps.base_color, inside, index)) {
-                if (!geometry::read_gltf_image(from_utf8(inside), index, bytes, error)) bytes.clear();
-            } else if (auto read = read_binary_file(from_utf8(maps.base_color))) {
-                bytes = std::move(*read);
-            }
             texture::Image image;
-            if (!bytes.empty() && texture::decode_image(bytes, image, error)) {
+            if (read_image(maps.base_color, image)) {
                 const float edge = cc_painted_iris_radius(image.width, image.height, image.rgba);
                 constexpr float none = std::numeric_limits<float>::quiet_NaN();
                 const Vec3 white = std::isfinite(edge) ? cc_painted_white(image.width, image.height, image.rgba, edge) : Vec3{none, none, none};
@@ -1001,7 +1021,20 @@ CcPart apply_cc_material(const CcMaterial& cc, std::string_view name, const std:
         break;
     case CcShader::plain:
         if (cut) {
-            cut_out(hair_named ? 0.2f : 0.4f, hair_named);
+            // (Lashes and brows on soft maps, painted to be blended: cut where they cover as much as
+            // they would blended. Cut at 0.2, a body's own lashes covered twice that, and filled the
+            // finer set worn over them into solid clumps: the owner's PC against Character Creator 5,
+            // 2026-12-31.)
+            float cutoff = 0.4f;
+            if (hair_named) {
+                cutoff = 0.2f;
+                texture::Image cover;
+                const bool own = maps.opacity.empty(); // (the colour map's own alpha)
+                if (read_image(own ? maps.base_color : maps.opacity, cover)) {
+                    cutoff = cc_fair_cutoff(cover.width, cover.height, cover.rgba, own, cutoff);
+                }
+            }
+            cut_out(cutoff, hair_named);
             material.two_sided = material.two_sided || cc.two_sided;
             if (hair_named) {
                 material.hair_cards = world::HairCardLook{};

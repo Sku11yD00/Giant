@@ -175,6 +175,12 @@ float cc_painted_iris_radius(u32 width, u32 height, const std::vector<u8>& rgba)
 // when the image or radius can't be read.
 Vec3 cc_painted_white(u32 width, u32 height, const std::vector<u8>& rgba, float iris);
 
+// Where to cut out what an image's coverage (its alpha, or its red channel) was painted to be blended
+// by, so that as much is covered as blending would cover in all: the least cutoff that covers no
+// more than the image's mean, held to 0.2 to 0.5. `otherwise` when it can't be read, or is all
+// covered or bare.
+float cc_fair_cutoff(u32 width, u32 height, const std::vector<u8>& rgba, bool of_alpha, float otherwise);
+
 // Every image file the JSON names that the import may read (each once), from its folder.
 std::vector<std::string> cc_image_names(const CcCharacter& character);
 
