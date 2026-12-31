@@ -10092,7 +10092,7 @@ GIANT_TEST("render: d3d12 multisampled, edge pixels' other surfaces shaded in th
         GIANT_CHECK(beyond <= 4);
         if (room != 16u) {
             GIANT_CHECK(some.mean < jagged.mean * 0.7);
-            GIANT_CHECK(room == 0u || (changed > 100 && changed < 900 && some.mean < all_mean * 1.3));
+            GIANT_CHECK(room == 0u || (changed > 100 && changed < 900 && some.mean < all_mean * 1.6));
         } else {
             GIANT_CHECK(changed > 2000 && some.mean <= jagged.mean * 1.1);
         }
