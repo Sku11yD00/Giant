@@ -10451,8 +10451,8 @@ bool Renderer::ensure_sky_targets() {
     make(m_cloud_stir[0], k_stir_size, k_stir_size, rhi::Format::rgba16_float, "cloud stir");
     make(m_cloud_stir[1], k_stir_size, k_stir_size, rhi::Format::rgba16_float, "cloud stir");
     make(m_cloud_shadow, k_cloud_shadow_size, k_cloud_shadow_size, rhi::Format::rgba16_float, "cloud shadows");
-    make(m_cover, k_cover_size, k_cover_size, rhi::Format::r32_float, "weather: cover from above");
-    make(m_cover_falling, k_cover_size, k_cover_size, rhi::Format::r32_float, "weather: cover from above, with big bodies");
+    make(m_cover, k_cover_size, 2 * k_cover_size, rhi::Format::r32_float, "weather: cover from above");
+    make(m_cover_falling, k_cover_size, 2 * k_cover_size, rhi::Format::r32_float, "weather: cover from above, with big bodies");
     for (rhi::TextureHandle& t : m_shelter) {
         if (!t.valid()) m_shelter_held = false;
         make(t, k_shelter_cells * k_shelter_layers, k_shelter_cells, rhi::Format::rgba16_float, "weather: how open the air is");
@@ -11070,7 +11070,7 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
         push.target = m_device.write_descriptor(m_cover);
         push.target_b = m_device.write_descriptor(m_cover_falling); // (written only with bodies)
         cmd.push(push);
-        cmd.dispatch(groups(k_cover_size), groups(k_cover_size));
+        cmd.dispatch(groups(k_cover_size), groups(2 * k_cover_size)); // (the wide square, and the near one under it)
         cmd.barrier(m_cover, rhi::ResourceState::shader_read);
         if (p.cover_bodies != 0) cmd.barrier(m_cover_falling, rhi::ResourceState::shader_read);
     }

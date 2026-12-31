@@ -3437,7 +3437,7 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   fog that it is, and the shaders give that share of the fog's light its colour (`dusty` in
   sky_common.slang; a zone's bank by the zone the ray comes to). `weather_light` takes the sun down and
   reddens it by the dust above; dry ground in a wind has streaks of it. In the sky passes a cover map (256^2, a metre a
-  texel round the camera, r32) marches the voxel world straight down per
+  texel round the camera, and the near square below it, r32) marches the voxel world straight down per
   column (from 800 m above, or the coarsest window's top, to the finest
   window holding it, then down that window) and stores the height of what
   is on top, less the size of the voxel it hit (the march reports it,
@@ -3456,19 +3456,23 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   (darker by porosity, rougher surfaces most; glossier; puddles from a
   noise that repeats every 4096 m in the hollows of flat ground) and lays
   snow on what faces up, before shading, on meshes and far-field voxels
-  alike (walls judged from the air beside them). For surfaces the map is
-  read as how open each of the four texels round the point is, blended
-  (`open_sky_for`, one gather), and between open and shut the edge is
-  ragged by two sizes of noise and a hand or two wide, so under a roof
-  rain and snow end a little way in, unevenly, not along the map's
-  squares. A texel shut by what is low over the point (`k_cover_low`
-  1.5 m, fading out a metre higher: a crate, a car, crates stacked)
-  counts as a thing standing there wherever the square also has open
-  sky, so it leaves no bare rim to its texel's edge; under a ceiling
-  nothing in the square is open and a table stays dry. What leans is
-  allowed, texel by texel, what its own plane climbs to there
-  (`k_cover_own`), so a leaning wall has no line where the spot asked
-  about steps into the next texel. What falls still reads the
+  alike (walls judged from the air beside them). The map
+  holds a second square under the first, a quarter metre a texel over
+  64 m (`k_cover_near`, on the world's own grid: `cover_near_origin`).
+  For surfaces the wide square is read first (`open_sky_for`, one
+  gather: how open each of the four texels round the point is,
+  blended); all open or all shut is the answer. Between, an edge is
+  within a metre: within 32 m the near square is asked at four places
+  round the point, and what has most of the metre round it covered is
+  shut, so rain and snow end a hand or two inside a roof's edge
+  whichever way it runs, and a wall's foot is not bare; farther off the
+  wide square alone. The edge is ragged by two sizes of noise. What is
+  low over the point (`k_cover_low` 1.5 m, fading out a metre higher: a
+  crate, a car, crates stacked) counts as a thing standing there where
+  there is open sky close by; under a ceiling there is none and a table
+  stays dry. What leans is allowed, texel by texel, what its own plane
+  climbs to there (`k_cover_own`), so a leaning wall has no line where
+  the spot asked about steps into the next texel. What falls reads the
   nearest texel. The film of water is
   whole by a quarter of the ground's wetness (`wet_film`: under a minute
   of hard rain, `world::weather_ground` wetting in 2.5 minutes) at

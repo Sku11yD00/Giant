@@ -1807,7 +1807,7 @@ void cs_cloud_stir(uint3 id : SV_DispatchThreadID) {
 
 // --- Cover from above (rain and snow) ------------------------------------------
 
-// What is on top over each metre round the camera: the camera-relative
+// What is on top over each metre round the camera, and over each quarter metre near it: the camera-relative
 // height where a ray straight down first meets the voxel world (-1e9:
 // nothing), less the voxel it met (the surface is
 // somewhere in that voxel: so what is on top is never judged under
@@ -1820,10 +1820,15 @@ void cs_cloud_stir(uint3 id : SV_DispatchThreadID) {
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void cs_weather_cover(uint3 id : SV_DispatchThreadID) {
-    if (id.x >= k_cover_size || id.y >= k_cover_size) {
+    if (id.x >= k_cover_size || id.y >= 2u * k_cover_size) {
         return;
     }
     const Sky s = load_sky(push.params, push.params_offset);
+    // (Two squares, the near one under the wide one: sky_common.slang's cover_near_origin.)
+    const bool near_square = id.y >= k_cover_size;
+    const float texel = near_square ? k_cover_near : s.cover_size / float(k_cover_size);
+    const float2 column = (near_square ? cover_near_origin(s) : s.cover_origin) +
+                          (float2(id.x, id.y - (near_square ? k_cover_size : 0u)) + 0.5) * texel;
     VoxelWorld w;
     w.pool = s.voxel_pool;
     w.table = s.voxel_table;
@@ -1836,8 +1841,7 @@ void cs_weather_cover(uint3 id : SV_DispatchThreadID) {
     w.lamps_on = 0u;
     float height = -1.0e9;
     if (w.level_count > 0u) {
-        const float texel = s.cover_size / float(k_cover_size);
-        const float2 xz = s.cover_origin + (float2(id.xy) + 0.5) * texel;
+        const float2 xz = column;
         ByteAddressBuffer levels = read_buffer(w.levels);
         const float n = float(w.bricks_per_axis);
         const Level coarsest = load_level(levels, w.levels_offset, w.level_count - 1u);
@@ -1886,8 +1890,7 @@ void cs_weather_cover(uint3 id : SV_DispatchThreadID) {
     // her): under a capsule's axis, within its radius of it across the ground. (The axis's
     // height where it passes over the column: the higher end of that stretch.)
     if (s.cover_bodies != 0u) {
-        const float texel = s.cover_size / float(k_cover_size);
-        const float2 q = s.cover_origin + (float2(id.xy) + 0.5) * texel;
+        const float2 q = column;
         ByteAddressBuffer bodies = read_buffer(push.bodies);
         const uint count = min(s.cover_bodies, k_cover_bodies);
         for (uint i = 0; i < count; ++i) {

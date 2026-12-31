@@ -11332,6 +11332,23 @@ GIANT_TEST("render: d3d12 snow and wet ground under the weather, kept off where 
         device->wait_idle();
         return device->read_texture(target);
     }();
+    // The same roof turned an eighth round, its edge running slantwise through the view.
+    const auto slant = [&] {
+        const double away = 4.0 / std::sqrt(2.0); // (its edge over the camera)
+        instances[1].position = origin + DVec3{away, 3.0, away};
+        instances[1].rotation = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, k_pi * 0.25f);
+        for (int i = 0; i < 16; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        instances[1].rotation = Quat{};
+        return device->read_texture(target);
+    }();
     // From 4 m up over four places with nothing falling: at a middling cover the snow lies whole in the
     // hollows and leaves the rest bare; it is no see-through white over all of it.
     frame.sky.snow = 0.0f;
@@ -11423,6 +11440,33 @@ GIANT_TEST("render: d3d12 snow and wet ground under the weather, kept off where 
             GIANT_CHECK(jumps <= static_cast<int>(k_h) / 6);     // one line, not speckle
         } else {
             GIANT_CHECK(edge.size() == size);
+        }
+        // The turned roof's: a slanting line, straight but for its rag (the map's metre squares made
+        // steps of it). Each row's last snowy pixel from the snowy side, against the line through them.
+        GIANT_CHECK(slant.size() == size);
+        if (slant.size() == size) {
+            const int middle = (px(snowy) + px(sheltered)) / 2;
+            const auto at = [&](u32 x, u32 y) {
+                const usize i = (static_cast<usize>(y) * k_w + x) * 4;
+                return (slant[i] + slant[i + 1] + slant[i + 2]) / 3;
+            };
+            double n = 0.0, sy = 0.0, sx = 0.0, syy = 0.0, sxy = 0.0;
+            std::vector<std::pair<double, double>> places;
+            for (u32 y = 0; y < k_h; ++y) {
+                const bool first = at(0, y) >= middle;
+                u32 x = 1;
+                while (x < k_w && (at(x, y) >= middle) == first) ++x;
+                if (x >= k_w) continue; // (no edge in this row)
+                places.emplace_back(y, x);
+                n += 1.0, sy += y, sx += x, syy += double(y) * y, sxy += double(y) * x;
+            }
+            const double slope = n > 2.0 ? (n * sxy - sy * sx) / std::max(n * syy - sy * sy, 1e-6) : 0.0;
+            double furthest = 0.0;
+            for (const auto& [y, x] : places) furthest = std::max(furthest, std::abs(x - (sx / n + slope * (y - sy / n))));
+            std::printf("a turned roof's edge in the snow: in %.0f rows, %.2f columns a row, at most %.1f from a line\n", n, slope, furthest);
+            GIANT_CHECK(n > k_h / 2);
+            GIANT_CHECK(std::abs(slope) > 0.7 && std::abs(slope) < 1.4); // (45 degrees)
+            GIANT_CHECK(furthest < 9.0);                                 // a quarter metre: 0.03 m a pixel
         }
     }
     GIANT_CHECK(!device->device_lost());
