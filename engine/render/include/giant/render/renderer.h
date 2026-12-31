@@ -1653,10 +1653,12 @@ struct RenderSettings {
     // none). tone_toe: how much PBR Neutral takes off the darks (0 to 1; 1:
     // its own curve, dim places darker and their colours stronger than they
     // are lit; 0: none, and all a little lighter; the others have their own).
+    // Half: night streets and shaded walls show, dark hair keeps its hue, and
+    // a wood's greens do not turn grey, as they begin to at a quarter.
     float tone_white = 6.0f;
     float tone_contrast = 1.0f;
     float tone_saturation = 1.0f;
-    float tone_toe = 1.0f;
+    float tone_toe = 0.5f;
     // The picture's look (lit views; Unity's and Godot's colour
     // adjustments), all of it in the image's last pass, on the pixel it
     // already shades: no pass, no texture, and nothing at all when every
