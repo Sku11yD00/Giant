@@ -65,7 +65,7 @@ struct Shore {
         wide = 1.5 * spacing;
         slope = std::max(static_cast<double>(bed.rim) / wide, std::min(k_shore_slope, static_cast<double>(bed.side)));
         bed_slope = std::min(slope, static_cast<double>(bed.side)); // (the bed's own never steeper than `side`)
-        even = smooth01((half_width / wide - 1.5) / 1.5);
+        even = smooth01(half_width / wide - 1.0);
         rim = static_cast<double>(bed.rim);
         depth = static_cast<double>(k_shore_depth);
     }

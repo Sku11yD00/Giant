@@ -8091,9 +8091,9 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
                 m_shore_x = shore.origin_x;
                 m_shore_z = shore.origin_z;
                 m_shore_base = shore.base;
-                const bool swash = std::isfinite(shore.sea_level) && std::isfinite(shore.swash) && shore.swash > 0.0f;
+                const bool swash = std::isfinite(shore.sea_level) && std::isfinite(shore.swash) && shore.swash != 0.0f;
                 m_shore_sea = swash ? shore.sea_level : 0.0;
-                m_shore_swash = swash ? std::min(shore.swash, 10.0f) : 0.0f;
+                m_shore_swash = swash ? std::clamp(shore.swash, -100.0f, 10.0f) : 0.0f;
                 m_shore_cell = std::clamp(std::isfinite(shore.cell) ? shore.cell : 1.0f, 0.01f, 1000.0f);
             }
         }
@@ -8106,7 +8106,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
             extras.shore_cell = m_shore_cell;
             extras.shore_lift = static_cast<float>(eye.y - m_shore_base);
             // (As they were given with the map in use: a new map is not read for a few frames.)
-            if (m_shore_swash > 0.0f) {
+            if (m_shore_swash != 0.0f) {
                 extras.shore_sea = static_cast<float>(m_shore_sea - m_shore_base);
                 extras.shore_swash = m_shore_swash;
             }

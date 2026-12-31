@@ -1965,6 +1965,20 @@ GIANT_TEST("water render: d3d12 rain rings the water near by and roughens it; a 
         frame.wind.velocity = {4.5f, 0.0f, 0.0f}; // a few caps, a hundredth of a percent
         fresh += white(draw());
     }
+    // The same storm over a river (its look has none) and over a sheltered lake (a quarter): none, and far less white.
+    usize river = 0, pond = 0;
+    for (const double t : {20.0, 21.3, 22.6}) {
+        frame.water_seconds = t;
+        frame.wind.velocity = {25.0f, 0.0f, 0.0f};
+        looks[0].caps = 0.25f;
+        pond += white(draw());
+        looks[0].waves = 1.0f;
+        looks[0].caps = 0.0f;
+        river += white(draw());
+        looks[0].caps = 1.0f;
+    }
+    std::printf("    white pixels in that storm on a river %zu, on a sheltered lake %zu\n", river, pond);
+    GIANT_CHECK(4 * river < storm && 2 * pond < storm);
     std::printf("    rain changed %zu pixels (not falling: %zu); white pixels in a storm %zu, at 4.5 m/s %zu, in a breeze %zu\n",
                 rings, dry_change, storm, fresh, breeze);
     GIANT_CHECK(rings > 40 && dry_change == 0);

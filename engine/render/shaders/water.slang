@@ -982,6 +982,7 @@ struct Look {
     float3 absorption;
     float waves;
     float surf; // the share of the surf running in to its shores (a narrow lake's none)
+    float caps; // of the wind's whitecaps (a river's none)
 };
 
 Look load_look(uint index) {
@@ -994,7 +995,9 @@ Look load_look(uint index) {
     l.turbidity = a.w;
     l.absorption = c.xyz;
     l.waves = c.w;
-    l.surf = asfloat(b.Load(at + 32u));
+    const float2 e = asfloat(b.Load2(at + 32u));
+    l.surf = e.x;
+    l.caps = e.y;
     return l;
 }
 
@@ -2624,8 +2627,12 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     }
     // (Under the chop the whitecaps are the foam its own waves lay, below: the made-up ones, soft patches by
     // the made-up waves' crests, lay over them as smooth grey ovals, PC water_ocean9.)
-    float caps = i.chop.z < 1.0 && (parts_off & k_off_whitecaps) == 0u ? whitecap_foam(push.whitecaps, push.whitecap_z, crest, look.waves, footprint, at, weather, sky_on ? sky.wind : float2(0.0, 0.0),
-                                                push.rain_clock) * (1.0 - saturate(i.chop.z)) : 0.0;
+    // (None on a river: its waves are the current's, no wind has room to raise one that breaks; on it they lay as
+    // rows of grey ovals, PC water_place9. On a lake the more the rougher it is made: a pond's ripples never break.)
+    // (Its look says how many. What rides the sea's swell, a river's plume over it, has the sea's.)
+    const float open_sea = push.sea_on != 0u || (i.look & k_swell_bit) != 0u ? 1.0 : look.caps;
+    float caps = i.chop.z < 1.0 && open_sea > 0.0 && (parts_off & k_off_whitecaps) == 0u ? whitecap_foam(push.whitecaps, push.whitecap_z, crest, look.waves, footprint, at, weather, sky_on ? sky.wind : float2(0.0, 0.0),
+                                                push.rain_clock) * (1.0 - saturate(i.chop.z)) * open_sea : 0.0;
     // Where the chop folded the surface over itself it broke: the foam it laid (thick and whole where it
     // has just broken, thinning to torn lace as it fades) lies on the water it was laid on, drawn through the
     // rivers' foam pattern there. More of it under some gusts than others (the fields repeat; the gusts do

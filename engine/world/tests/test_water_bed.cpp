@@ -402,6 +402,7 @@ GIANT_TEST("water bed: the shore of a wide river lying aslant is a line, not the
             std::printf("    ground %+.1f m, %.0f m wide: the shore %.2f m off its line, %.2f at most\n", over, static_cast<double>(width), mean, most);
             // (The ground's samples are 2 m apart: 0.35 m off with a step at the shore. On a dam the bed stays as deep as the ground was.)
             if (over > 0.0 && width >= 18.0f) GIANT_CHECK(mean < 0.15 && most < 0.5);
+            if (over > 0.0 && width < 18.0f) GIANT_CHECK(mean < 0.25 && most < 0.5); // (five samples across: half of each)
         }
     }
 }
@@ -450,5 +451,19 @@ GIANT_TEST("water bed: a pond is as deep as asked, meadows stay as they are, and
         }
         std::printf("    a dammed source: %d places level with the water\n", level);
         GIANT_CHECK(level < 60);
+    }
+}
+
+GIANT_TEST("water bed: a brook keeps the depth it is usually given, however narrow") {
+    std::vector<CellCoord> changed;
+    for (const float width : {3.0f, 5.0f, 6.0f, 8.0f}) {
+        Terrain t = ground(1, [](double, double) { return 10.3; });
+        WaterBed bed;
+        bed.depth = 0.7f;
+        dig_water_bed(t, river({{-60, 0, width, 10}, {60, 0, width, 10}}), bed, {}, changed);
+        double deepest = 0.0;
+        for (double z = -4; z <= 4; z += 0.25) deepest = std::max(deepest, 10.0 - height(t, 0, z));
+        std::printf("    %.0f m wide: %.2f m deep\n", static_cast<double>(width), deepest);
+        GIANT_CHECK(deepest > 0.6);
     }
 }

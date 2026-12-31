@@ -2829,7 +2829,17 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     if (!lighting_view) {
         const bool ground = (material_flags & (k_material_skin | k_material_eye | k_material_hair_cards | k_material_blades)) == 0u &&
                             !lobes.hair;
-        const float3 shore = shore_wet(extras, world, ground);
+        float2 bed;
+        const float3 shore = shore_wet(extras, world, ground, bed);
+        // No grass grows under water: what of the ground is green there is silt, from a hand's depth on, its edge
+        // uneven. (A pond's bed was a lawn with a bare ring where it was steep, PC water_place9.) As with what is
+        // splashed on a wall: earth of the ground's own brightness; sand, rock and gravel stay as they are.
+        [branch] if (bed.x > 0.0 && (material_flags & k_material_terrain) != 0u) {
+            const float grown = saturate((base.g - max(base.r, base.b)) / max(base.g, 1e-3) * 4.0);
+            const float uneven = weather_noise(extras.grime_place.xz + world.xz, 0.5, 74u);
+            const float3 silt = dot(base, float3(0.2126, 0.7152, 0.0722)) * (k_grime_ground_tint / 0.3513);
+            base = lerp(base, silt, grown * bed.y * smoothstep(0.02, 0.25, bed.x + 0.12 * (uneven - 0.5)));
+        }
         // (Darker by all of it, film and soak together: wet_surface darkens by the film again, taken out here.)
         const float porous = saturate(rough * 1.3) * (1.0 - saturate(metal));
         base *= lerp(1.0, 0.45, (shore.x + shore.y) * porous) / lerp(1.0, 0.45, shore.x * porous);
