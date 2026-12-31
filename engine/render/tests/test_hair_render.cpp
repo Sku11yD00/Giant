@@ -1,5 +1,7 @@
 // Hair (src/hair.h): grooms packed for the GPU, what a frame draws of them,
 // and hair through a frame on the null device and on D3D12.
+#include "measured_frame.h"
+
 #include "hair.h"
 
 #include "giant/geometry/groom.h"
@@ -397,7 +399,7 @@ GIANT_TEST("hair: grooms go to the GPU under a budget and draw in the lit view o
     t.format = rhi::Format::rgba8_srgb;
     t.usage = rhi::TextureUsage::render_target;
     const rhi::TextureHandle target = device->create_texture(t);
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.gpu_culling = false;
     const auto draw = [&] {
         rhi::CommandList* cmd = device->begin_frame(nullptr);
@@ -504,7 +506,7 @@ GIANT_TEST("hair: d3d12 a curtain of hair covers what is behind it, by its colou
     styles[0].soft = 0.0f;
     styles[0].lit = false;
     styles[0].emissive = {4.0f, 4.0f, 4.0f};
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.shadows = false;
@@ -680,7 +682,7 @@ GIANT_TEST("hair: d3d12 thick hair shades itself from the sun, and lamps light i
     std::vector<Material> materials(1);
     materials[0].base_color = {0.5f, 0.5f, 0.5f};
     materials[0].roughness = 0.9f;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.shadows = false;

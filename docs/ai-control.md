@@ -639,6 +639,10 @@ Changes any fields of one entity.
   the lid `lid_angle` degrees round the uvs from +v toward +u (Character Creator imports take it
   from the eye occlusion shell's Shadow Strength, Colour and Shadow Top Range,
   laid over the opening the shell covers, and work the angle out from the mesh);
+  `tear_line` 0 to 1, default 0: how high tears stand along the lower lid (opposite `lid_angle`),
+  a thin wet line that catches the light wherever skin is drawn against the eye there,
+  `tear_width` wide (uv, 0.002 to 0.1, default 0.02; Character Creator imports turn it on
+  for eyes with a tear line shell);
   `base_color` is the white; a material is skin or an eye: setting one takes the other off,
   the eye given both; `"on": false` takes it off),
   also on scatter items and kit pieces made from entities
@@ -671,6 +675,9 @@ Changes any fields of one entity.
   the strand IDs `from` <= `peak` <= `to` it dyes,
   `root_mask` 0 to 1 how much it fades out toward the roots,
   `root_mask_invert` 0 to 1 toward the tips instead; given, the list replaces both), by the ID map;
+  `painted` 0 to 1, default 0, how far the colours painted on the mesh's vertices
+  (black whole, white none; only a mesh with bones keeps them) take the hair to `painted_color`
+  (linear RGB, default black);
   these are read back only when set; a material is skin, an eye or hair cards:
   setting one takes the others off, hair cards given several; `"on": false` takes it off),
   also on scatter items and kit pieces made from entities
@@ -891,8 +898,8 @@ LOD error in pixels, debug view (`lit`, `clusters`, `lod_levels`, `triangles`, `
   lottes and both reinhards)
 - `tone_contrast` (0.5 to 2, default 1)
 - `tone_saturation` (0 to 2, default 1)
-- `tone_toe` (0 to 1, default 1: how much `pbr_neutral` darkens dim places and strengthens their
-  colours; 0: not at all, and all a little lighter), the picture's look (in the image's last pass,
+- `tone_toe` (0 to 1, default 0.5: how much `pbr_neutral` darkens dim places and strengthens their
+  colours; 1: its own curve; 0: not at all, and all a little lighter), the picture's look (in the image's last pass,
   free when all are their defaults: `grade_temperature` -1 cool to 1 warm and `grade_tint` -1 green
   to 1 magenta, the white balance before the tone mapper;
   `grade_lift` `[r, g, b]` -0.5 to 0.5 added to the darks,

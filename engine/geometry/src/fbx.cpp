@@ -242,6 +242,7 @@ struct Placement {
 struct Part {
     const ufbx_material* material = nullptr;
     std::vector<float> positions, normals, uvs, weights;
+    std::vector<u32> colors; // rgba
     std::vector<u16> joints;
     std::vector<u32> indices;
     std::vector<u32> source; // each vertex's FBX vertex
@@ -250,11 +251,12 @@ struct Part {
 struct WeldKey {
     u32 vertex;
     float values[5]; // normal, uv
-    bool operator==(const WeldKey& o) const { return vertex == o.vertex && std::memcmp(values, o.values, sizeof(values)) == 0; }
+    u32 color;       // painted on it, rgba
+    bool operator==(const WeldKey& o) const { return vertex == o.vertex && color == o.color && std::memcmp(values, o.values, sizeof(values)) == 0; }
 };
 struct WeldHash {
     usize operator()(const WeldKey& k) const {
-        u64 h = 1469598103934665603ull ^ k.vertex;
+        u64 h = (1469598103934665603ull ^ k.vertex) * 1099511628211ull ^ k.color;
         for (const float f : k.values) {
             u32 bits;
             std::memcpy(&bits, &f, sizeof(bits));
@@ -454,6 +456,7 @@ private:
 
         std::vector<Part> parts;
         std::vector<u32> corners(std::max<usize>(mesh.max_face_triangles, 1) * 3);
+        const bool painted = is_painted(mesh);
         const auto build = [&](const ufbx_material* material, const u32* faces, usize face_count, usize all_faces) {
             Part part;
             part.material = material;
@@ -505,6 +508,8 @@ private:
                             key.values[3] = to_float(uv.x);
                             key.values[4] = 1.0f - to_float(uv.y); // (FBX's v runs up)
                         }
+                        // (Only a file with bones keeps them: another's vertices are not parted by them.)
+                        if (painted && !m_bind.empty()) key.color = color_at(mesh, ix) | 0xFF000000u;
                         const auto [it, added] = welded.try_emplace(key, static_cast<u32>(part.source.size()));
                         if (added) {
                             const ufbx_matrix here = placement.at(key.vertex), here_turn = placement.turn_at(key.vertex);
@@ -513,6 +518,7 @@ private:
                             part.positions.insert(part.positions.end(), {to_float(p.x), to_float(p.y), to_float(p.z)});
                             part.normals.insert(part.normals.end(), {to_float(turned.x), to_float(turned.y), to_float(turned.z)});
                             if (has_uv) part.uvs.insert(part.uvs.end(), {key.values[3], key.values[4]});
+                            if (painted) part.colors.push_back(color_at(mesh, ix));
                             if (skin != nullptr) bind(*skin, cluster_joint, key.vertex, part);
                             part.source.push_back(key.vertex);
                         }
@@ -592,6 +598,12 @@ private:
             std::string json = "{\"attributes\":{\"POSITION\":" + std::to_string(m_glb.floats(part.positions, 3, "VEC3", true)) +
                                ",\"NORMAL\":" + std::to_string(m_glb.floats(part.normals, 3, "VEC3"));
             if (!part.uvs.empty()) json += ",\"TEXCOORD_0\":" + std::to_string(m_glb.floats(part.uvs, 2, "VEC2"));
+            if (!part.colors.empty()) {
+                const u32 colors = m_glb.accessor("{\"bufferView\":" + std::to_string(m_glb.view(part.colors.data(), part.colors.size() * sizeof(u32))) +
+                                                  ",\"componentType\":5121,\"normalized\":true,\"count\":" +
+                                                  std::to_string(part.colors.size()) + ",\"type\":\"VEC4\"}");
+                json += ",\"COLOR_0\":" + std::to_string(colors);
+            }
             if (!part.joints.empty()) {
                 const u32 joints = m_glb.accessor("{\"bufferView\":" + std::to_string(m_glb.view(part.joints.data(), part.joints.size() * sizeof(u16))) +
                                                   ",\"componentType\":5123,\"count\":" + std::to_string(part.joints.size() / 4) +
@@ -846,6 +858,25 @@ private:
             }
         }
         return true;
+    }
+
+    // The colour painted on a corner (the mesh's first set of them), rgba.
+    static u32 color_at(const ufbx_mesh& mesh, u32 corner) {
+        const ufbx_vec4 c = ufbx_get_vertex_vec4(&mesh.vertex_color, corner);
+        u32 rgba = 0;
+        for (u32 k = 0; k < 4; ++k) {
+            const double v = static_cast<double>(c.v[k]);
+            rgba |= static_cast<u32>(std::lround(std::clamp(std::isfinite(v) ? v : 1.0, 0.0, 1.0) * 255.0)) << (8 * k);
+        }
+        return rgba;
+    }
+    // Whether any corner of the mesh is painted another colour than white.
+    static bool is_painted(const ufbx_mesh& mesh) {
+        if (!mesh.vertex_color.exists) return false;
+        for (u32 i = 0; i < mesh.num_indices; ++i) {
+            if ((color_at(mesh, i) & 0xFFFFFFu) != 0xFFFFFFu) return true;
+        }
+        return false;
     }
 
     // The mesh's uv set a texture is laid on (by the texture's named set; one naming none, or a

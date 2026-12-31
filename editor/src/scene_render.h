@@ -125,7 +125,7 @@ struct SceneFrame {
     std::vector<render::HairCardLook> hair_card_looks;
     std::vector<std::array<u32, 4>> hair_card_maps; // each look's flow, root and ID maps and shine mask (TextureLibrary refs)
     // Each look's key words: MaterialKey bits 42 to 51, then the k_hair_key_more_words from 56.
-    static constexpr usize k_hair_key_more_words = 32;
+    static constexpr usize k_hair_key_more_words = 36;
     std::vector<u32> hair_card_key;
     std::vector<render::Decal> decals;
     std::vector<render::LocalLight> lights; // the lamps entities and kit pieces carry (world::Lamp)
@@ -281,11 +281,11 @@ struct SceneFrame {
         // then hair cards' Character Creator numbers and their maps' refs;
         // then skin's gloss (k_skin_gloss_word); then an eye's shade colour and
         // white's and iris's brightness, the shade's reach and the upper lid's shade
-        // and the limbal ring's reach and a painted iris's soft edge (k_eye_more_word);
+        // and the limbal ring's reach, a painted iris's soft edge and the tear line (k_eye_more_word);
         // then skin's transmission map's ref (k_skin_through_word); then its grime's
         // (world::Grime, k_grime_word on); then its glow and light-through maps' refs, whether it
         // has a through_color, and that colour (k_glow_word on); then a road's section (k_road_word on).
-        u32 bits[100 + k_hair_key_more_words];
+        u32 bits[102 + k_hair_key_more_words];
         bool operator==(const MaterialKey&) const = default;
     };
     struct MaterialHash {

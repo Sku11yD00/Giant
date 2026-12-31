@@ -267,6 +267,9 @@ world::HairCardLook cc_hair_look(const CcMaterial& cc, const File& file) {
     h.root_tip = unit(cc.number("UseRootTipColor", h.root_tip), 0.0, 1.0);
     h.root_color = color("RootColor", h.root_color, cc.number("RootColorStrength", 1.0));
     h.tip_color = color("TipColor", h.tip_color, cc.number("TipColorStrength", 1.0));
+    // The shade painted on its vertices, and the colour it stands for (bytes, taken as linear too).
+    h.painted = unit(cc.number("VertexColorStrength", 0.0), 0.0, 1.0);
+    h.painted_color = color("VertexGrayToColor", h.painted_color, 1.0);
     const bool inverted = cc.number("InvertRootTip", 0.0) > 0.5;
     if (inverted) std::swap(h.root_color, h.tip_color);
     const char* const names[2] = {"_1st", "_2nd"};
@@ -589,7 +592,10 @@ Vec3 cc_painted_white(u32 width, u32 height, const std::vector<u8>& rgba, float 
     return {static_cast<float>(sum[0] / n), static_cast<float>(sum[1] / n), static_cast<float>(sum[2] / n)};
 }
 
-const CcMaterial* cc_lid_shell(const CcCharacter& cc, std::string_view eye_name) {
+namespace {
+
+// The character's shell of `shader` on an eye's side (cc_lid_shell).
+const CcMaterial* shell_of(const CcCharacter& cc, std::string_view eye_name, CcShader shader) {
     const auto side = [](std::string_view name) -> char {
         if (name.size() < 2 || name[name.size() - 2] != '_') return '\0';
         const char c = name.back();
@@ -599,12 +605,27 @@ const CcMaterial* cc_lid_shell(const CcCharacter& cc, std::string_view eye_name)
     const CcMaterial* shell = nullptr;
     usize shells = 0;
     for (const auto& [name, material] : cc.materials) {
-        if (material.shader != CcShader::eye_occlusion) continue;
+        if (material.shader != shader) continue;
         ++shells;
         if (want != '\0' && side(name) == want) return &material;
         if (want == '\0' || side(name) == '\0') shell = &material;
     }
     return want == '\0' && shells != 1 ? nullptr : shell;
+}
+
+} // namespace
+
+const CcMaterial* cc_lid_shell(const CcCharacter& cc, std::string_view eye_name) {
+    return shell_of(cc, eye_name, CcShader::eye_occlusion);
+}
+
+void cc_tear_line(const CcCharacter& cc, std::string_view eye_name, float lid_angle, world::EyeLook& eye) {
+    const CcMaterial* shell = shell_of(cc, eye_name, CcShader::tearline);
+    if (shell == nullptr || !std::isfinite(lid_angle)) return;
+    // (Whole at the 0.1 Character Creator gives every tear line. A share of it, so one turned down
+    // is fainter here too; more than whole says nothing here, the shell being see-through.)
+    eye.tear_line = static_cast<float>(std::clamp(shell->number("Opacity", 0.1) / 0.1, 0.0, 1.0));
+    eye.lid_angle = std::clamp(lid_angle, -180.0f, 180.0f);
 }
 
 void cc_lid_shade(const CcCharacter& cc, std::string_view eye_name, float lid_angle, float open_top, float open_bottom,
@@ -796,6 +817,11 @@ CcPart apply_cc_material(const CcMaterial& cc, std::string_view name, const std:
             break;
         }
         solid();
+        // (Its "Normal" image is left out, as Reallusion's Unity importer does for an eye and
+        // Character Creator shows no sign of it: as baked it holds
+        // a ring of slivers with normals tipped flat, and one drew as a black wedge at the outer
+        // corner of her eye: the owner's PC against Character Creator 5, 2026-12-31.)
+        maps.normal.clear();
         world::EyeLook eye;
         eye.painted = !maps.base_color.empty();
         // Painted, the iris fills a fixed share of the image whatever the eye's own iris size
@@ -910,7 +936,7 @@ CcPart apply_cc_material(const CcMaterial& cc, std::string_view name, const std:
     case CcShader::eye_occlusion:
     // (The tear line: a blended wet shell CC draws as a highlight alone. As glass it would turn on
     // the glass passes, a full-screen pass and its targets, for every character, and blur the
-    // lid's edge: left out, a follow-up.)
+    // lid's edge: the eye draws it instead, cc_tear_line.)
     case CcShader::tearline: part.hidden = true; break;
     case CcShader::teeth: {
         solid();

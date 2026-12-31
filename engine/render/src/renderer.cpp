@@ -6662,7 +6662,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     k.tone[0] = in_range(settings.tone_white, 0.5f, 64.0f, 6.0f);
     k.tone[1] = in_range(settings.tone_contrast, 0.5f, 2.0f, 1.0f);
     k.tone[2] = in_range(settings.tone_saturation, 0.0f, 2.0f, 1.0f);
-    k.tone[3] = in_range(settings.tone_toe, 0.0f, 1.0f, 1.0f);
+    k.tone[3] = in_range(settings.tone_toe, 0.0f, 1.0f, RenderSettings{}.tone_toe);
     // The screen: an HDR10 target's paper white and how far over it the peak is.
     k.display[0] = m_hdr ? 1.0f : 0.0f;
     k.display[1] = m_display.paper;
@@ -7355,7 +7355,11 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         // (A posed skin moves its vertices off the bind box: the sphere only.)
         const bool boxed = m.skin == nullptr && m.box_half.x >= 0.0f;
         set4(e.box_center, m.box_center, 0.0f);
-        set4(e.box_half, boxed ? m.box_half : Vec3{-1.0f, -1.0f, -1.0f}, 0.0f);
+        const Vec3 half = boxed ? m.box_half : Vec3{-1.0f, -1.0f, -1.0f};
+        e.box_half[0] = half.x;
+        e.box_half[1] = half.y;
+        e.box_half[2] = half.z;
+        e.paint = m.skin != nullptr ? geometry::k_paint_in_words : m.data->paint;
         if (used[id]) {
             // (No barriers for its buffers: they are only read, and a buffer left in common is
             // promoted to a read state by its first use, for free, decaying when the frame's

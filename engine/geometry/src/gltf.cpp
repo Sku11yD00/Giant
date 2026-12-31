@@ -246,6 +246,7 @@ std::string cut_name(const char* text, usize bytes) {
 struct Target {
     TriangleMesh* mesh = nullptr;
     std::vector<SkinWeights>* weights = nullptr;
+    std::vector<u32>* colors = nullptr; // (skinned: the colours painted on the vertices)
     i32 rigid = -1;
     const std::vector<u16>* skin_joints = nullptr;
     // Skinned: the mesh's morph targets (merged by name over the file's
@@ -575,6 +576,12 @@ private:
             return &it->second;
         }
         std::vector<float>& out = m_unpacked_floats[accessor];
+        // (Many accessors over one stretch of the file cost it nothing: what is read of them is bounded.)
+        m_floats_read += accessor->count;
+        if (m_floats_read > k_max_import_triangles * 3 * 4) {
+            fail("the file's vertices have too many texture coordinates, tangents and colours");
+            return nullptr;
+        }
         const usize n = accessor->count * components;
         out.resize(n);
         if (n > 0 && cgltf_accessor_unpack_floats(accessor, out.data(), n) != n) {
@@ -836,6 +843,31 @@ private:
             return false;
         }
         if (uv != nullptr) m_result.has_uvs = true;
+        // The colours painted on the vertices (the first set), as the file has them.
+        const cgltf_accessor* painted = cgltf_find_accessor(&prim, cgltf_attribute_type_color, 0);
+        const usize channels = painted != nullptr && painted->type == cgltf_type_vec4 ? 4 : 3;
+        const std::vector<float>* paint = nullptr;
+        if (painted != nullptr) {
+            const bool numbers = painted->component_type == cgltf_component_type_r_32f ||
+                                 (painted->normalized && (painted->component_type == cgltf_component_type_r_8u ||
+                                                          painted->component_type == cgltf_component_type_r_16u));
+            if (!numbers || (painted->type != cgltf_type_vec3 && painted->type != cgltf_type_vec4) || painted->count != vertex_count ||
+                !readable(painted)) {
+                warn_once(m_warned_paint, "colours painted on a mesh's vertices could not be read and were left white");
+            } else {
+                paint = unpack_floats(painted, channels);
+                if (paint == nullptr) return false;
+            }
+        }
+        const auto paint_of = [paint, channels](u32 i) {
+            if (paint == nullptr) return k_no_paint;
+            u32 rgba = channels == 4 ? 0u : 0xFF000000u;
+            for (usize k = 0; k < channels; ++k) {
+                const float c = (*paint)[usize{i} * channels + k];
+                rgba |= static_cast<u32>(std::lround(std::clamp(std::isfinite(c) ? c : 1.0f, 0.0f, 1.0f) * 255.0f)) << (8 * k);
+            }
+            return rgba;
+        };
         // KHR_texture_transform: scaled, turned, then moved.
         const float uv_cos = std::cos(use.rotation), uv_sin = std::sin(use.rotation);
         const bool uv_plain = use.plain() || (use.set != 0 && UvUse{use.set} == use);
@@ -893,6 +925,9 @@ private:
             }
         }
         const auto weigh = [&](u32 v) {
+            const u32 color = paint_of(v);
+            if ((color & 0xFFFFFFu) != 0xFFFFFFu) m_result.painted = true;
+            if (target.colors != nullptr) target.colors->push_back(color);
             if (target.weights == nullptr) return true;
             SkinWeights w;
             if (target.rigid >= 0) {
@@ -1115,7 +1150,9 @@ private:
     bool m_warned_morph = false;
     bool m_warned_positions = false;
     bool m_warned_normals = false;
+    u64 m_floats_read = 0; // vertices whose uvs, tangents or colours were unpacked
     bool m_warned_uvs = false;
+    bool m_warned_paint = false;
     bool m_warned_uv_set = false;
     bool m_warned_tangents = false;
     u64 m_vertices_read = 0; // over the whole file
@@ -1425,6 +1462,7 @@ bool import_skinned(const cgltf_data& data, const cgltf_skin& skin, const std::v
         Target target;
         target.mesh = &out.mesh.mesh;
         target.weights = &out.mesh.weights;
+        target.colors = &out.mesh.colors;
         target.morphs = &out.mesh.morphs;
         if (node->skin == &skin) {
             if (!skinned_meshes.insert(node->mesh).second) continue;
@@ -1458,6 +1496,11 @@ bool import_skinned(const cgltf_data& data, const cgltf_skin& skin, const std::v
         const usize before = out.mesh.mesh.vertices.size();
         std::vector<u32> split_from;
         generate_tangents(out.mesh.mesh, &out.mesh.weights, importer.tangents_given(), &split_from);
+        if (std::all_of(out.mesh.colors.begin(), out.mesh.colors.end(), [](u32 c) { return (c & 0xFFFFFFu) == 0xFFFFFFu; })) {
+            out.mesh.colors = {}; // (white: as none)
+        } else {
+            for (const u32 from : split_from) out.mesh.colors.push_back(u32{out.mesh.colors[from]});
+        }
         for (MorphTarget& morph : out.mesh.morphs) {
             const usize moved = morph.deltas.size();
             for (usize c = 0; c < split_from.size(); ++c) {

@@ -4,6 +4,7 @@
 #include "../src/mesh_library.h"
 #include "cc_face_test_files.h"
 #include "fbx_test_files.h"
+#include "giant/render/renderer.h"
 #include "giant_test.h"
 
 #include <algorithm>
@@ -63,7 +64,8 @@ const char* k_json = R"({
               "Std_Eye_L": {"Textures": {"Base Color": {"Texture Path": "textures/eye.png"},
                                          "Displacement": {"Texture Path": "textures/eye_Displacement.png"}},
                             "Custom Shader": {"Shader Name": "RLEye", "Variable": {"Iris UV Radius": 0.16}}},
-              "Std_Cornea_L": {"Textures": {"Base Color": {"Texture Path": "textures/eye.png"}},
+              "Std_Cornea_L": {"Textures": {"Base Color": {"Texture Path": "textures/eye.png"},
+                                            "Normal": {"Texture Path": "textures/eye_n.png"}},
                                "Custom Shader": {"Shader Name": "RLEye", "Variable": {"Iris UV Radius": 0.16, "Limbus Dark Scale": 8,
                                  "Limbus UV Width Color": 0.04, "ScleraBrightness": 0.65, "Iris Color Brightness": 0.8,
                                  "Eye Corner Darkness Color": [134, 121, 109], "Sclera Roughness": 0.04, "_Iris Roughness": 0.05}}},
@@ -183,7 +185,7 @@ GIANT_TEST("character creator: the export's JSON is read by material: its maps, 
 
 GIANT_TEST("character creator: skin, eyes, teeth, tongue and hair take the engine's looks; shells the eye's look gives are not drawn") {
     const Folder folder("giant_cc_looks");
-    for (const char* file : {"body_Normal.png", "body_Roughness.png", "body_AO.png", "pores.png", "eye.png", "hair.png",
+    for (const char* file : {"body_Normal.png", "body_Roughness.png", "body_AO.png", "pores.png", "eye.png", "eye_n.png", "hair.png",
                              "hair_Opacity.png", "lash.png", "lash_Opacity.png", "body_Displacement.png", "body_TransMap.png",
                              "body_Cavity.png", "body_Areas.tga"}) {
         folder.put(file);
@@ -243,6 +245,7 @@ GIANT_TEST("character creator: skin, eyes, teeth, tongue and hair take the engin
     // The cornea with a colour map is the eye; the eyeball under it is then not drawn.
     world::Material cornea;
     cornea.alpha_cutoff = 0.4f;
+    cornea.maps.normal = folder.at("eye_n.png"); // (as the FBX names it too)
     part = apply_cc_material(of("Std_Cornea_L"), "Std_Cornea_L", folder.name, false, false, cornea, warnings);
     GIANT_CHECK(!part.hidden && !part.cut_out && cornea.eye.has_value() && cornea.alpha_cutoff == 0.0f);
     if (cornea.eye) {
@@ -269,6 +272,7 @@ GIANT_TEST("character creator: skin, eyes, teeth, tongue and hair take the engin
         GIANT_CHECK(std::abs(cornea.eye->cornea_roughness - 0.05f) < 1e-6f);
     }
     GIANT_CHECK(cornea.maps.base_color == folder.at("eye.png"));
+    GIANT_CHECK(cornea.maps.normal.empty()); // (an eye's baked normals are no use: left out)
     {
         // An eye's own images: its second colour layer is worked into its colour by half its
         // strength (none at 0); bumps on its white and an inner iris colour are said only where
@@ -337,6 +341,23 @@ GIANT_TEST("character creator: skin, eyes, teeth, tongue and hair take the engin
         world::EyeLook unknown = *cornea.eye;
         cc_lid_shade(*cc, "Std_Cornea_L", std::numeric_limits<float>::quiet_NaN(), 0.1f, -0.1f, unknown);
         GIANT_CHECK(unknown == *cornea.eye);
+    }
+    // The tear line: from the shell on its own side, as strong as its Opacity is of 0.1.
+    if (cornea.eye) {
+        world::EyeLook wet = *cornea.eye;
+        cc_tear_line(*cc, "Std_Cornea_L", -90.0f, wet);
+        GIANT_CHECK(wet.tear_line == 1.0f && wet.lid_angle == -90.0f && wet.tear_width == world::EyeLook{}.tear_width);
+        CcCharacter changed = *cc;
+        for (const double opacity : {0.05, 0.0, 5.0, -1.0}) {
+            changed.materials.at("Std_Tearline_L").numbers["Opacity"] = opacity;
+            world::EyeLook look = *cornea.eye;
+            cc_tear_line(changed, "Std_Cornea_L", 180.0f, look);
+            GIANT_CHECK(std::abs(look.tear_line - static_cast<float>(std::clamp(opacity / 0.1, 0.0, 1.0))) < 1e-6f);
+        }
+        world::EyeLook none = *cornea.eye;
+        cc_tear_line(*cc, "Std_Cornea_R", 0.0f, none); // (no shell on that side)
+        cc_tear_line(*cc, "Std_Cornea_L", std::numeric_limits<float>::quiet_NaN(), none);
+        GIANT_CHECK(none == *cornea.eye && none.tear_line == 0.0f);
     }
     // The lids' shade and the tear line: the eye's look gives them.
     world::Material shell;
@@ -664,6 +685,9 @@ GIANT_TEST("character creator: hair takes its own maps and numbers: flow, root a
     GIANT_CHECK(std::abs(h.root_color.x - 0.2f) < 1e-6f && std::abs(h.root_color.y - 0.4f) < 1e-6f &&
                 std::abs(h.root_color.z - 0.8f) < 1e-6f);
     GIANT_CHECK(std::abs(h.tip_color.x - 0.5f) < 1e-6f && h.tip_color.y == 0.0f && h.tip_color.z == 0.0f);
+    // The shade painted on its vertices: how strong, and its colour in bytes.
+    GIANT_CHECK(h.painted == 0.5f && std::abs(h.painted_color.x - 20.0f / 255.0f) < 1e-6f &&
+                std::abs(h.painted_color.y - 10.0f / 255.0f) < 1e-6f && std::abs(h.painted_color.z - 5.0f / 255.0f) < 1e-6f);
     // A dye's range in order, in the ID map's 0 to 1; its strength in range.
     const world::HairDye& first = h.dyes[0];
     GIANT_CHECK((first.color == Vec3{0.0f, 1.0f, 0.0f}) && first.strength == 0.25f && std::abs(first.from - 0.2f) < 1e-6f &&
@@ -694,6 +718,65 @@ GIANT_TEST("character creator: hair takes its own maps and numbers: flow, root a
     expected.dyes[0].root_mask_invert = 0.75f;
     expected.dyes[1].root_mask_invert = 1.0f;
     GIANT_CHECK(*plain.hair_cards == expected && plain.hair_cards->flow_map.empty() && !plain.hair_cards->flow_green_down);
+}
+
+GIANT_TEST("character creator: hair standing with nothing to play keeps the shade painted on its vertices, and says so only when it is not drawn") {
+    using geometry::testing::fbx_with;
+    // The strip's first quad the body, its second hair painted black but for its two far corners.
+    std::string text = testing::face_fbx();
+    text = fbx_with(text, "Material::Std_Skin_Head", "Material::Hair_Transparency");
+    text = fbx_with(text, "LayerElementMaterial: 0 {",
+                    "LayerElementColor: 0 {\n\t\t\tVersion: 101\n\t\t\tName: \"Col\"\n\t\t\tMappingInformationType: \"ByPolygonVertex\"\n"
+                    "\t\t\tReferenceInformationType: \"Direct\"\n\t\t\tColors: *32 {\n\t\t\t\ta: 1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,"
+                    "0,0,0,1,1,1,1,1,1,1,1,1,0,0,0,1\n\t\t\t}\n\t\t}\n\t\tLayerElementMaterial: 0 {");
+    text = fbx_with(text, "LayerElement:  {\n\t\t\t\tType: \"LayerElementUV\"",
+                    "LayerElement:  {\n\t\t\t\tType: \"LayerElementColor\"\n\t\t\t\tTypedIndex: 0\n\t\t\t}\n\t\t\tLayerElement:  {\n\t\t\t\tType: \"LayerElementUV\"");
+    const Folder folder("giant_cc_painted_hair");
+    for (const char* file : {"hair_Diffuse.png", "hair_Opacity.png"}) folder.put(file);
+    { std::ofstream(folder.dir / "Doll.fbx", std::ios::binary) << text; }
+    { std::ofstream(folder.dir / "Doll.json", std::ios::binary) << k_hair_json; }
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::null;
+    auto device = rhi::create_device(desc);
+    auto renderer = render::Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    MeshLibrary meshes{renderer.get()};
+    const std::string file = (folder.dir / "Doll.fbx").generic_string();
+    const MeshLibrary::Loaded loaded = meshes.load(file);
+    GIANT_CHECK(loaded.mesh != nullptr && loaded.mesh->parts.size() == 2);
+    if (loaded.mesh == nullptr || loaded.mesh->parts.size() != 2) {
+        std::fprintf(stderr, "    %s\n", loaded.error.c_str());
+        return;
+    }
+    usize hairs = 0;
+    for (const MeshLibrary::Part& part : loaded.mesh->parts) {
+        const geometry::ClusterMesh* mesh = renderer->mesh(part.id);
+        GIANT_CHECK(mesh != nullptr);
+        if (mesh == nullptr) continue;
+        if (part.name != "Hair_Transparency") {
+            GIANT_CHECK(mesh->paint == 0); // (grows as before)
+            continue;
+        }
+        ++hairs;
+        GIANT_CHECK(part.material && part.material->hair_cards && part.material->hair_cards->painted == 0.5f);
+        GIANT_CHECK(mesh->paint == geometry::k_paint_in_words && mesh->grow.size() == mesh->vertices.size());
+        usize black = 0, white = 0;
+        for (const u32 word : mesh->grow) {
+            black += geometry::unpack_paint(word) == 0xFF000000u ? 1u : 0u;
+            white += geometry::unpack_paint(word) == geometry::k_no_paint ? 1u : 0u;
+        }
+        GIANT_CHECK(black == 2 && white == 2);
+    }
+    GIANT_CHECK(hairs == 1 && !warned(loaded.mesh->warnings, "painted on its vertices"));
+    // Without the JSON it is no hair card: said, and the mesh grows as any.
+    std::filesystem::remove(folder.dir / "Doll.json");
+    const MeshLibrary::Loaded plain = meshes.reload(file);
+    GIANT_CHECK(plain.mesh != nullptr && warned(plain.mesh->warnings, "only drawn on hair cards"));
+    for (usize p = 0; plain.mesh != nullptr && p < plain.mesh->parts.size(); ++p) {
+        const geometry::ClusterMesh* mesh = renderer->mesh(plain.mesh->parts[p].id);
+        GIANT_CHECK(mesh != nullptr && mesh->paint == 0);
+    }
 }
 
 GIANT_TEST("character creator: an FBX with the export's JSON beside it comes in with its skin and the JSON's maps") {

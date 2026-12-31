@@ -1227,6 +1227,10 @@ void write_wind(Json& material, const Material& m) {
             eye["lid_to"] = e.lid_to;
             eye["lid_angle"] = e.lid_angle;
         }
+        if (e.tear_line != plain.tear_line || e.tear_width != plain.tear_width) {
+            eye["tear_line"] = e.tear_line;
+            eye["tear_width"] = e.tear_width;
+        }
         material["eye"] = std::move(eye);
     }
     // (Nor hair cards with either: the other alone is kept.)
@@ -1256,6 +1260,8 @@ void write_wind(Json& material, const Material& m) {
         if (h.root_tip != d.root_tip) hair["root_tip"] = h.root_tip;
         if (h.root_color != d.root_color) hair["root_color"] = vec3_json(h.root_color);
         if (h.tip_color != d.tip_color) hair["tip_color"] = vec3_json(h.tip_color);
+        if (h.painted != d.painted) hair["painted"] = h.painted;
+        if (h.painted_color != d.painted_color) hair["painted_color"] = vec3_json(h.painted_color);
         if (h.dyes[0] != d.dyes[0] || h.dyes[1] != d.dyes[1]) {
             Json dyes = Json::array();
             for (const HairDye& dye : h.dyes) {
@@ -4429,6 +4435,8 @@ void read_eye(Reader& r, const std::string& path, Material& material, std::strin
         er.number("lid_from", e.lid_from, -1, 1);
         er.number("lid_to", e.lid_to, -1, 1);
         er.number("lid_angle", e.lid_angle, -180, 180);
+        er.number("tear_line", e.tear_line, 0, 1);
+        er.number("tear_width", e.tear_width, 0.002, 0.1);
         if (e.lid_from > e.lid_to) er.fail("lid_from", "must not be past lid_to");
         er.finish();
         if (er.ok()) material.eye = e;
@@ -4465,6 +4473,8 @@ void read_hair_cards(Reader& r, const std::string& path, Material& material, std
         hr.number("root_tip", h.root_tip, 0, 1);
         hr.vec3("root_color", h.root_color, 0, 1);
         hr.vec3("tip_color", h.tip_color, 0, 1);
+        hr.number("painted", h.painted, 0, 1);
+        hr.vec3("painted_color", h.painted_color, 0, 1);
         if (const Json* dyes = hr.get("dyes", false); dyes != nullptr && hr.ok()) {
             if (!dyes->is_array() || dyes->size() > 2) {
                 hr.fail("dyes", "must be a list of at most two dyes");
