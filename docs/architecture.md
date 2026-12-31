@@ -10389,7 +10389,7 @@ lake or a river its level from the ground (`lay_river`, `lay_lake`: never
 rising downstream) and a `Water::bed_depth`: from then on every command
 that changes it goes through `WaterShaping`, which puts the ground its bed
 lay in back, digs the bed and banks where it lies now (`dig_water_bed`,
-sides 0.6 and banks 0.7 metres a metre, a rim of 0.25 m), and digs again
+sides 0.6 metres a metre (a lake's 0.36 where that is deep enough) and banks 0.7, a rim of 0.25 m), and digs again
 the beds of others that lay in the same tiles. The ground without beds and
 the ground as digging left it are kept a tile each while the scene is open
 (not saved): a height that differs from what digging left was changed

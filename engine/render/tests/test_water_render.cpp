@@ -1026,28 +1026,41 @@ GIANT_TEST("water render: d3d12 running water carries its waves; rapids foam; a 
         }
     }
     GIANT_CHECK(shown > 0);
-    // A level river's strands of foam: there when one of the two patterns the current carries shows alone (12.0 s), and
-    // halfway from one to the other (10.5 s) as well. (Drawn from the two blended they were gone by then, and every
-    // river's foam came and went: PC water_place10.) A few metres of a river may have none: eight places together.
-    usize strands[2] = {0, 0};
-    frame.settings.water_parts_off = 2; // (no waves: what differs from the still water is foam)
-    for (WaterVertex& w : v) w.rapids = 0.0f;
-    for (int place = 0; place < 8; ++place) {
-        frame.view.position = {-60.0 + 17.0 * place, 5.0, 40.0 - 11.0 * place};
-        for (WaterVertex& w : v) w.flow_z = 0.0f;
-        const auto clear = draw();
-        for (WaterVertex& w : v) w.flow_z = 3.0f;
-        for (int when = 0; when < 2; ++when) {
-            frame.water_seconds = when == 0 ? 12.0 : 10.5;
-            const auto run = draw();
-            for (u32 y = 0; y < k_h; ++y)
-                for (u32 x = 0; x < k_w; ++x) strands[when] += green(run, x, y) > green(clear, x, y) + 12 ? usize{1} : usize{0};
+    // A level river's strands of foam: as much of it halfway from one of the two patterns the current carries to the
+    // other as when one shows alone. (Drawn from the two blended, half of it was gone by then and every river's foam
+    // faded and came back: PC water_place10.) At 2 m/s, where a river has its strands in full and neither mats of froth
+    // nor standing waves yet; on a strip told its course as it lies, a metre a metre. A few metres of a river may have
+    // none: sixteen places together.
+    double strands[4] = {};
+    {
+        const std::vector<WaterVertex> before = v;
+        frame.settings.water_parts_off = 2; // (no waves: what is over the still water is foam)
+        for (WaterVertex& w : v) {
+            w.position.x = w.position.x > 0.0 ? 31.5 : -31.5;
+            w.course_along = static_cast<float>(w.position.z + 200.0);
+            w.course_across = static_cast<float>(w.position.x + 31.5);
+            w.course_width = 63.0f;
+            w.rapids = 0.0f;
         }
+        for (int place = 0; place < 16; ++place) {
+            frame.view.position = {-18.0 + 12.0 * (place % 4), 5.0, -150.0 + 20.0 * place};
+            for (WaterVertex& w : v) w.flow_z = 0.0f;
+            const auto clear = draw();
+            for (WaterVertex& w : v) w.flow_z = 2.0f;
+            for (int when = 0; when < 4; ++when) {
+                frame.water_seconds = 12.0 + 1.5 * when; // (one pattern, halfway, the other, halfway)
+                const auto run = draw();
+                for (u32 y = 0; y < k_h; ++y)
+                    for (u32 x = 0; x < k_w; ++x) strands[when] += std::max(0, green(run, x, y) - green(clear, x, y));
+            }
+        }
+        v = before;
     }
     frame.water_seconds = 10.3;
     frame.settings.water_parts_off = 0;
-    std::printf("    strands of foam on a level river, eight places: %zu pixels of one pattern, %zu halfway to the other\n", strands[0], strands[1]);
-    GIANT_CHECK(strands[0] > 40 && strands[1] > 40);
+    std::printf("    strands of foam on a level river, sixteen places: %.0f of one pattern, %.0f halfway, %.0f of the other, %.0f halfway\n",
+                strands[0], strands[1], strands[2], strands[3]);
+    GIANT_CHECK(strands[0] + strands[2] > 4000.0 && strands[1] + strands[3] > 0.7 * (strands[0] + strands[2]));
     for (WaterVertex& w : v) {
         w.course_along = -1.0f;
         w.course_across = 0.0f;
