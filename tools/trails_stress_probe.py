@@ -990,6 +990,25 @@ def main() -> int:
         tool("set_weather", {"precipitation": 0, "wetness": 0, "snow_cover": 0, "ice": 0, "temperature": 15, "cloud_cover": 0.2})
         names = sorted(looks)
         first_set = True
+        if os.environ.get("TRAILS_P") == "strip":  # images a whole road wide (turned and rolled: roadtex_strip)
+            clear = {"precipitation": 0, "wetness": 0, "snow_cover": 0, "ice": 0, "temperature": 15, "cloud_cover": 0.2}
+            for name in names:
+                steps = roads(name, name, third=name)
+                for s in steps:
+                    s["road"] = dict(s["road"], tiling=s["path"][0]["width"])
+                tool("set_ground_recipe", {"steps": steps})
+                time.sleep(8.0)
+                shot(f"{name}_strip_along", [main_path[10]["x"], 1.7, main_path[10]["z"]], [b["x"], 0, b["z"]])
+                shot(f"{name}_strip_close", [b["x"] - 1, 1.3, b["z"] - 5.5], [b["x"] + 3, 0, b["z"] - 1.5])
+                shot(f"{name}_strip_above", [b["x"], 16, b["z"] - 12], [b["x"], 0, b["z"]])
+                shot(f"{name}_strip_cross_close", [-6, 3, -62], [5, 0, -49])
+                shot(f"{name}_strip_cross_above", [5, 22, -50], [5.5, 0, -49])
+                tool("set_weather", {**clear, "precipitation": 0.8, "wetness": 1.0, "cloud_cover": 1.0})
+                time.sleep(8.0)
+                shot(f"{name}_strip_wet", [main_path[10]["x"], 1.7, main_path[10]["z"]], [b["x"], 0, b["z"]])
+                tool("set_weather", clear)
+                time.sleep(4.0)
+            return
         if os.environ.get("TRAILS_P") == "dry":  # a short look: dry (automatic), as the image has it, and wet
             dry = {"precipitation": 0, "wetness": 0, "snow_cover": 0, "ice": 0, "temperature": 15, "cloud_cover": 0.2}
 
