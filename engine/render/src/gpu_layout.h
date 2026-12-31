@@ -289,10 +289,13 @@ struct MeshEntry {
     // The box round its vertices (mesh units): centre, then half sizes; half x < 0: none
     // (skinned meshes: a pose moves them), only the sphere is tested.
     float box_center[4];
-    float box_half[4];
+    float box_half[3];
+    // The colour painted on it (geometry::pack_paint; 0: white): one for the whole mesh, or bit 0: each
+    // vertex's own, in its grow word (skinned meshes; geometry::k_paint_in_words).
+    u32 paint;
 };
 inline constexpr u32 k_not_resident = 0xFFFF'FFFFu;
-static_assert(sizeof(MeshEntry) == 80);
+static_assert(sizeof(MeshEntry) == 80 && offsetof(MeshEntry, paint) == 76);
 
 // A loaded group's geometry, in the pool: per cluster, its vertices
 // (geometry::PackedVertex, 32 bytes: position, octahedral normal and
@@ -934,7 +937,7 @@ struct HairCardLook {
         float to;
         float root_mask;
         float root_mask_invert;
-        float pad[3];
+        float more[3]; // (the first's: painted_color; the second's: painted, how far to it)
     };
     Dye dyes[2];
 };
@@ -972,9 +975,12 @@ struct EyeLook {
     float white_from; // iris radii; white_to 0: the painted iris as painted
     float white_to;
     u32 white_color; // linear, 10 bits each: red low, then green, then blue
+    float tear_line; // 0: none
+    float tear_width; // uv
+    float unused[2];
 };
-static_assert(sizeof(EyeLook) == 128 && offsetof(EyeLook, limbal_from) == 108 && offsetof(EyeLook, white_from) == 116);
-inline constexpr u32 k_eye_look_bytes = 128; // resolve.slang's
+static_assert(sizeof(EyeLook) == 144 && offsetof(EyeLook, tear_line) == 128 && offsetof(EyeLook, limbal_from) == 108 && offsetof(EyeLook, white_from) == 116);
+inline constexpr u32 k_eye_look_bytes = 144; // resolve.slang's
 
 // A skin look (render::SkinLook, cleaned): resolve.slang's two-lobe
 // highlight and subsurface.slang's spread.

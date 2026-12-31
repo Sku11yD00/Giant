@@ -899,7 +899,9 @@ an offline cooker can use it without a device.
   with that map's tiling (KHR_texture_transform; an FBX texture's scaling, turn
   and offset) worked in: a map on another set is left out with a warning, one
   tiled another way drawn with the colour map's tiling. WebP images are read
-  (EXT_texture_webp). Not read yet: KTX2 images.
+  (EXT_texture_webp). Colours painted on the vertices (the first set, FBX or glTF)
+  are kept for a mesh with bones and drawn on its hair cards (the look's
+  `painted`); a mesh without bones drops them, said in its import notes. Not read yet: KTX2 images.
 - **Streaming (N1 part 4, `src/streaming.h`).** Cluster metadata (clusters,
   groups, LOD tree) stays on the GPU for every mesh, but the geometry
   (vertices, triangles) lives group by group in one fixed GPU pool
@@ -3313,17 +3315,19 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
     (hue kept), Unreal classic (Unreal Engine 3's curve, its gamma taken
     out), Linear (clipped) and an exposure check (Filament's display
     range: one-stop colour bands, cyan middle grey; no look). Middle grey
-    (0.18) shows as about sRGB 105 under PBR Neutral, 129 under AgX. The
+    (0.18) shows as about sRGB 112 under PBR Neutral, 129 under AgX. The
     look: `tone_white` (the exposed light that comes out white with ACES,
     Filmic, Lottes and both Reinhards; 0.5 to 64, default 6), `tone_contrast` (stops
     from middle grey scaled before the curve, 0.5 to 2) and
     `tone_saturation` (after it, 0 to 2); contrast is per channel, so
     it moves saturation a little too, as a film's does. `tone_toe` (0 to
-    1, default 1; PBR Neutral only) is how much of that curve's
+    1, default 0.5; PBR Neutral only) is how much of that curve's
     subtraction is kept: it takes up to 0.04 off every channel, in dim
     light nearly all of the weakest, so brown hair in shade came out with
     two to three times its red over blue and half its light; at 0 dim
-    colours keep their hue and their light. Light is held
+    colours keep their hue and their light, and at 0.25 a shaded wood's
+    greens begin to look grey (compared in a wood, a room, by water, at
+    night and in snow). Light is held
     under 65504 before any curve, so a blazing highlight never makes
     inf / inf. Bad values (NaN, out of range)
     are clamped or fall back on the CPU. The picture's look
@@ -5859,9 +5863,14 @@ parts):
   from "Shadow Hardness" of that, and wet at "_Iris Roughness" (0.045 at
   least). The lids' shade and the tear line (`RLEyeOcclusion`,
   `RLEyeTearline`: blended shells) are no parts: the eye look's own
-  shade stands in. (The tear line as glass would turn on the glass
-  passes, a full-screen pass and its targets, for every character, and
-  blur the lid's edge: a highlight-only shell is a follow-up.) What is no
+  shade and tear line stand in. (The tear line as glass would turn on the
+  glass passes, a full-screen pass and its targets, for every character,
+  and blur the lid's edge. The eye draws it instead, resolve.slang's
+  `tear_line`: an eye's pixel looks the line's width down for the lid, one
+  tap of the visibility buffer where there is none, a few more to find its
+  edge where there is, and bends its normal up as standing tears do. So the
+  line stays on the lid as the eye turns and blinks. A shell's "Opacity"
+  gives its strength, of the 0.1 they all come with.) What is no
   part is not built, posed or counted;
 - skin's gloss: see "Skin at giant sizes";
 - teeth (`RLTeethGum`): non-metal, as rough as its "Front Roughness"; the
@@ -5908,8 +5917,15 @@ parts):
   tangent), the reflection offsets' X and Y, "Hair Specular Map
   Strength" and the "Specular" and "Hair Specular Mask Map" images,
   "RootTipBlendMode", "BaseColorMapStrength", the dyes' blend modes and
-  "add Specular", and "VertexGrayToColor" and "VertexColorStrength" (the
-  engine's meshes keep no vertex colours).
+  "add Specular". "VertexGrayToColor" (bytes, taken as linear too) and
+  "VertexColorStrength" are the look's `painted_color` and `painted`: the
+  hair goes that far to that colour where its vertices are painted black
+  (`geometry::pack_paint`; dark at the scalp), after the colours above. A
+  figure baked in a pose for the distance keeps their average, one colour
+  a part (`geometry::average_paint`, `ClusterMesh::paint`); one standing
+  with nothing to play, drawn by the file's plain meshes, each vertex's own
+  (`geometry::paint_vertices`: that hair does not grow where it is thin,
+  as posed hair does not).
 The character's own look, its first part, is its skin with the most
 triangles, never hair, so an entity given the file is skin where the
 file's is (`take_file_look`). An entity's own `parts` still override any
@@ -5945,10 +5961,10 @@ under 1), an inner iris colour ("Inner Iris Mask", where "Iris Inner Scale" is o
 Not read yet: each other
 map's "Strength", the materials' "Diffuse Color", the sclera's own image
 (the cornea's colour image carries it), the teeth's back roughness, the skin's
-"Blend Mask" (with a second colour layer of strength 0 it changes nothing), the iris's normal map
+"Blend Mask" (with a second colour layer of strength 0 it changes nothing), an eye's own "Normal" image
+(baked with broken slivers, one drew as a black wedge at the corner of her eye) and the iris's normal map
 (Reallusion's own importers leave it out), hair's "Hair Specular Map Strength" (the highlights were
-matched to Character Creator 5 by eye without it), hair's vertex colour tint, and the tear line
-(a blended wet shell: as glass it would turn the glass passes on for every character). The expression wrinkle maps are
+matched to Character Creator 5 by eye without it) and the tear line's own numbers but its Opacity. The expression wrinkle maps are
 "Expression wrinkles" below.
 Two meshes of one character that share a material's name draw alike (the
 JSON is read by material name).
@@ -6382,6 +6398,9 @@ differing normals): to draw a look as before, set its `relief_levels` to
   edges, part borders) or lie on an open border; `flat` (never rounded)
   where the normal, weights or morphs differ or the border is open. Two
   sides of a seam then put the same points on it whatever their maps.
+  The word's bits 3 to 23 hold the colour painted on the vertex, if the
+  file has any (`pack_paint`: 7 bits a channel, how far under white), so
+  painted meshes cost no more than others.
   Places match bit for bit, so a seam welded inexactly (two places a
   hair apart) is two open borders, pinned: safe, only not rounded.
 - Each edge is cut by its own length on screen alone

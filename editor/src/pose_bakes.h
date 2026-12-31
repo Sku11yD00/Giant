@@ -124,6 +124,7 @@ private:
         std::mutex making;
         bool made = false;
         std::vector<geometry::SkinnedTriangleMesh> parts;
+        std::vector<u32> paint; // each part's painted colours as one (geometry::average_paint)
         float error = 0.0f;
         bool seams_kept = true;
         bool counted = false; // main thread: in cuts()

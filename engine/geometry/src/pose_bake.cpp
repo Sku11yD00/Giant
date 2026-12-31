@@ -189,6 +189,27 @@ SimplifiedSkin simplify_skinned(std::span<const Vertex> vertices, std::span<cons
     return out;
 }
 
+u32 average_paint(std::span<const Vertex> vertices, std::span<const u32> indices, std::span<const u32> words) {
+    if (words.size() != vertices.size()) return 0;
+    double sum[3] = {0.0, 0.0, 0.0}, whole = 0.0;
+    for (usize i = 0; i + 2 < indices.size(); i += 3) {
+        const u32 at[3] = {indices[i], indices[i + 1], indices[i + 2]};
+        if (at[0] >= vertices.size() || at[1] >= vertices.size() || at[2] >= vertices.size()) continue;
+        const Vec3& a = vertices[at[0]].position;
+        const double area = static_cast<double>(length(cross(vertices[at[1]].position - a, vertices[at[2]].position - a)));
+        if (!std::isfinite(area) || !(area > 0.0)) continue;
+        whole += area;
+        for (const u32 v : at) {
+            const u32 rgba = unpack_paint(words[v]);
+            for (u32 k = 0; k < 3; ++k) sum[k] += area / 3.0 * static_cast<double>((rgba >> (8 * k)) & 0xFFu);
+        }
+    }
+    if (!(whole > 0.0)) return 0;
+    u32 rgba = 0xFF000000u;
+    for (u32 k = 0; k < 3; ++k) rgba |= static_cast<u32>(std::lround(std::clamp(sum[k] / whole, 0.0, 255.0))) << (8 * k);
+    return pack_paint(rgba);
+}
+
 TriangleMesh bake_pose(const SkinnedTriangleMesh& mesh, std::span<const Mat4> skin) {
     TriangleMesh out;
     if (mesh.weights.size() != mesh.mesh.vertices.size()) return out;

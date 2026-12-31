@@ -35,7 +35,7 @@ constexpr usize k_skin_gloss_word = 56 + SceneFrame::k_hair_key_more_words;
 // SceneFrame::eye_key's words a look: MaterialKey bits 29 to 40, then the k_eye_more_words from
 // k_eye_more_word.
 constexpr usize k_eye_more_word = k_skin_gloss_word + 1;
-constexpr usize k_eye_more_words = 21;
+constexpr usize k_eye_more_words = 23;
 constexpr usize k_eye_key_words = 12 + k_eye_more_words;
 // Skin's transmission map's ref (then the grime's words, k_grime_word).
 constexpr usize k_skin_through_word = k_eye_more_word + k_eye_more_words;
@@ -308,7 +308,8 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
                                               e.lid_shade,          e.lid_color.x,       e.lid_color.y,   e.lid_color.z,
                                               e.lid_from,           e.lid_to,            e.lid_angle,
                                               e.limbal_from,        e.limbal_to,
-                                              e.white_from,         e.white_to,          e.white_color.x, e.white_color.y, e.white_color.z};
+                                              e.white_from,         e.white_to,          e.white_color.x, e.white_color.y, e.white_color.z,
+                                              e.tear_line,          e.tear_width};
         std::memcpy(&key.bits[k_eye_more_word], more, sizeof(more));
     }
     std::array<u32, 4> hair_maps{TextureLibrary::k_no_ref, TextureLibrary::k_no_ref, TextureLibrary::k_no_ref, TextureLibrary::k_no_ref};
@@ -331,11 +332,12 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
                                 d0.color.x,      d0.color.y,       d0.color.z,      d0.strength,    d0.from,
                                 d0.peak,         d0.to,            d0.root_mask,    d0.root_mask_invert, d1.color.x,
                                 d1.color.y,      d1.color.z,       d1.strength,     d1.from};
-        const float tail[4] = {d1.peak, d1.to, d1.root_mask, d1.root_mask_invert};
-        static_assert(SceneFrame::k_hair_key_more_words == 24 + 4 + 4);
+        const float tail[8] = {d1.peak,   d1.to,             d1.root_mask,      d1.root_mask_invert,
+                               h.painted, h.painted_color.x, h.painted_color.y, h.painted_color.z};
+        static_assert(SceneFrame::k_hair_key_more_words == 24 + 8 + 4);
         std::memcpy(&key.bits[k_hair_key_more], more, sizeof(more));
         std::memcpy(&key.bits[k_hair_key_more + 24], tail, sizeof(tail));
-        std::copy(hair_maps.begin(), hair_maps.end(), key.bits + k_hair_key_more + 28);
+        std::copy(hair_maps.begin(), hair_maps.end(), key.bits + k_hair_key_more + 32);
     }
     // Glass (the look's own; never the ground's).
     const bool glass = m.glass && !terrain;
@@ -480,6 +482,8 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
                 look.lid_from = e.lid_from;
                 look.lid_to = e.lid_to;
                 look.lid_angle = e.lid_angle;
+                look.tear_line = e.tear_line;
+                look.tear_width = e.tear_width;
                 r.eye_look = static_cast<u32>(out.eye_looks.size());
                 out.eye_looks.push_back(look);
             }
@@ -524,6 +528,8 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
                 look.root_tip = h.root_tip;
                 look.root_color = h.root_color;
                 look.tip_color = h.tip_color;
+                look.painted = h.painted;
+                look.painted_color = h.painted_color;
                 for (usize i = 0; i < 2; ++i) {
                     const world::HairDye& from = h.dyes[i];
                     render::HairCardLook::Dye& to = look.dyes[i];

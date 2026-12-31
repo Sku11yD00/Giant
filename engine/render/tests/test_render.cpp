@@ -1,3 +1,5 @@
+#include "measured_frame.h"
+
 #include "giant/geometry/mesh.h"
 #include "giant/render/renderer.h"
 
@@ -81,7 +83,7 @@ GIANT_TEST("render: the scene is one raster draw, the samples sorted and one sha
     for (usize i = 0; i < instances.size(); ++i) {
         instances[i].position = {static_cast<double>(i) * 2.0 - 3.0, 0.0, -6.0}; // in view
     }
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.instances = instances;
     frame.lighting.background = {0.5f, 0.0f, 0.0f};
     frame.settings.gpu_culling = false; // exact stats on the CPU
@@ -168,7 +170,7 @@ GIANT_TEST("render: detail follows distance, the error setting and the view") {
     std::vector<Instance> instances(1);
     instances[0].mesh = s.renderer->builtin(BuiltinMesh::sphere);
     instances[0].scale = {10, 10, 10};
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.instances = instances;
     frame.settings.gpu_culling = false; // the CPU cut, with same-frame stats
     const auto at = [&](double distance, float error = 1.0f) {
@@ -205,7 +207,7 @@ GIANT_TEST("render: an always-mesh instance is never left to the far field") {
     instances[1] = instances[0];
     instances[1].position = {20.0, 0.0, -1000.0};
     instances[1].always_mesh = true; // a terrain tile, say
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.instances = instances;
     frame.settings.gpu_culling = false;
     frame.settings.far_field_distance = 500.0f;
@@ -234,7 +236,7 @@ GIANT_TEST("render: small instances past the far-field distance are left to the 
     instances[0].position = {0.0, 0.0, -1000.0};
     instances[1] = instances[0];
     instances[1].position = {0.0, 0.0, -100.0};
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.instances = instances;
     frame.settings.gpu_culling = false;
     frame.settings.far_field_distance = 500.0f;
@@ -338,7 +340,7 @@ GIANT_TEST("render: instances by world cell are drawn and left to the far field 
     for (u32 i = 0; i < 90; ++i) instances[cells[7].first + i].material = 6 + i;
     std::vector<Material> materials(96);
     materials[1].glass = true;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.instances = instances;
     frame.materials = materials;
     frame.settings.far_field_distance = 500.0f;
@@ -555,7 +557,7 @@ GIANT_TEST("render: a cell of up to 64 meshes and materials is drawn whole, each
     materials[70].glass = true;
     std::vector<Instance> instances;
     std::vector<CellRange> cells(1);
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.materials = materials;
     u64 version = 1;
     // Pieces of `count` materials, in runs and out of order, and a ground tile (always a mesh) of `tile`.
@@ -635,7 +637,7 @@ GIANT_TEST("render: with the voxel pool full, far instances stay meshes") {
         instances[i].scale = {10, 10, 10};
         instances[i].position = {static_cast<double>(i) * 300.0 - 4500.0, 0.0, -5000.0};
     }
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.instances = instances;
     frame.settings.gpu_culling = false;
     frame.settings.far_field_distance = 500.0f;
@@ -663,7 +665,7 @@ GIANT_TEST("render: detail streams in as the camera nears") {
     instances[0].mesh = s.renderer->builtin(BuiltinMesh::sphere);
     instances[0].scale = {10, 10, 10};
     instances[0].position = {0.0, 0.0, -2000.0};
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.instances = instances;
     frame.settings.gpu_culling = false;
     const RenderStats far = s.settle(frame);
@@ -699,7 +701,7 @@ GIANT_TEST("render: meshes can be added and removed") {
     std::vector<Instance> instances(1);
     instances[0].mesh = id;
     instances[0].position = {0.0, 0.0, -5.0};
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.instances = instances;
     frame.settings.gpu_culling = false;
     GIANT_CHECK(s.draw(frame).draws == 3);
@@ -726,7 +728,7 @@ GIANT_TEST("render: GPU culling records valid work on the null device") {
     for (usize i = 0; i < instances.size(); ++i) {
         instances[i].position = {static_cast<double>(i) * 3.0 - 3.0, 0.0, -10.0};
     }
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.instances = instances;
     for (const bool occlusion : {true, false}) {
         for (const bool mesh_shaders : {true, false}) {
@@ -763,7 +765,7 @@ GIANT_TEST("render: passes are timed on the GPU, in order") {
     std::vector<Instance> instances(1);
     instances[0].mesh = s.renderer->builtin(BuiltinMesh::sphere);
     instances[0].position = {0.0, 0.0, -5.0};
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.instances = instances;
     const auto names = [&s] {
         std::vector<std::string> out;
@@ -829,7 +831,7 @@ GIANT_TEST("render: skin spreads its light in a pass of its own after shading, w
     std::vector<SkinLook> looks(1);
     looks[0].scatter = NAN; // (kept in range)
     looks[0].lobe_roughness[1] = -3.0f;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.instances = instances;
     frame.materials = materials;
     frame.skin_looks = looks;
@@ -894,7 +896,7 @@ GIANT_TEST("render: terrain layers stack by slope and height") {
     layers[3].far_tiling = 1.0f; // off
     layers[1].min_slope = -INFINITY;
     layers[2].height_blend = NAN;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.instances = instances;
     frame.materials = materials;
     frame.terrain_layers = layers;
@@ -949,7 +951,7 @@ GIANT_TEST("render: painted terrain tiles are kept by tile, checked, and uploade
     std::vector<Material> materials(1);
     materials[0].terrain = true;
     std::vector<TerrainLayer> layers(3);
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.instances = instances;
     frame.materials = materials;
     frame.terrain_layers = layers;
@@ -996,7 +998,7 @@ GIANT_TEST("render: a frame records no more barriers for a hundred meshes than f
             in.position = {static_cast<double>(i % 10) * 2.0 - 9.0, 0.5, -6.0 - static_cast<double>(i / 10) * 2.0};
             instances.push_back(in);
         }
-        FrameInput frame;
+        FrameInput frame = measured_frame();
         frame.instances = instances;
         frame.view.position = {0.0, 3.0, 4.0};
         frame.settings.voxel_world = false; // (the voxel world's own work comes and goes with what it builds)
@@ -1018,7 +1020,7 @@ GIANT_TEST("render: reflections trace voxel cones with gi, and the screen in a p
     instances[0].scale = {20.0f, 1.0f, 20.0f};
     instances[1].mesh = s.renderer->builtin(BuiltinMesh::cube);
     instances[1].position = {0.0, 1.0, -5.0};
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.instances = instances;
     frame.view.position = {0.0, 1.5, 0.0};
     frame.settings.antialiasing = false;
@@ -1066,7 +1068,7 @@ GIANT_TEST("render: shadow pages are drawn again as a new mesh's detail comes to
     std::vector<Instance> instances(1);
     instances[0].mesh = s.renderer->builtin(BuiltinMesh::plane);
     instances[0].scale = {40.0f, 1.0f, 40.0f};
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.instances = instances;
     frame.view.position = {0.0, 2.0, 0.0};
     frame.lighting.sun_direction = {0.3f, 0.9f, 0.2f};
@@ -1126,7 +1128,7 @@ GIANT_TEST("render: shadow pages asked for are drawn, a pass per level, and cach
     instances[0].scale = {40.0f, 1.0f, 40.0f};
     instances[1].mesh = s.renderer->builtin(BuiltinMesh::cube);
     instances[1].position = {0.0, 1.0, -4.0};
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.instances = instances;
     frame.view.position = {0.0, 2.0, 0.0};
     frame.lighting.sun_direction = {0.3f, 0.9f, 0.2f};
@@ -1229,7 +1231,7 @@ GIANT_TEST("render: many meshes added in one frame draw once their coarsest leve
         device->end_frame();
         return renderer->last_stats();
     };
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.gpu_culling = false; // exact counts on the CPU
     draw(frame); // the built-in meshes' coarsest levels
 
@@ -1314,7 +1316,7 @@ GIANT_TEST("render: d3d12 lights a scene on the software adapter") {
     materials[1].emissive = {0.0f, 0.6f, 0.0f};
     instances[1].material = 1;
 
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false; // (Lighting::exposure alone, no bloom: the colours checked hold)
     frame.settings.bloom = false;
     frame.view.position = camera;
@@ -1646,7 +1648,7 @@ GIANT_TEST("render: shadow pages are drawn again when the detail error changes")
     instances[0].scale = {40.0f, 1.0f, 40.0f};
     instances[1].mesh = s.renderer->builtin(BuiltinMesh::cube);
     instances[1].position = {0.0, 1.0, -4.0};
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.instances = instances;
     frame.view.position = {0.0, 2.0, 0.0};
     frame.lighting.sun_direction = {0.3f, 0.9f, 0.2f};
@@ -1704,7 +1706,7 @@ GIANT_TEST("render: d3d12 casts sun shadows from shadow pages") {
     std::vector<Material> materials(1);
     materials[0].base_color = {0.7f, 0.7f, 0.7f};
     materials[0].roughness = 0.9f;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false; // (Lighting::exposure alone, no bloom: the colours checked hold)
     frame.settings.bloom = false;
     frame.view.position = origin + DVec3{0.0, 6.0, 0.0};
@@ -1839,7 +1841,7 @@ GIANT_TEST("render: d3d12 copies of one material differ in brightness by their s
     std::vector<Material> materials(1);
     materials[0].base_color = {0.4f, 0.4f, 0.4f};
     materials[0].roughness = 0.9f;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.antialiasing = false;
@@ -1915,7 +1917,7 @@ GIANT_TEST("render: d3d12 grime's blotches lie in the world without a seam at it
     instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
     instances[0].scale = {40.0f, 1.0f, 40.0f};
     instances[0].seed = 77;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.antialiasing = false;
@@ -2055,7 +2057,7 @@ GIANT_TEST("render: d3d12 dirt splashed up from the ground darkens the foot of w
     instances[0].mesh = renderer->builtin(BuiltinMesh::cube);
     instances[0].position = foot + DVec3{0.0, 2.0, 0.0};
     instances[0].scale = {6.0f, 4.0f, 0.4f};
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.antialiasing = false;
@@ -2157,7 +2159,7 @@ GIANT_TEST("render: d3d12 the ground lies at the foot of what stands on it as di
     instances[1].scale = {8.0f, 4.0f, 0.4f};
     instances[1].material = 1;
     instances[1].always_mesh = true;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.antialiasing = false;
@@ -2355,7 +2357,7 @@ GIANT_TEST("render: d3d12 a material that casts no shadow (eyelashes) leaves non
         m.roughness = 0.9f;
     }
     materials[1].casts_shadow = false;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.antialiasing = false;
@@ -2446,7 +2448,7 @@ GIANT_TEST("render: d3d12 a shadow's edge is soft far from what casts it and sha
     std::vector<Material> materials(1);
     materials[0].base_color = {0.7f, 0.7f, 0.7f};
     materials[0].roughness = 0.9f;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.antialiasing = false;
@@ -2560,7 +2562,7 @@ GIANT_TEST("render: d3d12 a soft shadow crosses the seam of two ground pieces wi
     // an instance, so multisampling takes every pixel of that row for an edge of two surfaces.
     // The smaller share's shadow used to be looked up without the soft edge: in the soft edge
     // the row stood out from the rows beside it.
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     const double pixel = 2.0 * std::tan(0.5 * double(frame.view.vertical_fov_degrees) * 3.14159265358979 / 180.0) / k_h;
     const u32 seam_row = k_h / 2 - 8;
     const double seam = (double(seam_row) + 0.75 - 0.5 * k_h) * pixel;
@@ -2716,7 +2718,7 @@ GIANT_TEST("render: d3d12 a soft shadow's slanting edge is a straight line, not 
     std::vector<Material> materials(1);
     materials[0].base_color = {0.7f, 0.7f, 0.7f};
     materials[0].roughness = 0.9f;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.antialiasing = false;
@@ -2850,7 +2852,7 @@ GIANT_TEST("render: d3d12 shadows move with the sun between the sun's steps, eac
     std::vector<Material> materials(1);
     materials[0].base_color = {0.7f, 0.7f, 0.7f};
     materials[0].roughness = 0.9f;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.antialiasing = false;
@@ -3017,7 +3019,7 @@ GIANT_TEST("render: d3d12 sways what the wind moves, as the CPU works it out, ne
     materials[0].base_color = {0.5f, 0.5f, 0.5f};
     materials[1].base_color = {0.9f, 0.05f, 0.05f};
     materials[1].sway = 4.0f;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false; // (Lighting::exposure alone, no bloom: the colours checked hold)
     frame.settings.bloom = false;
     frame.view.position = origin + DVec3{0.0, 8.0, 0.0};
@@ -3132,7 +3134,7 @@ GIANT_TEST("render: d3d12 global illumination bounces colour and shuts out the s
     materials[0].roughness = 0.9f;
     materials[1].base_color = {0.9f, 0.05f, 0.05f};
     materials[1].roughness = 0.9f;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false; // (Lighting::exposure alone, no bloom: the colours checked hold)
     frame.settings.bloom = false;
     frame.view.position = origin + DVec3{0.0, 6.0, 0.0};
@@ -3281,7 +3283,7 @@ GIANT_TEST("render: d3d12 a shut room is dark inside by day, an open one lit") {
     materials[0].roughness = 0.9f;
     materials[1].base_color = {0.7f, 0.7f, 0.7f};
     materials[1].roughness = 0.9f;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.antialiasing = false;
@@ -3503,7 +3505,7 @@ GIANT_TEST("render: d3d12 light that falls at once leaves no bright grid of old 
     std::vector<Material> materials(1);
     materials[0].base_color = {0.5f, 0.5f, 0.5f};
     materials[0].roughness = 0.9f;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.antialiasing = false;
@@ -3616,7 +3618,7 @@ GIANT_TEST("render: d3d12 bounce light on shaded ground changes smoothly, not in
     materials[0].roughness = 0.9f;
     materials[1].base_color = {0.9f, 0.9f, 0.9f};
     materials[1].roughness = 0.9f;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.ambient_occlusion = false; // (the voxels' light alone)
@@ -3748,7 +3750,7 @@ GIANT_TEST("render: d3d12 a small thing left to the far field shades the ground 
     materials[0].roughness = 0.9f;
     materials[1].base_color = {0.05f, 0.5f, 0.05f};
     materials[1].roughness = 0.9f;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.antialiasing = false;
@@ -3867,7 +3869,7 @@ GIANT_TEST("render: d3d12 a far wood's outline against the sky is a row of crown
         c.cover = 1.0f;
     }
     GIANT_CHECK(renderer->set_far_tiles({&strip, 1}, {}) == 0);
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.antialiasing = false;
@@ -4000,7 +4002,7 @@ GIANT_TEST("render: d3d12 a far wood, met from above, through its side or from i
         c.cover = 1.0f;
     }
     GIANT_CHECK(renderer->set_far_tiles({&wood, 1}, {}) == 0);
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.antialiasing = false;
@@ -4208,7 +4210,7 @@ GIANT_TEST("render: d3d12 reflects a block in a mirror floor, from the voxels an
     materials[0].metallic = 1.0f;
     materials[1].base_color = {0.05f, 0.8f, 0.05f};
     materials[1].roughness = 0.9f;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false; // (Lighting::exposure alone, no bloom: the colours checked hold)
     frame.settings.bloom = false;
     frame.view.position = origin + DVec3{0.0, 1.5, 0.0};
@@ -4341,7 +4343,7 @@ GIANT_TEST("render: d3d12 a block mirrored in a rough floor is a soft glow, not 
     materials[0].metallic = 1.0f;
     materials[1].base_color = {0.05f, 0.8f, 0.05f};
     materials[1].roughness = 0.9f;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.view.position = origin + DVec3{0.0, 1.5, 0.0};
@@ -4452,7 +4454,7 @@ GIANT_TEST("render: d3d12 a rougher floor's screen reflection is blurred, a bloc
     materials[0].metallic = 1.0f;
     materials[1].base_color = {0.05f, 0.8f, 0.05f};
     materials[1].roughness = 0.9f;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.antialiasing = false;
@@ -4522,7 +4524,7 @@ GIANT_TEST("render: the sky's passes run before shading in lit views, the clouds
     std::vector<Instance> instances(1);
     instances[0].mesh = s.renderer->builtin(BuiltinMesh::plane);
     instances[0].scale = {100.0f, 1.0f, 100.0f};
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.instances = instances;
     frame.view.position = {0.0, 2.0, 0.0};
     frame.lighting.sun_direction = normalize_or_zero(Vec3{0.3f, 0.8f, -0.4f});
@@ -4625,7 +4627,7 @@ GIANT_TEST("render: d3d12 draws a blue sky, grey under overcast clouds that shad
     std::vector<Material> materials(1);
     materials[0].base_color = {0.5f, 0.5f, 0.5f};
     materials[0].roughness = 0.9f;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false; // (Lighting::exposure alone, no bloom: the colours checked hold)
     frame.settings.bloom = false;
     frame.view.position = {1000.0, 2.0, -500.0};
@@ -4738,7 +4740,7 @@ GIANT_TEST("render: d3d12 an overcast deck hides the sun's disc (no crisp ball t
     const rhi::TextureHandle target = device->create_texture(target_desc);
     // The camera looks straight at a sun 25 degrees up through a narrow view
     // (5 degrees: the half-degree disc some pixels across).
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.gi = false;
@@ -4816,7 +4818,7 @@ GIANT_TEST("render: d3d12 a lamp lights the snow falling round it at night, and 
     lights[0].position = {0.0, 2.0, -2.0};
     lights[0].range = 12.0f;
     lights[0].intensity = 40.0f;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.gi = false;
@@ -4892,7 +4894,7 @@ GIANT_TEST("render: d3d12 snow and rain fall in the middle of the view looking s
     lights[0].position = {0.0, 2.0, 0.0};
     lights[0].range = 20.0f;
     lights[0].intensity = 40.0f;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.gi = false;
@@ -4997,7 +4999,7 @@ GIANT_TEST("render: d3d12 rain at the feet is no dry circle: as much falls strai
     lights[0].position = {0.0, 2.0, 0.0};
     lights[0].range = 20.0f;
     lights[0].intensity = 40.0f;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.gi = false;
@@ -5090,7 +5092,7 @@ GIANT_TEST("render: d3d12 snow at the feet does not pulse: as much is seen over 
     std::vector<LocalLight> lights(1);
     lights[0].range = 200.0f;
     lights[0].intensity = 0.4f * 26.0f * 26.0f; // (0.4 at the flakes: the ground, 0.02 of it back, stays dark)
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.gi = false;
@@ -5189,7 +5191,7 @@ GIANT_TEST("render: d3d12 snow in a gale looking straight up or down is not in r
     lights[0].position = {0.0, 2.0, 0.0};
     lights[0].range = 20.0f;
     lights[0].intensity = 40.0f;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.gi = false;
@@ -5297,7 +5299,7 @@ GIANT_TEST("render: d3d12 snowflakes keep their size in a middling wind: no slab
     lights[0].position = {0.0, 2.0, 0.0};
     lights[0].range = 20.0f;
     lights[0].intensity = 40.0f;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.gi = false;
@@ -5383,7 +5385,7 @@ GIANT_TEST("render: d3d12 rain and snow by day can be told from the sky behind t
     // A grey day: no sun, no lamp, the sky's own light on the drops and the sky behind them.
     // (Drawn at the sky's own brightness, as they were, rain and snow could not be seen
     // against it from 45 degrees up: a PC look at noon.)
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.gi = false;
@@ -5485,7 +5487,7 @@ GIANT_TEST("render: d3d12 after rain the flat ground holds mirror puddles that g
     std::vector<Material> materials(1);
     materials[0].base_color = {0.12f, 0.12f, 0.12f};
     materials[0].roughness = 0.85f;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.gi = false;
@@ -5640,7 +5642,7 @@ GIANT_TEST("render: d3d12 on a road rain gathers in its tracks, sides and holes,
     materials[0].base_color = {0.12f, 0.12f, 0.12f};
     materials[0].roughness = 0.85f;
     materials[0].road_repeat = 4.0f;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.gi = false;
@@ -5977,7 +5979,7 @@ GIANT_TEST("render: d3d12 a road's roughness image shifted to a dry road's is as
     std::vector<Material> materials(1);
     materials[0].base_color = {0.12f, 0.12f, 0.12f};
     materials[0].roughness = 1.0f;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.gi = false;
@@ -6084,7 +6086,7 @@ GIANT_TEST("render: d3d12 high clouds are pale feathers over a clear sky, the sa
     target_desc.format = rhi::Format::rgba8_srgb;
     target_desc.usage = rhi::TextureUsage::render_target;
     const rhi::TextureHandle target = device->create_texture(target_desc);
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.gi = false;
@@ -6318,7 +6320,7 @@ GIANT_TEST("render: d3d12 a rainbow stands round the point opposite the sun wher
     target_desc.format = rhi::Format::rgba8_srgb;
     target_desc.usage = rhi::TextureUsage::render_target;
     const rhi::TextureHandle target = device->create_texture(target_desc);
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.gi = false;
@@ -6495,7 +6497,7 @@ GIANT_TEST("render: d3d12 ground above a cloud deck is not in its shadow; fog st
     std::vector<Material> materials(1);
     materials[0].base_color = {0.5f, 0.5f, 0.5f};
     materials[0].roughness = 0.9f;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.view.position = {0.0, 3010.0, 0.0};
@@ -6588,7 +6590,7 @@ GIANT_TEST("render: d3d12 fair-weather clouds have shaded sides and gaps of blue
     target_desc.format = rhi::Format::rgba8_srgb;
     target_desc.usage = rhi::TextureUsage::render_target;
     const rhi::TextureHandle target = device->create_texture(target_desc);
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     // Looking up: the whole view above the horizon (its lower edge 5 degrees up).
@@ -6688,7 +6690,7 @@ GIANT_TEST("render: d3d12 a haze of drifting snow under a shut deck is grey as t
     target_desc.format = rhi::Format::rgba8_srgb;
     target_desc.usage = rhi::TextureUsage::render_target;
     const rhi::TextureHandle target = device->create_texture(target_desc);
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.gi = false;
@@ -6760,7 +6762,7 @@ GIANT_TEST("render: d3d12 dust in the air is its own colour, round the camera an
     target_desc.format = rhi::Format::rgba8_srgb;
     target_desc.usage = rhi::TextureUsage::render_target;
     const rhi::TextureHandle target = device->create_texture(target_desc);
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.gi = false;
@@ -6846,7 +6848,7 @@ GIANT_TEST("render: d3d12 a storm's sky through its rain is no even grey: the de
     target_desc.format = rhi::Format::rgba8_srgb;
     target_desc.usage = rhi::TextureUsage::render_target;
     const rhi::TextureHandle target = device->create_texture(target_desc);
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.gi = false;
@@ -6971,7 +6973,7 @@ GIANT_TEST("render: d3d12 a sandstorm is no even fog: sand streams by on the win
     target_desc.format = rhi::Format::rgba8_srgb;
     target_desc.usage = rhi::TextureUsage::render_target;
     const rhi::TextureHandle target = device->create_texture(target_desc);
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.gi = false;
@@ -7140,7 +7142,7 @@ GIANT_TEST("render: d3d12 a giant's leg through an overcast deck clears a hole i
     target_desc.format = rhi::Format::rgba8_srgb;
     target_desc.usage = rhi::TextureUsage::render_target;
     const rhi::TextureHandle target = device->create_texture(target_desc);
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     // Straight up from the ground at a leg standing 200 m off, 300 m thick,
@@ -7223,7 +7225,7 @@ GIANT_TEST("render: d3d12 the aurora: green curtains in the night sky, none at 0
     target_desc.usage = rhi::TextureUsage::render_target;
     const rhi::TextureHandle target = device->create_texture(target_desc);
     // Nothing but sky, wide, 50 degrees up; a black sky with the sun down: only what the night adds.
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.physical_sky = false;
@@ -7476,7 +7478,7 @@ GIANT_TEST("render: d3d12 night sky: stars that turn with the sky, a moon lit by
     target_desc.usage = rhi::TextureUsage::render_target;
     const rhi::TextureHandle target = device->create_texture(target_desc);
     // Nothing but sky: the camera looks up, 30 degrees across.
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.physical_sky = false; // (a black sky with the sun down: only what the night adds)
@@ -7630,7 +7632,7 @@ GIANT_TEST("render: d3d12 physical sky: a brighter sky, far ground fading blue t
     std::vector<Material> materials(1);
     materials[0].base_color = {0.1f, 0.1f, 0.1f};
     materials[0].roughness = 0.9f;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false; // (Lighting::exposure alone, no bloom: the colours checked hold)
     frame.settings.bloom = false;
     frame.view.position = {1000.0, 300.0, -500.0};
@@ -7764,7 +7766,7 @@ GIANT_TEST("render: dust puffs given are counted, bad ones and those past the ca
     for (usize i = 0; i < dust.size(); ++i) dust[i].center = {0.0, 0.0, -10.0 - static_cast<double>(i)};
     dust[1].radius = std::numeric_limits<float>::quiet_NaN();
     dust[2].density = 0.0f;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.instances = instances;
     frame.dust = dust;
     const auto draw = [&] {
@@ -7806,7 +7808,7 @@ GIANT_TEST("render: local lights in view are counted, lit views only, and can be
     lights[1].position = {0.0, 1.0, 50.0}; // behind the camera
     lights[2].position = {2.0, 0.0, -8.0};
     lights[2].kind = LightKind::spot;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.instances = instances;
     frame.lights = lights;
     const auto draw = [&] {
@@ -7852,7 +7854,7 @@ GIANT_TEST("render: lamps hidden behind walls: none on a device that draws nothi
     std::vector<LocalLight> lights(2);
     lights[0].position = {0.0, 1.0, -2.0};
     lights[1].position = {0.0, 1.0, -20.0};
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.instances = instances;
     frame.lights = lights;
     for (int i = 0; i < 8; ++i) {
@@ -7901,7 +7903,7 @@ GIANT_TEST("render: d3d12 a lamp shines out of its own bulb and lantern, and a w
     lights[0].intensity = 30.0f;
     lights[0].range = 8.0f;
     lights[0].shadow_id = 9;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.gi = false;
@@ -8064,7 +8066,7 @@ GIANT_TEST("render: d3d12 a lamp behind a wall is left out, the picture the same
         lights[i].range = 3.0f;
         lights[i].shadow_id = 40 + i;
     }
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.gi = false;
@@ -8174,7 +8176,7 @@ GIANT_TEST("render: d3d12 a lamp in a closed room whose reach comes through the 
     lights[0].position = {500.0, 2.0, -12.0};
     lights[0].range = 10.0f;
     lights[0].shadow_id = 77;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.gi = false;
@@ -8269,7 +8271,7 @@ GIANT_TEST("render: d3d12 a long thin thing wholly behind a wall is culled by it
     instances[3].scale = {0.5f, 0.5f, 0.5f};
     std::vector<Material> materials(1);
     materials[0].base_color = {0.8f, 0.8f, 0.8f};
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.gi = false;
     frame.view.position = {-300.0, 1.6, 0.0};
@@ -8350,7 +8352,7 @@ GIANT_TEST("render: d3d12 a lamp lights the floor round it, fading to nothing at
     lights[0].position = {300.0, 1.0, 0.0};
     lights[0].range = 4.0f;
     lights[0].intensity = 3.0f;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.shadows = false;
@@ -8443,7 +8445,7 @@ GIANT_TEST("render: d3d12 a rect lamp lights the floor along its length, none be
     lights[0].position = {300.0, 1.0, 0.0};
     lights[0].range = 6.0f;
     lights[0].intensity = 3.0f;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.shadows = false;
@@ -8558,7 +8560,7 @@ GIANT_TEST("render: d3d12 a rod a fifth of a pixel wide is on every row wherever
     std::vector<Material> materials(1);
     materials[0].base_color = {0.9f, 0.9f, 0.9f};
     materials[0].roughness = 0.9f;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.shadows = false;
@@ -8658,7 +8660,7 @@ GIANT_TEST("render: supersampling adds one pass and keeps the detail the target'
         instances[i].mesh = s.renderer->builtin(BuiltinMesh::sphere);
         instances[i].position = {double(i % 6) * 0.5 - 1.25, 1.0, -1.5 - 1.5 * double(i)};
     }
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.instances = instances;
     frame.view.position = {0.0, 1.5, 0.0};
     frame.settings.gpu_culling = false; // the counts are this frame's
@@ -8739,7 +8741,7 @@ GIANT_TEST("render: d3d12 supersampled, an edge crossing a pixel fades in by ste
     std::vector<Material> materials(1);
     materials[0].base_color = {0.9f, 0.9f, 0.9f};
     materials[0].roughness = 0.9f;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.shadows = false;
@@ -8842,7 +8844,7 @@ GIANT_TEST("render: multisampling adds its sorting pass after the raster passes,
     instances[1].mesh = s.renderer->builtin(BuiltinMesh::plane);
     instances[1].scale = {40.0f, 1.0f, 40.0f};
     instances[1].position = {0.0, -1.0, 0.0};
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.instances = instances;
     const auto names = [&s] {
         std::vector<std::string> out;
@@ -8930,7 +8932,7 @@ GIANT_TEST("render: a picture larger than the screen: detail by its own pixels, 
         instances[i].mesh = s.renderer->builtin(BuiltinMesh::sphere);
         instances[i].position = {double(i % 6) * 0.5 - 1.25, 1.0, -1.5 - 1.5 * double(i)};
     }
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.instances = instances;
     frame.view.position = {0.0, 1.5, 0.0};
     frame.settings.gpu_culling = false; // the counts are this frame's
@@ -9022,7 +9024,7 @@ GIANT_TEST("render: d3d12 a picture larger than the screen glows, blurs and refl
     materials[1].emissive = {12.0f, 12.0f, 12.0f};
     materials[2].base_color = {0.05f, 0.05f, 0.05f};
     materials[2].roughness = 0.35f;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.shadows = false;
     frame.settings.gi = false;
@@ -9178,7 +9180,7 @@ GIANT_TEST("render: d3d12 multisampled, an edge crossing a pixel fades in by qua
     materials[0].roughness = 0.9f;
     materials[1].base_color = {0.05f, 0.05f, 0.05f};
     materials[1].roughness = 0.9f;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.shadows = false;
@@ -9315,7 +9317,7 @@ GIANT_TEST("render: d3d12 multisampled, a pixel that holds three surfaces shows 
     // both. In the pixel where the edges cross, the upper sheet has two of
     // the four samples (the pixel's own surface), the lower sheet one and
     // the floor one (reviewed by hand: pixel 56, 48).
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     const double pixel = 2.0 * 10.0 * std::tan(0.5 * double(frame.view.vertical_fov_degrees) * 3.14159265358979 / 180.0) / k_h;
     std::vector<Instance> instances(3);
     instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
@@ -9535,7 +9537,7 @@ GIANT_TEST("render: d3d12 multisampled, edge pixels' other surfaces shaded in th
     // Sheets over a floor in the sun, seen from above and a little aslant, so edges cross
     // pixels everywhere along them and the sheets' shadows fall on the floor: the edge pass
     // (sun pass on, bounce light off) against shading's own turns.
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     std::vector<Instance> instances(4);
     for (u32 i = 0; i < 3; ++i) {
         instances[i].mesh = renderer->builtin(i == 2 ? BuiltinMesh::sphere : BuiltinMesh::plane);
@@ -9636,7 +9638,7 @@ GIANT_TEST("render: d3d12 a masked foliage kind grows only where its bit of the 
     const rhi::TextureHandle target = device->create_texture(target_desc);
     // From 10 m straight above (0, 0): flat ground at 0 on the four tiles meeting there, a floor
     // under it, and one kind of blades growing everywhere it may.
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.shadows = false;
@@ -9733,7 +9735,7 @@ GIANT_TEST("render: d3d12 the grass's shade darkens the ground between blades, n
     const rhi::TextureHandle target = device->create_texture(target_desc);
     // From 10 m straight above (0, 0), the sun overhead: a floor at 0, and cubes 0.3 m across grown
     // on it every half metre (a blade kind: a two-sided material), their tops at 0.15 m.
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.shadows = false;
@@ -9851,7 +9853,7 @@ GIANT_TEST("render: d3d12 past where grass grows the ground takes its colour; fa
     // From 10 m straight above (0, 0), 60 degrees: grey terrain ground out to the frame's corners (about
     // 8 m), and a red kind reaching 4 m (its ground's colour from 2.7 m out, all of it past 4 m): half
     // metre cubes a quarter metre apart, about 1.7 of leaf a square metre (most of the ground hidden).
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.shadows = false;
@@ -9968,7 +9970,7 @@ GIANT_TEST("render: d3d12 multisampled, a hairstyle's layers of cards are one su
     // depths running on: the upper sample's slope across the screen is the floor's step to the
     // right (pixel 57 sees the floor there), which carries it 2.3% of the depth past the lower card,
     // not onto it (the rule takes half a percent).
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     const float pixel = static_cast<float>(2.0 * 10.0 * std::tan(0.5 * double(frame.view.vertical_fov_degrees) * 3.14159265358979 / 180.0) / k_h);
     geometry::TriangleMesh cards;
     const auto card = [&](float x0, float x1, float z0, float z1, float y) {
@@ -10114,7 +10116,7 @@ GIANT_TEST("render: lamp shadows are drawn once, again when a caster near moves,
     lights[1].position = {3.0, 2.5, -6.0};
     lights[1].kind = LightKind::spot;
     lights[1].shadow_id = 2;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.instances = instances;
     frame.lights = lights;
     frame.view.position = {0.0, 2.0, 0.0};
@@ -10177,7 +10179,7 @@ GIANT_TEST("render: a reflector in view gets a mirrored view, with the lamps beh
     reflectors[0].center = {0.0, 1.5, -3.0};
     reflectors[0].across = {2.0f, 0.0f, 0.0f};
     reflectors[0].up = {0.0f, 1.5f, 0.0f};
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.instances = instances;
     frame.lights = lights;
     frame.view.position = {0.0, 1.5, 0.0};
@@ -10270,7 +10272,7 @@ GIANT_TEST("render: d3d12 a mirror shows what is behind the camera, on the side 
     reflectors[0].center = origin + DVec3{0.0, 1.5, -2.95};
     reflectors[0].across = {2.0f, 0.0f, 0.0f};
     reflectors[0].up = {0.0f, 1.5f, 0.0f};
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.antialiasing = false;
@@ -10410,7 +10412,7 @@ GIANT_TEST("render: d3d12 a lamp's shadow falls behind a block; a spot's too; wi
     lights[0].range = 6.0f;
     lights[0].intensity = 12.0f;
     lights[0].shadow_id = 1;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.gi = false;
@@ -10490,7 +10492,7 @@ GIANT_TEST("render: lamps light the voxel world's bricks under global illuminati
     lights[0].position = {0.0, 1.0, -3.0};
     lights[0].range = 4.0f;
     lights[1].position = {0.0, 1.0, 9000.0}; // reaches no brick
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.instances = instances;
     frame.lights = lights;
     frame.view.position = {0.0, 3.0, 0.0};
@@ -10559,7 +10561,7 @@ GIANT_TEST("render: d3d12 shaded ground at a trunk's foot is no paler than the g
     materials[0].roughness = 0.9f;
     materials[1].base_color = {0.2f, 0.15f, 0.1f};
     materials[1].roughness = 0.9f;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.ambient_occlusion = false; // (the voxels' light alone)
@@ -10657,7 +10659,7 @@ GIANT_TEST("render: d3d12 a lamp lights the voxel world, shadowed by it, and bou
     lights[0].range = 3.0f;
     lights[0].intensity = 4.0f;
     lights[0].color = {1.0f, 1.0f, 1.0f};
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.antialiasing = false;
@@ -10752,7 +10754,7 @@ GIANT_TEST("render: d3d12 a laid instance a few centimetres under the ground's t
     // of it red: its paler stones not washed out, its bitumen not too dim to tell.)
     materials[1].base_color = {0.6f, 0.02f, 0.02f};
     materials[1].roughness = 0.9f;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.view.position = {0.0, 2.0, 0.0};
@@ -10887,7 +10889,7 @@ GIANT_TEST("render: d3d12 a low sun's shadow runs straight on from the ground on
     std::vector<Material> materials(1);
     materials[0].base_color = {0.5f, 0.5f, 0.5f};
     materials[0].roughness = 0.9f;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.gi = false;
@@ -10986,7 +10988,7 @@ GIANT_TEST("render: d3d12 a laid mesh with no images has a grain up close, and n
     std::vector<Material> materials(1);
     materials[0].base_color = {0.2f, 0.2f, 0.2f};
     materials[0].roughness = 0.9f;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.gi = false;
@@ -11095,7 +11097,7 @@ GIANT_TEST("render: d3d12 a laid mesh's soft edge shows the ground's layers thro
     materials[1].roughness = 0.9f;
     std::vector<TerrainLayer> layers(1);
     layers[0].base_color = {0.05f, 0.5f, 0.05f};
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.gi = false;
@@ -11204,7 +11206,7 @@ GIANT_TEST("render: d3d12 a dust puff hides what is behind it, lit; one behind t
     std::vector<Material> materials(1);
     materials[0].base_color = {0.05f, 0.05f, 0.05f};
     materials[0].roughness = 0.9f;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false; // (Lighting::exposure alone, no bloom: the colours checked hold)
     frame.settings.bloom = false;
     frame.view.position = {0.0, 2.0, 0.0};
@@ -11310,7 +11312,7 @@ GIANT_TEST("render: d3d12 snow and wet ground under the weather, kept off where 
     std::vector<Material> materials(1);
     materials[0].base_color = {0.35f, 0.35f, 0.35f};
     materials[0].roughness = 0.9f;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false; // (Lighting::exposure alone, no bloom: the colours checked hold)
     frame.settings.bloom = false;
     frame.view.position = origin + DVec3{0.0, 1.5, 0.0};
@@ -11614,7 +11616,7 @@ GIANT_TEST("render: exposure, bloom and tone mapping after shading; auto exposur
     std::vector<Instance> instances(1);
     instances[0].mesh = s.renderer->builtin(BuiltinMesh::cube);
     instances[0].position = {0.0, 0.0, -5.0};
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.instances = instances;
     frame.lighting.exposure = 2.0f;
     RenderStats st = s.draw(frame);
@@ -11731,7 +11733,7 @@ GIANT_TEST("render: d3d12 auto exposure brings a dim and a bright scene to the s
     std::vector<Material> materials(1);
     materials[0].base_color = {0.5f, 0.5f, 0.5f};
     materials[0].roughness = 0.9f;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.view.position = {0.0, 10.0, 0.0};
     frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -k_pi * 0.5f);
     frame.instances = instances;
@@ -11819,7 +11821,7 @@ GIANT_TEST("render: d3d12 bloom spreads a bright light round it; AgX keeps grey 
     materials[0].roughness = 0.9f;
     materials[1].base_color = {0.0f, 0.0f, 0.0f};
     materials[1].emissive = {200.0f, 200.0f, 200.0f};
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.view.position = {0.0, 10.0, 0.0};
     frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -k_pi * 0.5f);
     frame.instances = instances;
@@ -12085,7 +12087,7 @@ GIANT_TEST("render: PBR Neutral's toe: shade lighter and truer the less of it, n
     std::vector<Material> materials(1);
     materials[0].base_color = {0.45f, 0.29f, 0.21f};
     materials[0].roughness = 1.0f;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.view.position = {0.0, 10.0, 0.0};
     frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -k_pi * 0.5f);
     frame.instances = instances;
@@ -12109,7 +12111,7 @@ GIANT_TEST("render: PBR Neutral's toe: shade lighter and truer the less of it, n
         return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
     };
     const auto srgb = [](float c) { return 255.0f * (c <= 0.0031308f ? c * 12.92f : 1.055f * std::pow(c, 1.0f / 2.4f) - 0.055f); };
-    GIANT_CHECK(RenderSettings{}.tone_toe == 1.0f);
+    GIANT_CHECK(RenderSettings{}.tone_toe == 0.5f);
     for (const float light : {0.1f, 0.3f, 1.0f}) {
         frame.lighting.sky_light = {light, light, light};
         frame.settings.tone_mapper = ToneMapper::linear;
@@ -12127,8 +12129,9 @@ GIANT_TEST("render: PBR Neutral's toe: shade lighter and truer the less of it, n
         }
         const auto whole = shown(1.0f);
         const auto none = shown(-5.0f); // (held at 0)
-        const auto bad = shown(NAN);    // (the curve's own)
-        GIANT_CHECK(bad[0] == whole[0] && bad[1] == whole[1] && bad[2] == whole[2]);
+        const auto bad = shown(NAN);    // (the default)
+        const auto usual = shown(RenderSettings{}.tone_toe);
+        GIANT_CHECK(bad[0] == usual[0] && bad[1] == usual[1] && bad[2] == usual[2]);
         GIANT_CHECK(none[0] == shown(0.0f)[0] && none[0] > whole[0] && none[2] > whole[2] + 5);
     }
     // Dim brown: with the whole toe its red over blue is more than twice what it is lit with; with none, the same.
@@ -12636,7 +12639,7 @@ GIANT_TEST("render: d3d12 HDR10 output keeps the SDR picture's middle and carrie
     materials[0].roughness = 0.9f;
     materials[1].base_color = {0.0f, 0.0f, 0.0f};
     materials[1].emissive = {200.0f, 200.0f, 200.0f};
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.view.position = {0.0, 10.0, 0.0};
     frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -k_pi * 0.5f);
     frame.instances = instances;
@@ -12722,7 +12725,7 @@ GIANT_TEST("render: d3d12 night vision greys the moon's and the night sky's ligh
     std::vector<Material> materials(1);
     materials[0].base_color = {0.1f, 0.6f, 0.1f};
     materials[0].roughness = 0.9f;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.view.position = {0.0, 10.0, 0.0};
     frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -k_pi * 0.5f);
     frame.instances = instances;
@@ -12841,7 +12844,7 @@ GIANT_TEST("render: textures for materials are added, refused, removed and reuse
         instances[i].position = {static_cast<double>(i) * 1.5 - 1.5, 0.0, -4.0};
         instances[i].material = i;
     }
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.instances = instances;
     frame.materials = materials;
     const auto draw = [&] {
@@ -12931,7 +12934,7 @@ GIANT_TEST("render: streamed textures change levels under a budget, oldest first
     materials[0].base_color_texture = k_no_texture;
     materials[0].roughness_metal_texture = a;
     materials[1].occlusion_texture = b;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.materials = materials;
     const auto draw = [&] {
         rhi::CommandList* cmd = device->begin_frame(nullptr);
@@ -13091,7 +13094,7 @@ GIANT_TEST("render: d3d12 materials sample colour, normal and occlusion textures
     plain.base_color = {1.0f, 1.0f, 1.0f};
     plain.roughness = 0.9f;
 
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.shadows = false;
@@ -13407,7 +13410,7 @@ GIANT_TEST("render: d3d12 rough metal keeps its light: the split sum with multi-
     instances[0].scale = {4.0f, 4.0f, 4.0f};
     instances[0].position = camera + DVec3{0.0, 0.0, -2.0};
     std::vector<Material> materials(1);
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.shadows = false;
@@ -13499,7 +13502,7 @@ GIANT_TEST("render: d3d12 ambient occlusion darkens the crease where a wall meet
     std::vector<Material> materials(1);
     materials[0].base_color = {0.8f, 0.8f, 0.8f};
     materials[0].roughness = 0.9f;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.shadows = false;
@@ -13589,7 +13592,7 @@ GIANT_TEST("render: d3d12 contact shadows darken the floor by a low block toward
     std::vector<Material> materials(1);
     materials[0].base_color = {0.8f, 0.8f, 0.8f};
     materials[0].roughness = 0.9f;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.shadows = false;
@@ -13701,7 +13704,7 @@ GIANT_TEST("render: d3d12 skin spreads a lamp's light past its cone's edge, red 
     lights[0].direction = {0.0f, -1.0f, 0.0f};
     lights[0].inner_angle = 0.46f;
     lights[0].outer_angle = 0.465f;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.shadows = false;
@@ -13884,7 +13887,7 @@ GIANT_TEST("render: d3d12 skin keeps its freckles under the spread light, and sh
     looks[0].scatter = 0.6f; // (some 60 pixels: wider than a stripe)
     looks[0].lobe_roughness[0] = 1.0f;
     looks[0].lobe_mix = 0.0f;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.tone_mapper = ToneMapper::linear;
     frame.settings.bloom = false;
@@ -14026,7 +14029,7 @@ GIANT_TEST("render: d3d12 skin lets the sun and a shadowed lamp through a thin s
     materials[0].skin_look = 0;
     std::vector<SkinLook> looks(1);
     looks[0].scatter = 0.1f; // a broad look: 15 mm passes as 1.2 mm of the profile
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.gi = false;
@@ -14146,7 +14149,7 @@ GIANT_TEST("render: d3d12 skin's transmission map lets the sun and a lamp throug
     materials[0].skin_look = 0;
     std::vector<SkinLook> looks(1);
     looks[0].transmission_map = white;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.gi = false;
@@ -14340,7 +14343,7 @@ GIANT_TEST("render: d3d12 an eye: a black pupil in a coloured iris with a dark r
     looks[0].iris_radius = 0.2f;
     looks[0].iris_color = {0.1f, 0.3f, 0.9f};
     looks[0].shade = 0.0f;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.shadows = false;
@@ -14514,6 +14517,86 @@ GIANT_TEST("render: d3d12 an eye: a black pupil in a coloured iris with a dark r
                 deep_turned[0] + deep_turned[1] >= flat_turned[0] + flat_turned[1] + 4);
     GIANT_CHECK(std::abs(missing[0] - plain[0]) <= 3);
     GIANT_CHECK(std::max({both[0], both[1], both[2]}) < 12 && both_iris[2] > both_iris[0] + 40);
+    // The tear line: beside skin drawn over the eye, on the one side the look has its lower lid,
+    // wherever that edge is; nothing out on the eye, and nothing beside what is not skin.
+    {
+        frame.view.position = {300.0, 0.5, 0.0};
+        frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -1.5707963f);
+        frame.lighting.sun_direction = normalize_or_zero(Vec3{0.0f, 1.0f, -1.0f}); // (from over the eye: down on the line)
+        const std::vector<SkinLook> lid_skin(1);
+        frame.skin_looks = lid_skin;
+        materials.push_back(Material{});
+        materials[1].base_color = {0.0f, 0.0f, 0.0f};
+        materials[1].roughness = 1.0f;
+        materials[1].skin_look = 0;
+        instances.push_back(instances[0]);
+        instances[1].material = 1;
+        looks[0].tear_width = 0.1f;
+        // The rows down a column over the white where the picture with the line is brighter: how
+        // many, and the last of them.
+        const auto line = [&](double edge, float angle, float strength) {
+            instances[1].position = DVec3{300.0, 0.005, edge + 0.5}; // (over the eye from z `edge` on)
+            looks[0].lid_angle = angle;
+            looks[0].tear_line = 0.0f;
+            const std::vector<u8> none = draw();
+            looks[0].tear_line = strength;
+            const std::vector<u8> wet = draw();
+            std::array<int, 4> out{0, -1, 0, 0}; // brighter rows, the last, the most, darker rows
+            for (u32 y = 0; y < k_h; ++y) {
+                const int by = at(wet, 5, y)[1] - at(none, 5, y)[1];
+                if (by > 3) {
+                    ++out[0];
+                    out[1] = static_cast<int>(y);
+                    out[2] = std::max(out[2], by);
+                }
+                if (by < -3) ++out[3];
+            }
+            return out;
+        };
+        int sides_lit = 0;
+        float down = 0.0f;
+        for (const float angle : {0.0f, 180.0f, 90.0f, -90.0f}) {
+            const auto l = line(0.25, angle, 1.0f);
+            std::printf("    tear line, lid at %g: %d rows to %d, by %d, darker %d\n", static_cast<double>(angle), l[0], l[1], l[2], l[3]);
+            if (l[0] > 0) {
+                ++sides_lit;
+                down = angle;
+            }
+        }
+        GIANT_CHECK(sides_lit == 1 && down != 90.0f && down != -90.0f);
+        const auto low = line(0.25, down, 1.0f);
+        const auto high = line(0.05, down, 1.0f); // (the lid risen, as in a blink)
+        const auto faint = line(0.25, down, 0.05f); // (leans too little to catch this sun)
+        // (Clear water: it shines, and the white under it is lit as it was. Its plain light alone.)
+        frame.settings.debug_view = DebugView::diffuse_light;
+        const auto plain_light = line(0.25, down, 1.0f);
+        frame.settings.debug_view = DebugView::lit;
+        std::printf("    tear line: open %d rows to %d, risen %d to %d, a twentieth as high by %d of %d; plain light %d rows brighter, %d darker\n",
+                    low[0], low[1], high[0], high[1], faint[2], low[2], plain_light[0], plain_light[3]);
+        GIANT_CHECK(low[0] >= 1 && low[0] <= 13 && low[3] == 0);
+        GIANT_CHECK(high[0] >= 1 && high[0] <= 13 && high[1] + 8 <= low[1]);
+        GIANT_CHECK(faint[2] < low[2]);
+        GIANT_CHECK(plain_light[0] == 0 && plain_light[3] == 0);
+        materials[1].skin_look = k_no_skin_look;
+        GIANT_CHECK(line(0.25, down, 1.0f)[0] == 0);
+        // (Nor beside skin of someone of another size: a person before a giantess's eye.)
+        materials[1].skin_look = 0;
+        instances[1].scale = {0.9f, 0.9f, 0.9f};
+        GIANT_CHECK(line(0.2, down, 1.0f)[0] == 0);
+        instances[1].scale = {1.0f, 1.0f, 1.0f};
+        // (Small on screen, and seen along the eye: it draws.)
+        materials[1].skin_look = 0;
+        looks[0].tear_line = 1.0f;
+        for (const DVec3& from : {DVec3{300.0, 30.0, 0.0}, DVec3{300.0, 0.001, 0.0}}) {
+            frame.view.position = from;
+            GIANT_CHECK(!draw().empty());
+        }
+        instances.pop_back();
+        materials.pop_back();
+        frame.skin_looks = {};
+        looks[0].tear_line = 0.0f;
+        looks[0].lid_angle = 0.0f;
+    }
     // The upper lid's shade: the white darkened toward lid_color on the lid's side of the eye
     // alone, whichever way round the uvs the lid lies.
     {
@@ -14593,7 +14676,7 @@ GIANT_TEST("render: d3d12 hair cards: a highlight across the strands and not alo
     looks[0].backlight = 0.0f;
     looks[0].root_darkness = 0.0f;
     looks[0].variation = 0.0f;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.shadows = false;
@@ -14725,6 +14808,128 @@ GIANT_TEST("render: d3d12 hair cards: a highlight across the strands and not alo
     device->destroy(target);
 }
 
+GIANT_TEST("render: d3d12 hair cards take the colour painted on their vertices, or on a mesh without bones as one") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) return; // not on Windows
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    constexpr u32 k_w = 64, k_h = 64;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    // A 1 m square facing up on one bone, its -X edge painted black and its +X edge white; and the
+    // same without bones, painted one mid grey.
+    geometry::SkinnedTriangleMesh card;
+    for (u32 i = 0; i < 4; ++i) {
+        geometry::Vertex v;
+        const float x = (i & 1u) != 0 ? 0.5f : -0.5f, z = (i & 2u) != 0 ? 0.5f : -0.5f;
+        v.position = {x, 0.0f, z};
+        v.normal = {0.0f, 1.0f, 0.0f};
+        v.tangent = {1.0f, 0.0f, 0.0f};
+        v.uv = {x + 0.5f, z + 0.5f};
+        card.mesh.vertices.push_back(v);
+        geometry::SkinWeights w{};
+        w.weights[0] = 255;
+        card.weights.push_back(w);
+        card.colors.push_back(x < 0.0f ? 0xFF000000u : 0xFFFFFFFFu);
+    }
+    card.mesh.indices = {0, 2, 1, 1, 2, 3};
+    const MeshId boned = renderer->add_skinned_mesh(geometry::build_skinned_clusters(card), 1);
+    GIANT_CHECK(boned != k_no_mesh && renderer->set_pose(boned, std::array<Mat4, 1>{}, geometry::Sphere{{}, 1.0f}));
+    geometry::ClusterMesh still = geometry::build_clusters(card.mesh);
+    still.paint = geometry::pack_paint(0xFF808080u);
+    const MeshId plain = renderer->add_mesh(std::move(still));
+    GIANT_CHECK(plain != k_no_mesh);
+    std::vector<Instance> instances(1);
+    instances[0].position = DVec3{300.0, 0.0, 0.0};
+    std::vector<Material> materials(1);
+    materials[0].base_color = {0.5f, 0.5f, 0.0f};
+    materials[0].roughness = 0.6f;
+    materials[0].hair_card_look = 0;
+    materials[0].two_sided = true;
+    std::vector<HairCardLook> looks(1);
+    looks[0].shine = 0.0f;
+    looks[0].second_shine = 0.0f;
+    looks[0].root_darkness = 0.0f;
+    looks[0].variation = 0.0f;
+    looks[0].painted_color = {0.0f, 0.0f, 0.5f};
+    FrameInput frame = measured_frame();
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.shadows = false;
+    frame.settings.gi = false;
+    frame.settings.physical_sky = false;
+    frame.settings.reflections = false;
+    frame.settings.screen_space_reflections = false;
+    frame.settings.antialiasing = false;
+    frame.settings.ambient_occlusion = false;
+    frame.settings.contact_shadows = false;
+    frame.view.position = {300.0, 0.5, 0.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -1.5707963f);
+    frame.lighting.background = {0.0f, 0.0f, 0.0f};
+    frame.lighting.sun_direction = {0.0f, 1.0f, 0.0f};
+    frame.lighting.sun_light = {3.0f, 3.0f, 3.0f};
+    frame.lighting.sky_light = {0.0f, 0.0f, 0.0f};
+    frame.lighting.ground_light = {0.0f, 0.0f, 0.0f};
+    // The green and blue of a pixel left, in the middle and right.
+    const auto draw = [&](MeshId id, float painted) {
+        instances[0].mesh = id;
+        looks[0].painted = painted;
+        frame.instances = instances;
+        frame.materials = materials;
+        frame.hair_card_looks = looks;
+        for (int i = 0; i < 6; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        const std::vector<u8> image = device->read_texture(target);
+        std::array<int, 6> out{};
+        for (usize i = 0; i < 3; ++i) {
+            const usize p = (usize{32} * k_w + std::array<usize, 3>{8, 32, 55}[i]) * 4;
+            out[i * 2] = p + 2 < image.size() ? image[p + 1] : -1;
+            out[i * 2 + 1] = p + 2 < image.size() ? image[p + 2] : -1;
+        }
+        std::printf("    painted %g: green, blue left %d %d, middle %d %d, right %d %d\n", static_cast<double>(painted), out[0], out[1],
+                    out[2], out[3], out[4], out[5]);
+        return out;
+    };
+    // Not used: one colour all over, whatever is painted.
+    const auto off = draw(boned, 0.0f);
+    GIANT_CHECK(off[0] > 100 && off[1] < 60 && std::abs(off[0] - off[4]) <= 3 && std::abs(off[1] - off[5]) <= 3);
+    // Whole: the look's colour at the black edge, the hair's own at the white one, both between.
+    const auto on = draw(boned, 1.0f);
+    GIANT_CHECK(on[1] > on[0] && on[4] > on[5] + 40 && on[0] < on[2] && on[2] < on[4] && on[1] > on[3] && on[3] > on[5]);
+    const auto half = draw(boned, 0.5f);
+    GIANT_CHECK(half[0] > on[0] + 5 && half[0] < off[0] - 5);
+    // Without bones: the one grey, all over; its vertices' own words (how they grow) not read as paint.
+    const auto grey = draw(plain, 1.0f);
+    GIANT_CHECK(std::abs(grey[0] - grey[4]) <= 3 && std::abs(grey[1] - grey[5]) <= 3 && std::abs(grey[2] - on[2]) <= 8);
+    // And with each vertex its own: as the one with bones.
+    geometry::ClusterMesh own = geometry::build_clusters(card.mesh);
+    geometry::paint_vertices(own, card.mesh.vertices, card.colors);
+    const auto stood = draw(renderer->add_mesh(std::move(own)), 1.0f);
+    for (usize i = 0; i < 6; ++i) GIANT_CHECK(std::abs(stood[i] - on[i]) <= 2);
+    // A mesh nobody painted: as it was.
+    materials[0].two_sided = true;
+    const auto white = draw(renderer->builtin(BuiltinMesh::plane), 1.0f);
+    GIANT_CHECK(std::abs(white[0] - white[4]) <= 3 && std::abs(white[2] - off[2]) <= 3);
+    GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
+    device->destroy(target);
+}
+
 GIANT_TEST("render: d3d12 hair cards from Character Creator's maps: the flow map turns the highlight, the root map "
            "places the roots, the ID map's strands take a dye") {
     rhi::DeviceDesc desc;
@@ -14775,7 +14980,7 @@ GIANT_TEST("render: d3d12 hair cards from Character Creator's maps: the flow map
     looks[0].backlight = 0.0f;
     looks[0].root_darkness = 0.0f;
     looks[0].variation = 0.0f;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.shadows = false;
@@ -14897,7 +15102,7 @@ GIANT_TEST("render: d3d12 terrain layers: grass on the level, rock on the steep,
     layers[1].min_slope = 40.0f;
     layers[2].base_color = {0.9f, 0.9f, 0.9f}; // snow up high
     layers[2].min_height = 50.0f;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.shadows = false;
@@ -14989,7 +15194,7 @@ GIANT_TEST("render: d3d12 painted terrain: a painted layer covers the ground as 
     layers[0].base_color = {0.08f, 0.4f, 0.08f}; // grass everywhere
     layers[1].base_color = {0.5f, 0.06f, 0.06f};  // red: only where painted (its bands never hold)
     layers[1].min_height = 9000.0f;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.shadows = false;
@@ -15141,7 +15346,7 @@ GIANT_TEST("render: d3d12 terrain occlusion: far tiling's larger sizes leave the
     layers[0].occlusion_packed = true;
     layers[0].tiling = 0.1f; // (so both larger sizes come in within a few tens of metres)
     layers[0].patches = false;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.shadows = false;
@@ -15249,7 +15454,7 @@ GIANT_TEST("render: d3d12 terrain patches: across an edge a layer's height image
     layers[0].tiling = 4.0f;
     layers[0].far_tiling = 5.0f;
     layers[0].patches = true;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.shadows = false;
@@ -15332,7 +15537,7 @@ GIANT_TEST("render: two-sided materials draw visibility in a second pass, only w
     instances[1].position = {2.0, 0.0, -5.0};
     instances[1].material = 1;
     std::vector<Material> materials(2);
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.instances = instances;
     frame.materials = materials;
     frame.view.position = {0.0, 1.0, 0.0};
@@ -15372,7 +15577,7 @@ GIANT_TEST("render: d3d12 leaves: a two-sided sheet is seen from behind, and the
     instances[0].position = DVec3{0.0, 0.0, 0.0};
     std::vector<Material> materials(1);
     materials[0].base_color = {0.2f, 0.6f, 0.1f};
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.gi = false;
@@ -15518,7 +15723,7 @@ GIANT_TEST("render: d3d12 canopy: a crown's normals bend out from its middle, li
     std::vector<Material> materials(1);
     materials[0].base_color = {0.2f, 0.6f, 0.1f};
     materials[0].roughness = 1.0f; // diffuse-like: highlights would blur the comparison
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.gi = false;
@@ -15584,7 +15789,7 @@ GIANT_TEST("render: cut-out materials draw visibility in a pass of their own, on
     instances[1].position = {2.0, 0.0, -5.0};
     instances[1].material = 1;
     std::vector<Material> materials(2);
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.instances = instances;
     frame.view.position = {0.0, 1.0, 0.0};
     const auto draws = [&] {
@@ -15641,7 +15846,7 @@ GIANT_TEST("render: d3d12 cut-outs: cut-away texels show what is behind, and let
     const TextureId half = texture([](u32 x) { return x < 2 ? u8{255} : u8{0}; });
     GIANT_CHECK(solid != k_no_texture && clear != k_no_texture && half != k_no_texture);
 
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.gi = false;
@@ -15745,7 +15950,7 @@ GIANT_TEST("render: the light in the air is worked out before shading, with fog 
     lights[0].position = {0.0, 2.0, -6.0};
     lights[0].range = 8.0f;
     lights[0].intensity = 5.0f;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.instances = instances;
     frame.view.position = {0.0, 2.0, 0.0};
     frame.lighting.sun_direction = normalize_or_zero(Vec3{0.3f, 0.8f, -0.4f});
@@ -15844,7 +16049,7 @@ GIANT_TEST("render: d3d12 light shafts: fog in a wall's shadow is darker; a lamp
     std::vector<Material> materials(1);
     materials[0].base_color = {0.2f, 0.2f, 0.2f};
     materials[0].roughness = 0.9f;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.gi = false;
@@ -15944,7 +16149,7 @@ GIANT_TEST("render: glass is drawn in a pass of its own after shading, only with
     instances[1].position = {0.0, 1.0, -5.0};
     instances[1].material = 1;
     std::vector<Material> materials(2);
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.instances = instances;
     frame.materials = materials;
     frame.view.position = {0.0, 1.0, 0.0};
@@ -16032,7 +16237,7 @@ GIANT_TEST("render: d3d12 glass: what is behind shows through it, tinted and fro
     target_desc.usage = rhi::TextureUsage::render_target;
     const rhi::TextureHandle target = device->create_texture(target_desc);
 
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.gi = false;
@@ -16212,7 +16417,7 @@ GIANT_TEST("render: characters' capsules are taken by the voxel bricks lit, unde
     bodies[1].a = {0.0, 1.0, 9000.0}; // near no brick
     bodies[1].b = {0.0, 1.5, 9000.0};
     bodies[1].radius = 0.2f;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.instances = instances;
     frame.occluders = bodies;
     frame.view.position = {0.0, 3.0, 0.0};
@@ -16278,7 +16483,7 @@ GIANT_TEST("render: d3d12 a character's body shades the voxel world's light from
     bodies[0].b = origin + DVec3{0.0, 1.6, 0.3};
     bodies[0].radius = 1.5f;
     bodies[0].albedo = {1.0f, 0.0f, 0.0f};
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.antialiasing = false;
@@ -16341,7 +16546,7 @@ GIANT_TEST("render: the sun's cover pages are there and drawn from the first fra
     std::vector<Instance> instances(1);
     instances[0].mesh = s.renderer->builtin(BuiltinMesh::plane);
     instances[0].scale = {40.0f, 1.0f, 40.0f};
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.instances = instances;
     frame.view.position = {0.0, 2.0, 0.0};
     frame.lighting.sun_direction = {0.3f, 0.9f, 0.2f};
@@ -16391,7 +16596,7 @@ GIANT_TEST("render: d3d12 a thunderstorm far off stands grey against a clear sky
     target_desc.format = rhi::Format::rgba8_srgb;
     target_desc.usage = rhi::TextureUsage::render_target;
     const rhi::TextureHandle target = device->create_texture(target_desc);
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.physical_sky = false;
@@ -16489,7 +16694,7 @@ GIANT_TEST("render: d3d12 thin cloud stepped coarsely has no grid of dots (clear
     target_desc.format = rhi::Format::rgba8_srgb;
     target_desc.usage = rhi::TextureUsage::render_target;
     const rhi::TextureHandle target = device->create_texture(target_desc);
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.physical_sky = false;
@@ -16574,7 +16779,7 @@ GIANT_TEST("render: d3d12 a storm seen from in its rain through haze and fog is 
     target_desc.format = rhi::Format::rgba8_srgb;
     target_desc.usage = rhi::TextureUsage::render_target;
     const rhi::TextureHandle target = device->create_texture(target_desc);
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.physical_sky = true; // (the air between the camera and the clouds)
@@ -16685,7 +16890,7 @@ GIANT_TEST("render: d3d12 a cloud deck seen from over it through the air does no
     target_desc.format = rhi::Format::rgba8_srgb;
     target_desc.usage = rhi::TextureUsage::render_target;
     const rhi::TextureHandle target = device->create_texture(target_desc);
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.physical_sky = true;
@@ -16756,7 +16961,7 @@ GIANT_TEST("render: d3d12 a lightning bolt is a bright jagged line from the clou
     target_desc.format = rhi::Format::rgba8_srgb;
     target_desc.usage = rhi::TextureUsage::render_target;
     const rhi::TextureHandle target = device->create_texture(target_desc);
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.settings.physical_sky = false;
@@ -16896,7 +17101,7 @@ GIANT_TEST("render: an assembly takes only plain live meshes and sane placements
     std::vector<Instance> instances(1);
     instances[0].mesh = far;
     instances[0].position = {0.0, 0.0, -10.0};
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.instances = instances;
     const auto plants = [&] {
         s.settle(frame);
@@ -16945,7 +17150,7 @@ GIANT_TEST("render: d3d12 a near assembly draws its parts, a far one or one swit
         parts[i].scale = {0.1f, 0.1f, 0.1f};
     }
     GIANT_CHECK(renderer->set_assembly(far, parts, 0.05f));
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.shadows = false;
     frame.settings.gi = false;
     frame.settings.voxel_far_field = false;
@@ -16984,7 +17189,7 @@ GIANT_TEST("render: the shore map is read when it is whole and the settings want
     instances[0].mesh = s.renderer->builtin(BuiltinMesh::plane);
     instances[0].scale = {16.0f, 1.0f, 16.0f};
     std::vector<Material> materials(1);
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.view.position = {0.0, 1.5, 0.0};
     frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -k_pi * 0.5f);
     frame.instances = instances;
@@ -17048,7 +17253,7 @@ GIANT_TEST("render: d3d12 the ground under the water's level and just over it is
     std::vector<Material> materials(1);
     materials[0].base_color = {0.35f, 0.35f, 0.35f};
     materials[0].roughness = 0.9f;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     frame.view.position = origin + DVec3{0.0, 1.5, 0.0};
@@ -17156,7 +17361,7 @@ GIANT_TEST("render: d3d12 a weather zone is where it stands: its snow, fog and c
     std::vector<Material> materials(1);
     materials[0].base_color = {0.1f, 0.1f, 0.1f};
     materials[0].roughness = 0.9f;
-    FrameInput frame;
+    FrameInput frame = measured_frame();
     frame.instances = instances;
     frame.materials = materials;
     frame.lighting.sun_direction = {0.3f, 0.9f, 0.2f};
