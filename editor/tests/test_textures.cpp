@@ -439,6 +439,19 @@ GIANT_TEST("textures: unused ones leave the GPU after a while and come back when
     GIANT_CHECK(textures.entry(a)->status == TextureLibrary::Status::cooking);
     textures.finish();
     GIANT_CHECK(textures.id(a) != render::k_no_texture && textures.entry(a)->from_cache);
+    // Kept (a cut-out's): it stays though unused, but for textures over their budget.
+    textures.keep(a);
+    const render::TextureId stays = textures.id(a);
+    textures.set_used({});
+    for (int i = 0; i < 8; ++i) textures.update();
+    GIANT_CHECK(textures.id(a) == stays);
+    textures.reload(); // (read again with the rest: it is not on its way out)
+    textures.finish();
+    GIANT_CHECK(textures.id(a) != render::k_no_texture && textures.id(a) != stays);
+    const u64 budget = std::exchange(textures.gpu_budget_bytes, 1);
+    for (int i = 0; i < 4; ++i) textures.update();
+    GIANT_CHECK(textures.id(a) == render::k_no_texture);
+    textures.gpu_budget_bytes = budget;
     // Another spelling of the path finds the same texture.
     const std::string spelled = (dir / "." / "a.png").string();
     GIANT_CHECK(textures.request({spelled, TextureLibrary::Slot::base_color, false, {}}) == a);

@@ -117,6 +117,7 @@ void set_textures(render::Material& r, const TextureLibrary::MaterialRefs& refs,
     r.base_color_average = e != nullptr ? e->summary.average_at(alpha_cutoff) : Vec3{1.0f, 1.0f, 1.0f};
     r.coverage = e != nullptr ? e->summary.coverage_at(alpha_cutoff) : 1.0f;
     // A cut-out draws nothing until its colour image comes (leaves and hair flashed as whole cards).
+    if (alpha_cutoff > 0.0f && !glass) textures.keep(refs[0]);
     if (alpha_cutoff > 0.0f && !glass && r.base_color_texture == render::k_no_texture) {
         r.base_color_texture = textures.clear_until_ready(refs[0]);
         if (r.base_color_texture != render::k_no_texture) r.coverage = 0.0f;

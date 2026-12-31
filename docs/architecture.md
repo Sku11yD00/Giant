@@ -843,7 +843,10 @@ an offline cooker can use it without a device.
   use; one unused for 600 updates (about 10 s) leaves the GPU and comes
   back from the cache when used again. Until ready a material draws its
   plain values, a cut-out (hair, leaves) nothing: a clear texel stands in
-  (`clear_until_ready`), and one whose image fails is drawn whole.
+  (`clear_until_ready`), and one whose image fails is drawn whole. A
+  cut-out's colour image is asked for while its plants are still seen from
+  afar (`ScatterShapeMaker`), and its small levels stay on the GPU when
+  unused (`keep`), so a camera flying into a wood does not meet bare trees.
   Closing drops cooks not yet begun. MCP: `maps` on entities
   and scatter items, `get_textures`, `reload_textures`.
 - **glTF materials (photoreal part 3a-3c-2).** The importer reads the
