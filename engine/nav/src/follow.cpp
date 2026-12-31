@@ -127,12 +127,14 @@ bool MapGround::falls_away(const DVec3& from, const DVec3& to, double round) con
 
 Vec3 back_from_drop(const DVec3& at, const Vec3& v, float radius, float speed, const Ground& ground, bool& on_lip) {
     static constexpr float k_x[4] = {1.0f, -1.0f, 0.0f, 0.0f}, k_z[4] = {0.0f, 0.0f, 1.0f, -1.0f};
-    const double look = static_cast<double>(radius) + 0.15, half = 0.5 * static_cast<double>(radius);
+    const double look = static_cast<double>(radius) + 0.15, half = 0.5 * static_cast<double>(radius), close = 0.8 * static_cast<double>(radius);
     Vec3 out_to{};
     bool lip = false;
     for (int k = 0; k < 4; ++k) {
         const DVec3 way{static_cast<double>(k_x[k]), 0.0, static_cast<double>(k_z[k])};
         if (!ground.falls_away(at, at + way * look, 0.0)) continue;
+        // (Held up on a walkway: right up to its edge, or two who meet push into each other's way for good.)
+        if (ground.squeezes_by(at, at + way * look) && !ground.falls_away(at, at + way * close, 0.0)) continue;
         out_to = out_to + Vec3{k_x[k], 0.0f, k_z[k]};
         lip = lip || ground.falls_away(at, at + way * half, 0.0);
     }
