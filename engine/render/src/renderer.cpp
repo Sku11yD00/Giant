@@ -7889,6 +7889,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     push.tile_rows = data.tile_rows;
     push.specular_aa = settings.specular_antialiasing ? 1u : 0u;
     gpu::ResolveExtras extras{};
+    extras.frost_map = m_device.read_descriptor(m_frost_map); // (frost on glass: glass_wear)
     if (data.glow.data != nullptr) {
         extras.glow = data.glow.descriptor;
         extras.glow_offset = static_cast<u32>(data.glow.offset);
@@ -8203,7 +8204,6 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     const bool far_pass = (extras.far_on & 1u) != 0u && m_far_light.valid();
     if (!far_pass) extras.far_on = 0u;
     extras.far_light = far_pass ? m_device.read_descriptor(m_far_light) : data.frame.descriptor;
-    extras.frost_map = m_device.read_descriptor(m_frost_map);
     // Edge pixels' other surfaces in a pass of their own (resolve.slang's cs_edges): with the
     // own surface's sun and bounce light from their passes, which it lends them.
     if (!m_multisampled && m_edge_surfaces.valid()) {
