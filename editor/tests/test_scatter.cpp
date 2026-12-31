@@ -24,6 +24,7 @@
 #include <limits>
 #include <map>
 #include <thread>
+#include <utility>
 
 using namespace giant;
 using namespace giant::editor;
