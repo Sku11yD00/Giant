@@ -32,7 +32,7 @@ Span longest(Span within, const Is& is) {
 }
 
 // A side the road fades out on has at least this many slices past it (fewer are a centre line's
-// own strip, or an image cut a little short).
+// own strip, or an image cut a little short), or, with its other side one, any that end in nothing.
 constexpr usize k_faded = 5;
 
 struct Opacity {
@@ -45,8 +45,10 @@ Opacity opacity_of(const ImageProfile& p) {
     o.solid = longest({0, k_image_slices}, [&](usize k) { return p[k].alpha >= 0.5f; });
     if (o.solid.size() < k_image_slices / 4) return {}; // (leaves, a fence: no road)
     // (Gone altogether at the very side: a picture with holes all over is no road's edge.)
-    o.starts = o.solid.first >= k_faded && p[0].alpha < 0.1f;
-    o.ends = k_image_slices - o.solid.last >= k_faded && p[k_image_slices - 1].alpha < 0.1f;
+    const usize before = p[0].alpha < 0.1f ? o.solid.first : 0;
+    const usize after = p[k_image_slices - 1].alpha < 0.1f ? k_image_slices - o.solid.last : 0;
+    o.starts = before >= k_faded || (before > 0 && after >= k_faded);
+    o.ends = after >= k_faded || (after > 0 && before >= k_faded);
     if (!o.any()) o.solid = {0, k_image_slices};
     return o;
 }
@@ -69,21 +71,31 @@ float middle_of(std::vector<float>& v) {
     return *at;
 }
 
-// The widest run of slices near the road's own colour: the middle value of the slices where a
-// road's surface lies (`core`), so lines and verges, the fewer, do not move it.
-Span bare_road(const ImageProfile& p, Span road, Span core) {
-    if (core.size() == 0) return {};
-    std::vector<float> x, y, z, off;
-    for (usize k = core.first; k < core.last; ++k) {
+// The middle value of a span's colours, each channel's own.
+Vec3 usual_color(const ImageProfile& p, Span of) {
+    std::vector<float> x, y, z;
+    for (usize k = of.first; k < of.last; ++k) {
         x.push_back(p[k].color.x);
         y.push_back(p[k].color.y);
         z.push_back(p[k].color.z);
     }
-    const Vec3 own{middle_of(x), middle_of(y), middle_of(z)};
-    const auto from_own = [&](usize k) {
-        const Vec3 d = p[k].color - own;
-        return std::max({std::fabs(d.x), std::fabs(d.y), std::fabs(d.z)});
-    };
+    return {middle_of(x), middle_of(y), middle_of(z)};
+}
+float apart(const Vec3& a, const Vec3& b) { return std::max({std::fabs(a.x - b.x), std::fabs(a.y - b.y), std::fabs(a.z - b.z)}); }
+// How far a span's colours lie from one, their mean.
+float far_from(const ImageProfile& p, Span of, const Vec3& color) {
+    float sum = 0.0f;
+    for (usize k = of.first; k < of.last; ++k) sum += apart(p[k].color, color);
+    return of.size() == 0 ? 0.0f : sum / static_cast<float>(of.size());
+}
+
+// The widest run of slices near the road's own colour: the middle value of the slices where a
+// road's surface lies (`core`), so lines and verges, the fewer, do not move it.
+Span bare_road(const ImageProfile& p, Span road, Span core) {
+    if (core.size() == 0) return {};
+    std::vector<float> off;
+    const Vec3 own = usual_color(p, core);
+    const auto from_own = [&](usize k) { return apart(p[k].color, own); };
     for (usize k = core.first; k < core.last; ++k) off.push_back(from_own(k));
     // (An uneven surface, as dirt's, varies along it by itself: three times its usual step. Never
     // so far that a worn line passes.)
@@ -113,7 +125,7 @@ std::optional<RoadImageWay> road_image_way_of(std::string_view name) {
     return std::nullopt;
 }
 
-RoadImageFit fit_road_image(RoadImageKind kind, RoadImageWay way, const ImageProfile& across, const ImageProfile& down) {
+RoadImageFit fit_road_image(RoadImageKind kind, RoadImageWay way, bool flipped, const ImageProfile& across, const ImageProfile& down) {
     RoadImageFit fit;
     if (kind == RoadImageKind::tile) return fit;
     const Opacity wide = opacity_of(across), tall = opacity_of(down);
@@ -134,11 +146,20 @@ RoadImageFit fit_road_image(RoadImageKind kind, RoadImageWay way, const ImagePro
     fit.half = kind == RoadImageKind::half || (kind == RoadImageKind::automatic && seen.starts != seen.ends);
     const Span road = seen.solid;
     constexpr float k_slice = 1.0f / static_cast<float>(k_image_slices);
-    fit.from = static_cast<float>(road.first) * k_slice;
-    fit.to = static_cast<float>(road.last) * k_slice;
-    // Half a road: its middle at the side it does not fade out on (its first, where neither tells).
-    const bool backward = fit.half && seen.starts && !seen.ends;
-    if (backward) std::swap(fit.from, fit.to);
+    // Half a road: its middle at the side it does not fade out on. Where neither tells, at the side
+    // nearer its usual colour, a verge's being the other's.
+    bool backward = seen.starts && !seen.ends;
+    if (fit.half && seen.starts == seen.ends) {
+        const auto side = [&](Span end) { return far_from(p, end, usual_color(p, road)); };
+        const usize tenth = std::max(road.size() / 10, usize{1});
+        backward = side({road.first, road.first + tenth}) > side({road.last - tenth, road.last}) + 0.03f;
+    }
+    backward = fit.half && backward != flipped;
+    // (To the image's very side at a half's middle: the few see-through slices some packs keep
+    // there are its centre line's.)
+    fit.from = static_cast<float>(fit.half && !backward && !seen.starts ? 0 : road.first) * k_slice;
+    fit.to = static_cast<float>(backward && !seen.ends ? k_image_slices : road.last) * k_slice;
+    if (fit.half ? backward : flipped) std::swap(fit.from, fit.to);
     // Its surface: the middle three fifths of a whole road, a half's from its middle on.
     const usize fifth = road.size() / 5;
     Span core = road;

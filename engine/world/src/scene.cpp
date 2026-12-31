@@ -2022,7 +2022,7 @@ Json recipe_json(const GroundRecipe& recipe, bool with_baked = true) {
                     !(s.road_maps == none.road_maps) || s.road_tiling != none.road_tiling ||
                     s.road_soft_edge != none.road_soft_edge || s.road_puddles != none.road_puddles ||
                     s.road_snow_tracks != none.road_snow_tracks || s.road_dry_roughness != none.road_dry_roughness ||
-                    s.road_image != none.road_image || s.road_image_way != none.road_image_way ||
+                    s.road_image != none.road_image || s.road_image_way != none.road_image_way || s.road_image_flipped ||
                     s.road_image_length != none.road_image_length || s.road_clear_crossings != none.road_clear_crossings) {
                     Json road = {{"color", vec3_json(s.road_color)}, {"roughness", s.road_roughness}, {"tiling", s.road_tiling}};
                     if (s.road_soft_edge != none.road_soft_edge) road["soft_edge"] = s.road_soft_edge;
@@ -2031,6 +2031,7 @@ Json recipe_json(const GroundRecipe& recipe, bool with_baked = true) {
                     if (s.road_dry_roughness >= 0.0f) road["dry_roughness"] = s.road_dry_roughness; // (left out: automatic)
                     if (s.road_image != none.road_image) road["image"] = road_image_kind_name(s.road_image);
                     if (s.road_image_way != none.road_image_way) road["image_way"] = road_image_way_name(s.road_image_way);
+                    if (s.road_image_flipped) road["image_flipped"] = true;
                     if (s.road_image_length != none.road_image_length) road["image_length"] = s.road_image_length;
                     if (!s.road_clear_crossings) road["clear_crossings"] = false;
                     write_maps(road, s.road_maps);
@@ -6605,6 +6606,7 @@ void read_recipe(Reader& root, GroundRecipe& out, std::string& error) {
                     std::string image = road_image_kind_name(s.road_image), way = road_image_way_name(s.road_image_way);
                     rr.string("image", image, false, 16);
                     rr.string("image_way", way, false, 16);
+                    rr.boolean("image_flipped", s.road_image_flipped);
                     rr.number("image_length", s.road_image_length, 0.0, k_max_road_image_length);
                     rr.boolean("clear_crossings", s.road_clear_crossings);
                     if (error.empty()) {

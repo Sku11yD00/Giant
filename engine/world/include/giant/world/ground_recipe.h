@@ -280,6 +280,8 @@ struct RecipeStep {
     // tile, or a picture of a whole road or half of one, and which way the road runs in it.
     RoadImageKind road_image = RoadImageKind::automatic;
     RoadImageWay road_image_way = RoadImageWay::automatic;
+    // The picture taken the other way round across the road: a half's middle at its other side.
+    bool road_image_flipped = false;
     // A picture's length along the road, metres (0: as long as leaves it unstretched on a road
     // of its width; a tile's is road_tiling).
     float road_image_length = 0.0f;

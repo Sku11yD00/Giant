@@ -3854,7 +3854,10 @@ moved, turned off or given other numbers, and the ground follows.
   where its textures are read (`render::Material::RoadImage`), so a road that widens
   widens its picture. Where a side of the road lies on another (`geometry::pack_laid`'s
   left and right) only the bare part is read, folded back and forth from where it ends: lines
-  stop at a crossing as paint does, with one texture read, no blend.
+  stop at a crossing as paint does, with one texture read, no blend. (The rows where a side
+  comes to lie on another road are locked at every level of detail, so the line ends in one
+  place from any distance.) What is tinted by the road (its wear, scars, thrown slabs, its
+  bounce light) takes the bare part's colour (`road_picture`), and a slab wears no picture.
   A road's side frays into the ground (`road.soft_edge`, 0 to 1): the
   mesh's edge vertices, and its wall's, carry a mark in their u, a whole
   4096 texture repeats out for each of up to 7 levels (`k_road_soft_shift`;

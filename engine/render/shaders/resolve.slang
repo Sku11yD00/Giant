@@ -675,7 +675,7 @@ Hit road_image(Extras e, Hit s) {
     float per = span.y - span.x;
     float c = span.x + per * saturate(half_road ? abs(across) : across * 0.5 + 0.5);
     per *= half_road ? (across < 0.0 ? -1.0 : 1.0) : 0.5;
-    const float2 dc = float2(s.uv_dx.x, s.uv_dy.x) * (repeat / s.laid_section.x * per);
+    float2 dc = float2(s.uv_dx.x, s.uv_dy.x) * (repeat / s.laid_section.x * per);
     // (Not so near where the road ends in the picture that the pixel reads past it, round to the
     // picture's other side: from afar a verge's edge took on the middle's line.)
     const float lo = min(span.x, span.y);
@@ -688,10 +688,15 @@ Hit road_image(Extras e, Hit s) {
         const float right = s.laid_section.w;
         // (Its middle where both sides do: a side road joining leaves the middle's line.)
         const float over = abs(across) < 0.35 ? min(left, right) : (across < 0.0 ? left : right);
-        if (over > 0.0 && over + 0.3 * (laid_noise(s.uv * repeat * 3.0, 4096.0) - 0.5) > 0.5) {
+        // (A worn end, where a pixel is finer than the wear.)
+        const float worn = 0.3 * saturate(1.5 - length(float2(s.uv_dx.y, s.uv_dy.y)) * repeat * 6.0);
+        if (over > 0.0 && over + worn * (laid_noise(s.uv * repeat * 3.0, 4096.0) - 0.5) > 0.5) {
             float t = (c - bare.x) / wide;
             t -= 2.0 * round(t * 0.5);
-            per = t < 0.0 ? -per : per;
+            if (t < 0.0) {
+                per = -per;
+                dc = -dc;
+            }
             c = bare.x + wide * abs(t);
         }
     }
@@ -2877,7 +2882,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         }
     }
     if (own) {
-        texture_feedback(extras, f, s, pixel);
+        texture_feedback(extras, f, textured, pixel); // (a road's picture: its own steps, not a tile's)
     }
     const float eye_distance = length(from_eye);
     const float pixel_size = eye_distance * 2.0 / max(f.p11 * f.height, 1e-6);

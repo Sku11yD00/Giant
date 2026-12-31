@@ -17,6 +17,8 @@
 // out again alone (its spline, the tiles it lies over); the others keep theirs.
 #pragma once
 
+#include "road_picture.h"
+
 #include "giant/core/jobs.h"
 #include "giant/geometry/mesh.h"
 #include "giant/render/renderer.h"
@@ -35,15 +37,6 @@
 
 namespace giant::editor {
 
-// How a road wears its images (its step's road_image and the rest).
-struct RoadImageLook {
-    world::RoadImageKind kind = world::RoadImageKind::automatic;
-    world::RoadImageWay way = world::RoadImageWay::automatic;
-    float length = 0.0f;
-    bool clear_crossings = true;
-    float width = 0.0f; // the road's (its mean, metres; 0: no images), what a picture's own length is found from
-    bool operator==(const RoadImageLook&) const = default;
-};
 // How a road looks (its step's road_* fields).
 struct RoadLook {
     Vec3 color{};

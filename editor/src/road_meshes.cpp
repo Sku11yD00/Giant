@@ -29,8 +29,10 @@ float width_of(const world::RecipeStep& s) {
 }
 
 RoadLook look_of(const world::RecipeStep& s) {
+    RoadImageLook image = road_image_look(s);
+    image.width = width_of(s);
     return {s.road_color, s.road_roughness, s.road_maps, std::max(s.road_tiling, world::k_min_road_tiling), s.road_puddles,
-            s.road_snow_tracks, s.road_dry_roughness, {s.road_image, s.road_image_way, s.road_image_length, s.road_clear_crossings, width_of(s)}};
+            s.road_snow_tracks, s.road_dry_roughness, image};
 }
 
 u64 mix(u64 h, u64 v) {
@@ -52,6 +54,19 @@ world::CellCoord cell_of(double x, double z) {
 // a side meets another road): one place, as far as slopes, heights and fades go.
 bool one_cut(const RoadStrip& s, usize r) { return s.along[r + 1] - s.along[r] < 0.02f; }
 
+// Whether a strip's left (or right) edge lies on another road at row r, or over a cut from it: a
+// cut's outer row with its inner one, so what a road's own section does (wheel tracks, puddles, its
+// picture's lines) ends over the road before it, not in a line across it.
+bool edge_joined(const RoadStrip& s, usize r, bool right) {
+    const usize n = s.across;
+    if (s.under.size() != s.points.size()) return false;
+    const auto at = [&](usize row) { return s.under[row * n + (right ? n - 1 : 0)] != 0; };
+    bool is = at(r);
+    for (usize q = r; !is && q > 0 && one_cut(s, q - 1); --q) is = at(q - 1);
+    for (usize q = r; !is && q + 1 < s.along.size() && one_cut(s, q); ++q) is = at(q + 1);
+    return is;
+}
+
 } // namespace
 
 geometry::TriangleMesh road_mesh(const std::vector<RoadStrip>& strips, float tiling, float skirt,
@@ -68,7 +83,13 @@ geometry::TriangleMesh road_mesh(const std::vector<RoadStrip>& strips, float til
         const u32 top = static_cast<u32>(mesh.vertices.size());
         const bool soft = s.soft.size() == usize{rows} * 2;
         const bool feet = s.feet.size() == usize{rows} * 2;
+        // (The two rows between which it comes to lie on another road stay whole at every level of
+        // detail: drawn out over a longer stretch, a picture's lines would end metres sooner from afar.)
+        const auto turns = [&](u32 a, u32 b) {
+            return edge_joined(s, a, false) != edge_joined(s, b, false) || edge_joined(s, a, true) != edge_joined(s, b, true);
+        };
         for (u32 r = 0; r < rows; ++r) {
+            const bool turn = (r > 0 && turns(r - 1, r)) || (r + 1 < rows && turns(r, r + 1));
             for (u32 c = 0; c < n; ++c) {
                 geometry::Vertex v;
                 v.position = s.points[usize{r} * n + c];
@@ -90,7 +111,7 @@ geometry::TriangleMesh road_mesh(const std::vector<RoadStrip>& strips, float til
                 const bool dips = s.under.size() == s.points.size();
                 const bool under_left = dips && s.under[usize{r} * n] != 0 && c <= 1;
                 const bool under_right = dips && s.under[usize{r} * n + n - 1] != 0 && c + 2 >= n;
-                ends.push_back(r == 0 || r + 1 == rows || soft_left || soft_right || under_left || under_right ? 1 : 0);
+                ends.push_back(r == 0 || r + 1 == rows || turn || soft_left || soft_right || under_left || under_right ? 1 : 0);
             }
         }
         for (u32 r = 0; r + 1 < rows; ++r) {
@@ -226,19 +247,8 @@ std::vector<u32> road_words(const std::vector<RoadStrip>& strips, const std::vec
         const usize n = s.across;
         if (n < 2 || s.points.size() != s.along.size() * n) continue;
         words.reserve(words.size() + s.points.size());
-        const bool dips = s.under.size() == s.points.size();
         for (usize r = 0; r < s.along.size(); ++r) {
-            // (A cut's outer row with its inner one: what the tracks and puddles do fades out over the
-            // road before it, instead of stopping in a line across it.)
-            const auto dipped = [&](usize side) {
-                if (!dips) return false;
-                const auto at = [&](usize row) { return s.under[row * n + side] != 0; };
-                bool is = at(r);
-                for (usize q = r; !is && q > 0 && one_cut(s, q - 1); --q) is = at(q - 1);
-                for (usize q = r; !is && q + 1 < s.along.size() && one_cut(s, q); ++q) is = at(q + 1);
-                return is;
-            };
-            const bool left = dipped(0), right = dipped(n - 1);
+            const bool left = edge_joined(s, r, false), right = edge_joined(s, r, true);
             const u32 word = geometry::pack_laid(s.half[r], left || right, left, right);
             for (usize c = 0; c < n; ++c) words[place(s.points[r * n + c])] = word;
             if (s.feet.size() == s.along.size() * 2) words[place(s.feet[r * 2])] = words[place(s.feet[r * 2 + 1])] = word;

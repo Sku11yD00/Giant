@@ -166,6 +166,7 @@ GIANT_TEST("roads: a road's look is checked, saved as text, partly given, and is
                 other.road_image_way = way;
                 other.road_image_length = way == RoadImageWay::up ? 7.5f : 0.0f;
                 other.road_clear_crossings = kind != RoadImageKind::half;
+                other.road_image_flipped = kind == RoadImageKind::half;
                 GIANT_CHECK(!check_recipe_step(other).has_value() && recipe_steps_alike(road, other) && !(road == other));
                 GroundRecipe given, read;
                 given.steps = {other};
@@ -616,11 +617,11 @@ GIANT_TEST("roads: a picture of a road is told from a tile, whole or half, eithe
     // A whole road running up the image, lines beside its verges and a dashed one in its middle: the
     // bare part is one lane, clear of the slices beside the lines.
     const ImageProfile whole = image(6, 58, 10, 54, {{12}, {51}, {32, 0.4f}});
-    RoadImageFit fit = fit_road_image(Kind::automatic, Way::automatic, whole, even);
+    RoadImageFit fit = fit_road_image(Kind::automatic, Way::automatic, false, whole, even);
     GIANT_CHECK(fit.strip && !fit.half && !fit.turned && near(fit.from, 6) && near(fit.to, 58));
     GIANT_CHECK(near(fit.plain_from, 14) && near(fit.plain_to, 31));
     // The same picture lying on its side.
-    RoadImageFit lying = fit_road_image(Kind::automatic, Way::automatic, even, whole);
+    RoadImageFit lying = fit_road_image(Kind::automatic, Way::automatic, false, even, whole);
     GIANT_CHECK(lying.turned);
     lying.turned = false;
     GIANT_CHECK(lying == fit);
@@ -628,36 +629,52 @@ GIANT_TEST("roads: a picture of a road is told from a tile, whole or half, eithe
     // line), or at its end.
     ImageProfile half = image(3, 53, 0, 46, {{42, 0.5f}});
     half[0].alpha = 0.4f;
+    half[0].color = {0.8f, 0.8f, 0.8f};
     half[1].alpha = 0.3f;
-    fit = fit_road_image(Kind::automatic, Way::automatic, even, half);
-    GIANT_CHECK(fit.strip && fit.half && fit.turned && near(fit.from, 3) && near(fit.to, 53));
+    fit = fit_road_image(Kind::automatic, Way::automatic, false, even, half);
+    GIANT_CHECK(fit.strip && fit.half && fit.turned && near(fit.from, 0) && near(fit.to, 53));
     GIANT_CHECK(near(fit.plain_from, 3) && near(fit.plain_to, 41));
     std::reverse(half.begin(), half.end());
-    fit = fit_road_image(Kind::automatic, Way::automatic, even, half);
-    GIANT_CHECK(fit.half && near(fit.from, 61) && near(fit.to, 11) && near(fit.plain_from, 23) && near(fit.plain_to, 61));
+    fit = fit_road_image(Kind::automatic, Way::automatic, false, even, half);
+    GIANT_CHECK(fit.half && near(fit.from, 64) && near(fit.to, 11) && near(fit.plain_from, 23) && near(fit.plain_to, 61));
+    // Its middle the other way when told.
+    const RoadImageFit swapped = fit_road_image(Kind::automatic, Way::automatic, true, even, half);
+    GIANT_CHECK(swapped.half && near(swapped.from, 11) && near(swapped.to, 61) && swapped.plain_from == fit.plain_from);
+    GIANT_CHECK(near(fit_road_image(Kind::automatic, Way::automatic, true, whole, even).from, 58));
+    // A whole road a slice or two off the image's middle is no half, however few slices one side has past it.
+    for (usize first = 1; first <= 6; ++first) {
+        fit = fit_road_image(Kind::automatic, Way::automatic, false, image(first, 58, 10, 54, {{12}, {51}}), even);
+        GIANT_CHECK(fit.strip && !fit.half && near(fit.from, first));
+        fit = fit_road_image(Kind::automatic, Way::automatic, false, image(6, 64 - first, 10, 54, {{12}, {51}}), even);
+        GIANT_CHECK(fit.strip && !fit.half && near(fit.to, 64 - first));
+    }
+    // Half a road said to be one, with no alpha to tell: its verge's side by its colour, either end.
+    GIANT_CHECK(fit_road_image(Kind::half, Way::up, false, image(0, 64, 0, 48, {{44}}), even).from == 0.0f);
+    fit = fit_road_image(Kind::half, Way::up, false, image(0, 64, 16, 64, {{19}}), even);
+    GIANT_CHECK(fit.from == 1.0f && fit.to == 0.0f && near(fit.plain_from, 21) && fit.plain_to == 1.0f);
     // Tiles stay tiles: no alpha, whatever is painted on them; holes all over; a decal, faded all round.
-    GIANT_CHECK(!fit_road_image(Kind::automatic, Way::automatic, image(0, 64, 10, 54, {{12}, {51}}), even).strip);
-    GIANT_CHECK(!fit_road_image(Kind::automatic, Way::automatic, whole, whole).strip);
-    GIANT_CHECK(!fit_road_image(Kind::automatic, Way::automatic, image(28, 36, 0, 64, {}), even).strip); // (a line's own decal)
+    GIANT_CHECK(!fit_road_image(Kind::automatic, Way::automatic, false, image(0, 64, 10, 54, {{12}, {51}}), even).strip);
+    GIANT_CHECK(!fit_road_image(Kind::automatic, Way::automatic, false, whole, whole).strip);
+    GIANT_CHECK(!fit_road_image(Kind::automatic, Way::automatic, false, image(28, 36, 0, 64, {}), even).strip); // (a line's own decal)
     ImageProfile leaves = even;
     for (usize k = 0; k < 64; ++k) leaves[k].alpha = k % 3 == 0 ? 0.6f : 0.3f;
-    GIANT_CHECK(!fit_road_image(Kind::automatic, Way::automatic, leaves, leaves).strip);
-    GIANT_CHECK(fit_road_image(Kind::tile, Way::up, whole, even) == RoadImageFit{});
+    GIANT_CHECK(!fit_road_image(Kind::automatic, Way::automatic, false, leaves, leaves).strip);
+    GIANT_CHECK(fit_road_image(Kind::tile, Way::up, false, whole, even) == RoadImageFit{});
     // Said to be one: without alpha the way it changes most is across it; the way may be said too.
     const ImageProfile painted = image(0, 64, 10, 54, {{12}, {51}});
-    fit = fit_road_image(Kind::whole, Way::automatic, even, painted);
+    fit = fit_road_image(Kind::whole, Way::automatic, false, even, painted);
     GIANT_CHECK(fit.strip && fit.turned && fit.from == 0.0f && fit.to == 1.0f && near(fit.plain_from, 14) && near(fit.plain_to, 50));
-    GIANT_CHECK(!fit_road_image(Kind::whole, Way::up, even, painted).turned);
-    GIANT_CHECK(fit_road_image(Kind::half, Way::automatic, even, painted).half);
+    GIANT_CHECK(!fit_road_image(Kind::whole, Way::up, false, even, painted).turned);
+    GIANT_CHECK(fit_road_image(Kind::half, Way::automatic, false, even, painted).half);
     // An uneven surface with nothing painted is bare from side to side; a line on it still ends it.
-    fit = fit_road_image(Kind::whole, Way::up, image(0, 64, 0, 64, {}, 0.04f), even);
+    fit = fit_road_image(Kind::whole, Way::up, false, image(0, 64, 0, 64, {}, 0.04f), even);
     GIANT_CHECK(fit.plain_from == 0.0f && fit.plain_to == 1.0f);
-    fit = fit_road_image(Kind::whole, Way::up, image(0, 64, 0, 64, {{20, 0.5f}}, 0.04f), even);
+    fit = fit_road_image(Kind::whole, Way::up, false, image(0, 64, 0, 64, {{20, 0.5f}}, 0.04f), even);
     GIANT_CHECK(near(fit.plain_from, 22) && fit.plain_to == 1.0f);
     // All stripes: no bare part (the picture is drawn as it is at crossings).
     ImageProfile stripes = even;
     for (usize k = 0; k < 64; k += 3) stripes[k].color = {0.9f, 0.9f, 0.9f};
-    fit = fit_road_image(Kind::whole, Way::up, stripes, even);
+    fit = fit_road_image(Kind::whole, Way::up, false, stripes, even);
     GIANT_CHECK(fit.plain_from == 0.0f && fit.plain_to == 0.0f);
     // How long it is: unstretched, whatever part of the image the road takes.
     GIANT_CHECK(std::abs(road_image_length({true, false, false, 0.0f, 1.0f}, 8.0f, 1.0f) - 8.0f) < 1e-5f);
