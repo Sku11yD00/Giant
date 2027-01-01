@@ -268,11 +268,21 @@ void PeopleState::walk(world::Scene& scene) {
             gone = along_way(*trip, gone, *feet);
             travel->walked(id, gone);
         }
+        // Under its way's end or over it, with no way up or down to it.
+        if (held.walking && !fresh && walker->short_of != 0.0 && held.path_end >= length) {
+            const bool up = walker->short_of > 0.0;
+            const PeopleTravel::Where there = stand(scene, held, entity);
+            travel->give_up(id, there, up);
+            continue;
+        }
         // There: at its way's end, or stopped by its follower on the way's
         // last stretch (as near the end as it comes: others stand there).
         const bool stopped = held.walking && !fresh && walker->phase == WalkerState::Phase::arrived;
         const double to_end = flat_distance(*feet, trip->points.back());
-        if ((length - gone <= k_walk_arrive && to_end <= k_walk_end) ||
+        // (On its way still, and under where it goes or on the stairs to it: not yet, its walker tells in a moment.)
+        const bool between = held.walking && !fresh && (walker->phase == WalkerState::Phase::walking || walker->phase == WalkerState::Phase::searching) &&
+                             std::fabs(feet->y - trip->points.back().y) > k_walk_level;
+        if ((!between && length - gone <= k_walk_arrive && to_end <= k_walk_end) ||
             (stopped && held.path_end >= length && to_end <= 2.0 * k_walk_end)) {
             const bool walked = held.walking;
             const PeopleTravel::Where there = stand(scene, held, entity);

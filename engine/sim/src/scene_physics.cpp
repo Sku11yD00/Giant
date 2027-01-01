@@ -804,6 +804,7 @@ bool ScenePhysics::clear(usize others) {
     m_hulls.clear();
     m_mesh_users.clear();
     m_mesh_waits.clear();
+    m_hull_waits.clear();
     m_waits_near.clear();
     m_waits_falls.clear();
     m_scene = 0;
@@ -1029,6 +1030,7 @@ void ScenePhysics::enqueue(const world::Scene& scene, world::EntityId id) {
     const bool dynamic = (e != nullptr && e->body == world::BodyKind::dynamic && e->shape != world::Shape::kit) ||
                          (it != m_entities.end() && it->second.dynamic);
     if (dynamic) {
+        if (m_hull_waits.erase(id) != 0) drop_wait(id); // (no kit any more: what it waits for from now on is its own)
         if (!m_driven.contains(id)) drop_wait(id); // (it stood there: it must not wait for itself)
         if (m_dynamic_queued.insert(id).second) m_dynamic_queue.push_back(id);
     } else if (m_queued.insert(id).second) {
@@ -1131,13 +1133,8 @@ u32 ScenePhysics::sync_entity(const world::Scene& scene, world::EntityId id, std
         Tracked& t = it->second;
         t.remake = true;
         t.mesh_waits = true;
-        if (!(t.look.transform.position == e->transform.position) || !(t.look.transform.rotation == e->transform.rotation)) {
-            m_physics.set_transform(t.body, e->transform.position, e->transform.rotation);
-            if (t.dynamic) m_physics.set_velocity(t.body, {}, {});
-            t.look.transform.position = e->transform.position;
-            t.look.transform.rotation = e->transform.rotation;
-            put_near(id, t);
-            drop_pose(id);
+        if (stand_at(id, t, e->transform)) {
+            // (Put where the scene has it now, at rest.)
         } else if (t.kinematic && !m_driven.contains(id) && !m_released.contains(id)) {
             // (Let go by what drove it: home, as the scene has it, whatever it still looks like.)
             m_physics.set_transform(t.body, e->transform.position, e->transform.rotation);
@@ -1204,7 +1201,7 @@ u32 ScenePhysics::sync_entity(const world::Scene& scene, world::EntityId id, std
 }
 
 bool ScenePhysics::entities_waiting() const {
-    return !m_queue.empty() || !m_dynamic_queue.empty() || m_scan_at < m_scan.size();
+    return !m_queue.empty() || !m_dynamic_queue.empty() || m_scan_at < m_scan.size() || !m_hull_waits.empty();
 }
 
 bool ScenePhysics::grounds_waiting() const { return entities_waiting() || !m_tile_queued.empty() || !m_building.empty() || !m_mesh_waits.empty(); }
@@ -1222,6 +1219,46 @@ bool ScenePhysics::ground_waiting(const world::Terrain& terrain, const DVec3& at
         }
     }
     return false;
+}
+
+std::shared_ptr<const ScenePhysics::HullShapes> ScenePhysics::hulls_on_their_way(const world::Scene& scene, const world::Entity& e) const {
+    if (e.shape != world::Shape::kit || e.body == world::BodyKind::none || kept_of(scene, e) != nullptr) return nullptr;
+    if (const auto it = m_entities.find(e.id); it != m_entities.end()) {
+        const Tracked& t = it->second;
+        // (One of a building is made with all of it, a broken one mended, at once.)
+        if (t.in != 0 || t.broken != nullptr || (!t.remake && same_body(t.look, e))) return nullptr;
+    }
+    const world::Kit* const kit = kit_for(e);
+    if (kit == nullptr) return nullptr;
+    std::shared_ptr<const HullShapes> hulls = hull_shapes(*kit, e.transform.scale);
+    return hulls != nullptr && !hulls->done.load(std::memory_order_acquire) ? hulls : nullptr;
+}
+
+void ScenePhysics::wait_for_hulls(const world::Entity& e, std::shared_ptr<const HullShapes> hulls) {
+    m_hull_waits[e.id] = std::move(hulls);
+    // Where it will stand: what walks or falls there waits, the rest of the world does not.
+    double reach = 0.0;
+    for (const world::KitPiece& p : kit_for(e)->pieces) {
+        const DVec3& at = p.transform.position;
+        float far = 0.5f * length(p.transform.scale);
+        for (const Vec3& v : p.hull) far = std::max(far, length(mul3(v, p.transform.scale)));
+        reach = std::max(reach, std::sqrt(at.x * at.x + at.y * at.y + at.z * at.z) + static_cast<double>(far));
+    }
+    const Vec3 s = abs3(e.transform.scale);
+    put_wait(e.id, MeshWait{e.transform.position, reach * static_cast<double>(std::max({s.x, s.y, s.z}))});
+    // (It keeps the body it has till then, where it is now.)
+    if (const auto it = m_entities.find(e.id); it != m_entities.end() && it->second.body != k_no_body) stand_at(e.id, it->second, e.transform);
+}
+
+bool ScenePhysics::stand_at(world::EntityId id, Tracked& t, const world::Transform& at) {
+    if (t.look.transform.position == at.position && t.look.transform.rotation == at.rotation) return false;
+    m_physics.set_transform(t.body, at.position, at.rotation);
+    if (t.dynamic) m_physics.set_velocity(t.body, {}, {});
+    t.look.transform.position = at.position;
+    t.look.transform.rotation = at.rotation;
+    put_near(id, t);
+    drop_pose(id);
+    return true;
 }
 
 void ScenePhysics::sync_entities(const world::Scene& scene, u32 budget) {
@@ -1255,9 +1292,28 @@ void ScenePhysics::sync_entities(const world::Scene& scene, u32 budget) {
         }
         return false;
     };
+    const bool all_now = budget == ~u32{0}; // (flush: none waits)
+    if (!m_hull_waits.empty()) {
+        std::vector<world::EntityId> ready;
+        for (const auto& [waits, hulls] : m_hull_waits) {
+            if (all_now || hulls->done.load(std::memory_order_acquire)) ready.push_back(waits);
+        }
+        std::sort(ready.begin(), ready.end());
+        for (const world::EntityId r : ready) {
+            if (m_queued.insert(r).second) m_queue.push_back(r);
+        }
+    }
     world::EntityId id = 0;
     while (fixed_budget > 0 && next_fixed(id)) {
         const world::Entity* e = scene.find_here(id);
+        if (m_hull_waits.erase(id) != 0) drop_wait(id); // (put down again if it still waits)
+        if (!all_now && m_settings.hulls_behind && e != nullptr) {
+            if (std::shared_ptr<const HullShapes> hulls = hulls_on_their_way(scene, *e); hulls != nullptr) {
+                wait_for_hulls(*e, std::move(hulls));
+                --fixed_budget;
+                continue;
+            }
+        }
         if (is_new_dynamic(id, e)) {
             if (m_dynamic_queued.insert(id).second) m_dynamic_queue.push_back(id);
             --fixed_budget;
@@ -1448,7 +1504,12 @@ void ScenePhysics::sync(world::Scene& scene, std::span<const world::EntityId> ch
         m_kits = scene.kits;
         ++m_kits_version;
         std::erase_if(m_whole, [](const auto& w) { return w.first.empty() || w.first.front() != k_joined_name; });
-        std::erase_if(m_hulls, [](const auto& w) { return w.first.empty() || w.first.front() != k_joined_name; });
+        // (Made of the kit's pieces alone: the other kits keep theirs, so a new house does not have a town's made
+        // anew. Every cut of a kit goes with it, and one with no room for another size starts over.)
+        std::erase_if(m_hulls, [&kits](const auto& h) {
+            if (!h.first.empty() && h.first.front() == k_joined_name) return false;
+            return h.second.size() >= k_whole_sizes || std::find(kits.begin(), kits.end(), world::name_of_kit(h.first)) != kits.end();
+        });
         ++m_near_version; // (what may join)
         // One gone from its building whose kit is another now does not come back into it.
         std::erase_if(m_away, [&](const auto& a) {
@@ -1861,7 +1922,7 @@ ScenePhysics::Stands ScenePhysics::tip(BodyId body, PieceOf& of, const BodyState
     const Tracked& t = m_entities.at(of.entity);
     const Broken::Piece& p = t.broken->pieces[of.piece];
     const world::Kit* kit = find_kit(t.look.kit);
-    if (kit == nullptr) return Stands::no;
+    if (kit == nullptr || t.remake) return Stands::no; // (its kit changed: made again in a moment)
     // Its box as it stood (level then), as it is turned now.
     const Quat turned = normalize(at.rotation * conjugate(normalize(kit->pieces[of.piece].transform.rotation)));
     const Vec3 size = p.hi - p.lo;

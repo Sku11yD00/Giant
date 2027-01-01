@@ -148,6 +148,7 @@ private:
         u64 scatter[9] = {}; // the scatter placements' serials around
         u64 entities = 0;    // the cell's entity stamp
         u64 large = 0;       // the large entities' stamp
+        u64 links = 0;       // the ends of the ways over in it (m_link_ends)
         u64 water = 0;       // the waters' reaching the cell (m_waters: their stamps summed)
         bool operator==(const Inputs&) const = default;
     };
@@ -168,6 +169,7 @@ private:
         world::Terrain terrain;
         std::vector<nav::Obstacle> obstacles;
         std::vector<world::Water> waters; // those reaching the cell
+        std::vector<DVec3> link_ends;     // the links' in it
     };
     Job job_of(const world::Scene& scene, world::CellCoord cell) const;
     void start(const world::Scene& scene, world::CellCoord cell);
@@ -181,6 +183,7 @@ private:
     JobSystem m_jobs{2};
     nav::NavMap m_map;
     std::vector<world::NavLink> m_links; // the scene's, as last given to the map
+    std::unordered_map<world::CellCoord, std::vector<DVec3>, world::CellCoordHash> m_link_ends; // of those not off, by cell
     u64 m_links_frame = ~u64{0};         // the frame they were last compared whole
     u64 m_scene = 0;
     // Each entity's obstacles and the cells they reach; each cell's entities.
