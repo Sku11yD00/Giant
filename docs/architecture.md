@@ -487,7 +487,8 @@ an offline cooker can use it without a device.
   where the depth there is nearer than the ray by more than a bias
   (growing with distance) and by less than a thickness (0.1 m plus 1% of
   the distance, so things far in front do not shade what is behind
-  them). The shadow fades over the march's last quarter and by the
+  them, and no more than the thing is wide on screen, `drawn_narrow`:
+  a thin post's foot had a dark block beside it). The shadow fades over the march's last quarter and by the
   screen's edges; off screen and sky samples do not shade. The result
   (r32_float, the sun let through) is read by shading where the sun
   still lights the pixel after its shadow pages and cloud shadow. Kept
@@ -1131,10 +1132,10 @@ an offline cooker can use it without a device.
   inside. Each lamp shadow face drawn is measured on the GPU (one group
   a face): the box of all points its taps could call lit (each texel's
   ray out to what it holds there, `* 1.0005`, or the range where it holds
-  nothing, over the texel and a half each way within which `light_shadow`
+  nothing, over the two texels each way within which `light_shadow`
   lets it light a point), read back through a ring like L6's. Once all of a
   lamp's faces are read, drawn from where it is now, it has a lit box
-  (the faces' boxes, each a texel and a half wider at its far end, 5 cm
+  (the faces' boxes, each a texel and a half wider at its far end, 1 cm
   more, and round the lamp to its shadow's near distance; within its
   sphere): no point outside it is lit. Binning then places it by that
   box, tests it for view and hides it by it (`light_hidden_box`, the box
@@ -1282,7 +1283,7 @@ an offline cooker can use it without a device.
   under the sun's soft edges): with four taps alone, shadows on a wall with its lamp right by it had
   saw teeth a hand high. Each tap is held against the surface's own depth
   at its texel where that is nearer the lamp (`LightTexel::slope`), and a point is lit
-  only where a texel within one and a half is as far as the point itself
+  only where a texel within two is as far as the point itself
   (a floor carried on under a wall would let the light through). Known
   limit: within half a texel of a wall's foot the floor may be a fifth
   darker. 4 loads of four texels a lamp, 40 at an
@@ -5442,8 +5443,17 @@ strikes far softer than its whole mass, and the default strength keeps a
 tree of the same size from felling its neighbour: no chain through a whole
 forest. `impact` reaches trees as well (the distance is to the trunk's
 segment, foot to top). At most 64 trees start falling a step, the hardest
-struck first, 512 move at once and 16384 lie fallen; blows past that are
-shrugged off (counted). A fallen tree at rest sleeps (costing the steps
+struck first, and 512 move at once as bodies. The rest a blow is enough for
+wait their turn (`ForestStats::queued`): more bodies the next steps, and
+once 512 move, trees tipped over with none (`Forest::Tip`: a rod about its
+foot, 3/2 g sin(angle) / height, to where a tree laid far off would lie, one
+small spring back; 256 a step). So a wood stamped flat goes down in one
+sweep from the blow outward, 6000 trees started within half a second and
+down in two to four (the tall ones last), where waiting for bodies to
+come to rest would take minutes. They strike nothing on their way and lie
+with no body. A cell placed again meanwhile (the stomp dents its ground)
+carries both along; kept or saved meanwhile, each is kept as it will lie.
+16384 lie fallen; blows past that are shrugged off (counted). A fallen tree at rest sleeps (costing the steps
 nothing) and wakes, falling on, when what it rests on goes (a tree it leant
 on felled, a building's piece come loose).
 
@@ -5453,9 +5463,9 @@ body's pose with the point's scale). `emit_scatter` draws a cell's fallen
 trees after all its other points, so while the same trees are falling only
 their instances are made again, in place (`rebuild_fallen`, telling the
 renderer only that range changed, as a ground-only change does); a tree
-starting to fall or standing up again rebuilds the cell once, at most 8
+starting to fall or standing up again rebuilds the cell, at most 8
 cells a frame (`SceneFrame::fallen_rebuilds_per_frame`; the rest wait for
-the next frames, drawn as they were). A stale list
+the next frames, drawn as they were, those that waited longest first). A stale list
 (another serial) is never drawn. Stopping simulating stands every tree up
 again; a cell placed again does so for its trees; a new scene forgets the
 forest's ids as the scene's bodies clear the world whole
@@ -5574,7 +5584,8 @@ What breaks costs by distance from the camera, in rings:
   by `impact` is laid down at once (`Forest::lay`): tipped about its foot
   away from the blow until its top meets the first fixed body a ray down
   finds there that is not a standing trunk (45 to 108 degrees over), at most `lays_per_impact`
-  (2048) a blow, hardest first. The editor gives the forest the scatter
+  (2048) a blow at once, hardest first (the rest tip over in the next steps,
+  and so does one near the camera whose trunk is not made yet). The editor gives the forest the scatter
   cells the blow reaches first (`PhysicsState::impact`, nearest first, at
   most 65536 points), and keeps a far cell only while trees in it lie.
 - Far: the voxel world follows the instances, so rubble and fallen trees
@@ -16167,8 +16178,8 @@ the view, so every mesh casts at the detail its shadow texels need.
   particles, for the other surfaces of a multisampled edge pixel (its own
   surface alone takes the soft edge; they hold a share of the pixel each),
   or with softness 0. Where a texel of the
-  point's own level covers more than two pixels (all of it from three
-  and a half) a sharp edge is read once more (`shadow_edge`, with softness 0
+  point's own level covers more than `shadow_edge_pixels` (2.5; all of
+  it from one more; Medium 3.5, Low 5: close up alone) a sharp edge is read once more (`shadow_edge`, with softness 0
   too): the 3 x 3 filter is narrower than the steps a slanting edge is
   drawn in, and showed them as saw teeth (the owner's PC, 2026-12-31, a
   cube under a slab). `shadow_edge_lit` (common.slang) reads 12 x 12

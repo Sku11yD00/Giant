@@ -56,6 +56,7 @@ struct Shadows {
     float3 prev_z;
     float prev_depth_offset;
     float soft; // the sun's width as seen from the ground (the tangent of its angle); 0: hard edges
+    float edge_pixels; // a texel over more pixels than this has its slanted edges drawn straight (RenderSettings::shadow_edge_pixels)
     float grow; // how far casters were grown when drawn, texels of each level (RenderSettings::grow_pixels)
     // A giant's shadow: her ball's middle across the light (camera-relative, on x and y), its
     // radius with her edge's width, and that width, metres (0: none this frame).
@@ -1085,12 +1086,12 @@ float sun_visibility_from(Shadows s, float3 world, float3 n, float3 l, float pix
         } else {
             lit = shadow_bilinear(table, atlas, own.level_at, own.lv, own.uv, own.depth);
         }
-        // An edge where a texel of the point's level covers more than two pixels (all from three and a
-        // half on: less shows no teeth, and a wood is all edges) is drawn again, straight; with
+        // An edge where a texel of the point's level covers more than `edge_pixels` (all from one
+        // more on: less shows no teeth, and a wood is all edges) is drawn again, straight; with
         // softness 0 too. By `lit` alone (not quite 0 or 1 by rounding): `near_lit` lies between them all
         // through a shadow cast from about `reach`. Not on the finest level where all of it is cast from
         // over twice `reach`: shadow_soften's wider filter draws that edge.
-        const float shows = saturate((own.lv.texel_size / max(pixel_size, 1e-6) - 2.0) / 1.5);
+        const float shows = saturate(own.lv.texel_size / max(pixel_size, 1e-6) - s.edge_pixels);
         const bool drawn_soft = soft_here && near_lit >= 0.999 && own.level == 0u;
         if ((soft_here || (full && soften && s.soft <= 0.0)) && !drawn_soft && shows > 0.0 && lit > 0.001 && lit < 0.999) {
             shadow_edge(own, table, atlas, shows, lit, near_lit);

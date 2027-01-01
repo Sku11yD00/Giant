@@ -720,7 +720,7 @@ struct ResolveExtras {
     u32 shadow_requests; // write descriptor: a bit per page slot, level after level
     float shadow_texel;  // level 0's texel, metres
     float shadow_x[4];   // the light's axes (camera-relative dot products); x.w: 1 / depth range
-    float shadow_y[4];
+    float shadow_y[4];   // y.w: shadow_edge_pixels in quarters + the sun's width (under a quarter)
     float shadow_z[4];   // z.w: the depth offset (depths from the CPU's anchor, ShadowPages::depth_offset)
     // What uses the voxel fields at the top (either sets them).
     u32 far_on;   // bit 0: the far field marches; bits 8 to 15: how dark its stand-ins' shadows are, of 255 (0: none)

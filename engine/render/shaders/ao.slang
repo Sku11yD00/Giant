@@ -266,7 +266,7 @@ void cs_denoise(uint3 id : SV_DispatchThreadID) {
 // push.radius metres and at most k_contact_pixels on screen, starting at
 // a fixed offset of a 4x4 pattern (no history). A step behind the drawn
 // depth by more than a bias (growing with distance) and less than an
-// object's assumed thickness is in shadow. Writes how much of the sun gets
+// object's assumed thickness (no more than it is wide: drawn_narrow) is in shadow. Writes how much of the sun gets
 // through (r32_float, 0 to 1; 1 where nothing is drawn or the surface
 // faces away from the sun, which shading leaves dark anyway), softened
 // over the ray's last quarter and by the screen's edges.
@@ -285,6 +285,21 @@ bool drawn_laid(int2 pixel) {
     }
     const uint instance = read_buffer(push.visible).Load(push.visible_offset + (entry - 1u) * 8u);
     return (read_buffer(push.instances).Load(push.instance_offset + instance * k_instance_bytes + 52u) & 0x40000000u) != 0u;
+}
+
+// Whether what is drawn at a pixel, `z` metres off, is narrower than `behind` metres across or up the
+// screen: nothing is taken to be deeper than it is wide. (All was taken for `thickness` deep: beside a
+// thin post's foot stood a dark block with ragged sides, the owner's PC, 2026-12-31.) `z` + half of
+// `behind` tells it from what stands behind it: the step lies in front of that.
+bool drawn_narrow(Texture2D<float> depth, int2 pixel, float z, float behind, Frame f) {
+    const int off = max(int(ceil(0.25 * behind * f.p11 * f.height / z)), 1);
+    const int2 last = int2(int(f.width) - 1, int(f.height) - 1);
+    const float far = f.near_plane / (z + 0.5 * behind); // (depth grows towards the eye)
+    const float4 at = float4(depth.Load(int3(max(pixel - int2(off, 0), int2(0, 0)), 0)),
+                             depth.Load(int3(min(pixel + int2(off, 0), last), 0)),
+                             depth.Load(int3(max(pixel - int2(0, off), int2(0, 0)), 0)),
+                             depth.Load(int3(min(pixel + int2(0, off), last), 0)));
+    return (at.x < far && at.y < far) || (at.z < far && at.w < far);
 }
 
 [shader("compute")]
@@ -351,7 +366,8 @@ void cs_contact(uint3 id : SV_DispatchThreadID) {
         const float scene_z = f.near_plane / sd;
         const float behind = -q.z - scene_z; // how far the step is behind what is drawn there
         const float bias = 0.02 + 0.002 * scene_z;
-        if (behind > bias && behind < thickness && !drawn_laid(met)) { // (asked of the few that would shade)
+        if (behind > bias && behind < thickness && !drawn_laid(met) && // (asked of the few that would shade)
+            !drawn_narrow(depth, met, scene_z, behind, f)) {
             const float2 edge = min(uv, 1.0 - uv);
             const float fade = saturate(min(edge.x, edge.y) * 20.0) * saturate(4.0 * (1.0 - t / len));
             lit = min(lit, 1.0 - fade);
