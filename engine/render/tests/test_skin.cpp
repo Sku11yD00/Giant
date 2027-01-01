@@ -8,6 +8,7 @@
 #include "giant/render/renderer.h"
 
 #include "giant_test.h"
+#include "screen_box.h"
 #include "shadow_pages.h"
 #include "skin_lod.h"
 
@@ -1395,6 +1396,8 @@ GIANT_TEST("skin: people get a draw of their own only with one of them in the vi
     GIANT_CHECK(!people());
     materials[1].skin_look = 0;
     GIANT_CHECK(!people()); // (no such look: a plain thing)
+    const auto box = [&] { return s.renderer->last_stats().people_pixels; };
+    GIANT_CHECK(box() == 0);
     frame.skin_looks = skins;
     frame.eye_looks = eyes;
     frame.hair_card_looks = hairs;
@@ -1402,8 +1405,10 @@ GIANT_TEST("skin: people get a draw of their own only with one of them in the vi
     const u32 with = s.renderer->last_stats().draws;
     instances[1].position = {1.5, 0.0, 40.0}; // behind
     GIANT_CHECK(!people());
-    instances[1].position = {0.0, 0.0, -4000.0}; // far ahead
-    GIANT_CHECK(people());
+    instances[1].position = {0.0, 0.0, -400.0}; // far ahead: a few pixels, not the screen
+    GIANT_CHECK(people() && box() > 0 && box() < 100);
+    instances[1].position = {0.0, 0.0, -0.5}; // round the eye
+    GIANT_CHECK(people() && box() == 320u * 180u);
     instances[1].position = {1.5, 0.0, -4.0};
     materials[1].skin_look = k_no_skin_look;
     GIANT_CHECK(!people() && s.renderer->last_stats().draws < with);
@@ -1416,7 +1421,50 @@ GIANT_TEST("skin: people get a draw of their own only with one of them in the vi
         frame.settings.debug_view = view;
         GIANT_CHECK(people());
     }
+    // Plants the GPU grows, one kind of them with such a material: anywhere, so all of the screen.
+    frame.settings.debug_view = DebugView::lit;
+    instances[1].position = {1.5, 0.0, 40.0};
+    GIANT_CHECK(!people());
+    s.renderer->set_foliage_ground_grid(64.0, 2);
+    GIANT_CHECK(s.renderer->set_foliage_heights(0, 0, std::vector<float>(4, 0.0f)));
+    std::vector<FoliageKind> kinds(1);
+    kinds[0].mesh = s.renderer->builtin(BuiltinMesh::plane);
+    frame.foliage = kinds;
+    GIANT_CHECK(!people());
+    kinds[0].material = 1;
+    GIANT_CHECK(people() && box() == 320u * 180u);
     GIANT_CHECK(!s.device->device_lost());
+}
+
+GIANT_TEST("skin: a screen box holds every point of the spheres put in it") {
+    GIANT_CHECK(ScreenBox{}.empty() && ScreenBox{}.pixels(320, 180) == (std::array<u32, 4>{}));
+    GIANT_CHECK(ScreenBox::all().whole() && ScreenBox::all().pixels(320, 180) == (std::array<u32, 4>{0, 0, 320, 180}));
+    constexpr float k_x = 0.9f, k_y = 1.6f; // the projection's scales
+    u32 state = 7;
+    const auto random = [&state](float from, float to) {
+        state = state * 1664525u + 1013904223u;
+        return from + (to - from) * static_cast<float>(state >> 8) / 16777216.0f;
+    };
+    u32 small = 0;
+    for (int i = 0; i < 400; ++i) {
+        const Vec3 c{random(-30.0f, 30.0f), random(-20.0f, 20.0f), random(-60.0f, 2.0f)};
+        const float r = random(0.01f, 6.0f);
+        ScreenBox box;
+        box.add(c, r, k_x, k_y, 0.1f);
+        const auto p = box.pixels(3840, 2160);
+        small += p[2] - p[0] < 1000 ? 1u : 0u;
+        for (int k = 0; k < 40; ++k) {
+            const Vec3 way = normalize_or_zero(Vec3{random(-1.0f, 1.0f), random(-1.0f, 1.0f), random(-1.0f, 1.0f)});
+            const Vec3 at = c + way * r;
+            if (!(at.z < -0.1f)) continue;
+            const float x = (k_x * at.x / -at.z * 0.5f + 0.5f) * 3840.0f;
+            const float y = (0.5f - k_y * at.y / -at.z * 0.5f) * 2160.0f;
+            if (x < 0.0f || y < 0.0f || x >= 3840.0f || y >= 2160.0f) continue;
+            GIANT_CHECK(x >= static_cast<float>(p[0]) && x < static_cast<float>(p[2]) && y >= static_cast<float>(p[1]) &&
+                        y < static_cast<float>(p[3]));
+        }
+    }
+    GIANT_CHECK(small > 100);
 }
 
 GIANT_TEST("skin: d3d12 relief rounds a coarse skinned ball up close, with no holes") {

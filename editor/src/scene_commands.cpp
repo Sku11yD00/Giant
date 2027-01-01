@@ -1582,6 +1582,7 @@ Json render_settings_json(const EditorState& state) {
               {"half_size_bounce", s.half_size_bounce},
               {"sun_pass", s.sun_pass},
               {"people_pass", s.people_pass},
+              {"people_pixels", s.people_pixels},
               {"open_pass", s.open_pass},
               {"edge_pass", s.edge_pass},
               {"edge_room", s.edge_room},

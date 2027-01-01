@@ -218,8 +218,8 @@ follow without touching the renderer.
   its GPU, once: it keeps the result, and compiles again after a driver
   update or for a shader that changed. One after another the renderer's
   pipelines took 135 s that way on the owner's RTX 5090 (2026-12-25; 1 s on
-  the next start), nearly all of it the ten resolve shaders at 10 to 20 s
-  each, on one of 32 threads. So `Renderer::init` puts them on a
+  the next start), nearly all of it the ten resolve shaders (now fourteen, with
+  people's own) at 10 to 20 s each, on one of 32 threads. So `Renderer::init` puts them on a
   `PipelineList` and has them made together:
   `Device::create_pipelines` compiles on threads of its own
   (`src/pipeline_batch.h`: all of the processor's but one, 8 at the most: 31 s; more do
@@ -526,9 +526,13 @@ an offline cooker can use it without a device.
   owner's PC, 2026-12-31: nobody in view). So `ps_main` and its kin hold none
   of it (`g_no_people` takes their bits out of a material's flags, and the
   compiler the code behind them), and where one has its bounds in the view
-  (`RenderStats::people_pass`) a second draw over the screen, `ps_people`,
-  shades their pixels alone. Each draw leaves the other's pixels before it
-  works anything out for them. Glass holds none of it either; the edge pass
+  (`RenderStats::people_pass`) a second draw, `ps_people`, shades their
+  pixels alone, over the box of the screen they can be in (`ScreenBox`,
+  `RenderStats::people_pixels`). Inside it each draw asks whose a pixel is
+  (`shows_people`) and leaves the other's before it shades anything. The box
+  is generous (sway, skin's relief): a person's pixel outside it would be
+  shaded as a plain thing. Nobody in the view, and skin's light spreading
+  does not run either. Glass holds none of it either; the edge pass
   and a mirrored view keep all of it in one shader.
 - **How open to the sky (rain and snow under roofs).** Looked for beside
   the sun's shadows (`cs_sun_open`, where rain, snow or blown sand lies and the cover

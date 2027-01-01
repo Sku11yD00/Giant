@@ -827,6 +827,7 @@ GIANT_TEST("render: skin spreads its light in a pass of its own after shading, w
     std::vector<Instance> instances(1);
     instances[0].mesh = s.renderer->builtin(BuiltinMesh::sphere);
     instances[0].position = {0.0, 0.0, -5.0};
+    instances[0].material = 1;
     std::vector<Material> materials(2);
     materials[1].skin_look = 0;
     std::vector<SkinLook> looks(1);
@@ -874,6 +875,13 @@ GIANT_TEST("render: skin spreads its light in a pass of its own after shading, w
     materials[1].skin_look = 0;
     s.draw(frame);
     GIANT_CHECK(s.renderer->last_stats().subsurface_scattering);
+    // None of it in the view: no pass.
+    instances[0].position = {0.0, 0.0, 50.0};
+    s.draw(frame);
+    GIANT_CHECK(!s.renderer->last_stats().subsurface_scattering && !s.renderer->last_stats().people_pass);
+    instances[0].position = {0.0, 0.0, -5.0};
+    s.draw(frame);
+    GIANT_CHECK(s.renderer->last_stats().subsurface_scattering && s.renderer->last_stats().people_pass);
     // A look that spreads nothing (strength 0): two lobes, no pass.
     looks[0].strength = 0.0f;
     s.draw(frame);
@@ -15637,7 +15645,13 @@ GIANT_TEST("render: d3d12 an eye: a black pupil in a coloured iris with a dark r
         frame.view.position = {300.0, 0.5, 0.0};
         materials[1].base_color = {0.4f, 0.4f, 0.4f};
         frame.lighting.background = {1.0f, 0.0f, 1.0f};
-        for (const bool eye : {true, false}) {
+        const RenderSettings before = frame.settings;
+        for (const int kind : {0, 1, 2, 3}) { // (2 and 3 with every target shading has: gloss, reflections, skin's light set aside)
+            const bool eye = (kind & 1) == 0;
+            const bool all = kind >= 2;
+            frame.settings.reflections = all;
+            frame.settings.screen_space_reflections = all;
+            frame.settings.subsurface_scattering = all;
             materials[0].eye_look = eye ? 0u : k_no_eye_look;
             instances[1].position = DVec3{300.0, 0.005, 50.0};
             const std::vector<u8> alone = draw();
@@ -15657,7 +15671,7 @@ GIANT_TEST("render: d3d12 an eye: a black pupil in a coloured iris with a dark r
                     const auto far_off = [&](const std::vector<u8>& image, u32 row) {
                         const auto was = at(alone, x, row);
                         const auto now = at(image, x, row);
-                        return std::max({std::abs(was[0] - now[0]), std::abs(was[1] - now[1]), std::abs(was[2] - now[2])}) > 1;
+                        return std::max({std::abs(was[0] - now[0]), std::abs(was[1] - now[1]), std::abs(was[2] - now[2])}) > (all ? 8 : 1); // (reflections of the lid itself)
                     };
                     const auto p = at(by_skin, x, y);
                     empty += p[0] > 200 && p[1] < 30 && p[2] > 200 ? 1 : 0;
@@ -15669,12 +15683,13 @@ GIANT_TEST("render: d3d12 an eye: a black pupil in a coloured iris with a dark r
                     }
                 }
             }
-            std::printf("    %s beside skin: %d pixels, %d not as beside a plain thing; lid %d, background through %d\n",
-                        eye ? "an eye" : "a plain thing", shared, other, lid, empty);
+            std::printf("    %s beside skin%s: %d pixels, %d not as beside a plain thing; lid %d, background through %d\n",
+                        eye ? "an eye" : "a plain thing", all ? " (all targets)" : "", shared, other, lid, empty);
             GIANT_CHECK(shared > 500 && lid > 100 && other == 0 && empty == 0);
         }
         materials[0].eye_look = 0;
         frame.lighting.background = {};
+        frame.settings = before;
         instances.pop_back();
         materials.pop_back();
         frame.skin_looks = {};

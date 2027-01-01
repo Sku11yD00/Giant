@@ -40,6 +40,7 @@
 #include "frost_map.h"
 #include "streaming.h"
 #include "relief.h"
+#include "screen_box.h"
 #include "subsurface.h"
 #include "voxel_light.h"
 #include "voxel_scene.h"
@@ -6667,23 +6668,14 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     const Mat4 view_proj = view_projection(frame.view, aspect);
     const Mat4 view = view_from_orientation(frame.view.orientation);
     const geometry::Frustum frustum = geometry::frustum_from_view_projection(view_proj);
-    // Whether an instance of a material `wanted` has its bounds (by `wider` times) in the view.
-    const auto any_in_view = [&](auto&& wanted, float wider) {
-        bool found = false;
+    // Each instance of a material `wanted` to `each`, until it says stop (a cell drawn whole with none is passed over).
+    const auto each_wanted = [&](auto&& wanted, auto&& each) {
+        if (std::none_of(frame.materials.begin(), frame.materials.end(), wanted)) return;
+        bool going = true;
         const auto is = [&](u32 material) { return material < frame.materials.size() && wanted(frame.materials[material]); };
-        const auto look_at = [&](u32 i) {
-            const Instance& in = frame.instances[i];
-            if (found || !is(in.material)) return;
-            const geometry::ClusterMesh* m = mesh(in.mesh);
-            if (m == nullptr) return;
-            const Skin* skin = m_meshes[in.mesh].skin.get();
-            const geometry::Sphere& b = skin != nullptr ? skin->bounds : m->bounds;
-            const Vec3 c = to_camera_relative(in.position, frame.view.position) +
-                           rotate(in.rotation, Vec3{b.center.x * in.scale.x, b.center.y * in.scale.y, b.center.z * in.scale.z});
-            const float s = std::max({std::fabs(in.scale.x), std::fabs(in.scale.y), std::fabs(in.scale.z)});
-            found = geometry::sphere_in_frustum(frustum, c, b.radius * s * wider);
+        const auto pass_on = [&](u32 i) {
+            if (going && is(frame.instances[i].material) && mesh(frame.instances[i].mesh) != nullptr) going = each(frame.instances[i]);
         };
-        // (Cells drawn whole with none are passed over; the first in view ends the looking.)
         each_valid(
             [&](const DrawnCell& c) {
                 bool any = false;
@@ -6692,23 +6684,57 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
                     kept[g] = is(c.look->materials[g]);
                     any = any || kept[g];
                 }
-                for (u32 at = c.at; any && !found && at < c.at + c.drawn; ++at) {
+                for (u32 at = c.at; any && going && at < c.at + c.drawn; ++at) {
                     const u32 i = m_valid[at];
-                    if (kept[c.look->material_of[i - c.look->first]]) look_at(i);
+                    if (kept[c.look->material_of[i - c.look->first]]) pass_on(i);
                 }
             },
-            look_at);
-        return found;
+            pass_on);
+    };
+    const auto seen_sphere = [&](const Instance& in, const geometry::Sphere& b) {
+        const Vec3 c = to_camera_relative(in.position, frame.view.position) +
+                       rotate(in.rotation, Vec3{b.center.x * in.scale.x, b.center.y * in.scale.y, b.center.z * in.scale.z});
+        return geometry::Sphere{c, b.radius * std::max({std::fabs(in.scale.x), std::fabs(in.scale.y), std::fabs(in.scale.z)})};
     };
     // Glass's passes only with an instance of glass whose bounds are in the view.
-    m_glass_in_view = frame.settings.glass && frame.settings.debug_view == DebugView::lit &&
-                      any_in_view([](const Material& m) { return m.glass; }, 1.0f);
-    // People's draw likewise (skin, eyes, hair cards: ps_people). One missed here would be shaded
-    // as a plain thing, so their bounds count for a little more than what culls them.
+    m_glass_in_view = false;
+    if (frame.settings.glass && frame.settings.debug_view == DebugView::lit) {
+        each_wanted([](const Material& m) { return m.glass; },
+                    [&](const Instance& in) {
+                        const Skin* skin = m_meshes[in.mesh].skin.get();
+                        const geometry::Sphere s = seen_sphere(in, skin != nullptr ? skin->bounds : mesh(in.mesh)->bounds);
+                        m_glass_in_view = geometry::sphere_in_frustum(frustum, s.center, s.radius);
+                        return !m_glass_in_view;
+                    });
+    }
+    // Where on the screen people are (skin, eyes, hair cards): their draw's box (ps_people). One
+    // outside it is shaded as a plain thing, so their bounds count for more than what culls them: skin's relief may
+    // reach 0.75 of them further, an unposed mesh sway 0.63 in the wind; and both the pose set and the one drawn.
     const auto people = [&](const Material& m) {
         return m.skin_look < frame.skin_looks.size() || m.eye_look < frame.eye_looks.size() || m.hair_card_look < frame.hair_card_looks.size();
     };
-    m_people_in_view = std::any_of(frame.materials.begin(), frame.materials.end(), people) && any_in_view(people, 1.25f);
+    ScreenBox people_screen;
+    const auto show = [&](const geometry::Sphere& s) {
+        constexpr float k_wider = 1.8f;
+        if (geometry::sphere_in_frustum(frustum, s.center, s.radius * k_wider)) {
+            const Vec4 at = view * Vec4{s.center.x, s.center.y, s.center.z, 1.0f};
+            people_screen.add({at.x, at.y, at.z}, s.radius * k_wider, focal / aspect, focal, near_plane);
+        }
+    };
+    each_wanted(people, [&](const Instance& in) {
+        if (const Skin* skin = m_meshes[in.mesh].skin.get(); skin != nullptr) {
+            show(seen_sphere(in, skin->bounds));
+            show(seen_sphere(in, skin->posed_bounds));
+        } else {
+            show(seen_sphere(in, mesh(in.mesh)->bounds));
+        }
+        return !people_screen.whole();
+    });
+    // (Plants the GPU grows are never looked at here: one of such a material, and it is the whole screen.)
+    for (const FoliageKind& f : m_foliage_kinds) {
+        if (f.material < frame.materials.size() && people(frame.materials[f.material])) people_screen = ScreenBox::all();
+    }
+    m_people_box = people_screen.pixels(m_width, m_height);
     gpu::FrameConstants k{};
     std::memcpy(k.view_proj, view_proj.m, sizeof(k.view_proj));
     float view_rows[12];
@@ -7879,13 +7905,15 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     // material this frame): shading sets it aside into m_subsurface[0].
     // (Its kernel uploaded first: once shading has set the light aside, the
     // pass must run.)
+    // (With none of it in the view neither, but its targets stay: she only looked away.)
     rhi::TransientMemory spread_kernel{};
-    if (settings.subsurface_scattering && lit_view && data.spread && ensure_subsurface()) {
+    const bool spreads = settings.subsurface_scattering && lit_view && data.spread && ensure_subsurface();
+    if (spreads && m_people_box[2] != 0) {
         spread_kernel =
             cmd.upload({reinterpret_cast<const u8*>(m_subsurface_kernel.data()), sizeof(m_subsurface_kernel)});
     }
     const bool spread = spread_kernel.data != nullptr;
-    m_subsurface_idle = spread ? 0u : m_subsurface_idle + 1u;
+    m_subsurface_idle = spreads ? 0u : m_subsurface_idle + 1u;
     constexpr u32 k_subsurface_idle_frames = 600;
     if (m_subsurface[0].valid() && m_subsurface_idle > k_subsurface_idle_frames) {
         for (rhi::TextureHandle& t : m_subsurface) {
@@ -7959,8 +7987,11 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     push.tile_rows = data.tile_rows;
     push.specular_aa = settings.specular_antialiasing ? 1u : 0u;
     gpu::ResolveExtras extras{};
-    extras.people_on = m_people_in_view ? 1u : 0u;
-    m_stats.people_pass = m_people_in_view;
+    extras.people_from = m_people_box[0] | (m_people_box[1] << 16);
+    extras.people_to = m_people_box[2] | (m_people_box[3] << 16);
+    const bool people_pass = m_people_box[2] != 0;
+    m_stats.people_pass = people_pass;
+    m_stats.people_pixels = (m_people_box[2] - m_people_box[0]) * (m_people_box[3] - m_people_box[1]);
     extras.frost_map = m_device.read_descriptor(m_frost_map); // (frost on glass: glass_wear)
     if (data.glow.data != nullptr) {
         extras.glow = data.glow.descriptor;
@@ -8476,11 +8507,12 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     cmd.push(push);
     cmd.draw(3);
     ++m_stats.draws;
-    if (m_people_in_view) {
+    if (people_pass) {
         // (Skin, eyes and hair cards, whose pixels the draw above left: each shader without the other's part.)
         cmd.set_pipeline(screen_reflections ? (spread ? m_people_spread : m_people)
                                             : (spread ? m_people_direct_spread : m_people_direct));
         cmd.push(push);
+        cmd.set_scissor(m_people_box[0], m_people_box[1], m_people_box[2] - m_people_box[0], m_people_box[3] - m_people_box[1]);
         cmd.draw(3);
         ++m_stats.draws;
     }
