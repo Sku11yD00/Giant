@@ -83,7 +83,7 @@ static const uint k_material_glass = 64u;     // gpu::k_material_glass (how far 
 static const uint k_material_look_shift = 8u;
 static const uint k_material_season_leaves = 1u << 27; // gpu::k_material_season_leaves (what is green in it turns with the year)
 static const uint k_material_season_grass = 1u << 28;  // gpu::k_material_season_grass (to straw)
-static const uint k_material_people = k_material_skin | k_material_eye | k_material_hair_cards; // shaded in a draw of their own (ps_people)
+static const uint k_material_people = k_material_skin | k_material_eye | k_material_hair_cards; // left out of the shader for where none are (g_no_people)
 static const uint k_material_ground = 0x40000u; // gpu::k_material_ground (the ground itself: what a print is laid on)
 static const uint k_material_blades = 0x10000u; // gpu::k_material_blades (GPU foliage's two-sided: shaded as leaves)
 static const uint k_no_texture = 0xFFFFFFFFu; // rhi::k_no_descriptor
@@ -2531,11 +2531,6 @@ Eye eye_surface(Extras e, inout Hit s, float3 view, inout float3 n) {
     return o;
 }
 
-// An instance and its material's flags.
-uint flags_of_instance(uint instance, out Instance inst) {
-    inst = load_instance(read_buffer(push.instances), push.instance_offset + instance * k_instance_bytes);
-    return read_buffer(push.materials).Load(push.material_offset + min(inst.material, push.material_count) * k_material_bytes + 48u);
-}
 // What a tap beside an eye's pixel meets: the eye itself (0), skin of someone her size (1: not a
 // small person standing before a giantess's eye), or anything else (2).
 uint tear_tap(Hit s, float2 at, float2 size) {
@@ -2547,8 +2542,8 @@ uint tear_tap(Hit s, float2 at, float2 size) {
     if (instance == s.instance) {
         return 0u;
     }
-    Instance inst;
-    const uint flags = flags_of_instance(instance, inst);
+    const Instance inst = load_instance(read_buffer(push.instances), push.instance_offset + instance * k_instance_bytes);
+    const uint flags = read_buffer(push.materials).Load(push.material_offset + min(inst.material, push.material_count) * k_material_bytes + 48u);
     return (flags & k_material_skin) != 0u && abs(inst.max_scale - s.scale) <= 0.05 * s.scale ? 1u : 2u;
 }
 
@@ -2712,7 +2707,7 @@ static bool g_lean = false;
 // Set by cs_edges (a constant, likewise): how open to the sky a surface stands is looked for in full there
 // too, as cs_sun_open does for the pixels' own; shading itself holds none of it (open_from_pass).
 static bool g_edges = false;
-// Set by what shades everything but people (ps_main and its kin; ps_people and its kin shade those): skin, eyes and
+// Set by what shades where no people are (ps_main and its kin; ps_people and its kin shade the rest): skin, eyes and
 // hair cards are left out of the shader, the card's registers for them too (0.5 to 0.65 ms of the shading at 4K on the
 // owner's PC with nobody in view, 2026-12-31).
 static bool g_no_people = false;
@@ -3946,51 +3941,23 @@ float mix_in(inout Mixed m, Frame f, float4 radiance, float share) {
     return 0.0;
 }
 
-// Whether what a pixel shows is a person's: skin, an eye, hair cards.
-bool shows_people(uint2 vis) {
-    if (vis.x == 0u) {
-        return false;
-    }
-    Instance inst;
-    return (flags_of_instance(read_buffer(push.visible).Load(push.visible_offset + (vis.x - 1u) * 8u), inst) & k_material_people) != 0u;
-}
-
-// `people`: what this draw shades: 0 all but people (they are left for the next draw, inside the box
-// Extras::people), 1 people alone, 2 both (a mirrored view).
-Shaded shade_pixel(float4 position, bool spread, uint people) {
-    g_no_people = people == 0u;
+// `people`: skin, eyes and hair cards too (ps_people and its kin), or a shader without them, for a
+// part of the screen that shows none.
+Shaded shade_pixel(float4 position, bool spread, bool people) {
+    g_no_people = !people;
     g_bounce_pass = true;
     const uint2 pixel = uint2(position.xy);
     const uint2 vis = read_texture_uint2(push.vis).Load(int3(int2(pixel), 0));
-    bool left_out = people == 1u && !shows_people(vis);
-    if (people == 1u) {
-        // (Most of the box round them is not them: done with at once where all of a quad is not.)
-        const uint mine = left_out ? 0u : 1u;
-        const uint row = mine | QuadReadAcrossX(mine);
-        if ((row | QuadReadAcrossY(row)) == 0u) {
-            discard;
-            return (Shaded)0;
-        }
-    }
     const Frame f = load_frame(push.frame, push.frame_offset);
     const Extras extras = of_view(load_extras(push.extras, push.extras_offset));
-    if (people == 0u && all(pixel >= extras.people.xy) && all(pixel < extras.people.zw)) {
-        left_out = shows_people(vis);
-    }
-    // (The other draw's pixel: nothing is worked out for it but what its quad reads below, where no
-    // surface is as good as another instance's.)
     Hit s = no_hit();
-    if (vis.x != 0u && !left_out) {
+    if (vis.x != 0u) {
         s = surface_at(f, extras, position, vis);
         s.shading_n = skin_detail(extras, s, skin_wrinkle_normal(extras, s, bent_normal(road_image(extras, s), false)), false, s.detail_variance);
     }
     // Every pixel of the quad reaches this, drawn or not. The shading
     // normal's change: a normal map's bumps widen the highlight too.
     const float variance = normal_variance(s.shading_n, s.instance);
-    if (left_out) {
-        discard;
-        return (Shaded)0;
-    }
     // Multisampling: the pixel's other surfaces (0: one surface over the
     // whole pixel, or no multisampling).
     uint groups = 0u;
@@ -4071,7 +4038,7 @@ struct Output {
 };
 
 // With screen reflections: the three targets for reflect.slang to finish.
-Output shade_all(float4 position, uint people) {
+Output shade_all(float4 position, bool people) {
     g_lean = true;
     const Shaded s = shade_pixel(position, false, people);
     Output o;
@@ -4081,24 +4048,24 @@ Output shade_all(float4 position, uint people) {
     return o;
 }
 
-// Everything but people over the whole screen, then (where the view has any, RenderStats::people_pass)
-// people alone over the box they are in, each leaving the other's pixels: most of a frame is shaded by
-// a shader without skin, eyes and hair.
+// The screen is shared out between two shaders by its squares (ScreenCells): ps_people and its kin where
+// skin, eyes or hair cards may be, and for all the rest, most of a frame, ps_main and its kin, which
+// hold none of that. Each pixel is shaded once.
 [shader("pixel")]
-Output ps_main(float4 position : SV_Position) { return shade_all(position, 0u); }
+Output ps_main(float4 position : SV_Position) { return shade_all(position, false); }
 [shader("pixel")]
-Output ps_people(float4 position : SV_Position) { return shade_all(position, 1u); }
+Output ps_people(float4 position : SV_Position) { return shade_all(position, true); }
 
 // Without: the light alone, for post.slang.
 [shader("pixel")]
 float4 ps_direct(float4 position : SV_Position) : SV_Target {
     g_lean = true;
-    return shade_pixel(position, false, 0u).radiance;
+    return shade_pixel(position, false, false).radiance;
 }
 [shader("pixel")]
 float4 ps_people_direct(float4 position : SV_Position) : SV_Target {
     g_lean = true;
-    return shade_pixel(position, false, 1u).radiance;
+    return shade_pixel(position, false, true).radiance;
 }
 
 // With skin spreading its light (subsurface.slang): the same, and the
@@ -4111,7 +4078,7 @@ struct OutputSpread {
     float4 skin_color : SV_Target4;
 };
 
-OutputSpread shade_spread(float4 position, uint people) {
+OutputSpread shade_spread(float4 position, bool people) {
     g_lean = true;
     const Shaded s = shade_pixel(position, true, people);
     OutputSpread o;
@@ -4123,9 +4090,9 @@ OutputSpread shade_spread(float4 position, uint people) {
     return o;
 }
 [shader("pixel")]
-OutputSpread ps_spread(float4 position : SV_Position) { return shade_spread(position, 0u); }
+OutputSpread ps_spread(float4 position : SV_Position) { return shade_spread(position, false); }
 [shader("pixel")]
-OutputSpread ps_people_spread(float4 position : SV_Position) { return shade_spread(position, 1u); }
+OutputSpread ps_people_spread(float4 position : SV_Position) { return shade_spread(position, true); }
 
 struct DirectSpread {
     float4 radiance : SV_Target0;
@@ -4133,7 +4100,7 @@ struct DirectSpread {
     float4 skin_color : SV_Target2;
 };
 
-DirectSpread shade_direct_spread(float4 position, uint people) {
+DirectSpread shade_direct_spread(float4 position, bool people) {
     g_lean = true;
     const Shaded s = shade_pixel(position, true, people);
     DirectSpread o;
@@ -4143,9 +4110,9 @@ DirectSpread shade_direct_spread(float4 position, uint people) {
     return o;
 }
 [shader("pixel")]
-DirectSpread ps_direct_spread(float4 position : SV_Position) { return shade_direct_spread(position, 0u); }
+DirectSpread ps_direct_spread(float4 position : SV_Position) { return shade_direct_spread(position, false); }
 [shader("pixel")]
-DirectSpread ps_people_direct_spread(float4 position : SV_Position) { return shade_direct_spread(position, 1u); }
+DirectSpread ps_people_direct_spread(float4 position : SV_Position) { return shade_direct_spread(position, true); }
 
 // --- Glass's wear (gpu::MaterialGrime::glass_wear; ps_glass alone) ---------
 
@@ -4424,7 +4391,7 @@ static const uint k_glass_taps = 9u;
 [shader("pixel")]
 float4 ps_mirror(float4 position : SV_Position) : SV_Target {
     g_mirror = true;
-    return shade_pixel(position, false, 2u).radiance;
+    return shade_pixel(position, false, true).radiance;
 }
 
 [shader("pixel")]

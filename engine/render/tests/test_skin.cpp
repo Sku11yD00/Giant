@@ -12,10 +12,12 @@
 #include "shadow_pages.h"
 #include "skin_lod.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <limits>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace giant;
@@ -1405,10 +1407,10 @@ GIANT_TEST("skin: people get a draw of their own only with one of them in the vi
     const u32 with = s.renderer->last_stats().draws;
     instances[1].position = {1.5, 0.0, 40.0}; // behind
     GIANT_CHECK(!people());
-    instances[1].position = {0.0, 0.0, -400.0}; // far ahead: a few pixels, not the screen
-    GIANT_CHECK(people() && box() > 0 && box() < 100);
+    instances[1].position = {0.0, 0.0, -400.0}; // far ahead: a square or a few, not the screen
+    GIANT_CHECK(people() && box() > 0 && box() <= 4u * 16u * 16u);
     instances[1].position = {0.0, 0.0, -0.5}; // round the eye
-    GIANT_CHECK(people() && box() == 320u * 180u);
+    GIANT_CHECK(people() && box() == 320u * 180u && s.renderer->last_stats().draws < with);
     instances[1].position = {1.5, 0.0, -4.0};
     materials[1].skin_look = k_no_skin_look;
     GIANT_CHECK(!people() && s.renderer->last_stats().draws < with);
@@ -1465,6 +1467,59 @@ GIANT_TEST("skin: a screen box holds every point of the spheres put in it") {
         }
     }
     GIANT_CHECK(small > 100);
+}
+
+GIANT_TEST("skin: the screen's squares, marked and not, hold every pixel once between them") {
+    u32 state = 11;
+    const auto random = [&state](u32 under) {
+        state = state * 1664525u + 1013904223u;
+        return (state >> 8) % under;
+    };
+    for (const auto& [width, height] : {std::pair{3840u, 2160u}, std::pair{1920u, 1080u}, std::pair{321u, 183u}, std::pair{180u, 1000u}, std::pair{1u, 1u}, std::pair{7680u, 4320u}}) {
+        std::vector<ScreenCells::Rect> some, others;
+        const ScreenCells none(width, height);
+        none.rects(true, some);
+        none.rects(false, others);
+        GIANT_CHECK(!none.any() && !none.all() && some.empty());
+        GIANT_CHECK(others.size() == 1 && others[0] == (ScreenCells::Rect{0, 0, width, height}));
+        ScreenCells full(width, height);
+        full.mark_all();
+        full.rects(true, some);
+        full.rects(false, others);
+        GIANT_CHECK(full.any() && full.all() && others.empty() && some.size() == 1 && some[0] == (ScreenCells::Rect{0, 0, width, height}));
+        for (int round = 0; round < 12; ++round) {
+            ScreenCells cells(width, height);
+            std::vector<std::array<u32, 4>> boxes;
+            for (u32 k = 0; k < 1 + random(4); ++k) {
+                const auto at = [&](u32 v) { return static_cast<float>(v) / 1000.0f * 2.0f - 1.0f; };
+                ScreenBox box;
+                const u32 x = random(1000), y = random(1000);
+                box.x0 = at(x);
+                box.y0 = at(y);
+                box.x1 = at(x + 1 + random(1000 - x));
+                box.y1 = at(y + 1 + random(1000 - y));
+                cells.mark(box);
+                boxes.push_back(box.pixels(width, height));
+            }
+            cells.rects(true, some);
+            cells.rects(false, others);
+            // (Every 7th pixel both ways: whose it is, and that it is someone's once.)
+            for (u32 y = 0; y < height; y += 7) {
+                for (u32 x = 0; x < width; x += 7) {
+                    const auto in = [&](const std::array<u32, 4>& r) { return x >= r[0] && y >= r[1] && x < r[0] + r[2] && y < r[1] + r[3]; };
+                    const auto mine = std::count_if(some.begin(), some.end(), in);
+                    GIANT_CHECK(mine + std::count_if(others.begin(), others.end(), in) == 1);
+                    for (const auto& b : boxes) GIANT_CHECK(mine == 1 || !(x >= b[0] && y >= b[1] && x < b[2] && y < b[3]));
+                }
+            }
+            for (const auto* rects : {&some, &others}) {
+                for (const ScreenCells::Rect& r : *rects) {
+                    GIANT_CHECK(r[0] % 8 == 0 && r[1] % 8 == 0 && r[2] > 0 && r[3] > 0 && r[0] + r[2] <= width && r[1] + r[3] <= height);
+                    GIANT_CHECK((r[2] % 8 == 0 || r[0] + r[2] == width) && (r[3] % 8 == 0 || r[1] + r[3] == height));
+                }
+            }
+        }
+    }
 }
 
 GIANT_TEST("skin: d3d12 relief rounds a coarse skinned ball up close, with no holes") {

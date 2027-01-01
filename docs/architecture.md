@@ -521,19 +521,21 @@ an offline cooker can use it without a device.
   what `shade_bare` gives it. Compiled from Slang's HLSL by dxc with `-Zi`,
   the listing's `inlinedAt` chains tell how much each function takes and
   in how many copies.
-- **People are shaded by a draw of their own.** Skin, eyes and hair cards take
-  70 KB of shading, and cost every other pixel 0.5 to 0.65 ms at 4K (the
+- **People are shaded by a shader of their own.** Skin, eyes and hair cards
+  take 70 KB of shading, and cost every other pixel 0.5 to 0.65 ms at 4K (the
   owner's PC, 2026-12-31: nobody in view). So `ps_main` and its kin hold none
   of it (`g_no_people` takes their bits out of a material's flags, and the
-  compiler the code behind them), and where one has its bounds in the view
-  (`RenderStats::people_pass`) a second draw, `ps_people`, shades their
-  pixels alone, over the box of the screen they can be in (`ScreenBox`,
-  `RenderStats::people_pixels`). Inside it each draw asks whose a pixel is
-  (`shows_people`) and leaves the other's before it shades anything. The box
-  is generous (sway, skin's relief): a person's pixel outside it would be
-  shaded as a plain thing. Nobody in the view, and skin's light spreading
-  does not run either. Glass holds none of it either; the edge pass
-  and a mirrored view keep all of it in one shader.
+  compiler the code behind them). The screen is shared out in squares, 32
+  across (`ScreenCells`): where one of them may be, by the bounds of what is
+  in the view, `ps_people` shades everything, for the rest `ps_main` does
+  (`RenderStats::people_pass`, `people_pixels`). Each pixel is shaded once,
+  so a face filling the screen costs what it did with one shader. (Two draws
+  over the same pixels, each leaving the other's, cost it 2.4 to 3.1 ms
+  more, 2027-01-01.) The bounds are generous (sway, skin's relief): a
+  person's pixel outside the squares would be shaded as a plain thing.
+  Nobody in the view, and skin's light spreading does not run either. Glass
+  holds none of it either; the edge pass and a mirrored view keep all of it
+  in one shader.
 - **How open to the sky (rain and snow under roofs).** Looked for beside
   the sun's shadows (`cs_sun_open`, where rain, snow or blown sand lies and the cover
   map is on, shadows or none), so shading holds only its reading: the
