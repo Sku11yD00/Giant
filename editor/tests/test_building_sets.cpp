@@ -1141,7 +1141,25 @@ GIANT_TEST("building sets: a whole building is abandoned at once, no other, each
         if (h == 0 && built[h] > 0) one = house.value["ids"][0].get<world::EntityId>();
     }
     r = f.run("set_building_abandoned", {{"id", one}, {"abandoned", 1}});
-    GIANT_CHECK(r.ok && r.value["building"] == built[0] && built[1] > 0);
+    GIANT_CHECK(r.ok && r.value["building"] == built[0] && built[1] > 0 && !r.value.contains("warning"));
+    // A piece whose mesh is not there yet has no box to touch with: told, not passed over in silence.
+    world::BuildingPiece late;
+    late.mesh = "not_here_yet.glb";
+    f.state.scene.building_sets[0].pieces.push_back(late);
+    world::Kit kit;
+    kit.name = f.state.scene.building_sets[0].name + ": wall not_here_yet";
+    kit.pieces.resize(1);
+    kit.pieces[0].shape = world::Shape::mesh;
+    kit.pieces[0].mesh = late.mesh;
+    f.state.scene.kits.push_back(kit);
+    world::Entity waits;
+    waits.name = "wall";
+    waits.shape = world::Shape::kit;
+    waits.kit = kit.name;
+    waits.transform.position = f.state.scene.find(one)->transform.position;
+    const world::EntityId unread = f.state.scene.add(waits);
+    r = f.run("set_building_abandoned", {{"id", one}, {"abandoned", 0.5}});
+    GIANT_CHECK(r.ok && r.value["building"] == built[0] && r.value.contains("warning") && !left(unread));
 }
 
 GIANT_TEST("building sets: things made into a kit, or breakable, hand how abandoned they were to their placement") {

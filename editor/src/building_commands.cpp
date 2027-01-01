@@ -1862,7 +1862,8 @@ namespace {
 
 // Every piece of a building set that touches `first`, or one that does, and so on: the building it is part of (`first` too).
 // (By their boxes, turned as they stand, a hand's width apart at most: what a set snaps together touches.)
-std::vector<world::EntityId> touching_pieces(const EditorState& state, const world::Entity& first, PieceLookup& lookup) {
+// `unseen`: how many of the scene's have no box yet, their mesh files still on their way: they may be of it.
+std::vector<world::EntityId> touching_pieces(const EditorState& state, const world::Entity& first, PieceLookup& lookup, usize& unseen) {
     constexpr double k_cell = 8.0, k_near = 0.1;
     struct Piece {
         world::EntityId id;
@@ -1881,7 +1882,10 @@ std::vector<world::EntityId> touching_pieces(const EditorState& state, const wor
         if (added) is->second = building_piece_of(state.scene, e, &lookup).has_value();
         if (!is->second && e.id != first.id) continue;
         const std::optional<WorldBox> box = entity_box(state.scene, state.meshes, e, &kits);
-        if (!box) continue;
+        if (!box) {
+            ++unseen;
+            continue;
+        }
         if (e.id == first.id) start = pieces.size();
         Piece piece{e.id, *box, (box->lo + box->hi) * 0.5, {}};
         if (const auto own = kits.find(e.kit); own != kits.end() && own->second) {
@@ -3217,7 +3221,8 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
              const std::optional<float> amount = args["abandoned"].is_null() ? std::nullopt : std::optional(args["abandoned"].get<float>());
              std::vector<world::EntityId> building{id};
              PieceLookup lookup;
-             if (building_piece_of(state.scene, *first, &lookup)) building = touching_pieces(state, *first, lookup);
+             usize unseen = 0;
+             if (building_piece_of(state.scene, *first, &lookup)) building = touching_pieces(state, *first, lookup, unseen);
              struct Was {
                  world::EntityId id;
                  std::optional<float> abandoned;
@@ -3242,6 +3247,8 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
              Json out = {{"building", building.size()}, {"changed", std::move(changed)}};
              if (state.world != nullptr && state.world->active(state.scene_generation) && !state.world->all_loaded()) {
                  out["warning"] = "cells of the open world not loaded now may hold more of the building: they stay as they were (set_world_streaming load_radius loads more)";
+             } else if (unseen > 0) {
+                 out["warning"] = std::to_string(unseen) + " building pieces have no mesh loaded and may be part of it: they stay as they were (ask again once their files are read)";
              }
              return CommandResult::success(std::move(out));
          }});
