@@ -21,6 +21,7 @@ static const uint k_decal_image = 6;
 static const uint k_decal_dent = 7;
 static const uint k_decal_web = 8;
 static const uint k_decal_fracture = 9;
+static const uint k_decal_patch = 0x200u; // k_decal_patch_bit: a wet decal that is a patch on the ground
 static const uint k_decal_press = 0x100u; // src/decals.h k_decal_press_bit
 static const uint k_decal_no_map = 0xFFFFFFFFu; // rhi::k_no_descriptor
 static const uint k_decal_tile = 16;
@@ -339,6 +340,15 @@ void apply_decals(uint buffer, uint decal_offset, uint tile_offset, uint entry_o
             // Wet: all of the box, its top edge (the waterline) soft; how
             // wet is handed on (weather_surface wets the surface with it,
             // as the rain does, after the voxel cones' dry roughness).
+            if ((d.shape & k_decal_patch) != 0u) {
+                // A patch: a splat's outline, on what faces up from it; the box's height fades it out, so a
+                // kerb's side or a shoe's toe in it takes none.
+                const float3 patch_up = safe_normalize(d.rows[1].xyz, float3(0.0, 1.0, 0.0));
+                const float soft = max(d.softness, pixel_size * 2.0 * max(length(d.rows[0].xyz), length(d.rows[2].xyz)));
+                wet = max(wet, d.color_opacity.a * smoothstep(0.0, soft, decal_distance(3u, p.xz * 2.0, d.seed)) *
+                                   saturate((dot(n, patch_up) - 0.5) * 4.0) * saturate((0.5 - abs(p.y)) * 4.0));
+                continue;
+            }
             wet = max(wet, d.color_opacity.a * saturate((0.5 - p.y) / max(d.softness, 1e-3)));
             continue;
         }

@@ -8767,7 +8767,11 @@ holds its own air, which is taken off before the water dims it, and the
 screen's reflection is added over it as reflect.slang's is.
 
 The editor draws its water (W2c, editor/src/water_meshes.h): each visible
-body gets its own look (colour, absorption, turbidity, waves); a lake's
+body gets its own look (colour, absorption, turbidity, waves, litter:
+the leaves and twigs afloat on it, drawn in water.slang's litter_here, one
+at most to a square of 0.64 m, moved down a river's course by its flow, at
+rest on a lake in loose drifts; none in a river's mouth, on a river over
+63 m wide, or where water simulated live runs); a lake's
 shore is cut into triangles at its level by ear clipping (a shore that
 crosses itself is not drawn, counted in the stats panel and
 `last_frame.water.broken_lakes`; the water commands refuse one,
@@ -9396,8 +9400,13 @@ faces too steep break, waves die over a square's rim, and what is driven
 fast leaves foam lying in its own water. It runs on two worker threads,
 a square each, only while something stirs or waves are left, and is
 copied to the GPU as half floats with its smaller levels. The waves are
-in the water's slope alone (the surface's own height stays), pass
-through banks, and do not rock what floats: known gaps.
+in the water's slope alone (the surface's own height stays) and pass
+through banks: known gaps. What floats rides them, and a sea's chop with
+them (`WaterMovers::rock`, `PhysicsWorld::set_water_ripples`): the
+height at eight places round each floating body's waterline gives how
+high the water stands there and how it leans, so a crate bobs and tips
+where a raft wider than the waves lies still; round it, not under it, as
+the field holds the body's own dent there. The nearest 256 within 120 m.
 Under water the sun comes down in shafts (`RenderSettings::water_shafts`,
 `sun_shafts` in `water.slang`). The beams all run along the bent sun's
 way, so each is looked up on eight round walls about the line from the
@@ -9690,7 +9699,7 @@ editor turns one into the other). An `Effect` is a named list of up to 16
 cone round a direction, at a speed, stopping on the ground or not. A spawned
 effect runs its rates for its `duration` after its bursts; an entity's
 `EntityEffect` (on, effect name, rate scale) runs it while on, turned with
-the entity. A built-in library (smoke, fire, sparks, dust_kick, spray, bubbles, surf_spray, mist, splash,
+the entity. A built-in library (smoke, fire, sparks, dust_kick, spray, bubbles, drips, surf_spray, mist, splash,
 embers, debris_chips, splinters, brick_chips, plaster_chips, glass_shards, break_dust, brick_dust,
 plaster_dust, explosion, blast_smoke, leaves, rain_splash, grit: a look and an effect of each name, made once per
 process) is always there; the scene's own of a name stands in for the
@@ -13442,6 +13451,16 @@ knock's echoes (16 rays within 300 m), none past 1 km. `get_audio`
 reports `splashes` and the last one's `splash_loudness` and
 `splash_plop`. Spray and rings on the water wait for the effects part.
 
+What comes out of the water drips (`WaterDrips`, in `PhysicsState`, kept
+by `event_effects_frame`): the 16 wet things nearest the camera let go
+lots of drops (the built-in effect `drips`), a third as many each 12 s,
+none after 40 s, and wet the fixed ground they stand on: a walker's
+trail of prints that thins out, a patch that spreads under what stands.
+The marks (128 kept, dry in a minute) are wet decals that are a patch
+(`Decal::patch`: a splat's outline on what faces up, not all of the
+box). `set_wet_things` turns them off and sets how long things take to
+dry.
+
 Wetting (water plan W5f). The physics lists what had some of it under
 water in each step (`PhysicsWorld::in_water`, `sim::InWater`: dynamic
 bodies awake, and characters, with the surface's height over each), and
@@ -13451,7 +13470,7 @@ character's description (`character_desc`). The editor's `WetThings`
 got wet: a body along the side of it that was up as it went in (a crate
 floating level is wet to its waterline; one turned over in the water,
 that side no longer up, all over), a character to the water's depth over
-its feet. Out of the water it dries over 90 s of play, the line kept
+its feet. Out of the water it dries over 90 s of play (`dry_seconds`), the line kept
 (back in within 9 s of coming out, the line kept too; later, from the
 new waterline); a
 body asleep is as it was (sunk to the bed or floating in a lake: still
@@ -13464,7 +13483,7 @@ body to see). The shading pass takes the most of the wet decals over a
 pixel and wets it with the rain (the wetter counted, not both), after
 the voxel cones' dry roughness is taken (the cones follow the dry
 roughness: wetting adds none; `wet_surfaces` off leaves wet decals on).
-`get_physics` reports `wet`. Not yet: drips, wet voxel colours,
+`get_physics` reports `wet`. Not yet: wet voxel colours,
 kinematic bodies; what stands near a wet thing inside its box (the
 ground under a crate's corner) is wetted with it.
 

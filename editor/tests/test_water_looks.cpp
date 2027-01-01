@@ -135,6 +135,17 @@ GIANT_TEST("water looks: with sliding turned off a dent's mud still settles; the
     for (int frame = 0; frame < 200; ++frame) wake.update(scene, {}, {}, 0.05, true);
     GIANT_CHECK(wake.mud() < 0.01f);
 
+    // Leaves and twigs: a river's go at its speed, a lake's lie, a sea has none.
+    world::Water water = scene.water[0];
+    water.litter = 0.6f;
+    water.flow = 2.5f;
+    water.kind = world::WaterKind::river;
+    GIANT_CHECK(water_look(water).litter == 0.6f && water_look(water).flow == 2.5f);
+    water.kind = world::WaterKind::lake;
+    GIANT_CHECK(water_look(water).litter == 0.6f && water_look(water).flow == 0.0f);
+    water.kind = world::WaterKind::sea;
+    GIANT_CHECK(water_look(water).litter == 0.0f);
+
     std::vector<render::WaterLook> looks(3), out;
     looks[1].turbidity = 0.2f;
     GIANT_CHECK(!WaterWake::look_for_frame(looks, 1, 0.0f, out) && !WaterWake::look_for_frame(looks, 1, 0.01f, out));

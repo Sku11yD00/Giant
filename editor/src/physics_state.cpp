@@ -364,6 +364,7 @@ void PhysicsState::notice_scene(const world::Scene& scene) {
     m_dust.clear();
     m_ballistics.clear();
     m_recent.clear();
+    m_drips.clear();
     m_wet.clear(); // (its bodies' ids made again)
     m_movers.clear();
     m_marks.clear();
@@ -409,6 +410,7 @@ void PhysicsState::set_simulating(bool on) {
         m_forest.reset();
         m_dust.clear();
         m_ballistics.clear();
+        m_drips.clear();
         m_wet.clear(); // (the bodies back where they were: dry)
         m_movers.clear();
         m_marks.clear();

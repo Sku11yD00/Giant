@@ -88,9 +88,10 @@ struct WaterBatch {
 // bad number, is dropped; a look's numbers are kept in range (a bad one:
 // the default's); a vertex's look past the looks given takes the default.
 // `under_seas`: how many of the caller's indices come before the seas
-// (WaterBatch::under_seas: how many of the kept ones those are).
+// (WaterBatch::under_seas: how many of the kept ones those are). `seconds`: the water's
+// clock, for how far each look's litter has been carried.
 WaterBatch pack_water(std::span<const WaterVertex> vertices, std::span<const u32> indices,
-                      std::span<const WaterLook> looks, const DVec3& camera, usize under_seas = 0);
+                      std::span<const WaterLook> looks, const DVec3& camera, usize under_seas = 0, double seconds = 0.0);
 
 // Running water's clock at `seconds`: seconds into its cycle (0 to
 // k_water_flow_period; worked out in double, so it keeps its precision late on).
@@ -119,7 +120,7 @@ float water_whitecaps(const Vec3& velocity);
 float water_whitecap_z(float share);
 
 // A look as the GPU holds it, its numbers kept in range (a bad one: the default's).
-gpu::WaterLook pack_water_look(const WaterLook& look);
+gpu::WaterLook pack_water_look(const WaterLook& look, double seconds = 0.0);
 
 // Whether any of the near plane lies under the surface `level_relative`
 // metres above (or, negative, below) the camera: the view looking along

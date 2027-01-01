@@ -807,6 +807,8 @@ render::WaterLook water_look(const world::Water& w) {
         const float t = std::clamp((l.waves - 0.3f) / 0.7f, 0.0f, 1.0f);
         l.caps = w.kind == world::WaterKind::river ? 0.0f : t * t * (3.0f - 2.0f * t);
     }
+    l.litter = w.kind == world::WaterKind::sea ? 0.0f : w.litter;
+    l.flow = w.kind == world::WaterKind::river ? w.flow : 0.0f;
     return l;
 }
 

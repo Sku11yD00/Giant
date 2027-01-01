@@ -14,7 +14,7 @@ float clamp_or(float v, float lo, float hi, float fallback) {
     return std::isfinite(v) ? std::clamp(v, lo, hi) : fallback;
 }
 
-gpu::WaterLook look_for_gpu(const WaterLook& l) {
+gpu::WaterLook look_for_gpu(const WaterLook& l, double seconds) {
     const WaterLook d;
     gpu::WaterLook g{};
     g.color[0] = clamp_or(l.color.x, 0.0f, 1.0f, d.color.x);
@@ -27,6 +27,11 @@ gpu::WaterLook look_for_gpu(const WaterLook& l) {
     g.waves = clamp_or(l.waves, 0.0f, 4.0f, d.waves);
     g.surf = clamp_or(l.surf, 0.0f, 1.0f, d.surf);
     g.caps = clamp_or(l.caps, 0.0f, 1.0f, d.caps);
+    g.litter = clamp_or(l.litter, 0.0f, 1.0f, d.litter);
+    // (Worked out in double and wrapped, so it runs on smoothly however late it is.)
+    const double gone = std::fmod(seconds * static_cast<double>(clamp_or(l.flow, 0.0f, 20.0f, 0.0f)), static_cast<double>(k_water_course_period));
+    g.carried = !(l.flow > 0.0f) ? -1.0f
+                : std::isfinite(gone) ? static_cast<float>(gone < 0.0 ? gone + static_cast<double>(k_water_course_period) : gone) : 0.0f;
     return g;
 }
 
@@ -42,13 +47,13 @@ constexpr double k_gravity = 9.81;
 } // namespace
 
 WaterBatch pack_water(std::span<const WaterVertex> vertices, std::span<const u32> indices,
-                      std::span<const WaterLook> looks, const DVec3& camera, usize under_seas) {
+                      std::span<const WaterLook> looks, const DVec3& camera, usize under_seas, double seconds) {
     WaterBatch out;
     const usize look_count = std::min<usize>(looks.size(), k_max_water_looks);
     out.looks.reserve(look_count + 1);
-    for (usize i = 0; i < look_count; ++i) out.looks.push_back(look_for_gpu(looks[i]));
+    for (usize i = 0; i < look_count; ++i) out.looks.push_back(look_for_gpu(looks[i], seconds));
     const u32 fallback_look = static_cast<u32>(out.looks.size());
-    out.looks.push_back(look_for_gpu(WaterLook{})); // the default, last
+    out.looks.push_back(look_for_gpu(WaterLook{}, seconds)); // the default, last
     if (vertices.size() > k_max_water_vertices) out.overflow = true;
     const usize vertex_count = std::min<usize>(vertices.size(), k_max_water_vertices);
     // Each vertex once, camera-relative; a bad one marked so its triangles go.
@@ -125,7 +130,7 @@ WaterBatch pack_water(std::span<const WaterVertex> vertices, std::span<const u32
     return out;
 }
 
-gpu::WaterLook pack_water_look(const WaterLook& look) { return look_for_gpu(look); }
+gpu::WaterLook pack_water_look(const WaterLook& look, double seconds) { return look_for_gpu(look, seconds); }
 
 const std::vector<float>& sea_radii() {
     static const std::vector<float> radii = [] {

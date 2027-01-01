@@ -2453,6 +2453,7 @@ struct PhysicsWorld::Impl {
     // how high it lifts the seas at most (sea_lift: the highest sea's waves).
     world::Swell swell;
     double swell_seconds = 0.0;
+    std::vector<PhysicsWorld::BodyRipple> ripples; // set_water_ripples, by body
     float sea_lift = 0.0f;
     double woken_reach = 0.0; // the swell's reach when sleepers in the seas were last woken
     // How far over its still level any sea may rise now.
@@ -2835,6 +2836,13 @@ struct PhysicsWorld::Impl {
             // between steps): most bodies are in no water.
             std::optional<world::WaterHere> here;
             bool roofed_over = false; // (in a room under the water: not dry)
+            const PhysicsWorld::BodyRipple* ripple = nullptr;
+            if (!ripples.empty()) {
+                const BodyId own = to_id(id);
+                const auto at = std::lower_bound(ripples.begin(), ripples.end(), own,
+                                                 [](const PhysicsWorld::BodyRipple& r, BodyId body) { return r.body < body; });
+                if (at != ripples.end() && at->body == own) ripple = &*at;
+            }
             {
                 const JPH::BodyLockRead look(system.GetBodyLockInterfaceNoLock(), id);
                 if (!look.Succeeded() || !look.GetBody().IsDynamic()) continue;
@@ -2842,7 +2850,9 @@ struct PhysicsWorld::Impl {
                 const JPH::RVec3 centre = b.GetCenterOfMassPosition();
                 const JPH::AABox& box = b.GetWorldSpaceBounds();
                 here = water_over(static_cast<double>(centre.GetX()), static_cast<double>(centre.GetZ()),
-                                  static_cast<double>(box.mMin.GetY()));
+                                  // (A small wave standing over the still level still holds it: a thin plank lies
+                                  // less deep than one lifts it, and fell off every crest.)
+                                  static_cast<double>(box.mMin.GetY()) - (ripple != nullptr ? std::max(static_cast<double>(ripple->height), 0.0) : 0.0));
                 // All under: a roof between it and the surface keeps the water out.
                 if (here && static_cast<double>(box.mMax.GetY()) < static_cast<double>(here->level) &&
                     roofed(JPH::RVec3(centre.GetX(), static_cast<JPH::Real>(box.mMax.GetY()) + 0.01f, centre.GetZ()),
@@ -2854,6 +2864,11 @@ struct PhysicsWorld::Impl {
             if (!here) {
                 if (!roofed_over) seen_dry(id);
                 continue;
+            }
+            if (ripple != nullptr) {
+                here->level += ripple->height;
+                here->slope_x += ripple->slope_x;
+                here->slope_z += ripple->slope_z;
             }
             const JPH::BodyLockWrite lock(system.GetBodyLockInterface(), id);
             if (!lock.Succeeded()) continue;
@@ -5471,6 +5486,22 @@ void PhysicsWorld::set_swell(const world::Swell& swell, double seconds) {
         m_impl->woken_reach = reach;
     } else if (reach < m_impl->woken_reach) {
         m_impl->woken_reach = reach; // (fallen: what it left falls, awake as it rides)
+    }
+}
+
+void PhysicsWorld::set_water_ripples(std::span<const BodyRipple> given) {
+    std::vector<BodyRipple>& ripples = m_impl->ripples;
+    ripples.clear();
+    for (const BodyRipple& r : given) {
+        if (r.body == k_no_body || !std::isfinite(r.height) || !std::isfinite(r.slope_x) || !std::isfinite(r.slope_z)) continue;
+        ripples.push_back(r);
+    }
+    std::sort(ripples.begin(), ripples.end(), [](const BodyRipple& a, const BodyRipple& b) { return a.body < b.body; });
+    for (const BodyRipple& r : ripples) {
+        if (std::fabs(r.height) < 0.01f && std::hypot(r.slope_x, r.slope_z) < 0.02f) continue;
+        const JPH::BodyID id = from_id(r.body);
+        if (!m_impl->bodies_interface().IsAdded(id) || m_impl->bodies_interface().IsActive(id)) continue;
+        if (m_impl->bodies_interface().GetMotionType(id) == JPH::EMotionType::Dynamic) m_impl->bodies_interface().ActivateBody(id);
     }
 }
 
