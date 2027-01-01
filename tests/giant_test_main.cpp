@@ -7,6 +7,8 @@
 #include <cstring>
 #if defined(_MSC_VER)
 #include <crtdbg.h>
+#include <csignal>
+#include <exception>
 #endif
 
 #if defined(_WIN32)
@@ -17,6 +19,10 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#if defined(_MSC_VER)
+#include <dbghelp.h>
+#pragma comment(lib, "dbghelp.lib")
+#endif
 #else
 #include <time.h>
 #endif
@@ -67,6 +73,46 @@ void report_failure(const char* file, int line, const char* expression) {
 
 } // namespace giant::test
 
+#if defined(_MSC_VER)
+namespace {
+// An abort (an exception nobody caught, a thread let go unjoined) says nothing there: what it was, and where.
+void tell_abort(int) {
+    std::fprintf(stderr, "aborted");
+    if (const std::exception_ptr thrown = std::current_exception()) {
+        try {
+            std::rethrow_exception(thrown);
+        } catch (const std::exception& e) {
+            std::fprintf(stderr, ", thrown: %s", e.what());
+        } catch (...) {
+            std::fprintf(stderr, ", thrown: something that is no std::exception");
+        }
+    }
+    std::fprintf(stderr, "\n");
+    std::fflush(stderr);
+    std::fflush(stdout);
+    void* at[48] = {};
+    const unsigned short count = CaptureStackBackTrace(0, 48, at, nullptr);
+    const HANDLE process = GetCurrentProcess();
+    SymSetOptions(SYMOPT_LOAD_LINES | SYMOPT_UNDNAME);
+    SymInitialize(process, nullptr, TRUE);
+    for (unsigned short k = 0; k < count; ++k) {
+        alignas(SYMBOL_INFO) char room[sizeof(SYMBOL_INFO) + 512] = {};
+        SYMBOL_INFO* symbol = reinterpret_cast<SYMBOL_INFO*>(room);
+        symbol->SizeOfStruct = sizeof(SYMBOL_INFO);
+        symbol->MaxNameLen = 511;
+        IMAGEHLP_LINE64 line{};
+        line.SizeOfStruct = sizeof(line);
+        DWORD past = 0;
+        const DWORD64 address = reinterpret_cast<DWORD64>(at[k]);
+        const bool named = SymFromAddr(process, address, nullptr, symbol) != FALSE, placed = SymGetLineFromAddr64(process, address, &past, &line) != FALSE;
+        std::fprintf(stderr, "  %s (%s:%lu)\n", named ? symbol->Name : "?", placed ? line.FileName : "?", placed ? line.LineNumber : 0ul);
+    }
+    std::fflush(stderr);
+    std::_Exit(3);
+}
+} // namespace
+#endif
+
 #if defined(__SANITIZE_THREAD__)
 #define GIANT_TSAN 1
 #elif defined(__has_feature)
@@ -89,6 +135,7 @@ int main(int argc, char** argv) {
     // The debug runtime's failed checks (and abort) end the test at once, saying why on stderr: by
     // default they open a message box, which on a machine nobody sits at waits out the time limit.
     _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+    std::signal(SIGABRT, tell_abort);
 #if defined(_DEBUG)
     for (const int kind : {_CRT_WARN, _CRT_ERROR, _CRT_ASSERT}) {
         _CrtSetReportMode(kind, _CRTDBG_MODE_FILE);

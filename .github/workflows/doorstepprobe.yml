@@ -1,0 +1,30 @@
+name: doorstep-probe
+on:
+  push:
+    branches: [claude/doorstep-probe-1798763600]
+jobs:
+  one:
+    runs-on: windows-2022
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/cache/restore@v4
+        with:
+          path: .downloads
+          key: downloads-${{ runner.os }}-${{ hashFiles('third_party/CMakeLists.txt') }}
+          restore-keys: downloads-${{ runner.os }}-
+      - run: cmake --preset msvc -DGIANT_OPTIMIZE_DEBUG=ON
+      - shell: bash
+        run: |
+          d=$(ls -d build/*/ | head -1)
+          if ! ninja -C $d giant_editor_tests > out.txt 2>&1; then grep -E "error|FAILED" out.txt | head -20; exit 1; fi
+          cd $d/editor; bad=0
+          for k in $(seq 1 30); do
+            code=0; ./giant_editor_tests.exe "crowds go in and out over a high doorstep" > run.txt 2>&1 || code=$?; echo "RESULT $k exit $code"
+            if [ $code != 0 ]; then bad=$((bad+1)); [ $bad -gt 4 ] || tail -60 run.txt; fi
+          done
+          echo "BAD $bad of 30"; [ $bad = 0 ]
