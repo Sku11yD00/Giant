@@ -184,6 +184,8 @@ Json physics_json(const EditorState& state) {
                        {"regrown", f.regrown},
                        {"laid", f.laid},
                        {"refused", f.refused},
+                       {"queued", f.queued},
+                       {"tipping", f.tipping},
                        {"shrugged", f.shrugged}}},
             {"ground",
              {{"dents", p.ground().dents()}, {"tiles", p.ground().tiles()}, {"game", p.game_ground().tiles()},
@@ -1400,7 +1402,7 @@ void register_physics_commands(ai::CommandRegistry& registry, EditorState& state
         {"keep_damage",
          "Makes what simulating broke part of the world, undoably: every broken building's pieces stay down "
          "where they are drawn (falling ones stop where they are), every felled tree stays down where it "
-         "lies, and every dent becomes the ground itself. Kept damage is saved in each cell's file (and in "
+         "lies (one still falling: where it will), and every dent becomes the ground itself. Kept damage is saved in each cell's file (and in "
          "scene files), streams with its cell, and shows whether simulating or not; stopping the "
          "simulation leaves it. A building moved, resized or given another kit afterwards stands whole "
          "again, and a tree placed anew (another model, size or place) stands. clear_damage takes it "

@@ -351,7 +351,7 @@ GIANT_TEST("forest: a cell placed again stands its trees afresh; a cell gone tak
     GIANT_CHECK(forest.cells().empty());
 }
 
-GIANT_TEST("forest: blows past what may fall at once are shrugged off") {
+GIANT_TEST("forest: trees past what may start falling at once fall over the next steps, those past max_fallen are shrugged off") {
     JobSystem jobs(2);
     PhysicsWorld physics(jobs);
     ground(physics);
@@ -364,11 +364,11 @@ GIANT_TEST("forest: blows past what may fall at once are shrugged off") {
     forest.set_cell({0, 0}, 1, trees);
     forest.flush({0.0, 0.0, 0.0});
     GIANT_CHECK(forest.impact({30.0, 1.0, 30.0}, 60.0f, 1e7f) == 3);
-    GIANT_CHECK(forest.stats().shrugged == 7);
+    GIANT_CHECK(forest.stats().shrugged == 5 && forest.stats().queued == 2); // (no more wait than may lie)
     // The hardest struck first: the three nearest the blow (x 32, 26 and 38).
     GIANT_CHECK(fallen(forest, {0, 0}, 5) && fallen(forest, {0, 0}, 4) && fallen(forest, {0, 0}, 6));
-    GIANT_CHECK(forest.impact({30.0, 1.0, 30.0}, 60.0f, 1e7f) == 2); // up to max_fallen
-    GIANT_CHECK(forest.stats().fallen == 5);
+    run(physics, forest, 3); // up to max_fallen
+    GIANT_CHECK(forest.stats().fallen == 5 && forest.stats().queued == 0 && forest.stats().shrugged == 5);
     GIANT_CHECK(forest.impact({30.0, 1.0, 30.0}, 60.0f, 1e7f) == 0);
     // A fallen tree far off keeps its cell (and body) while its standing trunks go.
     forest.sync({5000.0, 0.0, 0.0});
@@ -390,6 +390,7 @@ GIANT_TEST("forest: far from the camera a blow lays its trees down at once, tops
     Dust dust;
     Forest forest(physics);
     forest.set_dust(&dust);
+    forest.sync({5000.0, 0.0, 0.0});
     forest.set_cell({1, 0}, 1, {tree(0, {80.0, 0.0, 20.0}), tree(1, {80.0, 0.0, 60.0}), tree(2, {150.0, 0.0, 20.0})});
     const DVec3 camera{5000.0, 0.0, 0.0};
     // (A sync this far off would forget the cell: given it for the blow, as the editor does.)
@@ -424,7 +425,7 @@ GIANT_TEST("forest: far from the camera a blow lays its trees down at once, tops
     GIANT_CHECK(forest.cells().empty());
 }
 
-GIANT_TEST("forest: at most lays_per_impact trees are laid down by one blow, the hardest struck first") {
+GIANT_TEST("forest: at most lays_per_impact trees are laid down at once by one blow, the hardest struck first; the rest tip over after") {
     JobSystem jobs(2);
     PhysicsWorld physics(jobs);
     ground(physics);
@@ -433,11 +434,18 @@ GIANT_TEST("forest: at most lays_per_impact trees are laid down by one blow, the
     Forest forest(physics, settings);
     std::vector<TreeSpot> trees;
     for (u32 i = 0; i < 8; ++i) trees.push_back(tree(i, {2.0 + 4.0 * i, 0.0, 10.0}));
+    forest.sync({5000.0, 0.0, 0.0}); // far off
     forest.set_cell({0, 0}, 1, trees);
     GIANT_CHECK(forest.impact({0.0, 1.0, 10.0}, 40.0f, 1e6f) == 3);
-    GIANT_CHECK(forest.stats().laid == 3 && forest.stats().shrugged == 5);
+    GIANT_CHECK(forest.stats().laid == 3 && forest.stats().shrugged == 0 && forest.stats().queued == 5);
     // The nearest three (struck hardest).
     for (u32 i = 0; i < 8; ++i) GIANT_CHECK((fallen(forest, {0, 0}, i) != nullptr) == (i < 3));
+    run(physics, forest, 1);
+    GIANT_CHECK(forest.stats().queued == 0 && forest.stats().tipping == 5 && forest.stats().laid == 8);
+    GIANT_CHECK(fallen(forest, {0, 0}, 7) != nullptr && fallen(forest, {0, 0}, 7)->moving && lean(fallen(forest, {0, 0}, 7)->at) < 10.0f);
+    run(physics, forest, 300);
+    GIANT_CHECK(forest.stats().tipping == 0);
+    for (u32 i = 0; i < 8; ++i) GIANT_CHECK(!fallen(forest, {0, 0}, i)->moving && lean(fallen(forest, {0, 0}, i)->at) > 80.0f);
 }
 
 GIANT_TEST("forest: a cell placed again keeps the fallen trees that stand where they stood (the ground dented)") {
@@ -777,15 +785,250 @@ GIANT_TEST("forest: a wood snapped at one blow, near and far, stays within its b
     forest.reset();
     forest.flush({64.0, 0.0, 32.0});
     GIANT_CHECK(physics.size() == before + 1800); // their trunks
-    // Standing as bodies: so many a step start to fall, again and again.
-    for (int k = 0; k < 6; ++k) {
+    // Standing as bodies: so many a step start to fall, struck again and again meanwhile.
+    for (int k = 0; k < 5; ++k) {
         GIANT_CHECK(forest.impact({64.0, 0.0, 32.0}, 200.0f, 1e7f) == 64);
-        run(physics, forest, 1);
+        GIANT_CHECK(forest.stats().queued + forest.stats().fallen == 1800);
+        if (k < 3) run(physics, forest, 1);
     }
-    GIANT_CHECK(forest.stats().snapped >= 6 * 64 && forest.stats().snapped == forest.stats().fallen);
+    GIANT_CHECK(forest.stats().snapped >= 5 * 64 && forest.stats().snapped == forest.stats().fallen);
+    run(physics, forest, 12);
+    GIANT_CHECK(forest.stats().queued == 0 && forest.stats().snapped == 1800 && forest.stats().fallen == 1800);
+    GIANT_CHECK(forest.stats().shrugged == 0 && forest.stats().tipping > 900);
     forest.clear();
     forest.flush({64.0, 0.0, 32.0});
     GIANT_CHECK(physics.size() == before && forest.bodies() == 0);
+}
+
+namespace {
+
+// A wood 60 m across about (32, 0, 32), a tree every 1.5 m, `down` metres lower.
+std::vector<TreeSpot> dense_wood(double down = 0.0) {
+    std::vector<TreeSpot> out;
+    for (u32 i = 0; i < 1600; ++i) {
+        out.push_back(tree(i, {2.0 + 1.5 * (i % 40), -down, 2.0 + 1.5 * (i / 40)}));
+        out.back().chop_at = 1.1f;
+        out.back().snap = i % 3 == 0 ? 2.5f : 0.0f;
+    }
+    return out;
+}
+
+} // namespace
+
+GIANT_TEST("forest: a wood stomped on goes down whole within seconds, its ground dented and it struck again meanwhile") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    ground(physics);
+    ForestSettings settings;
+    settings.max_falling = 128;
+    Forest forest(physics, settings);
+    const usize before = physics.size();
+    forest.set_cell({0, 0}, 1, dense_wood());
+    forest.flush({32.0, 0.0, 32.0});
+    GIANT_CHECK(forest.impact({32.0, 0.0, 32.0}, 80.0f, 1e7f) == 64);
+    GIANT_CHECK(forest.fallen_in({0, 0}) == 1600); // (its cell is kept for those to fall)
+    run(physics, forest, 2);
+    // The stomp's dent: the cell placed again, some waiting, some falling, some tipping.
+    const ForestStats mid = forest.stats();
+    GIANT_CHECK(mid.queued > 0 && mid.falling > 0 && mid.tipping > 0 && mid.queued + mid.fallen == 1600);
+    forest.set_cell({0, 0}, 2, dense_wood(0.3));
+    GIANT_CHECK(forest.stats().queued == mid.queued && forest.stats().tipping == mid.tipping && forest.stats().fallen == mid.fallen);
+    // Struck again and again: nobody twice, nobody forgotten.
+    for (int k = 0; k < 20; ++k) {
+        forest.sync({32.0, 0.0, 32.0});
+        forest.impact({32.0, 0.0, 32.0}, 80.0f, 1e7f + 1e5f * static_cast<float>(k));
+        const ForestStats s = forest.stats();
+        GIANT_CHECK(s.queued + s.fallen == 1600 && s.shrugged == 0);
+        run(physics, forest, 1);
+    }
+    GIANT_CHECK(forest.stats().queued == 0 && forest.stats().fallen == 1600);
+    run(physics, forest, 240);
+    GIANT_CHECK(forest.stats().tipping == 0);
+    const FallenCell& down = forest.fallen().at({0, 0});
+    GIANT_CHECK(down.trees.size() == 1600 && down.serial == 2);
+    u32 laid = 0;
+    for (const FallenTree& t : down.trees) {
+        if (forest.body_of({0, 0}, t.point) != k_no_body) continue;
+        ++laid;
+        GIANT_CHECK(!t.moving && lean(t.at) > 44.0f && std::fabs(t.at.position.y + 0.3) < 1e-6); // (its foot went down with the ground)
+        GIANT_CHECK(t.snapped == (t.cut > 0.0f));
+    }
+    GIANT_CHECK(laid > 1000);
+    // All stand again, with nothing left over.
+    forest.reset();
+    GIANT_CHECK(forest.stats().fallen == 0 && forest.stats().queued == 0 && forest.stats().tipping == 0 && forest.fallen().empty());
+    forest.flush({32.0, 0.0, 32.0});
+    GIANT_CHECK(physics.size() == before + 1600 && forest.stats().trunks == 1600);
+    // Gone while some wait and some tip.
+    forest.impact({32.0, 0.0, 32.0}, 80.0f, 1e7f);
+    run(physics, forest, 2);
+    GIANT_CHECK(forest.stats().queued > 0 && forest.stats().tipping > 0);
+    forest.remove_cell({0, 0});
+    GIANT_CHECK(forest.stats().queued == 0);
+    run(physics, forest, 3);
+    GIANT_CHECK(forest.stats().tipping == 0 && forest.stats().fallen == 0);
+    forest.flush({32.0, 0.0, 32.0});
+    GIANT_CHECK(physics.size() == before && forest.bodies() == 0);
+}
+
+GIANT_TEST("forest: kept while it falls, a wood is kept as it will lie, not standing or hung in the air") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    ground(physics);
+    ForestSettings settings;
+    settings.max_falling = 128;
+    Forest forest(physics, settings);
+    forest.set_cell({0, 0}, 1, dense_wood());
+    forest.flush({32.0, 0.0, 32.0});
+    forest.impact({32.0, 0.0, 32.0}, 80.0f, 1e7f);
+    run(physics, forest, 3);
+    GIANT_CHECK(forest.stats().queued > 0 && forest.stats().tipping > 0 && forest.stats().falling > 0);
+    const auto kept = forest.damage();
+    GIANT_CHECK(kept.size() == 1 && kept[0].second.size() == 1600);
+    for (const world::KeptTree& k : kept[0].second) {
+        world::Transform at;
+        at.rotation = k.rotation;
+        GIANT_CHECK(lean(at) > 44.0f && k.snapped == (k.cut > 0.0f));
+    }
+    // Loaded: they lie there.
+    PhysicsWorld later(jobs);
+    ground(later);
+    Forest again(later);
+    again.set_cell({0, 0}, 1, dense_wood(), kept[0].second);
+    GIANT_CHECK(again.stats().kept == 1600 && again.stats().fallen == 1600);
+    // Kept in this world too (the records given back to it): nothing still waits, tips or falls.
+    forest.set_cell({0, 0}, 1, dense_wood(), kept[0].second);
+    run(physics, forest, 3);
+    const ForestStats s = forest.stats();
+    GIANT_CHECK(s.kept == 1600 && s.fallen == 1600 && s.queued == 0 && s.tipping == 0 && s.falling == 0);
+}
+
+GIANT_TEST("forest: struck trees waiting their turn start falling as fast at any frame rate, the hardest struck first") {
+    // The points down after `frames` frames of `steps` fixed steps each.
+    const auto down_after = [](int frames, double steps) {
+        JobSystem jobs(2);
+        PhysicsWorld physics(jobs);
+        ground(physics);
+        ForestSettings settings;
+        settings.max_falling = 128;
+        Forest forest(physics, settings);
+        forest.set_cell({0, 0}, 1, dense_wood());
+        forest.flush({32.0, 0.0, 32.0});
+        forest.impact({32.0, 0.0, 32.0}, 80.0f, 1e7f);
+        for (int k = 0; k < frames; ++k) {
+            physics.step(steps * PhysicsWorld::k_step_seconds);
+            forest.after_step();
+        }
+        return forest.fallen().at({0, 0}).trees;
+    };
+    GIANT_CHECK(down_after(1, 0.25).size() == 64); // (no step yet)
+    const std::vector<FallenTree> at_60 = down_after(3, 1.0);
+    GIANT_CHECK(at_60.size() > 64 && at_60.size() < 1600);
+    GIANT_CHECK(down_after(12, 0.25).size() == at_60.size());
+    GIANT_CHECK(down_after(1, 3.0).size() == at_60.size());
+    // From the blow outward: about a disc is down, none much farther than its edge.
+    const double edge = std::sqrt(static_cast<double>(at_60.size()) * 1.5 * 1.5 / 3.14159);
+    for (const FallenTree& t : at_60) {
+        const double x = 2.0 + 1.5 * (t.point % 40) - 32.0, z = 2.0 + 1.5 * (t.point / 40) - 32.0;
+        GIANT_CHECK(std::sqrt(x * x + z * z) < edge + 2.0);
+    }
+}
+
+GIANT_TEST("forest: struck trees left in the queue outlive neither their cell nor its trees") {
+    // (A tree struck twice, or felled otherwise while it waits, leaves an entry behind it.)
+    for (const int how : {0, 1, 2}) {
+        JobSystem jobs(2);
+        PhysicsWorld physics(jobs);
+        ground(physics);
+        Forest forest(physics);
+        std::vector<TreeSpot> few = dense_wood();
+        few.resize(300);
+        std::vector<TreeSpot> many = dense_wood();
+        for (TreeSpot& t : many) t.at.position.x += world::k_cell_size;
+        forest.set_cell({0, 0}, 1, few);
+        forest.set_cell({1, 0}, 1, many);
+        forest.flush({64.0, 0.0, 32.0});
+        forest.impact({96.0, 0.0, 32.0}, 200.0f, 1e6f);
+        forest.impact({32.0, 0.0, 10.0}, 45.0f, 1e8f);
+        run(physics, forest, 6);
+        GIANT_CHECK(forest.stats().queued > 0 && forest.fallen_in({0, 0}) == 300);
+        if (how == 0) {
+            forest.remove_cell({0, 0});
+        } else {
+            few.resize(3);
+            if (how == 2) few.clear();
+            forest.set_cell({0, 0}, 2, few);
+        }
+        GIANT_CHECK(forest.damage().size() == (how == 0 ? 1u : 2u));
+        run(physics, forest, 20);
+        GIANT_CHECK(forest.stats().queued == 0 && forest.fallen_in({0, 0}) == (how == 1 ? 3u : 0u));
+        GIANT_CHECK(forest.fallen_in({1, 0}) == 1600);
+    }
+    // A cell gone and back within a frame: none of its old tips on the new trees.
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    ground(physics);
+    ForestSettings settings;
+    settings.max_falling = 0;
+    Forest forest(physics, settings);
+    forest.set_cell({0, 0}, 1, dense_wood());
+    forest.flush({32.0, 0.0, 32.0});
+    forest.impact({32.0, 0.0, 32.0}, 80.0f, 1e7f);
+    run(physics, forest, 10);
+    GIANT_CHECK(forest.stats().tipping == 1600);
+    forest.remove_cell({0, 0});
+    GIANT_CHECK(forest.stats().tipping == 0);
+}
+
+GIANT_TEST("forest: a notched tree kept while it waits to fall lies down, with no notched trunk left standing") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    ground(physics);
+    ForestSettings settings;
+    settings.topples_per_step = 0;
+    Forest forest(physics, settings);
+    forest.set_cell({0, 0}, 1, {tree(0, {10.0, 0.0, 10.0}), tree(1, {30.0, 0.0, 10.0})});
+    forest.flush({0.0, 0.0, 0.0});
+    GIANT_CHECK(forest.chop({0, 0}, 0, {9.75, 1.1, 10.0}, {1.0f, 0.0f, 0.0f}, 50.0f).hit);
+    forest.impact({10.0, 0.0, 9.0}, 60.0f, 1e6f);
+    GIANT_CHECK(forest.stats().queued == 2 && forest.stats().chopped == 1);
+    const auto kept = forest.damage();
+    forest.set_cell({0, 0}, 1, {tree(0, {10.0, 0.0, 10.0}), tree(1, {30.0, 0.0, 10.0})}, kept[0].second);
+    const ForestStats s = forest.stats();
+    GIANT_CHECK(s.fallen == 2 && s.kept == 2 && s.queued == 0);
+    for (const auto& [coord, cell] : forest.chopped()) {
+        for (const ChoppedTree& t : cell.trees) GIANT_CHECK(t.felled);
+    }
+}
+
+GIANT_TEST("forest: thousands of trees struck by one blow stay within what a step may do, and no more wait than may lie") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    ground(physics);
+    ForestSettings settings;
+    settings.max_fallen = 5000;
+    Forest forest(physics, settings);
+    for (i32 x = 0; x < 2; ++x) {
+        for (i32 z = 0; z < 2; ++z) {
+            std::vector<TreeSpot> wood = dense_wood();
+            for (TreeSpot& t : wood) t.at.position = t.at.position + DVec3{x * world::k_cell_size, 0.0, z * world::k_cell_size};
+            forest.set_cell({x, z}, 1, wood);
+        }
+    }
+    forest.flush({64.0, 0.0, 64.0});
+    for (int k = 0; k < 3; ++k) forest.impact({64.0, 0.0, 64.0}, 150.0f, 1e7f * static_cast<float>(k + 1));
+    GIANT_CHECK(forest.stats().fallen + forest.stats().queued == 5000 && forest.stats().shrugged >= 1400);
+    u32 was = forest.stats().fallen;
+    int steps = 0;
+    for (; steps < 60 && forest.stats().queued > 0; ++steps) {
+        run(physics, forest, 1);
+        const ForestStats s = forest.stats();
+        GIANT_CHECK(s.fallen - was <= settings.topples_per_step + settings.tips_per_step && s.falling <= settings.max_falling);
+        was = s.fallen;
+    }
+    GIANT_CHECK(steps <= 26 && forest.stats().fallen == 5000); // under half a second
+    run(physics, forest, 240);
+    GIANT_CHECK(forest.stats().tipping == 0 && forest.stats().fallen == 5000);
 }
 
 GIANT_TEST("forest: a chopped-down tree's top is cut into logs sized to its trunk, and the tree stands again after a while") {
@@ -1186,7 +1429,8 @@ GIANT_TEST("forest: a wood stomped down and stomped again breaks within its budg
         }
         return out;
     };
-    // Far off, no bodies: laid down, some broken as they land, and the rest by the next stomp.
+    // Far off, no bodies: laid down at once, some broken as they land, and the rest by the next stomp.
+    forest.sync({5000.0, 0.0, 0.0});
     forest.set_cell({-1, 0}, 1, wood({-1, 0}));
     GIANT_CHECK(forest.impact({-32.0, 0.0, 32.0}, 200.0f, 1e6f) == 400);
     const u32 landed = forest.stats().broken;
