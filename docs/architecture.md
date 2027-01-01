@@ -16631,7 +16631,7 @@ reflections are as sharp moving as standing still.
   missed, the voxel cone's blocky copy stayed beside the sharp one.
   Not found: panes that lie askew in their file, a part whose panes lie
   in several planes, and a posed character's glass.
-- Glass's far walls (`glass_back_walls`, off by default for now): after glass is drawn into its own visibility buffer (the
+- Glass's far walls (`glass_back_walls`, on by default, off at Medium and Low graphics): after glass is drawn into its own visibility buffer (the
   nearest in each pixel), it is drawn once more with
   `rhi::DepthMode::test_write_far` into a second one over a depth
   cleared to 1, small things alone (`gpu::k_kinds_small`: no facade is
@@ -16640,12 +16640,30 @@ reflections are as sharp moving as standing still.
   radius under 0.6 m: a cup, a bottle, a shard): where it is another
   face of the same instance with nothing solid before it, what shows
   through is multiplied by that face's colour and by what bare glass's
-  mirror leaves, and the view is bent by its lean as well, which on a
-  hollow cup undoes most of the near wall's bend (a solid glass ball
-  loses its lens with it). The far wall's own
+  mirror leaves, and the near wall's bend is cut to a fifth
+  (`k_glass_hollow_bend`: a hollow thing's two walls lean against each
+  other; a solid glass ball loses its lens with it). Taking the bend off
+  by how far the two faces leaned against each other drew the base's
+  outline through a tumbler, where the far surface changed from the
+  wall to the base. The far wall's own
   highlights and wear are not drawn, and walls between the first and
   the last (a bottle inside a vase) are skipped.
   `RenderStats::glass_back_walls`.
+- Frost on glass (`glass_wear` in `resolve.slang`, weather's frost on
+  the pane): its ferns are a picture of window frost
+  (`engine/render/data/frost_ferns.r8`, 1024 by 1024, one byte a
+  texel, made to tile; `frost_feathers` in `frost_map.cpp` adds its
+  mips, `ResolveExtras::frost_map`), laid 0.3 m wide. Frost grows along
+  it: thin frost shows the stems alone, more of it lowers the threshold
+  the picture is cut at, and from 60% a second copy, turned and scaled,
+  closes the gaps to a white film. Under frost or snow glass's reflection
+  cone fades out, gone at a quarter covered (`g_glass_matte`: half
+  frosted, the film's roughness lies in the cone's widest, blended
+  reach), and the film takes the bounce light of the nearest lit voxels
+  without a solid surface's search along its edges, looked up once for
+  2 x 2 pixels (`cs_bounce_glass`, as `cs_bounce` for walls, over its
+  texture once shading has read it). A frosted pane filling a 4K screen
+  takes 7.8 ms of glass pass, 12.7 at first (a clean one 5.4; RTX 5090).
 - Blurry reflections (`glossy_reflections`, on by default): a rough
   surface reflects a cone, not a ray. Before the pass above, this frame's
   radiance is halved six times (bloom's 13-tap pass into bloom's own

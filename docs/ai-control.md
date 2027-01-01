@@ -811,7 +811,7 @@ LOD error in pixels, debug view (`lit`, `clusters`, `lod_levels`, `triangles`, `
   so a shop window or a tower's side shows a true, sharp image of the street,
   weighted as glass reflects; off, or for a pane with `set_entity`'s `mirror.glass` false,
   the voxel cone's soft copy)
-- `glass_back_walls` (default off for now: a small glass thing's far wall, a cup's or a bottle's,
+- `glass_back_walls` (default on, off at Medium and Low graphics: a small glass thing's far wall, a cup's or a bottle's,
   under 0.6 m in radius, shows through its near one;
   glass is drawn a second time for its last surface in each pixel;
   `last_frame.reflections.glass_back_walls`: it was)

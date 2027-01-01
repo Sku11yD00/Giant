@@ -1496,9 +1496,9 @@ struct RenderSettings {
     // A small glass thing's far wall shows through its near one (a cup, a bottle, a vase: under 0.6 m
     // in radius): glass is drawn a second time, the farthest surface in each pixel kept, and where
     // that is another face of the same thing its tint and its mirror's share dim what shows through,
-    // bent once more. Off (the default until the outline it leaves in a glass is gone): the nearest
-    // glass alone, a cup a single film.
-    bool glass_back_walls = false;
+    // its bend all but undone (a hollow thing's two walls lean against each other). Off (Medium and Low
+    // graphics): the nearest glass alone, a cup a single film.
+    bool glass_back_walls = true;
     // Ambient occlusion (lit views): creases, corners and contact darken
     // the ambient light and reflections, from this frame's depth (GTAO at
     // half resolution, a spatial denoise, no history), out to
@@ -2459,6 +2459,7 @@ struct RenderStats {
     bool air_light = false;          // the light in the air (light shafts, lamps in fog) worked out
     bool ambient_occlusion = false;  // GTAO on
     bool half_size_bounce = false;   // bounce light worked out at half size (RenderSettings::half_size_bounce)
+    bool glass_film_pass = false;    // and frosted or snowed on glass's film likewise, in a pass before its own
     bool sun_pass = false;           // sun shadows looked up, in their own pass before shading (lit views with shadows, or with open_pass)
     bool open_pass = false;          // that pass also found how open to the sky each surface stands (rain, snow or blown sand lies, something may shelter)
     bool edge_pass = false;          // edge pixels' other surfaces shaded in their own pass (RenderSettings::edge_pass)
@@ -3458,6 +3459,8 @@ private:
     // Bounce light in a pass of its own (RenderSettings::half_size_bounce; resolve.slang's
     // cs_bounce): each pixel's light and its trust (rgba16_float), the frame's size.
     rhi::PipelineHandle m_bounce_pass;
+    rhi::PipelineHandle m_bounce_glass_pass; // (glass's film under frost or snow: draw_glass)
+    bool m_glass_film_pass = false;          // this frame's glass takes it (ResolveExtras::bounce_on, bit 2)
     rhi::TextureHandle m_bounce_light;
     bool m_bounce_ready = false;
     // The sun's shadows in a pass of their own (resolve.slang's cs_sun).
@@ -3559,6 +3562,7 @@ private:
     rhi::PipelineHandle m_post;
     rhi::TextureHandle m_smaa_area;   // SMAA's precomputed tables
     rhi::TextureHandle m_smaa_search;
+    rhi::TextureHandle m_frost_map; // frost's feathers on glass (src/frost_map.h): r8_unorm with its levels, made once
     // Targets, sized to the frame.
     rhi::TextureHandle m_depth;
     rhi::TextureHandle m_vis; // visibility buffer (rg32_uint)
