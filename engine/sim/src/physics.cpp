@@ -2612,7 +2612,12 @@ struct PhysicsWorld::Impl {
         } else {
             if (!(ground.LengthSq() > 1e-6f)) return false;
             const JPH::BodyLockRead lock(system.GetBodyLockInterface(), cv.GetGroundBodyID());
-            if (!lock.Succeeded() || lock.GetBody().IsStatic()) return false;
+            if (!lock.Succeeded()) { // (taken away from under it)
+                deck.linear = JPH::Vec3(was.GetX(), 0.0f, was.GetZ());
+                c.along = from_jolt(deck.linear);
+                return deck.linear.LengthSq() > 1e-6f;
+            }
+            if (lock.GetBody().IsStatic()) return false;
             const JPH::Body& on = lock.GetBody();
             if (on.IsDynamic() && on.GetMotionProperties()->GetInverseMass() * cv.GetMass() > 1.0f) {
                 // (What is lighter than who stands on it, a box, a plank, somebody lying there, trembles under the
@@ -5511,6 +5516,7 @@ void PhysicsWorld::set_character_position(CharacterId id, const DVec3& position)
     it->second.drawn = false; // (drawn there at once, nothing eased)
     it->second.body->SetLinearVelocity(JPH::Vec3::sZero());
     it->second.velocity = {};
+    it->second.along = {};
     it->second.vertical = 0.0f;
     it->second.jump_wait = 0.0f;
     it->second.climbing = false;

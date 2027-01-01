@@ -798,6 +798,29 @@ GIANT_TEST("character: aboard, who steps second is not shoved; held by a wall on
         }
         GIANT_CHECK(speed < 3.0 ? most < 0.02 : most > 3.0);
     }
+    { // A deck taken away under people close together at 8 m/s: all fly on alike.
+        JobSystem jobs(1);
+        PhysicsWorld physics(jobs);
+        physics.add(ground());
+        const BodyId boat = physics.add(box({0.0, 1.9, 0.0}, {10.0f, 0.1f, 3.0f}, Motion::kinematic));
+        std::vector<CharacterId> who;
+        for (int i = 0; i < 6; ++i) {
+            CharacterDesc desc;
+            desc.position = {0.7 * i, 2.02, 0.0};
+            who.push_back(physics.add_character(desc));
+        }
+        DVec3 at{0.0, 1.9, 0.0};
+        for (int i = 0; i < 90; ++i) {
+            at.x += 8.0 * std::min(1.0, i / 60.0) / 60.0;
+            physics.move_kinematic(boat, at, {});
+            physics.step(1.0 / 60.0);
+        }
+        std::vector<double> left;
+        for (const CharacterId id : who) left.push_back(state(physics, id).position.x);
+        physics.remove(boat);
+        run(physics, 0.5);
+        for (std::size_t k = 0; k < who.size(); ++k) GIANT_CHECK(state(physics, who[k]).position.x - left[k] > 2.5);
+    }
     // A light box stood on off its middle lies about as it did.
     JobSystem jobs(1);
     PhysicsWorld physics(jobs);
