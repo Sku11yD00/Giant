@@ -179,6 +179,8 @@ Json physics_json(const EditorState& state) {
                        {"chopped", f.chopped},
                        {"snapped", f.snapped},
                        {"logs", f.logs},
+                       {"broken", f.broken},
+                       {"unbroken", f.unbroken},
                        {"regrown", f.regrown},
                        {"laid", f.laid},
                        {"refused", f.refused},

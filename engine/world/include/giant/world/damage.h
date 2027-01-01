@@ -68,6 +68,11 @@ struct KeptTree {
     float cut = 0.0f;
     bool logged = false;
     bool snapped = false; // with a cut: a blow broke it there (splintered ends), not an axe
+    // Its trunk broke again where it lies, this high over its foot (0: it did not): the transform
+    // above is the crown's, this the lower trunk's (its foot's, the same scale).
+    float broken = 0.0f;
+    DVec3 butt_position{};
+    Quat butt_rotation{};
     bool operator==(const KeptTree&) const = default;
 };
 
