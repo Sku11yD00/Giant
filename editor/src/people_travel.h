@@ -135,6 +135,8 @@ public:
     void walked(world::PersonId id, double metres);
     // A held person's entity is at its trip's end, standing at `there`: the trip is over.
     void arrive(world::PersonId id, const Where& there);
+    // ... or stands at `there` with no way `up` (or down) to where the trip goes: it has failed.
+    void give_up(world::PersonId id, const Where& there, bool up);
     // Where a trip is `metres` along its way, facing along it.
     static Where at(const Trip& trip, double metres);
     // Counts the times everyone was put back (another run or scene): one

@@ -6,6 +6,7 @@
 
 #include <cmath>
 #include <numbers>
+#include <random>
 
 using namespace giant;
 using namespace giant::sim;
@@ -17,6 +18,23 @@ BodyDesc box(DVec3 at, Vec3 half, Motion motion = Motion::fixed) {
     d.motion = motion;
     d.position = at;
     d.parts.push_back({BoxShape{half}});
+    return d;
+}
+
+// The same as its twelve triangles (a modelled one).
+BodyDesc mesh_box(DVec3 at, Vec3 half) {
+    BodyDesc d;
+    d.position = at;
+    TriangleShape t;
+    constexpr int k_faces[6][4] = {{0, 4, 6, 2}, {1, 3, 7, 5}, {0, 1, 5, 4}, {2, 6, 7, 3}, {0, 2, 3, 1}, {4, 5, 7, 6}};
+    for (const auto& f : k_faces) {
+        for (const int k : {0, 1, 2, 0, 2, 3}) {
+            const int i = f[k];
+            t.corners.push_back(static_cast<u32>(t.points.size()));
+            t.points.push_back({(i & 1) != 0 ? half.x : -half.x, (i & 2) != 0 ? half.y : -half.y, (i & 4) != 0 ? half.z : -half.z});
+        }
+    }
+    d.parts.push_back({t});
     return d;
 }
 
@@ -156,6 +174,132 @@ GIANT_TEST("character: one told to slip goes through another who lets it (told t
     GIANT_CHECK(state(physics, other).position.x > 2.5);
 }
 
+GIANT_TEST("character: told to go past one, it goes through that one alone, whether it lets it or not; the rest, a wall and one far bigger stop it") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    physics.add(ground());
+    CharacterDesc desc;
+    const auto person = [&](double x, double z) {
+        desc.position = {x, 0.0, z};
+        return physics.add_character(desc);
+    };
+    const CharacterId a = person(0.0, 0.0), b = person(1.5, 0.0), third = person(4.0, 0.0);
+    run(physics, 0.5);
+    const auto send = [&](CharacterId who, float pace, CharacterId past) {
+        CharacterInput in;
+        in.velocity = {pace, 0.0f, 0.0f};
+        in.past = past;
+        physics.set_character_input(who, in);
+    };
+    // Face to face, neither told: they hold each other up. One of them told is enough for both.
+    send(a, 1.5f, k_no_character);
+    send(b, -1.5f, k_no_character);
+    run(physics, 2.0);
+    GIANT_CHECK(state(physics, a).position.x < state(physics, b).position.x - 0.5);
+    send(a, 1.5f, b);
+    run(physics, 1.5);
+    GIANT_CHECK(state(physics, a).position.x > state(physics, b).position.x + 1.0);
+    // The third is not the one named.
+    run(physics, 3.0);
+    GIANT_CHECK(state(physics, a).position.x < 3.5 && std::fabs(state(physics, third).position.x - 4.0) < 0.05);
+    // One named that is gone, or itself, is nobody.
+    physics.remove_character(b);
+    run(physics, 0.5);
+    send(a, 1.5f, a);
+    run(physics, 0.5);
+    GIANT_CHECK(state(physics, a).position.x < 3.5);
+    // The world cleared, it still goes past the one named; a wall stops it.
+    send(a, 1.5f, third);
+    physics.clear();
+    physics.add(ground());
+    physics.add(box({8.5, 1.0, 0.0}, {0.5f, 1.0f, 5.0f}));
+    run(physics, 5.0);
+    GIANT_CHECK(state(physics, a).position.x > 7.0 && state(physics, a).position.x < 7.8);
+    // One far bigger is not gone through; and told no more, the next one met stops it.
+    physics.set_character_position(a, {0.0, 0.0, 3.0});
+    const CharacterId next = person(1.5, 0.0);
+    desc.radius = 0.7f;
+    desc.height = 3.0f;
+    const CharacterId big = person(2.0, 3.0);
+    send(a, 1.5f, big);
+    run(physics, 2.0);
+    GIANT_CHECK(state(physics, a).position.x < 1.2);
+    physics.set_character_position(a, {0.0, 0.0, 0.0});
+    send(a, 1.5f, k_no_character);
+    run(physics, 2.0);
+    GIANT_CHECK(state(physics, a).position.x < 1.1 && std::fabs(state(physics, next).position.x - 1.5) < 0.05);
+}
+
+GIANT_TEST("character: told to go past one no more while still in it, the two drift apart, neither flung out, and stop each other again once clear") {
+    JobSystem jobs(2);
+    for (const float into : {0.0f, 0.1f, 0.3f, 0.5f}) {
+        for (const bool wall : {false, true}) {
+            PhysicsWorld physics(jobs);
+            physics.add(ground());
+            if (wall) physics.add(box({1.5, 1.0, 0.85}, {5.0f, 1.0f, 0.5f})); // (right beside them)
+            CharacterDesc desc;
+            const CharacterId a = physics.add_character(desc);
+            desc.position = {1.5, 0.0, 0.0};
+            const CharacterId b = physics.add_character(desc);
+            run(physics, 0.2);
+            CharacterInput in;
+            in.velocity = {1.5f, 0.0f, 0.0f};
+            in.past = b;
+            physics.set_character_input(a, in);
+            for (int k = 0; k < 120 && state(physics, a).position.x < 1.5 - static_cast<double>(into); ++k) physics.step(1.0 / 60.0);
+            physics.set_character_input(a, {});
+            double fastest = 0.0, apart = 0.0;
+            DVec3 at = state(physics, a).position, by = state(physics, b).position;
+            for (int k = 0; k < 180; ++k) {
+                physics.step(1.0 / 60.0);
+                const DVec3 to = state(physics, a).position, gone = state(physics, b).position;
+                if (k > 6) fastest = std::max({fastest, 60.0 * std::hypot(to.x - at.x, to.z - at.z), 60.0 * std::hypot(gone.x - by.x, gone.z - by.z)}); // (its own pace run out)
+                at = to;
+                by = gone;
+            }
+            apart = std::hypot(at.x - by.x, at.z - by.z);
+            if (!(fastest < 0.8 && apart > 0.58)) std::printf("    let go %.1f m short of its middle%s: at most %.2f m/s, %.2f m apart\n", static_cast<double>(into), wall ? " by a wall" : "", fastest, apart);
+            GIANT_CHECK(fastest < 0.8 && apart > 0.58 && apart < 0.75);
+            // Clear of it, it is stopped by it as ever.
+            in.velocity = {at.x < by.x ? 1.5f : -1.5f, 0.0f, 0.0f};
+            in.past = k_no_character;
+            physics.set_character_input(a, in);
+            run(physics, 1.0);
+            GIANT_CHECK((state(physics, a).position.x < state(physics, b).position.x) == (at.x < by.x));
+        }
+    }
+}
+
+GIANT_TEST("character: two let go in each other by an edge: the one with the drop behind it stays, the other goes") {
+    JobSystem jobs(2);
+    for (const double edge : {0.06, 0.1, 0.15, 0.25}) {
+        for (const double into : {0.02, 0.15, 0.3}) {
+            PhysicsWorld physics(jobs);
+            physics.add(box({-5.0, 4.5, 0.0}, {5.0f, 0.5f, 5.0f})); // (a deck 5 m up, its edge at x 0)
+            CharacterDesc desc;
+            desc.position = {-edge - into - 1.5, 5.0, 0.0};
+            const CharacterId a = physics.add_character(desc);
+            desc.position = {-edge, 5.0, 0.0};
+            const CharacterId b = physics.add_character(desc);
+            run(physics, 0.2);
+            CharacterInput in;
+            in.velocity = {1.5f, 0.0f, 0.0f};
+            in.past = b;
+            physics.set_character_input(a, in);
+            for (int k = 0; k < 120 && state(physics, a).position.x < -edge - into - 0.05; ++k) physics.step(1.0 / 60.0);
+            in.velocity = {};
+            physics.set_character_input(a, in);
+            run(physics, 0.2);
+            physics.set_character_input(a, {});
+            run(physics, 3.0);
+            const CharacterState p = state(physics, a), q = state(physics, b);
+            const double apart = std::hypot(p.position.x - q.position.x, p.position.z - q.position.z);
+            if (!(p.position.y > 4.9 && q.position.y > 4.9 && apart > 0.58)) std::printf("    edge %.2f into %.2f: at heights %.2f %.2f, %.2f m apart\n", edge, into, p.position.y, q.position.y, apart);
+            GIANT_CHECK(p.position.y > 4.9 && q.position.y > 4.9 && apart > 0.58);
+        }
+    }
+}
+
 GIANT_TEST("character: walks up a step, not up a wall; down a step without leaving the ground") {
     JobSystem jobs(2);
     PhysicsWorld physics(jobs);
@@ -180,6 +324,189 @@ GIANT_TEST("character: walks up a step, not up a wall; down a step without leavi
     s = state(physics, player);
     GIANT_CHECK(off_ground <= 3 && std::fabs(s.position.y) < 0.03);
     GIANT_CHECK(std::fabs(s.position.x - (10.0 - desc.radius)) < 0.05 && std::fabs(s.velocity.x) < 0.05f);
+}
+
+GIANT_TEST("character: walks up modelled stairs as up ones of blocks, met at a slant too, whatever their steps' height; not up ones as steep as a ladder") {
+    int lost = 0, walks = 0;
+    const auto climbs = [&](float radius, float rise, float tread, float slant, int steps) {
+        JobSystem jobs(1);
+        PhysicsWorld physics(jobs);
+        physics.add(ground());
+        for (int k = 0; k < steps; ++k) {
+            const float top = rise * static_cast<float>(k + 1);
+            physics.add(mesh_box({8.0 + static_cast<double>(tread) * k, static_cast<double>(top) * 0.5, 0.0}, {5.0f, top * 0.5f, 40.0f}));
+        }
+        CharacterDesc desc;
+        desc.radius = radius;
+        desc.position = {2.0, 0.01, 0.0};
+        const CharacterId player = physics.add_character(desc);
+        const float a = slant * std::numbers::pi_v<float> / 180.0f;
+        physics.set_character_input(player, {{1.5f * std::cos(a), 0.0f, 1.5f * std::sin(a)}});
+        const double end = static_cast<double>(rise) * steps - 0.05;
+        for (int i = 0; i < 700 && state(physics, player).position.y < end; ++i) physics.step(1.0 / 60.0);
+        return state(physics, player).position.y >= end;
+    };
+    for (const float radius : {0.25f, 0.3f}) {
+        for (const float rise : {0.18f, 0.25f, 0.3f, 0.35f}) { // (as high as it is wide: met right at the hull's side)
+            for (int slant = -60; slant <= 60; slant += 15) {
+                ++walks;
+                if (climbs(radius, rise, 0.3f, static_cast<float>(slant), 5)) continue;
+                if (lost++ < 10) std::printf("  %.2f m wide, steps of %.2f m met at %d degrees: not climbed\n", static_cast<double>(radius), static_cast<double>(rise), slant);
+            }
+        }
+    }
+    std::printf("  %d of %d stairs not climbed\n", lost, walks);
+    GIANT_CHECK(lost == 0);
+    // (Jolt's own step takes lower or higher ones as steep; right at the hull's side there is only ours.)
+    for (const float slant : {0.0f, 30.0f}) GIANT_CHECK(!climbs(0.3f, 0.3f, 0.05f, slant, 8));
+    // Onto a block with hardly more room over it than it is high itself.
+    for (const float turn : {0.0f, 45.0f}) {
+        JobSystem jobs(1);
+        PhysicsWorld physics(jobs);
+        physics.add(ground());
+        BodyDesc block = mesh_box({3.0, 0.15, 0.0}, {1.0f, 0.15f, 1.0f});
+        block.rotation = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, turn * std::numbers::pi_v<float> / 180.0f);
+        physics.add(block);
+        physics.add(mesh_box({5.0, 0.3 + 1.89 + 0.5, 0.0}, {4.0f, 0.5f, 5.0f}));
+        const CharacterId player = physics.add_character(CharacterDesc{});
+        physics.set_character_input(player, {{1.5f, 0.0f, 0.0f}});
+        run(physics, 4.0);
+        GIANT_CHECK(state(physics, player).position.x > 4.5);
+    }
+}
+
+GIANT_TEST("character: met by several faces at once over a step's edge (a doorway's posts and lintel, a wall on it), at any slant") {
+    // (Asked whether there is room up there, it may be told no more than once: Jolt says so only in a build that checks.)
+    int stood = 0, walks = 0;
+    for (const float rise : {0.15f, 0.3f, 0.38f}) {
+        for (u32 n = 0; n < 24; ++n) {
+            std::mt19937 rng(900 + n);
+            const auto any = [&](float lo, float hi) { return lo + (hi - lo) * static_cast<float>(rng() % 100001u) / 100000.0f; };
+            JobSystem jobs(1);
+            PhysicsWorld physics(jobs);
+            physics.add(ground());
+            // A house's front as one mesh: its floor, two posts, a lintel over them, and a wall across behind.
+            BodyDesc front;
+            TriangleShape faces;
+            const auto add = [&](const Vec3& lo, const Vec3& hi) {
+                const BodyDesc one = mesh_box({}, {0.5f * (hi.x - lo.x), 0.5f * (hi.y - lo.y), 0.5f * (hi.z - lo.z)});
+                for (const Vec3& q : std::get<TriangleShape>(one.parts.front().shape).points) {
+                    faces.corners.push_back(static_cast<u32>(faces.points.size()));
+                    faces.points.push_back({q.x + 0.5f * (lo.x + hi.x), q.y + 0.5f * (lo.y + hi.y), q.z + 0.5f * (lo.z + hi.z)});
+                }
+            };
+            add({0.0f, -0.5f, -3.0f}, {5.0f, rise, 3.0f});
+            // (Lifted over the step its head just touches the lintel, its shoulder a post.)
+            for (int k = 0; k < 7; ++k) {
+                const float z = -3.0f + 0.9f * static_cast<float>(k), gap = any(0.6f, 0.75f);
+                add({0.0f, rise, z}, {0.2f, rise + 3.0f, z + 0.9f - gap});
+            }
+            add({0.0f, any(2.17f, 2.23f), -3.0f}, {0.2f, rise + 3.0f, 3.0f});
+            add({0.9f, rise, -3.0f}, {1.1f, rise + 3.0f, 3.0f});
+            front.parts.push_back({faces});
+            front.position = {3.0, 0.0, 0.0};
+            front.rotation = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, any(-0.8f, 0.8f));
+            physics.add(front);
+            std::vector<CharacterId> who;
+            for (int k = 0; k < 8; ++k) {
+                CharacterDesc desc;
+                const float x = any(0.0f, 1.0f), z = -2.1f + 0.6f * static_cast<float>(k) + any(-0.1f, 0.1f);
+                desc.position = {static_cast<double>(x) - 1.0, 0.01, static_cast<double>(z)};
+                who.push_back(physics.add_character(desc));
+                const float aside = any(-0.5f, 0.5f);
+                physics.set_character_input(who.back(), {{1.5f, 0.0f, aside}});
+            }
+            run(physics, 4.0);
+            for (const CharacterId id : who) {
+                ++walks;
+                const DVec3 at = state(physics, id).position;
+                stood += at.y > -0.05 && at.y < static_cast<double>(rise) + 0.1 && std::fabs(at.x) < 12.0 ? 1 : 0;
+            }
+        }
+    }
+    GIANT_CHECK(stood == walks);
+}
+
+GIANT_TEST("character: people of all sizes met on narrow stairs by others coming down: nobody is flung over them") {
+    double fastest = 0.0;
+    int up = 0;
+    for (const float rise : {0.33f, 0.35f, 0.36f, 0.38f}) {
+        for (u32 n = 0; n < 12; ++n) {
+            std::mt19937 rng(150 + n);
+            const auto any = [&](double lo, double hi) { return lo + (hi - lo) * static_cast<double>(rng()) / 4294967296.0; };
+            JobSystem jobs(1);
+            PhysicsWorld physics(jobs);
+            physics.add(ground());
+            for (int k = 0; k < 8; ++k) {
+                const float top = rise * static_cast<float>(k + 1);
+                physics.add(mesh_box({13.0 + 0.3 * k, 0.5 * static_cast<double>(top), 0.0}, {10.0f, 0.5f * top, 2.0f}));
+            }
+            for (const double side : {-2.05, 2.05}) physics.add(mesh_box({5.0, 3.0, side}, {12.0f, 3.0f, 0.05f}));
+            struct One {
+                CharacterId id = 0;
+                DVec3 at{};
+            };
+            std::vector<One> who;
+            const auto put = [&](const DVec3& at, float size, const Vec3& pace) {
+                CharacterDesc desc;
+                desc.height = 1.8f * size;
+                desc.radius = 0.3f * size;
+                desc.step_height = 0.4f * size;
+                desc.position = at;
+                who.push_back({physics.add_character(desc), at});
+                physics.set_character_input(who.back().id, {pace});
+            };
+            const double top = 8.0 * static_cast<double>(rise);
+            for (int k = 0; k < 40; ++k) {
+                const double r = any(0.0, 1.0);
+                put({1.8 - 0.85 * (k / 4), 0.01, -1.2 + 0.8 * (k % 4)}, r < 0.3 ? 0.6f : r < 0.5 ? 1.25f : 1.0f, {1.5f, 0.0f, static_cast<float>(any(-0.2, 0.2))});
+            }
+            for (int k = 0; k < 14; ++k) put({6.2 + 0.8 * (k / 4), top + 0.01, -1.2 + 0.8 * (k % 4)}, 1.0f, {-1.5f, 0.0f, 0.0f});
+            for (int i = 0; i < 480; ++i) {
+                physics.step(1.0 / 60.0);
+                for (One& o : who) {
+                    const DVec3 now = state(physics, o.id).position;
+                    fastest = std::max(fastest, std::hypot(now.x - o.at.x, now.z - o.at.z) * 60.0);
+                    o.at = now;
+                }
+            }
+            for (usize k = 0; k < 40; ++k) up += who[k].at.y > top - 0.1 ? 1 : 0;
+        }
+    }
+    std::printf("  the fastest %.1f m/s; %d got up past them\n", fastest, up);
+    GIANT_CHECK(fastest < 4.5);
+}
+
+GIANT_TEST("character: at a block's edge or corner, at any size, it goes no faster than it walks") {
+    for (const float size : {1.0f, 10.0f}) {
+        for (const float high : {0.2f, 0.38f, 0.5f}) {
+            for (const float turn : {0.0f, 30.0f, 45.0f}) {
+                JobSystem jobs(1);
+                PhysicsWorld physics(jobs);
+                const double s = static_cast<double>(size);
+                physics.add(box({0.0, -0.5 * s, 0.0}, {100.0f * size, 0.5f * size, 100.0f * size}));
+                BodyDesc block = mesh_box({3.0 * s, 0.5 * static_cast<double>(high) * s, 0.0}, {size, 0.5f * high * size, size});
+                block.rotation = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, turn * std::numbers::pi_v<float> / 180.0f);
+                physics.add(block);
+                CharacterDesc desc;
+                desc.height = 1.8f * size;
+                desc.radius = 0.3f * size;
+                desc.step_height = 0.4f * size;
+                desc.position = {0.0, 0.01 * s, 0.0};
+                const CharacterId player = physics.add_character(desc);
+                const float pace = 1.5f * size;
+                physics.set_character_input(player, {{pace, 0.0f, 0.0f}});
+                float fastest = 0.0f;
+                for (int i = 0; i < 240; ++i) {
+                    physics.step(1.0 / 60.0);
+                    const CharacterState at = state(physics, player);
+                    fastest = std::max(fastest, std::hypot(at.velocity.x, at.velocity.z));
+                }
+                GIANT_CHECK(fastest < 2.0f * pace); // (a step up takes it on farther than a stride, that moment)
+                if (!(fastest < 2.0f * pace)) std::printf("  size %.0f, %.2f m, %.0f degrees: %.2f m/s of %.2f\n", s, static_cast<double>(high), static_cast<double>(turn), static_cast<double>(fastest), static_cast<double>(pace));
+            }
+        }
+    }
 }
 
 GIANT_TEST("character: walks up a gentle slope, slides back off a steep one") {
