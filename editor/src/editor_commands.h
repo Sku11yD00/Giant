@@ -1058,6 +1058,7 @@ void register_look_zone_commands(ai::CommandRegistry& registry, EditorState& sta
 void register_building_commands(ai::CommandRegistry& registry, EditorState& state);
 // Blockout: blocks, their export to Blender and the pieces made there brought back (blockout_commands.cpp).
 void register_blockout_commands(ai::CommandRegistry& registry, EditorState& state);
+void register_model_commands(ai::CommandRegistry& registry, EditorState& state);
 // A building piece's mesh file cut to break as what it is made of (brick in courses, glass in shards...),
 // as a kit's pieces: the file whole first, then its pieces, each solid by its own shape (a window's wall
 // round its hole, not across it), all standing as `fit` puts the file. None with why (a made mesh, a file

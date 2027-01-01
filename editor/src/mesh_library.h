@@ -45,7 +45,9 @@
 #include <chrono>
 #include <filesystem>
 #include <map>
+#include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <unordered_map>
@@ -421,6 +423,12 @@ public:
     MeshLibrary(const MeshLibrary&) = delete;
     MeshLibrary& operator=(const MeshLibrary&) = delete;
 
+    // Models made in the editor ("@model/<name>/<version>", model_mesh.h) are made from the scene: `source`
+    // gives one's triangles for its name (none: no such model, or not that version). Asked on the main thread
+    // only, by load, reload and load_later, before any other thread makes the mesh.
+    using ModelSource = std::function<std::optional<geometry::ImportResult>(std::string_view path)>;
+    void set_model_source(ModelSource source) { m_model_source = std::move(source); }
+
     // Imports the file unless it is loaded already. Failures are not kept,
     // so a fixed file can be tried again.
     Loaded load(std::string_view path);
@@ -531,6 +539,13 @@ public:
     static void normalize_animations(std::vector<world::CharacterAnimations>& lists);
 
 private:
+    // The model meshes given by m_model_source, by path (read by prepare on any thread).
+    ModelSource m_model_source;
+    mutable std::mutex m_models_mutex;
+    std::unordered_map<std::string, std::shared_ptr<const geometry::ImportResult>> m_models;
+    void give_model(const std::string& path);
+    std::shared_ptr<const geometry::ImportResult> given_model(const std::string& path) const;
+
     Loaded import(const std::string& path, Mesh* replace);
     // Import in two halves: prepare does all that takes time, on any thread (it reads files and
     // the cluster cache and changes nothing of the library or the renderer); commit hands what it

@@ -27,6 +27,8 @@
 
 #include <imgui.h>
 
+#include "../model_mesh.h"
+
 #include <optional>
 #include <string>
 #include <vector>
@@ -75,6 +77,12 @@ private:
     void draw_blockout(bool in_view);
     bool blockout_face_press(const ImVec2& mouse); // a press on a face square of the picked block: its drag begins
     void blockout_keys();
+    // Its modeling mode (ui/model_tool.cpp): a model's points, edges and faces picked and edited (Tab).
+    void draw_model(bool in_view);
+    void model_keys();
+    void enter_model(bool on);
+    void model_panel();
+    bool model_op(const char* op, ai::Json args);
     // The grid round `centre` on the level of its height (show_grid), faded with distance.
     void draw_grid(const DVec3& centre, double step) const;
 
@@ -186,6 +194,30 @@ private:
     bool m_face_extrude = false;
     double m_face_along_from = 0.0;
     float m_face_by = 0.0f;
+    // Modeling: the entity, what is picked (by points, edges or faces), the handles' kind, and an edit being
+    // dragged out before it is made (its preview a copy of the model with the edit done).
+    enum class ModelPick : u8 { points, edges, faces };
+    enum class ModelDo : u8 { nothing, handles, extrude, inset, bevel, loop_cut, knife, box };
+    bool m_model_mode = false;
+    world::EntityId m_model_entity = 0;
+    std::string m_model_seen;            // the model's mesh when what is picked was picked
+    ModelPick m_model_pick = ModelPick::faces;
+    std::vector<u32> m_model_faces, m_model_points;
+    std::vector<ModelEdge> m_model_edges;
+    u8 m_model_handle = 0;               // 0 move, 1 turn, 2 size
+    ModelDo m_model_do = ModelDo::nothing;
+    float m_model_by = 0.0f;             // the edit dragged out: how far
+    double m_model_along_from = 0.0;
+    float m_model_mouse_from = 0.0f;
+    u32 m_model_cuts = 1;
+    bool m_model_has_a = false;          // the knife's first point
+    ModelEdge m_model_knife_a{};
+    float m_model_knife_at_a = 0.0f;
+    ImVec2 m_model_box_from{};
+    Mat4 m_model_handle_from{};          // where the handles began a drag
+    Mat4 m_model_handle_now{};
+    std::string m_model_note;            // why the last edit was not made
+
 };
 
 } // namespace giant::editor

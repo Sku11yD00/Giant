@@ -4,6 +4,7 @@
 #include "editor_commands.h"
 #include "material_maps.h"
 #include "mesh_library.h"
+#include "model_mesh.h"
 
 #include "giant/core/assert.h"
 #include "giant/core/log.h"
@@ -176,6 +177,9 @@ std::string capitalised(const char* s) {
 struct Part {
     geometry::TriangleMesh mesh;
     bool grid = false;
+    std::vector<Vec3> colours;        // a model's: each face its colour
+    std::vector<u16> triangle_colours;
+    std::string model;
 };
 
 void add_placed(geometry::TriangleMesh& into, const geometry::TriangleMesh& mesh, const Vec3& scale, const Quat& turn, const Vec3& at) {
@@ -202,11 +206,29 @@ geometry::TriangleMesh metre_cube(const Vec3& size) {
 std::optional<Part> export_part(const EditorState& state, const Entity& e) {
     if (e.person != 0) return std::nullopt;
     const Vec3 s = e.transform.scale;
-    if (e.shape == world::Shape::cube) return Part{metre_cube(s), true};
+    if (e.shape == world::Shape::cube) {
+        Part p;
+        p.mesh = metre_cube(s);
+        p.grid = true;
+        return p;
+    }
     if (e.shape == world::Shape::mesh) {
         if (const std::optional<Block> b = block_of(e); b && block_problem(*b).empty()) {
-            Part p{{}, true};
+            Part p;
+            p.grid = true;
             add_placed(p.mesh, block_import(*b).mesh, s, {}, {});
+            return p;
+        }
+        if (const std::optional<std::string> name = model_name_of_path(e.mesh)) {
+            const auto it = std::find_if(state.scene.models.begin(), state.scene.models.end(), [&](const world::Model& m) { return m.name == *name; });
+            if (it == state.scene.models.end()) return std::nullopt;
+            const geometry::ImportResult r = model_import(*it);
+            Part p;
+            p.grid = true;
+            p.model = *name;
+            add_placed(p.mesh, r.mesh, s, {}, {});
+            for (const geometry::ImportedMaterial& m : r.materials) p.colours.push_back(m.base_color);
+            p.triangle_colours = r.triangle_materials;
             return p;
         }
         std::optional<geometry::ImportResult> made = MeshLibrary::made_import(e.mesh);
@@ -425,9 +447,9 @@ void register_blockout_commands(ai::CommandRegistry& registry, EditorState& stat
          "Writes the blockout for Blender: `file` (a .glb, relative to the project folder; default exports/blockout.glb) "
          "in metres with Y up, glTF's own units, which Blender's importer opens at true scale (its Z up). Each thing is a "
          "node of its own (its name, its place and turn; its scale worked into its mesh, so it comes in at scale 1) with "
-         "`giant_id` (its entity) and, for a block, `giant_block` among its custom properties; blocks and cubes wear a "
+         "`giant_id` (its entity) and, for a block, `giant_block` among its custom properties; a model's faces keep their own colours (a material a colour); blocks and cubes wear a "
          "1 m grid (metres from their low corner). What goes: `ids`, else every shown block, cube entity, made mesh "
-         "(@box, @wedge: grey-box pieces) and kit of such pieces (a building from a grey-box set); with `blocks_only` "
+         "(@box, @wedge: grey-box pieces), model (make_model) and kit of such pieces (a building from a grey-box set); with `blocks_only` "
          "only blocks. Files of meshes are art already and stay out (`skipped`). Everything is measured from `origin` "
          "(world metres; default the middle of what goes, at its bottom, on whole metres), written with each thing's "
          "id beside the file (<file stem>.giant.json), which Blender's Giant Blockout add-on reads so pieces made "
@@ -475,6 +497,9 @@ void register_blockout_commands(ai::CommandRegistry& registry, EditorState& stat
                  t.rotation = e->transform.rotation;
                  t.colour = e->material.base_color;
                  t.grid = part->grid;
+                 t.colours = std::move(part->colours);
+                 t.triangle_colours = std::move(part->triangle_colours);
+                 t.model = std::move(part->model);
                  Vec3 lo{1e30f, 1e30f, 1e30f}, hi{-1e30f, -1e30f, -1e30f};
                  for (const geometry::Vertex& v : part->mesh.vertices) {
                      const Vec3 p = rotate(t.rotation, v.position);
@@ -513,10 +538,10 @@ void register_blockout_commands(ai::CommandRegistry& registry, EditorState& stat
          "Brings back the pieces modelled in Blender over an exported blockout: `file` is the giant_pieces.json the "
          "Giant Blockout add-on writes (Export Pieces to Giant), naming each piece's .glb (beside it), its place, turn "
          "and scale from the blockout's origin (in metres, Y up) and the block it was made over, if any (`replaces`, its "
-         "entity's id). Each piece becomes a mesh entity with its file's own look at that place in the scene; a piece "
+         "entity's id, or a list of them). Each piece becomes a mesh entity with its file's own look at that place in the scene; a piece "
          "brought back before (an entity drawing the same file) is moved and its file read again instead. What it "
          "replaces: `blocks` hide (default: hidden, kept to go back to), delete, or keep. One undo step. Returns the ids "
-         "made, moved and replaced.",
+         "made, moved and replaced, and those hidden because their file is in the pieces file's `gone` (deleted in Blender).",
          Json::parse(R"({"type": "object", "additionalProperties": false, "required": ["file"], "properties": {
              "file": {"type": "string", "minLength": 1, "maxLength": 1024},
              "blocks": {"type": "string", "enum": ["hide", "delete", "keep"]}}})"),
@@ -540,13 +565,22 @@ void register_blockout_commands(ai::CommandRegistry& registry, EditorState& stat
              const DVec3 origin = dvec_of(read["origin"]);
              const std::string what = args.value("blocks", std::string("hide"));
              const Json& pieces = read["pieces"];
-             if (pieces.empty()) return CommandResult::failure("the pieces file names no pieces");
+             // Files of pieces sent before and deleted in Blender since: the entities drawing them are hidden.
+             std::vector<std::string> gone;
+             if (read.contains("gone")) {
+                 if (!read["gone"].is_array() || read["gone"].size() > 10000) return CommandResult::failure("gone: a list of at most 10,000 files");
+                 for (const Json& g : read["gone"]) {
+                     if (!g.is_string()) return CommandResult::failure("gone: file names");
+                     gone.push_back(MeshLibrary::normalize(kept_path(manifest.parent_path() / path_from_utf8(g.get<std::string>()))));
+                 }
+             }
+             if (pieces.empty() && gone.empty()) return CommandResult::failure("the pieces file names no pieces");
              if (pieces.size() > 10000) return CommandResult::failure("at most 10,000 pieces at once");
              // All checked and read first: nothing changes unless every piece is good.
              struct Piece {
                  std::string name, mesh;
                  world::Transform at;
-                 EntityId replaces = 0;
+                 std::vector<EntityId> replaces;
              };
              std::vector<Piece> list;
              for (usize i = 0; i < pieces.size(); ++i) {
@@ -567,7 +601,16 @@ void register_blockout_commands(ai::CommandRegistry& registry, EditorState& stat
                      piece.at.rotation = normalize(Quat{q[0].get<float>(), q[1].get<float>(), q[2].get<float>(), q[3].get<float>()});
                  }
                  if (p.contains("scale")) piece.at.scale = vec_of(p["scale"]);
-                 if (p.contains("replaces") && p["replaces"].is_number_unsigned()) piece.replaces = p["replaces"].get<EntityId>();
+                 if (p.contains("replaces")) {
+                     // (One id, or a list: one modelled wall over three blocks.)
+                     const Json& r = p["replaces"];
+                     const Json list_of = r.is_array() ? r : Json::array({r});
+                     if (list_of.size() > 10000) return CommandResult::failure(where + "replaces: at most 10,000 ids");
+                     for (const Json& id : list_of) {
+                         if (!id.is_number_unsigned() || id.get<EntityId>() == 0) return CommandResult::failure(where + "replaces: entity ids");
+                         piece.replaces.push_back(id.get<EntityId>());
+                     }
+                 }
                  if (piece.name.empty()) piece.name = path_to_utf8(path_from_utf8(piece.mesh).stem());
                  const MeshLibrary::Loaded loaded = state.meshes->reload(piece.mesh);
                  if (loaded.mesh == nullptr) return CommandResult::failure(where + loaded.error);
@@ -584,21 +627,25 @@ void register_blockout_commands(ai::CommandRegistry& registry, EditorState& stat
                  after->push_back(now);
                  *state.scene.modify(now.id) = now;
              };
+             std::vector<EntityId> taken; // entities this import has placed already (linked copies share a file)
              for (const Piece& piece : list) {
-                 // The same file brought back before: moved, its look as the file has it now.
+                 // The same file brought back before: moved, its look as the file has it now. Several pieces of one
+                 // file (linked copies) each take their own: one of that name first, else any not taken yet.
                  const Entity* again = nullptr;
                  for (const Entity& e : state.scene.entities()) {
-                     if (e.shape == world::Shape::mesh && e.mesh == piece.mesh) {
-                         again = &e;
-                         break;
-                     }
+                     if (e.shape != world::Shape::mesh || e.mesh != piece.mesh) continue;
+                     if (std::find(taken.begin(), taken.end(), e.id) != taken.end()) continue;
+                     if (again == nullptr || (e.name == piece.name && again->name != piece.name)) again = &e;
                  }
                  const MeshLibrary::Mesh* mesh = state.meshes->find_normalized(piece.mesh);
+                 EntityId placed = 0;
                  if (again != nullptr) {
                      Entity now = *again;
                      now.transform = piece.at;
+                     now.visible = true;
                      if (mesh != nullptr) take_file_look(*mesh, now.material, Json::object());
                      moved_ids.push_back(now.id);
+                     placed = now.id;
                      change(*again, now);
                  } else {
                      Entity e;
@@ -611,16 +658,33 @@ void register_blockout_commands(ai::CommandRegistry& registry, EditorState& stat
                      if (id == 0) break;
                      made->push_back(*state.scene.find(id));
                      made_ids.push_back(id);
+                     placed = id;
                  }
-                 const Entity* block = piece.replaces != 0 ? state.scene.find(piece.replaces) : nullptr;
-                 if (block == nullptr || !block_of(*block) || what == "keep") continue;
-                 replaced_ids.push_back(block->id);
-                 if (what == "delete") {
-                     if (std::find(to_delete.begin(), to_delete.end(), block->id) == to_delete.end()) to_delete.push_back(block->id);
-                 } else if (block->visible) {
-                     Entity hidden = *block;
+                 taken.push_back(placed);
+                 if (what == "keep") continue;
+                 // What it was modelled over (blocks, cubes, grey-box pieces, models: whatever the export sent).
+                 for (const EntityId r : piece.replaces) {
+                     const Entity* old = state.scene.find(r);
+                     if (old == nullptr || r == placed || std::find(taken.begin(), taken.end(), r) != taken.end()) continue;
+                     if (std::find(replaced_ids.begin(), replaced_ids.end(), Json(r)) == replaced_ids.end()) replaced_ids.push_back(r);
+                     if (what == "delete") {
+                         if (std::find(to_delete.begin(), to_delete.end(), r) == to_delete.end()) to_delete.push_back(r);
+                     } else if (old->visible) {
+                         Entity hidden = *old;
+                         hidden.visible = false;
+                         change(*old, hidden);
+                     }
+                 }
+             }
+             Json gone_ids = Json::array();
+             for (const std::string& file : gone) {
+                 for (const Entity& e : state.scene.entities()) {
+                     if (e.shape != world::Shape::mesh || e.mesh != file || !e.visible) continue;
+                     if (std::find(taken.begin(), taken.end(), e.id) != taken.end()) continue;
+                     Entity hidden = e;
                      hidden.visible = false;
-                     change(*block, hidden);
+                     gone_ids.push_back(e.id);
+                     change(e, hidden);
                  }
              }
              if (!to_delete.empty()) *deleted = state.scene.remove_many(to_delete);
@@ -653,7 +717,7 @@ void register_blockout_commands(ai::CommandRegistry& registry, EditorState& stat
                      state.scene.remove_many(ids);
                      if (state.scene.find(state.selected) == nullptr) state.selected = 0;
                  }));
-             return CommandResult::success({{"made", std::move(made_ids)}, {"moved", std::move(moved_ids)}, {"replaced", std::move(replaced_ids)}});
+             return CommandResult::success({{"made", std::move(made_ids)}, {"moved", std::move(moved_ids)}, {"replaced", std::move(replaced_ids)}, {"gone", std::move(gone_ids)}});
          }});
 }
 

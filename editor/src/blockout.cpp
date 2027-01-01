@@ -527,18 +527,18 @@ ExportFiles blockout_files(std::span<const ExportThing> things, const DVec3& ori
     // One material a colour (and whether it wears the grid), shared by every thing of it.
     std::map<std::tuple<u32, u32, u32, bool>, usize> by_colour;
     bool any_grid = false;
-    const auto material = [&](const ExportThing& t) {
-        const auto key = std::make_tuple(mm(t.colour.x), mm(t.colour.y), mm(t.colour.z), t.grid);
+    const auto material = [&](const ExportThing& t, const Vec3& colour) {
+        const auto key = std::make_tuple(mm(colour.x), mm(colour.y), mm(colour.z), t.grid);
         if (const auto it = by_colour.find(key); it != by_colour.end()) return it->second;
-        Json pbr = {{"baseColorFactor", {t.colour.x, t.colour.y, t.colour.z, 1.0}}, {"metallicFactor", 0.0}, {"roughnessFactor", 0.9}};
+        Json pbr = {{"baseColorFactor", {colour.x, colour.y, colour.z, 1.0}}, {"metallicFactor", 0.0}, {"roughnessFactor", 0.9}};
         if (t.grid) {
             pbr["baseColorTexture"] = {{"index", 0}};
             any_grid = true;
         }
         char name[64];
-        std::snprintf(name, sizeof name, "Blockout_%02X%02X%02X", static_cast<unsigned>(std::clamp(t.colour.x, 0.0f, 1.0f) * 255.0f + 0.5f),
-                      static_cast<unsigned>(std::clamp(t.colour.y, 0.0f, 1.0f) * 255.0f + 0.5f),
-                      static_cast<unsigned>(std::clamp(t.colour.z, 0.0f, 1.0f) * 255.0f + 0.5f));
+        std::snprintf(name, sizeof name, "Blockout_%02X%02X%02X", static_cast<unsigned>(std::clamp(colour.x, 0.0f, 1.0f) * 255.0f + 0.5f),
+                      static_cast<unsigned>(std::clamp(colour.y, 0.0f, 1.0f) * 255.0f + 0.5f),
+                      static_cast<unsigned>(std::clamp(colour.z, 0.0f, 1.0f) * 255.0f + 0.5f));
         materials.push_back({{"name", std::string(name) + (t.grid ? "" : "_plain")}, {"pbrMetallicRoughness", std::move(pbr)}});
         by_colour.emplace(key, materials.size() - 1);
         return materials.size() - 1;
@@ -564,18 +564,30 @@ ExportFiles blockout_files(std::span<const ExportThing> things, const DVec3& ori
         const usize p = view(positions.data(), positions.size() * sizeof(float), 34962);
         const usize n = view(normals.data(), normals.size() * sizeof(float), 34962);
         const usize u = view(uvs.data(), uvs.size() * sizeof(float), 34962);
-        const usize i = view(m.indices.data(), m.indices.size() * sizeof(u32), 34963);
         const usize first = accessors.size();
         accessors.push_back({{"bufferView", p}, {"componentType", 5126}, {"count", count}, {"type", "VEC3"}, {"min", {lo.x, lo.y, lo.z}}, {"max", {hi.x, hi.y, hi.z}}});
         accessors.push_back({{"bufferView", n}, {"componentType", 5126}, {"count", count}, {"type", "VEC3"}});
         accessors.push_back({{"bufferView", u}, {"componentType", 5126}, {"count", count}, {"type", "VEC2"}});
-        accessors.push_back({{"bufferView", i}, {"componentType", 5125}, {"count", m.indices.size()}, {"type", "SCALAR"}});
-        meshes.push_back({{"name", t.name},
-                          {"primitives", Json::array({{{"attributes", {{"POSITION", first}, {"NORMAL", first + 1}, {"TEXCOORD_0", first + 2}}},
-                                                       {"indices", first + 3},
-                                                       {"material", material(t)}}})}});
+        // One primitive a colour (a model's faces of each colour; else the thing's one colour), sharing the vertices.
+        const bool by_face = !t.colours.empty() && t.triangle_colours.size() * 3 == m.indices.size();
+        std::vector<std::vector<u32>> groups(by_face ? t.colours.size() : 1);
+        for (usize tri = 0; tri * 3 + 2 < m.indices.size(); ++tri) {
+            const usize g = by_face ? std::min<usize>(t.triangle_colours[tri], groups.size() - 1) : 0;
+            groups[g].insert(groups[g].end(), {m.indices[tri * 3], m.indices[tri * 3 + 1], m.indices[tri * 3 + 2]});
+        }
+        Json primitives = Json::array();
+        for (usize g = 0; g < groups.size(); ++g) {
+            if (groups[g].empty()) continue;
+            const usize i = view(groups[g].data(), groups[g].size() * sizeof(u32), 34963);
+            accessors.push_back({{"bufferView", i}, {"componentType", 5125}, {"count", groups[g].size()}, {"type", "SCALAR"}});
+            primitives.push_back({{"attributes", {{"POSITION", first}, {"NORMAL", first + 1}, {"TEXCOORD_0", first + 2}}},
+                                  {"indices", accessors.size() - 1},
+                                  {"material", material(t, by_face ? t.colours[g] : t.colour)}});
+        }
+        meshes.push_back({{"name", t.name}, {"primitives", std::move(primitives)}});
         Json extras = {{"giant_id", t.id}};
         if (!t.block.empty()) extras["giant_block"] = t.block;
+        if (!t.model.empty()) extras["giant_model"] = t.model;
         nodes.push_back({{"name", t.name},
                          {"mesh", meshes.size() - 1},
                          {"translation", {t.position.x, t.position.y, t.position.z}},
@@ -584,6 +596,7 @@ ExportFiles blockout_files(std::span<const ExportThing> things, const DVec3& ori
         scene_nodes.push_back(nodes.size() - 1);
         Json about = {{"id", t.id}, {"name", t.name}};
         if (!t.block.empty()) about["block"] = t.block;
+        if (!t.model.empty()) about["model"] = t.model;
         things_json.push_back(std::move(about));
     }
     const Json origin_json = Json::array({origin.x, origin.y, origin.z});

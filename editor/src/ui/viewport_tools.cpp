@@ -60,7 +60,10 @@ void ViewportTools::draw(float view_min_x, float view_min_y, float view_max_x, f
     // (A popup or a field open the last frame takes Esc: by the time it reads as pressed it is closed.)
     m_escape_taken = std::exchange(m_popup_before, any_popup() || ImGui::IsAnyItemActive());
     draw_waiting();
-    if (!blocking) m_block_do = BlockDo::nothing;
+    if (!blocking) {
+        m_block_do = BlockDo::nothing;
+        if (m_model_mode) enter_model(false);
+    }
     if (!building) {
         m_build_points.clear();
         m_build_refused.clear();
@@ -85,6 +88,8 @@ void ViewportTools::draw(float view_min_x, float view_min_y, float view_max_x, f
     }
     if (building) {
         draw_build(in_view);
+    } else if (blocking && m_model_mode) {
+        draw_model(in_view);
     } else if (blocking) {
         draw_blockout(in_view);
     } else if (ImGui::IsMouseReleased(ImGuiMouseButton_Left) && m_pressed_in_view && !m_pressed_on_handles) {
@@ -442,6 +447,11 @@ void ViewportTools::keys() {
     if (io.WantTextInput || ImGui::IsMouseDown(ImGuiMouseButton_Right) || any_popup()) return;
     // (Not mid-drag: the handles must see the drag end, or they keep the mouse.)
     if (m_dragging || ImGuizmo::IsUsing()) return;
+    if (m_model_mode && m_state.tool.kind == ViewportTool::Kind::blockout) {
+        // (Modeling has keys of its own: W, E, R, 1 to 3 and the edits.)
+        model_keys();
+        return;
+    }
     if (viewport_key(ImGuiKey_Q)) run("set_viewport_tool", {{"tool", "pick"}});
     if (viewport_key(ImGuiKey_W)) run("set_viewport_tool", {{"tool", "position"}});
     if (viewport_key(ImGuiKey_E)) run("set_viewport_tool", {{"tool", "rotation"}});

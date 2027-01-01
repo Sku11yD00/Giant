@@ -1,6 +1,7 @@
 #include "mesh_library.h"
 
 #include "blockout.h"
+#include "model_mesh.h"
 
 #include "broken_images.h"
 #include "giant/geometry/roughen.h"
@@ -1560,7 +1561,26 @@ struct MeshLibrary::Job {
     ~Job() { stop.store(true); } // (its future's own end waits for the thread)
 };
 
+void MeshLibrary::give_model(const std::string& path) {
+    if (!is_model_path(path) || !m_model_source) return;
+    {
+        const std::lock_guard lock(m_models_mutex);
+        if (m_models.contains(path)) return;
+    }
+    std::optional<geometry::ImportResult> made = m_model_source(path);
+    if (!made) return;
+    const std::lock_guard lock(m_models_mutex);
+    m_models.emplace(path, std::make_shared<const geometry::ImportResult>(std::move(*made)));
+}
+
+std::shared_ptr<const geometry::ImportResult> MeshLibrary::given_model(const std::string& path) const {
+    const std::lock_guard lock(m_models_mutex);
+    const auto it = m_models.find(path);
+    return it == m_models.end() ? nullptr : it->second;
+}
+
 MeshLibrary::Loaded MeshLibrary::load(std::string_view path) {
+    give_model(normalize(path));
     if (const Mesh* mesh = find(path)) {
         return {mesh, {}};
     }
@@ -1573,6 +1593,7 @@ MeshLibrary::Loaded MeshLibrary::load(std::string_view path) {
 
 MeshLibrary::Loaded MeshLibrary::reload(std::string_view path) {
     const std::string file = normalize(path);
+    give_model(file);
     // (One on its way may have read the file before it changed: let go, and read anew.)
     let_go(file);
     const Loaded again = import(file, const_cast<Mesh*>(find_normalized(file)));
@@ -2303,6 +2324,9 @@ std::unique_ptr<MeshLibrary::Prepared> MeshLibrary::prepare(const std::string& a
             }
             imported = cut_piece_import(*cut_made, cut_piece, cut_faces);
         } else {
+            const bool model = is_model_path(path);
+            const std::shared_ptr<const geometry::ImportResult> given = model ? given_model(path) : nullptr;
+            if (model && given == nullptr) return fail(path + ": no such model (or an older version of it)");
             const std::optional<Vec3> box = box_size(path);
             if (!box && path.starts_with(k_box_prefix)) return fail(path + ": not a box's name (\"@box/<width>x<height>x<depth>\", whole millimetres)");
             const std::optional<Block> block = block_from_path(path);
@@ -2316,9 +2340,10 @@ std::unique_ptr<MeshLibrary::Prepared> MeshLibrary::prepare(const std::string& a
             }
             // (A file read to be stretched is read once for all its stretches: the cuts' kept copy.)
             std::string kept_why;
-            const CutSource kept = stretched && !box && !wedge && !block && !is_assembly_file(path) ? cut_source(path, false, kept_why) : CutSource{};
+            const CutSource kept = stretched && !box && !wedge && !block && !model && !is_assembly_file(path) ? cut_source(path, false, kept_why) : CutSource{};
             if (kept.read != nullptr) imported = *kept.read;
-            else imported = block   ? block_import(*block)
+            else imported = given ? *given
+                       : block   ? block_import(*block)
                        : box     ? box_import(*box)
                        : wedge ? wedge_import(*wedge)
                        : geometry::is_fbx_path(file) ? geometry::import_fbx_file(file) : geometry::import_gltf_file(file);
@@ -3168,6 +3193,7 @@ MeshLibrary::Loading MeshLibrary::how_far(const Job& job) {
 
 MeshLibrary::Loading MeshLibrary::load_later(std::string_view path, bool again, bool ahead) {
     const std::string file = normalize(path);
+    give_model(file);
     const Mesh* const there = find_normalized(file);
     if (Job* const known = job(file)) {
         // The answer to this very asking; not one that read the file before it was to be read

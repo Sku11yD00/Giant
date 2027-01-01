@@ -10,6 +10,7 @@
 #include "look.h"
 
 #include "../blockout.h"
+#include "../model_mesh.h"
 #include "../details_cards.h"
 #include "../grid_snap.h"
 #include "../terrain_brush_tool.h"
@@ -478,6 +479,7 @@ void ViewportTools::blockout_keys() {
     const float step = m_state.tool.snap_position;
     if (viewport_key(ImGuiKey_LeftBracket)) run("set_viewport_tool", {{"snap_position", std::max(step * 0.5f, 0.0625f)}});
     if (viewport_key(ImGuiKey_RightBracket)) run("set_viewport_tool", {{"snap_position", std::min(step * 2.0f, 64.0f)}});
+    if (viewport_key(ImGuiKey_Tab) && m_state.selected != 0) enter_model(true);
     if (viewport_key(ImGuiKey_T)) {
         if (const auto picked = picked_block(m_state)) {
             const EulerDegrees r = euler_from_quat(picked->second->transform.rotation);
@@ -631,6 +633,31 @@ void add_block_card(EditorState& state) {
              ImGui::TextDisabled("Blockout tool (G): drag the squares on its faces to push and pull them.");
          }});
     GIANT_ASSERT(added, "the Block card could not be added");
+    // A model's card: its whole colour, what it is made of, and the way into modeling.
+    const bool model_added = state.details_cards.add(
+        {.title = "Model",
+         .icon = "",
+         .about = "A model made in the blockout tool's modeling mode: its faces, points and colours. Tab with the Blockout tool (G) edits it.",
+         .settings = {"Colour", "Whole colour"},
+         .order = 46,
+         .shows = [](const world::Entity& e) { return e.shape == world::Shape::mesh && is_model_path(e.mesh); },
+         .draw = [](const world::Entity& e, DetailsEdit& edit) {
+             ImGui::TextDisabled("%zu colour%s. Tab with the Blockout tool (G) to edit its faces.", e.parts.size(), e.parts.size() == 1 ? "" : "s");
+             ImGui::TextUnformatted("Whole colour");
+             item_help("Whole colour", "Gives every face of it this colour (faces' own colours are picked in modeling mode).");
+             for (usize i = 0; i < k_block_colours.size(); ++i) {
+                 const BlockColour& c = k_block_colours[i];
+                 ImGui::SameLine();
+                 ImGui::PushID(static_cast<int>(i));
+                 if (ImGui::ColorButton(c.name, ImVec4(std::pow(c.colour.x, 1.0f / 2.2f), std::pow(c.colour.y, 1.0f / 2.2f), std::pow(c.colour.z, 1.0f / 2.2f), 1.0f),
+                                        ImGuiColorEditFlags_NoTooltip, ImVec2(ImGui::GetFontSize(), ImGui::GetFontSize()))) {
+                     edit.run("edit_model", {{"id", e.id}, {"op", "colour_all"}, {"colour", {c.colour.x, c.colour.y, c.colour.z}}});
+                 }
+                 item_help(c.name);
+                 ImGui::PopID();
+             }
+         }});
+    GIANT_ASSERT(model_added, "the Model card could not be added");
 }
 
 } // namespace giant::editor

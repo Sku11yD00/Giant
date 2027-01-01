@@ -134,6 +134,11 @@ struct ExportThing {
     Quat rotation{};
     Vec3 colour{0.8f, 0.8f, 0.8f};
     bool grid = true;         // its uvs are metres (the grid picture fits)
+    // A colour a face (a model's): each triangle's colour in `colours` (empty: all `colour`). Written as one
+    // primitive a colour, each with its colour's material, so Blender shows each face's colour.
+    std::vector<Vec3> colours;
+    std::vector<u16> triangle_colours;
+    std::string model;        // its model's name ("": not a model)
 };
 // The .glb of them, and the ".giant.json" written beside it (the origin, in the scene's metres, and each
 // thing's id, name and block). `origin` is in the scene's metres (doubles: far from the world's middle).
