@@ -363,6 +363,8 @@ gpu::MaterialRoad road_of(const Material& m) {
         };
         r.span = two(i.from, i.to);
         r.plain = two(i.plain_from, i.plain_to);
+        const float c[3] = {i.plain_color.x, i.plain_color.y, i.plain_color.z};
+        for (usize k = 0; k < 3; ++k) r.plain_color[k] = within(c[k], 0.0f, 1.0f, 0.0f);
     }
     return r;
 }
