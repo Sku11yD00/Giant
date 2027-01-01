@@ -38,18 +38,18 @@ struct ScreenBox {
         span(c.y, scale_y, y0, y1);
     }
 
-    // In pixels: x and y from and up to, a pixel wider each way; all 0 when empty.
-    std::array<u32, 4> pixels(u32 width, u32 height) const {
+    // In pixels: x and y from and up to, `wider` more each way; all 0 when empty.
+    std::array<u32, 4> pixels(u32 width, u32 height, float wider = 1.0f) const {
         if (empty()) return {};
         const auto at = [](float v, u32 size, float more) {
             return static_cast<u32>(std::clamp((v * 0.5f + 0.5f) * static_cast<float>(size) + more, 0.0f, static_cast<float>(size)));
         };
-        return {at(x0, width, -1.0f), at(-y1, height, -1.0f), at(x1, width, 2.0f), at(-y0, height, 2.0f)};
+        return {at(x0, width, -wider), at(-y1, height, -wider), at(x1, width, wider + 1.0f), at(-y0, height, wider + 1.0f)};
     }
 };
 
-// The screen in squares, 32 across or nearly (of 8 pixels' multiples: no quad and no 8 x 8 tile is in
-// two), each marked or not, for two draws to share it out between them.
+// The screen in squares, at most 32 each way (of 8 pixels' multiples: no quad and no 8 x 8 tile is in
+// two), each marked or not, for two shaders to share it out between them.
 class ScreenCells {
 public:
     static constexpr u32 k_across = 32;
@@ -65,8 +65,8 @@ public:
         m_lines = (height + m_size - 1) / m_size;
     }
 
-    void mark(const ScreenBox& box) {
-        const std::array<u32, 4> p = box.pixels(m_width, m_height);
+    void mark(const ScreenBox& box, float wider = 1.0f) {
+        const std::array<u32, 4> p = box.pixels(m_width, m_height, wider);
         if (p[2] <= p[0] || p[3] <= p[1]) return;
         const u32 bits = run(p[0] / m_size, (p[2] - 1) / m_size + 1);
         for (u32 y = p[1] / m_size; y <= (p[3] - 1) / m_size; ++y) m_marked[y] |= bits;

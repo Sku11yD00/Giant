@@ -525,13 +525,13 @@ an offline cooker can use it without a device.
   take 70 KB of shading, and cost every other pixel 0.5 to 0.65 ms at 4K (the
   owner's PC, 2026-12-31: nobody in view). So `ps_main` and its kin hold none
   of it (`g_no_people` takes their bits out of a material's flags, and the
-  compiler the code behind them). The screen is shared out in squares, 32
-  across (`ScreenCells`): where one of them may be, by the bounds of what is
+  compiler the code behind them). The screen is shared out in squares, at
+  most 32 each way (`ScreenCells`): where one of them may be, by the bounds of what is
   in the view, `ps_people` shades everything, for the rest `ps_main` does
   (`RenderStats::people_pass`, `people_pixels`). Each pixel is shaded once,
   so a face filling the screen costs what it did with one shader. (Two draws
   over the same pixels, each leaving the other's, cost it 2.4 to 3.1 ms
-  more, 2027-01-01.) The bounds are generous (sway, skin's relief): a
+  more, 2027-01-01.) The bounds count wind, skin's relief and growing: a
   person's pixel outside the squares would be shaded as a plain thing.
   Nobody in the view, and skin's light spreading does not run either. Glass
   holds none of it either; the edge pass and a mirrored view keep all of it
