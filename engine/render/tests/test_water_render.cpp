@@ -1026,6 +1026,102 @@ GIANT_TEST("water render: d3d12 running water carries its waves; rapids foam; a 
         }
     }
     GIANT_CHECK(shown > 0);
+    // A level river's strands of foam: as much of it halfway from one of the two patterns the current carries to the
+    // other as when one shows alone. (Drawn from the two blended, half of it was gone by then and every river's foam
+    // faded and came back: PC water_place10.) At 2 m/s, where a river has its strands in full and neither mats of froth
+    // nor standing waves yet; on a strip told its course as it lies, a metre a metre. A few metres of a river may have
+    // none: sixteen places together.
+    double strands[4] = {};
+    {
+        const std::vector<WaterVertex> before = v;
+        frame.settings.water_parts_off = 2; // (no waves: what is over the still water is foam)
+        for (WaterVertex& w : v) {
+            w.position.x = w.position.x > 0.0 ? 31.5 : -31.5;
+            w.course_along = static_cast<float>(w.position.z + 200.0);
+            w.course_across = static_cast<float>(w.position.x + 31.5);
+            w.course_width = 63.0f;
+            w.rapids = 0.0f;
+        }
+        for (int place = 0; place < 16; ++place) {
+            frame.view.position = {-18.0 + 12.0 * (place % 4), 5.0, -150.0 + 20.0 * place};
+            for (WaterVertex& w : v) w.flow_z = 0.0f;
+            const auto clear = draw();
+            for (WaterVertex& w : v) w.flow_z = 2.0f;
+            for (int when = 0; when < 4; ++when) {
+                frame.water_seconds = 12.0 + 1.5 * when; // (one pattern, halfway, the other, halfway)
+                const auto run = draw();
+                for (u32 y = 0; y < k_h; ++y)
+                    for (u32 x = 0; x < k_w; ++x) strands[when] += std::max(0, green(run, x, y) - green(clear, x, y));
+            }
+        }
+        v = before;
+    }
+    frame.water_seconds = 10.3;
+    frame.settings.water_parts_off = 0;
+    std::printf("    strands of foam on a level river, sixteen places: %.0f of one pattern, %.0f halfway, %.0f of the other, %.0f halfway\n",
+                strands[0], strands[1], strands[2], strands[3]);
+    GIANT_CHECK(strands[0] + strands[2] > 4000.0 && strands[1] + strands[3] > 0.6 * (strands[0] + strands[2]));
+    // A wake drawn where it lies in the world, from either square: tilted or foaming over one half of a square,
+    // the picture changes on that side of the view (which stands at a corner where the squares repeat, off from
+    // 0) and nowhere else; past the squares' edge nothing.
+    {
+        const auto half = [](bool by_z, float slope, float foam) {
+            std::vector<u16> field(usize{k_water_wake_samples} * 4, u16{0});
+            const auto bits = [](float f) { return f == 0.0f ? u16{0} : static_cast<u16>((std::bit_cast<u32>(f) - 0x38000000u) >> 13); };
+            usize from = 0;
+            for (u32 side = k_water_wake_size; side > 0; side /= 2) {
+                for (u32 j = 0; j < side; ++j) {
+                    for (u32 i = 0; i < side; ++i) {
+                        if ((by_z ? j : i) >= side / 2) continue;
+                        field[from + (static_cast<usize>(j) * side + i) * 4] = bits(slope);
+                        field[from + (static_cast<usize>(j) * side + i) * 4 + 2] = bits(foam);
+                    }
+                }
+                from += static_cast<usize>(side) * side * 4;
+            }
+            return field;
+        };
+        const DVec3 eyes = frame.view.position;
+        frame.view.position = {-80.0, 5.0, -160.0};
+        frame.water_wakes.sides = {40.0f, 80.0f};
+        frame.water_wakes.centre_x = frame.view.position.x;
+        frame.water_wakes.centre_z = frame.view.position.z;
+        const auto calm = draw();
+        const std::vector<u16> none(usize{k_water_wake_samples} * 4, u16{0});
+        // How far apart from the calm picture on each side of its middle: left, right, top, bottom.
+        const auto apart = [&](const auto& shot) {
+            std::array<double, 4> sum{};
+            for (u32 y = 0; y < k_h; ++y) {
+                for (u32 x = 0; x < k_w; ++x) {
+                    const double off = std::abs(green(shot, x, y) - green(calm, x, y));
+                    if (x + 4 < k_w / 2) sum[0] += off;
+                    if (x > k_w / 2 + 4) sum[1] += off;
+                    if (y + 4 < k_h / 2) sum[2] += off;
+                    if (y > k_h / 2 + 4) sum[3] += off;
+                }
+            }
+            return sum;
+        };
+        for (int kind = 0; kind < 8; ++kind) {
+            const bool by_z = (kind & 1) != 0, coarse = (kind & 2) != 0, foaming = (kind & 4) != 0;
+            const std::vector<u16> field = half(by_z, foaming ? 0.0f : 0.3f, foaming ? 0.9f : 0.0f);
+            if (coarse) frame.water_wakes.field = {none, field};
+            else frame.water_wakes.field = {field, none};
+            // (The coarser alone: where the finer square lies its foam is all there is.)
+            frame.water_wakes.sides[0] = coarse ? 1.0f : 40.0f;
+            ++frame.water_wakes.version;
+            const std::array<double, 4> sum = apart(draw());
+            const double a = sum[by_z ? 2 : 0], c = sum[by_z ? 3 : 1];
+            std::printf("    a wake over half the view (%s, the %s square, %s): %.0f and %.0f\n", by_z ? "z" : "x", coarse ? "coarser" : "finer",
+                        foaming ? "foam" : "tilted", a, c);
+            GIANT_CHECK(std::max(a, c) > 1000.0 && std::min(a, c) < 0.05 * std::max(a, c));
+        }
+        frame.water_wakes.centre_x += 1000.0; // (the squares stand elsewhere)
+        const std::array<double, 4> away = apart(draw());
+        GIANT_CHECK(away[0] + away[1] + away[2] + away[3] == 0.0);
+        frame.water_wakes = {};
+        frame.view.position = eyes;
+    }
     for (WaterVertex& w : v) {
         w.course_along = -1.0f;
         w.course_across = 0.0f;
@@ -1784,6 +1880,36 @@ GIANT_TEST("water render: the sea's rings are fine out to 2 km and reach past th
         frame.water_ripples = {};
         draw();
         GIANT_CHECK(renderer->last_stats().water_ripples);
+    }
+    // The waves of what moves in the water: only from whole squares, with a version, and with water_wakes on.
+    {
+        const std::vector<u16> field(usize{k_water_wake_samples} * 4, u16{0x2e66}); // (0.1)
+        GIANT_CHECK(!renderer->last_stats().water_wakes);
+        frame.water_wakes.field = {field, std::span<const u16>(field).first(16)};
+        frame.water_wakes.sides = {16.0f, 80.0f};
+        frame.water_wakes.version = 1;
+        draw();
+        GIANT_CHECK(!renderer->last_stats().water_wakes);
+        frame.water_wakes.field = {field, field};
+        frame.water_wakes.sides = {16.0f, std::numeric_limits<float>::quiet_NaN()};
+        draw();
+        GIANT_CHECK(!renderer->last_stats().water_wakes);
+        frame.water_wakes.sides = {16.0f, 80.0f};
+        frame.water_wakes.version = 0;
+        draw();
+        GIANT_CHECK(!renderer->last_stats().water_wakes);
+        for (u64 version = 1; version < 6; ++version) {
+            frame.water_wakes.version = version;
+            draw();
+            GIANT_CHECK(renderer->last_stats().water_wakes);
+        }
+        frame.settings.water_wakes = false;
+        draw();
+        GIANT_CHECK(!renderer->last_stats().water_wakes);
+        frame.settings.water_wakes = true;
+        frame.water_wakes = {};
+        draw();
+        GIANT_CHECK(!renderer->last_stats().water_wakes);
     }
     // The chop: drawn with once sound fields are given, not with water_chop off, without a sea, or from
     // fields of another size, a bad tile or no version.
