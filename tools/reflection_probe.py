@@ -97,7 +97,7 @@ def main() -> int:
                     elif state == "night":
                         tool("set_weather", {"preset": "clear", "changes": 0})
                         tool("set_time", {"on": True, "hours": 23.0, "day": 172, "latitude": 40})
-                        tool("set_entity", {"id": lamp, "light": {"color": [1.0, 0.8, 0.55], "intensity": 60.0, "range": 12.0}})
+                        tool("set_entity", {"id": lamp, "lamp": {"on": True, "color": [1.0, 0.8, 0.55], "intensity": 60.0, "range": 12.0}})
                     editor.hover(int(os.environ.get("REFLECT_WAIT", "600")))
                 tool("set_camera", {"position": at, "look_at": look})
                 _, settled = settle(editor, 2000)
