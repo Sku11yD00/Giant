@@ -22,6 +22,7 @@
 #include "giant/core/types.h"
 #include "giant/geometry/mesh.h"
 
+#include <optional>
 #include <vector>
 
 namespace giant::geometry {
@@ -63,7 +64,10 @@ struct TrunkSection {
     // The bark's distance from the middle toward `angle` (radians, 0: +Z, toward +X).
     float reach(float angle) const;
 };
-TrunkSection trunk_section(const TriangleMesh& mesh, float y, float reach = 1.5f);
+// `under`: the section a little under it, to follow a trunk that leans (looked for about its
+// middle, not the y axis, and about as thick). `alone`, when
+// given: whether hardly anything else crosses the height (another limb of a forked trunk).
+TrunkSection trunk_section(const TriangleMesh& mesh, float y, float reach = 1.5f, const TrunkSection& under = {}, bool* alone = nullptr);
 
 // The notched band between two sections, `stage` of `stages` deep (1 to stages - 1).
 struct NotchMeshes {
@@ -126,6 +130,24 @@ struct ChopMeshes {
     std::vector<NotchMeshes> notches;
     u32 turns = 1;
 };
+// A felled trunk that breaks again where it lies (sim::FallenTree::broken): the part between the
+// cut and the break, and all above it, with the splintered ends that meet there.
+struct BreakMeshes {
+    bool ok = false; // false: the trunk has no height fit to break at
+    TrunkSection at;
+    TriangleMesh butt;
+    TriangleMesh crown;
+    TriangleMesh butt_splinters;  // facing up
+    TriangleMesh crown_splinters; // facing down
+};
+// Where a trunk (in the tree's space) whose cut is `cut` breaks: as near k_break_share of its height as
+// it stands alone (not where it forks) with at most k_break_limbs of `limbs`, the heights its
+// branches grow from, under it. None: nowhere.
+inline constexpr float k_break_share = 0.42f;
+inline constexpr float k_break_limbs = 0.1f;
+std::optional<TrunkSection> break_section(const TriangleMesh& trunk, const TrunkSection& cut, std::vector<float> limbs = {});
+BreakMeshes make_break_meshes(const TriangleMesh& trunk, const TrunkSection& cut, std::vector<float> limbs = {});
+
 ChopMeshes make_chop_meshes(const TriangleMesh& trunk, float height = k_chop_height, float notch = k_chop_notch,
                             u32 stages = k_chop_stages);
 

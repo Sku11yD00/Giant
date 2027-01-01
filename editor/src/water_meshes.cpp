@@ -803,6 +803,10 @@ render::WaterLook water_look(const world::Water& w) {
     l.turbidity = w.turbidity;
     l.waves = world::swell_scale(w); // (0 to 4; a bad number: still, as physics has it)
     l.surf = world::surf_share(w);
+    if (w.kind != world::WaterKind::sea) {
+        const float t = std::clamp((l.waves - 0.3f) / 0.7f, 0.0f, 1.0f);
+        l.caps = w.kind == world::WaterKind::river ? 0.0f : t * t * (3.0f - 2.0f * t);
+    }
     return l;
 }
 

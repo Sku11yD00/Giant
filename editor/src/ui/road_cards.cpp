@@ -161,7 +161,7 @@ void RoadCards::look(const Item& item, DetailsEdit& edit) {
     if (!ImGui::TreeNode("Pictures")) return;
     if (Cards::reset_dot(s.road_tiling != usual.road_tiling, "Picture size")) edit.set("road", {{"tiling", nullptr}});
     if (const auto v = held("Picture size (m)", s.road_tiling, 0.02f, world::k_min_road_tiling, world::k_max_road_tiling, "%.2f",
-                            "How many metres of road one picture covers.")) {
+                            "How many metres of road one picture covers, as a tile. A picture of the whole road goes by Picture length.")) {
         edit.set("road", {{"tiling", *v}});
     }
     const auto map = [&](const char* label, const char* key, const std::string& now, const char* about) {
@@ -171,6 +171,35 @@ void RoadCards::look(const Item& item, DetailsEdit& edit) {
     map("Bumps", "normal", s.road_maps.normal, "Its normal map: small bumps that catch the light.");
     map("Roughness picture", "roughness", s.road_maps.roughness, "Where it is dull and where it shines.");
     map("Shaded cracks", "occlusion", s.road_maps.occlusion, "Its ambient occlusion map: dark where light does not reach.");
+    // (A road pack's picture is of the road itself, verges and lines in it.)
+    if (Cards::reset_dot(s.road_image != usual.road_image, "Picture shows")) edit.set("road", {{"image", nullptr}});
+    int kind = static_cast<int>(s.road_image);
+    if (ImGui::Combo("Picture shows", &kind, "Auto\0A tile, repeated\0The whole road\0Half the road\0")) {
+        edit.set("road", {{"image", world::road_image_kind_name(static_cast<world::RoadImageKind>(kind))}});
+    }
+    item_help("A tile is repeated all over. A picture of the road, with its lines and verges, is fitted from side to side; half a road is "
+              "mirrored. Auto: a picture that fades out (its transparency) along its sides is one of a road.");
+    if (s.road_image != world::RoadImageKind::tile) {
+        if (Cards::reset_dot(s.road_image_way != usual.road_image_way, "Road runs")) edit.set("road", {{"image_way", nullptr}});
+        int way = static_cast<int>(s.road_image_way);
+        if (ImGui::Combo("Road runs", &way, "Auto\0Up the picture\0Left to right\0")) {
+            edit.set("road", {{"image_way", world::road_image_way_name(static_cast<world::RoadImageWay>(way))}});
+        }
+        item_help("Which way the road goes in a picture of a road.");
+        bool flipped = s.road_image_flipped;
+        if (Cards::reset_dot(flipped, "Swap sides")) edit.set("road", {{"image_flipped", nullptr}});
+        if (ImGui::Checkbox("Swap sides", &flipped)) edit.set("road", {{"image_flipped", flipped ? Json(true) : Json(nullptr)}});
+        item_help("The picture the other way round. For half a road whose verge came out in the middle.");
+        if (Cards::reset_dot(s.road_image_length != usual.road_image_length, "Picture length")) edit.set("road", {{"image_length", nullptr}});
+        if (const auto v = held("Picture length (m)", s.road_image_length, 0.05f, 0.0f, world::k_max_road_image_length, "%.2f",
+                                "How many metres along the road a picture of a road covers. 0: as many as leave it unstretched.")) {
+            edit.set("road", {{"image_length", *v}});
+        }
+        bool clear = s.road_clear_crossings;
+        if (Cards::reset_dot(!clear, "Clear crossings")) edit.set("road", {{"clear_crossings", nullptr}});
+        if (ImGui::Checkbox("Clear crossings", &clear)) edit.set("road", {{"clear_crossings", clear ? Json(nullptr) : Json(false)}});
+        item_help("Where roads cross, a picture's painted lines and verges stop instead of running over the other road.");
+    }
     ImGui::TreePop();
 }
 

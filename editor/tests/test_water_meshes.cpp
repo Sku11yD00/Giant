@@ -2031,3 +2031,19 @@ GIANT_TEST("water meshes: a cut leaves a rectangle out of lakes and rivers, the 
     meshes.set_cut(std::nullopt);
     GIANT_CHECK(std::fabs(drawn_area() - 1600.0) < 1e-6);
 }
+
+GIANT_TEST("water meshes: whitecaps are the sea's and rough lakes', no river's") {
+    world::Water w;
+    w.kind = world::WaterKind::river;
+    w.waves = 4.0f;
+    GIANT_CHECK(water_look(w).caps == 0.0f);
+    w.kind = world::WaterKind::lake;
+    GIANT_CHECK(water_look(w).caps == 1.0f);
+    w.waves = 0.25f;
+    GIANT_CHECK(water_look(w).caps == 0.0f);
+    w.waves = 0.6f;
+    GIANT_CHECK(water_look(w).caps > 0.2f && water_look(w).caps < 0.8f);
+    w.kind = world::WaterKind::sea;
+    w.waves = 0.1f;
+    GIANT_CHECK(water_look(w).caps == 1.0f);
+}

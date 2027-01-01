@@ -479,6 +479,19 @@ struct Material {
     // draws as a dry road's with its detail kept. The weather wets the road after it. Also on what
     // is not laid (a slab thrown off the road); nothing without a roughness texture.
     float road_dry_shift = 0.0f;
+    // A road's textures are pictures of a road, its verges and painted lines in them, not a tile
+    // (world::RoadImageFit): laid from its left edge to its right whatever its width, or from its
+    // middle to each edge.
+    struct RoadImage {
+        bool strip = false;  // (false: a tile, the rest unread)
+        bool half = false;
+        bool turned = false; // the road runs along the image's width
+        float length = 4.0f; // metres of road an image covers along it
+        float from = 0.0f, to = 1.0f;             // across the image: left edge to right (half: middle to edge)
+        float plain_from = 0.0f, plain_to = 0.0f; // its bare surface, all that is drawn where it lies on
+                                                  // another road (none: from and to the same)
+        bool operator==(const RoadImage&) const = default;
+    } road_image{};
     // Skin: an index into FrameInput::skin_looks (k_no_skin_look, or past
     // them: not skin). Light under skin spreads out before it leaves
     // (subsurface scattering) and its highlight has two lobes.
@@ -1472,9 +1485,9 @@ struct RenderSettings {
     // A small glass thing's far wall shows through its near one (a cup, a bottle, a vase: under 0.6 m
     // in radius): glass is drawn a second time, the farthest surface in each pixel kept, and where
     // that is another face of the same thing its tint and its mirror's share dim what shows through,
-    // bent once more. Off (the default until the outline it leaves in a glass is gone): the nearest
-    // glass alone, a cup a single film.
-    bool glass_back_walls = false;
+    // its bend all but undone (a hollow thing's two walls lean against each other). Off (Medium and Low
+    // graphics): the nearest glass alone, a cup a single film.
+    bool glass_back_walls = true;
     // Ambient occlusion (lit views): creases, corners and contact darken
     // the ambient light and reflections, from this frame's depth (GTAO at
     // half resolution, a spatial denoise, no history), out to
@@ -1488,7 +1501,7 @@ struct RenderSettings {
     // nearest match works its own out. The same light (it changes over metres), a quarter of the
     // lookups, and out of the shading pass. Off: shading works each pixel's out itself.
     bool half_size_bounce = true;
-    // With multisampling (and shadows, and bounce light at half size when on): an edge
+    // With multisampling (and RenderStats::sun_pass: shadows, or wet or snowy ground; and bounce light at half size when on): an edge
     // pixel's other surfaces listed and shaded in a pass of their own ("edge surfaces" in the
     // GPU's timings), one to a lane, and mixed in by shading: the same picture (but the normal's
     // change for a highlight's anti-aliasing, measured within the pixel), cheaper where edges
@@ -1897,6 +1910,9 @@ struct WaterLook {
     // grow high enough to break where the wind has room (world::surf_share:
     // a narrow lake's none).
     float surf = 1.0f;
+    // The share of the wind's whitecaps it has (0 to 1; a sea has all of them whatever this says): a river none,
+    // its waves are the current's; a lake the fewer the calmer it is.
+    float caps = 1.0f;
 };
 struct WaterVertex {
     DVec3 position{}; // world, on the surface
@@ -1971,7 +1987,8 @@ struct WaterShoreInput {
     u64 version = 0;
     // The sea's swash: where the map's sea stands `swash` metres over its still level `sea_level` (world) for
     // the breakers' sheet running up the beach (water_swash), the ground from the still level up to it is
-    // filmed with water, fading out toward its top: wet sand that mirrors the sky. 0: none.
+    // filmed with water, fading out toward its top: wet sand that mirrors the sky. 0: none. Under 0: the map's
+    // sea stands that far over its still level for another reason (its swell's crests), nothing filmed.
     double sea_level = 0.0;
     float swash = 0.0f;
 };
@@ -2419,7 +2436,9 @@ struct RenderStats {
     bool air_light = false;          // the light in the air (light shafts, lamps in fog) worked out
     bool ambient_occlusion = false;  // GTAO on
     bool half_size_bounce = false;   // bounce light worked out at half size (RenderSettings::half_size_bounce)
-    bool sun_pass = false;           // sun shadows looked up, in their own pass before shading (lit views with shadows)
+    bool glass_film_pass = false;    // and frosted or snowed on glass's film likewise, in a pass before its own
+    bool sun_pass = false;           // sun shadows looked up, in their own pass before shading (lit views with shadows, or with open_pass)
+    bool open_pass = false;          // that pass also found how open to the sky each surface stands (rain, snow or blown sand lies, something may shelter)
     bool edge_pass = false;          // edge pixels' other surfaces shaded in their own pass (RenderSettings::edge_pass)
     u32 edge_room = 0;               // the surfaces it has room to list (more are shaded by shading itself)
     bool contact_shadows = false;    // the sun's contact shadows marched
@@ -3416,10 +3435,13 @@ private:
     // Bounce light in a pass of its own (RenderSettings::half_size_bounce; resolve.slang's
     // cs_bounce): each pixel's light and its trust (rgba16_float), the frame's size.
     rhi::PipelineHandle m_bounce_pass;
+    rhi::PipelineHandle m_bounce_glass_pass; // (glass's film under frost or snow: draw_glass)
+    bool m_glass_film_pass = false;          // this frame's glass takes it (ResolveExtras::bounce_on, bit 2)
     rhi::TextureHandle m_bounce_light;
     bool m_bounce_ready = false;
     // The sun's shadows in a pass of their own (resolve.slang's cs_sun).
     rhi::PipelineHandle m_sun_pass;
+    rhi::PipelineHandle m_sun_open_pass; // and how open to the sky: only where rain, snow or blown sand lies
     rhi::PipelineHandle m_sun_view_pass; // (the shadow views')
     // The far field's light in a pass of its own (resolve.slang's cs_far).
     rhi::PipelineHandle m_far_pass;
@@ -3516,6 +3538,7 @@ private:
     rhi::PipelineHandle m_post;
     rhi::TextureHandle m_smaa_area;   // SMAA's precomputed tables
     rhi::TextureHandle m_smaa_search;
+    rhi::TextureHandle m_frost_map; // frost's feathers on glass (src/frost_map.h): r8_unorm with its levels, made once
     // Targets, sized to the frame.
     rhi::TextureHandle m_depth;
     rhi::TextureHandle m_vis; // visibility buffer (rg32_uint)
@@ -3753,7 +3776,7 @@ private:
     std::array<u32, 2> m_gi_lit_before{}; // bricks lit the last two frames (the GPU's timings are a frame or two late)
     float m_gi_timed = -1.0f;             // the "gi" time last taken in (the same frame's is not taken twice)
     u32 m_gi_allowed = 0;                 // bricks allowed this frame
-    rhi::BufferHandle m_voxel_light; // two u32 slots per voxel (a thin voxel's back face's), beside the brick pool (made on first use)
+    rhi::BufferHandle m_voxel_light; // two u32 slots per voxel (a thin voxel's back face's), beside the brick pool, then a byte a slot (made on first use)
     bool m_voxel_light_failed = false; // could not be made: not tried again until gi is turned off and on
     // Lamps in it (src/voxel_lamps.h): a lamp word per voxel (made with the
     // first lamp under global illumination), each frame's lists.

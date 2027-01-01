@@ -512,7 +512,8 @@ def timed(editor, tool, label, rounds, setting="glass"):
     top = sorted(((v, k) for k, v in last.items() if isinstance(v, (int, float))), reverse=True)[:12]
     print(f"glass_probe: {label}: passes (glass on) " + ", ".join(f"{k} {v:.3f}" for v, k in top), flush=True)
     lf = editor.last_frame()
-    print(f"glass_probe: {label}: instances {lf.get('instances')}, triangles {lf.get('triangles')}", flush=True)
+    print(f"glass_probe: {label}: instances {lf.get('instances')}, triangles {lf.get('triangles')}; "
+          f"mirrored view: {json.dumps(lf.get('planar_reflection'))}, its pass {last.get('mirror', 0.0):.3f} ms", flush=True)
 
 
 def main():
@@ -647,12 +648,19 @@ def main():
                 editor.hover(60)
                 timed(editor, tool, "tower up from the street, mirrored view", rounds, "glass_reflections")
             if not only or "facade" in only:
-                # A modular building: one wall piece (a kit: plaster with two windows) placed 12 wide and
+                # A modular building: one wall piece (a kit: plaster round two windows, a dark room's back 3 m
+                # behind them, as real windows have: over a bright wall no reflection shows) placed 12 wide and
                 # 8 floors high, 192 windows in one face, with coloured things on the street. Its windows
                 # mirror the street by themselves; the same with it off, and the cost, close and from afar.
                 fresh(tool, 15.0)
                 tool("create_kit", {"name": "wall piece", "replace": True, "pieces": [
-                    cube("wall", (0, 1.5, -0.12), (4.0, 3.0, 0.2), [0.78, 0.74, 0.66], 0.8, "plaster"),
+                    cube("under", (0, 0.375, -0.12), (4.0, 0.75, 0.2), [0.78, 0.74, 0.66], 0.8, "plaster"),
+                    cube("over", (0, 2.725, -0.12), (4.0, 0.55, 0.2), [0.78, 0.74, 0.66], 0.8, "plaster"),
+                    cube("left pier", (-1.825, 1.6, -0.12), (0.35, 1.7, 0.2), [0.78, 0.74, 0.66], 0.8, "plaster"),
+                    cube("middle pier", (0, 1.6, -0.12), (0.7, 1.7, 0.2), [0.78, 0.74, 0.66], 0.8, "plaster"),
+                    cube("right pier", (1.825, 1.6, -0.12), (0.35, 1.7, 0.2), [0.78, 0.74, 0.66], 0.8, "plaster"),
+                    cube("floor", (0, 0.05, -1.7), (4.0, 0.1, 3.0), [0.25, 0.2, 0.16], 0.8),
+                    cube("room", (0, 1.5, -3.2), (4.0, 3.0, 0.1), [0.12, 0.12, 0.14], 0.8),
                     pane("left window", (-1.0, 1.6, 0.0), (1.3, 1.7, 0.012)),
                     pane("right window", (1.0, 1.6, 0.0), (1.3, 1.7, 0.012))]})
                 things = [cube("street", (0, GROUND + 0.05, 10.0), (80.0, 0.1, 40.0), [0.3, 0.3, 0.32], 0.7, "stone"),
@@ -672,16 +680,18 @@ def main():
                     tag = "on" if on else "off"
                     shot(f"facade_street_{tag}", (-9.0, GROUND + 1.7, 7.0), (4.0, GROUND + 3.0, 0.0))
                     shot(f"facade_up_{tag}", (-14.0, GROUND + 1.7, 5.0), (8.0, GROUND + 16.0, 0.0))
-                    shot(f"facade_far_{tag}", (0.0, GROUND + 6.0, 40.0), (0.0, GROUND + 10.0, 0.0))
+                    # (Along the wall, where glass gives back most of the light: the surest sign of the image.)
+                    shot(f"facade_along_{tag}", (-11.0, GROUND + 2.0, 1.2), (3.0, GROUND + 1.9, 0.0))
+                    shot(f"facade_far_{tag}", (-20.0, GROUND + 6.0, 18.0), (4.0, GROUND + 9.0, 0.0))
                 tool("set_render_settings", {"glass_reflections": True})
                 for label, at, to in (("facade from the street", (-9.0, GROUND + 1.7, 7.0), (4.0, GROUND + 3.0, 0.0)),
                                       ("facade looking up", (-14.0, GROUND + 1.7, 5.0), (8.0, GROUND + 16.0, 0.0)),
-                                      ("facade from 40 m", (0.0, GROUND + 6.0, 40.0), (0.0, GROUND + 10.0, 0.0))):
+                                      ("facade from 30 m", (-20.0, GROUND + 6.0, 18.0), (4.0, GROUND + 9.0, 0.0))):
                     tool("set_camera", {"position": list(at), "look_at": list(to)})
                     editor.hover(60)
                     timed(editor, tool, label + ", mirrored view", rounds, "glass_reflections")
             if not only or "frost" in only:
-                # Frost's feathers: a clean pane in the open before a dark board, frosted 0.45, 0.7 and 1
+                # Frost's feathers (a picture of window frost, src/frost_map.h): a clean pane in the open before a dark board, frosted 0.45, 0.7 and 1
                 # (set by hand), seen at 30 cm, 1.5 m and 6 m, and the cost of a frosted pane close up.
                 fresh(tool, 11.0)
                 tool("create_entities", {"entities": [cube("ground", (0, GROUND + 0.05, 0), (12.0, 0.1, 12.0), [0.3, 0.3, 0.3], 0.8, "stone"),
@@ -702,6 +712,27 @@ def main():
                 tool("set_weather", {"preset": "clear", "changes": 0, "frost": 0})
                 editor.hover(30)
                 timed(editor, tool, "the same pane clean", rounds)
+            if "frost_sides" in only:
+                # A frosted window (0.7) of a dim room and a pane in the open: from both sides, the sun behind it and before it.
+                y = GROUND
+                room = [cube("floor", (0, y + 0.05, 0), (4.2, 0.1, 3.2), [0.35, 0.3, 0.25], 0.8), cube("roof", (0, y + 2.65, 0), (4.2, 0.1, 3.2), [0.6, 0.6, 0.6], 0.8),
+                        cube("back", (-2.05, y + 1.35, 0), (0.1, 2.7, 3.2), [0.6, 0.6, 0.6], 0.8),
+                        cube("side1", (0, y + 1.35, 1.55), (4.2, 2.7, 0.1), [0.6, 0.6, 0.6], 0.8), cube("side2", (0, y + 1.35, -1.55), (4.2, 2.7, 0.1), [0.6, 0.6, 0.6], 0.8),
+                        cube("under", (2.05, y + 0.5, 0), (0.1, 0.9, 3.2), [0.6, 0.6, 0.6], 0.8), cube("over", (2.05, y + 2.4, 0), (0.1, 0.5, 3.2), [0.6, 0.6, 0.6], 0.8),
+                        cube("left", (2.05, y + 1.55, 1.1), (0.1, 1.2, 1.0), [0.6, 0.6, 0.6], 0.8), cube("right", (2.05, y + 1.55, -1.1), (0.1, 1.2, 1.0), [0.6, 0.6, 0.6], 0.8),
+                        pane("window", (2.05, y + 1.55, 0), (0.01, 1.2, 1.2)), pane("open", (2.05, y + 1.6, 6.0), (0.01, 1.6, 1.6))]
+                for hours in (8.0, 17.0):
+                    fresh(tool, hours)
+                    tool("create_entities", {"entities": room})
+                    tool("set_render_settings", {"auto_exposure": True})
+                    tool("set_weather", {"preset": "clear", "changes": 0, "wetness": 0, "snow_cover": 0, "rinsed": 0, "spotted": 0, "frost": 0.7})
+                    editor.hover(200)
+                    tag = f"sides_{int(hours)}h_"
+                    shot(tag + "room_outside", (4.0, y + 1.6, 0.4), (2.05, y + 1.55, 0.0))
+                    shot(tag + "room_inside", (0.4, y + 1.6, 0.3), (2.05, y + 1.55, 0.0))
+                    shot(tag + "open_east", (4.0, y + 1.6, 6.3), (2.05, y + 1.6, 6.0))
+                    shot(tag + "open_west", (0.1, y + 1.6, 6.3), (2.05, y + 1.6, 6.0))
+                    shot(tag + "open_sky", (4.0, y + 0.7, 6.3), (2.05, y + 1.7, 6.0))
             if "parts" in only:
                 fresh(tool, 15.0)
                 tower_scene(tool)

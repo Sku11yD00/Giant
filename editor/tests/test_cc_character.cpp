@@ -1103,6 +1103,77 @@ GIANT_TEST("character creator: an eye's opening is measured in its uvs from the 
     GIANT_CHECK(std::isnan(uv_opening(mesh, materials, 7, 1, 180.0f)[1]));
 }
 
+GIANT_TEST("character creator: the body's own lashes are not drawn while sets worn over them reach over them all") {
+    const Folder folder("giant_cc_lashes");
+    for (const char* file : {"lash.png", "lash_Opacity.png", "eye.png"}) folder.put(file);
+    std::string json = k_json;
+    const std::string shirt = "\"Shirt\": {";
+    const usize at = json.find(shirt);
+    GIANT_CHECK(at != std::string::npos);
+    if (at == std::string::npos) return;
+    for (const char* set : {"Lash_Up", "Lash_Low"}) {
+        json.insert(at, std::string("\"") + set + R"(": {"Node Type": "Eyelash", "Custom Shader": {"Shader Name": "RLHair"},
+              "Textures": {"Base Color": {"Texture Path": "textures/lash.png"}, "Opacity": {"Texture Path": "textures/lash_Opacity.png"}}},
+            )");
+    }
+    { std::ofstream(folder.dir / "Hero.json", std::ios::binary) << json; }
+    // Whether the body's own are drawn, with these materials in the file.
+    const auto drawn = [&](const std::vector<std::pair<const char*, int>>& materials) {
+        { std::ofstream(folder.dir / "Hero.fbx", std::ios::binary) << parts_fbx(materials); }
+        MeshLibrary meshes{nullptr};
+        const MeshLibrary::Loaded loaded = meshes.load((folder.dir / "Hero.fbx").generic_string());
+        GIANT_CHECK(loaded.mesh != nullptr);
+        if (loaded.mesh == nullptr) return false;
+        bool shown = false, found = false;
+        for (const MeshLibrary::Part& p : loaded.mesh->parts) {
+            if (p.name == "Std_Eyelash") {
+                // (A part all the same, its look whole for when it is asked for.)
+                found = p.cut_out && p.material && p.material->hair_cards && p.material->alpha_cutoff >= 0.2f;
+                shown = !p.hidden;
+            }
+            if (std::string_view(p.name).starts_with("Lash_")) GIANT_CHECK(p.cut_out && !p.hidden);
+        }
+        GIANT_CHECK(found && warned(loaded.mesh->warnings, "the body's own lashes") == !shown);
+        return shown;
+    };
+    // (The file's quads lie in a row along x, in the order given: the worn ones to either side reach over hers.)
+    GIANT_CHECK(!drawn({{"Std_Skin_Body", 3}, {"Lash_Up", 1}, {"Std_Eyelash", 1}, {"Lash_Low", 1}}));
+    GIANT_CHECK(drawn({{"Std_Skin_Body", 3}, {"Std_Eyelash", 1}}));
+    // Sets that leave some of hers bare, however many.
+    GIANT_CHECK(drawn({{"Std_Skin_Body", 3}, {"Lash_Up", 1}, {"Lash_Low", 1}, {"Std_Eyelash", 1}}));
+}
+
+GIANT_TEST("character creator: strands painted to be blended are cut where they cover as much") {
+    // Soft strands: a ramp in every column of 32, black between.
+    std::vector<u8> soft(64u * 64u * 4u, 0);
+    u64 sum = 0;
+    for (usize i = 0; i < 64u * 64u; ++i) {
+        const u32 x = static_cast<u32>(i % 32u);
+        soft[i * 4] = static_cast<u8>(x < 16u ? x * 12u : 0u); // up to 180
+        soft[i * 4 + 3] = 255;
+        sum += soft[i * 4];
+    }
+    const float cut = cc_fair_cutoff(64, 64, soft, false, 0.2f);
+    u64 over = 0;
+    for (usize i = 0; i < soft.size(); i += 4) over += static_cast<float>(soft[i]) >= cut * 255.0f - 0.01f ? 255u : 0u;
+    GIANT_CHECK(cut > 0.3f && cut < 0.5f && over <= sum && over + 255u * 128u > sum); // (to a column's texels)
+    GIANT_CHECK(cc_fair_cutoff(64, 64, soft, true, 0.25f) == 0.25f);                  // (alpha: all covered)
+    // Flat paint, no strands: kept, never lost whole.
+    std::vector<u8> flat(64u, 0);
+    for (usize i = 0; i < 8; ++i) flat[i * 4] = 77;
+    GIANT_CHECK(cc_fair_cutoff(4, 4, flat, false, 0.3f) < 77.0f / 255.0f);
+    // Held to its range: faint all over, and hard-edged.
+    std::vector<u8> faint(64u, 10), hard(64u, 0);
+    faint[0] = 200;
+    for (usize i = 0; i < 8; ++i) hard[i * 4] = 255;
+    GIANT_CHECK(cc_fair_cutoff(4, 4, faint, false, 0.3f) == 0.2f);
+    const float hard_cut = cc_fair_cutoff(4, 4, hard, false, 0.3f);
+    GIANT_CHECK(hard_cut >= 0.2f && hard_cut <= 0.5f);
+    // Bare, empty or of the wrong size: as told.
+    GIANT_CHECK(cc_fair_cutoff(4, 4, std::vector<u8>(64u, 0), false, 0.3f) == 0.3f);
+    GIANT_CHECK(cc_fair_cutoff(0, 0, {}, false, 0.3f) == 0.3f && cc_fair_cutoff(9, 4, hard, false, 0.3f) == 0.3f);
+}
+
 GIANT_TEST("character creator: a painted eye's iris is measured where its map's iris ends") {
     // An eye map: a black pupil (0.05) in an iris, a dark ring fading into the white over 0.015
     // past the iris's edge (0.12), thin veins in the white, a little noise; any size, square or not.

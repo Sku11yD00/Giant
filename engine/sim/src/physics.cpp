@@ -75,11 +75,22 @@ void jolt_trace(const char* format, ...) {
     log_info("physics", text);
 }
 
+#if defined(JPH_ENABLE_ASSERTS)
+// A check of Jolt's that failed, said as our own are: by itself it only stops there, without a word.
+bool jolt_assert(const char* expression, const char* message, const char* file, JPH::uint line) {
+    giant::detail::assert_failed(expression, message != nullptr ? message : "in Jolt", file, static_cast<int>(line));
+    return true;
+}
+#endif
+
 void jolt_acquire() {
     const std::lock_guard lock(g_jolt_mutex);
     if (g_jolt_users++ == 0) {
         JPH::RegisterDefaultAllocator();
         JPH::Trace = jolt_trace;
+#if defined(JPH_ENABLE_ASSERTS)
+        JPH::AssertFailed = jolt_assert;
+#endif
         JPH::Factory::sInstance = new JPH::Factory();
         JPH::RegisterTypes();
     }
@@ -1191,6 +1202,16 @@ struct PhysicsWorld::Impl {
         const NotItsOwn& others;
         NoPeople(const Impl& i, const NotItsOwn& o) : impl(i), others(o) {}
         bool ShouldCollide(const JPH::BodyID& id) const override { return !impl.is_character_body(id) && others.ShouldCollide(id); }
+    };
+
+    // Whether anything is met. (Jolt's AnyHitCollisionCollector may be told once only, and where the edges between faces
+    // are left out, as a CharacterVirtual does, a hull between a post and a lintel is told of both, asked to stop or not.)
+    struct Anything final : JPH::CollideShapeCollector {
+        bool met = false;
+        void AddHit(const JPH::CollideShapeResult&) override {
+            met = true;
+            ForceEarlyOut();
+        }
     };
 
     // Whether somebody is overlapped by more than `most`.
@@ -3862,9 +3883,9 @@ struct PhysicsWorld::Impl {
         // (Under a low ceiling only as high as the edge.)
         JPH::Vec3 up(0.0f, c.desc.step_height, 0.0f);
         const auto room = [&] {
-            JPH::AnyHitCollisionCollector<JPH::CollideShapeCollector> hit;
+            Anything hit;
             cv.CheckCollision(held + up, cv.GetRotation(), ahead, 0.0f, cv.GetShape(), held, hit, broad, layer, things, {});
-            if (hit.HadHit()) return false;
+            if (hit.met) return false;
             // (Those it touches in a crowd are beside it: only not up into one standing over it, who would be flung off.)
             IntoPeople into(*this, 0.1f * c.desc.radius);
             cv.CheckCollision(held + up, cv.GetRotation(), ahead, 0.0f, cv.GetShape(), held, into, broad, layer, others, {});
@@ -5081,6 +5102,7 @@ u32 PhysicsWorld::step(double seconds) {
         m_impl->system.GetActiveBodies(JPH::EBodyType::RigidBody, active);
         for (const JPH::BodyID b : active) m_moved.push_back(to_id(b));
         if (last) m_impl->keep_woken(m_impl->steps + run, active);
+        if (after_fixed_step) after_fixed_step();
         if (++m_impl->fall_look >= k_fall_look) {
             m_impl->fall_look = 0;
             m_impl->let_lie(active);
