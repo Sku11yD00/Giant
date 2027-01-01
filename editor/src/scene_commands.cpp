@@ -27,6 +27,7 @@
 #include <algorithm>
 #include <tuple>
 #include <unordered_map>
+#include <unordered_set>
 #include <future>
 #include <chrono>
 #include <memory>
@@ -3673,15 +3674,21 @@ void place_loaded(ai::CommandRegistry& registry, EditorState& state) {
     std::unordered_map<std::string, MeshLibrary::Loading> answers; // (many of one file: asked once)
     u32 landed = 0;
     std::vector<std::shared_ptr<Placing>> waiting;
+    std::unordered_set<std::string> awaited; // files one asked for earlier still waits for: theirs land in the order asked
     for (const std::shared_ptr<Placing>& placing : state.placing) {
         Placing& p = *placing;
         if (p.scene != state.scene_generation) {
             log_info("editor", "not placed: " + p.file + " (another scene was opened while it was read)");
             continue;
         }
+        if (awaited.contains(p.file)) {
+            waiting.push_back(placing);
+            continue;
+        }
         if (p.reading.valid()) {
             if (p.reading.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
                 waiting.push_back(placing);
+                awaited.insert(p.file);
                 continue;
             }
             std::tie(p.paths, p.failed) = p.reading.get();
