@@ -475,6 +475,51 @@ an offline cooker can use it without a device.
   "ambient occlusion"; `RenderStats::ambient_occlusion`; MCP
   `set_render_settings`. The sun is left alone (its shadows are the
   shadow pages' and the contact shadows').
+  Its helpers that read depth alone (view points, normals from depth,
+  octahedral packing) are in `view_depth.slang`, shared with the near
+  light.
+- **Near light (near bounce).** `near_light.slang`, after shading (and
+  skin's spread) and before the screen reflections, the lit view with
+  ambient occlusion on (`RenderSettings::near_light`, default on;
+  `near_light_strength`, 0 to 4, default 1): light bounced between
+  things nearer than `ambient_occlusion_radius`, which the voxels (0.25 m
+  at their finest) are too coarse to show: a red rug tints the foot of
+  the wall beside it, the sunlit floor lights a table's underside, folds
+  of cloth and the gap between crates light each other. Screen space
+  indirect lighting with a visibility bitmask (Therrien, Levesque and
+  Gilet 2023) on ambient occlusion's slices: `cs_gather` at half size
+  (the full-size pixel 2i, its point and normal from depth, two slices
+  turned by the same fixed 4x4 pattern, 8 steps a side out to the radius
+  as seen, capped at 96 pixels). Each sample is a surface 0.25 m deep
+  (`k_near_thickness`, so a thin pole lets the light behind it through),
+  and the slice's half circle round the normal is 32 sectors; the
+  sectors a sample covers that nothing nearer covered send its light in
+  (this frame's radiance there, before exposure, no tap brighter than 4
+  exposed so a highlight caught by one tap does not shimmer; times the
+  cosine at the receiver in the slice, and at the sample, its normal from
+  depth, so a sunlit crate top lights nothing on the floor beside it;
+  faded towards the radius as ambient occlusion's horizon is, so what that
+  takes out is what comes back), scaled so that a place lit by 1 all
+  round gathers 1. Ambient
+  occlusion takes the ambient light out where things stand that near;
+  this puts back what those things send, and past the radius the voxel
+  bounce light has it. `cs_denoise` averages each 4x4 block (all 16
+  turns) by depth, as ambient occlusion's does; nothing is kept between
+  frames (rule 2). A full-screen draw (`ps_add`, `BlendMode::add`, the
+  radiance's alpha kept) adds it to the radiance: the four half-size
+  texels round the pixel weighted by depth, times what shading left of
+  the pixel's diffuse colour for ambient light, dimmed by the air before
+  it as its other light is (`near_albedo`, rgba8 at
+  the frame's size, written by resolve.slang's `shade_pixel` through
+  `ResolveExtras::near_albedo` for every pixel: 0 where the pixel is
+  shown as it is; mirrored views write none). Hair, water, glass and
+  particles come after and neither give nor take it. What is off the
+  screen gives none (the voxel bounce still does). Targets made the first
+  frame it is on. Off on the Medium and Low graphics levels (0.14 / 0.22 / 0.47 ms at 1080p / 1440p / 4K on an RTX 5090, about 1 ms at 1440p on an RTX 3060). An edge pixel's own
+  surface's colour stands for the pixel; by night its light is not
+  greyed as the ambient light is (night vision). Timed as "near light"; `RenderStats::near_light`
+  (`last_frame.near_light`); MCP `set_render_settings`; the Lighting
+  panel's Bounce light card.
 - **Contact shadows (photoreal part 4c).** `ao.slang`'s `cs_contact`,
   a compute pass of its own at full size after ambient occlusion, lit
   views (`RenderSettings::contact_shadows`, default on;
@@ -822,11 +867,23 @@ an offline cooker can use it without a device.
   the twilight glow once the moon leads, the moon's own orbit tilt, the
   planets. (Each 0.25 degree step of the sun redraws its shadow pages,
   the old ones standing in meanwhile: "Sun shadows", part L1b.)
+- **Eclipses.** `Lighting::eclipse` (-1 to 1, 0 none, saved; set by hand or by
+  commands, never by the clock's own moon) puts the moon before the sun, with a clock or
+  none, by day alone. `world::eclipse_light` works out what is left of the disc (two
+  circles, `k_sun_radius`, `k_eclipse_moon_radius`: total from 0.964) and from it the
+  sun's light (down to the corona's), the sky's (to a deep dusk's, `k_eclipse_sky`: above a
+  moonlit night, which is drawn brighter than life) and how dark it is for eyes
+  (lamps lit by night, stars). `clock_light` gives the two dimmed lights apart: the
+  land's and the sky's (`sky_lighting`). The renderer is told the place, the share and the dark
+  (`Sky::eclipse`, `eclipse_light`, `eclipse_dark`) in the moon's fields of SkyParams (`moon`
+  under 0), so a sky without one pays a compare; `eclipsed_sun` draws what is left of the disc as
+  bright as the whole one, the corona, and the dusk round the horizon. Not
+  yet: shadows sharpening to crescents under leaves, the moon's shadow racing over the land.
 - **Seasons.** The clock's date turns what is green: `world::season_of`
   gives how far leaves have turned (day 255 to 300) and withered (300 to
-  340; green again by day 75), half a year on in the south, faded out
+  340; green again by day 55, on trees still bare), half a year on in the south, faded out
   between 35 and 15 degrees of latitude; `Clock::seasons` scales it and
-  `Clock::season_day` holds it at a day. The default day (80) is all
+  `Clock::season_day` holds it at a day. The default day (172) is all
   green. The colour is one sum, in `season_color.h` for the CPU and
   `season_color.slang` for shaders (keep them the same): only what is
   green turns, so bark, flowers and blossom in the same texture stay.
@@ -840,7 +897,19 @@ an offline cooker can use it without a device.
   colour would follow the camera. Voxels keep the answer in their colour,
   its blue (a cut voxel's green) over threes (`voxel::mark_turn`), so the
   year turns far trees without building them again; far grass is coloured
-  on the CPU. No leaves fall yet.
+  on the CPU. And the leaves
+  fall (`Season::fallen`, day 300 to 335, back by 75; `Frame::bare`):
+  raster.slang draws no triangle of theirs whose middle lies in a bare
+  cell of the tree (k_twig; the same cells at every level of detail),
+  shadow pages are drawn again at each 64th of it, and the voxel march
+  lets their voxels through for bounce light, reflections and the
+  weather's cover map (`VoxelWorld::stand_ins`' top byte; cones, wider
+  than a voxel, take them thinned evenly: `voxel_opacity_now`). The parts
+  of an assembled plant lose other cells each (`Instance::part`); its far
+  mesh, one piece, others again. Storms and felled trees shed fewer
+  leaves by then. Far voxel
+  trees lose half and go the grey of twigs, for their twigs are in them.
+  The dense foliage's ground cover keeps its leaves, brown.
 - **Textures from files (photoreal part 3a-3c).** `world::Material::maps`
   names image files (base colour, normal, glTF metallic-roughness, glTF
   occlusion; `normal_green_down` for DirectX normal maps; and, as FBX
@@ -13329,6 +13398,23 @@ rainbows in a zone's rain, thunderstorms in one zone alone, and the light on
 what lies in a zone the camera is not in is the camera's (only its cloud
 shadows are its own).
 
+The weather on the camera's lens (`Scene::weather_on_lens`, 0 as a scene
+starts; `set_weather_lens`): `WeatherLens` (editor/src/weather_lens.h)
+keeps two numbers, how wet and how frosted it is, by the weather shown at
+the camera, the roof over it, which way it looks and the wind, and the
+clocks the drops live by; `FrameInput::lens_*` hands them to the picture's
+last pass (post.slang, lens.slang), which works out drops and frost at each
+pixel from hashes (no texture, no pass more; off, a bit tested).
+
+Icicles (`Scene::icicles`, 1 as a scene starts; `set_icicles`): `Icicles`
+(editor/src/icicles.h) finds the edges that overhang open air within 32 m of
+the camera by rays into the physics, a few dozen a frame, and hangs them
+there while snow lies and it freezes, each from a hash of its place, so the
+same edges always bear the same ones and nothing is saved. Drawn through the
+figures' slots (`FigureDraws`), a chunk of 64 a tile of 4 m, sent again only
+when it changed. Edges with no collision, under another roof, or sloping by
+more than a fifth have none.
+
 In the editor a zone is a placed thing (`ui/weather_zone_things.h`): a ring at
 the land's height at its middle, moved and sized by its handles, with two cards
 in Details; its fields are set_weather_zone's own arguments, so a copy is the
@@ -16559,7 +16645,7 @@ voxels, in the world), so the image is as sharp moving as standing still.
   those new or rebuilt still waiting. Timed as "gi".
 - Known limits: the light is only as fine as the voxels (0.25 m near the
   camera, doubling outwards), so small gaps and contact shadows are left
-  to later small-scale occlusion; walls thinner than a voxel leak light;
+  to ambient occlusion and the near light (bounce within its radius); walls thinner than a voxel leak light;
   coarse voxels are fuller than what they hold, so cones far out see a
   little too much blocked; emissive surfaces do not light the voxels yet;
   light lags changes by up to a round of the pool.

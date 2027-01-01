@@ -445,6 +445,10 @@ struct Material {
     // Thin surfaces (leaves): how much of the sun shines through to the
     // side away from it (0 to 1), tinted by the base colour.
     float translucency = 0.0f;
+    // Small shiny things in their thousands (icicles): reflections as a rough surface's, a wide glow, however
+    // smooth it is; the sun's and lamps' glints stay sharp. A sharp ray a pixel costs the most just where
+    // its picture is too thin to be seen.
+    bool soft_reflections = false;
     // Cut-outs (leaves on cards, grass, fences): where the base colour
     // texture's alpha is under this (0 to 1), nothing is there, in the
     // image and in shadows. 0, or no base colour texture (yet): solid.
@@ -991,6 +995,13 @@ struct Sky {
     bool moon = false;
     float moon_lit = 1.0f;
     Vec3 moon_sun{0.0f, -1.0f, 0.0f};
+    // The moon before the sun (not with `moon`): how far, 0 clear of it to 1 all of it (negative: from its
+    // other side); the share of the sun's light that Lighting::sun_light still carries, so what is
+    // left of the disc is as bright as ever; and how far day is gone (0 to 1), when the corona shows and
+    // a dusk lies all round the horizon.
+    float eclipse = 0.0f;
+    float eclipse_light = 1.0f;
+    float eclipse_dark = 0.0f;
     // Thunderstorms (the first storm_count; RenderSettings::clouds draws them).
     std::array<StormCloud, k_max_storms> storms{};
     u32 storm_count = 0;
@@ -1506,6 +1517,13 @@ struct RenderSettings {
     // comes from the open direction there (the bent normal).
     bool ambient_occlusion = true;
     float ambient_occlusion_radius = 1.0f;
+    // Near light (lit views, with ambient_occlusion): light bounced between things nearer than
+    // ambient_occlusion_radius, too close for the voxel world's bounce light (a red rug tinting a
+    // wall's foot, the floor lighting a table's underside), from this frame's lit picture
+    // (near_light.slang: a visibility bitmask over ambient occlusion's slices, half size, a
+    // spatial denoise, no history), times near_light_strength (0 to 4).
+    bool near_light = true;
+    float near_light_strength = 1.0f;
     // Bounce light (gi) for what each pixel shows worked out in a pass of its own
     // (resolve.slang's cs_bounce), once for each 2 x 2 pixels, and taken up by the pixels about
     // each that show the same surface (within half a voxel, facing alike); a pixel none of whose
@@ -2317,6 +2335,18 @@ struct FrameInput {
     // leaves gone yellow, orange and red, and on to brown (grass to straw). See Material::season.
     float season_turned = 0.0f;
     float season_withered = 0.0f;
+    // How many of the leaves that turn have fallen (0 none to 1 all but a few, twig by twig, each tree in
+    // its own time): meshes drawn and their shadows, their light and shelter in the voxel world; far woods
+    // take the grey of bare twigs. Not grass, nor what stays green.
+    float season_fallen = 0.0f;
+    // The weather on the camera's lens (0 none to 1 each; lit views): drops of rain, sitting and running
+    // down, and frost in from the edges. The clocks they live by (seconds, a round of 3600: the same seconds
+    // draw the same drops), the second the one drops run down by. Over a flat
+    // background (no sky) only what is lit shows them. See shaders/lens.slang.
+    float lens_wet = 0.0f;
+    float lens_frost = 0.0f;
+    double lens_seconds = 0.0;
+    double lens_run_seconds = 0.0;
     // What stands in the water (see WaterObstacle).
     std::span<const WaterObstacle> water_obstacles;
     // Skin looks (Material::skin_look; at most k_max_skin_looks count).
@@ -2469,6 +2499,7 @@ struct RenderStats {
     bool planar_water = false;       // the view drawn is water's surface's
     bool air_light = false;          // the light in the air (light shafts, lamps in fog) worked out
     bool ambient_occlusion = false;  // GTAO on
+    bool near_light = false;         // the near light gathered and added (RenderSettings::near_light)
     bool half_size_bounce = false;   // bounce light worked out at half size (RenderSettings::half_size_bounce)
     bool glass_film_pass = false;    // and frosted or snowed on glass's film likewise, in a pass before its own
     bool sun_pass = false;           // sun shadows looked up, in their own pass before shading (lit views with shadows, or with open_pass)
@@ -2504,6 +2535,7 @@ struct RenderStats {
     bool lightning = false;     // a bolt to the ground lit this frame
     bool falling = false;       // rain or snow drawn falling
     bool wet_surfaces = false;  // wet or snowy surfaces
+    bool lens = false;          // the weather drawn on the camera's lens (FrameInput's lens_*)
     bool weather_cover = false; // the cover map made (sheltered places stay dry)
     bool air_shelter = false;   // how open the air is worked out (the weather's haze kept out of closed rooms)
     bool water_shore = false;   // the shore map read by shading this frame (the ground wet by the water)
@@ -3172,6 +3204,9 @@ private:
     u32 ensure_sample_targets(u32 samples);
     void sort_samples(rhi::CommandList& cmd, const FrameData& data, bool gpu);
     bool ensure_subsurface(); // skin's targets (false: none to be had)
+    bool ensure_near();       // the near light's targets (false: none to be had)
+    void add_near_light(rhi::CommandList& cmd, const FrameData& data, const RenderSettings& settings,
+                        rhi::TextureHandle radiance);
     // Skin's light spread and added to the rest (m_subsurface[0] then
     // stands for the radiance), with the kernel uploaded.
     void spread_skin(rhi::CommandList& cmd, const FrameData& data, const rhi::TransientMemory& kernel);
@@ -3473,6 +3508,16 @@ private:
     u32 m_ao_width = 0;
     u32 m_ao_height = 0;
     bool m_ao_ready = false;     // its textures made for this size
+    // The near light (RenderSettings::near_light; near_light.slang): shading's diffuse colour
+    // left for ambient light (rgba8, the frame's size), the light gathered and denoised (rgba16_float,
+    // ambient occlusion's half size), and the pass adding it to the radiance.
+    rhi::PipelineHandle m_near_gather;
+    rhi::PipelineHandle m_near_denoise;
+    rhi::PipelineHandle m_near_add;
+    rhi::TextureHandle m_near_albedo;
+    rhi::TextureHandle m_near_raw;
+    rhi::TextureHandle m_near;
+    bool m_near_ready = false;
     // Bounce light in a pass of its own (RenderSettings::half_size_bounce; resolve.slang's
     // cs_bounce): each pixel's light and its trust (rgba16_float), the frame's size.
     rhi::PipelineHandle m_bounce_pass;
@@ -3822,7 +3867,8 @@ private:
     std::unique_ptr<LandMap> m_land_map;         // and round the camera
     rhi::TransientMemory m_land_memory;          // this frame's copy of it (land_heights)
     std::unique_ptr<VoxelLightBudget> m_gi_budget; // bricks a frame held to gi_ms_per_frame
-    float m_gi_turned_before = 0.0f, m_gi_withered_before = 0.0f; // and how far the year had turned (FrameInput::season_turned, _withered)
+    float m_gi_turned_before = 0.0f, m_gi_withered_before = 0.0f, m_gi_fallen_before = 0.0f; // and how far the year had turned (FrameInput::season_turned, _withered, _fallen)
+    float m_shadow_fallen = 0.0f;   // the leaves fallen in the shadow pages kept (fallen_of)
     Lighting m_gi_light_before{};   // the last frame's light outside, with m_gi_light_known (VoxelLight::jumped)
     bool m_gi_light_known = false;
     std::array<u32, 2> m_gi_lit_before{}; // bricks lit the last two frames (the GPU's timings are a frame or two late)

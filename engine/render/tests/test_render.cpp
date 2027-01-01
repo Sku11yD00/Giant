@@ -99,9 +99,10 @@ GIANT_TEST("render: the scene is one raster draw, the samples sorted and one sha
     GIANT_CHECK(renderer->last_stats().instances == 3);
     GIANT_CHECK(renderer->last_stats().clusters >= 3);
     GIANT_CHECK(!renderer->last_stats().from_gpu);
-    // Screen reflections; exposure and tone mapping; SMAA: edges, weights, blend.
-    GIANT_CHECK(renderer->last_stats().post_draws == 5);
-    GIANT_CHECK(device->last_frame_stats().draws == 3 + 5);
+    // The near light; screen reflections; exposure and tone mapping; SMAA: edges, weights, blend.
+    GIANT_CHECK(renderer->last_stats().near_light);
+    GIANT_CHECK(renderer->last_stats().post_draws == 6);
+    GIANT_CHECK(device->last_frame_stats().draws == 3 + 6);
     // The background is cleared as linear colour: 0.5 is sRGB byte 188.
     const auto pixels = device->read_texture(target);
     GIANT_CHECK(pixels.size() == 64 * 32 * 4 && pixels[0] == 188 && pixels[1] == 0);
@@ -775,19 +776,21 @@ GIANT_TEST("render: passes are timed on the GPU, in order") {
     };
     frame.settings.gpu_culling = false;
     s.draw(frame);
-    GIANT_CHECK(names() == (std::vector<std::string>{"streaming", "voxels", "gi", "raster", "multisampling", "ambient occlusion", "contact shadows", "bounce light", "edge list", "edge surfaces", "shading", "screen reflections", "post",
+    GIANT_CHECK(names() == (std::vector<std::string>{"streaming", "voxels", "gi", "raster", "multisampling", "ambient occlusion", "contact shadows", "bounce light", "edge list", "edge surfaces", "shading", "near light", "screen reflections", "post",
                                                      "anti-aliasing"}));
     frame.settings.gpu_culling = true;
     frame.settings.occlusion_culling = true;
     frame.settings.antialiasing = false;
     s.draw(frame);
     GIANT_CHECK(names() == (std::vector<std::string>{"streaming", "voxels", "gi", "culling", "raster", "HZB", "culling",
-                                                     "raster", "HZB", "shadows", "multisampling", "ambient occlusion", "contact shadows", "bounce light", "sun shadows", "edge surfaces", "shading", "screen reflections", "post"}));
+                                                     "raster", "HZB", "shadows", "multisampling", "ambient occlusion", "contact shadows", "bounce light", "sun shadows", "edge surfaces", "shading", "near light", "screen reflections", "post"}));
     GIANT_CHECK(s.renderer->last_stats().ambient_occlusion);
+    GIANT_CHECK(s.renderer->last_stats().near_light);
     // Ambient occlusion off, or a debug view: no pass.
     frame.settings.ambient_occlusion = false;
     s.draw(frame);
     GIANT_CHECK(!s.renderer->last_stats().ambient_occlusion);
+    GIANT_CHECK(!s.renderer->last_stats().near_light);
     GIANT_CHECK(names() == (std::vector<std::string>{"streaming", "voxels", "gi", "culling", "raster", "HZB", "culling",
                                                      "raster", "HZB", "shadows", "multisampling", "contact shadows", "bounce light", "sun shadows", "edge surfaces", "shading", "screen reflections", "post"}));
     frame.settings.ambient_occlusion = true;
@@ -807,18 +810,29 @@ GIANT_TEST("render: passes are timed on the GPU, in order") {
     s.draw(frame);
     GIANT_CHECK(!s.renderer->last_stats().contact_shadows);
     GIANT_CHECK(names() == (std::vector<std::string>{"streaming", "voxels", "gi", "culling", "raster", "HZB", "culling",
-                                                     "raster", "HZB", "shadows", "multisampling", "ambient occlusion", "bounce light", "sun shadows", "edge surfaces", "shading", "screen reflections", "post"}));
+                                                     "raster", "HZB", "shadows", "multisampling", "ambient occlusion", "bounce light", "sun shadows", "edge surfaces", "shading", "near light", "screen reflections", "post"}));
     frame.settings.contact_shadows = true;
     // Screen reflections: timed apart from shading, only when on.
     frame.settings.screen_space_reflections = false;
     s.draw(frame);
     GIANT_CHECK(names() == (std::vector<std::string>{"streaming", "voxels", "gi", "culling", "raster", "HZB", "culling",
                                                      "raster", "HZB", "shadows", "multisampling", "ambient occlusion", "contact shadows",
-                                                     "bounce light", "sun shadows", "edge surfaces", "shading", "post"}));
+                                                     "bounce light", "sun shadows", "edge surfaces", "shading", "near light", "post"}));
     frame.settings.screen_space_reflections = true;
     frame.settings.debug_view = DebugView::clusters;
     s.draw(frame);
     GIANT_CHECK(!s.renderer->last_stats().contact_shadows);
+    // The near light off (or its strength 0): no pass. (Last: the passes' frames above as without it,
+    // so the far field's march starts at the same frame.)
+    frame.settings.debug_view = DebugView::lit;
+    s.draw(frame);
+    GIANT_CHECK(s.renderer->last_stats().near_light);
+    frame.settings.near_light_strength = 0.0f;
+    s.draw(frame);
+    GIANT_CHECK(!s.renderer->last_stats().near_light);
+    frame.settings.near_light_strength = NAN; // (kept in range: 1)
+    s.draw(frame);
+    GIANT_CHECK(s.renderer->last_stats().near_light);
 }
 
 GIANT_TEST("render: skin spreads its light in a pass of its own after shading, with a skin material and the setting on") {
@@ -848,12 +862,12 @@ GIANT_TEST("render: skin spreads its light in a pass of its own after shading, w
     GIANT_CHECK(s.renderer->last_stats().subsurface_scattering);
     GIANT_CHECK(names() == (std::vector<std::string>{"streaming", "voxels", "gi", "raster", "multisampling", "ambient occlusion",
                                                      "contact shadows", "bounce light", "edge list", "edge surfaces", "shading", "subsurface scattering",
-                                                     "screen reflections", "post"}));
+                                                     "near light", "screen reflections", "post"}));
     // Without screen reflections: straight on to post.
     frame.settings.screen_space_reflections = false;
     s.draw(frame);
     GIANT_CHECK(names() == (std::vector<std::string>{"streaming", "voxels", "gi", "raster", "multisampling", "ambient occlusion",
-                                                     "contact shadows", "bounce light", "edge list", "edge surfaces", "shading", "subsurface scattering", "post"}));
+                                                     "contact shadows", "bounce light", "edge list", "edge surfaces", "shading", "subsurface scattering", "near light", "post"}));
     frame.settings.screen_space_reflections = true;
     // The setting off, a debug view, no looks, or a look past them: no pass.
     frame.settings.subsurface_scattering = false;
@@ -1035,12 +1049,12 @@ GIANT_TEST("render: reflections trace voxel cones with gi, and the screen in a p
     frame.settings.antialiasing = false;
     RenderStats st = s.draw(frame);
     GIANT_CHECK(st.reflections && st.screen_reflections && st.glossy_reflections);
-    // Shading, then the pass that reflects, then exposure and tone mapping.
-    GIANT_CHECK(st.post_draws == 2);
+    // Shading, then the near light's and the pass that reflects, then exposure and tone mapping.
+    GIANT_CHECK(st.near_light && st.post_draws == 3);
     // Blurry reflections: the light halved before that pass (compute: no draws more), or not.
     frame.settings.glossy_reflections = false;
     st = s.draw(frame);
-    GIANT_CHECK(st.screen_reflections && !st.glossy_reflections && st.post_draws == 2);
+    GIANT_CHECK(st.screen_reflections && !st.glossy_reflections && st.post_draws == 3);
     frame.settings.glossy_reflections = true;
     st = s.draw(frame);
     GIANT_CHECK(s.device->last_frame_stats().draws == st.draws + st.post_draws + st.shadow_draws);
@@ -1051,7 +1065,7 @@ GIANT_TEST("render: reflections trace voxel cones with gi, and the screen in a p
     frame.settings.gi = true;
     frame.settings.screen_space_reflections = false;
     st = s.draw(frame);
-    GIANT_CHECK(st.reflections && !st.screen_reflections && !st.glossy_reflections && st.post_draws == 1); // exposure and tone mapping alone
+    GIANT_CHECK(st.reflections && !st.screen_reflections && !st.glossy_reflections && st.post_draws == 2); // the near light, exposure and tone mapping
     frame.settings.screen_space_reflections = true;
     frame.settings.debug_view = DebugView::lighting;
     st = s.draw(frame);
@@ -1411,16 +1425,16 @@ GIANT_TEST("render: d3d12 lights a scene on the software adapter") {
         GIANT_CHECK(differing(culled) <= pixels.size() / 200); // nothing visible lost
         // The GPU timed each pass of the newest frame (read after the wait).
         const auto timings = device->gpu_timings();
-        GIANT_CHECK(timings.size() == 18); // streaming, voxels, 2 x (culling, raster, HZB), multisampling, AO, contact shadows, edge list, far field, edge surfaces, shading, screen reflections, post, AA
+        GIANT_CHECK(timings.size() == 19); // streaming, voxels, 2 x (culling, raster, HZB), multisampling, AO, contact shadows, edge list, far field, edge surfaces, shading, near light, screen reflections, post, AA
         bool timed = true;
         for (const rhi::GpuTiming& t : timings) {
             timed = timed && t.ms >= 0.0f && t.ms <= device->gpu_frame_ms() + 1e-4f;
         }
         GIANT_CHECK(timed && device->gpu_frame_ms() > 0.0f);
         const char* const from_samples[] = {"multisampling", "ambient occlusion", "contact shadows", "edge list", "far field",
-                                            "edge surfaces", "shading", "screen reflections", "post"};
-        GIANT_CHECK(timings.size() == 18 && timings[2].name == "culling");
-        for (usize i = 0; timings.size() == 18 && i < std::size(from_samples); ++i) GIANT_CHECK(timings[8 + i].name == from_samples[i]);
+                                            "edge surfaces", "shading", "near light", "screen reflections", "post"};
+        GIANT_CHECK(timings.size() == 19 && timings[2].name == "culling");
+        for (usize i = 0; timings.size() == 19 && i < std::size(from_samples); ++i) GIANT_CHECK(timings[8 + i].name == from_samples[i]);
     }
     // A glowing red decal stamped on the sphere's front, facing the camera
     // (its +Y turned to +Z), on the CPU and GPU paths alike.
@@ -1566,10 +1580,10 @@ GIANT_TEST("render: d3d12 lights a scene on the software adapter") {
     frame.decals = {};
     frame.settings.antialiasing = false;
     const auto aliased = draw(false, false, false);
-    GIANT_CHECK(renderer->last_stats().post_draws == 2); // the screen reflections pass, then tone mapping
+    GIANT_CHECK(renderer->last_stats().post_draws == 3); // the near light, the screen reflections pass, then tone mapping
     frame.settings.antialiasing = true;
     const auto smoothed = draw(false, false, false);
-    GIANT_CHECK(renderer->last_stats().post_draws == 5);
+    GIANT_CHECK(renderer->last_stats().post_draws == 6);
     if (aliased.size() == k_w * k_h * 4 && smoothed.size() == aliased.size()) {
         // How far apart two pixels are: their largest channel difference
         // (luma alone misses a dark grey against the blue background).
@@ -3506,6 +3520,7 @@ GIANT_TEST("render: d3d12 global illumination bounces colour and shuts out the s
     frame.lighting.sky_light = {0.4f, 0.4f, 0.4f};
     frame.lighting.ground_light = {0.4f, 0.4f, 0.4f};
     frame.settings.antialiasing = false;
+    frame.settings.near_light = false; // (the voxels' bounce alone: the near light has its own test)
     frame.settings.voxel_ms_per_frame = 1000.0f;
     frame.settings.gi_bricks_per_frame = 4096;
     const auto draw = [&](bool gi) {
@@ -4683,6 +4698,11 @@ GIANT_TEST("render: d3d12 reflects a block in a mirror floor, from the voxels an
     frame.settings.screen_space_reflections = true;
     const auto both = draw();
     GIANT_CHECK(renderer->last_stats().reflections && renderer->last_stats().screen_reflections);
+    // The same floor with soft reflections: no picture of the block, a wide glow at most (seen this low along a
+    // floor the cone's voxels are the floor's own by the time they reach it, and the sky's light is left).
+    materials[0].soft_reflections = true;
+    const auto soft = draw();
+    materials[0].soft_reflections = false;
     // The screen alone (no voxel world to trace).
     frame.settings.gi = false;
     const auto screen = draw();
@@ -4722,6 +4742,9 @@ GIANT_TEST("render: d3d12 reflects a block in a mirror floor, from the voxels an
         GIANT_CHECK(px(both, y, 1) > px(both, y, 0) + 10);
         GIANT_CHECK(px(screen, y, 1) > px(screen, y, 0) + 10);
         GIANT_CHECK(px(moved, y, 1) > px(moved, y, 0) + 10);
+        std::printf("mirror floor, soft: %d %d %d\n", px(soft, y, 0), px(soft, y, 1), px(soft, y, 2));
+        GIANT_CHECK(soft.size() == size && px(soft, y, 1) >= px(soft, y, 0) - 1 && px(soft, y, 0) > 20);
+        GIANT_CHECK((px(soft, y, 1) - px(soft, y, 0)) * 2 < px(both, y, 1) - px(both, y, 0));
         // Well to the side, the mirror direction misses the block: the sky
         // reflects (column 78: about 3 m to the side where it passes it).
         const auto side = [](const std::vector<u8>& p, u32 c) {
@@ -4978,12 +5001,12 @@ GIANT_TEST("render: the sky's passes run before shading in lit views, the clouds
     frame.sky.on = true;
     st = s.draw(frame); // no cover: the air alone
     GIANT_CHECK(st.sky && st.physical_sky && !st.clouds && !st.cloud_shadows);
-    GIANT_CHECK(names() == (std::vector<std::string>{"streaming", "voxels", "gi", "raster", "multisampling", "sky", "ambient occlusion", "contact shadows", "bounce light", "edge list", "air light", "edge surfaces", "shading", "screen reflections", "post"}));
+    GIANT_CHECK(names() == (std::vector<std::string>{"streaming", "voxels", "gi", "raster", "multisampling", "sky", "ambient occlusion", "contact shadows", "bounce light", "edge list", "air light", "edge surfaces", "shading", "near light", "screen reflections", "post"}));
     // The physical sky's passes run inside "sky"; off, the single-scattered sky and the flat ambient colours.
     frame.settings.physical_sky = false;
     st = s.draw(frame);
     GIANT_CHECK(st.sky && !st.physical_sky);
-    GIANT_CHECK(names() == (std::vector<std::string>{"streaming", "voxels", "gi", "raster", "multisampling", "sky", "ambient occlusion", "contact shadows", "bounce light", "edge list", "air light", "edge surfaces", "shading", "screen reflections", "post"}));
+    GIANT_CHECK(names() == (std::vector<std::string>{"streaming", "voxels", "gi", "raster", "multisampling", "sky", "ambient occlusion", "contact shadows", "bounce light", "edge list", "air light", "edge surfaces", "shading", "near light", "screen reflections", "post"}));
     frame.settings.physical_sky = true;
     frame.settings.aerial_distance = NAN; // (kept in range)
     st = s.draw(frame);
@@ -4993,7 +5016,7 @@ GIANT_TEST("render: the sky's passes run before shading in lit views, the clouds
     st = s.draw(frame);
     GIANT_CHECK(st.sky && st.clouds && st.cloud_shadows);
     GIANT_CHECK(names() ==
-                (std::vector<std::string>{"streaming", "voxels", "gi", "raster", "multisampling", "sky", "clouds", "ambient occlusion", "contact shadows", "bounce light", "edge list", "air light", "edge surfaces", "shading", "screen reflections", "post"}));
+                (std::vector<std::string>{"streaming", "voxels", "gi", "raster", "multisampling", "sky", "clouds", "ambient occlusion", "contact shadows", "bounce light", "edge list", "air light", "edge surfaces", "shading", "near light", "screen reflections", "post"}));
     // A bolt to the ground: drawn while it is lit, has a length and is near; not with the setting off.
     GIANT_CHECK(!st.lightning);
     frame.sky.bolt_top = {500.0, 1300.0, -3000.0};
@@ -8375,6 +8398,45 @@ GIANT_TEST("render: d3d12 night sky: stars that turn with the sky, a moon lit by
         std::printf("crescent: edge %d %d %d\n", crescent[i], crescent[i + 1], crescent[i + 2]);
         GIANT_CHECK(crescent[i] + crescent[i + 1] + crescent[i + 2] > 150);
     }
+    frame.sky.sun_top = {0.0f, 0.0f, 0.0f}; // (no air lit: the discs alone)
+    // The sun, the moon coming over it from the upper right: the lower left still shines as bright as the whole
+    // sun; at the full the moon's face is dark, the corona round it paler outwards. No stars on either.
+    frame.sky.moon = false;
+    frame.sky.moon_lit = 1.0f;
+    const auto sun_with = [&](float eclipse, float light, float dark, float exposure) {
+        frame.sky.eclipse = eclipse;
+        frame.sky.eclipse_light = light;
+        frame.sky.eclipse_dark = dark;
+        frame.lighting.sun_light = Vec3{0.08f, 0.08f, 0.08f} * light;
+        frame.lighting.exposure = exposure;
+        const auto image = draw();
+        GIANT_CHECK(image.size() == size);
+        return [image](int x, int y) {
+            const usize i = (static_cast<usize>(48 - y) * k_w + static_cast<usize>(48 + x)) * 4;
+            return i + 2 < image.size() ? image[i] + image[i + 1] + image[i + 2] : -1;
+        };
+    };
+    const auto whole = sun_with(0.0f, 1.0f, 0.0f, 0.01f), half = sun_with(0.5f, 0.58f, 0.0f, 0.01f), other = sun_with(-0.5f, 0.58f, 0.0f, 0.01f);
+    std::printf("eclipse: whole %d %d, half %d %d, from the other side %d %d\n", whole(-8, -4), whole(8, 4), half(-8, -4), half(8, 4), other(-8, -4), other(8, 4));
+    GIANT_CHECK(whole(-8, -4) > 150 && whole(8, 4) > 150);
+    GIANT_CHECK(half(-8, -4) >= whole(-8, -4) - 6 && half(8, 4) < 30);
+    GIANT_CHECK(other(8, 4) >= whole(8, 4) - 6 && other(-8, -4) < 30);
+    const auto full = sun_with(1.0f, 0.002f, 1.0f, 40.0f);
+    std::printf("eclipse: total, middle %d, corona %d and %d, further %d and %d\n", full(0, 0), full(17, 0), full(-17, 0), full(34, 0), full(-34, 0));
+    GIANT_CHECK(full(0, 0) < 60 && full(17, 0) > full(0, 0) + 60 && full(-17, 0) > full(0, 0) + 60);
+    GIANT_CHECK(full(34, 0) + 20 < full(17, 0) && full(-34, 0) + 20 < full(-17, 0));
+    // As a player sees it, pixels wider than the two discs' edges are apart: no ring of the sun shines round the moon.
+    frame.view.vertical_fov_degrees = 20.0f;
+    const auto seen_small = sun_with(1.0f, 0.002f, 1.0f, 0.4f);
+    int brightest = 0;
+    for (int y = -8; y <= 8; ++y) {
+        for (int x = -8; x <= 8; ++x) brightest = std::max(brightest, seen_small(x, y));
+    }
+    std::printf("eclipse: total, 20 degrees across, brightest %d\n", brightest);
+    GIANT_CHECK(brightest < 120);
+    frame.sky.eclipse = std::nanf(""); // (nothing it is given breaks the sky)
+    frame.sky.eclipse_light = 0.0f;
+    (void)draw();
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);
     device->destroy(target);
@@ -13095,6 +13157,84 @@ GIANT_TEST("render: d3d12 bloom spreads a bright light round it; AgX keeps grey 
     frame.settings.dof_range = 1.0f;
     w.draw(frame, 1);
     GIANT_CHECK(w.renderer->last_stats().post_draws == draws_before);
+    // The weather on the lens: drops change some of the picture, the same at the same second and others later, and
+    // nothing once dry; frost the corners and not the middle. No draw more, no bad number drawn.
+    const auto unlike = [&](const auto& a, const auto& b) {
+        int n = 0;
+        for (u32 y = 0; y < WarpScene::k_h; ++y) {
+            for (u32 x = 0; x < WarpScene::k_w; ++x) n += WarpScene::px(a, x, y) != WarpScene::px(b, x, y) ? 1 : 0;
+        }
+        return n;
+    };
+    const int lens_all = static_cast<int>(WarpScene::k_w * WarpScene::k_h);
+    const auto dry = w.draw(frame, 2);
+    GIANT_CHECK(!w.renderer->last_stats().lens);
+    frame.lens_wet = 1.0f;
+    frame.lens_seconds = frame.lens_run_seconds = 150.0; // (some 25 of these few pixels under drops)
+    const auto drops = w.draw(frame, 1);
+    GIANT_CHECK(w.renderer->last_stats().lens && w.renderer->last_stats().post_draws == draws_before);
+    const auto drops_again = w.draw(frame, 1);
+    frame.lens_seconds = frame.lens_run_seconds = 55.0;
+    const auto drops_later = w.draw(frame, 1);
+    frame.lens_wet = 0.0f;
+    frame.lens_frost = 0.4f;
+    const auto frosted = w.draw(frame, 1);
+    int corner = 0, middle = 0;
+    for (u32 k = 0; k < 6; ++k) {
+        for (u32 j = 0; j < 6; ++j) {
+            corner += WarpScene::px(frosted, k, WarpScene::k_h - 1 - j) != WarpScene::px(dry, k, WarpScene::k_h - 1 - j) ? 1 : 0;
+            middle += WarpScene::px(frosted, cx + k - 3, cy + j - 3) != WarpScene::px(dry, cx + k - 3, cy + j - 3) ? 1 : 0;
+        }
+    }
+    frame.lens_wet = NAN;
+    frame.lens_frost = -1.0f;
+    const auto lens_bad = w.draw(frame, 1);
+    std::printf("the lens: drops on %d of %d pixels, %d changed later; frost %d of 36 in a corner, %d in the middle\n", unlike(drops, dry),
+                lens_all, unlike(drops, drops_later), corner, middle);
+    GIANT_CHECK(unlike(drops, dry) >= 5 && unlike(drops, dry) < lens_all / 2);
+    GIANT_CHECK(unlike(drops, drops_again) == 0 && unlike(drops, drops_later) >= 5);
+    GIANT_CHECK(corner > 12 && middle == 0);
+    GIANT_CHECK(unlike(lens_bad, dry) == 0 && !w.renderer->last_stats().lens);
+    // Frost before something black: white ice still, by the sky's light.
+    const auto lens_materials = materials;
+    const auto lens_light = frame.lighting;
+    for (Material& m : materials) m.base_color = m.emissive = {0.0f, 0.0f, 0.0f};
+    frame.lighting.sun_light = {0.0f, 0.0f, 0.0f};
+    frame.lighting.sky_light = frame.lighting.ground_light = {0.5f, 0.5f, 0.5f};
+    frame.lens_wet = frame.lens_frost = 0.0f;
+    const auto black = w.draw(frame, 2);
+    frame.lens_frost = 1.0f;
+    const auto black_frosted = w.draw(frame, 1);
+    int ice = 0, bare = 0;
+    for (u32 k = 0; k < 6; ++k) {
+        for (u32 j = 0; j < 6; ++j) {
+            ice += WarpScene::px(black_frosted, k, WarpScene::k_h - 1 - j)[1];
+            bare += WarpScene::px(black, k, WarpScene::k_h - 1 - j)[1];
+        }
+    }
+    std::printf("frost before black: %d against %d\n", ice / 36, bare / 36);
+    GIANT_CHECK(ice > bare + 36 * 15);
+    materials = lens_materials;
+    frame.materials = materials;
+    frame.lighting = lens_light;
+    // With bloom: drops still, and none brighter than the brightest light there was (each look held, none divided up).
+    frame.lens_frost = 0.0f;
+    frame.lens_wet = 0.0f;
+    frame.settings.bloom = true;
+    const auto bloomed_dry = w.draw(frame, 2);
+    frame.lens_wet = 1.0f;
+    frame.lens_seconds = frame.lens_run_seconds = 150.0;
+    const auto bloomed_drops = w.draw(frame, 1);
+    frame.settings.bloom = false;
+    int brightest_dry = 0, brightest_drops = 0;
+    for (u32 y = 0; y < WarpScene::k_h; ++y) {
+        for (u32 x = 0; x < WarpScene::k_w; ++x) {
+            brightest_dry = std::max(brightest_dry, static_cast<int>(WarpScene::px(bloomed_dry, x, y)[1]));
+            brightest_drops = std::max(brightest_drops, static_cast<int>(WarpScene::px(bloomed_drops, x, y)[1]));
+        }
+    }
+    GIANT_CHECK(unlike(bloomed_drops, bloomed_dry) >= 5 && brightest_drops <= brightest_dry + 1);
+    frame.lens_wet = frame.lens_frost = 0.0f;
     // A colour-blind filter. The grey ground: as it was (greys lose nothing). The ground made red by a
     // gain: what a protanope loses of the red goes into green and blue. No strength: no filter.
     frame.settings.colour_filter = ColourFilter::protanopia;
@@ -14600,6 +14740,7 @@ GIANT_TEST("render: d3d12 ambient occlusion darkens the crease where a wall meet
     frame.settings.bloom = false;
     frame.settings.shadows = false;
     frame.settings.gi = false;
+    frame.settings.near_light = false; // (its own test: near light's)
     frame.settings.physical_sky = false;
     frame.settings.reflections = false;
     frame.settings.screen_space_reflections = false;
@@ -14648,6 +14789,97 @@ GIANT_TEST("render: d3d12 ambient occlusion darkens the crease where a wall meet
     // By the crease they darken (bytes are sRGB: a 5% drop is some 12% of the light).
     GIANT_CHECK(green(on, 90) * 100 < green(off, 90) * 95);
     GIANT_CHECK(green(on, 93) * 100 < green(off, 93) * 95);
+    GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
+    device->destroy(target);
+}
+
+
+GIANT_TEST("render: d3d12 near light: a sunlit red floor tints the foot of a white wall, not the wall high up") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) return; // not on Windows
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    constexpr u32 k_w = 128, k_h = 128;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    // As the ambient occlusion test: the camera 1.5 m up, 6 m from a wall whose foot meets the
+    // floor about row 92; the floor red and in the sun from straight above, the wall white and
+    // edge on to it, lit by the grey sky alone.
+    const DVec3 camera{500.0, 1.5, 4.0};
+    std::vector<Instance> instances(2);
+    instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
+    instances[0].position = DVec3{500.0, 0.0, 0.0};
+    instances[0].scale = {20.0f, 1.0f, 20.0f};
+    instances[0].material = 0;
+    instances[1].mesh = renderer->builtin(BuiltinMesh::cube);
+    instances[1].position = DVec3{500.0, 5.0, -3.0}; // its front face at z -2
+    instances[1].scale = {20.0f, 10.0f, 2.0f};
+    instances[1].material = 1;
+    std::vector<Material> materials(2);
+    materials[0].base_color = {0.8f, 0.05f, 0.05f};
+    materials[0].roughness = 0.9f;
+    materials[1].base_color = {0.8f, 0.8f, 0.8f};
+    materials[1].roughness = 0.9f;
+    FrameInput frame = measured_frame();
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.shadows = false;
+    frame.settings.gi = false;
+    frame.settings.physical_sky = false;
+    frame.settings.reflections = false;
+    frame.settings.screen_space_reflections = false;
+    frame.settings.antialiasing = false;
+    frame.settings.contact_shadows = false;
+    frame.view.position = camera;
+    frame.instances = instances;
+    frame.materials = materials;
+    frame.lighting.background = {0.0f, 0.0f, 0.0f};
+    frame.lighting.sun_direction = {0.0f, 1.0f, 0.0f};
+    frame.lighting.sun_light = {2.0f, 2.0f, 2.0f};
+    frame.lighting.sky_light = {0.15f, 0.15f, 0.15f};
+    frame.lighting.ground_light = {0.15f, 0.15f, 0.15f};
+    const auto draw = [&](bool near) {
+        frame.settings.near_light = near;
+        int quiet = 0;
+        for (int i = 0; i < 64 && (i < 3 || quiet < 4); ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+            const RenderStats& st = renderer->last_stats();
+            quiet = st.streamed_in == 0 && st.waiting == 0 ? quiet + 1 : 0;
+        }
+        GIANT_CHECK(renderer->last_stats().near_light == near);
+        device->wait_idle();
+        return device->read_texture(target);
+    };
+    const auto channel = [](const std::vector<u8>& image, u32 y, u32 c) {
+        const usize i = (static_cast<usize>(y) * k_w + k_w / 2) * 4 + c;
+        return i < image.size() ? static_cast<int>(image[i]) : -1;
+    };
+    const std::vector<u8> off = draw(false);
+    const std::vector<u8> on = draw(true);
+    std::printf("    wall high up red %d -> %d; wall by the crease red %d -> %d, green %d -> %d; open floor red %d -> %d\n",
+                channel(off, 40, 0), channel(on, 40, 0), channel(off, 90, 0), channel(on, 90, 0), channel(off, 90, 1),
+                channel(on, 90, 1), channel(off, 115, 0), channel(on, 115, 0));
+    GIANT_CHECK(channel(off, 90, 0) > 0 && channel(off, 40, 0) > 0);
+    // The wall's foot takes the floor's red: redder, its green hardly changed.
+    GIANT_CHECK(channel(on, 90, 0) >= channel(off, 90, 0) + 8);
+    GIANT_CHECK(channel(on, 90, 0) - channel(off, 90, 0) > 2 * std::abs(channel(on, 90, 1) - channel(off, 90, 1)));
+    // Some 2.8 m up, past the radius: as it was; the open floor (nothing near over it) too.
+    GIANT_CHECK(std::abs(channel(on, 40, 0) - channel(off, 40, 0)) <= 2);
+    GIANT_CHECK(std::abs(channel(on, 115, 0) - channel(off, 115, 0)) <= 3);
     GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
     device->destroy(target);
 }
@@ -16864,6 +17096,71 @@ GIANT_TEST("render: d3d12 leaves: a two-sided sheet is seen from behind, and the
         GIANT_CHECK(winter[0] > winter[1] && winter[0] < autumn[0]);
         GIANT_CHECK(straw[0] > summer[0] + 10 && straw[2] > winter[2]);
         GIANT_CHECK(pine == summer && sheet == plain);
+        // Fallen: a crown of 400 leaves is whole in summer, half bare as they come down, and all but bare after; what
+        // stays green, and what is no leaf, keeps every one.
+        std::vector<Instance> crown(400);
+        for (usize i = 0; i < crown.size(); ++i) {
+            crown[i].mesh = renderer->builtin(BuiltinMesh::plane);
+            crown[i].scale = {0.12f, 1.0f, 0.12f};
+            crown[i].position = DVec3{-1.14 + 0.12 * static_cast<double>(i % 20), 0.0, -1.14 + 0.12 * static_cast<double>(i / 20)};
+            crown[i].seed = static_cast<u32>(i + 1);
+        }
+        materials[0].canopy = 0.5f;
+        frame.instances = crown;
+        const auto leaves_left = [&](float fallen) {
+            frame.season_fallen = fallen;
+            (void)draw();
+            const std::vector<u8> image = device->read_texture(target);
+            long left = 0;
+            for (usize i = 0; i < image.size(); i += 4) left += image[i + 2] < image[i + 1] + 60 ? 1 : 0; // (not the blue behind)
+            return left;
+        };
+        const long whole = leaves_left(0.0f), half = leaves_left(0.5f), bare = leaves_left(1.0f);
+        materials[0].season = SeasonTurn::evergreen;
+        const long pines = leaves_left(1.0f);
+        materials[0].season = SeasonTurn::grass;
+        const long blades = leaves_left(1.0f);
+        std::printf("    leaves fallen: %ld pixels of leaves whole, %ld half fallen, %ld fallen; an evergreen's %ld, grass %ld\n", whole, half, bare,
+                    pines, blades);
+        GIANT_CHECK(whole > 3000 && pines == whole && blades == whole);
+        GIANT_CHECK(half * 4 > whole && half * 4 < whole * 3);
+        GIANT_CHECK(bare * 10 < whole);
+        // Their shade on white ground 2 m under them, seen from below the crown: dappled as they come down, gone after.
+        // (The pages kept are drawn again at each step, down and up.)
+        materials[0].season = SeasonTurn::automatic;
+        materials.push_back(Material{});
+        materials[1].base_color = {0.7f, 0.7f, 0.7f};
+        Instance ground = instances[0];
+        ground.position = DVec3{0.0, -2.0, 0.0};
+        ground.material = 1;
+        crown.push_back(ground);
+        frame.instances = crown;
+        const DVec3 eye = frame.view.position;
+        const Quat up = frame.view.orientation;
+        frame.view.position = DVec3{-0.3, -0.6, -0.15};
+        frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, k_pi * -0.5f);
+        frame.lighting.sun_direction = normalize_or_zero(Vec3{0.2f, 1.0f, 0.1f});
+        const auto ground_light = [&](float fallen) {
+            frame.season_fallen = fallen;
+            (void)draw();
+            const std::vector<u8> image = device->read_texture(target);
+            long sum = 0, n = 0;
+            for (usize y = 24; y < 40; ++y) {
+                for (usize x = 24; x < 40; ++x, ++n) sum += image[(y * k_w + x) * 4 + 1];
+            }
+            return sum / n;
+        };
+        for (int i = 0; i < 6; ++i) (void)draw(); // (the sun has jumped again: past its shadows' fade)
+        const long shade = ground_light(0.0f), dappled = ground_light(0.5f), open = ground_light(1.0f), shade_again = ground_light(0.0f);
+        std::printf("    the ground under them: %ld in summer, %ld half fallen, %ld bare, %ld in summer again\n", shade, dappled, open,
+                    shade_again);
+        GIANT_CHECK(dappled > shade + 15 && open > dappled + 15);
+        GIANT_CHECK(std::labs(shade_again - shade) <= 2);
+        materials.pop_back();
+        frame.view.position = eye;
+        frame.view.orientation = up;
+        frame.season_fallen = 0.0f;
+        frame.instances = instances;
         materials[0] = was;
         frame.lighting.sun_direction = sun;
     }

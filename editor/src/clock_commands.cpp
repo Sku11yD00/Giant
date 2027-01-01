@@ -60,7 +60,7 @@ void register_clock_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"latitude", number(-90, 90, "Degrees north (negative: south).")},
                 {"north_degrees", number(0, 360, "The compass heading the world's -Z points to (0: -Z is north).")},
                 {"speed", number(0, 86400, "Game seconds a real second in play, or simulating with `clock` (0: still). Default 60.")},
-                {"seasons", number(0, 1, "How far leaves and grass turn with the date: 0 always summer's green, 1 (default) all the way: yellow to red from day 255 to 300, brown and straw by 340, green again by 75; south of the equator half a year on, none in the tropics.")},
+                {"seasons", number(0, 1, "How far leaves and grass turn with the date: 0 always summer's green, 1 (default) all the way: yellow to red from day 255 to 300, brown and straw by 340, leaves fallen by 335 and grown back green by 75; south of the equator half a year on, none in the tropics.")},
                 {"season_day", {{"type", "integer"}, {"minimum", 0}, {"maximum", 365}, {"description", "Hold leaves and grass at this day of the northern year whatever the date and latitude, the clock on or off (0, default: the date's own)."}}}}}},
          false,
          [&state](const Json& args, CommandContext& context) {
@@ -91,7 +91,7 @@ void register_clock_commands(ai::CommandRegistry& registry, EditorState& state) 
          "The scene's clock (as saved), the clock shown now (play moves its time on, and simulating started with `clock`), where the sun and "
          "the moon are (elevation and compass azimuth in degrees, direction in the world), the moon's "
          "phase (age 0 new, 0.5 full; lit: the share of its disc lit), which is the light (sun, moon, or "
-         "none: clock off), how far leaves have turned and withered (season, 0 to 1), the sky's light against the day's (daylight) and how bright the stars are drawn.",
+         "none: clock off), how far leaves have turned, withered and fallen (season, 0 to 1), the sky's light against the day's (daylight) and how bright the stars are drawn.",
          Json{{"type", "object"}, {"additionalProperties", false}, {"properties", Json::object()}},
          true,
          [&state](const Json&, CommandContext&) {
@@ -109,7 +109,7 @@ void register_clock_commands(ai::CommandRegistry& registry, EditorState& state) 
                             {"age", b.moon_age},
                             {"lit", b.moon_lit}};
              const world::Season season = world::season_of(now);
-             out["season"] = {{"turned", season.turned}, {"withered", season.withered}};
+             out["season"] = {{"turned", season.turned}, {"withered", season.withered}, {"fallen", season.fallen}};
              out["light"] = !now.on ? "none" : world::moon_leads(b) ? "moon" : "sun";
              out["daylight"] = world::ambient_scale(b);
              out["stars"] = world::star_brightness(b);

@@ -481,7 +481,7 @@ void cs_light(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     w.levels_offset = push.levels_offset;
     w.level_count = push.level_count;
     w.bricks_per_axis = push.bricks_per_axis;
-    w.stand_ins = 0u; // everything casts and bounces
+    w.stand_ins = fallen_leaves(f.bare.x); // everything casts and bounces, but leaves that have fallen
     w.lamps = push.lamps;
     w.lamps_on = push.lamps_on;
     const Level l = load_level(read_buffer(push.levels), push.levels_offset, level);
