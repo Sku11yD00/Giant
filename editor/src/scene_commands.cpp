@@ -4666,7 +4666,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "and Low graphics turn it off; needs planar_reflections): large flat panes of glass mirror by "
          "themselves, the panes of one plane sharing the frame's mirrored view (set_entity's mirror.glass "
          "false opts a pane out), a soft copy elsewhere; "
-         "glass_back_walls (default off for now): a small glass thing's far wall (a cup, a "
+         "glass_back_walls (default on, Medium and Low graphics turn it off): a small glass thing's far wall (a cup, a "
          "bottle: under 0.6 m in radius) shows through its near one, glass drawn a second time for its last "
          "surface in each pixel (last_frame.reflections.glass_back_walls: it was); "
          "last_frame.reflections says which are on. "

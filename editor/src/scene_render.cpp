@@ -48,9 +48,9 @@ constexpr usize k_grime_words = 10;
 // Its glow and light-through maps' refs, 1 if it has a through_color, and that colour.
 constexpr usize k_glow_word = k_grime_word + k_grime_words;
 constexpr usize k_glow_words = 6;
-// Then a road's section (RoadLook's tiling, puddles, tracks and dry roughness; 0 for what is none), to the key's end.
+// Then a road's section (RoadLook's tiling, puddles, tracks and dry roughness, and how it wears its images; 0 for what is none), to the key's end.
 constexpr usize k_road_word = k_glow_word + k_glow_words;
-constexpr usize k_road_words = 4;
+constexpr usize k_road_words = 7;
 static_assert(k_road_word + k_road_words == std::size(SceneFrame::MaterialKey{}.bits), "the material key's words");
 // A hair card look's key words: MaterialKey bits 42 to 51, then from k_hair_key_more on
 // (SceneFrame::k_hair_key_more_words of them: Character Creator's numbers and maps).
@@ -99,9 +99,9 @@ bool has_uvs(world::Shape shape, const MeshLibrary::Mesh* mesh) {
 }
 
 // `alpha_cutoff`: the material's own (the row's may be 0 while unused).
-// `road_dry`: SceneFrame::MaterialKind's.
+// `road_dry`, `road_image` and `base_color`: SceneFrame::MaterialKind's.
 void set_textures(render::Material& r, const TextureLibrary::MaterialRefs& refs, const TextureLibrary& textures,
-                  float alpha_cutoff, float road_dry) {
+                  float alpha_cutoff, float road_dry, const RoadImageLook& road_image, const Vec3& base_color) {
     // (A road's roughness image, shifted on a dry road by its own mean: known once the image is read.)
     const TextureLibrary::Entry* rough = road_dry != SceneFrame::k_not_a_road ? textures.entry(refs[2]) : nullptr;
     r.road_dry_shift = rough != nullptr ? world::road_dry_shift(road_dry, rough->roughness_mean) : 0.0f;
@@ -116,6 +116,28 @@ void set_textures(render::Material& r, const TextureLibrary::MaterialRefs& refs,
     const TextureLibrary::Entry* e = r.base_color_texture != render::k_no_texture ? textures.entry(refs[0]) : nullptr;
     r.base_color_average = e != nullptr ? e->summary.average_at(alpha_cutoff) : Vec3{1.0f, 1.0f, 1.0f};
     r.coverage = e != nullptr ? e->summary.coverage_at(alpha_cutoff) : 1.0f;
+    // A road's picture (its colour tells how it lies: a tile until that is here).
+    r.road_image = {};
+    if (road_dry == SceneFrame::k_not_a_road) return;
+    const bool slab = r.road_repeat <= 0.0f; // (thrown off one)
+    if (slab) r.base_color = base_color;
+    const TextureLibrary::Entry* color = textures.entry(refs[0]);
+    if (color == nullptr || color->width == 0 || color->height == 0) return;
+    const RoadPicture picture = road_picture(color->summary, road_image);
+    const world::RoadImageFit& fit = picture.fit;
+    if (!fit.strip) return;
+    if (slab) {
+        // (Not the whole road over again on each side of a slab, lines, verges and all: its bare surface's colour.)
+        r.base_color = {base_color.x * picture.color.x, base_color.y * picture.color.y, base_color.z * picture.color.z};
+        r.base_color_texture = r.normal_texture = r.roughness_metal_texture = r.occlusion_texture = render::k_no_texture;
+        return;
+    }
+    r.base_color_average = picture.color;
+    const float length = road_image.length > 0.0f
+                             ? road_image.length
+                             : world::road_image_length(fit, road_image.width, static_cast<float>(color->width) / static_cast<float>(color->height));
+    r.road_image = {true, fit.half, fit.turned, length, fit.from, fit.to, road_image.clear_crossings ? fit.plain_from : 0.0f,
+                    road_image.clear_crossings ? fit.plain_to : 0.0f};
 }
 
 // The material's index in the table, adding it if new, and one more user.
@@ -261,7 +283,9 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
     std::memcpy(&key.bits[k_glow_word + 4], &through_color.y, 4);
     std::memcpy(&key.bits[k_glow_word + 5], &through_color.z, 4);
     if (road != nullptr) {
-        const float section[k_road_words] = {road->tiling, road->puddles, road->tracks, road->dry_roughness};
+        const RoadImageLook& image = road->image;
+        const float wears = static_cast<float>(static_cast<u32>(image.kind) | static_cast<u32>(image.way) << 4u | (image.clear_crossings ? 256u : 0u) | (image.flipped ? 512u : 0u));
+        const float section[k_road_words] = {road->tiling, road->puddles, road->tracks, road->dry_roughness, wears, image.length, image.width};
         std::memcpy(&key.bits[k_road_word], section, sizeof(section));
     }
     u32 detail = TextureLibrary::k_no_ref;
@@ -570,12 +594,13 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
                 out.hair_card_maps.push_back(hair_maps);
             }
         }
+        const Vec3 r_base = r.base_color; // (as set_textures finds it, before)
         const float road_dry = road != nullptr ? road->dry_roughness : SceneFrame::k_not_a_road;
-        if (out.textures != nullptr) set_textures(r, refs, *out.textures, w.alpha_cutoff, road_dry);
+        if (out.textures != nullptr) set_textures(r, refs, *out.textures, w.alpha_cutoff, road_dry, road != nullptr ? road->image : RoadImageLook{}, r.base_color);
         if (night_glow) out.night_glows.push_back({static_cast<u32>(out.materials.size()), r.emissive});
         out.materials.push_back(r);
         out.material_textures.push_back(refs);
-        out.material_kind.push_back({w.two_sided, w.alpha_cutoff, w.casts_shadow, r.skin_look, r.eye_look, r.hair_card_look, r.glass, road_dry});
+        out.material_kind.push_back({w.two_sided, w.alpha_cutoff, w.casts_shadow, r.skin_look, r.eye_look, r.hair_card_look, r.glass, road_dry, road != nullptr ? road->image : RoadImageLook{}, r_base});
         out.users.push_back(0);
     }
     ++out.users[it->second];
@@ -1034,17 +1059,20 @@ render::MeshId scattered_first(const MeshLibrary::Mesh& file, bool in_parts) {
 // Its other pieces (leaves) are drawn whole with what stands or lies, not
 // with the stump. A tree with no such wood is drawn whole.
 // A chopped-down tree's top cut into logs (sim::FallenLog) is drawn as its logs, each the
-// wood's log mesh scaled to its size with its cut ends, after the fallen trees.
+// wood's log mesh scaled to its size with its cut ends, after the fallen trees. One whose trunk
+// broke again where it lies is drawn as its crown (its leaves with it) and, with the logs, its lower
+// trunk, their ends splintered.
 constexpr u32 k_notched_point = 0x80000000u; // in SceneFrame::Cell::fallen_points
 constexpr u32 k_log_point = 0x40000000u;     // a log of the tree at the point
 constexpr u32 k_logged_point = 0x20000000u;  // fallen, its top cut into logs (not drawn)
+constexpr u32 k_butt_point = 0x10000000u;    // the lower trunk of a tree broken where it lies
 
 // The points a cell draws after the rest: the fallen, their logs, then the notched.
 void tail_points(const sim::FallenCell* lying, const std::vector<sim::ChoppedTree>* chopped, std::vector<u32>& out) {
     out.clear();
     if (lying != nullptr) {
         for (const sim::FallenTree& f : lying->trees) out.push_back(f.logged ? f.point | k_logged_point : f.point);
-        for (const sim::FallenLog& l : lying->logs) out.push_back(l.point | k_log_point);
+        for (const sim::FallenLog& l : lying->logs) out.push_back(l.point | (l.butt ? k_butt_point : k_log_point));
     }
     if (chopped != nullptr) {
         for (const sim::ChoppedTree& c : *chopped) {
@@ -1102,22 +1130,23 @@ void emit_scatter(const world::Scene& scene, const ScatterPlacer::Cell& placed, 
     };
     // How a tree is drawn: whole; notched (`stage` of the sim's, opening toward `yaw`); only
     // what is above its cut (it fell); only its stump.
-    enum class Cut : u8 { none, notched, top, stump, log, gone }; // (gone: a top cut into logs)
+    enum class Cut : u8 { none, notched, top, stump, log, gone, crown, butt }; // (gone: a top cut into logs)
     struct Drawn {
         Cut cut = Cut::none;
         u32 stage = 0;
         float yaw = 0.0f;
         bool snapped = false; // (top, stump: its end splintered, not cut flat)
+        bool whole = false;   // (crown, butt: of a tree that fell whole, from its foot, not from a cut)
     };
     const auto id_of = [](const MeshLibrary::Mesh* m) { return m != nullptr ? m->id : render::k_no_mesh; };
     const auto put_if = [&](const world::Transform& t, const MeshLibrary::Mesh* m, u32 material) {
         if (id_of(m) != render::k_no_mesh) put(t, m->id, material);
     };
     // A mesh at `t`, cut as `how` where it can be (`chop`).
-    const auto put_cut = [&](const world::Transform& t, render::MeshId mesh, u32 material, const Chop* chop,
-                             u32 cut_material, const Drawn& how) {
+    const auto put_cut_as = [&](const auto& put_cut, const world::Transform& t, render::MeshId mesh, u32 material, const Chop* chop,
+                             u32 cut_material, const Drawn& how) -> void {
         if (chop == nullptr || how.cut == Cut::none) {
-            if (how.cut != Cut::stump && how.cut != Cut::log) put(t, mesh, material); // (leaves go with what fell)
+            if (how.cut != Cut::stump && how.cut != Cut::log && how.cut != Cut::butt) put(t, mesh, material); // (leaves go with what fell)
             return;
         }
         if (how.cut == Cut::notched) {
@@ -1147,6 +1176,22 @@ void emit_scatter(const world::Scene& scene, const ScatterPlacer::Cell& placed, 
         } else if (how.cut == Cut::top) {
             put_if(t, chop->top, material);
             put_if(t, how.snapped && chop->top_splinters != nullptr ? chop->top_splinters : chop->top_face, cut_material);
+        } else if (how.cut == Cut::crown) {
+            if (chop->crown == nullptr) { // (this wood does not break, or no more: all that fell of it)
+                put_cut(put_cut, t, mesh, material, chop, cut_material, Drawn{how.whole ? Cut::none : Cut::top, 0, 0.0f, how.snapped});
+                return;
+            }
+            put_if(t, chop->crown, material);
+            put_if(t, chop->crown_splinters, cut_material);
+        } else if (how.cut == Cut::butt) {
+            if (chop->crown == nullptr) return;
+            put_if(t, chop->butt, material);
+            put_if(t, chop->butt_splinters, cut_material);
+            if (how.whole) {
+                put_if(t, chop->stump, material);
+            } else {
+                put_if(t, how.snapped && chop->top_splinters != nullptr ? chop->top_splinters : chop->top_face, cut_material);
+            }
         } else if (how.cut == Cut::log) {
             put_if(t, chop->log, material);
             put_if(t, chop->log_face, cut_material);
@@ -1154,6 +1199,10 @@ void emit_scatter(const world::Scene& scene, const ScatterPlacer::Cell& placed, 
             put_if(t, chop->stump, material);
             put_if(t, how.snapped && chop->stump_splinters != nullptr ? chop->stump_splinters : chop->stump_face, cut_material);
         }
+    };
+    const auto put_cut = [&](const world::Transform& t, render::MeshId mesh, u32 material, const Chop* chop,
+                             u32 cut_material, const Drawn& how) {
+        put_cut_as(put_cut_as, t, mesh, material, chop, cut_material, how);
     };
     const ScatterPlacer::Layers& layers = *placed.layers;
     std::vector<usize> first(layers.size() + 1, 0);
@@ -1166,7 +1215,7 @@ void emit_scatter(const world::Scene& scene, const ScatterPlacer::Cell& placed, 
     const u32 heaviest = placed.weights.empty() ? 1u : *std::max_element(placed.weights.begin(), placed.weights.end());
     const usize cut_trees = (fallen != nullptr ? fallen->size() : 0) + (chopped != nullptr ? chopped->size() : 0);
     const usize most = cell.instances.size() + cell.decals.size() + placed.instances + (8 + usize{2} * heaviest) * cut_trees +
-                       2 * (lying != nullptr ? lying->logs.size() : 0);
+                       (2 + usize{2} * heaviest) * (lying != nullptr ? lying->logs.size() : 0);
     // Every point but the fallen and the notched, then those.
     const auto draw = [&](const world::ScatterPoint& p, const world::Transform& at, const Drawn& how) {
         put_seed = copy_seed(p.transform.position); // (where it stood, across: a fallen tree, the ground dented under it, keep its tone)
@@ -1249,7 +1298,7 @@ void emit_scatter(const world::Scene& scene, const ScatterPlacer::Cell& placed, 
         }
         // (Nothing of it can be cut: whole where it stands or lies, and no stump.)
         const Drawn as = look.choppable ? how : Drawn{};
-        if (!look.choppable && (how.cut == Cut::stump || how.cut == Cut::log)) return;
+        if (!look.choppable && (how.cut == Cut::stump || how.cut == Cut::log || how.cut == Cut::butt)) return;
         if (look.choppable && how.cut == Cut::gone) return;
         if (look.kit != nullptr) {
             for (const Piece& lp : look.pieces) {
@@ -1258,7 +1307,7 @@ void emit_scatter(const world::Scene& scene, const ScatterPlacer::Cell& placed, 
                 if (lp.mesh != render::k_no_mesh) {
                     put_cut(t, lp.mesh, lp.material, lp.chop, lp.cut_material, as);
                     for (const ScatteredPart& r : lp.rest) put_cut(t, r.mesh, r.material, nullptr, 0, as);
-                } else if (lp.piece->shape == world::Shape::decal && as.cut != Cut::stump && as.cut != Cut::log && !put_hole) {
+                } else if (lp.piece->shape == world::Shape::decal && as.cut != Cut::stump && as.cut != Cut::log && as.cut != Cut::butt && !put_hole) {
                     emit(lp.piece->shape, lp.piece->mesh, t, lp.piece->material, lp.piece->decal, renderer, meshes,
                          out, cell);
                 }
@@ -1292,12 +1341,12 @@ void emit_scatter(const world::Scene& scene, const ScatterPlacer::Cell& placed, 
             put_moving = f.moving;
             put_blotches = render::Blotches::own;
             if (f.cut > 0.0f) {
-                draw(p, f.at, {f.logged ? Cut::gone : Cut::top, 0, 0.0f, f.snapped});
+                draw(p, f.at, {f.logged ? Cut::gone : f.broken > 0.0f ? Cut::crown : Cut::top, 0, 0.0f, f.snapped});
                 put_moving = false;
                 put_blotches = render::Blotches::world;
                 draw(p, p.transform, {Cut::stump, 0, 0.0f, f.snapped});
             } else {
-                draw(p, f.at, {});
+                draw(p, f.at, {f.broken > 0.0f ? Cut::crown : Cut::none, 0, 0.0f, false, true});
             }
             put_moving = false;
             put_blotches = render::Blotches::world;
@@ -1306,7 +1355,9 @@ void emit_scatter(const world::Scene& scene, const ScatterPlacer::Cell& placed, 
             if (cell.instances.size() + cell.decals.size() >= most) break;
             put_moving = l.moving;
             put_blotches = render::Blotches::own;
-            if (l.point < placed.points.size()) draw(placed.points[l.point], l.at, {Cut::log, 0, 0.0f});
+            if (l.point < placed.points.size()) {
+                draw(placed.points[l.point], l.at, {l.butt ? Cut::butt : Cut::log, 0, 0.0f, l.snapped, !(l.cut > 0.0f)});
+            }
             put_moving = false;
             put_blotches = render::Blotches::world;
         }
@@ -1403,6 +1454,7 @@ void emit_ground(const world::Scene& scene, const TerrainMeshes* terrain, const 
             RoadLook off_road;
             off_road.tiling = 0.0f;
             off_road.dry_roughness = s->dry_roughness;
+            off_road.image = s->image;
             const u32 material = material_index(look, out, true, false, nullptr, nullptr, k_no_face, false, k_no_face, &off_road);
             for (const RoadChunk& c : s->chunks) {
                 render::Instance i;
@@ -3067,7 +3119,7 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
         out.textures_version = out.textures->version();
         for (usize i = 0; i < out.materials.size(); ++i) {
             set_textures(out.materials[i], out.material_textures[i], *out.textures, out.material_kind[i].alpha_cutoff,
-                         out.material_kind[i].road_dry);
+                         out.material_kind[i].road_dry, out.material_kind[i].road_image, out.material_kind[i].base_color);
         }
         for (usize i = 0; i < out.skin_looks.size(); ++i) {
             out.skin_looks[i].detail_normal = out.textures->id(out.skin_detail[i]);

@@ -275,6 +275,14 @@ public:
             const Mesh* top_face = nullptr;   // the fallen trunk's flat foot (cut wood)
             const Mesh* stump_splinters = nullptr; // the same two ends where a blow snapped it
             const Mesh* top_splinters = nullptr;
+            // Down, its trunk broken again (sim::FallenTree::broken) at `break_at`, metres over its
+            // foot: the assembly above that, the assembly between the cut and that (with the stump:
+            // all of the lower trunk), and their splintered ends. 0 and null: it has no fit height.
+            float break_at = 0.0f;
+            const Mesh* crown = nullptr;
+            const Mesh* butt = nullptr;
+            const Mesh* crown_splinters = nullptr;
+            const Mesh* butt_splinters = nullptr;
             const Mesh* log = nullptr;        // a log's side, 1 in radius and length (scaled to each log)
             const Mesh* log_face = nullptr;   // its two flat ends (cut wood)
             // The notch's band by stage (the first stage first) and the wood its wedge shows. `turns`
@@ -351,7 +359,7 @@ public:
     // kept: k_stretch_marker): its corners, normals and uvs. None for any other path.
     static std::optional<geometry::ImportResult> made_import(std::string_view path);
     // What draws a choppable assembly cut ("<assembly path>#chop/<open, top, stump, stump_face,
-    // top_face, stump_splinters, top_splinters, log, log_face, bark<stage> or wood<stage>>"): made with the assembly, never asked for by hand.
+    // top_face, stump_splinters, top_splinters, crown, butt, crown_splinters, butt_splinters, log, log_face, bark<stage> or wood<stage>>"): made with the assembly, never asked for by hand.
     static constexpr std::string_view k_chop_marker = "#chop/";
     // One piece of a mesh file cut to break (geometry/fracture.h): "<file>#cut/<style>/<pieces>/
     // <under>/<seed>/<stamp>/<piece>", the piece's mesh about its own middle (CutMade::Piece::
@@ -459,7 +467,7 @@ public:
     std::shared_ptr<const CutMade> ready_cut(const CutAsk& ask);
     // Once a frame, on the main thread: hands over what is made, for about `ms` at most, and
     // starts the next that waits, in the order asked for: small files up to k_poll_files at once, a tree or
-    // a big file (k_big_file) alone, on a few threads below the frame's. Several done close together go
+    // a big file (k_big_file) alone, on up to six threads below the frame's. Several done close together go
     // into the library together (k_hand_over_seconds): each time, the scene's draw lists are made anew.
     void poll(double ms = k_poll_ms);
     // What is on its way, in the order asked for: path and how far.

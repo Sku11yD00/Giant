@@ -308,6 +308,7 @@ void lay_graphics_quality(RenderSettings& s, GraphicsQuality quality) {
         return;
     case GraphicsQuality::medium:
         s.glass_reflections = false; // (a window's mirrored view is a second drawing of the street: High and up)
+        s.glass_back_walls = false;  // (and a cup's far wall a second drawing of the small glass)
         at_most(s.cloud_steps, 32u);
         at_most(s.planar_reflection_scale, 0.75f);
         limit(s.planar_reflection_far, 200.0f);

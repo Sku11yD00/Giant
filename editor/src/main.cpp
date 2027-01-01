@@ -757,7 +757,7 @@ int run(const Options& options) {
         Vec3 tint{1.0f, 1.0f, 1.0f};
         bool known = false;
     };
-    std::unordered_map<std::string, RoadTintSeen> road_tints_seen; // by colour image, as asked for
+    std::unordered_map<std::string, RoadTintSeen> road_tints_seen; // by colour image (and how it is worn), as asked for
     road_scars.chunk_mesh = renderer->builtin(render::BuiltinMesh::cube);
     state.road_meshes = &road_meshes;
     state.road_scars = &road_scars;
@@ -1110,6 +1110,11 @@ int run(const Options& options) {
     physics.has_cut_meshes = [&meshes](std::string_view path) -> std::optional<bool> {
         const giant::editor::MeshLibrary::Mesh* const mesh = meshes.find(path);
         return mesh != nullptr ? std::optional<bool>(mesh->chop != nullptr) : std::nullopt;
+    };
+    physics.break_height = [&meshes](std::string_view path) -> std::optional<float> {
+        const giant::editor::MeshLibrary::Mesh* const mesh = meshes.find(path);
+        if (mesh == nullptr) return std::nullopt;
+        return mesh->chop != nullptr ? mesh->chop->break_at : 0.0f;
     };
     physics.take_frame_changes = [&scene_frame] { return scene_frame.take_for_followers(); };
     editor::register_animation_cards(commands, state);
@@ -2466,15 +2471,19 @@ int run(const Options& options) {
                 Vec3 tint{1.0f, 1.0f, 1.0f};
                 bool known = true;
                 if (!s.road_maps.base_color.empty()) {
-                    auto seen = road_tints_seen.find(s.road_maps.base_color);
+                    // (A picture of a road by how it is worn too: its bare surface's colour is what counts.)
+                    const editor::RoadImageLook wears = editor::road_image_look(s);
+                    const std::string image = s.road_maps.base_color + '\n' + world::road_image_kind_name(wears.kind) + ' ' +
+                                              world::road_image_way_name(wears.way) + (wears.flipped ? " flipped" : "");
+                    auto seen = road_tints_seen.find(image);
                     if (seen == road_tints_seen.end()) {
                         if (road_tints_seen.size() >= 4096) road_tints_seen.clear(); // (a session's worth of looks tried)
-                        seen = road_tints_seen.emplace(s.road_maps.base_color, RoadTintSeen{textures.request(s.road_maps)[0]}).first;
+                        seen = road_tints_seen.emplace(image, RoadTintSeen{textures.request(s.road_maps)[0]}).first;
                     }
                     RoadTintSeen& t = seen->second;
                     const editor::TextureLibrary::Entry* e = textures.entry(t.ref);
                     if (e != nullptr && e->status == editor::TextureLibrary::Status::ready && !e->previewed) {
-                        t.tint = e->summary.average[0];
+                        t.tint = s.surface == world::PathSurface::road ? editor::road_picture(e->summary, wears).color : e->summary.average[0];
                         t.known = true;
                     } else if (e != nullptr && e->status == editor::TextureLibrary::Status::failed) {
                         t.known = true; // (no image: its colour alone)
