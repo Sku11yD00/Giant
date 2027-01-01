@@ -249,6 +249,58 @@ GIANT_TEST("character: walks up modelled stairs as up ones of blocks, met at a s
     }
 }
 
+GIANT_TEST("character: met by several faces at once over a step's edge (a doorway's posts and lintel, a wall on it), at any slant") {
+    // (Asked whether there is room up there, it may be told no more than once: Jolt says so only in a build that checks.)
+    int stood = 0, walks = 0;
+    for (const float rise : {0.15f, 0.3f, 0.38f}) {
+        for (u32 n = 0; n < 24; ++n) {
+            std::mt19937 rng(900 + n);
+            const auto any = [&](float lo, float hi) { return lo + (hi - lo) * static_cast<float>(rng() % 100001u) / 100000.0f; };
+            JobSystem jobs(1);
+            PhysicsWorld physics(jobs);
+            physics.add(ground());
+            // A house's front as one mesh: its floor, two posts, a lintel over them, and a wall across behind.
+            BodyDesc front;
+            TriangleShape faces;
+            const auto add = [&](const Vec3& lo, const Vec3& hi) {
+                const BodyDesc one = mesh_box({}, {0.5f * (hi.x - lo.x), 0.5f * (hi.y - lo.y), 0.5f * (hi.z - lo.z)});
+                for (const Vec3& q : std::get<TriangleShape>(one.parts.front().shape).points) {
+                    faces.corners.push_back(static_cast<u32>(faces.points.size()));
+                    faces.points.push_back({q.x + 0.5f * (lo.x + hi.x), q.y + 0.5f * (lo.y + hi.y), q.z + 0.5f * (lo.z + hi.z)});
+                }
+            };
+            add({0.0f, -0.5f, -3.0f}, {5.0f, rise, 3.0f});
+            // (Lifted over the step its head just touches the lintel, its shoulder a post.)
+            for (int k = 0; k < 7; ++k) {
+                const float z = -3.0f + 0.9f * static_cast<float>(k), gap = any(0.6f, 0.75f);
+                add({0.0f, rise, z}, {0.2f, rise + 3.0f, z + 0.9f - gap});
+            }
+            add({0.0f, any(2.17f, 2.23f), -3.0f}, {0.2f, rise + 3.0f, 3.0f});
+            add({0.9f, rise, -3.0f}, {1.1f, rise + 3.0f, 3.0f});
+            front.parts.push_back({faces});
+            front.position = {3.0, 0.0, 0.0};
+            front.rotation = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, any(-0.8f, 0.8f));
+            physics.add(front);
+            std::vector<CharacterId> who;
+            for (int k = 0; k < 8; ++k) {
+                CharacterDesc desc;
+                const float x = any(0.0f, 1.0f), z = -2.1f + 0.6f * static_cast<float>(k) + any(-0.1f, 0.1f);
+                desc.position = {static_cast<double>(x) - 1.0, 0.01, static_cast<double>(z)};
+                who.push_back(physics.add_character(desc));
+                const float aside = any(-0.5f, 0.5f);
+                physics.set_character_input(who.back(), {{1.5f, 0.0f, aside}});
+            }
+            run(physics, 4.0);
+            for (const CharacterId id : who) {
+                ++walks;
+                const DVec3 at = state(physics, id).position;
+                stood += at.y > -0.05 && at.y < static_cast<double>(rise) + 0.1 && std::fabs(at.x) < 12.0 ? 1 : 0;
+            }
+        }
+    }
+    GIANT_CHECK(stood == walks);
+}
+
 GIANT_TEST("character: people of all sizes met on narrow stairs by others coming down: nobody is flung over them") {
     double fastest = 0.0;
     int up = 0;
