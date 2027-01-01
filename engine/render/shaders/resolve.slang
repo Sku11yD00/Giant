@@ -779,7 +779,9 @@ float4 grime_over(Extras e, Hit s, uint4 weathers, float3 view, float edge_on, f
     const float2 splashed = asfloat(weathers.xy); // how much, metres up
     // (Abandoned: indoors the ground's dirt, stains and algae come as they do outdoors, and more of them everywhere.)
     const float left = outdoors.left;
+    float inside = 0.0; // (of what is abandoned: how far under a roof; none where no map tells)
     if (left > 0.0) {
+        inside = outdoors.known ? 1.0 - outdoors.rain : 0.0;
         outdoors.under_top = max(outdoors.under_top, outdoors.known ? 0.5 - 0.5 * outdoors.rain : 0.5);
         outdoors.ground = max(outdoors.ground, left);
         outdoors.rain = max(outdoors.rain, left);
@@ -806,6 +808,7 @@ float4 grime_over(Extras e, Hit s, uint4 weathers, float3 view, float edge_on, f
     // (Where along the wall: turned across the axes, so a wall along either runs through it.)
     const float2 along = float2(w.place.x + w.place.z, w.place.x - w.place.z);
     const bool grows = wear.y > 0.0 && up < 0.7 && up > -0.3;
+    const float often = left > 0.0 ? 0.5 : 0.125; // (abandoned: the stretches are shorter)
     // Each one's noise along the wall and its picture (a loop: shading holds them once).
     float2 along_it = float2(0.0, 0.0);
     float2 drawn = float2(0.0, 0.0);
@@ -814,15 +817,19 @@ float4 grime_over(Extras e, Hit s, uint4 weathers, float3 view, float edge_on, f
         if (first ? wear.x > 0.0 : grows) {
             const float2 one = first ? float2(1.0, 0.0) : float2(0.0, 1.0);
             const float wide = first ? 4.0 : 2.0;
-            along_it += one * grime_noise(first ? float3(along.x, w.place.y, along.y) * 0.125 : float3(along.x, 0.5, along.y) * 0.5,
-                                          k_grime_wrap.xxx, first ? 12u : 11u);
+            along_it += one * grime_noise(first ? float3(along.x, w.place.y, along.y) * float3(often, 0.125, often) : float3(along.x, 0.5, along.y) * 0.5,
+                                          k_grime_wrap * (first ? float3(often, 0.125, often) : float3(0.5, 0.5, 0.5)), first ? 12u : 11u);
             drawn += one * wear_picture(first ? e.wear.y : e.wear.z, w, wide, -w.place.y / wide, wide);
         }
     }
     if (wear.x > 0.0) {
         // Strongest where the water comes over the top, thinning down the wall, never quite gone; more on one stretch
         // than the next (the picture alone would stand in rows up a tower).
-        const float runs = saturate(wear.x * 1.7 * (0.4 + 0.6 * outdoors.under_top)) * (0.35 + 0.9 * along_it.x) * saturate(1.5 * drawn.x);
+        // (Indoors it is a leak here and there, a metre or two of wall under each: all along every wall they read as planks.)
+        // (Their mean before a pixel is as wide as they are.)
+        const float leaks = lerp(0.37, 0.08 + 1.05 * smoothstep(0.5, 0.75, along_it.x), saturate(0.35 / max(length(w.longer.xz), 1e-6) - 0.5));
+        const float much = lerp(0.35 + 0.9 * along_it.x, leaks, inside);
+        const float runs = saturate(wear.x * 1.7 * (0.4 + 0.6 * outdoors.under_top)) * much * saturate(1.5 * drawn.x);
         over.xyz *= lerp(float3(1.0, 1.0, 1.0), float3(0.36, 0.33, 0.29), runs);
         over.w += 0.15 * runs;
     }
@@ -3264,8 +3271,21 @@ Shaded shade_bare(Frame f, Extras extras, float4 position, uint2 vis, Hit s, flo
             const float lies = left * smoothstep(0.35, 0.8, side_n.y) * (outdoors.known ? 1.0 - outdoors.floors : 1.0);
             [branch] if (lies > 0.0) {
                 const float across_floor = max(eye_pixel / max(edge_on, 1e-3), 1e-6);
-                const float patches = 0.5 + grime_layers(s.blotch_at + extras.grime_place, k_grime_wrap.xxx, 8.0,
-                                                         float2(saturate(0.25 / across_floor - 0.5), 0.5 * saturate(0.03 / across_floor - 0.5)), 13u);
+                // (Wide drifts of it, and its grain: cells of 2.6 m and 65 cm, of 10 and 2.5 cm, turned across all three axes,
+                // or their blobs lined up along the walls as camouflage. Each fades to its mean before a pixel is as large.)
+                const float3 floor_at = s.blotch_at + extras.grime_place;
+                const float3 across_axes = float3(2.0 * floor_at.x + floor_at.y - floor_at.z, 2.0 * floor_at.y - floor_at.x - floor_at.z,
+                                                  floor_at.x + floor_at.y + 2.0 * floor_at.z);
+                float2 lumps = float2(0.0, 0.0); // (wide, fine)
+                [loop] for (uint j = 0u; j < 4u; ++j) {
+                    const float cells = (j < 2u ? 0.15625 : 4.0) * ((j & 1u) == 0u ? 1.0 : 4.0);
+                    const float weight = ((j & 1u) == 0u ? 1.0 : 0.6) * saturate(0.1 / (cells * across_floor) - 0.5);
+                    if (weight > 0.0) {
+                        const float one = (grime_noise(across_axes * cells, (k_grime_wrap * cells).xxx, 13u + j) - 0.5) * weight;
+                        lumps += j < 2u ? float2(one, 0.0) : float2(0.0, one);
+                    }
+                }
+                const float patches = 0.5 + lumps.x + 0.45 * lumps.y;
                 float near_open = 0.0;
                 const float low_down = up > -0.3 ? 1.0 - smoothstep(0.5, 1.5, up) : 0.0; // (its ground floor alone)
                 if (outdoors.known && low_down > 0.0) {
@@ -3277,9 +3297,9 @@ Shaded shade_bare(Frame f, Extras extras, float4 position, uint2 vis, Hit s, flo
                     }
                     near_open = saturate(near_open) * low_down;
                 }
-                const float earth = lies * near_open * smoothstep(0.35, 0.65, patches);
-                const float dust = lies * (1.0 - 0.6 * near_open) * (0.55 + 0.45 * smoothstep(0.3, 0.7, patches));
-                base = lerp(base, float3(0.31, 0.28, 0.235), 0.8 * dust);
+                const float earth = lies * near_open * smoothstep(0.25, 0.9, patches);
+                const float dust = lies * (1.0 - 0.6 * near_open) * (0.55 + 0.45 * smoothstep(0.15, 0.85, patches));
+                base = lerp(base, float3(0.31, 0.28, 0.235) * (1.0 + 0.35 * lumps.y), 0.8 * dust);
                 base = lerp(base, float3(0.13, 0.095, 0.06), 0.55 * earth);
                 rough = lerp(rough, 0.95, max(dust, earth));
                 metal *= 1.0 - max(dust, earth);
