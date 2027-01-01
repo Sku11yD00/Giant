@@ -3946,6 +3946,15 @@ gpu::WaterBed Renderer::ground_heights_of(const View& view) const {
     return bed;
 }
 
+// Whether lily pads are to be drawn: they root by the ground's heights.
+bool Renderer::lilies_wanted(const FrameInput& frame) const {
+    if (!frame.settings.water || m_foliage_heights->tiles() == 0) return false;
+    for (const WaterLook& l : frame.water_looks) {
+        if (l.lilies > 0.0f) return true;
+    }
+    return false;
+}
+
 // GPU foliage (foliage.slang): the ground's heights and crush uploaded within the budget (every frame,
 // grown or not), then a dispatch a kind writes what grows into the instance buffer's room after the
 // scene's (their not-drawn bits cleared), before culling.
@@ -3956,8 +3965,9 @@ void Renderer::grow_foliage(rhi::CommandList& cmd, const FrameData& data, const 
     const auto rest = [&](const GroundTileStore::Frame& f) { budget = std::max<u64>(budget - std::min(budget, f.sent), 1); };
     GroundTileStore::Frame heights, crush, mask;
     // (The table also for a sea with no foliage grown: its swell reads the bed from it.)
-    const bool bed = !frame.seas.empty() && m_foliage_heights->tiles() > 0 && frame.settings.water &&
-                     (frame.settings.water_shoaling || frame.settings.water_breakers);
+    const bool bed = (!frame.seas.empty() && m_foliage_heights->tiles() > 0 && frame.settings.water &&
+                      (frame.settings.water_shoaling || frame.settings.water_breakers)) ||
+                     lilies_wanted(frame);
     // (And for dirt splashed up from the ground, shading's.)
     const bool grimy = data.grime_ground && frame.settings.grime && m_foliage_heights->tiles() > 0;
     const bool have_heights = m_foliage_heights->update(cmd, budget, growing || bed || grimy, heights);
@@ -9036,8 +9046,9 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
     const double under_level = under.level - frame.view.position.y;
     // (The ground's heights for the sea's bed, in a frame the foliage pass did not run: nothing else drawn
     // on the GPU's own path.)
-    if (!m_bed_asked && !frame.seas.empty() && (frame.settings.water_shoaling || frame.settings.water_breakers) &&
-        m_foliage_heights->tiles() > 0) {
+    if (!m_bed_asked && ((!frame.seas.empty() && (frame.settings.water_shoaling || frame.settings.water_breakers) &&
+                          m_foliage_heights->tiles() > 0) ||
+                         lilies_wanted(frame))) {
         take_ground_heights(cmd);
     }
     // The sea's swell, as the GPU takes it.
@@ -9191,11 +9202,12 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
         std::memcpy(bytes + obstacles_at + 4, around, sizeof(around));
     }
     const bool breakers = m_bed_on && m_foliage_heights->samples() > 0 && frame.settings.water_breakers;
-    if (m_bed_on && m_foliage_heights->samples() > 0 && (frame.settings.water_shoaling || frame.settings.water_breakers)) {
+    if (m_bed_on && m_foliage_heights->samples() > 0) { // (lily pads root by it too, whatever the swell does)
         gpu::WaterBed bed = ground_heights_of(frame.view);
         bed.on = (frame.settings.water_shoaling ? 1u : 0u) | (frame.settings.water_breakers ? 2u : 0u);
         std::memcpy(bytes + bed_at, &bed, sizeof bed);
-        m_stats.water_bed = true;
+        m_stats.water_bed = bed.on != 0;
+        m_stats.water_ground = true;
     }
     {
         gpu::WaterChop chop{};

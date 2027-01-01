@@ -31,6 +31,9 @@ public:
     void clear();
 
     std::span<const world::WakeSource> sources() const { return m_sources; } // by key
+    // Characters taller than k_tallest standing in water, by key: they make no waves here (the live water's), but
+    // what lives in it flees them.
+    std::span<const world::WakeSource> giants() const { return m_giants; }
     // The fixed steps run since the last call.
     u32 take_steps();
     u64 starts() const { return m_starts; }
@@ -51,6 +54,7 @@ public:
 private:
     std::vector<world::WakeSource> m_sources;
     std::vector<world::WakeSource> m_next;
+    std::vector<world::WakeSource> m_giants;
     std::vector<sim::PhysicsWorld::BodyRipple> m_ripples;
     std::vector<std::pair<double, u32>> m_near;
     std::vector<sim::InWater> m_list; // (kept: no allocation each call)

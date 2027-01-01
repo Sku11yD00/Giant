@@ -182,7 +182,7 @@ void draw_look(const EditorState& state, const PlacedItem& item, DetailsEdit& ed
         }
         ImGui::EndCombo();
     }
-    item_help("Kind of water", "Ready-made looks: colour, clearness, murk and waves (a river's flow too). Its shape stays.");
+    item_help("Kind of water", "Ready-made looks: colour, clearness, murk and waves (a river's flow and a lake's lily pads too). Its shape stays.");
     bool visible = water.visible;
     if (ImGui::Checkbox("Shown", &visible)) edit.set("visible", visible);
     item_help("Shown", "Off: neither drawn nor wet, and nothing floats in it.");
@@ -202,6 +202,17 @@ void draw_look(const EditorState& state, const PlacedItem& item, DetailsEdit& ed
         if (ImGui::SliderFloat("Leaves and twigs", &litter, 0.0f, 1.0f, "%.2f")) edit.set("litter", std::clamp(litter, 0.0f, 1.0f));
         item_help("Leaves and twigs", "How many float on it: carried down a river, at rest on a lake. 0 none, 1 as under trees in autumn.");
     }
+    if (water.kind == WaterKind::lake) {
+        float lilies = water.lilies;
+        if (ImGui::SliderFloat("Lily pads", &lilies, 0.0f, 1.0f, "%.2f")) edit.set("lilies", std::clamp(lilies, 0.0f, 1.0f));
+        item_help("Lily pads", "How much of its shallows they cover, in rafts where it is 0.1 to 2 m deep.");
+    }
+    float fish = water.fish;
+    if (ImGui::SliderFloat("Fish", &fish, 0.0f, 1.0f, "%.2f")) edit.set("fish", std::clamp(fish, 0.0f, 1.0f));
+    item_help("Fish", "How many schools of small fish live in it, where it is half a metre deep and not too fast. They dart off from who wades in.");
+    float plankton = water.plankton;
+    if (ImGui::SliderFloat("Night glow", &plankton, 0.0f, 1.0f, "%.2f")) edit.set("plankton", std::clamp(plankton, 0.0f, 1.0f));
+    item_help("Night glow", "Plankton that lights up blue by night where the water is stirred: breakers, wakes, someone wading.");
     const auto unit = [](float v, float most) { return std::clamp(v, 0.0f, most); };
     float color[3] = {water.color.x, water.color.y, water.color.z};
     room_for_numbers("Deep colour");
@@ -331,6 +342,9 @@ void add_water_things(EditorState& state) {
             if (w == nullptr) return Json::object();
             Json j = {{"visible", w->visible}, {"waves", w->waves}, {"turbidity", w->turbidity}, {"color", triple(w->color)}, {"absorption", triple(w->absorption)}, {"bed_depth", w->bed_depth}};
             if (kind != WaterKind::sea) j["litter"] = w->litter;
+            if (kind == WaterKind::lake) j["lilies"] = w->lilies;
+            j["plankton"] = w->plankton;
+            j["fish"] = w->fish;
             j[kind == WaterKind::river ? "flow" : "level"] = kind == WaterKind::river ? w->flow : w->level;
             return j;
         };
@@ -447,7 +461,7 @@ void add_water_things(EditorState& state) {
             k.copy = [&state, kind](usize i, const DVec3& by) -> std::optional<PlacedCommand> {
                 const Water* w = body(state, kind, i);
                 if (w == nullptr) return std::nullopt;
-                Json args = {{"kind", std::string(world::water_kind_name(kind))}, {"level", w->level}, {"flow", w->flow}, {"color", triple(w->color)}, {"absorption", triple(w->absorption)}, {"turbidity", w->turbidity}, {"waves", w->waves}, {"litter", w->litter}, {"visible", w->visible}, {"bed_depth", w->from_recipe ? usual_bed_depth(*w) : w->bed_depth}};
+                Json args = {{"kind", std::string(world::water_kind_name(kind))}, {"level", w->level}, {"flow", w->flow}, {"color", triple(w->color)}, {"absorption", triple(w->absorption)}, {"turbidity", w->turbidity}, {"waves", w->waves}, {"litter", w->litter}, {"lilies", w->lilies}, {"plankton", w->plankton}, {"fish", w->fish}, {"visible", w->visible}, {"bed_depth", w->from_recipe ? usual_bed_depth(*w) : w->bed_depth}};
                 Json points = Json::array();
                 for (const world::RiverPoint& p : w->path) points.push_back({{"x", p.x + by.x}, {"z", p.z + by.z}, {"width", p.width}, {"level", p.level}});
                 for (const world::WaterPoint& p : w->outline) points.push_back(Json::array({p.x + by.x, p.z + by.z}));
@@ -458,9 +472,12 @@ void add_water_things(EditorState& state) {
         if (!state.placed.add(std::move(k))) continue; // (there already)
         PlacedCard look{.title = "Look", .icon = icons::droplet, .about = "What kind of water it is: its colour, how clear it is, its waves.",
                         .settings = {"Kind of water", "Shown", "Waves", "Murk", "Deep colour", "Light lost"},
-                        .covers = {"visible", "waves", "flow", "turbidity", "color", "absorption", "litter"}, .order = 100};
+                        .covers = {"visible", "waves", "flow", "turbidity", "color", "absorption", "litter", "lilies", "plankton", "fish"}, .order = 100};
         if (kind == WaterKind::river) look.settings.push_back("Flow");
         if (kind != WaterKind::sea) look.settings.push_back("Leaves and twigs");
+        if (kind == WaterKind::lake) look.settings.push_back("Lily pads");
+        look.settings.push_back("Fish");
+        look.settings.push_back("Night glow");
         look.draw = [&state](const PlacedItem& item, DetailsEdit& edit) { draw_look(state, item, edit); };
         PlacedCard shape{.title = kind == WaterKind::sea ? "Level" : "Shape and bed", .icon = icons::waves, .about = "Its level, its points and the bed it lies in.",
                          .settings = {}, .covers = {"level", "bed_depth"}, .order = 110};

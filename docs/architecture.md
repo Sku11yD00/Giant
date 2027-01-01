@@ -8771,7 +8771,9 @@ body gets its own look (colour, absorption, turbidity, waves, litter:
 the leaves and twigs afloat on it, drawn in water.slang's litter_here, one
 at most to a square of 0.64 m, moved down a river's course by its flow, at
 rest on a lake in loose drifts; none in a river's mouth, on a river over
-63 m wide, or where water simulated live runs); a lake's
+63 m wide, or where water simulated live runs; lilies: the pads that cover
+its shallows, rooted by the ground's heights within 180 m; plankton: what
+glows by night where it is stirred); a lake's
 shore is cut into triangles at its level by ear clipping (a shore that
 crosses itself is not drawn, counted in the stats panel and
 `last_frame.water.broken_lakes`; the water commands refuse one,
@@ -8850,6 +8852,14 @@ and takes the water out of the voxel world. The
 waves' clock is the game's time (not a screenshot's; paused, it stands
 still; it keeps up with physics stepped by a command). `set_render_settings` `water` turns it
 off; `last_frame.water` counts triangles drawn, dropped and overflow.
+
+Small fish live in water that is deep and slow enough (editor/src/fish_schools.h,
+`Water::fish`): a square of the world 20 m wide has a school or not, the same
+each time; at most 12 schools (the nearest) and 128 fish within 55 m, drawn as instances of
+eight meshes (a tail beat's poses) in a cell put at the frame's end after
+scene_frame and taken off before the next, always 128 of them (holes where
+there are fewer: a shorter list is uploaded whole). They dart from what moves in the
+water (WaterMovers' sources and giants).
 
 Waterfalls throw up mist, spray and splash (W4d, `editor/src/water_falls.h`),
 made by themselves from the scene's rivers: a fall is a run of a visible,

@@ -1855,6 +1855,9 @@ struct Water {
     float turbidity = 0.1f;           // 0 clear to 1 muddy: how much light it scatters back
     float waves = 1.0f;               // 0 still to 4: how high the wind raises its waves
     float litter = 0.3f;              // lake and river: leaves and twigs afloat on it, 0 none to 1 as under trees in autumn
+    float lilies = 0.0f;              // lake: how much of its shallows lily pads cover, in rafts (0 none to 1)
+    float fish = 0.5f;                // how many schools of small fish live in it (0 none to 1; none where it is shallow or fast)
+    float plankton = 0.0f;            // glows blue by night where it is stirred (0 not to 1 strongly)
     bool visible = true;              // hidden: not there (not drawn, nothing floats)
     bool from_recipe = false;         // made by the ground recipe's rivers (made again when it changes)
     float bed_depth = 0.0f;           // lake and river: how deep (metres) the editor keeps its bed dug, and its banks; 0: its ground is its author's
