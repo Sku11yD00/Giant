@@ -42,6 +42,11 @@ struct FogLightPush {
     float land_x;
     float land_z;
     uint land_on;    // 1: the camera is under the ground: `a` is the share of the fog over the land instead
+    uint glows;      // what glows (src/glow_lights.h), binned as the lamps are (LocalLights; glow_count 0: none)
+    uint glow_count;
+    uint glow_offset;
+    uint glow_cluster_offset;
+    uint glow_entry_offset;
 };
 ConstantBuffer<FogLightPush> push : register(b0);
 
@@ -52,13 +57,15 @@ static const float k_dust_g = 0.6; // dust and mist scatter forwards
 // inverse square summed along the stretch in closed form (a sample at its
 // middle would swell and fall as the stretch slides past a lamp), with its
 // reach, cone and shadow as at the stretch's point nearest the lamp.
-float3 lamps_in_air(Extras e, Frame f, float2 position, float3 eye, float3 dir, float from, float to, float view_z) {
+// `open`: how far from under a roof the air is there (air_open), for lights with no shadow of their own: one in
+// a closed room lights the air of rooms, one in the street the street's (below 0: any).
+float3 lamps_in_air(LocalLights ls, Sky s, float open, float camera_open, Frame f, float2 position, float3 eye, float3 dir, float from, float to, float view_z) {
     float3 sum = float3(0.0, 0.0, 0.0);
-    ByteAddressBuffer b = read_buffer(e.local.buffer);
-    const uint2 listed = light_cluster(e.local, b, position, f.width, f.height, view_z);
+    ByteAddressBuffer b = read_buffer(ls.buffer);
+    const uint2 listed = light_cluster(ls, b, position, f.width, f.height, view_z);
     [loop] for (uint i = 0; i < listed.y; ++i) {
-        const uint index = b.Load(e.local.entries + (listed.x + i) * 4u);
-        const LocalLight lamp = load_light(b, e.local.lights + index * k_light_bytes);
+        const uint index = b.Load(ls.entries + (listed.x + i) * 4u);
+        const LocalLight lamp = load_light(b, ls.lights + index * k_light_bytes);
         const float3 to_lamp = lamp.position - eye;
         const float along = dot(to_lamp, dir);
         const float3 p = eye + dir * clamp(along, from, to);
@@ -75,8 +82,11 @@ float3 lamps_in_air(Extras e, Frame f, float2 position, float3 eye, float3 dir, 
         if (reach <= 0.0) {
             continue;
         }
-        if (lamp.shadow != 0u && e.local.atlas_on != 0u) {
-            reach *= light_shadow(e.local, b, lamp, p, l);
+        if (open >= 0.0) {
+            reach *= 1.0 - abs(open - air_open(s, to_lamp, camera_open));
+        }
+        if (lamp.shadow != 0u && ls.atlas_on != 0u) {
+            reach *= light_shadow(ls, b, lamp, p, l);
         }
         // The ray passes the lamp `c` away (no nearer than its own size, or a hand's width).
         const float beside2 = max(dot(to_lamp, to_lamp) - along * along, 0.0);
@@ -117,6 +127,13 @@ void cs_fog_light(uint3 id : SV_DispatchThreadID) {
     const float spread = 2.0 / max(min(f.p00 * float(k_fog_light_width), f.p11 * float(k_fog_light_height)), 1e-6);
     const bool sun_on = push.sun_on != 0u;
     const bool lamps_on = e.local.count != 0u;
+    LocalLights glows = e.local;
+    glows.buffer = push.glows;
+    glows.count = push.glow_count;
+    glows.lights = push.glow_offset;
+    glows.clusters = push.glow_cluster_offset;
+    glows.entries = push.glow_entry_offset;
+    glows.atlas_on = 0u;
     const float sun_phase = hg_phase(dot(dir, s.sun_direction), k_dust_g);
     const bool shelter = s.shelter.w >= 0.0;
     const float camera_open = shelter ? air_open(s, float3(0.0, 0.0, 0.0), 1.0) : 1.0;
@@ -157,7 +174,8 @@ void cs_fog_light(uint3 id : SV_DispatchThreadID) {
                 }
             }
             // (Not in a closed room, nor under the ground.)
-            const float fog_here = fog * (shelter ? air_open(s, p, camera_open) * (land.on ? lerp(1.0, out_over, saturate(s.under)) : 1.0) : 1.0);
+            const float open = shelter ? air_open(s, p, camera_open) : 1.0;
+            const float fog_here = fog * (shelter ? open * (land.on ? lerp(1.0, out_over, saturate(s.under)) : 1.0) : 1.0);
             const float through = exp(-(clear_depth + fog_here * (0.5 * ds)));
             if (sun_on) {
                 // (As wide as the slice is long too: a shadow finer than the slice would flicker as it slides.)
@@ -169,8 +187,9 @@ void cs_fog_light(uint3 id : SV_DispatchThreadID) {
             lit += w * (land.on ? out_over : sun);
             share = lit / weight;
             float3 in_light = float3(0.0, 0.0, 0.0);
-            if (lamps_on) {
-                in_light = lamps_in_air(e, f, position, eye, dir, from, to, t * forward) * (fog_here + dust);
+            // (The lamps, then what glows: the same code for both, once in the shader.)
+            [loop] for (uint which = lamps_on ? 0u : 1u; which < (glows.count != 0u ? 2u : 1u); ++which) {
+                in_light += lamps_in_air(which == 0u ? e.local : glows, s, which == 1u && shelter ? open : -1.0, camera_open, f, position, eye, dir, from, to, t * forward) * (fog_here + dust);
             }
             if (sun_on && dust > 0.0) {
                 in_light += s.sun_light * (sun * cloud_shadow(s, p) * sun_phase * dust * ds);

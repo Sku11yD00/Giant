@@ -32,7 +32,7 @@
 
 namespace giant::render {
 
-inline constexpr u32 k_max_voxel_lamps = 8;        // per brick
+inline constexpr u32 k_max_voxel_lamps = 8;        // per brick, and as many of what glows (LocalLight::glow)
 inline constexpr double k_voxel_lamp_cell = 32.0;  // metres: the finest grid's cells
 inline constexpr u32 k_voxel_lamp_grids = 7;       // 32 m to 2048 m cells
 inline constexpr double k_voxel_lamp_merge = 2.0;  // metres: voxels this big merge lamps
@@ -79,7 +79,7 @@ private:
     };
     u32 record(u32 lamp, std::span<const LocalLight> lights, const DVec3& camera); // its index in m_lights
     void count(Lamp& lamp);
-    void merge(gpu::LightJob& j, std::span<const Pick> picks, std::span<const LocalLight> lights, const DVec3& lo,
+    void merge(std::span<const Pick> picks, std::span<const LocalLight> lights, const DVec3& lo,
                double size, const DVec3& camera);
     std::vector<Item> m_items;
     std::vector<Lamp> m_lamps;

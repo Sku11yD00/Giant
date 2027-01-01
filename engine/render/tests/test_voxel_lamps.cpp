@@ -98,6 +98,29 @@ GIANT_TEST("voxel lamps: a brick takes at most eight, the brightest there first"
     GIANT_CHECK(v.jobs()[0].lamp_count == 0 && v.lit() == 0);
 }
 
+GIANT_TEST("voxel lamps: what glows has places of its own beside the lamps', and is never one with a lamp") {
+    const voxel::Clipmap clip;
+    std::vector<LocalLight> lights;
+    for (int i = 0; i < 24; ++i) {
+        lights.push_back(lamp({1.0 + 0.2 * i, 1.0, 2.0}, 3.0f, i % 2 == 0 ? 3.0f : 30.0f));
+        lights.back().glow = i % 2 == 0; // (the dimmer ones)
+    }
+    for (const u32 level : {0u, 3u}) {
+        const std::vector<gpu::LightJob> jobs{job_at(clip, level, {2.0, 1.0, 2.0})};
+        VoxelLamps v;
+        v.list(lights, jobs, clip, {});
+        const gpu::LightJob& j = v.jobs()[0];
+        u32 glows = 0;
+        for (u32 k = 0; k < j.lamp_count; ++k) {
+            const gpu::Light& g = v.lights()[v.entries()[j.lamp_first + k]];
+            glows += g.glow;
+            // (A merged light's strength says of which it was made: a multiple of 3 under 30, or of 30.)
+            GIANT_CHECK(g.glow != 0 ? g.color[0] < 37.0f : g.color[0] > 29.0f);
+        }
+        GIANT_CHECK(glows > 0 && glows < j.lamp_count && j.lamp_count <= 2 * k_max_voxel_lamps);
+    }
+}
+
 GIANT_TEST("voxel lamps: coarse bricks and lamps bigger than the grid still find each other") {
     const voxel::Clipmap clip;
     std::vector<LocalLight> lights;

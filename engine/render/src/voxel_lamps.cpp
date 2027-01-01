@@ -166,17 +166,23 @@ void VoxelLamps::list(std::span<const LocalLight> lights, std::span<const gpu::L
         }
         if (picks.empty()) continue;
         j.lamp_first = static_cast<u32>(m_entries.size());
-        if (picks.size() > k_max_voxel_lamps && size / 8.0 >= k_voxel_lamp_merge) {
-            merge(j, picks, lights, lo, size, camera);
-            continue;
+        // Lamps and what glows (LocalLight::glow) apart: neither takes the other's places, nor is one with it.
+        const auto glows = std::partition(picks.begin(), picks.end(),
+                                          [&](const Pick& p) { return !lights[m_lamps[p.lamp].source].glow; });
+        for (const std::span<Pick> of : {std::span<Pick>(picks.begin(), glows), std::span<Pick>(glows, picks.end())}) {
+            if (of.empty()) continue;
+            if (of.size() > k_max_voxel_lamps && size / 8.0 >= k_voxel_lamp_merge) {
+                merge(of, lights, lo, size, camera);
+                continue;
+            }
+            const usize keep = std::min<usize>(of.size(), k_max_voxel_lamps);
+            std::partial_sort(of.begin(), of.begin() + static_cast<std::ptrdiff_t>(keep), of.end(),
+                              [](const Pick& x, const Pick& y) {
+                                  return x.score != y.score ? x.score > y.score : x.lamp < y.lamp;
+                              });
+            for (usize k = 0; k < keep; ++k) m_entries.push_back(record(of[k].lamp, lights, camera));
         }
-        const usize keep = std::min<usize>(picks.size(), k_max_voxel_lamps);
-        std::partial_sort(picks.begin(), picks.begin() + static_cast<std::ptrdiff_t>(keep), picks.end(),
-                          [](const Pick& x, const Pick& y) {
-                              return x.score != y.score ? x.score > y.score : x.lamp < y.lamp;
-                          });
-        j.lamp_count = static_cast<u32>(keep);
-        for (usize k = 0; k < keep; ++k) m_entries.push_back(record(picks[k].lamp, lights, camera));
+        j.lamp_count = static_cast<u32>(m_entries.size()) - j.lamp_first;
     }
 }
 
@@ -197,7 +203,7 @@ void VoxelLamps::count(Lamp& lamp) {
     }
 }
 
-void VoxelLamps::merge(gpu::LightJob& j, std::span<const Pick> picks, std::span<const LocalLight> lights,
+void VoxelLamps::merge(std::span<const Pick> picks, std::span<const LocalLight> lights,
                        const DVec3& lo, double size, const DVec3& camera) {
     // Lamps inside the brick reaching no further than an eighth of it are
     // merged by eighth; the rest (bigger, or from outside) keep their own,
@@ -270,11 +276,11 @@ void VoxelLamps::merge(gpu::LightJob& j, std::span<const Pick> picks, std::span<
         merged.intensity = peak;
         merged.color = total * (1.0f / peak);
         merged.source_radius = 0.0f;
+        merged.glow = lights[m_lamps[part[0]].source].glow;
         m_entries.push_back(static_cast<u32>(m_lights.size()));
         m_lights.push_back(to_gpu(merged, camera));
         ++m_merged;
     }
-    j.lamp_count = static_cast<u32>(m_entries.size()) - j.lamp_first;
 }
 
 } // namespace giant::render

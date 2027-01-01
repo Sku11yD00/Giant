@@ -170,6 +170,11 @@ public:
                 surface.translucency = file.translucency;
                 surface.canopy = file.canopy;
                 surface.casts_shadow = entity.casts_shadow && file.casts_shadow;
+                surface.glow_light = entity.glow_light;
+                surface.glow_motion = entity.glow_motion;
+                surface.glow_dip = entity.glow_dip;
+                surface.glow_speed = entity.glow_speed;
+                surface.glow_at_night = entity.glow_at_night;
                 surface.alpha_cutoff = file.alpha_cutoff;
                 return true;
             }
@@ -182,6 +187,11 @@ public:
             surface.translucency = entity.translucency > 0.0f || !lets_through ? entity.translucency : material->translucency;
             surface.canopy = entity.canopy > 0.0f || !leaf ? entity.canopy : material->canopy;
             surface.casts_shadow = entity.casts_shadow && (!material || material->casts_shadow);
+            surface.glow_light = entity.glow_light;
+            surface.glow_motion = entity.glow_motion;
+            surface.glow_dip = entity.glow_dip;
+            surface.glow_speed = entity.glow_speed;
+            surface.glow_at_night = entity.glow_at_night;
             surface.alpha_cutoff = entity.alpha_cutoff != 0.0f || !cut ? entity.alpha_cutoff : material->alpha_cutoff;
             return true;
         }

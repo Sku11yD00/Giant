@@ -16544,8 +16544,7 @@ voxels, in the world), so the image is as sharp moving as standing still.
   camera, doubling outwards), so small gaps and contact shadows are left
   to later small-scale occlusion; walls thinner than a voxel leak light;
   coarse voxels are fuller than what they hold, so cones far out see a
-  little too much blocked; emissive surfaces do not light the voxels yet;
-  light lags changes by up to a round of the pool.
+  little too much blocked; light lags changes by up to a round of the pool.
 - Characters are not in the voxel world (their pose changes every frame,
   which would keep it rebuilding); their bodies shade the light round them
   instead (characters plan C2a, `src/occluders.h`,
@@ -16951,8 +16950,54 @@ foliage too, as grown for the frame's own frustum), the sun and
   second sharp one); water's and glass's own screen reflections are
   mirror sharp; voxel reflections are only as fine as the voxels they
   meet (coarse further out, and they lose the foot of distant things
-  standing on the reflecting plane), miss emissive light and leak through
-  thin walls; far voxels (the far field) do not reflect.
+  standing on the reflecting plane) and leak through thin walls; far voxels (the far field) do not reflect.
+
+## Glowing surfaces
+
+What glows (`render::Material::emissive`, times its map) lights what is
+round it by itself. Nothing is placed for it: `src/glow_lights.h` makes
+lights of the glowing instances each frame, for the voxel world only, and
+the bounce light's cones bring that to the pixels.
+
+- `GlowLights::find` keeps the list of glowing instances cell by cell (only
+  changed cells are read again), takes the 512 that send most to the eye,
+  and makes lights from each one's box and area: a thin one is a panel on
+  the sides that show, a small or long one a row of points, a big one its
+  six sides. What touches it is asked of the voxel world (`VoxelScene::over`,
+  32 looks a frame, again every 90): a side against a wall sends nothing,
+  and one with a lamp inside leaves its light to the lamp. Lights near each
+  other for their distance are merged; at most 512 are left.
+- They are `LocalLight`s with `glow` set: no shadow map, no highlight, and no
+  place in the pixels' lamp loop, which costs the same however many glow.
+  Once more than 512 glow, one lit by stays until another is half again as
+  bright, and those near the least come and go unannounced: walking past
+  thousands has next to nothing lit again.
+  A voxel takes up to 8 lamps and 8 glows, apart, so signs never push a
+  lamp out.
+- A voxel's own glow is its lamp word with the top bit set
+  (`k_lamp_glows`): reflections and the far field show it, and the bounce
+  cones skip it, for the lights above have counted it already. Where lamps
+  light it four times as brightly the word stays the lamps'.
+- In fog the air takes them from a list of clusters of their own
+  (`FogLightPush::glows`). They throw no shadows there: one in a closed room
+  lights the air of rooms and one outside the air outside (`air_open`).
+- A glow that changes by more than an eighth, moves, comes or goes has the
+  bricks round it lit again soon (`GlowLights::changes`, within 12 m), in
+  up to 4 boxes of their own, so flickering signs never hold up the light
+  round a door that opened.
+- `world::Material::glow_motion` (flicker, pulse, blink), `glow_dip`,
+  `glow_speed` and `glow_at_night` change the material's row each frame
+  (the editor's `lit_at_night`), so nothing is gathered again: what blinks or
+  pulses shares one row and keeps step; what flickers takes one of eight by
+  its id, so neighbours differ (a scatter layer's copies flicker together).
+  A decal follows such a row too (`Decal::glow_from`). A blink goes to a thousandth, not to
+  nothing: the list of what glows stays as it is.
+- Off: `Material::glow_light` for one thing, `RenderSettings::glow_light` for
+  all. `last_frame.gi` tells `glowing` and `glow_lights`.
+- Known limits: with global illumination off a glowing thing lights nothing;
+  its light is as fine as the voxels and throws no sharp shadow (a lamp is
+  for that); skinned meshes glow and light nothing. `tools/glow_stress_probe.py`
+  looks at it and times it.
 
 ## Profiler
 

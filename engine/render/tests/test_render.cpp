@@ -11284,6 +11284,42 @@ GIANT_TEST("render: lamps light the voxel world's bricks under global illuminati
     GIANT_CHECK(!st.gi && st.gi_lamps == 0);
 }
 
+GIANT_TEST("render: what glows lights the voxel world's bricks under global illumination, and not once told not to (null device)") {
+    NullScene s;
+    if (s.renderer == nullptr) return;
+    std::vector<Instance> instances(2);
+    instances[0].mesh = s.renderer->builtin(BuiltinMesh::plane);
+    instances[0].scale = {20.0f, 1.0f, 20.0f};
+    instances[1].mesh = s.renderer->builtin(BuiltinMesh::cube);
+    instances[1].position = {0.0, 1.0, -3.0};
+    instances[1].scale = {0.3f, 0.3f, 0.3f};
+    instances[1].material = 1;
+    std::vector<Material> materials(2);
+    materials[1].emissive = {4.0f, 2.0f, 1.0f};
+    FrameInput frame = measured_frame();
+    frame.instances = instances;
+    frame.materials = materials;
+    frame.view.position = {0.0, 3.0, 0.0};
+    frame.settings.antialiasing = false;
+    frame.settings.voxel_ms_per_frame = 1000.0f;
+    RenderStats st = s.draw(frame);
+    for (int i = 0; i < 64 && (st.voxel_pending > 0 || st.gi_waiting > 0 || st.gi_lamps == 0); ++i) st = s.draw(frame);
+    GIANT_CHECK(st.gi && st.gi_lamps == 1 && st.glowing == 1 && st.glow_lights == 1);
+    frame.settings.glow_light = false;
+    st = s.draw(frame);
+    GIANT_CHECK(st.gi && st.gi_lamps == 0 && st.glowing == 0 && st.glow_lights == 0);
+    frame.settings.glow_light = true;
+    materials[1].glow_light = false;
+    st = s.draw(frame);
+    GIANT_CHECK(st.glow_lights == 0);
+    materials[1].glow_light = true;
+    st = s.draw(frame);
+    GIANT_CHECK(st.glow_lights == 1);
+    frame.settings.gi = false;
+    st = s.draw(frame);
+    GIANT_CHECK(st.glow_lights == 0);
+}
+
 GIANT_TEST("render: d3d12 shaded ground at a trunk's foot is no paler than the ground about it") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::d3d12;
@@ -11486,6 +11522,103 @@ GIANT_TEST("render: d3d12 a lamp lights the voxel world, shadowed by it, and bou
     GIANT_CHECK(at(voxels, 3.5, 1) >= 0 && at(voxels, 3.5, 1) * 4 < at(voxels, 1.2, 1));
     GIANT_CHECK(at(voxels, -4.0, 1) >= 0 && at(voxels, -4.0, 1) <= 6);
     GIANT_CHECK(at(lit, 1.5, 0) - at(lit, 1.5, 1) > at(flat, 1.5, 0) - at(flat, 1.5, 1) + 2);
+    GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
+    device->destroy(target);
+}
+
+GIANT_TEST("render: d3d12 what glows lights the ground near it, not behind a wall, and nothing once told not to") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) return; // not on Windows
+    RendererDesc rd;
+    rd.voxel_clipmap.levels = 6;
+    rd.voxel_clipmap.bricks_per_axis = 16;
+    rd.voxel_bricks = 4096;
+    auto renderer = Renderer::create(*device, rd);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    constexpr u32 k_w = 96, k_h = 64;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    // Night: white ground, a green sign (3 m along z, 1 m tall, 5 cm thick) at x = 0.6 facing -X and +X,
+    // and a grey wall behind it (x from 1.8 to 2.2 m, 2 m tall). The camera 6 m up looking down
+    // (screen right is +X, some 0.108 m a pixel).
+    const DVec3 origin{-40'000.0, 120.0, 70'000.0};
+    std::vector<Instance> instances(3);
+    instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
+    instances[0].position = origin;
+    instances[0].scale = {12.0f, 1.0f, 12.0f};
+    instances[1].mesh = renderer->builtin(BuiltinMesh::cube);
+    instances[1].position = origin + DVec3{2.0, 1.0, 0.0};
+    instances[1].scale = {0.4f, 2.0f, 8.0f};
+    instances[2].mesh = renderer->builtin(BuiltinMesh::cube);
+    instances[2].position = origin + DVec3{0.6, 0.6, 0.0};
+    instances[2].scale = {0.05f, 1.0f, 3.0f};
+    instances[2].material = 1;
+    std::vector<Material> materials(2);
+    materials[0].base_color = {0.8f, 0.8f, 0.8f};
+    materials[0].roughness = 0.9f;
+    materials[1].base_color = {0.1f, 0.1f, 0.1f};
+    materials[1].emissive = {0.0f, 3.0f, 0.3f};
+    FrameInput frame = measured_frame();
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.antialiasing = false;
+    frame.settings.physical_sky = false;
+    frame.settings.ambient_occlusion = false;
+    frame.settings.contact_shadows = false;
+    frame.settings.voxel_ms_per_frame = 1000.0f;
+    frame.settings.gi_bricks_per_frame = 4096;
+    frame.view.position = origin + DVec3{0.0, 6.0, 0.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -k_pi * 0.5f);
+    frame.instances = instances;
+    frame.materials = materials;
+    frame.lighting.background = {0.0f, 0.0f, 0.0f};
+    frame.lighting.sun_direction = {0.0f, 1.0f, 0.0f};
+    frame.lighting.sun_light = {0.0f, 0.0f, 0.0f};
+    frame.lighting.sky_light = {0.0f, 0.0f, 0.0f};
+    frame.lighting.ground_light = {0.0f, 0.0f, 0.0f};
+    const auto draw = [&](bool gi, DebugView view) {
+        frame.settings.gi = gi;
+        frame.settings.debug_view = view;
+        for (int i = 0; i < 16; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        return device->read_texture(target);
+    };
+    const auto at = [](const std::vector<u8>& p, double x, u32 c) {
+        const u32 col = static_cast<u32>(static_cast<int>(k_w / 2) + static_cast<int>(x / 0.108));
+        const usize i = (static_cast<usize>(k_h / 2) * k_w + col) * 4 + c;
+        return i < p.size() ? int{p[i]} : -1;
+    };
+    const std::vector<u8> lit = draw(true, DebugView::lit);
+    const RenderStats with = renderer->last_stats();
+    GIANT_CHECK(with.gi && with.glowing == 1 && with.glow_lights >= 2 && with.gi_lamps >= 2);
+    materials[1].glow_light = false;
+    const std::vector<u8> alone = draw(true, DebugView::lit);
+    GIANT_CHECK(renderer->last_stats().glow_lights == 0);
+    materials[1].glow_light = true;
+    frame.settings.glow_light = false;
+    const std::vector<u8> off = draw(true, DebugView::lit);
+    std::printf("    green on the ground: 0.6 m before the sign %d, 2 m %d, behind the wall %d; told not to %d, off %d\n",
+                at(lit, 0.0, 1), at(lit, -1.4, 1), at(lit, 3.2, 1), at(alone, 0.0, 1), at(off, 0.0, 1));
+    GIANT_CHECK(at(lit, 0.0, 1) > 60 && at(lit, 0.0, 1) > 2 * at(lit, 0.0, 0));
+    GIANT_CHECK(at(lit, -1.4, 1) > 15 && at(lit, -1.4, 1) < at(lit, 0.0, 1));
+    GIANT_CHECK(at(lit, 3.2, 1) >= 0 && at(lit, 3.2, 1) * 4 < at(lit, 0.0, 1));
+    GIANT_CHECK(at(alone, 0.0, 1) >= 0 && at(alone, 0.0, 1) < 6 && at(off, 0.0, 1) >= 0 && at(off, 0.0, 1) < 6);
     GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
     device->destroy(target);
 }

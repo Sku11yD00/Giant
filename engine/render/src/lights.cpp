@@ -121,6 +121,7 @@ gpu::Light to_gpu(const LocalLight& light, const DVec3& camera) {
     out.color[1] = std::min(std::max(c.y, 0.0f) * intensity, k_max_light);
     out.color[2] = std::min(std::max(c.z, 0.0f) * intensity, k_max_light);
     out.source_radius = light_source(light, out.range);
+    out.glow = light.glow ? 1u : 0u;
     if (light.kind == LightKind::rect) {
         const Vec3 d = spot_direction(light);
         out.direction[0] = d.x;

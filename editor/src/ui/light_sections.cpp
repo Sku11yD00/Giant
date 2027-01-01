@@ -28,6 +28,7 @@ void bounce_light(const render::RenderSettings& r, DetailsEdit& edit) {
     check(edit, "Global illumination", "gi", r.gi);
     ImGui::BeginDisabled(!r.gi);
     check(edit, "Characters in the bounce light", "gi_characters", r.gi_characters);
+    check(edit, "Glowing things light up", "glow_light", r.glow_light);
     ImGui::EndDisabled();
     ImGui::EndDisabled();
     if (!r.voxel_world) hint("Needs the voxel world (Engine panel).");
@@ -63,7 +64,7 @@ void add_light_sections(EditorState& state) {
         (void)state.sections.add("Lighting", std::move(s));
     };
     add({.title = "Bounce light", .icon = icons::sparkles, .about = "Light that comes back off walls, ground and characters and lights what is round them.",
-         .settings = {"Global illumination", "Characters in the bounce light"}, .order = 200},
+         .settings = {"Global illumination", "Characters in the bounce light", "Glowing things light up"}, .order = 200},
         bounce_light);
     add({.title = "Shadows", .icon = icons::sun, .about = "The sun's shadows and how soft they are, and the darker creases where things meet.",
          .settings = {"Sun shadows", "Shadow softness", "Contact shadows", "Ambient occlusion"}, .order = 210},

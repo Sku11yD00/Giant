@@ -390,7 +390,6 @@ world::Material file_material(const geometry::ImportedMaterial& m, const std::st
         out.glass = true;
         out.two_sided = true;
         out.metallic = 0.0f;
-        out.emissive = {};
         // Bent by how thick it is: a 2.5 mm tumbler wall barely (0.05), a 2.5 cm glass block or
         // a solid paperweight fully (0.5). A cup's walls are thin, so it must not lens like a ball.
         out.refraction = std::clamp(m.thickness * 20.0f, 0.05f, 0.5f);
@@ -402,9 +401,7 @@ world::Material file_material(const geometry::ImportedMaterial& m, const std::st
         out.glass = true;
         out.two_sided = true;
         out.metallic = 0.0f;
-        out.emissive = {};
-        out.maps.emissive.clear(); // (glass draws neither: kept, they would only cost cooking)
-        out.maps.through.clear();
+        out.maps.through.clear(); // (glass draws none: kept, it would only cost cooking)
         out.through_color.reset();
         out.translucency = 0.0f;
         out.base_color = {1.0f + (m.base_color.x - 1.0f) * tint, 1.0f + (m.base_color.y - 1.0f) * tint,
