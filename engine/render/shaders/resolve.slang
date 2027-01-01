@@ -83,6 +83,7 @@ static const uint k_material_glass = 64u;     // gpu::k_material_glass (how far 
 static const uint k_material_look_shift = 8u;
 static const uint k_material_season_leaves = 1u << 27; // gpu::k_material_season_leaves (what is green in it turns with the year)
 static const uint k_material_season_grass = 1u << 28;  // gpu::k_material_season_grass (to straw)
+static const uint k_material_soft_reflections = 1u << 29; // gpu::k_material_soft_reflections (a wide glow, no sharp ray)
 static const uint k_material_ground = 0x40000u; // gpu::k_material_ground (the ground itself: what a print is laid on)
 static const uint k_material_blades = 0x10000u; // gpu::k_material_blades (GPU foliage's two-sided: shaded as leaves)
 static const uint k_no_texture = 0xFFFFFFFFu; // rhi::k_no_descriptor
@@ -2818,6 +2819,7 @@ float3 shadow_seen_from_pass(Extras extras, uint2 pixel) {
 // own (cs_far): with it in shading, which shades a surface already, that was a fifth larger.
 // What the voxels show along `dir`, between far_start and `mesh_t` metres: rgb their light, a how far
 // they are, metres (0: none met).
+static const float3 k_bare_twigs = float3(0.12, 0.098, 0.08); // linear
 float4 far_light(Frame f, Extras extras, uint2 pixel, float3 dir, float mesh_t, float4 skip) {
     const bool lighting_view = f.debug_view == k_view_lighting;
     const bool far_woods_view = f.debug_view == k_view_far_woods;
@@ -2830,7 +2832,7 @@ float4 far_light(Frame f, Extras extras, uint2 pixel, float3 dir, float mesh_t, 
     w.levels_offset = extras.voxel_levels_offset;
     w.level_count = extras.voxel_level_count;
     w.bricks_per_axis = extras.voxel_bricks_per_axis;
-    w.stand_ins = 1u; // the far field: only what the CPU left out (meshes drawn keep their own look)
+    w.stand_ins = 1u | fallen_leaves(0.5 * f.bare.x); // the far field: only what the CPU left out (meshes drawn keep their own look; a bare tree's twigs are half its crown)
     w.lamps = extras.gi_lamps;
     w.lamps_on = extras.gi_on != 0u ? extras.gi_lamps_on : 0u;
     float t;
@@ -2888,6 +2890,9 @@ float4 far_light(Frame f, Extras extras, uint2 pixel, float3 dir, float mesh_t, 
         const float2 tree = f.season.zw + world.xz;
         albedo = season_color(albedo, f.season.xy, 0.1 + 0.8 * weather_noise(tree, 8.0, 91u),
                               f.season.x < 1.0 ? weather_noise(tree, 8.0, 92u) : 0.0, voxel_turn(packed) == k_turn_grass);
+    }
+    if (f.bare.x > 0.0 && !lighting_view && leaf_voxel(packed) && voxel_turn(packed) == k_turn_leaves) {
+        albedo = lerp(albedo, k_bare_twigs, 0.85 * f.bare.x); // (a bare wood from afar: its twigs)
     }
     if (on_crown && !lighting_view) {
         albedo *= lerp(thin ? k_thin_foot : k_crown_foot, 1.0, crown_h);
@@ -3033,7 +3038,7 @@ Shaded shade_bare(Frame f, Extras extras, float4 position, uint2 vis, Hit s, flo
     w.levels_offset = extras.voxel_levels_offset;
     w.level_count = extras.voxel_level_count;
     w.bricks_per_axis = extras.voxel_bricks_per_axis;
-    w.stand_ins = 1u; // the far field: only what the CPU left out (meshes drawn keep their own look)
+    w.stand_ins = 1u | fallen_leaves(0.5 * f.bare.x); // the far field: only what the CPU left out (meshes drawn keep their own look; a bare tree's twigs are half its crown)
     w.lamps = extras.gi_lamps;
     w.lamps_on = extras.gi_on != 0u ? extras.gi_lamps_on : 0u;
     // (The far field's voxels, where they stand in front: far_light.)
@@ -3735,6 +3740,7 @@ Shaded shade_bare(Frame f, Extras extras, float4 position, uint2 vis, Hit s, flo
                      saturate((dot(surface_n, extras.planar_plane.xyz) - 0.99) * 200.0);
         }
     }
+    const bool soft_reflections = (material_flags & k_material_soft_reflections) != 0u;
     if (own && (extras.reflect_on & 1u) != 0u && planar < 0.999) {
         // (Not for hair cards: a card's mirror direction says nothing of
         // strands; the hemisphere's light does for them.)
@@ -3744,10 +3750,11 @@ Shaded shade_bare(Frame f, Extras extras, float4 position, uint2 vis, Hit s, flo
             const float roughness = clamp(dry_rough, 0.045, 1.0);
             const float3 r = reflect(-safe_normalize(-from_eye, n), n);
             VoxelWorld all_voxels = w;
-            all_voxels.stand_ins = 0u; // everything reflects, not only the far field's stand-ins
-            g_smooth_reflections = (extras.reflect_on & 8u) != 0u && !(g_glass_pass && g_glass_fresnel < k_glass_smooth_fresnel);
+            all_voxels.stand_ins = fallen_leaves(f.bare.x); // everything reflects, not only the far field's stand-ins
+            g_smooth_reflections = (extras.reflect_on & 8u) != 0u && !soft_reflections &&
+                                   !(g_glass_pass && g_glass_fresnel < k_glass_smooth_fresnel);
             cone = trace_reflection(all_voxels, write_buffer(extras.gi_light), f, world, surface_n, r,
-                                    clamp(roughness * roughness, 0.03, 0.577));
+                                    soft_reflections ? 0.577 : clamp(roughness * roughness, 0.03, 0.577));
         }
     }
     if (planar > 0.0) {
@@ -3853,7 +3860,7 @@ Shaded shade_bare(Frame f, Extras extras, float4 position, uint2 vis, Hit s, flo
         o.subsurface = float4(spread_light / o.skin_color, scatter);
     }
     const float screen_weight =
-        (extras.reflect_on & 2u) != 0u && !lobes.hair && !blade && !leaf // (blades and leaves: wet ones show no images, a ray each a pixel)
+        (extras.reflect_on & 2u) != 0u && !lobes.hair && !blade && !leaf && !soft_reflections // (blades and leaves: wet ones show no images, a ray each a pixel)
             ? ((extras.reflect_on & 4u) != 0u ? saturate((k_glossy_reflection_rough - rough) / k_glossy_reflection_fade)
                                               : saturate((k_screen_reflection_rough - rough) / k_reflection_fade)) *
                   (1.0 - planar) // (a mirror has its image)
@@ -4690,7 +4697,7 @@ bool bounce_surface(Frame f, Extras e, uint2 pixel, out float3 world, out float3
     return true;
 }
 
-VoxelWorld bounce_world(Extras e) {
+VoxelWorld bounce_world(Frame f, Extras e) {
     VoxelWorld w;
     w.pool = e.voxel_pool;
     w.table = e.voxel_table;
@@ -4698,7 +4705,7 @@ VoxelWorld bounce_world(Extras e) {
     w.levels_offset = e.voxel_levels_offset;
     w.level_count = e.voxel_level_count;
     w.bricks_per_axis = e.voxel_bricks_per_axis;
-    w.stand_ins = 1u;
+    w.stand_ins = 1u | fallen_leaves(0.5 * f.bare.x); // (as far_light)
     w.lamps = e.gi_lamps;
     w.lamps_on = e.gi_on != 0u ? e.gi_lamps_on : 0u;
     return w;
@@ -4763,7 +4770,7 @@ float bounce_weight(uint2 odd, uint k) {
 void bounce_group(uint3 group, uint3 thread, uint index) {
     const Frame f = load_frame(push.frame, push.frame_offset);
     const Extras extras = load_extras(push.extras, push.extras_offset);
-    const VoxelWorld w = bounce_world(extras);
+    const VoxelWorld w = bounce_world(f, extras);
     // (In this pass's push the land's heights stand in fields it has no other use for: renderer.cpp.)
     LandMap land;
     land.buffer = push.depth;

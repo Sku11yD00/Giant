@@ -69,8 +69,10 @@ struct FrameConstants {
     // to brown (FrameInput::season_turned, season_withered; 0, 0: nothing turns); then the camera's
     // place (x, z) wrapped at 4096 m, for far leaves' tones.
     float season[4];
+    // How many of the leaves that turn have fallen (FrameInput::season_fallen; y to w unused).
+    float bare[4];
 };
-static_assert(sizeof(FrameConstants) == 576);
+static_assert(sizeof(FrameConstants) == 592);
 inline constexpr float k_no_sea = -1.0e30f;
 
 // 64 bytes, kept on the GPU from frame to frame (InstanceStore). The
@@ -133,6 +135,8 @@ inline constexpr float k_seam_most = 0.5f;
 // Material::flags: what is green in it turns with the year (render::Material::season), as leaves or as grass.
 inline constexpr u32 k_material_season_leaves = 1u << 27;
 inline constexpr u32 k_material_season_grass = 1u << 28;
+// Material::flags: reflections a wide soft glow, never sharp ones (render::Material::soft_reflections).
+inline constexpr u32 k_material_soft_reflections = 1u << 29;
 // RasterPush::kinds: the pass draws a shadow (its materials with k_material_no_shadow left out).
 inline constexpr u32 k_kinds_shadow = 1u << 8;
 inline constexpr u32 k_kinds_small = 1u << 9; // raster.slang: instances under 0.6 m in radius alone (glass's last surfaces)
@@ -1203,7 +1207,8 @@ struct SkyParams {
     u32 sky_ambient;    // read descriptor: the sky's light from all round (atmosphere bit 2)
     // The night sky: rows taking a world direction into the stars' frame,
     // their brightness, whether the disc is the moon (1) and from where
-    // the sun lights it.
+    // the sun lights it. An eclipse of the sun: moon -1 to -2 (by how dark the day is), moon_lit the
+    // share of the sun's light left, moon_sun towards the moon before it.
     float celestial_x[3];
     float stars;
     float celestial_y[3];
@@ -1372,7 +1377,7 @@ struct PostPush {
     u32 target; // write descriptor: the level made, or the histogram's bins
     u32 width;  // of what is made (the histogram: the image)
     u32 height;
-    u32 flags;  // (depth of field's pass: a read descriptor, the light its taps gather) bit 0: the first level down; bit 2: bloom; bit 3: the first level uncapped; bit 4: the picture's look; bit 5: depth of field (target: its blur, read); bits 6-7: a colour-blind filter's kind, bits 8-15 its strength in 255ths
+    u32 flags;  // (depth of field's pass: a read descriptor, the light its taps gather) bit 0: the first level down; bit 2: bloom; bit 3: the first level uncapped; bit 4: the picture's look; bit 5: depth of field (target: its blur, read); bits 6-7: a colour-blind filter's kind, bits 8-15 its strength in 255ths; bit 16: weather on the lens
     float strength;
     float levels;
     float grain;       // the image, with flags bit 4: film grain's strength
@@ -1385,8 +1390,12 @@ struct PostPush {
     float grain_cell;  // frame pixels a grain (supersampling's scale)
     float gain[3];
     float aspect;      // width over height
+    float lens_wet;    // the image, with flags bit 16 (FrameInput's lens_*)
+    float lens_frost;
+    float lens_clock;
+    float lens_run;
 };
-static_assert(sizeof(PostPush) == 112);
+static_assert(sizeof(PostPush) == 128);
 static_assert(offsetof(PostPush, balance) == 48 && offsetof(PostPush, lift) == 64 && offsetof(PostPush, inverse_gamma) == 80 &&
               offsetof(PostPush, gain) == 96); // (each three a register's start, as post.slang's float3s)
 

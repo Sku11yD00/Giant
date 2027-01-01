@@ -850,11 +850,23 @@ an offline cooker can use it without a device.
   the twilight glow once the moon leads, the moon's own orbit tilt, the
   planets. (Each 0.25 degree step of the sun redraws its shadow pages,
   the old ones standing in meanwhile: "Sun shadows", part L1b.)
+- **Eclipses.** `Lighting::eclipse` (-1 to 1, 0 none, saved; set by hand or by
+  commands, never by the clock's own moon) puts the moon before the sun, with a clock or
+  none, by day alone. `world::eclipse_light` works out what is left of the disc (two
+  circles, `k_sun_radius`, `k_eclipse_moon_radius`: total from 0.964) and from it the
+  sun's light (down to the corona's), the sky's (to a deep dusk's, `k_eclipse_sky`: above a
+  moonlit night, which is drawn brighter than life) and how dark it is for eyes
+  (lamps lit by night, stars). `clock_light` gives the two dimmed lights apart: the
+  land's and the sky's (`sky_lighting`). The renderer is told the place, the share and the dark
+  (`Sky::eclipse`, `eclipse_light`, `eclipse_dark`) in the moon's fields of SkyParams (`moon`
+  under 0), so a sky without one pays a compare; `eclipsed_sun` draws what is left of the disc as
+  bright as the whole one, the corona, and the dusk round the horizon. Not
+  yet: shadows sharpening to crescents under leaves, the moon's shadow racing over the land.
 - **Seasons.** The clock's date turns what is green: `world::season_of`
   gives how far leaves have turned (day 255 to 300) and withered (300 to
-  340; green again by day 75), half a year on in the south, faded out
+  340; green again by day 55, on trees still bare), half a year on in the south, faded out
   between 35 and 15 degrees of latitude; `Clock::seasons` scales it and
-  `Clock::season_day` holds it at a day. The default day (80) is all
+  `Clock::season_day` holds it at a day. The default day (172) is all
   green. The colour is one sum, in `season_color.h` for the CPU and
   `season_color.slang` for shaders (keep them the same): only what is
   green turns, so bark, flowers and blossom in the same texture stay.
@@ -868,7 +880,19 @@ an offline cooker can use it without a device.
   colour would follow the camera. Voxels keep the answer in their colour,
   its blue (a cut voxel's green) over threes (`voxel::mark_turn`), so the
   year turns far trees without building them again; far grass is coloured
-  on the CPU. No leaves fall yet.
+  on the CPU. And the leaves
+  fall (`Season::fallen`, day 300 to 335, back by 75; `Frame::bare`):
+  raster.slang draws no triangle of theirs whose middle lies in a bare
+  cell of the tree (k_twig; the same cells at every level of detail),
+  shadow pages are drawn again at each 64th of it, and the voxel march
+  lets their voxels through for bounce light, reflections and the
+  weather's cover map (`VoxelWorld::stand_ins`' top byte; cones, wider
+  than a voxel, take them thinned evenly: `voxel_opacity_now`). The parts
+  of an assembled plant lose other cells each (`Instance::part`); its far
+  mesh, one piece, others again. Storms and felled trees shed fewer
+  leaves by then. Far voxel
+  trees lose half and go the grey of twigs, for their twigs are in them.
+  The dense foliage's ground cover keeps its leaves, brown.
 - **Textures from files (photoreal part 3a-3c).** `world::Material::maps`
   names image files (base colour, normal, glTF metallic-roughness, glTF
   occlusion; `normal_green_down` for DirectX normal maps; and, as FBX
@@ -13356,6 +13380,23 @@ no zones each of these is the one test and the values as before. Not yet:
 rainbows in a zone's rain, thunderstorms in one zone alone, and the light on
 what lies in a zone the camera is not in is the camera's (only its cloud
 shadows are its own).
+
+The weather on the camera's lens (`Scene::weather_on_lens`, 0 as a scene
+starts; `set_weather_lens`): `WeatherLens` (editor/src/weather_lens.h)
+keeps two numbers, how wet and how frosted it is, by the weather shown at
+the camera, the roof over it, which way it looks and the wind, and the
+clocks the drops live by; `FrameInput::lens_*` hands them to the picture's
+last pass (post.slang, lens.slang), which works out drops and frost at each
+pixel from hashes (no texture, no pass more; off, a bit tested).
+
+Icicles (`Scene::icicles`, 1 as a scene starts; `set_icicles`): `Icicles`
+(editor/src/icicles.h) finds the edges that overhang open air within 32 m of
+the camera by rays into the physics, a few dozen a frame, and hangs them
+there while snow lies and it freezes, each from a hash of its place, so the
+same edges always bear the same ones and nothing is saved. Drawn through the
+figures' slots (`FigureDraws`), a chunk of 64 a tile of 4 m, sent again only
+when it changed. Edges with no collision, under another roof, or sloping by
+more than a fifth have none.
 
 In the editor a zone is a placed thing (`ui/weather_zone_things.h`): a ring at
 the land's height at its middle, moved and sized by its handles, with two cards

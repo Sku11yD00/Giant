@@ -750,7 +750,7 @@ Json entity_properties_listed() {
         {"season", {{"enum", {"automatic", "evergreen", "leaves", "grass"}},
                     {"description", "How what is green in it turns with the clock's date (set_time's seasons): automatic (default: "
                                     "leaves and grass turn, but not what its file's name says is a pine, fir, palm and the like), evergreen (never), "
-                                    "leaves (yellow to red, then brown) or grass (to straw). Bark and flowers keep their colours."}}},
+                                    "leaves (yellow to red, then brown, and off the tree till spring) or grass (to straw). Bark and flowers keep their colours."}}},
         {"grime", grime_schema()},
         {"maps", maps_schema()},
         {"skin", skin_schema()},
@@ -1360,7 +1360,8 @@ Json lighting_json(const world::Lighting& l) {
             {"sky_color", vec3_json(l.sky_color)},
             {"ground_color", vec3_json(l.ground_color)},
             {"ambient_intensity", l.ambient_intensity},
-            {"exposure", l.exposure}};
+            {"exposure", l.exposure},
+            {"eclipse", l.eclipse}};
 }
 
 const char* to_string(render::DebugView v) {
@@ -4047,7 +4048,9 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"sky_color", triple(0, 1, "Linear RGB: the background and light from above.")},
                 {"ground_color", triple(0, 1, "Linear RGB light bounced from below.")},
                 {"ambient_intensity", number(0, 100, "Multiplies sky and ground light.")},
-                {"exposure", number(0.01, 100, "Camera brightness before tone mapping.")}}}},
+                {"exposure", number(0.01, 100, "Camera brightness before tone mapping.")},
+                {"eclipse", number(-1, 1, "How far the moon covers the sun, by day: 0 clear of it, 1 total. "
+                                          "Negative: from the other side (0 to 1, then -1 to 0: it crosses).")}}}},
          false,
          [&state](const Json& args, CommandContext& context) {
              const world::Lighting before = state.scene.lighting;
@@ -4060,6 +4063,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              if (args.contains("ground_color")) l.ground_color = vec3_from(args["ground_color"]);
              l.ambient_intensity = args.value("ambient_intensity", l.ambient_intensity);
              l.exposure = args.value("exposure", l.exposure);
+             l.eclipse = args.value("eclipse", l.eclipse);
              const world::Lighting after = l;
              context.record(
                  scene_change(state, [&state, before] { state.scene.lighting = before; },

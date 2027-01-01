@@ -1836,7 +1836,7 @@ void cs_weather_cover(uint3 id : SV_DispatchThreadID) {
     w.levels_offset = s.voxel_levels_offset;
     w.level_count = min(s.voxel_level_count, k_max_levels);
     w.bricks_per_axis = s.voxel_bricks_per_axis;
-    w.stand_ins = 0u; // everything shelters
+    w.stand_ins = s.weather_flags & 0xFF000000u; // everything shelters, but leaves that have fallen (fallen_leaves)
     w.lamps = 0u;
     w.lamps_on = 0u;
     float height = -1.0e9;
