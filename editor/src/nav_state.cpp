@@ -315,6 +315,11 @@ NavState::Inputs NavState::inputs_of(const world::Scene& scene, world::CellCoord
     const auto it = m_stamp.find(cell);
     in.entities = it != m_stamp.end() ? it->second : 0;
     in.large = m_large_stamp;
+    if (const auto ends = m_link_ends.find(cell); ends != m_link_ends.end()) {
+        for (const DVec3& e : ends->second) {
+            for (const u64 v : {static_cast<u64>(nav::NavMap::sample_of(e.x)), static_cast<u64>(nav::NavMap::sample_of(e.z)), static_cast<u64>(std::llround(e.y * 10.0))}) in.links = (in.links ^ v) * 1099511628211ull + 1;
+        }
+    }
     for (const WaterBox& box : m_waters) {
         if (reaches(box, cell)) in.water += box.stamp;
     }
@@ -389,6 +394,7 @@ NavState::Job NavState::job_of(const world::Scene& scene, world::CellCoord cell)
     for (usize i = 0; i < m_waters.size() && i < m_water.size(); ++i) {
         if (m_water[i].visible && reaches(m_waters[i], cell)) job.waters.push_back(m_water[i]);
     }
+    if (const auto ends = m_link_ends.find(cell); ends != m_link_ends.end()) job.link_ends = ends->second;
     // The scatter trees' trunks around (one reaches over a cell's edge).
     if (m_scatter != nullptr) {
         for (i64 dz = -k_ring; dz <= k_ring; ++dz) {
@@ -424,7 +430,7 @@ void NavState::start(const world::Scene& scene, world::CellCoord cell) {
     b.result = std::make_shared<nav::NavTile>();
     auto job = std::make_shared<Job>(job_of(scene, cell));
     m_jobs.submit(*b.done, [cell, job, out = b.result, settings = settings()] {
-        *out = nav::build_tile(cell, job->terrain, job->obstacles, settings, job->waters);
+        *out = nav::build_tile(cell, job->terrain, job->obstacles, settings, job->waters, job->link_ends);
     });
 }
 
@@ -542,11 +548,27 @@ void NavState::follow_links(const world::Scene& scene, bool sure) {
     m_links = scene.nav_links;
     std::vector<nav::Link> links;
     links.reserve(m_links.size());
+    const auto before = std::exchange(m_link_ends, {});
     for (usize k = 0; k < m_links.size(); ++k) {
         const world::NavLink& l = m_links[k];
-        if (l.enabled) links.push_back({l.from, l.to, l.both_ways, l.cost, static_cast<u32>(k)});
+        if (!l.enabled) continue;
+        links.push_back({l.from, l.to, l.both_ways, l.cost, static_cast<u32>(k)});
+        for (const DVec3& end : {l.from, l.to}) {
+            if (std::fabs(end.x) <= nav::k_max_nav_coordinate && std::fabs(end.y) <= nav::k_max_nav_coordinate && std::fabs(end.z) <= nav::k_max_nav_coordinate) m_link_ends[world::cell_of(end)].push_back({end.x, std::round(end.y * 10.0) / 10.0, end.z}); // (its height as it is hashed)
+        }
     }
     m_map.set_links(links);
+    // (The tiles whose lofts they lead to built again: those searching wait for them.)
+    const auto changed = [&](const auto& these, const auto& those) {
+        for (const auto& [cell, ends] : these) {
+            const auto other = those.find(cell);
+            if (other != those.end() && other->second == ends) continue;
+            const auto in = m_inputs.find(cell); // (moved within a sample it is the same tile)
+            if (in != m_inputs.end() && !(in->second == inputs_of(scene, cell))) m_dirty.insert({cell.x, cell.z});
+        }
+    };
+    changed(before, m_link_ends);
+    changed(m_link_ends, before);
 }
 
 void NavState::update(const world::Scene& scene) {
@@ -638,7 +660,7 @@ void NavState::update(const world::Scene& scene) {
         // And the tiles it goes by, every so often (a long way's coarse search
         // and corridor cross a hundred: dropped under it, it would start again).
         if ((m_frame + id) % k_keep_every == 0) {
-            for (const auto& [c, version] : entry.search->tiles_read()) m_used[c] = m_frame;
+            for (const auto& [c, version] : entry.search->tiles_read()) m_used[c] = m_frame; // (their floors go with them)
         }
         const u64 work = entry.search->work();
         const bool long_one = work >= long_search_work;
@@ -773,7 +795,7 @@ const nav::NavTile* NavState::tile_now(const world::Scene& scene, world::CellCoo
     const Inputs now = inputs_of(scene, cell);
     if (have != nullptr && in != m_inputs.end() && in->second == now) return have;
     const Job job = job_of(scene, cell);
-    keep(nav::build_tile(cell, job.terrain, job.obstacles, settings(), job.waters), now);
+    keep(nav::build_tile(cell, job.terrain, job.obstacles, settings(), job.waters, job.link_ends), now);
     m_dirty.erase({cell.x, cell.z});
     return m_map.find(cell);
 }

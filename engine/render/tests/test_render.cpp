@@ -1201,6 +1201,19 @@ GIANT_TEST("render: shadow pages asked for are drawn, a pass per level, and cach
     frame.materials = cut;
     st = s.draw(frame);
     GIANT_CHECK(st.shadow_drawn == 3 && st.shadow_draws == 2);
+    // One casting nothing (its image on its way) redraws no page; once it comes, they all are.
+    cut[1].alpha_cutoff = 0.3f;
+    cut[1].coverage = 0.0f;
+    frame.materials = cut;
+    st = s.draw(frame);
+    GIANT_CHECK(st.shadow_drawn == 0);
+    cut[1].coverage = 0.5f;
+    frame.materials = cut;
+    st = s.draw(frame);
+    GIANT_CHECK(st.shadow_drawn == 3);
+    cut[1].alpha_cutoff = 0.0f;
+    frame.materials = cut;
+    s.draw(frame);
     // The budget: one page a frame (coarse first), the rest wait.
     frame.settings.shadow_pages_per_frame = 1;
     pages.invalidate_all();

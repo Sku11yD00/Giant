@@ -770,7 +770,7 @@ an offline cooker can use it without a device.
   cutoff up to 512, exact at 0.5 and close near it above, where the
   measured mip's alpha was scaled to keep 0.5's coverage) and, once the
   texture is drawn, reads both at the material's cutoff (until then:
-  white, solid). `voxel::BrickBuilder` thins cut-outs: each cut-out
+  nothing of it, coverage 0). `voxel::BrickBuilder` thins cut-outs: each cut-out
   triangle adds its coverage times its area inside the brick (clipped to
   it, shared among the voxels it touches there, at most a diagonal slice
   of one) over the voxel's face, and a voxel only cut-outs touch fills
@@ -921,7 +921,12 @@ an offline cooker can use it without a device.
   rebuilding cells, and tells the library which textures drawn materials
   use; one unused for 600 updates (about 10 s) leaves the GPU and comes
   back from the cache when used again. Until ready a material draws its
-  plain values. Closing drops cooks not yet begun. MCP: `maps` on entities
+  plain values, a cut-out (hair, leaves) nothing: a clear texel stands in
+  (`clear_until_ready`), and one whose image fails is drawn whole. A
+  cut-out's colour image is asked for while its plants are still seen from
+  afar (`ScatterShapeMaker`), and its small levels stay on the GPU when
+  unused (`keep`), so a camera flying into a wood does not meet bare trees.
+  Closing drops cooks not yet begun. MCP: `maps` on entities
   and scatter items, `get_textures`, `reload_textures`.
 - **glTF materials (photoreal part 3a-3c-2).** The importer reads the
   materials the shown meshes use (`ImportResult::materials`, most triangles
@@ -2034,9 +2039,8 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   levels of detail never pull it off the cave mesh that fills it. The far
   ground's first level stands a mouth's block for ground (the mean of the
   ground in it), so a mouth is no coarse gap far off; a block all hole
-  stays one. Known limit: navigation is one height a sample, so people
-  cannot yet find their way into a dungeon under solid ground (they do
-  into an open pit, where the dungeon's floor is the lowest top).
+  stays one. People find their way down through the mouth and about under
+  solid ground (the nav map's floors, see "Navigation").
 - **Changes.** The terrain logs the tiles set, changed (`modify`) and
   removed, as the scene logs entities (`take_changes`; a new, copied or
   assigned terrain is "all").
@@ -4986,8 +4990,9 @@ before a blow, so a town at rest costs what it did.
   kit does (`Kit::other_cuts`, two to four, each pane cut anew), so walls
   of one kit side by side do not break alike (such a kit's placements go
   through all its ways in each run of ids, so no more than two placed one
-  after another are alike; a cut kit's pick is any of its ways, as games
-  saved with them have it). Left as they are: kits that are cut already
+  after another are alike; so do a cut kit's that says so, `Kit::in_turn`,
+  as kits cut from files do since it came; an older one's pick is any of its
+  ways, as games saved with it have it). Left as they are: kits that are cut already
   (a whole look, other cuts), what moves (dynamic, swinging, moved by a
   cutscene), what is hidden, a prefab's part, glass under 10 cm or over
   60 m, a slab over 20 m each way (a sheet of ice). In the editor it is one
@@ -6850,9 +6855,8 @@ its place takes it off again, `leave_file_surface`). The solid parts of
 such a file keep their file's surface (`Part::own_surface`), or a bush's
 stem would be cut out with its leaves. Cut-out materials with no map, a
 skinned file's own look (a body) and hair alone in its file still draw
-solid, with a warning. Known
-gaps, the cut-out path's own: a cut-out draws solid until its base
-colour map has come, and a cut-out material coming into use or leaving
+solid, with a warning. A known
+gap, the cut-out path's own: a cut-out material coming into use or leaving
 it draws the sun's shadow pages again (within their budget). The hair is a part of the skinned mesh, so it follows
 the head's joints as the rest of the character does; it is not simulated.
 
@@ -11173,11 +11177,43 @@ marked unsure; a search that ends there and finds no way is made once more
 with the ends beside it. 573,440 triangles in one tile take about 0.3 s of a
 worker.
 
-Known limits: a sample has one height, so there is no second storey over
-ground one can walk, and no cave under terrain without a hole in it (the way
-in is where the hole is); stairs with risers over 0.2 m may be lost at some
-angles (two treads between samples are over a step); doorways under 0.85 m may
-be too.
+A sample has one height, the ground's own, and what else is stood on over or
+under it (upper storeys, bridges and the ground beneath them, cellars, caves)
+lies in `NavTile::floors`: further layers of the same samples, only where they
+are got to from the ground, the next tile, or a link's end (a loft a ladder
+leads to), so most tiles have none and cost nothing. Under water one swims in,
+a surface counts only as part of a room: under a ceiling no more than head
+room over the water, or within 3.5 m of one (a stairwell). A search looks at
+the floor nearest its ends' heights, and walkers ask for the ground of the
+floor they stand on (`Underfoot`, walker_state.cpp).
+
+Stairs so steep that the next sample is more than `step_height` up or down
+(0.25 m up every 0.25 m) are looked at tread by tread: `Flights` (nav.cpp)
+takes the tops every 5 cm between two such samples, and where each is a step
+from the last and at least 0.15 m deep, one goes from the one to the other.
+Both are marked (128 in `NavTile::walkable`, `Sample::flight`): between two
+so marked one goes up to `k_flight_steps` times the step (0.9 m), and a side
+between them where the treads do not lead is shut. Beside a marked sample
+only what is higher than the flight could be there (1.2 m up a metre) stands
+in the way, so between two samples a side is shut where anything stands more
+than a step over the line between them (a low rail along a flight). Steps of 0.16 to 0.3 m on treads of 0.22 to 0.4 m are walked at
+any angle and place, of one piece or many. A flight may lie on the ground's
+layer below and on a floor above: a sample aside joins across the two.
+
+Known limits: a line pulled straight from the ground beside such a flight
+cuts over the corner of its second tread in about 1 of 80 ways, and from a
+deck beside its open side in about 1 of 20 (walkers go round); a rail under
+0.6 m along it may be stepped over; one step of more than 0.31 m in a flight
+of low ones is not found (as high as two low ones); between rails or walls a flight under
+1.3 m wide is lost in some places (1.2 m: 1 of 10, steep or not); on steps
+of 0.3 m and treads of 0.22 m (54 degrees) about 1 walker of 30 gets stuck,
+and of a crowd on high steps a few hop off the open side near the foot;
+doorways under 0.85 m may be lost, and so may a pavement
+narrower than 0.8 m between a wall and a kerb with a 0.3 m doorstep; a cellar
+under the sea's level whose stairs a tile's edge cuts off is lost in about 1
+of 20 placings; a deck in the water within 3.5 m of a footbridge low over it
+is not swum over; a link that jumps a sample or more every frame keeps the
+searches over its tile waiting, as a moving wall does.
 
 `PathSearch` is A* over the samples of the tiles there are (8 ways, no
 step higher than `step_height`, no corner cut past a blocked sample), in
@@ -15073,10 +15109,22 @@ scene drops all, and one refused after all gets its points back with why. In pla
 what waits goes on waiting until it stops.
 
 With the Build tool in hand its set is read `ahead`: every file that may be laid, then the first 64
-cut, each role's first file before any second. What is read ahead comes after all that somebody waits
+cut, each role's first file, in every way it is to break, before any second. What is read ahead comes after all that somebody waits
 for, goes into the library every two seconds at most (each time the scene's draw lists are made anew),
 and what has not started is let go when the tool is put away or another set taken. A file exported again
 after it was loaded is loaded again before it is cut from.
+
+**A set's pieces break in several ways.** A breakable set's files are cut as other files are, in up to four
+ways (`building_piece_cut`'s `way`, `Kit::other_cuts`), which placements take in turn (`Kit::in_turn`), so
+a row of one wall does not break alike. Each way is a dozen meshes to keep in memory (1.2 MB for a plain box,
+4.5 MB for a wall of 5,000 triangles, 25 MB for one of 51,000; not video memory, their triangles stream), so
+the ways past each file's first share 256 MB a scene (`WaysPlan`, building_commands.cpp): until half of it is
+taken a file gets all four, then two, then its one. Kits of one file (another role's, those cut to a length)
+share its ways. In the background every way is cut on the threads (`cut_later`), and the Build tool's set is read
+ahead in them too: each role's first file, then the rest once each is cut in one way, to half of those 256 MB and
+all in all no more than them while the editor runs (what was made ahead stays in memory, built with or not). A
+command without `background` cuts them all where it is run. A kit that is in the scene already is placed again as it
+is: one cut in one way before this goes on breaking so.
 
 **Building sets** (`world/building_set.h`, `editor/src/building_commands.cpp`).
 A set names a modular kit's pieces by role (wall, window, door, corner,
@@ -17314,7 +17362,7 @@ window is such a one, as Windows may give it less time than one in front). Where
   frame if larger than the device's 8 MiB per-frame staging. Cooks are
   capped at 4096 a side for cook memory. Textures are
   asked for when a cell is built, so a cell streamed in draws plain values
-  until its textures are ready.
+  (its cut-outs nothing) until its textures are ready.
   World streaming (N3 part 3): unloading cells is one `Scene::remove_many`,
   a pass over the scene's entities (a few milliseconds at tens of
   thousands of entities, once every `unload_every` frames that unloads
@@ -17391,6 +17439,40 @@ strings in a clipped table (`language_rows`, kept until the languages, the
 scene, the pick or the filter change): 32 languages of 16,384 strings cost
 about 0.04 ms a frame. What is changed in a frame is collected and run
 after the table is drawn, so many changes in one frame all take.
+
+Two who meet in a doorway no wider than both brush past each other. One
+found stuck twice (4 s) goes past the one most in its way who comes the
+other way, after 8 s past one who pushes in beside it, after 12 s past
+whoever it is (`WalkerState::held_by`, `CharacterInput::past`: that one
+alone, whether it lets it or not), a second at a time, and only where no
+wall or shut door ends the way (`room_beyond`). The physics remembers up
+to eight it went past (`Character::passing`): they do not stop each other
+until they are clear, and once told no more they drift apart at 0.5 m/s,
+not over an edge, where letting them collide again flung them up to 0.4 m
+in one step. Two streams of 15 through a door 1 m wide all come through in
+about 35 s, of 25 each way 98 of 100; before, nobody did. Known limit: of
+40 each way at once a sixth to two thirds are stuck and give up.
+
+A walker shoved off its line goes back to it, never nearer than it has
+gone back for already, until the way on is free with 0.2 m to spare
+(`m_off`, `m_back` in `PathFollower`): at a door's jamb it turned to and
+fro for good. A place beside a crowd behind a wall is none, nor is one
+standing by the door a reason to stop there. People who find no room in a
+small room push at its door for about 90 s and fail ("stuck") instead of
+arriving outside.
+
+A way ends on the walkable ground nearest to where one was sent, which where
+no way leads up is the floor below. `WalkerState::come_to_rest` tells the two
+apart: more than 1.5 m (times its size) above or below where it was sent, and
+something fixed to stand on within 0.5 m of that height there, it has
+`failed` ("no way up there", `Walker::short_of`), standing as near as it gets;
+with nothing there the height was given loosely (0 on a hill) and it has
+`arrived`. So has one afloat over the bed it was sent to, and what lies buried
+under that hill is no floor (nor one on the map: wide, under the terrain,
+more than 4 m from anything with an underside between, which a cave has). Followers and orders take `short_of` as being as
+near as it gets. One at the end of a way it was given, a storey off, looks on
+the map once for the rest of it: a trip's road may not know the stairs. A person's trip fails likewise (`PeopleTravel::give_up`). One on a
+deck without a way down fails as stuck: it does not step off.
 
 A walker wedged among people standing slips through them only past one who
 has arrived and stands in its way, with a free spot beyond and the way

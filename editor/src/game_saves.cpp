@@ -472,6 +472,7 @@ std::string GameSaves::save_to(EditorState& state, const std::string& slot, bool
                                {"phase", WalkerState::to_string(r.phase)},
                                {"reason", r.reason.substr(0, k_max_reason)},
                                {"of", {{"position", vec_json(w.of_position)}, {"rotation", quat_json(w.of_rotation)}}}});
+            if (r.short_of != 0.0) walkers.back()["short_of"] = r.short_of;
         };
         if (state.physics != nullptr && state.physics->simulating() && state.walkers != nullptr) {
             std::vector<world::EntityId> ids;
@@ -487,7 +488,7 @@ std::string GameSaves::save_to(EditorState& state, const std::string& slot, bool
                 if (e->person != 0) continue; // (a person's entity walking its trip: neither is the save's)
                 SavedWalker saved;
                 saved.entity = id;
-                saved.resume = {c->feet, w.yaw, c->velocity, w.target, w.settings.speed, w.phase, w.reason};
+                saved.resume = {c->feet, w.yaw, c->velocity, w.target, w.settings.speed, w.phase, w.reason, w.short_of};
                 saved.of_position = e->transform.position;
                 saved.of_rotation = e->transform.rotation;
                 add(saved);
@@ -981,7 +982,7 @@ std::string GameSaves::begin_load(EditorState& state, const std::string& slot, b
                     double yaw = 0.0, speed = 0.0;
                     std::optional<WalkerState::Phase> phase;
                     if (!e.is_object() ||
-                        !only_keys(e, {"entity", "feet", "yaw", "velocity", "target", "speed", "phase", "reason", "of"}) ||
+                        !only_keys(e, {"entity", "feet", "yaw", "velocity", "target", "speed", "phase", "reason", "short_of", "of"}) ||
                         of == nullptr || !of->is_object() || !only_keys(*of, {"position", "rotation"}) ||
                         !e.contains("entity") || !e["entity"].is_number_unsigned() || e["entity"].get<u64>() == 0 ||
                         e["entity"].get<u64>() > world::k_max_any_entity_id || !e.contains("feet") ||
@@ -990,7 +991,8 @@ std::string GameSaves::begin_load(EditorState& state, const std::string& slot, b
                         !e.contains("target") || !read_vec(e["target"], r.target) || !e.contains("speed") ||
                         !finite_in(e["speed"], 0.0, 20.0, speed) || !(static_cast<float>(speed) > 0.0f) || !e.contains("phase") ||
                         !(phase = phase_of(e["phase"])) || !e.value("reason", Json("")).is_string() ||
-                        e.value("reason", std::string()).size() > k_max_reason || !of->contains("position") ||
+                        e.value("reason", std::string()).size() > k_max_reason ||
+                        (e.contains("short_of") && !finite_in(e["short_of"], -1e8, 1e8, r.short_of)) || !of->contains("position") ||
                         !read_vec((*of)["position"], w.of_position) || !of->contains("rotation") ||
                         !read_quat((*of)["rotation"], w.of_rotation))
                         return fail(file + ": a bad walker");

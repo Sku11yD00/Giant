@@ -75,11 +75,22 @@ void jolt_trace(const char* format, ...) {
     log_info("physics", text);
 }
 
+#if defined(JPH_ENABLE_ASSERTS)
+// A check of Jolt's that failed, said as our own are: by itself it only stops there, without a word.
+bool jolt_assert(const char* expression, const char* message, const char* file, JPH::uint line) {
+    giant::detail::assert_failed(expression, message != nullptr ? message : "in Jolt", file, static_cast<int>(line));
+    return true;
+}
+#endif
+
 void jolt_acquire() {
     const std::lock_guard lock(g_jolt_mutex);
     if (g_jolt_users++ == 0) {
         JPH::RegisterDefaultAllocator();
         JPH::Trace = jolt_trace;
+#if defined(JPH_ENABLE_ASSERTS)
+        JPH::AssertFailed = jolt_assert;
+#endif
         JPH::Factory::sInstance = new JPH::Factory();
         JPH::RegisterTypes();
     }
@@ -609,6 +620,7 @@ constexpr float k_swim_acceleration = 4.0f;
 constexpr float k_swim_vertical_acceleration = 15.0f;
 constexpr float k_swim_drag = 0.5f; // per metre: a person's drag over their weight
 constexpr float k_swim_float_up = 0.6f;
+constexpr float k_parting_speed = 0.5f; // metres a second two who went past each other drift apart, in each other still
 constexpr float k_swim_hold = 3.0f;
 constexpr float k_swim_leave = 0.3f;
 // Swimming out onto an edge (swim_out): one this much over its feet (m, or
@@ -1181,6 +1193,37 @@ struct PhysicsWorld::Impl {
             if (user == 0 || impl.part_of_user.empty()) return true;
             const auto it = impl.part_of_user.find(to_id(id));
             return it == impl.part_of_user.end() || it->second != user;
+        }
+    };
+
+    // ... nor anybody (what is there to stand on or under).
+    struct NoPeople final : JPH::BodyFilter {
+        const Impl& impl;
+        const NotItsOwn& others;
+        NoPeople(const Impl& i, const NotItsOwn& o) : impl(i), others(o) {}
+        bool ShouldCollide(const JPH::BodyID& id) const override { return !impl.is_character_body(id) && others.ShouldCollide(id); }
+    };
+
+    // Whether anything is met. (Jolt's AnyHitCollisionCollector may be told once only, and where the edges between faces
+    // are left out, as a CharacterVirtual does, a hull between a post and a lintel is told of both, asked to stop or not.)
+    struct Anything final : JPH::CollideShapeCollector {
+        bool met = false;
+        void AddHit(const JPH::CollideShapeResult&) override {
+            met = true;
+            ForceEarlyOut();
+        }
+    };
+
+    // Whether somebody is overlapped by more than `most`.
+    struct IntoPeople final : JPH::CollideShapeCollector {
+        const Impl& impl;
+        float most;
+        bool met = false;
+        IntoPeople(const Impl& i, float m) : impl(i), most(m) {}
+        void AddHit(const JPH::CollideShapeResult& r) override {
+            if (!impl.is_character_body(r.mBodyID2) || !(r.mPenetrationDepth > most)) return;
+            met = true;
+            ForceEarlyOut();
         }
     };
 
@@ -2408,6 +2451,10 @@ struct PhysicsWorld::Impl {
         // than `calm_speed`, or than it asks to go).
         float calm = 0.0f;
         float calm_speed = 0.0f;
+        // Those it was told to go past (CharacterInput::past) and is still in: gone through until they are clear of
+        // each other, not flung apart when it is told no more; and how it is drawn out of them meanwhile.
+        std::array<CharacterId, 8> passing{};
+        Vec3 parting{};
         std::vector<std::pair<BodyId, u32>> against; // the fixed bodies' parts it touched after its last step
     };
     std::map<CharacterId, Character> characters; // in id order: the same steps every run
@@ -2416,15 +2463,76 @@ struct PhysicsWorld::Impl {
     // (Asked for every body a character's ray meets: looked up, not scanned for.)
     std::unordered_map<JPH::uint32, const Character*> character_bodies;
     u32 slipping = 0; // characters told to slip (none: nothing is looked up as they move)
-    // Whether one of the two slips through the other (CharacterInput::slips).
+    static bool may_slip(const Character& c) { return c.input.slips || c.input.past != k_no_character || c.passing[0] != k_no_character; }
+    const Character* character_at(CharacterId id) const {
+        const auto it = characters.find(id);
+        return it == characters.end() ? nullptr : &it->second;
+    }
+    // Whether one of the two slips through the other (CharacterInput::slips, past).
     bool slip_past(const Character& me, const JPH::BodyID& id) const {
         const auto it = character_bodies.find(id.GetIndexAndSequenceNumber());
         if (it == character_bodies.end()) return false;
         const Character& other = *it->second;
         const bool mine = me.input.slips && (other.input.lets_slip || me.input.gets_out);
         const bool its = other.input.slips && (me.input.lets_slip || other.input.gets_out);
-        if (!mine && !its) return false;
+        const auto goes_past = [this](const Character& a, const Character& b) {
+            if (a.input.past != k_no_character && character_at(a.input.past) == &b) return true;
+            return std::any_of(a.passing.begin(), a.passing.end(), [&](CharacterId in) { return in != k_no_character && character_at(in) == &b; });
+        };
+        const bool one = goes_past(me, other) || goes_past(other, me);
+        if (!mine && !its && !one) return false;
         return std::max(me.desc.radius, other.desc.radius) <= 2.0f * std::min(me.desc.radius, other.desc.radius);
+    }
+    // Where it wants to go over the ground: as told, and out of who it is still in.
+    JPH::Vec3 asks(const Character& c) const {
+        const Vec3 out = slipping > 0 ? c.parting : Vec3{};
+        return {c.input.velocity.x + out.x, 0.0f, c.input.velocity.z + out.z};
+    }
+    // Before a step: who is still in whom (see Character::passing).
+    void part_those_passing() {
+        if (slipping == 0) return;
+        for (auto& [id, c] : characters) c.parting = {};
+        for (auto& [id, c] : characters) {
+            const bool was = may_slip(c);
+            if (c.input.past != k_no_character && c.input.past != id && std::find(c.passing.begin(), c.passing.end(), c.input.past) == c.passing.end()) {
+                // (In more than so many at once: the first of them is let go.)
+                if (c.passing.back() != k_no_character) std::copy(c.passing.begin() + 1, c.passing.end(), c.passing.begin());
+                auto free = std::find(c.passing.begin(), c.passing.end(), k_no_character);
+                *(free != c.passing.end() ? free : c.passing.end() - 1) = c.input.past;
+            }
+            usize kept = 0;
+            for (const CharacterId other : c.passing) {
+                const auto it = other != k_no_character ? characters.find(other) : characters.end();
+                if (it == characters.end()) continue;
+                Character& o = it->second;
+                const JPH::Vec3 off(c.body->GetPosition() - o.body->GetPosition());
+                const float apart = std::hypot(off.GetX(), off.GetZ()), touching = c.desc.radius + o.desc.radius + 2.0f * c.body->GetCharacterPadding();
+                const bool clear = apart > touching || off.GetY() > o.desc.height || -off.GetY() > c.desc.height;
+                if (clear && other != c.input.past) continue;
+                c.passing[kept++] = other;
+                if (clear || other == c.input.past || o.input.past == id) continue; // (on their way through each other still)
+                // (Right in it: to one side, whichever.)
+                const Vec3 away = apart > 1e-3f ? Vec3{off.GetX() / apart, 0.0f, off.GetZ() / apart} : Vec3{1.0f, 0.0f, 0.0f};
+                c.parting = c.parting + away * k_parting_speed;
+                o.parting = o.parting - away * k_parting_speed;
+            }
+            std::fill(c.passing.begin() + static_cast<std::ptrdiff_t>(kept), c.passing.end(), k_no_character);
+            slipping += (may_slip(c) ? 1u : 0u) - (was ? 1u : 0u); // (unsigned: wraps back)
+        }
+        for (auto& [id, c] : characters) {
+            const float l = length(c.parting);
+            if (!(l > 0.0f)) continue;
+            c.parting = c.parting * (std::min(l, k_parting_speed) / l);
+            // (Not over an edge: the other one goes.)
+            if (!c.body->IsSupported()) continue;
+            const Vec3 on = c.parting * (0.6f * c.desc.radius / length(c.parting));
+            const NotItsOwn others(*this, c.desc.user, &c);
+            const NoPeople things(*this, others);
+            const float over = c.desc.step_height + 0.1f;
+            const JPH::RRayCast down{c.body->GetPosition() + JPH::Vec3(on.x, over, on.z), JPH::Vec3(0.0f, -2.0f * over, 0.0f)};
+            JPH::RayCastResult there;
+            if (!system.GetNarrowPhaseQuery().CastRay(down, there, system.GetDefaultBroadPhaseLayerFilter(layers::moving), system.GetDefaultLayerFilter(layers::moving), things)) c.parting = {};
+        }
     }
     bool is_character_body(JPH::BodyID b) const { return character_bodies.contains(b.GetIndexAndSequenceNumber()); }
     void index_character(const Character& c) { character_bodies.insert_or_assign(c.body->GetInnerBodyID().GetIndexAndSequenceNumber(), &c); }
@@ -3671,7 +3779,7 @@ struct PhysicsWorld::Impl {
         JPH::Vec3 v = to_jolt(c.velocity);
         const JPH::Vec3 was = v;
         const JPH::Vec3 ground = cv.GetGroundVelocity();
-        JPH::Vec3 want(c.input.velocity.x, 0.0f, c.input.velocity.z);
+        JPH::Vec3 want = asks(c);
         if (calm) {
             const JPH::Vec3 over_ground(v.GetX() - ground.GetX(), 0.0f, v.GetZ() - ground.GetZ());
             const float most = std::max(c.calm_speed, want.Length());
@@ -3745,12 +3853,89 @@ struct PhysicsWorld::Impl {
         const JPH::RVec3 from = cv.GetPosition();
         cv.ExtendedUpdate(dt, gravity, update, system.GetDefaultBroadPhaseLayerFilter(layers::moving),
                           system.GetDefaultLayerFilter(layers::moving), NotItsOwn(*this, c.desc.user, &c), {}, temp);
+        const bool over = towards_ground && !calm && over_corner(c, from, out, want, gravity, dt);
         c.velocity = from_jolt(JPH::Vec3(cv.GetPosition() - from) / dt);
+        if (over) { // (put down on the edge's rim it may be pushed off it: no speed of its own, which would build up step by step)
+            const float fast = std::hypot(c.velocity.x, c.velocity.z), most = std::hypot(out.GetX(), out.GetZ());
+            if (fast > most) c.velocity = {c.velocity.x * most / fast, c.velocity.y, c.velocity.z * most / fast};
+        }
         if (calm) { // (pushed out of what it grew into: no run into it)
             c.against.clear();
         } else {
             bump(c, out, was);
         }
+    }
+
+    // Held at the edge of a step it could take: met right at its edge, or its corner, Jolt goes by the top's normal, takes
+    // it for ground to walk on and tries no step up, while the edge itself is as good as a wall. So from a step higher,
+    // and down again onto what is there; where that gets it no farther, or only onto a ledge too narrow to go on from (a
+    // wall's courses, stairs as steep as a ladder), it stays where it was (false).
+    bool over_corner(Character& c, const JPH::RVec3& from, const JPH::Vec3& out, const JPH::Vec3& want, const JPH::Vec3& gravity, float dt) {
+        JPH::CharacterVirtual& cv = *c.body;
+        const float speed = want.Length();
+        if (!(speed > 0.1f) || !(c.desc.step_height > 0.0f) || !cv.IsSupported()) return false;
+        const JPH::Vec3 asked(out.GetX(), 0.0f, out.GetZ()), moved(cv.GetPosition() - from);
+        const float walkable = std::cos(JPH::DegreesToRadians(c.desc.max_slope_degrees));
+        const double feet = cv.GetPosition().GetY();
+        // (Held as it goes into the edge: met at a slant one slides along it.)
+        bool edge = false;
+        JPH::RVec3 top = cv.GetPosition(); // the highest of them,
+        JPH::Vec3 ahead = want / speed;    // and the way into it
+        for (const JPH::CharacterContact& k : cv.GetActiveContacts()) {
+            if (!k.mHadCollision || k.mWasDiscarded || k.mCharacterB != nullptr || k.mMotionTypeB == JPH::EMotionType::Dynamic || !(k.mContactNormal.GetY() < walkable) ||
+                !(k.mSurfaceNormal.GetY() >= walkable) || static_cast<double>(k.mPosition.GetY()) - feet > static_cast<double>(c.desc.step_height)) {
+                continue;
+            }
+            const JPH::Vec3 into = JPH::Vec3(-k.mContactNormal.GetX(), 0.0f, -k.mContactNormal.GetZ()).NormalizedOr(JPH::Vec3::sZero());
+            if (!(into.Dot(want) > 0.2f * speed) || !(moved.Dot(into) < 0.1f * asked.Dot(into) * dt)) continue;
+            if (edge && !(k.mPosition.GetY() > top.GetY())) continue;
+            edge = true;
+            top = k.mPosition;
+            ahead = into;
+        }
+        if (!edge) return false;
+        const auto gone = [&] { return JPH::Vec3(cv.GetPosition() - from).Dot(ahead); };
+        const float before = gone(), most = asked.Dot(ahead) * dt;
+        const JPH::RVec3 held = cv.GetPosition();
+        const auto broad = system.GetDefaultBroadPhaseLayerFilter(layers::moving);
+        const auto layer = system.GetDefaultLayerFilter(layers::moving);
+        const NotItsOwn others(*this, c.desc.user, &c);
+        const NoPeople things(*this, others);
+        // (Under a low ceiling only as high as the edge.)
+        JPH::Vec3 up(0.0f, c.desc.step_height, 0.0f);
+        const auto room = [&] {
+            Anything hit;
+            cv.CheckCollision(held + up, cv.GetRotation(), ahead, 0.0f, cv.GetShape(), held, hit, broad, layer, things, {});
+            if (hit.met) return false;
+            // (Those it touches in a crowd are beside it: only not up into one standing over it, who would be flung off.)
+            IntoPeople into(*this, 0.1f * c.desc.radius);
+            cv.CheckCollision(held + up, cv.GetRotation(), ahead, 0.0f, cv.GetShape(), held, into, broad, layer, others, {});
+            return !into.met;
+        };
+        if (!room()) {
+            up.SetY(std::min(static_cast<float>(static_cast<double>(top.GetY()) - feet) + 1.1f * cv.GetCharacterPadding(), c.desc.step_height));
+            if (!(up.GetY() > 0.0f) || !room()) return false;
+        }
+        // What is stood on a little past the edge, from head height down: no higher than one walks up from there.
+        const float past = 0.5f * c.desc.radius, over = 0.95f * c.desc.height;
+        const JPH::RRayCast down_there{top + past * ahead + JPH::Vec3(0.0f, over, 0.0f), JPH::Vec3(0.0f, -over, 0.0f)};
+        JPH::RayCastResult there;
+        if (system.GetNarrowPhaseQuery().CastRay(down_there, there, broad, layer, things) &&
+            over * (1.0f - there.mFraction) > past * std::tan(JPH::DegreesToRadians(c.desc.max_slope_degrees)) + 0.1f * past) {
+            return false;
+        }
+        cv.SetPosition(held + up);
+        cv.RefreshContacts(broad, layer, others, {}, temp);
+        cv.SetLinearVelocity(asked);
+        cv.Update(dt, gravity, broad, layer, others, {}, temp);
+        const bool down = cv.StickToFloor(-up * 1.05f, broad, layer, others, {}, temp);
+        const bool on = down && gone() > std::max(before, 0.0f) + 0.5f * most;
+        if (!on) {
+            cv.SetPosition(held);
+            cv.RefreshContacts(broad, layer, others, {}, temp);
+        }
+        cv.SetLinearVelocity(out);
+        return on;
     }
 
     // A fixed step swimming: through the water at its input (carried by the
@@ -3760,7 +3945,7 @@ struct PhysicsWorld::Impl {
         JPH::CharacterVirtual& cv = *c.body;
         const JPH::Vec3 v = to_jolt(c.velocity);
         const JPH::Vec3 flow(wet.flow_x, 0.0f, wet.flow_z);
-        JPH::Vec3 want(c.input.velocity.x, 0.0f, c.input.velocity.z);
+        JPH::Vec3 want = asks(c);
         const float across = want.Length();
         if (across > c.desc.swim_speed) want *= c.desc.swim_speed / across;
         const JPH::Vec3 flat(v.GetX(), 0.0f, v.GetZ());
@@ -4144,7 +4329,7 @@ void PhysicsWorld::clear() {
         moved.mantling = false;
         moved.body = fresh->make_character(c.desc, from_jolt_r(c.body->GetPosition()), c.velocity);
         if (moved.body != nullptr) {
-            fresh->slipping += moved.input.slips ? 1u : 0u;
+            fresh->slipping += Impl::may_slip(moved) ? 1u : 0u;
             fresh->index_character(fresh->characters.emplace(id, std::move(moved)).first->second); // (where it is kept)
         }
     }
@@ -4460,7 +4645,9 @@ std::optional<LocalBounds> PhysicsWorld::local_bounds(BodyId id) const {
 }
 
 u64 PhysicsWorld::user(BodyId id) const {
-    return contains(id) ? m_impl->bodies_interface().GetUserData(from_id(id)) : 0;
+    // (Without a lock: a ray's filter asks it with a body locked. Between steps.)
+    const JPH::Body* b = m_impl->system.GetBodyLockInterfaceNoLock().TryGetBody(from_id(id));
+    return b != nullptr ? b->GetUserData() : 0;
 }
 
 void PhysicsWorld::set_transform(BodyId id, const DVec3& position, const Quat& rotation) {
@@ -4852,6 +5039,7 @@ u32 PhysicsWorld::step(double seconds) {
         std::sort(m_impl->in_water.begin() + static_cast<std::ptrdiff_t>(step_in_water), m_impl->in_water.end(),
                   [](const InWater& x, const InWater& y) { return x.body < y.body; });
         m_impl->swell_seconds += k_step_seconds;
+        m_impl->part_those_passing();
         for (auto& [id, c] : m_impl->characters) {
             c.previous = from_jolt_r(c.body->GetPosition());
             if (!c.carrier.IsInvalid() || c.held) { // (not stepped: out of the water as far as it knows)
@@ -5134,7 +5322,7 @@ void PhysicsWorld::remove_character(CharacterId id) {
     m_impl->wake_in(it->second.body->GetShape()->GetWorldSpaceBounds(it->second.body->GetCenterOfMassTransform(),
                                                                       JPH::Vec3::sOne()));
     m_impl->character_bodies.erase(it->second.body->GetInnerBodyID().GetIndexAndSequenceNumber());
-    m_impl->slipping -= it->second.input.slips ? 1u : 0u;
+    m_impl->slipping -= Impl::may_slip(it->second) ? 1u : 0u;
     m_impl->characters.erase(it);
 }
 
@@ -5173,8 +5361,9 @@ bool PhysicsWorld::contains_character(CharacterId id) const { return m_impl->cha
 void PhysicsWorld::set_character_input(CharacterId id, const CharacterInput& input) {
     const auto it = m_impl->characters.find(id);
     if (it == m_impl->characters.end() || !valid_input(input)) return;
-    m_impl->slipping += (input.slips ? 1u : 0u) - (it->second.input.slips ? 1u : 0u); // (unsigned: wraps back)
+    const bool was = Impl::may_slip(it->second);
     it->second.input = input;
+    m_impl->slipping += (Impl::may_slip(it->second) ? 1u : 0u) - (was ? 1u : 0u); // (unsigned: wraps back)
 }
 
 void PhysicsWorld::jump(CharacterId id, float speed) {
@@ -5536,6 +5725,8 @@ bool PhysicsWorld::is_character_body(BodyId id) const {
     return id != k_no_body && m_impl->is_character_body(from_id(id));
 }
 
+bool PhysicsWorld::is_dynamic(BodyId id) const { return contains(id) && m_impl->bodies_interface().GetMotionType(from_id(id)) == JPH::EMotionType::Dynamic; }
+
 std::optional<RayHit> PhysicsWorld::raycast(const DVec3& origin, const Vec3& direction, double max_distance) const {
     return raycast(origin, direction, max_distance, RayFilter{});
 }
@@ -5553,7 +5744,7 @@ std::optional<RayHit> PhysicsWorld::raycast(const DVec3& origin, const Vec3& dir
     struct Filter final : JPH::BodyFilter {
         const RayFilter* f = nullptr;
         bool ShouldCollideLocked(const JPH::Body& body) const override {
-            if (f->fixed_only && !body.IsStatic()) return false;
+            if ((f->fixed_only && !body.IsStatic()) || (f->no_dynamic && body.IsDynamic())) return false;
             if (f->body != k_no_body && to_id(body.GetID()) != f->body) return false;
             return !f->accept || f->accept(to_id(body.GetID()), body.GetUserData());
         }
