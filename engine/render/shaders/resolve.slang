@@ -1357,6 +1357,12 @@ float3 hair_shadow_side(float3 surface_n, float3 l) {
     return surface_n * clamp(dot(surface_n, l) * 8.0, -1.0, 1.0);
 }
 
+// What shade() left of the surface's diffuse colour for ambient light (its
+// last call's), and that of a pixel's own surface: shade_pixel writes it
+// for near_light.slang, which adds the near light times it.
+static float3 g_near_weight = float3(0.0, 0.0, 0.0);
+static float3 g_near_own = float3(0.0, 0.0, 0.0);
+
 // Lights a surface: one sun (GGX specular, Lambert diffuse) plus the
 // ambient light, before exposure and tone mapping. `variance`: the
 // normal's change across the pixel (specular AA); `sun`: how much of the
@@ -1463,6 +1469,7 @@ float3 shade(Extras e, Frame f, float3 world, float3 n, float3 base, float rough
     const float3 diffuse_weight = diffuse_color * (lobes.film ? 1.0 - f0 : saturate(1.0 - fss_ess - fms_ems));
     color += (diffuse_weight + fms_ems) * ambient_diffuse + spec_weight * ambient_specular;
     diffuse_part += diffuse_weight * ambient_diffuse;
+    g_near_weight = diffuse_weight + fms_ems; // (what near_light.slang's light is multiplied by)
     // (By night the moon's and the sky's light seen as the rods see it; the
     // lamps' light, added after, keeps its colour, and so does what of it
     // the bounce carries or the voxel cone mirrors: the ambient is greyed
@@ -2717,6 +2724,7 @@ static bool g_mirror = false;
 // (Off in what shade_mirror hands over as well: turn one on again in both.)
 Extras of_view(Extras e) {
     if (!g_mirror) return e;
+    e.near_on = 0u;
     e.far_on = 0u;
     e.reflect_on = 0u;
     e.ao_on = 0u;
@@ -3874,6 +3882,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     if (air.dust) {
         o.radiance.rgb = apply_dust(extras, f, o.radiance.rgb, view_dir, air.distance, through);
     }
+    g_near_weight *= through; // (the near light is added after: as dimmed by the air as the rest)
     if (o.radiance.a > 0.5) { // (a lit surface or the sky: what a half float holds; plain colours as they are)
         o.radiance.rgb = min(o.radiance.rgb, float3(60000.0, 60000.0, 60000.0));
     }
@@ -3942,7 +3951,7 @@ float mix_in(inout Mixed m, Frame f, float4 radiance, float share) {
     return 0.0;
 }
 
-Shaded shade_pixel(float4 position, bool spread) {
+Shaded shade_pixel_turns(float4 position, bool spread) {
     g_bounce_pass = true;
     const uint2 pixel = uint2(position.xy);
     const uint2 vis = read_texture_uint2(push.vis).Load(int3(int2(pixel), 0));
@@ -3974,7 +3983,9 @@ Shaded shade_pixel(float4 position, bool spread) {
     float4 lent = float4(0.0, 0.0, 0.0, 0.0);
     bool lendable = false;
     SunLent sun_lent = no_sun_lent();
+    g_near_weight = float3(0.0, 0.0, 0.0);
     Shaded o = shade_surface(f, extras, position, vis, s, variance, spread, true, true, lent, lendable, sun_lent);
+    g_near_own = g_near_weight;
     if (groups == 0u || extras.edge_on == 0u) {
         return o;
     }
@@ -4027,6 +4038,20 @@ Shaded shade_pixel(float4 position, bool spread) {
     // here, and the pixel left alone by what follows.
     const float3 exposed = light * f.exposure;
     return plain_output(m.plain + tone_map_screen(f, exposed) * m.lit_share);
+}
+
+// shade_pixel_turns, and for the near light (extras.near_on) the pixel's
+// own surface's diffuse colour left for ambient light: none where the pixel
+// is shown as it is (the background, debug views, a part tone mapped here).
+Shaded shade_pixel(float4 position, bool spread) {
+    g_near_own = float3(0.0, 0.0, 0.0);
+    const Shaded o = shade_pixel_turns(position, spread);
+    const Extras extras = of_view(load_extras(push.extras, push.extras_offset));
+    if (extras.near_on != 0u) {
+        const float3 weight = o.radiance.a > 0.0 ? saturate(g_near_own) : float3(0.0, 0.0, 0.0);
+        write_texture(extras.near_albedo)[uint2(position.xy)] = float4(weight, 1.0);
+    }
+    return o;
 }
 
 struct Output {

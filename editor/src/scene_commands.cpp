@@ -1433,6 +1433,8 @@ Json render_settings_json(const EditorState& state) {
             {"glass_back_walls", state.render_settings.glass_back_walls},
             {"ambient_occlusion", state.render_settings.ambient_occlusion},
             {"ambient_occlusion_radius", state.render_settings.ambient_occlusion_radius},
+            {"near_light", state.render_settings.near_light},
+            {"near_light_strength", state.render_settings.near_light_strength},
             {"half_size_bounce", state.render_settings.half_size_bounce},
             {"contact_shadows", state.render_settings.contact_shadows},
             {"contact_shadow_length", state.render_settings.contact_shadow_length},
@@ -1585,6 +1587,7 @@ Json render_settings_json(const EditorState& state) {
                 {"bodies", s.gi_bodies}}},
               {"reflections", {{"voxel", s.reflections}, {"screen", s.screen_reflections}, {"glossy", s.glossy_reflections}, {"glass_back_walls", s.glass_back_walls}}},
               {"ambient_occlusion", s.ambient_occlusion},
+              {"near_light", s.near_light},
               {"half_size_bounce", s.half_size_bounce},
               {"sun_pass", s.sun_pass},
               {"open_pass", s.open_pass},
@@ -4681,6 +4684,10 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "ambient_occlusion: creases, corners and contact darken the ambient light and reflections, found "
          "in this frame's depth out to ambient_occlusion_radius metres (default 1), and the ambient light "
          "comes from the open direction there (default on; lit views; last_frame.ambient_occlusion). "
+         "near_light: light bounced between things nearer than ambient_occlusion_radius, too close for the "
+         "voxel bounce light (a red rug tints a wall's foot), from this frame's lit picture, times "
+         "near_light_strength (0 to 4, default 1); needs ambient_occlusion (default on; the lit view; "
+         "last_frame.near_light). "
          "half_size_bounce: the bounce light (gi) worked out in a pass of its own, once for each 2 x 2 pixels, and "
          "taken up by the pixels round it that show the same surface; any other works its own out (default on; "
          "lit views with gi; last_frame.half_size_bounce). "
@@ -4866,6 +4873,8 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"glass_back_walls", {{"type", "boolean"}}},
                 {"ambient_occlusion", {{"type", "boolean"}}},
                 {"ambient_occlusion_radius", number(0.1, 4, "Metres creases and contact are looked for out to. Default 1.")},
+                {"near_light", {{"type", "boolean"}}},
+                {"near_light_strength", number(0, 4, "How much of the near bounce light is added. Default 1.")},
                 {"half_size_bounce", {{"type", "boolean"}}},
                 {"contact_shadows", {{"type", "boolean"}}},
                 {"contact_shadow_length", number(0.05, 2, "Metres contact shadows are looked for towards the sun. Default 0.3.")},
@@ -5055,6 +5064,8 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.glass_back_walls = args.value("glass_back_walls", r.glass_back_walls);
              r.ambient_occlusion = args.value("ambient_occlusion", r.ambient_occlusion);
              r.ambient_occlusion_radius = args.value("ambient_occlusion_radius", r.ambient_occlusion_radius);
+             r.near_light = args.value("near_light", r.near_light);
+             r.near_light_strength = args.value("near_light_strength", r.near_light_strength);
              r.half_size_bounce = args.value("half_size_bounce", r.half_size_bounce);
              r.contact_shadows = args.value("contact_shadows", r.contact_shadows);
              r.contact_shadow_length = args.value("contact_shadow_length", r.contact_shadow_length);

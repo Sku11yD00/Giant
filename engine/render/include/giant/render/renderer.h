@@ -1524,6 +1524,13 @@ struct RenderSettings {
     // comes from the open direction there (the bent normal).
     bool ambient_occlusion = true;
     float ambient_occlusion_radius = 1.0f;
+    // Near light (lit views, with ambient_occlusion): light bounced between things nearer than
+    // ambient_occlusion_radius, too close for the voxel world's bounce light (a red rug tinting a
+    // wall's foot, the floor lighting a table's underside), from this frame's lit picture
+    // (near_light.slang: a visibility bitmask over ambient occlusion's slices, half size, a
+    // spatial denoise, no history), times near_light_strength (0 to 4).
+    bool near_light = true;
+    float near_light_strength = 1.0f;
     // Bounce light (gi) for what each pixel shows worked out in a pass of its own
     // (resolve.slang's cs_bounce), once for each 2 x 2 pixels, and taken up by the pixels about
     // each that show the same surface (within half a voxel, facing alike); a pixel none of whose
@@ -2517,6 +2524,7 @@ struct RenderStats {
     bool planar_water = false;       // the view drawn is water's surface's
     bool air_light = false;          // the light in the air (light shafts, lamps in fog) worked out
     bool ambient_occlusion = false;  // GTAO on
+    bool near_light = false;         // the near light gathered and added (RenderSettings::near_light)
     bool half_size_bounce = false;   // bounce light worked out at half size (RenderSettings::half_size_bounce)
     bool glass_film_pass = false;    // and frosted or snowed on glass's film likewise, in a pass before its own
     bool sun_pass = false;           // sun shadows looked up, in their own pass before shading (lit views with shadows, or with open_pass)
@@ -3221,6 +3229,9 @@ private:
     u32 ensure_sample_targets(u32 samples);
     void sort_samples(rhi::CommandList& cmd, const FrameData& data, bool gpu);
     bool ensure_subsurface(); // skin's targets (false: none to be had)
+    bool ensure_near();       // the near light's targets (false: none to be had)
+    void add_near_light(rhi::CommandList& cmd, const FrameData& data, const RenderSettings& settings,
+                        rhi::TextureHandle radiance);
     // Skin's light spread and added to the rest (m_subsurface[0] then
     // stands for the radiance), with the kernel uploaded.
     void spread_skin(rhi::CommandList& cmd, const FrameData& data, const rhi::TransientMemory& kernel);
@@ -3524,6 +3535,16 @@ private:
     u32 m_ao_width = 0;
     u32 m_ao_height = 0;
     bool m_ao_ready = false;     // its textures made for this size
+    // The near light (RenderSettings::near_light; near_light.slang): shading's diffuse colour
+    // left for ambient light (rgba8, the frame's size), the light gathered and denoised (rgba16_float,
+    // ambient occlusion's half size), and the pass adding it to the radiance.
+    rhi::PipelineHandle m_near_gather;
+    rhi::PipelineHandle m_near_denoise;
+    rhi::PipelineHandle m_near_add;
+    rhi::TextureHandle m_near_albedo;
+    rhi::TextureHandle m_near_raw;
+    rhi::TextureHandle m_near;
+    bool m_near_ready = false;
     // Bounce light in a pass of its own (RenderSettings::half_size_bounce; resolve.slang's
     // cs_bounce): each pixel's light and its trust (rgba16_float), the frame's size.
     rhi::PipelineHandle m_bounce_pass;
