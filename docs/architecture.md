@@ -15220,9 +15220,11 @@ degree roof would else hang over the windows). Such a roof lies half a
 wall's thickness up its slope higher, so the walls' outer top edges stay in
 its slabs; one with no overhang ends over them. 0 for houses built wall to
 wall, on sides in whole sixteenths of the module: two roofs in one plane
-would show through each other. A flat roof ends at its walls; on a rectangle
-off the module its last row and column are cut up to sixteenths, what that is
-over shared by both sides.
+would show through each other. A flat roof on an outline with right angles
+ends at its walls: on a rectangle off the module its last row and column are
+cut up to sixteenths, what that is over shared by both sides; an L, U or T is
+parted at its corners' lines and each part's last tiles are cut to fit. On any
+other outline it is whole tiles, those whose middle lies inside.
 
 *Roof edges.* A set with a trim, fascia or gutter (role roof_edge: files
 named Roof_Edge, Gutter, Roof_Gutter, Fascia, Eaves) gets it along the eaves of every
@@ -15240,7 +15242,9 @@ end to end, the last on each side cut to fit. A file's outer side is the
 one its body lies on from its own origin (one made round its origin: +z).
 Round a hip roof the long sides' run past the corners by the edge's depth
 and the ends' butt between them, so no corner piece is needed. Up a gable's
-ends they lie on the slabs' ends, flush with their top, meeting at the ridge;
+ends they lie on the slabs' ends, flush with their top, meeting at the ridge
+(over 45 degrees a little short of it, or their square ends would stand up
+through each other), the ridge's own piece running on over them;
 the eaves' run on past them and close the corner. Round a flat roof they hang
 on the walls' faces, a centimetre over the tiles, whatever the outline: at a
 right angle one runs over the other's end, at any other both run to where

@@ -358,14 +358,14 @@ void BuildingPanel::draw_new_buildings() {
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 7.0f);
     if (ImGui::SliderFloat("Roof pitch", &pitch, 5.0f, 75.0f, "%.0f deg")) run("set_viewport_tool", {{"build_pitch", pitch}});
     item_help("Roof pitch", "How steep a gable or hip roof is.");
+    ImGui::EndDisabled();
     float overhang = tool.build_overhang;
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 7.0f);
     if (ImGui::SliderFloat("Roof overhang", &overhang, 0.0f, 2.0f, "%.2f m", ImGuiSliderFlags_AlwaysClamp)) run("set_viewport_tool", {{"build_overhang", overhang}});
-    item_help("Roof overhang", "How far a gable or hip roof reaches past the walls. At most half a module, and less at a steep roof's eaves. 0 for houses built wall to wall.");
+    item_help("Roof overhang", "How far a gable or hip roof reaches past the walls. At most half a module, and less at a steep roof's eaves. 0 for houses built wall to wall (a flat roof then has no edge either).");
     bool edges = tool.build_roof_edges;
     if (ImGui::Checkbox("Roof edges", &edges)) run("set_viewport_tool", {{"build_roof_edges", edges}});
     item_help("Roof edges", "The set's trim, fascia or gutter along the eaves, up a gable's slanting ends and round a flat roof, when it has one (role roof_edge). A gutter only runs level. With no overhang, only the eaves.");
-    ImGui::EndDisabled();
     ImGui::EndDisabled();
     int windows = static_cast<int>(tool.build_windows);
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 7.0f);
