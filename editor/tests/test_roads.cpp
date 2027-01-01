@@ -412,7 +412,7 @@ GIANT_TEST("road meshes: a picture of a road reaches what is drawn as it lies in
     // Unstretched: 4 m (half its mean width) over 0.797 of the image's height, and its width is twice that.
     GIANT_CHECK(std::abs(is.length - 4.0f / is.to * 2.0f) < 0.01f);
     // A slab off it wears no picture: its bare tarmac's colour, 90 of 255 (sRGB), times the road's own.
-    const RoadPicture picture = road_picture(textures.entry(textures.request(road.road_maps)[0])->summary, road_image_look(road));
+    const RoadPicture picture = road_picture(textures.entry(textures.request(road.road_maps)[0])->summary, nullptr, road_image_look(road));
     GIANT_CHECK(picture.fit.half && std::abs(picture.color.x - 0.1022f) < 0.012f && std::abs(picture.color.z - 0.1022f) < 0.012f);
     // Its settings, each alone; no mesh made again for any.
     world::RecipeStep& s = scene.recipe.steps[0];

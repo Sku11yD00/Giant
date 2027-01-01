@@ -113,6 +113,23 @@ Span bare_road(const ImageProfile& p, Span road, Span core) {
     // (A line's edge may lie in the slice beside it, a little of it.)
     if (bare.first > road.first) ++bare.first;
     if (bare.last < road.last) --bare.last;
+    // At a crossing this part is laid back and forth across the road, mirrored each time. Where the
+    // surface leans at an end (the rise beside a line, a wheel's rut) it leans the other way past
+    // the turn, and the light on it steps: a band as straight as a ruler along the junction. Where
+    // the picture darkens towards a line its turn shows too. Those ends are left out, a third of
+    // it at most each, by three slices' mean (one alone may be a stone).
+    const Vec3 middle = usual_color(p, bare);
+    std::vector<float> steps;
+    for (usize k = bare.first; k < bare.last; ++k) steps.push_back(apart(p[k].color, middle));
+    const float even = std::max(1.5f * middle_of(steps), 0.006f);
+    constexpr float k_level = 0.03f; // (its light then steps by a twentieth at most, the sun half way up)
+    const usize most_cut = bare.size() / 3;
+    const auto uneven = [&](usize k) {
+        return std::fabs(p[k].lean + p[k + 1].lean + p[k + 2].lean) > 3.0f * k_level ||
+               apart((p[k].color + p[k + 1].color + p[k + 2].color) * (1.0f / 3.0f), middle) > even;
+    };
+    for (usize cut = 0; cut < most_cut && bare.first > road.first && uneven(bare.first); ++cut) ++bare.first;
+    for (usize cut = 0; cut < most_cut && bare.last < road.last && uneven(bare.last - 3); ++cut) --bare.last;
     return bare;
 }
 

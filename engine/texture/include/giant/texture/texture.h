@@ -185,6 +185,9 @@ struct ColorSummary {
 // near it. Other kinds, or contents that do not decode, give the default
 // (white, fully covered).
 ColorSummary summarize_color(const Cooked& texture, u32 max_side = 512);
+// A cooked normal map's slices alone (`across` and `down`: x and y as stored, 0.5 upright, their
+// means): how each strip of the image leans. White, which is no lean, for another kind.
+ColorSummary summarize_normal(const Cooked& texture, u32 max_side = 512);
 
 // The plain mean of a cooked roughness_metal texture's roughness, 0 to 1, measured on its
 // finest level (at most `blocks` x `blocks` of its 4x4 blocks, spread evenly: a millisecond).
