@@ -36,8 +36,15 @@ u32 physics_workers() {
 
 } // namespace
 
+// What the editor's bodies are made with, at any amount of destruction.
+static sim::ScenePhysicsSettings body_settings() {
+    sim::ScenePhysicsSettings settings;
+    settings.hulls_behind = true; // (a new house's break shapes never hold a frame up)
+    return settings;
+}
+
 PhysicsState::PhysicsState()
-    : m_jobs(physics_workers()), m_physics(m_jobs, sim::PhysicsSettings{.step_budget_ms = 10.0}), m_bodies(m_physics),
+    : m_jobs(physics_workers()), m_physics(m_jobs, sim::PhysicsSettings{.step_budget_ms = 10.0}), m_bodies(m_physics, body_settings()),
       m_forest(m_physics),
       m_ballistics(m_physics) {
     m_bodies.set_dust(&m_dust);
@@ -147,7 +154,7 @@ std::vector<PhysicsState::ShotHit> PhysicsState::take(std::span<const sim::Bulle
 
 void PhysicsState::set_destruction(const DestructionQuality& quality) {
     m_destruction = quality;
-    m_bodies.set_settings(quality.physics(sim::ScenePhysicsSettings{}));
+    m_bodies.set_settings(quality.physics(body_settings()));
     m_marks.set_share(quality.amounts().marks);
 }
 

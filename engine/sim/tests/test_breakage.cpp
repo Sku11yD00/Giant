@@ -10,6 +10,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <thread>
 
 using namespace giant;
 using namespace giant::sim;
@@ -760,6 +761,79 @@ GIANT_TEST("breakage: a pre-cut kit stands as its first level, a broken piece co
     GIANT_CHECK(follow.stats().broken_kits == 0 && follow.piece_poses().empty());
     const auto again = physics.raycast({0.0, 10.0, 0.0}, {0.0f, -1.0f, 0.0f}, 20.0);
     GIANT_CHECK(again && std::fabs(again->point.y - 2.0) < 0.02);
+}
+
+GIANT_TEST("breakage: hulls made behind: a new kit's body waits for them, never lost, never late for a flush") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    ScenePhysicsSettings behind;
+    behind.hulls_behind = true;
+    ScenePhysics follow(physics, behind);
+    Scene scene;
+    ground(scene);
+    // (A big one first: its hulls take the worker far longer than a sync, so the first look finds none ready.)
+    world::Kit big = precut();
+    big.name = "big";
+    const world::KitPiece top = big.pieces[2];
+    for (int i = 0; i < 3000; ++i) {
+        big.pieces.push_back(top);
+        big.pieces.back().transform.position = {2.0 * (i % 50), 1.5, 2.0 + 2.0 * (i / 50)};
+    }
+    scene.kits = {big, precut()};
+    const EntityId large = place(scene, "big", {100.0, 0.0, 0.0});
+    const EntityId small = place(scene, "precut", {0.0, 0.0, 0.0});
+    Entity box;
+    box.shape = world::Shape::cube;
+    box.transform.position = {-10.0, 0.5, 0.0};
+    const EntityId block = scene.add(box);
+    const auto sync = [&] {
+        const world::SceneChanges c = scene.take_changes();
+        follow.sync(scene, c.ids, c.all);
+    };
+    const auto wait_for = [&](EntityId id) {
+        const auto start = std::chrono::steady_clock::now(); // (a worker may be slow to get a core)
+        while (follow.body_of(id) == k_no_body && std::chrono::steady_clock::now() - start < std::chrono::seconds(60)) {
+            GIANT_CHECK(follow.grounds_waiting()); // (said to be on its way all along)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            sync();
+        }
+        return follow.body_of(id) != k_no_body;
+    };
+    sync();
+    GIANT_CHECK(follow.body_of(large) == k_no_body);
+    GIANT_CHECK(follow.body_of(block) != k_no_body); // (what needs no hulls is not held up)
+    GIANT_CHECK(wait_for(large) && wait_for(small));
+    sync();
+    GIANT_CHECK(!follow.grounds_waiting());
+    const auto hit = physics.raycast({0.0, 10.0, 0.0}, {0.0f, -1.0f, 0.0f}, 20.0);
+    GIANT_CHECK(hit && std::fabs(hit->point.y - 2.0) < 0.02 && follow.entity_of(hit->body) == small);
+    // Another kit comes: those there already keep their hulls, so one more of them has its body at once.
+    world::Kit other = precut();
+    other.name = "other";
+    other.pieces[1].transform.scale.x = 1.5f;
+    scene.kits.push_back(other);
+    const EntityId second = place(scene, "big", {100.0, 0.0, 200.0});
+    sync();
+    GIANT_CHECK(follow.body_of(second) != k_no_body && follow.body_of(large) != k_no_body);
+    // A kit made anew is stood on as it was until its new hulls are in, then as it is.
+    for (world::KitPiece& p : scene.kits[0].pieces) p.transform.scale.y *= 1.5f;
+    const BodyId was = follow.body_of(large);
+    sync();
+    GIANT_CHECK(follow.body_of(large) == was);
+    follow.flush(scene, {}, false); // (and a flush has them all at once)
+    GIANT_CHECK(!follow.grounds_waiting() && follow.body_of(large) != k_no_body);
+    const auto taller = physics.raycast({102.0, 10.0, 4.0}, {0.0f, -1.0f, 0.0f}, 20.0);
+    GIANT_CHECK(taller && std::fabs(taller->point.y - 2.25) < 0.02);
+    // Taken away while it waits: nothing left behind.
+    scene.kits[0].pieces.pop_back();
+    const EntityId gone = place(scene, "big", {-300.0, 0.0, 0.0});
+    sync();
+    GIANT_CHECK(follow.body_of(gone) == k_no_body);
+    scene.remove(gone);
+    sync();
+    GIANT_CHECK(wait_for(second));
+    follow.flush(scene, {}, false);
+    GIANT_CHECK(follow.body_of(gone) == k_no_body && !follow.grounds_waiting());
 }
 
 GIANT_TEST("breakage: a piece of several hulls (a wall round its doorway) stands open in the middle and falls as one") {

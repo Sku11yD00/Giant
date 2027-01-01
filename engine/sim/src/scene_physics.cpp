@@ -1224,6 +1224,17 @@ bool ScenePhysics::ground_waiting(const world::Terrain& terrain, const DVec3& at
     return false;
 }
 
+bool ScenePhysics::hulls_on_their_way(const world::Scene& scene, world::EntityId id) const {
+    const world::Entity* const e = scene.find_here(id);
+    if (e == nullptr || e->shape != world::Shape::kit || e->body == world::BodyKind::none || is_joined(id) || kept_of(scene, *e) != nullptr) return false;
+    const auto it = m_entities.find(id);
+    if (it != m_entities.end() && (it->second.in != 0 || (!it->second.remake && same_body(it->second.look, *e)))) return false; // (no body made)
+    const world::Kit* const kit = kit_for(*e);
+    if (kit == nullptr) return false;
+    const std::shared_ptr<HullShapes> hulls = hull_shapes(*kit, e->transform.scale);
+    return hulls != nullptr && !hulls->done.load(std::memory_order_acquire);
+}
+
 void ScenePhysics::sync_entities(const world::Scene& scene, u32 budget) {
     std::vector<Made> made;
     std::vector<BodyId> gone;
@@ -1255,9 +1266,16 @@ void ScenePhysics::sync_entities(const world::Scene& scene, u32 budget) {
         }
         return false;
     };
+    const bool all_now = budget == ~u32{0}; // (flush: none waits)
+    std::vector<world::EntityId> later;
     world::EntityId id = 0;
     while (fixed_budget > 0 && next_fixed(id)) {
         const world::Entity* e = scene.find_here(id);
+        if (!all_now && m_settings.hulls_behind && hulls_on_their_way(scene, id)) {
+            later.push_back(id);
+            --fixed_budget;
+            continue;
+        }
         if (is_new_dynamic(id, e)) {
             if (m_dynamic_queued.insert(id).second) m_dynamic_queue.push_back(id);
             --fixed_budget;
@@ -1265,6 +1283,9 @@ void ScenePhysics::sync_entities(const world::Scene& scene, u32 budget) {
         }
         const u32 cost = sync_entity(scene, id, made, gone);
         fixed_budget -= std::min(cost, fixed_budget); // a big kit may overrun it, never the reserve
+    }
+    for (const world::EntityId waits : later) {
+        if (m_queued.insert(waits).second) m_queue.push_back(waits);
     }
     budget = reserve + fixed_budget;
     const bool fixed_waiting = !m_queue.empty() || m_scan_at < m_scan.size();
@@ -1448,7 +1469,8 @@ void ScenePhysics::sync(world::Scene& scene, std::span<const world::EntityId> ch
         m_kits = scene.kits;
         ++m_kits_version;
         std::erase_if(m_whole, [](const auto& w) { return w.first.empty() || w.first.front() != k_joined_name; });
-        std::erase_if(m_hulls, [](const auto& w) { return w.first.empty() || w.first.front() != k_joined_name; });
+        // (Made of the kit's pieces alone: the other kits keep theirs, and a new house's do not make a town's anew.)
+        for (const std::string& kit : kits) m_hulls.erase(kit);
         ++m_near_version; // (what may join)
         // One gone from its building whose kit is another now does not come back into it.
         std::erase_if(m_away, [&](const auto& a) {

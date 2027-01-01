@@ -67,6 +67,10 @@ struct ScenePhysicsSettings {
     // Entities looked at (bodies made, remade, moved or let go) per sync,
     // a body made counting each of its parts (a kit of 40 pieces counts 40).
     u32 entities_per_sync = 1024;
+    // A breakable kit's body waits (still asked for: grounds_waiting) until its pieces' hulls are made on a
+    // worker, instead of making them in the sync that first meets the kit: a dozen pieces of a dozen hulls
+    // are milliseconds a kit. flush never waits. Off: made at once, as tests that sync once want.
+    bool hulls_behind = false;
     u32 tiles_per_sync = 16;      // ground tiles copied out per sync (their shapes are made on a worker)
     // Bodies of ground tiles taken away let go per sync (each wakes what
     // rested on it): ground removed all at once (4,096 tiles) leaves over
@@ -414,6 +418,8 @@ private:
     // Returns its cost against the budget.
     u32 sync_entity(const world::Scene& scene, world::EntityId id, std::vector<Made>& made, std::vector<BodyId>& gone);
     void sync_entities(const world::Scene& scene, u32 budget);
+    // A breakable kit about to get a body whose hull shapes a worker still makes (begun if they were not).
+    bool hulls_on_their_way(const world::Scene& scene, world::EntityId id) const;
     void sync_tiles(world::Terrain& terrain, u32 budget, u32 removals);
     void finish_tiles(bool wait);
     void drop_pose(world::EntityId id);
