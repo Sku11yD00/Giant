@@ -6710,27 +6710,34 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
                     });
     }
     // Where on the screen people are (skin, eyes, hair cards): the squares ps_people shades. One
-    // outside them is shaded as a plain thing, so their bounds count for more than what culls them: skin's relief may
-    // reach 0.75 of them further, an unposed mesh sway 0.63 in the wind; and both the pose set and the one drawn.
+    // outside them is shaded as a plain thing, so all that may move a pixel of theirs past their bounds counts: skin's
+    // relief (0.75 of them and its map's depth), wind in what has no pose, far things' growing in pixels; and with a
+    // pose both the one set and the one drawn.
     const auto people = [&](const Material& m) {
         return m.skin_look < frame.skin_looks.size() || m.eye_look < frame.eye_looks.size() || m.hair_card_look < frame.hair_card_looks.size();
     };
     ScreenCells people_cells(m_width, m_height);
-    const auto show = [&](const geometry::Sphere& s) {
+    const float grown = 1.0f + 2.0f * (frame.settings.grow_pixels > 0.0f ? std::min(frame.settings.grow_pixels, 2.0f) : 0.0f);
+    const auto show = [&](const geometry::Sphere& s, float further) {
         constexpr float k_wider = 1.8f;
-        if (geometry::sphere_in_frustum(frustum, s.center, s.radius * k_wider)) {
+        const float radius = s.radius * k_wider + further;
+        if (geometry::sphere_in_frustum(frustum, s.center, radius)) {
             const Vec4 at = view * Vec4{s.center.x, s.center.y, s.center.z, 1.0f};
             ScreenBox box;
-            box.add({at.x, at.y, at.z}, s.radius * k_wider, focal / aspect, focal, near_plane);
-            people_cells.mark(box);
+            box.add({at.x, at.y, at.z}, radius, focal / aspect, focal, near_plane);
+            people_cells.mark(box, grown);
         }
     };
     each_wanted(people, [&](const Instance& in) {
+        const u32 look = frame.materials[in.material].skin_look;
+        const float depth = look < frame.skin_looks.size() ? std::fabs(frame.skin_looks[look].displacement_depth) : 0.0f;
+        float further = depth < 1.0f ? depth * std::max({std::fabs(in.scale.x), std::fabs(in.scale.y), std::fabs(in.scale.z)}) : 0.0f;
         if (const Skin* skin = m_meshes[in.mesh].skin.get(); skin != nullptr) {
-            show(seen_sphere(in, skin->bounds));
-            show(seen_sphere(in, skin->posed_bounds));
+            show(seen_sphere(in, skin->bounds), further);
+            show(seen_sphere(in, skin->posed_bounds), further);
         } else {
-            show(seen_sphere(in, mesh(in.mesh)->bounds));
+            further += wind_reach(frame, in, m_meshes[in.mesh].top);
+            show(seen_sphere(in, mesh(in.mesh)->bounds), further);
         }
         return !people_cells.all();
     });

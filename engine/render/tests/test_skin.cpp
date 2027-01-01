@@ -1419,6 +1419,16 @@ GIANT_TEST("skin: people get a draw of their own only with one of them in the vi
     materials[1].eye_look = k_no_eye_look;
     materials[1].hair_card_look = 0;
     GIANT_CHECK(people());
+    // (A mesh without a pose, high over where it stands: in a wind it moves by that height, far past its bounds.)
+    instances[1].position = {0.0, -2.0, -20.0};
+    GIANT_CHECK(people());
+    const u32 still = box();
+    frame.wind.velocity = {12.0f, 0.0f, 0.0f};
+    materials[1].sway = 4.0f;
+    GIANT_CHECK(people() && box() > still);
+    materials[1].sway = 0.0f;
+    GIANT_CHECK(people() && box() == still);
+    frame.wind = {};
     for (const DebugView view : {DebugView::lighting, DebugView::shadow_filter, DebugView::diffuse_light}) {
         frame.settings.debug_view = view;
         GIANT_CHECK(people());
@@ -1477,6 +1487,7 @@ GIANT_TEST("skin: the screen's squares, marked and not, hold every pixel once be
     };
     for (const auto& [width, height] : {std::pair{3840u, 2160u}, std::pair{1920u, 1080u}, std::pair{321u, 183u}, std::pair{180u, 1000u}, std::pair{1u, 1u}, std::pair{7680u, 4320u}}) {
         std::vector<ScreenCells::Rect> some, others;
+        const u32 size = ((std::max(width, height) + 31) / 32 + 7) / 8 * 8;
         const ScreenCells none(width, height);
         none.rects(true, some);
         none.rects(false, others);
@@ -1509,7 +1520,12 @@ GIANT_TEST("skin: the screen's squares, marked and not, hold every pixel once be
                     const auto in = [&](const std::array<u32, 4>& r) { return x >= r[0] && y >= r[1] && x < r[0] + r[2] && y < r[1] + r[3]; };
                     const auto mine = std::count_if(some.begin(), some.end(), in);
                     GIANT_CHECK(mine + std::count_if(others.begin(), others.end(), in) == 1);
-                    for (const auto& b : boxes) GIANT_CHECK(mine == 1 || !(x >= b[0] && y >= b[1] && x < b[2] && y < b[3]));
+                    bool boxed = false; // this square meets one
+                    for (const auto& b : boxes) {
+                        GIANT_CHECK(mine == 1 || !(x >= b[0] && y >= b[1] && x < b[2] && y < b[3]));
+                        boxed = boxed || (x / size < (b[2] + size - 1) / size && y / size < (b[3] + size - 1) / size && x / size >= b[0] / size && y / size >= b[1] / size);
+                    }
+                    GIANT_CHECK(boxed == (mine == 1));
                 }
             }
             for (const auto* rects : {&some, &others}) {

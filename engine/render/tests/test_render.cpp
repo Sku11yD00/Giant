@@ -15747,16 +15747,19 @@ GIANT_TEST("render: d3d12 an eye: a black pupil in a coloured iris with a dark r
             const std::vector<u8> speck = draw();
             const u32 squares = renderer->last_stats().people_pixels;
             int changed = 0;
+            int by_edges = 0; // of those, along the squares' edges or past them
             for (u32 y = 0; y < k_h; ++y) {
                 for (u32 x = 0; x < k_w; ++x) {
                     const auto was = at(alone, x, y);
                     const auto now = at(speck, x, y);
-                    changed += std::max({std::abs(was[0] - now[0]), std::abs(was[1] - now[1]), std::abs(was[2] - now[2])}) > 2 ? 1 : 0;
+                    const int one = std::max({std::abs(was[0] - now[0]), std::abs(was[1] - now[1]), std::abs(was[2] - now[2])}) > 2 ? 1 : 0;
+                    changed += one;
+                    by_edges += (x % 8 == 0 || x % 8 == 7) || (y % 8 == 0 || y % 8 == 7) ? one : 0;
                 }
             }
-            std::printf("    a speck of skin%s: %u of %u pixels by people's shader, %d changed\n", all ? " (all targets)" : "", squares, k_w * k_h, changed);
+            std::printf("    a speck of skin%s: %u of %u pixels by people's shader, %d changed, %d by the squares' edges\n", all ? " (all targets)" : "", squares, k_w * k_h, changed, by_edges);
             GIANT_CHECK(squares >= 64 && squares < k_w * k_h / 2);
-            GIANT_CHECK(changed < 64 && changed * 2 < static_cast<int>(squares));
+            GIANT_CHECK(changed < 30 && by_edges == 0);
         }
         instances[1].scale = {1.0f, 1.0f, 1.0f};
         materials[0].eye_look = 0;
