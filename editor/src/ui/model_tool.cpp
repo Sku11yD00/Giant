@@ -707,6 +707,17 @@ void ViewportTools::draw_model(bool in_view) {
         } else {
             toggle(m_model_edges, edge->edge);
         }
+    } else if (face && io.MouseClickedLastCount[ImGuiMouseButton_Left] >= 2) {
+        // A double-click: every face in its plane and of its colour (a wall a loop cut or a doorway split in many).
+        const world::ModelFace& at = m->faces[*face];
+        const Vec3 n = normalize_or_zero(face_normal(*m, at));
+        const Vec3 c = face_centre(*m, at);
+        for (u32 i = 0; i < m->faces.size(); ++i) {
+            const world::ModelFace& other = m->faces[i];
+            if (other.colour != at.colour || dot(normalize_or_zero(face_normal(*m, other)), n) < 0.9999f) continue;
+            if (std::fabs(dot(face_centre(*m, other) - c, n)) > 1e-3f) continue;
+            if (std::find(m_model_faces.begin(), m_model_faces.end(), i) == m_model_faces.end()) m_model_faces.push_back(i);
+        }
     } else if (face) {
         toggle(m_model_faces, *face);
     } else {
@@ -882,7 +893,7 @@ void ViewportTools::model_panel() {
         ImGui::PopID();
     }
     if (!m_model_note.empty()) ImGui::TextColored(ImVec4(1.0f, 0.7f, 0.3f, 1.0f), "%s", m_model_note.c_str());
-    ImGui::TextDisabled("Tab: done   A: all   Shift-click: add   drag on empty space: box");
+    ImGui::TextDisabled("Tab: done   A: all   Shift-click: add   double-click: the whole flat side   drag on empty space: box");
     ImGui::End();
 }
 
