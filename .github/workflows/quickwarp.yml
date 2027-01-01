@@ -1,0 +1,36 @@
+name: refl-quick
+on:
+  push:
+    branches: ['claude/refl-quick-*']
+jobs:
+  variants:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/cache/restore@v4
+        with:
+          path: .downloads
+          key: downloads-${{ runner.os }}-${{ hashFiles('third_party/CMakeLists.txt') }}
+          restore-keys: downloads-${{ runner.os }}-
+      - run: cmake --preset msvc-release
+      - shell: bash
+        run: |
+          d=build/msvc-release; mkdir -p shots
+          for v in asis eight four_end eight_80 80 eight_85; do
+            git checkout -q engine/render/shaders; python tools/quick_variant.py $v
+            if ninja -C $d giant_render_tests > out.txt 2>&1; then
+              exe=$(find $d -name giant_render_tests.exe | head -1)
+              code=0; "$exe" "mirrored in a rough floor" > run.txt 2>&1 || code=$?; echo "RESULT $v exit $code"
+              grep -a -E "quick refl|FAILED|tests," run.txt | sed "s/^/  $v: /" || true
+              for f in floor_*.ppm; do mv $f shots/${v}_$f; done
+            else echo "RESULT $v BUILD FAILED"; (grep -E "error" out.txt | head -5) || true; fi
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: giant-quick-shots
+          path: shots

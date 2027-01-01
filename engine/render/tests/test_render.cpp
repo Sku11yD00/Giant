@@ -4953,6 +4953,16 @@ GIANT_TEST("render: d3d12 a block mirrored in a rough floor is a soft glow, not 
         const auto whole = settled(false);
         const auto quick = settled(true);
         if (whole.size() != size || quick.size() != size) break;
+        for (const bool is_quick : {false, true}) {
+            char name[64];
+            std::snprintf(name, sizeof(name), "floor_%.2f_%s.ppm", static_cast<double>(roughness), is_quick ? "quick" : "whole");
+            if (std::FILE* out = std::fopen(name, "wb")) {
+                std::fprintf(out, "P6\n%u %u\n255\n", k_w, k_h);
+                const auto& p = is_quick ? quick : whole;
+                for (usize i = 0; i < size; i += 4) std::fwrite(&p[i], 1, 3, out);
+                std::fclose(out);
+            }
+        }
         const int most = apart(whole, quick, sum);
         std::printf("quick reflections, a floor %.2f rough: %d levels off at most, %.3f on average, new steps of %d\n",
                     static_cast<double>(roughness), most, static_cast<double>(sum) / static_cast<double>(size), new_step(whole, quick));
