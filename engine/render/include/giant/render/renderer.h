@@ -1475,8 +1475,9 @@ struct RenderSettings {
     // voxel-sized squares of light in rough reflections.
     bool smooth_reflections = true;
     // Voxel reflections also where they hardly show: on surfaces neither smooth nor metal seen face
-    // on, a skin's or a cloth's, which mirror a few hundredths of the light and that blurred. Off,
-    // the sky's colours dimmed by the bounce light stand in there, and no cone is traced.
+    // on and pale (skin, plaster), which mirror a few hundredths of the light they give back and that
+    // blurred. Off, the sky's colours dimmed by the bounce light, or that light itself where it is
+    // brighter, stand in there, and no cone is traced. (Dark ones are traced either way.)
     bool faint_reflections = false;
     // Reflections on glossy surfaces (lit views): a cone through the lit
     // voxel world along the mirror direction, as wide as the highlight

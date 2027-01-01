@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """What surfaces mirror of the voxel world, with the faint part traced and not (`faint_reflections`), to look at and
-to time: not a gate (it fails nothing).
+to time. Fails only on an error in the log or a view that never settled.
 
     python reflection_probe.py giant_editor.exe [width height] [editor options...]
 
 Rows of balls from smooth to matt, pale, dark and metal, on a floor of each kind, and the gates' person close up:
 by day, in the rain, in a room lit through a door, and at night by a lamp. At each: shading's time both ways (in
-turns, three times) and both pictures, screenshots/reflect_<place>_<traced or left>.png next to the editor.
+turns, four times) and both pictures, screenshots/reflect_<place>_<traced or left>.png next to the editor.
 """
 import os
 import sys
@@ -22,7 +22,7 @@ LOOKS = (("pale", [0.7, 0.66, 0.6], 0.0), ("dark", [0.04, 0.04, 0.05], 0.0), ("m
 # (not through the panels: the view is the whole window behind them, its middle clear)
 
 
-def stand(tool, whole, at_x, feet):
+def stand(tool, whole, at_x, feet, skin=(0.78, 0.57, 0.46)):
     """A set of balls and a person about x `at_x`, a lit red wall at one side to be mirrored."""
     for k, (name, color, metal) in enumerate(LOOKS):
         for i, rough in enumerate(ROUGH):
@@ -31,7 +31,7 @@ def stand(tool, whole, at_x, feet):
                                    "position": [at_x - 1.0 + 0.4 * i, feet + 0.2 + 0.42 * k, -0.5 * k]})
     tool("create_entities", {"entities": [cube("red wall", (at_x - 2.0, feet + 1.0, -0.5), (0.1, 2.0, 2.5), [0.8, 0.08, 0.05], 0.9),
                                           cube("blue wall", (at_x + 2.3, feet + 1.0, -0.5), (0.1, 2.0, 2.5), [0.08, 0.15, 0.8], 0.9)]})
-    looks = {"skin": {"base_color": [0.78, 0.57, 0.46], "roughness": 0.5, "skin": {"scatter": 0.012}},
+    looks = {"skin": {"base_color": list(skin), "roughness": 0.5, "skin": {"scatter": 0.012}},
              "clothes": {"base_color": [0.1, 0.12, 0.3], "roughness": 0.5},
              "eye": {"base_color": [0.9, 0.9, 0.88], "roughness": 0.1, "eye": {"iris_radius": 0.3, "iris_color": [0.1, 0.3, 0.5]}}}
     first = tool("import_mesh", {"path": whole})["parts"][0]["name"]
@@ -50,8 +50,9 @@ def main() -> int:
         size = (int(args[0]), int(args[1]))
         args = args[2:]
     os.environ.setdefault("SDL_AUDIO_DRIVER", "dummy")
-    editor = Editor(sys.argv[1], args, "reflection_probe", timeout=1800)
+    editor = Editor(sys.argv[1], ["--no-vsync", *args], "reflection_probe", timeout=1800)
     tool = editor.tool
+    faults = 0
     try:
         width, height = set_resolution(editor, *size)
         print(f"reflection_probe: {width}x{height} pixels, {tool('get_engine_info')['adapter']}", flush=True)
@@ -75,9 +76,9 @@ def main() -> int:
                        cube("front right", (x + 2.4, GROUND + 1.6, 5.1), (3.6, 3.2, 0.3), pale, 0.9, "concrete")]
             tool("create_entities", {"entities": floors})
             for i in range(4):
-                stand(tool, whole, 20.0 * i, feet)
-            lamp = tool("create_entity", {"name": "lamp", "shape": "sphere", "body": "none", "scale": [0.1, 0.1, 0.1],
-                                          "position": [0.0, feet + 2.6, 2.0], "base_color": [1, 1, 1]})["id"]
+                stand(tool, whole, 20.0 * i, feet, (0.17, 0.09, 0.06) if i == 1 else (0.78, 0.57, 0.46))
+            lamps = [tool("create_entity", {"name": "lamp", "shape": "sphere", "body": "none", "scale": [0.1, 0.1, 0.1],
+                                            "position": [lamp_x, feet + 2.6, 2.0], "base_color": [1, 1, 1]})["id"] for lamp_x in (0.0, 60.0)]
 
             def eye(at_x, close=False):
                 if close:
@@ -85,29 +86,31 @@ def main() -> int:
                 return [at_x, feet + 1.5, 2.9], [at_x + 0.2, feet + 0.6, -0.3]
 
             views = [("day_pale", eye(0.0), None), ("day_dark", eye(20.0), None), ("day_polished", eye(40.0), None),
-                     ("day_face", eye(0.0, True), None), ("room", eye(60.0), None), ("room_face", eye(60.0, True), None),
+                     ("day_face", eye(0.0, True), None), ("day_dark_face", eye(20.0, True), None), ("room", eye(60.0), None), ("room_face", eye(60.0, True), None),
                      ("rain_pale", eye(0.0), "rain"), ("rain_face", eye(0.0, True), "rain"),
-                     ("night_pale", eye(0.0), "night"), ("night_face", eye(0.0, True), "night"), ("night_room", eye(60.0), "night")]
+                     ("night_pale", eye(0.0), "night"), ("night_face", eye(0.0, True), "night"), ("night_room", eye(60.0), "night"), ("night_room_face", eye(60.0, True), "night")]
             now = None
             for name, (at, look), state in views:
                 if state != now:
                     now = state
                     if state == "rain":
-                        tool("set_weather", {"preset": "rain", "changes": 0})
+                        tool("set_weather", {"preset": "rain", "changes": 0, "wetness": 1})
                     elif state == "night":
-                        tool("set_weather", {"preset": "clear", "changes": 0})
+                        tool("set_weather", {"preset": "clear", "changes": 0, "wetness": 0})
                         tool("set_time", {"on": True, "hours": 23.0, "day": 172, "latitude": 40})
-                        tool("set_entity", {"id": lamp, "lamp": {"on": True, "color": [1.0, 0.8, 0.55], "intensity": 60.0, "range": 12.0}})
+                        for lamp in lamps:
+                            tool("set_entity", {"id": lamp, "lamp": {"on": True, "color": [1.0, 0.8, 0.55], "intensity": 60.0, "range": 12.0}})
                     editor.hover(int(os.environ.get("REFLECT_WAIT", "600")))
                 tool("set_camera", {"position": at, "look_at": look})
                 _, settled = settle(editor, 2000)
+                faults += not settled
                 editor.hover(150)
 
                 def mid(values):
                     return sorted(values)[len(values) // 2]
                 times = {True: [], False: []}
-                for _ in range(3):
-                    for faint in (True, False):
+                for turn in range(4):
+                    for faint in ((True, False) if turn % 2 == 0 else (False, True)):
                         tool("set_render_settings", {"faint_reflections": faint})
                         editor.hover(20)
                         times[faint].append(mid([editor.gpu_passes(30).get("shading", 0.0) for _ in range(3)]))
@@ -120,10 +123,11 @@ def main() -> int:
                 tool("set_render_settings", {"auto_exposure": True})
             for line in tool("get_log", {"min_level": "warning", "count": 500}).get("lines", [])[-20:]:
                 print(f"reflection_probe: log {line}")
-        print("reflection_probe: done", flush=True)
+            faults += len(tool("get_log", {"min_level": "error", "count": 500}).get("lines", []))
+        print(f"reflection_probe: done, {faults} faults", flush=True)
     finally:
         editor.close()
-    return 0
+    return 1 if faults else 0
 
 
 if __name__ == "__main__":

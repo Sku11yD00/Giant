@@ -348,6 +348,7 @@ void lay_graphics_quality(RenderSettings& s, GraphicsQuality quality) {
         no_multisampling();
         s.gi_smooth_cones = false;
         s.smooth_reflections = false;
+        s.faint_reflections = false;
         if (s.gi && s.voxel_world) s.screen_space_reflections = false; // (else water and wet ground would mirror nothing)
         s.glossy_reflections = false;
         s.glass_reflections = false;

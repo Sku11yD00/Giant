@@ -16677,7 +16677,9 @@ reflections are as sharp moving as standing still.
   surface's own voxels are left out (a plane half a voxel above it), and
   with them coarse voxels further out holding its plane. Full weight up to
   roughness 0.45, none past 0.6; rougher surfaces keep the dimmed
-  hemisphere.
+  hemisphere. Left out where it hardly shows (`cone_shows`, `faint_reflections`): a pale
+  surface rougher than 0.35 and not metal, seen face on, mirrors under a twelfth of what it gives back;
+  the dimmed hemisphere stands in, or the bounce light where that is brighter (rooms, lamps).
 - Screen space (`reflect.slang`, `screen_space_reflections`): shading
   writes radiance before exposure (rgba16 float), and for glossy pixels
   the reflection's weight (Fresnel times the roughness fades, 10:10:10)

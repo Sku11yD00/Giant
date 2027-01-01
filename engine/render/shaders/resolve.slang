@@ -1364,13 +1364,14 @@ float3 hair_shadow_side(float3 surface_n, float3 l) {
 // (rgb) and how far to trust it (a; 0: the flat sky and ground colours);
 // `cone`: the light a voxel cone along the mirror direction met (rgb) and
 // how much it met (a: the rest is the hemisphere), weighted `cone_weight`
-// against the hemisphere alone. Out: what the ambient
+// against the hemisphere alone; `faint`: how much of a cone was left out because it hardly
+// shows (cone_shows), where the bounce light stands in if the sky's is dimmer. Out: what the ambient
 // reflection is multiplied by (`spec_weight`) and the reflected light it
 // used (`spec_light`), for the screen's reflections to replace;
 // `diffuse_part`: how much of what it returns is diffuse light (skin
 // spreads it); `lobes`: the highlight's.
 float3 shade(Extras e, Frame f, float3 world, float3 n, float3 base, float rough, float metal, float3 emissive, float variance,
-             float sun, float4 bounce, float4 cone, float cone_weight, float occlusion, float3 bend, float3 bounced,
+             float sun, float4 bounce, float4 cone, float cone_weight, float faint, float occlusion, float3 bend, float3 bounced,
              Lobes lobes, out float3 spec_weight, out float3 spec_light, out float3 diffuse_part) {
     const float3 v = safe_normalize(eye_of(f) - world, n);
     const float3 l = f.sun_direction.xyz;
@@ -1438,6 +1439,12 @@ float3 shade(Extras e, Frame f, float3 world, float3 n, float3 base, float rough
         const float open_sky = saturate(luminance(gi) / max(luminance(ambient_diffuse), 1e-4));
         ambient_specular *= open_sky;
         sky_open = open_sky; // (the bounce light's share is in it already)
+        if (faint > 0.0) {
+            // A blurred reflection of a room is about the light that falls on the surface, not the
+            // sky's: in a room by day its colour, by a lamp at night all of it.
+            const float by_sky = open_sky * saturate(luminance(ambient_specular) / max(luminance(bounce.rgb), 1e-6));
+            ambient_specular = lerp(ambient_specular, lerp(bounce.rgb, ambient_specular, by_sky), faint * bounce.w);
+        }
         ambient_diffuse = gi;
     }
     // Lightning's flash: from above, as much as the sky is open from here (not in the
@@ -1734,7 +1741,8 @@ static const uint k_view_far_woods = 6; // (lit, the far field tinted by what it
 static const float k_voxel_reflection_rough = 0.6;
 // The cone is not traced where what it gives is hardly seen: a surface neither smooth (k_faint_smooth,
 // whole again k_faint_fade under it) nor metal, looked at face on, mirrors a few hundredths of the
-// light it gives back. None under the first share of it, all of it from the second. (Skin filling the
+// light it gives back (a dark one's reflection shows, and is traced). None under the first share of it,
+// all of it from the second. (Skin filling the
 // view paid 4.5 ms at 4K for it on the owner's PC, 2027-01-01, over half of all its shading.)
 static const float2 k_faint_share = float2(0.08, 0.14);
 static const float k_faint_smooth = 0.45;
@@ -2931,7 +2939,7 @@ float4 far_light(Frame f, Extras extras, uint2 pixel, float3 dir, float mesh_t, 
     float3 spec_light;
     float3 far_diffuse;
     float3 color = shade(extras, f, world, far_n, albedo, far_rough, far_metal, float3(0.0, 0.0, 0.0), 0.0,
-                         sun, bounce, float4(0.0, 0.0, 0.0, 0.0), 0.0, wood_sky,
+                         sun, bounce, float4(0.0, 0.0, 0.0, 0.0), 0.0, 0.0, wood_sky,
                          float3(0.0, 0.0, 0.0),
                          float3(0.0, 0.0, 0.0), one_lobe(), spec_weight, spec_light, far_diffuse);
     // A voxel's flat face mirrors the sky and the sun at a skimming view as a pond
@@ -3734,6 +3742,13 @@ Shaded shade_bare(Frame f, Extras extras, float4 position, uint2 vis, Hit s, flo
     // screen's weight for reflect.slang.
     float4 cone = float4(0.0, 0.0, 0.0, 0.0);
     float cone_weight = 0.0;
+    float faint = 0.0; // how much of the cone is left out (shade)
+    if (lobes.on) {
+        // Skin's highlight: weaker than plastic's face on, and no bright glaze along its edges
+        // unless it is wet (rain's film leaves it rougher than k_skin_dry_rough) or as smooth.
+        lobes.f0 = k_skin_f0 * lerp(skin_shine, 1.0, saturate(film)); // (less in its pores; water fills them)
+        lobes.f90 = lerp(skin_shine * lerp(1.0, k_skin_f90, smoothstep(k_skin_wet_rough, k_skin_dry_rough, rough)), 1.0, saturate(film));
+    }
     // A mirror first: how much of this surface's reflection is the mirrored
     // view's image (every surface of the pixel: an edge against a mirror
     // must not show a seam).
@@ -3759,9 +3774,10 @@ Shaded shade_bare(Frame f, Extras extras, float4 position, uint2 vis, Hit s, flo
         cone_weight = lobes.hair ? 0.0 : saturate((k_voxel_reflection_rough - dry_rough) / k_reflection_fade);
         if (g_glass_pass) cone_weight *= saturate(1.0 - g_glass_matte * k_glass_matte_fade);
         if (cone_weight > 0.0 && !g_glass_pass && (extras.reflect_on & 32u) == 0u) {
-            const float skin_f0 = k_skin_f0 * lerp(skin_shine, 1.0, saturate(film));
+            const float whole = cone_weight;
             cone_weight *= cone_shows(extras, saturate(dot(n, safe_normalize(-from_eye, n))), base, min(rough, dry_rough), metal,
-                                      lobes.on ? skin_f0 : lobes.f0, lobes.on ? lerp(k_skin_f90, 1.0, saturate(film)) : lobes.f90);
+                                      lobes.f0, lobes.f90);
+            faint = whole - cone_weight;
         }
         if (cone_weight > 0.0) {
             const float roughness = clamp(dry_rough, 0.045, 1.0);
@@ -3783,6 +3799,7 @@ Shaded shade_bare(Frame f, Extras extras, float4 position, uint2 vis, Hit s, flo
                                  float3(60000.0, 60000.0, 60000.0));
         cone = lerp(cone * cone_weight, float4(light, 1.0), planar);
         cone_weight = 1.0;
+        faint *= 1.0 - planar;
     }
     float3 spec_weight;
     float3 spec_light;
@@ -3801,15 +3818,9 @@ Shaded shade_bare(Frame f, Extras extras, float4 position, uint2 vis, Hit s, flo
         bounced = c.rgb * occlusion;
         occlusion *= c.a;
     }
-    if (lobes.on) {
-        // Skin's highlight: weaker than plastic's face on, and no bright glaze along its edges
-        // unless it is wet (rain's film leaves it rougher than k_skin_dry_rough) or as smooth.
-        lobes.f0 = k_skin_f0 * lerp(skin_shine, 1.0, saturate(film)); // (less in its pores; water fills them)
-        lobes.f90 = lerp(skin_shine * lerp(1.0, k_skin_f90, smoothstep(k_skin_wet_rough, k_skin_dry_rough, rough)), 1.0, saturate(film));
-    }
     float3 diffuse_sun;
     float3 diffuse_lamps;
-    float3 color = shade(extras, f, world, n, base, rough, metal, emissive, variance, sun, bounce, cone, cone_weight,
+    float3 color = shade(extras, f, world, n, base, rough, metal, emissive, variance, sun, bounce, cone, cone_weight, faint,
                          occlusion, bend, bounced, lobes, spec_weight, spec_light, diffuse_sun);
     color += local_lighting(extras, f, position.xy, world, s.shadow_world, n, surface_n, base, rough, metal, variance, lobes,
                             skin_through, diffuse_lamps);

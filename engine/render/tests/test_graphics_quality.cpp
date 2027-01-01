@@ -217,7 +217,7 @@ std::vector<double> costs(const RenderSettings& s) {
             s.multisampling_surfaces, s.wind_distance,       s.planar_reflection_scale, s.planar_reflection_far,
             s.planar_reflection_distance, s.planar_water_distance, s.planar_water_foliage,
             s.far_field_distance,     s.wind_shadow_pages_per_frame, s.planar_water, s.skin_relief,
-            s.multisampling, s.glossy_reflections, s.glass_reflections, s.glass_back_walls, s.screen_space_reflections, s.smooth_reflections, s.gi_smooth_cones,
+            s.multisampling, s.glossy_reflections, s.glass_reflections, s.glass_back_walls, s.screen_space_reflections, s.smooth_reflections, s.faint_reflections, s.gi_smooth_cones,
             s.contact_shadows, s.shadow_softness);
 }
 // Where more is cheaper (bigger error allowed, smaller shadow tiles sooner).

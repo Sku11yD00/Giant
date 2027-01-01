@@ -4847,16 +4847,30 @@ GIANT_TEST("render: d3d12 a block mirrored in a rough floor is a soft glow, not 
         GIANT_CHECK(differ > 0);
     }
     // Where a reflection is faint it isn't traced (RenderSettings::faint_reflections): a pale matt floor
-    // looks as it did with it, and a smooth or a metal one is traced as ever.
+    // looks as it did with it, and a smooth, a metal or a dark one is traced as ever. Under a roof too,
+    // dark but for the light from the sunlit block: what the floor mirrors of it must not go missing.
+    instances.push_back(instances[1]);
+    instances[2].position = origin + DVec3{0.0, 3.0, 9.25};
+    instances[2].scale = {20.0f, 0.2f, 21.5f};
+    const std::vector<SkinLook> looks(1);
     struct Floor {
         const char* name;
         float roughness, metallic;
         float down; // the camera's look, radians under the horizon
         bool faint;
+        float color = 0.5f;
+        bool roofed = false, skin = false;
     };
     for (const Floor& floor : {Floor{"matt, from above", 0.5f, 0.0f, 1.1f, true}, Floor{"matt, along it", 0.5f, 0.0f, 0.26f, true},
-                               Floor{"smooth", 0.25f, 0.0f, 1.1f, false}, Floor{"metal", 0.5f, 1.0f, 1.1f, false}}) {
-        materials[0].base_color = {0.5f, 0.5f, 0.5f};
+                               Floor{"smooth", 0.25f, 0.0f, 1.1f, false}, Floor{"metal", 0.5f, 1.0f, 1.1f, false},
+                               Floor{"dark", 0.5f, 0.0f, 1.1f, false, 0.1f}, Floor{"of skin", 0.5f, 0.0f, 1.1f, true, 0.5f, false, true},
+                               Floor{"under a roof, from above", 0.5f, 0.0f, 1.1f, true, 0.5f, true},
+                               Floor{"under a roof, toward the light", 0.5f, 0.0f, 0.6f, true, 0.5f, true}}) {
+        frame.instances = std::span<const Instance>(instances.data(), floor.roofed ? 3 : 2);
+        frame.lighting.sky_light = frame.lighting.ground_light = floor.roofed ? Vec3{0.05f, 0.05f, 0.05f} : Vec3{0.4f, 0.4f, 0.4f};
+        frame.skin_looks = looks;
+        materials[0].skin_look = floor.skin ? 0 : k_no_skin_look;
+        materials[0].base_color = {floor.color, floor.color, floor.color};
         materials[0].roughness = floor.roughness;
         materials[0].metallic = floor.metallic;
         frame.view.position = origin + DVec3{0.0, 1.5, -2.5};

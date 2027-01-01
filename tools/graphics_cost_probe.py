@@ -34,6 +34,7 @@ KNOBS = {
     "gi 0.5 ms": {"gi_ms_per_frame": 0.5},
     "gi off": {"gi": False},
     "reflections nearest": {"smooth_reflections": False},
+    "faint reflections": {"faint_reflections": True},
     "no blurry reflections": {"glossy_reflections": False},
     "no screen reflections": {"screen_space_reflections": False},
     "no reflections": {"reflections": False},
