@@ -15684,8 +15684,8 @@ GIANT_TEST("render: d3d12 an eye: a black pupil in a coloured iris with a dark r
             frame.view.position = from;
             GIANT_CHECK(!draw().empty());
         }
-        // (People and the rest are two draws that share the screen, ps_people and ps_main: beside the other's pixels
-        // each side is the same as beside its own kind's, and neither leaves a pixel out.)
+        // (Two shaders share the screen, ps_people where skin and eyes may be and ps_main for the rest: a plain thing
+        // is the same in either, and neither leaves a pixel out.)
         looks[0].tear_line = 0.0f;
         frame.view.position = {300.0, 0.5, 0.0};
         materials[1].base_color = {0.4f, 0.4f, 0.4f};
@@ -15732,6 +15732,33 @@ GIANT_TEST("render: d3d12 an eye: a black pupil in a coloured iris with a dark r
                         eye ? "an eye" : "a plain thing", all ? " (all targets)" : "", shared, other, lid, empty);
             GIANT_CHECK(shared > 500 && lid > 100 && other == 0 && empty == 0);
         }
+        // (A speck of skin over a plain thing: a few squares of the screen are the other shader's, and the thing is the
+        // same across their edges.)
+        materials[0].eye_look = k_no_eye_look;
+        for (const bool all : {false, true}) {
+            frame.settings.reflections = all;
+            frame.settings.screen_space_reflections = all;
+            frame.settings.subsurface_scattering = all;
+            instances[1].scale = {0.02f, 0.02f, 0.02f};
+            instances[1].position = DVec3{300.0, 0.005, 50.0};
+            const std::vector<u8> alone = draw();
+            GIANT_CHECK(!renderer->last_stats().people_pass);
+            instances[1].position = DVec3{300.1, 0.005, 0.1};
+            const std::vector<u8> speck = draw();
+            const u32 squares = renderer->last_stats().people_pixels;
+            int changed = 0;
+            for (u32 y = 0; y < k_h; ++y) {
+                for (u32 x = 0; x < k_w; ++x) {
+                    const auto was = at(alone, x, y);
+                    const auto now = at(speck, x, y);
+                    changed += std::max({std::abs(was[0] - now[0]), std::abs(was[1] - now[1]), std::abs(was[2] - now[2])}) > 2 ? 1 : 0;
+                }
+            }
+            std::printf("    a speck of skin%s: %u of %u pixels by people's shader, %d changed\n", all ? " (all targets)" : "", squares, k_w * k_h, changed);
+            GIANT_CHECK(squares >= 64 && squares < k_w * k_h / 2);
+            GIANT_CHECK(changed < 64 && changed * 2 < static_cast<int>(squares));
+        }
+        instances[1].scale = {1.0f, 1.0f, 1.0f};
         materials[0].eye_look = 0;
         frame.lighting.background = {};
         frame.settings = before;
