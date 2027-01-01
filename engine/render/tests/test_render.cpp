@@ -15631,6 +15631,50 @@ GIANT_TEST("render: d3d12 an eye: a black pupil in a coloured iris with a dark r
             frame.view.position = from;
             GIANT_CHECK(!draw().empty());
         }
+        // (People and the rest are two draws that share the screen, ps_people and ps_main: beside the other's pixels
+        // each side is the same as beside its own kind's, and neither leaves a pixel out.)
+        looks[0].tear_line = 0.0f;
+        frame.view.position = {300.0, 0.5, 0.0};
+        materials[1].base_color = {0.4f, 0.4f, 0.4f};
+        frame.lighting.background = {1.0f, 0.0f, 1.0f};
+        for (const bool eye : {true, false}) {
+            materials[0].eye_look = eye ? 0u : k_no_eye_look;
+            instances[1].position = DVec3{300.0, 0.005, 50.0};
+            const std::vector<u8> alone = draw();
+            GIANT_CHECK(renderer->last_stats().people_pass == eye);
+            instances[1].position = DVec3{300.0, 0.005, 0.25 + 0.5};
+            materials[1].skin_look = k_no_skin_look;
+            const std::vector<u8> by_plain = draw();
+            materials[1].skin_look = 0;
+            const std::vector<u8> by_skin = draw();
+            GIANT_CHECK(renderer->last_stats().people_pass);
+            int shared = 0; // pixels of the thing under the lid
+            int other = 0;  // of those, not the same by skin as by a plain lid
+            int lid = 0;
+            int empty = 0; // background shown through
+            for (u32 y = 1; y + 1 < k_h; ++y) {
+                for (u32 x = 0; x < k_w; ++x) {
+                    const auto far_off = [&](const std::vector<u8>& image, u32 row) {
+                        const auto was = at(alone, x, row);
+                        const auto now = at(image, x, row);
+                        return std::max({std::abs(was[0] - now[0]), std::abs(was[1] - now[1]), std::abs(was[2] - now[2])}) > 1;
+                    };
+                    const auto p = at(by_skin, x, y);
+                    empty += p[0] > 200 && p[1] < 30 && p[2] > 200 ? 1 : 0;
+                    if (far_off(by_plain, y - 1) || far_off(by_plain, y) || far_off(by_plain, y + 1)) {
+                        ++lid;
+                    } else {
+                        ++shared;
+                        other += far_off(by_skin, y) ? 1 : 0;
+                    }
+                }
+            }
+            std::printf("    %s beside skin: %d pixels, %d not as beside a plain thing; lid %d, background through %d\n",
+                        eye ? "an eye" : "a plain thing", shared, other, lid, empty);
+            GIANT_CHECK(shared > 500 && lid > 100 && other == 0 && empty == 0);
+        }
+        materials[0].eye_look = 0;
+        frame.lighting.background = {};
         instances.pop_back();
         materials.pop_back();
         frame.skin_looks = {};

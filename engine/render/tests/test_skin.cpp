@@ -1373,6 +1373,52 @@ GIANT_TEST("skin: relief's passes run for skin with relief, with GPU culling and
     GIANT_CHECK(!s.device->device_lost());
 }
 
+GIANT_TEST("skin: people get a draw of their own only with one of them in the view (null device)") {
+    NullScene s;
+    if (s.renderer == nullptr) return;
+    std::vector<Instance> instances(2);
+    for (Instance& i : instances) i.mesh = s.renderer->builtin(BuiltinMesh::cube);
+    instances[0].position = {0.0, 0.0, -4.0};
+    instances[1].position = {1.5, 0.0, -4.0};
+    instances[1].material = 1;
+    std::vector<Material> materials(2);
+    const std::vector<SkinLook> skins(1);
+    const std::vector<EyeLook> eyes(1);
+    const std::vector<HairCardLook> hairs(1);
+    FrameInput frame = measured_frame();
+    frame.instances = instances;
+    frame.materials = materials;
+    const auto people = [&] {
+        for (int i = 0; i < 2; ++i) s.draw(frame);
+        return s.renderer->last_stats().people_pass;
+    };
+    GIANT_CHECK(!people());
+    materials[1].skin_look = 0;
+    GIANT_CHECK(!people()); // (no such look: a plain thing)
+    frame.skin_looks = skins;
+    frame.eye_looks = eyes;
+    frame.hair_card_looks = hairs;
+    GIANT_CHECK(people());
+    const u32 with = s.renderer->last_stats().draws;
+    instances[1].position = {1.5, 0.0, 40.0}; // behind
+    GIANT_CHECK(!people());
+    instances[1].position = {0.0, 0.0, -4000.0}; // far ahead
+    GIANT_CHECK(people());
+    instances[1].position = {1.5, 0.0, -4.0};
+    materials[1].skin_look = k_no_skin_look;
+    GIANT_CHECK(!people() && s.renderer->last_stats().draws < with);
+    materials[1].eye_look = 0;
+    GIANT_CHECK(people());
+    materials[1].eye_look = k_no_eye_look;
+    materials[1].hair_card_look = 0;
+    GIANT_CHECK(people());
+    for (const DebugView view : {DebugView::lighting, DebugView::shadow_filter, DebugView::diffuse_light}) {
+        frame.settings.debug_view = view;
+        GIANT_CHECK(people());
+    }
+    GIANT_CHECK(!s.device->device_lost());
+}
+
 GIANT_TEST("skin: d3d12 relief rounds a coarse skinned ball up close, with no holes") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::d3d12;

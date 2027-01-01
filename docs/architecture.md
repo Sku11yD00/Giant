@@ -521,6 +521,15 @@ an offline cooker can use it without a device.
   what `shade_bare` gives it. Compiled from Slang's HLSL by dxc with `-Zi`,
   the listing's `inlinedAt` chains tell how much each function takes and
   in how many copies.
+- **People are shaded by a draw of their own.** Skin, eyes and hair cards take
+  70 KB of shading, and cost every other pixel 0.5 to 0.65 ms at 4K (the
+  owner's PC, 2026-12-31: nobody in view). So `ps_main` and its kin hold none
+  of it (`g_no_people` takes their bits out of a material's flags, and the
+  compiler the code behind them), and where one has its bounds in the view
+  (`RenderStats::people_pass`) a second draw over the screen, `ps_people`,
+  shades their pixels alone. Each draw leaves the other's pixels before it
+  works anything out for them. Glass holds none of it either; the edge pass
+  and a mirrored view keep all of it in one shader.
 - **How open to the sky (rain and snow under roofs).** Looked for beside
   the sun's shadows (`cs_sun_open`, where rain, snow or blown sand lies and the cover
   map is on, shadows or none), so shading holds only its reading: the
