@@ -118,6 +118,14 @@ void PeopleTravel::arrive(world::PersonId id, const Where& there) {
     m_places[id] = there; // (where it stands, a step from the way's end)
 }
 
+void PeopleTravel::give_up(world::PersonId id, const Where& there, bool up) {
+    Trip* t = find(id);
+    if (t == nullptr || t->phase != Phase::travelling) return;
+    fail(*t, up ? "no way up there" : "no way down there");
+    m_places[id] = there;
+    m_on_road.erase(id);
+}
+
 PeopleTravel::Stats PeopleTravel::stats() const {
     Stats s = m_stats;
     s.trips = static_cast<u32>(m_trips.size());

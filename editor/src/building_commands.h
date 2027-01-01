@@ -13,7 +13,9 @@
 #include <map>
 #include <optional>
 #include <span>
+#include <memory>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -24,6 +26,13 @@ namespace giant::editor {
 struct PictureMap {
     double a = 0, b = 0, c = 0, d = 0, e = 0, f = 0;
 };
+
+// All of a scene's building sets together get so much memory for the ways their files are cut to break past each
+// one's first (WaysPlan); what one way of a file of so many triangles takes (measured: 1.2 MB for a box, 4.5 for
+// a wall of 5,000 triangles, 25 for one of 51,000).
+inline constexpr double k_most_ways_mb = 256.0;
+inline double way_megabytes(u32 triangles) { return 1.5 + 0.0005 * triangles; }
+class WaysPlan;
 
 // Building sets' work while their files are read in the background (EditorState::building_loads).
 struct BuildingLoads {
@@ -52,7 +61,12 @@ struct BuildingLoads {
     world::BuildingSet warm;
     u64 warm_scene = 0;
     std::vector<std::string> warm_files;
-    usize warm_next = 0;
+    usize warm_next = 0; // the first of them not cut yet
+    usize warm_first = 0; // so many are their role's first file: cut in all their ways at once
+    usize warm_ways = 0; // the first not cut in its other ways (once all are cut)
+    std::shared_ptr<WaysPlan> warm_plan;
+    std::unordered_map<std::string, double> warm_made; // files cut in other ways ahead and what those take, whatever the set; all told:
+    double warm_mb = 0.0;
 };
 
 // Runs a building command with `background`: at once when its files are there and nothing asked before it
@@ -73,8 +87,9 @@ bool undo_can_drop(const EditorState& state);
 // hand reads and cuts its set's files ahead, so that the first building stands at once.
 void building_frame(ai::CommandRegistry& registry, EditorState& state);
 
-// How a building piece's mesh file is cut to break, by what it is made of and its size (cut_building_piece).
-MeshLibrary::CutAsk building_piece_cut(const MeshLibrary::Mesh& whole);
+// How a building piece's mesh file is cut to break, by what it is made of and its size (cut_building_piece); `way`
+// over 0: another way of as many pieces, for placements side by side not to break alike (Kit::other_cuts).
+MeshLibrary::CutAsk building_piece_cut(const MeshLibrary::Mesh& whole, u32 way = 0);
 // A mesh on its way in the background (MeshLibrary::load_later), as commands with `background` list it.
 ai::Json loading_json(const std::string& path, const MeshLibrary::Loading& l);
 

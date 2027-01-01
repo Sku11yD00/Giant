@@ -67,6 +67,8 @@ public:
                 const WindState& wind, const DVec3& camera, double seconds, const Ground& ground, const Water& water,
                 const Surface& surface, const Sheltered& sheltered);
     const Stats& stats() const { return m_stats; }
+    // How many of the trees' leaves have fallen (world::Season::fallen, 0 to 1): a storm in winter blows few.
+    void set_fallen(float fallen) { m_fallen = fallen; }
 
     // How hard it rains (not snows), 0 to 1, as the weather draws it
     // (world::falling: all rain from 2 degrees, all snow at -1 and below).
@@ -83,6 +85,7 @@ public:
 
 private:
     double m_splash_carry = 0.0;
+    float m_fallen = 0.0f;
     double m_leaf_carry = 0.0;
     double m_grit_carry = 0.0;
     u64 m_count = 0; // bursts given, all told (each one's seed)

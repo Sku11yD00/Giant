@@ -25,7 +25,7 @@ import tempfile
 import time
 import zlib
 
-from gate_common import Editor, describe, frame_stats
+from gate_common import Editor, describe, frame_stats, worst_frame
 from n2_gate import ALL_ON, set_resolution, settle
 
 
@@ -256,6 +256,9 @@ class Probe:
             value = None
         self.editor.end_frames(times)
         self.say(f"{name} in the background ({(time.perf_counter() - began) * 1000.0:.0f} ms, asked {asked} times): {describe(frame_stats(times))}")
+        worst = worst_frame(self.editor.slow, self.editor.typicals)
+        if worst:
+            self.say(f"  {worst}")
         return value
 
     def look(self, name, position, look_at, frames=1500):

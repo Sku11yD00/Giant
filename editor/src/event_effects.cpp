@@ -1,5 +1,6 @@
 #include "event_effects.h"
 
+#include "clock_state.h"
 #include "editor_commands.h"
 #include "effects_state.h"
 #include "physics_state.h"
@@ -109,7 +110,12 @@ void event_effects_frame(EditorState& state, double seconds) {
             ++state.effects->events.dust;
             switch (d.source) {
             case sim::DustSource::rubble: break; // (its chips fly out of the seams: BreakEffects)
-            case sim::DustSource::tree: spawn(state, "leaves", d.at, {}, std::clamp(d.radius / 4.0f, 0.5f, 2.0f)); break;
+            case sim::DustSource::tree: {
+                // (Few off a tree felled in winter: not none, as it may be an evergreen, which the event does not say.)
+                const float fallen = state.clock != nullptr ? world::season_of(state.clock->shown()).fallen : 0.0f;
+                spawn(state, "leaves", d.at, {}, std::clamp(d.radius / 4.0f, 0.5f, 2.0f) * (1.0f - 0.7f * fallen));
+                break;
+            }
             case sim::DustSource::ground:
                 spawn(state, "dust_kick", d.at, {}, std::clamp(d.radius / 3.0f, 0.5f, 4.0f));
                 spawn(state, "debris_chips", d.at, {}, 0.5f);

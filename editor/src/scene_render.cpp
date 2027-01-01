@@ -101,9 +101,9 @@ bool has_uvs(world::Shape shape, const MeshLibrary::Mesh* mesh) {
 }
 
 // `alpha_cutoff`: the material's own (the row's may be 0 while unused).
-// `road_dry`, `road_image` and `base_color`: SceneFrame::MaterialKind's.
-void set_textures(render::Material& r, const TextureLibrary::MaterialRefs& refs, const TextureLibrary& textures,
-                  float alpha_cutoff, float road_dry, const RoadImageLook& road_image, const Vec3& base_color) {
+// `road_dry`, `glass`, `road_image` and `base_color`: SceneFrame::MaterialKind's.
+void set_textures(render::Material& r, const TextureLibrary::MaterialRefs& refs, TextureLibrary& textures,
+                  float alpha_cutoff, float road_dry, bool glass, const RoadImageLook& road_image, const Vec3& base_color) {
     // (A road's roughness image, shifted on a dry road by its own mean: known once the image is read.)
     const TextureLibrary::Entry* rough = road_dry != SceneFrame::k_not_a_road ? textures.entry(refs[2]) : nullptr;
     r.road_dry_shift = rough != nullptr ? world::road_dry_shift(road_dry, rough->roughness_mean) : 0.0f;
@@ -120,6 +120,12 @@ void set_textures(render::Material& r, const TextureLibrary::MaterialRefs& refs,
     const TextureLibrary::Entry* e = r.base_color_texture != render::k_no_texture ? textures.entry(refs[0]) : nullptr;
     r.base_color_average = e != nullptr ? e->summary.average_at(alpha_cutoff) : Vec3{1.0f, 1.0f, 1.0f};
     r.coverage = e != nullptr ? e->summary.coverage_at(alpha_cutoff) : 1.0f;
+    // A cut-out draws nothing until its colour image comes (leaves and hair flashed as whole cards).
+    if (alpha_cutoff > 0.0f && !glass) textures.keep(refs[0]);
+    if (alpha_cutoff > 0.0f && !glass && r.base_color_texture == render::k_no_texture) {
+        r.base_color_texture = textures.clear_until_ready(refs[0]);
+        if (r.base_color_texture != render::k_no_texture) r.coverage = 0.0f;
+    }
     // A road's picture (its colour tells how it lies: a tile until that is here).
     r.road_image = {};
     if (road_dry == SceneFrame::k_not_a_road) return;
@@ -257,7 +263,8 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
     const TextureLibrary::MaterialRefs refs = texture_refs(m, textured, out);
     std::copy(refs.begin(), refs.begin() + 4, key.bits + 10);
     key.bits[14] = (terrain ? 1u : 0u) | (ground ? 8u : 0u);
-    key.bits[15] = (w.two_sided ? 1u : 0u) | (w.casts_shadow ? 0u : 2u) | (w.glow_light ? 0u : 4u);
+    key.bits[15] = (w.two_sided ? 1u : 0u) | (w.casts_shadow ? 0u : 2u) | (m.soft_reflections ? 4u : 0u) |
+                   (w.glow_light ? 0u : 1u << 22);
     // (Its glow's motion, to the 128th: only what glows and moves is told apart by it.)
     const bool glow_moves = w.glow_motion != world::GlowMotion::steady && !terrain && !(m.emissive == Vec3{});
     const u32 glow_phase = glow_moves && w.glow_motion == world::GlowMotion::flicker ? out.glow_phase % 8u : 0u;
@@ -424,6 +431,7 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
         r.casts_shadow = w.casts_shadow;
         r.glow_light = w.glow_light;
         r.translucency = w.translucency;
+        r.soft_reflections = m.soft_reflections;
         r.through_tinted = through_tinted;
         r.through_color = through_color;
         r.alpha_cutoff = w.alpha_cutoff;
@@ -614,7 +622,7 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
         }
         const Vec3 r_base = r.base_color; // (as set_textures finds it, before)
         const float road_dry = road != nullptr ? road->dry_roughness : SceneFrame::k_not_a_road;
-        if (out.textures != nullptr) set_textures(r, refs, *out.textures, w.alpha_cutoff, road_dry, road != nullptr ? road->image : RoadImageLook{}, r.base_color);
+        if (out.textures != nullptr) set_textures(r, refs, *out.textures, w.alpha_cutoff, road_dry, r.glass, road != nullptr ? road->image : RoadImageLook{}, r.base_color);
         if (night_glow || glow_moves) {
             out.moving_glows.push_back({static_cast<u32>(out.materials.size()), r.emissive, night_glow,
                                         glow_moves ? w.glow_motion : world::GlowMotion::steady, w.glow_dip, w.glow_speed, glow_phase});
@@ -2436,12 +2444,35 @@ bool follow_figures(const FigureDraws* draws, const render::Renderer& renderer, 
     static const world::DecalSettings no_decal;
     const auto drawn = [](const FigureDraw& f) {
         // (One whose first part came to nothing is not drawn: emit would draw its file, unposed.)
-        return f.look != nullptr && f.meshes != nullptr && !f.meshes->empty() && f.meshes->front() != render::k_no_mesh;
+        return (f.look != nullptr || f.material != nullptr) && f.meshes != nullptr && !f.meshes->empty() && f.meshes->front() != render::k_no_mesh;
+    };
+    // The table's material for a tinted figure's first part (the look's own in its person's colour):
+    // looked up once a call for each, and counted like the looks' own instances (taken off below).
+    const auto tinted = [&](const FigureDraw& f, bool textured) {
+        const auto [it, added] = out.figure_tints.try_emplace(f.material, 0u);
+        if (added) {
+            render::Instance counted = k_hole;
+            counted.material = it->second =
+                material_index(*f.material, out, textured, false, nullptr, nullptr, k_no_face, true);
+            out.figure_made.instances.push_back(counted);
+        }
+        return it->second;
     };
     // What a look's figure draws in a pose: made once, each part with its look.
     const auto made = [&](const FigureDraw& f) {
         const auto it = out.figure_looks.find(f.meshes);
         if (it != out.figure_looks.end()) return it->second;
+        if (f.look == nullptr) { // (a mesh by itself)
+            render::Instance one;
+            one.mesh = f.meshes->front();
+            one.material = tinted(f, false);
+            one.moves = true;
+            ++out.users[one.material];
+            const SceneFrame::FigureLook look{static_cast<u32>(out.figure_made.instances.size()), 1, false};
+            out.figure_made.instances.push_back(one);
+            out.figure_looks.emplace(f.meshes, look);
+            return look;
+        }
         out.figure_rest.assign(f.meshes->begin() + 1, f.meshes->end());
         const u32 first = static_cast<u32>(out.figure_made.instances.size());
         // (A pose with a mesh for each part of the file as it is now: with another number emit would
@@ -2456,18 +2487,6 @@ bool follow_figures(const FigureDraws* draws, const render::Renderer& renderer, 
                                           fits && file->has_uvs};
         out.figure_looks.emplace(f.meshes, look);
         return look;
-    };
-    // The table's material for a tinted figure's first part (the look's own in its person's colour):
-    // looked up once a call for each, and counted like the looks' own instances (taken off below).
-    const auto tinted = [&](const FigureDraw& f, bool textured) {
-        const auto [it, added] = out.figure_tints.try_emplace(f.material, 0u);
-        if (added) {
-            render::Instance counted = k_hole;
-            counted.material = it->second =
-                material_index(*f.material, out, textured, false, nullptr, nullptr, k_no_face, true);
-            out.figure_made.instances.push_back(counted);
-        }
-        return it->second;
     };
     for (usize c = 0; c < chunks; ++c) {
         if (out.figure_versions[c] == d.versions[c]) continue;
@@ -3201,7 +3220,7 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
         out.textures_version = out.textures->version();
         for (usize i = 0; i < out.materials.size(); ++i) {
             set_textures(out.materials[i], out.material_textures[i], *out.textures, out.material_kind[i].alpha_cutoff,
-                         out.material_kind[i].road_dry, out.material_kind[i].road_image, out.material_kind[i].base_color);
+                         out.material_kind[i].road_dry, out.material_kind[i].glass, out.material_kind[i].road_image, out.material_kind[i].base_color);
         }
         for (usize i = 0; i < out.skin_looks.size(); ++i) {
             out.skin_looks[i].detail_normal = out.textures->id(out.skin_detail[i]);

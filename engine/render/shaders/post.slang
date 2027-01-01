@@ -17,6 +17,7 @@
 // Nothing from earlier frames. Layout: PostPush in src/gpu_layout.h.
 #include "common.slang"
 #include "tone_map.slang"
+#include "lens.slang"
 
 struct PostPush {
     uint frame;
@@ -26,7 +27,7 @@ struct PostPush {
     uint target; // write: the level made, or the histogram's bins
     uint width;  // of what is made (the histogram: the image)
     uint height;
-    uint flags;  // (cs_dof: a read descriptor, the light its taps gather: `source`, or it halved) bit 0: the first level down; bit 2: bloom; bit 3: the first level uncapped; bit 4: the picture's look; bit 5: depth of field (target: its blur, read); bits 6-7: a colour-blind filter's kind, bits 8-15: how much of it in 255ths
+    uint flags;  // (cs_dof: a read descriptor, the light its taps gather: `source`, or it halved) bit 0: the first level down; bit 2: bloom; bit 3: the first level uncapped; bit 4: the picture's look; bit 5: depth of field (target: its blur, read); bits 6-7: a colour-blind filter's kind, bits 8-15: how much of it in 255ths; bit 16: weather on the lens
     float strength; // bloom
     float levels;   // bloom: how many levels make its top
     // ps_main, with flags bit 4 (RenderSettings' grade_*, vignette, film_grain; all neutral: the bit is clear).
@@ -40,6 +41,11 @@ struct PostPush {
     float grain_cell;
     float3 gain;
     float aspect;
+    // ps_main, with flags bit 16 (FrameInput's lens_*; lens.slang).
+    float lens_wet;
+    float lens_frost;
+    float lens_clock;
+    float lens_run;
 };
 ConstantBuffer<PostPush> push : register(b0);
 
@@ -326,6 +332,56 @@ float3 look_of(float3 shown, float2 position) {
     return c;
 }
 
+// The light through what the weather has left on the lens (lens.slang). A drop shows the picture round it small
+// and out of focus: the light where it bends to, and the bloom's soft light there; frost scatters it, whiter
+// where its crystals are thick. (Read before exposure, so a drop holds a lamp's glint.)
+float3 lens_light(Frame f, float2 position, float3 light) {
+    const float2 size = float2(max(f.width, 1.0), max(f.height, 1.0));
+    const float2 uv = position / size;
+    const float aspect = size.x / size.y;
+    const LensHere here = lens_at(uv, aspect, 1.0 / size.y, push.lens_wet, push.lens_frost, push.lens_clock, push.lens_run);
+    const SamplerState clamped = get_sampler(k_sampler_linear_clamp);
+    const bool bloomed = (push.flags & 4u) != 0u;
+    const float most = min(k_bloom_cap / max(f.exposure, 1e-6), k_bloom_most);
+    [branch] if (here.cover > 0.0) {
+        // (Past the picture's edge: back into it, as a mirror.)
+        const float2 there = 1.0 - abs(1.0 - abs(uv + here.shift * float2(1.0 / aspect, 1.0)));
+        // Four looks over what the pixel takes in (a drop packs some ten pixels into one: a single look would let a
+        // small lamp blink as it goes by), each held to the cap; none at the edge of a flat background, whose
+        // colour is no light.
+        const float2 apart = min(here.squeeze, 24.0) * 0.25 / size;
+        float3 seen = float3(0.0, 0.0, 0.0);
+        [unroll] for (uint k = 0; k < 4; ++k) {
+            const float2 to = float2(k < 2u ? -1.0 : 1.0, (k & 1u) != 0u ? 1.0 : -1.0);
+            const float2 at = there + float2(to.x + 0.4 * to.y, to.y - 0.4 * to.x) * apart;
+            const float4 bent = read_texture(push.source).SampleLevel(clamped, at, 0.0);
+            seen += 0.25 * (bent.a > 0.999 ? clamp(bent.rgb, float3(0.0, 0.0, 0.0), float3(most, most, most)) : light);
+        }
+        if ((push.flags & 32u) != 0u) { // (depth of field: as the picture there has it)
+            const float4 blurred = read_texture(push.target).SampleLevel(clamped, there, 0.0);
+            seen = seen * (1.0 - saturate(blurred.a)) + max(blurred.rgb, float3(0.0, 0.0, 0.0));
+        }
+        if (bloomed) {
+            const float4 soft = read_texture(push.add).SampleLevel(clamped, there, 0.0);
+            seen = soft.a > 1e-4 * push.levels ? lerp(seen, soft.rgb / soft.a, 0.35 + 0.35 * saturate(here.squeeze / 16.0)) : seen;
+        }
+        light = lerp(light, clamp(seen, float3(0.0, 0.0, 0.0), float3(most, most, most)) * here.shade, here.cover);
+    }
+    [branch] if (here.frost > 0.0) {
+        float3 round = light;
+        if (bloomed) {
+            const float4 soft = read_texture(push.add).SampleLevel(clamped, uv, 0.0);
+            round = soft.a > 1e-4 * push.levels ? max(soft.rgb, float3(0.0, 0.0, 0.0)) / soft.a : round;
+        }
+        // (White ice: half the colour gone. And lit by the sky all round, not only by what is behind it: pale
+        // before dark woods too.)
+        const float grey = dot(round, k_luminance);
+        const float3 ice = lerp(round, float3(grey, grey, grey), 0.4) * 0.65 + max(ambient_light(f, float3(0.0, 1.0, 0.0)), float3(0.0, 0.0, 0.0)) * 0.35;
+        light = lerp(light, ice * (0.6 + 0.75 * here.crystal), here.frost * 0.85);
+    }
+    return light;
+}
+
 [shader("pixel")]
 float4 ps_main(float4 position : SV_Position) : SV_Target {
     const int2 pixel = int2(position.xy);
@@ -355,6 +411,9 @@ float4 ps_main(float4 position : SV_Position) : SV_Target {
         if (bloom.a > 1e-4 * push.levels) {
             light = lerp(light, max(bloom.rgb, float3(0.0, 0.0, 0.0)) / bloom.a, saturate(push.strength));
         }
+    }
+    [branch] if ((push.flags & 0x10000u) != 0u) {
+        light = lens_light(f, position.xy, light);
     }
     light *= f.exposure;
     if (look) {

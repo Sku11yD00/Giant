@@ -132,7 +132,7 @@ void WeatherEffects::update(EffectsState& effects, const std::optional<world::We
         // grit over those were pale balls of wool. Wet sand stays down there: sky.dust_blown.)
         const float dust = shown && std::isfinite(shown->dust) ? std::clamp(shown->dust, 0.0f, 1.0f) : 0.0f;
         const float bare = 1.0f - std::min(4.0f * dust * (1.0f - std::min(4.0f * wet, 1.0f)), 1.0f);
-        const u32 leaves = owed(m_leaf_carry, k_leaf_rate * s, seconds, k_max_debris);
+        const u32 leaves = owed(m_leaf_carry, k_leaf_rate * s * (1.0f - 0.9f * m_fallen), seconds, k_max_debris);
         const u32 grit = owed(m_grit_carry, k_grit_rate * s * dry * bare, seconds, k_max_debris);
         const double dx = static_cast<double>(wind.velocity.x / speed), dz = static_cast<double>(wind.velocity.z / speed);
         const auto blow = [&](u32 seed, const char* look, u32 count, float spread, float low, float high,

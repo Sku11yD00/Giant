@@ -13,10 +13,12 @@
 #include "giant/world/scene.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace giant;
@@ -590,4 +592,58 @@ GIANT_TEST("nav links stress: twenty from each side of one ladder pass in turn; 
         std::printf("    seed %u: twenty from each side: %zu arrived, %zu gave up, most over at once %zu, %.0f s\n", first, arrived, failed, worst, clock);
         GIANT_CHECK(arrived == ids.size() && failed == 0 && worst == 1 && clock < 600.0);
     }
+}
+
+GIANT_TEST("nav links: a ladder set, moved and taken away, the loft it alone leads to is walked to, or not, from then on") {
+    Fixture f;
+    f.create({{"shape", "cube"}, {"position", {20.0, 2.85, 32.0}}, {"scale", {6.0, 0.3, 6.0}}}); // its top 3 m up
+    const Json below = {26.0, 0.0, 40.0}, loft = {21.0, 3.0, 33.0};
+    const auto up = [&] {
+        const Json p = f.path(below, loft);
+        return p["state"] == "found" && p["path"].back()[1].get<double>() > 2.5;
+    };
+    GIANT_CHECK(!up());
+    GIANT_CHECK(f.run("set_nav_link", {{"name", "ladder"}, {"from", {24.5, 0.0, 32.0}}, {"to", {22.0, 3.0, 32.0}}, {"kind", "climb"}, {"both_ways", true}}).ok);
+    GIANT_CHECK(up());
+    const ai::CommandResult r = f.run("get_nav_links", {{"name", "ladder"}});
+    GIANT_CHECK(r.ok && r.value["links"][0]["stands"]["to"] == true);
+    GIANT_CHECK(f.run("set_nav_link", {{"name", "ladder"}, {"to", {22.0, 5.0, 32.0}}}).ok && !up());
+    GIANT_CHECK(f.run("set_nav_link", {{"name", "ladder"}, {"to", {21.0, 3.0, 30.0}}}).ok && up());
+    GIANT_CHECK(f.run("set_nav_link", {{"name", "ladder"}, {"enabled", false}}).ok && !up());
+    GIANT_CHECK(f.run("set_nav_link", {{"name", "ladder"}, {"enabled", true}}).ok && up());
+    GIANT_CHECK(f.run("remove_nav_link", {{"name", "ladder"}}).ok && !up());
+    // Its top moved by centimetres, from beside the loft (x from 17 to 23) onto it; and set a little over it.
+    GIANT_CHECK(f.run("set_nav_link", {{"name", "ladder"}, {"from", {24.5, 0.0, 32.0}}, {"to", {23.04, 3.0, 32.0}}, {"kind", "climb"}, {"both_ways", true}}).ok && !up());
+    GIANT_CHECK(f.run("set_nav_link", {{"name", "ladder"}, {"to", {22.96, 3.0, 32.0}}}).ok && up());
+    GIANT_CHECK(f.run("set_nav_link", {{"name", "ladder"}, {"to", {22.0, 3.8, 32.0}}}).ok && up());
+    // Right at a metre over it: the same whichever height it had before.
+    for (const auto& [y, there] : {std::pair{4.06, false}, {3.97, true}, {4.06, false}, {3.0, true}, {3.97, true}, {4.06, false}}) {
+        GIANT_CHECK(f.run("set_nav_link", {{"name", "ladder"}, {"to", {22.0, y, 32.0}}}).ok && up() == there);
+    }
+    GIANT_CHECK(f.run("remove_nav_link", {{"name", "ladder"}}).ok && !up());
+    // Searched for over frames, as walkers do, right after the ladder is there or gone, among hundreds of tiles.
+    for (int z = -8; z < 8; ++z) {
+        for (int x = -8; x < 8; ++x) f.nav.tile_now(f.state.scene, {x, z});
+    }
+    for (const bool there : {true, false, true}) {
+        if (there) GIANT_CHECK(f.run("set_nav_link", {{"name", "ladder"}, {"from", {24.5, 0.0, 32.0}}, {"to", {22.0, 3.0, 32.0}}, {"kind", "climb"}, {"both_ways", true}}).ok);
+        else GIANT_CHECK(f.run("remove_nav_link", {{"name", "ladder"}}).ok);
+        const NavState::SearchId id = f.nav.find_path({26.0, 0.0, 40.0}, {21.0, 3.0, 33.0});
+        for (int k = 0; k < 5000 && !f.nav.settled(id); ++k) {
+            f.nav.update(f.state.scene);
+            if (f.nav.building() > 0) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        const nav::PathSearch* s = f.nav.search(id);
+        GIANT_CHECK(s != nullptr && f.nav.settled(id) && (s->state() == nav::SearchState::found && s->path().back().y > 2.5) == there);
+        f.nav.cancel(id);
+    }
+    // Swaying by millimetres every frame it has no tile built again.
+    const u64 built = f.nav.tiles_built();
+    for (int k = 0; k < 200; ++k) {
+        f.state.scene.nav_links.back().to = {22.1 + 0.001 * (k % 5), 3.01 + 0.001 * (k % 7), 32.1};
+        f.nav.update(f.state.scene);
+        if (f.nav.building() > 0) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    std::printf("  %llu tiles built again\n", static_cast<unsigned long long>(f.nav.tiles_built() - built));
+    GIANT_CHECK(f.nav.tiles_built() - built <= 2);
 }

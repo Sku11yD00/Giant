@@ -25,6 +25,7 @@
 #include <chrono>
 #include <array>
 #include <cmath>
+#include <condition_variable>
 #include <cstring>
 #include <cstddef>
 #include <cstdio>
@@ -1682,6 +1683,8 @@ constexpr usize k_cuts_kept = 4;
 constexpr usize k_cut_hulls = 12; // convex parts of a piece, at most (world::k_max_hull_parts)
 static_assert(k_cut_hulls <= world::k_max_hull_parts);
 std::mutex g_cut_mutex;
+std::condition_variable g_cut_read;     // one of these is read
+std::vector<std::string> g_cut_reading; // files being read now, on whichever thread
 std::vector<CutSource> g_cut_sources;
 std::vector<std::shared_ptr<const MeshLibrary::CutMade>> g_cuts;
 
@@ -1709,11 +1712,26 @@ u64 stamp_of(const geometry::TriangleMesh& mesh, const std::vector<u16>& materia
 // A mesh file as it is to be cut, read once for all that ask. Empty `read` with why.
 CutSource cut_source(const std::string& file, bool fresh, std::string& error) {
     const auto disk = on_disk(file); // (before it is read: one written meanwhile is read again)
-    if (!fresh) {
-        const std::lock_guard<std::mutex> lock(g_cut_mutex);
-        for (const CutSource& s : g_cut_sources)
-            if (s.file == file && s.disk == disk) return s;
+    // (Several cuts of one file are made side by side: one reads it, the others wait for that.)
+    {
+        std::unique_lock<std::mutex> lock(g_cut_mutex);
+        g_cut_read.wait(lock, [&] { return std::find(g_cut_reading.begin(), g_cut_reading.end(), file) == g_cut_reading.end(); });
+        if (!fresh) {
+            for (const CutSource& s : g_cut_sources)
+                if (s.file == file && s.disk == disk) return s;
+        }
+        g_cut_reading.push_back(file);
     }
+    struct Done {
+        const std::string& file;
+        ~Done() {
+            {
+                const std::lock_guard<std::mutex> lock(g_cut_mutex);
+                std::erase(g_cut_reading, file);
+            }
+            g_cut_read.notify_all();
+        }
+    } const done{file};
     const std::optional<Vec3> box = MeshLibrary::box_size(file);
     if (!box && (file.find('|') != std::string::npos || file.find(MeshLibrary::k_cut_marker) != std::string::npos ||
         file.find(MeshLibrary::k_chop_marker) != std::string::npos || file.starts_with('@') || MeshLibrary::is_assembly_file(file))) {
@@ -3415,7 +3433,7 @@ void MeshLibrary::poll(double ms) {
     }
     // What is made into the renderer, a little a frame; then all of it into the library in one, so the scene
     // is made anew once, and a tree is never there without its cut meshes.
-    usize ready = 0, waited_for = 0, waited_ready = 0;
+    usize ready = 0, waited_for = 0, waited_ready = 0, files_ready = 0;
     u32 handed = 0;
     bool room = true;
     for (const bool ahead : {false, true}) {
@@ -3432,13 +3450,15 @@ void MeshLibrary::poll(double ms) {
             j->up = true;
             ++ready;
             waited_ready += ahead ? 0 : 1;
+            files_ready += ahead || j->cut ? 0u : 1u;
         }
     }
-    // (More on their way: those there wait a moment for them, and go in together. What nobody waits for yet
+    // (More on their way: those there wait a moment for them, and go in together; cuts, which nothing more is
+    // asked for from, wait for all that is waited for, within reason. What nobody waits for yet
     // comes seldom: a big scene's lists take a while to make anew.)
     const float since = std::chrono::duration<float>(start_of - m_handed_over).count();
     const bool all = ready == undone || (waited_for > 0 && waited_ready == waited_for);
-    if (ready == 0 || (!all && since < (waited_ready > 0 ? k_hand_over_seconds : k_hand_over_ahead_seconds))) return;
+    if (ready == 0 || (!all && since < (files_ready > 0 ? k_hand_over_seconds : k_hand_over_ahead_seconds))) return;
     m_handed_over = start_of;
     for (const std::unique_ptr<Job>& j : m_jobs) {
         if (!j->done && j->up) finish(*j);
