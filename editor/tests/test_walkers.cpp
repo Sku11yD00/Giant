@@ -467,21 +467,25 @@ GIANT_TEST("walkers: sent down off a roof no way leads from, one or a crowd says
     std::printf("    %d of %d say there is no way down, the slowest crowd after %.0f s\n", told, all, slowest);
     GIANT_CHECK(told == all && slowest < 40.0);
 
-    // On a lift that comes down a little later: it gets there.
-    Fixture f;
-    f.create({{"shape", "plane"}, {"position", {32.0, 0.0, 32.0}}, {"scale", {60.0, 1.0, 60.0}}});
-    const world::EntityId lift = f.create({{"shape", "cube"}, {"position", {32.0, 3.9, 32.0}}, {"scale", {3.0, 0.2, 3.0}}, {"body", "none"}});
-    const world::EntityId p = f.create({{"shape", "cube"}, {"position", {32.0, 4.92, 32.0}}, {"scale", {0.5, 1.8, 0.5}}, {"body", "none"}});
-    GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
-    world::Transform at = f.state.scene.find(lift)->transform;
-    for (int k = 0; k < 400; ++k) {
-        if (k == 5) GIANT_CHECK(f.run("walk_to", {{"id", p}, {"to", {42.0, 0.0, 32.0}}}).ok);
-        if (k > 60) at.position.y = std::max(at.position.y - 0.1, -0.05);
-        f.physics.drive_posed(f.state.scene, {{lift, at}}, 0.1);
-        f.nav.update(f.state.scene);
-        GIANT_CHECK(f.run("step_physics", {{"seconds", 0.1}}).ok);
+    // On a lift that comes down later: it gets there, driven all along or not before that (a fixed body till then, and it
+    // had said that there is no way).
+    for (const bool driven : {true, false}) {
+        const int wait = driven ? 60 : 200; // tenths of a second
+        Fixture f;
+        f.create({{"shape", "plane"}, {"position", {32.0, 0.0, 32.0}}, {"scale", {60.0, 1.0, 60.0}}});
+        const world::EntityId lift = f.create({{"shape", "cube"}, {"position", {32.0, 3.9, 32.0}}, {"scale", {3.0, 0.2, 3.0}}, {"body", "none"}});
+        const world::EntityId p = f.create({{"shape", "cube"}, {"position", {32.0, 4.92, 32.0}}, {"scale", {0.5, 1.8, 0.5}}, {"body", "none"}});
+        GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
+        world::Transform at = f.state.scene.find(lift)->transform;
+        for (int k = 0; k < wait + 300; ++k) {
+            if (k == 5) GIANT_CHECK(f.run("walk_to", {{"id", p}, {"to", {42.0, 0.0, 32.0}}}).ok);
+            if (k > wait) at.position.y = std::max(at.position.y - 0.1, -0.05);
+            if (driven || k > wait) f.physics.drive_posed(f.state.scene, {{lift, at}}, 0.1);
+            f.nav.update(f.state.scene);
+            GIANT_CHECK(f.run("step_physics", {{"seconds", 0.1}}).ok);
+        }
+        GIANT_CHECK(f.walkers.walkers().at(p).phase == WalkerState::Phase::arrived && f.walkers.walkers().at(p).feet.y < 0.2);
     }
-    GIANT_CHECK(f.walkers.walkers().at(p).phase == WalkerState::Phase::arrived && f.walkers.walkers().at(p).feet.y < 0.2);
 }
 
 // GIANT_DOOR_SEED: other starts.

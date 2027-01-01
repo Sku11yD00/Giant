@@ -1006,6 +1006,17 @@ void WalkerState::before_step(const world::Scene& scene, double seconds) {
             continue;
         }
         if (w.fell > 0) w.back_for = std::min(w.back_for + seconds, k_back_seconds);
+        // (It said that no way leads down, and what it stands on moves now, or has brought it there: a lift.)
+        if (w.phase == Phase::failed && w.cut_off && !stands_apart(w, w.cut_from, w.target)) {
+            const std::optional<sim::CharacterState> c = m_physics.world().character_state(w.character);
+            if (c && c->on_ground) {
+                w.cut_off = false;
+                w.crowd_anew();
+                w.reason.clear();
+                w.searches = 1;
+                seek(w);
+            }
+        }
         if (w.phase == Phase::searching && w.seek_in > 0.0) {
             w.seek_in -= seconds;
             if (w.seek_in <= 0.0) seek(w);
@@ -1018,7 +1029,8 @@ void WalkerState::before_step(const world::Scene& scene, double seconds) {
                 // (Every other time it was stuck: by the middle of the ground it stands on, off the door's jamb it
                 // was caught on.)
                 w.follow.set_path(s->path(), w.searches % 2 == 0 && !w.striding);
-                w.cut_off = stands_apart(w, s->path(), w.target);
+                w.cut_from = s->path().empty() ? w.feet.y : s->path().front().y;
+                w.cut_off = stands_apart(w, w.cut_from, w.target);
                 w.given = w.asked = false;
                 take_links(scene, s->path_links(), w);
                 w.phase = Phase::walking;
@@ -1060,7 +1072,8 @@ void WalkerState::before_step(const world::Scene& scene, double seconds) {
                 const bool walking = w.phase == Phase::walking;
                 const double walked = walking ? w.left_from - w.follow.remaining(w.feet) : 0.0;
                 std::vector<DVec3> path = s->path();
-                w.cut_off = stands_apart(w, path, w.next_target);
+                w.cut_from = path.empty() ? w.feet.y : path.front().y;
+                w.cut_off = stands_apart(w, w.cut_from, w.next_target);
                 if (!path.empty()) path.front() = w.feet;
                 w.follow.set_path(std::move(path));
                 w.given = false;
@@ -1438,6 +1451,7 @@ void WalkerState::before_step(const world::Scene& scene, double seconds) {
                         }
                         // (Sent down off a roof no way leads from, it gets no farther than its edge, or behind those who
                         // stand there.)
+                        w.cut_off = w.cut_off && stands_apart(w, w.cut_from, w.target); // (a lift begins to move)
                         if (w.cut_off && w.squeeze >= (w.jammed ? k_edge_looks : 1)) {
                             come_to_rest(w);
                             if (w.phase == Phase::arrived) {
@@ -1626,11 +1640,11 @@ bool WalkerState::floor_at_target(const Walker& w) const {
 }
 
 // Whether it stands on what the map has no way from, and was sent off it: its way begins on the ground a good step or more
-// under its feet (or over them). Not on what moves, as a lift, which comes down by itself.
-bool WalkerState::stands_apart(const Walker& w, const std::vector<DVec3>& path, const DVec3& to) const {
-    if (w.striding || path.empty()) return false;
+// under its feet (or over them), `from` high. Not on what moves, as a lift, which comes down by itself.
+bool WalkerState::stands_apart(const Walker& w, double from, const DVec3& to) const {
+    if (w.striding) return false;
     const double size = static_cast<double>(std::max(w.size, 1.0f));
-    if (!(std::fabs(path.front().y - w.feet.y) > k_storey * size) || !(std::fabs(to.y - w.feet.y) > k_storey * size)) return false;
+    if (!(std::fabs(from - w.feet.y) > k_storey * size) || !(std::fabs(to.y - w.feet.y) > k_storey * size)) return false;
     const std::optional<sim::CharacterState> c = m_physics.world().character_state(w.character);
     return c && c->on_ground && !c->ground_moving && !c->swimming;
 }
