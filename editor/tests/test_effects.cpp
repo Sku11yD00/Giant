@@ -673,7 +673,8 @@ GIANT_TEST("effects from events: shots' hits, splashes and dust thrown up spawn 
     state.camera.position = {4.0, 1.0, 0.0};
     physics.on_splashes(in);
     tick(fx, state.scene, {}, 1.0 / 60.0, k_flat);
-    GIANT_CHECK(born(fx) == 0);
+    GIANT_CHECK(born(fx) == 0 && fx.went_in.size() == std::size(in));
+    fx.went_in.clear();
     state.camera.position.y = -1.0;
     physics.on_splashes(in);
     tick(fx, state.scene, {}, 1.0 / 60.0, k_flat);
