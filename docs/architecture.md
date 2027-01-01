@@ -1678,7 +1678,8 @@ triangles but draws ~245,000; a conifer ~500,000.
   choppable tree's cut meshes (two whole trees and some hundreds of small
   pieces) are prepared on four threads beside the tree itself, so a first
   import takes about one trunk's time, not three. `load_later` does the
-  first half in the background, one file at a time on threads below the
+  first half in the background, up to three light files at once (a tree, or
+  a file over 32 MB, alone) on threads below the
   frame's; `poll` uploads up to 40 meshes or 2 ms a frame, never in play,
   then puts all of them into the library in one frame (the scene is made
   anew once); a slow import's log line says its seconds step by
@@ -14940,6 +14941,25 @@ one-off), kept in 8 m cells so each frame tries only those near it
 found again only when it or the scene changes.
 
 
+**Building sets in the background** (`BuildingLoads`, `build_when_ready`, `building_frame` in
+editor/src/building_commands.h). Three things used to hold the frame when a set was first built with:
+each file's import, its cut to break (`MeshLibrary::cut_later`: the file cut and every piece's mesh made
+on a thread) and its stretched copies. The building commands take `background`: they ask for all they
+need, and while any of it is on its way they answer `{loading: true, meshes}` and change nothing; asked
+again when it is there they do it as ever, so what stands is the same either way. (`set_building_set`
+does not: a new module makes a set's gable anew on the spot, from files that are as a rule in memory.)
+The editor's own asks (the Build tool, V, the Building panel, the piece's card, the Assets panel's
+folder menu) go through `build_when_ready`: in the order asked, one after another, each its own undo
+step. An outline stands in for a house on its way; undo or Esc drops the last one asked for, another
+scene drops all, and one refused after all gets its points back with why. In play nothing is read, so
+what waits goes on waiting until it stops.
+
+With the Build tool in hand its set is read `ahead`: every file that may be laid, then the first 64
+cut, each role's first file before any second. What is read ahead comes after all that somebody waits
+for, goes into the library every two seconds at most (each time the scene's draw lists are made anew),
+and what has not started is let go when the tool is put away or another set taken. A file exported again
+after it was loaded is loaded again before it is cut from.
+
 **Building sets** (`world/building_set.h`, `editor/src/building_commands.cpp`).
 A set names a modular kit's pieces by role (wall, window, door, corner,
 inner_corner, half_wall, floor, ceiling, roof, roof_edge, roof_ridge,
@@ -15166,9 +15186,8 @@ as 37,328 whole-box instances with 3 materials (0.9 ms a frame after the
 first), and undoes in 0.8 s.
 
 *Frame budget.* `make_building_set` (measuring the walls) and the first
-placement of each mesh file import the file on the main thread, as placing
-a model does (a known gap: big art pieces stall the editor for their import
-once; a background import, as `create_kit`'s `background`, is to follow).
+placement of each mesh file import the file: in the background with
+`background`, as the editor itself asks (above), else on the main thread.
 Placing 20,000 grey-box pieces in one command takes ~3 s under the debug
 and sanitizer build, most of it checking the command's arguments.
 
