@@ -88,6 +88,8 @@ uint2 cut_out_of(Instance inst) {
     return uint2(materials.Load(at + 32), materials.Load(at + 56));
 }
 
+static const uint k_material_season_leaves = 1u << 27; // gpu::k_material_season_leaves
+
 struct Drawn {
     Instance inst;
     MeshEntry mesh;
@@ -211,6 +213,30 @@ uint in_face(Frame f, Drawn d) {
     return uint(push.local_size == 0u) | uint(worst >= 0.0);
 }
 
+// Whether this pass's leaves fall (the year's turn), from its material: how many of this copy's have.
+float leaves_fallen(Frame f, Drawn d) {
+    [branch] if (f.bare.x <= 0.0) {
+        return 0.0;
+    }
+    const uint flags = read_buffer(push.materials).Load(material_at(d.inst) + 48);
+    return (flags & k_material_season_leaves) != 0u ? fallen_of_copy(f.bare.x, float(d.inst.copy_tone) / float(k_copy_tones - 1u)) : 0.0;
+}
+// A triangle's corners, all one where its leaves have fallen (nothing drawn): twig by twig, by the cell of
+// the tree its middle is in, so every level of detail (whose leaves are other triangles) is bare in the
+// same places.
+uint3 leaf_triangle(Frame f, Drawn d, float fallen, uint triangle) {
+    ByteAddressBuffer pool = read_buffer(f.pool);
+    const uint3 c = cluster_triangle(pool, d.base, d.cluster, triangle);
+    [branch] if (fallen > 0.0) {
+        const float3 middle = (cluster_position(pool, d.base, d.cluster, c.x) + cluster_position(pool, d.base, d.cluster, c.y) +
+                               cluster_position(pool, d.base, d.cluster, c.z)) / 3.0;
+        if (fallen_leaf(int3(floor(middle * (d.inst.max_scale / k_twig))), d.inst.copy_tone | (d.inst.part << 8u), fallen)) {
+            return c.xxx;
+        }
+    }
+    return c;
+}
+
 struct MsVertex {
     float4 position : SV_Position;
 };
@@ -244,7 +270,7 @@ void ms_main(uint tid : SV_GroupThreadID, uint3 gid : SV_GroupID,
         verts[tid] = v;
     }
     if (tid < triangle_count) {
-        tris[tid] = cluster_triangle(read_buffer(f.pool), d.base, d.cluster, tid);
+        tris[tid] = leaf_triangle(f, d, leaves_fallen(f, d), tid);
         MsPrimitive p;
         p.vis = uint2(d.entry + 1, tid);
         prims[tid] = p;
@@ -271,7 +297,7 @@ void ms_cut(uint tid : SV_GroupThreadID, uint3 gid : SV_GroupID,
         verts[tid] = v;
     }
     if (tid < triangle_count) {
-        tris[tid] = cluster_triangle(read_buffer(f.pool), d.base, d.cluster, tid);
+        tris[tid] = leaf_triangle(f, d, leaves_fallen(f, d), tid);
         MsCutPrimitive p;
         p.vis = uint2(d.entry + 1, tid);
         p.cut = cut_out_of(d.inst);
@@ -301,7 +327,7 @@ VsOut vs_main(uint vertex_id : SV_VertexID, uint instance_id : SV_InstanceID) {
         return o; // all three corners at one point: nothing drawn
     }
     const Frame f = load_frame(push.frame, push.frame_offset);
-    const uint3 corners = cluster_triangle(read_buffer(f.pool), d.base, d.cluster, triangle);
+    const uint3 corners = leaf_triangle(f, d, leaves_fallen(f, d), triangle);
     const uint corner = vertex_id % 3;
     const uint local = corner == 0 ? corners.x : corner == 1 ? corners.y : corners.z;
     o.position = clip_position(f, d, swayer_of(f, d.inst, d.mesh), local);
@@ -362,7 +388,7 @@ VsCutOut vs_cut(uint vertex_id : SV_VertexID, uint instance_id : SV_InstanceID) 
         return o; // all three corners at one point: nothing drawn
     }
     const Frame f = load_frame(push.frame, push.frame_offset);
-    const uint3 corners = cluster_triangle(read_buffer(f.pool), d.base, d.cluster, triangle);
+    const uint3 corners = leaf_triangle(f, d, leaves_fallen(f, d), triangle);
     const uint corner = vertex_id % 3;
     const uint local = corner == 0 ? corners.x : corner == 1 ? corners.y : corners.z;
     o.position = clip_position(f, d, swayer_of(f, d.inst, d.mesh), local);

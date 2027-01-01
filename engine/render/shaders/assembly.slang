@@ -72,7 +72,7 @@ void cs_emit(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
     const float4 m2 = asfloat(b.Load4(at + 32u));
     const uint4 tail = b.Load4(at + 48u);
     // Camera-relative: the plant's translation from its anchor plus the anchor.
-    const float3 anchor = asfloat(b.Load3(tail.w));
+    const float3 anchor = asfloat(b.Load3(tail.w & ~3u));
     const float4 r0 = float4(m0.xyz, m0.w + anchor.x);
     const float4 r1 = float4(m1.xyz, m1.w + anchor.y);
     const float4 r2 = float4(m2.xyz, m2.w + anchor.z);
@@ -97,8 +97,9 @@ void cs_emit(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
         b.Store4(base, asuint(o0));
         b.Store4(base + 16u, asuint(o1));
         b.Store4(base + 32u, asuint(o2));
-        // Its part's mesh, the plant's material (and always-mesh bit), scale, the room's anchor.
-        b.Store4(base + 48u, uint4(extra.x, tail.y, asuint(plant_scale * asfloat(extra.y)), push.anchor));
+        // Its part's mesh, the plant's material (and always-mesh bit), scale, the room's anchor (Instance::part in its low bits).
+        b.Store4(base + 48u, uint4(extra.x, tail.y, asuint(plant_scale * asfloat(extra.y)),
+                                      push.anchor | (((p.first + i) * 2654435769u) >> 30u)));
         uint ignored;
         b.InterlockedAnd(f.skip_offset + (index >> 5) * 4u, ~(1u << (index & 31u)), ignored);
     }
