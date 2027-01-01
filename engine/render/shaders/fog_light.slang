@@ -52,6 +52,11 @@ ConstantBuffer<FogLightPush> push : register(b0);
 
 static const float k_dust_g = 0.6; // dust and mist scatter forwards
 
+// How far from under a roof what glows is, each light of it (air_open at the light): the same for all of a group's
+// rays and steps, so looked up once for them.
+static const uint k_most_glows = 512; // (src/glow_lights.h's k_max_glow_lights)
+groupshared float g_glow_open[k_most_glows];
+
 // The lamps' light along a stretch of a ray through the air (from `from`
 // to `to` metres along `dir` from `eye`), scattered evenly: each lamp's
 // inverse square summed along the stretch in closed form (a sample at its
@@ -59,7 +64,7 @@ static const float k_dust_g = 0.6; // dust and mist scatter forwards
 // reach, cone and shadow as at the stretch's point nearest the lamp.
 // `open`: how far from under a roof the air is there (air_open), for lights with no shadow of their own: one in
 // a closed room lights the air of rooms, one in the street the street's (below 0: any).
-float3 lamps_in_air(LocalLights ls, Sky s, float open, float camera_open, Frame f, float2 position, float3 eye, float3 dir, float from, float to, float view_z) {
+float3 lamps_in_air(LocalLights ls, float open, Frame f, float2 position, float3 eye, float3 dir, float from, float to, float view_z) {
     float3 sum = float3(0.0, 0.0, 0.0);
     ByteAddressBuffer b = read_buffer(ls.buffer);
     const uint2 listed = light_cluster(ls, b, position, f.width, f.height, view_z);
@@ -83,7 +88,7 @@ float3 lamps_in_air(LocalLights ls, Sky s, float open, float camera_open, Frame 
             continue;
         }
         if (open >= 0.0) {
-            reach *= 1.0 - abs(open - air_open(s, to_lamp, camera_open));
+            reach *= 1.0 - abs(open - g_glow_open[min(index, k_most_glows - 1u)]);
         }
         if (lamp.shadow != 0u && ls.atlas_on != 0u) {
             reach *= light_shadow(ls, b, lamp, p, l);
@@ -98,18 +103,27 @@ float3 lamps_in_air(LocalLights ls, Sky s, float open, float camera_open, Frame 
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void cs_fog_light(uint3 id : SV_DispatchThreadID) {
-    if (id.x >= k_fog_light_width || id.y >= k_fog_light_height) {
-        return;
-    }
+void cs_fog_light(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
     const Frame f = load_frame(push.frame, push.frame_offset);
     const Extras e = load_extras(push.extras, push.extras_offset);
     const Sky s = load_sky(e.sky_params, e.sky_params_offset);
+    const float3 eye = eye_of(f);
+    const bool shelter = s.shelter.w >= 0.0;
+    const float camera_open = shelter ? air_open(s, float3(0.0, 0.0, 0.0), 1.0) : 1.0;
+    if (shelter) {
+        for (uint g = lane; g < min(push.glow_count, k_most_glows); g += 64u) {
+            const float3 at = asfloat(read_buffer(push.glows).Load3(push.glow_offset + g * k_light_bytes));
+            g_glow_open[g] = air_open(s, at - eye, camera_open);
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (id.x >= k_fog_light_width || id.y >= k_fog_light_height) {
+        return;
+    }
     const float2 grid = float2(k_fog_light_width, k_fog_light_height);
     const float2 uv = (float2(id.xy) + 0.5) / grid;
     const float2 ndc = float2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
     const float3 dir = safe_normalize(f.ray_x.xyz * ndc.x + f.ray_y.xyz * ndc.y + f.ray_z.xyz, float3(0.0, 0.0, -1.0));
-    const float3 eye = eye_of(f);
     const float2 position = uv * float2(f.width, f.height);
     const float forward = max(-dot(f.view_rows[2].xyz, dir), 1e-3);
     // The furthest thing the froxel shows (nine pixels of it): the ray's end.
@@ -135,8 +149,6 @@ void cs_fog_light(uint3 id : SV_DispatchThreadID) {
     glows.entries = push.glow_entry_offset;
     glows.atlas_on = 0u;
     const float sun_phase = hg_phase(dot(dir, s.sun_direction), k_dust_g);
-    const bool shelter = s.shelter.w >= 0.0;
-    const float camera_open = shelter ? air_open(s, float3(0.0, 0.0, 0.0), 1.0) : 1.0;
     float inside = 0.0; // (the share of the fog so far in closed rooms)
     const float n = float(k_fog_light_slices);
     const float far_end = max(s.fog_light_far, 1.0);
@@ -189,7 +201,7 @@ void cs_fog_light(uint3 id : SV_DispatchThreadID) {
             float3 in_light = float3(0.0, 0.0, 0.0);
             // (The lamps, then what glows: the same code for both, once in the shader.)
             [loop] for (uint which = lamps_on ? 0u : 1u; which < (glows.count != 0u ? 2u : 1u); ++which) {
-                in_light += lamps_in_air(which == 0u ? e.local : glows, s, which == 1u && shelter ? open : -1.0, camera_open, f, position, eye, dir, from, to, t * forward) * (fog_here + dust);
+                in_light += lamps_in_air(which == 0u ? e.local : glows, which == 1u && shelter ? open : -1.0, f, position, eye, dir, from, to, t * forward) * (fog_here + dust);
             }
             if (sun_on && dust > 0.0) {
                 in_light += s.sun_light * (sun * cloud_shadow(s, p) * sun_phase * dust * ds);

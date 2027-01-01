@@ -8441,6 +8441,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
                 air.land_on = 1;
             }
         }
+        static_assert(k_max_glow_lights == 512, "fog_light.slang's k_most_glows");
         air.glows = data.frame.descriptor; // (not read with glow_count 0)
         if (!m_glow_lights->lights().empty()) {
             bin_lights(m_glow_lights->lights(), frame.view, aspect, frustum, *m_glow_bins);

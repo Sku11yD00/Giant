@@ -17063,15 +17063,26 @@ the bounce light's cones bring that to the pixels.
   Once more than 512 glow, one lit by stays until another is half again as
   bright, and those near the least come and go unannounced: walking past
   thousands has next to nothing lit again.
-  A voxel takes up to 8 lamps and 8 glows, apart, so signs never push a
-  lamp out.
+  A brick takes up to 8 lamps and 8 glows, apart, so signs never push a
+  lamp out. Of more glows than that none is left out
+  (`VoxelLamps::share_out`; bricks of voxels under 2 m): those with their
+  backs to all of the brick are dropped, the rest stand in one group for
+  each way they face, and the group it matters most for is parted in two
+  until there are 8. A group is one light where its members are, as bright
+  as gives the brick what they all do. What reaches no further than the
+  brick's size costs its other voxels nothing: up to 16 of those are listed
+  alone besides, and what lies in the brick itself always, if only for its
+  own voxels' glow (`gpu::k_lamp_entry_own`). (The 8 brightest at the brick were
+  the signs on its own wall, which light nothing of it: a street's walls
+  were black, four fifths of the signs' light lost.)
 - A voxel's own glow is its lamp word with the top bit set
   (`k_lamp_glows`): reflections and the far field show it, and the bounce
   cones skip it, for the lights above have counted it already. Where lamps
   light it four times as brightly the word stays the lamps'.
 - In fog the air takes them from a list of clusters of their own
   (`FogLightPush::glows`). They throw no shadows there: one in a closed room
-  lights the air of rooms and one outside the air outside (`air_open`).
+  lights the air of rooms and one outside the air outside (`air_open`,
+  looked up once a light for each group of rays).
 - A glow that changes by more than an eighth, moves, comes or goes has the
   bricks round it lit again soon (`GlowLights::changes`, within 12 m), in
   up to 4 boxes of their own, so flickering signs never hold up the light

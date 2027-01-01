@@ -278,6 +278,8 @@ struct Light {
     float pad;
 };
 static_assert(sizeof(Light) == 112);
+inline constexpr u32 k_light_glows_together = 2; // Light::glow: several glowing surfaces as one light, which lies on none of them
+inline constexpr u32 k_lamp_entry_own = 0x80000000u; // a brick's lamp entry (src/voxel_lamps.h): for the glow of its own voxels alone, its light is in another's
 
 // A local light's shadow tiles (src/local_shadows.h): the first tile (a
 // spot has one, a point light six: +x, -x, +y, -y, +z, -z), which are

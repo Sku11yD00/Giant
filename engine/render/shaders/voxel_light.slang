@@ -638,12 +638,21 @@ void cs_light(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
             float3 own = float3(0.0, 0.0, 0.0);
             ByteAddressBuffer lamps = read_buffer(push.lamp_lights);
             for (uint k = 0; k < head.w; ++k) {
-                const uint at = push.lamp_lights_offset + lamps.Load(push.lamp_entries_offset + (head.z + k) * 4) * k_light_bytes;
+                const uint entry = lamps.Load(push.lamp_entries_offset + (head.z + k) * 4);
+                const uint at = push.lamp_lights_offset + (entry & 0x7FFFFFFFu) * k_light_bytes;
                 const LocalLight source = load_light(lamps, at);
+                if (entry >= 0x80000000u) { // (gpu::k_lamp_entry_own: what it sends is in another's light)
+                    own = max(own, own_glow(source, centre, n, size));
+                    continue;
+                }
                 const float3 sent = lamp_on_voxel(w, source, centre, n, size, origin, level);
                 // (A glowing surface's is no lamp's: what is near takes it from here, as bounce light.)
-                if (lamps.Load(at + k_light_glow_at) != 0u) {
+                const uint glows_as = lamps.Load(at + k_light_glow_at);
+                if (glows_as != 0u) {
                     glow += sent;
+                    if (glows_as == 2u) {
+                        continue; // (several as one: on no surface, gpu::k_light_glows_together)
+                    }
                     own = max(own, own_glow(source, centre, n, size));
                 } else {
                     lamp += sent;
