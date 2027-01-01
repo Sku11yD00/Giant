@@ -13,7 +13,10 @@
 // place of the faintest when full), at most emits_per_step are taken
 // between steps (the rest are counted and left out), and a puff emitted
 // inside a young one swells it instead of adding another (a street of
-// houses falling at once is one big cloud, not a hundred).
+// houses falling at once is one big cloud, not a hundred). Earth thrown
+// up by many trees at once (a wood going down) goes into the nearest such
+// puff about it, older ones too, and no cloud takes in more than a part of
+// the wood: a field of thin clouds one sees through, not a wall.
 #pragma once
 
 #include "giant/core/math.h"
@@ -33,6 +36,9 @@ struct DustPuff {
     float life = 10.0f; // seconds it lasts
     float start_radius = 1.0f;
     float start_density = 0.1f;
+    float step_radius = 1.0f; // its radius at the last step
+    bool thin = false;  // earth, as thin as a tree throws up
+    bool crowd = false; // a cloud of many trees landing (a wood going down)
 };
 
 struct DustSettings {
@@ -50,7 +56,7 @@ struct DustStats {
     u32 emitted = 0; // in all
     u32 merged = 0;  // in all: emits that swelled a puff
     u32 dropped = 0; // in all: emits past emits_per_step, or fainter than all when full
-    u32 events_dropped = 0; // in all: new puffs not kept as events (past k_max_dust_events)
+    u32 events_dropped = 0; // in all: events not kept (past k_max_dust_events)
 };
 
 // Dust thrown up from buildings and from the ground.
@@ -60,10 +66,12 @@ inline constexpr Vec3 k_dust_earth{0.42f, 0.37f, 0.3f};
 // What threw it up (effects follow it: chips off rubble, leaves off a tree).
 enum class DustSource : u8 { rubble, ground, tree };
 
-// One emit making a new puff, kept for what follows them (the editor's
-// particle effects): not those past emits_per_step nor those swelling a
-// young puff (a trunk bouncing: one event) nor those dropped, at most k_max_dust_events
-// between clear_events() calls (the rest counted in DustStats::events_dropped).
+// One emit that made a new puff or, in a wood going down, a tree that landed
+// well off the middle of the cloud it joined; kept for what follows them (the
+// editor's particle effects). Not one past emits_per_step, dropped, or
+// swelling a puff otherwise (a trunk bouncing: one event). At most
+// k_max_dust_events between clear_events() calls (the rest counted in
+// DustStats::events_dropped).
 struct DustEvent {
     DVec3 at{}; // where it was thrown up from (the puff's middle less `raised`)
     float radius = 1.0f;
@@ -81,7 +89,7 @@ public:
     // metres its middle is above where it was thrown up from (its event's).
     void emit(const DVec3& at, float radius, float density, const Vec3& color = k_dust_rubble,
               DustSource source = DustSource::rubble, float raised = 0.0f);
-    // The new puffs since the last clear_events() (oldest first).
+    // The events since the last clear_events() (oldest first).
     const std::vector<DustEvent>& events() const { return m_events; }
     void clear_events() { m_events.clear(); }
     // Time moves on: puffs grow, rise, drift with `wind` (m/s), thin, and
@@ -100,6 +108,7 @@ private:
     std::vector<DustPuff> m_puffs;
     mutable std::vector<std::pair<double, u32>> m_by; // nearest()'s scratch
     u32 m_emits = 0; // since the last step
+    float m_crowd = 0.0f; // thin emits of earth lately (each counts less the longer ago)
     u32 m_emitted = 0;
     u32 m_merged = 0;
     u32 m_dropped = 0;
