@@ -5264,7 +5264,20 @@ twist, and the weights are balanced to the ground by conjugate gradients
 64 lumps; 720 blocks take 18 to 25 iterations). Nobody sets strengths: a bond
 takes its material's safety, times the kit's `hold`, times what it carries in
 the whole building, or what nine in ten of its joints stay under if that is
-more (a wall that bears little still takes its share when its neighbour goes).
+more (a wall that bears little still takes its share when its neighbour goes). And never
+less than a share of its strength (`MaterialStrength::bears`; for brick and stone what
+mortar stands, 0.1 MPa of pull: a wall by itself with a hole in it pulls about so hard, and
+a brick house still falls with five of the eight panels of its ground floor out).
+
+A joint is as wide as the two pieces truly meet (`Seams` in scene_physics.cpp,
+`hull_contact.h`): the plane with the most room between their hulls, and the patch of
+it both cover 1.5 cm in (a tenth of a thin sheet's thickness). Worked out once a kit and size by the first weighing, on its worker
+(a tenth of a millisecond for a 12 piece wall, 3 ms for 340 pieces, 45 ms for 4,000, due 0.75 s later), and
+shared by every placement of its first `k_whole_sizes` sizes and every building joined out of it. Cubes and balls, and the joints between two placements, still go by
+bounds, and so do the hinges and the cracks' dust and sound. The bounds of a slanted piece overlap its neighbours or pass them by a sliver: weighed so, eight
+light blows on the walls of a two storey house brought 34 pieces of its pitched roof down with them, and now none. Two that only their bounds join hold
+nothing (`apart`): what nothing else holds falls with the next weighing, and no bent steel holds it (`k_let_go`). What is whole stays whole
+(`Frame::keep_whole`): pieces cut with gaps keep the joints by bounds nearest to them, in the building as it stands.
 
 `ScenePhysics` asks on the builder thread and takes the answer
 `k_strain_steps` fixed steps later (one more for every 100 pieces being weighed),

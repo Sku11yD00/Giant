@@ -20,6 +20,8 @@ V wide(const Vec3& a) { return {static_cast<double>(a.x), static_cast<double>(a.
 double along(const V& v, u32 axis) { return axis == 0 ? v.x : axis == 1 ? v.y : v.z; }
 bool finite(const Vec3& v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); }
 
+// Pa of pull the mortar of a stone or brick wall stands, whatever it is laid between.
+constexpr float k_mortar = 0.1e6f;
 constexpr double k_least_size = 0.01; // metres: of a contact, of a lever
 constexpr double k_shear_share = 0.4; // shear's stiffness by stretch's
 
@@ -214,8 +216,8 @@ MaterialStrength strength_of(world::Surface surface) {
     // (Pressed, pulled, sheared, stiffness, safety, the least it bears, metres it hangs out. Concrete's pull is with its steel in it; a
     // house's timbers and a frame's steel are built with more to spare, masonry with less.)
     switch (surface) {
-    case world::Surface::stone: return {60.0e6f, 4.0e6f, 8.0e6f, 40.0e9f, 3.0f, 0.02f, 3.0f};
-    case world::Surface::brick: return {12.0e6f, 0.6e6f, 1.2e6f, 12.0e9f, 2.5f, 0.05f, 3.0f};
+    case world::Surface::stone: return {60.0e6f, 4.0e6f, 8.0e6f, 40.0e9f, 3.0f, k_mortar / 4.0e6f, 3.0f};
+    case world::Surface::brick: return {12.0e6f, 0.6e6f, 1.2e6f, 12.0e9f, 2.5f, k_mortar / 0.6e6f, 3.0f};
     case world::Surface::plaster: return {5.0e6f, 0.6e6f, 0.8e6f, 4.0e9f, 2.5f, 0.05f, 2.0f};
     case world::Surface::drywall: return {4.0e6f, 0.8e6f, 0.8e6f, 2.5e9f, 2.5f, 0.05f, 2.5f};
     case world::Surface::glass: return {200.0e6f, 20.0e6f, 20.0e6f, 70.0e9f, 2.5f, 0.02f, 2.0f};

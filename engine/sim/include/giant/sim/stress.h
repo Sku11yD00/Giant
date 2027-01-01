@@ -68,8 +68,9 @@ struct MaterialStrength {
     float stiffness = 25.0e9f;
     float safety = 3.0f; // times what it carries whole that it is built to take
     // And the share of its strength any joint of it takes, however little it carried: brickwork's
-    // bear a thousandth of what brick stands, and must not run apart for one brick out (its
-    // neighbours then carry some five times their own, a fortieth). Timber and steel frames, far
+    // bear a thousandth of what brick stands, and must not run apart for one brick out. A wall by
+    // itself with a hole in it pulls up to a tenth or so on the joints round it: mortar stands that
+    // (0.1 MPa, brick or stone). Timber and steel frames, far
     // stronger than what they carry, go by what they carry.
     float bears = 0.02f;
     // Metres of it that hang out level with nothing under them, whatever the weighing says (a slab's

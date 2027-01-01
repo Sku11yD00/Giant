@@ -12,7 +12,7 @@
   D  a building set of CUT_WAYS_SET (default 30) wall files of 5,000 triangles each (CUT_WAYS_GRID: 65 for 50,000), no two alike, read and cut in the
      background as the editor does: a tall house of them and a row of one wall. How long it takes, its longest frame and
      its memory; each file in two ways at least; the row struck alike breaks in different holes, never three in a row
-     the same; the house blown open; the frames timed all the while (CUT_WAYS_PICTURES=1: pictures too)
+     the same; light blows on lower houses' walls leave their roofs; the house blown open; the frames timed all the while (CUT_WAYS_PICTURES=1: pictures too)
 
 One JSON object a step is printed; a failed check makes the exit code 1.
     python cut_ways_stress_probe.py giant_editor [sections] [--backend null --hidden ...]"""
@@ -336,6 +336,7 @@ def main() -> int:
 
         behind("make_building_set", {"name": "set", "folder": sets.replace("\\", "/")})
         house = behind("build_building", {"set": "set", "points": [[40, 0, 0], [72, 0, 0], [72, 0, 16], [40, 0, 16]], "storeys": 4})
+        small = [tool("build_building", {"set": "set", "points": [[x, 0, 60], [x + 32, 0, 60], [x + 32, 0, 76], [x, 0, 76]], "storeys": n})["ids"] for n, x in ((2, 40), (3, 100), (1, 160))]
         row = behind("place_building_pieces", {"set": "set", "pieces": [{"role": "wall", "at": [-9.0 * n, 0, 0], "variant": 0} for n in range(1, 21)]})["ids"]
         path = os.path.join(folder, "set.giantscene")
         tool("save_scene", {"path": path})
@@ -382,6 +383,21 @@ def main() -> int:
         # (The row is of one file, which gets two ways in a large set: at least a hole for each.)
         check(len(set(down)) >= 2, f"D: only {len(set(down))} kinds of hole in the row")
         check(not any(down[i] == down[i - 1] == down[i - 2] for i in range(2, len(down))), "D: three walls in a row broke alike")
+        # Light blows along three lower houses' fronts: a piece or two of each wall, and nothing of the roof nobody touched.
+        for x in (40.0, 100.0, 160.0):
+            for n in range(8):
+                tool("impact", {"point": [x + 4.0 * n + 2.4, 1.6, 60.0], "radius": 0.7, "impulse": 1500.0})
+        for _ in range(180):
+            tool("step_physics", {"seconds": FRAME})
+        tool("keep_damage")
+        tool("save_scene", {"path": path})
+        kept = pieces_down(path)
+        with open(path, encoding="utf-8") as f:
+            kit_of = {e["id"]: e.get("kit", "") for e in json.load(f)["entities"]}
+        hit = {i: len(kept[i]) for ids in small for i in ids if kept.get(i)}
+        roof = sum(n for i, n in hit.items() if "roof" in kit_of.get(i, "").lower())
+        report({"step": "D_tapped", "placements": len(hit), "pieces_down": sum(hit.values()), "of_the_roof": roof})
+        check(roof == 0 and 0 < sum(hit.values()) <= 36, f"D: light blows at 24 walls took {sum(hit.values())} pieces of their houses, {roof} of the roofs")
         tool("set_camera", {"position": [18.0, 12.0, -26.0], "look_at": [52.0, 5.0, 6.0]})
         editor.hover(60)
         live("D_blast_frames", lambda n: tool("explode", {"position": [44.0, 1.0, 2.0], "kilograms": 30.0}) if n == 0 else None, 12, 20)
