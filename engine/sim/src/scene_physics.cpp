@@ -1030,6 +1030,7 @@ void ScenePhysics::enqueue(const world::Scene& scene, world::EntityId id) {
     const bool dynamic = (e != nullptr && e->body == world::BodyKind::dynamic && e->shape != world::Shape::kit) ||
                          (it != m_entities.end() && it->second.dynamic);
     if (dynamic) {
+        if (m_hull_waits.erase(id) != 0) drop_wait(id); // (no kit any more: what it waits for from now on is its own)
         if (!m_driven.contains(id)) drop_wait(id); // (it stood there: it must not wait for itself)
         if (m_dynamic_queued.insert(id).second) m_dynamic_queue.push_back(id);
     } else if (m_queued.insert(id).second) {

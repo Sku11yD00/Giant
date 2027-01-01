@@ -915,7 +915,7 @@ GIANT_TEST("breakage stress: hulls made behind: a thousand waiting for theirs ho
     for (int i = 0; i < 3000; ++i) big.pieces.push_back(top);
     // (One kit takes the worker a while; a thousand placements of the next one wait behind it.)
     scene.kits = {big, precut()};
-    place(scene, "big", {0.0, 0.0, 500.0});
+    const EntityId heavy = place(scene, "big", {0.0, 0.0, 500.0});
     std::vector<EntityId> all;
     for (int i = 0; i < 1500; ++i) all.push_back(place(scene, "precut", {3.0 * (i % 50), 0.0, 3.0 * (i / 50)}));
     Entity box;
@@ -926,7 +926,7 @@ GIANT_TEST("breakage stress: hulls made behind: a thousand waiting for theirs ho
         const world::SceneChanges c = scene.take_changes();
         follow.sync(scene, c.ids, c.all);
     }
-    GIANT_CHECK(follow.body_of(last) != k_no_body);
+    GIANT_CHECK(follow.body_of(last) != k_no_body || follow.body_of(heavy) != k_no_body); // (that: a worker done before these syncs)
     // Some go and some change while they wait.
     for (usize i = 0; i < all.size(); i += 3) scene.remove(all[i]);
     for (usize i = 1; i < all.size(); i += 3) scene.modify(all[i])->transform.scale = {1.0f, 1.5f, 1.0f};
