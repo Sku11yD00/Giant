@@ -147,6 +147,15 @@ GIANT_TEST("physics: a body made spinning or flying faster than any may is made 
     GIANT_CHECK(length(big.angular_velocity) <= 47.2f && big.angular_velocity.y > 40.0f);
     for (int i = 0; i < 10; ++i) physics.step(1.0 / 60.0);
     GIANT_CHECK(std::isfinite(physics.state(id)->position.z) && std::isfinite(physics.state(third)->position.x));
+    // At the most there is, every way: no sum of its squares is taken for more (Jolt's own asserts on it).
+    for (int k = 0; k < 2000; ++k) {
+        const float a = 0.37f * static_cast<float>(k), b = 0.0031f * static_cast<float>(k) - 3.1f;
+        const Vec3 way{std::cos(a) * std::cos(b), std::sin(b), std::sin(a) * std::cos(b)};
+        BodyDesc at_most = crate({2.0 * k, 50.0, 0.0});
+        at_most.linear_velocity = way * 500.0f;
+        at_most.angular_velocity = way * (0.25f * 3.14159265f * 60.0f);
+        GIANT_CHECK(physics.add(at_most) != k_no_body);
+    }
 }
 
 GIANT_TEST("physics: fixed steps: one long call or many short ones run the same world") {

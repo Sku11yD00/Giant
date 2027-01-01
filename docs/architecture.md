@@ -4849,7 +4849,9 @@ don't wedge it) with a small tipping spin (so a wall falls rather than
 balancing). A building's own falling pieces never break the rest of it, so
 it does not shake itself apart. `impact` is the other way in: a blow at a
 point over a radius, for kinematic movers (a giant's feet) that make no
-contacts with fixed bodies.
+contacts with fixed bodies. What it reaches is measured to each piece's own
+hulls, or to its box as it is turned (`piece_apart`), not to its bounds:
+those of a slanted piece of a cut wall hold half of each neighbour.
 
 As with all simulating, it is view state: loose pieces are drawn from
 `piece_poses`, the scene is untouched, stopping (`reset_poses`) mends every

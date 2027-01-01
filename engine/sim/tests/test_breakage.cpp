@@ -1832,6 +1832,119 @@ GIANT_TEST("chunks: a piece struck loose just as the heap beside it goes to slee
     }
 }
 
+GIANT_TEST("breakage: a blow strikes the pieces it reaches, not all whose bounds it is in") {
+    // A wall of two halves parted from corner to corner: each one's bounds are the whole wall's.
+    world::Kit k;
+    k.name = "slanted";
+    k.breakable = true;
+    for (const bool upper : {false, true}) {
+        world::KitPiece p;
+        p.shape = world::Shape::mesh;
+        p.mesh = upper ? "wall.glb|L1_upper" : "wall.glb|L1_lower";
+        p.material.surface = world::Surface::brick;
+        for (const float z : {-0.1f, 0.1f}) {
+            p.hull.push_back({-1.0f, 0.0f, z});
+            p.hull.push_back({1.0f, 2.0f, z});
+            p.hull.push_back(upper ? Vec3{-1.0f, 2.0f, z} : Vec3{1.0f, 0.0f, z});
+        }
+        k.pieces.push_back(p);
+    }
+    for (const float size : {1.0f, 2.0f}) { // (and as large as its placement makes it)
+        for (const int how : {0, 1, 2}) {
+            world::Kit kit = k;
+            if (how == 1) { // (the upper one solid as two hulls: a splinter at the other corner, then the rest of it)
+                std::vector<Vec3> both;
+                for (const Vec3& v : kit.pieces[1].hull) both.push_back(Vec3{0.9f, 1.9f, 0.0f} + v * 0.1f);
+                both.insert(both.end(), kit.pieces[1].hull.begin(), kit.pieces[1].hull.end());
+                kit.pieces[1].hull = std::move(both);
+                kit.pieces[1].hull_parts = {6, 6};
+            }
+            if (how == 2) { // (made lying, half as wide, and mirrored: stood up and stretched by its own transform)
+                for (world::KitPiece& p : kit.pieces) {
+                    for (Vec3& v : p.hull) v = {v.y, 0.5f * v.x, v.z};
+                    p.transform.rotation = quat_from_axis_angle({0.0f, 0.0f, 1.0f}, 1.57079633f);
+                    p.transform.scale = {1.0f, -2.0f, 1.0f};
+                }
+            }
+            JobSystem jobs;
+            Scene scene;
+            PhysicsWorld physics(jobs);
+            ScenePhysics follow(physics);
+            scene.kits.push_back(kit);
+            const EntityId t = place(scene, "slanted", {5.0, 0.0, 0.0});
+            scene.modify(t)->transform.scale = {size, size, size};
+            run(physics, follow, scene, 1);
+            // Near the upper half's far corner, in both halves' bounds.
+            GIANT_CHECK(follow.impact({5.0 - 0.8 * size, 1.8 * size, 0.1 * size}, 0.6f * size, 3000.0f) == 1);
+            GIANT_CHECK(loose(follow, t, 1) != nullptr && loose(follow, t, 0) == nullptr);
+        }
+    }
+    { // A wall that is a turned cube: its bounds are 3 m square, it is not.
+        world::Kit turned;
+        turned.name = "turned";
+        turned.breakable = true;
+        turned.pieces.push_back(cube({0.0, 1.0, 0.0}, {4.0f, 2.0f, 0.2f}));
+        turned.pieces[0].transform.rotation = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, 0.78539816f);
+        JobSystem jobs;
+        Scene scene;
+        PhysicsWorld physics(jobs);
+        ScenePhysics follow(physics);
+        scene.kits.push_back(turned);
+        place(scene, "turned", {0.0, 0.0, 0.0});
+        run(physics, follow, scene, 1);
+        GIANT_CHECK(follow.impact({1.0, 1.0, 1.0}, 0.8f, 3000.0f) == 0);
+        GIANT_CHECK(follow.impact({1.0, 1.0, -1.0}, 0.8f, 3000.0f) == 1);
+    }
+    // Where they meet it strikes both.
+    Scene scene;
+    JobSystem jobs;
+    PhysicsWorld physics(jobs);
+    ScenePhysics follow(physics);
+    scene.kits.push_back(k);
+    place(scene, "slanted", {5.0, 0.0, 0.0});
+    run(physics, follow, scene, 1);
+    GIANT_CHECK(follow.impact({5.0, 1.0, 0.1}, 0.3f, 3000.0f) == 2);
+}
+
+GIANT_TEST("breakage stress: a blast over sixteen thousand pieces of eight hulls each is measured in a moment") {
+    world::Kit k;
+    k.name = "block";
+    k.breakable = true;
+    k.hold = 0.0f;
+    const std::vector<Vec3> corners = block_hull();
+    for (int i = 0; i < 4000; ++i) {
+        world::KitPiece p;
+        p.shape = world::Shape::mesh;
+        p.mesh = "block.glb|L1_" + std::to_string(i);
+        p.material.surface = world::Surface::concrete;
+        for (int h = 0; h < 8; ++h) {
+            for (const Vec3& v : corners) p.hull.push_back(Vec3{v.x, v.y, (v.z + static_cast<float>(h) - 3.5f) / 8.0f});
+            p.hull_parts.push_back(8);
+        }
+        p.transform.position = {static_cast<double>(i % 20), 0.5 + i / 400, static_cast<double>(i / 20 % 20)};
+        k.pieces.push_back(p);
+    }
+    JobSystem jobs(2);
+    Scene scene;
+    PhysicsWorld physics(jobs);
+    ScenePhysics follow(physics);
+    scene.kits.push_back(k);
+    std::vector<EntityId> all;
+    for (const double x : {0.0, 24.0, 48.0, 72.0}) all.push_back(place(scene, "block", {x, 0.0, 0.0}));
+    const world::SceneChanges c = scene.take_changes();
+    follow.sync(scene, c.ids, c.all);
+    follow.flush(scene);
+    for (const EntityId id : all) GIANT_CHECK(follow.body_of(id) != k_no_body);
+    // Weak at every piece it reaches, and strong enough for a few: what it costs is the measuring.
+    for (const float impulse : {1490.0f, 1501.0f, 1700.0f}) {
+        const auto began = std::chrono::steady_clock::now();
+        const usize loosened = follow.impact({46.0, 5.0, 10.0}, 60.0f, impulse);
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
+        std::printf("    a blow of %.0f over 16,000 pieces: %zu loosened in %.2f ms\n", static_cast<double>(impulse), loosened, ms);
+        GIANT_CHECK(impulse > 1600.0f ? loosened > 0 : loosened == 0);
+    }
+}
+
 GIANT_TEST("breakage: glass shatters round where it is struck, farther for a harder blow; brick takes the one struck") {
     // A pane of 12 x 12 shards of 25 cm, held on all its edges.
     const auto broke = [](world::Surface surface, float speed) {
