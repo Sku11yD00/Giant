@@ -1545,8 +1545,13 @@ and some 225,000 to 235,000. The same kind and seed give the same tree on every 
   bald. `build_piece_clusters(mesh, piece_triangles)` instead merges
   the leaves two by two, nearest together, each pair into one leaf at
   their middle with the area of both, so a crown keeps its cover in
-  half the triangles a level. The wood goes through `build_clusters`
-  as any mesh does.
+  half the triangles a level. A level's groups are four whole nearby
+  clusters of it, and what a group merges into is packed into about
+  as few clusters as hold it (`pack`), equal corners joined first: a far crown's
+  clusters hold some 40 to 80 triangles. (Leaves grouped anew at every
+  level left each cluster with leaves of many groups, cut up by them: a
+  wood from above was three million clusters of twelve triangles.) The
+  wood goes through `build_clusters` as any mesh does.
 - **Names.** The editor's `MeshLibrary` loads a tree by name, as it
   does a file: `@tree/<broadleaf|conifer>/<seed>/<wood|leaves>`
   (`MeshLibrary::k_tree_prefix`). The wood comes with a bark look, the
