@@ -82,6 +82,13 @@ def rss_mb(pid):
         import psutil  # type: ignore
         return round(psutil.Process(pid).memory_info().rss / 2**20)
     except Exception:  # noqa: BLE001
+        pass
+    try:
+        import csv
+        import subprocess
+        row = next(csv.reader([subprocess.run(["tasklist", "/fi", f"PID eq {int(pid)}", "/fo", "csv", "/nh"], capture_output=True, text=True, timeout=20).stdout.strip()]))
+        return round(int("".join(c for c in row[4] if c.isdigit())) / 1024)
+    except Exception:  # noqa: BLE001
         return None
 
 

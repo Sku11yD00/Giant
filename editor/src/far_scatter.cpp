@@ -147,6 +147,26 @@ ScatterShapes ScatterShapeMaker::shapes(const world::Scene& scene, const render:
         }
         return turn;
     };
+    // The leaves' images of what is seen from afar, asked for before it is drawn near: a cut-out draws
+    // nothing until its image is there, and trees come near bare otherwise.
+    const auto ask_cut_outs = [&](const world::Material& m, world::Shape shape, const std::string& mesh) {
+        if (textures == nullptr) return;
+        const MeshLibrary::Mesh* file = shape == world::Shape::mesh && meshes != nullptr ? meshes->find_normalized(mesh) : nullptr;
+        if (shape == world::Shape::mesh && (file == nullptr || !file->has_uvs)) return; // (not loaded yet: asked again later)
+        std::string key = (file != nullptr ? mesh + '|' + std::to_string(file->id) : std::string()) + '|' + std::to_string(m.alpha_cutoff) + '|';
+        const bool own = m.alpha_cutoff > 0.0f && !m.glass && !m.maps.base_color.empty();
+        if (own) key += m.maps.base_color + '|' + m.maps.opacity + '|' + std::to_string(TextureLibrary::KeyHash{}(TextureLibrary::colour_key(m.maps)));
+        if (!m_asked.insert(std::move(key)).second) return;
+        if (own) textures->keep(textures->request(TextureLibrary::colour_key(m.maps)));
+        // (Its other parts, where scattered it is drawn in them; cut out by the item's look where that says so.)
+        for (usize p = 1; file != nullptr && file->scattered_parts > 0 && p < file->parts.size(); ++p) {
+            const MeshLibrary::Part& part = file->parts[p];
+            if (part.hidden || !part.material || part.material->glass || part.material->maps.base_color.empty()) continue;
+            world::Material surface;
+            const float cutoff = part.surface_on(m, surface) ? surface.alpha_cutoff : part.material->alpha_cutoff;
+            if (cutoff > 0.0f) textures->keep(textures->request(TextureLibrary::colour_key(part.material->maps)));
+        }
+    };
     ScatterShapes out(scene.scatter.size());
     for (usize l = 0; l < scene.scatter.size(); ++l) {
         const world::ScatterLayer& layer = scene.scatter[l];
@@ -168,6 +188,7 @@ ScatterShapes ScatterShapeMaker::shapes(const world::Scene& scene, const render:
                 const auto leafy = [](const world::KitPiece& piece) { return piece.material.canopy > 0.0f && piece.material.two_sided; };
                 const bool any_leafy = std::any_of(kit->pieces.begin(), kit->pieces.end(), leafy);
                 for (const world::KitPiece& piece : kit->pieces) {
+                    ask_cut_outs(piece.material, piece.shape, piece.mesh);
                     const Extent e = extent_of(piece.shape, piece.mesh);
                     if (!(e.radius > 0.0f)) continue;
                     const world::Transform& t = piece.transform;
@@ -189,6 +210,7 @@ ScatterShapes ScatterShapeMaker::shapes(const world::Scene& scene, const render:
                 if (weight > 0.0) shape.color = color * static_cast<float>(1.0 / weight);
                 if (any_leafy) shape.color = render::leaves_from_afar(shape.color);
             } else {
+                ask_cut_outs(item.material, item.shape, item.mesh);
                 const Extent e = extent_of(item.shape, item.mesh);
                 shape.radius = e.radius;
                 shape.height = e.height;

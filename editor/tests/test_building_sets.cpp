@@ -3573,9 +3573,9 @@ void write_house_kit(const fs::path& folder, int each) {
     write_box(folder / "Roof_Edge_Gutter.glb", {0, -0.1f, 0}, {4, 0.1f, 0.15f});
 }
 // Frames as the editor runs them until nothing waits; how many.
-int frames_until_built(Fixture& f) {
+int frames_until_built(Fixture& f, int most = 60000) {
     int n = 0;
-    for (; n < 60000; ++n) {
+    for (; n < most; ++n) {
         f.meshes.poll();
         building_frame(f.commands, f.state);
         if ((f.state.building_loads == nullptr || f.state.building_loads->asks.empty()) && f.meshes.loading().empty()) break;
@@ -3996,4 +3996,248 @@ GIANT_TEST("building sets in the background: undo and Esc drop what waits, play 
     f.play.stop(f.state.camera);
     (void)frames_until_built(f);
     GIANT_CHECK(f.state.scene.entities().size() > before);
+}
+
+namespace {
+// A wall 4 m by 3 m of about `triangles`, a grid on each side of it.
+void write_heavy_wall(const fs::path& file, u32 triangles) {
+    const u32 n = static_cast<u32>(std::lround(std::sqrt(static_cast<double>(triangles) / 4.0)));
+    std::vector<float> p;
+    std::vector<u32> idx;
+    for (u32 face = 0; face < 2; ++face) {
+        const u32 first = static_cast<u32>(p.size() / 3);
+        for (u32 j = 0; j <= n; ++j) {
+            for (u32 i = 0; i <= n; ++i) {
+                p.push_back(4.0f * static_cast<float>(i) / static_cast<float>(n));
+                p.push_back(3.0f * static_cast<float>(j) / static_cast<float>(n));
+                p.push_back(face == 0 ? -0.1f : 0.1f);
+            }
+        }
+        for (u32 j = 0; j < n; ++j) {
+            for (u32 i = 0; i < n; ++i) {
+                const u32 q = first + j * (n + 1) + i;
+                for (const u32 k : {q, q + 1, q + n + 2, q, q + n + 2, q + n + 1}) idx.push_back(k);
+            }
+        }
+    }
+    std::vector<u8> bin;
+    geometry::testing::append(bin, p);
+    geometry::testing::append(bin, idx);
+    const usize points = p.size() * sizeof(float), indices = idx.size() * sizeof(u32);
+    char json[1000];
+    std::snprintf(json, sizeof json,
+                  R"({"asset":{"version":"2.0"},"buffers":[{"byteLength":%zu}],"bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":%zu},{"buffer":0,"byteOffset":%zu,"byteLength":%zu}],"accessors":[{"bufferView":0,"componentType":5126,"count":%zu,"type":"VEC3","min":[0,0,-0.1],"max":[4,3,0.1]},{"bufferView":1,"componentType":5125,"count":%zu,"type":"SCALAR"}],"meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1}]}],"nodes":[{"mesh":0}],"scenes":[{"nodes":[0]}],"scene":0})",
+                  points + indices, points, points, indices, p.size() / 3, idx.size());
+    const std::vector<u8> glb = geometry::testing::make_glb(json, bin);
+    std::ofstream out(file, std::ios::binary);
+    out.write(reinterpret_cast<const char*>(glb.data()), static_cast<std::streamsize>(glb.size()));
+}
+// The way placement `e` breaks: 0 its kit's own, 1 its first other...
+usize way_of(const world::Scene& scene, const world::Entity& e) {
+    const world::Kit& kit = *scene.find_kit(e.kit);
+    const world::Kit* const way = scene.kit_of(e);
+    for (usize i = 0; i < kit.other_cuts.size(); ++i) {
+        if (way == &kit.other_cuts[i]) return i + 1;
+    }
+    return 0;
+}
+// The box round a kit's pieces but the whole look, by their hulls as they are placed.
+std::pair<Vec3, Vec3> box_of_pieces(const world::Kit& kit) {
+    Vec3 lo{1e9f, 1e9f, 1e9f}, hi{-1e9f, -1e9f, -1e9f};
+    for (const world::KitPiece& p : kit.pieces) {
+        if (p.whole) continue;
+        for (const Vec3& q : p.hull) {
+            const Vec3 t = rotate(p.transform.rotation, Vec3{q.x * p.transform.scale.x, q.y * p.transform.scale.y, q.z * p.transform.scale.z});
+            const Vec3 at{static_cast<float>(p.transform.position.x) + t.x, static_cast<float>(p.transform.position.y) + t.y, static_cast<float>(p.transform.position.z) + t.z};
+            lo = {std::min(lo.x, at.x), std::min(lo.y, at.y), std::min(lo.z, at.z)};
+            hi = {std::max(hi.x, at.x), std::max(hi.y, at.y), std::max(hi.z, at.z)};
+        }
+    }
+    return {lo, hi};
+}
+} // namespace
+
+GIANT_TEST("building sets break in different ways: every piece file in four, cut to length too, walls side by side unlike, kept by a save and a new export") {
+    Fixture f;
+    write_house_kit(f.folder, 1);
+    GIANT_CHECK(f.run("make_building_set", {{"name", "kit"}, {"folder", path_to_utf8(f.folder)}}).ok);
+    // (80 m of whole walls, then a house no module fits.)
+    GIANT_CHECK(f.run("build_walls", {{"set", "kit"}, {"points", {{0, 0, -40}, {80, 0, -40}}}, {"corners", false}}).ok);
+    GIANT_CHECK(f.run("build_building", house_at(0, 12.7, 9.3, "gable")).ok);
+    usize cut_to_length = 0, files = 0;
+    const auto check = [&](const world::Scene& scene) {
+        for (const world::Kit& k : scene.kits) {
+            if (!k.pieces[0].whole || k.pieces[0].mesh.starts_with('@')) continue; // (a made gable or hip: of wedges)
+            ++files;
+            cut_to_length += k.name.find(" cut ") != std::string::npos ? 1u : 0u;
+            GIANT_CHECK(k.other_cuts.size() == 3 && k.in_turn && k.cuts == 0);
+            const auto [lo, hi] = box_of_pieces(k);
+            std::set<u32> cuts{world::kit_cut(k)};
+            for (const world::Kit& way : k.other_cuts) {
+                // The same whole look, the pieces others, standing where and as the first way's do.
+                GIANT_CHECK(way.pieces.size() > 2 && way.pieces[0] == k.pieces[0] && way.breakable && !(way.pieces == k.pieces));
+                const auto [low, high] = box_of_pieces(way);
+                GIANT_CHECK(length(low - lo) < 0.002f && length(high - hi) < 0.002f);
+                cuts.insert(world::kit_cut(way));
+                for (const world::KitPiece& p : way.pieces) GIANT_CHECK((p.whole || !p.hull.empty()) && f.meshes.find(p.mesh) != nullptr);
+            }
+            GIANT_CHECK(cuts.size() == 4 && cuts.count(0) == 0);
+        }
+    };
+    check(f.state.scene);
+    GIANT_CHECK(files >= 5 && cut_to_length >= 2);
+    // The row of walls: all four ways, never three alike.
+    std::vector<usize> ways;
+    std::array<usize, 4> times{};
+    for (const world::Entity& e : f.state.scene.entities()) {
+        if (e.transform.position.z != -40.0 || e.name != "wall") continue;
+        ways.push_back(way_of(f.state.scene, e));
+        ++times[ways.back()];
+    }
+    GIANT_CHECK(ways.size() == 20);
+    for (usize i = 2; i < ways.size(); ++i) GIANT_CHECK(!(ways[i] == ways[i - 1] && ways[i] == ways[i - 2]));
+    for (const usize t : times) GIANT_CHECK(t >= 3 && t <= 7);
+    // Saved, loaded: the same. Exported anew: cut again in as many.
+    const std::string scene = f.file("kept.giantscene");
+    GIANT_CHECK(f.run("save_scene", {{"path", scene}}).ok);
+    const std::vector<world::Kit> before = f.state.scene.kits;
+    GIANT_CHECK(f.run("load_scene", {{"path", scene}}).ok && f.state.scene.kits == before);
+    write_mapped(f.folder / "Wall_0.glb", {0, 0, -0.1f}, {4, 3.1f, 0.1f}, false, 2.0f, 1.5f);
+    const ai::CommandResult again = f.run("load_scene", {{"path", scene}});
+    GIANT_CHECK(again.ok && again.value.contains("kits_cut_again") && !(f.state.scene.kits == before));
+    check(f.state.scene);
+}
+
+GIANT_TEST("building sets break in different ways: heavy files share what memory their ways may take, the same in the background") {
+    Fixture now, later;
+    Json files = Json::array(), pieces = Json::array();
+    // (Each about 60,000 triangles: 31 MB a way. One in four ways, five in two, the rest in one.)
+    constexpr int k_files = 8;
+    for (int i = 0; i < k_files; ++i) {
+        const std::string name = "Wall_" + std::to_string(i) + ".glb";
+        write_heavy_wall(now.folder / name, 60000);
+        files.push_back(now.file(name.c_str()));
+        pieces.push_back({{"role", "wall"}, {"at", at(5.0 * i, 0, 0)}, {"variant", i}});
+    }
+    const Json make = {{"name", "heavy"}, {"files", files}, {"fill", false}};
+    const Json place = {{"set", "heavy"}, {"pieces", pieces}};
+    GIANT_CHECK(now.run("make_building_set", make).ok && now.run("place_building_pieces", place).ok);
+    std::vector<usize> ways;
+    for (const world::Entity& e : now.state.scene.entities()) {
+        const world::Kit& k = *now.state.scene.find_kit(e.kit);
+        GIANT_CHECK(k.pieces.size() > 2 && k.pieces[0].whole);
+        ways.push_back(k.other_cuts.size() + 1);
+        // (Fewer than suit it is said, so a new export of the file does not cut it in more.)
+        GIANT_CHECK(k.cuts == (ways.back() == 2 ? 2u : 0u));
+    }
+    GIANT_CHECK(ways == std::vector<usize>({4, 2, 2, 2, 2, 2, 1, 1}));
+    // One of them cut to a length breaks in its file's ways, and takes no more of the rest.
+    const Json row = {{"set", "heavy"}, {"points", {{0, 0, 9}, {10, 0, 9}}}, {"corners", false}};
+    GIANT_CHECK(now.run("build_walls", row).ok);
+    usize cut_to_length = 0;
+    for (const world::Kit& k : now.state.scene.kits) {
+        const usize cut = k.name.find(" cut ");
+        if (cut == std::string::npos) continue;
+        ++cut_to_length;
+        const world::Kit* const of = now.state.scene.find_kit(k.name.substr(0, cut));
+        GIANT_CHECK(of != nullptr && k.other_cuts.size() == of->other_cuts.size() && k.in_turn == of->in_turn && k.cuts == of->cuts);
+    }
+    GIANT_CHECK(cut_to_length == 1 && now.state.scene.kits.size() == k_files + 1);
+    const usize meshes = now.meshes.meshes().size();
+    // In the background, all asked for before any file is read: as many each, no more made than those kits use, none by a frame.
+    (void)build_when_ready(later.commands, later.state, "make_building_set", make);
+    (void)build_when_ready(later.commands, later.state, "place_building_pieces", place);
+    GIANT_CHECK(frames_until_built(later, 600000) < 600000);
+    (void)build_when_ready(later.commands, later.state, "build_walls", row);
+    GIANT_CHECK(frames_until_built(later, 600000) < 600000);
+    GIANT_CHECK(world::save_scene(later.state.scene) == world::save_scene(now.state.scene) && later.meshes.meshes().size() == meshes && later.meshes.read_here() == 0);
+}
+
+GIANT_TEST("building sets break in different ways: a wall cut to length in an older scene stands by its source cut anew; each role's first file is ready in every way first") {
+    Fixture f;
+    write_house_kit(f.folder, 12); // 50 files
+    GIANT_CHECK(f.run("make_building_set", {{"name", "kit"}, {"folder", path_to_utf8(f.folder)}}).ok);
+    const Json wall = {{"set", "kit"}, {"points", {{0, 0, 0}, {2, 0, 0}}}, {"corners", false}};
+    GIANT_CHECK(f.run("build_walls", wall).ok);
+    // (As a scene made before there were other ways has it: one way, and the wall it was cut from gone.)
+    const std::string name = f.state.scene.entities().back().kit;
+    GIANT_CHECK(name.find(" cut ") != std::string::npos);
+    world::Kit& old = *f.state.scene.find_kit(name);
+    old.other_cuts = {};
+    old.in_turn = false;
+    std::erase_if(f.state.scene.kits, [&](const world::Kit& k) { return k.name == name.substr(0, name.find(" cut ")); });
+    const ai::CommandResult again = f.run("build_walls", wall);
+    if (!again.ok) std::printf("  %s\n", again.error.c_str());
+    GIANT_CHECK(again.ok && f.state.scene.entities().back().kit == name && f.state.scene.find_kit(name)->other_cuts.empty());
+
+    // The Build tool in hand: the first wall, window, door, floor and roof in all four ways before the others in one.
+    Fixture warm;
+    warm.state.scene.building_sets = f.state.scene.building_sets;
+    for (const world::Kit& k : f.state.scene.kits) {
+        if (k.pieces[0].mesh.starts_with('@')) warm.state.scene.kits.push_back(k); // (the made ones)
+    }
+    warm.state.tool.build_set = "kit";
+    warm.state.tool.kind = ViewportTool::Kind::build;
+    std::vector<std::string> firsts;
+    std::set<world::BuildingRole> roles;
+    for (const world::BuildingPiece& p : f.state.scene.building_sets[0].pieces) {
+        if (!p.mesh.empty() && roles.insert(p.role).second) firsts.push_back(p.mesh);
+    }
+    GIANT_CHECK(firsts.size() >= 5);
+    const auto ready = [&](const std::string& file, u32 way) {
+        const MeshLibrary::Mesh* const mesh = warm.meshes.find(file);
+        return mesh != nullptr && warm.meshes.ready_cut(building_piece_cut(*mesh, way)) != nullptr;
+    };
+    // (What is on its way, in the order it is made in: read at the frame the first cuts are asked for.)
+    std::vector<std::string> order;
+    for (int i = 0; i < 60000 && order.empty(); ++i) {
+        warm.meshes.poll();
+        building_frame(warm.commands, warm.state);
+        if (warm.state.building_loads->warm_next >= 16) {
+            for (const auto& [path, how] : warm.meshes.loading()) {
+                if (path.find(world::k_cut_mesh_marker) != std::string::npos) order.push_back(path);
+            }
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    // (Some of the first files' may be there already.)
+    usize there = 0, left = 0;
+    for (const std::string& file : firsts) {
+        for (u32 way = 0; way < 4; ++way) there += ready(file, way) ? 1u : 0u;
+    }
+    bool others = false;
+    for (const std::string& path : order) {
+        const bool of_first = std::any_of(firsts.begin(), firsts.end(), [&](const std::string& file) { return path.starts_with(file + std::string(world::k_cut_mesh_marker)); });
+        GIANT_CHECK(!(of_first && others));
+        others = others || !of_first;
+        left += of_first ? 1u : 0u;
+    }
+    GIANT_CHECK(others && there + left == firsts.size() * 4);
+    // All read and cut: light files in every way while half of what those may take lasts, no more than that.
+    GIANT_CHECK(frames_until_built(warm) < 60000 && warm.meshes.read_here() == 0);
+    usize in_four = 0, in_one = 0;
+    for (const world::BuildingPiece& p : f.state.scene.building_sets[0].pieces) {
+        if (p.mesh.empty()) continue;
+        in_one += ready(p.mesh, 0) ? 1u : 0u;
+        in_four += ready(p.mesh, 3) ? 1u : 0u;
+    }
+    GIANT_CHECK(in_one == 50 && in_four == static_cast<usize>(k_most_ways_mb * 0.5 / (3.0 * way_megabytes(4))));
+    // Put away they stay and count; of a set put away before any was cut, none does.
+    const double mb = warm.state.building_loads->warm_mb;
+    GIANT_CHECK(mb > 28.0 * 3.0 * 1.5 && mb <= k_most_ways_mb * 0.5);
+    warm.state.tool.kind = ViewportTool::Kind::position;
+    building_frame(warm.commands, warm.state);
+    GIANT_CHECK(warm.state.building_loads->warm_mb == mb);
+    Fixture away;
+    away.state.scene.building_sets = f.state.scene.building_sets;
+    for (const world::BuildingPiece& p : f.state.scene.building_sets[0].pieces) {
+        if (!p.mesh.empty()) GIANT_CHECK(away.meshes.load(p.mesh).mesh != nullptr);
+    }
+    away.state.tool.build_set = "kit";
+    away.state.tool.kind = ViewportTool::Kind::build;
+    building_frame(away.commands, away.state);
+    GIANT_CHECK(away.state.building_loads->warm_mb > 20.0);
+    away.state.tool.kind = ViewportTool::Kind::position;
+    building_frame(away.commands, away.state);
+    GIANT_CHECK(away.state.building_loads->warm_mb < 1e-6 && away.state.building_loads->warm_made.empty());
 }

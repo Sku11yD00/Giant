@@ -964,6 +964,9 @@ struct Kit {
     // How many ways it is cut to break, its own pieces the first, so that placements side by side do not
     // break alike: 0 as many as suits it (default_kit_cuts), 1 the one.
     u32 cuts = 0;
+    // Placements take its ways in turn (cut_for), not any of them: kits made since this was so, what games have
+    // saved of older ones going by the way they took.
+    bool in_turn = false;
     // The others: each this kit in all but its pieces and its name (match_cuts), which no list shows. Each
     // placement breaks by one of them all, always the same (cut_for).
     KitCuts other_cuts{};
