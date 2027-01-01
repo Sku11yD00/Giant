@@ -156,20 +156,34 @@ def main():
         land()
         pond = place("pond", "calm_pond")
         lv = pond["level"]
+        # A concrete path from behind the pond's bank on: no pressed prints there, only the wet ones.
+        ground = [lv if h is None else h for h in tool("get_terrain", {"points": [[0.0, z] for z in (16.0, 20.0, 24.0, 28.0, 32.0)]})["heights"]]
+        say(f"wet: level {lv:.2f}, ground {[round(g, 2) for g in ground]}")
+        tool("create_entity", {"shape": "cube", "name": "path", "position": [0.0, max(ground) - 0.45, 24.0], "scale": [5.0, 1.0, 14.0],
+                               "base_color": [0.42, 0.40, 0.37], "roughness": 0.9})
         look([0.0, lv + 1.5, 6.0], [0.0, lv + 1.0, 12.0])
         wait(0.5)
-        tool("set_player_view", {"view": "third", "distance": 4.0})
         tool("play", {"on": True})
         wait(1.0)
         passes("wet, in the water")
-        tool("set_player_input", {"forward": 1.0, "yaw": 180.0, "pitch": -35.0})
-        for k in range(8):
-            wait(0.6)
-            shot(f"wet_out_{k}")
-        tool("set_player_input", {"forward": 0.0, "yaw": 0.0, "pitch": -50.0})
-        wait(1.5)
-        shot("wet_prints")
+        tool("set_player_input", {"forward": 0.5, "yaw": 180.0, "pitch": -10.0})
+        for k in range(40):
+            wait(0.5)
+            at = tool("get_player").get("position", [0, 0, 0])
+            if at[2] > 26.0:
+                break
+        tool("set_player_input", {"forward": 0.0, "yaw": 0.0, "pitch": -62.0})
+        wait(0.4)
+        say(f"wet: player {at}, { {k: v for k, v in tool('get_physics').get('wet', {}).items() if k in ('drips', 'dripping', 'drops', 'marks')} }")
+        shot("wet_near")
+        tool("set_player_input", {"pitch": -38.0})
+        wait(0.3)
+        shot("wet_trail")
         passes("wet prints")
+        tool("set_player_view", {"view": "third", "distance": 3.0})
+        tool("set_player_input", {"pitch": -50.0})
+        wait(1.0)
+        shot("wet_third")
         tool("play", {"on": False})
 
     def floats():
