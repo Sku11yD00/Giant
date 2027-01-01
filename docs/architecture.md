@@ -4640,7 +4640,10 @@ wall stops it) and its own speed up or down (so a step up is never taken
 for a leap). Who stands on something that moves (a deck, a lift, a raft) takes
 its step as if that stood still and all else went past (`Impl::Deck`, which
 tells Jolt every body's speed as seen from the deck), and is carried along with
-it once all have stepped, stopped by what does not go with it (a quay's wall):
+it once all have stepped, stopped by what does not go with it (a quay's wall). A
+hop aboard keeps the deck's way until it lands, who stands on somebody goes with
+them, and light loose things (lighter than who stands on them) count only by the
+way they are carried themselves. So
 steps, rails and others aboard are met as on still ground at any speed (before,
 no step was climbed on a deck faster than a walk, and crowds aboard threw each
 other over the rail). Walking up a slope it can stand on that also leans sideways (a giant's

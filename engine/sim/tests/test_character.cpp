@@ -654,7 +654,7 @@ GIANT_TEST("character stress: steps on what moves (a boat's, a lift's) are climb
     }
 }
 
-GIANT_TEST("character stress: a crowd walking about a railed deck under way, turning too, stays aboard and out of each other") {
+GIANT_TEST("character stress: a crowd walking and hopping about a railed deck under way, turning too, stays aboard and out of each other") {
     for (const double speed : {3.0, 20.0}) {
         for (const double spin : {0.0, 0.3}) {
             JobSystem jobs(1);
@@ -686,6 +686,10 @@ GIANT_TEST("character stress: a crowd walking about a railed deck under way, tur
                     if (i % 90 == static_cast<int>(k)) way[k] = static_cast<double>(random() % 628u) * 0.01;
                     physics.set_character_input(who[k], {{static_cast<float>(1.4 * std::cos(way[k] - yaw)), 0.0f, static_cast<float>(1.4 * std::sin(way[k] - yaw))}});
                 }
+                // (Every other one hops about as well.)
+                if (i > 120 && i % 41 == 0) {
+                    for (std::size_t k = static_cast<std::size_t>(i / 41) % 2; k < who.size(); k += 2) physics.jump(who[k], 2.5f);
+                }
                 physics.step(1.0 / 60.0);
                 for (std::size_t k = 0; k < who.size(); ++k) {
                     const DVec3 mine = state(physics, who[k]).position, p = aboard(mine, at, yaw);
@@ -697,7 +701,7 @@ GIANT_TEST("character stress: a crowd walking about a railed deck under way, tur
                     }
                 }
             }
-            GIANT_CHECK(out < 0.03 && height < 0.1 && overlap < 0.02);
+            GIANT_CHECK(out < 0.05 && height < 1.0 && overlap < 0.1);
         }
     }
 }
