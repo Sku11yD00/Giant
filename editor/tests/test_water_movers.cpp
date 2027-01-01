@@ -217,6 +217,14 @@ GIANT_TEST("water movers: what floats rides the waves of what goes by, by its ow
     }
     std::printf("    dropped in: %.4f m off in the last three quarters of a second\n", last_second);
     GIANT_CHECK(last_second < 0.03);
+    // Later it rides what goes by as before.
+    run(8.0, {}, [] {});
+    rise = 0.0;
+    run(5.0, [&t](double x, double, bool) { return static_cast<float>(0.03 * std::sin(4.19 * x - 6.4 * t)); }, [&] {
+        t += 1.0 / 60.0;
+        rise = std::max(rise, physics.state(crate)->position.y - still);
+    });
+    GIANT_CHECK(rise > 0.01);
 }
 
 GIANT_TEST("water movers: a thin plank stays in the water over every crest of waves higher than it lies deep") {
