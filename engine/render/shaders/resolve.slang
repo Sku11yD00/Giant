@@ -664,7 +664,7 @@ float4 grime_over(Extras e, Hit s, float footprint, float rough) {
 
 // --- Roads (gpu::MaterialRoad) ----------------------------------------------
 
-static const uint k_road_bytes = 32u; // gpu::MaterialRoad
+static const uint k_road_bytes = 48u; // gpu::MaterialRoad
 static const uint k_road_half = 2u;   // gpu::k_road_half and on
 static const uint k_road_turned = 4u;
 
@@ -735,6 +735,45 @@ Hit road_image(Extras e, Hit s) {
         s.tangent = float4(s.tangent.xyz * way, s.tangent.w * way);
     }
     return s;
+}
+
+// What the colour of a road's picture is times where that side of it lies on another road: a picture
+// of a real road has lighter and darker stretches along it, and where two roads cross each one's
+// would end at the other's in a step as straight as the crossing's edge. There the surface's colour
+// round the pixel (read coarsely, of the bare surface alone) is taken out and the bare surface's mean
+// put in, for both roads alike; its grain and cracks stay. It comes in along and across the road
+// with the lie itself, so it makes no step of its own. `textured`: as road_image gives it.
+float3 road_even(Extras e, Hit s, Hit textured) {
+    const float left = s.laid_section.z;
+    const float right = s.laid_section.w;
+    if (!s.laid || s.material >= e.road_count || s.laid_section.x <= 0.0 || max(left, right) <= 0.0 ||
+        s.textures.x == k_no_texture) {
+        return 1.0;
+    }
+    ByteAddressBuffer roads = read_buffer(e.roads);
+    const uint at = e.roads_offset + s.material * k_road_bytes;
+    const uint kind = roads.Load(at + 16u);
+    const float3 mean = asfloat(roads.Load3(at + 32u));
+    const uint plain = roads.Load(at + 28u);
+    const float2 bare = float2(plain & 0xffffu, plain >> 16u) / 65535.0;
+    if (kind == 0u || bare.y <= bare.x || min(mean.x, min(mean.y, mean.z)) <= 0.0) {
+        return 1.0;
+    }
+    const float across = saturate(s.uv.x * asfloat(roads.Load(at)) / s.laid_section.x * 0.5 + 0.5);
+    const float much = saturate(2.0 * lerp(left, right, across));
+    const bool turned = (kind & k_road_turned) != 0u;
+    // (Texels a quarter of the bare surface wide, no nearer its ends than one: no line in them.)
+    const float wide = 0.25 * (bare.y - bare.x);
+    Hit coarse = textured;
+    if (turned) {
+        coarse.uv.y = clamp(coarse.uv.y, bare.x + wide, bare.y - wide);
+    } else {
+        coarse.uv.x = clamp(coarse.uv.x, bare.x + wide, bare.y - wide);
+    }
+    coarse.uv_dx = float2(wide, 0.0);
+    coarse.uv_dy = float2(0.0, wide);
+    const float3 here = material_sample(s.textures.x, coarse).rgb;
+    return lerp(float3(1.0, 1.0, 1.0), clamp(mean / max(here, 1e-4), 0.5, 2.0), much);
 }
 
 // The shape of a road's own section at a pixel, for the weather: water runs off its crown to the
@@ -2862,6 +2901,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     float skin_shine = 1.0; // how much of its highlights and reflections skin keeps here
     textured = road_image(extras, textured);
     apply_textures(textured, base, rough, metal, occlusion, skin_shine);
+    base *= road_even(extras, s, textured);
     rough = road_dry_rough(extras, s, rough, base_roughness.a);
     const uint material_flags = materials.Load(material_at + 48);
     const Glow glow = glow_of(extras, textured);
