@@ -115,10 +115,11 @@ void TileSolids::add(const Obstacle& o, float bottom, float top) {
         const float across = n.y; // twice its area seen from above, more or less
         const float size = length(n);
         if (!(size > 0.0f) || std::fabs(across) < 1e-4f * size) continue; // (a wall)
-        u32 i0 = 0, i1 = 0, j0 = 0, j1 = 0;
-        if (!samples(x0, x1, i0, i1) || !samples(z0, z1, j0, j1)) continue;
         const bool faces_up = (across > 0.0f) != mirrored, both = t >= one_sided;
         const bool flat = std::fabs(across) >= walked * size;
+        kept.stood = flat && (faces_up || both);
+        u32 i0 = 0, i1 = 0, j0 = 0, j1 = 0;
+        if (!samples(x0, x1, i0, i1) || !samples(z0, z1, j0, j1)) continue;
         for (u32 j = j0; j <= j1; ++j) {
             for (u32 i = i0; i <= i1; ++i) {
                 const float x = middle(i), z = middle(j);
@@ -145,6 +146,67 @@ void TileSolids::sort() {
     m_first.assign(usize{k_nav_side} * k_nav_side + 1, 0);
     for (const Hit& h : m_hits) ++m_first[h.k + 1];
     for (usize k = 1; k < m_first.size(); ++k) m_first[k] += m_first[k - 1];
+}
+
+void TileSolids::tops(std::vector<Spot>& spots) const {
+    // (By the sample each is in: a triangle looks at those of the samples it is over. Up to a sample past the tile's edge:
+    // by the last sample in it.)
+    constexpr u32 n = k_nav_side;
+    const auto cell = [](float m) { return static_cast<u32>(std::clamp(m / static_cast<float>(k_nav_spacing), 0.0f, static_cast<float>(n - 1))); };
+    std::vector<std::pair<u32, u32>> by; // (sample, spot)
+    for (u32 k = 0; k < static_cast<u32>(spots.size()); ++k) by.push_back({cell(spots[k].z) * n + cell(spots[k].x), k});
+    std::sort(by.begin(), by.end());
+    if (by.empty()) return;
+    for (const Triangle& t : m_triangles) {
+        if (!t.stood) continue;
+        const Vec3 &a = t.a, &b = t.b, &c = t.c;
+        const float x0 = std::min({a.x, b.x, c.x}), x1 = std::max({a.x, b.x, c.x}), z0 = std::min({a.z, b.z, c.z}), z1 = std::max({a.z, b.z, c.z});
+        constexpr float past = static_cast<float>(k_nav_spacing);
+        if (x1 < -past || z1 < -past || x0 > k_side + past || z0 > k_side + past) continue;
+        const float area = (b.z - a.z) * (c.x - a.x) - (b.x - a.x) * (c.z - a.z);
+        for (u32 j = cell(z0); j <= cell(z1); ++j) {
+            auto at = std::lower_bound(by.begin(), by.end(), std::pair<u32, u32>{j * n + cell(x0), 0u});
+            for (; at != by.end() && at->first <= j * n + cell(x1); ++at) {
+                Spot& s = spots[at->second];
+                const float u = ((c.x - b.x) * (s.z - b.z) - (c.z - b.z) * (s.x - b.x)) / -area;
+                const float v = ((a.x - c.x) * (s.z - c.z) - (a.z - c.z) * (s.x - c.x)) / -area;
+                const float w = 1.0f - u - v;
+                if (u < -1e-5f || v < -1e-5f || w < -1e-5f) continue;
+                s.tops.push_back(a.y * u + b.y * v + c.y * w);
+            }
+        }
+    }
+}
+
+void TileSolids::find_crossed(std::vector<Crossing>& ways) const {
+    constexpr int k_parts = Crossing::k_parts;
+    const float step = m_settings.step_height, high = m_settings.clearance;
+    constexpr float h = static_cast<float>(k_nav_spacing), part = h / k_parts, close = 0.6f * part;
+    if (ways.empty()) return;
+    for (const Triangle& t : m_triangles) {
+        u32 i0 = 0, i1 = 0, j0 = 0, j1 = 0;
+        if (!samples(std::min({t.a.x, t.b.x, t.c.x}) - h, std::max({t.a.x, t.b.x, t.c.x}) + h, i0, i1) ||
+            !samples(std::min({t.a.z, t.b.z, t.c.z}) - h, std::max({t.a.z, t.b.z, t.c.z}) + h, j0, j1)) {
+            continue;
+        }
+        for (u32 j = j0; j <= j1; ++j) {
+            auto at = std::lower_bound(ways.begin(), ways.end(), j * k_nav_side + i0, [](const Crossing& w, u32 k) { return w.k < k; });
+            for (; at != ways.end() && at->k <= j * k_nav_side + i1; ++at) {
+                const float lo = std::min(at->from, at->to) + step, hi = std::max(at->from, at->to) + high;
+                if (at->crossed || !(t.hi > lo) || !(t.lo < hi)) continue;
+                const Slice s = slice(t.a, t.b, t.c, lo, hi);
+                if (s.n == 0) continue;
+                const float x = middle(at->k % k_nav_side), z = middle(at->k / k_nav_side), on = at->way % 2 == 0 ? part : -part;
+                for (int p = 0; p <= k_parts && !at->crossed; ++p) {
+                    const float off = on * static_cast<float>(p);
+                    const float px = at->way < 2 ? x + off : x, pz = at->way < 2 ? z : z + off, y = at->at(p);
+                    if (!(t.hi > y + step) || !(distance2(s, px, pz) < close * close)) continue;
+                    const Slice here = slice(t.a, t.b, t.c, y + step, y + high);
+                    at->crossed = here.n != 0 && distance2(here, px, pz) < close * close;
+                }
+            }
+        }
+    }
 }
 
 TileSolids::Within TileSolids::within(u32 k, float y) const {
@@ -179,6 +241,11 @@ TileSolids::Within TileSolids::within(u32 k, float y) const {
     return out;
 }
 
+bool among(const std::vector<std::pair<u32, float>>& at, u32 k, float y) {
+    const auto it = std::lower_bound(at.begin(), at.end(), std::pair{k, y - 0.02f});
+    return it != at.end() && it->first == k && it->second < y + 0.02f;
+}
+
 bool TileSolids::climbs(u32 k, const std::vector<float>& height, float step) {
     constexpr u32 n = k_nav_side;
     const u32 i = k % n, j = k / n;
@@ -188,7 +255,12 @@ bool TileSolids::climbs(u32 k, const std::vector<float>& height, float step) {
 
 template <typename Fn>
 void TileSolids::each_near(const std::vector<u8>& ask, const std::vector<float>& height, float reach, Fn&& fn) const {
-    const float step = m_settings.step_height, high = m_settings.clearance;
+    const float step = m_settings.step_height, high = m_settings.clearance, r = m_settings.agent_radius;
+    std::vector<u8> flight; // (the samples of `ask` on one)
+    if (!m_flights.empty()) {
+        flight.assign(ask.size(), 0);
+        for (const auto& [k, y] : m_flights) flight[k] |= ask[k] != 0 && std::fabs(height[k] - y) < 0.02f ? u8{1} : u8{0};
+    }
     for (const Triangle& t : m_triangles) {
         u32 i0 = 0, i1 = 0, j0 = 0, j1 = 0;
         if (!samples(std::min({t.a.x, t.b.x, t.c.x}) - reach, std::max({t.a.x, t.b.x, t.c.x}) + reach, i0, i1) ||
@@ -206,6 +278,17 @@ void TileSolids::each_near(const std::vector<u8>& ask, const std::vector<float>&
                 if (ask[k] == 0) continue;
                 const float g = height[k];
                 if (!(t.hi > g + step) || !(t.lo < g + high) || !(distance2(whole, middle(i), middle(j)) < limit)) continue;
+                if (!flight.empty() && flight[k] != 0) {
+                    // (A quarter of the radius at a time: what is higher there than the flight goes up on the way.)
+                    constexpr int k_rings = 4;
+                    for (int ring = 1; ring <= k_rings; ++ring) {
+                        const float near = r * static_cast<float>(ring) / k_rings, from = g + step + k_flight_rise * near;
+                        if (!(t.hi > from)) break;
+                        const Slice part = slice(t.a, t.b, t.c, from, g + high);
+                        if (part.n != 0) fn(k, part, middle(i), middle(j), near);
+                    }
+                    continue;
+                }
                 // (Two treads up within the agent's radius is a flight of stairs still; a kerb that high is not stepped up.)
                 const bool stairs = climbs(k, height, step);
                 if (stairs && !(t.hi > g + step + k_step_slack)) continue;
@@ -214,7 +297,7 @@ void TileSolids::each_near(const std::vector<u8>& ask, const std::vector<float>&
                     sliced = g;
                     as_stairs = stairs;
                 }
-                if (s.n != 0) fn(k, s, middle(i), middle(j));
+                if (s.n != 0) fn(k, s, middle(i), middle(j), r);
             }
         }
     }
@@ -222,23 +305,23 @@ void TileSolids::each_near(const std::vector<u8>& ask, const std::vector<float>&
 
 void TileSolids::block(const std::vector<u8>& ask, const std::vector<float>& height, std::vector<u8>& out) const {
     const float r = m_settings.agent_radius;
-    each_near(ask, height, r, [&](u32 k, const Slice& s, float x, float z) {
-        if (out[k] == 0 && distance2(s, x, z) < std::max(r * r, 1e-8f)) out[k] = 1;
+    each_near(ask, height, r, [&](u32 k, const Slice& s, float x, float z, float near) {
+        if (out[k] == 0 && distance2(s, x, z) < std::max(near * near, 1e-8f)) out[k] = 1;
     });
 }
 
 void TileSolids::block_spots(const std::vector<u8>& ask, const std::vector<float>& height, std::vector<u32>& out) const {
     const float r = m_settings.agent_radius, across = static_cast<float>(1.42 * k_spot_spacing * (k_spots / 2)); // the farthest spot
-    each_near(ask, height, r + across, [&](u32 k, const Slice& s, float x, float z) {
+    each_near(ask, height, r + across, [&](u32 k, const Slice& s, float x, float z, float near) {
         if (out[k] == k_all_spots || distance2(s, x, z) >= (r + across) * (r + across)) return;
         for (int q = 0; q < k_spots * k_spots; ++q) {
             const u32 bit = 1u << q;
-            if ((out[k] & bit) == 0 && distance2(s, x + static_cast<float>(spot_x(q)), z + static_cast<float>(spot_z(q))) < r * r) out[k] |= bit;
+            if ((out[k] & bit) == 0 && distance2(s, x + static_cast<float>(spot_x(q)), z + static_cast<float>(spot_z(q))) < near * near) out[k] |= bit;
         }
     });
 }
 
-void find_joins(const std::vector<u8>& open, const std::vector<float>& height, const std::vector<u32>& spots, float step, std::vector<u8>& joins) {
+void find_joins(const std::vector<u8>& open, const std::vector<float>& height, const std::vector<u32>& spots, float step, std::vector<u8>& joins, const OtherFloor& other, const Climbed& climbed) {
     constexpr i64 n = k_nav_side;
     joins.assign(open.size(), 0);
     std::vector<u32> left;
@@ -257,6 +340,7 @@ void find_joins(const std::vector<u8>& open, const std::vector<float>& height, c
         bool there[8];
         float at[8];
         u32 shut[8]; // (open ground: none)
+        u32 of[8];
         bool past[8];
         for (int d = 0; d < 8; ++d) {
             const i64 x = i + k_x[d], z = j + k_z[d];
@@ -264,19 +348,29 @@ void find_joins(const std::vector<u8>& open, const std::vector<float>& height, c
             const bool out = x < 0 || z < 0 || x >= n || z >= n;
             const usize q = out ? 0 : static_cast<usize>(z * n + x);
             past[d] = out;
+            of[d] = static_cast<u32>(q);
             there[d] = out || open[q] != 0 || joins[q] != 0;
             at[d] = out ? height[k] : height[q];
             shut[d] = !out && joins[q] != 0 ? shut_ways(spots[q]) : 0;
+            // (A storey up or down there, or nothing: what another floor has beside it. Cornerwise two steps off.)
+            const float off = d % 2 == 0 && !climbed ? step : k_flight_steps * step;
+            if (!out && other && !(there[d] && std::fabs(at[d] - height[k]) <= off)) {
+                const float y = other(static_cast<u32>(q), height[k], off);
+                if (!std::isfinite(y)) continue;
+                there[d] = true;
+                at[d] = y;
+                shut[d] = 0;
+            }
         }
         const u32 here = shut_ways(spots[k]);
         // From each round it to the next, and from it to each beside it: the way (0 to 3: +x, -x, +z, -z).
         static constexpr int k_on[8] = {2, 1, 1, 3, 3, 0, 0, 2}, k_to[8] = {0, 0, 2, 0, 1, 0, 3, 0};
         // (Two past the edge: nobody knows. A doorway along it is kept, and at most one too many where a wall goes over it.)
         const auto linked = [&](int a, int b) {
-            return !(past[a] && past[b]) && there[a] && there[b] && std::fabs(at[a] - at[b]) <= step && (shut[a] >> k_on[a] & 1u) == 0 && (shut[b] >> (k_on[a] ^ 1) & 1u) == 0;
+            return !(past[a] && past[b]) && there[a] && there[b] && (std::fabs(at[a] - at[b]) <= step || (climbed && !past[a] && !past[b] && climbed(of[a], of[b], at[a], at[b]))) && (shut[a] >> k_on[a] & 1u) == 0 && (shut[b] >> (k_on[a] ^ 1) & 1u) == 0;
         };
         const auto beside = [&](int d) {
-            return there[d] && std::fabs(at[d] - height[k]) <= step && (here >> k_to[d] & 1u) == 0 && (shut[d] >> (k_to[d] ^ 1) & 1u) == 0;
+            return there[d] && (std::fabs(at[d] - height[k]) <= step || (climbed && !past[d] && climbed(k, of[d], height[k], at[d]))) && (here >> k_to[d] & 1u) == 0 && (shut[d] >> (k_to[d] ^ 1) & 1u) == 0;
         };
         // The neighbours one walks to from here, as groups joined round it.
         int groups = 0;

@@ -32,6 +32,7 @@
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <tuple>
 #include <set>
 #include <memory>
 #include <optional>
@@ -1243,6 +1244,49 @@ std::vector<PiecePlace> plan_floor(const BuildingSet& set, std::span<const DVec3
     return out;
 }
 
+// In how many ways the files of building sets are cut to break: each way is a dozen meshes to keep in memory, so
+// all of a scene's sets together get so much for the ways after each file's first (k_most_ways_mb). Up to half of
+// it a file has as many as suit a kit of its pieces (world::default_kit_cuts), then two, then its one.
+class WaysPlan {
+public:
+    // (What the scene's kits have now counts, however they came to it.)
+    WaysPlan(const world::Scene& scene, const MeshLibrary& meshes) {
+        for (const world::Kit& k : scene.kits) {
+            if (k.other_cuts.empty() || !k.pieces.front().whole || k.pieces.front().shape != world::Shape::mesh) continue;
+            const std::optional<MeshLibrary::CutAsk> ask = k.pieces.size() > 1 ? MeshLibrary::cut_ask(k.pieces[1].mesh) : std::nullopt;
+            if (!ask) continue;
+            const MeshLibrary::Mesh* const mesh = meshes.find_normalized(ask->file);
+            const u32 ways = static_cast<u32>(k.other_cuts.size()) + 1;
+            // (Kits of one file cut alike, another role's or one cut to a length, share their pieces' meshes.)
+            if (u32& had = m_seen[{ask->file, ask->pieces, ask->under, ask->seed}]; had < ways) {
+                m_used += (ways - std::max(had, 1u)) * way_megabytes(mesh != nullptr ? mesh->triangles : 0);
+                had = ways;
+            }
+            if (mesh == nullptr) continue;
+            MeshLibrary::CutAsk as_ours = building_piece_cut(*mesh);
+            as_ours.stamp = ask->stamp;
+            if (*ask == as_ours) m_ways[ask->file] = std::max(m_ways[ask->file], ways);
+        }
+    }
+    // As many as `mesh` has already, or is to have, counted from now on.
+    u32 ways_of(const MeshLibrary::Mesh& mesh) {
+        if (const auto known = m_ways.find(mesh.path); known != m_ways.end()) return known->second;
+        const double each = way_megabytes(mesh.triangles);
+        const u32 most = world::default_kit_cuts(building_piece_cut(mesh).pieces + 1);
+        u32 ways = 1;
+        if (m_used + (most - 1) * each <= k_most_ways_mb * 0.5) ways = most;
+        else if (m_used + each <= k_most_ways_mb) ways = 2;
+        m_used += (ways - 1) * each;
+        return m_ways[mesh.path] = ways;
+    }
+    double used() const { return m_used; }
+
+private:
+    double m_used = 0.0;
+    std::map<std::tuple<std::string, u32, u32, u32>, u32> m_seen;
+    std::unordered_map<std::string, u32> m_ways; // by file: cut as building_piece_cut says
+};
+
 namespace {
 
 BuildingLoads& loads_of(EditorState& state) {
@@ -1263,6 +1307,12 @@ struct Fetch {
     std::vector<std::string> waiting;
     std::unordered_set<std::string> failed; // told of to who waits: kept while it does, so none is read again and again
     bool on_hold = false;
+    std::optional<WaysPlan> ways; // made when first asked (ways_of)
+    bool file_missing = false; // one before those asked for now is on its way: how many ways are left for them is not known
+    u32 ways_of(const MeshLibrary::Mesh& mesh) {
+        if (!ways) ways.emplace(state.scene, *state.meshes);
+        return ways->ways_of(mesh);
+    }
     Fetch(EditorState& s, const Json& args) : state(s), later(args.value("background", false) && s.meshes != nullptr && (s.play == nullptr || !s.play->playing())) {}
     Fetch(const Fetch&) = delete;
     Fetch& operator=(const Fetch&) = delete;
@@ -1341,7 +1391,10 @@ struct KitMaker {
         }
         const bool later = fetch != nullptr && fetch->later;
         const MeshLibrary::Loaded m = later ? fetch->load(piece.mesh) : state.meshes->load(piece.mesh);
-        if (m.mesh == nullptr && later && m.error.empty()) return kit_of[&piece] = std::string();
+        if (m.mesh == nullptr && later && m.error.empty()) {
+            fetch->file_missing = true;
+            return kit_of[&piece] = std::string();
+        }
         if (m.mesh == nullptr) {
             why = piece.mesh + ": " + m.error;
             return std::nullopt;
@@ -1384,22 +1437,38 @@ struct KitMaker {
         // is solid round its hole. (What cannot be cut is placed as one piece, as below.)
         if (set.breakable) {
             std::string not_cut;
+            // (In more than one way, so walls of it side by side do not break alike.)
+            const u32 planned = fetch != nullptr && !fetch->file_missing ? fetch->ways_of(*m.mesh) : 1;
+            u32 ways = planned;
             if (later) {
-                const MeshLibrary::Cutting cutting = state.meshes->cut_later(building_piece_cut(*m.mesh));
-                if (!cutting.done) {
-                    fetch->wait_for(cutting.path);
-                    return kit_of[&piece] = std::string();
+                bool all_there = true;
+                for (u32 way = 0; way < ways; ++way) {
+                    const MeshLibrary::Cutting cutting = state.meshes->cut_later(building_piece_cut(*m.mesh, way));
+                    if (!cutting.done) {
+                        fetch->wait_for(cutting.path);
+                        all_there = false;
+                    } else if (cutting.made == nullptr) {
+                        fetch->failed.insert(cutting.path);
+                        if (way == 0) not_cut = cutting.error;
+                        ways = way; // (not cut that way: it breaks in those before it)
+                    }
                 }
-                if (cutting.made == nullptr) {
-                    not_cut = cutting.error;
-                    fetch->failed.insert(cutting.path);
-                }
+                if (!all_there) return kit_of[&piece] = std::string();
             }
             // (The files as they are now, not as a step before read them.)
             if (!any_cut && !later) MeshLibrary::forget_cuts();
             any_cut = true;
             if (std::optional<std::vector<world::KitPiece>> pieces = not_cut.empty() ? cut_building_piece(*state.meshes, piece.mesh, fit, not_cut) : std::nullopt) {
                 kit.pieces = std::move(*pieces);
+                if (planned > 1) {
+                    kit.in_turn = true;
+                    // (Fewer than suit it: said, so that it is not cut in more when its file changes.)
+                    if (planned < world::default_kit_cuts(kit.pieces.size())) kit.cuts = planned;
+                    cut_other_ways(kit, [&](u32 way) {
+                        std::string not_so;
+                        return way < ways ? cut_building_piece(*state.meshes, piece.mesh, fit, not_so, way) : std::nullopt;
+                    });
+                }
                 made.push_back(std::move(kit));
                 return kit_of[&piece] = name;
             }
@@ -1595,6 +1664,8 @@ struct KitMaker {
             world::Kit had = without_shards(there);
             like = without_shards(like);
             had.other_cuts = like.other_cuts = {};
+            had.in_turn = like.in_turn;
+            had.cuts = like.cuts;
             // (Its pieces' places to a tenth of a millimetre: a kit cut again from its file anew was placed
             // by another sum.)
             if (like.pieces.size() == had.pieces.size()) {
@@ -3221,18 +3292,28 @@ void tell_dropped(EditorState& state, const BuildingLoads::Ask& ask, const char*
     loads->dropping = false;
 }
 
-// No more of a set's files are cut before they are built with (each is a dozen meshes to keep).
+// No more of a set's files are cut before they are built with (each way of each is a dozen meshes to keep).
 constexpr usize k_warm_cuts = 64;
 
 // Reads and cuts the Build tool's set ahead (files first: how one is cut depends on its size), each role's first
-// file, then each one's second and so on.
+// file in all its ways to break, then each one's second and so on, those in their other ways last.
 void warm_up(EditorState& state, BuildingLoads& loads) {
     const std::vector<BuildingSet>& sets = state.scene.building_sets;
     const auto stop = [&] {
         state.meshes->forget_ahead();
+        // (What was not made after all does not count as made.)
+        for (const std::string& file : loads.warm_files) {
+            const auto made = loads.warm_made.find(file);
+            if (made == loads.warm_made.end()) continue;
+            const MeshLibrary::Mesh* const mesh = state.meshes->find_normalized(file);
+            if (mesh != nullptr && state.meshes->ready_cut(building_piece_cut(*mesh, 1)) != nullptr) continue;
+            loads.warm_mb -= made->second;
+            loads.warm_made.erase(made);
+        }
         loads.warm = {};
         loads.warm_files.clear();
-        loads.warm_next = 0;
+        loads.warm_next = loads.warm_ways = loads.warm_first = 0;
+        loads.warm_plan.reset();
     };
     if (state.tool.kind != ViewportTool::Kind::build || sets.empty()) {
         if (!loads.warm_files.empty()) stop();
@@ -3255,21 +3336,49 @@ void warm_up(EditorState& state, BuildingLoads& loads) {
             if (!seen.insert(file).second) continue;
             if (state.meshes->find_normalized(file) == nullptr) (void)state.meshes->load_later(file, false, true);
             loads.warm_files.push_back(std::move(file));
+            loads.warm_first += turn == 0 ? 1u : 0u;
         }
     }
+    const auto has_kit = [&](const std::string& file) {
+        return std::any_of(state.scene.kits.begin(), state.scene.kits.end(), [&](const world::Kit& k) {
+            return !k.pieces.empty() && k.pieces[0].whole && k.pieces[0].mesh == file;
+        });
+    };
+    // A file's other ways, until half of what those may take (past it, how many a file gets depends on what is built
+    // first) and of all that was made ahead so since the editor started, which stays in memory.
+    const auto cut_ways = [&](const MeshLibrary::Mesh& mesh) {
+        if (!loads.warm_plan) loads.warm_plan = std::make_shared<WaysPlan>(state.scene, *state.meshes);
+        const u32 ways = loads.warm_plan->ways_of(mesh);
+        if (ways < 2 || loads.warm_plan->used() > k_most_ways_mb * 0.5) return;
+        if (!loads.warm_made.contains(mesh.path)) {
+            const double more = (ways - 1) * way_megabytes(mesh.triangles);
+            if (loads.warm_mb + more > k_most_ways_mb) return;
+            loads.warm_mb += more;
+            loads.warm_made.emplace(mesh.path, more);
+        }
+        for (u32 way = 1; way < ways; ++way) (void)state.meshes->cut_later(building_piece_cut(mesh, way), true);
+    };
     // (Several a frame: those ready together go into the library, and so into the scene's lists, in one.)
-    for (int i = 0; i < 16 && loads.warm_next < loads.warm_files.size(); ++i) {
-        const std::string& file = loads.warm_files[loads.warm_next];
+    constexpr int k_a_frame = 16;
+    int done = 0;
+    for (; done < k_a_frame && loads.warm_next < loads.warm_files.size(); ++done) {
+        const usize index = loads.warm_next;
+        const std::string& file = loads.warm_files[index];
         const MeshLibrary::Mesh* const mesh = state.meshes->find_normalized(file);
         if (mesh == nullptr && state.meshes->is_loading(file)) return;
         ++loads.warm_next;
         // (One that cannot be read is said when it is built with, read anew then.)
         if (mesh == nullptr) state.meshes->forget_loading(file);
-        if (mesh == nullptr || !set.breakable || loads.warm_next > k_warm_cuts || mesh->box_min.x > mesh->box_max.x) continue;
-        const bool has_kit = std::any_of(state.scene.kits.begin(), state.scene.kits.end(), [&](const world::Kit& k) {
-            return !k.pieces.empty() && k.pieces[0].whole && k.pieces[0].mesh == file;
-        });
-        if (!has_kit) (void)state.meshes->cut_later(building_piece_cut(*mesh), true);
+        if (mesh == nullptr || !set.breakable || index >= k_warm_cuts || mesh->box_min.x > mesh->box_max.x || has_kit(file)) continue;
+        (void)state.meshes->cut_later(building_piece_cut(*mesh), true);
+        if (index < loads.warm_first) cut_ways(*mesh);
+    }
+    if (!set.breakable || loads.warm_next < loads.warm_files.size()) return;
+    loads.warm_ways = std::max(loads.warm_ways, loads.warm_first);
+    for (; done < k_a_frame && loads.warm_ways < std::min(loads.warm_files.size(), k_warm_cuts); ++done) {
+        const std::string& file = loads.warm_files[loads.warm_ways++];
+        const MeshLibrary::Mesh* const mesh = state.meshes->find_normalized(file);
+        if (mesh != nullptr && mesh->box_min.x <= mesh->box_max.x && !has_kit(file)) cut_ways(*mesh);
     }
 }
 

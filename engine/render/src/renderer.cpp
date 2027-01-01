@@ -175,8 +175,8 @@ gpu::Material to_gpu(const Material& m, Descriptor&& descriptor, usize skin_look
         // The layers map their own textures by world position.
         for (u32& t : out.textures) t = rhi::k_no_descriptor;
     }
-    // Cut out only with a base colour texture to cut by (one still loading
-    // draws solid until it comes).
+    // Cut out only with a base colour texture to cut by (solid without; the
+    // editor gives one still loading a clear texel).
     const float cutoff = std::isfinite(m.alpha_cutoff) ? std::clamp(m.alpha_cutoff, 0.0f, 1.0f) : 0.0f;
     if (cutoff > 0.0f && out.textures[0] != rhi::k_no_descriptor) {
         out.flags |= gpu::k_material_cut_out;
@@ -4921,6 +4921,7 @@ void Renderer::plan_shadows(const FrameInput& frame, bool on) {
     for (usize i = 0; i < frame.materials.size(); ++i) {
         const Material& m = frame.materials[i];
         if (!(m.alpha_cutoff > 0.0f) || texture_slot(m.base_color_texture) == nullptr) continue;
+        if (m.coverage == 0.0f) continue; // casts nothing (its image on its way): counted once it does
         u32 cutoff_bits = 0;
         std::memcpy(&cutoff_bits, &m.alpha_cutoff, 4);
         mix(i);

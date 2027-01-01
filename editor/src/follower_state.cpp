@@ -230,7 +230,8 @@ void FollowerState::update(const world::Scene& scene, const PhysicsState& physic
         const bool walking = w->phase == WalkerState::Phase::walking || w->phase == WalkerState::Phase::searching;
         // Its way was lost (its walker failed, or the way it was last sent was not found): the
         // other way of being sent, after a while.
-        if (f.state == State::walking && (w->phase == WalkerState::Phase::failed || w->missed != f.missed)) {
+        // (Not one as near as it gets, its leader on a floor no way leads to: it waits there.)
+        if (f.state == State::walking && ((w->phase == WalkerState::Phase::failed && w->short_of == 0.0) || w->missed != f.missed)) {
             f.state = State::lost;
             if (f.why != w->reason) f.why = w->reason;
             if (f.why.empty()) f.why = "no way found";
