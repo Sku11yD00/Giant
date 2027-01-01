@@ -1486,6 +1486,7 @@ int run(const Options& options) {
         // (Where a layer's patches meet, its height image is read between the relief's own low and high.)
         ground_relief.height_ranges(state.scene.terrain.material.layers, scene_frame.terrain_layers);
         input.terrain_layers = scene_frame.terrain_layers;
+        input.plain_ground = scene_frame.plain_ground;
         {
             // GPU foliage (dense scatter layers): its ground about the camera, and what stomps did there.
             double reach = 0.0;

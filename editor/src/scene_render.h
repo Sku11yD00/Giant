@@ -290,7 +290,7 @@ struct SceneFrame {
         // then skin's transmission map's ref (k_skin_through_word); then its grime's
         // (world::Grime, k_grime_word on); then its glow and light-through maps' refs, whether it
         // has a through_color, and that colour (k_glow_word on); then a road's section (k_road_word on).
-        u32 bits[105 + k_hair_key_more_words];
+        u32 bits[107 + k_hair_key_more_words];
         bool operator==(const MaterialKey&) const = default;
     };
     struct MaterialHash {
@@ -404,11 +404,12 @@ struct SceneFrame {
     u64 scene_identity = 0;
     u64 meshes_version = ~u64{0};
     world::TerrainMaterial terrain_material; // as last built
-    bool ground_layered = false;             // as last built: shaded in the terrain pass (layers, or dense grass)
+    bool ground_layered = false;             // as last built: shaded in the terrain pass
     // The ground's layers (render::FrameInput::terrain_layers), made again
     // each scene_frame call, with their TextureLibrary refs (base colour,
     // normal, roughness-metal, none).
     std::vector<render::TerrainLayer> terrain_layers;
+    std::optional<render::TerrainLayer> plain_ground; // (render::FrameInput::plain_ground)
     std::vector<std::array<u32, 4>> terrain_layer_textures;
 };
 
