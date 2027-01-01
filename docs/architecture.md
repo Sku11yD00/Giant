@@ -510,6 +510,13 @@ an offline cooker can use it without a device.
   its name and size. The way out is a pass of its own for a part that needs
   little from the rest: the sun's shadows (`cs_sun`), bounce light
   (`cs_bounce`), the terrain's layers, the far field (`cs_far`).
+  First see whether a long piece is there more than once: a function is
+  written out again at every place that calls it. The clouds, fog and
+  falling drops (`under_sky_lit`) were asked for by a surface and by the
+  bare sky, 82 KB each time; `shade_surface` now asks once for both, over
+  what `shade_bare` gives it. Compiled from Slang's HLSL by dxc with `-Zi`,
+  the listing's `inlinedAt` chains tell how much each function takes and
+  in how many copies.
 - **How open to the sky (rain and snow under roofs).** Looked for beside
   the sun's shadows (`cs_sun_open`, where rain, snow or blown sand lies and the cover
   map is on, shadows or none), so shading holds only its reading: the

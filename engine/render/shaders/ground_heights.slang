@@ -167,7 +167,8 @@ float seam_noise(float3 p, float period) {
 // x, a drift banked against its foot, smooth and rounded, a couple of centimetres under a dusting to 0.7 of
 // snow_lip under deep snow, higher where the wind heaps it; y, snow clinging to the side over it (0 here: resolve.slang lays its picture).
 // Both none without snow (nothing more is read).
-float3 seam_cover(float up, float lip, float pixel, float2 xz, float snow, float snow_lip, out float2 white) {
+// `wind`: how high the wind drives snow up it there, and how its edge is torn, 0 to 1 each (the heaps' noise, the lumps').
+float3 seam_cover(float up, float lip, float pixel, float2 xz, float snow, float snow_lip, out float2 white, out float2 wind) {
     const float t = saturate(up / lip);
     const float swell = laid_noise(xz * 0.625, 2560.0);
     const float heap = swell * 0.6 + laid_noise(xz * 2.5, 10240.0) * 0.4;
@@ -175,15 +176,23 @@ float3 seam_cover(float up, float lip, float pixel, float2 xz, float snow, float
     // (Its cells turned across all three axes, or along a wall they line up as a comb: resolve.slang's ground_dirt.)
     const float3 turned = float3(2.0 * xz.x + up - xz.y, 2.0 * up - xz.x - xz.y, xz.x + up + 2.0 * xz.y);
     const float3 p = turned - 4096.0 * floor(turned / 4096.0); // (kept small: times 95 it still has its fractions)
-    const float see_lump = saturate(2.0 - pixel / 0.08);
-    const float see_grit = saturate(2.0 - pixel / 0.015);
-    const float see_speck = saturate(2.0 - pixel / 0.006);
-    const float see_fine = saturate(2.0 - pixel / 0.002);
-    const float lump = see_lump > 0.0 ? 0.5 + (seam_noise(p * 3.0, 12288.0) - 0.5) * see_lump : 0.5;
-    const float grit = see_grit > 0.0 ? 0.5 + (seam_noise(p * 14.0, 57344.0) - 0.5) * see_grit : 0.5;
-    float speck = 0.5;
-    if (see_speck > 0.0) speck += 0.5 * (seam_noise(p * 34.0, 139264.0) - 0.5) * see_speck;
-    if (see_fine > 0.0) speck += 0.5 * (seam_noise(p * 95.0, 389120.0) - 0.5) * see_fine;
+    const float4 see = saturate(2.0 - pixel / float4(0.08, 0.015, 0.006, 0.002));
+    const float see_speck = see.z;
+    const float see_fine = see.w;
+    // (A loop: shading holds the noise once, not four times over.)
+    float4 grain = float4(0.0, 0.0, 0.0, 0.0);
+    [loop] for (uint k = 0u; k < 4u; ++k) {
+        const float4 at = float4(k == 0u ? 1.0 : 0.0, k == 1u ? 1.0 : 0.0, k == 2u ? 1.0 : 0.0, k == 3u ? 1.0 : 0.0);
+        const float seen = dot(see, at);
+        if (seen > 0.0) {
+            const float finer = dot(float4(3.0, 14.0, 34.0, 95.0), at);
+            grain += at * ((seam_noise(p * finer, 4096.0 * finer) - 0.5) * seen);
+        }
+    }
+    const float lump = 0.5 + grain.x;
+    const float grit = 0.5 + grain.y;
+    const float speck = 0.5 + 0.5 * (grain.z + grain.w);
+    wind = float2(0.125 * swell + 0.875 * heap, lump);
     const float top = min((0.004 + 0.09 * smoothstep(0.35, 0.85, heap)) * (0.25 + 1.3 * lump), 0.6 * lip);
     const float crumbs = min(0.03, 0.15 * lip);
     const float edge = up + (speck - 0.5) * crumbs + (grit - 0.5) * crumbs;
@@ -221,63 +230,76 @@ float3 seam_cover(float up, float lip, float pixel, float2 xz, float snow, float
 // `foot`: the ground's normal under it, and metres up from it.
 // (seam_reach: all of it but the noise, for what only asks whether any lies there: over 0 wherever seam_share's is.
 // `up`: metres over the ground, never under 0; `lip`: as it is here, by its size.)
+// What lies under it is looked up once, for all that is asked of it (seam_ground): `within`, the highest lip of them.
+struct SeamGround {
+    bool held;   // there is some within reach
+    float2 rise;
+    float over;  // metres over it, under 0 below it
+};
+SeamGround no_seam_ground() {
+    SeamGround g;
+    g.held = false;
+    g.rise = float2(0.0, 0.0);
+    g.over = 0.0;
+    return g;
+}
+SeamGround seam_ground(WaterBed heights, float3 world, float within) {
+    SeamGround g = no_seam_ground();
+    float ground;
+    if (heights.on != 0u && within > 0.0 && bed_ground(heights, world.xz, ground, g.rise, world.y - within)) {
+        g.over = world.y - ground;
+        // (Under the heights, a little: the ground as drawn may lie lower than them. A cellar's walls: none.)
+        g.held = g.over < within && g.over > -0.3;
+    }
+    return g;
+}
+// (How much of `lip` a pixel sees, there and by the way it faces; 0: none, whatever lies there.)
+float seam_seen(float3 world, float n_y, float lip, float pixel) {
+    return saturate(lip / max(pixel, 1e-6) * 0.5 - 0.5) *
+           (1.0 - smoothstep(k_grime_ground_reach * (2.0 / 3.0), k_grime_ground_reach, length(world))) *
+           (1.0 - smoothstep(0.75, 0.95, n_y));
+}
+float seam_reach_over(SeamGround g, float3 world, float n_y, float lip, float pixel) {
+    return g.held && g.over < lip ? seam_seen(world, n_y, lip, pixel) * smoothstep(-0.3, -0.1, g.over) : 0.0;
+}
 float seam_reach(WaterBed heights, float3 world, float n_y, inout float lip, float radius, float pixel, out float4 foot,
                  out float up) {
-    foot = float4(0.0, 1.0, 0.0, 0.0);
-    up = 0.0;
     lip = min(lip, radius * 0.2);
-    const float seen = saturate(lip / max(pixel, 1e-6) * 0.5 - 0.5) *
-                       (1.0 - smoothstep(k_grime_ground_reach * (2.0 / 3.0), k_grime_ground_reach, length(world))) *
-                       (1.0 - smoothstep(0.75, 0.95, n_y));
-    float ground;
-    float2 rise;
-    if (heights.on == 0u || seen <= 0.0 || !bed_ground(heights, world.xz, ground, rise, world.y - lip)) {
-        return 0.0;
-    }
-    const float over = world.y - ground;
-    // (Under the heights, a little: the ground as drawn may lie lower than them. A cellar's walls: none.)
-    if (over >= lip || over <= -0.3) {
-        return 0.0;
-    }
-    foot = float4(normalize(float3(-rise.x, 1.0, -rise.y)), over);
-    up = max(over, 0.0);
-    return seen * smoothstep(-0.3, -0.1, over);
+    const SeamGround g = seam_ground(heights, world, seam_seen(world, n_y, lip, pixel) > 0.0 ? lip : 0.0);
+    const float reach = seam_reach_over(g, world, n_y, lip, pixel);
+    foot = reach > 0.0 ? float4(normalize(float3(-g.rise.x, 1.0, -g.rise.y)), g.over) : float4(0.0, 1.0, 0.0, 0.0);
+    up = reach > 0.0 ? max(g.over, 0.0) : 0.0;
+    return reach;
 }
 // `soil`: how much of it is soil lying against the thing (the rest: specks and a film on it, seam_cover).
 // `snow`: how much snow lies on the ground there (0 to 1, whatever is over it); `white`: seam_cover's, what of that
 // snow is on it, reaching three times as high as the soil (to 0.75 m, and on a small thing to a third of its
 // size): a real drift stands knee high against a wall. Not counted in what is returned.
-// How much snow may drift against it there at all (seam_share's `white` is none where this is 0): asked first, so
-// what stands high over the ground looks up no snow. A side leaning out over its own foot takes less, none from 30 degrees.
-float seam_snow_reach(WaterBed heights, float3 world, float n_y, float lip, float radius, float pixel, out float up) {
-    float snow_lip = min(lip * 3.0, 0.75);
-    float4 foot;
-    return seam_reach(heights, world, n_y, snow_lip, radius * 1.75, pixel, foot, up) * saturate(1.0 + 2.0 * n_y);
-}
-// How much snow may cling to its side over that drift: `high` metres up, as far as a wind drives it into rough brick
-// (seven times the soil's lip, to 1.1 m; on a small thing over half its size). Wherever seam_snow_reach's is over 0 so
-// is this one.
-float seam_cling_reach(WaterBed heights, float3 world, float n_y, float lip, float radius, float pixel, out float up, out float high) {
-    high = min(lip * 7.0, 1.1);
-    float4 foot;
-    return seam_reach(heights, world, n_y, high, radius * 2.75, pixel, foot, up) * saturate(1.0 + 2.0 * n_y);
-}
-float seam_share(WaterBed heights, float3 world, float n_y, float lip, float radius, float pixel, float2 wrapped,
-                 float snow, out float4 foot, out float soil, out float shade, out float2 white) {
+// A side leaning out over its own foot takes less snow, none from 30 degrees.
+float seam_snow_lip(float lip, float radius) { return min(min(lip * 3.0, 0.75), radius * 0.35); }
+// How high snow may cling to its side over that drift, as far as a wind drives it into rough brick (seven times the
+// soil's lip, to 1.1 m; on a small thing over half its size): the most of the three.
+float seam_cling_lip(float lip, float radius) { return min(min(lip * 7.0, 1.1), radius * 0.55); }
+// `ground`: seam_ground's. `clings`: snow may cling there (seam_cover's `wind` is asked for, whatever else lies).
+float seam_share(SeamGround ground, float3 world, float n_y, float lip, float radius, float pixel, float2 wrapped,
+                 float snow, bool clings, out float4 foot, out float soil, out float shade, out float2 white, out float2 wind) {
     soil = 0.0;
     shade = 1.0;
     white = float2(0.0, 0.0);
-    float up;
-    // (The lip seam_snow_reach's seam_reach leaves it: a third of a small thing's size at most.)
-    const float snow_lip = min(min(lip * 3.0, 0.75), radius * 0.35);
-    float snow_up = 0.0;
-    const float snow_reach = snow > 0.0 ? seam_snow_reach(heights, world, n_y, lip, radius, pixel, snow_up) : 0.0;
-    const float reach = seam_reach(heights, world, n_y, lip, radius, pixel, foot, up);
-    if (reach <= 0.0 && snow_reach <= 0.0) {
+    wind = float2(0.0, 0.0);
+    foot = float4(0.0, 1.0, 0.0, 0.0);
+    const float snow_lip = seam_snow_lip(lip, radius);
+    lip = min(lip, radius * 0.2);
+    const float snow_reach = snow > 0.0 ? seam_reach_over(ground, world, n_y, snow_lip, pixel) * saturate(1.0 + 2.0 * n_y) : 0.0;
+    const float reach = seam_reach_over(ground, world, n_y, lip, pixel);
+    if (reach <= 0.0 && snow_reach <= 0.0 && !clings) {
         return 0.0;
     }
-    const float3 cover = seam_cover(snow_reach > 0.0 ? snow_up : up, lip, pixel, world.xz + wrapped, snow_reach > 0.0 ? snow : 0.0,
-                                    snow_lip, white);
+    if (reach > 0.0) {
+        foot = float4(normalize(float3(-ground.rise.x, 1.0, -ground.rise.y)), ground.over);
+    }
+    const float3 cover = seam_cover(max(ground.over, 0.0), lip, pixel, world.xz + wrapped, snow_reach > 0.0 ? snow : 0.0,
+                                    snow_lip, white, wind);
     soil = cover.x * reach;
     shade = cover.z;
     white *= snow_reach;

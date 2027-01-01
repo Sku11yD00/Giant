@@ -586,14 +586,20 @@ static const uint k_grime_ground_at = 632u; // gpu::ResolveExtras::grime_ground
 // Metres it stands over the ground under it (under 0: a cellar); far over any reach where there is no ground to tell
 // by, or it is laid on it (a road, however steep). `within`: how high over it is asked for: where the whole tile of
 // ground lies lower than that under it (most of a wall on level ground), as far over it, for one look in the table.
-float over_ground(Hit s, float within) {
+// `under`: seam_ground's, for all that asks after this.
+float over_ground(Hit s, float within, out SeamGround under) {
+    under = no_seam_ground();
     if (s.laid || length(s.blotch_at) >= k_grime_ground_reach) {
         return 1e6;
     }
     const WaterBed heights = load_ground_heights(read_buffer(push.extras), push.extras_offset + k_grime_ground_at);
     float ground;
-    float2 rise;
-    return heights.on != 0u && bed_ground(heights, s.blotch_at.xz, ground, rise, s.blotch_at.y - within) ? s.blotch_at.y - ground : 1e6;
+    if (heights.on == 0u || !bed_ground(heights, s.blotch_at.xz, ground, under.rise, s.blotch_at.y - within)) {
+        return 1e6;
+    }
+    under.over = s.blotch_at.y - ground;
+    under.held = under.over > -0.3;
+    return under.over;
 }
 
 // What years of weather leave on walls: three pictures (gpu::ResolveExtras::wear_snow and on; tools/make_wear_textures.py).
@@ -778,20 +784,31 @@ float4 grime_over(Extras e, Hit s, uint4 weathers, float3 view, float edge_on, f
     const WearSpot w = wear_spot(place, s.face_n, view, edge_on, pixel);
     // (Where along the wall: turned across the axes, so a wall along either runs through it.)
     const float2 along = float2(w.place.x + w.place.z, w.place.x - w.place.z);
+    const bool grows = wear.y > 0.0 && up < 0.7 && up > -0.3;
+    // Each one's noise along the wall and its picture (a loop: shading holds them once).
+    float2 along_it = float2(0.0, 0.0);
+    float2 drawn = float2(0.0, 0.0);
+    [loop] for (uint k = 0u; k < 2u; ++k) {
+        const bool first = k == 0u;
+        if (first ? wear.x > 0.0 : grows) {
+            const float2 one = first ? float2(1.0, 0.0) : float2(0.0, 1.0);
+            const float wide = first ? 4.0 : 2.0;
+            along_it += one * grime_noise(first ? float3(along.x, w.place.y, along.y) * 0.125 : float3(along.x, 0.5, along.y) * 0.5,
+                                          k_grime_wrap.xxx, first ? 12u : 11u);
+            drawn += one * wear_picture(first ? e.wear.y : e.wear.z, w, wide, -w.place.y / wide, wide);
+        }
+    }
     if (wear.x > 0.0) {
         // Strongest where the water comes over the top, thinning down the wall, never quite gone; more on one stretch
         // than the next (the picture alone would stand in rows up a tower).
-        const float stretch = grime_noise(float3(along.x, w.place.y, along.y) * 0.125, k_grime_wrap.xxx, 12u);
-        const float runs = saturate(wear.x * 1.7 * (0.4 + 0.6 * outdoors.under_top)) * (0.35 + 0.9 * stretch) *
-                           saturate(1.5 * wear_picture(e.wear.y, w, 4.0, -w.place.y * 0.25, 4.0));
+        const float runs = saturate(wear.x * 1.7 * (0.4 + 0.6 * outdoors.under_top)) * (0.35 + 0.9 * along_it.x) * saturate(1.5 * drawn.x);
         over.xyz *= lerp(float3(1.0, 1.0, 1.0), float3(0.36, 0.33, 0.29), runs);
         over.w += 0.15 * runs;
     }
-    if (wear.y > 0.0 && up < 0.7 && up > -0.3) {
+    if (grows) {
         // In patches a metre or two long along the wall: where it stays damp; most of a side turned north.
-        const float where = grime_noise(float3(along.x, 0.5, along.y) * 0.5, k_grime_wrap.xxx, 11u);
-        const float damp = smoothstep(0.35, 0.75, where + 0.2 * saturate(-s.n.z)) * saturate(1.0 - max(up, 0.0) / (0.3 + 0.4 * where));
-        green = saturate(wear.y * 2.0) * damp * saturate(1.6 * wear_picture(e.wear.z, w, 2.0, -w.place.y * 0.5, 2.0));
+        const float damp = smoothstep(0.35, 0.75, along_it.y + 0.2 * saturate(-s.n.z)) * saturate(1.0 - max(up, 0.0) / (0.3 + 0.4 * along_it.y));
+        green = saturate(wear.y * 2.0) * damp * saturate(1.6 * drawn.y);
         over.w += 0.1 * green;
     }
     return over;
@@ -1705,11 +1722,12 @@ Shaded plain_output(float3 color) {
     return o;
 }
 
-Shaded lit_output(float3 color) {
-    Shaded o = plain_output(min(color, float3(60000.0, 60000.0, 60000.0)));
+Shaded lit_unclamped(float3 color) {
+    Shaded o = plain_output(color);
     o.radiance.a = 1.0;
     return o;
 }
+Shaded lit_output(float3 color) { return lit_unclamped(min(color, float3(60000.0, 60000.0, 60000.0))); }
 
 static const uint k_skin_look_bytes = 80; // gpu::SkinLook
 static const float k_skin_reach_mm = 8.1664; // src/subsurface.h's skin_profile_reach_mm: the look's scatter
@@ -2895,6 +2913,15 @@ bool far_covers(Extras extras, float4 far, bool hit, Hit s, float mesh_t, float3
     return length(at - skip.xyz) >= skip.w + 4.0 * voxel;
 }
 
+// What is still to lie over a surface's light, or the sky's own (shade_bare): asked for in one place for both
+// (shade_surface). Written out for each, the clouds, the fog and the falling drops were a third of every pixel shader.
+struct AirBefore {
+    bool sky;       // clouds, fog and drops
+    bool dust;
+    float distance; // metres of it
+    float3 screen;  // the share of its screen reflection, as it is before the air dims it
+};
+
 // `spread`: skin's diffuse light goes to Shaded::subsurface (for
 // subsurface.slang to spread) instead of radiance.
 // What one surface in a pixel shows: `vis` its triangle (x 0: nothing
@@ -2908,8 +2935,14 @@ bool far_covers(Extras extras, float4 far, bool hit, Hit s, float mesh_t, float3
 // `lent`, `lendable`: the bounce light the pixel's own surface found: the pixel's other
 // surfaces take it for theirs.
 // `sun_lent`: the sun's shadow the pixel's own surface found (SunLent).
-Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, float normal_change, bool spread,
-                     bool own, bool screen, inout float4 lent, inout bool lendable, inout SunLent sun_lent) {
+// `air`, `sky`, `view_dir`: what shade_surface lays over it then.
+Shaded shade_bare(Frame f, Extras extras, float4 position, uint2 vis, Hit s, float normal_change, bool spread,
+                  bool own, bool screen, inout float4 lent, inout bool lendable, inout SunLent sun_lent,
+                  out AirBefore air, out Sky sky, out float3 view_dir) {
+    air.sky = false;
+    air.dust = false;
+    air.distance = 3.0e38;
+    air.screen = float3(0.0, 0.0, 0.0);
     const uint2 pixel = uint2(position.xy);
     const bool hit = vis.x != 0;
     float variance = normal_change;
@@ -2920,9 +2953,9 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     const bool lit_path = f.debug_view == 0 || lighting_view || far_woods_view || parts_view || shadow_view_on;
     const bool sky_on = lit_path && extras.sky_on != 0u;
     // (Off, the descriptor is the frame's: read, never used.)
-    const Sky sky = of_view(load_sky(extras.sky_params, extras.sky_params_offset));
+    sky = of_view(load_sky(extras.sky_params, extras.sky_params_offset));
     const float2 pixel_ndc = float2((position.x / f.width) * 2.0 - 1.0, 1.0 - (position.y / f.height) * 2.0);
-    const float3 view_dir = normalize(f.ray_x.xyz * pixel_ndc.x + f.ray_y.xyz * pixel_ndc.y + f.ray_z.xyz);
+    view_dir = normalize(f.ray_x.xyz * pixel_ndc.x + f.ray_y.xyz * pixel_ndc.y + f.ray_z.xyz);
     VoxelWorld w;
     w.pool = extras.voxel_pool;
     w.table = extras.voxel_table;
@@ -2945,9 +2978,9 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     }
     if (!hit) {
         if (sky_on) {
-            float through;
-            const float3 behind = under_sky_lit(sky, extras, f, sky_background(sky, view_dir), view_dir, 3.0e38, pixel, through);
-            return lit_output(apply_dust(extras, f, behind, view_dir, 3.0e38, through));
+            air.sky = true;
+            air.dust = true;
+            return lit_unclamped(sky_background(sky, view_dir));
         }
         if (lit_path && extras.dust_count != 0u) {
             // The flat background is shown as it is (not exposed): the
@@ -3115,6 +3148,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     const bool snow_about = sky_on && (sky.weather_flags & 2u) != 0u && (sky.zone_count != 0u || sky.snow_cover > 0.0); // (that flag: also merely wet)
     const float seam_up = snow_about ? min(seam_lip(s.flags) * 7.0, 1.1) : seam_lip(s.flags);
     float up = 1e6; // (over_ground's, where asked)
+    SeamGround under = no_seam_ground();
     Outdoors outdoors = { 1.0, 0.0, 0.0, false };
     float green = 0.0;
     float4 grime = float4(1.0, 1.0, 1.0, 0.0);
@@ -3135,7 +3169,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                                     (weathers.w >> 8u) != 0u ? 0.7 : 0.0);
             [branch] if (runs || reach > 0.0) {
                 // (Streaks ask for it however high: the open air is told by it.)
-                up = over_ground(s, runs ? 1e6 : max(reach, seam_up));
+                up = over_ground(s, runs ? 1e6 : max(reach, seam_up), under);
                 [branch] if (runs || up < reach) {
                     outdoors = stands_outdoors(sky, sky_on || (extras.grime_on & 2u) != 0u, s, dot(s.face_n, from_eye) > 0.0 ? -s.n : s.n, up, runs);
                 }
@@ -3197,21 +3231,22 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         if (!s.laid && (tn.a <= 1.5 || snows)) {
             // What stands on the ground: how much of it creeps up it here, worked out for this surface
             // itself (a pixel at an edge has others: the ground at its foot, a wall far behind it).
-            const WaterBed heights = load_ground_heights(read_buffer(push.extras), push.extras_offset + k_grime_ground_at);
+            // (By the height already looked up.)
             const float pixel_size = length(s.world) * 2.0 / max(f.p11 * f.height, 1e-6);
             // (The snow lying there looked up only within a drift's reach of the ground: most of a wall is not.)
             float snowed = 0.0;
-            float snow_up = 0.0;
-            float snow_high = 1.0;
-            const float clings = snows ? seam_cling_reach(heights, s.world, s.n.y, seam_lip(s.flags), s.radius, pixel_size, snow_up, snow_high) : 0.0;
+            const float lip = seam_lip(s.flags);
+            const float snow_high = seam_cling_lip(lip, s.radius);
+            const float clings = snows ? seam_reach_over(under, s.world, s.n.y, snow_high, pixel_size) * saturate(1.0 + 2.0 * s.n.y) : 0.0;
             if (clings > 0.0) {
                 snowed = saturate(ground_here(sky, s.world.xz).y);
             }
             float soil_part = 0.0;
             float share = 0.0;
+            float2 wind = float2(0.0, 0.0);
             if (tn.a <= 1.5 || snowed > 0.0) {
-                share = seam_share(heights, s.world, s.n.y, seam_lip(s.flags), s.radius, pixel_size, extras.grime_place.xz, snowed,
-                                   foot, soil_part, shade, seam_white);
+                share = seam_share(under, s.world, s.n.y, lip, s.radius, pixel_size, extras.grime_place.xz, snowed,
+                                   snowed > 0.0 && extras.wear.w != 0u, foot, soil_part, shade, seam_white, wind);
             }
             if (tn.a <= 1.5) {
                 ground = share * outdoors.ground; // (none under a roof)
@@ -3221,15 +3256,13 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
             if (snowed > 0.0 && extras.wear.w != 0u) {
                 // Clumps of it over the drift, fewer higher up and the less snow lies.
                 const float reaches = snow_high * (0.25 + 0.75 * snowed);
-                const float height = snow_up / reaches;
+                const float height = max(under.over, 0.0) / reaches;
                 [branch] if (height < 1.0) {
-                    // Higher where the wind drove it (over some metres, then some hands' breadths), its upper edge torn:
-                    // it ended in one straight line along the wall, the same clumps every two metres (PC 2026-12-31).
-                    const float2 along = s.world.xz + extras.grime_place.xz;
-                    const float driven = 0.65 * laid_noise(along * 0.3125, 1280.0) + 0.35 * laid_noise(along * 1.25, 5120.0);
-                    const float torn = (seam_noise(float3(along.x, snow_up, along.y) * 7.0, 28672.0) - 0.5) * saturate(height * 4.0) *
+                    // Higher where the wind drove it, as the drift under it, its upper edge torn: it ended in one straight
+                    // line along the wall, the same clumps every two metres (PC 2026-12-31).
+                    const float torn = (wind.y - 0.5) * saturate(height * 4.0) *
                                        saturate(2.0 - eye_pixel / (max(edge_on, 0.02) * 0.035)); // (gone before a pixel is as large as its cells: it would crawl)
-                    const float over = height / (0.3 + 0.7 * smoothstep(0.2, 0.75, driven)) + 0.9 * torn;
+                    const float over = height / (0.3 + 0.7 * smoothstep(0.2, 0.75, wind.x)) + 0.9 * torn;
                     [branch] if (over < 1.0) {
                         seam_white.y = clings * saturate(snowed * 4.0) * (1.0 - smoothstep(0.85, 1.0, height)) * (1.0 - smoothstep(0.7, 1.0, over)) *
                                        wear_picture(extras.wear.x, wear_spot(s.blotch_at + extras.grime_place, s.face_n, view, edge_on, eye_pixel), 2.0, clamp(1.0 - height, 0.01, 0.99), reaches);
@@ -3240,8 +3273,11 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                 // Under an open sky only: a metre out from its side (over its own foot the cover map has the thing
                 // itself, a crate's roof), or at the foot itself (a metre out from one crate may be under the next).
                 const float2 out_from = s.n.xz / max(length(s.n.xz), 1e-3);
-                seam_white *= max(open_sky_glass(sky, s.world + float3(out_from.x, 0.5, out_from.y), float3(0.0, 1.0, 0.0)),
-                                  open_sky_glass(sky, s.world, float3(0.0, 1.0, 0.0)));
+                float open = 0.0;
+                [loop] for (uint k = 0u; k < 2u && open < 1.0; ++k) { // (a loop: shading holds the look once)
+                    open = max(open, open_sky_glass(sky, s.world + (k == 0u ? float3(out_from.x, 0.5, out_from.y) : float3(0.0, 0.0, 0.0)), float3(0.0, 1.0, 0.0)));
+                }
+                seam_white *= open;
             }
         }
         if (ground > 0.0) {
@@ -3691,23 +3727,19 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     if (f.debug_view == k_view_bounce) {
         color = k_lighting_albedo * bounce.rgb * bounce.w;
     }
-    float through = 1.0; // of the reflection, which reflect.slang adds over the fog and clouds
     // (Glass, g_glass_pass: its light as it leaves it; ps_glass lays the air before it over that and
-    // what shows through at once.)
-    if (sky_on && !g_glass_pass) {
-        color = under_sky_lit(sky, extras, f, color, view_dir, eye_distance, pixel, through);
-    }
-    if (!g_glass_pass) {
-        color = apply_dust(extras, f, color, view_dir, eye_distance, through);
-    }
-    Shaded o = lit_output(color);
+    // what shows through at once. The shadow views: as written.)
+    air.sky = sky_on && !g_glass_pass && !shadow_view_on;
+    air.dust = !g_glass_pass && !shadow_view_on;
+    air.distance = eye_distance;
+    Shaded o = lit_unclamped(color);
     if (shadow_view_on) {
         o.radiance = float4(shadow_seen, 0.0); // (as written: no exposure, bloom or tone curve)
     }
     // (The highlights' and the bounce light's views show those alone.)
     if (scatter_strength > 0.0 && !shadow_view_on && f.debug_view != k_view_specular && f.debug_view != k_view_bounce) {
         o.skin_color = skin_color_after(base * (1.0 - saturate(metal)));
-        o.subsurface = float4(min(spread_light * through / o.skin_color, float3(60000.0, 60000.0, 60000.0)), scatter);
+        o.subsurface = float4(spread_light / o.skin_color, scatter);
     }
     const float screen_weight =
         (extras.reflect_on & 2u) != 0u && !lobes.hair && !blade && !leaf // (blades and leaves: wet ones show no images, a ray each a pixel)
@@ -3717,11 +3749,33 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
             : 0.0;
     // (Under a fiftieth it is not worth a ray: rough plastics and stone seen face on.)
     // (The diffuse and bounce views: no reflections added after.)
-    const float3 screen_part = f.debug_view == k_view_diffuse || f.debug_view == k_view_bounce || shadow_view_on
-                                   ? float3(0.0, 0.0, 0.0) : saturate(spec_weight * (screen_weight * through));
-    const uint3 q = max(screen_part.x, max(screen_part.y, screen_part.z)) < 0.02 ? uint3(0u, 0u, 0u) : uint3(round(screen_part * 1023.0));
-    o.gloss = uint2(q.x | (q.y << 10) | (q.z << 20), pack_gloss_normal(n, rough));
+    air.screen = f.debug_view == k_view_diffuse || f.debug_view == k_view_bounce || shadow_view_on ? float3(0.0, 0.0, 0.0) : spec_weight * screen_weight;
+    o.gloss = uint2(0u, pack_gloss_normal(n, rough)); // (shade_surface: its share)
     o.reflected = shadow_view_on ? float4(0.0, 0.0, 0.0, 0.0) : float4(min(spec_light, float3(60000.0, 60000.0, 60000.0)), 0.0);
+    return o;
+}
+
+// The same with the clouds, fog, drops and dust before it.
+Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, float normal_change, bool spread,
+                     bool own, bool screen, inout float4 lent, inout bool lendable, inout SunLent sun_lent) {
+    AirBefore air;
+    Sky sky;
+    float3 view_dir;
+    Shaded o = shade_bare(f, extras, position, vis, s, normal_change, spread, own, screen, lent, lendable, sun_lent, air, sky, view_dir);
+    float through = 1.0; // of the reflection, which reflect.slang adds over the fog and clouds
+    if (air.sky) {
+        o.radiance.rgb = under_sky_lit(sky, extras, f, o.radiance.rgb, view_dir, air.distance, uint2(position.xy), through);
+    }
+    if (air.dust) {
+        o.radiance.rgb = apply_dust(extras, f, o.radiance.rgb, view_dir, air.distance, through);
+    }
+    if (o.radiance.a > 0.5) { // (a lit surface or the sky: what a half float holds; plain colours as they are)
+        o.radiance.rgb = min(o.radiance.rgb, float3(60000.0, 60000.0, 60000.0));
+    }
+    o.subsurface.rgb = min(o.subsurface.rgb * through, float3(60000.0, 60000.0, 60000.0));
+    const float3 screen_part = saturate(air.screen * through);
+    const uint3 q = max(screen_part.x, max(screen_part.y, screen_part.z)) < 0.02 ? uint3(0u, 0u, 0u) : uint3(round(screen_part * 1023.0));
+    o.gloss.x |= q.x | (q.y << 10) | (q.z << 20);
     return o;
 }
 
