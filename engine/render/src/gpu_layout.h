@@ -914,8 +914,9 @@ struct ResolveExtras {
     u32 wear_on;
     // Frost's feathers on glass (frost_map.h): r8_unorm, wrapped, with its levels.
     u32 frost_map;
+    u32 people_on; // people (skin, eyes, hair cards) in the view: shaded by a draw of their own (ps_people)
 };
-static_assert(sizeof(ResolveExtras) == 732);
+static_assert(sizeof(ResolveExtras) == 736);
 static_assert(offsetof(ResolveExtras, wear_snow) == 712); // (shading_extras.slang's load)
 static_assert(offsetof(ResolveExtras, frost_map) == 728); // (shading_extras.slang's load)
 static_assert(offsetof(ResolveExtras, roads) == 696); // (shading_extras.slang's load; far_light its fourth)

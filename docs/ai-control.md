@@ -771,7 +771,8 @@ LOD error in pixels, debug view (`lit`, `clusters`, `lod_levels`, `triangles`, `
 - `shadows` (sun shadows, default on: lit view with GPU culling;
   looked up in a pass of their own before shading, "sun shadows" in the GPU's timings,
   `last_frame.sun_pass`: it ran; `last_frame.open_pass`: where rain, snow or blown sand lies, that pass also
-  found how sheltered each surface stands, with shadows off too)
+  found how sheltered each surface stands, with shadows off too;
+  `last_frame.people_pass`: skin, eyes or hair cards are in the view, shaded by a draw of their own within "shading")
 - `shadow_pages_per_frame` (default 64)
 - `giant_shadow_pages_per_frame` (default 96: past that budget,
   at most this many more pages a frame that a giant's moving joints dirtied lately are drawn (pages

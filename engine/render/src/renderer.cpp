@@ -645,7 +645,7 @@ Renderer::~Renderer() {
           m_cloud_map_pass, m_high_cloud_map_pass, m_cloud_shadow_pass, m_cloud_stir_pass, m_clouds_pass, m_cloud_filter_pass, m_cover_pass, m_cover_guide_pass, m_shelter_pass, m_sky_multi_pass, m_sky_aerial_pass,
           m_air_light_pass, m_zone_fog_pass, m_sky_ambient_pass, m_aurora_pass, m_skin, m_histogram_clear, m_histogram, m_bloom_down, m_dof_pass, m_bloom_up, m_post,
           m_ao_gtao, m_ao_denoise, m_bounce_pass, m_bounce_glass_pass, m_sun_view_pass, m_far_pass, m_sun_pass, m_sun_open_pass, m_edge_reset, m_edge_args, m_edge_shade, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy, m_water, m_water_sea, m_water_lip, m_water_over, m_particle_prepare, m_particle_draw, m_particle_composite,
-          m_resolve_spread, m_resolve_direct_spread, m_mirror_pass, m_subsurface_pass, m_hair_pose, m_hair_shadow_front,
+          m_resolve_spread, m_resolve_direct_spread, m_people, m_people_direct, m_people_spread, m_people_direct_spread, m_mirror_pass, m_subsurface_pass, m_hair_pose, m_hair_shadow_front,
           m_hair_shadow_sums, m_hair_light_pass, m_hair_front, m_hair_draw, m_hair_composite, m_hair_depth_pass,
           m_relief_step, m_relief_pick, m_relief_need, m_relief_emit, m_raster_relief[0], m_raster_relief[1],
           m_raster_relief[2]}) {
@@ -1063,12 +1063,18 @@ bool Renderer::init() {
     resolve.cull = rhi::CullMode::none;
     resolve.name = "shade visibility";
     pipelines.add(m_resolve, resolve);
+    resolve.pixel = shaders::resolve_people_ps();
+    resolve.name = "shade people";
+    pipelines.add(m_people, resolve);
     resolve.pixel = shaders::resolve_direct_ps(); // without screen reflections: the radiance alone
     resolve.color_formats = {};
     resolve.color_formats[0] = rhi::Format::rgba16_float;
     resolve.color_count = 1;
     resolve.name = "shade visibility (no screen reflections)";
     pipelines.add(m_resolve_direct, resolve);
+    resolve.pixel = shaders::resolve_people_direct_ps();
+    resolve.name = "shade people (no screen reflections)";
+    pipelines.add(m_people_direct, resolve);
     resolve.pixel = shaders::resolve_mirror_ps(); // a mirrored view (shade_mirror): without what it never shows
     resolve.name = "shade a mirrored view";
     pipelines.add(m_mirror_pass, resolve);
@@ -1083,6 +1089,9 @@ bool Renderer::init() {
     resolve.color_count = 3;
     resolve.name = "shade visibility, skin set aside (no screen reflections)";
     pipelines.add(m_resolve_direct_spread, resolve);
+    resolve.pixel = shaders::resolve_people_direct_spread_ps();
+    resolve.name = "shade people, skin set aside (no screen reflections)";
+    pipelines.add(m_people_direct_spread, resolve);
     resolve.pixel = shaders::resolve_spread_ps();
     resolve.color_formats[0] = rhi::Format::rgba16_float;
     resolve.color_formats[1] = rhi::Format::rg32_uint;
@@ -1092,6 +1101,9 @@ bool Renderer::init() {
     resolve.color_count = 5;
     resolve.name = "shade visibility, skin set aside";
     pipelines.add(m_resolve_spread, resolve);
+    resolve.pixel = shaders::resolve_people_spread_ps();
+    resolve.name = "shade people, skin set aside";
+    pipelines.add(m_people_spread, resolve);
     rhi::GraphicsPipelineDesc reflect;
     reflect.vertex = shaders::reflect_vs();
     reflect.pixel = shaders::reflect_ps();
@@ -1311,7 +1323,7 @@ bool Renderer::init() {
           m_sky_multi_pass, m_sky_aerial_pass, m_air_light_pass, m_zone_fog_pass, m_sky_ambient_pass, m_aurora_pass, m_skin, m_histogram_clear, m_histogram,
           m_bloom_down, m_dof_pass, m_bloom_up, m_post, m_ao_gtao, m_ao_denoise, m_bounce_pass, m_bounce_glass_pass, m_sun_pass, m_sun_open_pass, m_sun_view_pass, m_far_pass, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy,
           m_water, m_water_sea, m_water_lip, m_water_over, m_particle_prepare, m_particle_draw, m_particle_composite, m_resolve_spread,
-          m_resolve_direct_spread, m_mirror_pass, m_subsurface_pass, m_hair_pose, m_hair_shadow_front, m_hair_shadow_sums,
+          m_resolve_direct_spread, m_people, m_people_direct, m_people_spread, m_people_direct_spread, m_mirror_pass, m_subsurface_pass, m_hair_pose, m_hair_shadow_front, m_hair_shadow_sums,
           m_hair_light_pass, m_hair_front, m_hair_draw, m_hair_composite, m_hair_depth_pass, m_glass}) {
         if (!p.valid()) {
             log_error("render", "could not create the renderer's pipelines");
@@ -6655,13 +6667,13 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     const Mat4 view_proj = view_projection(frame.view, aspect);
     const Mat4 view = view_from_orientation(frame.view.orientation);
     const geometry::Frustum frustum = geometry::frustum_from_view_projection(view_proj);
-    // Glass's passes only with an instance of glass whose bounds are in the view.
-    m_glass_in_view = false;
-    if (frame.settings.glass && frame.settings.debug_view == DebugView::lit) {
-        const auto glass_of = [&](u32 material) { return material < frame.materials.size() && frame.materials[material].glass; };
-        const auto glass_one = [&](u32 i) {
+    // Whether an instance of a material `wanted` has its bounds (by `wider` times) in the view.
+    const auto any_in_view = [&](auto&& wanted, float wider) {
+        bool found = false;
+        const auto is = [&](u32 material) { return material < frame.materials.size() && wanted(frame.materials[material]); };
+        const auto look_at = [&](u32 i) {
             const Instance& in = frame.instances[i];
-            if (m_glass_in_view || !glass_of(in.material)) return;
+            if (found || !is(in.material)) return;
             const geometry::ClusterMesh* m = mesh(in.mesh);
             if (m == nullptr) return;
             const Skin* skin = m_meshes[in.mesh].skin.get();
@@ -6669,24 +6681,34 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
             const Vec3 c = to_camera_relative(in.position, frame.view.position) +
                            rotate(in.rotation, Vec3{b.center.x * in.scale.x, b.center.y * in.scale.y, b.center.z * in.scale.z});
             const float s = std::max({std::fabs(in.scale.x), std::fabs(in.scale.y), std::fabs(in.scale.z)});
-            m_glass_in_view = geometry::sphere_in_frustum(frustum, c, b.radius * s);
+            found = geometry::sphere_in_frustum(frustum, c, b.radius * s * wider);
         };
-        // (Cells drawn whole with no glass are passed over; the first glass in view ends the looking.)
+        // (Cells drawn whole with none are passed over; the first in view ends the looking.)
         each_valid(
             [&](const DrawnCell& c) {
                 bool any = false;
-                std::array<bool, CellLook::k_kept> glass{}; // by the look's materials
+                std::array<bool, CellLook::k_kept> kept{}; // by the look's materials
                 for (u32 g = 0; g < c.look->material_count; ++g) {
-                    glass[g] = glass_of(c.look->materials[g]);
-                    any = any || glass[g];
+                    kept[g] = is(c.look->materials[g]);
+                    any = any || kept[g];
                 }
-                for (u32 at = c.at; any && !m_glass_in_view && at < c.at + c.drawn; ++at) {
+                for (u32 at = c.at; any && !found && at < c.at + c.drawn; ++at) {
                     const u32 i = m_valid[at];
-                    if (glass[c.look->material_of[i - c.look->first]]) glass_one(i);
+                    if (kept[c.look->material_of[i - c.look->first]]) look_at(i);
                 }
             },
-            glass_one);
-    }
+            look_at);
+        return found;
+    };
+    // Glass's passes only with an instance of glass whose bounds are in the view.
+    m_glass_in_view = frame.settings.glass && frame.settings.debug_view == DebugView::lit &&
+                      any_in_view([](const Material& m) { return m.glass; }, 1.0f);
+    // People's draw likewise (skin, eyes, hair cards: ps_people). One missed here would be shaded
+    // as a plain thing, so their bounds count for a little more than what culls them.
+    const auto people = [&](const Material& m) {
+        return m.skin_look < frame.skin_looks.size() || m.eye_look < frame.eye_looks.size() || m.hair_card_look < frame.hair_card_looks.size();
+    };
+    m_people_in_view = std::any_of(frame.materials.begin(), frame.materials.end(), people) && any_in_view(people, 1.25f);
     gpu::FrameConstants k{};
     std::memcpy(k.view_proj, view_proj.m, sizeof(k.view_proj));
     float view_rows[12];
@@ -7937,6 +7959,8 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     push.tile_rows = data.tile_rows;
     push.specular_aa = settings.specular_antialiasing ? 1u : 0u;
     gpu::ResolveExtras extras{};
+    extras.people_on = m_people_in_view ? 1u : 0u;
+    m_stats.people_pass = m_people_in_view;
     extras.frost_map = m_device.read_descriptor(m_frost_map); // (frost on glass: glass_wear)
     if (data.glow.data != nullptr) {
         extras.glow = data.glow.descriptor;
@@ -8452,6 +8476,14 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     cmd.push(push);
     cmd.draw(3);
     ++m_stats.draws;
+    if (m_people_in_view) {
+        // (Skin, eyes and hair cards, whose pixels the draw above left: each shader without the other's part.)
+        cmd.set_pipeline(screen_reflections ? (spread ? m_people_spread : m_people)
+                                            : (spread ? m_people_direct_spread : m_people_direct));
+        cmd.push(push);
+        cmd.draw(3);
+        ++m_stats.draws;
+    }
     cmd.end_render_pass();
     // (With glass to come, after it: glass's textures are asked for by its own pass.)
     const bool glass_feedback = feedback && m_glass_drawn && frame.settings.debug_view == DebugView::lit;

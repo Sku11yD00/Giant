@@ -134,6 +134,7 @@ struct Extras {
     uint far_light; // resolve.slang's cs_far: rgb the far field's light, a how far (far_on 0: not made)
     uint4 wear; // the pictures grime lays on walls: clinging snow, rain streaks, algae; w 0: none is read
     uint frost_map; // frost's feathers on glass (r8_unorm, wrapped, with its levels): ps_glass
+    uint people_on; // 1: people are drawn by a shader of their own after the rest (ps_people)
 };
 
 Extras load_extras(uint descriptor, uint offset) {
@@ -312,6 +313,7 @@ Extras load_extras(uint descriptor, uint offset) {
     o.far_light = rd.w;
     o.wear = b.Load4(offset + 712u);
     o.frost_map = b.Load(offset + 728u);
+    o.people_on = b.Load(offset + 732u);
     return o;
 }
 

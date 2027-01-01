@@ -2464,6 +2464,7 @@ struct RenderStats {
     bool half_size_bounce = false;   // bounce light worked out at half size (RenderSettings::half_size_bounce)
     bool glass_film_pass = false;    // and frosted or snowed on glass's film likewise, in a pass before its own
     bool sun_pass = false;           // sun shadows looked up, in their own pass before shading (lit views with shadows, or with open_pass)
+    bool people_pass = false;        // skin, eyes or hair cards in the view: shaded by a draw of their own, with a shader the rest goes without
     bool open_pass = false;          // that pass also found how open to the sky each surface stands (rain, snow or blown sand lies, something may shelter)
     bool edge_pass = false;          // with multisampling: edge pixels' other surfaces listed and shaded in their own pass, one to a GPU lane ("edge surfaces" in the timings), and mixed in by shading
     u32 edge_room = 0;               // the surfaces it has room to list (near its end each pixel's largest other alone; past it none: jagged there)
@@ -3500,6 +3501,10 @@ private:
     // Skin's light spread (subsurface.slang): resolve's pipelines setting
     // it aside, the blur, its two full-size targets (made on first use,
     // freed after a while without skin) and the kernel.
+    rhi::PipelineHandle m_people; // people alone, after each of the four that shade the rest
+    rhi::PipelineHandle m_people_direct;
+    rhi::PipelineHandle m_people_spread;
+    rhi::PipelineHandle m_people_direct_spread;
     rhi::PipelineHandle m_resolve_spread;
     rhi::PipelineHandle m_resolve_direct_spread;
     rhi::PipelineHandle m_subsurface_pass;
@@ -3620,6 +3625,7 @@ private:
     std::unique_ptr<gpu::ResolvePush> m_glass_push; // shading's, this frame's
     bool m_glass_drawn = false;                     // this frame's glass is in m_glass_vis
     bool m_glass_in_view = false;                   // an instance drawn as glass has its bounds in the view
+    bool m_people_in_view = false;                  // one of skin, an eye or hair cards has (ps_people)
     std::unique_ptr<Grooms> m_grooms;      // hair: the grooms added (src/hair.h)
     u32 m_groom_slots_made = 0;            // slots that ever held a groom
     std::unique_ptr<HairPlan> m_hair_plan; // this frame's plan (its memory kept)
