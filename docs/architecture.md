@@ -8971,7 +8971,9 @@ own slope, turning to the next one's within half a metre of where they meet
 (`k_slope_turns`; averaged there, so the lighting leans smoothly where the
 geometry folds, and a pool between two steps lies level), a waterfall's
 corners its own, the steepest: 10. Below a small step the white thins out
-over three times its drop (`k_white_carried`). Two
+over three times its drop (`k_white_carried`), and a long low rapid on a broad
+river over half its own length each way; the river's strands of foam run on
+into its white until that covers them. Two
 corners a cut, six cuts a stretch and three more for each pool on it (eighteen at most): the vertex cap (2^18) holds
 7,281 stretches at worst (65,536 where none fades or turns). The waves on running water are carried downstream as a
 flow map's two phases would carry a texture: the wave sum taken where

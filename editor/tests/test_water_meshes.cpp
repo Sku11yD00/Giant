@@ -724,11 +724,29 @@ GIANT_TEST("water meshes: across a broad river a rapid's white thins out over a 
                 }
         GIANT_CHECK(met > 0);
     }
-    // A step of 0.5 m (no tail: a broad river's small steps are no white stairs), and a brook, as they were.
+    // A long low rapid, 0.48 m down in 20 m: its white is gone half its length below it, and gathers over
+    // k_white_broad's half above it, no line across.
+    {
+        WaterMeshes low;
+        low.update(river(26.0f, 0.48));
+        const float its = rapids(low, 112.0);
+        GIANT_CHECK(its > 0.0f);
+        for (int k = 0; k <= 60; ++k) {
+            const double x = 4.0 * k;
+            const double want = x < 100.0 ? 1.0 - (100.0 - x) / 8.0 : x > 120.0 ? 1.0 - (x - 120.0) / 10.0 : 1.0;
+            GIANT_CHECK(std::fabs(static_cast<double>(rapids(low, x)) - static_cast<double>(its) * std::clamp(want, 0.0, 1.0)) < 0.01 * static_cast<double>(its));
+        }
+    }
+    // A short step of 0.4 m (no tail: a broad river's small steps are no white stairs), and a brook, as they were.
     WaterMeshes step, brook;
-    step.update(river(26.0f, 0.5));
+    {
+        world::Water r = river(26.0f, 0.0)[0];
+        for (world::RiverPoint& p : r.path) if (p.x > 110.0) p.level -= 0.4f; // (within one stretch of 4 m)
+        const std::vector<world::Water> one{r};
+        step.update(one);
+    }
     brook.update(river(5.0f, 2.0));
-    GIANT_CHECK(rapids(step, 112.0) > 0.0f && rapids(step, 124.0) == 0.0f && rapids(step, 96.0) == 0.0f);
+    GIANT_CHECK(rapids(step, 110.0) < 0.5f && rapids(step, 108.0) > 0.0f && rapids(step, 116.0) == 0.0f && rapids(step, 104.0) == 0.0f);
     GIANT_CHECK(rapids(brook, 128.0) == 0.0f && rapids(brook, 96.0) == 0.0f);
 }
 

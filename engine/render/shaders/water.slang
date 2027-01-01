@@ -190,6 +190,7 @@ static const float k_trail_streak = 3.0; // a fall's foam trail's lumps: this ma
 static const float k_course_period = 512.0;  // metres down the river its place wraps at (every cell below divides it)
 static const float k_line_from = 0.5;        // m/s: no foam lines on slower water
 static const float k_line_full = 2.0;        // m/s: as many as there are, from here
+static const float k_line_rapids = 0.4;      // rapids this white have no foam lines of their own (fewer and fewer to there)
 static const float k_line_share = 0.019;     // of a running river's surface under foam lines (about, foam_strand's mean
                                              // over a 400 x 40 m stretch; past where a line is seen, the river carries it evenly)
 static const float k_stand_from = 2.5;       // m/s: standing waves on level water from here (in rapids always)
@@ -2929,10 +2930,11 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         foam_shade = lerp(drawn.y, drop.y, course_face);
     }
     // Foam lines: on any river that runs, a few thin lines of foam carried down its course (none on slow
-    // water, none where it is white already). Past where a pixel is as wide as a line they are told from the
+    // water; in rapids they run on into the white until that covers them: ended where a rapid began, they stopped at
+    // a line across the river, PC water_place12). Past where a pixel is as wide as a line they are told from the
     // water no more: there the river carries their share evenly (and no more is read for them).
     float line_foam = 0.0;
-    if (coursed && weather && rapids < 0.05 && speed > k_line_from) {
+    if (coursed && weather && rapids < k_line_rapids && speed > k_line_from) {
         const float running = saturate((speed - k_line_from) / (k_line_full - k_line_from));
         const float seen = saturate(2.0 - footprint / k_line_width);
         float drawn = 0.0;
@@ -2948,7 +2950,7 @@ float4 ps_main(WaterVaryings i) : SV_Target {
                 drawn = 0.75 * strand * patch * torn * (0.35 + 0.7 * bubbles);
             }
         }
-        line_foam = lerp(k_line_share, drawn, seen) * running * saturate(1.0 - rapids / 0.05);
+        line_foam = lerp(k_line_share, drawn, seen) * running * saturate(1.0 - rapids / k_line_rapids);
     }
     const float foam = max(max(max(max(max(shore_foam, surf_foam), caps) * edge, white_all * run_out), parted_foam), line_foam) * (1.0 - frozen) * (1.0 - slush);
     // (Falls and their plunge pools only, where the rapids are whole, and a face whose own surface leans past
