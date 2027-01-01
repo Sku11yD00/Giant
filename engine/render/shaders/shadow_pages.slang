@@ -56,6 +56,7 @@ struct Shadows {
     float3 prev_z;
     float prev_depth_offset;
     float soft; // the sun's width as seen from the ground (the tangent of its angle); 0: hard edges
+    float edge_pixels; // a texel over more pixels than this has its slanted edges drawn straight (RenderSettings::shadow_edge_pixels)
     float grow; // how far casters were grown when drawn, texels of each level (RenderSettings::grow_pixels)
     // A giant's shadow: her ball's middle across the light (camera-relative, on x and y), its
     // radius with her edge's width, and that width, metres (0: none this frame).
@@ -264,6 +265,7 @@ struct ShadowAt {
     ShadowLevel lv;
     float2 uv;
     float depth;
+    float2 slope; // the surface's depth a texel further on each axis, no steeper than `tangent`
     uint level; // in its view
     uint slot;
     uint level_at; // its first table entry, bytes
@@ -283,6 +285,9 @@ ShadowAt shadow_at(Shadows s, ByteAddressBuffer levels, ByteAddressBuffer table,
     a.depth = max(0.5 - dot(p, view.z) * s.depth_scale + view.depth_offset +
                       a.lv.texel_size * (1.0 + margin * tangent) * s.depth_scale,
                   0.0);
+    // (z points away from the sun: a surface that leans towards x is nearer the sun back along x.)
+    const float2 lean = float2(dot(n, view.x), dot(n, view.y));
+    a.slope = lean * (-tangent * a.lv.texel_size * s.depth_scale / max(length(lean), 1e-6));
     a.level = level;
     a.level_at = s.table_offset + ((view.first + level) * 256) * 4;
     a.slot = 0;
@@ -422,6 +427,61 @@ float shadow_tent12(ShadowAt a, ByteAddressBuffer table, ByteAddressBuffer atlas
         }
     }
     return weight > 0.0 ? lit / weight : -1.0;
+}
+
+// The sharp edge again where shadow_filter_near found one, straight (shadow_edge_lit, common.slang):
+// 12 x 12 texels of the same level. They reach far enough for a slanted face to shade itself:
+// each is held against the face's own depth at that texel where that is nearer the sun (never
+// further: past a wall's foot the texels hold the ground, which would stand over the wall carried
+// on down). `lit`: all that casts; `near`: what casts from within `reach` (both in and out; the
+// same share of the shadow as before). `share`: how much of the new answer. Nothing changes where
+// a page under it is not drawn. A row lies on one page or two, read four texels
+// at once: 40 loads, 76 where a page's side falls inside four.
+void shadow_edge(ShadowAt a, ByteAddressBuffer table, ByteAddressBuffer atlas, float share, inout float lit, inout float near) {
+    const float2 from = floor(a.uv - 0.5);
+    const int2 base = int2(from) - 5;
+    const int2 last = base + 11;
+    if (any(base < int2(0, 0)) || any(last >= int2(k_shadow_window, k_shadow_window))) {
+        return;
+    }
+    // The (at most) four pages under it.
+    uint pages[4];
+    bool drawn = true;
+    [unroll] for (uint k = 0; k < 4; ++k) {
+        const int2 corner = int2((k & 1u) != 0u ? last.x : base.x, (k & 2u) != 0u ? last.y : base.y);
+        const uint entry = table.Load(a.level_at + shadow_slot(a.lv, corner) * 4);
+        drawn = drawn && entry != k_shadow_no_page && (entry & k_shadow_drawn_bit) != 0u;
+        pages[k] = (entry & 0xFFFFu) * (k_shadow_texels * k_shadow_texels);
+    }
+    if (!drawn) {
+        return;
+    }
+    const float2 first = float2(base) + 0.5 - a.uv;
+    const int seam = (last.x / int(k_shadow_texels)) * int(k_shadow_texels) - base.x; // (the first column on the right page; 0 or less: one page)
+    uint rows[12];
+    [loop] for (int j = 0; j < 12; ++j) {
+        const float y = first.y + float(j);
+        rows[j] = 0u;
+        const int row = base.y + j;
+        const uint below = row / int(k_shadow_texels) != base.y / int(k_shadow_texels) ? 2u : 0u;
+        const uint line = (uint(row) % k_shadow_texels) * k_shadow_texels;
+        [loop] for (int i = 0; i < 12; i += 4) {
+            const float4 x = first.x + float(i) + float4(0.0, 1.0, 2.0, 3.0);
+            float4 stored;
+            if (seam <= i || seam >= i + 4) {
+                stored = asfloat(atlas.Load4((pages[below + (seam <= i ? 1u : 0u)] + line + uint(base.x + i) % k_shadow_texels) * 4));
+            } else {
+                // (The page's edge between these four: tap by tap.)
+                [loop] for (int c = 0; c < 4; ++c) {
+                    stored[c] = asfloat(atlas.Load((pages[below + (seam <= i + c ? 1u : 0u)] + line + uint(base.x + i + c) % k_shadow_texels) * 4));
+                }
+            }
+            rows[j] |= shadow_edge_bits(stored <= a.depth + max(x * a.slope.x + y * a.slope.y, 0.0)) << uint(i);
+        }
+    }
+    const float edge = lerp(lit, shadow_edge_mix(lit, shadow_edge_lit(rows, a.uv - 0.5 - from)), share);
+    near = saturate(1.0 - (1.0 - near) * (1.0 - edge) / max(1.0 - lit, 1e-3));
+    lit = edge;
 }
 
 // Soft edges by distance (contact hardening): a shadow's edge is as wide as
@@ -1025,6 +1085,16 @@ float sun_visibility_from(Shadows s, float3 world, float3 n, float3 l, float pix
             lit = shadow_filter(s, table, atlas, own.level, own.level_at, own.lv, own.uv, own.slot, own.depth, !previous);
         } else {
             lit = shadow_bilinear(table, atlas, own.level_at, own.lv, own.uv, own.depth);
+        }
+        // An edge where a texel of the point's level covers more than `edge_pixels` (all from one
+        // more on: less shows no teeth, and a wood is all edges) is drawn again, straight; with
+        // softness 0 too. By `lit` alone (not quite 0 or 1 by rounding): `near_lit` lies between them all
+        // through a shadow cast from about `reach`. Not on the finest level where all of it is cast from
+        // over twice `reach`: shadow_soften's wider filter draws that edge.
+        const float shows = saturate(own.lv.texel_size / max(pixel_size, 1e-6) - s.edge_pixels);
+        const bool drawn_soft = soft_here && near_lit >= 0.999 && own.level == 0u;
+        if ((soft_here || (full && soften && s.soft <= 0.0)) && !drawn_soft && shows > 0.0 && lit > 0.001 && lit < 0.999) {
+            shadow_edge(own, table, atlas, shows, lit, near_lit);
         }
         if (soft_here) {
             const float push = own.lv.texel_size * 1.5;

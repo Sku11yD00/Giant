@@ -10,6 +10,7 @@ Building panel run:
   3. swaps: a wall of the house made a window, then a door, then the wall again; variants of a set made
      from a folder stepped through (swap_building_pieces)
   4. a set made from a folder of mesh files written here (make_building_set), and a house of it
+     (its files read in the background, the frames timed meanwhile), and one of heavy files
   5. a blast in the block's ground storey while simulating: what stands after it
   6. the editor with the Building panel open and a piece picked (the Building piece card)
 It prints what each step returned and the frame times, and saves pictures as screenshots/building_<n>_<name>.png
@@ -24,7 +25,7 @@ import tempfile
 import time
 import zlib
 
-from gate_common import Editor, describe, frame_stats
+from gate_common import Editor, describe, frame_stats, worst_frame
 from n2_gate import ALL_ON, set_resolution, settle
 
 
@@ -180,6 +181,26 @@ def write_kit_folder(folder):
     return len(files)
 
 
+def write_heavy_folder(folder, walls, rows):
+    """`walls` wall files of `rows` rows of `rows` bricks each, every brick a box of its own, all different, a floor and a roof."""
+    files = {
+        "SM_Floor_Heavy.glb": boxes_glb([((0, -0.2, 0), (3.0, 0, 3.0))], "SM_Floor_Heavy", "wood"),
+        "SM_Roof_Heavy.glb": boxes_glb([((0, -0.15, 0), (3.0, 0, 3.0))], "SM_Roof_Heavy", "roof tiles"),
+    }
+    step = 3.0 / rows
+    for wall in range(walls):
+        bricks = []
+        for row in range(rows):
+            for column in range(rows):
+                out = 0.09 + 0.01 * ((row * 7 + column * 3 + wall) % 5) / 4.0
+                bricks.append(((column * step, row * step, -out), ((column + 1) * step, (row + 1) * step, out)))
+        files[f"SM_Wall_Heavy_{wall:02d}.glb"] = boxes_glb(bricks, f"SM_Wall_Heavy_{wall:02d}", "brick")
+    for name, data in files.items():
+        with open(os.path.join(folder, name), "wb") as f:
+            f.write(data)
+    return len(files)
+
+
 QUICK = "--quick" in sys.argv  # (to try the script itself: hardly any waiting)
 
 
@@ -208,6 +229,36 @@ class Probe:
         ms = (time.perf_counter() - began) * 1000.0
         short = {k: (len(v) if isinstance(v, (list, dict)) else v) for k, v in value.items()}
         self.say(f"{name} ({ms:.0f} ms): {json.dumps(short)[:400]}")
+        return value
+
+    def run_behind(self, name, args):
+        """A building command whose files are read in the background, asked again until it is done, as the
+        editor does each frame; the frames timed all the while."""
+        began = time.perf_counter()
+        recorded = self.editor.begin_frames()
+        times = []
+        asked = 0
+        value = None
+        try:
+            while True:
+                value = self.tool(name, {**args, "background": True})
+                asked += 1
+                self.editor.hover(4)
+                times, recorded = self.editor.read_frames(times, recorded)
+                if not value.get("loading"):
+                    break
+                if time.perf_counter() - began > 600.0:
+                    self.bad(f"{name} still loads after ten minutes: {json.dumps(value)[:300]}")
+                    value = None
+                    break
+        except RuntimeError as error:
+            self.bad(f"{name} failed: {error}")
+            value = None
+        self.editor.end_frames(times)
+        self.say(f"{name} in the background ({(time.perf_counter() - began) * 1000.0:.0f} ms, asked {asked} times): {describe(frame_stats(times))}")
+        worst = worst_frame(self.editor.slow, self.editor.typicals)
+        if worst:
+            self.say(f"  {worst}")
         return value
 
     def look(self, name, position, look_at, frames=1500):
@@ -331,7 +382,7 @@ def main() -> int:
         # 4. A set made from a folder of files, a house of it, its variants stepped through.
         folder = tempfile.mkdtemp(prefix="giant_building_probe_")
         count = write_kit_folder(folder)
-        made = run("make_building_set", {"name": "brick kit", "folder": folder.replace("\\", "/")})
+        made = probe.run_behind("make_building_set", {"name": "brick kit", "folder": folder.replace("\\", "/")})
         if made:
             say(f"made for it: {made.get('made')}; misfits: {made.get('misfits')}")
             if "gable" not in (made.get("made") or []):
@@ -343,7 +394,7 @@ def main() -> int:
             if abs(made.get("width", 0) - 3.0) > 0.01:
                 probe.bad(f"the set's module width is {made.get('width')}, the walls are 3 m")
             pts = [[-60, 0, -40], [-60 + 12, 0, -40], [-60 + 12, 0, -40 + 9], [-60, 0, -40 + 9]]
-            kit_house = run("build_building", {"set": "brick kit", "points": pts, "storeys": 3})
+            kit_house = probe.run_behind("build_building", {"set": "brick kit", "points": pts, "storeys": 3})
             probe.look("kit_house", [-75.0, 9.0, -18.0], [-54.0, 4.0, -36.0])
             if kit_house:
                 walls = [i for i in kit_house["ids"] if tool("get_entity", {"id": i}).get("name") == "wall"][:8]
@@ -357,7 +408,7 @@ def main() -> int:
         # size, on up from the wall; a hip roof's made triangles show the tiles lying as the slabs beside them.
         pictured = tempfile.mkdtemp(prefix="giant_building_probe_pictured_")
         write_pictured_folder(pictured)
-        made = run("make_building_set", {"name": "pictured kit", "folder": pictured.replace("\\", "/")})
+        made = probe.run_behind("make_building_set", {"name": "pictured kit", "folder": pictured.replace("\\", "/")})
         if made:
             say(f"the pictured kit: made {made.get('made')}, misfits {made.get('misfits')}")
             for role in ("gable", "roof_hip"):
@@ -366,10 +417,10 @@ def main() -> int:
                 say(f"  its {role}: {len(wedges)} wedges, {sum('~' in w for w in wedges)} carrying the picture")
                 if not wedges or not all("~" in w for w in wedges):
                     probe.bad(f"the pictured kit's made {role} does not carry its file's picture")
-            run("build_building", {"set": "pictured kit", "points": [[-60, 0, 60], [-48, 0, 60], [-48, 0, 66], [-60, 0, 66]], "roof": "gable"})
+            probe.run_behind("build_building", {"set": "pictured kit", "points": [[-60, 0, 60], [-48, 0, 60], [-48, 0, 66], [-60, 0, 66]], "roof": "gable"})
             probe.look("pictured_gable", [-70.0, 3.5, 63.0], [-60.0, 3.5, 63.0])
             probe.look("pictured_gable_corner", [-68.0, 6.0, 54.0], [-58.0, 3.5, 62.0])
-            run("build_building", {"set": "pictured kit", "points": [[-30, 0, 60], [-18, 0, 60], [-18, 0, 66], [-30, 0, 66]], "roof": "hip"})
+            probe.run_behind("build_building", {"set": "pictured kit", "points": [[-30, 0, 60], [-18, 0, 60], [-18, 0, 66], [-30, 0, 66]], "roof": "hip"})
             probe.look("pictured_hip", [-39.0, 8.0, 54.0], [-27.0, 4.0, 62.0])
             probe.look("pictured_hip_above", [-28.0, 16.0, 62.9], [-28.0, 3.0, 63.0])
             # (A corner of its eaves close by: the gutters meet with no hole, their tops level with the tiles.)
@@ -378,7 +429,7 @@ def main() -> int:
             probe.look("pictured_hip_inside", [-25.0, 1.7, 64.5], [-21.0, 3.1, 60.0])
             # A side a module does not fill: its last wall is cut to 1.2 m, its bricks as large as the others'
             # and in line with them; and the roof's eaves and gable end past the walls, from under them.
-            cut = run("build_building", {"set": "pictured kit", "points": [[-90, 0, 60], [-79.8, 0, 60], [-79.8, 0, 66], [-90, 0, 66]], "roof": "gable"})
+            cut = probe.run_behind("build_building", {"set": "pictured kit", "points": [[-90, 0, 60], [-79.8, 0, 60], [-79.8, 0, 66], [-90, 0, 66]], "roof": "gable"})
             gutters = [i for i in (cut or {}).get("ids", []) if tool("get_entity", {"id": i}).get("name") == "roof_edge"]
             say(f"  its eaves have {len(gutters)} gutters")
             if cut and len(gutters) != 8:
@@ -387,6 +438,17 @@ def main() -> int:
                 probe.bad("the pictured house of 10.2 m has no wall cut to fit")
             probe.look("pictured_cut_wall", [-81.5, 1.8, 54.5], [-81.5, 1.6, 60.0])
             probe.look("pictured_eaves", [-76.0, 1.7, 56.0], [-81.0, 3.4, 61.0])
+
+        # 4c. Heavy files, as a scanned art pack has: walls of single bricks. No frame may wait for them.
+        heavy = tempfile.mkdtemp(prefix="giant_building_probe_heavy_")
+        count = write_heavy_folder(heavy, 3 if QUICK else 24, 8 if QUICK else 40)
+        made = probe.run_behind("make_building_set", {"name": "heavy kit", "folder": heavy.replace("\\", "/")})
+        if made:
+            say(f"the heavy kit: {count} files")
+            tall = probe.run_behind("build_building", {"set": "heavy kit", "points": [[60, 0, 60], [84, 0, 60], [84, 0, 72], [60, 0, 72]], "storeys": 3})
+            if tall and not tall.get("ids"):
+                probe.bad("the heavy kit's house has no pieces")
+            probe.look("heavy_house", [50.0, 9.0, 48.0], [70.0, 4.0, 64.0])
 
         # 5. A blast in the block's ground storey.
         if block:

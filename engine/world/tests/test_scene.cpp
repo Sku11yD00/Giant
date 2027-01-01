@@ -219,6 +219,7 @@ GIANT_TEST("world: values at every limit survive a save and load") {
     l.sun_elevation_degrees = -90.0f;
     l.sun_azimuth_degrees = 360.0f;
     l.sun_intensity = 100.0f;
+    l.eclipse = -0.75f;
     l.ambient_intensity = 100.0f;
     l.exposure = 0.01f; // not exact in float: compared as stored
     l.sun_color = {1.0f, 0.0f, 1.0f};
@@ -844,11 +845,12 @@ GIANT_TEST("world: kits and decals save and load") {
     GIANT_CHECK(loaded.entities()[1].decal.shape == DecalShape::splat);
     GIANT_CHECK(loaded.entities()[1].decal.seed == 4294967295u);
     // One building with what it touches unless said otherwise, its look its file's: only then written.
-    GIANT_CHECK(loaded.find_kit("lamp")->joins && !loaded.find_kit("lamp")->own_look && !contains(text, "joins") && !contains(text, "own_look"));
+    GIANT_CHECK(loaded.find_kit("lamp")->joins && !loaded.find_kit("lamp")->own_look && !contains(text, "joins") && !contains(text, "own_look") && !contains(text, "in_turn"));
     Scene alone = loaded, again;
     alone.kits[0].joins = false;
     alone.kits[0].own_look = true;
-    GIANT_CHECK(!load_scene(save_scene(alone), again).has_value() && !again.find_kit("lamp")->joins && again.find_kit("lamp")->own_look && again.kits == alone.kits);
+    alone.kits[0].in_turn = true;
+    GIANT_CHECK(!load_scene(save_scene(alone), again).has_value() && !again.find_kit("lamp")->joins && again.find_kit("lamp")->own_look && again.find_kit("lamp")->in_turn && again.kits == alone.kits);
 
     // A placement of a kit the file does not have, and nested kits, are refused.
     std::string missing = text;
@@ -1625,6 +1627,11 @@ GIANT_TEST("world: grime's blotches are automatic by surface, kept in range, and
     leaves.surface = Surface::foliage;
     GIANT_CHECK(grime_of(brick).ground == 0.5f && grime_of(brick).ground_height == 0.8f);
     GIANT_CHECK(grime_of(leaves).ground == 0.0f && grime_of(glass).ground == 0.0f);
+    GIANT_CHECK(grime_of(brick).streaks == 0.35f && grime_of(brick).algae == 0.35f);
+    GIANT_CHECK(grime_of(leaves).streaks == 0.0f && grime_of(leaves).algae == 0.0f && grime_of(glass).streaks == 0.0f);
+    brick.grime.streaks = 3.0f;
+    brick.grime.algae = -1.0f;
+    GIANT_CHECK(grime_of(brick).streaks == 1.0f && grime_of(brick).algae == 0.0f);
     brick.grime.ground = 3.0f;
     brick.grime.ground_height = 0.0f;
     GIANT_CHECK(grime_of(brick).ground == 1.0f && grime_of(brick).ground_height == k_grime_ground_height_min);
@@ -1636,6 +1643,8 @@ GIANT_TEST("world: grime's blotches are automatic by surface, kept in range, and
     wall.material.grime.ground = 0.7f;
     wall.material.grime.ground_height = 1.5f;
     wall.material.grime.seam = 0.2f;
+    wall.material.grime.streaks = 0.9f;
+    wall.material.grime.algae = 0.1f;
     scene.add(wall);
     scene.add(named("Rock"));
     const std::string text = save_scene(scene);

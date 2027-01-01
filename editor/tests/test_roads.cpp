@@ -198,10 +198,12 @@ GIANT_TEST("road mesh: its width and where it lies on another road at every vert
     GIANT_CHECK(words.size() == mesh.vertices.size() && !words.empty());
     for (usize k = 0; k < words.size(); ++k) {
         const u32 row = static_cast<u32>(std::lround(mesh.vertices[k].position.z / 2.0f));
-        GIANT_CHECK(words[k] == geometry::pack_laid(2.0f + static_cast<float>(row), row == 3, false, row == 3)); // (walls' lower points too)
+        GIANT_CHECK(words[k] == geometry::pack_laid(2.0f + static_cast<float>(row), 0.0f, row == 3 ? 1.0f : 0.0f)); // (walls' lower points too)
         GIANT_CHECK(geometry::unpack_grow(words[k]) == Vec3{} && (words[k] & geometry::k_relief_vertex) == 0);
     }
-    GIANT_CHECK(geometry::pack_laid(3.5f, false) == 350u << 8 && geometry::pack_laid(0.0f, true) == 0);
+    GIANT_CHECK(geometry::pack_laid(3.5f, false) == 350u << 11 && geometry::pack_laid(0.0f, true) == 0);
+    GIANT_CHECK(geometry::pack_laid(3.5f, 0.99f, 0.5f) == (350u << 11 | 14u << 3 | 8u << 7)); // (only on a road is it whole)
+    GIANT_CHECK(geometry::unpack_grow(geometry::pack_laid(1000.0f, true)) == Vec3{}); // (none of it in the length a thing grows by)
 }
 
 GIANT_TEST("road meshes: a road's puddles, snow tracks and tiling reach what is drawn, a change of them alone remaking no mesh") {
@@ -412,7 +414,7 @@ GIANT_TEST("road meshes: a picture of a road reaches what is drawn as it lies in
     // Unstretched: 4 m (half its mean width) over 0.797 of the image's height, and its width is twice that.
     GIANT_CHECK(std::abs(is.length - 4.0f / is.to * 2.0f) < 0.01f);
     // A slab off it wears no picture: its bare tarmac's colour, 90 of 255 (sRGB), times the road's own.
-    const RoadPicture picture = road_picture(textures.entry(textures.request(road.road_maps)[0])->summary, road_image_look(road));
+    const RoadPicture picture = road_picture(textures.entry(textures.request(road.road_maps)[0])->summary, nullptr, road_image_look(road));
     GIANT_CHECK(picture.fit.half && std::abs(picture.color.x - 0.1022f) < 0.012f && std::abs(picture.color.z - 0.1022f) < 0.012f);
     // Its settings, each alone; no mesh made again for any.
     world::RecipeStep& s = scene.recipe.steps[0];
@@ -527,7 +529,7 @@ GIANT_TEST("road mesh: rows a centimetre apart (cuts), at an end or between two,
     std::vector<geometry::Vertex> points(s.points.size());
     for (usize k = 0; k < points.size(); ++k) points[k].position = s.points[k];
     const std::vector<u32> words = road_words({s}, points);
-    GIANT_CHECK(words[6] == geometry::pack_laid(3.0f, true, false, true) && words[9] == words[6] && words[12] == words[6]);
+    GIANT_CHECK(words[6] == geometry::pack_laid(3.0f, 0.0f, 1.0f) && words[9] == words[6] && words[12] == words[6]);
     GIANT_CHECK(words[3] != words[6] && words[15] != words[6]);
 }
 
@@ -1037,8 +1039,14 @@ GIANT_TEST("road meshes: what shows of two roads that meet, square or at a slant
             roads.finish(terrain, recipe);
             const std::vector<RoadStrip> strips = roads.strips(terrain, {0, 0});
             // The topmost of the roads at a point, and how soft it is there (over a half: the ground shows).
-            const auto shows = [&](float x, float z) {
+            // And how far its picture's tone is evened there (resolve.slang's road_even).
+            struct Top {
+                float half = 0.0f, even = 0.0f;
+                bool shows = false;
+            };
+            const auto top_at = [&](float x, float z) {
                 float top = -1e9f, soft = 1.0f;
+                Top is;
                 for (const RoadStrip& s : strips) {
                     const usize n = s.across;
                     for (usize r = 0; r + 1 < s.along.size(); ++r) {
@@ -1059,27 +1067,54 @@ GIANT_TEST("road meshes: what shows of two roads that meet, square or at a slant
                                 if (y <= top) continue;
                                 top = y;
                                 soft = level(t[0]) * (1.0f - u - v) + level(t[1]) * v + level(t[2]) * u;
+                                const auto mixed = [&](const auto& of) { return of(t[0]) * (1.0f - u - v) + of(t[1]) * v + of(t[2]) * u; };
+                                const float across = mixed([&](usize k) { return static_cast<float>(k % n) / static_cast<float>(n - 1); });
+                                const auto near = [&](usize k, usize side) { return edge_near(s, k / n, side == 1); };
+                                const float left = mixed([&](usize k) { return near(k, 0); }), right = mixed([&](usize k) { return near(k, 1); });
+                                is.half = s.half[r];
+                                is.even = std::min(2.0f * (left + (right - left) * across), 1.0f);
                             }
                         }
                     }
                 }
-                return soft < 0.5f;
+                is.shows = soft < 0.5f;
+                return is;
             };
-            usize wrong = 0, seen = 0;
+            usize wrong = 0, seen = 0, meets = 0;
+            float least_even = 1.0f, steepest = 0.0f, far_even = 0.0f;
             for (float z = 22.0f; z <= 38.0f; z += 0.1f) {
+                Top last;
                 for (float x = 22.0f; x <= 42.0f; x += 0.1f) {
                     const double from_x = static_cast<double>(x) - 32.0, from_z = static_cast<double>(z) - 30.0;
                     const double in_first = 3.0 - std::abs(from_z); // metres inside what shows of each
                     double in_second = 2.5 - std::abs(from_x * dz - from_z * dx);
                     if (tee) in_second = std::min(in_second, from_x * dx + from_z * dz);
                     const double in = std::max(in_first, in_second);
+                    const Top top = top_at(x, z);
+                    if (top.shows && last.shows && x > 22.05f) {
+                        if (top.half != last.half) { // (one road gives way to the other)
+                            ++meets;
+                            least_even = std::min({least_even, top.even, last.even});
+                        } else {
+                            steepest = std::max(steepest, std::abs(top.even - last.even));
+                        }
+                        if (std::min(in_first, in_second) < -9.5) far_even = std::max(far_even, top.even);
+                    }
+                    last = top;
                     if (std::abs(in) < 0.12) continue; // (at the very edge: it narrows in seven steps)
                     ++seen;
-                    wrong += shows(x, z) != (in > 0.0) ? usize{1} : usize{0};
+                    wrong += top.shows != (in > 0.0) ? usize{1} : usize{0};
                 }
             }
             if (wrong > 0) std::printf("  turn %.0f %s: %zu of %zu points\n", turn, tee ? "ending" : "crossing", wrong, seen);
             GIANT_CHECK(seen > 20000 && wrong == 0);
+            // Where one gives way to the other both are even, and nowhere does that come in at a step.
+            if (!(least_even > 0.9f && steepest < 0.15f && far_even < 0.01f) || turn == 65.0) {
+                std::printf("  turn %.0f %s: at %zu meetings evened %.2f at least; %.2f at most in 0.1 m; %.2f far off\n", turn, tee ? "ending" : "crossing", meets,
+                            static_cast<double>(least_even), static_cast<double>(steepest), static_cast<double>(far_even));
+            }
+            GIANT_CHECK(meets > 50 && least_even > 0.9f);
+            GIANT_CHECK(steepest < 0.15f && far_even < 0.01f);
         }
     }
 }

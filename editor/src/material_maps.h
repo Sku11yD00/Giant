@@ -53,7 +53,7 @@ inline ai::Json maps_schema() {
              "background the first time they are drawn (at most 4096 texels a side; sharp levels "
              "stream in where drawn up close) and kept "
              "cooked in giant_cache/textures under the working folder; the plain values show "
-             "until then (get_textures)."}};
+             "until then, a cut-out not at all (get_textures)."}};
     // (Added one at a time: a longer nested list costs MSVC much more to read.)
     j["properties"]["emissive"] = path("Glow image (colour), multiplying emissive: where and in what colour it "
                                        "glows (set emissive to the brightness, e.g. [1, 1, 1], to show it as "
@@ -995,7 +995,7 @@ inline ai::Json grime_schema() {
                 {"description", "Dirt splashed up from the terrain: the foot of what stands on it is browner, darker "
                                 "and rougher, fading out ground_height metres up with a ragged edge. On sides, "
                                 "not tops or undersides; not on what can move, characters, cloth, ropes, roads or very "
-                                "smooth things. A ground floor's inside walls take it too: give those 0. "
+                                "smooth things, nor under a roof. "
                                 "Automatic by surface (brick, concrete and stone 0.5, wood and plaster 0.4, standard 0.3, "
                                 "metal 0.25, dirt, foliage, drywall and flesh 0); 0 turns it off; null: automatic again."}}},
               {"ground_height",
@@ -1008,13 +1008,28 @@ inline ai::Json grime_schema() {
                {{"type", {"number", "null"}},
                 {"minimum", 0},
                 {"maximum", world::k_grime_seam_max},
-                {"description", "How far up it the ground reaches, metres, as dirt does at a real wall's foot, not as a band: "
+                {"description", "How far up it the ground reaches, metres, as dirt does at a real wall's foot, not as a band (under snow: "
+                                "a drift banked against it, up to three times as high in deep snow): "
                                 "the terrain's own look as soil against it (a crust a few centimetres high at most), specks "
                                 "of earth splashed higher and a film under them, gone by this height (the height the specks "
                                 "end at, not the soil's), so nothing meets the ground in a hard line; a rock's shoulders too, "
-                                "not flat tops, nor what stands on a road; 0 on inside walls whose floor lies flush with "
-                                "the terrain keeps them clean. Automatic by surface (dirt 0.25, brick, concrete, "
+                                "not flat tops, nor what stands on a road, nor under a roof. "
+                                "Automatic by surface (dirt 0.25, brick, concrete, "
                                 "stone and plaster 0.22, wood and standard 0.18, metal 0.12, foliage, drywall and flesh 0); 0 turns it off; null: automatic again."}}},
+              {"streaks",
+               {{"type", {"number", "null"}},
+                {"minimum", 0},
+                {"maximum", 1},
+                {"description", "Rain streaks: dark runs that rainwater leaves down outside walls, strongest under their tops. "
+                                "None indoors or under a roof, nor on what can move. Automatic by surface (concrete and plaster 0.5, "
+                                "brick and stone 0.35, metal 0.3, wood 0.2, the rest, standard too, 0); 0 turns it off; null: automatic again."}}},
+              {"algae",
+               {{"type", {"number", "null"}},
+                {"minimum", 0},
+                {"maximum", 1},
+                {"description", "Algae: green patches at the damp foot of outside walls, up to 0.7 m, more on sides turned north (-z). "
+                                "Where streaks show. Automatic by surface (stone 0.5, brick and concrete 0.35, plaster and wood 0.3, "
+                                "the rest 0); 0 turns it off; null: automatic again."}}},
               {"smudges", glass_wear("Glass only: greasy wipes and smears that haze its reflections and a little of "
                                      "what shows through. Automatic 0.3; 0 turns it off; null: automatic again.")},
               {"prints", glass_wear("Glass only: fingerprints, ridged up close, a faint oval haze further off; many "
@@ -1043,6 +1058,8 @@ inline void apply_grime(const ai::Json& json, world::Grime& grime) {
     apply("noise_size", grime.noise_size);
     apply("ground", grime.ground);
     apply("seam", grime.seam);
+    apply("streaks", grime.streaks);
+    apply("algae", grime.algae);
     apply("ground_height", grime.ground_height);
     apply("smudges", grime.smudges);
     apply("prints", grime.prints);
@@ -1056,6 +1073,7 @@ inline ai::Json grime_json(const world::Grime& grime) {
     const auto value = [](const std::optional<float>& v) { return v ? ai::Json(*v) : ai::Json(nullptr); };
     return {{"copy_tone", value(grime.copy_tone)}, {"noise", value(grime.noise)}, {"noise_size", value(grime.noise_size)},
             {"ground", value(grime.ground)}, {"ground_height", value(grime.ground_height)}, {"seam", value(grime.seam)},
+            {"streaks", value(grime.streaks)}, {"algae", value(grime.algae)},
             {"smudges", value(grime.smudges)}, {"prints", value(grime.prints)}, {"dust", value(grime.dust)},
             {"spots", value(grime.spots)}};
 }
@@ -1065,6 +1083,7 @@ inline ai::Json grime_drawn_json(const world::Material& m) {
     const world::GrimeValues drawn = world::grime_of(m);
     return {{"copy_tone", drawn.copy_tone}, {"noise", drawn.noise}, {"noise_size", drawn.noise_size},
             {"ground", drawn.ground}, {"ground_height", drawn.ground_height}, {"seam", drawn.seam},
+            {"streaks", drawn.streaks}, {"algae", drawn.algae},
             {"smudges", drawn.smudges}, {"prints", drawn.prints}, {"dust", drawn.dust}, {"spots", drawn.spots}};
 }
 

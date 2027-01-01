@@ -9,6 +9,10 @@
   C  rounds at random in a town of parts of many ways (CUT_WAYS_ROUNDS, default 8; CUT_WAYS_SEED): blows, charges, copies,
      deletions, undo, the simulation stopped and begun, a part cut in more or fewer ways, saved and loaded wrecked:
      nothing fails, and it stands after loading as it stood before
+  D  a building set of CUT_WAYS_SET (default 30) wall files of 5,000 triangles each (CUT_WAYS_GRID: 65 for 50,000), no two alike, read and cut in the
+     background as the editor does: a tall house of them and a row of one wall. How long it takes, its longest frame and
+     its memory; each file in two ways at least; the row struck alike breaks in different holes, never three in a row
+     the same; the house blown open; the frames timed all the while (CUT_WAYS_PICTURES=1: pictures too)
 
 One JSON object a step is printed; a failed check makes the exit code 1.
     python cut_ways_stress_probe.py giant_editor [sections] [--backend null --hidden ...]"""
@@ -21,12 +25,13 @@ import sys
 import tempfile
 import time
 
-from gate_common import Editor
+from gate_common import Editor, frame_stats
 from giant_hits_stress_probe import rss_mb
 from precut_stress_probe import grid_box, plain_glb
 
 ROUNDS = int(os.environ.get("CUT_WAYS_ROUNDS", "8"))
 SEED = int(os.environ.get("CUT_WAYS_SEED", "1"))
+GRID = int(os.environ.get("CUT_WAYS_GRID", "20"))  # quads along each side of a face of D's walls
 STOREY = 3.2
 FRAME = 1 / 60
 
@@ -41,7 +46,7 @@ def main() -> int:
             options.append(a)
         else:
             letters.append(a)
-    sections = set("".join(letters).upper()) or set("ABC")
+    sections = set("".join(letters).upper()) or set("ABCD")
     folder = tempfile.mkdtemp(prefix="giant_cut_ways_")
     editor = Editor(sys.argv[1], options, "cut_ways_stress_probe", timeout=3600, cwd=os.path.dirname(os.path.abspath(__file__)))
     tool = editor.tool
@@ -76,6 +81,24 @@ def main() -> int:
         tool("simulate", {"on": False})
         tool("new_scene", {})
         tool("create_terrain", {"from": [-256, -256], "to": [256, 256], "samples": 64})
+
+    def pieces_down(path):
+        """Of a scene saved with its damage: each placement's pieces that are down."""
+        with open(path, encoding="utf-8") as f:
+            kept = json.load(f)
+        down = {}
+
+        def walk(node):
+            if isinstance(node, dict):
+                if "entity" in node and "kit" in node and "pieces" in node:
+                    down[node["entity"]] = frozenset(p["piece"] for p in node["pieces"])
+                for v in node.values():
+                    walk(v)
+            elif isinstance(node, list):
+                for v in node:
+                    walk(v)
+        walk(kept)
+        return down
 
     files, others = {}, {}
     for name, look, boxes in (("SM_Wall", "M_RedBrick", [((-2, 0, -0.1), (2, 3, 0.1))]),
@@ -124,20 +147,7 @@ def main() -> int:
             path = os.path.join(folder, "struck.giantscene")
             tool("save_scene", {"path": path})
             tool("simulate", {"on": False})
-            with open(path, encoding="utf-8") as f:
-                kept = json.load(f)
-            down = {}
-
-            def walk(node):
-                if isinstance(node, dict):
-                    if "entity" in node and "kit" in node and "pieces" in node:
-                        down[node["entity"]] = frozenset(p["piece"] for p in node["pieces"])
-                    for v in node.values():
-                        walk(v)
-                elif isinstance(node, list):
-                    for v in node:
-                        walk(v)
-            walk(kept)
+            down = pieces_down(path)
             return {name: [down.get(id_, frozenset()) for id_ in made_ids[r * row_of:(r + 1) * row_of]] for r, name in enumerate(rows)}
 
         def whole(name):
@@ -288,6 +298,93 @@ def main() -> int:
         stands = max(max(top(at)) for at in homes)
         report({"step": "C_struck", "stands": round(stands, 1)})
         check(stands < 9, f"C: {stands:.1f} m stand after a blow over all of it")
+
+    if "D" in sections:
+        count = int(os.environ.get("CUT_WAYS_SET", "30"))
+        sets = os.path.join(folder, "set")
+        os.makedirs(sets)
+        for n in range(count):
+            pos, tris = grid_box((0, 0, -0.1), (4, 3 - 1e-4 * n, 0.1), GRID)
+            with open(os.path.join(sets, f"SM_Wall_{n:03d}.glb"), "wb") as f:
+                f.write(plain_glb([("M_RedBrick", pos, tris)], f"SM_Wall_{n:03d}"))
+        for name, lo, hi in (("SM_Floor", (0, -0.2, 0), (4, 0, 4)), ("SM_Roof", (0, 0, 0), (4, 0.15, 4))):
+            pos, tris = grid_box(lo, hi, 4)
+            with open(os.path.join(sets, name + ".glb"), "wb") as f:
+                f.write(plain_glb([("M_Concrete", pos, tris)], name))
+        fresh()
+        editor.hover(20)
+        before = rss_mb(editor.process.pid) or 0
+
+        def behind(name, args):
+            """A building command as the editor's own: asked again each few frames until its files are there."""
+            began, times, asks = time.time(), [], 0
+            recorded = editor.begin_frames()
+            while True:
+                value = tool(name, {**args, "background": True})
+                asks += 1
+                editor.hover(4)
+                times, recorded = editor.read_frames(times, recorded)
+                if not value.get("loading") or time.time() - began > 900:
+                    break
+            editor.end_frames(times)
+            check(not value.get("loading"), f"D: {name} still loads after {time.time() - began:.0f} s")
+            stats = frame_stats(times)
+            report({"step": "D_" + name, "seconds": round(time.time() - began, 1), "asks": asks, "frame_ms": round(stats["median_ms"], 1), "worst_ms": round(stats["worst_ms"], 1),
+                    "memory_mb": (rss_mb(editor.process.pid) or 0) - before})
+            return value
+
+        behind("make_building_set", {"name": "set", "folder": sets.replace("\\", "/")})
+        house = behind("build_building", {"set": "set", "points": [[40, 0, 0], [72, 0, 0], [72, 0, 16], [40, 0, 16]], "storeys": 4})
+        row = behind("place_building_pieces", {"set": "set", "pieces": [{"role": "wall", "at": [-9.0 * n, 0, 0], "variant": 0} for n in range(1, 21)]})["ids"]
+        path = os.path.join(folder, "set.giantscene")
+        tool("save_scene", {"path": path})
+        with open(path, encoding="utf-8") as f:
+            kits = [k for k in json.load(f)["kits"] if k["pieces"][0].get("whole") and not k["pieces"][0].get("mesh", "@").startswith("@")]
+        ways = collections.Counter(len(k.get("other_cuts", [])) + 1 for k in kits)
+        report({"step": "D_set", "pieces": len(house["ids"]), "kits": len(kits), "ways": dict(ways), "file_mb": round(os.path.getsize(path) / 1e6, 2)})
+        check(max(ways) == 4 and (count > 30 or min(ways) >= 2), f"D: ways {dict(ways)}")
+        tool("simulate", {"on": True})
+        settle()
+        tool("set_camera", {"position": [-38.0, 4.0, 26.0], "look_at": [-38.0, 1.5, 0.0]})
+        editor.hover(60)
+
+        def live(name, does, rounds, frames):
+            """Frames timed as they come while `does(round)` is done every so many."""
+            recorded, times = editor.begin_frames(), []
+            for n in range(rounds):
+                does(n)
+                editor.hover(frames)
+                times, recorded = editor.read_frames(times, recorded)
+            editor.end_frames(times)
+            stats = frame_stats(times)
+            report({"step": name, "frames": stats["frames"], "frame_ms": round(stats["median_ms"], 2), "p99_ms": round(stats["p99_ms"], 2), "worst_ms": round(stats["worst_ms"], 2),
+                    "hitches": stats["hitches"]})
+
+        def picture(name):
+            if os.environ.get("CUT_WAYS_PICTURES"):
+                tool("capture_screenshot", {"max_width": 3840, "file_name": "cut_ways_" + name})
+
+        live("D_still", lambda n: None, 6, 20)
+        picture("row_whole")
+        live("D_striking", lambda n: tool("impact", {"point": [-9.0 * (n + 1) + 2.4, 1.6, 0], "radius": 0.7, "impulse": 30000}), 20, 8)
+        tool("step_physics", {"seconds": 1.5})
+        editor.hover(10)
+        picture("row_struck")
+        tool("keep_damage")
+        tool("save_scene", {"path": path})
+        kept = pieces_down(path)
+        down = [kept.get(i, frozenset()) for i in row]
+        report({"step": "D_struck", "different_holes": len(set(down)), "pieces_down": [len(d) for d in down]})
+        check(all(down), f"D: {sum(not d for d in down)} walls lost nothing")
+        check(len(set(down)) >= 3, f"D: only {len(set(down))} kinds of hole in the row")
+        check(not any(down[i] == down[i - 1] == down[i - 2] for i in range(2, len(down))), "D: three walls in a row broke alike")
+        tool("set_camera", {"position": [18.0, 12.0, -26.0], "look_at": [52.0, 5.0, 6.0]})
+        editor.hover(60)
+        live("D_blast_frames", lambda n: tool("explode", {"position": [44.0, 1.0, 2.0], "kilograms": 30.0}) if n == 0 else None, 12, 20)
+        picture("house_blown")
+        p = tool("get_physics")
+        report({"step": "D_blast", "broken": p["broken_kits"], "loose": p["loose_pieces"], "memory_mb": (rss_mb(editor.process.pid) or 0) - before})
+        check(p["loose_pieces"] > 20 and p["refused"] == 0, f"D: {p['loose_pieces']} loose, {p['refused']} refused")
 
     editor.close()
     print(f"cut ways: {len(failures)} failures", flush=True)

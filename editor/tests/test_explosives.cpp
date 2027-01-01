@@ -466,6 +466,30 @@ GIANT_TEST("glass: a plain box of glass, a mirror and a kit's own pane shatter w
         for (usize i = 5; i < way.pieces.size(); ++i) GIANT_CHECK(way.pieces[i].parent == 1 && way.pieces[i].material == cut.pieces[5].material);
         GIANT_CHECK(world::kit_cut(way) != 0 && world::kit_cut(way) != world::kit_cut(cut));
     }
+    // Walls placed one after another: never more than two in a row alike, and each way about as often, in two to eight ways.
+    // (A kit that is cut from one whole look too where it says so: Kit::in_turn.)
+    for (usize ways = 2; ways <= 8; ++ways) {
+        world::Kit k;
+        k.in_turn = ways % 2 == 0;
+        k.name = "row";
+        k.breakable = true;
+        k.pieces.resize(2);
+        k.pieces[0].whole = k.in_turn;
+        k.other_cuts.set(std::vector<world::Kit>(ways - 1, k));
+        world::match_cuts(k);
+        std::vector<usize> of;
+        std::vector<usize> times(ways);
+        for (world::EntityId id = 1; id <= 4000; ++id) {
+            const world::Kit* way = &world::cut_for(k, id);
+            usize n = 0;
+            for (usize w = 0; w + 1 < ways; ++w) n = way == &k.other_cuts[w] ? w + 1 : n;
+            GIANT_CHECK(n != 0 || way == &k);
+            of.push_back(n);
+            ++times[n];
+        }
+        for (usize i = 2; i < of.size(); ++i) GIANT_CHECK(!(of[i] == of[i - 1] && of[i] == of[i - 2]));
+        for (const usize t : times) GIANT_CHECK(t + 2 >= 4000 / ways && t <= 4000 / ways + 2);
+    }
     // (Damage kept before there were other ways is the first one's: no other way's pieces are put where it says.)
     for (world::EntityId id = 1; id <= 16; ++id) {
         world::KeptKit old;

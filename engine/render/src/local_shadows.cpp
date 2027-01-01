@@ -12,7 +12,7 @@ namespace {
 
 constexpr u64 k_forget_frames = 600; // an entry unused this long gives its tiles back
 constexpr u64 k_retry_frames = 30;   // one with no room for the size it wants asks again this much later
-constexpr float k_guard = 2.0f;      // texels of guard band round a cube face
+constexpr float k_guard = 4.0f;      // texels of guard band round a cube face (its edges are read from 6 texels off)
 constexpr double k_sway_margin = 2.0; // metres: what a swaying thing may move from its rest box
 
 bool sphere_touches_box(const DVec3& c, double r, const DVec3& lo, const DVec3& hi) {
@@ -458,7 +458,7 @@ void LocalShadows::read_bounds(u64 frame, std::span<const Face> faces, std::span
         const float along = std::max(lo.x * f.forward.x, hi.x * f.forward.x) + std::max(lo.y * f.forward.y, hi.y * f.forward.y) +
                             std::max(lo.z * f.forward.z, hi.z * f.forward.z);
         const float margin =
-            1.6f * 2.0f * f.tan_half * std::max(along, 0.0f) / static_cast<float>(k_local_shadow_small) + 0.05f;
+            1.6f * 2.0f * f.tan_half * std::max(along, 0.0f) / static_cast<float>(k_local_shadow_small) + 0.01f;
         b.lo[f.face] = lo - Vec3{margin, margin, margin};
         b.hi[f.face] = hi + Vec3{margin, margin, margin};
         b.drawn[f.face] = frame;

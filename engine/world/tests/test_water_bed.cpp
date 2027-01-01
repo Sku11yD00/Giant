@@ -5,6 +5,7 @@
 #include "giant_test.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <random>
@@ -427,6 +428,34 @@ GIANT_TEST("water bed: a pond is as deep as asked, meadows stay as they are, and
         for (double x = -60; x <= 60; x += 2.0) {
             for (double z = -60; z <= 60; z += 2.0) GIANT_CHECK(height(t, x, z) <= 10.0 + 1e-6);
         }
+    }
+    // A lake wide enough for it slopes gently all the way down (no bare ring in ground that is bare from 24 degrees);
+    // one that is narrow for its depth is steep and as deep as asked all the same.
+    for (const auto& [radius, deep] : {std::pair{18.0, 1.2}, std::pair{60.0, 4.0}, std::pair{7.0, 1.2}, std::pair{9.0, 3.5}}) {
+        Terrain t = ground(2, [](double, double) { return 10.0; });
+        WaterBed asked;
+        asked.depth = static_cast<float>(deep);
+        dig_water_bed(t, lake(radius, 9.7f), asked, {}, changed);
+        double steepest = 0.0;
+        for (double x = 0.0; x + 1.0 < radius; x += 0.5) {
+            for (double z = 0.0; std::hypot(x + 1.0, z + 1.0) < radius; z += 0.5) {
+                steepest = std::max(steepest, std::hypot(height(t, x + 1.0, z) - height(t, x, z), height(t, x, z + 1.0) - height(t, x, z)));
+            }
+        }
+        std::printf("    a lake of %.0f m, %.1f m deep: %.2f at its steepest, %.2f in the middle\n", radius, deep, steepest, 9.7 - height(t, 0, 0));
+        GIANT_CHECK(9.7 - height(t, 0, 0) > deep - 0.05);
+        if (deep < 0.25 * radius) GIANT_CHECK(steepest < 0.445); // (24 degrees)
+    }
+    // Long ones, whose middle is half their width from the shore, and one deeper than the banks' reach.
+    for (const auto& [length, width, deep] : {std::array{300.0, 10.0, 1.4}, std::array{300.0, 16.0, 3.0}, std::array{300.0, 20.0, 4.2}, std::array{60.0, 30.0, 5.0}, std::array{240.0, 240.0, 20.0}}) {
+        Terrain t = ground(3, [](double, double) { return 10.0; });
+        Water w = lake(1.0, 9.7f);
+        w.outline = {{-length / 2, -width / 2}, {length / 2, -width / 2}, {length / 2, width / 2}, {-length / 2, width / 2}};
+        WaterBed asked;
+        asked.depth = static_cast<float>(deep);
+        dig_water_bed(t, w, asked, {}, changed);
+        std::printf("    a lake of %.0f by %.0f m, %.1f m deep: %.2f in the middle\n", length, width, deep, 9.7 - height(t, 0, 0));
+        GIANT_CHECK(9.7 - height(t, 0, 0) > deep - 0.05);
     }
     // Held up 3 m over the ground: all round it, the highest ground on the way out is over the water by most of the rim.
     for (const double radius : {9.0, 40.0}) {

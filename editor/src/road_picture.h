@@ -26,6 +26,7 @@ struct RoadPicture {
     world::RoadImageFit fit{};
     Vec3 color{1.0f, 1.0f, 1.0f};
 };
-RoadPicture road_picture(const texture::ColorSummary& color, const RoadImageLook& look);
+// `normal`: its normal map's (texture::summarize_normal; null: none, or not here yet).
+RoadPicture road_picture(const texture::ColorSummary& color, const texture::ColorSummary* normal, const RoadImageLook& look);
 
 } // namespace giant::editor

@@ -27,6 +27,7 @@
 #include "scatter_placer.h"
 #include "damage_marks.h"
 #include "destruction_quality.h"
+#include "water_movers.h"
 #include "wet_things.h"
 
 #include <deque>
@@ -440,6 +441,8 @@ public:
     std::function<void(std::span<const sim::WaterEntry>)> on_splashes;
     // What went in the water, wet a while after (drawn with wet decals).
     const WetThings& wet() const { return m_wet; }
+    WaterMovers& water_movers() { return m_movers; } // what makes waves in the water
+    const WaterMovers& water_movers() const { return m_movers; }
     // The cracks, dents and gouges of what has hit what since the simulation began.
     // How much destruction there is at once (destruction_quality.h).
     const DestructionQuality& destruction() const { return m_destruction; }
@@ -551,6 +554,7 @@ private:
     sim::Forest m_forest; // after the world: its trunks go first
     sim::Ballistics m_ballistics;
     WetThings m_wet;
+    WaterMovers m_movers;
     DamageMarks m_marks;
     void mark_blast(const DVec3& point, float radius, float impulse);
     std::deque<ShotHit> m_recent;

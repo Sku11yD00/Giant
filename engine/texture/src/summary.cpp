@@ -38,6 +38,72 @@ Vec3 ColorSummary::average_at(float cutoff) const {
     return average[below] + (average[below + 1] - average[below]) * t;
 }
 
+namespace {
+
+// The finest level within max_side texels a side (the coarsest if none is), decoded; empty if it does not.
+std::vector<u8> level_within(const Cooked& texture, u32 max_side, u32& w, u32& h) {
+    const rhi::TextureDesc& desc = texture.desc;
+    u32 mip = 0;
+    while (mip + 1 < desc.mips && std::max(desc.width >> mip, desc.height >> mip) > std::max(max_side, 1u)) {
+        ++mip;
+    }
+    w = std::max(desc.width >> mip, 1u);
+    h = std::max(desc.height >> mip, 1u);
+    const u64 offset = level_offset(desc, 0, mip);
+    const u64 bytes = rhi::level_bytes(desc.format, w, h);
+    if (offset + bytes > texture.contents.size()) {
+        return {};
+    }
+    return decode_blocks(desc.format, w, h, std::span<const u8>(texture.contents).subspan(offset, bytes));
+}
+
+// The slices, each texel in one across and one down (an image of fewer texels than slices
+// gives a texel to several). `solid`: whatever its alpha holds. `linear`: each byte's linear value
+// (null: not a colour's, no linear means).
+void take_slices(ColorSummary& out, const std::vector<u8>& texels, u32 w, u32 h, bool solid, const std::array<float, 256>* linear) {
+    const auto slices = [&](std::array<Vec4, ColorSummary::k_slices>& to, std::array<Vec3, ColorSummary::k_slices>& light, bool across) {
+        const u32 side = across ? w : h, other = across ? h : w;
+        for (u32 k = 0; k < ColorSummary::k_slices; ++k) {
+            const u32 first = static_cast<u32>(u64{k} * side / ColorSummary::k_slices);
+            const u32 last = std::max(static_cast<u32>(u64{k + 1} * side / ColorSummary::k_slices), first + 1);
+            u64 sum[4] = {};
+            double lit[3] = {};
+            for (u32 a = first; a < last; ++a) {
+                for (u32 b = 0; b < other; ++b) {
+                    const u8* t = &texels[(across ? usize{b} * w + a : usize{a} * w + b) * 4];
+                    for (u32 c = 0; c < 4; ++c) sum[c] += c == 3 && solid ? 255u : t[c];
+                    if (linear != nullptr) {
+                        for (u32 c = 0; c < 3; ++c) lit[c] += static_cast<double>((*linear)[t[c]]);
+                    }
+                }
+            }
+            if (linear != nullptr) {
+                const double n = static_cast<double>(u64{last - first} * other);
+                light[k] = {static_cast<float>(lit[0] / n), static_cast<float>(lit[1] / n), static_cast<float>(lit[2] / n)};
+            }
+            const double d = 255.0 * static_cast<double>(u64{last - first} * other);
+            to[k] = {static_cast<float>(static_cast<double>(sum[0]) / d), static_cast<float>(static_cast<double>(sum[1]) / d),
+                     static_cast<float>(static_cast<double>(sum[2]) / d), static_cast<float>(static_cast<double>(sum[3]) / d)};
+        }
+    };
+    slices(out.across, out.across_light, true);
+    slices(out.down, out.down_light, false);
+}
+
+} // namespace
+
+ColorSummary summarize_normal(const Cooked& texture, u32 max_side) {
+    ColorSummary out;
+    const rhi::TextureDesc& desc = texture.desc;
+    if (texture.kind != Kind::normal || desc.format != rhi::Format::bc5_unorm || desc.mips == 0 || desc.width == 0 || desc.height == 0) {
+        return out;
+    }
+    u32 w = 0, h = 0;
+    const std::vector<u8> texels = level_within(texture, max_side, w, h);
+    if (!texels.empty()) take_slices(out, texels, w, h, true, nullptr);
+    return out;
+}
+
 ColorSummary summarize_color(const Cooked& texture, u32 max_side) {
     ColorSummary out;
     const rhi::TextureDesc& desc = texture.desc;
@@ -47,20 +113,8 @@ ColorSummary summarize_color(const Cooked& texture, u32 max_side) {
     if (texture.kind != Kind::color || (!bc7 && !bc1) || desc.mips == 0 || desc.width == 0 || desc.height == 0) {
         return out;
     }
-    // The finest level within max_side (the coarsest if none is).
-    u32 mip = 0;
-    while (mip + 1 < desc.mips && std::max(desc.width >> mip, desc.height >> mip) > std::max(max_side, 1u)) {
-        ++mip;
-    }
-    const u32 w = std::max(desc.width >> mip, 1u);
-    const u32 h = std::max(desc.height >> mip, 1u);
-    const u64 offset = level_offset(desc, 0, mip);
-    const u64 bytes = rhi::level_bytes(format, w, h);
-    if (offset + bytes > texture.contents.size()) {
-        return out;
-    }
-    const std::vector<u8> texels =
-        decode_blocks(format, w, h, std::span<const u8>(texture.contents).subspan(offset, bytes));
+    u32 w = 0, h = 0;
+    const std::vector<u8> texels = level_within(texture, max_side, w, h);
     if (texels.empty()) {
         return out;
     }
@@ -82,27 +136,7 @@ ColorSummary summarize_color(const Cooked& texture, u32 max_side) {
         ++count_by_alpha[alpha];
         for (u32 c = 0; c < 3; ++c) sum_by_alpha[alpha][c] += linear[t[c]];
     }
-    // The slices, each texel in one across and one down (an image of fewer texels than slices
-    // gives a texel to several).
-    const auto slices = [&](std::array<Vec4, ColorSummary::k_slices>& to, bool across) {
-        const u32 side = across ? w : h, other = across ? h : w;
-        for (u32 k = 0; k < ColorSummary::k_slices; ++k) {
-            const u32 first = static_cast<u32>(u64{k} * side / ColorSummary::k_slices);
-            const u32 last = std::max(static_cast<u32>(u64{k + 1} * side / ColorSummary::k_slices), first + 1);
-            u64 sum[4] = {};
-            for (u32 a = first; a < last; ++a) {
-                for (u32 b = 0; b < other; ++b) {
-                    const u8* t = &texels[(across ? usize{b} * w + a : usize{a} * w + b) * 4];
-                    for (u32 c = 0; c < 4; ++c) sum[c] += c == 3 && bc1 ? 255u : t[c];
-                }
-            }
-            const double d = 255.0 * static_cast<double>(u64{last - first} * other);
-            to[k] = {static_cast<float>(static_cast<double>(sum[0]) / d), static_cast<float>(static_cast<double>(sum[1]) / d),
-                     static_cast<float>(static_cast<double>(sum[2]) / d), static_cast<float>(static_cast<double>(sum[3]) / d)};
-        }
-    };
-    slices(out.across, true);
-    slices(out.down, false);
+    take_slices(out, texels, w, h, bc1, &linear);
     for (u32 k = 0; k <= ColorSummary::k_steps; ++k) {
         u64 n = 0;
         double sum[3] = {};

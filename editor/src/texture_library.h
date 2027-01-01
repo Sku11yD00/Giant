@@ -16,8 +16,8 @@
 // wanted), finer requests then waiting until they fit. Without a cache, a
 // streamed texture's levels stay in memory to stream from.
 //
-// Until a texture is ready its materials draw their plain values. Like
-// meshes, textures are assets, not scene changes: not undoable.
+// Until a texture is ready its materials draw their plain values (a
+// cut-out nothing: clear_until_ready). Like meshes, textures are assets, not scene changes: not undoable.
 #pragma once
 
 #include "giant/core/jobs.h"
@@ -112,6 +112,7 @@ public:
         bool previewed = false;  // ready, but only the small first version cooked while the whole one cooks
         // Ready base colour textures: their average colours and alpha
         // coverage by cutoff, for the voxel world (default: white, solid).
+        // Ready normal maps: how their slices lean (texture::summarize_normal).
         texture::ColorSummary summary;
         // Ready roughness and metal textures: the plain mean of their roughness (under 0: not
         // known), for a road that dulls an image that reads as wet (world::road_dry_shift).
@@ -122,6 +123,7 @@ public:
         u32 cooking = 0;         // jobs cooking it (results not yet taken; one at a time)
         u32 uploading = 0;       // finished results waiting to upload
         bool used = true;        // by a drawn material (set_used); newly requested ones count as used
+        bool kept = false;       // stays, small, when unused (keep())
         u64 unused_since = 0;    // the update() count when it stopped being used
         // Streaming (ready, with a renderer). `bytes` above: its levels on
         // the GPU now.
@@ -192,6 +194,14 @@ public:
     // failure, once unloaded, or without a renderer).
     render::TextureId id(Ref ref) const;
     const Entry* entry(Ref ref) const;
+    // For a cut-out whose colour image is on its way (cooking, or read back from the cache): a clear
+    // texel, so it draws nothing until its holes are known, not its cards whole. k_no_texture when it
+    // is not on its way (none asked for, ready, or failed: drawn whole, to be seen), or without a renderer.
+    render::TextureId clear_until_ready(Ref ref);
+    // A cut-out's colour image: once ready its small levels stay on the GPU though nothing drawn uses it
+    // (while small, and the textures within their budget), so plants met again are there at once, not bare.
+    void keep(Ref ref);
+    static constexpr u64 k_most_kept_bytes = u64{512} << 10; // (an image with no small levels is not kept)
     const std::vector<Entry>& entries() const { return m_entries; }
     // Changes whenever a texture's id appears, changes or goes.
     u64 version() const { return m_version; }
@@ -202,7 +212,7 @@ public:
     // then more while within upload_bytes_per_update; starts waiting cooks
     // (at most `workers` at once, so each holds its memory only while it
     // runs); streams levels in and out (above); and unloads textures unused
-    // for unload_after_updates calls. Call once a frame from the
+    // for unload_after_updates calls (but for keep()'s). Call once a frame from the
     // renderer's thread, before Renderer::render.
     void update();
     u64 upload_bytes_per_update = u64{16} << 20; // tails a call (at least one)
@@ -319,8 +329,10 @@ private:
     u32 m_workers;
     std::vector<Entry> m_entries;
     std::unordered_map<Key, Ref, KeyHash> m_lookup; // the given spellings too
+    render::TextureId m_clear = render::k_no_texture; // clear_until_ready's, made when first asked for
     u64 m_version = 0;
     u64 m_updates = 0;
+    bool m_over_budget = false; // stream(): the levels held pass gpu_budget_bytes
     usize m_running = 0; // jobs submitted, not taken back
     std::deque<Ref> m_waiting_to_cook;
     std::atomic<bool> m_stopping{false};

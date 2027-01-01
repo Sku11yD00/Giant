@@ -36,6 +36,7 @@
 // work): the toolbar's speaker button, Ctrl+M or mute_sounds lets them be heard again. Not kept.
 #include "chat_bridge.h"
 #include "unseen_frames.h"
+#include "building_commands.h"
 #include "break_effects.h"
 #include "explosives.h"
 #include "fire_state.h"
@@ -63,6 +64,8 @@
 #include "water_surf.h"
 #include "water_rocks.h"
 #include "weather_effects.h"
+#include "weather_lens.h"
+#include "icicles.h"
 #include "ui/imgui_layer.h"
 #include "ui/start_screen.h"
 #include "viewport_camera.h"
@@ -753,6 +756,7 @@ int run(const Options& options) {
     std::vector<u8> road_tints_known; // beside it: read (or none to read)
     struct RoadTintSeen {
         editor::TextureLibrary::Ref ref = editor::TextureLibrary::k_no_ref;
+        editor::TextureLibrary::Ref normal = editor::TextureLibrary::k_no_ref; // (its lean says which part is bare)
         Vec3 tint{1.0f, 1.0f, 1.0f};
         bool known = false;
     };
@@ -835,6 +839,12 @@ int run(const Options& options) {
     editor::CutsceneExport cutscene_export; // (after the image: one under way is stopped first)
     state.cutscene_export = &cutscene_export;
     state.export_frames = &export_image;
+    editor::WeatherLens weather_lens; // rain and frost on the camera's lens
+    state.weather_lens = &weather_lens;
+    editor::Icicles icicles; // under roofs near the camera, while snow lies and it freezes
+    state.icicles = &icicles;
+    icicles.make_shapes(renderer.get());
+    u64 icicle_scene = 0; // the scene_generation they hang in
     editor::WeatherEffects weather_effects; // rain splashing, a storm's leaves and grit, near the camera
     state.weather_effects = &weather_effects;
     editor::BreakEffects break_effects; // dust, chips and sound of what breaks
@@ -1188,8 +1198,11 @@ int run(const Options& options) {
     double water_seconds = 0.0;          // the waves' clock (the game's time)
     world::SwellTrack swell_track;       // the sea's swell following the wind
     world::Chop sea_chop;                // the wind's shorter waves over it (made only while a sea with waves shows)
+    world::WakeField wakes;              // the waves of what moves in the water (made on chop_jobs too, only while there are any)
     JobSystem chop_jobs{2};              // (made beside the frame's own work: begun when the waves' clock moves, waited for when the frame is recorded)
     bool chop_begun = false;
+    u64 wake_starts = 0;                 // WaterMovers::starts() they were made in
+    static_assert(render::k_water_wake_fields == world::k_wake_fields && render::k_water_wake_size == world::k_wake_size);
     // Ripples for water that is no wind sea: made once (the renderer copies them the first frame it draws water).
     const std::array<world::ChopField, world::k_ripple_fields> water_ripples = world::chop_ripples();
     static_assert(render::k_water_ripple_fields == world::k_ripple_fields);
@@ -1377,7 +1390,7 @@ int run(const Options& options) {
         editor::scene_frame(state.scene, *renderer, meshes, scene_frame, &terrain_meshes, &far_ground, &scatter,
                             &physics.poses(), redraw, &physics.piece_poses(), &physics.fallen_trees(), tree_redraw,
                             &animation.copies(), &cloth.meshes(), moved, &swing.poses(), &walkers.poses(),
-                            &physics.moving(), &ragdolls.poses(), &animation.part_copies(), &figures.draws(),
+                            &physics.moving(), &ragdolls.poses(), &animation.part_copies(), &icicles.draws(&figures.draws()),
                             &growth.poses(), &growth.changing(), &physics.chopped_trees());
         mark(editor::FramePhase::scene);
         render::FrameInput input;
@@ -1391,12 +1404,14 @@ int run(const Options& options) {
             hour.on ? static_cast<float>(std::asin(std::clamp(static_cast<double>(world::sky_bodies(hour).sun.y), -1.0, 1.0)) * 57.29577951308232)
                      : state.scene.lighting.sun_elevation_degrees;
         const float cover = weather.shown() ? weather.shown()->cloud_cover : 0.0f;
-        const std::span<const render::LocalLight> scene_lights = editor::lit_at_night(scene_frame, editor::darkness_out(sun_degrees, cover));
+        const std::span<const render::LocalLight> scene_lights = editor::lit_at_night(scene_frame, std::max(editor::darkness_out(sun_degrees, cover), lit.eclipse.dark));
         input.lighting = editor::weather_lighting(lit.lighting, weather.shown(), lit.daylight,
             editor::snow_in_view(weather.ground().snow_cover, weather_cover, state.render_settings.wet_surfaces),
             weather.shown() ? static_cast<float>(input.view.position.y) - weather.shown()->ground_level : 0.0f,
             lit.stars_out);
-        input.sky = editor::weather_sky(lit.lighting, weather.shown(), weather.cloud_offset(), weather.ground(),
+        input.lighting.background = input.lighting.background * lit.eclipse.sky;
+        input.lighting.gloom *= 1.0f - lit.eclipse.dark; // (a day's: none in the dark)
+        input.sky = editor::weather_sky(lit.sky_lighting, weather.shown(), weather.cloud_offset(), weather.ground(),
                                         weather.time());
         editor::weather_sky_zones(input.sky, weather, input.view.position);
         const float lightning = editor::weather_storms(
@@ -1415,10 +1430,15 @@ int run(const Options& options) {
         if (state.render_settings.lightning && state.render_settings.clouds) {
             input.lighting.flash = flash * editor::k_lightning_land;
         }
-        editor::clock_sky(input.sky, time_of_day.shown());
+        editor::clock_sky(input.sky, time_of_day.shown(), lit);
         const world::Season season = world::season_of(time_of_day.shown());
         input.season_turned = season.turned;
         input.season_withered = season.withered;
+        input.season_fallen = season.fallen;
+        input.lens_wet = weather_lens.wet();
+        input.lens_frost = weather_lens.frost();
+        input.lens_seconds = weather_lens.clock();
+        input.lens_run_seconds = weather_lens.run_clock();
         if (!state.scene.terrain.empty()) {
             // (Past the ground's edge, from high up: land of the ground's own colour, not a step to grey.)
             input.sky.ground_color = state.scene.terrain.material.base_color;
@@ -1478,6 +1498,7 @@ int run(const Options& options) {
         // (Where a layer's patches meet, its height image is read between the relief's own low and high.)
         ground_relief.height_ranges(state.scene.terrain.material.layers, scene_frame.terrain_layers);
         input.terrain_layers = scene_frame.terrain_layers;
+        input.plain_ground = scene_frame.plain_ground;
         {
             // GPU foliage (dense scatter layers): its ground about the camera, and what stomps did there.
             double reach = 0.0;
@@ -1531,6 +1552,17 @@ int run(const Options& options) {
         for (u32 r = 0; r < world::k_ripple_fields; ++r) {
             input.water_ripples.lean[r] = water_ripples[r].lean;
             input.water_ripples.tiles[r] = water_ripples[r].tile;
+        }
+        // What moves in the water.
+        wakes.finish(chop_jobs);
+        if (input.settings.water && input.settings.water_wakes && wakes.awake()) {
+            for (u32 f = 0; f < world::k_wake_fields; ++f) {
+                input.water_wakes.field[f] = wakes.field(f);
+                input.water_wakes.sides[f] = world::WakeField::side(f);
+            }
+            input.water_wakes.centre_x = wakes.centre_x();
+            input.water_wakes.centre_z = wakes.centre_z();
+            input.water_wakes.version = wakes.version();
         }
         // The wind's chop over the seas, at the waves' clock: made while a sea with waves shows.
         if (chop_begun && !(input.settings.water && input.settings.water_chop)) {
@@ -2028,6 +2060,7 @@ int run(const Options& options) {
         editor::take_imports(state); // files copied in from Explorer
         editor::take_unreal_import(state);
         if (!play.playing()) editor::place_loaded(commands, state); // what was dropped before its file was read
+        editor::building_frame(commands, state);                    // and what was built before its set's files were
         thumbnails.new_frame();
         ui->set_theme(state.layout.theme());
         ui->set_ui_scale(state.layout.settled_ui_scale(static_cast<float>(window->point_height()), std::chrono::duration<double>(clock::now().time_since_epoch()).count(),
@@ -2224,7 +2257,8 @@ int run(const Options& options) {
                 // (And, settling, for the streaming near the camera alone: what is coming in there, and the
                 // renderer's last drawn frame's voxel light and textures changing. The far ground and canopy
                 // fill in at the horizon over many frames; waiting for them would hold every frame.)
-                u64 busy = near_coming + state.scene_stats.textures_changing;
+                // (Images still cooking or on their way too: a cut-out is not there at all until its own comes.)
+                u64 busy = near_coming + state.scene_stats.textures_changing + textures.pending();
                 if (state.scene_stats.gi) busy += state.scene_stats.gi_waiting;
                 cutscene_export.settle(busy);
                 // (A larger picture waits for the finer clusters it asks for too, and shadows' pages.)
@@ -2313,6 +2347,25 @@ int run(const Options& options) {
         // (What hangs from ropes tied to it, held back in this frame's steps: their other ends as last drawn.)
         physics.world().set_tethers(ropes.tethers(state.scene, physics.bodies()));
         physics.update(state.scene, scene_frame.take_for_followers(), game_delta);
+        // The waves of what moves in the water, begun for the frame about to be recorded.
+        {
+            editor::WaterMovers& movers = physics.water_movers();
+            const u32 steps = movers.take_steps();
+            wakes.finish(chop_jobs); // (a frame that was not recorded)
+            if (wake_starts != movers.starts()) {
+                wakes.clear();
+                wake_starts = movers.starts();
+            }
+            if (state.render_settings.water && state.render_settings.water_wakes) {
+                // (Round the eyes, not ahead of them: looking away and back would lose the finer waves.)
+                const double wake_x = state.camera.position.x, wake_z = state.camera.position.z;
+                float flow_x = 0.0f, flow_z = 0.0f;
+                movers.current(physics.world(), wake_x, wake_z, flow_x, flow_z);
+                wakes.begin(wake_x, wake_z, flow_x, flow_z, movers.sources(), steps, chop_jobs);
+            } else {
+                wakes.clear();
+            }
+        }
         explosives.update(state, game_delta); // fuses, and what goes off
         walkers.after_step(); // drawn where they walked
         ragdolls.after_step(); // posed by their bones (handed to the animation below)
@@ -2471,18 +2524,22 @@ int run(const Options& options) {
                 if (!s.road_maps.base_color.empty()) {
                     // (A picture of a road by how it is worn too: its bare surface's colour is what counts.)
                     const editor::RoadImageLook wears = editor::road_image_look(s);
-                    const std::string image = s.road_maps.base_color + '\n' + world::road_image_kind_name(wears.kind) + ' ' +
+                    const std::string image = s.road_maps.base_color + '\n' + s.road_maps.normal + '\n' + world::road_image_kind_name(wears.kind) + ' ' +
                                               world::road_image_way_name(wears.way) + (wears.flipped ? " flipped" : "");
                     auto seen = road_tints_seen.find(image);
                     if (seen == road_tints_seen.end()) {
                         if (road_tints_seen.size() >= 4096) road_tints_seen.clear(); // (a session's worth of looks tried)
-                        seen = road_tints_seen.emplace(image, RoadTintSeen{textures.request(s.road_maps)[0]}).first;
+                        const editor::TextureLibrary::MaterialRefs maps = textures.request(s.road_maps);
+                        seen = road_tints_seen.emplace(image, RoadTintSeen{maps[0], maps[1]}).first;
                     }
                     RoadTintSeen& t = seen->second;
                     const editor::TextureLibrary::Entry* e = textures.entry(t.ref);
+                    const editor::TextureLibrary::Entry* n = textures.entry(t.normal);
+                    const bool leans = n != nullptr && n->status == editor::TextureLibrary::Status::ready;
+                    const bool settled = n == nullptr || n->status == editor::TextureLibrary::Status::failed || (leans && !n->previewed);
                     if (e != nullptr && e->status == editor::TextureLibrary::Status::ready && !e->previewed) {
-                        t.tint = s.surface == world::PathSurface::road ? editor::road_picture(e->summary, wears).color : e->summary.average[0];
-                        t.known = true;
+                        t.tint = s.surface == world::PathSurface::road ? editor::road_picture(e->summary, leans ? &n->summary : nullptr, wears).color : e->summary.average[0];
+                        t.known = settled;
                     } else if (e != nullptr && e->status == editor::TextureLibrary::Status::failed) {
                         t.known = true; // (no image: its colour alone)
                     }
@@ -2586,6 +2643,7 @@ int run(const Options& options) {
                        [&state](double x, double z) { return state.scene.terrain.height_at(x, z); });
         {
             const sim::PhysicsWorld& pw = physics.world();
+            weather_effects.set_fallen(world::season_of(time_of_day.shown()).fallen);
             weather_effects.update(
                 effects, weather.shown(), weather.ground(), weather.wind(), state.camera.position, game_delta,
                 [&state](double x, double z) { return state.scene.terrain.height_at(x, z); },
@@ -2594,6 +2652,25 @@ int run(const Options& options) {
                     return editor::WeatherEffects::surface_in(pw, x, z, from_y, distance);
                 },
                 [&pw](const DVec3& p) { return editor::WeatherEffects::sheltered_in(pw, p); });
+            if (icicle_scene != state.scene_generation) {
+                icicle_scene = state.scene_generation;
+                icicles.clear();
+            }
+            const world::Scene& shown_scene = state.scene;
+            icicles.update(
+                state.scene.icicles, weather.shown(), weather.ground(), state.camera.position, game_delta,
+                [&](double x, double z, double from_y, double distance) { return editor::Icicles::down_in(pw, shown_scene, x, z, from_y, distance); },
+                [&](const DVec3& from, double distance) { return editor::Icicles::up_in(pw, shown_scene, from, distance); }, pw.stats().bodies);
+            // (Only asked for where it is wanted: a look for the water round the camera.)
+            editor::WeatherLens::Camera eye;
+            if (state.scene.weather_on_lens > 0.0f) {
+                eye.position = state.camera.position;
+                eye.forward = rotate(editor::to_view(state.camera).orientation, Vec3{0.0f, 0.0f, -1.0f});
+                eye.roof = weather_cover;
+                const std::optional<double> level = editor::WeatherEffects::water_in(pw, eye.position.x, eye.position.z);
+                eye.under_water = level && eye.position.y < *level && pw.water_reaches(eye.position, *level); // (not in a dry cellar)
+            }
+            weather_lens.update(state.scene.weather_on_lens, weather.shown(), weather.wind().velocity, eye, game_delta);
         }
         editor::follow_destruction(state); // (the scene's amounts of it: a world opened, an undo)
         editor::follow_run_settings(state);
@@ -2643,7 +2720,7 @@ int run(const Options& options) {
                         if (!hit) return std::nullopt;
                         return hit->distance;
                     },
-                    state.camera.position, static_cast<double>(delta));
+                    state.camera.position, cutscene_export.taking_frames() ? game_delta : static_cast<double>(delta)); // (an export: by its own time)
                 outside_shut = found.cover * (1.0f - found.open);
                 weather_cover = weather.shown() ? found.cover : 0.0f;
                 if (weather.shown()) {

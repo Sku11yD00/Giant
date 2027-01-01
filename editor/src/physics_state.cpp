@@ -36,8 +36,15 @@ u32 physics_workers() {
 
 } // namespace
 
+// What the editor's bodies are made with, at any amount of destruction.
+static sim::ScenePhysicsSettings body_settings() {
+    sim::ScenePhysicsSettings settings;
+    settings.hulls_behind = true; // (a new house's break shapes never hold a frame up)
+    return settings;
+}
+
 PhysicsState::PhysicsState()
-    : m_jobs(physics_workers()), m_physics(m_jobs, sim::PhysicsSettings{.step_budget_ms = 10.0}), m_bodies(m_physics),
+    : m_jobs(physics_workers()), m_physics(m_jobs, sim::PhysicsSettings{.step_budget_ms = 10.0}), m_bodies(m_physics, body_settings()),
       m_forest(m_physics),
       m_ballistics(m_physics) {
     m_bodies.set_dust(&m_dust);
@@ -147,7 +154,7 @@ std::vector<PhysicsState::ShotHit> PhysicsState::take(std::span<const sim::Bulle
 
 void PhysicsState::set_destruction(const DestructionQuality& quality) {
     m_destruction = quality;
-    m_bodies.set_settings(quality.physics(sim::ScenePhysicsSettings{}));
+    m_bodies.set_settings(quality.physics(body_settings()));
     m_marks.set_share(quality.amounts().marks);
 }
 
@@ -207,6 +214,7 @@ void PhysicsState::after_step(u32 steps) {
     }
     take_splashes();
     m_wet.after_step(m_physics, static_cast<double>(steps) * sim::PhysicsWorld::k_step_seconds);
+    m_movers.after_step(m_physics, steps);
 }
 
 void PhysicsState::set_hit_targets(const HitTargets* targets) {
@@ -364,6 +372,7 @@ void PhysicsState::notice_scene(const world::Scene& scene) {
     m_ballistics.clear();
     m_recent.clear();
     m_wet.clear(); // (its bodies' ids made again)
+    m_movers.clear();
     m_marks.clear();
     m_blows.clear();
     m_ground.forget(); // another scene's ground
@@ -408,6 +417,7 @@ void PhysicsState::set_simulating(bool on) {
         m_dust.clear();
         m_ballistics.clear();
         m_wet.clear(); // (the bodies back where they were: dry)
+        m_movers.clear();
         m_marks.clear();
         m_restore_ground = true; // with the scene, at the next update
     }

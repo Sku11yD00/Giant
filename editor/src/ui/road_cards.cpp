@@ -198,7 +198,7 @@ void RoadCards::look(const Item& item, DetailsEdit& edit) {
         bool clear = s.road_clear_crossings;
         if (Cards::reset_dot(!clear, "Clear crossings")) edit.set("road", {{"clear_crossings", nullptr}});
         if (ImGui::Checkbox("Clear crossings", &clear)) edit.set("road", {{"clear_crossings", clear ? Json(nullptr) : Json(false)}});
-        item_help("Where roads cross, a picture's painted lines and verges stop instead of running over the other road.");
+        item_help("Where roads cross, a picture's painted lines and verges stop instead of running over the other road, and its light and dark stretches turn to one even tone there.");
     }
     ImGui::TreePop();
 }

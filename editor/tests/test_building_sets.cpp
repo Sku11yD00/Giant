@@ -25,8 +25,10 @@
 #include <filesystem>
 #include <fstream>
 #include <set>
+#include <thread>
 #include <string>
 #include <tuple>
+#include <utility>
 
 using namespace giant;
 using namespace giant::editor;
@@ -3555,4 +3557,687 @@ GIANT_TEST("building editor places: the house stands on the ground, a removed gr
     grey.name = "grey box";
     sets.push_back(grey);
     GIANT_CHECK(building_set_name_for(sets, "art/grey box", &replace) == "grey box 2" && !replace);
+}
+
+namespace {
+// The pictured kit in `folder`: walls, windows, a door, a floor and a roof, `each` files of a role.
+void write_house_kit(const fs::path& folder, int each) {
+    for (int i = 0; i < each; ++i) {
+        const std::string n = std::to_string(i) + ".glb";
+        write_mapped(folder / ("Wall_" + n), {0, 0, -0.1f}, {4, 3, 0.1f}, false, 2.0f, 1.5f);
+        write_mapped(folder / ("Wall_Window_" + n), {0, 0, -0.1f}, {4, 3, 0.1f}, false, 2.0f, 1.5f);
+        write_mapped(folder / ("Floor_" + n), {0, -0.2f, 0}, {4, 0, 4}, true, 2.0f, 2.0f);
+        write_mapped(folder / ("Roof_" + n), {0, 0, 0}, {4, 0.15f, 4}, true, 2.0f, 2.0f);
+    }
+    write_box(folder / "Wall_Door.glb", {0, 0, -0.1f}, {4, 3, 0.1f});
+    write_box(folder / "Roof_Edge_Gutter.glb", {0, -0.1f, 0}, {4, 0.1f, 0.15f});
+}
+// Frames as the editor runs them until nothing waits; how many.
+int frames_until_built(Fixture& f, int most = 60000) {
+    int n = 0;
+    for (; n < most; ++n) {
+        f.meshes.poll();
+        building_frame(f.commands, f.state);
+        if ((f.state.building_loads == nullptr || f.state.building_loads->asks.empty()) && f.meshes.loading().empty()) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return n;
+}
+Json house_at(double x, double w, double d, const char* roof) {
+    return {{"set", "kit"}, {"points", {{x, 0, 0}, {x + w, 0, 0}, {x + w, 0, d}, {x, 0, d}}}, {"storeys", 2}, {"roof", roof}};
+}
+} // namespace
+
+GIANT_TEST("building sets in the background: the same set, houses and swaps as at once, in the order asked, one undo step each") {
+    Fixture now, later;
+    write_house_kit(now.folder, 2);
+    const Json make = {{"name", "kit"}, {"folder", path_to_utf8(now.folder)}};
+    // (Lengths no module fits, so pieces are cut to fit, gables and hips made.)
+    const std::vector<Json> houses = {house_at(0, 12.7, 9.3, "gable"), house_at(40, 11.1, 8.2, "hip"), house_at(80, 8, 8, "flat")};
+    GIANT_CHECK(now.run("make_building_set", make).ok);
+    for (const Json& h : houses) GIANT_CHECK(now.run("build_building", h).ok);
+
+    std::vector<std::string> told;
+    const std::string empty = world::save_scene(later.state.scene);
+    const auto ask = [&](const char* command, const Json& args, const std::string& name) {
+        return build_when_ready(later.commands, later.state, command, args, [&told, name](const ai::CommandResult& r) { told.push_back(name + (r.ok ? "" : ": " + r.error)); });
+    };
+    const ai::CommandResult first = ask("make_building_set", make, "set");
+    GIANT_CHECK(first.ok && first.value["loading"] == true && !first.value["meshes"].empty() && world::save_scene(later.state.scene) == empty);
+    for (usize i = 0; i < houses.size(); ++i) GIANT_CHECK(ask("build_building", houses[i], "house " + std::to_string(i)).value["loading"] == true);
+    GIANT_CHECK(told.empty() && later.state.scene.building_sets.empty() && later.meshes.meshes().empty());
+    GIANT_CHECK(frames_until_built(later) > 0);
+    GIANT_CHECK(told == std::vector<std::string>({"set", "house 0", "house 1", "house 2"}));
+    GIANT_CHECK(world::save_scene(later.state.scene) == world::save_scene(now.state.scene));
+    int undone = 0;
+    while (later.commands.undo()) ++undone;
+    GIANT_CHECK(undone == 4 && later.state.scene.entities().empty() && later.state.scene.building_sets.empty() && later.state.scene.kits.empty());
+    while (later.commands.redo()) {}
+    GIANT_CHECK(world::save_scene(later.state.scene) == world::save_scene(now.state.scene));
+    // With all its files there the next stands at once, and so does a swap of one already read.
+    GIANT_CHECK(!ask("build_building", house_at(120, 12.7, 9.3, "gable"), "again").value.contains("loading") && now.run("build_building", house_at(120, 12.7, 9.3, "gable")).ok);
+    world::EntityId wall = 0;
+    for (const world::Entity& e : later.state.scene.entities()) {
+        if (wall == 0 && e.name.starts_with("wall")) wall = e.id;
+    }
+    GIANT_CHECK(wall != 0);
+    const Json swap = {{"ids", {wall}}, {"role", "door"}};
+    (void)ask("swap_building_pieces", swap, "swap");
+    GIANT_CHECK(now.run("swap_building_pieces", swap).ok);
+    (void)frames_until_built(later);
+    GIANT_CHECK(told.back() == "swap" && world::save_scene(later.state.scene) == world::save_scene(now.state.scene));
+    // A command asked for in the background by hand says it waits, changes nothing, and does it when asked again.
+    Fixture hand;
+    GIANT_CHECK(hand.run("make_building_set", make).ok);
+    Fixture cold;
+    cold.state.scene.building_sets = hand.state.scene.building_sets;
+    cold.state.scene.kits = hand.state.scene.kits;
+    Json walls = {{"set", "kit"}, {"points", {{0, 0, 0}, {13.3, 0, 0}}}, {"background", true}};
+    int waits = 0;
+    ai::CommandResult r = cold.run("build_walls", walls);
+    for (; r.ok && r.value.value("loading", false) && waits < 60000; ++waits) {
+        GIANT_CHECK(cold.state.scene.entities().empty() && !r.value["meshes"].empty());
+        cold.meshes.poll();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        r = cold.run("build_walls", walls);
+    }
+    walls.erase("background");
+    GIANT_CHECK(waits > 0 && r.ok && hand.run("build_walls", walls).ok && world::save_scene(cold.state.scene) == world::save_scene(hand.state.scene));
+}
+
+GIANT_TEST("building sets in the background: missing and broken files say so as at once, and one made good is read") {
+    Fixture now, later;
+    write_house_kit(now.folder, 1);
+    GIANT_CHECK(now.run("make_building_set", {{"name", "kit"}, {"folder", path_to_utf8(now.folder)}}).ok);
+    later.state.scene.building_sets = now.state.scene.building_sets;
+    later.state.scene.kits = now.state.scene.kits;
+    Fixture at_once; // (nothing read yet)
+    at_once.state.scene.building_sets = now.state.scene.building_sets;
+    at_once.state.scene.kits = now.state.scene.kits;
+    const fs::path wall = now.folder / "Wall_0.glb", floor = now.folder / "Floor_0.glb";
+    fs::rename(wall, now.folder / "away");
+    std::ofstream(floor, std::ios::binary | std::ios::trunc) << "glTF and then nothing that is one";
+    std::vector<ai::CommandResult> told;
+    const auto build = [&] {
+        (void)build_when_ready(later.commands, later.state, "build_building", house_at(0, 12, 8, "gable"), [&](const ai::CommandResult& r) { told.push_back(r); });
+        return frames_until_built(later);
+    };
+    GIANT_CHECK(build() < 60000 && told.size() == 1);
+    const ai::CommandResult said = at_once.run("build_building", house_at(0, 12, 8, "gable"));
+    GIANT_CHECK(told.back().ok == said.ok && told.back().error == said.error && told.back().value == said.value);
+    GIANT_CHECK(world::save_scene(later.state.scene) == world::save_scene(at_once.state.scene));
+    // Asked again with the files as they were: refused the same, no loop.
+    GIANT_CHECK(build() < 60000 && told.size() == 2);
+    // Made good: read at once when next asked for.
+    fs::rename(now.folder / "away", wall);
+    write_mapped(floor, {0, -0.2f, 0}, {4, 0, 4}, true, 2.0f, 2.0f);
+    const usize before = later.state.scene.entities().size();
+    GIANT_CHECK(build() < 60000 && told.size() == 3 && told.back().ok && later.state.scene.entities().size() > before);
+    // A file that went away between being read and being cut: placed whole, with the warning.
+    Fixture gone;
+    gone.state.scene.building_sets = now.state.scene.building_sets;
+    GIANT_CHECK(gone.meshes.load(path_to_utf8(wall)).mesh != nullptr);
+    fs::remove(wall);
+    MeshLibrary::forget_cuts();
+    (void)build_when_ready(gone.commands, gone.state, "build_walls", {{"set", "kit"}, {"points", {{0, 0, 0}, {4, 0, 0}}}});
+    GIANT_CHECK(frames_until_built(gone) < 60000 && !gone.state.scene.entities().empty());
+}
+
+GIANT_TEST("building sets in the background: the set changed or removed, the scene replaced and everything let go while it loads") {
+    Fixture source;
+    write_house_kit(source.folder, 2);
+    GIANT_CHECK(source.run("make_building_set", {{"name", "kit"}, {"folder", path_to_utf8(source.folder)}}).ok);
+    const auto start = [&](Fixture& f, std::vector<ai::CommandResult>& told, int frames) {
+        f.state.scene.building_sets = source.state.scene.building_sets;
+        f.state.scene.kits = source.state.scene.kits;
+        for (int i = 0; i < 2; ++i) {
+            const ai::CommandResult r = build_when_ready(f.commands, f.state, "build_building", house_at(40.0 * i, 12.7, 9.3, "gable"), [&told](const ai::CommandResult& t) { told.push_back(t); });
+            GIANT_CHECK(r.ok && r.value.value("loading", false));
+        }
+        for (int i = 0; i < frames; ++i) {
+            f.meshes.poll();
+            building_frame(f.commands, f.state);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    };
+    for (const int frames : {0, 1, 5, 20, 60}) {
+        {
+            // Changed (another module): what stands is as if asked of the set as it is then.
+            Fixture f;
+            std::vector<ai::CommandResult> told;
+            start(f, told, frames);
+            const bool none_yet = told.empty();
+            GIANT_CHECK(f.run("set_building_set", {{"name", "kit"}, {"width", 2.0}}).ok);
+            GIANT_CHECK(frames_until_built(f) < 60000 && told.size() == 2 && told[0].ok && told[1].ok);
+            if (none_yet) {
+                Fixture same;
+                same.state.scene.building_sets = source.state.scene.building_sets;
+                same.state.scene.kits = source.state.scene.kits;
+                GIANT_CHECK(same.run("set_building_set", {{"name", "kit"}, {"width", 2.0}}).ok);
+                for (int i = 0; i < 2; ++i) GIANT_CHECK(same.run("build_building", house_at(40.0 * i, 12.7, 9.3, "gable")).ok);
+                GIANT_CHECK(world::save_scene(same.state.scene) == world::save_scene(f.state.scene));
+            }
+        }
+        {
+            Fixture f;
+            std::vector<ai::CommandResult> told;
+            start(f, told, frames);
+            const usize built = told.size();
+            GIANT_CHECK(f.run("remove_building_set", {{"name", "kit"}}).ok);
+            GIANT_CHECK(frames_until_built(f) < 60000 && told.size() == 2);
+            for (usize i = built; i < 2; ++i) GIANT_CHECK(!told[i].ok && told[i].error.find("kit") != std::string::npos);
+        }
+        {
+            Fixture f;
+            std::vector<ai::CommandResult> told;
+            start(f, told, frames);
+            const usize built = told.size();
+            f.state.scene = world::Scene{};
+            ++f.state.scene_generation;
+            GIANT_CHECK(frames_until_built(f) < 60000 && told.size() == 2 && f.state.scene.entities().empty());
+            for (usize i = built; i < 2; ++i) GIANT_CHECK(!told[i].ok);
+        }
+        {
+            // The editor closed: nothing is told, nothing is touched after.
+            std::vector<ai::CommandResult> told;
+            Fixture f;
+            start(f, told, frames);
+        }
+    }
+}
+
+GIANT_TEST("building sets in the background: a big set is ready soon after the Build tool is taken, and no frame waits for a file") {
+    Fixture source;
+    write_house_kit(source.folder, 60); // 242 files
+    Fixture f;
+    double longest_poll = 0, longest_build = 0;
+    int frames = 0, anew = 0;
+    u64 version = 0;
+    const auto run_frames = [&](const auto& done) {
+        for (; frames < 120000 && !done(); ++frames) {
+            const auto a = std::chrono::steady_clock::now();
+            f.meshes.poll();
+            const auto b = std::chrono::steady_clock::now();
+            building_frame(f.commands, f.state);
+            const auto c = std::chrono::steady_clock::now();
+            if (std::exchange(version, f.meshes.version()) != f.meshes.version()) ++anew;
+            longest_poll = std::max(longest_poll, std::chrono::duration<double, std::milli>(b - a).count());
+            longest_build = std::max(longest_build, std::chrono::duration<double, std::milli>(c - b).count());
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    };
+    const auto start = std::chrono::steady_clock::now();
+    const auto ms = [&] { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count(); };
+    bool made = false;
+    (void)build_when_ready(f.commands, f.state, "make_building_set", {{"name", "kit"}, {"folder", path_to_utf8(source.folder)}}, [&](const ai::CommandResult& r) { made = r.ok; });
+    run_frames([&] { return f.state.building_loads->asks.empty(); });
+    GIANT_CHECK(made && f.state.scene.building_sets.size() == 1 && f.state.scene.building_sets[0].pieces.size() >= 242);
+    std::printf("  made after %.0f ms, %d frames; the longest poll %.2f ms, building frame %.2f ms\n", ms(), frames, longest_poll, longest_build);
+    f.state.tool.kind = ViewportTool::Kind::build;
+    f.state.tool.build_set = "kit";
+    anew = 0;
+    usize most = 0;
+    run_frames([&] {
+        most = std::max(most, f.meshes.loading().size());
+        return f.state.building_loads->warm_next > 0 && f.state.building_loads->warm_next == f.state.building_loads->warm_files.size() && f.meshes.loading().empty();
+    });
+    GIANT_CHECK(most > 50 && f.meshes.loading().empty());
+    std::printf("  ready after %.0f ms, %d frames; the longest poll %.2f ms, building frame %.2f ms; the scene made anew %d times\n", ms(), frames, longest_poll,
+                longest_build, anew);
+    GIANT_CHECK(f.meshes.read_here() == 0);
+    // Every file, and as many cuts as are made ahead (12 pieces and more each).
+    GIANT_CHECK(f.meshes.meshes().size() > 242 + 64 * 5 && f.meshes.meshes().size() < 242 + 64 * 40);
+    // Nine houses asked for at once, most cut to fit, in the end as they are at once.
+    (void)build_when_ready(f.commands, f.state, "build_building", house_at(0, 16, 8, "flat"));
+    for (int i = 1; i <= 8; ++i) (void)build_when_ready(f.commands, f.state, "build_building", house_at(40.0 * i, 9.0 + 0.37 * i, 8.1, i % 2 == 0 ? "hip" : "gable"));
+    run_frames([&] { return f.state.building_loads->asks.empty(); });
+    GIANT_CHECK(f.meshes.read_here() == 0); // (no file was read by a frame)
+    std::printf("  9 houses after %.0f ms, %d frames; the longest poll %.2f ms, building frame %.2f ms\n", ms(), frames, longest_poll, longest_build);
+    Fixture now;
+    GIANT_CHECK(now.run("make_building_set", {{"name", "kit"}, {"folder", path_to_utf8(source.folder)}}).ok && now.run("build_building", house_at(0, 16, 8, "flat")).ok);
+    for (int i = 1; i <= 8; ++i) GIANT_CHECK(now.run("build_building", house_at(40.0 * i, 9.0 + 0.37 * i, 8.1, i % 2 == 0 ? "hip" : "gable")).ok);
+    GIANT_CHECK(world::save_scene(now.state.scene) == world::save_scene(f.state.scene));
+}
+
+GIANT_TEST("building sets in the background: with a small set in the tool's hand the first house stands at once; put away, the rest is not read") {
+    Fixture source;
+    write_house_kit(source.folder, 6);
+    GIANT_CHECK(source.run("make_building_set", {{"name", "kit"}, {"folder", path_to_utf8(source.folder)}}).ok);
+    const auto copy = [&](Fixture& f) {
+        f.state.scene.building_sets = source.state.scene.building_sets;
+        f.state.scene.kits = source.state.scene.kits;
+        f.state.tool.build_set = "kit";
+        f.state.tool.kind = ViewportTool::Kind::build;
+        building_frame(f.commands, f.state);
+    };
+    {
+        Fixture f;
+        copy(f);
+        GIANT_CHECK(f.meshes.loading().size() == 26 && frames_until_built(f) > 0);
+        const ai::CommandResult r = build_when_ready(f.commands, f.state, "build_building", house_at(0, 16, 8, "flat"));
+        GIANT_CHECK(r.ok && !r.value.contains("loading") && !f.state.scene.entities().empty() && f.meshes.read_here() == 0);
+        // Nothing is read or cut again with nothing changed; a changed weight finds all there.
+        const usize meshes = f.meshes.meshes().size();
+        const u64 version = f.meshes.version();
+        for (int i = 0; i < 20; ++i) building_frame(f.commands, f.state);
+        GIANT_CHECK(f.meshes.loading().empty());
+        f.state.scene.building_sets[0].pieces[0].weight = 3.0f;
+        (void)frames_until_built(f);
+        GIANT_CHECK(f.meshes.meshes().size() == meshes && f.meshes.version() == version);
+    }
+    {
+        // What is asked for goes before what is read ahead: a wall of one piece, the last of the queue.
+        Fixture f;
+        copy(f);
+        const std::string last = f.meshes.loading().back().first;
+        (void)f.meshes.load_later(last);
+        for (int i = 0; i < 60000 && f.meshes.is_loading(last); ++i) {
+            f.meshes.poll();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        GIANT_CHECK(f.meshes.find(last) != nullptr && f.meshes.loading().size() > 5);
+        // Put away: those not started are let go.
+        f.state.tool.kind = ViewportTool::Kind::position;
+        building_frame(f.commands, f.state);
+        GIANT_CHECK(f.meshes.loading().size() <= MeshLibrary::k_poll_files);
+        (void)frames_until_built(f);
+        // (Cuts that wait too, all files read.)
+        for (const world::BuildingPiece& p : f.state.scene.building_sets[0].pieces) {
+            if (!p.mesh.empty()) GIANT_CHECK(f.meshes.load(p.mesh).mesh != nullptr);
+        }
+        f.state.tool.kind = ViewportTool::Kind::build;
+        for (int i = 0; i < 3; ++i) building_frame(f.commands, f.state);
+        GIANT_CHECK(f.meshes.loading().size() > 5);
+        f.state.tool.kind = ViewportTool::Kind::position;
+        building_frame(f.commands, f.state);
+        GIANT_CHECK(f.meshes.loading().empty());
+        // Taken again: read on.
+        f.state.tool.kind = ViewportTool::Kind::build;
+        building_frame(f.commands, f.state);
+        (void)frames_until_built(f);
+        GIANT_CHECK(!build_when_ready(f.commands, f.state, "build_building", house_at(0, 16, 8, "flat")).value.contains("loading"));
+    }
+}
+
+GIANT_TEST("building sets in the background: a file exported again after it was loaded is cut from as it is now, once") {
+    for (const bool stretched : {false, true}) {
+        Fixture now, later;
+        const auto wall = [&](float repeat) { write_mapped(now.folder / "Wall.glb", {0, 0, -0.1f}, {4, 3, 0.1f}, false, repeat, 1.5f); };
+        wall(2.0f);
+        const Json make = {{"name", "kit"}, {"folder", path_to_utf8(now.folder)}, {"fill", false}};
+        const Json walls = {{"set", "kit"}, {"points", {{0, 0, 0}, {stretched ? 13.3 : 12.0, 0, 0}}}};
+        GIANT_CHECK(now.run("make_building_set", make).ok && later.run("make_building_set", make).ok);
+        if (stretched) GIANT_CHECK(now.run("build_walls", walls).ok && later.run("build_walls", walls).ok);
+        std::this_thread::sleep_for(std::chrono::milliseconds(20)); // (another time written)
+        wall(1.0f);
+        if (stretched) {
+            // Read again by hand while a stretch of it is on its way: that one is the new file's too.
+            const std::string file = path_to_utf8(now.folder / "Wall.glb");
+            const std::string other = MeshLibrary::stretched_path(MeshLibrary::normalize(file), Vec3{0.75f, 1.0f, 1.0f}).value_or("none");
+            (void)later.meshes.load_later(other);
+            later.meshes.poll();
+            GIANT_CHECK(later.meshes.reload(file).mesh != nullptr && now.meshes.reload(file).mesh != nullptr);
+            (void)frames_until_built(later);
+            const MeshLibrary::Mesh* const got = later.meshes.find(other);
+            const MeshLibrary::Loaded want = now.meshes.load(other);
+            GIANT_CHECK(got != nullptr && want.mesh != nullptr && later.meshes.loading().empty());
+            // Exported twice more and read again in the background each time: its stretch follows each time.
+            for (const float repeat : {3.0f, 4.0f}) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(20));
+                wall(repeat);
+                const u64 was = later.meshes.find(other)->serial;
+                (void)later.meshes.load_later(file, true);
+                (void)frames_until_built(later);
+                later.meshes.forget_loading(file);
+                (void)frames_until_built(later);
+                GIANT_CHECK(later.meshes.find(other)->serial != was);
+            }
+            // Broken, it is not read over and over: the answer is that it failed, and what was loaded stays.
+            std::ofstream(now.folder / "Wall.glb", std::ios::binary | std::ios::trunc) << "no model";
+            (void)later.meshes.load_later(file, true);
+            (void)frames_until_built(later);
+            const MeshLibrary::Loading said = later.meshes.load_later(file, true);
+            GIANT_CHECK(said.done && said.loaded.mesh == nullptr && !said.loaded.error.empty() && later.meshes.find(file) != nullptr);
+            continue;
+        }
+        const u64 read = later.meshes.read_here();
+        (void)build_when_ready(later.commands, later.state, "build_walls", walls);
+        u32 rounds = 0;
+        for (int i = 0; i < 60000 && !later.state.building_loads->asks.empty(); ++i) {
+            rounds = std::max(rounds, later.state.building_loads->asks.front().rounds);
+            later.meshes.poll();
+            building_frame(later.commands, later.state);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        GIANT_CHECK(rounds < 6 && later.meshes.read_here() == read);
+        GIANT_CHECK(now.run("build_walls", walls).ok && !later.state.scene.entities().empty());
+        GIANT_CHECK(world::save_scene(later.state.scene) == world::save_scene(now.state.scene));
+        const std::string file = MeshLibrary::normalize(path_to_utf8(now.folder / "Wall.glb"));
+        GIANT_CHECK(later.meshes.find(file)->stamp == now.meshes.find(file)->stamp);
+    }
+}
+
+GIANT_TEST("building sets in the background: undo and Esc drop what waits, play holds it, weights of 0 and names in use are as at once") {
+    Fixture source;
+    write_house_kit(source.folder, 1);
+    const std::string folder = path_to_utf8(source.folder);
+    GIANT_CHECK(source.run("make_building_set", {{"name", "kit"}, {"folder", folder}}).ok);
+    const auto copy = [&](Fixture& f) {
+        f.state.scene.building_sets = source.state.scene.building_sets;
+        f.state.scene.kits = source.state.scene.kits;
+    };
+    const auto build = [](Fixture& f, double x) { return build_when_ready(f.commands, f.state, "build_building", house_at(x, 12, 8, "gable")); };
+    {
+        Fixture f;
+        copy(f);
+        GIANT_CHECK(f.run("create_entity", {{"shape", "cube"}}).ok);
+        (void)build(f, 0);
+        (void)build(f, 40);
+        // The last asked goes first, then the other, then what was done before them.
+        GIANT_CHECK(undo_waiting_build(f.commands, f.state) == "build_building" && f.state.building_loads->asks.size() == 1);
+        GIANT_CHECK(f.state.ground_wait.run(f.state, f.commands, "undo", Json::object()).value.contains("dropped") && f.state.building_loads->asks.empty());
+        GIANT_CHECK(f.state.scene.entities().size() == 1);
+        GIANT_CHECK(f.state.ground_wait.run(f.state, f.commands, "undo", Json::object()).ok && f.state.scene.entities().empty());
+        // Something done since is undone first; Esc drops the last.
+        (void)build(f, 0);
+        GIANT_CHECK(f.run("create_entity", {{"shape", "cube"}}).ok && !undo_waiting_build(f.commands, f.state));
+        GIANT_CHECK(drop_waiting_build(f.state) && !drop_waiting_build(f.state));
+        // The first stands, the second still waits: it is the last thing done.
+        (void)build(f, 0);
+        (void)build(f, 40);
+        for (int i = 0; i < 60000 && f.state.building_loads->asks.size() == 2; ++i) {
+            f.meshes.poll();
+            building_frame(f.commands, f.state);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        const usize stands = f.state.scene.entities().size();
+        GIANT_CHECK(stands > 1 && undo_waiting_build(f.commands, f.state) && f.state.scene.entities().size() == stands);
+        (void)frames_until_built(f);
+        GIANT_CHECK(f.state.scene.entities().size() == stands);
+    }
+    {
+        // Weights of 0 all round: each alike, in the background too.
+        Fixture f, now;
+        for (Fixture* one : {&f, &now}) {
+            copy(*one);
+            for (world::BuildingPiece& p : one->state.scene.building_sets[0].pieces) p.weight = 0.0f;
+        }
+        (void)build(f, 0);
+        (void)frames_until_built(f);
+        GIANT_CHECK(now.run("build_building", house_at(0, 12, 8, "gable")).ok && world::save_scene(f.state.scene) == world::save_scene(now.state.scene));
+        GIANT_CHECK(std::any_of(f.state.scene.entities().begin(), f.state.scene.entities().end(), [](const world::Entity& e) { return e.name.starts_with("roof_edge"); }));
+    }
+    {
+        // Two folders of one name asked for before either is read, and the first twice.
+        Fixture f;
+        fs::create_directories(f.folder / "a" / "walls");
+        fs::create_directories(f.folder / "b" / "walls");
+        write_house_kit(f.folder / "a" / "walls", 1);
+        write_house_kit(f.folder / "b" / "walls", 1);
+        int ok = 0, not_ok = 0;
+        for (const char* at : {"a", "b", "a"}) {
+            const std::string from = path_to_utf8(f.folder / at / "walls") + "/";
+            bool replace = false;
+            const std::string name = building_set_name_for(f.state, from, &replace);
+            GIANT_CHECK(name == (at[0] == 'a' ? "walls" : "walls 2"));
+            (void)build_when_ready(f.commands, f.state, "make_building_set", {{"name", name}, {"folder", from}, {"replace", replace}},
+                                   [&](const ai::CommandResult& r) { ++(r.ok ? ok : not_ok); });
+        }
+        (void)frames_until_built(f);
+        GIANT_CHECK(ok == 3 && not_ok == 0 && f.state.scene.building_sets.size() == 2);
+    }
+    BreakFixture f;
+    copy(f);
+    (void)build(f, 0);
+    const usize before = f.state.scene.entities().size();
+    GIANT_CHECK(f.play.start(f.state.scene, f.state.camera, f.state.scene_generation) && f.play.playing());
+    for (int i = 0; i < 50; ++i) building_frame(f.commands, f.state);
+    GIANT_CHECK(f.state.building_loads->asks.size() == 1 && f.state.scene.entities().size() == before);
+    f.play.stop(f.state.camera);
+    (void)frames_until_built(f);
+    GIANT_CHECK(f.state.scene.entities().size() > before);
+}
+
+namespace {
+// A wall 4 m by 3 m of about `triangles`, a grid on each side of it.
+void write_heavy_wall(const fs::path& file, u32 triangles) {
+    const u32 n = static_cast<u32>(std::lround(std::sqrt(static_cast<double>(triangles) / 4.0)));
+    std::vector<float> p;
+    std::vector<u32> idx;
+    for (u32 face = 0; face < 2; ++face) {
+        const u32 first = static_cast<u32>(p.size() / 3);
+        for (u32 j = 0; j <= n; ++j) {
+            for (u32 i = 0; i <= n; ++i) {
+                p.push_back(4.0f * static_cast<float>(i) / static_cast<float>(n));
+                p.push_back(3.0f * static_cast<float>(j) / static_cast<float>(n));
+                p.push_back(face == 0 ? -0.1f : 0.1f);
+            }
+        }
+        for (u32 j = 0; j < n; ++j) {
+            for (u32 i = 0; i < n; ++i) {
+                const u32 q = first + j * (n + 1) + i;
+                for (const u32 k : {q, q + 1, q + n + 2, q, q + n + 2, q + n + 1}) idx.push_back(k);
+            }
+        }
+    }
+    std::vector<u8> bin;
+    geometry::testing::append(bin, p);
+    geometry::testing::append(bin, idx);
+    const usize points = p.size() * sizeof(float), indices = idx.size() * sizeof(u32);
+    char json[1000];
+    std::snprintf(json, sizeof json,
+                  R"({"asset":{"version":"2.0"},"buffers":[{"byteLength":%zu}],"bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":%zu},{"buffer":0,"byteOffset":%zu,"byteLength":%zu}],"accessors":[{"bufferView":0,"componentType":5126,"count":%zu,"type":"VEC3","min":[0,0,-0.1],"max":[4,3,0.1]},{"bufferView":1,"componentType":5125,"count":%zu,"type":"SCALAR"}],"meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1}]}],"nodes":[{"mesh":0}],"scenes":[{"nodes":[0]}],"scene":0})",
+                  points + indices, points, points, indices, p.size() / 3, idx.size());
+    const std::vector<u8> glb = geometry::testing::make_glb(json, bin);
+    std::ofstream out(file, std::ios::binary);
+    out.write(reinterpret_cast<const char*>(glb.data()), static_cast<std::streamsize>(glb.size()));
+}
+// The way placement `e` breaks: 0 its kit's own, 1 its first other...
+usize way_of(const world::Scene& scene, const world::Entity& e) {
+    const world::Kit& kit = *scene.find_kit(e.kit);
+    const world::Kit* const way = scene.kit_of(e);
+    for (usize i = 0; i < kit.other_cuts.size(); ++i) {
+        if (way == &kit.other_cuts[i]) return i + 1;
+    }
+    return 0;
+}
+// The box round a kit's pieces but the whole look, by their hulls as they are placed.
+std::pair<Vec3, Vec3> box_of_pieces(const world::Kit& kit) {
+    Vec3 lo{1e9f, 1e9f, 1e9f}, hi{-1e9f, -1e9f, -1e9f};
+    for (const world::KitPiece& p : kit.pieces) {
+        if (p.whole) continue;
+        for (const Vec3& q : p.hull) {
+            const Vec3 t = rotate(p.transform.rotation, Vec3{q.x * p.transform.scale.x, q.y * p.transform.scale.y, q.z * p.transform.scale.z});
+            const Vec3 at{static_cast<float>(p.transform.position.x) + t.x, static_cast<float>(p.transform.position.y) + t.y, static_cast<float>(p.transform.position.z) + t.z};
+            lo = {std::min(lo.x, at.x), std::min(lo.y, at.y), std::min(lo.z, at.z)};
+            hi = {std::max(hi.x, at.x), std::max(hi.y, at.y), std::max(hi.z, at.z)};
+        }
+    }
+    return {lo, hi};
+}
+} // namespace
+
+GIANT_TEST("building sets break in different ways: every piece file in four, cut to length too, walls side by side unlike, kept by a save and a new export") {
+    Fixture f;
+    write_house_kit(f.folder, 1);
+    GIANT_CHECK(f.run("make_building_set", {{"name", "kit"}, {"folder", path_to_utf8(f.folder)}}).ok);
+    // (80 m of whole walls, then a house no module fits.)
+    GIANT_CHECK(f.run("build_walls", {{"set", "kit"}, {"points", {{0, 0, -40}, {80, 0, -40}}}, {"corners", false}}).ok);
+    GIANT_CHECK(f.run("build_building", house_at(0, 12.7, 9.3, "gable")).ok);
+    usize cut_to_length = 0, files = 0;
+    const auto check = [&](const world::Scene& scene) {
+        for (const world::Kit& k : scene.kits) {
+            if (!k.pieces[0].whole || k.pieces[0].mesh.starts_with('@')) continue; // (a made gable or hip: of wedges)
+            ++files;
+            cut_to_length += k.name.find(" cut ") != std::string::npos ? 1u : 0u;
+            GIANT_CHECK(k.other_cuts.size() == 3 && k.in_turn && k.cuts == 0);
+            const auto [lo, hi] = box_of_pieces(k);
+            std::set<u32> cuts{world::kit_cut(k)};
+            for (const world::Kit& way : k.other_cuts) {
+                // The same whole look, the pieces others, standing where and as the first way's do.
+                GIANT_CHECK(way.pieces.size() > 2 && way.pieces[0] == k.pieces[0] && way.breakable && !(way.pieces == k.pieces));
+                const auto [low, high] = box_of_pieces(way);
+                GIANT_CHECK(length(low - lo) < 0.002f && length(high - hi) < 0.002f);
+                cuts.insert(world::kit_cut(way));
+                for (const world::KitPiece& p : way.pieces) GIANT_CHECK((p.whole || !p.hull.empty()) && f.meshes.find(p.mesh) != nullptr);
+            }
+            GIANT_CHECK(cuts.size() == 4 && cuts.count(0) == 0);
+        }
+    };
+    check(f.state.scene);
+    GIANT_CHECK(files >= 5 && cut_to_length >= 2);
+    // The row of walls: all four ways, never three alike.
+    std::vector<usize> ways;
+    std::array<usize, 4> times{};
+    for (const world::Entity& e : f.state.scene.entities()) {
+        if (e.transform.position.z != -40.0 || e.name != "wall") continue;
+        ways.push_back(way_of(f.state.scene, e));
+        ++times[ways.back()];
+    }
+    GIANT_CHECK(ways.size() == 20);
+    for (usize i = 2; i < ways.size(); ++i) GIANT_CHECK(!(ways[i] == ways[i - 1] && ways[i] == ways[i - 2]));
+    for (const usize t : times) GIANT_CHECK(t >= 3 && t <= 7);
+    // Saved, loaded: the same. Exported anew: cut again in as many.
+    const std::string scene = f.file("kept.giantscene");
+    GIANT_CHECK(f.run("save_scene", {{"path", scene}}).ok);
+    const std::vector<world::Kit> before = f.state.scene.kits;
+    GIANT_CHECK(f.run("load_scene", {{"path", scene}}).ok && f.state.scene.kits == before);
+    write_mapped(f.folder / "Wall_0.glb", {0, 0, -0.1f}, {4, 3.1f, 0.1f}, false, 2.0f, 1.5f);
+    const ai::CommandResult again = f.run("load_scene", {{"path", scene}});
+    GIANT_CHECK(again.ok && again.value.contains("kits_cut_again") && !(f.state.scene.kits == before));
+    check(f.state.scene);
+}
+
+GIANT_TEST("building sets break in different ways: heavy files share what memory their ways may take, the same in the background") {
+    Fixture now, later;
+    Json files = Json::array(), pieces = Json::array();
+    // (Each about 60,000 triangles: 31 MB a way. One in four ways, five in two, the rest in one.)
+    constexpr int k_files = 8;
+    for (int i = 0; i < k_files; ++i) {
+        const std::string name = "Wall_" + std::to_string(i) + ".glb";
+        write_heavy_wall(now.folder / name, 60000);
+        files.push_back(now.file(name.c_str()));
+        pieces.push_back({{"role", "wall"}, {"at", at(5.0 * i, 0, 0)}, {"variant", i}});
+    }
+    const Json make = {{"name", "heavy"}, {"files", files}, {"fill", false}};
+    const Json place = {{"set", "heavy"}, {"pieces", pieces}};
+    GIANT_CHECK(now.run("make_building_set", make).ok && now.run("place_building_pieces", place).ok);
+    std::vector<usize> ways;
+    for (const world::Entity& e : now.state.scene.entities()) {
+        const world::Kit& k = *now.state.scene.find_kit(e.kit);
+        GIANT_CHECK(k.pieces.size() > 2 && k.pieces[0].whole);
+        ways.push_back(k.other_cuts.size() + 1);
+        // (Fewer than suit it is said, so a new export of the file does not cut it in more.)
+        GIANT_CHECK(k.cuts == (ways.back() == 2 ? 2u : 0u));
+    }
+    GIANT_CHECK(ways == std::vector<usize>({4, 2, 2, 2, 2, 2, 1, 1}));
+    // One of them cut to a length breaks in its file's ways, and takes no more of the rest.
+    const Json row = {{"set", "heavy"}, {"points", {{0, 0, 9}, {10, 0, 9}}}, {"corners", false}};
+    GIANT_CHECK(now.run("build_walls", row).ok);
+    usize cut_to_length = 0;
+    for (const world::Kit& k : now.state.scene.kits) {
+        const usize cut = k.name.find(" cut ");
+        if (cut == std::string::npos) continue;
+        ++cut_to_length;
+        const world::Kit* const of = now.state.scene.find_kit(k.name.substr(0, cut));
+        GIANT_CHECK(of != nullptr && k.other_cuts.size() == of->other_cuts.size() && k.in_turn == of->in_turn && k.cuts == of->cuts);
+    }
+    GIANT_CHECK(cut_to_length == 1 && now.state.scene.kits.size() == k_files + 1);
+    const usize meshes = now.meshes.meshes().size();
+    // In the background, all asked for before any file is read: as many each, no more made than those kits use, none by a frame.
+    (void)build_when_ready(later.commands, later.state, "make_building_set", make);
+    (void)build_when_ready(later.commands, later.state, "place_building_pieces", place);
+    GIANT_CHECK(frames_until_built(later, 600000) < 600000);
+    (void)build_when_ready(later.commands, later.state, "build_walls", row);
+    GIANT_CHECK(frames_until_built(later, 600000) < 600000);
+    GIANT_CHECK(world::save_scene(later.state.scene) == world::save_scene(now.state.scene) && later.meshes.meshes().size() == meshes && later.meshes.read_here() == 0);
+}
+
+GIANT_TEST("building sets break in different ways: a wall cut to length in an older scene stands by its source cut anew; each role's first file is ready in every way first") {
+    Fixture f;
+    write_house_kit(f.folder, 12); // 50 files
+    GIANT_CHECK(f.run("make_building_set", {{"name", "kit"}, {"folder", path_to_utf8(f.folder)}}).ok);
+    const Json wall = {{"set", "kit"}, {"points", {{0, 0, 0}, {2, 0, 0}}}, {"corners", false}};
+    GIANT_CHECK(f.run("build_walls", wall).ok);
+    // (As a scene made before there were other ways has it: one way, and the wall it was cut from gone.)
+    const std::string name = f.state.scene.entities().back().kit;
+    GIANT_CHECK(name.find(" cut ") != std::string::npos);
+    world::Kit& old = *f.state.scene.find_kit(name);
+    old.other_cuts = {};
+    old.in_turn = false;
+    std::erase_if(f.state.scene.kits, [&](const world::Kit& k) { return k.name == name.substr(0, name.find(" cut ")); });
+    const ai::CommandResult again = f.run("build_walls", wall);
+    if (!again.ok) std::printf("  %s\n", again.error.c_str());
+    GIANT_CHECK(again.ok && f.state.scene.entities().back().kit == name && f.state.scene.find_kit(name)->other_cuts.empty());
+
+    // The Build tool in hand: the first wall, window, door, floor and roof in all four ways before the others in one.
+    Fixture warm;
+    warm.state.scene.building_sets = f.state.scene.building_sets;
+    for (const world::Kit& k : f.state.scene.kits) {
+        if (k.pieces[0].mesh.starts_with('@')) warm.state.scene.kits.push_back(k); // (the made ones)
+    }
+    warm.state.tool.build_set = "kit";
+    warm.state.tool.kind = ViewportTool::Kind::build;
+    std::vector<std::string> firsts;
+    std::set<world::BuildingRole> roles;
+    for (const world::BuildingPiece& p : f.state.scene.building_sets[0].pieces) {
+        if (!p.mesh.empty() && roles.insert(p.role).second) firsts.push_back(p.mesh);
+    }
+    GIANT_CHECK(firsts.size() >= 5);
+    const auto ready = [&](const std::string& file, u32 way) {
+        const MeshLibrary::Mesh* const mesh = warm.meshes.find(file);
+        return mesh != nullptr && warm.meshes.ready_cut(building_piece_cut(*mesh, way)) != nullptr;
+    };
+    // (What is on its way, in the order it is made in: read at the frame the first cuts are asked for.)
+    std::vector<std::string> order;
+    for (int i = 0; i < 60000 && order.empty(); ++i) {
+        warm.meshes.poll();
+        building_frame(warm.commands, warm.state);
+        if (warm.state.building_loads->warm_next >= 16) {
+            for (const auto& [path, how] : warm.meshes.loading()) {
+                if (path.find(world::k_cut_mesh_marker) != std::string::npos) order.push_back(path);
+            }
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    // (Some of the first files' may be there already.)
+    usize there = 0, left = 0;
+    for (const std::string& file : firsts) {
+        for (u32 way = 0; way < 4; ++way) there += ready(file, way) ? 1u : 0u;
+    }
+    bool others = false;
+    for (const std::string& path : order) {
+        const bool of_first = std::any_of(firsts.begin(), firsts.end(), [&](const std::string& file) { return path.starts_with(file + std::string(world::k_cut_mesh_marker)); });
+        GIANT_CHECK(!(of_first && others));
+        others = others || !of_first;
+        left += of_first ? 1u : 0u;
+    }
+    GIANT_CHECK(others && there + left == firsts.size() * 4);
+    // All read and cut: light files in every way while half of what those may take lasts, no more than that.
+    GIANT_CHECK(frames_until_built(warm) < 60000 && warm.meshes.read_here() == 0);
+    usize in_four = 0, in_one = 0;
+    for (const world::BuildingPiece& p : f.state.scene.building_sets[0].pieces) {
+        if (p.mesh.empty()) continue;
+        in_one += ready(p.mesh, 0) ? 1u : 0u;
+        in_four += ready(p.mesh, 3) ? 1u : 0u;
+    }
+    GIANT_CHECK(in_one == 50 && in_four == static_cast<usize>(k_most_ways_mb * 0.5 / (3.0 * way_megabytes(4))));
+    // Put away they stay and count; of a set put away before any was cut, none does.
+    const double mb = warm.state.building_loads->warm_mb;
+    GIANT_CHECK(mb > 28.0 * 3.0 * 1.5 && mb <= k_most_ways_mb * 0.5);
+    warm.state.tool.kind = ViewportTool::Kind::position;
+    building_frame(warm.commands, warm.state);
+    GIANT_CHECK(warm.state.building_loads->warm_mb == mb);
+    Fixture away;
+    away.state.scene.building_sets = f.state.scene.building_sets;
+    for (const world::BuildingPiece& p : f.state.scene.building_sets[0].pieces) {
+        if (!p.mesh.empty()) GIANT_CHECK(away.meshes.load(p.mesh).mesh != nullptr);
+    }
+    away.state.tool.build_set = "kit";
+    away.state.tool.kind = ViewportTool::Kind::build;
+    building_frame(away.commands, away.state);
+    GIANT_CHECK(away.state.building_loads->warm_mb > 20.0);
+    away.state.tool.kind = ViewportTool::Kind::position;
+    building_frame(away.commands, away.state);
+    GIANT_CHECK(away.state.building_loads->warm_mb < 1e-6 && away.state.building_loads->warm_made.empty());
 }

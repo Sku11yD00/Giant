@@ -30,7 +30,7 @@ std::optional<float> lay_lake(const Terrain& terrain, std::span<const WaterPoint
 
 struct WaterBed {
     float depth = 1.5f;      // metres of water at its deepest (a narrow river's bed less: its sides are never steeper than `side`)
-    float side = 0.6f;       // the bed's slope under the water, metres a metre (gentler for a step or two from a wide water's shore)
+    float side = 0.6f;       // the bed's slope under the water, metres a metre (gentler for a step or two from a wide water's shore, and all down a lake's that has the room)
     float bank = 0.7f;       // the slope the ground is cut back to where it stands over the water (gentler at the foot, here and there)
     float rim = 0.25f;       // metres the bank stands over the water at least (a wide water's: from a step or two past the shore)
 };
