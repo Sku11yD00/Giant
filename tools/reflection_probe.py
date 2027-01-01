@@ -92,6 +92,8 @@ def main() -> int:
                      ("rain_pale", eye(0.0), "rain"), ("rain_face", eye(0.0, True), "rain"),
                      ("night_pale", eye(0.0), "night"), ("night_face", eye(0.0, True), "night"), ("night_room", eye(60.0), "night"), ("night_room_face", eye(60.0, True), "night"),
                      ("low_sun_face", eye(0.0, True), "low sun"), ("overcast_face", eye(0.0, True), "overcast")]
+            keep = ("day_pale", "day_metal", "day_face", "room", "room_face", "rain_pale", "night_face", "night_room", "night_room_face", "low_sun_face", "overcast_face")
+            views = [view for view in views if view[0] in keep]
             now = None
             for name, (at, look), state in views:
                 if state != now:
@@ -119,19 +121,20 @@ def main() -> int:
 
                 def mid(values):
                     return sorted(values)[len(values) // 2]
-                times = {True: [], False: []}
-                for turn in range(4):
-                    for quick in ((True, False) if turn % 2 == 0 else (False, True)):
-                        tool("set_render_settings", {"quick_reflections": quick})
-                        editor.hover(20)
-                        times[quick].append(mid([editor.gpu_passes(30).get("shading", 0.0) for _ in range(3)]))
-                print(f"reflection_probe: {name}: settled {settled}; shading quick {mid(times[True]):.3f}, whole {mid(times[False]):.3f} "
-                      f"({', '.join(f'{v:.3f}' for v in times[True])} / {', '.join(f'{v:.3f}' for v in times[False])})", flush=True)
-                for quick in (True, False):
-                    tool("set_render_settings", {"quick_reflections": quick, "auto_exposure": False})
+                ways = (("whole", 0), ("70", 70), ("80", 80), ("85", 85), ("90", 90))
+                times = {way: [] for way, _ in ways}
+                for turn in range(3):
+                    for way, share in (ways if turn % 2 == 0 else ways[::-1]):
+                        tool("set_render_settings", {"quick_reflections": share > 0, "steps_trial": share})
+                        editor.hover(15)
+                        times[way].append(mid([editor.gpu_passes(30).get("shading", 0.0) for _ in range(3)]))
+                print(f"reflection_probe: {name}: settled {settled}; shading " + ", ".join(
+                    f"{way} {mid(v):.3f} ({', '.join(f'{x:.3f}' for x in v)})" for way, v in times.items()), flush=True)
+                for way, share in ways:
+                    tool("set_render_settings", {"quick_reflections": share > 0, "steps_trial": share, "auto_exposure": False})
                     editor.hover(30)
-                    tool("capture_screenshot", {"max_width": 3840, "file_name": f"reflect_{name}_{'quick' if quick else 'whole'}"})
-                tool("set_render_settings", {"quick_reflections": True, "auto_exposure": True})
+                    tool("capture_screenshot", {"max_width": 3840, "file_name": f"reflect_{name}_{way}"})
+                tool("set_render_settings", {"quick_reflections": True, "steps_trial": 80, "auto_exposure": True})
                 if name in ("day_face", "room_face"):
                     # Slowly round the head: where the trace fades out must not be a line that crosses the cheek.
                     for step in range(5):

@@ -1500,6 +1500,7 @@ struct RenderSettings {
     // less work. With smooth_reflections (the nearest voxel alone is traced on). Off: traced until
     // nothing is left to see, to compare with.
     bool quick_reflections = true;
+    u32 steps_trial = 0;
     // Reflections on glossy surfaces (lit views): a cone through the lit
     // voxel world along the mirror direction, as wide as the highlight
     // (needs gi), and, where what it meets is on screen, a sharp one from

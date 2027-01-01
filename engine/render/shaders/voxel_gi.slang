@@ -909,6 +909,7 @@ float4 voxel_bounce(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3 p, 
 static bool g_smooth_reflections = true;
 // RenderSettings::quick_reflections (shading's own; the water's mirror is never rough enough for it).
 static bool g_quick_reflections = false;
+static float g_quick_enough = 0.7; // TRIAL
 
 // What a reflection's sample at camera-relative `p` meets on `level` (voxels_around for
 // reflections): the 2 x 2 x 2 voxels round the point, weighted by distance, so a ray passing close
@@ -1058,7 +1059,7 @@ float4 trace_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3
     const bool quick = g_quick_reflections && cone_tan > k_quick_from;
     // (What is taken is cut off at `most` exactly: a ray a hair's breadth under it takes next to
     // nothing more, so where cones end is no line across a floor.)
-    const float most = quick ? lerp(1.0, k_quick_enough, smoothstep(k_quick_from, k_quick_whole, cone_tan)) : 1.0;
+    const float most = quick ? lerp(1.0, g_quick_enough, smoothstep(k_quick_from, k_quick_whole, cone_tan)) : 1.0;
     const float enough = min(most - 1e-4, 0.95);
     bool sea = false;
     float t = max(1.5 * own, start);
