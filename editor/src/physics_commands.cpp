@@ -87,9 +87,9 @@ Json kept_json(const world::Scene& scene, const sim::ScenePhysicsStats& s, const
     return out;
 }
 
-// What is wet (WetThings), the wettest first (64 at most).
 constexpr const char* k_wet_soles[render::k_wet_soles] = {"shoe", "boot", "bare"}; // (render::WetSole's)
 
+// What is wet (WetThings), the wettest first (64 at most).
 Json wet_json(const PhysicsState& p) {
     std::vector<const WetThings::Wet*> list;
     for (const auto& [key, w] : p.wet().things()) list.push_back(&w);

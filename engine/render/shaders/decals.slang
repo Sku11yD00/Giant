@@ -234,10 +234,11 @@ float sole_distance(float2 q, bool left) {
 // brighter the later it dries), `water` of it left: it dries from its rims and its thin places in, each print (`seed`)
 // in its own way, pressed harder on one end or side than the next. `aa`: a pixel, in q.
 float sole_wet(uint picture, float2 q, bool left, uint seed, float water, float aa) {
-    const float2 at = float2(left ? -q.x : q.x, -q.y); // (the pictures: a right foot's, its toes at the top)
+    const float2 at = float2(left ? q.x : -q.x, -q.y); // (the pictures: a right foot's, its toes at the top)
     uint w, h;
     read_texture_nonuniform(picture).GetDimensions(w, h);
-    const float mip = max(log2(max(0.5 * aa * float(h), 1e-6)), 0.0);
+    // (`aa` is of its width. No coarser than eight texels across: its edges would be wet, and it a box.)
+    const float mip = clamp(log2(max(0.5 * aa * float(w), 1e-6)), 0.0, max(log2(float(min(w, h))) - 3.0, 0.0));
     const float late = read_texture_nonuniform(picture).SampleLevel(get_sampler(k_sampler_linear_wrap), at * 0.5 + 0.5, mip).r;
     const float2 lean = float2(hash01(seed), hash01(seed ^ 0x51ed27u)) * 2.0 - 1.0;
     const float2 turn = 6.2831853 * float2(hash01(seed ^ 0x7f4a7c15u), hash01(seed ^ 0x1234567u));
@@ -246,7 +247,8 @@ float sole_wet(uint picture, float2 q, bool left, uint seed, float water, float 
     // (Far off its grooves and its ground blend: so does where it is dry.)
     const float soft = lerp(0.07, 0.45, saturate(mip * 0.2));
     // (Thin where it is about to dry, so lighter.)
-    return saturate(water * 4.0) * smoothstep(dry - soft, dry + soft, late) * smoothstep(0.0, 0.05, late) *
+    const float rim = saturate((1.0 - max(abs(at.x), abs(at.y))) / max(aa, 0.02));
+    return rim * saturate(water * 4.0) * smoothstep(dry - soft, dry + soft, late) * smoothstep(0.0, 0.05, late) *
            lerp(0.55, 1.0, smoothstep(dry, dry + 0.45, late));
 }
 
@@ -384,7 +386,8 @@ void apply_decals(uint buffer, uint decal_offset, uint tile_offset, uint entry_o
                 const bool left = (d.shape & k_decal_left) != 0u;
                 float share;
                 if (foot && d.maps[3] != k_decal_no_map) {
-                    share = sole_wet(d.maps[3], p.xz * 2.0, left, d.seed, d.color_opacity.a, pixel_q);
+                    // (Its colour's first: how much of it its reach leaves.)
+                    share = d.color_opacity.r * sole_wet(d.maps[3], p.xz * 2.0, left, d.seed, d.color_opacity.a, pixel_q);
                 } else {
                     const float within = foot ? sole_distance(p.xz * 2.0, left) : decal_distance(3u, p.xz * 2.0, d.seed);
                     share = d.color_opacity.a * smoothstep(0.0, soft, within);

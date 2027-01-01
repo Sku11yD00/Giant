@@ -132,6 +132,16 @@ GIANT_TEST("decals: a wet decal keeps its shape; unknown shapes are cracks") {
     const DecalTexture texture = [](TextureId id, bool srgb, float) { return id == 7 && !srgb ? 70u : 1u; };
     GIANT_CHECK(to_gpu(d, {}, texture).maps[3] == 70u && to_gpu(d, {}, texture).maps[0] == rhi::k_no_descriptor);
     GIANT_CHECK(to_gpu(d, {}, texture).shape == (5u | k_decal_patch_bit | k_decal_foot_bit));
+    // Near the end of its reach it fades as it is, no drier.
+    d.opacity = 0.5f;
+    d.reach = 10.0f;
+    d.position = {0.0, 0.0, 9.0};
+    GIANT_CHECK(to_gpu(d, {}, texture).color_opacity[3] == 0.5f);
+    GIANT_CHECK(to_gpu(d, {}, texture).color_opacity[0] == decal_fade(10.0f, 9.0f) && decal_fade(10.0f, 9.0f) < 1.0f);
+    GIANT_CHECK(to_gpu(d, {}).color_opacity[3] < 0.5f); // (an outline: all in one)
+    d.opacity = 1.0f;
+    d.reach = 0.0f;
+    d.position = {};
     d.foot = 0;
     GIANT_CHECK(to_gpu(d, {}, texture).maps[3] == rhi::k_no_descriptor);
     d.height_map = k_no_texture;

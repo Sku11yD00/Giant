@@ -84,6 +84,13 @@ void EditorPanels::draw_water() {
         bool drips = m_state.physics->drips().on;
         if (ImGui::Checkbox("Drips and wet footprints", &drips)) run("set_wet_things", {{"drips", drips}}, 0);
         item_help("Drips and wet footprints", "Water runs off what was in it, and it leaves wet marks where it walks and stands.");
+        if (drips) {
+            constexpr const char* k_names[render::k_wet_soles] = {"Shoes", "Boots", "Bare feet"};
+            constexpr const char* k_values[render::k_wet_soles] = {"shoe", "boot", "bare"};
+            int sole = static_cast<int>(m_state.physics->drips().sole);
+            if (ImGui::Combo("Footprints of", &sole, k_names, static_cast<int>(render::k_wet_soles))) run("set_wet_things", {{"footprints", k_values[sole]}}, 0);
+            item_help("Footprints of", "What people's wet prints look like: a shoe's tread, a boot's, or bare toes.");
+        }
         float dry = m_state.physics->wet().dry_seconds;
         if (ImGui::SliderFloat("Seconds to dry", &dry, 10.0f, 600.0f, "%.0f", ImGuiSliderFlags_Logarithmic)) {
             run("set_wet_things", {{"dry_seconds", std::clamp(dry, 1.0f, 3600.0f)}}, 0);
