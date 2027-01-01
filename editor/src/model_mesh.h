@@ -44,8 +44,10 @@ geometry::ImportResult model_import(const world::Model& model, std::vector<u32>*
 
 // A model of a mesh's triangles, all of `colour`: points at the same place joined (its corners' normals and
 // uvs split them in the mesh), and neighbouring triangles in one plane joined into faces while the faces stay
-// convex (a box's 12 triangles are its 6 faces).
-world::Model model_from_mesh(std::string name, const geometry::TriangleMesh& mesh, const Vec3& colour);
+// convex (a box's 12 triangles are its 6 faces). `own_corners`: the mesh gives each of its faces corners of
+// its own (blocks do), so the faces are those it was made with: whole where they are not convex (the side of
+// stairs), and still cut where a cut goes on from face to face (round a doorway), which a loop cut needs.
+world::Model model_from_mesh(std::string name, const geometry::TriangleMesh& mesh, const Vec3& colour, bool own_corners = false);
 
 // What a face is: its normal (Newell's: the way its corners turn, any size), the middle of its corners, its area.
 Vec3 face_normal(const world::Model& model, const world::ModelFace& face);

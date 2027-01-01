@@ -154,6 +154,14 @@ def whole_faces(points, normals, triangles, place_of):
         across[a, b] = across[b, c] = across[c, a] = t
         n = (points[b] - points[a]).cross(points[c] - points[a])
         flat.append(n.normalized() if n.length > 1e-12 else None)
+
+    def in_one_plane(t, o):
+        # (By distance, not by angle: the panes of a wide flat cylinder turn by less than a tenth of a degree.)
+        if flat[t] is None or flat[o] is None or flat[t].dot(flat[o]) < 0.999:
+            return False
+        out = [points[v] - points[triangles[t][0]] for v in triangles[o]]
+        return all(abs(d.dot(flat[t])) < 1e-5 + 1e-6 * d.length for d in out)
+
     groups = Groups(len(triangles))
     for t, tri in enumerate(triangles):
         for k in range(3):
@@ -161,8 +169,8 @@ def whole_faces(points, normals, triangles, place_of):
             if o is None or o <= t:
                 continue
             first = normals[tri[0]]
-            lit_flat = all(first.dot(normals[v]) > 0.99999 for v in (*tri, *triangles[o]))
-            if lit_flat or (flat[t] is not None and flat[o] is not None and flat[t].dot(flat[o]) > 0.999995):
+            lit_flat = all((first - normals[v]).length < 1e-6 for v in (*tri, *triangles[o]))
+            if lit_flat or in_one_plane(t, o):
                 groups.join(t, o)
     members = {}
     for t in range(len(triangles)):

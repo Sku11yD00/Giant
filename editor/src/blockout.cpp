@@ -198,13 +198,14 @@ public:
     Builder(const Vec3& lo, const Vec3& hi) : m_lo(lo), m_hi(hi) {}
 
     // A flat polygon (convex, its corners in order either way round): wound so its front looks along `out`.
-    void face(std::initializer_list<Vec3> corners, const Vec3& out) {
-        std::vector<Vec3> p(corners);
+    void face(std::initializer_list<Vec3> corners, const Vec3& out) { polygon(std::vector<Vec3>(corners), out); }
+    // (Not convex is fine too where its first corner sees all of it.)
+    void polygon(std::vector<Vec3> p, const Vec3& out) {
         if (p.size() < 3) return;
         Vec3 n{};
         for (usize i = 1; i + 1 < p.size(); ++i) n = n + cross(p[i] - p[0], p[i + 1] - p[0]);
         if (length(n) < 1e-10f) return; // (no area)
-        if (dot(n, out) < 0.0f) std::reverse(p.begin(), p.end());
+        if (dot(n, out) < 0.0f) std::reverse(p.begin() + 1, p.end()); // (the first stays first)
         n = normalize_or_zero(dot(n, out) < 0.0f ? n * -1.0f : n);
         const u32 base = static_cast<u32>(m_mesh.vertices.size());
         for (const Vec3& q : p) m_mesh.vertices.push_back({q, n, uv(q, n)});
@@ -223,33 +224,67 @@ public:
         face({{lo.x, lo.y, lo.z}, {hi.x, lo.y, lo.z}, {hi.x, hi.y, lo.z}, {lo.x, hi.y, lo.z}}, {0, 0, -1});
     }
 
-    // A wall (the box lo..hi, its face along x and y) with an opening through it along z: x from ox0 to ox1, y
-    // from oy0 to oy1 (oy0 above lo.y: a window's sill under it). `round`: the opening's top is a half circle
-    // reaching oy1.
-    void wall_with_opening(const Vec3& lo, const Vec3& hi, float ox0, float ox1, float oy0, float oy1, bool round) {
-        box(lo, {ox0, hi.y, hi.z});                       // beside it, left
-        box({ox1, lo.y, lo.z}, hi);                       // and right
-        if (oy0 > lo.y + 1e-6f) box({ox0, lo.y, lo.z}, {ox1, oy0, hi.z}); // under it
-        if (!round) {
-            box({ox0, oy1, lo.z}, {ox1, hi.y, hi.z}); // over it
-            return;
+    // One closed skin round the cells of a grid that are solid: a quad for each side of a solid cell with nothing
+    // beyond it. Cells share their cut lines, so every quad's sides and corners are its neighbours' too: nothing
+    // hidden inside, and a loop cut runs on from face to face.
+    template <typename Solid>
+    void cells(const std::vector<float>& xs, const std::vector<float>& ys, const std::vector<float>& zs, Solid solid) {
+        const std::array<i32, 3> n{static_cast<i32>(xs.size()) - 1, static_cast<i32>(ys.size()) - 1, static_cast<i32>(zs.size()) - 1};
+        const auto full = [&](i32 i, i32 j, i32 k) { return i >= 0 && j >= 0 && k >= 0 && i < n[0] && j < n[1] && k < n[2] && solid(i, j, k); };
+        for (i32 k = 0; k < n[2]; ++k) {
+            for (i32 j = 0; j < n[1]; ++j) {
+                for (i32 i = 0; i < n[0]; ++i) {
+                    if (!full(i, j, k)) continue;
+                    const Vec3 a{xs[static_cast<usize>(i)], ys[static_cast<usize>(j)], zs[static_cast<usize>(k)]};
+                    const Vec3 b{xs[static_cast<usize>(i) + 1], ys[static_cast<usize>(j) + 1], zs[static_cast<usize>(k) + 1]};
+                    for (const float side : {-1.0f, 1.0f}) {
+                        const i32 d = side > 0.0f ? 1 : -1;
+                        const float x = side > 0.0f ? b.x : a.x, y = side > 0.0f ? b.y : a.y, z = side > 0.0f ? b.z : a.z;
+                        if (!full(i + d, j, k)) face({{x, a.y, a.z}, {x, b.y, a.z}, {x, b.y, b.z}, {x, a.y, b.z}}, {side, 0, 0});
+                        if (!full(i, j + d, k)) face({{a.x, y, a.z}, {b.x, y, a.z}, {b.x, y, b.z}, {a.x, y, b.z}}, {0, side, 0});
+                        if (!full(i, j, k + d)) face({{a.x, a.y, z}, {b.x, a.y, z}, {b.x, b.y, z}, {a.x, b.y, z}}, {0, 0, side});
+                    }
+                }
+            }
         }
-        // Over a round top: a strip of the wall above each piece of the arc, its underside the arc.
+    }
+
+    // A wall (the box lo..hi, its face along x and y) with an opening through it along z, x from ox0 to ox1, as
+    // high as `top` in the middle and round above: a half circle.
+    void arch(const Vec3& lo, const Vec3& hi, float ox0, float ox1, float top) {
         const float r = (ox1 - ox0) * 0.5f;
         const float cx = (ox0 + ox1) * 0.5f;
-        const float cy = oy1 - r;
-        const auto arc = [&](u32 k) {
+        const float cy = top - r; // where the round begins: the piers are cut there, so its corners are theirs too
+        const bool straight = cy > lo.y + 1e-4f;
+        const float foot = straight ? cy : lo.y;
+        for (const bool left : {true, false}) {
+            const float x0 = left ? lo.x : ox1, x1 = left ? ox0 : hi.x;
+            const float in = left ? 1.0f : -1.0f; // toward the opening
+            const float inner = left ? x1 : x0, outer = left ? x0 : x1;
+            for (const bool low : {true, false}) {
+                if (low && !straight) continue;
+                const float y0 = low ? lo.y : foot, y1 = low ? foot : hi.y;
+                face({{x0, y0, lo.z}, {x1, y0, lo.z}, {x1, y1, lo.z}, {x0, y1, lo.z}}, {0, 0, -1});
+                face({{x0, y0, hi.z}, {x1, y0, hi.z}, {x1, y1, hi.z}, {x0, y1, hi.z}}, {0, 0, 1});
+                face({{outer, y0, lo.z}, {outer, y1, lo.z}, {outer, y1, hi.z}, {outer, y0, hi.z}}, {-in, 0, 0});
+                if (low) face({{inner, y0, lo.z}, {inner, y1, lo.z}, {inner, y1, hi.z}, {inner, y0, hi.z}}, {in, 0, 0});
+            }
+            face({{x0, lo.y, lo.z}, {x1, lo.y, lo.z}, {x1, lo.y, hi.z}, {x0, lo.y, hi.z}}, {0, -1, 0});
+            face({{x0, hi.y, lo.z}, {x1, hi.y, lo.z}, {x1, hi.y, hi.z}, {x0, hi.y, hi.z}}, {0, 1, 0});
+        }
+        const auto round = [&](u32 k) {
             const float a = k_pi * static_cast<float>(k) / static_cast<float>(k_arch_segments);
             // (From the left side to the right; the ends exactly at the opening's sides.)
-            const float x = k == 0 ? ox0 : k == k_arch_segments ? ox1 : cx - r * std::cos(a);
-            return Vec3{x, cy + r * std::sin(a), 0.0f};
+            if (k == 0 || k == k_arch_segments) return Vec3{k == 0 ? ox0 : ox1, foot, 0.0f};
+            return Vec3{cx - r * std::cos(a), cy + r * std::sin(a), 0.0f};
         };
-        face({{ox0, hi.y, lo.z}, {ox1, hi.y, lo.z}, {ox1, hi.y, hi.z}, {ox0, hi.y, hi.z}}, {0, 1, 0}); // its top
+        // Over it a strip of the wall for each piece of the round.
         for (u32 k = 0; k < k_arch_segments; ++k) {
-            const Vec3 a = arc(k), b = arc(k + 1);
+            const Vec3 a = round(k), b = round(k + 1);
             for (const float z : {lo.z, hi.z}) {
                 face({{a.x, a.y, z}, {b.x, b.y, z}, {b.x, hi.y, z}, {a.x, hi.y, z}}, {0.0f, 0.0f, z == lo.z ? -1.0f : 1.0f});
             }
+            face({{a.x, hi.y, lo.z}, {b.x, hi.y, lo.z}, {b.x, hi.y, hi.z}, {a.x, hi.y, hi.z}}, {0, 1, 0});
             const Vec3 in{cx - (a.x + b.x) * 0.5f, cy - (a.y + b.y) * 0.5f, 0.0f}; // toward the round's middle
             face({{a.x, a.y, lo.z}, {b.x, b.y, lo.z}, {b.x, b.y, hi.z}, {a.x, a.y, hi.z}}, in);
         }
@@ -332,17 +367,22 @@ geometry::ImportResult block_import(const Block& block) {
         break;
     }
     case BlockShape::stairs: {
-        const float run = w / static_cast<float>(b.steps), rise = h / static_cast<float>(b.steps);
+        // (Each line worked out once: what two faces share is the same number in both.)
+        const auto part = [&b](float whole, u32 i) { return i == b.steps ? whole : whole * static_cast<float>(i) / static_cast<float>(b.steps); };
+        const auto at_x = [&](u32 i) { return i == b.steps ? hi.x : lo.x + part(w, i); };
         for (u32 i = 0; i < b.steps; ++i) {
-            const float x0 = lo.x + run * static_cast<float>(i);
-            const float x1 = i + 1 == b.steps ? hi.x : x0 + run;
-            const float y0 = rise * static_cast<float>(i);
-            const float y1 = i + 1 == b.steps ? h : y0 + rise;
+            const float x0 = at_x(i), x1 = at_x(i + 1), y0 = part(h, i), y1 = part(h, i + 1);
             out.face({{x0, y1, lo.z}, {x1, y1, lo.z}, {x1, y1, hi.z}, {x0, y1, hi.z}}, {0, 1, 0});   // its tread
             out.face({{x0, y0, lo.z}, {x0, y1, lo.z}, {x0, y1, hi.z}, {x0, y0, hi.z}}, {-1, 0, 0});  // its riser
-            for (const float z : {lo.z, hi.z}) {
-                out.face({{x0, 0.0f, z}, {x1, 0.0f, z}, {x1, y1, z}, {x0, y1, z}}, {0.0f, 0.0f, z == lo.z ? -1.0f : 1.0f});
+        }
+        // Each side one face: from the back's foot, which sees all of it, along the bottom and up the steps.
+        for (const float z : {lo.z, hi.z}) {
+            std::vector<Vec3> side{{hi.x, 0.0f, z}, {lo.x, 0.0f, z}};
+            for (u32 i = 0; i < b.steps; ++i) {
+                side.push_back({at_x(i), part(h, i + 1), z});
+                side.push_back({at_x(i + 1), part(h, i + 1), z});
             }
+            out.polygon(std::move(side), {0.0f, 0.0f, z == lo.z ? -1.0f : 1.0f});
         }
         out.face({{hi.x, 0.0f, lo.z}, {hi.x, h, lo.z}, {hi.x, h, hi.z}, {hi.x, 0.0f, hi.z}}, {1, 0, 0});
         out.face({{lo.x, 0.0f, lo.z}, {hi.x, 0.0f, lo.z}, {hi.x, 0.0f, hi.z}, {lo.x, 0.0f, hi.z}}, {0, -1, 0});
@@ -350,28 +390,34 @@ geometry::ImportResult block_import(const Block& block) {
     }
     case BlockShape::cylinder: out.cylinder(b.size, b.sides); break;
     case BlockShape::doorway:
-    case BlockShape::window:
-    case BlockShape::arch: {
+    case BlockShape::window: {
         const float ow = b.opening_width * 0.5f;
-        const float sill = b.shape == BlockShape::window ? b.sill : 0.0f;
-        out.wall_with_opening(lo, hi, -ow, ow, sill, sill + b.opening_height, b.shape == BlockShape::arch);
+        const bool window = b.shape == BlockShape::window && b.sill > 1e-4f;
+        std::vector<float> ys{lo.y};
+        if (window) ys.push_back(b.sill);
+        ys.push_back((window ? b.sill : 0.0f) + b.opening_height);
+        ys.push_back(hi.y);
+        out.cells({lo.x, -ow, ow, hi.x}, ys, {lo.z, hi.z}, [&](i32 i, i32 j, i32) { return i != 1 || j != (window ? 1 : 0); });
         break;
     }
+    case BlockShape::arch: out.arch(lo, hi, -b.opening_width * 0.5f, b.opening_width * 0.5f, b.opening_height); break;
     case BlockShape::room: {
         const float t = b.wall;
         const float top = b.ceiling ? h - t : h;
-        out.box(lo, {hi.x, t, hi.z});                                        // floor
-        if (b.ceiling) out.box({lo.x, top, lo.z}, hi);                       // ceiling
-        out.box({lo.x, t, hi.z - t}, {hi.x, top, hi.z});                     // back wall
-        out.box({lo.x, t, lo.z + t}, {lo.x + t, top, hi.z - t});             // left
-        out.box({hi.x - t, t, lo.z + t}, {hi.x, top, hi.z - t});             // right
-        const Vec3 front_lo{lo.x, t, lo.z}, front_hi{hi.x, top, lo.z + t};
+        std::vector<float> xs{lo.x, lo.x + t}, ys{lo.y, t};
         if (b.door) {
-            const float ow = b.opening_width * 0.5f;
-            out.wall_with_opening(front_lo, front_hi, -ow, ow, t, t + b.opening_height, false);
-        } else {
-            out.box(front_lo, front_hi);
+            xs.insert(xs.end(), {-b.opening_width * 0.5f, b.opening_width * 0.5f});
+            ys.push_back(t + b.opening_height);
         }
+        xs.insert(xs.end(), {hi.x - t, hi.x});
+        ys.push_back(top);
+        if (b.ceiling) ys.push_back(h);
+        const i32 last_x = static_cast<i32>(xs.size()) - 2, last_y = static_cast<i32>(ys.size()) - 2;
+        out.cells(xs, ys, {lo.z, lo.z + t, hi.z - t, hi.z}, [&](i32 i, i32 j, i32 k) {
+            if (j == 0 || (b.ceiling && j == last_y)) return true;     // floor and ceiling
+            if (b.door && k == 0 && i == 2 && j == 1) return false;    // the doorway, in the front wall
+            return i == 0 || i == last_x || k != 1;                    // the walls
+        });
         break;
     }
     }

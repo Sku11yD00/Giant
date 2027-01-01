@@ -184,14 +184,18 @@ struct Part {
 
 void add_placed(geometry::TriangleMesh& into, const geometry::TriangleMesh& mesh, const Vec3& scale, const Quat& turn, const Vec3& at) {
     const u32 base = static_cast<u32>(into.vertices.size());
+    const auto least = [](float s) { return std::copysign(std::max(std::fabs(s), 1e-6f), s); };
     for (geometry::Vertex v : mesh.vertices) {
         v.position = rotate(turn, Vec3{v.position.x * scale.x, v.position.y * scale.y, v.position.z * scale.z}) + at;
-        const Vec3 n{v.normal.x / std::max(std::fabs(scale.x), 1e-6f), v.normal.y / std::max(std::fabs(scale.y), 1e-6f),
-                     v.normal.z / std::max(std::fabs(scale.z), 1e-6f)};
+        const Vec3 n{v.normal.x / least(scale.x), v.normal.y / least(scale.y), v.normal.z / least(scale.z)};
         v.normal = normalize_or_zero(rotate(turn, n));
         into.vertices.push_back(v);
     }
-    for (const u32 i : mesh.indices) into.indices.push_back(base + i);
+    // (Mirrored: its triangles run the other way round.)
+    const bool mirrored = scale.x * scale.y * scale.z < 0.0f;
+    for (usize t = 0; t + 2 < mesh.indices.size(); t += 3) {
+        for (const usize k : {usize{0}, usize{mirrored ? 2u : 1u}, usize{mirrored ? 1u : 2u}}) into.indices.push_back(base + mesh.indices[t + k]);
+    }
 }
 
 // A unit cube of that size with the grid in metres (a cube entity's middle at its origin).

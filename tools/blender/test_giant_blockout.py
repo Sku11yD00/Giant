@@ -895,6 +895,22 @@ def test_outline_touching_itself(folder):
     check(all(len(loop) == 3 for loop, _ in found), "an outline that touches itself stays triangles")
 
 
+def test_flat_cylinder(folder):
+    """Its panes turn by almost nothing from one to the next, and are a face each all the same."""
+    sides, rx, rz = 40, 4.141, 0.112
+    points, normals, triangles = [], [], []
+    for i in range(sides + 1):
+        a = 2 * math.pi * (i % sides) / sides
+        for y in (0, 3):
+            points.append(Vector((rx * math.cos(a), y, rz * math.sin(a))))
+            normals.append(Vector((math.cos(a) / rx, 0, math.sin(a) / rz)).normalized())
+    for i in range(sides):
+        a = 2 * i
+        triangles += [(a, a + 1, a + 3), (a, a + 3, a + 2)]
+    faces = gb.whole_faces(points, normals, triangles, gb.same_places(points))
+    check(len(faces) == sides and all(len(loop) == 4 for loop, _ in faces), f"a pane each: {len(faces)}")
+
+
 def test_grid(folder):
     fresh()
     path = os.path.join(folder, "blockout.glb")
@@ -978,7 +994,7 @@ def test_file(path, folder):
 def main():
     for test in (test_opens, test_there_and_back, test_every_kind, test_copies, test_replaces, test_noticed, test_scene_habits, test_over_time,
                  test_between_files, test_sets_and_curves,
-                 test_outline_touching_itself, test_grid, test_refuses):
+                 test_outline_touching_itself, test_flat_cylinder, test_grid, test_refuses):
         with tempfile.TemporaryDirectory() as folder:
             test(folder)
     for path in sys.argv[1:]:

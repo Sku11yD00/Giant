@@ -147,6 +147,8 @@ std::vector<ModelEdge> edge_list(const Json& args) {
 // A model of what an entity draws now: a block, a cube or a made box, in its own metres with its scale taken in.
 std::optional<Model> model_for(const EditorState& state, const Entity& e, const std::string& name, std::string& why) {
     geometry::TriangleMesh mesh;
+    const Vec3 s = e.transform.scale;
+    const bool mirrored = s.x * s.y * s.z < 0.0f; // (its faces then run the other way round)
     if (e.shape == world::Shape::cube) {
         mesh = geometry::make_cube();
     } else if (e.shape == world::Shape::mesh) {
@@ -154,6 +156,9 @@ std::optional<Model> model_for(const EditorState& state, const Entity& e, const 
             Model copy = *m;
             copy.name = name;
             for (Vec3& p : copy.points) p = {p.x * e.transform.scale.x, p.y * e.transform.scale.y, p.z * e.transform.scale.z};
+            if (mirrored) {
+                for (world::ModelFace& f : copy.faces) std::reverse(f.corners.begin(), f.corners.end());
+            }
             return copy;
         }
         std::optional<geometry::ImportResult> made = MeshLibrary::made_import(e.mesh);
@@ -179,7 +184,10 @@ std::optional<Model> model_for(const EditorState& state, const Entity& e, const 
     for (geometry::Vertex& v : mesh.vertices) {
         v.position = Vec3{v.position.x * e.transform.scale.x, v.position.y * e.transform.scale.y, v.position.z * e.transform.scale.z};
     }
-    Model m = model_from_mesh(name, mesh, e.material.base_color);
+    if (mirrored) {
+        for (usize t = 0; t + 2 < mesh.indices.size(); t += 3) std::swap(mesh.indices[t + 1], mesh.indices[t + 2]);
+    }
+    Model m = model_from_mesh(name, mesh, e.material.base_color, e.shape == world::Shape::mesh && is_block_path(e.mesh));
     Vec3& c = m.colours[0];
     c = {std::clamp(c.x, 0.0f, 1.0f), std::clamp(c.y, 0.0f, 1.0f), std::clamp(c.z, 0.0f, 1.0f)};
     return m;

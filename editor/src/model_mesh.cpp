@@ -351,7 +351,90 @@ geometry::ImportResult model_import(const Model& model, std::vector<u32>* face_o
     return r;
 }
 
-world::Model model_from_mesh(std::string name, const geometry::TriangleMesh& mesh, const Vec3& colour) {
+namespace {
+
+// The faces a mesh was made with that gives each corners of its own: its triangles joined where they share two
+// of them and lie in one plane (a cylinder's side is one strip of shared corners, each pane a face), each face
+// the one line round its triangles. What has more than one such line, or one that meets itself, stays triangles.
+std::vector<world::ModelFace> faces_as_made(const Model& m, const geometry::TriangleMesh& mesh, const std::vector<u32>& point_of) {
+    const u32 count = static_cast<u32>(mesh.indices.size() / 3);
+    std::vector<u32> up(count);
+    for (u32 t = 0; t < count; ++t) up[t] = t;
+    const auto of = [&up](u32 t) {
+        while (up[t] != t) t = up[t] = up[up[t]];
+        return t;
+    };
+    std::unordered_map<u64, u32> edge_of; // a directed edge of two corners -> its triangle
+    std::vector<Vec3> normals(count);
+    for (u32 t = 0; t < count; ++t) {
+        const u32* c = &mesh.indices[static_cast<usize>(t) * 3];
+        for (usize k = 0; k < 3; ++k) edge_of.emplace(directed(c[k], c[(k + 1) % 3]), t);
+        const Vec3 a = m.points[point_of[c[0]]];
+        normals[t] = normalize_or_zero(cross(m.points[point_of[c[1]]] - a, m.points[point_of[c[2]]] - a));
+    }
+    for (u32 t = 0; t < count; ++t) {
+        const u32* c = &mesh.indices[static_cast<usize>(t) * 3];
+        for (usize k = 0; k < 3; ++k) {
+            const auto across = edge_of.find(directed(c[(k + 1) % 3], c[k]));
+            if (across == edge_of.end() || dot(normals[t], normals[across->second]) < 0.999f) continue;
+            // (By distance, not by angle: panes of a wide flat cylinder turn by less than a tenth of a degree.)
+            const u32* o = &mesh.indices[static_cast<usize>(across->second) * 3];
+            const Vec3 from = m.points[point_of[c[0]]];
+            bool flat = true;
+            for (usize j = 0; j < 3; ++j) {
+                const Vec3 d = m.points[point_of[o[j]]] - from;
+                flat = flat && std::fabs(dot(d, normals[t])) < 1e-5f + 1e-6f * length(d);
+            }
+            if (flat) up[of(t)] = of(across->second);
+        }
+    }
+    std::map<u32, std::vector<u32>> groups;
+    for (u32 t = 0; t < count; ++t) groups[of(t)].push_back(t);
+    std::vector<world::ModelFace> faces;
+    for (const auto& [first, triangles] : groups) {
+        std::map<u32, u32> after; // along the border: a corner -> the next
+        bool one = true;
+        for (const u32 t : triangles) {
+            const u32* c = &mesh.indices[static_cast<usize>(t) * 3];
+            for (usize k = 0; k < 3; ++k) {
+                const u32 a = c[k], b = c[(k + 1) % 3];
+                const auto back = edge_of.find(directed(b, a));
+                if (back != edge_of.end() && of(back->second) == first) continue;
+                one = after.emplace(a, b).second && one;
+            }
+        }
+        world::ModelFace f;
+        if (one && after.size() >= 3 && after.size() <= world::k_max_face_corners) {
+            u32 at = after.begin()->first;
+            do {
+                f.corners.push_back(point_of[at]);
+                const auto next = after.find(at);
+                one = next != after.end();
+                if (one) at = next->second;
+            } while (one && at != after.begin()->first && f.corners.size() <= after.size());
+            std::vector<u32> sorted = f.corners;
+            std::sort(sorted.begin(), sorted.end());
+            one = one && f.corners.size() == after.size() && std::adjacent_find(sorted.begin(), sorted.end()) == sorted.end();
+        } else {
+            one = false;
+        }
+        if (one) {
+            faces.push_back(std::move(f));
+            continue;
+        }
+        for (const u32 t : triangles) {
+            const u32* c = &mesh.indices[static_cast<usize>(t) * 3];
+            world::ModelFace triangle;
+            triangle.corners = {point_of[c[0]], point_of[c[1]], point_of[c[2]]};
+            faces.push_back(std::move(triangle));
+        }
+    }
+    return faces;
+}
+
+} // namespace
+
+world::Model model_from_mesh(std::string name, const geometry::TriangleMesh& mesh, const Vec3& colour, bool own_corners) {
     Model m;
     m.name = std::move(name);
     m.colours = {colour};
@@ -364,6 +447,12 @@ world::Model model_from_mesh(std::string name, const geometry::TriangleMesh& mes
         const auto [it, made] = at.emplace(key, static_cast<u32>(m.points.size()));
         if (made) m.points.push_back(p);
         point_of[i] = it->second;
+    }
+    if (own_corners) {
+        m.faces = faces_as_made(m, mesh, point_of);
+        clean_faces(m);
+        drop_unused(m);
+        return m;
     }
     for (usize t = 0; t + 2 < mesh.indices.size(); t += 3) {
         ModelFace f;

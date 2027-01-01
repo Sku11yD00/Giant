@@ -10,11 +10,13 @@
 
 #include "giant_test.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <random>
 
 using namespace giant;
 using namespace giant::editor;
@@ -131,6 +133,105 @@ GIANT_TEST("blockout: every shape is closed, faces out, holds what its size says
         for (const geometry::Vertex& v : r.mesh.vertices) y_lo = std::min(y_lo, v.position.y);
         GIANT_CHECK(std::fabs(y_lo) < 1e-5f);
     }
+}
+
+namespace {
+
+// What a block's shape holds, in cubic metres, by its measures.
+double block_holds(const Block& given) {
+    const Block b = resolved(given);
+    const double w = b.size.x, h = b.size.y, d = b.size.z, ow = b.opening_width, oh = b.opening_height, t = b.wall;
+    switch (b.shape) {
+    case BlockShape::box: return w * h * d;
+    case BlockShape::ramp: return w * h * d * 0.5;
+    case BlockShape::stairs: return w * h * d * 0.5 * (1.0 + 1.0 / b.steps);
+    case BlockShape::cylinder: return static_cast<double>(b.sides) * 0.125 * w * d * std::sin(2.0 * static_cast<double>(k_pi) / b.sides) * h;
+    case BlockShape::doorway:
+    case BlockShape::window: return (w * h - ow * oh) * d;
+    case BlockShape::arch: return (w * h - ow * (oh - ow * 0.5) - 16.0 * 0.125 * ow * ow * std::sin(static_cast<double>(k_pi) / 16.0)) * d; // (16 pieces round)
+    case BlockShape::room:
+        return w * h * d - (w - 2 * t) * (h - t - (b.ceiling ? t : 0.0)) * (d - 2 * t) - (b.door ? ow * oh * t : 0.0);
+    }
+    return 0.0;
+}
+
+// A corner of one face in the middle of another's side: a loop cut stops there, and light leaks through.
+bool sides_meet_corners(const world::Model& m) {
+    std::map<std::pair<u32, u32>, int> sides;
+    for (const world::ModelFace& f : m.faces) {
+        for (usize i = 0; i < f.corners.size(); ++i) ++sides[{f.corners[i], f.corners[(i + 1) % f.corners.size()]}];
+    }
+    return std::all_of(sides.begin(), sides.end(), [&](const auto& s) { return s.second == 1 && sides.contains({s.first.second, s.first.first}); });
+}
+
+} // namespace
+
+GIANT_TEST("blockout: every shape is one closed skin, whatever its measures, and its model's faces meet side to side") {
+    std::mt19937 rng(11);
+    const auto pick = [&rng](float lo, float hi) { return std::round((lo + (hi - lo) * static_cast<float>(rng() % 10001) / 10000.0f) * 1000.0f) * 0.001f; };
+    for (usize s = 0; s < k_block_shape_count; ++s) {
+        u32 made = 0;
+        for (u32 i = 0; i < 400; ++i) {
+            Block b;
+            b.shape = static_cast<BlockShape>(s);
+            const float x = pick(0.3f, 12.0f), y = pick(0.3f, 6.0f), z = pick(0.05f, 9.0f);
+            b.size = {x, y, z};
+            if (i % 2 == 1) { // (else the defaults)
+                b.opening_width = pick(0.1f, 2.0f);
+                b.opening_height = pick(0.1f, 3.0f);
+                b.sill = pick(0.0f, 1.5f);
+                b.wall = pick(0.05f, 0.4f);
+                b.steps = 1 + static_cast<u32>(rng() % 40);
+                b.sides = 3 + static_cast<u32>(rng() % 60);
+            }
+            b.ceiling = i % 3 == 0;
+            b.door = i % 5 < 3;
+            if (!block_problem(b).empty()) continue;
+            ++made;
+            const geometry::ImportResult r = block_import(b);
+            const double holds = block_holds(b);
+            GIANT_CHECK(closed_mesh(r.mesh));
+            GIANT_CHECK(std::fabs(mesh_volume(r.mesh) - holds) < 1e-3 + 1e-4 * holds);
+            const world::Model m = model_from_mesh("m", r.mesh, {0.5f, 0.5f, 0.5f}, true);
+            GIANT_CHECK(world::model_problem(m).empty() && sides_meet_corners(m));
+            GIANT_CHECK(std::fabs(mesh_volume(model_import(m).mesh) - holds) < 1e-3 + 1e-4 * holds);
+            if (b.shape != BlockShape::stairs && b.shape != BlockShape::cylinder && b.shape != BlockShape::ramp) {
+                GIANT_CHECK(std::all_of(m.faces.begin(), m.faces.end(), [](const world::ModelFace& f) { return f.corners.size() == 4; }));
+            }
+        }
+        GIANT_CHECK(made > 60);
+    }
+}
+
+GIANT_TEST("blockout: a loop cut runs right round a doorway, a window, an arch and along stairs") {
+    for (const BlockShape shape : {BlockShape::doorway, BlockShape::window, BlockShape::arch, BlockShape::stairs}) {
+        Block b;
+        b.shape = shape;
+        b.size = {4.0f, 3.0f, shape == BlockShape::stairs ? 2.0f : 0.3f};
+        world::Model m = model_from_mesh("m", block_import(b).mesh, {0.5f, 0.5f, 0.5f}, true);
+        // Across its depth: everything that runs from front to back is cut in two.
+        ModelEdge across{};
+        for (const ModelEdge& e : model_edges(m)) {
+            const Vec3 d = m.points[e[1]] - m.points[e[0]];
+            if (std::fabs(d.z) > 0.2f && std::max(m.points[e[0]].y, m.points[e[1]].y) < 1e-4f) across = e;
+        }
+        const usize faces = m.faces.size();
+        const usize ring = edge_ring(m, across).size();
+        GIANT_CHECK(ring >= 8);
+        GIANT_CHECK(loop_cut(m, across, 0.5f).empty());
+        GIANT_CHECK(m.faces.size() == faces + ring && sides_meet_corners(m));
+    }
+}
+
+GIANT_TEST("blockout: a mirrored block's model and export face out") {
+    Fixture f;
+    const world::EntityId id = f.block({{"shape", "ramp"}, {"size", {4, 2, 3}}, {"position", {0, 0, 0}}});
+    f.state.scene.modify(id)->transform.scale = {-1.0f, 1.0f, 1.0f};
+    GIANT_CHECK(f.run("export_blockout", {{"file", f.file("mirrored.glb")}}).ok);
+    const geometry::ImportResult out = geometry::import_gltf_file(path_from_utf8(f.file("mirrored.glb")));
+    GIANT_CHECK(out.ok() && closed_mesh(out.mesh) && std::fabs(mesh_volume(out.mesh) - 12.0) < 1e-3);
+    GIANT_CHECK(f.run("make_model", {{"id", id}}).ok);
+    GIANT_CHECK(f.state.scene.models.size() == 1 && std::fabs(mesh_volume(model_import(f.state.scene.models[0]).mesh) - 12.0) < 1e-3);
 }
 
 GIANT_TEST("blockout: add_block, push a face, change the shape, undo each") {
