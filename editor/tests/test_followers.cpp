@@ -11,7 +11,6 @@
 
 #include "giant/world/scene.h"
 
-#include <chrono>
 #include <cmath>
 #include <map>
 #include <thread>
@@ -73,8 +72,11 @@ struct Fixture {
         for (int i = 0; i < static_cast<int>(seconds * 10.0 + 0.5); ++i) {
             nav.follow(state.scene, state.scene.untaken_changes());
             nav.update(state.scene);
+            while (nav.building() != 0) { // (a slow build's map keeps up with its clock)
+                std::this_thread::yield();
+                nav.update(state.scene);
+            }
             GIANT_CHECK(run("step_physics", {{"seconds", 0.1}}).ok);
-            std::this_thread::sleep_for(std::chrono::milliseconds(2));
         }
     }
     // Time moved on until `done` (looked at each half second) or `seconds` have gone: what a wait is for, so a
@@ -333,4 +335,55 @@ GIANT_TEST("followers: one that cannot walk now waits; a way not found is lost a
     f.player.feet = {60.0, 0.0, 80.0};
     f.until(25.0, [&] { return f.followers.find(a)->state == FollowerState::State::beside && f.apart(a, f.player.feet) < 2.2; });
     GIANT_CHECK(f.followers.find(a)->state == FollowerState::State::beside && f.apart(a, f.player.feet) < 2.2);
+}
+
+GIANT_TEST("followers: one whose leader stands on a floor no way leads to waits under it, asks no more, and sets off as it comes down") {
+    Fixture f;
+    f.floor();
+    const world::EntityId a = f.person(30.0, 64.0);
+    world::Entity block;
+    block.shape = world::Shape::cube;
+    block.body = world::BodyKind::fixed;
+    block.transform.position = {50.0, 1.5, 64.0};
+    block.transform.scale = {6.0f, 3.0f, 6.0f};
+    f.state.scene.add(block);
+    GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
+    f.playing = true;
+    f.player.feet = {50.0, 3.0, 64.0};
+    GIANT_CHECK(f.run("follow", {{"id", a}}).ok);
+    f.until(30.0, [&] { const WalkerState::Walker* w = f.walkers.find(a); return w != nullptr && f.followers.find(a)->state == FollowerState::State::beside && f.feet(a).x > 44.0; });
+    f.steps(3.0);
+    const FollowerState::Follower* fo = f.followers.find(a);
+    GIANT_CHECK(fo->state == FollowerState::State::beside && fo->why == "as near as it gets" && f.walkers.find(a)->short_of > 2.5 && std::fabs(f.feet(a).y) < 0.2);
+    const u64 asked = f.followers.plans();
+    f.steps(10.0);
+    GIANT_CHECK(f.followers.find(a)->state == FollowerState::State::beside && f.followers.plans() == asked);
+    f.player.feet = {60.0, 0.0, 64.0};
+    f.until(20.0, [&] { return f.apart(a, f.player.feet) < 2.2; });
+    GIANT_CHECK(f.apart(a, f.player.feet) < 2.2);
+}
+
+GIANT_TEST("walkers: one afloat over the bed it was sent to has arrived; under a floor in the air it has not") {
+    Fixture f;
+    register_water_commands(f.commands, f.state);
+    f.floor();
+    world::Entity deck;
+    deck.shape = world::Shape::cube;
+    deck.body = world::BodyKind::fixed;
+    deck.transform.position = {60.0, 8.9, 50.0};
+    deck.transform.scale = {8.0f, 0.2f, 8.0f};
+    f.state.scene.add(deck);
+    GIANT_CHECK(f.run("create_water", {{"name", "sea"}, {"kind", "sea"}, {"level", 5.0}}).ok);
+    const world::EntityId a = f.person(50.0, 50.0), b = f.person(60.0, 50.0);
+    GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
+    f.physics.flush(f.state.scene);
+    f.steps(0.5);
+    for (const world::EntityId id : {a, b}) GIANT_CHECK(f.run("walk_to", {{"id", id}, {"to", Json::array({id == a ? 50.0 : 60.0, 0, 50})}}).ok); // (up to the surface)
+    f.steps(12.0);
+    GIANT_CHECK(f.feet(a).y > 2.0 && f.feet(b).y > 2.0);
+    GIANT_CHECK(f.run("walk_to", {{"id", a}, {"to", Json::array({50.2, 0, 50})}}).ok && f.run("walk_to", {{"id", b}, {"to", Json::array({60.2, 9, 50})}}).ok);
+    f.steps(20.0);
+    const WalkerState::Walker *wa = f.walkers.find(a), *wb = f.walkers.find(b);
+    GIANT_CHECK(wa->phase == WalkerState::Phase::arrived && wa->short_of == 0.0);
+    GIANT_CHECK(wb->phase == WalkerState::Phase::failed && wb->short_of > 2.0);
 }

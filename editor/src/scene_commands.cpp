@@ -2048,20 +2048,6 @@ void place_cut_pieces(std::vector<world::KitPiece>& pieces, const world::Transfo
     }
 }
 
-// A kit just cut (or whose pieces were just made by `make`, given a seed over 0) in as many other ways as it is to
-// have, so placements side by side do not break alike: `make` gives the pieces of another, none where it cannot.
-void cut_other_ways(world::Kit& kit, const std::function<std::optional<std::vector<world::KitPiece>>(u32 seed)>& make) {
-    const u32 ways = kit.cuts != 0 ? std::min(kit.cuts, world::k_most_kit_cuts) : world::default_kit_cuts(kit.pieces.size());
-    std::vector<world::Kit> others;
-    for (u32 n = 1; n < ways; ++n) {
-        std::optional<std::vector<world::KitPiece>> pieces = make(n);
-        if (!pieces) break; // (the kit breaks all the same, less varied)
-        others.emplace_back().pieces = std::move(*pieces);
-    }
-    kit.other_cuts.set(std::move(others));
-    world::match_cuts(kit);
-}
-
 // The seed of another way to cut what was asked.
 MeshLibrary::CutAsk another_way(MeshLibrary::CutAsk ask, u32 n) {
     ask.seed += n * 7919u;
@@ -2149,7 +2135,12 @@ Recut recut_kits(MeshLibrary& meshes, std::vector<world::Kit>& kits,
         }
         const world::Kit was = kit;
         kit.pieces = std::move(*pieces);
-        if (!was.other_cuts.empty()) cut_other_ways(kit, [&](u32 n) { return cut(another_way(*ask, n)); });
+        if (!was.other_cuts.empty()) {
+            // (A file so heavy, grown since perhaps, that its ways alone take more than all building sets' may: in fewer, two at least.)
+            const MeshLibrary::Mesh* const file = meshes.find(ask->file);
+            const double each = way_megabytes(file != nullptr ? file->triangles : 0);
+            cut_other_ways(kit, [&](u32 n) { return kit.cuts == 0 && n > 1 && n * each > k_most_ways_mb ? std::nullopt : cut(another_way(*ask, n)); });
+        }
         world::each_piece(was, [&out](const world::KitPiece& p) {
             if (MeshLibrary::cut_ask(p.mesh)) out.gone.insert(p.mesh);
         });
@@ -2381,6 +2372,8 @@ CommandResult make_breakable(const Json& args, EditorState& state, CommandContex
             return;
         }
         kit.cuts = args.value("cut_ways", 0u);
+        // (Not a box's: panes are cut anew at each start of play, and a saved game's damage goes by the way each took.)
+        kit.in_turn = other_ways && !kit.pieces.empty() && kit.pieces.front().shape == world::Shape::mesh;
         if (other_ways) cut_other_ways(kit, other_ways);
         kind.kit = kit.name;
         kits_json.push_back({{"name", kit.name}, {"pieces", kit.pieces.size()}, {"cuts", kit.other_cuts.size() + 1}});
@@ -3064,6 +3057,7 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
              kit.strength = args.value("strength", kit.strength);
              if (cut_before != nullptr) kit.cuts = cut_before->cuts;
              kit.cuts = args.value("cut_ways", kit.cuts);
+             kit.in_turn = cut_before != nullptr ? cut_before->in_turn : cut_how.has_value();
              std::vector<EntityId> sources;
              DVec3 origin{};
              if (precut) {
@@ -3401,7 +3395,19 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
 
 } // namespace
 
-MeshLibrary::CutAsk building_piece_cut(const MeshLibrary::Mesh& whole) {
+void cut_other_ways(world::Kit& kit, const std::function<std::optional<std::vector<world::KitPiece>>(u32 way)>& make) {
+    const u32 ways = kit.cuts != 0 ? std::min(kit.cuts, world::k_most_kit_cuts) : world::default_kit_cuts(kit.pieces.size());
+    std::vector<world::Kit> others;
+    for (u32 n = 1; n < ways; ++n) {
+        std::optional<std::vector<world::KitPiece>> pieces = make(n);
+        if (!pieces) break; // (the kit breaks all the same, less varied)
+        others.emplace_back().pieces = std::move(*pieces);
+    }
+    kit.other_cuts.set(std::move(others));
+    world::match_cuts(kit);
+}
+
+MeshLibrary::CutAsk building_piece_cut(const MeshLibrary::Mesh& whole, u32 way) {
     MeshLibrary::CutAsk ask;
     ask.file = whole.path;
     ask.style = break_style_for(whole.material ? whole.material->surface : world::Surface::standard);
@@ -3411,17 +3417,17 @@ MeshLibrary::CutAsk building_piece_cut(const MeshLibrary::Mesh& whole) {
     ask.pieces = std::min<u32>(ask.pieces, 12);
     ask.under = 0;
     ask.seed = 1;
-    return ask;
+    return another_way(std::move(ask), way);
 }
 
 std::optional<std::vector<world::KitPiece>> cut_building_piece(MeshLibrary& meshes, const std::string& file, const world::Transform& fit,
-                                                               std::string& why) {
+                                                               std::string& why, u32 way) {
     const MeshLibrary::Loaded whole = meshes.load(file);
     if (whole.mesh == nullptr) {
         why = whole.error;
         return std::nullopt;
     }
-    const MeshLibrary::CutAsk ask = building_piece_cut(*whole.mesh);
+    const MeshLibrary::CutAsk ask = building_piece_cut(*whole.mesh, way);
     Json problems = Json::array();
     std::optional<std::vector<world::KitPiece>> pieces = cut_kit_pieces(meshes, ask, std::nullopt, false, problems, why);
     if (!pieces) return std::nullopt;

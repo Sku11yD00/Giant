@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <cmath>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace giant;
@@ -528,6 +529,105 @@ GIANT_TEST("travel: one with an entity walks its trip's way over the ground, rou
     GIANT_CHECK(w.walkers.size() == 0 && w.people.stats().walking == 0 && w.people.stats().made == 1);
     for (int i = 0; i < 4; ++i) w.frame(0.25);
     GIANT_CHECK(w.entity() != 0 && w.people.stats().made == 1 && w.people.stats().released == 0); // it stays
+}
+
+GIANT_TEST("travel: one whose way ends on a floor nothing leads up to has not arrived: its trip fails where it stands") {
+    // (Long frames and short: in short ones it is near the end before its walker has come to rest.)
+    // (From the 13th: the stairs at the floor's side, off the trip's way, which the map knows.)
+    for (int n = 0; n < 15; ++n) {
+        const bool stairs = n >= 9, aside = n >= 12;
+        const double step = n % 3 == 0 ? 0.1 : n % 3 == 1 ? 1.0 / 30.0 : 1.0 / 60.0, speed = n % 2 == 0 ? 1.4 : 3.0;
+        const DVec3 end{12.0 + 0.2 * (n % 4), 3.0, -484.0 + 0.3 * (n % 4)};
+        Walking w;
+        Fixture& f = w.f;
+        // A floor 3 m up over the way's end, with steps up to it along the way or not.
+        GIANT_CHECK(f.run("create_entity", {{"shape", "cube"}, {"position", at(12, 2.9, -484)}, {"scale", {6.0, 0.2, 6.0}}, {"body", "fixed"}}).ok);
+        for (int k = 0; stairs && k < 15; ++k) {
+            const double top = 0.2 * (k + 1);
+            GIANT_CHECK(f.run("create_entity", {{"shape", "cube"}, {"position", aside ? at(19.5 - 0.3 * k - 0.15, 0.5 * top, -483.5) : at(12, 0.5 * top, -491.5 + 0.3 * k + 0.15)}, {"scale", aside ? Json::array({0.3, top, 2.0}) : Json::array({2.0, top, 0.3})}, {"body", "fixed"}}).ok);
+        }
+        for (int i = 0; i < 4; ++i) w.frame(0.25);
+        GIANT_CHECK(f.run("send_person", {{"id", w.id}, {"to", at(end.x, end.y, end.z)}, {"speed", speed}}).ok);
+        // (As the editor's frame: the map follows the scene.)
+        const auto tick = [&](double seconds) {
+            w.nav.follow(f.state.scene, f.state.scene.untaken_changes());
+            w.nav.update(f.state.scene);
+            while (w.nav.building() != 0) {
+                std::this_thread::yield();
+                w.nav.update(f.state.scene);
+            }
+            w.frame(seconds);
+        };
+        const auto on = [&] {
+            const PeopleTravel::Trip* t = f.travel.trip(w.id);
+            return t != nullptr && t->phase != PeopleTravel::Phase::failed;
+        };
+        for (int i = 0; i * step < 120.0 && on(); ++i) tick(step);
+        for (int i = 0; i < 4; ++i) tick(0.1);
+        const PeopleTravel::Trip* t = f.travel.trip(w.id);
+        const PeopleTravel::Stats s = f.travel.stats();
+        const double height = f.where(w.id).y;
+        if (stairs) {
+            GIANT_CHECK(t == nullptr && s.arrived == 1 && s.failed == 0 && std::fabs(height - 3.0) < 0.2);
+        } else {
+            GIANT_CHECK(t != nullptr && t->phase == PeopleTravel::Phase::failed && std::string(t->reason) == "no way up there" && s.arrived == 0 && s.failed == 1);
+            GIANT_CHECK(std::fabs(height) < 0.2 && w.walkers.size() == 0 && w.people.stats().walking == 0);
+            // (Sent somewhere it can get to, it goes.)
+            GIANT_CHECK(f.run("send_person", {{"id", w.id}, {"to", at(4, 0, -486)}, {"speed", 3.0}}).ok);
+            for (int i = 0; i < 400 && on(); ++i) tick(0.1);
+            GIANT_CHECK(f.travel.trip(w.id) == nullptr && f.travel.stats().arrived == 1);
+        }
+        std::printf("  frames of %.3f s, %.1f m/s, %s stairs: %s, at height %.2f\n", step, speed, aside ? "beside its way," : stairs ? "with" : "without", t == nullptr ? "arrived" : "failed", height);
+    }
+}
+
+GIANT_TEST("travel: several sent upstairs at once all get up there, or all are told that no way leads up") {
+    for (int n = 0; n < 4; ++n) {
+        Walking w;
+        Fixture& f = w.f;
+        const auto box = [&](double x, double y, double z, double wide, double high, double deep) {
+            GIANT_CHECK(f.run("create_entity", {{"shape", "cube"}, {"position", at(x, y, z)}, {"scale", {wide, high, deep}}, {"body", "fixed"}}).ok);
+        };
+        // A floor 3 m up; stairs behind it, or a walkway from it to stairs whose foot is past the edge of the ground.
+        const bool stairs = n % 2 == 0;
+        box(12, 2.9, -484, 8, 0.2, 8);
+        if (!stairs) box(29, 2.9, -484, 26, 0.2, 2.4);
+        for (int k = 0; k < 15; ++k) {
+            const double off = 4.5 - 0.3 * k - 0.15, top = 0.2 * (k + 1);
+            if (stairs) box(12, 0.5 * top, -480 + off, 2, top, 0.3);
+            else box(42 + off, 0.5 * top, -484, 0.3, top, 2);
+        }
+        std::vector<world::PersonId> who{w.id};
+        for (int k = 1; k < 5; ++k) who.push_back(f.person(-2 - 0.9 * (k / 3), -500 + 0.9 * (k % 3)));
+        for (int i = 0; i < 4; ++i) w.frame(0.25);
+        for (usize k = 0; k < who.size(); ++k) {
+            const double x = 10.5 + 0.7 * static_cast<double>(k) + 0.2 * n, z = -485.5 + 0.6 * static_cast<double>(k * 2 % 5);
+            GIANT_CHECK(f.run("send_person", {{"id", who[k]}, {"to", at(x, 3, z)}, {"speed", 1.4 + 0.2 * static_cast<double>(k)}}).ok);
+        }
+        const auto going = [&] {
+            return std::any_of(who.begin(), who.end(), [&](world::PersonId id) {
+                const PeopleTravel::Trip* t = f.travel.trip(id);
+                return t != nullptr && t->phase != PeopleTravel::Phase::failed;
+            });
+        };
+        for (int i = 0; i < 3600 && going(); ++i) {
+            w.nav.follow(f.state.scene, f.state.scene.untaken_changes());
+            w.nav.update(f.state.scene);
+            while (w.nav.building() != 0) {
+                std::this_thread::yield();
+                w.nav.update(f.state.scene);
+            }
+            w.frame(1.0 / 30.0);
+        }
+        int right = 0;
+        for (const world::PersonId id : who) {
+            const PeopleTravel::Trip* t = f.travel.trip(id);
+            const bool up = std::fabs(f.where(id).y - 3.0) < 0.3;
+            right += stairs ? (t == nullptr && up ? 1 : 0) : (t != nullptr && t->phase == PeopleTravel::Phase::failed && !up ? 1 : 0);
+        }
+        std::printf("  %s: %d of %zu right\n", stairs ? "stairs behind it" : "stairs nobody gets on", right, who.size());
+        GIANT_CHECK(right == static_cast<int>(who.size()));
+    }
 }
 
 GIANT_TEST("travel: one given its entity part way along its trip begins at its pace, not from a standstill") {
