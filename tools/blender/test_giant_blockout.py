@@ -984,6 +984,7 @@ def main():
     for path in sys.argv[1:]:
         with tempfile.TemporaryDirectory() as folder:
             test_file(path, folder)
+    gb.unregister()  # (Python ending with an add-on still on crashes the bpy package of Blender 4.2)
     print(f"giant blockout: {len(failures)} failures")
     return 1 if failures else 0
 

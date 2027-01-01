@@ -45,8 +45,16 @@ blocks you have not worked on are updated, ones you have stay yours.
 - **Linked copies** (Alt+D) and collection instances share one file, so Giant draws
   a hundred equal pillars as cheaply as it can. Ordinary copies (Shift+D) are each a
   file of their own.
-- **Not sent**: hidden objects, breakables (they have their own export,
-  `docs/breakable-files.md`), and Blender's starting cube, which importing hides.
+- **Joining** (Ctrl+J) blocks or pieces is fine: the piece replaces all the blocks its
+  faces came from. A copy of a block replaces none unless you say so.
+- **Not sent**: hidden objects, helpers (not rendered, or drawn as wires, as boolean
+  cutters are), breakables (they have their own export, `docs/breakable-files.md`),
+  and Blender's starting cube, which importing hides.
+- **Deleted pieces** go from Giant too, the next time pieces are brought back. Hidden
+  ones stay there as they were.
+- **Several .blend files** can work on one blockout: import it into each. Do not make
+  the second with Save As: both would then count as the same work, and a piece only
+  one of them has would go from Giant when the other sends.
 - At most 32 materials on one piece, and 10,000 pieces at a time.
 
 ## The files
@@ -57,11 +65,14 @@ different mesh (at zero, Y up, metres) and `giant_pieces.json`, written last:
 ```json
 {"giant_pieces": 1, "units": "metres", "up": "y", "origin": [100, 0, -40],
  "pieces": [{"name": "Arch", "file": "Arch.glb", "position": [3, 0, 1.5],
-             "rotation": [0, 0, 0, 1], "scale": [1, 1, 1], "replaces": [12, 15]}]}
+             "rotation": [0, 0, 0, 1], "scale": [1, 1, 1], "replaces": [12, 15]}],
+ "gone": ["OldWall.glb"]}
 ```
 
 `origin` is the blockout's own, in the scene's metres; `position` is from there.
-`replaces` is a number or a list, or is left out.
+`replaces` is a number or a list, or is left out. `gone` names the files of pieces
+sent before and deleted since. `giant_files.json` is the add-on's own: which .blend
+each file there belongs to.
 
 `tools/blender/test_giant_blockout.py` checks the add-on (`pip install bpy`, then run
 it, with any `.glb` of `export_blockout` to try that one too).
