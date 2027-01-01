@@ -1,5 +1,5 @@
 """The water pieces after PR 753, each with a before and after or a close look, and what it costs: PC_ONLY=<names> of
-under, wet, float, plants, fish, tides, giants. Run as place_shots.py. Pictures: screenshots/pc_<piece>_<what>.png; notes
+under, splash, wet, float, plants, fish, tides, giants. Run as place_shots.py. Pictures: screenshots/pc_<piece>_<what>.png; notes
 in pc_shots.txt."""
 import json
 import os
@@ -13,7 +13,7 @@ from n2_gate import set_resolution
 
 WIDE = int(os.environ.get("PC_WIDE", 1920))
 QUICK = float(os.environ.get("PC_QUICK", 1.0))  # (waits times this: to try the script out)
-PIECES = os.environ.get("PC_ONLY", "under wet float plants fish tides giants").split()
+PIECES = os.environ.get("PC_ONLY", "under splash wet float plants fish tides giants").split()
 
 
 def main():
@@ -118,6 +118,22 @@ def main():
             wait(0.5)
             shot(f"under_bubbles_{k}")
         cost("under bubbles")
+
+    def splash():
+        land()
+        lake = place("lake", "mountain_lake")
+        lv = lake["level"]
+        tool("simulate", {"on": True})
+        for tag, size, mass, back in (("small", 0.3, 20.0, 3.0), ("crate", 0.8, 300.0, 5.0), ("great", 5.0, 60000.0, 24.0)):
+            look([0.0, lv + 0.3 * back, back], [0.0, lv + 0.1 * back, 0.0])
+            wait(0.5)
+            crate(tag, [0.0, lv + 3.0 * size ** 0.5 + 0.5 * size, 0.0], [size, size, size], mass)
+            for k in range(14):
+                editor.hover(3)
+                shot(f"splash_{tag}_{k}")
+            cost(f"splash {tag}")
+            wait(2.0)
+            tool("delete_entities", {"ids": [e["id"] for e in tool("list_entities").get("entities", []) if e.get("name") == tag]})
 
     def wet():
         land()
@@ -244,7 +260,7 @@ def main():
 
     try:
         set_resolution(editor, WIDE, WIDE * 9 // 16)
-        for name, run in (("under", under), ("wet", wet), ("float", floats), ("plants", plants), ("fish", fish), ("tides", tides), ("giants", giants)):
+        for name, run in (("under", under), ("splash", splash), ("wet", wet), ("float", floats), ("plants", plants), ("fish", fish), ("tides", tides), ("giants", giants)):
             attempt(name, run)
         log = str(tool("get_log"))
         say("errors: " + str([l for l in log.split("\\n") if "[error" in l][:8]))
