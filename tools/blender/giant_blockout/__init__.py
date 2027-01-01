@@ -170,7 +170,9 @@ def whole_faces(points, normals, triangles, place_of):
                 continue
             first = normals[tri[0]]
             lit_flat = all((first - normals[v]).length < 1e-6 for v in (*tri, *triangles[o]))
-            if lit_flat or in_one_plane(t, o):
+            # (A round side's panes meet where both ends of the edge are lit alike: only what crosses a pane joins.)
+            crosses = (normals[tri[k]] - normals[tri[(k + 1) % 3]]).length > 1e-6
+            if lit_flat or (crosses and in_one_plane(t, o)):
                 groups.join(t, o)
     members = {}
     for t in range(len(triangles)):
@@ -615,7 +617,7 @@ def open_blockout(path, context):
     about = scenes[glb.json.get("scene", 0)]
     origin = (about.get("extras") or {}).get("giant_origin")
     if origin is None:
-        raise Refused("Not a Giant blockout (the editor's Export to Blender writes them). Other .glb files: File > Import > glTF 2.0")
+        raise Refused("Not a Giant blockout (the editor's \"Export the blockout to Blender\" writes them). Other .glb files: File > Import > glTF 2.0")
     scene = context.scene
     first_time = "giant_origin" not in scene
     if first_time:
@@ -1234,7 +1236,7 @@ class GIANT_OT_refresh_faces(bpy.types.Operator):
 class GIANT_OT_send_pieces(bpy.types.Operator):
     bl_idname = "giant.send_pieces"
     bl_label = "Send Pieces to Giant"
-    bl_description = "Write every piece (what you modelled or changed, as shown) beside the blockout; in Giant press Bring Pieces Back. Blocks you left alone are not sent"
+    bl_description = "Write every piece (what you modelled or changed, as shown) beside the blockout; in Giant choose \"Bring back pieces made in Blender\". Blocks you left alone are not sent"
     bl_options = {"REGISTER", "UNDO"}
 
     directory: StringProperty(subtype="DIR_PATH", options={"SKIP_SAVE"})

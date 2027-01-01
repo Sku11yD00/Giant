@@ -54,6 +54,32 @@ bool good_name(std::string_view name) {
     });
 }
 
+std::string fresh_name(const world::Scene& scene, const Entity& e) {
+    std::string base = "model_" + std::to_string(e.id);
+    std::string name = base;
+    for (u32 n = 2; find_model(scene, name) != nullptr; ++n) name = base + "_" + std::to_string(n);
+    return name;
+}
+
+// Whether anything but entity `but` draws the model of this name: a copy of it, a kit's piece, a prefab's part.
+bool drawn_by_others(const world::Scene& scene, const std::string& name, EntityId but) {
+    const std::string path = std::string(k_model_prefix) + name + "/";
+    for (const Entity& e : scene.entities()) {
+        if (e.id != but && e.shape == world::Shape::mesh && e.mesh.starts_with(path)) return true;
+    }
+    for (const world::Kit& k : scene.kits) {
+        for (const world::KitPiece& p : k.pieces) {
+            if (p.mesh.starts_with(path)) return true;
+        }
+    }
+    for (const world::Prefab& p : scene.prefabs) {
+        for (const Entity& e : p.parts) {
+            if (e.mesh.starts_with(path)) return true;
+        }
+    }
+    return false;
+}
+
 // The entity drawing `model`: its mesh the model's version, a part a colour (the blockout grid on each).
 void dress(Entity& e, const Model& model) {
     e.shape = world::Shape::mesh;
@@ -86,9 +112,11 @@ Json model_json(const Entity& e, const Model& m, bool full) {
 // Puts `model` in the scene (in the place of the one of its name, else last) and dresses the entity in it, as
 // one undo step with what was there before.
 // `base`: the entity to dress (`before` with its scale taken into the model, say).
-CommandResult apply(EditorState& state, CommandContext& context, const Entity& before_ref, const Entity& base, const Model& model) {
+CommandResult apply(EditorState& state, CommandContext& context, const Entity& before_ref, const Entity& base, Model model) {
     // (Copies: the arguments may be the scene's own entity, changed below.)
     const Entity before = before_ref;
+    // A copy of a piece shares its model until one of them is edited: that one has its own from then on.
+    if (drawn_by_others(state.scene, model.name, before.id)) model.name = fresh_name(state.scene, before);
     if (std::string bad = world::model_problem(model); !bad.empty()) return CommandResult::failure(bad);
     const Model* had_ptr = find_model(state.scene, model.name);
     if (had_ptr == nullptr && state.scene.models.size() >= world::k_max_models) {
@@ -117,10 +145,18 @@ CommandResult apply(EditorState& state, CommandContext& context, const Entity& b
         }
     }
     *state.scene.modify(before.id) = after;
-    const auto set = [&state, put](const Entity& e, const std::optional<Model>& m, const std::string& name) {
+    const auto leave = [&state](const std::string& was, const std::string& now) {
+        if (state.meshes != nullptr && was != now) state.meshes->superseded(was, state.scene);
+    };
+    leave(before.mesh, after.mesh);
+    const auto set = [&state, put, leave](const Entity& e, const std::optional<Model>& m, const std::string& name) {
         put(m, name);
-        if (Entity* target = state.scene.modify(e.id)) *target = e;
         if (state.meshes != nullptr && e.shape == world::Shape::mesh) (void)state.meshes->load(e.mesh);
+        if (Entity* target = state.scene.modify(e.id)) {
+            const std::string was = target->mesh;
+            *target = e;
+            leave(was, e.mesh);
+        }
     };
     const std::string name = model.name;
     context.record(scene_change(
@@ -193,13 +229,6 @@ std::optional<Model> model_for(const EditorState& state, const Entity& e, const 
     return m;
 }
 
-std::string fresh_name(const world::Scene& scene, const Entity& e) {
-    std::string base = "model_" + std::to_string(e.id);
-    std::string name = base;
-    for (u32 n = 2; find_model(scene, name) != nullptr; ++n) name = base + "_" + std::to_string(n);
-    return name;
-}
-
 // make_model: the entity's model (made from what it draws, if it has none or is scaled).
 CommandResult make_model_now(EditorState& state, CommandContext& context, EntityId id, const std::optional<std::string>& asked) {
     const Entity* e = state.scene.find(id);
@@ -236,7 +265,9 @@ void register_model_commands(ai::CommandRegistry& registry, EditorState& state) 
         state.meshes->set_model_source([&state](std::string_view path) -> std::optional<geometry::ImportResult> {
             const std::optional<std::string> name = model_name_of_path(path);
             const Model* m = name ? find_model(state.scene, *name) : nullptr;
-            if (m == nullptr || model_path(*m) != path) return std::nullopt;
+            // (Another version: a copy far off, in a part of the world not loaded when the model was edited. It
+            // draws the model as it is now, never nothing.)
+            if (m == nullptr) return std::nullopt;
             return model_import(*m);
         });
     }
@@ -396,7 +427,7 @@ void register_model_commands(ai::CommandRegistry& registry, EditorState& state) 
                  if (need("colour")) colour_all(m, vec_of(args["colour"]));
              }
              if (!why.empty()) return CommandResult::failure(why);
-             if (m == *had) {
+             if (m == *had && e->mesh == model_path(m)) {
                  Json same = model_json(*e, m, false);
                  same["picked"] = picked;
                  return CommandResult::success(std::move(same));

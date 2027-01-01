@@ -122,6 +122,13 @@ Quat read_turn(const Json& args, Quat turn) {
     return turn;
 }
 
+// Hidden, and nothing one bumps into: what is only hidden still collides.
+Entity out_of_the_way(Entity e) {
+    e.visible = false;
+    e.body = world::BodyKind::none;
+    return e;
+}
+
 // Loads the block's mesh (made from its name at once): "" or why not.
 std::string load_block(EditorState& state, const std::string& path) {
     if (state.meshes == nullptr) return {};
@@ -413,10 +420,15 @@ void register_blockout_commands(ai::CommandRegistry& registry, EditorState& stat
              after.shape = world::Shape::mesh;
              after.mesh = block_path(b);
              if (std::string why = load_block(state, after.mesh); !why.empty()) return CommandResult::failure(why);
-             *state.scene.modify(id) = after;
              const auto set = [&state](const Entity& value) {
-                 if (Entity* target = state.scene.modify(value.id)) *target = value;
+                 if (block_of(value)) (void)load_block(state, value.mesh); // (let go since, maybe)
+                 if (Entity* target = state.scene.modify(value.id)) {
+                     const std::string was = target->mesh;
+                     *target = value;
+                     if (state.meshes != nullptr && was != value.mesh) state.meshes->superseded(was, state.scene);
+                 }
              };
+             set(after);
              context.record(scene_change(state, [set, before] { set(before); }, [set, after] { set(after); }));
              return CommandResult::success(entity_block_json(after, b));
          }});
@@ -544,7 +556,7 @@ void register_blockout_commands(ai::CommandRegistry& registry, EditorState& stat
          "and scale from the blockout's origin (in metres, Y up) and the block it was made over, if any (`replaces`, its "
          "entity's id, or a list of them). Each piece becomes a mesh entity with its file's own look at that place in the scene; a piece "
          "brought back before (an entity drawing the same file) is moved and its file read again instead. What it "
-         "replaces: `blocks` hide (default: hidden, kept to go back to), delete, or keep. One undo step. Returns the ids "
+         "replaces: `blocks` hide (default: hidden and no longer solid, `body` none, kept to go back to), delete, or keep. One undo step. Returns the ids "
          "made, moved and replaced, and those hidden because their file is in the pieces file's `gone` (deleted in Blender).",
          Json::parse(R"({"type": "object", "additionalProperties": false, "required": ["file"], "properties": {
              "file": {"type": "string", "minLength": 1, "maxLength": 1024},
@@ -646,6 +658,7 @@ void register_blockout_commands(ai::CommandRegistry& registry, EditorState& stat
                  if (again != nullptr) {
                      Entity now = *again;
                      now.transform = piece.at;
+                     if (!now.visible && now.body == world::BodyKind::none) now.body = world::BodyKind::fixed; // (gone before)
                      now.visible = true;
                      if (mesh != nullptr) take_file_look(*mesh, now.material, Json::object());
                      moved_ids.push_back(now.id);
@@ -673,22 +686,18 @@ void register_blockout_commands(ai::CommandRegistry& registry, EditorState& stat
                      if (std::find(replaced_ids.begin(), replaced_ids.end(), Json(r)) == replaced_ids.end()) replaced_ids.push_back(r);
                      if (what == "delete") {
                          if (std::find(to_delete.begin(), to_delete.end(), r) == to_delete.end()) to_delete.push_back(r);
-                     } else if (old->visible) {
-                         Entity hidden = *old;
-                         hidden.visible = false;
-                         change(*old, hidden);
+                     } else if (old->visible || old->body != world::BodyKind::none) {
+                         change(*old, out_of_the_way(*old));
                      }
                  }
              }
              Json gone_ids = Json::array();
              for (const std::string& file : gone) {
                  for (const Entity& e : state.scene.entities()) {
-                     if (e.shape != world::Shape::mesh || e.mesh != file || !e.visible) continue;
+                     if (e.shape != world::Shape::mesh || e.mesh != file || (!e.visible && e.body == world::BodyKind::none)) continue;
                      if (std::find(taken.begin(), taken.end(), e.id) != taken.end()) continue;
-                     Entity hidden = e;
-                     hidden.visible = false;
                      gone_ids.push_back(e.id);
-                     change(e, hidden);
+                     change(e, out_of_the_way(e));
                  }
              }
              if (!to_delete.empty()) *deleted = state.scene.remove_many(to_delete);

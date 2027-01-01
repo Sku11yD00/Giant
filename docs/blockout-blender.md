@@ -13,7 +13,8 @@ view: press N, open the **Giant** tab.
 
 ## Every time
 
-1. In Giant: export the blockout (`export_blockout`; `exports/blockout.glb`).
+1. In Giant: File > Blockout for Blender > **Export the blockout to Blender**
+   (`export_blockout`; `exports/blockout.glb`).
 2. In Blender: **Import Blockout**, pick that file. Every block is an object of
    its own with its name, in metres. Its faces are whole quads, so loop cuts run
    round them, and each has the colour you gave it in Giant, in Solid view too.
@@ -25,8 +26,9 @@ view: press N, open the **Giant** tab.
      blocks, then your piece last, and press **Set Blocks It Replaces**.
 4. **Send Pieces to Giant**. What you made or changed goes, as it is shown; blocks
    you left alone do not. **Send Only the Selected** sends just those.
-5. In Giant: bring the pieces back (`import_blockout_pieces`). Each stands where it
-   stood in Blender, and the blocks it replaces are hidden.
+5. In Giant: **Bring back pieces made in Blender** (`import_blockout_pieces`), beside
+   the export. Each stands where it stood in Blender and is solid in its new shape;
+   the blocks it replaces are hidden, and nothing bumps into them.
 
 Steps 3 to 5 can be done again and again: a piece sent before is updated where it
 is, even if you renamed it. Import the blockout again after changing it in Giant:

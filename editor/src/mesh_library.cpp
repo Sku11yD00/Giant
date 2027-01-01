@@ -48,6 +48,7 @@
 #include <string>
 #include <system_error>
 #include <string_view>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -1579,8 +1580,51 @@ std::shared_ptr<const geometry::ImportResult> MeshLibrary::given_model(const std
     return it == m_models.end() ? nullptr : it->second;
 }
 
+void MeshLibrary::superseded(const std::string& path, const world::Scene& scene) {
+    if (!is_model_path(path) && !is_block_path(path)) return;
+    std::erase(m_superseded, path);
+    m_superseded.push_back(path);
+    if (m_superseded.size() < k_spare_made * 2) return;
+    // (All but the newest at once: one look through the scene for many.)
+    const auto keep = m_superseded.end() - static_cast<std::ptrdiff_t>(k_spare_made);
+    std::unordered_set<std::string_view> old(m_superseded.begin(), keep);
+    const auto used = [&](const std::string& mesh) {
+        if (mesh.starts_with('@')) old.erase(mesh);
+    };
+    for (const world::Entity& e : scene.entities()) used(e.mesh);
+    for (const world::Kit& k : scene.kits) {
+        for (const world::KitPiece& p : k.pieces) used(p.mesh);
+    }
+    for (const world::ScatterLayer& l : scene.scatter) {
+        for (const world::ScatterItem& i : l.items) used(i.mesh);
+    }
+    for (const world::BuildingSet& s : scene.building_sets) {
+        for (const world::BuildingPiece& p : s.pieces) used(p.mesh);
+    }
+    for (const world::Prefab& p : scene.prefabs) {
+        for (const world::Entity& e : p.parts) used(e.mesh);
+    }
+    bool any = false;
+    for (const std::string_view one : old) {
+        const std::string file(one);
+        forget_loading(file);
+        if (job(file) != nullptr) continue; // (on its way: somebody asked for it)
+        const auto it = m_by_path.find(file);
+        if (it == m_by_path.end()) continue;
+        release(*it->second);
+        std::erase_if(m_meshes, [&](const std::unique_ptr<Mesh>& m) { return m.get() == it->second; });
+        m_by_path.erase(it);
+        const std::lock_guard lock(m_models_mutex);
+        m_models.erase(file);
+        any = true;
+    }
+    m_superseded.erase(m_superseded.begin(), keep);
+    if (any) ++m_version;
+}
+
 MeshLibrary::Loaded MeshLibrary::load(std::string_view path) {
     give_model(normalize(path));
+    if (path.starts_with('@')) std::erase(m_superseded, path); // (drawn again)
     if (const Mesh* mesh = find(path)) {
         return {mesh, {}};
     }

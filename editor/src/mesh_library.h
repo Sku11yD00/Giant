@@ -428,6 +428,11 @@ public:
     // only, by load, reload and load_later, before any other thread makes the mesh.
     using ModelSource = std::function<std::optional<geometry::ImportResult>(std::string_view path)>;
     void set_model_source(ModelSource source) { m_model_source = std::move(source); }
+    // A made shape ("@model/", "@block/") an edit has put another in the place of: kept a while (an undo is
+    // likely), then let go when nothing of `scene` draws it, so hundreds of edits to one piece leave a few
+    // shapes behind and not hundreds. Whoever goes back to one loads it again. Main thread.
+    static constexpr usize k_spare_made = 64;
+    void superseded(const std::string& path, const world::Scene& scene);
 
     // Imports the file unless it is loaded already. Failures are not kept,
     // so a fixed file can be tried again.
@@ -608,6 +613,7 @@ private:
     std::chrono::steady_clock::time_point m_handed_over{}; // when the last background loads went into the library
     std::vector<std::unique_ptr<Mesh>> m_meshes; // stable addresses
     std::unordered_map<std::string, Mesh*> m_by_path;
+    std::vector<std::string> m_superseded; // superseded()'s, each once, oldest first (at most twice k_spare_made)
     std::unordered_map<std::string, geometry::ImportResult> m_read_objects; // read_file_objects': "file|object"
     u64 m_version = 0;
     u64 m_serial = 0; // the last Mesh::serial given

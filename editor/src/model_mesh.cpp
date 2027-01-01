@@ -377,8 +377,13 @@ std::vector<world::ModelFace> faces_as_made(const Model& m, const geometry::Tria
         for (usize k = 0; k < 3; ++k) {
             const auto across = edge_of.find(directed(c[(k + 1) % 3], c[k]));
             if (across == edge_of.end() || dot(normals[t], normals[across->second]) < 0.999f) continue;
-            // (By distance, not by angle: panes of a wide flat cylinder turn by less than a tenth of a degree.)
             const u32* o = &mesh.indices[static_cast<usize>(across->second) * 3];
+            // Lit alike all over, one flat face. Else of a round side: its panes meet where both ends are lit alike,
+            // and only what crosses a pane joins. (However wide and flat: its panes turn by next to nothing there.)
+            const auto lit = [&](u32 corner) { return mesh.vertices[corner].normal; };
+            bool alike = true;
+            for (usize j = 0; j < 3; ++j) alike = alike && lit(c[j]) == lit(c[0]) && lit(o[j]) == lit(c[0]);
+            if (!alike && lit(c[k]) == lit(c[(k + 1) % 3])) continue;
             const Vec3 from = m.points[point_of[c[0]]];
             bool flat = true;
             for (usize j = 0; j < 3; ++j) {
