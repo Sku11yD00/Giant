@@ -1774,7 +1774,7 @@ float3 lamp_highlights(Extras e, Frame f, float2 position, float3 p, float view_
             continue;
         }
         if (lamp.shadow != 0u && e.local.atlas_on != 0u) {
-            falloff *= light_shadow(e.local, b, lamp, p, float3(0.0, 1.0, 0.0));
+            falloff *= light_shadow(e.local, b, lamp, p, float3(0.0, 1.0, 0.0), view_z * 2.0 / max(f.p11 * f.height, 1e-6));
         }
         const float wide = saturate(alpha + lamp.source_radius * inv_d * 0.5);
         const float v_dot_h = saturate(dot(to_eye, safe_normalize(l + to_eye, n)));

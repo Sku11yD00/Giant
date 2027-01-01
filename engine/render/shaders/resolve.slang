@@ -1302,6 +1302,7 @@ float3 local_lighting(Extras e, Frame f, float2 position, float3 world, float3 s
     const float f90 = lerp(lobes.f90, 1.0, metallic);
     const float3 diffuse_color = base * (1.0 - metallic);
     const float n_dot_v = max(dot(n, v), 1e-4);
+    const float pixel_size = depth * 2.0 / max(f.p11 * f.height, 1e-6) * shown_pixels(f);
     const float2 ab = dfg_lookup(e, n_dot_v, sqrt(alpha));
     const float3 energy = 1.0 + f0 * (1.0 / max(ab.x + ab.y, 0.05) - 1.0);
     // Rects' lobe (lights.slang's LTC): the pixel's, made at its first rect.
@@ -1336,7 +1337,8 @@ float3 local_lighting(Extras e, Frame f, float2 position, float3 world, float3 s
         }
         if (lobes.hair) {
             // Hair cards: lit from either side, shadowed on the light's
-            // (not asked where none of it would show).
+            // (not asked where none of it would show; their shadow's edges plain: thin
+            // cards, and a place of its own here for the longer filter does not fit).
             // From behind only by lamps that cast shadows: of the others
             // nothing says a head is in the way.
             const bool shadowed = light.shadow != 0u && e.local.atlas_on != 0u;
@@ -1362,14 +1364,18 @@ float3 local_lighting(Extras e, Frame f, float2 position, float3 world, float3 s
             sum += t;
             diffuse_part += t;
         }
+        // Its shadow, a panel's (from its middle: a point light's tiles) or a lamp's: asked for in one
+        // place, for each holds its own copy of a long piece of code ("Shader sizes" in
+        // docs/architecture.md).
+        float seen = 1.0;
+        if (light.shadow != 0u && e.local.atlas_on != 0u && (rect || max(n_dot_l, plain_dot_l) > 0.0)) {
+            seen = light_shadow(e.local, b, light, shadow_world, surface_n, pixel_size);
+        }
         if (rect) {
             // The whole panel (lights.slang's LTC): its highlight is its
             // shape, its light the broad face's. Its shadow is from its
             // middle (a point light's tiles), the window by its middle too.
-            float reach = light_window(light, d2);
-            if (light.shadow != 0u && e.local.atlas_on != 0u && reach > 0.0) {
-                reach *= light_shadow(e.local, b, light, shadow_world, surface_n);
-            }
+            const float reach = light_window(light, d2) * seen;
             if (reach <= 0.0 || e.dfg_size < 2u) {
                 continue;
             }
@@ -1394,11 +1400,9 @@ float3 local_lighting(Extras e, Frame f, float2 position, float3 world, float3 s
         if (max(n_dot_l, plain_dot_l) <= 0.0) {
             continue;
         }
-        if (light.shadow != 0u && e.local.atlas_on != 0u) {
-            falloff *= light_shadow(e.local, b, light, shadow_world, surface_n);
-            if (falloff <= 0.0) {
-                continue;
-            }
+        falloff *= seen;
+        if (falloff <= 0.0) {
+            continue;
         }
         const float3 h = safe_normalize(v + l, n);
         const float n_dot_h = saturate(dot(n, h));

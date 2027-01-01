@@ -94,14 +94,6 @@ float light_cone(LocalLight light, float3 l) {
 static const uint k_light_shadow_quarter = 128 * 128;
 static const uint k_light_shadow_bytes = 48; // gpu::LightShadow
 
-// One depth tap: 1 if `receiver` is as near as what the tile holds there.
-// (`first`: the face's first word; `size`: texels across it.)
-float light_shadow_tap(ByteAddressBuffer atlas, uint first, uint size, int2 texel, float receiver) {
-    const uint2 t = uint2(clamp(texel, int2(0, 0), int2(size - 1, size - 1)));
-    const float stored = asfloat(atlas.Load((first + t.y * size + t.x) * 4));
-    return stored <= receiver * 1.0005 ? 1.0 : 0.0;
-}
-
 // Where a camera-relative point `d` from a shadowed light (d = world -
 // position) falls in its tiles: the tile, the texel position (texel
 // centres at whole numbers), and its depth there (near / along). False:
@@ -113,6 +105,8 @@ struct LightTexel {
     uint size;  // texels across it
     float2 p;
     float receiver;
+    float lifted; // the same with the surface's plane half a texel further out: for a filter's outer taps
+    float2 slope; // the receiver's change a texel across the tile, along the plane through it facing `push_n`
     float near_dist;
     float along; // the point's distance along the face's axis (before the push)
     float texel; // a texel's size there, metres
@@ -125,6 +119,8 @@ bool light_texel(LocalLights ls, ByteAddressBuffer b, LocalLight light, float3 d
     o.size = 1u;
     o.p = float2(0.0, 0.0);
     o.receiver = 0.0;
+    o.lifted = 0.0;
+    o.slope = float2(0.0, 0.0);
     o.along = 0.0;
     o.texel = 0.0;
     o.d = d;
@@ -185,25 +181,86 @@ bool light_texel(LocalLights ls, ByteAddressBuffer b, LocalLight light, float3 d
     o.size = size;
     o.p = float2(0.5 + 0.5 * x, 0.5 - 0.5 * y) * float(size) - 0.5;
     o.receiver = near_dist / along;
+    // (The plane n.q = c holds near / along = near * n.(forward + x right + y up) / c. Tiles' y runs down.
+    // Limited to a texel's slope of 1 in 4: a plane the light runs along would take any depth.)
+    const float c = abs(dot(d, push_n));
+    const float lift = c > 5.5 * texel ? c / (c - 0.5 * texel) : 1.1;
+    const float2 across = float2(dot(push_n, right), -dot(push_n, up)) * (2.0 * tan_half * near_dist / float(size));
+    o.lifted = o.receiver * lift;
+    o.slope = across * (lift / (dot(d, push_n) < 0.0 ? min(-c, -1e-4) : max(c, 1e-4)));
+    o.slope *= min(1.0, 0.25 * o.receiver / max(length(o.slope), 1e-12));
     return true;
 }
 
-// How much of a light reaches `world` (camera-relative) on a surface
-// facing `surface_n`: 1 lit, 0 shadowed (bilinear between four taps).
+// Four neighbours along a row of a face's tile (its side's texel again past the side).
+float4 light_shadow_four(ByteAddressBuffer atlas, LightTexel t, int2 texel) {
+    const int last = int(t.size) - 1;
+    const uint row = t.first + uint(clamp(texel.y, 0, last)) * t.size;
+    const int first = clamp(texel.x, 0, last - 3);
+    const float4 four = asfloat(atlas.Load4((row + uint(first)) * 4));
+    if (first == texel.x) {
+        return four;
+    }
+    const int4 at = clamp(texel.x + int4(0, 1, 2, 3), 0, last) - first;
+    return float4(four[at.x], four[at.y], four[at.z], four[at.w]);
+}
+
+// How much of a shadowed light reaches `world` (camera-relative) on a surface
+// facing `surface_n`: 1 lit, 0 shadowed.
 // Moved off the surface by about a texel and a half (no acne).
-float light_shadow(LocalLights ls, ByteAddressBuffer b, LocalLight light, float3 world, float3 surface_n) {
+// An edge runs straight, without the tile's stairs: 3 x 3 filtered taps find it, 12 x 12 texels
+// draw it (shadow_edge_lit, common.slang). Both hold a texel against the surface's own depth
+// there (lifted by half a texel more) where that is nearer the lamp: near / along runs straight over
+// a tile, so exact on a flat face; not where it is further: past a wall's foot the tile holds the
+// floor, which would stand over the wall carried on down. Lit only where a texel within one and a
+// half is as far as the point itself: a floor carried on under a wall would let the light through
+// (and lamp_bounds.slang counts on it). 4 loads of four texels, 40 at an edge.
+// `pixel`: a pixel's size there, metres. Where a texel covers less, and with none given (the air,
+// drops, hair strands: no edge shows), the four nearest taps alone, bilinearly.
+float light_shadow(LocalLights ls, ByteAddressBuffer b, LocalLight light, float3 world, float3 surface_n, float pixel = 1e9) {
     LightTexel t;
     if (!light_texel(ls, b, light, world - light.position, surface_n, 1.5, t)) {
         return 1.0; // not drawn yet, or outside it: lit
     }
-    const int2 i = int2(floor(t.p));
-    const float2 w = t.p - floor(t.p);
     ByteAddressBuffer atlas = read_buffer(ls.atlas);
-    const float s00 = light_shadow_tap(atlas, t.first, t.size, i, t.receiver);
-    const float s10 = light_shadow_tap(atlas, t.first, t.size, i + int2(1, 0), t.receiver);
-    const float s01 = light_shadow_tap(atlas, t.first, t.size, i + int2(0, 1), t.receiver);
-    const float s11 = light_shadow_tap(atlas, t.first, t.size, i + int2(1, 1), t.receiver);
-    return lerp(lerp(s00, s10, w.x), lerp(s01, s11, w.x), w.y);
+    const float4 ones = float4(1.0, 1.0, 1.0, 1.0);
+    const float4 none = float4(0.0, 0.0, 0.0, 0.0);
+    const int2 base = int2(floor(t.p));
+    const float2 w = t.p - float2(base);
+    const float shows = saturate(3.0 - 3.0 * pixel / t.texel); // (all from one and a half pixels on)
+    if (shows <= 0.0) {
+        const float4 above = select(light_shadow_four(atlas, t, base) <= t.receiver * 1.0005, ones, none);
+        const float4 below = select(light_shadow_four(atlas, t, base + int2(0, 1)) <= t.receiver * 1.0005, ones, none);
+        return lerp(lerp(above.x, above.y, w.x), lerp(below.x, below.y, w.x), w.y);
+    }
+    const float4 x = float4(-1.0, 0.0, 1.0, 2.0) - w.x;
+    const float4 wx = float4(1.0 - w.x, 1.0, 1.0, w.x);     // (3 x 3 filtered taps)
+    const float4 close = max(1.5 - abs(x), 0.0);
+    float hard = 0.0;
+    float seen = 0.0;
+    [unroll] for (int j = -1; j <= 2; ++j) {
+        const float y = float(j) - w.y;
+        const float4 stored = light_shadow_four(atlas, t, base + int2(-1, j));
+        const float4 lit = select(stored <= (t.lifted + max(x * t.slope.x + y * t.slope.y, 0.0)) * 1.0005, ones, none);
+        const float4 plain = select(stored <= t.receiver * 1.0005, ones, none);
+        hard += dot(lit, wx) * (j == -1 ? 1.0 - w.y : (j == 2 ? w.y : 1.0));
+        seen += dot(plain, close) * max(1.5 - abs(y), 0.0);
+    }
+    hard /= 9.0;
+    if (seen <= 0.0 || hard <= 0.001 || hard >= 0.999) {
+        return seen <= 0.0 || hard <= 0.001 ? 0.0 : min(1.0, 4.0 * seen);
+    }
+    uint rows[12];
+    [loop] for (int v = 0; v < 12; ++v) {
+        const float y = float(v) - 5.0 - w.y;
+        rows[v] = 0u;
+        [loop] for (int u = 0; u < 12; u += 4) {
+            const float4 across = float(u) - 5.0 + float4(0.0, 1.0, 2.0, 3.0) - w.x;
+            const float4 stored = light_shadow_four(atlas, t, base + int2(u, v) - 5);
+            rows[v] |= shadow_edge_bits(stored <= (t.lifted + max(across * t.slope.x + y * t.slope.y, 0.0)) * 1.0005) << uint(u);
+        }
+    }
+    return min(lerp(hard, shadow_edge_mix(hard, shadow_edge_lit(rows, w)), shows), 4.0 * seen);
 }
 
 // How far light from a shadowed light goes through whatever is between it
