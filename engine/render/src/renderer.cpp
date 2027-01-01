@@ -696,7 +696,7 @@ Renderer::~Renderer() {
                                       m_histogram_readback[2]}) {
         m_device.destroy(b);
     }
-    for (const rhi::TextureHandle t : {m_sky_view, m_cloud_map, m_high_cloud_map, m_high_cloud_kinds[0], m_high_cloud_kinds[1], m_high_cloud_kinds[2], m_cloud_noise, m_cloud_stir[0], m_cloud_stir[1], m_cloud_shadow, m_clouds_a, m_clouds_raw, m_clouds_raw_b, m_clouds_b, m_shelter[0], m_shelter[1], m_cover, m_cover_falling, m_shore[0], m_shore[1], m_chop_move[0][0], m_chop_move[0][1], m_chop_move[0][2], m_chop_move[1][0], m_chop_move[1][1], m_chop_move[1][2], m_chop_move[2][0], m_chop_move[2][1], m_chop_move[2][2], m_chop_lean[0][0], m_chop_lean[0][1], m_chop_lean[0][2], m_chop_lean[1][0], m_chop_lean[1][1], m_chop_lean[1][2], m_chop_lean[2][0], m_chop_lean[2][1], m_chop_lean[2][2], m_ripples[0], m_ripples[1], m_foam_pattern, m_foam_pictures, m_sea_ice[0], m_sea_ice[1], m_sky_multi,
+    for (const rhi::TextureHandle t : {m_sky_view, m_cloud_map, m_high_cloud_map, m_high_cloud_kinds[0], m_high_cloud_kinds[1], m_high_cloud_kinds[2], m_cloud_noise, m_cloud_stir[0], m_cloud_stir[1], m_cloud_shadow, m_clouds_a, m_clouds_raw, m_clouds_raw_b, m_clouds_b, m_shelter[0], m_shelter[1], m_cover, m_cover_falling, m_shore[0], m_shore[1], m_chop_move[0][0], m_chop_move[0][1], m_chop_move[0][2], m_chop_move[1][0], m_chop_move[1][1], m_chop_move[1][2], m_chop_move[2][0], m_chop_move[2][1], m_chop_move[2][2], m_chop_lean[0][0], m_chop_lean[0][1], m_chop_lean[0][2], m_chop_lean[1][0], m_chop_lean[1][1], m_chop_lean[1][2], m_chop_lean[2][0], m_chop_lean[2][1], m_chop_lean[2][2], m_ripples[0], m_ripples[1], m_wakes[0][0], m_wakes[0][1], m_wakes[1][0], m_wakes[1][1], m_wakes[2][0], m_wakes[2][1], m_foam_pattern, m_foam_pictures, m_sea_ice[0], m_sea_ice[1], m_sky_multi,
                                        m_sky_aerial, m_sky_aerial_through, m_sky_ambient, m_air_light, m_zone_fog[0], m_zone_fog[1], m_aurora_map}) {
         m_device.destroy(t);
     }
@@ -8625,6 +8625,57 @@ bool Renderer::write_chop_levels(rhi::TextureHandle t, std::span<const float> fr
     return written;
 }
 
+// The waves of what moves in the water (FrameInput::water_wakes) into `out`. Their textures are made with the
+// first water drawn, not when something first goes in it.
+void Renderer::water_wakes(const FrameInput& frame, gpu::WaterChop& out) {
+    if (!(frame.settings.water && frame.settings.water_wakes)) return;
+    for (auto& set : m_wakes) {
+        for (rhi::TextureHandle& t : set) {
+            if (t.valid()) continue;
+            rhi::TextureDesc desc;
+            desc.width = k_water_wake_size;
+            desc.height = k_water_wake_size;
+            desc.format = rhi::Format::rgba16_float;
+            desc.usage = rhi::TextureUsage::sampled;
+            desc.mips = rhi::full_mip_count(k_water_wake_size, k_water_wake_size);
+            desc.name = "water: wakes";
+            t = m_device.create_texture(desc);
+            if (!t.valid()) return;
+        }
+    }
+    const WaterWakesInput& in = frame.water_wakes;
+    bool sound = in.version != 0 && std::isfinite(in.centre_x) && std::isfinite(in.centre_z);
+    for (u32 f = 0; sound && f < k_water_wake_fields; ++f) {
+        sound = in.field[f].size() == usize{k_water_wake_samples} * 4 && std::isfinite(in.sides[f]) && in.sides[f] > 0.001f && in.sides[f] < 1e5f;
+    }
+    if (!sound) return;
+    if (in.version != m_wakes_version) {
+        const u32 next = m_wakes_version == 0 ? 0u : (m_wakes_live + 1u) % 3u;
+        for (u32 f = 0; f < k_water_wake_fields; ++f) {
+            const std::span<const u8> bytes(reinterpret_cast<const u8*>(in.field[f].data()), in.field[f].size_bytes());
+            usize from = 0;
+            for (u32 side = k_water_wake_size, mip = 0; side > 0; side /= 2, ++mip) {
+                const usize count = static_cast<usize>(side) * side * 4 * sizeof(u16);
+                // (Not taken: none drawn this frame, for the squares stand elsewhere than those last written.)
+                if (!m_device.write_texture(m_wakes[next][f], mip, 0, bytes.subspan(from, count))) return;
+                from += count;
+            }
+        }
+        m_wakes_live = next;
+        m_wakes_version = in.version;
+    }
+    for (u32 f = 0; f < k_water_wake_fields; ++f) {
+        const double side = in.sides[f];
+        out.wake[f] = m_device.read_descriptor(m_wakes[m_wakes_live][f]);
+        out.wake_side[f] = in.sides[f];
+        out.wake_at_x[f] = static_cast<float>(frame.view.position.x - std::floor(frame.view.position.x / side) * side);
+        out.wake_at_z[f] = static_cast<float>(frame.view.position.z - std::floor(frame.view.position.z / side) * side);
+    }
+    out.wake_centre[0] = static_cast<float>(in.centre_x - frame.view.position.x);
+    out.wake_centre[1] = static_cast<float>(in.centre_z - frame.view.position.z);
+    out.on |= 32u;
+}
+
 // The ripples' fields (FrameInput::water_ripples) into `out`: written once, read from then on.
 void Renderer::water_ripples(const FrameInput& frame, gpu::WaterChop& out) {
     if (!(frame.settings.water && frame.settings.water_ripples)) return;
@@ -9149,12 +9200,14 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
         gpu::WaterChop chop{};
         water_chop(frame, chop);
         water_ripples(frame, chop);
+        water_wakes(frame, chop);
         water_foam_pattern(frame, chop);
         water_sea_ice(frame, chop);
         if (chop.on != 0u) {
             std::memcpy(bytes + chop_at, &chop, sizeof chop);
             m_stats.water_chop = (chop.on & 1u) != 0u;
             m_stats.water_ripples = (chop.on & 2u) != 0u;
+            m_stats.water_wakes = (chop.on & 32u) != 0u;
             m_stats.water_sea_ice = (chop.on & 8u) != 0u && sea_ice > 0.0f;
         }
     }

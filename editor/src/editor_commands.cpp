@@ -137,7 +137,7 @@ void register_editor_commands(ai::CommandRegistry& registry, EditorState& state)
          "Describes the running editor: version, graphics backend and adapter, whether the GPU "
          "validation layer runs, frames completed, the last frame's draw counts, frame times over the last 240 frames (average, median, 99th percentile, worst, hitches: frames 1.5x the median and 2 ms over it, and the times themselves, oldest first; wall clock, so vsync and "
          "time spent running commands count), the GPU's own time for the newest finished frame "
-         "and each of its passes (gpu: frame_ms and passes, from GPU timestamps; 0 ms on the "
+         "and each of its passes (gpu: frame_ms, upload_ms, what of it copied the frame's new data to the card, and passes, from GPU timestamps; 0 ms on the "
          "null backend) the window size in pixels (and `background`: opened with --background, never focused), and `arriving`: the view jumped over 64 m in a frame (never in a game being played) and the world round "
          "it is coming in with a loading screen's shares of each frame (for 20 s at most). With phases_since, frame_times.phases: where the main "
          "thread's time went in the frames since then (each phase's median, and the phases of those over "
@@ -186,7 +186,7 @@ void register_editor_commands(ai::CommandRegistry& registry, EditorState& state)
                                    {"hitches", state.frame_times.hitches()},
                                    {"recorded", state.frame_times.count},
                                    {"recent_ms", state.frame_times.in_order()}}},
-                  {"gpu", {{"frame_ms", state.device->gpu_frame_ms()}, {"passes", std::move(passes)}}},
+                  {"gpu", {{"frame_ms", state.device->gpu_frame_ms()}, {"upload_ms", state.device->gpu_upload_ms()}, {"passes", std::move(passes)}}},
                   {"window", {{"pixel_width", state.window->pixel_width()},
                               {"pixel_height", state.window->pixel_height()},
                               {"point_width", state.window->point_width()},

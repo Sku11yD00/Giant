@@ -188,8 +188,8 @@ static const float k_trail_streak = 3.0; // a fall's foam trail's lumps: this ma
 static const float k_course_period = 512.0;  // metres down the river its place wraps at (every cell below divides it)
 static const float k_line_from = 0.5;        // m/s: no foam lines on slower water
 static const float k_line_full = 2.0;        // m/s: as many as there are, from here
-static const float k_line_share = 0.012;     // of a running river's surface under foam lines (about, counted over a
-                                             // 20 x 12 m stretch; past where a line is seen, the river carries it evenly)
+static const float k_line_share = 0.019;     // of a running river's surface under foam lines (about, foam_strand's mean
+                                             // over a 400 x 40 m stretch; past where a line is seen, the river carries it evenly)
 static const float k_stand_from = 2.5;       // m/s: standing waves on level water from here (in rapids always)
 static const float k_stand_slope = 0.06;     // metres a metre: a standing wave's face, at most (0.3, on waves 4 and 8 m
                                              // long: each far face one flat pale slab across a 9 m stream, PC water_rivers2)
@@ -198,7 +198,9 @@ static const float2 k_froth_cell = float2(2.0, 0.75);  // a river's froth on its
                                                        // every cell's length along the course a power of two of a metre: course_noise wraps with it)
 static const float2 k_froth_patch = float2(16.0, 4.0); // the patches they gather in
 static const float2 k_course_warp = float2(2.5, 1.5);  // metres the froth's place is pushed about, along and across
-static const float k_line_at = 0.86;         // the lace from which a foam line is drawn
+static const float k_line_at = 0.86;         // the lace from which a pool's trail of foam is drawn
+static const float2 k_strand_cell = float2(8.0, 1.0); // metres along and across the river: how its strands of foam wander
+static const float k_strand_at = 0.82;       // of the way to their middle, where they begin
 static const float k_line_width = 0.25;      // metres: about the widest a foam line is (past a pixel twice it: their even share)
 static const float k_froth_share = 0.9;      // of a fast level river's patches under froth, by k_froth_full
 static const float2 k_course_cells = float2(1.6, 3.7);  // metres across the river its foam's pattern repeats at (its two sizes)
@@ -325,7 +327,7 @@ static const float k_shoal_rise = 0.3;     // how much higher the swell stands a
 // samples that repeat, each a band of wave lengths; `move` how far the water there is moved (along x, up,
 // along z; and x's move's slope along z), `lean` the height's slopes (x, z) and the moves' own (x's along
 // x, z's along z: under 0 where the surface is drawn together). Right before the bed in the upload.
-static const uint k_chop_bytes = 112u;      // gpu::WaterChop
+static const uint k_chop_bytes = 160u;      // gpu::WaterChop
 static const float k_chop_samples = 128.0; // a side (renderer.h's k_water_chop_size)
 static const float k_foam_pictures_samples = 512.0; // the foam's pictures' side (renderer.cpp's k_foam_pictures_size)
 static const float k_chop_mesh = 5.0;      // of the mesh's triangles across a cascade's middling wave for it to move the mesh (half that: not at all)
@@ -356,6 +358,11 @@ struct WaterChop {
     uint foam;          // the foam's pattern (renderer.cpp's foam_pattern): lace, body, coarse lace; `on` bit 4
     float foam_tile;
     uint2 sea_ice;      // the sea ice's floes, its pancakes and drifts (src/sea_ice.h); `on` bit 8
+    uint2 wake;         // the waves of what moves in the water (world/wake_field.h), finer and coarser; `on` bit 32
+    float2 wake_side;
+    float2 wake_at_x;
+    float2 wake_at_z;
+    float2 wake_centre; // the squares' middle, camera-relative
 };
 WaterChop load_chop() {
     ByteAddressBuffer b = read_buffer(push.data);
@@ -374,6 +381,11 @@ WaterChop load_chop() {
     c.foam = b.Load(at + 96u);
     c.foam_tile = asfloat(b.Load(at + 100u));
     c.sea_ice = b.Load2(at + 104u);
+    c.wake = b.Load2(at + 112u);
+    c.wake_side = asfloat(b.Load2(at + 120u));
+    c.wake_at_x = asfloat(b.Load2(at + 128u));
+    c.wake_at_z = asfloat(b.Load2(at + 136u));
+    c.wake_centre = asfloat(b.Load2(at + 144u));
     return c;
 }
 float2 chop_uv(WaterChop c, uint k, float2 xz) {
@@ -461,6 +473,36 @@ float2 foam_cells(WaterChop c, float2 place, float footprint) {
         return float2(max(fine.x, wide.x), fine.y * (0.75 + 0.25 * wide.y));
     }
     return float2(max(max(fine.x, 0.8 * fine.z), max(wide.x, wide.z)), fine.y * (0.75 + 0.25 * wide.y));
+}
+
+// The waves of what moves in the water at `xz` (camera-relative), a pixel `footprint` wide: their slope (x, y)
+// and the foam it churned up (z, 0 to 1). The finer square's and the coarser's added (each holds the lengths the
+// other leaves out), each fading out before its edge.
+static const float k_wake_samples = 256.0;
+static const float k_wake_steep = 0.6; // their slope never quite reaches this
+float3 wake_at(WaterChop c, float2 xz, float footprint) {
+    const float2 off = abs(xz - c.wake_centre);
+    const float2 in_square = saturate((0.5 - max(off.x, off.y) / c.wake_side) / 0.12);
+    float3 sum = float3(0.0, 0.0, 0.0);
+    if (in_square.y <= 0.0) {
+        return sum;
+    }
+    float2 foam = float2(0.0, 0.0);
+    [unroll]
+    for (uint s = 0u; s < 2u; ++s) {
+        [branch] if (in_square[s] > 0.0) {
+            Texture2D<float4> field = read_texture(c.wake[s]);
+            const float level = clamp(log2(max(footprint, 1e-4) * k_wake_samples / c.wake_side[s]), 0.0, 8.0);
+            const float2 uv = (xz + float2(c.wake_at_x[s], c.wake_at_z[s])) / c.wake_side[s] + 0.5 / k_wake_samples;
+            const float4 w = field.SampleLevel(get_sampler(k_sampler_linear_wrap), uv, level);
+            sum.xy += w.xy * in_square[s];
+            foam[s] = w.z;
+        }
+    }
+    // (The finer square's where it is: the coarser's, wider than what laid it, put a flat rim round it.)
+    sum.z = lerp(foam.y * in_square.y, foam.x, in_square.x);
+    sum.xy /= sqrt(1.0 + dot(sum.xy, sum.xy) / (k_wake_steep * k_wake_steep));
+    return sum;
 }
 
 // The ripples on water that is no wind sea, at `xz` (camera-relative; `world` its place in the world, wrapped
@@ -1537,6 +1579,20 @@ float3 course_foam(float2 place, float speed, float footprint, out FrothMore mor
                   lerp(0.5, lerp(lace[0], lace[1], second), seen.x * seen.y));
 }
 
+// A strand of foam on running water at `at` (metres down the river, across it, where it is carried): 0 to 1. The
+// current draws foam out into long threads that run with it and join here and there.
+// (The froth's lace drawn as it is was a net of even outlines round its lumps, as if inked, PC water_place10. And it
+// was drawn from the two patterns the current carries once they were blended: halfway from one to the other half of
+// it was gone, so every few seconds a river's lines faded and came back. Each has its own now.)
+// (Where a pixel is wider than a strand it is drawn wider and as much fainter: as much foam as there is, at any
+// distance, up to where the river carries it evenly, k_line_share.)
+float foam_strand(float2 at, float footprint) {
+    const float n = 0.6 * course_noise(at, k_strand_cell, 101u) + 0.4 * course_noise(at + float2(0.0, 4.4), k_strand_cell * float2(0.25, 0.5), 103u);
+    const float wide = clamp(5.0 * footprint, 1.0 - k_strand_at, 0.8);
+    const float t = saturate(1.0 - abs(2.0 * n - 1.0) / wide);
+    return t * t * (3.0 - 2.0 * t) * ((1.0 - k_strand_at) / wide);
+}
+
 // The foam's own pattern (foam_cells') where a river's froth lies, carried with it: its lace (x) and body's shade
 // (y). It is read in the place bent by k_course_cells_bend of the froth's bend alone (sheared by all of it the
 // cells smear), at two sizes, drawn out along the current and turned a little so the two never line up; along
@@ -2236,6 +2292,13 @@ float4 ps_main(WaterVaryings i) : SV_Target {
                                (rippled * scale * lerp(k_ripple_still, k_ripple_run, saturate(length(carried) / k_ripple_full)));
         n = normalize(n / max(n.y, 1e-3) - float3(ripples.x, 0.0, ripples.y));
     }
+    // What moves in the water. (Not on a face that falls: a square is read by its place alone, straight down.)
+    float wake_foam = 0.0;
+    if ((fields.on & 32u) != 0u && (parts_off & k_off_waves) == 0u && !sheet) {
+        const float3 wake = wake_at(fields, p.xz, footprint) * saturate(2.0 - length(i.slope) / 0.4);
+        n = normalize(n / max(n.y, 1e-3) - float3(wake.x, 0.0, wake.y));
+        wake_foam = wake.z;
+    }
     // Rain's rings where the sky is open over the water (the cover map's
     // shelter, where it is made; push.rain is 0 with the sky's weather off
     // or rain not drawn falling).
@@ -2712,6 +2775,15 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         const float broken = lumpy ? lumps : course.x >= 0.0 ? course.x : white_lumps(crest, at, flow, footprint, weather);
         parted_foam = saturate(obstacle_foam * 1.5 - 0.45 + (broken - 0.5) * 1.2) * saturate(obstacle_foam * 4.0);
     }
+    // What is driven through the water churns it white: the thicker, the more of the foam's lace is there, so it
+    // comes apart into strands at its rim and as it thins (dimmed all alike it was a disc with an edge). Too far
+    // off to tell the strands, their mean.
+    if (wake_foam > 0.02 && (parts_off & k_off_whitecaps) == 0u) {
+        const float2 cells = (fields.on & 4u) != 0u ? foam_cells(fields, camera_place.xz + p.xz, footprint) : float2(0.5, 1.0);
+        const float strands = 0.85 * smoothstep(0.0, 1.0, (cells.x - (1.0 - 1.15 * wake_foam)) / 0.35);
+        const float mean = 0.6 * smoothstep(0.1, 0.9, wake_foam);
+        caps = max(caps, lerp(strands, mean, smoothstep(0.02, 0.12, footprint)) * cells.y);
+    }
     // On a river's own course all of that is one foam, drawn through its froth's cells.
     float foam_shade = drop.z > 0.0 ? drop.y : 1.0;
     if (course.x >= 0.0 && (fields.on & 4u) != 0u && course_face < 1.0) {
@@ -2742,9 +2814,13 @@ float4 ps_main(WaterVaryings i) : SV_Target {
             if (course.x < 0.0) {
                 course = course_foam(i.course.yx, course_speed, footprint, more);
             }
-            // (The lace's top is a line, in the patches only; its edge never thinner than a pixel, soft-edged
-            // and never quite opaque: at 0.06 they were crisp white blades, PC water_rivers2.)
-            drawn = 0.8 * saturate((course.z - k_line_at) / max(0.1, 5.0 * footprint)) * saturate((course.y - 0.38) * 3.0);
+            const float patch = saturate((course.y - 0.38) * 3.0);
+            const float torn = 0.25 + 0.75 * smoothstep(0.35, 0.62, 0.5 * (more.octaves.x + more.octaves.y));
+            const float strand = patch > 0.0 ? lerp(foam_strand(more.lies.xy, footprint), foam_strand(more.lies.zw, footprint), more.second) : 0.0;
+            [branch] if (strand > 0.0) {
+                const float bubbles = (fields.on & 4u) != 0u ? froth_cells(fields, more, footprint).x : 0.5;
+                drawn = 0.75 * strand * patch * torn * (0.35 + 0.7 * bubbles);
+            }
         }
         line_foam = lerp(k_line_share, drawn, seen) * running * saturate(1.0 - rapids / 0.05);
     }

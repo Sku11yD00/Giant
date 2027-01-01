@@ -9397,6 +9397,25 @@ in two textures written once, and `water.slang`'s `ripple_slope` slides
 them over still water (a tile every turn of the surf's clock, each field
 twice, crossing) and carries them down running water from two starts
 cross-faded, scaled by the water's own waves and speed.
+What moves in the water makes waves (`RenderSettings::water_wakes`).
+After each physics step the editor's `WaterMovers` turns every dynamic body and
+character with some of it under water into an oval at the surface and a
+depth; `world::WakeField` presses them into two squares of 256 samples
+round the view (25.6 m and 102.4 m a side), and each step turns a square into
+its waves by a Fourier transform, turns each on by exactly the distance
+it runs at its own speed (deep water, `sqrt(g / k)`), carries them with
+the current and turns them back. What falls in opens a hole too, by its
+speed as it goes in (`WakeSource::fall`), whose closing a quarter of a second
+on sends out the big rings. So rings spread into trains, a boat's
+wake is Kelvin's V, and what stands in a current has its wake standing
+below it, with no step limit and nothing to blow up. The coarser square is
+given each dent smoothed over a metre, the finer what that leaves out;
+faces too steep break, waves die over a square's rim, and what is driven
+fast leaves foam lying in its own water. It runs on two worker threads,
+a square each, only while something stirs or waves are left, and is
+copied to the GPU as half floats with its smaller levels. The waves are
+in the water's slope alone (the surface's own height stays), pass
+through banks, and do not rock what floats: known gaps.
 The foam the chop lays and the breakers' froth are drawn through one
 pattern, a square of a froth's cells (`renderer.cpp`'s `foam_pattern`:
 the distances to the nearest two of points scattered one to a grid cell,
@@ -10478,7 +10497,7 @@ lake or a river its level from the ground (`lay_river`, `lay_lake`: never
 rising downstream) and a `Water::bed_depth`: from then on every command
 that changes it goes through `WaterShaping`, which puts the ground its bed
 lay in back, digs the bed and banks where it lies now (`dig_water_bed`,
-sides 0.6 and banks 0.7 metres a metre, a rim of 0.25 m), and digs again
+sides 0.6 metres a metre (a lake's 0.36 where that is deep enough) and banks 0.7, a rim of 0.25 m), and digs again
 the beds of others that lay in the same tiles. The ground without beds and
 the ground as digging left it are kept a tile each while the scene is open
 (not saved): a height that differs from what digging left was changed
