@@ -480,6 +480,14 @@ GIANT_TEST("walkers stress: two streams meet in a doorway just as wide as two of
                     }
                 }
                 slowest = std::max(slowest, 0.1 * tenths);
+                // (The last to come may be in another still as it arrives: it goes on out of them.)
+                const auto parted = [&] {
+                    return std::none_of(who.begin(), who.end(), [&](world::EntityId id) {
+                        const WalkerState::Walker& w = f.walkers.walkers().at(id);
+                        return w.slips || w.past != 0;
+                    });
+                };
+                for (int k = 0; k < 30 && !parted(); ++k) GIANT_CHECK(f.run("step_physics", {{"seconds", 0.1}}).ok);
                 for (usize p = 0; p < who.size(); ++p) {
                     const WalkerState::Walker& w = f.walkers.walkers().at(who[p]);
                     const bool there = w.phase == WalkerState::Phase::arrived && (w.feet.x - x) * goes[p] > 0.0 && std::hypot(w.feet.x - w.target.x, w.feet.z - w.target.z) < 2.0;
