@@ -4,6 +4,7 @@
 #include "giant_test.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -181,8 +182,69 @@ GIANT_TEST("tree: far away its leaves cover about as much as close up") {
             // And far fewer triangles far away.
             if (d >= 200.0f) GIANT_CHECK(cut.size() * 20 < all.size());
             // (And already at 100 m, where a wood's cost is: under a hundredth of them, 1,054 and
-            // 1,208 of some 180,000 and 200,000. At the errors of before 2026-12-23 it was a fiftieth.)
+            // 1,208 of some 180,000 and 200,000. At the errors of before 2026-12-23 it was a fiftieth; 1,640 and 1,138 since 2027-01-01.)
             if (d >= 100.0f) GIANT_CHECK(cut.size() * 100 < all.size());
         }
     }
+}
+
+GIANT_TEST("tree: a far crown's clusters are full") {
+    // A pack's maple as its far mesh comes: leaves of eleven triangles, each triangle with three
+    // corners of its own. (The owner's wood of Fab maples drew clusters of twelve triangles each until
+    // 2027-01-01; this crown's held 11 from 130 m on.)
+    const float ppu = 1870.0f; // 2160 pixels high, 60 degrees
+    TriangleMesh crown;
+    u32 dice = 12345;
+    const auto roll = [&] {
+        dice = dice * 1664525u + 1013904223u;
+        return static_cast<float>(dice >> 8) / static_cast<float>(1u << 24) * 2.0f - 1.0f;
+    };
+    const u32 blades = 4800;
+    for (u32 leaf = 0; leaf < blades;) {
+        const Vec3 at{roll() * 4.0f, roll() * 5.0f, roll() * 4.0f};
+        if (length(at) > 5.0f) continue;
+        ++leaf;
+        const float lean = roll();
+        std::array<Vertex, 13> rim{};
+        for (usize i = 0; i < rim.size(); ++i) {
+            const float turn = static_cast<float>(i) * 6.2832f / 13.0f, out = i % 2 == 0 ? 0.11f : 0.08f;
+            rim[i].position = at + Vec3{std::cos(turn) * out, std::cos(turn) * out * lean, std::sin(turn) * out};
+            rim[i].normal = Vec3{-lean, 1.0f, 0.0f} / std::sqrt(1.0f + lean * lean);
+        }
+        for (usize i = 1; i + 1 < rim.size(); ++i) {
+            for (const usize corner : {usize{0}, i, i + 1}) {
+                crown.indices.push_back(static_cast<u32>(crown.vertices.size()));
+                crown.vertices.push_back(rim[corner]);
+            }
+        }
+    }
+    const ClusterMesh mesh = build_piece_clusters(crown, 11);
+    u32 finest = 0, finest_clusters = 0;
+    for (const Cluster& c : mesh.clusters) {
+        GIANT_CHECK(c.triangle_count >= 1 && c.triangle_count <= k_cluster_max_triangles && c.vertex_count <= k_cluster_max_vertices);
+        if (mesh.groups[c.group].depth == 0) {
+            finest += c.triangle_count;
+            ++finest_clusters;
+            GIANT_CHECK(c.refined == -1 && c.triangle_count % 11 == 0); // (whole leaves)
+        } else {
+            GIANT_CHECK(c.refined >= 0 && mesh.groups[static_cast<usize>(c.refined)].depth + 1 == mesh.groups[c.group].depth);
+        }
+    }
+    GIANT_CHECK(finest == 11 * blades);
+    GIANT_CHECK(finest_clusters == (blades + 8) / 9); // (nine leaves of 13 corners fill a cluster: all full but the last)
+    for (const auto& [d, most] : {std::pair{60.0f, 45000u}, std::pair{90.0f, 16000u}, std::pair{130.0f, 9000u}, std::pair{170.0f, 3000u}}) {
+        LodView view;
+        view.position = {0.0f, 0.0f, d};
+        view.pixels_per_unit = ppu;
+        std::vector<u32> chosen;
+        select_clusters(mesh, view, chosen);
+        usize triangles = 0;
+        for (const u32 c : chosen) triangles += mesh.clusters[c].triangle_count;
+        std::printf("crown at %.0f m: %zu clusters of %.1f triangles (%zu)\n", static_cast<double>(d), chosen.size(),
+                    static_cast<double>(triangles) / static_cast<double>(chosen.size()), triangles);
+        GIANT_CHECK(triangles > 30 * chosen.size() && triangles < most);
+    }
+    // The same leaves give the same clusters.
+    const ClusterMesh again = build_piece_clusters(crown, 11);
+    GIANT_CHECK(again.indices == mesh.indices && again.clusters.size() == mesh.clusters.size());
 }

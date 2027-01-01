@@ -567,6 +567,9 @@ struct Material {
     // (RenderSettings::weather_cover) shows it stands outdoors: none under a roof, none without the map.
     float grime_streaks = 0.0f;
     float grime_algae = 0.0f;
+    // How long it has stood empty (0 to 1; world::Grime::abandoned): grime indoors too, dust on what faces up under a
+    // roof, stains and dirt on its inside walls, more of all of it. With no cover map everything counts as indoors.
+    float grime_abandoned = 0.0f;
     // Glass's own wear (0 to 1 each; world::Grime::smudges, prints, dust, spots), with glass alone:
     // greasy smears, fingerprints, a dry dust film heaviest on faces turned up, dried water spots;
     // laid in the instance's own space (copies of one thing differ by Instance::seed). Each hazes
@@ -2530,6 +2533,8 @@ struct RenderStats {
     bool half_size_bounce = false;   // bounce light worked out at half size (RenderSettings::half_size_bounce)
     bool glass_film_pass = false;    // and frosted or snowed on glass's film likewise, in a pass before its own
     bool sun_pass = false;           // sun shadows looked up, in their own pass before shading (lit views with shadows, or with open_pass)
+    bool people_pass = false;        // skin, eyes or hair cards in the view: where they may be is shaded by a shader of its own, which the rest goes without
+    u32 people_pixels = 0;           // the part of the screen that shader has
     bool open_pass = false;          // that pass also found how open to the sky each surface stands (rain, snow or blown sand lies, something may shelter)
     bool edge_pass = false;          // with multisampling: edge pixels' other surfaces listed and shaded in their own pass, one to a GPU lane ("edge surfaces" in the timings), and mixed in by shading
     u32 edge_room = 0;               // the surfaces it has room to list (near its end each pixel's largest other alone; past it none: jagged there)
@@ -2677,6 +2682,13 @@ struct RendererDesc {
     // sandbox's assembly kind as parts (wood and leaves), the nearest first.
     u32 assembly_instances = 1u << 18;
     u64 foliage_ground_bytes_per_frame = 2ull << 20;
+    // GPU culling's lists as they start (8 bytes an item; each of the view's, the shadows' and the
+    // mirror's): two queues of (instance, node) items, and the clusters drawn. The view's grow by what
+    // is asked of them, but the count is frames late: a bare view turned to more than this misses what
+    // is over for those frames. (10,000 maples from above asked for 3.3 million clusters before far
+    // leaves were packed into fewer, build_piece_clusters.)
+    u32 cull_queue_items = 1u << 19;
+    u32 cull_visible_clusters = 1u << 21;
     // The voxel world: its levels, and GPU memory for its bricks (2176
     // bytes each, and 4 KiB more each for their light). 0: by the GPU's own
     // memory (voxel_bricks_for): 32768 (68 MiB) under 10 GiB, 49152 under
@@ -2813,6 +2825,12 @@ PictureLook picture_look(const RenderSettings& settings);
 // The colour-blind filter as the image's last pass takes it: bits 6 and 7
 // of its flags the kind, bits 8 to 15 the strength in 255ths (0: no filter).
 u32 colour_filter_bits(const RenderSettings& settings);
+
+// A culling list's next room (items, a power of two) when it has `has` and a frame `asked` for so many:
+// at once all it takes, and before it is full (past three quarters), since what does not fit is not
+// drawn and the count comes back frames late. At most `most`, never less than it has.
+u32 culling_list_room(u32 has, u32 asked, u32 most);
+
 // The same filter as a UI draw list takes it (rhi::UiDrawList::colour_filter:
 // bits 0 and 1 the kind, bits 8 to 15 the strength in 255ths), for the
 // game's HUD and menus drawn over that image: none wherever the image has
@@ -3206,14 +3224,16 @@ private:
         rhi::BufferHandle occluded_clusters;
         rhi::BufferHandle occluded_instances;
         u32 instance_capacity = 0;
-        // Each queue's and the visible list's room (items): made for the frame's instances, and
-        // doubled when the counters read back say one overflowed (`grow`: their overflow bits).
+        // Each queue's and the visible list's room (items): made for the frame's instances, and grown by
+        // what the counters read back say was asked of them (culling_list_room; the view's own lists
+        // only). `refused`: the size that could not be made.
         u32 queue_capacity = 0, visible_capacity = 0;
-        u32 grow = 0;
+        u32 queue_asked = 0, visible_asked = 0;
+        u32 queue_refused = 0, visible_refused = 0;
         // Counters copied back each frame, tagged with the device frame.
         rhi::BufferHandle readback[3];
         u64 readback_frame[3] = {~u64{0}, ~u64{0}, ~u64{0}};
-        u32 readback_queue[3] = {}, readback_visible[3] = {}; // the room each was counted with
+        u32 readback_visible[3] = {}; // the room each was counted with
     };
     struct FrameData; // this frame's uploads and descriptors (renderer.cpp)
 
@@ -3581,6 +3601,11 @@ private:
     rhi::TextureHandle m_occlusion;       // its bounce and ambient let through, full size (made on first use)
     bool m_occlusion_logged = false;
     u32 m_occlusion_idle = 0; // frames without the pass (the texture freed after k_occlusion_idle_frames)
+    // People alone (ps_people), after each of the four that shade the rest.
+    rhi::PipelineHandle m_people;
+    rhi::PipelineHandle m_people_direct;
+    rhi::PipelineHandle m_people_spread;
+    rhi::PipelineHandle m_people_direct_spread;
     // Skin's light spread (subsurface.slang): resolve's pipelines setting
     // it aside, the blur, its two full-size targets (made on first use,
     // freed after a while without skin) and the kernel.
@@ -3704,6 +3729,8 @@ private:
     std::unique_ptr<gpu::ResolvePush> m_glass_push; // shading's, this frame's
     bool m_glass_drawn = false;                     // this frame's glass is in m_glass_vis
     bool m_glass_in_view = false;                   // an instance drawn as glass has its bounds in the view
+    std::vector<std::array<u32, 4>> m_people_rects; // x, y, width, height in pixels: where skin, eyes and hair cards may be (ps_people)
+    std::vector<std::array<u32, 4>> m_plain_rects;  // and all the others (ps_main)
     std::unique_ptr<Grooms> m_grooms;      // hair: the grooms added (src/hair.h)
     u32 m_groom_slots_made = 0;            // slots that ever held a groom
     std::unique_ptr<HairPlan> m_hair_plan; // this frame's plan (its memory kept)

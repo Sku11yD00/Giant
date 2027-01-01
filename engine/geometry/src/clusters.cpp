@@ -721,66 +721,128 @@ ClusterMesh build_piece_clusters(const TriangleMesh& source, u32 piece_triangles
     for (usize i = 0; i < piece_count * per_piece; ++i) {
         GIANT_ASSERT(source.indices[i] < source.vertices.size(), "triangle index out of range");
     }
-    out.vertices = source.vertices;
+    // Corners alike in everything are one vertex (an assembly's far leaves come with three of their
+    // own a triangle, and filled a cluster's vertices with a third of its triangles).
+    const usize index_count = piece_count * per_piece;
+    std::vector<u32> remap(source.vertices.size());
+    out.vertices.resize(meshopt_generateVertexRemap(remap.data(), source.indices.data(), index_count, source.vertices.data(),
+                                                    source.vertices.size(), sizeof(Vertex)));
+    meshopt_remapVertexBuffer(out.vertices.data(), source.vertices.data(), source.vertices.size(), sizeof(Vertex), remap.data());
+    std::vector<u32> indices(index_count);
+    meshopt_remapIndexBuffer(indices.data(), source.indices.data(), index_count, remap.data());
     out.source_triangles = static_cast<u32>(piece_count * piece_triangles);
     std::vector<Piece> pieces(piece_count);
-    usize most_corners = 1;
     for (usize p = 0; p < piece_count; ++p) {
-        pieces[p].indices.assign(source.indices.begin() + static_cast<std::ptrdiff_t>(p * per_piece),
-                                 source.indices.begin() + static_cast<std::ptrdiff_t>((p + 1) * per_piece));
+        pieces[p].indices.assign(indices.begin() + static_cast<std::ptrdiff_t>(p * per_piece),
+                                 indices.begin() + static_cast<std::ptrdiff_t>((p + 1) * per_piece));
         measure(out.vertices, pieces[p]);
-        std::vector<u32> distinct = pieces[p].indices;
-        std::sort(distinct.begin(), distinct.end());
-        most_corners = std::max<usize>(most_corners, static_cast<usize>(std::unique(distinct.begin(), distinct.end()) - distinct.begin()));
     }
-    // Pieces a cluster (within its triangle and vertex limits) and clusters a group.
-    const usize per_group = 8;
+    const usize per_group = 4; // clusters
 
-    // The current level: its pieces, each with the group it was made in (-1: the original's).
-    std::vector<i32> made_in(piece_count, -1);
+    // The current level: its pieces and its clusters, each of pieces made in one group (`refined`;
+    // -1: the original pieces'), since Cluster::refined is one group.
+    struct Made {
+        std::vector<u32> pieces; // into `pieces`
+        i32 refined = -1;
+    };
+    // `of` (indices into `from`) in clusters about as few as hold them: halved along the longest side
+    // of their box, the first half as many full clusters, so nearby pieces stay together and what
+    // is left over is in the last one.
+    const auto pack = [&](const std::vector<Piece>& from, std::vector<u32> of, i32 refined, std::vector<Made>& into) {
+        struct Item {
+            u32 piece = 0;
+            usize triangles = 0, corners = 0;
+        };
+        std::vector<Item> items;
+        items.reserve(of.size());
+        std::vector<u32> distinct;
+        for (const u32 p : of) {
+            distinct = from[p].indices;
+            std::sort(distinct.begin(), distinct.end());
+            items.push_back({p, distinct.size() / 3, static_cast<usize>(std::unique(distinct.begin(), distinct.end()) - distinct.begin())});
+        }
+        std::vector<std::pair<usize, usize>> spans{{0, items.size()}};
+        while (!spans.empty()) {
+            const auto [begin, end] = spans.back();
+            spans.pop_back();
+            if (begin == end) continue;
+            usize triangles = 0, corners = 0, most_triangles = 1, most_corners = 1;
+            Vec3 lo = from[items[begin].piece].center, hi = lo;
+            for (usize i = begin; i < end; ++i) {
+                triangles += items[i].triangles;
+                corners += items[i].corners;
+                most_triangles = std::max(most_triangles, items[i].triangles);
+                most_corners = std::max(most_corners, items[i].corners);
+                const Vec3& p = from[items[i].piece].center;
+                lo = {std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z)};
+                hi = {std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z)};
+            }
+            if ((triangles <= k_cluster_max_triangles && corners <= k_cluster_max_vertices) || end - begin == 1) { // (a piece is never cut)
+                Made m;
+                m.refined = refined;
+                for (usize i = begin; i < end; ++i) m.pieces.push_back(items[i].piece);
+                into.push_back(std::move(m));
+                continue;
+            }
+            // What a cluster holds for sure, whichever of these pieces go into it.
+            const usize triangles_each = std::max<usize>(1, k_cluster_max_triangles / most_triangles) * most_triangles;
+            const usize corners_each = std::max<usize>(1, k_cluster_max_vertices / most_corners) * most_corners;
+            const usize clusters = std::max({usize{2}, (triangles + triangles_each - 1) / triangles_each, (corners + corners_each - 1) / corners_each});
+            const usize half = clusters / 2;
+            const Vec3 size = hi - lo;
+            const int axis = size.x >= size.y && size.x >= size.z ? 0 : (size.y >= size.z ? 1 : 2);
+            const auto before = [&](const Item& x, const Item& y) {
+                const Vec3 &p = from[x.piece].center, &q = from[y.piece].center;
+                const float a = axis == 0 ? p.x : axis == 1 ? p.y : p.z, b = axis == 0 ? q.x : axis == 1 ? q.y : q.z;
+                return a < b || (a == b && x.piece < y.piece);
+            };
+            const auto at = [&](usize i) { return items.begin() + static_cast<std::ptrdiff_t>(i); };
+            usize split = begin;
+            if (triangles == most_triangles * (end - begin) && corners == most_corners * (end - begin)) { // (all alike: counted, not sorted)
+                split = std::min(end - 1, begin + half * std::min(triangles_each / most_triangles, corners_each / most_corners));
+                std::nth_element(at(begin), at(split), at(end), before);
+            } else {
+                std::sort(at(begin), at(end), before);
+                usize t = 0, c = 0;
+                while (split + 1 < end) {
+                    t += items[split].triangles;
+                    c += items[split].corners;
+                    if (split > begin && (t > triangles_each * half || c > corners_each * half)) break;
+                    ++split;
+                }
+            }
+            spans.push_back({split, end});
+            spans.push_back({begin, split});
+        }
+    };
+    std::vector<Made> level;
+    {
+        std::vector<u32> all(piece_count);
+        for (usize p = 0; p < piece_count; ++p) all[p] = static_cast<u32>(p);
+        pack(pieces, std::move(all), -1, level);
+    }
     std::vector<clodGroup> clod_groups;
     u32 depth = 0;
     usize pieces_before = std::numeric_limits<usize>::max();
     for (;;) {
-        // (Coarser levels' pieces have fewer triangles each: more of them fit a cluster.)
-        usize level_triangles = 1;
-        for (const Piece& piece : pieces) level_triangles = std::max(level_triangles, piece.indices.size() / 3);
-        const usize per_cluster = std::max<usize>(
-            1, std::min<usize>(k_cluster_max_triangles / level_triangles, k_cluster_max_vertices / std::min(most_corners, 3 * level_triangles)));
-        // Clusters of nearby pieces.
         std::vector<Vec3> centers(pieces.size());
         for (usize p = 0; p < pieces.size(); ++p) centers[p] = pieces[p].center;
-        std::vector<u32> order(pieces.size());
-        for (usize p = 0; p < order.size(); ++p) order[p] = static_cast<u32>(p);
-        spatial_order(order, centers, per_cluster * per_group); // groups of nearby clusters...
-        // ...each group's pieces in nearby clusters too.
-        struct Made {
-            std::vector<u32> pieces; // into `pieces`
-            Sphere bounds;
-            i32 refined = -1;
-        };
+        // Groups of whole nearby clusters. (The pieces were put into groups and clusters anew at every
+        // level until 2027-01-01: each new cluster then held pieces of many groups, had to be cut up by
+        // them, and a wood from above was drawn in three million clusters of twelve triangles.)
+        std::vector<Vec3> middles(level.size());
+        std::vector<u32> order(level.size());
+        for (usize c = 0; c < level.size(); ++c) {
+            Vec3 sum{};
+            for (const u32 p : level[c].pieces) sum = sum + centers[p];
+            middles[c] = sum / static_cast<float>(level[c].pieces.size());
+            order[c] = static_cast<u32>(c);
+        }
+        spatial_order(order, middles, per_group);
         std::vector<std::vector<Made>> groups; // this level's groups and their clusters
-        for (usize g = 0; g < order.size(); g += per_cluster * per_group) {
-            std::vector<u32> members(order.begin() + static_cast<std::ptrdiff_t>(g),
-                                     order.begin() + static_cast<std::ptrdiff_t>(std::min(order.size(), g + per_cluster * per_group)));
-            // Clusters hold pieces made in one group only (Cluster::refined is one group).
-            std::stable_sort(members.begin(), members.end(), [&](u32 a, u32 b) { return made_in[a] < made_in[b]; });
-            std::vector<Made> clusters;
-            usize begin = 0;
-            while (begin < members.size()) {
-                usize end = begin;
-                while (end < members.size() && made_in[members[end]] == made_in[members[begin]]) ++end;
-                std::vector<u32> run(members.begin() + static_cast<std::ptrdiff_t>(begin), members.begin() + static_cast<std::ptrdiff_t>(end));
-                spatial_order(run, centers, per_cluster);
-                for (usize c = 0; c < run.size(); c += per_cluster) {
-                    Made m;
-                    m.pieces.assign(run.begin() + static_cast<std::ptrdiff_t>(c), run.begin() + static_cast<std::ptrdiff_t>(std::min(run.size(), c + per_cluster)));
-                    m.refined = made_in[members[begin]];
-                    clusters.push_back(std::move(m));
-                }
-                begin = end;
-            }
-            groups.push_back(std::move(clusters));
+        for (usize g = 0; g < order.size(); g += per_group) {
+            std::vector<Made>& group = groups.emplace_back();
+            for (usize c = g; c < std::min(order.size(), g + per_group); ++c) group.push_back(std::move(level[order[c]]));
         }
         // The coarsest level: one group whose pieces are few, or would not merge further. (It used
         // to be the first level of one group, whatever it held: a twig of sixteen leaves had no
@@ -789,8 +851,8 @@ ClusterMesh build_piece_clusters(const TriangleMesh& source, u32 piece_triangles
         const bool last = groups.size() <= 1 && (pieces.size() <= k_piece_fewest || pieces.size() >= pieces_before);
         pieces_before = pieces.size();
         std::vector<Piece> next;
-        std::vector<i32> next_made_in;
-        for (std::vector<Made>& clusters : groups) {
+        std::vector<Made> next_level;
+        for (const std::vector<Made>& clusters : groups) {
             const u32 group_index = static_cast<u32>(out.groups.size());
             ClusterGroup group;
             group.depth = depth;
@@ -800,6 +862,7 @@ ClusterMesh build_piece_clusters(const TriangleMesh& source, u32 piece_triangles
             bool first = true;
             float error = 0.0f;
             std::vector<u32> members;
+            const usize next_first = next.size();
             for (const Made& m : clusters) {
                 Cluster cluster;
                 cluster.first_index = static_cast<u32>(out.indices.size());
@@ -845,19 +908,18 @@ ClusterMesh build_piece_clusters(const TriangleMesh& source, u32 piece_triangles
                 }
                 // A pair much further apart than most (the stragglers greedy pairing leaves at the
                 // end) is not merged: both pieces are kept for a coarser level, where they find
-                // nearer partners, so one far pair does not hold the whole group back.
+                // nearer partners, so one far pair does not hold the whole group back (k_piece_too_far).
                 std::vector<float> apart;
                 for (usize i = 0; i + 1 < pairs.size(); i += 2) apart.push_back(length(centers[pairs[i + 1]] - centers[pairs[i]]));
                 std::vector<float> sorted = apart;
                 std::nth_element(sorted.begin(), sorted.begin() + static_cast<std::ptrdiff_t>(sorted.size() / 2), sorted.end());
-                const float too_far = sorted.empty() ? 0.0f : 3.0f * sorted[sorted.size() / 2];
+                const float too_far = sorted.empty() ? 0.0f : k_piece_too_far * sorted[sorted.size() / 2];
                 for (usize i = 0; i < pairs.size(); i += 2) {
                     if (i + 1 >= pairs.size() || apart[i / 2] > too_far) {
                         for (usize k = i; k < std::min(i + 2, pairs.size()); ++k) {
                             Piece kept = pieces[pairs[k]];
                             error = std::max(error, kept.error);
                             next.push_back(std::move(kept));
-                            next_made_in.push_back(static_cast<i32>(group_index));
                         }
                         continue;
                     }
@@ -917,9 +979,11 @@ ClusterMesh build_piece_clusters(const TriangleMesh& source, u32 piece_triangles
                     merged.error = std::max({a.error, b.error, piece_error(merged.radius, moved)});
                     error = std::max(error, merged.error);
                     next.push_back(std::move(merged));
-                    next_made_in.push_back(static_cast<i32>(group_index));
                 }
                 group.simplified = {bounds.center, bounds.radius, error};
+                std::vector<u32> made(next.size() - next_first);
+                for (usize p = 0; p < made.size(); ++p) made[p] = static_cast<u32>(next_first + p);
+                pack(next, std::move(made), static_cast<i32>(group_index), next_level);
             }
             out.groups.push_back(group);
             clodGroup cg{};
@@ -933,7 +997,7 @@ ClusterMesh build_piece_clusters(const TriangleMesh& source, u32 piece_triangles
         }
         if (last) break;
         pieces = std::move(next);
-        made_in = std::move(next_made_in);
+        level = std::move(next_level);
         ++depth;
     }
     out.levels = depth + 1;
