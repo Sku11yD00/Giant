@@ -451,6 +451,7 @@ def main() -> int:
             if flat and flat.get("no_roof_edges"):
                 probe.bad(f"the flat roof has no boards: {flat['no_roof_edges']}")
             probe.look("pictured_flat", [-72.0, 8.0, 72.0], [-83.0, 2.8, 83.0])
+            probe.look("pictured_flat_slant", [-80.0, 7.0, 90.0], [-83.0, 3.0, 85.0])
             probe.look("pictured_flat_corner", [-76.6, 3.9, 76.6], [-78.2, 2.9, 78.2])
             # And one of 10.4 by 7.3 m: its tiles end at its walls, none stands out through its boards.
             probe.run_behind("build_building", {"set": "pictured kit", "points": [[-66, 0, 78], [-55.6, 0, 78], [-55.6, 0, 85.3], [-66, 0, 85.3]], "roof": "flat"})

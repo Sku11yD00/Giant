@@ -616,15 +616,19 @@ bool rectangle(std::span<const DVec3> points) {
     return true;
 }
 
-// A flat roof's tiles over an outline with right angles only (an L, a U, a T, points along its sides), cut to end on its
-// sides wherever those lie: it is parted at each corner's line both ways, and each part laid by the module, its last cut.
-// Any other outline, and one on the module all round: plan_floor's whole tiles.
-std::vector<PiecePlace> plan_square_roof(const BuildingSet& set, std::span<const DVec3> points, BuildingRole role, usize most, bool* over) {
+// A flat roof's tiles cut to end on its outline's sides wherever those lie. It is parted in rows at each corner's line
+// along its first side, each part laid by the module, its last row cut; a row's tiles lie on the module's lines and end at
+// the outline, a slanting side closed by a right triangle (the set's roof_hip piece, laid flat), a narrow tip by up to four.
+// A set without that piece has an outline with a slanting side in plan_floor's whole tiles. `out_by`: how far past the
+// outline, all round (to the walls' faces).
+std::vector<PiecePlace> plan_flat_roof(const BuildingSet& set, std::span<const DVec3> points, BuildingRole role, double out_by, usize most, bool* over) {
+    struct At {
+        double u = 0.0, v = 0.0;
+    };
     const double w = static_cast<double>(set.width);
     DVec3 xs{};
-    bool square = true, off = false;
-    std::vector<std::pair<double, double>> poly;
-    for (usize i = 0; i < points.size() && square; ++i) {
+    bool square = true;
+    for (usize i = 0; i < points.size(); ++i) {
         DVec3 d = points[(i + 1) % points.size()] - points[i];
         d.y = 0.0;
         const double n = std::sqrt(d.x * d.x + d.z * d.z);
@@ -632,68 +636,137 @@ std::vector<PiecePlace> plan_square_roof(const BuildingSet& set, std::span<const
         d = d * (1.0 / n);
         if (xs.x == 0.0 && xs.z == 0.0) xs = d;
         // (By how far its end lies off the line, not by the angle alone: a long side may not drift.)
-        const double along = std::abs(d.x * xs.x + d.z * xs.z), across = std::abs(d.x * xs.z - d.z * xs.x);
-        square = std::min(along, across) * n < 2e-3;
+        square = square && std::min(std::abs(d.x * xs.x + d.z * xs.z), std::abs(d.x * xs.z - d.z * xs.x)) * n < 2e-3;
     }
-    if (square && (xs.x != 0.0 || xs.z != 0.0)) {
-        for (const DVec3& p : points) {
-            const DVec3 d = p - points[0];
-            poly.emplace_back(d.x * xs.x + d.z * xs.z, d.z * xs.x - d.x * xs.z);
-            for (const double c : {poly.back().first, poly.back().second}) off |= std::abs(c - std::round(c / w) * w) > 2e-3;
+    const DVec3 zs{-xs.z, 0.0, xs.x};
+    std::vector<At> line; // the outline in that frame, no point twice
+    for (const DVec3& p : points) {
+        const DVec3 d = p - points[0];
+        const At at{d.x * xs.x + d.z * xs.z, d.x * zs.x + d.z * zs.z};
+        if (line.empty() || std::hypot(at.u - line.back().u, at.v - line.back().v) > 1e-3) line.push_back(at);
+    }
+    while (line.size() > 1 && std::hypot(line.front().u - line.back().u, line.front().v - line.back().v) <= 1e-3) line.pop_back();
+    if (line.size() < 3 || (!square && !has_role(set, BuildingRole::roof_hip))) return plan_floor(set, points, role, 0.0, most, over);
+    std::vector<At> poly = line;
+    double area = 0.0; // (twice it, by its way round)
+    for (usize i = 0, k = line.size() - 1; i < line.size(); k = i++) area += line[k].u * line[i].v - line[i].u * line[k].v;
+    // (A ragged outline of a hundred corners would take a few pieces at each side in every corner's row: those have whole
+    // tiles too, rather than thousands of slivers.)
+    const usize enough = square ? most : std::min(most, 64 + 12 * line.size() + static_cast<usize>(std::min(1e6, std::abs(area) / (w * w))));
+    if (out_by > 0.0) {
+        const double by = area > 0.0 ? out_by : -out_by;
+        for (usize i = 0; i < line.size(); ++i) {
+            // (Out to where its two sides, each moved out, meet; at a sharp corner no further than four times as far.)
+            const At& before = line[(i + line.size() - 1) % line.size()];
+            const At& after = line[(i + 1) % line.size()];
+            const double la = std::hypot(line[i].u - before.u, line[i].v - before.v), lb = std::hypot(after.u - line[i].u, after.v - line[i].v);
+            const At na{(line[i].v - before.v) / la, -(line[i].u - before.u) / la}, nb{(after.v - line[i].v) / lb, -(after.u - line[i].u) / lb};
+            const double k = by / std::max(0.125, 1.0 + na.u * nb.u + na.v * nb.v);
+            poly[i] = {line[i].u + (na.u + nb.u) * k, line[i].v + (na.v + nb.v) * k};
         }
     }
-    if (!off) return plan_floor(set, points, role, 0.0, most, over);
     std::vector<PiecePlace> out;
     *over = false;
-    // Each way: the corners' lines, and the strips between them.
-    struct Strip {
-        double at = 0.0, size = 0.0;
-        double mid() const { return at + size * 0.5; }
-    };
-    const auto strips = [&](auto&& coordinate) {
-        std::vector<double> lines;
-        for (const auto& p : poly) lines.push_back(coordinate(p));
-        std::sort(lines.begin(), lines.end());
-        std::vector<Strip> parts;
-        double from = lines.front();
-        for (const double to : lines) {
-            if (to - from < 5e-3) continue;
-            // (A leftover under a sixteenth of the module is no piece: the one before reaches over it.)
-            const double n = std::max(1.0, std::ceil((to - from) / w - 1.0 / 16.0));
-            if (n + static_cast<double>(parts.size()) > static_cast<double>(most)) {
-                *over = true;
-                return parts;
-            }
-            for (double k = 0.0; k < n; k += 1.0) parts.push_back({from + w * k, k + 1.0 < n ? w : to - from - w * k});
-            from = to;
-        }
-        return parts;
-    };
-    const std::vector<Strip> columns = strips([](const auto& p) { return p.first; });
-    const std::vector<Strip> rows = strips([](const auto& p) { return p.second; });
-    if (*over) return out;
-    const DVec3 zs{-xs.z, 0.0, xs.x};
+    // (A leftover under a sixteenth of the module is no piece, nor is what the roof reaches past the outline: the one
+    // before reaches over it.)
+    const auto least = [&](double past) { return std::max(1.0 / 16.0, std::min(0.25, past / w + 1e-3)); };
+    std::vector<double> corners;
+    for (const At& p : poly) corners.push_back(p.v);
+    std::sort(corners.begin(), corners.end());
     const float yaw = yaw_along(xs.x, xs.z);
-    std::vector<double> crossings;
-    for (const Strip& row : rows) {
-        crossings.clear();
-        for (usize i = 0, k = poly.size() - 1; i < poly.size(); k = i++) {
-            if ((poly[i].second > row.mid()) != (poly[k].second > row.mid())) crossings.push_back((poly[i].first + poly[k].first) * 0.5);
+    const auto place = [&](const At& p) { return points[0] + xs * p.u + zs * p.v; };
+    const auto add = [&](PiecePlace p) {
+        p.at.y = points[0].y;
+        out.push_back(p);
+    };
+    // A right triangle, its right angle at c, its legs to a and b.
+    const auto right = [&](const At& c, At a, At b) {
+        double la = std::hypot(a.u - c.u, a.v - c.v), lb = std::hypot(b.u - c.u, b.v - c.v);
+        if (std::min(la, lb) < 5e-3) return;
+        if ((a.u - c.u) * (b.v - c.v) - (a.v - c.v) * (b.u - c.u) < 0.0) { // (z lies a quarter turn from x, the one way)
+            std::swap(a, b);
+            std::swap(la, lb);
         }
-        std::sort(crossings.begin(), crossings.end());
-        for (usize c = 0; c + 1 < crossings.size(); c += 2) {
-            auto column = std::lower_bound(columns.begin(), columns.end(), crossings[c], [](const Strip& s, double u) { return s.mid() < u; });
-            for (; column != columns.end() && column->mid() < crossings[c + 1]; ++column) {
-                if (out.size() >= most) {
-                    *over = true;
-                    return out;
-                }
-                PiecePlace p{role, points[0] + xs * column->at + zs * row.at, yaw, static_cast<float>(column->size / w), {}};
-                p.stretch_z = static_cast<float>(row.size / w);
-                p.at.y = points[0].y;
-                out.push_back(p);
+        const DVec3 x = (place(a) - place(c)) * (1.0 / la);
+        PiecePlace p{BuildingRole::roof_hip, place(c), yaw_along(x.x, x.z), static_cast<float>(la / w), {}};
+        p.stretch_z = static_cast<float>(lb / w);
+        p.far_end = (a.v - c.v) / la < -0.7; // (the one whose picture lies as the slabs' there, as at a hip's far end)
+        add(p);
+    };
+    // Any triangle: two right ones, parted at the height on its longest side.
+    const auto triangle = [&](At a, At b, At c) {
+        const auto far = [](const At& p, const At& q) { return std::hypot(q.u - p.u, q.v - p.v); };
+        for (int i = 0; i < 2 && (far(a, b) < far(b, c) || far(a, b) < far(c, a)); ++i) {
+            const At first = a;
+            a = b;
+            b = c;
+            c = first;
+        }
+        const double n = far(a, b);
+        if (n < 5e-3) return;
+        const double t = ((c.u - a.u) * (b.u - a.u) + (c.v - a.v) * (b.v - a.v)) / (n * n);
+        const At foot{a.u + (b.u - a.u) * t, a.v + (b.v - a.v) * t};
+        right(foot, a, c);
+        right(foot, c, b);
+    };
+    struct Side {
+        double mid = 0.0, low = 0.0, high = 0.0; // where it crosses the row: its middle, its two edges
+    };
+    std::vector<Side> sides;
+    const auto row = [&](double v0, double v1, auto&& self, int deeper) -> bool {
+        sides.clear();
+        const double v = (v0 + v1) * 0.5;
+        for (usize i = 0, k = poly.size() - 1; i < poly.size(); k = i++) {
+            const At &a = poly[i], &b = poly[k];
+            if ((a.v > v) == (b.v > v)) continue;
+            const auto at = [&](double y) { return a.u + (b.u - a.u) * std::clamp((y - a.v) / (b.v - a.v), 0.0, 1.0); };
+            sides.push_back({at(v), at(v0), at(v1)});
+        }
+        // (A long flat slant in several rows: no triangle much longer than the module.)
+        if (deeper < 3 && v1 - v0 > w * 0.125 && std::any_of(sides.begin(), sides.end(), [&](const Side& s) { return std::abs(s.high - s.low) > w * 1.5; })) {
+            return self(v0, v, self, deeper + 1) && self(v, v1, self, deeper + 1);
+        }
+        std::sort(sides.begin(), sides.end(), [](const Side& a, const Side& b) { return a.mid < b.mid; });
+        for (usize c = 0; c + 1 < sides.size(); c += 2) {
+            const Side l = sides[c];
+            Side r = sides[c + 1];
+            r.low = std::max(r.low, l.low);
+            r.high = std::max(r.high, l.high);
+            const double from = std::max(l.low, l.high), to = std::min(r.low, r.high);
+            if (to < from - 5e-3) { // (they pass each other in this row: no tile between them)
+                if (out.size() + 4 > enough) return false;
+                triangle({l.low, v0}, {r.low, v0}, {r.high, v1});
+                triangle({l.low, v0}, {r.high, v1}, {l.high, v1});
+                continue;
+            }
+            if (out.size() + 2 > enough) return false;
+            right({from, l.low > l.high ? v1 : v0}, {from, l.low > l.high ? v0 : v1}, {std::min(l.low, l.high), l.low > l.high ? v1 : v0});
+            right({to, r.low < r.high ? v1 : v0}, {to, r.low < r.high ? v0 : v1}, {std::max(r.low, r.high), r.low < r.high ? v1 : v0});
+            if (to - from < 5e-3) continue;
+            for (double u = from; u < to;) {
+                double next = (std::floor(u / w + least(out_by)) + 1.0) * w;
+                if (to - next < w * least(out_by)) next = to;
+                if (out.size() >= enough) return false;
+                PiecePlace p{role, place({u, v0}), yaw, std::abs(next - u - w) < 1e-5 ? 1.0f : static_cast<float>((next - u) / w), {}};
+                p.stretch_z = std::abs(v1 - v0 - w) < 1e-5 ? 1.0f : static_cast<float>((v1 - v0) / w);
+                add(p);
+                u = next;
             }
         }
+        return true;
+    };
+    double from = corners.front();
+    for (const double to : corners) {
+        if (to - from < 5e-3) continue;
+        const double n = std::max(1.0, std::ceil((to - from) / w - least(2.0 * out_by)));
+        for (double k = 0.0; k < n; k += 1.0) {
+            if (k > static_cast<double>(most) || !row(from + w * k, k + 1.0 < n ? from + w * (k + 1.0) : to, row, 0)) {
+                if (!square) return plan_floor(set, points, role, 0.0, most, over);
+                *over = true;
+                return out;
+            }
+        }
+        from = to;
     }
     return out;
 }
@@ -1054,43 +1127,17 @@ BuildingPlan plan_building(const BuildingSet& set, std::span<const DVec3> points
         return true;
     };
     if (roof == RoofKind::flat) {
-        for (DVec3& p : level) p.y = top;
-        // A rectangle off the module: its last row and column cut up to sixteenths, what they are over shared by both
-        // ends, so the roof neither stops short of the walls nor stands out over them.
-        const auto side = [&](usize i) {
-            const DVec3 d = points[(i + 1) % points.size()] - points[i];
-            return DVec3{d.x, 0.0, d.z};
-        };
         const auto length_of = [](const DVec3& d) { return std::sqrt(d.x * d.x + d.z * d.z); };
-        const auto off_module = [&](double d) { return std::abs(d - std::round(d / w) * w) > 1e-3; };
-        double over_x = 0.0, over_z = 0.0; // past the outline along its first side, and across it
-        if (rectangle(points) && (off_module(length_of(side(0))) || off_module(length_of(side(1))))) {
-            const double la = length_of(side(0)), lb = length_of(side(1));
-            const DVec3 xs = side(0) * (1.0 / la);
-            const DVec3 zs{-xs.z, 0.0, xs.x}; // (as plan_floor's tiles lie)
-            const double ahead = side(1).x * zs.x + side(1).z * zs.z > 0.0 ? 0.0 : -lb;
-            const auto tiles = [&](double d) { return std::max<usize>(1, static_cast<usize>(std::ceil(d / w - 1.0 / 16.0))); };
-            const usize nx = tiles(la), nz = tiles(lb);
-            const float last_x = sixteenths_up((la - w * static_cast<double>(nx - 1)) / w), last_z = sixteenths_up((lb - w * static_cast<double>(nz - 1)) / w);
-            over_x = (w * (static_cast<double>(nx - 1) + static_cast<double>(last_x)) - la) * 0.5;
-            over_z = (w * (static_cast<double>(nz - 1) + static_cast<double>(last_z)) - lb) * 0.5;
-            if (nx > room_left() || nz > room_left() || nx * nz > room_left()) return too_many();
-            for (usize j = 0; j < nz; ++j) {
-                for (usize i = 0; i < nx; ++i) {
-                    PiecePlace p{slab, level[0] + xs * (w * static_cast<double>(i) - over_x) + zs * (ahead + w * static_cast<double>(j) - over_z), yaw_along(xs.x, xs.z), 1.0f, {}};
-                    if (i + 1 == nx) p.stretch = last_x;
-                    if (j + 1 == nz) p.stretch_z = last_z;
-                    plan.places.push_back(p);
-                }
-            }
-        } else {
-            bool over = false;
-            for (const PiecePlace& p : plan_square_roof(set, level, slab, room_left(), &over)) plan.places.push_back(p);
-            if (over) return too_many();
-        }
         const Strips& border = up_ends.of.empty() ? along_eaves : up_ends;
-        if (border.of.empty() || !(asked > 0.0)) return plan;
-        // Its edge: round the walls' faces (or the tiles' ends, past them), a centimetre in and a centimetre over the tiles.
+        const bool bordered = !border.of.empty() && asked > 0.0;
+        // Its tiles: to the outline, the walls' middle; with an edge round it over the walls' tops, to just within its
+        // back. Three millimetres over the walls' tops, which else lie in the tiles' own plane.
+        for (DVec3& p : level) p.y = top + 0.003;
+        bool over = false;
+        for (const PiecePlace& p : plan_flat_roof(set, level, slab, bordered ? std::max(0.0, wall_face - 0.005) : 0.0, room_left(), &over)) plan.places.push_back(p);
+        if (over) return too_many();
+        if (!bordered) return plan;
+        // Its edge: round the walls' faces, a centimetre in and a centimetre over their top.
         // The outline so that a side's outside is a quarter turn from it, without points on a straight line.
         std::vector<DVec3> line;
         double area = 0.0;
@@ -1118,12 +1165,11 @@ BuildingPlan plan_building(const BuildingSet& set, std::span<const DVec3> points
             double before = 0.0, on = 0.0; // how far it runs past its first and its last point
         };
         std::vector<Side> sides(count);
-        const DVec3 first = way(points[0], points[1]);
         for (usize i = 0; i < count; ++i) {
             Side& s = sides[i];
             s.e = way(line[i], line[(i + 1) % count]);
             s.d = {-s.e.z, 0.0, s.e.x};
-            s.back = std::max(0.01, std::max(wall_face, std::abs(s.e.x * first.x + s.e.z * first.z) > 0.5 ? over_z : over_x)) - 0.01;
+            s.back = std::max(0.0, wall_face - 0.01);
         }
         // (Where two cross or lie in one another they are a little apart in height.)
         bool aslant = border.deep - border.shallow > 1e-4;
@@ -3256,7 +3302,7 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
          "from the corners to a ridge the span shorter than the house, a square's a pyramid; rows of roof pieces "
          "with the set's roof_hip triangle at each end, which the grey box has; a mesh one is a flat triangle, its right "
          "angle at its low corner, a module along x and z, laid a quarter turn round at each row's far end; the pitch "
-         "to half a degree and rows' ends cut exactly, so hip roofs share cut pieces by footprint and pitch), flat (the set's roof pieces, else its floors, on top) or none. A roof's last row and column are "
+         "to half a degree and rows' ends cut exactly, so hip roofs share cut pieces by footprint and pitch), flat (the set's roof pieces, else its floors, on top, cut to end on any outline; along slanting sides with the roof_hip piece, whole tiles without one) or none. A roof's last row and column are "
          "cut up to whole sixteenths of the module, so buildings share their cut "
          "pieces; walls cut to fit are counted in walls_cut. `overhang`: how far a gable or hip roof reaches past the walls' faces, "
          "at the eaves and a gable's ends (metres, 0 to 2, default 0.4, and up to a sixteenth of the module more; at most half a module, and less at a steep roof's eaves, "
