@@ -1627,6 +1627,16 @@ GIANT_TEST("world: grime's blotches are automatic by surface, kept in range, and
     GIANT_CHECK(grime_of(leaves).ground == 0.0f && grime_of(glass).ground == 0.0f);
     GIANT_CHECK(grime_of(brick).streaks == 0.35f && grime_of(brick).algae == 0.35f);
     GIANT_CHECK(grime_of(leaves).streaks == 0.0f && grime_of(leaves).algae == 0.0f && grime_of(glass).streaks == 0.0f);
+    // Abandoned: never by itself; a kit placement's for a piece with none of its own; kept in range; glass dustier by it.
+    GIANT_CHECK(grime_of(brick).abandoned == 0.0f && grime_of(brick, 0.7f).abandoned == 0.7f && grime_of(brick, 7.0f).abandoned == 1.0f);
+    brick.grime.abandoned = 0.0f;
+    GIANT_CHECK(grime_of(brick, 0.7f).abandoned == 0.0f);
+    brick.grime.abandoned.reset();
+    Material window;
+    window.glass = true;
+    GIANT_CHECK(grime_of(window).dust == k_glass_dust && grime_of(window, 1.0f).dust > 0.8f && grime_of(window, 1.0f).dust <= 1.0f);
+    window.grime.dust = 0.0f;
+    GIANT_CHECK(grime_of(window, 1.0f).dust == 0.0f);
     brick.grime.streaks = 3.0f;
     brick.grime.algae = -1.0f;
     GIANT_CHECK(grime_of(brick).streaks == 1.0f && grime_of(brick).algae == 0.0f);
@@ -1643,6 +1653,7 @@ GIANT_TEST("world: grime's blotches are automatic by surface, kept in range, and
     wall.material.grime.seam = 0.2f;
     wall.material.grime.streaks = 0.9f;
     wall.material.grime.algae = 0.1f;
+    wall.material.grime.abandoned = 0.6f;
     scene.add(wall);
     scene.add(named("Rock"));
     const std::string text = save_scene(scene);

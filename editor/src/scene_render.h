@@ -273,6 +273,7 @@ struct SceneFrame {
     };
     std::vector<NightGlow> night_glows;
     std::vector<render::LocalLight> lit_lights; // (lit_at_night's, when there are any such lamps)
+    std::optional<float> abandoned;  // Grime::abandoned of the kit placement whose pieces are emitted
     bool carries_night_lamp = false; // (while what carries one is emitted)
     bool evergreen_mesh = false;     // (while what is drawn from a file named after an evergreen is emitted)
 
@@ -290,7 +291,7 @@ struct SceneFrame {
         // then skin's transmission map's ref (k_skin_through_word); then its grime's
         // (world::Grime, k_grime_word on); then its glow and light-through maps' refs, whether it
         // has a through_color, and that colour (k_glow_word on); then a road's section (k_road_word on).
-        u32 bits[107 + k_hair_key_more_words];
+        u32 bits[108 + k_hair_key_more_words];
         bool operator==(const MaterialKey&) const = default;
     };
     struct MaterialHash {

@@ -12086,7 +12086,7 @@ GIANT_TEST("render: d3d12 rain streaks, algae and the ground's dirt lie on a wal
     materials[0].base_color = {0.3f, 0.3f, 0.3f};
     materials[1].base_color = {0.6f, 0.6f, 0.6f};
     materials[1].roughness = 0.9f;
-    std::vector<Instance> instances(3);
+    std::vector<Instance> instances(6);
     instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
     instances[0].position = foot;
     instances[0].scale = {40.0f, 1.0f, 40.0f};
@@ -12094,7 +12094,11 @@ GIANT_TEST("render: d3d12 rain streaks, algae and the ground's dirt lie on a wal
     instances[1].scale = {8.0f, 4.0f, 1.0f};
     instances[1].material = 1;
     instances[2].mesh = renderer->builtin(BuiltinMesh::cube);
-    instances[2].scale = {14.0f, 0.6f, 14.0f};
+    // (A room's other three walls, 0.2 m thick: far off but where asked for.)
+    for (usize k = 3; k < 6; ++k) {
+        instances[k].mesh = renderer->builtin(BuiltinMesh::cube);
+        instances[k].scale = k == 5 ? Vec3{8.4f, 4.0f, 0.2f} : Vec3{0.2f, 4.0f, 6.0f};
+    }
     FrameInput frame;
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
@@ -12118,6 +12122,7 @@ GIANT_TEST("render: d3d12 rain streaks, algae and the ground's dirt lie on a wal
     struct Given {
         float streaks = 0.0f, algae = 0.0f, ground = 0.0f;
         bool roof = false;
+        bool room = false; // closed in: walls all round, a slab over it no wider than they stand
         float tall = 4.0f; // the wall
         Blotches blotches = Blotches::world;
         float seam = 0.0f;
@@ -12130,7 +12135,12 @@ GIANT_TEST("render: d3d12 rain streaks, algae and the ground's dirt lie on a wal
         instances[1].blotches = g.blotches;
         instances[1].position = foot + DVec3{0.0, g.tall * 0.5, 0.0};
         instances[1].scale.y = g.tall;
-        instances[2].position = foot + (g.roof ? DVec3{0.0, 4.5, 0.0} : DVec3{0.0, 4.5, 60.0});
+        instances[2].position = foot + (g.room ? DVec3{0.0, 4.15, -3.1} : DVec3{0.0, 4.5, g.roof ? 0.0 : 60.0});
+        instances[2].scale = g.room ? Vec3{8.4f, 0.3f, 7.2f} : Vec3{14.0f, 0.6f, 14.0f};
+        const double away = g.room ? 0.0 : 60.0;
+        instances[3].position = foot + DVec3{-4.1, 2.0, -3.5 + away};
+        instances[4].position = foot + DVec3{4.1, 2.0, -3.5 + away};
+        instances[5].position = foot + DVec3{0.0, 2.0, -6.6 + away};
         frame.materials = materials;
         frame.instances = instances;
         for (int i = 0; i < 16; ++i) {
@@ -12191,6 +12201,33 @@ GIANT_TEST("render: d3d12 rain streaks, algae and the ground's dirt lie on a wal
     GIANT_CHECK(damp.green >= 5 && dry.green == 0 && dry.darker == 0);
     GIANT_CHECK(splashed.darker >= 80);
     GIANT_CHECK(roofed.darker == 0 && roofed.green == 0 && moving.darker == 0);
+    // A closed room's inside wall, seen from within: as clean, down to its foot.
+    const auto bare_room = draw({.room = true});
+    const Seen inside = look(draw({.streaks = 1.0f, .algae = 1.0f, .ground = 1.0f, .room = true}), bare_room, 0.0, 3.6);
+    std::printf("in a closed room: darker %d green %d\n", inside.darker, inside.green);
+    GIANT_CHECK(inside.darker == 0 && inside.green == 0);
+    // Abandoned, the same wall under the same roof is dirty all over, and its floor dusty: outdoors rain keeps that off.
+    materials[1].grime_abandoned = 1.0f;
+    const Seen empty = look(draw({.ground = 0.5f, .roof = true}), bare_under, 0.1, 3.6);
+    materials[1].grime_abandoned = 0.0f;
+    const Quat level = frame.view.orientation;
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -k_pi * 0.5f);
+    const auto floor = [&](float abandoned, bool roof) { // (the mean of the ground plate's red, seen from over it)
+        materials[0].grime_abandoned = abandoned;
+        const auto p = draw({.roof = roof});
+        materials[0].grime_abandoned = 0.0f;
+        double sum = 0.0;
+        for (usize i = 0; i + 3 < p.size(); i += 4) sum += p[i];
+        return p.empty() ? 0.0 : sum / (static_cast<double>(p.size()) / 4.0);
+    };
+    materials[0].base_color = {0.02f, 0.02f, 0.02f};
+    const double swept = floor(0.0f, true), dusty = floor(1.0f, true), rained = floor(1.0f, false), open_floor = floor(0.0f, false);
+    materials[0].base_color = {0.3f, 0.3f, 0.3f};
+    frame.view.orientation = level;
+    std::printf("abandoned: its wall under a roof darker %d; a dark floor %.1f, dusty %.1f; in the open %.1f, %.1f\n", empty.darker, swept,
+                dusty, open_floor, rained);
+    GIANT_CHECK(empty.darker >= 60);
+    GIANT_CHECK(dusty > swept + 20.0 && rained < open_floor + 5.0);
     // With no map to tell a roof by: the ground's dirt as ever, nothing of what rain brings.
     frame.settings.weather_cover = false;
     const auto blind = draw({.streaks = 1.0f, .algae = 1.0f});
@@ -12204,11 +12241,11 @@ GIANT_TEST("render: d3d12 rain streaks, algae and the ground's dirt lie on a wal
         const RenderStats alone = renderer->last_stats();
         const auto plain_under = draw({.roof = true});
         const auto worn_under = draw({.streaks = 1.0f, .algae = 1.0f, .ground = 1.0f, .roof = true});
-        const Seen up_high = look(worn, plain, 2.4, 3.6), at_foot = look(worn, plain, 0.1, 0.5), inside = look(worn_under, plain_under, 0.1, 3.6);
+        const Seen up_high = look(worn, plain, 2.4, 3.6), at_foot = look(worn, plain, 0.1, 0.5), indoors = look(worn_under, plain_under, 0.1, 3.6);
         std::printf("the same with no sky: streaks darken %d, algae greens %d; under a roof darker %d green %d\n", up_high.darker, at_foot.green,
-                    inside.darker, inside.green);
+                    indoors.darker, indoors.green);
         GIANT_CHECK(alone.weather_cover && !alone.sky);
-        GIANT_CHECK(up_high.darker >= 5 && at_foot.green >= 5 && inside.darker == 0 && inside.green == 0);
+        GIANT_CHECK(up_high.darker >= 5 && at_foot.green >= 5 && indoors.darker == 0 && indoors.green == 0);
         // (The ground's soil alone, no other grime in the scene: none under a roof either.)
         frame.plain_ground.emplace().base_color = {0.05f, 0.05f, 0.05f};
         const Seen soil = look(draw({.seam = 0.5f}), plain, 0.0, 0.2), soil_under = look(draw({.roof = true, .seam = 0.5f}), plain_under, 0.0, 0.5);
