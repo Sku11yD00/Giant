@@ -2911,7 +2911,8 @@ float4 ps_main(WaterVaryings i) : SV_Target {
                                  : 0.0;
     // (Still water laps at a wall, a pier or a crate without a shore's foam: down its side the depth runs through
     // all of the foam's in a hand's width, a pale stripe round whatever stands in a lake, PC water_place14.)
-    const float shelves = !coursed && push.sea_on == 0u ? smoothstep(0.25, 0.65, bed_up) : 1.0;
+    // (What moves, a river's or a flood's, churns against it.)
+    const float shelves = !coursed && push.sea_on == 0u ? lerp(smoothstep(0.25, 0.65, bed_up), 1.0, saturate(speed / 0.5)) : 1.0;
     shore_foam *= shelves;
     // (The froth's share sets how much: a fall is mostly white, broken by streaks of clear water running down
     // it, never one solid sheet; at 1.5 the lumps' spread saturated it everywhere in rapids.)
