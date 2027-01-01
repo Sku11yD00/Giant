@@ -17199,7 +17199,8 @@ deck or roof without a way down does not step off: the map has no floor there,
 so its way begins on the ground below (`Walker::cut_off`), and held up once at
 the edge (three times among others) it fails with "no way down there". On
 what moves, as a lift, it waits as before, and what begins to move under it
-later (a lift nothing drove until then) sends it on its way again.
+later (a lift nothing drove until then) sends it on its way again,
+also after a saved game is loaded, but not one told to stay (`stay`).
 
 A walker wedged among people standing slips through them only past one who
 has arrived and stands in its way, with a free spot beyond and the way

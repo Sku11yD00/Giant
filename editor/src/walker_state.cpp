@@ -639,6 +639,14 @@ bool WalkerState::halt(world::EntityId id) {
     return true;
 }
 
+void WalkerState::stay(world::EntityId id) {
+    const auto it = m_walkers.find(id);
+    if (it == m_walkers.end()) return;
+    if (it->second.cut_off) it->second.short_of = 0.0; // (nor after a saved game is loaded: resume)
+    it->second.cut_off = false;
+    if (it->second.phase == Phase::walking || it->second.phase == Phase::searching) static_cast<void>(halt(id));
+}
+
 bool WalkerState::face(world::EntityId id, float yaw) {
     const auto it = m_walkers.find(id);
     if (it == m_walkers.end() || !std::isfinite(yaw)) return false;
@@ -750,6 +758,8 @@ std::string WalkerState::start(const world::Scene& scene, world::EntityId id, co
             w.phase = from->phase; // (standing where it got to)
             w.reason = from->reason;
             w.short_of = from->phase == Phase::failed ? from->short_of : 0.0;
+            w.cut_off = w.short_of < 0.0; // (up on a lift that stood still, it goes on once that comes down)
+            w.cut_from = w.target.y;
             return {};
         }
     }

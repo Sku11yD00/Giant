@@ -468,23 +468,37 @@ GIANT_TEST("walkers: sent down off a roof no way leads from, one or a crowd says
     GIANT_CHECK(told == all && slowest < 40.0);
 
     // On a lift that comes down later: it gets there, driven all along or not before that (a fixed body till then, and it
-    // had said that there is no way).
-    for (const bool driven : {true, false}) {
+    // had said that there is no way), from a saved game as well. Told to stay meanwhile, it does.
+    for (const int kind : {0, 1, 2, 3}) {
+        const bool driven = kind == 0;
         const int wait = driven ? 60 : 200; // tenths of a second
         Fixture f;
         f.create({{"shape", "plane"}, {"position", {32.0, 0.0, 32.0}}, {"scale", {60.0, 1.0, 60.0}}});
-        const world::EntityId lift = f.create({{"shape", "cube"}, {"position", {32.0, 3.9, 32.0}}, {"scale", {3.0, 0.2, 3.0}}, {"body", "none"}});
+        const world::EntityId lift = f.create({{"shape", "cube"}, {"position", {32.0, 3.9, 32.0}}, {"scale", {3.0, 0.2, 3.0}}});
         const world::EntityId p = f.create({{"shape", "cube"}, {"position", {32.0, 4.92, 32.0}}, {"scale", {0.5, 1.8, 0.5}}, {"body", "none"}});
         GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
         world::Transform at = f.state.scene.find(lift)->transform;
         for (int k = 0; k < wait + 300; ++k) {
             if (k == 5) GIANT_CHECK(f.run("walk_to", {{"id", p}, {"to", {42.0, 0.0, 32.0}}}).ok);
+            if (k == 150 && kind >= 2) {
+                const WalkerState::Walker w = f.walkers.walkers().at(p);
+                GIANT_CHECK(w.phase == WalkerState::Phase::failed && w.short_of < -3.0);
+                if (kind == 3) f.walkers.stay(p);
+                WalkerState::Resume saved;
+                saved.feet = w.feet;
+                saved.target = w.target;
+                saved.phase = w.phase;
+                saved.reason = w.reason;
+                saved.short_of = f.walkers.walkers().at(p).short_of;
+                GIANT_CHECK(f.walkers.resume(f.state.scene, p, saved).empty());
+            }
             if (k > wait) at.position.y = std::max(at.position.y - 0.1, -0.05);
             if (driven || k > wait) f.physics.drive_posed(f.state.scene, {{lift, at}}, 0.1);
             f.nav.update(f.state.scene);
             GIANT_CHECK(f.run("step_physics", {{"seconds", 0.1}}).ok);
         }
-        GIANT_CHECK(f.walkers.walkers().at(p).phase == WalkerState::Phase::arrived && f.walkers.walkers().at(p).feet.y < 0.2);
+        const WalkerState::Walker& w = f.walkers.walkers().at(p);
+        GIANT_CHECK(w.feet.y < 0.2 && w.phase == (kind == 3 ? WalkerState::Phase::failed : WalkerState::Phase::arrived) && (kind == 3) == (w.feet.x < 34.0));
     }
 }
 
