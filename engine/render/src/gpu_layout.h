@@ -209,11 +209,13 @@ struct MaterialRoad {
     float length;  // metres of road an image covers along it
     u32 span;      // from (low 16 bits) and to (high), of 65535
     u32 plain;     // plain_from and plain_to, the same
+    float plain_color[3]; // its bare surface's mean (black: not evened; resolve.slang's road_even)
+    float pad;
 };
 inline constexpr u32 k_road_strip = 1;
 inline constexpr u32 k_road_half = 2;
 inline constexpr u32 k_road_turned = 4;
-static_assert(sizeof(MaterialRoad) == 32);
+static_assert(sizeof(MaterialRoad) == 48);
 inline constexpr double k_grime_wrap = 4096.0; // metres: ResolveExtras::grime_place wraps at it
 static_assert(sizeof(MaterialGrime) == 32);
 
@@ -727,7 +729,7 @@ struct ResolveExtras {
     u32 shadow_requests; // write descriptor: a bit per page slot, level after level
     float shadow_texel;  // level 0's texel, metres
     float shadow_x[4];   // the light's axes (camera-relative dot products); x.w: 1 / depth range
-    float shadow_y[4];
+    float shadow_y[4];   // y.w: shadow_edge_pixels in quarters + the sun's width (under a quarter)
     float shadow_z[4];   // z.w: the depth offset (depths from the CPU's anchor, ShadowPages::depth_offset)
     // What uses the voxel fields at the top (either sets them).
     u32 far_on;   // bit 0: the far field marches; bits 8 to 15: how dark its stand-ins' shadows are, of 255 (0: none)

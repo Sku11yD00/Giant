@@ -6510,7 +6510,7 @@ GIANT_TEST("render: d3d12 a picture of a road lies on it as a tile of the same r
     geometry::generate_tangents(slab);
     const auto road_mesh = [&](bool left, bool right) {
         geometry::ClusterMesh road = geometry::build_clusters(slab);
-        road.grow.assign(road.vertices.size(), geometry::pack_laid(k_side, left || right, left, right));
+        road.grow.assign(road.vertices.size(), geometry::pack_laid(k_side, left ? 1.0f : 0.0f, right ? 1.0f : 0.0f));
         const MeshId id = renderer->add_mesh(road);
         GIANT_CHECK(id != k_no_mesh);
         return id;
@@ -6722,6 +6722,51 @@ GIANT_TEST("render: d3d12 a picture of a road lies on it as a tile of the same r
         Maps bald = *maps;
         bald.how.plain_from = bald.how.plain_to = 0.0f;
         GIANT_CHECK(apart(draw(bald, true, crossed), before) < 0.002);
+    }
+    // A picture lighter and darker along the road: even where it lies on another, at its mean,
+    // and as it is elsewhere.
+    {
+        constexpr float k_mean = 0.3f;
+        const auto shade = [&](float along, float across) {
+            const float grain = static_cast<int>(along * 160.0f) % 2 == static_cast<int>(across * 64.0f) % 2 ? 0.02f : -0.02f;
+            const float v = k_mean * (1.0f + 0.3f * std::sin(along * 6.2831853f)) + grain;
+            const float s = v <= 0.0031308f ? v * 12.92f : 1.055f * std::pow(v, 1.0f / 2.4f) - 0.055f;
+            return Vec3{s, s, s};
+        };
+        Maps streaky{picture(Size{k_along, k_across / 2}, [&](float u, float v) { return shade(u, v); }), half_turned.bumps, half_turned.how};
+        // Each row's mean, over the right half of the road (in from its edge), and how far they are apart.
+        const auto rows = [&](const std::vector<u8>& p) {
+            std::array<double, 3> of{255.0, 0.0, 0.0}; // least, most, mean
+            for (u32 y = 0; y + 8 <= k_h; y += 8) {
+                double sum = 0.0;
+                for (u32 r = y; r < y + 8; ++r) {
+                    for (u32 x = k_w / 2 + 24; x < k_w - 24; ++x) sum += p[(usize{r} * k_w + x) * 4 + 1];
+                }
+                sum /= 8.0 * (k_w / 2 - 48);
+                of = {std::min(of[0], sum), std::max(of[1], sum), of[2] + sum / (k_h / 8)};
+            }
+            return of;
+        };
+        const auto was = rows(draw(streaky, true, crossed));
+        const std::vector<u8> own = draw(streaky, true, open);
+        streaky.how.plain_color = {k_mean, k_mean, k_mean};
+        const auto is = rows(draw(streaky, true, crossed)), beside = rows(draw(streaky, true, joined));
+        std::printf("a picture light and dark along the road, on another: rows %.1f to %.1f (mean %.1f), evened %.1f to %.1f (mean %.1f), a side road's %.1f to %.1f\n",
+                    was[0], was[1], was[2], is[0], is[1], is[2], beside[0], beside[1]);
+        GIANT_CHECK(was[1] - was[0] > 15.0);
+        GIANT_CHECK(is[1] - is[0] < 0.25 * (was[1] - was[0]) && std::abs(is[2] - was[2]) < 0.1 * was[2]);
+        GIANT_CHECK(beside[1] - beside[0] < 0.35 * (was[1] - was[0]));
+        GIANT_CHECK(apart(draw(streaky, true, open), own) < 0.001);
+        // Near one, not on it: as far evened as it is near, its lines as they are.
+        const auto nearly = [&](float near) {
+            geometry::ClusterMesh road = geometry::build_clusters(slab);
+            road.grow.assign(road.vertices.size(), geometry::pack_laid(k_side, near, near));
+            return rows(draw(streaky, true, renderer->add_mesh(road)));
+        };
+        const auto some = nearly(4.0f / 15.0f), most = nearly(0.9f);
+        std::printf("  near another: a quarter %.1f to %.1f, most of the way %.1f to %.1f\n", some[0], some[1], most[0], most[1]);
+        GIANT_CHECK(most[1] - most[0] < 0.4 * (was[1] - was[0]));
+        GIANT_CHECK(some[1] - some[0] < 0.75 * (was[1] - was[0]) && some[1] - some[0] > most[1] - most[0] + 2.0);
     }
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);

@@ -495,6 +495,10 @@ struct Material {
         float from = 0.0f, to = 1.0f;             // across the image: left edge to right (half: middle to edge)
         float plain_from = 0.0f, plain_to = 0.0f; // its bare surface, all that is drawn where it lies on
                                                   // another road (none: from and to the same)
+        // That surface's mean colour (linear, as base_color_average; black: not evened). Where it is
+        // drawn, the picture's lighter and darker stretches along the road are evened to it, or they
+        // meet the other road's in a step along the crossing's edge.
+        Vec3 plain_color{0.0f, 0.0f, 0.0f};
         bool operator==(const RoadImage&) const = default;
     } road_image{};
     // Skin: an index into FrameInput::skin_looks (k_no_skin_look, or past
@@ -1545,6 +1549,10 @@ struct RenderSettings {
     // (Apart from the 4 to 12 taps with which a sunward pixel follows
     // the real sun between the steps the pages are drawn for: shadow_lean.)
     float shadow_softness = 0.5f;
+    // Slanted edges of the sun's shadows are drawn again as straight lines where a texel of the
+    // shadow covers more than this many pixels (all of it from one more), kept to 1 to 60; under it
+    // the texels' steps do not show. More is cheaper: Medium and Low do it close up only.
+    float shadow_edge_pixels = 2.5f;
     // Skin's light spread under its surface (lit views, materials with a
     // skin look): a separable pass over the skin pixels after shading.
     // Off, skin takes its light where it lands (its two-lobe highlight

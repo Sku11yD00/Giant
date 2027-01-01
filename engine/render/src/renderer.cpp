@@ -371,6 +371,8 @@ gpu::MaterialRoad road_of(const Material& m) {
         };
         r.span = two(i.from, i.to);
         r.plain = two(i.plain_from, i.plain_to);
+        const float c[3] = {i.plain_color.x, i.plain_color.y, i.plain_color.z};
+        for (usize k = 0; k < 3; ++k) r.plain_color[k] = within(c[k], 0.0f, 1.0f, 0.0f);
     }
     return r;
 }
@@ -8092,7 +8094,11 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         // (y.w: the sun's width as seen from the ground, the tangent of its
         // angle (0.533 degrees), times the softness asked for; 0: hard edges.)
         const float softness = frame.settings.shadow_softness;
-        axis(extras.shadow_y, b.y, k_sun_width * (std::isfinite(softness) ? std::clamp(softness, 0.0f, 4.0f) : 1.0f));
+        // Plus, in quarters, shadow_edge_pixels: the width is well under one.
+        const float edge = frame.settings.shadow_edge_pixels;
+        const double edge_quarters = std::round((std::isfinite(edge) ? std::clamp(edge, 1.0f, 60.0f) : 2.5f) * 4.0f);
+        static_assert(k_sun_width * 4.0 < 0.25);
+        axis(extras.shadow_y, b.y, edge_quarters * 0.25 + k_sun_width * (std::isfinite(softness) ? std::clamp(softness, 0.0f, 4.0f) : 1.0f));
         axis(extras.shadow_z, b.z, m_shadows->depth_offset(frame.view.position));
         if (m_shadows->has_previous()) {
             const ShadowPages::Basis& p = m_shadows->previous_basis();

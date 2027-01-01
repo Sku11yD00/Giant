@@ -3,8 +3,10 @@
 
 #include "giant_test.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <vector>
 
 using namespace giant;
 using namespace giant::sim;
@@ -143,4 +145,123 @@ GIANT_TEST("dust: emits kept as events with what threw them up, bounded, until t
     GIANT_CHECK(dust.events().size() == k_max_dust_events && dust.stats().events_dropped == 10);
     dust.clear();
     GIANT_CHECK(dust.events().empty());
+}
+
+namespace {
+
+// The least light let through along looks from `eye` over the ground `across` metres round the middle, by what
+// is drawn: the nearest 32, each as the renderer has it (thinning as (1 - r^2 / R^2)^2).
+double least_seen(const Dust& dust, const DVec3& eye, double across) {
+    std::vector<DustPuff> near;
+    dust.nearest(eye, 32, near);
+    double least = 1.0;
+    for (int x = -3; x <= 3; ++x) {
+        for (int z = -3; z <= 3; ++z) {
+            const DVec3 way = DVec3{x * across / 3.0, 0.0, z * across / 3.0} - eye;
+            const double length = std::sqrt(dot(way, way));
+            constexpr int k_steps = 100;
+            double depth = 0.0;
+            for (const DustPuff& p : near) {
+                for (int k = 0; k < k_steps; ++k) {
+                    const DVec3 d = eye + way * ((k + 0.5) / k_steps) - p.position;
+                    const double in = 1.0 - dot(d, d) / (static_cast<double>(p.radius) * static_cast<double>(p.radius));
+                    if (in > 0.0) depth += static_cast<double>(p.density) * in * in * length / k_steps;
+                }
+            }
+            least = std::min(least, std::exp(-depth));
+        }
+    }
+    return least;
+}
+
+} // namespace
+
+GIANT_TEST("dust: a wood going down at a stomp raises a field of clouds one still sees through, all the while") {
+    Dust dust;
+    // 1,200 trees within 100 m: a foot torn up each (64 a step), then each lands within five seconds.
+    constexpr int k_trees = 1200;
+    std::vector<DVec3> at;
+    for (int i = 0; i < k_trees; ++i) {
+        const double r = 100.0 * std::sqrt((i + 0.5) / k_trees);
+        const double turn = 2.39996 * i; // (spread evenly)
+        at.push_back({r * std::cos(turn), 2.0, r * std::sin(turn)});
+    }
+    usize most = 0;
+    usize leaves = 0;
+    std::vector<float> was;
+    for (int s = 0; s < 60 * 20; ++s) {
+        for (int k = s * 64; k < std::min((s + 1) * 64, k_trees); ++k) {
+            dust.emit(at[static_cast<usize>(k * 7 % k_trees)], 3.6f, 0.6f / 3.6f, k_dust_earth, DustSource::ground);
+        }
+        for (int k = (s - 90) * 6; s >= 90 && k < std::min((s - 89) * 6, k_trees); ++k) {
+            dust.emit(at[static_cast<usize>(k * 11 % k_trees)], 4.5f, 0.5f / 4.5f, k_dust_earth, DustSource::tree);
+        }
+        for (usize i = 0; i < std::min(was.size(), dust.puffs().size()); ++i) {
+            GIANT_CHECK(dust.puffs()[i].radius <= 1.26f * was[i]); // (no cloud leaps, however many land in it)
+        }
+        for (const DustEvent& e : dust.events()) leaves += e.source == DustSource::tree ? 1 : 0;
+        dust.clear_events();
+        dust.step(1.0f / 60.0f, {});
+        most = std::max(most, dust.puffs().size());
+        was.clear();
+        for (const DustPuff& p : dust.puffs()) was.push_back(p.radius);
+        if (s % 120 == 60) {
+            const double over = least_seen(dust, {0.0, 75.0, -150.0}, 80.0);
+            GIANT_CHECK(over > 0.3);
+            GIANT_CHECK(least_seen(dust, {20.0, 2.0, -60.0}, 80.0) > 0.1);
+            if (s == 300) GIANT_CHECK(over < 0.9); // (dust all the same)
+        }
+    }
+    GIANT_CHECK(most < 128);
+    GIANT_CHECK(leaves > 20); // (trees landing in a cloud there already still shed leaves)
+    for (const DustPuff& p : dust.puffs()) GIANT_CHECK(p.radius < 80.0f && std::isfinite(p.density));
+}
+
+GIANT_TEST("dust: a few trees felled near each other, and a crater in a falling wood, keep dust of their own") {
+    Dust dust;
+    for (int i = 0; i < 6; ++i) { // one every two seconds, 15 m apart
+        dust.emit({15.0 * i, 1.0, 0.0}, 4.5f, 0.5f / 4.5f, k_dust_earth, DustSource::tree);
+        GIANT_CHECK(dust.puffs().size() == static_cast<usize>(i + 1) && dust.stats().merged == 0);
+        GIANT_CHECK(dust.puffs().back().radius == 4.5f);
+        if (i < 3) {
+            for (int k = 0; k < 120; ++k) dust.step(1.0f / 60.0f, {});
+        } else {
+            dust.step(1.0f / 60.0f, {});
+        }
+    }
+    dust.clear();
+    // Building parts all over a street at once are no wood: a puff each.
+    for (int i = 0; i < 40; ++i) dust.emit({12.0 * i, 1.0, 0.0}, 4.0f, 0.5f / 4.0f);
+    GIANT_CHECK(dust.puffs().size() == 40 && dust.stats().merged == 0);
+    dust.clear();
+    for (int i = 0; i < 60; ++i) dust.emit({10.0 * (i % 8), 1.0, 10.0 * (i / 8)}, 4.5f, 0.5f / 4.5f, k_dust_earth, DustSource::tree);
+    GIANT_CHECK(dust.puffs().size() < 40); // (a crowd)
+    const auto crater = [&](const DVec3& at, DustSource source) {
+        dust.step(1.0f / 60.0f, {});
+        const usize clouds = dust.puffs().size();
+        dust.emit(at, 6.0f, 1.2f / 6.0f, source == DustSource::ground ? k_dust_earth : k_dust_rubble, source);
+        GIANT_CHECK(dust.puffs().size() == clouds + 1); // (its own, in the middle of them)
+        for (int i = 0; i < 12; ++i) dust.emit(at + DVec3{18.0, 0.0, 2.0 * i - 12.0}, 4.5f, 0.5f / 4.5f, k_dust_earth, DustSource::tree);
+        for (const DustPuff& p : dust.puffs()) {
+            if (p.position == at) GIANT_CHECK(p.radius == 6.0f && p.density == 1.2f / 6.0f); // (and not thinned by trees landing by it)
+        }
+    };
+    crater({35.0, 1.0, 35.0}, DustSource::ground);
+    crater({21.0, 1.0, 52.0}, DustSource::rubble);
+    // Two landings in one place: leaves once.
+    for (int k = 0; k < 30; ++k) dust.step(1.0f / 60.0f, {});
+    const DVec3 middle = dust.puffs().front().position;
+    dust.clear_events();
+    dust.emit(middle, 4.5f, 0.5f / 4.5f, k_dust_earth, DustSource::tree);
+    GIANT_CHECK(dust.events().empty());
+    // Three seconds later a tree has its own dust again; and at once after clear().
+    for (int k = 0; k < 180; ++k) dust.step(1.0f / 60.0f, {});
+    const usize before = dust.puffs().size();
+    dust.emit({110.0, 1.0, 35.0}, 4.5f, 0.5f / 4.5f, k_dust_earth, DustSource::tree);
+    GIANT_CHECK(dust.puffs().size() == before + 1);
+    for (int i = 0; i < 60; ++i) dust.emit({10.0 * (i % 8), 1.0, 300.0 + 10.0 * (i / 8)}, 4.5f, 0.5f / 4.5f, k_dust_earth, DustSource::tree);
+    dust.clear();
+    dust.emit({0.0, 1.0, 0.0}, 4.5f, 0.5f / 4.5f, k_dust_earth, DustSource::tree);
+    dust.emit({15.0, 1.0, 0.0}, 4.5f, 0.5f / 4.5f, k_dust_earth, DustSource::tree);
+    GIANT_CHECK(dust.puffs().size() == 2);
 }
