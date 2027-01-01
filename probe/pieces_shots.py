@@ -196,11 +196,14 @@ def main():
         look([2.2, lv + 1.0, 2.2], [0.0, lv + 0.1, 0.0])
         wait(1.0)
         shot("stripe_all")
-        for name in ("wet_shores", "wet_surfaces", "screen_space_reflections", "glossy_reflections"):
+        for name in ("wet_shores",):
             tool("set_render_settings", {name: False})
             wait(0.4)
             shot(f"stripe_no_{name}")
             tool("set_render_settings", {name: True})
+        tool("set_water", {"name": "lake", "waves": 0.0})
+        wait(0.6)
+        shot("stripe_no_waves")
 
     def floats():
         land()
