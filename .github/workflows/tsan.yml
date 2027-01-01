@@ -17,17 +17,18 @@ concurrency:
 
 jobs:
   linux:
-    name: linux-${{ matrix.compiler }}-tsan
+    # In two parts: in one job the tests took up to five of the six hours a job may take. Each test runs in
+    # exactly one part: what is not the editor's commands is in `rest`.
+    name: linux-${{ matrix.compiler }}-tsan-${{ matrix.part }}
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { compiler: gcc, cc: gcc, cxx: g++ }
-          - { compiler: clang, cc: clang-18, cxx: clang++-18 }
+        compiler: [gcc, clang]
+        part: [commands, rest]
     env:
-      CC: ${{ matrix.cc }}
-      CXX: ${{ matrix.cxx }}
+      CC: ${{ matrix.compiler == 'clang' && 'clang-18' || 'gcc' }}
+      CXX: ${{ matrix.compiler == 'clang' && 'clang++-18' || 'g++' }}
     steps:
       - uses: actions/checkout@v4
       - name: Install tools
@@ -46,4 +47,4 @@ jobs:
           restore-keys: downloads-${{ runner.os }}-plain-
       - run: cmake --preset tsan -DGIANT_REQUIRE_DOTNET=ON
       - run: cmake --build --preset tsan
-      - run: ctest --preset tsan
+      - run: ctest --preset tsan ${{ matrix.part == 'commands' && '-R' || '-E' }} "^editor_commands_"

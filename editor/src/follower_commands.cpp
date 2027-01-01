@@ -167,10 +167,7 @@ void register_follower_commands(ai::CommandRegistry& registry, EditorState& stat
              if (!state.followers->stop(id)) return CommandResult::failure("entity " + std::to_string(id) + " is not following");
              // Walking still: no further than where it is.
              if (state.walkers != nullptr && state.walkers->current(state.scene)) {
-                 const WalkerState::Walker* w = state.walkers->find(id);
-                 if (w != nullptr && (w->phase == WalkerState::Phase::walking || w->phase == WalkerState::Phase::searching)) {
-                     static_cast<void>(state.walkers->halt(id));
-                 }
+                 state.walkers->stay(id);
              }
              return CommandResult::success(Json{{"stopped", id}});
          }});

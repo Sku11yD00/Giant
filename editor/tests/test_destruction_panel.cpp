@@ -223,6 +223,12 @@ GIANT_TEST("breaking card: a block is made breakable at a click, its strength se
     for (int i = 0; i < 5; ++i) f.ok("undo");
     e = f.state.scene.find(wall);
     GIANT_CHECK(e != nullptr && e->shape == world::Shape::cube);
+    // How abandoned it is stays its own to change: in no piece, where it would win over the wall's.
+    f.ok("set_entity", {{"id", wall}, {"grime", {{"abandoned", 0.7}}}});
+    f.ok("make_breakable", {{"ids", {wall}}});
+    e = f.state.scene.find(wall);
+    GIANT_CHECK(e != nullptr && e->shape == world::Shape::kit && e->material.grime.abandoned == 0.7f);
+    for (const world::KitPiece& p : kit().pieces) GIANT_CHECK(!p.material.grime.abandoned);
 }
 
 GIANT_TEST("breaking card: what cannot break stays as it is; what is neither a model nor a block has no such card") {

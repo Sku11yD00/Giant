@@ -25,6 +25,8 @@ bool takes_grime(world::Shape shape, const world::Material& m);
 
 // The rows, inside a card (ui/cards.h: their reset dots go in its margin). Glass has its own wear's, whatever `rows`.
 void grime_rows(const world::Material& material, GrimeRows rows, const SetGrime& set);
+// How abandoned it is alone (a kit's placement takes it for all its pieces).
+void abandoned_row(const world::Material& material, const SetGrime& set);
 // In their place on a kit: where its pieces' grime comes from.
 void kit_grime_line();
 
