@@ -1053,7 +1053,10 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
 // round its hole, not across it), all standing as `fit` puts the file. None with why (a made mesh, a file
 // that cannot be cut): the file is then placed as one piece. Cuts are kept until MeshLibrary::forget_cuts.
 std::optional<std::vector<world::KitPiece>> cut_building_piece(MeshLibrary& meshes, const std::string& file, const world::Transform& fit,
-                                                               std::string& why);
+                                                               std::string& why, u32 way = 0);
+// Gives a kit just cut its other ways to break (Kit::other_cuts), as many as it is to have: `make` gives the pieces of
+// way 1, 2..., none where it cannot (it then has those before it).
+void cut_other_ways(world::Kit& kit, const std::function<std::optional<std::vector<world::KitPiece>>(u32 way)>& make);
 // set_weather_zone, remove_weather_zone, use_weather_zones, get_weather_zones (weather_zone_commands.cpp): places with a weather of their own.
 void register_weather_zone_commands(ai::CommandRegistry& registry, EditorState& state);
 // Whether the zones are there, or the scene's weather everywhere; and the weather they stand in (a loaded game's over the scene's, both).

@@ -122,7 +122,7 @@ const Kit& cut_for(const Kit& kit, u64 id) {
     if (kit.other_cuts.empty()) return kit;
     const u64 ways = kit.other_cuts.size() + 1;
     u64 n = 0;
-    if (kit.pieces.empty() || kit.pieces.front().whole) {
+    if (!kit.in_turn && (kit.pieces.empty() || kit.pieces.front().whole)) {
         n = scattered(id) % ways; // (any of them: what games have saved of such kits goes by it)
     } else {
         // Walls placed one after another stand side by side: each run of `ways` ids goes through all of them, from
@@ -151,6 +151,7 @@ void match_cuts(Kit& kit) {
         cut.burns = kit.burns;
         cut.joins = kit.joins;
         cut.own_look = kit.own_look;
+        cut.in_turn = kit.in_turn;
         cut.cuts = 1;
     }
     kit.other_cuts.set(std::move(cuts));
@@ -2059,6 +2060,7 @@ Json kits_json(std::span<const Kit> kits) {
         if (!k.joins) kit["joins"] = false;
         if (k.own_look) kit["own_look"] = true;
         if (k.cuts != 0) kit["cuts"] = k.cuts;
+        if (k.in_turn) kit["in_turn"] = true;
         if (!k.other_cuts.empty()) {
             Json cuts = Json::array();
             for (const Kit& cut : k.other_cuts) cuts.push_back(kit_pieces_json(cut.pieces));
@@ -5618,6 +5620,7 @@ void read_kit(const Json& json, const std::string& path, Kit& k, std::string& er
     r.number("burns", k.burns, 0, k_max_kit_burns);
     r.boolean("joins", k.joins);
     r.boolean("own_look", k.own_look);
+    r.boolean("in_turn", k.in_turn);
     if (const Json* cuts = r.get("cuts", false); cuts != nullptr) {
         if (!cuts->is_number_unsigned() || cuts->get<u64>() == 0 || cuts->get<u64>() > k_most_kit_cuts) {
             r.fail("cuts", "must be a whole number from 1 to " + std::to_string(k_most_kit_cuts));

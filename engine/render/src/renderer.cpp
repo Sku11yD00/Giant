@@ -174,8 +174,8 @@ gpu::Material to_gpu(const Material& m, Descriptor&& descriptor, usize skin_look
         // The layers map their own textures by world position.
         for (u32& t : out.textures) t = rhi::k_no_descriptor;
     }
-    // Cut out only with a base colour texture to cut by (one still loading
-    // draws solid until it comes).
+    // Cut out only with a base colour texture to cut by (solid without; the
+    // editor gives one still loading a clear texel).
     const float cutoff = std::isfinite(m.alpha_cutoff) ? std::clamp(m.alpha_cutoff, 0.0f, 1.0f) : 0.0f;
     if (cutoff > 0.0f && out.textures[0] != rhi::k_no_descriptor) {
         out.flags |= gpu::k_material_cut_out;
@@ -4878,6 +4878,7 @@ void Renderer::plan_shadows(const FrameInput& frame, bool on) {
     for (usize i = 0; i < frame.materials.size(); ++i) {
         const Material& m = frame.materials[i];
         if (!(m.alpha_cutoff > 0.0f) || texture_slot(m.base_color_texture) == nullptr) continue;
+        if (m.coverage == 0.0f) continue; // casts nothing (its image on its way): counted once it does
         u32 cutoff_bits = 0;
         std::memcpy(&cutoff_bits, &m.alpha_cutoff, 4);
         mix(i);
@@ -8320,20 +8321,24 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     if (!far_pass) extras.far_on = 0u;
     extras.far_light = far_pass ? m_device.read_descriptor(m_far_light) : data.frame.descriptor;
     // Edge pixels' other surfaces in a pass of their own (resolve.slang's cs_edges): with the
-    // own surface's sun and bounce light from their passes, which it lends them.
+    // own surface's sun and bounce light from their passes, where they ran, which it lends them.
+    // Whatever is on: shading holds no shading of them (its shader's size, cmake/embed_file.cmake).
     if (!m_multisampled && m_edge_surfaces.valid()) {
         m_device.destroy(m_edge_surfaces); // (its memory back while multisampling is off)
         m_edge_surfaces = {};
     }
     // (Its list keeps a pixel's x and y in 14 bits each.)
-    bool edge_pass = frame.settings.edge_pass && sun_pass && !shadow_view && m_multisampled && (half_bounce || !gi) &&
+    bool edge_pass = m_multisampled &&
                      m_width <= 16384 && m_height <= 16384 &&
                      m_edge_reset.valid() && m_edge_args.valid() && m_edge_shade.valid();
     if (edge_pass && !m_edge_surfaces.valid() && !m_edges_failed) {
-        // Room for a surface in two pixels (a wood at 4K lists about one in three, ...), the rest
-        // shaded by shading itself.
-        // (At most 65,535 groups of 64 to shade them with: a dispatch's most.)
-        m_edge_room = std::clamp(m_width * m_height / 2u, 1024u, 65535u * 64u);
+        // Room for a surface a pixel up to 4.2 million (50 MB), for half the pixels from about 4K up
+        // (a wood at 4K lists about one in three, more the fewer the pixels); near its end each
+        // pixel's largest alone (cs_edge_args).
+        const u32 pixels = m_width * m_height;
+        m_edge_room = m_desc.edge_surfaces != 0
+                          ? std::min(m_desc.edge_surfaces, pixels * 3)
+                          : std::max({std::min(pixels, 1u << 22), pixels / 2, 1024u});
         rhi::BufferDesc desc;
         desc.size = gpu::edge_buffer_bytes(m_width, m_height, m_edge_room);
         desc.usage = rhi::BufferUsage::shader_read | rhi::BufferUsage::shader_write;
@@ -8349,7 +8354,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         m_edges_failed = !m_edge_surfaces.valid() || !m_edge_dispatch.valid();
         m_edges_new = true;
         if (m_edges_failed) {
-            log_warning("render", "edge surfaces: no memory for their list; shading shades them itself");
+            log_warning("render", "edge surfaces: no memory for their list; edges are not smoothed");
         }
     }
     edge_pass = edge_pass && !m_edges_failed && m_edge_surfaces.valid();
@@ -8403,17 +8408,17 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
             m_edges_new = false;
         }
     }
-    if (sun_pass) {
+    if (sun_pass || edge_pass) {
         // (resolve.slang's cs_sun, or cs_sun_view in the shadow views, the same way; with the edge pass on, it lists the edge
-        // pixels' other surfaces too.)
-        cmd.begin_timing("sun shadows");
-        cmd.barrier(m_sun_shadow, rhi::ResourceState::shader_write);
+        // pixels' other surfaces too, and does that alone where there are no shadows: extras.sun_on.)
+        cmd.begin_timing(sun_pass ? "sun shadows" : "edge list");
+        if (sun_pass) cmd.barrier(m_sun_shadow, rhi::ResourceState::shader_write);
         gpu::ResolvePush sun = push;
-        sun.behind = m_device.write_descriptor(m_sun_shadow);
+        sun.behind = sun_pass ? m_device.write_descriptor(m_sun_shadow) : 0u;
         cmd.set_pipeline(shadow_view ? m_sun_view_pass : open_pass ? m_sun_open_pass : m_sun_pass);
         cmd.push(sun);
         cmd.dispatch((m_width + 7) / 8, (m_height + 7) / 8);
-        cmd.barrier(m_sun_shadow, rhi::ResourceState::shader_read);
+        if (sun_pass) cmd.barrier(m_sun_shadow, rhi::ResourceState::shader_read);
         if (edge_pass) cmd.barrier(m_edge_surfaces, rhi::ResourceState::shader_write); // (its list done)
         cmd.end_timing();
     }

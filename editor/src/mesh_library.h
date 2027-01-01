@@ -482,7 +482,7 @@ public:
     static constexpr usize k_poll_files = 3;
     static constexpr u64 k_big_file = 32ull << 20;
     static constexpr float k_hand_over_seconds = 0.2f;
-    static constexpr float k_hand_over_ahead_seconds = 2.0f; // with none there that is waited for
+    static constexpr float k_hand_over_ahead_seconds = 2.0f; // with no file there that is waited for
     // Done and not asked about for so long: let go (the mesh stays), so the same asked again much
     // later (a file exported anew) is read again.
     static constexpr float k_forget_seconds = 120.0f;
