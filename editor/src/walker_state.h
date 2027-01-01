@@ -257,8 +257,7 @@ public:
     void set_path_links(const world::Scene& scene, world::EntityId id, const std::vector<u32>& links);
     // Stops one where it is, at once and with no way looked for (arrived there). False: no walker.
     bool halt(world::EntityId id);
-    // The same for one still on its way. One that has come to rest stays so, also one that no way led down for when
-    // what it stands on moves later.
+    // The same for one still on its way, or that would be again once what it stands on moves (no way led down).
     void stay(world::EntityId id);
     // Turns one standing (arrived or failed) to face `yaw` (radians about +y). False: not
     // standing, or no walker.

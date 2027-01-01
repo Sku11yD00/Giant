@@ -485,11 +485,12 @@ GIANT_TEST("walkers: sent down off a roof no way leads from, one or a crowd says
                 GIANT_CHECK(w.phase == WalkerState::Phase::failed && w.short_of < -3.0);
                 if (kind == 3) f.walkers.stay(p);
                 WalkerState::Resume saved;
-                saved.feet = w.feet;
-                saved.target = w.target;
-                saved.phase = w.phase;
-                saved.reason = w.reason;
-                saved.short_of = f.walkers.walkers().at(p).short_of;
+                const WalkerState::Walker& now = f.walkers.walkers().at(p);
+                saved.feet = now.feet;
+                saved.target = now.target;
+                saved.phase = now.phase;
+                saved.reason = now.reason;
+                saved.short_of = now.short_of;
                 GIANT_CHECK(f.walkers.resume(f.state.scene, p, saved).empty());
             }
             if (k > wait) at.position.y = std::max(at.position.y - 0.1, -0.05);
@@ -498,7 +499,7 @@ GIANT_TEST("walkers: sent down off a roof no way leads from, one or a crowd says
             GIANT_CHECK(f.run("step_physics", {{"seconds", 0.1}}).ok);
         }
         const WalkerState::Walker& w = f.walkers.walkers().at(p);
-        GIANT_CHECK(w.feet.y < 0.2 && w.phase == (kind == 3 ? WalkerState::Phase::failed : WalkerState::Phase::arrived) && (kind == 3) == (w.feet.x < 34.0));
+        GIANT_CHECK(w.feet.y < 0.2 && w.phase == WalkerState::Phase::arrived && (kind == 3) == (w.feet.x < 34.0));
     }
 }
 

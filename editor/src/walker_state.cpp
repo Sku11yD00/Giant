@@ -633,6 +633,7 @@ bool WalkerState::halt(world::EntityId id) {
     w.phase = Phase::arrived;
     w.reason.clear();
     w.short_of = 0.0;
+    w.cut_off = false;
     w.velocity = {};
     w.landed.reset();
     w.aside.reset(); // (it stays right here)
@@ -642,9 +643,8 @@ bool WalkerState::halt(world::EntityId id) {
 void WalkerState::stay(world::EntityId id) {
     const auto it = m_walkers.find(id);
     if (it == m_walkers.end()) return;
-    if (it->second.cut_off) it->second.short_of = 0.0; // (nor after a saved game is loaded: resume)
-    it->second.cut_off = false;
-    if (it->second.phase == Phase::walking || it->second.phase == Phase::searching) static_cast<void>(halt(id));
+    const Walker& w = it->second;
+    if (w.cut_off || w.phase == Phase::walking || w.phase == Phase::searching) static_cast<void>(halt(id));
 }
 
 bool WalkerState::face(world::EntityId id, float yaw) {
