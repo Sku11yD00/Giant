@@ -822,6 +822,19 @@ GIANT_TEST("texture: colour summaries give the average colour and what cutoffs l
         GIANT_CHECK(std::abs(p.down[3].x - (0.25f * 40.0f + 0.75f * 200.0f) / 255.0f) < 0.03f);
         const ColorSummary none = summarize_color(n);
         GIANT_CHECK(none.across[0].x == 1.0f && none.down[63].w == 1.0f);
+        // How a normal map leans: to the right in its left quarter, upright elsewhere.
+        const Image tilted = filled(256, 128, [](u32 x, u32, u8* t) {
+            t[0] = x < 64 ? 148 : 128; // (0.16)
+            t[1] = 128;
+            t[2] = 254;
+            t[3] = 255;
+        });
+        Cooked leaning;
+        GIANT_CHECK(cook(tilted, normal, leaning, error));
+        const ColorSummary lean = summarize_normal(leaning);
+        GIANT_CHECK(std::abs(lean.across[3].x * 2.0f - 1.16f) < 0.02f && std::abs(lean.across[40].x * 2.0f - 1.0f) < 0.02f);
+        GIANT_CHECK(std::abs(lean.across[3].y * 2.0f - 1.0f) < 0.02f && std::abs(lean.down[3].x * 2.0f - 1.04f) < 0.02f);
+        GIANT_CHECK(summarize_normal(c).across[0].x == 1.0f); // (a colour's: none)
     }
     GIANT_CHECK(summarize_color(n).average_at(0.5f).x == 1.0f && summarize_color(n).coverage_at(0.5f) == 1.0f);
     cooked.contents.resize(16);
