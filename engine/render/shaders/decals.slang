@@ -227,7 +227,7 @@ float sole_distance(float2 q, bool left) {
     const float wide = (0.64 + 0.28 * smoothstep(0.4, 0.72, along)) * sqrt(saturate(1.0 - heel * heel) * saturate(1.0 - toe * toe));
     const float out_by = (left ? q.x : -q.x) + 0.06 * smoothstep(0.3, 0.9, along);
     const float arch = 0.42 * smoothstep(0.22, 0.38, along) * (1.0 - smoothstep(0.46, 0.62, along));
-    return 0.6 * (out_by > 0.0 ? wide - out_by : wide - arch + out_by);
+    return min(0.6 * (wide - abs(out_by) - arch * saturate(-out_by / 0.2)), 2.0 * min(along - 0.02, 0.98 - along));
 }
 
 // How far (0 to 1 of its depth) a hole decal sinks at q: its shape's distance inside, over the
