@@ -820,6 +820,10 @@ GIANT_TEST("texture: colour summaries give the average colour and what cutoffs l
         GIANT_CHECK(std::abs(p.across[3].w - 0.5f) < 0.03f && std::abs(p.across[60].w - 0.5f) < 0.03f);
         GIANT_CHECK(p.down[3].w > 0.98f && p.down[60].w < 0.02f && std::abs(p.down[3].x - p.down[60].x) < 0.03f);
         GIANT_CHECK(std::abs(p.down[3].x - (0.25f * 40.0f + 0.75f * 200.0f) / 255.0f) < 0.03f);
+        // (In linear light the mixed rows are brighter than their stored mean turned linear: 0.445 against 0.349.)
+        const auto light = [](float v) { return std::pow((v / 255.0f + 0.055f) / 1.055f, 2.4f); };
+        GIANT_CHECK(std::abs(p.down_light[3].x - (0.25f * light(40.0f) + 0.75f * light(200.0f))) < 0.03f);
+        GIANT_CHECK(std::abs(p.across_light[3].x - light(40.0f)) < 0.01f && std::abs(p.across_light[40].x - light(200.0f)) < 0.03f);
         const ColorSummary none = summarize_color(n);
         GIANT_CHECK(none.across[0].x == 1.0f && none.down[63].w == 1.0f);
         // How a normal map leans: to the right in its left quarter, upright elsewhere.

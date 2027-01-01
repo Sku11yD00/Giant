@@ -491,6 +491,10 @@ struct Material {
         float from = 0.0f, to = 1.0f;             // across the image: left edge to right (half: middle to edge)
         float plain_from = 0.0f, plain_to = 0.0f; // its bare surface, all that is drawn where it lies on
                                                   // another road (none: from and to the same)
+        // That surface's mean colour (linear, as base_color_average; black: not evened). Where it is
+        // drawn, the picture's lighter and darker stretches along the road are evened to it, or they
+        // meet the other road's in a step along the crossing's edge.
+        Vec3 plain_color{0.0f, 0.0f, 0.0f};
         bool operator==(const RoadImage&) const = default;
     } road_image{};
     // Skin: an index into FrameInput::skin_looks (k_no_skin_look, or past
@@ -2464,8 +2468,8 @@ struct RenderStats {
     bool half_size_bounce = false;   // bounce light worked out at half size (RenderSettings::half_size_bounce)
     bool glass_film_pass = false;    // and frosted or snowed on glass's film likewise, in a pass before its own
     bool sun_pass = false;           // sun shadows looked up, in their own pass before shading (lit views with shadows, or with open_pass)
-    bool people_pass = false;        // skin, eyes or hair cards in the view: shaded by a draw of their own, with a shader the rest goes without
-    u32 people_pixels = 0;           // the size of the box on the screen that draw keeps to
+    bool people_pass = false;        // skin, eyes or hair cards in the view: where they may be is shaded by a shader of its own, which the rest goes without
+    u32 people_pixels = 0;           // the part of the screen that shader has
     bool open_pass = false;          // that pass also found how open to the sky each surface stands (rain, snow or blown sand lies, something may shelter)
     bool edge_pass = false;          // with multisampling: edge pixels' other surfaces listed and shaded in their own pass, one to a GPU lane ("edge surfaces" in the timings), and mixed in by shading
     u32 edge_room = 0;               // the surfaces it has room to list (near its end each pixel's largest other alone; past it none: jagged there)
@@ -3627,7 +3631,8 @@ private:
     std::unique_ptr<gpu::ResolvePush> m_glass_push; // shading's, this frame's
     bool m_glass_drawn = false;                     // this frame's glass is in m_glass_vis
     bool m_glass_in_view = false;                   // an instance drawn as glass has its bounds in the view
-    std::array<u32, 4> m_people_box{};              // pixels x and y from and to, where skin, eyes and hair cards may be (ps_people; all 0: nowhere)
+    std::vector<std::array<u32, 4>> m_people_rects; // x, y, width, height in pixels: where skin, eyes and hair cards may be (ps_people)
+    std::vector<std::array<u32, 4>> m_plain_rects;  // and all the others (ps_main)
     std::unique_ptr<Grooms> m_grooms;      // hair: the grooms added (src/hair.h)
     u32 m_groom_slots_made = 0;            // slots that ever held a groom
     std::unique_ptr<HairPlan> m_hair_plan; // this frame's plan (its memory kept)

@@ -200,11 +200,13 @@ struct MaterialRoad {
     float length;  // metres of road an image covers along it
     u32 span;      // from (low 16 bits) and to (high), of 65535
     u32 plain;     // plain_from and plain_to, the same
+    float plain_color[3]; // its bare surface's mean (black: not evened; resolve.slang's road_even)
+    float pad;
 };
 inline constexpr u32 k_road_strip = 1;
 inline constexpr u32 k_road_half = 2;
 inline constexpr u32 k_road_turned = 4;
-static_assert(sizeof(MaterialRoad) == 32);
+static_assert(sizeof(MaterialRoad) == 48);
 inline constexpr double k_grime_wrap = 4096.0; // metres: ResolveExtras::grime_place wraps at it
 static_assert(sizeof(MaterialGrime) == 32);
 
@@ -914,12 +916,8 @@ struct ResolveExtras {
     u32 wear_on;
     // Frost's feathers on glass (frost_map.h): r8_unorm, wrapped, with its levels.
     u32 frost_map;
-    // The box of the screen people (skin, eyes, hair cards) may be in, shaded by a draw of their own (ps_people):
-    // x | y << 16, from and up to (0: nowhere).
-    u32 people_from;
-    u32 people_to;
 };
-static_assert(sizeof(ResolveExtras) == 740);
+static_assert(sizeof(ResolveExtras) == 732);
 static_assert(offsetof(ResolveExtras, wear_snow) == 712); // (shading_extras.slang's load)
 static_assert(offsetof(ResolveExtras, frost_map) == 728); // (shading_extras.slang's load)
 static_assert(offsetof(ResolveExtras, roads) == 696); // (shading_extras.slang's load; far_light its fourth)

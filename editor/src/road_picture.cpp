@@ -31,14 +31,13 @@ RoadPicture road_picture(const texture::ColorSummary& color, const texture::Colo
     const bool bare = out.fit.plain_to > out.fit.plain_from;
     const float from = bare ? out.fit.plain_from : std::min(out.fit.from, out.fit.to);
     const float to = bare ? out.fit.plain_to : std::max(out.fit.from, out.fit.to);
-    const world::ImageProfile& p = out.fit.turned ? down : across;
-    const auto linear = [](float c) { return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f); };
+    const auto& light = out.fit.turned ? color.down_light : color.across_light;
     Vec3 sum{};
     float n = 0.0f;
-    for (usize k = 0; k < p.size(); ++k) {
-        const float middle = (static_cast<float>(k) + 0.5f) / static_cast<float>(p.size());
+    for (usize k = 0; k < light.size(); ++k) {
+        const float middle = (static_cast<float>(k) + 0.5f) / static_cast<float>(light.size());
         if (middle < from || middle > to) continue;
-        sum = sum + Vec3{linear(p[k].color.x), linear(p[k].color.y), linear(p[k].color.z)};
+        sum = sum + light[k];
         n += 1.0f;
     }
     if (n > 0.0f) out.color = sum * (1.0f / n);

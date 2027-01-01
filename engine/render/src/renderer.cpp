@@ -367,6 +367,8 @@ gpu::MaterialRoad road_of(const Material& m) {
         };
         r.span = two(i.from, i.to);
         r.plain = two(i.plain_from, i.plain_to);
+        const float c[3] = {i.plain_color.x, i.plain_color.y, i.plain_color.z};
+        for (usize k = 0; k < 3; ++k) r.plain_color[k] = within(c[k], 0.0f, 1.0f, 0.0f);
     }
     return r;
 }
@@ -6707,18 +6709,20 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
                         return !m_glass_in_view;
                     });
     }
-    // Where on the screen people are (skin, eyes, hair cards): their draw's box (ps_people). One
-    // outside it is shaded as a plain thing, so their bounds count for more than what culls them: skin's relief may
+    // Where on the screen people are (skin, eyes, hair cards): the squares ps_people shades. One
+    // outside them is shaded as a plain thing, so their bounds count for more than what culls them: skin's relief may
     // reach 0.75 of them further, an unposed mesh sway 0.63 in the wind; and both the pose set and the one drawn.
     const auto people = [&](const Material& m) {
         return m.skin_look < frame.skin_looks.size() || m.eye_look < frame.eye_looks.size() || m.hair_card_look < frame.hair_card_looks.size();
     };
-    ScreenBox people_screen;
+    ScreenCells people_cells(m_width, m_height);
     const auto show = [&](const geometry::Sphere& s) {
         constexpr float k_wider = 1.8f;
         if (geometry::sphere_in_frustum(frustum, s.center, s.radius * k_wider)) {
             const Vec4 at = view * Vec4{s.center.x, s.center.y, s.center.z, 1.0f};
-            people_screen.add({at.x, at.y, at.z}, s.radius * k_wider, focal / aspect, focal, near_plane);
+            ScreenBox box;
+            box.add({at.x, at.y, at.z}, s.radius * k_wider, focal / aspect, focal, near_plane);
+            people_cells.mark(box);
         }
     };
     each_wanted(people, [&](const Instance& in) {
@@ -6728,13 +6732,14 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         } else {
             show(seen_sphere(in, mesh(in.mesh)->bounds));
         }
-        return !people_screen.whole();
+        return !people_cells.all();
     });
     // (Plants the GPU grows are never looked at here: one of such a material, and it is the whole screen.)
     for (const FoliageKind& f : m_foliage_kinds) {
-        if (f.material < frame.materials.size() && people(frame.materials[f.material])) people_screen = ScreenBox::all();
+        if (f.material < frame.materials.size() && people(frame.materials[f.material])) people_cells.mark_all();
     }
-    m_people_box = people_screen.pixels(m_width, m_height);
+    people_cells.rects(true, m_people_rects);
+    people_cells.rects(false, m_plain_rects);
     gpu::FrameConstants k{};
     std::memcpy(k.view_proj, view_proj.m, sizeof(k.view_proj));
     float view_rows[12];
@@ -7908,7 +7913,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     // (With none of it in the view neither, but its targets stay: she only looked away.)
     rhi::TransientMemory spread_kernel{};
     const bool spreads = settings.subsurface_scattering && lit_view && data.spread && ensure_subsurface();
-    if (spreads && m_people_box[2] != 0) {
+    if (spreads && !m_people_rects.empty()) {
         spread_kernel =
             cmd.upload({reinterpret_cast<const u8*>(m_subsurface_kernel.data()), sizeof(m_subsurface_kernel)});
     }
@@ -7987,11 +7992,9 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     push.tile_rows = data.tile_rows;
     push.specular_aa = settings.specular_antialiasing ? 1u : 0u;
     gpu::ResolveExtras extras{};
-    extras.people_from = m_people_box[0] | (m_people_box[1] << 16);
-    extras.people_to = m_people_box[2] | (m_people_box[3] << 16);
-    const bool people_pass = m_people_box[2] != 0;
-    m_stats.people_pass = people_pass;
-    m_stats.people_pixels = (m_people_box[2] - m_people_box[0]) * (m_people_box[3] - m_people_box[1]);
+    m_stats.people_pass = !m_people_rects.empty();
+    m_stats.people_pixels = 0;
+    for (const ScreenCells::Rect& r : m_people_rects) m_stats.people_pixels += r[2] * r[3];
     extras.frost_map = m_device.read_descriptor(m_frost_map); // (frost on glass: glass_wear)
     if (data.glow.data != nullptr) {
         extras.glow = data.glow.descriptor;
@@ -8502,20 +8505,20 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     }
     cmd.begin_timing("shading"); // (after the mirror's own)
     cmd.begin_render_pass(pass);
-    cmd.set_pipeline(screen_reflections ? (spread ? m_resolve_spread : m_resolve)
-                                        : (spread ? m_resolve_direct_spread : m_resolve_direct));
-    cmd.push(push);
-    cmd.draw(3);
-    ++m_stats.draws;
-    if (people_pass) {
-        // (Skin, eyes and hair cards, whose pixels the draw above left: each shader without the other's part.)
-        cmd.set_pipeline(screen_reflections ? (spread ? m_people_spread : m_people)
-                                            : (spread ? m_people_direct_spread : m_people_direct));
+    // (Skin, eyes and hair cards are in one of the two shaders alone, for the squares they may be in. Not
+    // in a draw over the other's that leaves its pixels: 4K full of people took 3 ms more so.)
+    const auto shade = [&](rhi::PipelineHandle pipeline, const std::vector<std::array<u32, 4>>& rects) {
+        if (rects.empty()) return;
+        cmd.set_pipeline(pipeline);
         cmd.push(push);
-        cmd.set_scissor(m_people_box[0], m_people_box[1], m_people_box[2] - m_people_box[0], m_people_box[3] - m_people_box[1]);
-        cmd.draw(3);
-        ++m_stats.draws;
-    }
+        for (const ScreenCells::Rect& r : rects) {
+            cmd.set_scissor(r[0], r[1], r[2], r[3]);
+            cmd.draw(3);
+            ++m_stats.draws;
+        }
+    };
+    shade(screen_reflections ? (spread ? m_resolve_spread : m_resolve) : (spread ? m_resolve_direct_spread : m_resolve_direct), m_plain_rects);
+    shade(screen_reflections ? (spread ? m_people_spread : m_people) : (spread ? m_people_direct_spread : m_people_direct), m_people_rects);
     cmd.end_render_pass();
     // (With glass to come, after it: glass's textures are asked for by its own pass.)
     const bool glass_feedback = feedback && m_glass_drawn && frame.settings.debug_view == DebugView::lit;

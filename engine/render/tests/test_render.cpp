@@ -6396,7 +6396,7 @@ GIANT_TEST("render: d3d12 a picture of a road lies on it as a tile of the same r
     geometry::generate_tangents(slab);
     const auto road_mesh = [&](bool left, bool right) {
         geometry::ClusterMesh road = geometry::build_clusters(slab);
-        road.grow.assign(road.vertices.size(), geometry::pack_laid(k_side, left || right, left, right));
+        road.grow.assign(road.vertices.size(), geometry::pack_laid(k_side, left ? 1.0f : 0.0f, right ? 1.0f : 0.0f));
         const MeshId id = renderer->add_mesh(road);
         GIANT_CHECK(id != k_no_mesh);
         return id;
@@ -6608,6 +6608,51 @@ GIANT_TEST("render: d3d12 a picture of a road lies on it as a tile of the same r
         Maps bald = *maps;
         bald.how.plain_from = bald.how.plain_to = 0.0f;
         GIANT_CHECK(apart(draw(bald, true, crossed), before) < 0.002);
+    }
+    // A picture lighter and darker along the road: even where it lies on another, at its mean,
+    // and as it is elsewhere.
+    {
+        constexpr float k_mean = 0.3f;
+        const auto shade = [&](float along, float across) {
+            const float grain = static_cast<int>(along * 160.0f) % 2 == static_cast<int>(across * 64.0f) % 2 ? 0.02f : -0.02f;
+            const float v = k_mean * (1.0f + 0.3f * std::sin(along * 6.2831853f)) + grain;
+            const float s = v <= 0.0031308f ? v * 12.92f : 1.055f * std::pow(v, 1.0f / 2.4f) - 0.055f;
+            return Vec3{s, s, s};
+        };
+        Maps streaky{picture(Size{k_along, k_across / 2}, [&](float u, float v) { return shade(u, v); }), half_turned.bumps, half_turned.how};
+        // Each row's mean, over the right half of the road (in from its edge), and how far they are apart.
+        const auto rows = [&](const std::vector<u8>& p) {
+            std::array<double, 3> of{255.0, 0.0, 0.0}; // least, most, mean
+            for (u32 y = 0; y + 8 <= k_h; y += 8) {
+                double sum = 0.0;
+                for (u32 r = y; r < y + 8; ++r) {
+                    for (u32 x = k_w / 2 + 24; x < k_w - 24; ++x) sum += p[(usize{r} * k_w + x) * 4 + 1];
+                }
+                sum /= 8.0 * (k_w / 2 - 48);
+                of = {std::min(of[0], sum), std::max(of[1], sum), of[2] + sum / (k_h / 8)};
+            }
+            return of;
+        };
+        const auto was = rows(draw(streaky, true, crossed));
+        const std::vector<u8> own = draw(streaky, true, open);
+        streaky.how.plain_color = {k_mean, k_mean, k_mean};
+        const auto is = rows(draw(streaky, true, crossed)), beside = rows(draw(streaky, true, joined));
+        std::printf("a picture light and dark along the road, on another: rows %.1f to %.1f (mean %.1f), evened %.1f to %.1f (mean %.1f), a side road's %.1f to %.1f\n",
+                    was[0], was[1], was[2], is[0], is[1], is[2], beside[0], beside[1]);
+        GIANT_CHECK(was[1] - was[0] > 15.0);
+        GIANT_CHECK(is[1] - is[0] < 0.25 * (was[1] - was[0]) && std::abs(is[2] - was[2]) < 0.1 * was[2]);
+        GIANT_CHECK(beside[1] - beside[0] < 0.35 * (was[1] - was[0]));
+        GIANT_CHECK(apart(draw(streaky, true, open), own) < 0.001);
+        // Near one, not on it: as far evened as it is near, its lines as they are.
+        const auto nearly = [&](float near) {
+            geometry::ClusterMesh road = geometry::build_clusters(slab);
+            road.grow.assign(road.vertices.size(), geometry::pack_laid(k_side, near, near));
+            return rows(draw(streaky, true, renderer->add_mesh(road)));
+        };
+        const auto some = nearly(4.0f / 15.0f), most = nearly(0.9f);
+        std::printf("  near another: a quarter %.1f to %.1f, most of the way %.1f to %.1f\n", some[0], some[1], most[0], most[1]);
+        GIANT_CHECK(most[1] - most[0] < 0.4 * (was[1] - was[0]));
+        GIANT_CHECK(some[1] - some[0] < 0.75 * (was[1] - was[0]) && some[1] - some[0] > most[1] - most[0] + 2.0);
     }
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);
@@ -15639,8 +15684,8 @@ GIANT_TEST("render: d3d12 an eye: a black pupil in a coloured iris with a dark r
             frame.view.position = from;
             GIANT_CHECK(!draw().empty());
         }
-        // (People and the rest are two draws that share the screen, ps_people and ps_main: beside the other's pixels
-        // each side is the same as beside its own kind's, and neither leaves a pixel out.)
+        // (Two shaders share the screen, ps_people where skin and eyes may be and ps_main for the rest: a plain thing
+        // is the same in either, and neither leaves a pixel out.)
         looks[0].tear_line = 0.0f;
         frame.view.position = {300.0, 0.5, 0.0};
         materials[1].base_color = {0.4f, 0.4f, 0.4f};
@@ -15687,6 +15732,33 @@ GIANT_TEST("render: d3d12 an eye: a black pupil in a coloured iris with a dark r
                         eye ? "an eye" : "a plain thing", all ? " (all targets)" : "", shared, other, lid, empty);
             GIANT_CHECK(shared > 500 && lid > 100 && other == 0 && empty == 0);
         }
+        // (A speck of skin over a plain thing: a few squares of the screen are the other shader's, and the thing is the
+        // same across their edges.)
+        materials[0].eye_look = k_no_eye_look;
+        for (const bool all : {false, true}) {
+            frame.settings.reflections = all;
+            frame.settings.screen_space_reflections = all;
+            frame.settings.subsurface_scattering = all;
+            instances[1].scale = {0.02f, 0.02f, 0.02f};
+            instances[1].position = DVec3{300.0, 0.005, 50.0};
+            const std::vector<u8> alone = draw();
+            GIANT_CHECK(!renderer->last_stats().people_pass);
+            instances[1].position = DVec3{300.1, 0.005, 0.1};
+            const std::vector<u8> speck = draw();
+            const u32 squares = renderer->last_stats().people_pixels;
+            int changed = 0;
+            for (u32 y = 0; y < k_h; ++y) {
+                for (u32 x = 0; x < k_w; ++x) {
+                    const auto was = at(alone, x, y);
+                    const auto now = at(speck, x, y);
+                    changed += std::max({std::abs(was[0] - now[0]), std::abs(was[1] - now[1]), std::abs(was[2] - now[2])}) > 2 ? 1 : 0;
+                }
+            }
+            std::printf("    a speck of skin%s: %u of %u pixels by people's shader, %d changed\n", all ? " (all targets)" : "", squares, k_w * k_h, changed);
+            GIANT_CHECK(squares >= 64 && squares < k_w * k_h / 2);
+            GIANT_CHECK(changed < 64 && changed * 2 < static_cast<int>(squares));
+        }
+        instances[1].scale = {1.0f, 1.0f, 1.0f};
         materials[0].eye_look = 0;
         frame.lighting.background = {};
         frame.settings = before;
