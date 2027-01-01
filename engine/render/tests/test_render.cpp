@@ -1403,16 +1403,16 @@ GIANT_TEST("render: d3d12 lights a scene on the software adapter") {
         GIANT_CHECK(differing(culled) <= pixels.size() / 200); // nothing visible lost
         // The GPU timed each pass of the newest frame (read after the wait).
         const auto timings = device->gpu_timings();
-        GIANT_CHECK(timings.size() == 16); // streaming, voxels, 2 x (culling, raster, HZB), multisampling, AO, contact shadows, far field, shading, screen reflections, post, AA
+        GIANT_CHECK(timings.size() == 18); // streaming, voxels, 2 x (culling, raster, HZB), multisampling, AO, contact shadows, edge list, far field, edge surfaces, shading, screen reflections, post, AA
         bool timed = true;
         for (const rhi::GpuTiming& t : timings) {
             timed = timed && t.ms >= 0.0f && t.ms <= device->gpu_frame_ms() + 1e-4f;
         }
         GIANT_CHECK(timed && device->gpu_frame_ms() > 0.0f);
-        GIANT_CHECK(timings.size() == 16 && timings[2].name == "culling" && timings[8].name == "multisampling" &&
-                    timings[9].name == "ambient occlusion" && timings[10].name == "contact shadows" &&
-                    timings[11].name == "far field" && timings[12].name == "shading" && timings[13].name == "screen reflections" &&
-                    timings[14].name == "post");
+        const char* const from_samples[] = {"multisampling", "ambient occlusion", "contact shadows", "edge list", "far field",
+                                            "edge surfaces", "shading", "screen reflections", "post"};
+        GIANT_CHECK(timings.size() == 18 && timings[2].name == "culling");
+        for (usize i = 0; timings.size() == 18 && i < std::size(from_samples); ++i) GIANT_CHECK(timings[8 + i].name == from_samples[i]);
     }
     // A glowing red decal stamped on the sphere's front, facing the camera
     // (its +Y turned to +Z), on the CPU and GPU paths alike.
