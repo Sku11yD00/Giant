@@ -1,5 +1,5 @@
 """The water pieces after PR 753, each with a before and after or a close look, and what it costs: PC_ONLY=<names> of
-under, splash, wet, float, plants, fish, tides, giants. Run as place_shots.py. Pictures: screenshots/pc_<piece>_<what>.png; notes
+under, splash, wet, stripe, float, plants, fish, tides, giants. Run as place_shots.py. Pictures: screenshots/pc_<piece>_<what>.png; notes
 in pc_shots.txt."""
 import json
 import os
@@ -186,6 +186,22 @@ def main():
         shot("wet_third")
         tool("play", {"on": False})
 
+    def stripe():
+        """What draws the pale band on a crate's side at the water: each part of the picture off in turn."""
+        land()
+        lake = place("lake", "mountain_lake")
+        lv = lake["level"]
+        tool("create_entity", {"shape": "cube", "name": "post", "position": [0.0, lv, 0.0], "scale": [1.0, 1.0, 1.0],
+                               "base_color": [0.45, 0.30, 0.16], "roughness": 0.8})
+        look([2.2, lv + 1.0, 2.2], [0.0, lv + 0.1, 0.0])
+        wait(1.0)
+        shot("stripe_all")
+        for name in ("wet_shores", "wet_surfaces", "screen_space_reflections", "glossy_reflections"):
+            tool("set_render_settings", {name: False})
+            wait(0.4)
+            shot(f"stripe_no_{name}")
+            tool("set_render_settings", {name: True})
+
     def floats():
         land()
         lake = place("lake", "mountain_lake")
@@ -292,7 +308,7 @@ def main():
 
     try:
         set_resolution(editor, WIDE, WIDE * 9 // 16)
-        for name, run in (("under", under), ("splash", splash), ("wet", wet), ("float", floats), ("plants", plants), ("fish", fish), ("tides", tides), ("giants", giants)):
+        for name, run in (("under", under), ("splash", splash), ("wet", wet), ("stripe", stripe), ("float", floats), ("plants", plants), ("fish", fish), ("tides", tides), ("giants", giants)):
             attempt(name, run)
         log = str(tool("get_log"))
         say("errors: " + str([l for l in log.split("\\n") if "[error" in l][:8]))
