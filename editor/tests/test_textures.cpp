@@ -2817,6 +2817,26 @@ GIANT_TEST("textures: skin's shine cooks into its roughness: areas glossier or d
         TextureLibrary::pack_shine(out, shine, first, first, odd);
         GIANT_CHECK(out.rgba.size() == plain.rgba.size());
     }
+    // Wet spots: smooth and whole where water lies, by how wet; nothing outside them, nor at 0.
+    world::SkinShine damp;
+    damp.wet_spots = {{0.0f, 0.0f, 0.25f, 0.5f}, {0.75f, 0.5f, 1.0f, 1.0f}};
+    out = plain;
+    TextureLibrary::pack_shine(out, damp, &mask, nullptr, {});
+    GIANT_CHECK(green(0, 0) == 0 && green(3, 1) == 0 && green(1, 0) == 155 && green(0, 1) == 155 && green(3, 0) == 155);
+    GIANT_CHECK(out.rgba[2] == 255 && std::abs(int{out.rgba[6]} - 204) <= 1);
+    damp.wet = 0.5f;
+    out = plain;
+    TextureLibrary::pack_shine(out, damp, &mask, nullptr, {});
+    GIANT_CHECK(green(0, 0) == 78 && std::abs(int{out.rgba[2]} - 230) <= 1);
+    damp.wet = 0.0f;
+    out = plain;
+    TextureLibrary::pack_shine(out, damp, nullptr, nullptr, {});
+    GIANT_CHECK(green(0, 0) == 155);
+    damp.wet = std::nanf("");
+    damp.wet_spots = {{std::nanf(""), 0.0f, 1.0f, 1.0f}, {1.0f, 1.0f, 0.0f, 0.0f}}; // (odd ones: of nothing)
+    out = plain;
+    TextureLibrary::pack_shine(out, damp, nullptr, nullptr, {});
+    GIANT_CHECK(green(0, 0) == 155 && green(3, 1) == 155);
     texture::Image none;
     TextureLibrary::pack_shine(none, shine, &all, &all, {});
     GIANT_CHECK(none.rgba.empty());
@@ -2837,6 +2857,11 @@ GIANT_TEST("textures: skin's shine cooks into its roughness: areas glossier or d
     world::SkinLook other = skin;
     other.shine.areas[0].gloss[0] = 0.5f;
     GIANT_CHECK(textures.request(maps, &other)[2] != shiny);
+    world::SkinLook teary = skin;
+    teary.shine.wet_spots = {{0.0f, 0.0f, 0.5f, 0.5f}};
+    const TextureLibrary::Ref tears = textures.request(maps, &teary)[2];
+    teary.shine.wet = 0.5f;
+    GIANT_CHECK(tears != shiny && textures.request(maps, &teary)[2] != tears);
     textures.finish();
     const TextureLibrary::Entry* entry = textures.entry(shiny);
     GIANT_CHECK(entry != nullptr && entry->status == TextureLibrary::Status::ready && entry->warning.empty());
@@ -2866,6 +2891,13 @@ GIANT_TEST("textures: skin's shine cooks into its roughness: areas glossier or d
     GIANT_CHECK(!apply_skin(Json{{"shine", {{"mask", (dir / "gone.png").generic_string()}}}}, again).empty() && again->shine == set->shine);
     GIANT_CHECK(apply_skin(Json{{"shine", {{"mask", ""}, {"areas", Json::array()}}}}, again).empty() && again->shine == world::SkinShine{});
     GIANT_CHECK(!skin_json(*again).contains("shine"));
+    given = Json::object();
+    given["shine"]["wet"] = 0.25;
+    given["shine"]["wet_spots"][0] = std::vector<float>{0.0f, 0.5f, 0.25f, 1.0f};
+    GIANT_CHECK(apply_skin(given, again).empty() && again->shine.wet == 0.25f && again->shine.wet_spots.size() == 1);
+    GIANT_CHECK((again->shine.wet_spots == std::vector<std::array<float, 4>>{{0.0f, 0.5f, 0.25f, 1.0f}}));
+    std::optional<world::SkinLook> third;
+    GIANT_CHECK(apply_skin(Json{{"shine", skin_json(*again)["shine"]}}, third).empty() && third->shine == again->shine);
 }
 
 GIANT_TEST("textures: a colour's shade is worked into its texture: kinds apart, front to back, hollows; cooked again "

@@ -614,6 +614,14 @@ void TextureLibrary::pack_shine(texture::Image& image, const world::SkinShine& s
     std::vector<Channel> kept; // what it keeps of its highlights: 1 less `more` of what each lacks
     if (mask != nullptr && whole(*mask)) kept.emplace_back(*mask, 0u, 1.0f, image.width);
     if (cavity != nullptr && whole(*cavity) && deep > 0.0f) kept.emplace_back(*cavity, 0u, deep, image.width);
+    // Where water lies on it: the texels whose middles are in a spot.
+    const float wet = std::isfinite(shine.wet) ? std::clamp(shine.wet, 0.0f, 1.0f) : 1.0f;
+    const auto under_water = [&](u32 x, u32 y) {
+        const float u = (static_cast<float>(x) + 0.5f) / static_cast<float>(image.width);
+        const float v = (static_cast<float>(y) + 0.5f) / static_cast<float>(image.height);
+        return std::any_of(shine.wet_spots.begin(), shine.wet_spots.end(),
+                           [&](const std::array<float, 4>& s) { return u >= s[0] && v >= s[1] && u <= s[2] && v <= s[3]; });
+    };
     for (u32 y = 0; y < image.height; ++y) {
         for (Channel& p : parts) p.read(y, image.height);
         for (Channel& k : kept) k.read(y, image.height);
@@ -627,6 +635,11 @@ void TextureLibrary::pack_shine(texture::Image& image, const world::SkinShine& s
             }
             float keeps = 1.0f;
             for (const Channel& k : kept) keeps *= 1.0f - k.more * (1.0f - k.row[x]);
+            if (wet > 0.0f && !shine.wet_spots.empty() && under_water(x, y)) {
+                // (Smooth, and whole: the film fills the pores the cavities darken.)
+                texel[1] = static_cast<u8>(static_cast<float>(texel[1]) * (1.0f - wet) + 0.5f);
+                keeps += (1.0f - keeps) * wet;
+            }
             texel[0] = 255;
             texel[2] = static_cast<u8>(std::clamp(keeps, 0.0f, 1.0f) * 255.0f + 0.5f);
             texel[3] = 255;
@@ -718,6 +731,12 @@ usize TextureLibrary::KeyHash::operator()(const Key& k) const {
         for (const world::SkinShineArea& a : k.shine.areas) {
             h = hash_text(h, a.mask);
             for (const float g : a.gloss) number(g);
+        }
+        if (!k.shine.wet_spots.empty()) { // (only where set, as above)
+            number(k.shine.wet);
+            for (const std::array<float, 4>& w : k.shine.wet_spots) {
+                for (const float at : w) number(at);
+            }
         }
     }
     if (!k.shade.empty()) {
