@@ -483,6 +483,19 @@ struct Material {
     // draws as a dry road's with its detail kept. The weather wets the road after it. Also on what
     // is not laid (a slab thrown off the road); nothing without a roughness texture.
     float road_dry_shift = 0.0f;
+    // A road's textures are pictures of a road, its verges and painted lines in them, not a tile
+    // (world::RoadImageFit): laid from its left edge to its right whatever its width, or from its
+    // middle to each edge.
+    struct RoadImage {
+        bool strip = false;  // (false: a tile, the rest unread)
+        bool half = false;
+        bool turned = false; // the road runs along the image's width
+        float length = 4.0f; // metres of road an image covers along it
+        float from = 0.0f, to = 1.0f;             // across the image: left edge to right (half: middle to edge)
+        float plain_from = 0.0f, plain_to = 0.0f; // its bare surface, all that is drawn where it lies on
+                                                  // another road (none: from and to the same)
+        bool operator==(const RoadImage&) const = default;
+    } road_image{};
     // Skin: an index into FrameInput::skin_looks (k_no_skin_look, or past
     // them: not skin). Light under skin spreads out before it leaves
     // (subsurface scattering) and its highlight has two lobes.
@@ -1908,6 +1921,9 @@ struct WaterLook {
     // grow high enough to break where the wind has room (world::surf_share:
     // a narrow lake's none).
     float surf = 1.0f;
+    // The share of the wind's whitecaps it has (0 to 1; a sea has all of them whatever this says): a river none,
+    // its waves are the current's; a lake the fewer the calmer it is.
+    float caps = 1.0f;
 };
 struct WaterVertex {
     DVec3 position{}; // world, on the surface
@@ -1982,7 +1998,8 @@ struct WaterShoreInput {
     u64 version = 0;
     // The sea's swash: where the map's sea stands `swash` metres over its still level `sea_level` (world) for
     // the breakers' sheet running up the beach (water_swash), the ground from the still level up to it is
-    // filmed with water, fading out toward its top: wet sand that mirrors the sky. 0: none.
+    // filmed with water, fading out toward its top: wet sand that mirrors the sky. 0: none. Under 0: the map's
+    // sea stands that far over its still level for another reason (its swell's crests), nothing filmed.
     double sea_level = 0.0;
     float swash = 0.0f;
 };

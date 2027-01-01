@@ -358,6 +358,16 @@ gpu::MaterialRoad road_of(const Material& m) {
     }
     r.puddles = within(m.road_puddles, 0.0f, 2.0f, 1.0f);
     r.tracks = within(m.road_tracks, 0.0f, 1.0f, 1.0f);
+    if (const Material::RoadImage& i = m.road_image; i.strip) {
+        r.image = gpu::k_road_strip | (i.half ? gpu::k_road_half : 0u) | (i.turned ? gpu::k_road_turned : 0u);
+        r.length = within(i.length, 0.1f, 1000.0f, 4.0f);
+        const auto two = [&](float lo, float hi) {
+            const auto part = [&](float v) { return static_cast<u32>(within(v, 0.0f, 1.0f, 0.0f) * 65535.0f + 0.5f); };
+            return part(lo) | part(hi) << 16u;
+        };
+        r.span = two(i.from, i.to);
+        r.plain = two(i.plain_from, i.plain_to);
+    }
     return r;
 }
 
@@ -8164,9 +8174,9 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
                 m_shore_x = shore.origin_x;
                 m_shore_z = shore.origin_z;
                 m_shore_base = shore.base;
-                const bool swash = std::isfinite(shore.sea_level) && std::isfinite(shore.swash) && shore.swash > 0.0f;
+                const bool swash = std::isfinite(shore.sea_level) && std::isfinite(shore.swash) && shore.swash != 0.0f;
                 m_shore_sea = swash ? shore.sea_level : 0.0;
-                m_shore_swash = swash ? std::min(shore.swash, 10.0f) : 0.0f;
+                m_shore_swash = swash ? std::clamp(shore.swash, -100.0f, 10.0f) : 0.0f;
                 m_shore_cell = std::clamp(std::isfinite(shore.cell) ? shore.cell : 1.0f, 0.01f, 1000.0f);
             }
         }
@@ -8179,7 +8189,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
             extras.shore_cell = m_shore_cell;
             extras.shore_lift = static_cast<float>(eye.y - m_shore_base);
             // (As they were given with the map in use: a new map is not read for a few frames.)
-            if (m_shore_swash > 0.0f) {
+            if (m_shore_swash != 0.0f) {
                 extras.shore_sea = static_cast<float>(m_shore_sea - m_shore_base);
                 extras.shore_swash = m_shore_swash;
             }

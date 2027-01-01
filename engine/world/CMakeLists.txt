@@ -12,6 +12,7 @@ giant_module(world
   src/recipe_footprint.cpp
   src/recipe_channels.cpp
   src/recipe_water.cpp
+  src/road_image.cpp
   src/road_props.cpp
   src/roads.cpp
   src/scatter.cpp

@@ -570,10 +570,11 @@ float terrain_soil(float both, out float rough) {
     return steps / 15.0;
 }
 // A laid mesh's own numbers at a vertex (geometry's pack_laid, in the word others grow by): metres
-// from a road's middle to its edge, and 1 where it lies on another road.
-float2 cluster_laid(ByteAddressBuffer pool, uint base, Cluster c, uint local_vertex) {
+// from a road's middle to its edge, 1 where it lies on another road, and 1 where its left edge
+// (its uv's u under 0) and its right one do.
+float4 cluster_laid(ByteAddressBuffer pool, uint base, Cluster c, uint local_vertex) {
     const uint u = pool.Load(cluster_vertex_at(base, c, local_vertex) + 28);
-    return float2(float((u >> 8) & 0xffffu) * 0.01, float((u >> 3) & 1u));
+    return float4(float((u >> 8) & 0xffffu) * 0.01, float((u >> 3) & 1u), float((u >> 4) & 1u), float((u >> 5) & 1u));
 }
 // The colour painted on a vertex of a mesh with bones (geometry's pack_paint, in the word others grow by).
 float3 unpack_paint(uint word) {
@@ -965,8 +966,10 @@ float3 wind_offset(Frame f, Swayer w, float3 rest) {
     const float bend = w.hangs ? h : h * h;
 
     const float phase = k_tau * (7.0 * base.x + 13.0 * base.z) / k_gust_tile;
-    const float lean = wind_lean(w.sway, speed);
-    const float rock = lean * (0.3 + 0.6 * f.wind.w);
+    const float share = 0.3 + 0.6 * f.wind.w;
+    // (What hangs is left room to swing in: held at the most it leans, it hung still in the hardest storm.)
+    const float lean = min(wind_lean(w.sway, speed), w.hangs ? k_max_sway_lean / (1.0 + 1.3 * share) : 1e9);
+    const float rock = lean * share;
     const float m = w.hangs ? wind_hang_rate(w.height) : wind_rock_rate(w.height);
     const float t = f.wind_clock.z;
     const float swing = sin(k_tau * m * t + phase) + 0.3 * sin(k_tau * 2.0 * m * t + 2.0 * phase);

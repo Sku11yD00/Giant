@@ -189,7 +189,7 @@ struct Hit {
     float scale; // the instance's largest scale
     bool always_mesh; // never a far-field stand-in (terrain tiles)
     float laid_soft; // a laid mesh's soft edge here (common.slang's laid_uv), 0: none
-    float2 laid_section; // a road's half width there, metres, and how far it lies on another road (cluster_laid)
+    float4 laid_section; // a road's half width there, metres, and how far it lies on another road (cluster_laid)
     bool laid;       // a laid mesh's (a road's: its drawn depth is raised toward the eye, raster.slang)
     float3 paint; // hair cards: the colour painted on the vertices (1: none; vertex_paint)
     float detail_variance; // skin's detail bumps too fine to draw, as normal_variance's (skin_detail sets it)
@@ -203,7 +203,7 @@ Hit no_hit() {
     h.paint = float3(1.0, 1.0, 1.0);
     h.uv = float2(0.0, 0.0);
     h.laid_soft = 0.0;
-    h.laid_section = float2(0.0, 0.0);
+    h.laid_section = float4(0.0, 0.0, 0.0, 0.0);
     h.laid = false;
     h.uv_dx = float2(0.0, 0.0);
     h.uv_dy = float2(0.0, 0.0);
@@ -314,9 +314,9 @@ Hit surface_at(Frame f, Extras e, float4 position, uint2 vis) {
     float4 t1;
     float4 t2;
     float3 laid_soft = float3(0.0, 0.0, 0.0); // each corner's soft edge (a laid mesh's)
-    float2 laid0 = float2(0.0, 0.0); // and its road's section (cluster_laid)
-    float2 laid1 = float2(0.0, 0.0);
-    float2 laid2 = float2(0.0, 0.0);
+    float4 laid0 = float4(0.0, 0.0, 0.0, 0.0); // and its road's section (cluster_laid)
+    float4 laid1 = float4(0.0, 0.0, 0.0, 0.0);
+    float4 laid2 = float4(0.0, 0.0, 0.0, 0.0);
     float3 flat0 = float3(0.0, 0.0, 0.0);
     float3 flat1 = float3(0.0, 0.0, 0.0);
     float3 flat2 = float3(0.0, 0.0, 0.0);
@@ -665,6 +665,79 @@ float4 grime_over(Extras e, Hit s, float footprint, float rough) {
 
 // --- Roads (gpu::MaterialRoad) ----------------------------------------------
 
+static const uint k_road_bytes = 32u; // gpu::MaterialRoad
+static const uint k_road_half = 2u;   // gpu::k_road_half and on
+static const uint k_road_turned = 4u;
+
+// A road's hit as its textures are read, where they are pictures of a road (gpu::MaterialRoad::image):
+// its uv (steps and tangent with it) moved from metres along and across the road to where that lies
+// in the picture, which spans the road from edge to edge whatever its width, or half of it, the
+// other half its mirror image. Where that side of it lies on another road the picture's bare
+// surface alone is read, folded back and forth from where it ends, so no painted line or verge
+// runs over the other road: the line stops there, as paint does. Any other hit as it is.
+Hit road_image(Extras e, Hit s) {
+    if (!s.laid || s.material >= e.road_count || s.laid_section.x <= 0.0) {
+        return s;
+    }
+    ByteAddressBuffer roads = read_buffer(e.roads);
+    const uint at = e.roads_offset + s.material * k_road_bytes;
+    const uint4 p = roads.Load4(at + 16u); // what it is, metres an image, its span, its bare surface
+    if (p.x == 0u) {
+        return s;
+    }
+    const float repeat = asfloat(roads.Load(at));
+    const float2 span = float2(p.z & 0xffffu, p.z >> 16u) / 65535.0;
+    const float2 bare = float2(p.w & 0xffffu, p.w >> 16u) / 65535.0;
+    const bool half_road = (p.x & k_road_half) != 0u;
+    const float across = s.uv.x * repeat / s.laid_section.x; // -1 its left edge, 1 its right
+    // How much of the picture a step across the road crosses, and which way.
+    float per = span.y - span.x;
+    float c = span.x + per * saturate(half_road ? abs(across) : across * 0.5 + 0.5);
+    per *= half_road ? (across < 0.0 ? -1.0 : 1.0) : 0.5;
+    float2 dc = float2(s.uv_dx.x, s.uv_dy.x) * (repeat / s.laid_section.x * per);
+    // (Not so near where the road ends in the picture that the pixel reads past it, round to the
+    // picture's other side: from afar a verge's edge took on the middle's line.)
+    const float lo = min(span.x, span.y);
+    const float hi = max(span.x, span.y);
+    const float reach = min(0.5 * (abs(dc.x) + abs(dc.y)), 0.5 * (hi - lo));
+    c = clamp(c, lo + reach, hi - reach);
+    const float wide = bare.y - bare.x;
+    if (wide > 0.0) {
+        const float left = s.laid_section.z;
+        const float right = s.laid_section.w;
+        // (Its middle where both sides do: a side road joining leaves the middle's line.)
+        const float over = abs(across) < 0.35 ? min(left, right) : (across < 0.0 ? left : right);
+        // (A worn end, where a pixel is finer than the wear.)
+        const float worn = 0.3 * saturate(1.5 - length(float2(s.uv_dx.y, s.uv_dy.y)) * repeat * 6.0);
+        if (over > 0.0 && over + worn * (laid_noise(s.uv * repeat * 3.0, 4096.0) - 0.5) > 0.5) {
+            float t = (c - bare.x) / wide;
+            t -= 2.0 * round(t * 0.5);
+            if (t < 0.0) {
+                per = -per;
+                dc = -dc;
+            }
+            c = bare.x + wide * abs(t);
+        }
+    }
+    const float along = repeat / asfloat(p.y);
+    const float l = s.uv.y * along;
+    const float2 dl = float2(s.uv_dx.y, s.uv_dy.y) * along;
+    const float way = per < 0.0 ? -1.0 : 1.0; // the picture's side to the road's: the same, or mirrored
+    if ((p.x & k_road_turned) != 0u) {
+        s.uv = float2(l, c);
+        s.uv_dx = float2(dl.x, dc.x);
+        s.uv_dy = float2(dl.y, dc.y);
+        // (Its u runs as v did, against the bitangent, and its v as u did.)
+        s.tangent = float4(-cross(s.n, s.tangent.xyz) * s.tangent.w, -way * s.tangent.w);
+    } else {
+        s.uv = float2(c, l);
+        s.uv_dx = float2(dc.x, dl.x);
+        s.uv_dy = float2(dc.y, dl.y);
+        s.tangent = float4(s.tangent.xyz * way, s.tangent.w * way);
+    }
+    return s;
+}
+
 // The shape of a road's own section at a pixel, for the weather: water runs off its crown to the
 // gutters along its sides and stands in the wheel tracks, worn a little deeper; snow is packed in
 // them. A road of two lanes has a pair of tracks in each, a narrow one a pair down its middle.
@@ -675,7 +748,7 @@ GroundShape road_shape(Extras e, Hit s, float ground) {
     if (!s.laid || s.material >= e.road_count) {
         return o;
     }
-    const float3 r = asfloat(read_buffer(e.roads).Load3(e.roads_offset + s.material * 16u)); // repeat, puddles, tracks
+    const float3 r = asfloat(read_buffer(e.roads).Load3(e.roads_offset + s.material * k_road_bytes)); // repeat, puddles, tracks
     const float side = s.laid_section.x; // metres from its middle to its edge
     const float x = abs(s.uv.x) * r.x;
     const float own = (1.0 - s.laid_section.y) * (1.0 - ground);
@@ -856,7 +929,7 @@ float road_dry_rough(Extras e, Hit s, float rough, float plain) {
     if (s.material >= e.road_count || s.textures.z == k_no_texture) {
         return rough;
     }
-    const float shift = asfloat(read_buffer(e.roads).Load(e.roads_offset + s.material * 16u + 12u));
+    const float shift = asfloat(read_buffer(e.roads).Load(e.roads_offset + s.material * k_road_bytes + 12u));
     return shift == 0.0 ? rough : saturate(rough + plain * shift);
 }
 
@@ -2792,6 +2865,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     const float3 white_n = n; // (under the tear line's water)
     const bool wet_line = tear_line(f, s, position.xy, safe_normalize(-from_eye, n), eye, n);
     float skin_shine = 1.0; // how much of its highlights and reflections skin keeps here
+    textured = road_image(extras, textured);
     apply_textures(textured, base, rough, metal, occlusion, skin_shine);
     rough = road_dry_rough(extras, s, rough, base_roughness.a);
     const uint material_flags = materials.Load(material_at + 48);
@@ -2977,7 +3051,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         }
     }
     if (own) {
-        texture_feedback(extras, f, s, pixel);
+        texture_feedback(extras, f, textured, pixel); // (a road's picture: its own steps, not a tile's)
     }
     const float eye_distance = length(from_eye);
     const float pixel_size = eye_distance * 2.0 / max(f.p11 * f.height, 1e-6);
@@ -2998,7 +3072,17 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     if (!lighting_view) {
         const bool ground = (material_flags & (k_material_skin | k_material_eye | k_material_hair_cards | k_material_blades)) == 0u &&
                             !lobes.hair;
-        const float3 shore = shore_wet(extras, world, ground);
+        float2 bed;
+        const float3 shore = shore_wet(extras, world, ground, bed);
+        // No grass grows under water: what of the ground is green there is silt, from a hand's depth on, its edge
+        // uneven. (A pond's bed was a lawn with a bare ring where it was steep, PC water_place9.) As with what is
+        // splashed on a wall: earth of the ground's own brightness; sand, rock and gravel stay as they are.
+        [branch] if (bed.x > 0.0 && (material_flags & k_material_terrain) != 0u) {
+            const float grown = saturate((base.g - max(base.r, base.b)) / max(base.g, 1e-3) * 4.0);
+            const float uneven = weather_noise(extras.grime_place.xz + world.xz, 0.5, 74u);
+            const float3 silt = dot(base, float3(0.2126, 0.7152, 0.0722)) * (k_grime_ground_tint / 0.3513);
+            base = lerp(base, silt, grown * bed.y * smoothstep(0.02, 0.25, bed.x + 0.12 * (uneven - 0.5)));
+        }
         // (Darker by all of it, film and soak together: wet_surface darkens by the film again, taken out here.)
         const float porous = saturate(rough * 1.3) * (1.0 - saturate(metal));
         base *= lerp(1.0, 0.45, (shore.x + shore.y) * porous) / lerp(1.0, 0.45, shore.x * porous);
@@ -3473,7 +3557,7 @@ Shaded shade_pixel(float4 position, bool spread) {
     Hit s = no_hit();
     if (vis.x != 0u) {
         s = surface_at(f, extras, position, vis);
-        s.shading_n = skin_detail(extras, s, skin_wrinkle_normal(extras, s, bent_normal(s, false)), false, s.detail_variance);
+        s.shading_n = skin_detail(extras, s, skin_wrinkle_normal(extras, s, bent_normal(road_image(extras, s), false)), false, s.detail_variance);
     }
     // Every pixel of the quad reaches this, drawn or not. The shading
     // normal's change: a normal map's bumps widen the highlight too.
@@ -3541,7 +3625,7 @@ Shaded shade_pixel(float4 position, bool spread) {
                 h = surface_at(f, extras, through, v);
                 // (A share of the pixel: skin's own normal map and its detail map in one eased read
                 // each, the detail's finer copies as any pixel's.)
-                h.shading_n = skin_detail(extras, h, skin_wrinkle_normal(extras, h, bent_normal(h, true)), true, h.detail_variance);
+                h.shading_n = skin_detail(extras, h, skin_wrinkle_normal(extras, h, bent_normal(road_image(extras, h), true)), true, h.detail_variance);
                 beside = vis.x != 0u && abs(length(h.world) - own_far) <= max(0.25, 0.01 * own_far);
             }
             // (The own surface's change of normal stands in on the same instance.)
@@ -4666,7 +4750,7 @@ void cs_edges(uint3 id : SV_DispatchThreadID) {
     float change = 0.0;
     if (v.x != 0u) {
         h = surface_at(f, extras, through, v);
-        h.shading_n = skin_detail(extras, h, skin_wrinkle_normal(extras, h, bent_normal(h, true)), true, h.detail_variance);
+        h.shading_n = skin_detail(extras, h, skin_wrinkle_normal(extras, h, bent_normal(road_image(extras, h), true)), true, h.detail_variance);
         beside = drawn && abs(length(h.world) - own_far) <= max(0.25, 0.01 * own_far);
         if (drawn && h.instance == s.instance) {
             // (The normal's change across the pixel: shading's own surface measures it against

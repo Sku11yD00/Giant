@@ -758,7 +758,7 @@ int run(const Options& options) {
         Vec3 tint{1.0f, 1.0f, 1.0f};
         bool known = false;
     };
-    std::unordered_map<std::string, RoadTintSeen> road_tints_seen; // by colour image, as asked for
+    std::unordered_map<std::string, RoadTintSeen> road_tints_seen; // by colour image (and how it is worn), as asked for
     road_scars.chunk_mesh = renderer->builtin(render::BuiltinMesh::cube);
     state.road_meshes = &road_meshes;
     state.road_scars = &road_scars;
@@ -1631,8 +1631,8 @@ int run(const Options& options) {
         double sea_reach = state.water_swell;
         double sea_still = 0.0;
         bool swash = false;
-        if (input.settings.water && (input.settings.water_shoaling || input.settings.water_breakers) && !state.scene.terrain.empty()) {
-            bool found = false;
+        bool found = false; // (a sea that rises over its still level at all)
+        if (input.settings.water && !state.scene.terrain.empty()) {
             float most = 0.0f;
             for (const world::Water& w : state.scene.water) {
                 if (w.kind != world::WaterKind::sea || !w.visible || !(world::swell_scale(w) > 0.0f)) continue;
@@ -1654,9 +1654,9 @@ int run(const Options& options) {
             }
         }
         water_shore.update(state.scene.water, water_meshes.version(), state.camera.position, sea_reach, swash);
-        if (water_shore.sea_swash() && water_shore.sea_rise() > 0.0) {
+        if (found && water_shore.sea_rise() > 0.0) {
             input.water_shore.sea_level = sea_still;
-            input.water_shore.swash = static_cast<float>(water_shore.sea_rise());
+            input.water_shore.swash = static_cast<float>(water_shore.sea_swash() ? water_shore.sea_rise() : -water_shore.sea_rise());
         }
         input.water_shore.levels = water_shore.levels();
         input.water_shore.origin_x = water_shore.origin_x();
@@ -2484,15 +2484,19 @@ int run(const Options& options) {
                 Vec3 tint{1.0f, 1.0f, 1.0f};
                 bool known = true;
                 if (!s.road_maps.base_color.empty()) {
-                    auto seen = road_tints_seen.find(s.road_maps.base_color);
+                    // (A picture of a road by how it is worn too: its bare surface's colour is what counts.)
+                    const editor::RoadImageLook wears = editor::road_image_look(s);
+                    const std::string image = s.road_maps.base_color + '\n' + world::road_image_kind_name(wears.kind) + ' ' +
+                                              world::road_image_way_name(wears.way) + (wears.flipped ? " flipped" : "");
+                    auto seen = road_tints_seen.find(image);
                     if (seen == road_tints_seen.end()) {
                         if (road_tints_seen.size() >= 4096) road_tints_seen.clear(); // (a session's worth of looks tried)
-                        seen = road_tints_seen.emplace(s.road_maps.base_color, RoadTintSeen{textures.request(s.road_maps)[0]}).first;
+                        seen = road_tints_seen.emplace(image, RoadTintSeen{textures.request(s.road_maps)[0]}).first;
                     }
                     RoadTintSeen& t = seen->second;
                     const editor::TextureLibrary::Entry* e = textures.entry(t.ref);
                     if (e != nullptr && e->status == editor::TextureLibrary::Status::ready && !e->previewed) {
-                        t.tint = e->summary.average[0];
+                        t.tint = s.surface == world::PathSurface::road ? editor::road_picture(e->summary, wears).color : e->summary.average[0];
                         t.known = true;
                     } else if (e != nullptr && e->status == editor::TextureLibrary::Status::failed) {
                         t.known = true; // (no image: its colour alone)
@@ -2627,6 +2631,7 @@ int run(const Options& options) {
             weather_lens.update(state.scene.weather_on_lens, weather.shown(), weather.wind().velocity, eye, game_delta);
         }
         editor::follow_destruction(state); // (the scene's amounts of it: a world opened, an undo)
+        editor::follow_run_settings(state);
         fire.update(state, game_delta, weather.wind().velocity, weather.shown() ? editor::WeatherEffects::rain(*weather.shown()) : 0.0f);
         smoke.update(state, game_delta, weather.wind().velocity); // (before what broke is taken)
         break_effects.update(state, game_delta); // dust, chips and sound out of the seams that opened

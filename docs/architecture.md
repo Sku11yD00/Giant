@@ -3926,6 +3926,22 @@ moved, turned off or given other numbers, and the ground follows.
   image as it is, a number names the mean. It is done before `weather_surface`, so rain,
   puddles and ice shine as on any road, and a slab a stomp throws off the road takes it too.
   The pictures road wear lays (`wear_pictures`) keep their own roughness.
+  Most road packs ship pictures of a road, not tiles: a whole road wide, or half of one
+  mirrored, its verges and painted lines in them, running along the image's height or its
+  width. `world::fit_road_image` (road_image.h) tells how one lies from its colour's and
+  alpha's means over 64 slices each way (`texture::ColorSummary::across`, `down`, measured
+  with the voxel world's colour): automatic only for an image whose alpha fades out along
+  one side or two opposite ones, `road.image`, `image_way` and `image_length` say otherwise.
+  It finds where the road lies in the image and which part of that is bare surface, with no
+  line or verge. The mesh stays as it is (its uv is metres, which wear and weather go by);
+  `road_image` in resolve.slang turns the uv, its steps and the tangent to the picture's
+  where its textures are read (`render::Material::RoadImage`), so a road that widens
+  widens its picture. Where a side of the road lies on another (`geometry::pack_laid`'s
+  left and right) only the bare part is read, folded back and forth from where it ends: lines
+  stop at a crossing as paint does, with one texture read, no blend. (The rows where a side
+  comes to lie on another road are locked at every level of detail, so the line ends in one
+  place from any distance.) What is tinted by the road (its wear, scars, thrown slabs, its
+  bounce light) takes the bare part's colour (`road_picture`), and a slab wears no picture.
   A road's side frays into the ground (`road.soft_edge`, 0 to 1): the
   mesh's edge vertices, and its wall's, carry a mark in their u, a whole
   4096 texture repeats out for each of up to 7 levels (`k_road_soft_shift`;
@@ -4898,7 +4914,9 @@ before a blow, so a town at rest costs what it did.
   shards it breaks into after the kit's pieces, each with the pane as its
   `KitPiece::parent`: the pane stands and is drawn as the one box it is
   till it is struck, then its shards fall in its place (64 at most, what
-  may be cut from one piece). Left as they are: kits that are cut already
+  may be cut from one piece); the kit gets other ways to break as a cut
+  kit does (`Kit::other_cuts`, two to four, each pane cut anew), so walls
+  of one kit side by side do not break alike. Left as they are: kits that are cut already
   (a whole look, other cuts), what moves (dynamic, swinging, moved by a
   cutscene), what is hidden, a prefab's part, glass under 10 cm or over
   60 m, a slab over 20 m each way (a sheet of ice). In the editor it is one
@@ -4983,8 +5001,7 @@ before a blow, so a town at rest costs what it did.
   over 10 cm thick, of fewer than three shards, or whose shards are cut
   again lose all; the frame of a neighbour that is no part of the building,
   once gone, is noticed by `look_at_lying` alone (within two seconds, and
-  only where nothing at all touches what is left); every wall of one kit has
-  its window cut the same way, only the blows differ.
+  only where nothing at all touches what is left).
 
 ### Limbs that strike, and the marks blows leave (destruction PR 2)
 
@@ -5985,8 +6002,10 @@ parts):
 - hair (`RLHair`), and lashes, brows and a hairstyle's scalp and base
   layers by their names or the JSON's "Node Type" (Hair, Eyelash, Brow,
   Beard): hair on cards, cut out by the opacity image at a low cutoff
-  (0.3, the plain layers 0.2: they are painted to be blended, and
-  nothing is), from both sides. `RLHair` also brings its own look
+  (0.3; the plain layers, painted to be blended, where they cover as
+  much as they would blended, 0.2 to 0.5, `cc_fair_cutoff`; the body's
+  own lashes are not drawn while worn sets reach over all of them, as in
+  Character Creator 5, until given a look), from both sides. `RLHair` also brings its own look
   ("Custom Shader": "Image" and "Variable"): "Hair Flow Map", "Hair Root
   Map" and "Hair ID Map" as the look's maps (TangentMapFlipGreen:
   `flow_green_down`); "Specular Strength" as `shine`, "Secondary
@@ -9027,7 +9046,7 @@ rapids more: running water ripples even with `waves` 0) and foams on its
 crests from 2 m/s (at the water's edge its surface, mirror, glint and
 shore foam, fades into the bed over the last 8 cm of depth across it, the
 line lapping in and out over 6 s with waves, never on white water or a
-steep face; a lake's or river's shore foam reaches 0.2 m deep, a sea's
+steep face; a lake's or river's shore foam reaches 0.2 m deep (less on a bed gentler than 0.4 m a metre), a sea's
 0.6 m); rapids foam on most of their crests (white water),
 the crests mixed with lumps of froth carried with the flow, drawn out
 along it in streaks on fast water (up to 4 times as long as wide by 8 m/s:
@@ -13583,7 +13602,7 @@ entity is not in the scene yet, has no body yet, or whose ground (the
 tile, or a game's still waiting) is not in yet waits, one moved in the world since (its transform not
 `of`) or not dynamic any more is skipped, and all of them go if that
 simulation stops. Autosave: while playing, every `autosave_seconds` of
-play (300; set_autosave, 0 off), a save to slot `autosave`, not while a
+play (300; `world::RunSettings`, set_run_settings, 0 off; set_autosave for a session), a save to slot `autosave`, not while a
 save or load is under way or the player is being put down;
 bodies still waiting are saved as they were; it has its own base (a save to
 the user's slot after it is still of changes), it shows in get_save's
