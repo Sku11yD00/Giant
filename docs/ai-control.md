@@ -958,6 +958,9 @@ LOD error in pixels, debug view (`lit`, `clusters`, `lod_levels`, `triangles`, `
 - `water_ripples` (lakes, ponds and rivers take their fine waves from a real sea's slopes,
   sliding over still water and carried down running water; default on; off:
   a few made-up waves alone; `last_frame.sky.water_ripples` says whether water was drawn with them)
+- `water_wakes` (rings round what falls or bobs in the water, wakes behind who wades or swims and
+  what floats by, foam behind what is fast; default on; `last_frame.sky.water_wakes` says whether
+  any were drawn)
 - `water_foam_pictures` (foam is drawn through built-in pictures of real foam,
   a sea's lace and a river's white water; default on; off: through a pattern of cells worked out)
 - `water_parts_off` (for measuring what the water's shading costs: the parts of it left out,

@@ -425,6 +425,7 @@ public:
     usize live_pipelines() const override { return m_pipelines.live_count(); }
     std::span<const GpuTiming> gpu_timings() const override { return m_timings; }
     float gpu_frame_ms() const override { return 0.0f; }
+    float gpu_upload_ms() const override { return 0.0f; }
 
     bool read_texture_into(TextureHandle h, std::vector<u8>& pixels) override {
         GIANT_ASSERT(!m_recording, "read_texture inside a frame");
