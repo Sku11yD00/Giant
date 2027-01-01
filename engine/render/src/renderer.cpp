@@ -31,6 +31,7 @@
 #include "water_sim.h"
 #include "foliage.h"
 #include "gpu_layout.h"
+#include "eclipse.h"
 #include "season_color.h"
 #include "render_shaders.h"
 #include "shadow_pages.h"
@@ -182,6 +183,7 @@ gpu::Material to_gpu(const Material& m, Descriptor&& descriptor, usize skin_look
     }
     out.canopy = std::isfinite(m.canopy) ? std::clamp(m.canopy, 0.0f, 1.0f) : 0.0f;
     if (!m.casts_shadow && !m.terrain) out.flags |= gpu::k_material_no_shadow;
+    if (m.soft_reflections) out.flags |= gpu::k_material_soft_reflections;
     // (Glass's metallic is its coating, ps_glass's: drawn solid, glass off or a debug view, it is no metal.)
     if (m.glass && !glass_on && !m.terrain) out.emissive_metallic[3] = 0.0f;
     if (m.glass && glass_on && !m.terrain) {
@@ -299,6 +301,9 @@ bool is_srgb(rhi::Format f) {
 void set_bounds(float* out, const Vec3& center, float radius) { set4(out, center, radius); }
 
 float wind_value(float v) { return std::isfinite(v) ? std::clamp(v, 0.0f, 4.0f) : 0.0f; }
+
+// Leaves fallen, by steps of a 64th: shadow pages kept are drawn again at each (a season of them, not every frame).
+float fallen_of(const FrameInput& f) { return std::round(finite_in(f.season_fallen, 0.0f, 1.0f, 0.0f) * 64.0f) / 64.0f; }
 
 // RenderSettings::grow_pixels as used: 0 to 2, 0 if it is no number.
 float grow_of(const RenderSettings& s) { return std::isfinite(s.grow_pixels) ? std::clamp(s.grow_pixels, 0.0f, 2.0f) : 0.0f; }
@@ -4897,6 +4902,16 @@ void Renderer::plan_shadows(const FrameInput& frame, bool on) {
         m_shadows->invalidate_all();
         m_local_shadows->invalidate_all(); // lamps' faces are drawn at it too
     }
+    // Leaves come down by steps (fallen_of): pages kept have the shadows of those gone since.
+    // (None where no material's leaves fall: a town without a tree keeps its pages.)
+    const float fallen_now = fallen_of(frame);
+    const bool some_fall = fallen_now > 0.0f && std::any_of(frame.materials.begin(), frame.materials.end(),
+                                                            [](const Material& m) { return turns_as(m) == SeasonTurn::leaves; });
+    if (const float fallen = some_fall ? fallen_now : 0.0f; fallen != m_shadow_fallen) {
+        m_shadow_fallen = fallen;
+        m_shadows->invalidate_all();
+        m_local_shadows->invalidate_all();
+    }
     // Only what is drawn as a mesh casts (not the instances left to the
     // voxel world, nor those whose mesh is not ready).
     // Nor does glass cast (one made glass, or solid again, changes here: its pages are drawn again).
@@ -6278,12 +6293,14 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         }
         m_gi_allowed = m_gi_budget->vary(m_gi_allowed); // (now and then, for the budget's fit)
         const float turned = finite_in(frame.season_turned, 0.0f, 1.0f, 0.0f), withered = finite_in(frame.season_withered, 0.0f, 1.0f, 0.0f);
+        const float fallen = fallen_of(frame);
         // (Leaves another colour at once, a date set by hand: the light they give back too.)
-        const bool recolored = std::fabs(turned - m_gi_turned_before) + std::fabs(withered - m_gi_withered_before) > 0.1f;
+        const bool recolored = std::fabs(turned - m_gi_turned_before) + std::fabs(withered - m_gi_withered_before) + std::fabs(fallen - m_gi_fallen_before) > 0.1f;
         if (m_gi_light_known && (recolored || light_jumped(m_gi_light_before, frame.lighting))) m_light_plan->jumped(frame.view.position);
         m_gi_light_before = frame.lighting;
         m_gi_turned_before = turned;
         m_gi_withered_before = withered;
+        m_gi_fallen_before = fallen;
         m_gi_light_known = true;
         m_light_plan->plan(*m_voxels, m_gi_allowed, m_voxel_body_lists->changes());
         m_voxel_ground->fill(m_light_plan->jobs(), m_voxels->clipmap(), frame.ground);
@@ -6754,6 +6771,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     };
     k.season[2] = season_place(frame.view.position.x);
     k.season[3] = season_place(frame.view.position.z);
+    k.bare[0] = fallen_of(frame);
     k.exposure = update_exposure(frame, lit_view);
     k.ground_light[3] = flash_seen(light.flash, k.exposure); // (common.slang ambient_light2)
     k.debug_view = static_cast<u32>(settings.debug_view);
@@ -9889,7 +9907,7 @@ float Renderer::update_exposure(const FrameInput& frame, bool lit_view) {
             float stops = 0.0f;
             // By day, what is 9 stops and more under the bright part of the view (the 85th of a hundred
             // pixels) is not metered: the black of space from high up. By night the dark is the view.
-            const bool day = !frame.sky.moon && frame.lighting.sun_direction.y > 0.05f;
+            const bool day = !frame.sky.moon && frame.lighting.sun_direction.y > 0.05f && !(frame.sky.eclipse_dark > 0.5f);
             if (histogram_stops(bins, 0.1f, 0.9f, stops, day ? 9.0f : 0.0f)) {
                 m_scene_stops = stops;
                 m_scene_measured = true;
@@ -10185,6 +10203,17 @@ void Renderer::post(rhi::CommandList& cmd, const FrameData& data, const FrameInp
         push.grain_seed = static_cast<u32>(m_device.frames_completed() & 0xffffffu);
         push.grain_cell = std::max(m_shown_scale, 1.0f);
         push.aspect = static_cast<float>(m_width) / static_cast<float>(std::max(m_height, 1u));
+    }
+    // What the weather has left on the lens: the same pass, a bit and four numbers.
+    const float lens_wet = finite_in(frame.lens_wet, 0.0f, 1.0f, 0.0f), lens_frost = finite_in(frame.lens_frost, 0.0f, 1.0f, 0.0f);
+    m_stats.lens = lit_view && (lens_wet > 0.0f || lens_frost > 0.0f);
+    if (m_stats.lens) {
+        push.flags |= 0x10000u;
+        push.lens_wet = lens_wet;
+        push.lens_frost = lens_frost;
+        const auto round = [](double s) { return std::isfinite(s) ? static_cast<float>(std::fmod(std::max(s, 0.0), 3600.0)) : 0.0f; };
+        push.lens_clock = round(frame.lens_seconds);
+        push.lens_run = round(frame.lens_run_seconds);
     }
     if (lit_view) push.flags |= colour_filter_bits(settings); // (a colour-blind filter: bits alone)
     cmd.push(push);
@@ -11191,6 +11220,14 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
         p.moon_lit = std::clamp(finite(sky.moon_lit, 1.0f), 0.0f, 1.0f);
         const Vec3 ms = normalize_or_zero(sky.moon_sun);
         row(std::isfinite(ms.x) && std::isfinite(ms.y) && std::isfinite(ms.z) ? ms : Vec3{0.0f, -1.0f, 0.0f}, p.moon_sun);
+        const float eclipse = std::clamp(finite(sky.eclipse, 0.0f), -1.0f, 1.0f);
+        if (!sky.moon && eclipse != 0.0f) {
+            // (sky_common.slang eclipsed_sun: 1 and up below 0, by how dark it is; the sun's fields of the moon hold its own then.)
+            const Vec3 to_sun = normalize_or_zero(light.sun_direction);
+            p.moon = -1.0f - std::clamp(finite(sky.eclipse_dark, 0.0f), 0.0f, 1.0f);
+            p.moon_lit = std::clamp(finite(sky.eclipse_light, 1.0f), 0.001f, 1.0f);
+            row(eclipse_moon(to_sun, eclipse), p.moon_sun);
+        }
     }
     // Rain and snow, and the ground under them.
     const auto unit = [&finite](float v) { return std::clamp(finite(v, 0.0f), 0.0f, 1.0f); };
@@ -11277,7 +11314,8 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
     } else {
         m_cover_square[0].drawn = m_cover_square[1].drawn = false; // (what it holds goes stale unseen)
     }
-    p.weather_flags = (falling ? 1u : 0u) | (surfaces ? 2u : 0u) | (cover ? 4u : 0u) | (sand ? 8u : 0u);
+    p.weather_flags = (falling ? 1u : 0u) | (surfaces ? 2u : 0u) | (cover ? 4u : 0u) | (sand ? 8u : 0u) |
+                      (static_cast<u32>(fallen_of(frame) * 255.0f + 0.5f) << 24u);
     p.cover = m_device.read_descriptor(m_cover);
     p.cover_falling = m_device.read_descriptor(p.cover_bodies != 0 ? m_cover_falling : m_cover);
     p.voxel_pool = data.frame.descriptor; // read, never used, without the voxel world

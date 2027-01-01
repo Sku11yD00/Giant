@@ -4688,6 +4688,11 @@ GIANT_TEST("render: d3d12 reflects a block in a mirror floor, from the voxels an
     frame.settings.screen_space_reflections = true;
     const auto both = draw();
     GIANT_CHECK(renderer->last_stats().reflections && renderer->last_stats().screen_reflections);
+    // The same floor with soft reflections: no picture of the block, a wide glow at most (seen this low along a
+    // floor the cone's voxels are the floor's own by the time they reach it, and the sky's light is left).
+    materials[0].soft_reflections = true;
+    const auto soft = draw();
+    materials[0].soft_reflections = false;
     // The screen alone (no voxel world to trace).
     frame.settings.gi = false;
     const auto screen = draw();
@@ -4727,6 +4732,9 @@ GIANT_TEST("render: d3d12 reflects a block in a mirror floor, from the voxels an
         GIANT_CHECK(px(both, y, 1) > px(both, y, 0) + 10);
         GIANT_CHECK(px(screen, y, 1) > px(screen, y, 0) + 10);
         GIANT_CHECK(px(moved, y, 1) > px(moved, y, 0) + 10);
+        std::printf("mirror floor, soft: %d %d %d\n", px(soft, y, 0), px(soft, y, 1), px(soft, y, 2));
+        GIANT_CHECK(soft.size() == size && px(soft, y, 1) >= px(soft, y, 0) - 1 && px(soft, y, 0) > 20);
+        GIANT_CHECK((px(soft, y, 1) - px(soft, y, 0)) * 2 < px(both, y, 1) - px(both, y, 0));
         // Well to the side, the mirror direction misses the block: the sky
         // reflects (column 78: about 3 m to the side where it passes it).
         const auto side = [](const std::vector<u8>& p, u32 c) {
@@ -8380,6 +8388,45 @@ GIANT_TEST("render: d3d12 night sky: stars that turn with the sky, a moon lit by
         std::printf("crescent: edge %d %d %d\n", crescent[i], crescent[i + 1], crescent[i + 2]);
         GIANT_CHECK(crescent[i] + crescent[i + 1] + crescent[i + 2] > 150);
     }
+    frame.sky.sun_top = {0.0f, 0.0f, 0.0f}; // (no air lit: the discs alone)
+    // The sun, the moon coming over it from the upper right: the lower left still shines as bright as the whole
+    // sun; at the full the moon's face is dark, the corona round it paler outwards. No stars on either.
+    frame.sky.moon = false;
+    frame.sky.moon_lit = 1.0f;
+    const auto sun_with = [&](float eclipse, float light, float dark, float exposure) {
+        frame.sky.eclipse = eclipse;
+        frame.sky.eclipse_light = light;
+        frame.sky.eclipse_dark = dark;
+        frame.lighting.sun_light = Vec3{0.08f, 0.08f, 0.08f} * light;
+        frame.lighting.exposure = exposure;
+        const auto image = draw();
+        GIANT_CHECK(image.size() == size);
+        return [image](int x, int y) {
+            const usize i = (static_cast<usize>(48 - y) * k_w + static_cast<usize>(48 + x)) * 4;
+            return i + 2 < image.size() ? image[i] + image[i + 1] + image[i + 2] : -1;
+        };
+    };
+    const auto whole = sun_with(0.0f, 1.0f, 0.0f, 0.01f), half = sun_with(0.5f, 0.58f, 0.0f, 0.01f), other = sun_with(-0.5f, 0.58f, 0.0f, 0.01f);
+    std::printf("eclipse: whole %d %d, half %d %d, from the other side %d %d\n", whole(-8, -4), whole(8, 4), half(-8, -4), half(8, 4), other(-8, -4), other(8, 4));
+    GIANT_CHECK(whole(-8, -4) > 150 && whole(8, 4) > 150);
+    GIANT_CHECK(half(-8, -4) >= whole(-8, -4) - 6 && half(8, 4) < 30);
+    GIANT_CHECK(other(8, 4) >= whole(8, 4) - 6 && other(-8, -4) < 30);
+    const auto full = sun_with(1.0f, 0.002f, 1.0f, 40.0f);
+    std::printf("eclipse: total, middle %d, corona %d and %d, further %d and %d\n", full(0, 0), full(17, 0), full(-17, 0), full(34, 0), full(-34, 0));
+    GIANT_CHECK(full(0, 0) < 60 && full(17, 0) > full(0, 0) + 60 && full(-17, 0) > full(0, 0) + 60);
+    GIANT_CHECK(full(34, 0) + 20 < full(17, 0) && full(-34, 0) + 20 < full(-17, 0));
+    // As a player sees it, pixels wider than the two discs' edges are apart: no ring of the sun shines round the moon.
+    frame.view.vertical_fov_degrees = 20.0f;
+    const auto seen_small = sun_with(1.0f, 0.002f, 1.0f, 0.4f);
+    int brightest = 0;
+    for (int y = -8; y <= 8; ++y) {
+        for (int x = -8; x <= 8; ++x) brightest = std::max(brightest, seen_small(x, y));
+    }
+    std::printf("eclipse: total, 20 degrees across, brightest %d\n", brightest);
+    GIANT_CHECK(brightest < 120);
+    frame.sky.eclipse = std::nanf(""); // (nothing it is given breaks the sky)
+    frame.sky.eclipse_light = 0.0f;
+    (void)draw();
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);
     device->destroy(target);
@@ -13100,6 +13147,84 @@ GIANT_TEST("render: d3d12 bloom spreads a bright light round it; AgX keeps grey 
     frame.settings.dof_range = 1.0f;
     w.draw(frame, 1);
     GIANT_CHECK(w.renderer->last_stats().post_draws == draws_before);
+    // The weather on the lens: drops change some of the picture, the same at the same second and others later, and
+    // nothing once dry; frost the corners and not the middle. No draw more, no bad number drawn.
+    const auto unlike = [&](const auto& a, const auto& b) {
+        int n = 0;
+        for (u32 y = 0; y < WarpScene::k_h; ++y) {
+            for (u32 x = 0; x < WarpScene::k_w; ++x) n += WarpScene::px(a, x, y) != WarpScene::px(b, x, y) ? 1 : 0;
+        }
+        return n;
+    };
+    const int lens_all = static_cast<int>(WarpScene::k_w * WarpScene::k_h);
+    const auto dry = w.draw(frame, 2);
+    GIANT_CHECK(!w.renderer->last_stats().lens);
+    frame.lens_wet = 1.0f;
+    frame.lens_seconds = frame.lens_run_seconds = 150.0; // (some 25 of these few pixels under drops)
+    const auto drops = w.draw(frame, 1);
+    GIANT_CHECK(w.renderer->last_stats().lens && w.renderer->last_stats().post_draws == draws_before);
+    const auto drops_again = w.draw(frame, 1);
+    frame.lens_seconds = frame.lens_run_seconds = 55.0;
+    const auto drops_later = w.draw(frame, 1);
+    frame.lens_wet = 0.0f;
+    frame.lens_frost = 0.4f;
+    const auto frosted = w.draw(frame, 1);
+    int corner = 0, middle = 0;
+    for (u32 k = 0; k < 6; ++k) {
+        for (u32 j = 0; j < 6; ++j) {
+            corner += WarpScene::px(frosted, k, WarpScene::k_h - 1 - j) != WarpScene::px(dry, k, WarpScene::k_h - 1 - j) ? 1 : 0;
+            middle += WarpScene::px(frosted, cx + k - 3, cy + j - 3) != WarpScene::px(dry, cx + k - 3, cy + j - 3) ? 1 : 0;
+        }
+    }
+    frame.lens_wet = NAN;
+    frame.lens_frost = -1.0f;
+    const auto lens_bad = w.draw(frame, 1);
+    std::printf("the lens: drops on %d of %d pixels, %d changed later; frost %d of 36 in a corner, %d in the middle\n", unlike(drops, dry),
+                lens_all, unlike(drops, drops_later), corner, middle);
+    GIANT_CHECK(unlike(drops, dry) >= 5 && unlike(drops, dry) < lens_all / 2);
+    GIANT_CHECK(unlike(drops, drops_again) == 0 && unlike(drops, drops_later) >= 5);
+    GIANT_CHECK(corner > 12 && middle == 0);
+    GIANT_CHECK(unlike(lens_bad, dry) == 0 && !w.renderer->last_stats().lens);
+    // Frost before something black: white ice still, by the sky's light.
+    const auto lens_materials = materials;
+    const auto lens_light = frame.lighting;
+    for (Material& m : materials) m.base_color = m.emissive = {0.0f, 0.0f, 0.0f};
+    frame.lighting.sun_light = {0.0f, 0.0f, 0.0f};
+    frame.lighting.sky_light = frame.lighting.ground_light = {0.5f, 0.5f, 0.5f};
+    frame.lens_wet = frame.lens_frost = 0.0f;
+    const auto black = w.draw(frame, 2);
+    frame.lens_frost = 1.0f;
+    const auto black_frosted = w.draw(frame, 1);
+    int ice = 0, bare = 0;
+    for (u32 k = 0; k < 6; ++k) {
+        for (u32 j = 0; j < 6; ++j) {
+            ice += WarpScene::px(black_frosted, k, WarpScene::k_h - 1 - j)[1];
+            bare += WarpScene::px(black, k, WarpScene::k_h - 1 - j)[1];
+        }
+    }
+    std::printf("frost before black: %d against %d\n", ice / 36, bare / 36);
+    GIANT_CHECK(ice > bare + 36 * 15);
+    materials = lens_materials;
+    frame.materials = materials;
+    frame.lighting = lens_light;
+    // With bloom: drops still, and none brighter than the brightest light there was (each look held, none divided up).
+    frame.lens_frost = 0.0f;
+    frame.lens_wet = 0.0f;
+    frame.settings.bloom = true;
+    const auto bloomed_dry = w.draw(frame, 2);
+    frame.lens_wet = 1.0f;
+    frame.lens_seconds = frame.lens_run_seconds = 150.0;
+    const auto bloomed_drops = w.draw(frame, 1);
+    frame.settings.bloom = false;
+    int brightest_dry = 0, brightest_drops = 0;
+    for (u32 y = 0; y < WarpScene::k_h; ++y) {
+        for (u32 x = 0; x < WarpScene::k_w; ++x) {
+            brightest_dry = std::max(brightest_dry, static_cast<int>(WarpScene::px(bloomed_dry, x, y)[1]));
+            brightest_drops = std::max(brightest_drops, static_cast<int>(WarpScene::px(bloomed_drops, x, y)[1]));
+        }
+    }
+    GIANT_CHECK(unlike(bloomed_drops, bloomed_dry) >= 5 && brightest_drops <= brightest_dry + 1);
+    frame.lens_wet = frame.lens_frost = 0.0f;
     // A colour-blind filter. The grey ground: as it was (greys lose nothing). The ground made red by a
     // gain: what a protanope loses of the red goes into green and blue. No strength: no filter.
     frame.settings.colour_filter = ColourFilter::protanopia;
@@ -16788,6 +16913,71 @@ GIANT_TEST("render: d3d12 leaves: a two-sided sheet is seen from behind, and the
         GIANT_CHECK(winter[0] > winter[1] && winter[0] < autumn[0]);
         GIANT_CHECK(straw[0] > summer[0] + 10 && straw[2] > winter[2]);
         GIANT_CHECK(pine == summer && sheet == plain);
+        // Fallen: a crown of 400 leaves is whole in summer, half bare as they come down, and all but bare after; what
+        // stays green, and what is no leaf, keeps every one.
+        std::vector<Instance> crown(400);
+        for (usize i = 0; i < crown.size(); ++i) {
+            crown[i].mesh = renderer->builtin(BuiltinMesh::plane);
+            crown[i].scale = {0.12f, 1.0f, 0.12f};
+            crown[i].position = DVec3{-1.14 + 0.12 * static_cast<double>(i % 20), 0.0, -1.14 + 0.12 * static_cast<double>(i / 20)};
+            crown[i].seed = static_cast<u32>(i + 1);
+        }
+        materials[0].canopy = 0.5f;
+        frame.instances = crown;
+        const auto leaves_left = [&](float fallen) {
+            frame.season_fallen = fallen;
+            (void)draw();
+            const std::vector<u8> image = device->read_texture(target);
+            long left = 0;
+            for (usize i = 0; i < image.size(); i += 4) left += image[i + 2] < image[i + 1] + 60 ? 1 : 0; // (not the blue behind)
+            return left;
+        };
+        const long whole = leaves_left(0.0f), half = leaves_left(0.5f), bare = leaves_left(1.0f);
+        materials[0].season = SeasonTurn::evergreen;
+        const long pines = leaves_left(1.0f);
+        materials[0].season = SeasonTurn::grass;
+        const long blades = leaves_left(1.0f);
+        std::printf("    leaves fallen: %ld pixels of leaves whole, %ld half fallen, %ld fallen; an evergreen's %ld, grass %ld\n", whole, half, bare,
+                    pines, blades);
+        GIANT_CHECK(whole > 3000 && pines == whole && blades == whole);
+        GIANT_CHECK(half * 4 > whole && half * 4 < whole * 3);
+        GIANT_CHECK(bare * 10 < whole);
+        // Their shade on white ground 2 m under them, seen from below the crown: dappled as they come down, gone after.
+        // (The pages kept are drawn again at each step, down and up.)
+        materials[0].season = SeasonTurn::automatic;
+        materials.push_back(Material{});
+        materials[1].base_color = {0.7f, 0.7f, 0.7f};
+        Instance ground = instances[0];
+        ground.position = DVec3{0.0, -2.0, 0.0};
+        ground.material = 1;
+        crown.push_back(ground);
+        frame.instances = crown;
+        const DVec3 eye = frame.view.position;
+        const Quat up = frame.view.orientation;
+        frame.view.position = DVec3{-0.3, -0.6, -0.15};
+        frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, k_pi * -0.5f);
+        frame.lighting.sun_direction = normalize_or_zero(Vec3{0.2f, 1.0f, 0.1f});
+        const auto ground_light = [&](float fallen) {
+            frame.season_fallen = fallen;
+            (void)draw();
+            const std::vector<u8> image = device->read_texture(target);
+            long sum = 0, n = 0;
+            for (usize y = 24; y < 40; ++y) {
+                for (usize x = 24; x < 40; ++x, ++n) sum += image[(y * k_w + x) * 4 + 1];
+            }
+            return sum / n;
+        };
+        for (int i = 0; i < 6; ++i) (void)draw(); // (the sun has jumped again: past its shadows' fade)
+        const long shade = ground_light(0.0f), dappled = ground_light(0.5f), open = ground_light(1.0f), shade_again = ground_light(0.0f);
+        std::printf("    the ground under them: %ld in summer, %ld half fallen, %ld bare, %ld in summer again\n", shade, dappled, open,
+                    shade_again);
+        GIANT_CHECK(dappled > shade + 15 && open > dappled + 15);
+        GIANT_CHECK(std::labs(shade_again - shade) <= 2);
+        materials.pop_back();
+        frame.view.position = eye;
+        frame.view.orientation = up;
+        frame.season_fallen = 0.0f;
+        frame.instances = instances;
         materials[0] = was;
         frame.lighting.sun_direction = sun;
     }

@@ -219,6 +219,7 @@ GIANT_TEST("world: values at every limit survive a save and load") {
     l.sun_elevation_degrees = -90.0f;
     l.sun_azimuth_degrees = 360.0f;
     l.sun_intensity = 100.0f;
+    l.eclipse = -0.75f;
     l.ambient_intensity = 100.0f;
     l.exposure = 0.01f; // not exact in float: compared as stored
     l.sun_color = {1.0f, 0.0f, 1.0f};

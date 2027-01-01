@@ -53,6 +53,8 @@ struct FigureDraw {
     // tint (world::person_material). Good for the call like the rest, and kept where it is from call
     // to call (a material's textures are looked up by where its maps are). Null: the look's own.
     const world::Material* material = nullptr;
+    // (With no look, but meshes and a material: one mesh by itself, the list's first, kept out of the voxel
+    // world: an icicle, icicles.h.)
     bool operator==(const FigureDraw&) const = default;
 };
 struct FigureDraws {
