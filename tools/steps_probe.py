@@ -10,10 +10,9 @@ from glass_probe import GROUND, cube, fresh
 from n2_gate import set_resolution, settle
 from reflection_probe import stand
 
-VARIANTS = (("base", {}), ("none", {"steps_trial": 64}), ("nolamp", {"steps_trial": 32}), ("nearest", {"smooth_reflections": False}),
-            ("w125", {"steps_trial": 128}), ("w150", {"steps_trial": 1}), ("w200", {"steps_trial": 2}), ("step160", {"steps_trial": 4}),
-            ("half", {"steps_trial": 8}), ("stop80", {"steps_trial": 16}), ("w150step", {"steps_trial": 5}), ("w150stepstop", {"steps_trial": 21}),
-            ("off", {"reflections": False}), ("noscreen", {"screen_space_reflections": False}))
+VARIANTS = (("base", {}), ("none", {"steps_trial": 64}), ("four", {"steps_trial": 1}), ("stop80", {"steps_trial": 2}), ("stop70", {"steps_trial": 4}),
+            ("step140", {"steps_trial": 16}), ("step160", {"steps_trial": 8}), ("big", {"steps_trial": 32}), ("four_stop80", {"steps_trial": 3}),
+            ("four_stop70", {"steps_trial": 5}), ("four_stop70_140", {"steps_trial": 21}), ("four_stop70_160", {"steps_trial": 13}))
 BASE = {"faint_reflections": True, "steps_trial": 0, "smooth_reflections": True, "reflections": True, "screen_space_reflections": True}
 
 

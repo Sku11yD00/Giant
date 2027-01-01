@@ -907,7 +907,7 @@ float4 voxel_bounce(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3 p, 
 
 // RenderSettings::smooth_reflections (set by the passes that trace them).
 static bool g_smooth_reflections = true;
-static uint g_steps_trial = 0u; // TRIAL: bit 0 width 1.5, 1 width 2, 2 step 1.6, 3 half reach, 4 stop at 0.8, 5 no lamp read, 6 nothing traced, 7 width 1.25
+static uint g_steps_trial = 0u; // TRIAL: bit 0 four corners, 1 stop at 0.8, 2 stop at 0.7, 3 step 1.6, 4 step 1.4, 5 corners under 0.08 not read, 6 nothing traced
 
 // What a reflection's sample at camera-relative `p` meets on `level` (voxels_around for
 // reflections): the 2 x 2 x 2 voxels round the point, weighted by distance, so a ray passing close
@@ -950,6 +950,26 @@ bool voxels_around_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, 
     if (above == 0u) {
         return true;
     }
+    // Four of the eight, those of the tetrahedron round the point (weights by the order of its
+    // three shares: as smooth from ray to ray, half the reads).
+    const bool four = (g_steps_trial & 1u) != 0u;
+    uint4 corner = uint4(0u, 0u, 0u, 7u);
+    float4 weight = float4(0.0, 0.0, 0.0, 0.0);
+    if (four) {
+        const float3 o = within;
+        const uint most = o.x >= o.y ? (o.x >= o.z ? 1u : 4u) : (o.y >= o.z ? 2u : 4u);
+        const uint least = o.x < o.y ? (o.x < o.z ? 1u : 4u) : (o.y < o.z ? 2u : 4u);
+        const float hi = max(o.x, max(o.y, o.z));
+        const float lo = min(o.x, min(o.y, o.z));
+        const float mid = o.x + o.y + o.z - hi - lo;
+        corner.y = most;
+        corner.z = 7u - least;
+        weight = float4(1.0 - hi, hi - mid, mid - lo, lo);
+        above &= 1u | (1u << corner.y) | (1u << corner.z) | 128u;
+        if (above == 0u) {
+            return true;
+        }
+    }
     uint filled = above; // (bit c: corner c may be filled; not known across bricks, loaded below)
     bool known = false;
     if (one && brick < k_unbuilt) {
@@ -972,15 +992,16 @@ bool voxels_around_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, 
             return true;
         }
     }
-    for (uint c = 0; c < 8; ++c) {
+    for (uint i = 0; i < (four ? 4u : 8u); ++i) {
+        const uint c = !four ? i : i == 0u ? 0u : i == 1u ? corner.y : i == 2u ? corner.z : 7u;
         if (((filled >> c) & 1u) == 0u) {
             continue;
         }
         const int3 o = int3(int(c & 1u), int((c >> 1) & 1u), int(c >> 2));
         const float3 t3 = lerp(1.0 - within, within, float3(o));
-        const float wt = t3.x * t3.y * t3.z;
+        const float wt = !four ? t3.x * t3.y * t3.z : i == 0u ? weight.x : i == 1u ? weight.y : i == 2u ? weight.z : weight.w;
         const int3 v = base + o;
-        if (wt < 0.02) {
+        if (wt < ((g_steps_trial & 32u) != 0u ? 0.08 : 0.02)) {
             continue; // (next to no weight)
         }
         const int3 b = v >> 3;
@@ -999,7 +1020,7 @@ bool voxels_around_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, 
         const uint packed = pool.Load(index * k_brick_bytes + 64 + at * 4);
         const uint slot = face_slot(index, at, packed, -dir);
         const uint lw = light.Load(slot * 4);
-        const float3 lamp = (g_steps_trial & 32u) != 0u ? float3(0.0, 0.0, 0.0) : voxel_lamp(w, slot);
+        const float3 lamp = voxel_lamp(w, slot);
         met += wt * voxel_opacity_now(w.stand_ins, packed) * float4(voxel_seen(f, packed, lw, lamp, dir), 1.0);
     }
     return true;
@@ -1032,9 +1053,8 @@ float4 trace_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3
     ByteAddressBuffer table = read_buffer(w.table);
     if ((g_steps_trial & 64u) != 0u) return float4(0.0, 0.0, 0.0, 0.0);
     const bool wide = cone_tan > 0.1;
-    const float width = !wide ? 1.0 : (g_steps_trial & 1u) != 0u ? 1.5 : (g_steps_trial & 2u) != 0u ? 2.0 : (g_steps_trial & 128u) != 0u ? 1.25 : 1.0;
-    const float smooth_step_size = wide && (g_steps_trial & 4u) != 0u ? 1.6 : k_smooth_step;
-    const float enough = wide && (g_steps_trial & 16u) != 0u ? 0.8 : 0.95;
+    const float smooth_step_size = !wide ? k_smooth_step : (g_steps_trial & 8u) != 0u ? 1.6 : (g_steps_trial & 16u) != 0u ? 1.4 : k_smooth_step;
+    const float enough = !wide ? 0.95 : (g_steps_trial & 2u) != 0u ? 0.8 : (g_steps_trial & 4u) != 0u ? 0.7 : 0.95;
     const int n_axis = int(w.bricks_per_axis);
     const uint count = min(w.level_count, k_max_levels);
     uint first = count;
@@ -1067,9 +1087,9 @@ float4 trace_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3
     // road's ray along the ground.
     const bool capped = smooth;
     // (Never under 16 voxels of the surface's own level: a far surface's ray starts 1.5 out.)
-    const float reach = max((wide && (g_steps_trial & 8u) != 0u ? 0.5 : 1.0) * k_rough_reach / cone_tan, 16.0 * own);
+    const float reach = max(k_rough_reach / cone_tan, 16.0 * own);
     for (uint s = 0; s < k_reflection_steps && a < enough; ++s) {
-        const float wanted_size = width * max(t * cone_tan, t / 6.0);
+        const float wanted_size = max(t * cone_tan, t / 6.0);
         const float wanted = ceil(log2(max(wanted_size / voxel0, 1.0)));
         const uint level = min(max(uint(wanted), first), count - 1u);
         uint used;
@@ -1145,6 +1165,12 @@ float4 trace_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3
             }
         }
         t += max(t * cone_tan, size * 0.75);
+    }
+    if (enough < 0.95 && a > enough) {
+        // Stopped with the rest unseen: taken as like what was met, the more the fuller it was.
+        const float whole = lerp(a, 1.0, saturate((a - enough) / 0.15));
+        color *= whole / a;
+        a = whole;
     }
     return float4(color, a);
 }
