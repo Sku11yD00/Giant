@@ -176,6 +176,13 @@ def main():
         wait(0.4)
         say(f"wet: player {at}, { {k: v for k, v in tool('get_physics').get('wet', {}).items() if k in ('drips', 'dripping', 'drops', 'marks')} }")
         shot("wet_near")
+        tool("set_player_input", {"pitch": -80.0})
+        wait(0.3)
+        for whose in ("shoe", "boot", "bare"):
+            tool("set_wet_things", {"footprints": whose})
+            wait(0.2)
+            shot(f"wet_close_{whose}")
+        tool("set_wet_things", {"footprints": "shoe"})
         tool("set_player_input", {"pitch": -38.0})
         wait(0.3)
         shot("wet_trail")
@@ -184,6 +191,10 @@ def main():
         tool("set_player_input", {"pitch": -50.0})
         wait(1.0)
         shot("wet_third")
+        tool("set_player_view", {"view": "first"})
+        tool("set_player_input", {"pitch": -62.0})
+        wait(18.0)
+        shot("wet_drying")
         tool("play", {"on": False})
 
     def stripe():
