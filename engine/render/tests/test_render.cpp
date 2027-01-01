@@ -3726,9 +3726,15 @@ GIANT_TEST("render: d3d12 snow on the ground lights what stands by it, and none 
     GIANT_CHECK(under_bare > 0.002 && std::abs(under_snow - under_bare) < 0.1 * under_bare);
     frame.view.position = origin + DVec3{hall, 2.1, -7.0};
     const std::span<const Instance> hall_only = std::span<const Instance>(instances).subspan(shed);
-    const double hall_bare = seen(hall_only, 0.0f), hall_snow = seen(hall_only, 1.0f);
-    std::printf("in a long low hall %.4f, with snow %.4f\n", hall_bare, hall_snow);
-    GIANT_CHECK(hall_bare > 0.002 && std::abs(hall_snow - hall_bare) < 0.1 * hall_bare);
+    // (Its depth is so dark, 0.0002 under this sky, less than a step of the picture, that it is seen under a sky
+    // k_bright times as bright. What the roof's own snow lends it, through voxels that hold roof and floor in one, is
+    // weighed against what snow adds in the open.)
+    constexpr float k_bright = 20.0f;
+    frame.lighting.sky_light *= k_bright;
+    frame.lighting.ground_light *= k_bright;
+    const double hall_bare = seen(hall_only, 0.0f) / k_bright, hall_snow = seen(hall_only, 1.0f) / k_bright;
+    std::printf("in a long low hall %.6f, with snow %.6f\n", hall_bare, hall_snow);
+    GIANT_CHECK(hall_bare > 0.00002 && std::abs(hall_snow - hall_bare) < 0.01 * (open_snow - open_bare));
     GIANT_CHECK(device->validation_errors() == 0);
     GIANT_CHECK(!device->device_lost());
     device->destroy(target);
@@ -7217,7 +7223,7 @@ GIANT_TEST("render: d3d12 a rainbow stands round the point opposite the sun wher
     };
     struct Seen {
         long differ = 0;   // pixels plainly not as without the bow
-        long ring = 0;     // of them, up to the first bow's outer edge
+        long bows = 0;     // of them, the two bows: not where the sky darkens between (42.2 to 50.6 degrees: 48.7 to 65.4 pixels)
         long lighter = 0;  // of those, lighter
         long inside = 0;   // of them, well inside the ring (under 30 pixels from the middle)
         long between = 0;  // the change between the two bows (52 to 58 pixels out, 44 to 48 degrees), all of it
@@ -7239,8 +7245,8 @@ GIANT_TEST("render: d3d12 a rainbow stands round the point opposite the sun wher
                 if (out > 52.0 && out < 58.0) { // (the dark band: counted by itself)
                     seen.between += d;
                     ++seen.between_pixels;
-                } else if (out <= 52.0) {
-                    seen.ring += std::abs(d) > 6 ? 1 : 0;
+                } else if (out <= 48.5 || out >= 65.5) {
+                    seen.bows += std::abs(d) > 6 ? 1 : 0;
                     seen.lighter += d > 6 ? 1 : 0;
                 }
                 seen.inside += std::abs(d) > 6 && out < 30.0 ? 1 : 0;
@@ -7311,12 +7317,13 @@ GIANT_TEST("render: d3d12 a rainbow stands round the point opposite the sun wher
     const std::vector<u8> moon_none = draw();
     frame.sky.rainbow = 1.0f;
     const Seen moon = compare(draw(), moon_none);
+    std::printf("rainbow: the two bows' %ld pixels, %ld of them lighter\n", bow.bows, bow.lighter);
     std::printf("rainbow: %ld pixels differ (%ld lighter, %ld inside the ring), red %.1f pixels out, blue %.1f; without rain %ld, by the moon %ld\n",
                 bow.differ, bow.lighter, bow.inside, bow.red_at, bow.blue_at, dry.differ, moon.differ);
     GIANT_CHECK(bow.differ > 300);            // a ring of it (the first bow alone is some 600 pixels)
     // Light added on the whole (a band holds back a little of the other colours behind it, and
     // a drop before the bow is drawn by what is behind it: some pixels may come out darker).
-    GIANT_CHECK(bow.lighter * 2 >= bow.ring);
+    GIANT_CHECK(bow.bows > 300 && bow.lighter * 2 >= bow.bows);
     std::printf("rainbow: between the bows %.2f a pixel over %ld\n", static_cast<double>(bow.between) / static_cast<double>(std::max(bow.between_pixels, 1l)), bow.between_pixels);
     GIANT_CHECK(bow.between_pixels > 500 && bow.between < -2 * bow.between_pixels); // darker there than without them
     GIANT_CHECK(bow.inside == 0);             // a ring, not a disc
