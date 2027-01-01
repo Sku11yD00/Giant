@@ -1684,7 +1684,8 @@ struct WaterChop {
     float shafts;         // RenderSettings::water_shafts and water_specks
     float specks;
     float line; // RenderSettings::water_line
-    float spare[3];
+    u32 shaft_beams; // where the shafts' beams are (water_shaft_beams), bytes after this; 0: none
+    float spare[2];
 };
 static_assert(sizeof(WaterChop) == 176);
 inline constexpr u32 k_water_chop_bytes = 176;

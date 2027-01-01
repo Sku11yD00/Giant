@@ -9423,7 +9423,9 @@ way, so each is looked up on eight round walls about the line from the
 eye along it, where it is one straight streak: no march, no steps to
 show, no noise. How bright it is comes from how the little waves bend
 where it came through the surface (a breath of wind's waves, whatever
-blows: `still_water_wind`), as the caustics on the bed do, dimmed by the
+blows: `still_water_wind`), as the caustics on the bed do; that depends on
+the angle round the line alone, so it is worked out once a frame, 256
+angles for each wall (`water_shaft_beams`), and looked up. Dimmed by the
 water on the way and stopped by what shades it. Specks drift in the
 water (`water_specks`): one to a cell of the world about six shells
 round the eye, drawn by the pixels they cross, with nothing to update.
@@ -9434,7 +9436,8 @@ drawn only while the line is in view.
 What goes into the water carries air down with it, and a diver breathes
 out: the built-in effect `bubbles`, set off only while the camera is
 under water (it is drawn over the water, so from above it would show
-through it).
+through it), and then in place of the splash over the water, which would
+show through it from below.
 The foam the chop lays and the breakers' froth are drawn through one
 pattern, a square of a froth's cells (`renderer.cpp`'s `foam_pattern`:
 the distances to the nearest two of points scattered one to a grid cell,

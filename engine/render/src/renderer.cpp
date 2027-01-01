@@ -9157,7 +9157,11 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
     const usize swell_at = bed_at + gpu::k_water_bed_bytes;
     const std::vector<float>& radii = sea_radii();
     const usize radii_at = aligned(swell_at + swell.size() * sizeof(gpu::SwellWave));
-    const usize total = radii_at + radii.size() * sizeof(float);
+    // Under water, how the little waves gather the sun's light, round the line to it (at most 8 KB).
+    const Vec3 to_sun = normalize_or_zero(frame.lighting.sun_direction);
+    const bool shafts_on = under_on && frame.settings.water_shafts > 0.0f && to_sun.y > 0.0f;
+    const usize beams_at = aligned(radii_at + radii.size() * sizeof(float));
+    const usize total = shafts_on ? beams_at + k_shaft_beams * sizeof(float) : radii_at + radii.size() * sizeof(float);
     // Written straight into this frame's transient memory.
     const rhi::TransientMemory memory = cmd.allocate(static_cast<u32>(total));
     if (memory.data == nullptr) return light; // out of memory: the device is lost
@@ -9220,6 +9224,11 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
         chop.shafts = amount(frame.settings.water_shafts);
         chop.specks = amount(frame.settings.water_specks);
         chop.line = amount(frame.settings.water_line);
+        if (shafts_on) {
+            chop.shaft_beams = static_cast<u32>(beams_at - chop_at);
+            water_shaft_beams(little_waves, to_sun, static_cast<float>(under_level),
+                              {reinterpret_cast<float*>(bytes + beams_at), k_shaft_beams});
+        }
         std::memcpy(bytes + chop_at, &chop, sizeof chop);
         if (chop.on != 0u) {
             m_stats.water_chop = (chop.on & 1u) != 0u;
