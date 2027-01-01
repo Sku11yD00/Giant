@@ -67,6 +67,10 @@ struct ScenePhysicsSettings {
     // Entities looked at (bodies made, remade, moved or let go) per sync,
     // a body made counting each of its parts (a kit of 40 pieces counts 40).
     u32 entities_per_sync = 1024;
+    // A breakable kit's body waits (still asked for: grounds_waiting) until its pieces' hulls are made on a
+    // worker, instead of making them in the sync that first meets the kit: a dozen pieces of a dozen hulls
+    // are milliseconds a kit. flush never waits. Off: made at once, as tests that sync once want.
+    bool hulls_behind = false;
     u32 tiles_per_sync = 16;      // ground tiles copied out per sync (their shapes are made on a worker)
     // Bodies of ground tiles taken away let go per sync (each wakes what
     // rested on it): ground removed all at once (4,096 tiles) leaves over
@@ -896,6 +900,14 @@ private:
     void put_wait(world::EntityId id, const MeshWait& wait);
     void drop_wait(world::EntityId id);
     void move_wait(world::EntityId id, const DVec3& at);
+    // Placements of breakable kits about to get a body, by the hulls a worker still makes for them
+    // (ScenePhysicsSettings::hulls_behind); each has its place among the waits above.
+    std::unordered_map<world::EntityId, std::shared_ptr<const HullShapes>> m_hull_waits;
+    // What `e` must wait for (begun if it was not); null: nothing.
+    std::shared_ptr<const HullShapes> hulls_on_their_way(const world::Scene& scene, const world::Entity& e) const;
+    void wait_for_hulls(const world::Entity& e, std::shared_ptr<const HullShapes> hulls);
+    // One that keeps its body for now put where the scene has it, at rest. False: it is there.
+    bool stand_at(world::EntityId id, Tracked& t, const world::Transform& at);
     std::vector<std::string> m_mesh_changed;                    // (follow_meshes' scratch)
     std::optional<DVec3> m_camera;
     Dust* m_dust = nullptr;
