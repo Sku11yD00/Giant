@@ -54,7 +54,7 @@ Json link_json(EditorState& state, const world::NavLink& l) {
     // Whether each end stands on walkable ground, where the map is built there (null: not built).
     if (state.nav != nullptr) {
         const auto stands = [&](const DVec3& p) -> Json {
-            const nav::NavMap::Sample s = state.nav->map().at(p.x, p.z);
+            const nav::NavMap::Sample s = state.nav->map().at(p.x, p.z, p.y);
             if (!s.built) return nullptr;
             return s.walkable;
         };
@@ -369,10 +369,11 @@ void register_nav_commands(ai::CommandRegistry& registry, EditorState& state) {
                  const DVec3 p = point_of(args["point"]);
                  const world::CellCoord cell = world::cell_of(p);
                  const nav::NavTile* tile = nav.tile_now(state.scene, cell);
-                 const nav::NavMap::Sample at = nav.map().at(p.x, p.z);
+                 const nav::NavMap::Sample at = nav.map().at(p.x, p.z, p.y);
                  out["point"] = {{"cell", Json::array({cell.x, cell.z})},
                                  {"walkable", at.walkable},
                                  {"deep", at.deep},
+                                 {"floors", tile != nullptr ? tile->floors.size() : usize{0}},
                                  {"height", std::isfinite(at.height) ? Json(at.height) : Json(nullptr)},
                                  {"tile_walkable", tile != nullptr ? tile->walkable_count : 0}};
              }
