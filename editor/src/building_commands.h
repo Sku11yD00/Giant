@@ -3,9 +3,13 @@
 
 #include "editor_commands.h"
 #include "grid_snap.h"
+#include "mesh_library.h"
 
 #include "giant/world/building_set.h"
 
+#include <chrono>
+#include <functional>
+#include <future>
 #include <map>
 #include <optional>
 #include <span>
@@ -14,6 +18,65 @@
 #include <vector>
 
 namespace giant::editor {
+
+// How a file's picture lies on its face: u = a p + b q + c, v = d p + e q + f, p and q metres along the face
+// as the piece is fitted in its set (a wall's: along it and up; a roof's: along x and z).
+struct PictureMap {
+    double a = 0, b = 0, c = 0, d = 0, e = 0, f = 0;
+};
+
+// Building sets' work while their files are read in the background (EditorState::building_loads).
+struct BuildingLoads {
+    // A command that waits for its files: run again (`background`) once they are there, one after another.
+    struct Ask {
+        std::string command;
+        ai::Json args;
+        u64 scene = 0;                    // the scene it is for (EditorState::scene_generation)
+        std::chrono::steady_clock::time_point asked = std::chrono::steady_clock::now();
+        u64 undo_step = 0;                // the last undo step when it was asked (CommandRegistry::undo_step)
+        std::vector<std::string> waiting; // the meshes it said it waits for (MeshLibrary::is_loading)
+        usize next = 0;                   // the first of them not known to be there
+        u32 rounds = 0;
+        std::function<void(const ai::CommandResult&)> then; // told how it went
+    };
+    std::vector<Ask> asks;
+    bool dropping = false; // while a `then` is told that its ask was given up (undone, another scene), not refused
+    // A file's picture map (a made gable takes its wall's), read on a thread of its own: by file and role.
+    struct Picture {
+        u64 serial = 0; // of the mesh it was read for
+        std::future<std::optional<PictureMap>> reading;
+        std::optional<PictureMap> map;
+    };
+    std::map<std::pair<std::string, world::BuildingRole>, Picture> pictures;
+    // The set being made ready for the Build tool, and how far.
+    world::BuildingSet warm;
+    u64 warm_scene = 0;
+    std::vector<std::string> warm_files;
+    usize warm_next = 0;
+};
+
+// Runs a building command with `background`: at once when its files are there and nothing asked before it
+// waits, else once they are, on a later frame (building_frame), in the order asked. Its result, or one with
+// `loading` true; `then` is told the last word either way.
+ai::CommandResult build_when_ready(ai::CommandRegistry& registry, EditorState& state, const std::string& command, ai::Json args,
+                                   std::function<void(const ai::CommandResult&)> then = {});
+// The same, never before the next frame: for a card drawn from what it would change.
+void build_next_frame(ai::CommandRegistry& registry, EditorState& state, const std::string& command, ai::Json args);
+// The last wall, room or building asked for that waits for its files is not built after all; false when none waits.
+bool drop_waiting_build(EditorState& state);
+// "undo" while the last thing done waits for its files: that is dropped (its command returned), nothing undone.
+// Not one asked for before `since` (another edit waits since then).
+std::optional<std::string> undo_waiting_build(ai::CommandRegistry& registry, EditorState& state, std::chrono::steady_clock::time_point since = {});
+// Whether anything waits that "undo" may drop, with nothing done yet to take back too.
+bool undo_can_drop(const EditorState& state);
+// Each frame but in play, after MeshLibrary::poll: runs what waited and is ready, and with the Build tool in
+// hand reads and cuts its set's files ahead, so that the first building stands at once.
+void building_frame(ai::CommandRegistry& registry, EditorState& state);
+
+// How a building piece's mesh file is cut to break, by what it is made of and its size (cut_building_piece).
+MeshLibrary::CutAsk building_piece_cut(const MeshLibrary::Mesh& whole);
+// A mesh on its way in the background (MeshLibrary::load_later), as commands with `background` list it.
+ai::Json loading_json(const std::string& path, const MeshLibrary::Loading& l);
 
 // How a mesh piece of `role` whose own box is `lo`..`hi` sits in its kit: a wall's kind (wall,
 // window, door, half_wall, gable, trim, roof_edge, roof_ridge) turned to run along x if it was made
@@ -104,6 +167,8 @@ bool is_grey_box_set(const world::BuildingSet& set);
 // name came from another folder, the first free "<name> 2", "<name> 3"... `replace` (if given) says whether
 // the name is that folder's own set already (make_building_set's replace).
 std::string building_set_name_for(const std::vector<world::BuildingSet>& sets, const std::string& folder, bool* replace);
+// The same, beside the scene's sets those whose files are still being read.
+std::string building_set_name_for(const EditorState& state, const std::string& folder, bool* replace);
 
 // How a building is topped (build_building): `automatic` a gable roof on a four-sided outline with
 // right angles, else flat.
@@ -121,6 +186,20 @@ struct BuildingPlan {
     bool no_stair_side = false;     // stairs with a landing left out: no floor beside any tile to step from
     std::string problem;
 };
+// A piece of the set's that runs along a roof's eaves (its trim, fascia or gutter), as its kit has it.
+struct RoofEdgePiece {
+    usize variant = 0;     // its number among the set's roof_edge pieces
+    DVec3 lo{}, hi{};      // its box in the kit's frame, x along it
+    bool turned = false;   // its outer side is the kit's -z: laid turned round
+};
+// The set's roof_edge pieces that can run along an eave: longer than twice their height and depth and a
+// quarter of the module to four long, at most a quarter of a storey high and a third of a module deep, alike:
+// of those not named an end or a corner, the one nearest the module long and its like (a twentieth in length,
+// a quarter in height and depth). `why`, if given, says why no piece is left. A file's outer side is the one its body lies on from its own origin
+// (its origin at its back); one made round its origin has it at +z, as a roof piece's low edge. `read`: import
+// files not in memory yet.
+std::vector<RoofEdgePiece> roof_edge_pieces(const EditorState& state, const world::BuildingSet& set, bool read, std::string* why = nullptr);
+
 // `gable_height`: the set's gable piece's own height (0: unknown, not raised).
 inline constexpr float k_default_roof_pitch = 35.0f;
 inline constexpr float k_default_roof_overhang = 0.4f; // metres past the walls (build_building's)
@@ -132,11 +211,12 @@ inline constexpr float k_default_roof_overhang = 0.4f; // metres past the walls 
 // (stairs_have_landings), so each stands as the one under it, by a side that has floor. `roof_thickness`: the
 // roof files' own (0: the set's thickness), which a made gable's top is kept inside. `overhang`: metres a
 // gable or hip roof reaches past the walls at its eaves and a gable's ends (at most half a module; less at
-// a steep roof's eaves).
+// a steep roof's eaves). `edges`: the pieces run along a gable or hip roof's eaves (roof_edge_pieces; none: bare),
+// hung on the slabs' low ends, the tops level, or on the walls' faces where the roof ends over them.
 BuildingPlan plan_building(const world::BuildingSet& set, std::span<const DVec3> points, usize storeys, bool floors, RoofKind roof,
                            float pitch, usize most, double gable_height = 0.0, usize window_every = 0, bool door = false,
                            bool stairs = false, bool landings = false, double roof_thickness = 0.0,
-                           double overhang = 0.0);
+                           double overhang = 0.0, std::span<const RoofEdgePiece> edges = {});
 // Whether the set's stairs are a grey box's two flights and a half landing in one module (made since
 // landings were; a set saved before has one straight flight): they come back to the side they left, so
 // `landings` stands every storey's alike instead of switching back.

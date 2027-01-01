@@ -24,6 +24,8 @@
 #include <limits>
 #include <map>
 #include <thread>
+#include <unordered_map>
+#include <utility>
 
 using namespace giant;
 using namespace giant::editor;
@@ -431,6 +433,7 @@ GIANT_TEST("scatter trees: an axe notches an assembly tree stage by stage, then 
     l.items[0].shape = world::Shape::kit;
     l.items[0].kit = "maple";
     l.items[0].tree = world::ScatterTree{};
+    l.items[0].tree->breaks = 0.2f; // (once down, a light blow breaks it again)
     scene.scatter.push_back(l);
     ScatterPlacer p;
     place(p, scene);
@@ -639,9 +642,48 @@ GIANT_TEST("scatter trees: an axe notches an assembly tree stage by stage, then 
     GIANT_CHECK(std::any_of(told.begin(), told.end(), [](const sim::BreakEvent& e) {
         return e.kind == sim::BreakKind::torn && e.surface == world::Surface::wood && e.area > 0.0f;
     }));
+    // Struck again where it lies, its trunk breaks where its mesh says: the crown with its leaves,
+    // and the lower trunk, splintered at both ends; no part of it missing, none drawn twice.
+    physics.run_steps(240);
+    if (physics.forest().stats().broken == 0) { // (it did not as it landed)
+        GIANT_CHECK(physics.impact(foot.position, 30.0f, 1.0f).felled == 0 && physics.forest().stats().broken == 0); // (where: not known)
+        physics.break_height = [&](std::string_view path) { return path == wood.mesh->path ? std::optional<float>(chop.break_at) : std::optional<float>(0.0f); };
+        physics.impact(foot.position, 30.0f, 7000.0f); // (under what fells another)
+    }
+    draw(physics.take_tree_redraw());
+    GIANT_CHECK(physics.forest().stats().broken == 1 && physics.forest().stats().fallen == 1);
+    GIANT_CHECK(count(chop.top) == 0 && count(chop.crown) == 1 && count(chop.crown_splinters) == 1 && count(leaves.mesh) == trees);
+    GIANT_CHECK(count(chop.butt) == 1 && count(chop.butt_splinters) == 1 && count(chop.top_splinters) == 1 && count(chop.stump) == 1);
+    // Wood that breaks no more (its file read again): all that fell of it, over its stump, once.
+    {
+        MeshLibrary::Mesh::Chop& now = const_cast<MeshLibrary::Mesh::Chop&>(chop);
+        const MeshLibrary::Mesh* const crown = std::exchange(now.crown, nullptr);
+        SceneFrame fresh;
+        std::swap(frame, fresh);
+        draw({});
+        GIANT_CHECK(count(chop.top) == 1 && count(chop.top_splinters) == 1 && count(chop.butt) == 0 && count(chop.stump) == 1 && count(wood.mesh) == trees - 1);
+        now.crown = crown;
+        std::swap(frame, fresh);
+    }
+    // Rolling apart they are drawn again in place.
+    physics.run_steps(5);
+    draw(physics.take_tree_redraw());
+    GIANT_CHECK(count(chop.crown) == 1 && count(chop.butt) == 1);
     physics.set_simulating(false);
     draw(physics.take_tree_redraw());
     GIANT_CHECK(count(wood.mesh) == trees && count(chop.stump_splinters) == 0 && live() == whole);
+    // Torn up whole, then broken: its stump goes with the lower trunk.
+    physics.set_simulating(true);
+    GIANT_CHECK(physics.impact(blow, 1.5f, 30000.0f * scale * scale).felled == 1 && physics.forest().stats().snapped == 0);
+    physics.run_steps(240);
+    if (physics.forest().stats().broken == 0) physics.impact(foot.position, 30.0f, 7000.0f);
+    draw(physics.take_tree_redraw());
+    GIANT_CHECK(physics.forest().stats().broken == 1);
+    GIANT_CHECK(count(chop.crown) == 1 && count(chop.butt) == 1 && count(chop.stump) == 1 && count(chop.stump_splinters) == 0 &&
+                count(chop.top_splinters) == 0 && count(chop.top_face) == 0 && count(wood.mesh) == trees - 1 && count(leaves.mesh) == trees);
+    physics.set_simulating(false);
+    draw(physics.take_tree_redraw());
+    GIANT_CHECK(live() == whole);
     // Wood whose file turns out to have no trunk to cut: down whole, no stump nobody sees.
     const world::ScatterItem& item = scene.scatter[0].items[0];
     GIANT_CHECK(physics.can_be_drawn_cut(item, &scene));
@@ -779,6 +821,51 @@ GIANT_TEST("scatter trees: trunks stand near the camera, an impact fells one, dr
     GIANT_CHECK(physics.fallen_trees().empty() && physics.forest().bodies() == 0);
     GIANT_CHECK(physics.world().size() == 0); // cleared whole: the old scene's ground and trunks gone
     physics.set_simulating(false);
+}
+
+GIANT_TEST("scatter trees: a wood going down over many frames is drawn going down in every cell, each in its turn") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::null;
+    auto device = rhi::create_device(desc);
+    auto renderer = render::Renderer::create(*device);
+    if (renderer == nullptr) return;
+    MeshLibrary meshes(renderer.get());
+    world::Scene scene;
+    flat(scene.terrain, 0, 0, 3, 2, 2.0f); // twelve cells
+    world::ScatterLayer l = stones(4.0f);
+    l.items[0].tree = world::ScatterTree{};
+    scene.scatter.push_back(l);
+    ScatterPlacer p;
+    place(p, scene);
+    SceneFrame frame;
+    frame.fallen_rebuilds_per_frame = 3;
+    scene_frame(scene, *renderer, meshes, frame, nullptr, nullptr, &p);
+    // One more tree of every cell down each frame, drawn at a height of its own.
+    const std::vector<CellCoord> cells = p.cells();
+    GIANT_CHECK(cells.size() == 12);
+    sim::FallenTrees fallen;
+    constexpr double k_lies = 500.0;
+    int most_behind = 0;
+    for (int k = 0; k < 30; ++k) {
+        for (const CellCoord c : cells) {
+            const ScatterPlacer::Cell* placed = p.find(c);
+            GIANT_CHECK(placed->points.size() > 30);
+            sim::FallenCell& f = fallen[c];
+            f.serial = placed->serial;
+            sim::FallenTree& t = f.trees.emplace_back();
+            t.point = static_cast<u32>(k);
+            t.at = placed->points[static_cast<usize>(k)].transform;
+            t.at.position.y = k_lies;
+        }
+        scene_frame(scene, *renderer, meshes, frame, nullptr, nullptr, &p, nullptr, {}, nullptr, &fallen, cells);
+        GIANT_CHECK(frame.cells_rebuilt <= 3);
+        std::unordered_map<CellCoord, int, world::CellCoordHash> drawn;
+        for (const render::Instance& i : frame.instances) {
+            if (i.mesh != render::k_no_mesh && i.position.y == k_lies) ++drawn[world::cell_of(i.position)];
+        }
+        for (const CellCoord c : cells) most_behind = std::max(most_behind, k + 1 - drawn[c]);
+    }
+    GIANT_CHECK(most_behind <= 5); // twelve cells, three a frame: none more than about four frames late
 }
 
 GIANT_TEST("scatter trees: the commands report them, cells come a share a frame, a kit tree falls whole") {

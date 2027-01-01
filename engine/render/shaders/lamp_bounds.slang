@@ -45,12 +45,13 @@ void cs_faces(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID) {
         if (stored > 0.0) {
             along = min(near_dist / stored * 1.0005, range);
         }
-        // A tap is taken for points whose texel position is within one texel of its centre
-        // (bilinear): x from (t - 0.5) to (t + 1.5) texels' edges, y down.
-        const float x0 = (float(tx) - 0.5) * step - 1.0;
-        const float x1 = (float(tx) + 1.5) * step - 1.0;
-        const float y0 = 1.0 - (float(ty) + 1.5) * step;
-        const float y1 = 1.0 - (float(ty) - 0.5) * step;
+        // A tap lets light to points whose texel position is within two texels of its
+        // centre (light_shadow's `seen`): x from (t - 1.5) to (t + 2.5) texels' edges, y down. Within the face:
+        // what lies past its side is another's, or unlit (the box ran on into the wall beyond, 18 cm at 6 m).
+        const float x0 = max((float(tx) - 1.5) * step - 1.0, -1.0);
+        const float x1 = min((float(tx) + 2.5) * step - 1.0, 1.0);
+        const float y0 = max(1.0 - (float(ty) + 2.5) * step, -1.0);
+        const float y1 = min(1.0 - (float(ty) - 1.5) * step, 1.0);
         [unroll] for (uint k = 0; k < 4; ++k) {
             const float x = (k & 1u) != 0u ? x1 : x0;
             const float y = (k & 2u) != 0u ? y1 : y0;

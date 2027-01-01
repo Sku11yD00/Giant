@@ -446,11 +446,16 @@ void AssetBrowser::folder_menu(const std::string& folder) {
                     path = path_to_utf8(root / path_from_utf8(folder));
                 }
                 bool replace = false;
-                const std::string name = building_set_name_for(m_state.scene.building_sets, path, &replace);
-                if (try_run("make_building_set", {{"name", name}, {"folder", path}, {"replace", replace}}).ok) {
-                    run("set_viewport_tool", {{"build_set", name}});
-                    run("show_panel", {{"name", "Building"}});
-                }
+                const std::string name = building_set_name_for(m_state, path, &replace);
+                (void)build_when_ready(m_commands, m_state, "make_building_set", {{"name", name}, {"folder", path}, {"replace", replace}},
+                                       [this, name](const ai::CommandResult& result) {
+                                           if (!result.ok) {
+                                               log_warning("editor", "make_building_set: " + result.error);
+                                               return;
+                                           }
+                                           run("set_viewport_tool", {{"build_set", name}});
+                                           run("show_panel", {{"name", "Building"}});
+                                       });
             }
             item_help("Make a building set", "A building set of the modular pieces in this folder, each given a role from its file's name "
                                              "(Wall, Corner, Window, Door, Floor, Roof, Stairs...), named after the folder. Change roles on "

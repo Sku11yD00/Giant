@@ -17,6 +17,8 @@
 // out again alone (its spline, the tiles it lies over); the others keep theirs.
 #pragma once
 
+#include "road_picture.h"
+
 #include "giant/core/jobs.h"
 #include "giant/geometry/mesh.h"
 #include "giant/render/renderer.h"
@@ -46,6 +48,7 @@ struct RoadLook {
     float puddles = 1.0f;
     float tracks = 1.0f;
     float dry_roughness = -1.0f; // (RecipeStep::road_dry_roughness)
+    RoadImageLook image{};
     bool operator==(const RoadLook&) const = default;
 };
 
@@ -65,6 +68,9 @@ struct RoadStrip {
     // Each point (as `points`): 1 where it lies on another road and dips under that road's surface
     // (an edge point, or any point of a road's very end); empty: none.
     std::vector<u8> under;
+    // Each row's left and right edge (rows * 2; empty: none): how near it is to another road, 1 on it
+    // to 0 RoadMeshes::k_near metres off.
+    std::vector<float> near;
     // Each row's left and right foot (rows * 2; empty: straight down): where the wall under that
     // edge ends, out from the road and under the ground there (RoadMeshes::k_bank).
     std::vector<Vec3> feet;
@@ -83,6 +89,9 @@ inline constexpr float k_road_soft_shift = 4096.0f;
 // too), where it meets the next tile's mesh, so every level of detail keeps the seam.
 geometry::TriangleMesh road_mesh(const std::vector<RoadStrip>& strips, float tiling, float skirt,
                                  std::vector<u8>* locked = nullptr);
+// How near a strip's left (or right) edge is to another road at row r, as its mesh's words have it:
+// 1 on it (or over a cut from it), else under 1 (RoadStrip::near).
+float edge_near(const RoadStrip& strip, usize r, bool right);
 // The strips' width at each of their mesh's vertices (geometry::pack_laid), found by place.
 std::vector<u32> road_words(const std::vector<RoadStrip>& strips, const std::vector<geometry::Vertex>& vertices);
 
@@ -139,6 +148,8 @@ public:
     static constexpr u32 k_over_roads = 5;
     // An edge lying on another road dips this far under the lowest a road's surface lies there.
     static constexpr float k_under = 0.008f;
+    // Metres from another road within which a road's picture turns to an even tone (RoadStrip::near).
+    static constexpr double k_near = 5.0;
     // The most a point is raised over its own ground to clear the ground between points.
     static constexpr float k_most_raise = 0.25f;
     static constexpr float k_skirt = 0.35f;

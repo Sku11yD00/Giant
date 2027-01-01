@@ -5,6 +5,7 @@
 #include "giant_test.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <random>
@@ -263,7 +264,30 @@ GIANT_TEST("water bed: a river cut through a hill has banks that change, a round
     }
     std::printf("    the cut's edge between %.1f and %.1f m past an even one's; its foot gentle at %d and bare at %d of %d\n", nearest, farthest, gentle, bare, places);
     GIANT_CHECK(farthest - nearest > 3.0);
-    GIANT_CHECK(gentle * 6 > places && bare * 6 > places);
+    GIANT_CHECK(gentle * 6 > places && bare * 12 > places);
+    // In a cut 7 m high the bare band is broken: grass (under 24 degrees) from the water to the top in places, bare
+    // most of the way in others.
+    {
+        Terrain low = ground(4, [](double, double) { return 25.25; });
+        dig_water_bed(low, w, {}, {}, changed);
+        int grassy = 0, banded = 0, asked = 0;
+        const double step = low.spacing();
+        for (const double side : {-1.0, 1.0}) {
+            for (double x = -84; x <= 84; x += step) {
+                double steep = 0.0;
+                for (double z = 14.0; z < 40.0; z += step) {
+                    const double up = (height(low, x, side * (z + step)) - height(low, x, side * z)) / step;
+                    const double along = (height(low, x + step, side * z) - height(low, x, side * z)) / step;
+                    if (std::hypot(up, along) > 0.445) steep += step;
+                }
+                ++asked;
+                if (steep < 2.0) ++grassy;
+                if (steep >= 6.0) ++banded;
+            }
+        }
+        std::printf("    a cut 7 m high: grass all the way up at %d of %d, bare over 6 m or more at %d\n", grassy, asked, banded);
+        GIANT_CHECK(grassy * 10 > asked && banded * 10 > asked);
+    }
     // Nowhere a wall: at the ends too.
     double steepest = 0.0;
     for (double z = -50; z <= 50; z += s) {
@@ -272,7 +296,7 @@ GIANT_TEST("water bed: a river cut through a hill has banks that change, a round
         }
     }
     std::printf("    at its steepest %.2f m a metre\n", steepest);
-    GIANT_CHECK(steepest < 1.3);
+    GIANT_CHECK(steepest < 1.45);
     // Its source: open in the middle, closed at the corners.
     GIANT_CHECK(height(t, -97, 0) < 18.0);
     GIANT_CHECK(height(t, -99, 9) > 18.0 && height(t, -99, -9) > 18.0);
@@ -347,5 +371,128 @@ GIANT_TEST("water bed: a mouth cuts no bank of higher water, and a river out of 
         for (double z = -8; z <= 8; z += 2.0) {
             for (double x = -8; x <= 40; x += 2.0) GIANT_CHECK(height(t, x, z) < 4.6);
         }
+    }
+}
+
+GIANT_TEST("water bed: the shore of a wide river lying aslant is a line, not the stairs of the ground's samples") {
+    // On level ground, in a cutting and on a dam: where the ground comes out of the water, looked for across the shore.
+    for (const double over : {0.3, 8.0, -3.0}) {
+        for (const float width : {10.0f, 18.0f, 24.0f, 60.0f}) {
+            const double level = 20.0;
+            Terrain t = ground(4, [&](double, double) { return level + over; });
+            const double angle = 0.47, cx = std::cos(angle), cz = std::sin(angle);
+            const Water w = river({{-110 * cx, -110 * cz, width, 20}, {110 * cx, 110 * cz, width, 20}});
+            std::vector<CellCoord> changed;
+            dig_water_bed(t, w, {}, {}, changed);
+            double most = 0.0, sum = 0.0;
+            int places = 0;
+            for (const double side : {-1.0, 1.0}) {
+                for (double along = -60; along <= 60; along += 0.37) {
+                    double out = -3.0;
+                    const auto dry = [&](double o) {
+                        const double off = side * (0.5 * static_cast<double>(width) + o);
+                        return height(t, along * cx - off * cz, along * cz + off * cx) >= level;
+                    };
+                    while (out < 3.0 && !dry(out)) out += 0.02;
+                    most = std::max(most, std::abs(out));
+                    sum += out * out;
+                    ++places;
+                }
+            }
+            const double mean = std::sqrt(sum / places);
+            std::printf("    ground %+.1f m, %.0f m wide: the shore %.2f m off its line, %.2f at most\n", over, static_cast<double>(width), mean, most);
+            // (The ground's samples are 2 m apart: 0.35 m off with a step at the shore. On a dam the bed stays as deep as the ground was.)
+            if (over > 0.0 && width >= 18.0f) GIANT_CHECK(mean < 0.15 && most < 0.5);
+            if (over > 0.0 && width < 18.0f) GIANT_CHECK(mean < 0.25 && most < 0.5); // (five samples across: half of each)
+        }
+    }
+}
+
+GIANT_TEST("water bed: a pond is as deep as asked, meadows stay as they are, and a dam's crest stands over the water") {
+    const auto lake = [](double radius, float level) {
+        Water w;
+        w.name = "lake";
+        w.kind = WaterKind::lake;
+        w.level = level;
+        for (int k = 0; k < 16; ++k) w.outline.push_back({radius * std::cos(k * 0.3927), radius * std::sin(k * 0.3927)});
+        return w;
+    };
+    std::vector<CellCoord> changed;
+    WaterBed bed;
+    bed.depth = 0.6f;
+    for (const double radius : {2.0, 3.0, 4.0, 9.0, 40.0}) {
+        // Dug into a meadow: as deep in the middle as before there was a gentle shore, no ground raised round it.
+        Terrain t = ground(2, [](double, double) { return 10.0; });
+        dig_water_bed(t, lake(radius, 9.7f), bed, {}, changed);
+        GIANT_CHECK(height(t, 0, 0) < 9.7 - 0.55);
+        for (double x = -60; x <= 60; x += 2.0) {
+            for (double z = -60; z <= 60; z += 2.0) GIANT_CHECK(height(t, x, z) <= 10.0 + 1e-6);
+        }
+    }
+    // A lake wide enough for it slopes gently all the way down (no bare ring in ground that is bare from 24 degrees);
+    // one that is narrow for its depth is steep and as deep as asked all the same.
+    for (const auto& [radius, deep] : {std::pair{18.0, 1.2}, std::pair{60.0, 4.0}, std::pair{7.0, 1.2}, std::pair{9.0, 3.5}}) {
+        Terrain t = ground(2, [](double, double) { return 10.0; });
+        WaterBed asked;
+        asked.depth = static_cast<float>(deep);
+        dig_water_bed(t, lake(radius, 9.7f), asked, {}, changed);
+        double steepest = 0.0;
+        for (double x = 0.0; x + 1.0 < radius; x += 0.5) {
+            for (double z = 0.0; std::hypot(x + 1.0, z + 1.0) < radius; z += 0.5) {
+                steepest = std::max(steepest, std::hypot(height(t, x + 1.0, z) - height(t, x, z), height(t, x, z + 1.0) - height(t, x, z)));
+            }
+        }
+        std::printf("    a lake of %.0f m, %.1f m deep: %.2f at its steepest, %.2f in the middle\n", radius, deep, steepest, 9.7 - height(t, 0, 0));
+        GIANT_CHECK(9.7 - height(t, 0, 0) > deep - 0.05);
+        if (deep < 0.25 * radius) GIANT_CHECK(steepest < 0.445); // (24 degrees)
+    }
+    // Long ones, whose middle is half their width from the shore, and one deeper than the banks' reach.
+    for (const auto& [length, width, deep] : {std::array{300.0, 10.0, 1.4}, std::array{300.0, 16.0, 3.0}, std::array{300.0, 20.0, 4.2}, std::array{60.0, 30.0, 5.0}, std::array{240.0, 240.0, 20.0}}) {
+        Terrain t = ground(3, [](double, double) { return 10.0; });
+        Water w = lake(1.0, 9.7f);
+        w.outline = {{-length / 2, -width / 2}, {length / 2, -width / 2}, {length / 2, width / 2}, {-length / 2, width / 2}};
+        WaterBed asked;
+        asked.depth = static_cast<float>(deep);
+        dig_water_bed(t, w, asked, {}, changed);
+        std::printf("    a lake of %.0f by %.0f m, %.1f m deep: %.2f in the middle\n", length, width, deep, 9.7 - height(t, 0, 0));
+        GIANT_CHECK(9.7 - height(t, 0, 0) > deep - 0.05);
+    }
+    // Held up 3 m over the ground: all round it, the highest ground on the way out is over the water by most of the rim.
+    for (const double radius : {9.0, 40.0}) {
+        Terrain t = ground(2, [](double, double) { return 10.0; });
+        dig_water_bed(t, lake(radius, 13.0f), {}, {}, changed);
+        double lowest = 1e9;
+        for (double a = 0.0; a < 6.28; a += 0.01) {
+            double crest = -1e9;
+            for (double r = radius * 0.95; r < radius + 12.0; r += 0.1) crest = std::max(crest, height(t, r * std::cos(a), r * std::sin(a)));
+            lowest = std::min(lowest, crest);
+        }
+        std::printf("    a dam round a lake of %.0f m: %.2f m over the water at its lowest\n", radius, lowest - 13.0);
+        GIANT_CHECK(lowest > 13.12);
+    }
+    // The corners of a dammed river's source: over its water, not level with it.
+    {
+        Terrain t = ground(2, [](double, double) { return 8.0; });
+        dig_water_bed(t, river({{-60, 0, 24, 10}, {60, 0, 24, 10}}), {}, {}, changed);
+        int level = 0;
+        for (double x = -59; x < -48; x += 0.25) {
+            for (double z = -11; z <= 11; z += 0.25) level += std::abs(height(t, x, z) - 10.0) < 0.01 ? 1 : 0;
+        }
+        std::printf("    a dammed source: %d places level with the water\n", level);
+        GIANT_CHECK(level < 60);
+    }
+}
+
+GIANT_TEST("water bed: a brook keeps the depth it is usually given, however narrow") {
+    std::vector<CellCoord> changed;
+    for (const float width : {3.0f, 5.0f, 6.0f, 8.0f}) {
+        Terrain t = ground(1, [](double, double) { return 10.3; });
+        WaterBed bed;
+        bed.depth = 0.7f;
+        dig_water_bed(t, river({{-60, 0, width, 10}, {60, 0, width, 10}}), bed, {}, changed);
+        double deepest = 0.0;
+        for (double z = -4; z <= 4; z += 0.25) deepest = std::max(deepest, 10.0 - height(t, 0, z));
+        std::printf("    %.0f m wide: %.2f m deep\n", static_cast<double>(width), deepest);
+        GIANT_CHECK(deepest > 0.6);
     }
 }

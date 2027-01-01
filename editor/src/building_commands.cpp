@@ -10,12 +10,14 @@
 
 #include "material_maps.h"
 #include "mesh_library.h"
+#include "physics_state.h"
 #include "play_state.h"
 #include "viewport_pick.h"
 
 #include "giant/core/assert.h"
 #include "giant/core/math.h"
 #include "giant/core/text.h"
+#include "giant/core/thread_time.h"
 #include "giant/geometry/breakable.h"
 #include "giant/geometry/fbx.h"
 #include "giant/geometry/gltf.h"
@@ -615,9 +617,113 @@ bool rectangle(std::span<const DVec3> points) {
 
 } // namespace
 
+namespace {
+
+// A roof_edge piece's box as its kit has it, whatever its shape; none (`why`) when it cannot be had.
+std::optional<RoofEdgePiece> roof_edge_box(const EditorState& state, const BuildingPiece& p, bool read, std::string& why) {
+    RoofEdgePiece piece;
+    double body = 0.0; // where its middle lies across from its own origin
+    if (!p.mesh.empty()) {
+        if (state.meshes == nullptr) return std::nullopt;
+        const MeshLibrary::Mesh* mesh = nullptr;
+        if (read) {
+            const MeshLibrary::Loaded loaded = state.meshes->load(p.mesh);
+            mesh = loaded.mesh;
+            if (mesh == nullptr) why = stem_of(p.mesh) + ": " + loaded.error;
+        } else {
+            mesh = state.meshes->find(p.mesh);
+            if (mesh == nullptr) why = stem_of(p.mesh) + " is not in memory (it is read while editing, not while playing)";
+        }
+        if (mesh == nullptr || mesh->box_min.x > mesh->box_max.x) return std::nullopt;
+        const world::Transform fit = fit_building_piece(BuildingRole::roof_edge, mesh->box_min, mesh->box_max);
+        const WorldBox box = world_box(fit.position, fit.rotation, Vec3{1.0f, 1.0f, 1.0f}, mesh->box_min, mesh->box_max);
+        piece.lo = box.lo;
+        piece.hi = box.hi;
+        body = -fit.position.z;
+    } else {
+        world::Entity e;
+        e.shape = world::Shape::kit;
+        e.kit = p.kit;
+        if (state.scene.find_kit(p.kit) == nullptr) {
+            why = "the scene has no kit \"" + p.kit + "\"";
+            return std::nullopt;
+        }
+        const std::optional<WorldBox> box = entity_box(state.scene, state.meshes, e);
+        if (!box) return std::nullopt;
+        piece.lo = box->lo;
+        piece.hi = box->hi;
+        body = (box->lo.z + box->hi.z) * 0.5;
+    }
+    piece.turned = body < -0.1 * (piece.hi.z - piece.lo.z);
+    return piece;
+}
+
+// Whether the file's name says it ends or turns a run ("Gutter_End_L", "FasciaCorner"): not one for its middle.
+bool named_an_end(const std::string& mesh) {
+    std::string word;
+    const std::string name = stem_of(mesh) + " ";
+    for (const char c : name) {
+        const auto u = static_cast<unsigned char>(c);
+        if (!word.empty() && (std::isalpha(u) == 0 || (std::isupper(u) != 0 && std::islower(static_cast<unsigned char>(word.back())) != 0))) {
+            std::transform(word.begin(), word.end(), word.begin(), [](char w) { return static_cast<char>(std::tolower(static_cast<unsigned char>(w))); });
+            for (const char* odd : {"end", "endcap", "cap", "corner", "inner", "outer", "downspout", "downpipe"}) {
+                if (word == odd) return true;
+            }
+            word.clear();
+        }
+        if (std::isalpha(u) != 0) word.push_back(c);
+    }
+    return false;
+}
+
+} // namespace
+
+std::vector<RoofEdgePiece> roof_edge_pieces(const EditorState& state, const BuildingSet& set, bool read, std::string* why) {
+    std::vector<RoofEdgePiece> out;
+    const std::vector<const BuildingPiece*> all = world::pieces_of(set, BuildingRole::roof_edge);
+    const double w = static_cast<double>(set.width);
+    const double h = static_cast<double>(set.height);
+    const bool weighed = std::any_of(all.begin(), all.end(), [](const BuildingPiece* p) { return p->weight > 0.0f; });
+    std::string missing; // the first one that could not be read
+    for (usize i = 0; i < all.size(); ++i) {
+        const BuildingPiece& p = *all[i];
+        if (weighed && !(p.weight > 0.0f)) continue;
+        std::string error;
+        std::optional<RoofEdgePiece> piece = roof_edge_box(state, p, read, error);
+        if (!piece) {
+            if (missing.empty()) missing = error;
+            continue;
+        }
+        const double run = piece->hi.x - piece->lo.x, high = piece->hi.y - piece->lo.y, deep = piece->hi.z - piece->lo.z;
+        if (!(run >= w * 0.25 && run <= w * 4.0 && run >= 2.0 * std::max(high, deep) && high <= h * 0.25 && deep <= w * 0.35)) continue;
+        piece->variant = i;
+        out.push_back(*piece);
+    }
+    if (out.empty()) {
+        if (why != nullptr && !all.empty()) {
+            *why = !missing.empty() ? missing
+                                    : "none of the set's roof_edge pieces can run along an eave (one is a strip along x, a file's along x or z, a quarter of the "
+                                      "module long or more, at most a quarter of a storey high and a third of a module deep)";
+        }
+        return out;
+    }
+    // Ends and corners by name only when there is nothing else.
+    const auto an_end = [&](const RoofEdgePiece& p) { return named_an_end(all[p.variant]->mesh); };
+    if (!std::all_of(out.begin(), out.end(), an_end)) std::erase_if(out, an_end);
+    // Laid mixed they must be alike: as the one nearest the module long (the first of such).
+    const auto off = [&](const RoofEdgePiece& p) { return std::abs(std::log((p.hi.x - p.lo.x) / w)); };
+    const RoofEdgePiece like = *std::min_element(out.begin(), out.end(), [&](const RoofEdgePiece& a, const RoofEdgePiece& b) { return off(a) < off(b) - 1e-3; });
+    const auto differs = [](double a, double b, double by) { return std::abs(a - b) > by * std::max(a, b); };
+    std::erase_if(out, [&](const RoofEdgePiece& p) {
+        return differs(p.hi.x - p.lo.x, like.hi.x - like.lo.x, 0.05) || differs(p.hi.y - p.lo.y, like.hi.y - like.lo.y, 0.25) ||
+               differs(p.hi.z - p.lo.z, like.hi.z - like.lo.z, 0.25);
+    });
+    return out;
+}
+
 BuildingPlan plan_building(const BuildingSet& set, std::span<const DVec3> points, usize storeys, bool floors, RoofKind roof, float pitch,
                            usize most, double gable_height, usize window_every, bool door, bool stairs, bool landings,
-                           double roof_thickness, double overhang) {
+                           double roof_thickness, double overhang, std::span<const RoofEdgePiece> edges) {
     BuildingPlan plan;
     const double h = static_cast<double>(set.height);
     const double w = static_cast<double>(set.width);
@@ -836,6 +942,47 @@ BuildingPlan plan_building(const BuildingSet& set, std::span<const DVec3> points
     const double roofed = roof == RoofKind::gable ? length + 2.0 * past : length;
     const usize along = count(roofed);
     const usize down = count(run);
+    // The slopes' whole length as laid (the last row cut up to a sixteenth), and what runs along their low ends:
+    // its back a centimetre into the slabs' top edge (no slit between), out past the walls' faces at least.
+    const double laid = w * (static_cast<double>(down - 1) + static_cast<double>(sixteenths_up((run - w * static_cast<double>(down - 1)) / w)));
+    const double eave = std::max(laid * std::cos(slope), half + wall_face) - 0.01;
+    double edge_deep = 0.0;
+    std::vector<const BuildingPiece*> edge_pieces;
+    {
+        const std::vector<const BuildingPiece*> all = world::pieces_of(set, BuildingRole::roof_edge);
+        for (const RoofEdgePiece& p : edges) {
+            if (p.variant >= all.size()) return plan.problem = "a roof edge the set has not", plan;
+            edge_pieces.push_back(all[p.variant]);
+            edge_deep = std::max(edge_deep, p.hi.z - p.lo.z);
+        }
+    }
+    // Along e from `from` (on the ridge's line, at its height) for `long_`, on the slope down d: whole pieces end to
+    // end and the last cut to end there (one under a sixteenth of a piece is none: the one before reaches on).
+    const auto lay_edge = [&](const DVec3& from, const DVec3& e, const DVec3& d, double long_) {
+        if (edges.empty()) return true;
+        const double own = edges[0].hi.x - edges[0].lo.x;
+        const double step = std::abs(own - w) <= w * 0.05 ? w : own;
+        const auto n = std::max<usize>(1, static_cast<usize>(std::ceil(long_ / step - 1.0 / 16.0)));
+        if (plan.places.size() + n > most) return false;
+        const DVec3 line{from.x + d.x * eave, r0.y - std::sin(slope) * laid, from.z + d.z * eave};
+        for (usize i = 0; i < n; ++i) {
+            const double at = step * static_cast<double>(i);
+            const double size = i + 1 == n ? long_ - at : step;
+            const BuildingPiece* const picked = pick_variant(edge_pieces, line + e * at, static_cast<u64>(BuildingRole::roof_edge));
+            const RoofEdgePiece& piece = edges[static_cast<usize>(std::find(edge_pieces.begin(), edge_pieces.end(), picked) - edge_pieces.begin())];
+            const double by = size / (piece.hi.x - piece.lo.x);
+            PiecePlace p;
+            p.role = BuildingRole::roof_edge;
+            p.variant = piece.variant;
+            p.stretch = std::abs(size - (piece.hi.x - piece.lo.x)) < 2e-3 ? 1.0f : static_cast<float>(by);
+            const double first = piece.lo.x * static_cast<double>(p.stretch);
+            p.at = piece.turned ? line + e * (at + size + first) + d * piece.hi.z : line + e * (at - first) - d * piece.lo.z;
+            p.at.y = line.y - piece.hi.y;
+            p.yaw = yaw_along(e.x, e.z) + (piece.turned ? 180.0f : 0.0f);
+            plan.places.push_back(p);
+        }
+        return true;
+    };
     if (roof == RoofKind::hip) {
         // The hip: four slopes at one pitch, so in plan each hip runs at 45 degrees from a corner to the ridge,
         // which is the span shorter than the house at each end (a square's is a point: a pyramid). Each slope
@@ -902,6 +1049,14 @@ BuildingPlan plan_building(const BuildingSet& set, std::span<const DVec3> points
                 plan.places.push_back(high);
             }
         }
+        // Its edges: the long sides' run on past the corners by their depth, the ends' butt between them.
+        for (const Face& face : faces) {
+            const DVec3 e{face.d.z, 0.0, -face.d.x};
+            const bool long_side = &face < &faces[2];
+            const double toward = long_side ? e.x * u.x + e.z * u.z : -(face.d.x * u.x + face.d.z * u.z);
+            const double on = eave + (long_side ? edge_deep : 0.0);
+            if (!lay_edge((toward > 0.0 ? h0 : h1) - e * on, e, face.d, face.along + 2.0 * on)) return too_many();
+        }
         if (has_role(set, BuildingRole::roof_ridge) && ridge > 1e-3) {
             // (To the ridge's end exactly: past it is air over the end's slope.)
             const usize n = count(ridge);
@@ -935,6 +1090,7 @@ BuildingPlan plan_building(const BuildingSet& set, std::span<const DVec3> points
                 plan.places.push_back(p);
             }
         }
+        if (!lay_edge(start, e, d, w * (static_cast<double>(along - 1) + static_cast<double>(last)))) return too_many();
     }
     if (has_role(set, BuildingRole::roof_ridge)) {
         for (usize i = 0; i < along; ++i) {
@@ -1089,6 +1245,67 @@ std::vector<PiecePlace> plan_floor(const BuildingSet& set, std::span<const DVec3
 
 namespace {
 
+BuildingLoads& loads_of(EditorState& state) {
+    if (state.building_loads == nullptr) state.building_loads = std::make_shared<BuildingLoads>();
+    return *state.building_loads;
+}
+
+// Whether `piece` may be laid: it weighs something, or nothing of its role does (each alike then, pick_variant).
+bool may_be_laid(const BuildingSet& set, const BuildingPiece& piece) {
+    return piece.weight > 0.0f || std::none_of(set.pieces.begin(), set.pieces.end(), [&](const BuildingPiece& p) { return p.role == piece.role && p.weight > 0.0f; });
+}
+
+// The files a command needs: read where they are asked for, or (`later`, a command's `background`) on their way
+// in the background, noted in `waiting`, and the command, having asked for all it can, answers that it waits.
+struct Fetch {
+    EditorState& state;
+    bool later = false;
+    std::vector<std::string> waiting;
+    std::unordered_set<std::string> failed; // told of to who waits: kept while it does, so none is read again and again
+    bool on_hold = false;
+    Fetch(EditorState& s, const Json& args) : state(s), later(args.value("background", false) && s.meshes != nullptr && (s.play == nullptr || !s.play->playing())) {}
+    Fetch(const Fetch&) = delete;
+    Fetch& operator=(const Fetch&) = delete;
+    ~Fetch() {
+        // (Done with: a file made good is read when next asked for.)
+        if (on_hold) return;
+        for (const std::string& path : failed) state.meshes->forget_loading(path);
+    }
+    void wait_for(const std::string& path) {
+        if (std::find(waiting.begin(), waiting.end(), path) == waiting.end()) waiting.push_back(path);
+    }
+    // (On its way: no mesh and no error.)
+    MeshLibrary::Loaded load(const std::string& path) {
+        if (!later) return state.meshes->load(path);
+        const MeshLibrary::Loading l = state.meshes->load_later(path);
+        if (!l.done) wait_for(MeshLibrary::normalize(path));
+        else if (l.loaded.mesh == nullptr) failed.insert(path);
+        return l.done ? l.loaded : MeshLibrary::Loaded{};
+    }
+    // Whether the command waits; `answer` then says so.
+    bool holds(CommandResult& answer) {
+        if (waiting.empty()) return false;
+        on_hold = true;
+        Json meshes = Json::array();
+        const auto on_the_way = state.meshes->loading();
+        for (const std::string& path : waiting) {
+            const auto at = std::find_if(on_the_way.begin(), on_the_way.end(), [&](const auto& l) { return l.first == path; });
+            meshes.push_back(at != on_the_way.end() ? loading_json(path, at->second) : Json{{"path", path}});
+        }
+        answer = CommandResult::success({{"loading", true}, {"meshes", std::move(meshes)}});
+        return true;
+    }
+    // Every file of a set; `measured`: those a building is planned by (its stairs, gable, roof and what runs along it).
+    void load_all(const BuildingSet& set, bool measured) {
+        if (!later) return;
+        for (const BuildingPiece& p : set.pieces) {
+            const bool by = p.role == BuildingRole::stairs || p.role == BuildingRole::gable || p.role == BuildingRole::roof ||
+                            (p.role == BuildingRole::roof_edge && may_be_laid(set, p));
+            if (!p.mesh.empty() && (!measured || by)) (void)load(p.mesh);
+        }
+    }
+};
+
 // Kits for a building set's pieces (place_pieces, swap_building_pieces): the set's kit, or one made now
 // for a mesh file (once a file), and kits cut to a size. What it makes is in `made` (not yet in the scene).
 struct KitMaker {
@@ -1098,8 +1315,11 @@ struct KitMaker {
     std::unordered_map<const BuildingPiece*, std::string> kit_of;
     std::unordered_set<std::string> cuts_done; // cut kits checked or made in this step
     bool any_cut = false; // a file was cut to break in this step (its cuts are let go with the maker)
+    Fetch* fetch = nullptr; // where its files come from (none: read here). One on its way: its kit's name is ""
+    std::unordered_set<std::string> cuts_waiting{};
     ~KitMaker() {
-        if (any_cut) MeshLibrary::forget_cuts();
+        // (Not from under those being cut in the background: MeshLibrary::poll lets go of them all when it is done.)
+        if (any_cut && (fetch == nullptr || !fetch->later || state.meshes->loading().empty())) MeshLibrary::forget_cuts();
     }
 
     std::optional<std::string> kit_for(const BuildingPiece& piece, std::string& why) {
@@ -1119,7 +1339,9 @@ struct KitMaker {
             why = "playing: a file is imported while editing (play off first)";
             return std::nullopt;
         }
-        const MeshLibrary::Loaded m = state.meshes->load(piece.mesh);
+        const bool later = fetch != nullptr && fetch->later;
+        const MeshLibrary::Loaded m = later ? fetch->load(piece.mesh) : state.meshes->load(piece.mesh);
+        if (m.mesh == nullptr && later && m.error.empty()) return kit_of[&piece] = std::string();
         if (m.mesh == nullptr) {
             why = piece.mesh + ": " + m.error;
             return std::nullopt;
@@ -1162,10 +1384,21 @@ struct KitMaker {
         // is solid round its hole. (What cannot be cut is placed as one piece, as below.)
         if (set.breakable) {
             std::string not_cut;
+            if (later) {
+                const MeshLibrary::Cutting cutting = state.meshes->cut_later(building_piece_cut(*m.mesh));
+                if (!cutting.done) {
+                    fetch->wait_for(cutting.path);
+                    return kit_of[&piece] = std::string();
+                }
+                if (cutting.made == nullptr) {
+                    not_cut = cutting.error;
+                    fetch->failed.insert(cutting.path);
+                }
+            }
             // (The files as they are now, not as a step before read them.)
-            if (!any_cut) MeshLibrary::forget_cuts();
+            if (!any_cut && !later) MeshLibrary::forget_cuts();
             any_cut = true;
-            if (std::optional<std::vector<world::KitPiece>> pieces = cut_building_piece(*state.meshes, piece.mesh, fit, not_cut)) {
+            if (std::optional<std::vector<world::KitPiece>> pieces = not_cut.empty() ? cut_building_piece(*state.meshes, piece.mesh, fit, not_cut) : std::nullopt) {
                 kit.pieces = std::move(*pieces);
                 made.push_back(std::move(kit));
                 return kit_of[&piece] = name;
@@ -1195,6 +1428,32 @@ struct KitMaker {
         return kit_of[&piece] = name;
     }
 
+    // Each of a piece's own axes takes the factor of the kit's axis it lies most along (exact for pieces turned by
+    // quarter turns).
+    static void scale_along(world::Transform& t, const Vec3& by) {
+        const Vec3 axes[3] = {rotate(t.rotation, Vec3{1.0f, 0.0f, 0.0f}), rotate(t.rotation, Vec3{0.0f, 1.0f, 0.0f}), rotate(t.rotation, Vec3{0.0f, 0.0f, 1.0f})};
+        float* sizes[3] = {&t.scale.x, &t.scale.y, &t.scale.z};
+        for (usize a = 0; a < 3; ++a) {
+            const float ax = std::abs(axes[a].x), ay = std::abs(axes[a].y), az = std::abs(axes[a].z);
+            *sizes[a] *= ax >= ay && ax >= az ? by.x : ay >= az ? by.y : by.z;
+        }
+    }
+    // A kit without the shards shatter_glass_by_default gave its panes, and so without the other ways they are cut in.
+    static world::Kit without_shards(const world::Kit& kit) {
+        world::Kit out = kit;
+        if (out.pieces.empty() || out.pieces.front().whole) return out;
+        usize own = out.pieces.size(); // (they come after all of its own)
+        while (own > 0) {
+            const world::KitPiece& p = out.pieces[own - 1];
+            if (p.parent >= own || out.pieces[p.parent].shape != world::Shape::cube || p.shape != world::Shape::mesh || p.mesh.find(world::k_cut_mesh_marker) == std::string::npos) break;
+            --own;
+        }
+        if (own == out.pieces.size()) return out;
+        out.pieces.resize(own);
+        out.other_cuts = {};
+        return out;
+    }
+
     // A kit cut to `by` of it along its own x, y and z (a wall filling a gap, a gable's row, a roof's
     // last row): each piece's place, and its size along whichever of its own axes lies along each, so a
     // turned wall is shortened, not thinned (a placement's scale would be taken in each piece's own
@@ -1214,6 +1473,7 @@ struct KitMaker {
         else std::snprintf(tail, sizeof tail, " cut %.4f %.4f %.4f%s", static_cast<double>(by.x), static_cast<double>(by.y), static_cast<double>(by.z), end_of_row);
         const std::string cut_name = clipped(name, world::k_max_name_bytes - std::strlen(tail)) + tail;
         if (cuts_done.contains(cut_name)) return cut_name;
+        if (name.empty() || cuts_waiting.contains(cut_name)) return std::string(); // (its files are on their way)
         const world::Kit* source = state.scene.find_kit(name);
         if (source == nullptr) {
             const auto m = std::find_if(made.begin(), made.end(), [&](const world::Kit& k) { return k.name == name; });
@@ -1223,23 +1483,22 @@ struct KitMaker {
             why = "no kit \"" + name + "\"";
             return std::nullopt;
         }
-        world::Kit cut = *source;
+        // (The shards its windows were given, shatter_glass_by_default, are of its own size: the cut one gets its own.)
+        // While the game runs nothing cuts them (shatter_glass_by_default), so it takes these, as long as it is.
+        const bool running = (state.play != nullptr && state.play->playing()) || (state.physics != nullptr && state.physics->simulating());
+        const world::Kit plain = running ? *source : without_shards(*source);
+        source = &plain;
+        world::Kit cut = plain;
         cut.name = cut_name;
         // (Pieces drawn by a mesh stretched with its picture kept, in place of the scaled ones in `cut`.)
         std::vector<std::pair<usize, world::KitPiece>> with_picture;
         for (world::KitPiece& p : cut.pieces) {
             p.transform.position = {p.transform.position.x * static_cast<double>(by.x), p.transform.position.y * static_cast<double>(by.y),
                                     p.transform.position.z * static_cast<double>(by.z)};
-            // Each of its own axes takes the factor of the kit's axis it lies most along (exact for pieces
-            // turned by quarter turns).
             const Vec3 axes[3] = {rotate(p.transform.rotation, Vec3{1.0f, 0.0f, 0.0f}), rotate(p.transform.rotation, Vec3{0.0f, 1.0f, 0.0f}),
                                   rotate(p.transform.rotation, Vec3{0.0f, 0.0f, 1.0f})};
-            float* sizes[3] = {&p.transform.scale.x, &p.transform.scale.y, &p.transform.scale.z};
+            scale_along(p.transform, by);
             const DVec3 was = source->pieces[static_cast<usize>(&p - cut.pieces.data())].transform.position;
-            for (usize a = 0; a < 3; ++a) {
-                const float ax = std::abs(axes[a].x), ay = std::abs(axes[a].y), az = std::abs(axes[a].z);
-                *sizes[a] *= ax >= ay && ax >= az ? by.x : ay >= az ? by.y : by.z;
-            }
             // A file's mesh that carries a picture is stretched with the picture kept its size (a mesh of its
             // own, not a scale, which would squeeze the picture with it): the whole look of a piece, what is
             // drawn of it until it breaks. (Its pieces cut to break are scaled as before: MeshLibrary stretches
@@ -1313,7 +1572,29 @@ struct KitMaker {
         // and is still while playing, when no mesh is made), and with those pieces stretched by name.
         const world::Kit scaled = cut;
         for (auto& [index, piece] : with_picture) cut.pieces[index] = piece;
-        const auto same = [](const world::Kit& had, world::Kit like) {
+        // The other ways it breaks (Kit::other_cuts), cut to the same length.
+        if (!plain.other_cuts.empty()) {
+            std::vector<world::Kit> ways(plain.other_cuts.begin(), plain.other_cuts.end());
+            for (world::Kit& way : ways) {
+                for (usize i = 0; i < way.pieces.size(); ++i) {
+                    world::KitPiece& p = way.pieces[i];
+                    if (i < plain.pieces.size() && p == plain.pieces[i]) { // (what they share, the whole look)
+                        p = cut.pieces[i];
+                        continue;
+                    }
+                    p.transform.position = {p.transform.position.x * static_cast<double>(by.x), p.transform.position.y * static_cast<double>(by.y),
+                                            p.transform.position.z * static_cast<double>(by.z)};
+                    scale_along(p.transform, by);
+                }
+            }
+            cut.other_cuts.set(std::move(ways));
+            world::match_cuts(cut);
+        }
+        const auto same = [](const world::Kit& there, world::Kit like) {
+            // (By its own pieces: how its windows shatter and in what other ways it breaks is made from them.)
+            world::Kit had = without_shards(there);
+            like = without_shards(like);
+            had.other_cuts = like.other_cuts = {};
             // (Its pieces' places to a tenth of a millimetre: a kit cut again from its file anew was placed
             // by another sum.)
             if (like.pieces.size() == had.pieces.size()) {
@@ -1341,9 +1622,22 @@ struct KitMaker {
             // The stretched meshes now, while editing (a file is read for them); playing, or where one cannot
             // be made, the piece is scaled.
             const bool editing = state.meshes != nullptr && (state.play == nullptr || !state.play->playing());
+            const bool later = fetch != nullptr && fetch->later;
+            bool all_there = true;
+            for (const auto& [index, piece] : with_picture) {
+                if (!later) break;
+                const MeshLibrary::Loaded l = fetch->load(piece.mesh);
+                all_there = all_there && (l.mesh != nullptr || !l.error.empty());
+            }
+            if (!all_there) {
+                cuts_waiting.insert(cut_name);
+                return std::string();
+            }
             for (const auto& [index, piece] : with_picture) {
                 MeshLibrary::Loaded made_mesh;
-                if (editing) {
+                if (later) {
+                    made_mesh = fetch->load(piece.mesh);
+                } else if (editing) {
                     made_mesh = state.meshes->load(piece.mesh);
                     any_cut = true; // (the file's kept copy is let go with the maker)
                 } else if (state.meshes != nullptr) {
@@ -1363,7 +1657,7 @@ struct KitMaker {
 
 // Puts down `places` from the set named `set_name` as one undo step (place_building_pieces).
 CommandResult place_pieces(EditorState& state, CommandContext& context, const std::string& set_name,
-                           std::span<const PiecePlace> places) {
+                           std::span<const PiecePlace> places, Fetch& fetch) {
          const auto found = std::find_if(state.scene.building_sets.begin(), state.scene.building_sets.end(),
                                          [&](const BuildingSet& s) { return s.name == set_name; });
          if (found == state.scene.building_sets.end()) return CommandResult::failure("no building set named \"" + set_name + "\"");
@@ -1371,6 +1665,7 @@ CommandResult place_pieces(EditorState& state, CommandContext& context, const st
          std::array<std::vector<const BuildingPiece*>, world::k_building_role_count> of;
          for (usize r = 0; r < of.size(); ++r) of[r] = world::pieces_of(set, static_cast<BuildingRole>(r));
          KitMaker maker{state, set, {}, {}, {}};
+         maker.fetch = &fetch;
          std::vector<world::Kit>& made = maker.made;
          const auto kit_for = [&](const BuildingPiece& piece, std::string& why) { return maker.kit_for(piece, why); };
          const auto stretched_kit_for = [&](const std::string& name, Vec3 by, std::string& why, bool far_end) {
@@ -1418,6 +1713,7 @@ CommandResult place_pieces(EditorState& state, CommandContext& context, const st
              }
              placed.push_back(std::move(e));
          }
+         if (CommandResult waits; fetch.holds(waits)) return waits;
          Json kits_made = Json::array();
          for (const world::Kit& k : made) {
              kits_made.push_back(k.name);
@@ -1483,9 +1779,15 @@ std::optional<PlacedPiece> find_piece(const world::Scene& scene, PieceLookup& lo
             const std::vector<const BuildingPiece*>& choices = lookup.pieces_for(set, role);
             for (usize v = 0; v < choices.size(); ++v) {
                 const BuildingPiece& p = *choices[v];
+                // (After a file's name only a number: with " cut ..." it is a cut of that kit, not the piece whole.)
+                const auto named_for = [&](const std::string& name) {
+                    if (!base.starts_with(name)) return false;
+                    const std::string_view rest = std::string_view(base).substr(name.size());
+                    return rest.empty() || (rest.size() > 1 && rest[0] == ' ' && rest.find_first_not_of("0123456789", 1) == std::string_view::npos);
+                };
                 const bool same = !p.kit.empty() ? p.kit == base
                                                  : !mesh.empty() && p.mesh == mesh &&
-                                                       base.starts_with(kit_name(set.name, std::string(world::to_string(role)) + " " + stem_of(p.mesh)));
+                                                       named_for(kit_name(set.name, std::string(world::to_string(role)) + " " + stem_of(p.mesh)));
                 if (!same) continue;
                 const PlacedPiece of{&set, role, v, {1.0f, 1.0f, 1.0f}};
                 if (named == world::to_string(role)) return of;
@@ -1542,22 +1844,20 @@ std::optional<PlacedPiece> building_piece_of(const world::Scene& scene, const wo
         if (next == end) break;
     }
     if (at_number != end || (n != 1 && n != 3)) return std::nullopt;
-    char again[64];
-    if (n == 1) std::snprintf(again, sizeof again, " cut %.4f", static_cast<double>(x));
-    else std::snprintf(again, sizeof again, " cut %.4f %.4f %.4f", static_cast<double>(x), static_cast<double>(y), static_cast<double>(z));
-    if (std::string_view(tail - 5, static_cast<usize>(end - (tail - 5))) != again) return std::nullopt;
+    // (Three decimals: a scene saved before cuts had four.)
+    const auto spelled = [&](int decimals) {
+        char again[64];
+        if (n == 1) std::snprintf(again, sizeof again, " cut %.*f", decimals, static_cast<double>(x));
+        else std::snprintf(again, sizeof again, " cut %.*f %.*f %.*f", decimals, static_cast<double>(x), decimals, static_cast<double>(y), decimals, static_cast<double>(z));
+        return std::string_view(tail - 5, static_cast<usize>(end - (tail - 5))) == again;
+    };
+    if (!spelled(4) && !spelled(3)) return std::nullopt;
     of = find_piece(scene, l, base, mesh, e.name);
     if (of) of->by = {x, y, z}, of->far_end = far_end;
     return of;
 }
 
 namespace {
-
-// How a file's picture lies on its face: u = a p + b q + c, v = d p + e q + f, p and q metres along the face
-// as the piece is fitted in its set (a wall's: along it and up; a roof's: along x and z).
-struct PictureMap {
-    double a = 0, b = 0, c = 0, d = 0, e = 0, f = 0;
-};
 
 // The map of `file`'s face as its role fits it, by least squares over that face's corners (exact for a picture
 // laid flat on it, as modular pieces' are): the face of its busiest material (the look the made pieces take) that
@@ -1686,6 +1986,37 @@ struct MadePieces {
 
 bool made_role(BuildingRole role) { return role == BuildingRole::gable || role == BuildingRole::roof_hip; }
 
+// picture_map_of, kept while the file's mesh is the one it was read for. `fetch.later`: read on a thread; not
+// there yet, `waits` is set.
+std::optional<PictureMap> kept_picture_map(Fetch& fetch, const MeshLibrary::Mesh& mesh, BuildingRole role, const world::Transform& fit, bool& waits) {
+    BuildingLoads::Picture& kept = loads_of(fetch.state).pictures[{mesh.path, role}];
+    if (kept.serial != mesh.serial) {
+        kept = {}; // (one still being read is waited for: rare, and a moment)
+        kept.serial = mesh.serial;
+        try {
+            if (fetch.later) kept.reading = std::async(std::launch::async, [path = mesh.path, role, fit] {
+                    defer_this_thread();
+                    try {
+                        return picture_map_of(path, role, fit);
+                    } catch (const std::exception&) {
+                        return std::optional<PictureMap>(); // (no memory for it: none)
+                    }
+                });
+        } catch (const std::system_error&) {
+            kept.reading = {}; // (no thread to be had: read here)
+        }
+        if (!kept.reading.valid()) kept.map = picture_map_of(mesh.path, role, fit);
+    }
+    if (kept.reading.valid()) {
+        if (fetch.later && kept.reading.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+            waits = true;
+            return std::nullopt;
+        }
+        kept.map = kept.reading.get();
+    }
+    return kept.map;
+}
+
 // Whether `piece` is one made for `set` (make_missing_pieces), not a file's and not a kit given by hand.
 bool made_piece(const BuildingSet& set, const BuildingPiece& piece) {
     return made_role(piece.role) && piece.mesh.empty() && piece.kit.starts_with(kit_name(set.name, std::string(world::to_string(piece.role))));
@@ -1697,7 +2028,7 @@ bool made_piece(const BuildingSet& set, const BuildingPiece& piece) {
 // they have on that file where the file maps them flat: picture_map_of). The set's made pieces now (and `existing`'s, the set under the name
 // before) are made anew: a kit in use by what stands, or another's under the name, is left as it is and the new
 // one numbered on beside it, so nothing placed changes shape and its cut kits stay its own.
-void make_missing_pieces(EditorState& state, BuildingSet& set, const BuildingSet* existing, const std::vector<BuildingSet>& sets, MadePieces& out) {
+void make_missing_pieces(EditorState& state, BuildingSet& set, const BuildingSet* existing, const std::vector<BuildingSet>& sets, MadePieces& out, Fetch& fetch) {
     const bool editing = state.meshes != nullptr && (state.play == nullptr || !state.play->playing());
     struct Was {
         std::string kit;
@@ -1722,7 +2053,7 @@ void make_missing_pieces(EditorState& state, BuildingSet& set, const BuildingSet
         for (const BuildingPiece& p : set.pieces) {
             if (p.role != slab || p.mesh.empty() || (weighed && !(p.weight > 0.0f))) continue; // (weighed 0: never laid)
             // (While a game plays no file is read: those in memory.)
-            const MeshLibrary::Mesh* mesh = editing ? state.meshes->load(p.mesh).mesh : state.meshes->find(p.mesh);
+            const MeshLibrary::Mesh* mesh = editing ? fetch.load(p.mesh).mesh : state.meshes->find(p.mesh);
             if (mesh == nullptr || !(mesh->box_max.y >= mesh->box_min.y)) continue;
             // (To the wedges' whole millimetres, a sheet with no thickness a centimetre.)
             const double thick = std::max(std::round(static_cast<double>(mesh->box_max.y - mesh->box_min.y) * 1000.0) * 0.001, 0.01);
@@ -1748,7 +2079,7 @@ void make_missing_pieces(EditorState& state, BuildingSet& set, const BuildingSet
         if (editing) {
             for (const BuildingPiece& p : set.pieces) {
                 if (p.mesh.empty() || (roofing ? p.role != BuildingRole::roof : p.role != BuildingRole::wall)) continue;
-                const MeshLibrary::Loaded m = state.meshes->load(p.mesh);
+                const MeshLibrary::Loaded m = fetch.load(p.mesh);
                 if (m.mesh == nullptr) continue; // (the next file of the kind)
                 const world::Material look = m.mesh->material.value_or(world::Material{});
                 for (world::KitPiece& k : kit.pieces) k.material = look;
@@ -1756,7 +2087,10 @@ void make_missing_pieces(EditorState& state, BuildingSet& set, const BuildingSet
                 // storey up the wall's own), a hip triangle's lies as a roof slab's from its low corner.
                 if (m.mesh->box_min.x <= m.mesh->box_max.x) {
                     const world::Transform fit = fit_building_piece(p.role, m.mesh->box_min, m.mesh->box_max);
-                    if (std::optional<PictureMap> map = picture_map_of(p.mesh, p.role, fit)) {
+                    bool waits = false;
+                    std::optional<PictureMap> map = kept_picture_map(fetch, *m.mesh, p.role, fit, waits);
+                    if (waits) fetch.wait_for(p.mesh + " (its picture)");
+                    if (map) {
                         if (roofing) {
                             // (The triangle at a row's near end lies half a turn round from the slabs, its
                             // corner on their low edge: what a slab shows at (x, z) it shows at (-x, width - z).)
@@ -1858,7 +2192,7 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
          "Makes a building set (as Unreal's modular kits and Bethesda's kit workflow: pieces made to a module that "
          "snap together) from a `folder` of mesh files (.glb .gltf .fbx .obj, not its subfolders) or a list of "
          "`files`. Each file's role is guessed from its name's words (SM_Wall_Window_01 a window, InnerCorner an "
-         "inner_corner, Floor/Tile/Foundation a floor, Roof_Edge a roof_edge, Stairs, Pillar/Column, Door, Gable, "
+         "inner_corner, Floor/Tile/Foundation a floor, Roof_Edge/Gutter/Fascia a roof_edge, Stairs, Pillar/Column, Door, Gable, "
          "Ridge, Trim/Beam/Cornice, Half/Short wall; roof_hip, a hip roof's flat triangle, only by hand); `roles` {file name: role} sets any by hand. Files no word "
          "places are left out and listed as `unsorted`; a file named as a wall, window, door or half wall but not the module's size "
          "(three or more wall files measured; over 15% off the module's width or a storey's height) is left out and listed as `misfits`, but a wall half "
@@ -1870,7 +2204,7 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
          "whose files have none (kits \"<set>: gable\", \"<set>: roof_hip\" at its module, coloured as its first wall or "
          "roof file, the triangle as thick as its thinnest roof file; numbered on beside one that buildings stand with), so its gable ends are true triangles and it can have a hip roof; returned as "
          "`made`, and `not_made` with why. set_building_set makes them anew when the module or breakable changes. At most 256 sets, 512 pieces each. Saved with the scene or world. "
-         "Undoable. Returns the set as get_building_sets shows it, with `unsorted`.",
+         "Undoable. Returns the set as get_building_sets shows it, with `unsorted`. `background`: as place_building_pieces.",
          Json{{"type", "object"},
               {"additionalProperties", false},
               {"required", {"name"}},
@@ -1888,6 +2222,7 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
                 {"thickness", number_schema(0, 10)},
                 {"breakable", {{"type", "boolean"}}},
                 {"fill", {{"type", "boolean"}}},
+                {"background", {{"type", "boolean"}}},
                 {"replace", {{"type", "boolean"}}}}}},
          false,
          [&state](const Json& args, CommandContext& context) {
@@ -1965,6 +2300,10 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
                  }
              }
              if (set.pieces.empty()) return CommandResult::failure("no file's name says what it is for: give `roles`");
+             // (In the background: every file first, the walls to measure and the rest to build with.)
+             Fetch fetch(state, args);
+             fetch.load_all(set, false);
+             if (CommandResult waits; fetch.holds(waits)) return waits;
              // The module from the walls: the middle of their sizes (one odd piece changes nothing).
              Json measured = Json::object();
              Json misfits = Json::array();
@@ -1984,7 +2323,7 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
                  for (const BuildingPiece& p : set.pieces) {
                      const bool half = p.role == BuildingRole::half_wall;
                      if (p.role != BuildingRole::wall && p.role != BuildingRole::window && p.role != BuildingRole::door && !half) continue;
-                     const MeshLibrary::Loaded m = state.meshes->load(p.mesh);
+                     const MeshLibrary::Loaded m = fetch.load(p.mesh);
                      if (m.mesh == nullptr || m.mesh->box_min.x > m.mesh->box_max.x) continue;
                      const Vec3 size = m.mesh->box_max - m.mesh->box_min;
                      sizes.push_back({p.mesh, size});
@@ -2067,7 +2406,8 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
              }
              // What a roof needs and the files lack is made (make_missing_pieces); `fill` false leaves them out.
              MadePieces made_pieces;
-             if (args.value("fill", true)) make_missing_pieces(state, set, existing, to, made_pieces);
+             if (args.value("fill", true)) make_missing_pieces(state, set, existing, to, made_pieces, fetch);
+             if (CommandResult waits; fetch.holds(waits)) return waits;
              if (existing != nullptr) *existing = set;
              else to.push_back(set);
              put_sets_and_kits(state, context, std::move(to), made_pieces);
@@ -2264,7 +2604,8 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
              MadePieces made_pieces;
              const bool has_made = !is_grey_box_set(*set) && std::any_of(set->pieces.begin(), set->pieces.end(), [&](const BuildingPiece& p) { return made_piece(*set, p); });
              if (has_made && (args.contains("width") || args.contains("height") || args.contains("thickness") || args.contains("breakable"))) {
-                 make_missing_pieces(state, *set, nullptr, to, made_pieces);
+                 Fetch fetch(state, args);
+                 make_missing_pieces(state, *set, nullptr, to, made_pieces, fetch);
              }
              Json out = set_json(*set);
              put_sets_and_kits(state, context, std::move(to), made_pieces);
@@ -2315,12 +2656,13 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
          "so it breaks in pieces of its own shape and a window or doorway is solid round its hole and open through "
          "it; what cannot be cut, or does not break, is one piece, solid by the hull round its shape (a window, "
          "door or gable then not solid). At most 20,000 a step. Returns the new entities' ids in order and the "
-         "kits made.",
+         "kits made. `background` true: files not read yet are read on other threads while the editor goes on, and it returns {loading: true, meshes}, changing nothing: ask the same again until it does not.",
          Json{{"type", "object"},
               {"additionalProperties", false},
               {"required", {"set", "pieces"}},
               {"properties",
                {{"set", name_schema()},
+                {"background", {{"type", "boolean"}}},
                 {"pieces",
                  {{"type", "array"},
                   {"minItems", 1},
@@ -2347,7 +2689,8 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
                  if (item.contains("variant")) place.variant = item["variant"].get<usize>();
                  places.push_back(place);
              }
-             return place_pieces(state, context, args["set"].get<std::string>(), places);
+             Fetch fetch(state, args);
+             return place_pieces(state, context, args["set"].get<std::string>(), places, fetch);
          }});
 
     const Json point_list = {{"type", "array"},
@@ -2372,7 +2715,7 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
         return length / static_cast<double>(set.width) + static_cast<double>(points.size()) * 2.0 > static_cast<double>(k_max_placed);
     };
     const auto result = [](CommandResult r, usize cut) {
-        if (r.ok) r.value["walls_cut"] = cut;
+        if (r.ok && !r.value.contains("loading")) r.value["walls_cut"] = cut;
         return r;
     };
 
@@ -2384,12 +2727,12 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
          "(stretched along its run: `walls_cut` counts them), and with `corners` (default true) a corner piece on "
          "every point (a pillar if the set has no corner). Points on the module's grid (Snap) leave nothing cut. "
          "Walls stand at their stretch's first point's height, their thickness centred on the line. Returns what "
-         "place_building_pieces does, with walls_cut.",
+         "place_building_pieces does, with walls_cut (`background` too).",
          Json{{"type", "object"},
               {"additionalProperties", false},
               {"required", {"set", "points"}},
               {"properties",
-               {{"set", name_schema()}, {"points", point_list}, {"closed", {{"type", "boolean"}}}, {"corners", {{"type", "boolean"}}}}}},
+               {{"set", name_schema()}, {"points", point_list}, {"closed", {{"type", "boolean"}}}, {"corners", {{"type", "boolean"}}}, {"background", {{"type", "boolean"}}}}}},
          false,
          [&state, points_of, result, too_many](const Json& args, CommandContext& context) {
              const BuildingSet* set = find_set(state.scene.building_sets, args["set"].get<std::string>());
@@ -2403,7 +2746,8 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
              if (std::none_of(places.begin(), places.end(), [](const PiecePlace& p) { return p.role != BuildingRole::corner && p.role != BuildingRole::pillar; })) {
                  return CommandResult::failure("the points make no wall (they are all in one place)");
              }
-             return result(place_pieces(state, context, set->name, places), cut);
+             Fetch fetch(state, args);
+             return result(place_pieces(state, context, set->name, places, fetch), cut);
          }});
 
     Json room_points = point_list;
@@ -2416,7 +2760,7 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
          "is inside, its top at the first point's height, and a `ceiling` (default false) the same a storey up "
          "(the set's ceiling pieces, else its floors). `walls` false: only the floor and ceiling. A door or window "
          "goes in by placing it over a wall (place_building_pieces) or swapping one (later). Returns what "
-         "place_building_pieces does, with walls_cut.",
+         "place_building_pieces does, with walls_cut (`background` too).",
          Json{{"type", "object"},
               {"additionalProperties", false},
               {"required", {"set", "points"}},
@@ -2425,7 +2769,8 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
                 {"points", room_points},
                 {"walls", {{"type", "boolean"}}},
                 {"floor", {{"type", "boolean"}}},
-                {"ceiling", {{"type", "boolean"}}}}}},
+                {"ceiling", {{"type", "boolean"}}},
+                {"background", {{"type", "boolean"}}}}}},
          false,
          [&state, points_of, result, too_many](const Json& args, CommandContext& context) {
              const BuildingSet* set = find_set(state.scene.building_sets, args["set"].get<std::string>());
@@ -2456,7 +2801,8 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
              }
              if (places.empty()) return CommandResult::failure("the outline makes nothing (too small, or all in one place)");
              if (places.size() > k_max_placed) return CommandResult::failure("more than 20,000 pieces: build it in parts");
-             return result(place_pieces(state, context, set->name, places), cut);
+             Fetch fetch(state, args);
+             return result(place_pieces(state, context, set->name, places, fetch), cut);
          }});
 
     Json building_points = point_list;
@@ -2479,6 +2825,9 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
                               : roof_name == "gable"                       ? RoofKind::gable
                               : roof_name == "hip"                         ? RoofKind::hip
                                                                            : RoofKind::automatic;
+        Fetch fetch(state, args);
+        fetch.load_all(*set, true);
+        if (CommandResult waits; fetch.holds(waits)) return waits;
         // A gable piece's own height (the first one's, when it is a mesh file), to raise it to the roof.
         double gable_height = 0.0;
         for (const BuildingPiece& p : set->pieces) {
@@ -2486,7 +2835,7 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
             // (A grey box's gable is a storey high as made.)
             if (p.mesh.empty() && made_gable(*set)) gable_height = static_cast<double>(set->height);
             if (p.mesh.empty() || state.meshes == nullptr) continue;
-            if (const MeshLibrary::Loaded m = state.meshes->load(p.mesh); m.mesh != nullptr && m.mesh->box_max.y > m.mesh->box_min.y) {
+            if (const MeshLibrary::Loaded m = fetch.load(p.mesh); m.mesh != nullptr && m.mesh->box_max.y > m.mesh->box_min.y) {
                 gable_height = static_cast<double>(m.mesh->box_max.y - m.mesh->box_min.y);
             }
             break;
@@ -2497,7 +2846,7 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
         std::string no_stairs;
         for (const BuildingPiece& p : set->pieces) {
             if (!stairs || p.role != BuildingRole::stairs || p.mesh.empty() || state.meshes == nullptr) continue;
-            const MeshLibrary::Loaded m = state.meshes->load(p.mesh);
+            const MeshLibrary::Loaded m = fetch.load(p.mesh);
             if (m.mesh == nullptr) continue; // (placing says why)
             const float along = m.mesh->box_max.x - m.mesh->box_min.x;
             const float across = m.mesh->box_max.z - m.mesh->box_min.z;
@@ -2510,7 +2859,7 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
         double roof_thickness = 0.0;
         for (const BuildingPiece& p : set->pieces) {
             if (p.role != BuildingRole::roof || p.mesh.empty() || state.meshes == nullptr) continue;
-            const MeshLibrary::Loaded m = state.meshes->load(p.mesh);
+            const MeshLibrary::Loaded m = fetch.load(p.mesh);
             if (m.mesh == nullptr || m.mesh->box_max.y <= m.mesh->box_min.y) continue;
             const double thick = static_cast<double>(m.mesh->box_max.y - m.mesh->box_min.y);
             roof_thickness = roof_thickness > 0.0 ? std::min(roof_thickness, thick) : thick;
@@ -2527,18 +2876,37 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
                 no_stairs = "the set has stairs with a landing and other stairs beside them: they cannot share a stairwell";
             }
         }
+        // What runs along the eaves, when the set has it.
+        std::string no_edges;
+        std::vector<RoofEdgePiece> edges;
+        // (No file read for a roof without eaves, nor while playing.)
+        const bool eaves = roof == RoofKind::gable || roof == RoofKind::hip || (roof == RoofKind::automatic && rectangle(points));
+        const bool reads = !fetch.later && (state.play == nullptr || !state.play->playing());
+        if (eaves && args.value("roof_edges", true)) edges = roof_edge_pieces(state, *set, reads, &no_edges);
+        if (fetch.later && !no_edges.empty()) {
+            // (Read in the background: what was wrong with the first that could not be.)
+            for (const BuildingPiece& p : set->pieces) {
+                if (p.role != BuildingRole::roof_edge || p.mesh.empty() || !may_be_laid(*set, p)) continue;
+                if (const std::string error = fetch.load(p.mesh).error; !error.empty()) {
+                    no_edges = stem_of(p.mesh) + ": " + error;
+                    break;
+                }
+            }
+        }
         const BuildingPlan plan = plan_building(*set, points, storeys, args.value("floors", true), roof,
                                                 args.value("pitch", k_default_roof_pitch), k_max_placed, gable_height,
                                                 args.value("windows", usize{2}), args.value("door", true), stairs, landings, roof_thickness,
-                                                args.value("overhang", static_cast<double>(k_default_roof_overhang)));
+                                                args.value("overhang", static_cast<double>(k_default_roof_overhang)), edges);
         if (!plan.problem.empty()) return CommandResult::failure(plan.problem);
         if (plan.places.empty()) return CommandResult::failure("the outline makes nothing (too small, or all in one place)");
-        CommandResult r = result(place_pieces(state, context, set->name, plan.places), plan.cut);
-        if (r.ok) {
+        CommandResult r = result(place_pieces(state, context, set->name, plan.places, fetch), plan.cut);
+        if (r.ok && !r.value.contains("loading")) {
             r.value["roof"] = plan.roof == RoofKind::gable ? "gable" : plan.roof == RoofKind::hip ? "hip" : plan.roof == RoofKind::flat ? "flat" : "none";
             r.value["storeys"] = storeys;
             if (plan.no_stair_side) no_stairs = "no floor beside a stairwell to step onto the stairs from (one tile of floor)";
             if (!no_stairs.empty()) r.value["no_stairs"] = no_stairs;
+            const bool sloped = plan.roof == RoofKind::gable || plan.roof == RoofKind::hip;
+            if (sloped && !no_edges.empty()) r.value["no_roof_edges"] = no_edges;
         }
         return r;
     };
@@ -2558,7 +2926,9 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
          "cut up to whole sixteenths of the module, so buildings share their cut "
          "pieces; walls cut to fit are counted in walls_cut. `overhang`: how far a gable or hip roof reaches past the walls' faces, "
          "at the eaves and a gable's ends (metres, 0 to 2, default 0.4, and up to a sixteenth of the module more; at most half a module, and less at a steep roof's eaves, "
-         "which hang about a fifth of a storey under the walls' top at most; 0 for houses built wall to wall, on sides in whole sixteenths of the module). Windows and a door by rule (when the set has them): "
+         "which hang about a fifth of a storey under the walls' top at most; 0 for houses built wall to wall, on sides in whole sixteenths of the module). "
+         "`roof_edges` (default true): the set's roof_edge pieces (a trim, fascia or gutter file) run along a gable or hip roof's eaves, their tops level with the tiles, "
+         "the last on each side cut to fit; a file's outer side is the one its body lies on from its own origin, +z when made round it; pieces unlike in size are not mixed (those as the one nearest the module long are laid); when none can run along an eave (corners, caps, panels, a file that cannot be read) `no_roof_edges` says why. Windows and a door by rule (when the set has them): "
          "on each side, from its middle wall out, every `windows`th wall a window (default 2, 0 none; a side's end "
          "walls kept solid when it has three or more), and with `door` (default true) the middle wall of the longest "
          "side on the ground storey a door. With `stairs` (default true; with floors, two storeys or more and a set "
@@ -2568,7 +2938,7 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
          "left out, said in `no_stairs`). A grey box's stairs turn back at a half landing within their tile, so "
          "each storey's stand as the one under and are stepped onto and off from one side, which has floor. `height` (metres of walls; a gable rises over it) instead of storeys: as "
          "many storeys as fit (at least 1, at most 50), as Building Generator fits a footprint to a height. Returns "
-         "what place_building_pieces does, with walls_cut, the roof it got and its `storeys`.",
+         "what place_building_pieces does, with walls_cut, the roof it got and its `storeys` (`background` too).",
          Json{{"type", "object"},
               {"additionalProperties", false},
               {"required", {"set", "points"}},
@@ -2580,6 +2950,8 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
                 {"roof", {{"type", "string"}, {"enum", {"auto", "none", "flat", "gable", "hip"}}}},
                 {"pitch", number_schema(5, 75)},
                 {"overhang", number_schema(0, 2)},
+                {"roof_edges", {{"type", "boolean"}}},
+                {"background", {{"type", "boolean"}}},
                 {"windows", {{"type", "integer"}, {"minimum", 0}, {"maximum", 16}}},
                 {"door", {{"type", "boolean"}}},
                 {"stairs", {{"type", "boolean"}}},
@@ -2594,7 +2966,7 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
          "`role` (a wall for a window or a door, ...; default its own) and `variant` (its number among the set's "
          "pieces of that role; default the next one when the role is kept, else picked by place as placing does). "
          "A piece cut to fit is cut the same. Things not from a set are refused. Returns each swapped id's new kit, "
-         "the kits made and how many were `swapped` (already that piece: left, no undo step).",
+         "the kits made and how many were `swapped` (already that piece: left, no undo step). `background`: as place_building_pieces.",
          Json{{"type", "object"},
               {"additionalProperties", false},
               {"required", {"ids"}},
@@ -2602,10 +2974,12 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
                {{"ids",
                  {{"type", "array"}, {"minItems", 1}, {"maxItems", k_max_placed}, {"items", {{"type", "integer"}, {"minimum", 1}}}}},
                 {"role", role_schema()},
-                {"variant", {{"type", "integer"}, {"minimum", 0}}}}}},
+                {"variant", {{"type", "integer"}, {"minimum", 0}}},
+                {"background", {{"type", "boolean"}}}}}},
          false,
          [&state](const Json& args, CommandContext& context) {
              using Of = PlacedPiece;
+             Fetch fetch(state, args);
              PieceLookup lookup;
              const auto pieces_for = [&](const BuildingSet& set, BuildingRole role) -> const std::vector<const BuildingPiece*>& {
                  return lookup.pieces_for(set, role);
@@ -2628,12 +3002,15 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
                  for (auto& m : makers) {
                      if (&m->set == &set) return *m;
                  }
-                 return *makers.emplace_back(std::make_unique<KitMaker>(KitMaker{state, set, {}, {}, {}}));
+                 makers.push_back(std::unique_ptr<KitMaker>(new KitMaker{state, set, {}, {}, {}}));
+                 makers.back()->fetch = &fetch;
+                 return *makers.back();
              };
              struct Swap {
                  world::EntityId id;
                  std::string kit_was, kit;
                  std::string name_was, name;
+                 world::Transform at_was, at;
              };
              auto swaps = std::make_shared<std::vector<Swap>>();
              swaps->reserve(ids.size());
@@ -2668,12 +3045,34 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
                  std::string why;
                  std::optional<std::string> kit = maker.kit_for(*piece, why);
                  const bool far_end = of->far_end && piece->mesh.empty();
-                 if (kit && (far_end || of->by.x != 1.0f || of->by.y != 1.0f || of->by.z != 1.0f)) kit = maker.stretched_kit_for(*kit, of->by, why, far_end);
+                 Vec3 by = of->by;
+                 world::Transform stands = e->transform;
+                 // One edge of a roof for another: as long as the one it replaces, its back and top where that one's were, its outer side out.
+                 if (kit && !kit->empty() && role == BuildingRole::roof_edge && of->role == role) {
+                     if (!choices[of->variant]->mesh.empty()) (void)(fetch.later ? fetch.load(choices[of->variant]->mesh) : MeshLibrary::Loaded{});
+                     const bool reads = !fetch.later && (state.play == nullptr || !state.play->playing());
+                     std::string unread;
+                     const std::optional<RoofEdgePiece> was = roof_edge_box(state, *choices[of->variant], reads, unread);
+                     const std::optional<RoofEdgePiece> now = roof_edge_box(state, *piece, reads, unread);
+                     if (was && now && was->hi.x - was->lo.x > 1e-3 && now->hi.x - now->lo.x > 1e-3) {
+                         by.x = static_cast<float>(static_cast<double>(by.x) * (was->hi.x - was->lo.x) / (now->hi.x - now->lo.x));
+                         if (std::abs(by.x - 1.0f) < 1e-4f) by.x = 1.0f;
+                         if (was->turned != now->turned) stands.rotation = normalize(stands.rotation * quat_from_euler({0.0f, 180.0f, 0.0f}));
+                         const auto held = [&](const RoofEdgePiece& q, const Vec3& cut, const Quat& turn) {
+                             const Vec3 p{static_cast<float>((q.lo.x + q.hi.x) * 0.5) * cut.x, static_cast<float>(q.hi.y) * cut.y, static_cast<float>(q.turned ? q.hi.z : q.lo.z) * cut.z};
+                             const Vec3 r = rotate(turn, Vec3{p.x * stands.scale.x, p.y * stands.scale.y, p.z * stands.scale.z});
+                             return DVec3{r.x, r.y, r.z};
+                         };
+                         stands.position = stands.position + held(*was, of->by, e->transform.rotation) - held(*now, by, stands.rotation);
+                     }
+                 }
+                 if (kit && (far_end || by.x != 1.0f || by.y != 1.0f || by.z != 1.0f)) kit = maker.stretched_kit_for(*kit, by, why, far_end);
                  if (!kit) return CommandResult::failure(at_index() + why);
                  const std::string name = e->name == world::to_string(of->role) ? std::string(world::to_string(role)) : e->name;
                  // (Already that piece: nothing to do, no undo step for it.)
-                 if (*kit != e->kit || name != e->name) swaps->push_back({id, e->kit, *kit, e->name, name});
+                 if (*kit != e->kit || name != e->name) swaps->push_back({id, e->kit, *kit, e->name, name, e->transform, *kit != e->kit ? stands : e->transform});
              }
+             if (CommandResult waits; fetch.holds(waits)) return waits;
              auto kits = std::make_shared<std::vector<world::Kit>>();
              Json kits_made = Json::array();
              for (auto& m : makers) {
@@ -2692,6 +3091,7 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
                      if (world::Entity* e = state.scene.modify(s.id)) {
                          e->kit = forward ? s.kit : s.kit_was;
                          e->name = forward ? s.name : s.name_was;
+                         e->transform = forward ? s.at : s.at_was;
                      }
                  }
                  if (!forward) {
@@ -2772,6 +3172,205 @@ std::string building_set_name_for(const std::vector<BuildingSet>& sets, const st
             return name;
         }
     }
+}
+
+std::string building_set_name_for(const EditorState& state, const std::string& folder, bool* replace) {
+    std::vector<BuildingSet> sets = state.scene.building_sets;
+    if (state.building_loads != nullptr) {
+        for (const BuildingLoads::Ask& ask : state.building_loads->asks) {
+            if (ask.command != "make_building_set" || !ask.args.contains("folder") || ask.scene != state.scene_generation) continue;
+            std::string dir = ask.args["folder"].get<std::string>();
+            while (dir.size() > 1 && (dir.back() == '/' || dir.back() == '\\')) dir.pop_back();
+            BuildingSet& set = sets.emplace_back();
+            set.name = ask.args["name"].get<std::string>();
+            set.pieces.push_back({BuildingRole::wall, MeshLibrary::normalize(dir + "/piece.glb"), std::string(), 1.0f});
+        }
+    }
+    return building_set_name_for(sets, folder, replace);
+}
+
+namespace {
+
+// Rounds of loading an ask may take (files, their cuts, their stretches, and what a change to the set adds)
+// before it is run without waiting.
+constexpr u32 k_most_rounds = 32;
+
+bool pictures_reading(const BuildingLoads& loads) {
+    return std::any_of(loads.pictures.begin(), loads.pictures.end(), [](const auto& p) {
+        return p.second.reading.valid() && p.second.reading.wait_for(std::chrono::seconds(0)) != std::future_status::ready;
+    });
+}
+
+// Whether the result says the command waits for files; which, into `ask`.
+bool waits(const CommandResult& result, BuildingLoads::Ask& ask) {
+    if (!result.ok || !result.value.is_object() || !result.value.value("loading", false)) return false;
+    ask.waiting.clear();
+    ask.next = 0;
+    for (const Json& mesh : result.value["meshes"]) ask.waiting.push_back(mesh["path"].get<std::string>());
+    return true;
+}
+
+void tell(const BuildingLoads::Ask& ask, const CommandResult& result) {
+    if (ask.then) ask.then(result);
+}
+// Given up before it could run.
+void tell_dropped(EditorState& state, const BuildingLoads::Ask& ask, const char* why) {
+    const std::shared_ptr<BuildingLoads> loads = state.building_loads;
+    loads->dropping = true;
+    tell(ask, CommandResult::failure(why));
+    loads->dropping = false;
+}
+
+// No more of a set's files are cut before they are built with (each is a dozen meshes to keep).
+constexpr usize k_warm_cuts = 64;
+
+// Reads and cuts the Build tool's set ahead (files first: how one is cut depends on its size), each role's first
+// file, then each one's second and so on.
+void warm_up(EditorState& state, BuildingLoads& loads) {
+    const std::vector<BuildingSet>& sets = state.scene.building_sets;
+    const auto stop = [&] {
+        state.meshes->forget_ahead();
+        loads.warm = {};
+        loads.warm_files.clear();
+        loads.warm_next = 0;
+    };
+    if (state.tool.kind != ViewportTool::Kind::build || sets.empty()) {
+        if (!loads.warm_files.empty()) stop();
+        return;
+    }
+    const auto at = std::find_if(sets.begin(), sets.end(), [&](const BuildingSet& s) { return s.name == state.tool.build_set; });
+    const BuildingSet& set = at != sets.end() ? *at : sets.front(); // (as the tool takes)
+    if (loads.warm_scene != state.scene_generation || !(loads.warm == set)) {
+        stop();
+        loads.warm = set;
+        loads.warm_scene = state.scene_generation;
+        std::map<BuildingRole, usize> count;
+        std::vector<std::pair<usize, std::string>> files;
+        for (const BuildingPiece& p : set.pieces) {
+            if (!p.mesh.empty() && may_be_laid(set, p)) files.emplace_back(count[p.role]++, p.mesh);
+        }
+        std::stable_sort(files.begin(), files.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+        std::unordered_set<std::string> seen;
+        for (auto& [turn, file] : files) {
+            if (!seen.insert(file).second) continue;
+            if (state.meshes->find_normalized(file) == nullptr) (void)state.meshes->load_later(file, false, true);
+            loads.warm_files.push_back(std::move(file));
+        }
+    }
+    // (Several a frame: those ready together go into the library, and so into the scene's lists, in one.)
+    for (int i = 0; i < 16 && loads.warm_next < loads.warm_files.size(); ++i) {
+        const std::string& file = loads.warm_files[loads.warm_next];
+        const MeshLibrary::Mesh* const mesh = state.meshes->find_normalized(file);
+        if (mesh == nullptr && state.meshes->is_loading(file)) return;
+        ++loads.warm_next;
+        // (One that cannot be read is said when it is built with, read anew then.)
+        if (mesh == nullptr) state.meshes->forget_loading(file);
+        if (mesh == nullptr || !set.breakable || loads.warm_next > k_warm_cuts || mesh->box_min.x > mesh->box_max.x) continue;
+        const bool has_kit = std::any_of(state.scene.kits.begin(), state.scene.kits.end(), [&](const world::Kit& k) {
+            return !k.pieces.empty() && k.pieces[0].whole && k.pieces[0].mesh == file;
+        });
+        if (!has_kit) (void)state.meshes->cut_later(building_piece_cut(*mesh), true);
+    }
+}
+
+// Not to be built after all: what of it could not be read is read anew when next asked for.
+void let_go_of(EditorState& state, const BuildingLoads::Ask& ask) {
+    for (const std::string& path : ask.waiting) state.meshes->forget_loading(path);
+}
+
+} // namespace
+
+CommandResult build_when_ready(ai::CommandRegistry& registry, EditorState& state, const std::string& command, Json args,
+                               std::function<void(const CommandResult&)> then) {
+    if (state.play != nullptr && state.play->playing()) {
+        // (No file is read then, and nothing waits for one.)
+        const CommandResult result = registry.execute(command, args, {});
+        if (then) then(result);
+        return result;
+    }
+    args["background"] = true;
+    BuildingLoads& loads = loads_of(state);
+    BuildingLoads::Ask ask{command, std::move(args), state.scene_generation, std::chrono::steady_clock::now(), registry.undo_step(), {}, 0, 0, std::move(then)};
+    if (loads.asks.empty()) {
+        const CommandResult result = registry.execute(ask.command, ask.args, {});
+        if (!waits(result, ask)) {
+            tell(ask, result);
+            return result;
+        }
+        loads.asks.push_back(std::move(ask));
+        return result;
+    }
+    loads.asks.push_back(std::move(ask));
+    return CommandResult::success({{"loading", true}, {"meshes", Json::array()}});
+}
+
+void build_next_frame(ai::CommandRegistry& registry, EditorState& state, const std::string& command, Json args) {
+    args["background"] = true;
+    loads_of(state).asks.push_back({command, std::move(args), state.scene_generation, std::chrono::steady_clock::now(), registry.undo_step(), {}, 0, 0, {}});
+}
+
+bool undo_can_drop(const EditorState& state) { return state.building_loads != nullptr && !state.building_loads->asks.empty(); }
+
+bool drop_waiting_build(EditorState& state) {
+    if (state.building_loads == nullptr) return false;
+    std::vector<BuildingLoads::Ask>& asks = state.building_loads->asks;
+    const auto last = std::find_if(asks.rbegin(), asks.rend(), [](const BuildingLoads::Ask& ask) { return ask.args.contains("points"); });
+    if (last == asks.rend()) return false;
+    const BuildingLoads::Ask ask = std::move(*last);
+    asks.erase(std::next(last).base());
+    let_go_of(state, ask);
+    log_info("editor", ask.command + ": not built, it was still loading");
+    return true;
+}
+
+std::optional<std::string> undo_waiting_build(ai::CommandRegistry& registry, EditorState& state, std::chrono::steady_clock::time_point since) {
+    if (state.building_loads == nullptr || state.building_loads->asks.empty()) return std::nullopt;
+    std::vector<BuildingLoads::Ask>& asks = state.building_loads->asks;
+    if (asks.back().scene != state.scene_generation || registry.undo_step() > asks.back().undo_step || asks.back().asked < since) return std::nullopt;
+    const BuildingLoads::Ask ask = std::move(asks.back());
+    asks.pop_back();
+    let_go_of(state, ask);
+    tell_dropped(state, ask, "undone while its files were read");
+    return ask.command;
+}
+
+void building_frame(ai::CommandRegistry& registry, EditorState& state) {
+    if (state.meshes == nullptr || (state.play != nullptr && state.play->playing())) return;
+    if (state.building_loads == nullptr && (state.tool.kind != ViewportTool::Kind::build || state.scene.building_sets.empty())) return;
+    BuildingLoads& loads = loads_of(state);
+    warm_up(state, loads);
+    // (Another scene was opened while they waited.)
+    std::vector<BuildingLoads::Ask> dropped;
+    for (BuildingLoads::Ask& ask : loads.asks) {
+        if (ask.scene != state.scene_generation) dropped.push_back(std::move(ask));
+    }
+    if (!dropped.empty()) {
+        std::erase_if(loads.asks, [&](const BuildingLoads::Ask& ask) { return ask.scene != state.scene_generation; });
+        for (const BuildingLoads::Ask& ask : dropped) {
+            let_go_of(state, ask);
+            tell_dropped(state, ask, "another scene was opened while its files were read");
+        }
+    }
+    if (loads.asks.empty() || pictures_reading(loads)) return;
+    BuildingLoads::Ask& front = loads.asks.front();
+    while (front.next < front.waiting.size() && !state.meshes->is_loading(front.waiting[front.next])) ++front.next;
+    if (front.next < front.waiting.size()) return;
+    // (Out of the list while it runs: what it calls may ask for more.)
+    BuildingLoads::Ask ask = std::move(front);
+    loads.asks.erase(loads.asks.begin());
+    if (++ask.rounds > k_most_rounds) ask.args.erase("background");
+    const u64 step = registry.undo_step();
+    const CommandResult result = registry.execute(ask.command, ask.args, {});
+    // (Those asked after it are still the last thing done, if they were.)
+    for (BuildingLoads::Ask& later : loads.asks) {
+        if (later.undo_step >= step) later.undo_step = registry.undo_step();
+    }
+    if (waits(result, ask)) {
+        loads.asks.insert(loads.asks.begin(), std::move(ask));
+        return;
+    }
+    if (!result.ok && !ask.then) log_warning("editor", ask.command + ": " + result.error);
+    tell(ask, result);
 }
 
 } // namespace giant::editor

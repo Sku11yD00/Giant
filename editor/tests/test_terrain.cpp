@@ -759,8 +759,13 @@ GIANT_TEST("terrain: tiles draw in their cells, as meshes at every distance") {
     }
     // Layers: the ground's material turns terrain (shaded from the frame's
     // layers), the layers go to the renderer as given, and the plain
-    // colour stays for the far voxel world.
-    GIANT_CHECK(frame.terrain_layers.empty());
+    // colour stays for the far voxel world. Without layers its look goes to the renderer for what of it lies at
+    // the foot of things, and the ground through no pass of its own.
+    const auto plain = [&] {
+        return frame.terrain_layers.empty() && frame.plain_ground && frame.plain_ground->base_color == scene.terrain.material.base_color &&
+               frame.plain_ground->roughness == scene.terrain.material.roughness;
+    };
+    GIANT_CHECK(plain());
     world::TerrainLayer grass;
     grass.base_color = {0.1f, 0.3f, 0.05f};
     world::TerrainLayer cliff;
@@ -769,7 +774,7 @@ GIANT_TEST("terrain: tiles draw in their cells, as meshes at every distance") {
     cliff.far_tiling = 3.0f;
     scene.terrain.material.layers = {grass, cliff};
     build();
-    GIANT_CHECK(frame.cells_rebuilt == 2 && frame.terrain_layers.size() == 2);
+    GIANT_CHECK(frame.cells_rebuilt == 2 && frame.terrain_layers.size() == 2 && !frame.plain_ground);
     GIANT_CHECK(frame.terrain_layers[0].base_color == grass.base_color && frame.terrain_layers[1].min_slope == 35.0f &&
                 frame.terrain_layers[1].tiling == 8.0f);
     // Far tiling goes as given; no relief, so from wherever the renderer's rule says.
@@ -794,7 +799,7 @@ GIANT_TEST("terrain: tiles draw in their cells, as meshes at every distance") {
     GIANT_CHECK(frame.cells_rebuilt == 0 && frame.terrain_layers[1].min_slope == 40.0f);
     scene.terrain.material.layers.clear();
     build();
-    GIANT_CHECK(frame.cells_rebuilt == 2 && frame.terrain_layers.empty());
+    GIANT_CHECK(frame.cells_rebuilt == 2 && plain());
     for (const render::Instance& i : live()) GIANT_CHECK(!frame.materials[i.material].terrain);
     // Dense grass on plain ground: the ground goes through the terrain pass as one layer of its plain
     // look (for the far grass past the blades); the grass gone, plain again.
@@ -804,13 +809,13 @@ GIANT_TEST("terrain: tiles draw in their cells, as meshes at every distance") {
     meadow.items = {world::ScatterItem{}};
     scene.scatter.push_back(meadow);
     build();
-    GIANT_CHECK(frame.cells_rebuilt == 2 && frame.terrain_layers.size() == 1);
+    GIANT_CHECK(frame.cells_rebuilt == 2 && frame.terrain_layers.size() == 1 && !frame.plain_ground);
     GIANT_CHECK(frame.terrain_layers[0].base_color == scene.terrain.material.base_color &&
                 frame.terrain_layers[0].roughness == scene.terrain.material.roughness);
     for (const render::Instance& i : live()) GIANT_CHECK(frame.materials[i.material].terrain == i.always_mesh);
     scene.scatter[0].visible = false;
     build();
-    GIANT_CHECK(frame.cells_rebuilt == 2 && frame.terrain_layers.empty());
+    GIANT_CHECK(frame.cells_rebuilt == 2 && plain());
     for (const render::Instance& i : live()) GIANT_CHECK(!frame.materials[i.material].terrain);
     scene.scatter.clear();
     build();

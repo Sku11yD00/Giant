@@ -308,6 +308,7 @@ void lay_graphics_quality(RenderSettings& s, GraphicsQuality quality) {
         return;
     case GraphicsQuality::medium:
         s.glass_reflections = false; // (a window's mirrored view is a second drawing of the street: High and up)
+        s.glass_back_walls = false;  // (and a cup's far wall a second drawing of the small glass)
         at_most(s.cloud_steps, 32u);
         at_most(s.planar_reflection_scale, 0.75f);
         limit(s.planar_reflection_far, 200.0f);
@@ -328,6 +329,7 @@ void lay_graphics_quality(RenderSettings& s, GraphicsQuality quality) {
         at_least(s.local_shadow_small_texels, 1.5f);
         at_most(s.wind_distance, 120.0f);
         s.far_field_distance *= 0.8f;
+        at_least(s.shadow_edge_pixels, 3.5f); // (at 4K the ring from 8 m on starts at 3.6: close up alone)
         at_least(s.lod_error_pixels, 1.5f);
         return;
     case GraphicsQuality::low:
@@ -352,6 +354,7 @@ void lay_graphics_quality(RenderSettings& s, GraphicsQuality quality) {
         s.glass_back_walls = false;
         s.contact_shadows = false;
         s.shadow_softness = 0.0f;
+        at_least(s.shadow_edge_pixels, 5.0f);
         limit(s.gi_ms_per_frame, 0.75f);
         at_most(s.gi_bricks_per_frame, 128u);
         at_most(s.shadow_pages_per_frame, 48u);

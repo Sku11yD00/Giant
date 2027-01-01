@@ -68,8 +68,12 @@ void ViewportTools::draw(float view_min_x, float view_min_y, float view_max_x, f
     keys();
     draw_links();
     const bool building = m_state.tool.kind == ViewportTool::Kind::build;
+    // (A popup or a field open the last frame takes Esc: by the time it reads as pressed it is closed.)
+    m_escape_taken = std::exchange(m_popup_before, any_popup() || ImGui::IsAnyItemActive());
+    draw_waiting();
     if (!building) {
         m_build_points.clear();
+        m_build_refused.clear();
         draw_handles();
         const ImVec2 at = ImGui::GetIO().MousePos;
         m_placed.draw_viewport(ImVec2(view_min_x, view_min_y), ImVec2(view_max_x, view_max_y),
@@ -237,7 +241,12 @@ void ViewportTools::draw_build(bool in_view) {
     if (m_state.mouse_tool_active()) return;
     // Keys only with the pointer over the viewport and nothing typed or open (Esc closing a popup is not Esc here).
     const bool keys = in_view && !io.WantTextInput && !ImGui::IsAnyItemActive();
-    if (keys && ImGui::IsKeyPressed(ImGuiKey_Escape)) m_build_points.clear();
+    if (keys && !m_escape_taken && ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+        // (With no points down: the last that waits for its files is not built.)
+        if (m_build_points.empty()) (void)drop_waiting_build(m_state);
+        m_build_points.clear();
+        m_build_refused.clear();
+    }
     if (keys && ImGui::IsKeyPressed(ImGuiKey_Backspace) && !m_build_points.empty()) m_build_points.pop_back();
     const double step = static_cast<double>(set->width);
     const float width = io.DisplaySize.x;
@@ -275,12 +284,12 @@ void ViewportTools::draw_build(bool in_view) {
     // the walls cut to fit, said beside the pointer.
     if (!(m_build_plan.at == at) || m_build_plan.points != m_build_points.size() || m_build_plan.room != building_mode ||
         m_build_plan.set != set->name || m_build_plan.width != set->width || m_build_plan.storeys != tool.build_storeys ||
-        m_build_plan.roof != tool.build_roof || m_build_plan.pitch != tool.build_pitch || m_build_plan.overhang != tool.build_overhang || m_build_plan.roof_shape != tool.build_roof_shape ||
+        m_build_plan.roof != tool.build_roof || m_build_plan.pitch != tool.build_pitch || m_build_plan.overhang != tool.build_overhang || m_build_plan.roof_edges != tool.build_roof_edges || m_build_plan.roof_shape != tool.build_roof_shape ||
         m_build_plan.windows != tool.build_windows || m_build_plan.door != tool.build_door || m_build_plan.stairs != tool.build_stairs ||
         m_build_plan.changes != m_commands.changes()) {
         m_build_plan = {at, m_build_points.size(), building_mode, set->name, set->width, 0, 0, 0.0, tool.build_storeys, tool.build_roof,
                         tool.build_pitch, {}, tool.build_roof_shape, tool.build_windows, tool.build_door, tool.build_stairs,
-                        m_commands.changes(), tool.build_overhang};
+                        m_commands.changes(), tool.build_overhang, tool.build_roof_edges};
         std::vector<DVec3> next = m_build_points;
         if (!closing) next.push_back(at);
         const bool closed = building_mode || closing;
@@ -294,9 +303,11 @@ void ViewportTools::draw_build(bool in_view) {
         } else if (building_mode && next.size() >= 3) {
             // (As build_building plans it: the stairwell, windows and door too.)
             const RoofKind shape = tool.build_roof_shape == "flat" ? RoofKind::flat : tool.build_roof_shape == "gable" ? RoofKind::gable : tool.build_roof_shape == "hip" ? RoofKind::hip : RoofKind::automatic;
+            // (The eaves' pieces as far as their files are in memory: none is read while pointing.)
+            const std::vector<RoofEdgePiece> edges = tool.build_roof && tool.build_roof_edges ? roof_edge_pieces(m_state, *set, false) : std::vector<RoofEdgePiece>{};
             const BuildingPlan whole = plan_building(*set, next, tool.build_storeys, true, tool.build_roof ? shape : RoofKind::none,
                                                      tool.build_pitch, 20000, 0.0, tool.build_windows, tool.build_door, tool.build_stairs, false, 0.0,
-                                                     static_cast<double>(tool.build_overhang));
+                                                     static_cast<double>(tool.build_overhang), edges);
             m_build_plan.pieces = whole.places.size();
             m_build_plan.cut = whole.cut;
             m_build_plan.problem = whole.problem;
@@ -342,13 +353,15 @@ void ViewportTools::draw_build(bool in_view) {
                       full ? " (1,024 points: Enter builds)"
                       : closing ? (building_mode ? " (click: build it)" : " (click: close the walls)")
                       : m_build_points.empty() ? " (Shift: 45 degree steps, Ctrl: off the grid)" : " (Enter builds)");
-        if (!m_build_plan.problem.empty()) say(set->name + ": " + m_build_plan.problem, warn);
+        if (!m_build_refused.empty()) say(m_build_refused, warn);
+        else if (!m_build_plan.problem.empty()) say(set->name + ": " + m_build_plan.problem, warn);
         else say(text, m_build_plan.cut > 0 || full ? warn : line);
     }
 
     // A click (not a drag) adds a point; the first point clicked again closes the walls or builds the room;
     // Enter or a double click builds. (ImGui says a double click on the press only.)
     if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        m_build_refused.clear();
         m_pressed_in_view = in_view;
         m_press_x = mouse.x;
         m_press_y = mouse.y;
@@ -382,14 +395,51 @@ void ViewportTools::draw_build(bool in_view) {
         args["roof"] = tool.build_roof ? tool.build_roof_shape : std::string("none");
         args["pitch"] = tool.build_pitch;
         args["overhang"] = tool.build_overhang;
+        args["roof_edges"] = tool.build_roof_edges;
         args["windows"] = tool.build_windows;
         args["door"] = tool.build_door;
         args["stairs"] = tool.build_stairs;
     }
-    const ai::CommandResult result = m_commands.execute(command, args, {});
-    // (Refused: the points stay, to fix and try again.)
-    if (!result.ok) log_warning("editor", std::string(command) + ": " + result.error);
-    else m_build_points.clear();
+    // (Its files not read yet: it stands once they are. Refused, now or then: the points are there to fix and
+    // try again, unless others are down by then.)
+    std::vector<DVec3> drawn = std::exchange(m_build_points, {});
+    (void)build_when_ready(m_commands, m_state, command, std::move(args), [this, drawn = std::move(drawn), command, building_mode](const ai::CommandResult& result) {
+        if (result.ok || m_state.building_loads == nullptr || m_state.building_loads->dropping) return;
+        log_warning("editor", std::string(command) + ": " + result.error);
+        if (m_state.tool.kind != ViewportTool::Kind::build || (m_state.tool.build_mode == ViewportTool::BuildMode::building) != building_mode) return;
+        m_build_refused = result.error;
+        if (m_build_points.empty()) m_build_points = drawn;
+    });
+}
+
+// What was built before its set's files were read: its outline until it stands.
+void ViewportTools::draw_waiting() {
+    if (m_state.building_loads == nullptr || m_state.building_loads->asks.empty()) return;
+    const ImGuiIO& io = ImGui::GetIO();
+    // (With the Build tool in hand Esc takes its points first: draw_build.)
+    if (m_state.tool.kind != ViewportTool::Kind::build && !m_escape_taken && !io.WantTextInput && over_viewport() && !m_state.mouse_tool_active() && ImGui::IsKeyPressed(ImGuiKey_Escape)) (void)drop_waiting_build(m_state);
+    ImDrawList* const draw = ImGui::GetBackgroundDrawList();
+    const float ui = ImGui::GetFontSize() / 13.0f;
+    const float width = io.DisplaySize.x;
+    const float height = io.DisplaySize.y;
+    const EditorCamera& camera = m_state.camera;
+    const ImU32 later = IM_COL32(110, 170, 240, 200);
+    for (const BuildingLoads::Ask& ask : m_state.building_loads->asks) {
+        if (!ask.args.contains("points")) continue;
+        const ai::Json& points = ask.args["points"];
+        const usize sides = points.size() - (ask.command == "build_walls" && !ask.args.value("closed", false) ? 1 : 0);
+        std::optional<ImVec2> first;
+        for (usize i = 0; i < sides; ++i) {
+            const auto corner = [&](usize k) {
+                const ai::Json& p = points[k % points.size()];
+                return project_to_window(camera, DVec3{p[0].get<double>(), p[1].get<double>(), p[2].get<double>()}, width, height);
+            };
+            const auto a = corner(i), b = corner(i + 1);
+            if (a && !first) first = ImVec2(a->x, a->y);
+            if (a && b) draw->AddLine(ImVec2(a->x, a->y), ImVec2(b->x, b->y), later, 2.0f * ui);
+        }
+        if (first) draw->AddText(ImVec2(first->x + 6.0f * ui, first->y), later, "Loading its pieces (Esc: don't build it)");
+    }
 }
 
 void ViewportTools::keys() {
@@ -411,7 +461,10 @@ void ViewportTools::keys() {
     } else if (viewport_key(ImGuiKey_V)) {
         // A building set's piece: the set's next piece of its role in its place (the command says why not).
         const world::Entity* e = movable_selection(m_state);
-        if (e != nullptr && e->shape == world::Shape::kit && !m_state.scene.building_sets.empty()) run("swap_building_pieces", {{"ids", {e->id}}});
+        if (e != nullptr && e->shape == world::Shape::kit && !m_state.scene.building_sets.empty()) {
+            const ai::CommandResult result = build_when_ready(m_commands, m_state, "swap_building_pieces", {{"ids", {e->id}}});
+            if (!result.ok) log_warning("editor", "swap_building_pieces: " + result.error);
+        }
     }
 }
 

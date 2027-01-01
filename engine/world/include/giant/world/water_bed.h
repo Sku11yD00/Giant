@@ -30,9 +30,9 @@ std::optional<float> lay_lake(const Terrain& terrain, std::span<const WaterPoint
 
 struct WaterBed {
     float depth = 1.5f;      // metres of water at its deepest (a narrow river's bed less: its sides are never steeper than `side`)
-    float side = 0.6f;       // the bed's slope under the water, metres a metre
+    float side = 0.6f;       // the bed's slope under the water, metres a metre (gentler for a step or two from a wide water's shore, and all down a lake's that has the room)
     float bank = 0.7f;       // the slope the ground is cut back to where it stands over the water (gentler at the foot, here and there)
-    float rim = 0.25f;       // metres the bank stands over the water at least
+    float rim = 0.25f;       // metres the bank stands over the water at least (a wide water's: from a step or two past the shore)
 };
 // The most ground one call shapes (heights looked at).
 inline constexpr usize k_most_bed_samples = 16'777'216;
@@ -45,7 +45,7 @@ std::optional<std::vector<CellCoord>> water_bed_cells(const Terrain& terrain, co
                                                       std::vector<CellCoord>* missing = nullptr);
 
 // Shapes the ground for a lake or a river: under it a bed, `depth` deep, dug where the ground is higher (deeper ground
-// stays), and round it a bank that stands `rim` over the water, raised where the ground is lower and cut back where it is
+// stays), and round it a bank that rises to `rim` over the water, raised where the ground is lower and cut back where it is
 // higher: the cut changes along the water between a bare slope and a grassy foot. No bank is raised in other water
 // (`others`: the lake a river runs into) nor past a river's last point (its mouth). A river's bed is rounded at its
 // first point: the corners of its water there lie under the ground. Nothing for a sea. Holes stay holes. Adds the cells changed to `changed`, each once.

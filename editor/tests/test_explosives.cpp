@@ -459,6 +459,62 @@ GIANT_TEST("glass: a plain box of glass, a mirror and a kit's own pane shatter w
         }
     }
     GIANT_CHECK(length(low - Vec3{-1.0f, 1.0f, -0.01f}) < 0.01f && length(high - Vec3{1.0f, 2.0f, 0.01f}) < 0.01f);
+    // And cut in other ways, the wall's own pieces the same in each, so walls side by side do not break alike.
+    GIANT_CHECK(cut.other_cuts.size() + 1 == world::default_kit_cuts(cut.pieces.size()));
+    for (const world::Kit& way : cut.other_cuts) {
+        GIANT_CHECK(way.pieces.size() >= 5 + 24 && std::equal(wall.pieces.begin(), wall.pieces.end(), way.pieces.begin()) && !(way.pieces == cut.pieces));
+        for (usize i = 5; i < way.pieces.size(); ++i) GIANT_CHECK(way.pieces[i].parent == 1 && way.pieces[i].material == cut.pieces[5].material);
+        GIANT_CHECK(world::kit_cut(way) != 0 && world::kit_cut(way) != world::kit_cut(cut));
+    }
+    // Walls placed one after another: never more than two in a row alike, and each way about as often, in two to eight ways.
+    for (usize ways = 2; ways <= 8; ++ways) {
+        world::Kit k;
+        k.name = "row";
+        k.breakable = true;
+        k.pieces.resize(2);
+        k.other_cuts.set(std::vector<world::Kit>(ways - 1, k));
+        world::match_cuts(k);
+        std::vector<usize> of;
+        std::vector<usize> times(ways);
+        for (world::EntityId id = 1; id <= 4000; ++id) {
+            const world::Kit* way = &world::cut_for(k, id);
+            usize n = 0;
+            for (usize w = 0; w + 1 < ways; ++w) n = way == &k.other_cuts[w] ? w + 1 : n;
+            GIANT_CHECK(n != 0 || way == &k);
+            of.push_back(n);
+            ++times[n];
+        }
+        for (usize i = 2; i < of.size(); ++i) GIANT_CHECK(!(of[i] == of[i - 1] && of[i] == of[i - 2]));
+        for (const usize t : times) GIANT_CHECK(t + 2 >= 4000 / ways && t <= 4000 / ways + 2);
+    }
+    // (Damage kept before there were other ways is the first one's: no other way's pieces are put where it says.)
+    for (world::EntityId id = 1; id <= 16; ++id) {
+        world::KeptKit old;
+        old.entity = id, old.kit = "window wall";
+        GIANT_CHECK(f.state.scene.cut_as(old) == (&world::cut_for(cut, id) == &cut));
+    }
+    // (A kit of plain blocks has no number for its ways: what is kept of it says none, whichever way it breaks.)
+    {
+        world::Scene blocks;
+        world::Kit k;
+        k.name = "blocks";
+        k.breakable = true;
+        k.pieces.resize(3);
+        for (world::KitPiece& p : k.pieces) p.shape = world::Shape::cube;
+        world::Kit other = k;
+        other.pieces[1].transform.position.x = 1.0;
+        k.other_cuts.set({other});
+        world::match_cuts(k);
+        blocks.kits.push_back(k);
+        usize others = 0;
+        for (world::EntityId id = 1; id <= 16; ++id) {
+            world::KeptKit now;
+            now.entity = id, now.kit = "blocks";
+            others += &world::cut_for(blocks.kits[0], id) != &blocks.kits[0] ? 1u : 0u;
+            GIANT_CHECK(blocks.cut_as(now));
+        }
+        GIANT_CHECK(others > 0);
+    }
     // Saved and loaded: the same pieces.
     world::Scene loaded;
     GIANT_CHECK(!world::load_scene(world::save_scene(f.state.scene), loaded) && loaded.kits == f.state.scene.kits);

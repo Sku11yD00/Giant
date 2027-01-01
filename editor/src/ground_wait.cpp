@@ -1,5 +1,6 @@
 #include "ground_wait.h"
 
+#include "building_commands.h"
 #include "editor_commands.h"
 #include "world_streaming.h"
 
@@ -35,6 +36,9 @@ void GroundWait::check(EditorState& state) {
 ai::CommandResult GroundWait::run(EditorState& state, ai::CommandRegistry& commands, std::string_view command, const ai::Json& args,
                                   ai::ExecuteOptions options) {
     check(state);
+    if (command == "undo") {
+        if (const std::optional<std::string> dropped = undo_waiting_build(commands, state, m_edits.empty() ? std::chrono::steady_clock::time_point{} : m_asked)) return ai::CommandResult::success({{"dropped", *dropped}});
+    }
     if (command == "undo" && !m_edits.empty() && commands.undo_step() <= m_undo_step) {
         // (Nothing was done since: the last thing done is the one that waits.)
         const std::string dropped = m_edits.front().command;
@@ -55,6 +59,7 @@ ai::CommandResult GroundWait::run(EditorState& state, ai::CommandRegistry& comma
     m_scene = state.scene_generation;
     m_on = state.scene.recipe;
     m_undo_step = commands.undo_step();
+    m_asked = std::chrono::steady_clock::now();
     m_frames = 0;
     m_edits.push_back({std::string(command), args, options});
     return ai::CommandResult::success({{"waiting", true}});

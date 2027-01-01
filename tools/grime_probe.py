@@ -10,7 +10,7 @@ with grime on and off (set_render_settings grime), then the GPU's passes are tim
 in turns (GRIME_ROUNDS rounds, default 3, 40 frames each).
 
 Pictures go to screenshots/grime_<view>_<on|off>.png next to the editor; the window is sized to
-width x height (default 3840 2160).
+width x height (default 3840 2160). Last, the same feet under snow (grime_<view>_snow<percent>.png).
 """
 import os
 import sys
@@ -103,6 +103,27 @@ def gpu(editor, frames=40):
     return total, passes.get("shading", 0.0)
 
 
+def snow_pictures(editor):
+    """Under snow: the foot of the walls, kerbs, rocks and crates at a dusting, half and deep snow
+    (grime_<view>_snow<percent>.png), and deep snow with grime off."""
+    tool = editor.tool
+    for cover in (0.15, 0.5, 1.0):
+        tool("set_weather", {"preset": "clear", "temperature": -5, "snow_cover": cover})
+        editor.hover(120)
+        for name in ("walls", "seam", "seam_rocks", "crates"):
+            eye, look = VIEWS[name]
+            tool("set_camera", {"position": list(eye), "look_at": list(look)})
+            editor.hover(40)
+            tool("capture_screenshot", {"max_width": 3840, "file_name": f"grime_{name}_snow{round(cover * 100)}"})
+    tool("set_render_settings", {"grime": False})
+    for name in ("walls", "seam"):
+        eye, look = VIEWS[name]
+        tool("set_camera", {"position": list(eye), "look_at": list(look)})
+        editor.hover(40)
+        tool("capture_screenshot", {"max_width": 3840, "file_name": f"grime_{name}_snow100_off"})
+    tool("set_render_settings", {"grime": True})
+
+
 def main():
     if len(sys.argv) < 2:
         print(__doc__)
@@ -161,11 +182,12 @@ def main():
             # What each part of it costs: the walls with one part at 0, in turns with all of it.
             walls = [e["id"] for e in tool("list_entities")["entities"] if e["name"].startswith("wall")]
             parts = {"all": {}, "no ground dirt": {"ground": 0}, "no blotches": {"noise": 0}, "no ground creep": {"seam": 0},
-                     "none": {"ground": 0, "noise": 0, "seam": 0, "copy_tone": 0}}
+                     "no streaks": {"streaks": 0}, "no algae": {"algae": 0},
+                     "none": {"ground": 0, "noise": 0, "seam": 0, "copy_tone": 0, "streaks": 0, "algae": 0}}
             cost = {name: [] for name in parts}
             for _ in range(rounds):
                 for name, given in parts.items():
-                    grime = {k: given.get(k) for k in ("ground", "noise", "seam", "copy_tone")}
+                    grime = {k: given.get(k) for k in ("ground", "noise", "seam", "copy_tone", "streaks", "algae")}
                     for wall in walls:
                         tool("set_entity", {"id": wall, "grime": grime})
                     editor.hover(30)
@@ -175,8 +197,11 @@ def main():
                   f"(difference {mid(totals[True]) - mid(totals[False]):+.3f}); shading on "
                   f"{mid(shading[True]):.3f}, off {mid(shading[False]):.3f} "
                   f"({mid(shading[True]) - mid(shading[False]):+.3f}); rounds {totals}")
+            for wall in walls:  # (automatic again: the snow's pictures are of the walls as they come)
+                tool("set_entity", {"id": wall, "grime": {"ground": None, "noise": None, "seam": None, "copy_tone": None, "streaks": None, "algae": None}})
             lf = editor.last_frame()
             print(f"grime_probe: instances {lf.get('instances')}, triangles {lf.get('triangles')}")
+            snow_pictures(editor)
         print("grime_probe: pictures in screenshots/grime_*.png")
         return 0
     finally:

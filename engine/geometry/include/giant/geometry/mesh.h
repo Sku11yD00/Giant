@@ -105,9 +105,13 @@ u32 pack_paint(u32 rgba);
 u32 unpack_paint(u32 word); // rgba, its alpha 255
 inline constexpr u32 k_no_paint = 0xFFFFFFFFu; // white
 // A road's vertices do not grow either: their word (length 0, no relief) says how far the road's
-// edge lies from its middle there (`half`, metres, to a centimetre) and whether it lies on another
-// road (`joined`: its gutters and wheel tracks end there). Read by resolve.slang; 0: not told.
-u32 pack_laid(float half, bool joined);
+// edge lies from its middle there (`half`, metres, to a centimetre, at most 81) and how near each of
+// its edges (`left`, its uv's u under 0, and `right`) is to another road, 0 to 1 in fifteenths: 1 on
+// one (its gutters and wheel tracks end there, and on that side its picture's lines and verges),
+// less the further off (its picture's tone evens out toward a crossing). Read by resolve.slang; 0:
+// not told.
+u32 pack_laid(float half, float left, float right);
+inline u32 pack_laid(float half, bool joined) { return pack_laid(half, joined ? 1.0f : 0.0f, joined ? 1.0f : 0.0f); }
 Vertex unpack_vertex(const PackedVertex& packed);
 
 struct TriangleMesh {

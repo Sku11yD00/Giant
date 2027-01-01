@@ -186,7 +186,7 @@ struct MaterialGrime {
     // Glass's own wear (render::Material::glass_smudges and on), 8 bits each from the lowest:
     // smudges, prints, dust, spots (0 to 255 for 0 to 1). Read by ps_glass alone.
     u32 glass_wear;
-    float pad;
+    u32 wear; // rain streaks and algae (render::Material::grime_streaks, grime_algae), 8 bits each from the lowest
 };
 // A road's section by material (render::Material::road_repeat and the rest): resolve.slang's
 // road_shape. Repeat 0: not a road's mesh (a slab thrown off one keeps its `dry`).
@@ -195,8 +195,18 @@ struct MaterialRoad {
     float puddles; // how much water gathers on it, times
     float tracks;  // 0 to 1: how packed the snow is where wheels run
     float dry;     // what its roughness texture's values are shifted by (road_dry_rough; kept though repeat is 0)
+    // Its textures are pictures of a road (Material::RoadImage; resolve.slang's road_image).
+    u32 image;     // 0: tiles; else k_road_strip and the others
+    float length;  // metres of road an image covers along it
+    u32 span;      // from (low 16 bits) and to (high), of 65535
+    u32 plain;     // plain_from and plain_to, the same
+    float plain_color[3]; // its bare surface's mean (black: not evened; resolve.slang's road_even)
+    float pad;
 };
-static_assert(sizeof(MaterialRoad) == 16);
+inline constexpr u32 k_road_strip = 1;
+inline constexpr u32 k_road_half = 2;
+inline constexpr u32 k_road_turned = 4;
+static_assert(sizeof(MaterialRoad) == 48);
 inline constexpr double k_grime_wrap = 4096.0; // metres: ResolveExtras::grime_place wraps at it
 static_assert(sizeof(MaterialGrime) == 32);
 
@@ -710,7 +720,7 @@ struct ResolveExtras {
     u32 shadow_requests; // write descriptor: a bit per page slot, level after level
     float shadow_texel;  // level 0's texel, metres
     float shadow_x[4];   // the light's axes (camera-relative dot products); x.w: 1 / depth range
-    float shadow_y[4];
+    float shadow_y[4];   // y.w: shadow_edge_pixels in quarters + the sun's width (under a quarter)
     float shadow_z[4];   // z.w: the depth offset (depths from the CPU's anchor, ShadowPages::depth_offset)
     // What uses the voxel fields at the top (either sets them).
     u32 far_on;   // bit 0: the far field marches; bits 8 to 15: how dark its stand-ins' shadows are, of 255 (0: none)
@@ -749,7 +759,8 @@ struct ResolveExtras {
     u32 lights;
     u32 light_count;
     // Terrain layers (terrain.slang): the ground's colour and roughness
-    // and its shading normal, full size rgba16_float (terrain_on 0: off).
+    // and its shading normal, full size rgba16_float (terrain_on 0: off; 2: plain
+    // ground without that pass, its colour and roughness in these two, 16 bits each from the lowest).
     u32 terrain_surface;
     u32 terrain_normal;
     u32 terrain_on;
@@ -837,7 +848,7 @@ struct ResolveExtras {
     u32 bounce;
     u32 sun; // the sun's shadows in a pass of their own (rg32_uint), its descriptor
     u32 bounce_on;
-    u32 sun_on; // 1: shading takes the own surface's sun from `sun`
+    u32 sun_on; // 1: shading takes the own surface's sun from `sun`; 2: and how open to the sky it stands
     // The grass's shade (foliage.slang's cs_shade, foliage.h): float4 a texel (leaf a square metre,
     // its top over the ground, the ground's height from the eye, 1: known), grass_side a side of
     // grass_texel metres, texel (0, 0)'s corner at camera-relative (grass_base_x, grass_base_z);
@@ -898,8 +909,17 @@ struct ResolveExtras {
     u32 road_count;
     // The far field's light from its own pass (resolve.slang's cs_far), the frame's size (far_on 0: none).
     u32 far_light;
+    // The pictures grime lays on walls (assets/wear_*.bc4: clinging snow, rain streaks, algae; wear_on 0: none is read).
+    u32 wear_snow;
+    u32 wear_streaks;
+    u32 wear_algae;
+    u32 wear_on;
+    // Frost's feathers on glass (frost_map.h): r8_unorm, wrapped, with its levels.
+    u32 frost_map;
 };
-static_assert(sizeof(ResolveExtras) == 712);
+static_assert(sizeof(ResolveExtras) == 732);
+static_assert(offsetof(ResolveExtras, wear_snow) == 712); // (shading_extras.slang's load)
+static_assert(offsetof(ResolveExtras, frost_map) == 728); // (shading_extras.slang's load)
 static_assert(offsetof(ResolveExtras, roads) == 696); // (shading_extras.slang's load; far_light its fourth)
 static_assert(offsetof(ResolveExtras, glow) == 680); // (shading_extras.slang's load)
 static_assert(offsetof(ResolveExtras, grime_ground) == 632); // (resolve.slang's k_grime_ground_at)
@@ -1600,7 +1620,8 @@ struct WaterLook {
     float absorption[3];
     float waves;
     float surf; // 0 to 1
-    float pad[3];
+    float caps; // 0 to 1
+    float pad[2];
 };
 static_assert(sizeof(WaterLook) == 48);
 // One travelling wave: height steepness / k * sin(k * dot(dir, xz) + phase),
@@ -1651,7 +1672,7 @@ struct WaterChop {
     float tile[3]; // metres each repeats over
     float at_x[3]; // the camera's place in each, metres (0 to its tile)
     float at_z[3];
-    u32 on;             // bit 1: the chop's fields, bit 2: the ripples', bit 4: the foam's pattern, bit 8: the sea ice's, bit 16: the pattern is the foam's pictures
+    u32 on;             // bit 1: the chop's fields, bit 2: the ripples', bit 4: the foam's pattern, bit 8: the sea ice's, bit 16: the pattern is the foam's pictures, bit 32: the wakes'
     u32 ripple[2];      // descriptors (rgba32_float): the ripples' slopes
     float ripple_tile[2];
     float ripple_at_x[2]; // the camera's place in each
@@ -1659,9 +1680,15 @@ struct WaterChop {
     u32 foam;        // descriptor (rgba32_float): the foam's pattern (renderer.cpp's foam_pattern), `on` bit 4
     float foam_tile; // metres it repeats over
     u32 sea_ice[2];  // descriptors (rgba8_unorm): the sea ice's floes, its pancakes and drifts (src/sea_ice.h), `on` bit 8
+    u32 wake[2];     // descriptors (rgba16_float): the waves of what moves in the water (WaterWakesInput), `on` bit 32
+    float wake_side[2]; // metres each repeats over
+    float wake_at_x[2]; // the camera's place in each
+    float wake_at_z[2];
+    float wake_centre[2]; // the squares' middle, camera-relative (x, z)
+    u32 pad[2];
 };
-static_assert(sizeof(WaterChop) == 112);
-inline constexpr u32 k_water_chop_bytes = 112;
+static_assert(sizeof(WaterChop) == 160);
+inline constexpr u32 k_water_chop_bytes = 160;
 struct WaterPush {
     u32 frame;
     u32 frame_offset;

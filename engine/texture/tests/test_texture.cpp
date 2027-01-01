@@ -806,6 +806,40 @@ GIANT_TEST("texture: colour summaries give the average colour and what cutoffs l
     normal.kind = Kind::normal;
     Cooked n;
     GIANT_CHECK(cook(bumpy_normals(64, 64), normal, n, error));
+    // Its slices: a picture dark to a quarter of its width and clear from its middle down.
+    {
+        const Image strip = filled(256, 128, [](u32 x, u32 y, u8* t) {
+            t[0] = t[1] = x < 64 ? 40 : 200;
+            t[2] = 100;
+            t[3] = y < 64 ? 255 : 0;
+        });
+        Cooked c;
+        GIANT_CHECK(cook(strip, {}, c, error));
+        const ColorSummary p = summarize_color(c);
+        GIANT_CHECK(std::abs(p.across[3].x - 40.0f / 255.0f) < 0.03f && std::abs(p.across[40].x - 200.0f / 255.0f) < 0.03f);
+        GIANT_CHECK(std::abs(p.across[3].w - 0.5f) < 0.03f && std::abs(p.across[60].w - 0.5f) < 0.03f);
+        GIANT_CHECK(p.down[3].w > 0.98f && p.down[60].w < 0.02f && std::abs(p.down[3].x - p.down[60].x) < 0.03f);
+        GIANT_CHECK(std::abs(p.down[3].x - (0.25f * 40.0f + 0.75f * 200.0f) / 255.0f) < 0.03f);
+        // (In linear light the mixed rows are brighter than their stored mean turned linear: 0.445 against 0.349.)
+        const auto light = [](float v) { return std::pow((v / 255.0f + 0.055f) / 1.055f, 2.4f); };
+        GIANT_CHECK(std::abs(p.down_light[3].x - (0.25f * light(40.0f) + 0.75f * light(200.0f))) < 0.03f);
+        GIANT_CHECK(std::abs(p.across_light[3].x - light(40.0f)) < 0.01f && std::abs(p.across_light[40].x - light(200.0f)) < 0.03f);
+        const ColorSummary none = summarize_color(n);
+        GIANT_CHECK(none.across[0].x == 1.0f && none.down[63].w == 1.0f);
+        // How a normal map leans: to the right in its left quarter, upright elsewhere.
+        const Image tilted = filled(256, 128, [](u32 x, u32, u8* t) {
+            t[0] = x < 64 ? 148 : 128; // (0.16)
+            t[1] = 128;
+            t[2] = 254;
+            t[3] = 255;
+        });
+        Cooked leaning;
+        GIANT_CHECK(cook(tilted, normal, leaning, error));
+        const ColorSummary lean = summarize_normal(leaning);
+        GIANT_CHECK(std::abs(lean.across[3].x * 2.0f - 1.16f) < 0.02f && std::abs(lean.across[40].x * 2.0f - 1.0f) < 0.02f);
+        GIANT_CHECK(std::abs(lean.across[3].y * 2.0f - 1.0f) < 0.02f && std::abs(lean.down[3].x * 2.0f - 1.04f) < 0.02f);
+        GIANT_CHECK(summarize_normal(c).across[0].x == 1.0f); // (a colour's: none)
+    }
     GIANT_CHECK(summarize_color(n).average_at(0.5f).x == 1.0f && summarize_color(n).coverage_at(0.5f) == 1.0f);
     cooked.contents.resize(16);
     GIANT_CHECK(summarize_color(cooked).coverage_at(0.5f) == 1.0f);

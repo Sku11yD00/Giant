@@ -2737,11 +2737,15 @@ float snow_lies(float2 at, float cover, float tilt, float pixel) {
 // `moves`: it may move (render::Blotches not `world`): snow lies evenly on it, or the ground's patches slid over it.
 // `film`: how much of it a film of water lies over (0 to 1), snow aside.
 // `buried`: how much of what sinks there (shape.deep) is filled with snow, level with what lies round it.
-// `afar`: the far field's (a constant: how open it stands by the nearest texel alone).
+// `looks`: the way it faces as how open it stands is judged: its own normal, a leafy crown's bent out from the
+// crown's middle, not a normal map's (its grain leant the look aside); as cs_sun_open has it.
+// `plain`: how open it stands by the cover map's nearest texel alone (a constant: the far field, and
+// what shading shades without cs_sun_open).
+// `known`: how open it stands, where that was found already (0 to 1; below 0: not).
 // `shape`: the ground's own there (GroundShape): what lies low holds water first and longest.
 void weather_surface(Sky s, float3 p, float wet_already, GroundShape shape, inout float3 base, inout float rough, inout float metal,
                      inout float3 n, float3 surface_n, float pixel, bool moves, out float puddle, out float covered,
-                     out float buried, out float film, bool afar = false) {
+                     out float buried, out float film, float3 looks, bool plain = false, float known = -1.0) {
     puddle = 0.0;
     covered = 0.0;
     buried = 0.0;
@@ -2750,7 +2754,7 @@ void weather_surface(Sky s, float3 p, float wet_already, GroundShape shape, inou
         wet_surface(wet_already, base, rough, metal);
         return;
     }
-    const float open = open_sky_for(s, p, n, false, afar);
+    const float open = known >= 0.0 ? known : open_sky_for(s, p, looks, false, plain);
     if (open <= 0.0) {
         wet_surface(wet_already, base, rough, metal);
         return;
