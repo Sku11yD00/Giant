@@ -11,6 +11,8 @@ namespace giant::geometry {
 namespace {
 
 constexpr u32 k_none = 0xFFFFFFFFu;
+// Of what crosses a trunk's height, the most that may be another limb's (a twig's) for the trunk to stand alone there.
+constexpr float k_strays = 0.1f;
 
 Vertex between(const Vertex& a, const Vertex& b, float t) {
     Vertex v;
@@ -140,7 +142,11 @@ TriangleMesh slice_mesh(const TriangleMesh& mesh, float low, float high) {
     return out;
 }
 
-TrunkSection trunk_section(const TriangleMesh& mesh, float y, float reach) {
+namespace {
+// trunk_section, its middle as seen from `under`'s.
+TrunkSection section_about(const TriangleMesh& mesh, float y, float reach, const TrunkSection& under, bool* alone) {
+    const Vec3 about = under.center;
+    float all = 0.0f; // how much crosses the height, in all
     struct Piece {
         Vec3 middle;
         float length;
@@ -158,7 +164,8 @@ TrunkSection trunk_section(const TriangleMesh& mesh, float y, float reach) {
             ends[n++] = lerp(a, b, (y - a.y) / (b.y - a.y));
         }
         if (n < 2) continue;
-        const Vec3 middle = (ends[0] + ends[1]) * 0.5f;
+        const Vec3 middle = (ends[0] + ends[1]) * 0.5f - Vec3{about.x, 0.0f, about.z}; // (from the axis, until the end)
+        all += length(ends[1] - ends[0]);
         if (middle.x * middle.x + middle.z * middle.z > reach * reach) continue;
         pieces.push_back({middle, length(ends[1] - ends[0])});
     }
@@ -187,12 +194,47 @@ TrunkSection trunk_section(const TriangleMesh& mesh, float y, float reach) {
     float nearest = std::numeric_limits<float>::max();
     for (const Piece& p : pieces) nearest = std::min(nearest, std::sqrt(p.middle.x * p.middle.x + p.middle.z * p.middle.z));
     out.center = {0.0f, y, 0.0f};
-    if (!measure(std::max(3.0f * nearest, 0.05f))) return out;
-    for (int pass = 0; pass < 2; ++pass) {
+    const Vec3 axis = out.center;
+    float within = std::max({3.0f * nearest, 1.5f * under.radius, 0.05f});
+    const float first = within;
+    if (!measure(within)) return out;
+    // (The axis close to the bark, as of a trunk that leans or stands beside it: that near, only a
+    // patch of bark was found. Farther, until what is found goes round its own middle; bark open
+    // on one side never does, and is what it was.)
+    const TrunkSection patch = out;
+    const auto goes_round = [&] {
+        u32 seen = 0;
+        for (const Piece& p : pieces) {
+            if (length(p.middle - axis) > within) continue;
+            const float turn = std::atan2(p.middle.x - out.center.x, p.middle.z - out.center.z) / (2.0f * k_pi) + 0.5f;
+            seen |= 1u << std::min(static_cast<u32>(std::max(turn, 0.0f) * 16.0f), 15u);
+        }
+        u32 gap = 0;
+        for (u32 k = 0; k < 32; ++k) { // (twice round: a gap over the start is one)
+            gap = (seen >> (k % 16) & 1u) != 0 ? 0 : gap + 1;
+            if (gap > 3) return false;
+        }
+        return true;
+    };
+    while (!goes_round()) {
+        within *= 1.5f;
+        out.center = axis;
+        if (within > 2.0f * reach || !measure(within)) {
+            out = patch;
+            break;
+        }
+    }
+    const int passes = within > first ? 6 : 2; // (come at from beside it: its middle takes a few more)
+    for (int pass = 0; pass < passes; ++pass) {
         if (!measure(2.0f * out.radius)) return out;
     }
     out.found = out.radius > 0.0f;
     if (!out.found) return out;
+    if (alone != nullptr) {
+        float own = 0.0f;
+        for (const Piece& p : pieces) own += length(p.middle - out.center) <= 1.6f * out.radius ? p.length : 0.0f;
+        *alone = own >= (1.0f - k_strays) * all;
+    }
     // Its outline: the farthest crossing in each step of angle (the bark, not a fold inside it),
     // steps nothing crosses filled from their neighbours, then evened a little.
     std::array<float, k_outline_steps> far{};
@@ -227,6 +269,14 @@ TrunkSection trunk_section(const TriangleMesh& mesh, float y, float reach) {
                          0.25f * rough[(k + 1) % k_outline_steps];
 
     }
+    return out;
+}
+} // namespace
+
+TrunkSection trunk_section(const TriangleMesh& mesh, float y, float reach, const TrunkSection& under, bool* alone) {
+    if (alone != nullptr) *alone = false;
+    TrunkSection out = section_about(mesh, y, reach, under, alone);
+    if (out.found) out.center = out.center + Vec3{under.center.x, 0.0f, under.center.z};
     return out;
 }
 
@@ -585,6 +635,59 @@ std::vector<u8> locks_on_edges(const TriangleMesh& mesh) {
     }
     std::vector<u8> out(mesh.vertices.size(), 0);
     for (usize v = 0; v < mesh.vertices.size(); ++v) out[v] = open[place[v]];
+    return out;
+}
+
+std::optional<TrunkSection> break_section(const TriangleMesh& trunk, const TrunkSection& cut, std::vector<float> limbs) {
+    if (!usable(cut)) return std::nullopt;
+    float top = -std::numeric_limits<float>::infinity();
+    for (const Vertex& v : trunk.vertices) top = std::max(top, v.position.y);
+    const float foot = cut.center.y;
+    // (Each part longer than it is thick: what falls is a capsule.)
+    const float low = foot + std::max(4.0f * cut.radius, 0.6f);
+    float high = k_break_share * top;
+    std::sort(limbs.begin(), limbs.end());
+    const usize under = static_cast<usize>(k_break_limbs * static_cast<float>(limbs.size()));
+    if (under < limbs.size()) high = std::min(high, limbs[under]);
+    if (!std::isfinite(top) || !(high > low)) return std::nullopt;
+    // Up the trunk a little at a time, from where it was cut: it leans, and is not looked for about
+    // the foot's axis. The highest fit one is it.
+    std::optional<TrunkSection> best;
+    constexpr u32 k_looks = 8;
+    TrunkSection under_it = cut;
+    float slimmest = cut.radius;
+    for (u32 k = 1; k <= k_looks; ++k) {
+        // (The last exactly at it: what grows from there is the crown's.)
+        const float y = k == k_looks ? high : foot + (high - foot) * static_cast<float>(k) / static_cast<float>(k_looks);
+        bool alone = false;
+        // (Again about where it was found until that stays: from beside it, only its near side is.)
+        TrunkSection at;
+        for (u32 pass = 0; pass < 4; ++pass) {
+            const Vec3 from = under_it.center;
+            at = trunk_section(trunk, y, 6.0f * cut.radius + 0.5f, under_it, &alone);
+            if (!usable(at)) break;
+            under_it = at;
+            if (std::fabs(at.center.x - from.x) < 0.02f * at.radius && std::fabs(at.center.z - from.z) < 0.02f * at.radius) break;
+        }
+        if (!usable(at)) break; // (lost it)
+        // (Wider than under it: it swells where it is about to fork, or two limbs passed as one.)
+        if (alone && y >= low && at.radius >= 0.25f * cut.radius && at.radius <= 1.03f * slimmest) best = at;
+        slimmest = std::min(slimmest, at.radius);
+    }
+    return best;
+}
+
+BreakMeshes make_break_meshes(const TriangleMesh& trunk, const TrunkSection& cut, std::vector<float> limbs) {
+    BreakMeshes out;
+    const std::optional<TrunkSection> at = break_section(trunk, cut, std::move(limbs));
+    if (!at) return out;
+    const float inf = std::numeric_limits<float>::infinity();
+    out.at = *at;
+    out.butt = slice_mesh(trunk, cut.center.y, at->center.y);
+    out.crown = slice_mesh(trunk, at->center.y, inf);
+    out.butt_splinters = make_splinters(*at, true);
+    out.crown_splinters = make_splinters(*at, false);
+    out.ok = !out.butt.indices.empty() && !out.crown.indices.empty() && !out.butt_splinters.indices.empty() && !out.crown_splinters.indices.empty();
     return out;
 }
 

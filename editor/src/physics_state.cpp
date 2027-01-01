@@ -43,6 +43,7 @@ PhysicsState::PhysicsState()
     m_bodies.set_dust(&m_dust);
     m_forest.set_dust(&m_dust);
     m_forest.set_breaks(&m_bodies.breaks());
+    m_forest.break_height = [this](world::CellCoord cell, u32 point) { return tree_breaks_at(cell, point); };
     m_ballistics.target_of = [this](const sim::RayHit& hit) { return target_of(hit); };
 }
 
@@ -276,11 +277,36 @@ std::vector<sim::TreeSpot> PhysicsState::trees_of(const ScatterPlacer::Cell& pla
             s.chop_at = geometry::k_chop_height * scale; // (where its chop meshes are cut: MeshLibrary::Mesh::chop)
             s.log_length = geometry::k_log_length;
             s.snap = item.tree->snap;
+            s.breaks = item.tree->breaks;
+            s.break_at = -1.0f; // (its mesh says where: tree_breaks_at, asked when it is about to)
         } else {
             s.chop_at = -1.0f; // drawn whole: an axe fells it whole
         }
     }
     return out;
+}
+
+std::optional<float> PhysicsState::tree_breaks_at(world::CellCoord cell, u32 point) const {
+    const ScatterPlacer::Cell* placed = m_scatter != nullptr ? m_scatter->find(cell) : nullptr;
+    if (!break_height || placed == nullptr || placed->serial != m_forest.serial(cell) || point >= placed->points.size()) return std::nullopt;
+    const world::ScatterPoint& p = placed->points[point];
+    const ScatterPlacer::Layers& layers = *placed->layers;
+    if (p.layer >= layers.size() || p.item >= layers[p.layer].items.size()) return std::nullopt;
+    const world::ScatterItem& item = layers[p.layer].items[p.item];
+    const float scale = p.transform.scale.x;
+    if (item.shape == world::Shape::mesh) {
+        const std::optional<float> at = break_height(item.mesh);
+        return at ? std::optional<float>(*at * scale) : std::nullopt;
+    }
+    const world::Kit* kit = item.shape == world::Shape::kit && m_scene_at != nullptr ? m_scene_at->find_kit(item.kit) : nullptr;
+    if (kit == nullptr) return std::nullopt;
+    for (const world::KitPiece& piece : kit->pieces) { // (its wood: the one with a height)
+        if (piece.shape != world::Shape::mesh || !cuttable_wood(piece.mesh)) continue;
+        if (const std::optional<float> at = break_height(piece.mesh); at && *at > 0.0f) {
+            return (static_cast<float>(piece.transform.position.y) + *at * piece.transform.scale.y) * scale;
+        }
+    }
+    return std::nullopt;
 }
 
 void PhysicsState::give(world::CellCoord cell, const ScatterPlacer::Cell& placed) {

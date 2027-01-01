@@ -2798,6 +2798,163 @@ GIANT_TEST("render: d3d12 a soft shadow's slanting edge is a straight line, not 
     GIANT_CHECK(device->validation_errors() == 0);
     device->destroy(target);
 }
+GIANT_TEST("render: d3d12 a sharp shadow's edge close up is a straight line, the sun's and a lamp's; a wire's thin shadow stays") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) {
+        return; // not on Windows
+    }
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) {
+        return;
+    }
+    constexpr u32 k_w = 96, k_h = 64;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+
+    // The camera 0.5 m over the ground looking down through a narrow lens: about 1.8 mm a pixel, the
+    // finest shadow texel (7.8 mm) over four of them. A plate 0.6 m up, turned, casts an edge through
+    // the middle, sharp at that height; its steps were teeth two pixels deep. Then the plate gone and
+    // a wire 6 mm thick in its place.
+    const DVec3 origin{-40'000.0, 120.0, 70'000.0};
+    std::vector<Instance> instances(2);
+    instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
+    instances[0].position = origin;
+    instances[0].scale = {40.0f, 1.0f, 40.0f};
+    instances[1].mesh = renderer->builtin(BuiltinMesh::cube);
+    std::vector<Material> materials(1);
+    materials[0].base_color = {0.7f, 0.7f, 0.7f};
+    materials[0].roughness = 0.9f;
+    FrameInput frame = measured_frame();
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.antialiasing = false;
+    frame.settings.gi = false;
+    frame.settings.ambient_occlusion = false;
+    frame.settings.contact_shadows = false;
+    frame.view.position = origin + DVec3{0.0, 0.5, 0.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -k_pi * 0.5f);
+    frame.view.vertical_fov_degrees = 13.2f;
+    frame.instances = instances;
+    frame.materials = materials;
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{0.6f, 0.8f, 0.0f});
+    frame.lighting.sun_light = {3.0f, 3.0f, 3.0f};
+    frame.lighting.sky_light = {0.1f, 0.1f, 0.1f};
+    frame.lighting.ground_light = {0.1f, 0.1f, 0.1f};
+    const auto draw = [&] {
+        for (int i = 0; i < 24; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        GIANT_CHECK(renderer->last_stats().shadows && renderer->last_stats().shadow_waiting == 0);
+        return device->read_texture(target);
+    };
+    // How far the shadow's edge lies off the straight line through it, in pixels (rms).
+    const auto off_line = [&](const std::vector<u8>& image, const char* what, float degrees) {
+        GIANT_CHECK(image.size() == k_w * k_h * 4);
+        if (image.size() != k_w * k_h * 4) {
+            return 99.0;
+        }
+        const auto at = [&](u32 x, u32 y) { return double(image[(static_cast<usize>(y) * k_w + x) * 4]); };
+        std::vector<double> ys, xs;
+        for (u32 y = 2; y + 2 < k_h; ++y) {
+            const double left = at(1, y), right = at(k_w - 2, y);
+            const double half = 0.5 * (left + right);
+            for (u32 x = 1; std::abs(left - right) > 40.0 && x < k_w; ++x) {
+                if ((at(x - 1, y) < half) != (at(x, y) < half)) {
+                    ys.push_back(double(y));
+                    xs.push_back(double(x - 1) + (half - at(x - 1, y)) / (at(x, y) - at(x - 1, y)));
+                    break;
+                }
+            }
+        }
+        GIANT_CHECK(ys.size() >= 50);
+        if (ys.size() < 50) {
+            return 99.0;
+        }
+        double my = 0.0, mx = 0.0, syy = 0.0, sxy = 0.0, squares = 0.0;
+        for (usize i = 0; i < ys.size(); ++i) {
+            my += ys[i] / double(ys.size());
+            mx += xs[i] / double(ys.size());
+        }
+        for (usize i = 0; i < ys.size(); ++i) {
+            syy += (ys[i] - my) * (ys[i] - my);
+            sxy += (ys[i] - my) * (xs[i] - mx);
+        }
+        for (usize i = 0; i < ys.size(); ++i) {
+            const double off = xs[i] - (mx + sxy / syy * (ys[i] - my));
+            squares += off * off;
+        }
+        const double rms = std::sqrt(squares / double(ys.size()));
+        std::printf("%s, turned %.0f: %zu rows, slope %.3f, off the line %.2f pixels rms\n", what, double(degrees), ys.size(), sxy / syy, rms);
+        GIANT_CHECK(std::abs(std::abs(sxy / syy) - std::tan(double(degrees * k_pi / 180.0f))) < 0.04);
+        return rms;
+    };
+    // A wire's shadow: the darkest pixel a row against the lit ground, in the row where it shows least, percent.
+    const auto faintest = [&](const std::vector<u8>& image, const char* what) {
+        int faint = image.size() == k_w * k_h * 4 ? 0 : 100;
+        for (u32 y = 2; faint < 100 && y + 2 < k_h; ++y) {
+            int least = 255, most = 0;
+            for (u32 x = 0; x < k_w; ++x) {
+                least = std::min(least, int(image[(static_cast<usize>(y) * k_w + x) * 4]));
+                most = std::max(most, int(image[(static_cast<usize>(y) * k_w + x) * 4]));
+            }
+            faint = std::max(faint, least * 100 / std::max(most, 1));
+        }
+        std::printf("%s: %d %% of the lit ground's value where it is faintest\n", what, faint);
+        return faint;
+    };
+    const auto turned = [](float degrees) { return quat_from_axis_angle({0.0f, 1.0f, 0.0f}, degrees * k_pi / 180.0f); };
+    for (const float degrees : {5.0f, 8.0f, 17.0f}) {
+        // (The plate's edge towards -x, its middle over where the sun through the picture's middle meets it.)
+        instances[1].position = origin + DVec3{0.45 + 1.0 / std::cos(double(degrees * k_pi / 180.0f)), 0.6, 0.0};
+        instances[1].rotation = turned(degrees);
+        instances[1].scale = {2.0f, 0.004f, 2.0f};
+        // (The 3 x 3 filter alone: 0.35 to 0.76; laid along the edge 0.00 to 0.30, worked out over where the texels fall.)
+        GIANT_CHECK(off_line(draw(), "the sun's shadow", degrees) < 0.34);
+    }
+    instances[1].position = origin + DVec3{0.45, 0.6, 0.0};
+    instances[1].rotation = turned(17.0f);
+    instances[1].scale = {0.006f, 0.006f, 2.0f};
+    GIANT_CHECK(faintest(draw(), "a wire in the sun") < 75);
+    // The same by a lamp 2 m up, plate and wire half way: a texel of its tile is 16 mm there (31 in a
+    // far lamp's), nine pixels.
+    std::vector<LocalLight> lights(1);
+    lights[0].position = origin + DVec3{-0.3, 2.0, 0.1};
+    lights[0].range = 8.0f;
+    lights[0].color = {12.0f, 12.0f, 12.0f};
+    lights[0].shadow_id = 77;
+    frame.lights = lights;
+    frame.lighting.sun_light = {0.0f, 0.0f, 0.0f};
+    for (const float degrees : {8.0f, 17.0f}) {
+        const double turn = double(degrees * k_pi / 180.0f);
+        instances[1].position = origin + DVec3{-0.15 + std::cos(turn), 1.0, 0.05 - std::sin(turn)};
+        instances[1].rotation = turned(degrees);
+        instances[1].scale = {2.0f, 0.004f, 2.0f};
+        // (Four taps alone: 0.5 to 2.2; laid along the edge 0.07 to 0.19, both worked out.)
+        GIANT_CHECK(off_line(draw(), "a lamp's shadow", degrees) < 0.8);
+    }
+    instances[1].position = origin + DVec3{-0.15, 1.0, 0.05};
+    instances[1].scale = {0.014f, 0.014f, 2.0f};
+    GIANT_CHECK(faintest(draw(), "a wire by a lamp") < 75);
+    GIANT_CHECK(!device->device_lost());
+    GIANT_CHECK(device->validation_errors() == 0);
+    device->destroy(target);
+}
+
 GIANT_TEST("render: d3d12 shadows move with the sun between the sun's steps, each as far as its caster, and do not jump at a step") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::d3d12;
@@ -3322,6 +3479,40 @@ GIANT_TEST("render: d3d12 global illumination bounces colour and shuts out the s
                     int{light_only[i + 2]});
         GIANT_CHECK(light_only[i + 1] > 60 && std::abs(int{light_only[i + 1]} - int{light_only[i + 2]}) <= 3);
         GIANT_CHECK(light_only[i] >= light_only[i + 1]);
+    }
+    // A pane of glass lying over the ground beside the wall, under snow: its film's light at half size
+    // (cs_bounce_glass) against each pixel's own, the same picture likewise.
+    frame.settings.debug_view = DebugView::lit;
+    frame.settings.clouds = false;
+    frame.sky.on = true;
+    frame.sky.snow_cover = 1.0f;
+    instances.push_back(instances[1]);
+    instances[2].position = origin + DVec3{-1.0, 1.0, 0.0};
+    instances[2].scale = {4.0f, 0.02f, 4.0f};
+    instances[2].material = 2;
+    materials.emplace_back();
+    materials[2].glass = true;
+    materials[2].roughness = 0.05f;
+    frame.instances = instances;
+    frame.materials = materials;
+    const auto film = draw(true);
+    GIANT_CHECK(renderer->last_stats().glass && renderer->last_stats().glass_film_pass);
+    frame.settings.half_size_bounce = false;
+    const auto film_own = draw(true);
+    GIANT_CHECK(renderer->last_stats().glass && !renderer->last_stats().glass_film_pass);
+    if (film.size() == k_w * k_h * 4 && film_own.size() == film.size()) {
+        int most = 0;
+        double total = 0.0;
+        for (usize i = 0; i < film.size(); ++i) {
+            if (i % 4 == 3) continue;
+            const int d = std::abs(int{film[i]} - int{film_own[i]});
+            most = std::max(most, d);
+            total += d;
+        }
+        const double mean = total / (static_cast<double>(k_w) * k_h * 3.0);
+        std::printf("snowed on glass at half size against each pixel's own: largest step %d, mean %.3f levels\n", most, mean);
+        GIANT_CHECK(most <= 8);
+        GIANT_CHECK(mean <= 0.5);
     }
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);
@@ -16751,8 +16942,8 @@ GIANT_TEST("render: glass is drawn in a pass of its own after shading, only with
     frame.instances = instances;
     st = s.settle(frame);
     GIANT_CHECK(st.glass && timed("glass"));
-    // Its far walls (off by default): glass drawn once more for its last surfaces (more draws), and not with the setting off.
-    GIANT_CHECK(!st.glass_back_walls);
+    // Its far walls (on by default): glass drawn once more for its last surfaces (more draws), and not with the setting off.
+    GIANT_CHECK(st.glass_back_walls);
     frame.settings.glass_back_walls = true;
     st = s.settle(frame);
     GIANT_CHECK(st.glass_back_walls);
@@ -16761,6 +16952,20 @@ GIANT_TEST("render: glass is drawn in a pass of its own after shading, only with
     st = s.settle(frame);
     GIANT_CHECK(st.glass && !st.glass_back_walls && st.draws < two_layers);
     frame.settings.glass_back_walls = true;
+    // Frosted or snowed on, its film's light in a pass at half size; not on a mild day, nor with half_size_bounce off.
+    GIANT_CHECK(!st.glass_film_pass);
+    frame.sky.on = true;
+    st = s.settle(frame);
+    GIANT_CHECK(st.glass && !st.glass_film_pass);
+    frame.sky.frost = 1.0f;
+    st = s.settle(frame);
+    GIANT_CHECK(st.glass && st.half_size_bounce && st.glass_film_pass);
+    frame.settings.half_size_bounce = false;
+    st = s.settle(frame);
+    GIANT_CHECK(st.glass && !st.glass_film_pass);
+    frame.settings.half_size_bounce = true;
+    frame.sky.frost = 0.0f;
+    frame.sky.on = false;
     // The setting off, or a debug view: drawn solid, as before.
     frame.settings.glass = false;
     st = s.settle(frame);

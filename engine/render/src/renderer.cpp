@@ -37,6 +37,7 @@
 #include "skin_lod.h"
 #include "sky_zones.h"
 #include "smaa.h"
+#include "frost_map.h"
 #include "streaming.h"
 #include "relief.h"
 #include "subsurface.h"
@@ -636,7 +637,7 @@ Renderer::~Renderer() {
           m_shadow_clear_pages, m_shadow_clear_words, m_lamp_bounds_faces, m_light_clear, m_light_voxels, m_sky_view_pass,
           m_cloud_map_pass, m_high_cloud_map_pass, m_cloud_shadow_pass, m_cloud_stir_pass, m_clouds_pass, m_cloud_filter_pass, m_cover_pass, m_cover_guide_pass, m_shelter_pass, m_sky_multi_pass, m_sky_aerial_pass,
           m_air_light_pass, m_zone_fog_pass, m_sky_ambient_pass, m_aurora_pass, m_skin, m_histogram_clear, m_histogram, m_bloom_down, m_dof_pass, m_bloom_up, m_post,
-          m_ao_gtao, m_ao_denoise, m_bounce_pass, m_sun_view_pass, m_far_pass, m_sun_pass, m_sun_open_pass, m_edge_reset, m_edge_args, m_edge_shade, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy, m_water, m_water_sea, m_water_lip, m_water_over, m_water_line, m_particle_prepare, m_particle_draw, m_particle_composite,
+          m_ao_gtao, m_ao_denoise, m_bounce_pass, m_bounce_glass_pass, m_sun_view_pass, m_far_pass, m_sun_pass, m_sun_open_pass, m_edge_reset, m_edge_args, m_edge_shade, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy, m_water, m_water_sea, m_water_lip, m_water_over, m_water_line, m_particle_prepare, m_particle_draw, m_particle_composite,
           m_resolve_spread, m_resolve_direct_spread, m_mirror_pass, m_subsurface_pass, m_hair_pose, m_hair_shadow_front,
           m_hair_shadow_sums, m_hair_light_pass, m_hair_front, m_hair_draw, m_hair_composite, m_hair_depth_pass,
           m_relief_step, m_relief_pick, m_relief_need, m_relief_emit, m_raster_relief[0], m_raster_relief[1],
@@ -697,6 +698,7 @@ Renderer::~Renderer() {
     m_device.destroy(m_voxel_light);
     m_device.destroy(m_voxel_lamps);
     m_device.destroy(m_smaa_area);
+    m_device.destroy(m_frost_map);
     m_device.destroy(m_smaa_search);
     for (Mesh& mesh : m_meshes) {
         destroy(mesh);
@@ -891,6 +893,7 @@ bool Renderer::init() {
     pipelines.compute(m_dof_pass, shaders::dof_cs(), "depth of field");
     pipelines.compute(m_ao_gtao, shaders::ao_gtao_cs(), "ambient occlusion");
     pipelines.compute(m_bounce_pass, shaders::resolve_bounce_cs(), "bounce light at half size");
+    pipelines.compute(m_bounce_glass_pass, shaders::resolve_bounce_glass_cs(), "bounce light on frosted glass");
     pipelines.compute(m_sun_pass, shaders::resolve_sun_cs(), "sun shadows in a pass of their own");
     pipelines.compute(m_sun_open_pass, shaders::resolve_sun_open_cs(), "sun shadows, and how open to the sky");
     pipelines.compute(m_sun_view_pass, shaders::resolve_sun_view_cs(), "sun shadows: how they were found");
@@ -1304,7 +1307,7 @@ bool Renderer::init() {
           m_reflect, m_resolve_direct, m_shadow_vertex, m_shadow_clear_pages, m_shadow_clear_words, m_lamp_bounds_faces, m_light_clear,
           m_light_voxels, m_sky_view_pass, m_cloud_map_pass, m_high_cloud_map_pass, m_cloud_shadow_pass, m_cloud_stir_pass, m_clouds_pass, m_cloud_filter_pass, m_cover_pass, m_cover_guide_pass, m_shelter_pass,
           m_sky_multi_pass, m_sky_aerial_pass, m_air_light_pass, m_zone_fog_pass, m_sky_ambient_pass, m_aurora_pass, m_skin, m_histogram_clear, m_histogram,
-          m_bloom_down, m_dof_pass, m_bloom_up, m_post, m_ao_gtao, m_ao_denoise, m_bounce_pass, m_sun_pass, m_sun_open_pass, m_sun_view_pass, m_far_pass, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy,
+          m_bloom_down, m_dof_pass, m_bloom_up, m_post, m_ao_gtao, m_ao_denoise, m_bounce_pass, m_bounce_glass_pass, m_sun_pass, m_sun_open_pass, m_sun_view_pass, m_far_pass, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy,
           m_water, m_water_sea, m_water_lip, m_water_over, m_water_line, m_particle_prepare, m_particle_draw, m_particle_composite, m_resolve_spread,
           m_resolve_direct_spread, m_mirror_pass, m_subsurface_pass, m_hair_pose, m_hair_shadow_front, m_hair_shadow_sums,
           m_hair_light_pass, m_hair_front, m_hair_draw, m_hair_composite, m_hair_depth_pass, m_glass}) {
@@ -1320,6 +1323,21 @@ bool Renderer::init() {
     }
     m_smaa_area = tables.area;
     m_smaa_search = tables.search;
+    {
+        // Frost's feathers on glass: a picture built in, its smaller levels made here, read by ps_glass where a pane is frosted.
+        rhi::TextureDesc feathers;
+        feathers.width = k_frost_map_size;
+        feathers.height = k_frost_map_size;
+        feathers.format = rhi::Format::r8_unorm;
+        feathers.usage = rhi::TextureUsage::sampled;
+        feathers.name = "frost feathers";
+        const std::vector<u8> grown = frost_feathers(feathers.mips);
+        if (!grown.empty()) m_frost_map = m_device.create_texture(feathers, grown);
+        if (!m_frost_map.valid()) {
+            log_error("render", "could not create frost's feather texture");
+            return false;
+        }
+    }
     // Auto exposure's histogram and its read-back copies (small: made once).
     {
         rhi::BufferDesc bins;
@@ -7888,6 +7906,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     push.tile_rows = data.tile_rows;
     push.specular_aa = settings.specular_antialiasing ? 1u : 0u;
     gpu::ResolveExtras extras{};
+    extras.frost_map = m_device.read_descriptor(m_frost_map); // (frost on glass: glass_wear)
     if (data.glow.data != nullptr) {
         extras.glow = data.glow.descriptor;
         extras.glow_offset = static_cast<u32>(data.glow.offset);
@@ -8190,7 +8209,10 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     // which works its own out).
     const bool half_bounce = frame.settings.half_size_bounce && gi && lit_view && m_bounce_ready;
     extras.bounce = half_bounce ? m_device.read_descriptor(m_bounce_light) : data.frame.descriptor;
-    extras.bounce_on = half_bounce ? 1u : 0u;
+    // (And glass's under frost or snow, over it once shading is done: draw_glass.)
+    m_glass_film_pass = half_bounce && m_glass_drawn && m_bounce_glass_pass.valid() && frame.settings.debug_view == DebugView::lit &&
+                        frame.sky.on && (frame.sky.frost > 0.0f || frame.sky.snow_cover > 0.0f);
+    extras.bounce_on = (half_bounce ? 1u : 0u) | (m_glass_film_pass ? 2u : 0u);
     m_stats.half_size_bounce = half_bounce;
     // The sun's shadows likewise (in the shadow views it hands on how its lookup went).
     // (No memory for its texture: the sun with no shadows on it, until the next size.)
@@ -8518,6 +8540,20 @@ rhi::TextureHandle Renderer::draw_glass(rhi::CommandList& cmd, const FrameData& 
     // One draw over the screen: the light as it is, and where glass is nearest, the glass over it.
     gpu::ResolvePush push = *m_glass_push;
     push.vis = m_device.read_descriptor(m_glass_vis);
+    m_stats.glass_film_pass = m_glass_film_pass;
+    if (m_glass_film_pass) {
+        // (resolve.slang's cs_bounce_glass, into the frame's own bounce light: every reader of that is done.)
+        cmd.barrier(m_bounce_light, rhi::ResourceState::shader_write);
+        gpu::ResolvePush film = push;
+        film.behind = m_device.write_descriptor(m_bounce_light);
+        film.background[0] = film.background[1] = film.background[2] = film.background[3] = 0.0f; // (no land: `land.on`)
+        film.depth = 0u;
+        film.specular_aa = 0u;
+        cmd.set_pipeline(m_bounce_glass_pass);
+        cmd.push(film);
+        cmd.dispatch((m_width + 7) / 8, (m_height + 7) / 8);
+        cmd.barrier(m_bounce_light, rhi::ResourceState::shader_read);
+    }
     push.far_vis = rhi::k_no_descriptor;
     if (m_glass_far_drawn) {
         cmd.barrier(m_glass_far_vis, rhi::ResourceState::shader_read);

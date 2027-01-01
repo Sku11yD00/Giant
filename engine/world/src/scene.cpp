@@ -2402,6 +2402,7 @@ Json scatter_json(std::span<const ScatterLayer> layers) {
                                 {"height", i.tree->height},
                                 {"strength", i.tree->strength}};
                 if (i.tree->snap != k_default_tree_snap) item["tree"]["snap"] = i.tree->snap;
+                if (i.tree->breaks != k_default_tree_breaks) item["tree"]["breaks"] = i.tree->breaks;
             }
             items.push_back(std::move(item));
         }
@@ -2744,6 +2745,10 @@ Json damage_json(CellDamage damage) {
             if (t.cut > 0.0f) tree["cut"] = t.cut;
             if (t.logged) tree["logged"] = true;
             if (t.snapped) tree["snapped"] = true;
+            if (t.broken > 0.0f) {
+                Json butt = {{"broken", t.broken}};
+                tree["butt"] = transform_json(butt, t.butt_position, t.butt_rotation, t.scale);
+            }
             trees.push_back(transform_json(tree, t.position, t.rotation, t.scale));
         }
         out["trees"] = std::move(trees);
@@ -5704,6 +5709,13 @@ void read_damage(Reader& r, const std::string& path, CellCoord cell, CellDamage&
             if (tr.get("cut", false) != nullptr) tr.number("cut", t.cut, 0, 1e8);
             if (tr.get("logged", false) != nullptr) tr.boolean("logged", t.logged);
             if (tr.get("snapped", false) != nullptr) tr.boolean("snapped", t.snapped);
+            if (const Json* butt = tr.get("butt", false); butt != nullptr && tr.ok()) {
+                Reader br(*butt, path + "trees[" + std::to_string(i) + "].butt", error);
+                Vec3 scale{1.0f, 1.0f, 1.0f}; // (the tree's own)
+                if (br.get("broken", true) != nullptr) br.number("broken", t.broken, 0, 1e8);
+                read_transform(br, t.butt_position, t.butt_rotation, scale);
+                br.finish();
+            }
             read_transform(tr, t.position, t.rotation, t.scale);
             if (tr.ok() && !(cell_of({t.x, 0.0, t.z}) == cell)) tr.fail("x", where);
             tr.finish();
@@ -6397,6 +6409,7 @@ void read_scatter_layer(const Json& json, const std::string& path, ScatterLayer&
                 tree_reader.number("height", tree.height, 0.1, 1000);
                 tree_reader.number("strength", tree.strength, 0, 1e9);
                 if (tree_reader.get("snap", false) != nullptr) tree_reader.number("snap", tree.snap, 0, k_max_tree_snap);
+                if (tree_reader.get("breaks", false) != nullptr) tree_reader.number("breaks", tree.breaks, 0, k_max_tree_snap);
                 tree_reader.finish();
                 item.tree = tree;
             }

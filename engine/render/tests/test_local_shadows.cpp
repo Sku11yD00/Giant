@@ -40,7 +40,7 @@ void plan(LocalShadows& s, const std::vector<LocalLight>& lights, u32 budget = 2
 
 // Small tiles for lights further than 6 of their ranges (a point light's).
 void small_from_six(LocalShadows& s) {
-    s.pixel_angle = (1.0f + 4.0f / 128.0f) / (128.0f * 6.0f);
+    s.pixel_angle = (1.0f + 8.0f / 128.0f) / (128.0f * 6.0f);
 }
 
 const LocalShadows::Shadowed* shadowed(const LocalShadows& s, u32 light) {
@@ -527,9 +527,9 @@ GIANT_TEST("local shadows: a light far from the camera takes small tiles, a quar
     for (u32 f = 0; f < 6; ++f) {
         const LocalShadows::Face& face = s.draws()[6 + f];
         GIANT_CHECK(face.tile == b->record.tile + f && face.size == 128);
-        GIANT_CHECK(std::abs(face.tan_half - (1.0f + 4.0f / 128.0f)) < 1e-6f && face.tan_half == b->record.tan_half);
+        GIANT_CHECK(std::abs(face.tan_half - (1.0f + 8.0f / 128.0f)) < 1e-6f && face.tan_half == b->record.tan_half);
     }
-    GIANT_CHECK(std::abs(a->record.tan_half - (1.0f + 4.0f / 256.0f)) < 1e-6f);
+    GIANT_CHECK(std::abs(a->record.tan_half - (1.0f + 8.0f / 256.0f)) < 1e-6f);
     // Nothing changes while the camera stays, or moves a little about the line (6 ranges: 30 m):
     // from 31 m off the first keeps its large tiles, and the second, 25 m off, its small ones.
     run({1.0, 0.0, 0.0});

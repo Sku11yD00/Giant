@@ -1302,6 +1302,7 @@ float3 local_lighting(Extras e, Frame f, float2 position, float3 world, float3 s
     const float f90 = lerp(lobes.f90, 1.0, metallic);
     const float3 diffuse_color = base * (1.0 - metallic);
     const float n_dot_v = max(dot(n, v), 1e-4);
+    const float pixel_size = depth * 2.0 / max(f.p11 * f.height, 1e-6) * shown_pixels(f);
     const float2 ab = dfg_lookup(e, n_dot_v, sqrt(alpha));
     const float3 energy = 1.0 + f0 * (1.0 / max(ab.x + ab.y, 0.05) - 1.0);
     // Rects' lobe (lights.slang's LTC): the pixel's, made at its first rect.
@@ -1336,7 +1337,8 @@ float3 local_lighting(Extras e, Frame f, float2 position, float3 world, float3 s
         }
         if (lobes.hair) {
             // Hair cards: lit from either side, shadowed on the light's
-            // (not asked where none of it would show).
+            // (not asked where none of it would show; their shadow's edges plain: thin
+            // cards, and a place of its own here for the longer filter does not fit).
             // From behind only by lamps that cast shadows: of the others
             // nothing says a head is in the way.
             const bool shadowed = light.shadow != 0u && e.local.atlas_on != 0u;
@@ -1362,14 +1364,18 @@ float3 local_lighting(Extras e, Frame f, float2 position, float3 world, float3 s
             sum += t;
             diffuse_part += t;
         }
+        // Its shadow, a panel's (from its middle: a point light's tiles) or a lamp's: asked for in one
+        // place, for each holds its own copy of a long piece of code ("Shader sizes" in
+        // docs/architecture.md).
+        float seen = 1.0;
+        if (light.shadow != 0u && e.local.atlas_on != 0u && (rect || max(n_dot_l, plain_dot_l) > 0.0)) {
+            seen = light_shadow(e.local, b, light, shadow_world, surface_n, pixel_size);
+        }
         if (rect) {
             // The whole panel (lights.slang's LTC): its highlight is its
             // shape, its light the broad face's. Its shadow is from its
             // middle (a point light's tiles), the window by its middle too.
-            float reach = light_window(light, d2);
-            if (light.shadow != 0u && e.local.atlas_on != 0u && reach > 0.0) {
-                reach *= light_shadow(e.local, b, light, shadow_world, surface_n);
-            }
+            const float reach = light_window(light, d2) * seen;
             if (reach <= 0.0 || e.dfg_size < 2u) {
                 continue;
             }
@@ -1394,11 +1400,9 @@ float3 local_lighting(Extras e, Frame f, float2 position, float3 world, float3 s
         if (max(n_dot_l, plain_dot_l) <= 0.0) {
             continue;
         }
-        if (light.shadow != 0u && e.local.atlas_on != 0u) {
-            falloff *= light_shadow(e.local, b, light, shadow_world, surface_n);
-            if (falloff <= 0.0) {
-                continue;
-            }
+        falloff *= seen;
+        if (falloff <= 0.0) {
+            continue;
         }
         const float3 h = safe_normalize(v + l, n);
         const float n_dot_h = saturate(dot(n, h));
@@ -2546,7 +2550,14 @@ static float4 g_glass_film = float4(0.0, 0.0, 0.0, 0.0);
 // twentieth of its reflection, which the voxel cone's single nearest voxels do for as well as the
 // eight blended round each (smooth reflections, half the glass pass's cost on a tower's face).
 static float g_glass_fresnel = 1.0;
+// How far frost or snow covers the glass here (ps_glass's, from glass_wear): a white, matte film gives
+// back no image, so the cone fades out under it, gone at a quarter (k_glass_matte_fade). Half frosted,
+// the film's roughness is in the cone's widest, blended reach: on a frosted pane filling a 4K screen
+// those cones were 3 ms of the glass pass.
+static float g_glass_matte = 0.0;
+static const float k_glass_matte_fade = 4.0;
 static const float k_glass_smooth_fresnel = 0.12;
+static const float k_glass_hollow_bend = 0.2; // of the near wall's bend, left on a hollow thing: with none a bowl reads as a flat pane
 
 // A leafy crown's normal: bent out from the middle of the instance (its bounding sphere) by `canopy`, as one
 // rounded mass.
@@ -3314,9 +3325,27 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     float4 bounce = float4(0.0, 0.0, 0.0, 0.0);
     // (Glass, g_glass_pass: no colour to light but its wear's faint film, and its reflections the
     // voxel cone's at full weight, which knows the sky hidden as well as the bounce light would:
-    // none looked up. Frosted or worn glass past the cone's fade still takes it, to dim the sky.)
+    // none looked up. Frosted or worn glass past the cone's fade, and glass under frost or snow by as
+    // much as it is covered (g_glass_matte: its cone fades out there), still needs the place's light,
+    // to dim the sky on its film: the nearest lit voxels', without a solid surface's search along its
+    // edges (`beside`), which a film a hair thick has no use for. Cheaper stand-ins looked wrong: one
+    // wide cone out of the pane lit it by the ground alone, and the frame's bounce light behind the
+    // pane by the room behind a window seen from the street.)
     const bool cone_all = (extras.reflect_on & 1u) != 0u && dry_rough <= k_voxel_reflection_rough - k_reflection_fade;
-    if (extras.gi_on != 0 && !(g_glass_pass && cone_all)) {
+    const float film_light = g_glass_pass ? max(cone_all ? 0.0 : 1.0, saturate(g_glass_matte * k_glass_matte_fade)) : 0.0;
+    if (extras.gi_on != 0 && g_glass_pass) {
+        if (film_light > 0.0) {
+            // (Under frost or snow from its own pass at half size, cs_bounce_glass.)
+            bounce.w = -1.0;
+            if ((extras.bounce_on & 2u) != 0u && g_glass_matte > 0.0) {
+                bounce = read_texture(extras.bounce).Load(int3(int2(pixel), 0));
+            }
+            if (bounce.w < 0.0) {
+                bounce = voxel_bounce(w, write_buffer(extras.gi_light), f, world, surface_n, false, false);
+            }
+            bounce.w *= film_light;
+        }
+    } else if (extras.gi_on != 0 && !g_glass_pass) {
         // (One leaf's bounce light does for the others in its pixel: it changes over metres,
         // and the leaves of a crown are lit as one rounded mass.)
         // (Nor the own surface's for an edge pixel's others, a share of a pixel each: bounce light
@@ -3346,7 +3375,12 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         const float3 q = world - extras.planar_center.xyz;
         const float2 on = float2(dot(q, extras.planar_across.xyz), dot(q, extras.planar_up.xyz));
         if (all(abs(on) <= float2(1.0, 1.0))) {
-            planar = extras.planar_fade * saturate((k_planar_rough - rough) / k_planar_fade) *
+            // (Glass by its own smoothness, not its wear's film: under a fingerprint or a dried spot the
+            // image gave way to the voxel cone's blocky copy, a coloured blotch each. Frost and snow
+            // take the image away as they do the cone.)
+            const float shown_rough = g_glass_pass ? unglazed : rough;
+            const float bare = g_glass_pass ? saturate(1.0 - g_glass_matte * k_glass_matte_fade) : 1.0;
+            planar = extras.planar_fade * bare * saturate((k_planar_rough - shown_rough) / k_planar_fade) *
                      saturate(2.0 - abs(off) / k_planar_reach) *
                      saturate((dot(surface_n, extras.planar_plane.xyz) - 0.99) * 200.0);
         }
@@ -3355,6 +3389,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         // (Not for hair cards: a card's mirror direction says nothing of
         // strands; the hemisphere's light does for them.)
         cone_weight = lobes.hair ? 0.0 : saturate((k_voxel_reflection_rough - dry_rough) / k_reflection_fade);
+        if (g_glass_pass) cone_weight *= saturate(1.0 - g_glass_matte * k_glass_matte_fade);
         if (cone_weight > 0.0) {
             const float roughness = clamp(dry_rough, 0.045, 1.0);
             const float3 r = reflect(-safe_normalize(-from_eye, n), n);
@@ -3753,6 +3788,7 @@ struct GlassWear {
     float rough; // the roughness its reflections take there at the least
     float dim;   // the share of what shows through it that it takes
     float blur;  // the roughness what shows through takes there at the least
+    float matte; // frost's and snow's cover (g_glass_matte)
 };
 
 // Four numbers (0 to 1) for a cell.
@@ -3791,12 +3827,17 @@ GlassWeather no_glass_weather() {
 static const float k_drop_cell = 0.006;   // metres: a raindrop's cell on glass
 static const float k_trail_cell = 0.025;  // metres across a drop's trail's cell (and 12 times that down it)
 
+// Frost's feathers: a tile of fern frost (src/frost_map.h, Extras::frost_map) laid flat on the glass.
+static const float k_fern_tile = 0.3;           // metres the tile spans
+static const float k_fern_texel = 0.3 / 1024.0; // metres a texel of its finest level (k_frost_map_size)
+
 GlassWear glass_wear(Extras e, Hit s, float footprint, GlassWeather weather) {
     GlassWear w;
     w.film = float3(0.0, 0.0, 0.0);
     w.rough = 0.0;
     w.dim = 0.0;
     w.blur = 0.0;
+    w.matte = 0.0;
     // (Drops and snow are the weather's own: on glass with grime off as well.)
     const uint bits = e.grime_on != 0u ? read_buffer(e.grime).Load(e.grime_offset + min(s.material, e.grime_count) * 32u + 24u) : 0u;
     const bool weathered = weather.spotted + weather.frost + weather.drops + weather.snow > 0.0;
@@ -3953,20 +3994,42 @@ GlassWear glass_wear(Extras e, Hit s, float footprint, GlassWeather weather) {
     // Frost: feathered crystals over patches that close up as it grows, then all of it.
     float frost = 0.0;
     if (weather.frost > 0.0) {
-        // (Two scales mixed, softly edged: one scale cut sharply drew square patches.)
-        const float patches = 0.65 * grime_noise(q * 14.0, wrap, 61u) + 0.35 * grime_noise(q * 37.0, wrap, 63u);
-        const float cover = smoothstep(0.0, 0.35, patches + weather.frost * 1.2 - 0.9);
-        // (Its crystals only once a cell spans several pixels: nearer a pixel they read as static.)
-        // (Faint and a few millimetres across: finer and stronger they were television static at 35 cm.)
-        const float crystals = lerp(0.6, grime_noise(q * 220.0, wrap, 62u), saturate(0.0004 / max(footprint, 1e-6) - 0.5));
-        frost = cover * (0.86 + 0.14 * crystals);
+        // How far it has grown here: more where the pane is coldest (broad, soft differences, with no
+        // edge of their own: the ferns draw the edges), all of it as the frost closes.
+        const float patches = 0.65 * grime_noise(q * 6.0, wrap, 61u) + 0.35 * grime_noise(q * 17.0, wrap, 63u);
+        const float grown = saturate(weather.frost * 1.5 - 0.55 + 0.7 * patches);
+        // Its ferns, read from their tile (a picture of window frost, Extras::frost_map) along the two of
+        // the thing's own axes the face lies along most (flat on a pane or a box; a round wall takes them
+        // stretched where it turns between axes), at the level a pixel spans: far off its mean, with
+        // nothing left to shimmer. Frost grows along its ferns: thin, their stems alone on clear glass;
+        // then their barbs; closed up, a white film the ferns stand out of, a second reading of the tile
+        // (turned, larger) filling what the first left bare.
+        const float3 lean = abs(nl);
+        const uint out_of = lean.x > lean.y ? (lean.x > lean.z ? 0u : 2u) : (lean.y > lean.z ? 1u : 2u);
+        const float2 flat = out_of == 0u ? q.yz : (out_of == 1u ? q.zx : q.xy);
+        Texture2D<float4> feathers_map = read_texture(e.frost_map);
+        const SamplerState wrapped = get_sampler(k_sampler_linear_wrap);
+        const float level = log2(max(footprint / k_fern_texel, 1.0));
+        const float first = feathers_map.SampleLevel(wrapped, flat / k_fern_tile, level).r;
+        const float closed = smoothstep(0.6, 1.0, grown);
+        float ferns = first;
+        [branch] if (closed > 0.0) {
+            const float2 turned = float2(flat.x * 0.74 + flat.y * 0.67, flat.y * 0.74 - flat.x * 0.67) * 0.73 + float2(0.31, 0.57);
+            ferns = max(first, closed * feathers_map.SampleLevel(wrapped, turned / k_fern_tile, max(level - 0.45, 0.0)).r);
+        }
+        // (The picture's brightest are the stems: the threshold falls as it grows. Far off, where the tile
+        // is its mean, the same share of the pane whitens evenly.)
+        const float low = 1.0 - grown * 1.15;
+        const float drawn = saturate((ferns - low) / max(0.35 - 0.2 * grown, 0.05));
+        frost = saturate(lerp(drawn * (0.55 + 0.45 * ferns), 0.72 + 0.28 * ferns, closed)) * saturate(grown * 8.0);
     }
     const float snow = weather.snow;
     w.film = smudge * float3(0.012, 0.0118, 0.0114) + print * float3(0.02, 0.0196, 0.019) +
              dust * float3(0.19, 0.175, 0.155) + spot * float3(0.32, 0.32, 0.31) + glint * float3(0.6, 0.6, 0.6) +
-             frost * float3(0.55, 0.58, 0.62) + snow * float3(0.88, 0.91, 0.97);
+             frost * float3(0.8, 0.83, 0.87) + snow * float3(0.88, 0.91, 0.97);
     w.rough = max(max(max(smudge * 0.32, print * 0.42), max(dust * 0.65, spot * 0.5)), max(frost * 0.7, snow * 0.7));
     w.dim = saturate(smudge * 0.04 + print * 0.06 + dust * 0.35 + spot * 0.25 + bead * 0.2 + frost * 0.7 + snow);
+    w.matte = saturate(frost + snow);
     w.blur = max(max(max(smudge * 0.18, print * 0.2), max(dust * 0.25, spot * 0.1)), max(max(bead * 0.6, frost * 0.9), snow));
     return w;
 }
@@ -4062,8 +4125,9 @@ float4 ps_glass(float4 position : SV_Position) : SV_Target {
     }
     const GlassWear wear = glass_wear(extras, s, distance * 2.0 / max(f.p11 * f.height * max(n_dot_v, 0.2), 1e-6), weather);
     g_glass_pass = true;
-    g_glass_film = float4(wear.film, wear.rough);
+    g_glass_film = float4(saturate(wear.film), wear.rough); // (frost under snow: no brighter than white)
     g_glass_fresnel = fresnel;
+    g_glass_matte = wear.matte;
     rough = max(rough, wear.blur);
     // Its far wall (glass's last surface in the pixel, glass_back_walls): where that is another face of
     // the same small thing (a cup, a bottle; a shard's underside) with nothing solid between, what is
@@ -4073,7 +4137,7 @@ float4 ps_glass(float4 position : SV_Position) : SV_Target {
     // (raster.slang's k_kinds_small), so a window behind a cup does not stand in for its far wall;
     // another cup behind it does, and there the near wall is all there is.
     float3 back_tint = float3(1.0, 1.0, 1.0);
-    float2 back_lean = float2(0.0, 0.0);
+    bool back_found = false;
     if (push.far_vis != k_no_texture && s.radius < k_held) {
         const uint2 last_vis = read_texture_uint2(push.far_vis).Load(int3(pixel, 0));
         // (Another small glass thing behind it: its instance read first, the surface only for its own.)
@@ -4087,10 +4151,7 @@ float4 ps_glass(float4 position : SV_Position) : SV_Target {
                 // (Bare glass's share: a coating is on one face, and the near one has taken it.)
                 const float back_mirror = 0.04 + 0.96 * pow(1.0 - saturate(-dot(back_n, v)), 5.0);
                 back_tint = load4(materials, back_at).rgb * (1.0 - back_mirror);
-                // (Turned to the viewer it leans against the near wall on a hollow thing, right of a cup's
-                // middle the near one to the right and this one to the left: the two bends undo each
-                // other, as a thin-walled cup's do. A solid ball, which is a lens, loses its bend with it.)
-                back_lean = float2(dot(f.view_rows[0].xyz, back_n), dot(f.view_rows[1].xyz, back_n));
+                back_found = true;
             }
         }
     }
@@ -4101,7 +4162,10 @@ float4 ps_glass(float4 position : SV_Position) : SV_Target {
     // all of it, and adds none of its own: seen from above the last glass is a cup's base, flat to the
     // table, whose lean bent the view by half the cup's height.)
     const float2 near_lean = float2(dot(f.view_rows[0].xyz, n), dot(f.view_rows[1].xyz, n));
-    const float2 lean = near_lean * saturate(1.0 + dot(near_lean, back_lean) / max(dot(near_lean, near_lean), 1e-4));
+    // (All but a little of it (k_glass_hollow_bend) wherever a far wall was found, wall or base alike: taken off by how far the two lean
+    // against each other, the bend jumped where the far surface changed from the wall to the base, and
+    // drew the base's outline through the cup.)
+    const float2 lean = back_found ? near_lean * k_glass_hollow_bend : near_lean;
     const float2 shift = float2(-lean.x, lean.y) * (refraction * k_glass_bend * per_metre);
     const float radius = rough * rough * k_glass_blur * (f.height / 1080.0);
     const uint taps = radius > 0.5 ? k_glass_taps : 1u;
@@ -4198,6 +4262,9 @@ groupshared uint gs_bounce_misses;  // pixels no point fits, queued
 groupshared float4 gs_bounce_miss_at[64];
 groupshared uint gs_bounce_miss_pixel[64];
 
+// Set by cs_bounce_glass (a constant false in cs_bounce): the surfaces are glass's.
+static bool g_glass_bounce = false;
+
 // What shade_surface's lookup works with at a pixel: the point, its normal, whether it is a leaf
 // (two-sided with `canopy`), whether it is solid (no leaf nor blade: voxel_bounce's `beside`), whether flat (its `flat`).
 // False where nothing is drawn.
@@ -4227,6 +4294,14 @@ bool bounce_surface(Frame f, Extras e, uint2 pixel, out float3 world, out float3
     leaf = two_sided && asfloat(materials.Load(material_at + 60)) > 0.0;
     solid = !leaf && (flags & k_material_blades) == 0u;
     flat = s.flat_faced;
+    if (g_glass_bounce) {
+        // Its film has no edges to search along (shade_surface). Glass no face of which stands open to the sky has
+        // no frost and no snow on it: none of its light is asked for.
+        solid = false;
+        flat = false;
+        const Sky sky = load_sky(e.sky_params, e.sky_params_offset);
+        return max(open_sky(sky, s.world, s.n), open_sky(sky, s.world, -s.n)) > 0.0;
+    }
     return true;
 }
 
@@ -4300,9 +4375,7 @@ float bounce_weight(uint2 odd, uint k) {
     return across * down;
 }
 
-[shader("compute")]
-[numthreads(8, 8, 1)]
-void cs_bounce(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint index : SV_GroupIndex) {
+void bounce_group(uint3 group, uint3 thread, uint index) {
     const Frame f = load_frame(push.frame, push.frame_offset);
     const Extras extras = load_extras(push.extras, push.extras_offset);
     const VoxelWorld w = bounce_world(extras);
@@ -4353,6 +4426,8 @@ void cs_bounce(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint i
             const float4 found = gs_bounce_light[i];
             const float4 own = found.w <= 0.0 && deep > 0.0 ? points_beside(home, gs_bounce_at[i].xyz) : found;
             target[pixel] = bounce_given(own, deep);
+        } else if (g_glass_bounce) {
+            target[pixel] = float4(0.0, 0.0, 0.0, -1.0); // (none: not the solid world's light left there; shade_surface looks it up itself)
         }
     } else if (on_screen) {
         // First the points on its own triangle: one plane, its side, a pixel or two away; the
@@ -4424,6 +4499,8 @@ void cs_bounce(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint i
                 gs_bounce_miss_at[slot] = float4(world, asfloat(pack_vertex_normal(n) | 1u));
                 gs_bounce_miss_pixel[slot] = index | (solid ? 64u : 0u) | (flat ? 128u : 0u);
             }
+        } else if (g_glass_bounce) {
+            target[pixel] = float4(0.0, 0.0, 0.0, -1.0);
         }
     }
     GroupMemoryBarrierWithGroupSync();
@@ -4442,6 +4519,22 @@ void cs_bounce(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint i
         }
         target[first + to] = bounce_given(bounce, deep);
     }
+}
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void cs_bounce(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint index : SV_GroupIndex) {
+    bounce_group(group, thread, index);
+}
+
+// The same for glass under frost or snow, over the frame's own once shading has read it (Renderer::draw_glass;
+// `vis` is glass's): what lights the film (shade_surface's film_light). Each pixel looking it up in ps_glass was
+// some 2 of a frosted full-screen pane's 8.4 ms (the owner's PC at 4K, 2026-12-31).
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void cs_bounce_glass(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint index : SV_GroupIndex) {
+    g_glass_bounce = true;
+    bounce_group(group, thread, index);
 }
 
 
