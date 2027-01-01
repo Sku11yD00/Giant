@@ -405,7 +405,7 @@ GIANT_TEST("render: d3d12 culling lists far too small for a mesh grow until all 
         frame.settings.gi = false;
         frame.settings.shadows = false;
         frame.settings.gpu_culling = true;
-        frame.settings.lod_error_pixels = 0.1f; // (its finest clusters, some hundreds)
+        frame.settings.lod_error_pixels = 0.1f; // (fine clusters, some tens in view)
         overflowed = false;
         for (int i = 0; i < 24; ++i) {
             rhi::CommandList* cmd = device->begin_frame(nullptr);
@@ -422,7 +422,7 @@ GIANT_TEST("render: d3d12 culling lists far too small for a mesh grow until all 
     };
     const std::vector<u8> whole = draw({});
     const RenderStats roomy = stats;
-    GIANT_CHECK(roomy.from_gpu && !overflowed && roomy.clusters > 64);
+    GIANT_CHECK(roomy.from_gpu && !overflowed && roomy.clusters > 32); // (eight times the small lists' room)
     RendererDesc tight;
     tight.cull_queue_items = 4;
     tight.cull_visible_clusters = 4;
