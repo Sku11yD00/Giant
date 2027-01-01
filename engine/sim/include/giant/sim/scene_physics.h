@@ -418,8 +418,6 @@ private:
     // Returns its cost against the budget.
     u32 sync_entity(const world::Scene& scene, world::EntityId id, std::vector<Made>& made, std::vector<BodyId>& gone);
     void sync_entities(const world::Scene& scene, u32 budget);
-    // A breakable kit about to get a body whose hull shapes a worker still makes (begun if they were not).
-    bool hulls_on_their_way(const world::Scene& scene, world::EntityId id) const;
     void sync_tiles(world::Terrain& terrain, u32 budget, u32 removals);
     void finish_tiles(bool wait);
     void drop_pose(world::EntityId id);
@@ -902,6 +900,14 @@ private:
     void put_wait(world::EntityId id, const MeshWait& wait);
     void drop_wait(world::EntityId id);
     void move_wait(world::EntityId id, const DVec3& at);
+    // Placements of breakable kits about to get a body, by the hulls a worker still makes for them
+    // (ScenePhysicsSettings::hulls_behind); each has its place among the waits above.
+    std::unordered_map<world::EntityId, std::shared_ptr<const HullShapes>> m_hull_waits;
+    // What `e` must wait for (begun if it was not); null: nothing.
+    std::shared_ptr<const HullShapes> hulls_on_their_way(const world::Scene& scene, const world::Entity& e) const;
+    void wait_for_hulls(const world::Entity& e, std::shared_ptr<const HullShapes> hulls);
+    // One that keeps its body for now put where the scene has it, at rest. False: it is there.
+    bool stand_at(world::EntityId id, Tracked& t, const world::Transform& at);
     std::vector<std::string> m_mesh_changed;                    // (follow_meshes' scratch)
     std::optional<DVec3> m_camera;
     Dust* m_dust = nullptr;

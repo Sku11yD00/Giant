@@ -802,7 +802,21 @@ GIANT_TEST("breakage: hulls made behind: a new kit's body waits for them, never 
     sync();
     GIANT_CHECK(follow.body_of(large) == k_no_body);
     GIANT_CHECK(follow.body_of(block) != k_no_body); // (what needs no hulls is not held up)
-    GIANT_CHECK(wait_for(large) && wait_for(small));
+    // What walks or falls where it will stand waits for it; the rest of the world does not.
+    GIANT_CHECK(follow.entities_waiting());
+    GIANT_CHECK(follow.ground_waiting(scene.terrain, {101.0, 2.0, 3.0}) && follow.ground_waiting(scene.terrain, {190.0, 2.0, 60.0}, true));
+    GIANT_CHECK(!follow.ground_waiting(scene.terrain, {-90.0, 2.0, -90.0}));
+    Entity crate;
+    crate.shape = world::Shape::cube;
+    crate.body = world::BodyKind::dynamic;
+    crate.transform.position = {-90.0, 0.5, -90.0};
+    const EntityId far = scene.add(crate);
+    crate.transform.position = {101.0, 8.0, 3.0};
+    const EntityId over = scene.add(crate);
+    sync();
+    GIANT_CHECK(follow.body_of(large) != k_no_body || (follow.body_of(far) != k_no_body && follow.body_of(over) == k_no_body));
+    GIANT_CHECK(wait_for(large) && wait_for(small) && wait_for(over));
+    GIANT_CHECK(!follow.ground_waiting(scene.terrain, {101.0, 2.0, 3.0}));
     sync();
     GIANT_CHECK(!follow.grounds_waiting());
     const auto hit = physics.raycast({0.0, 10.0, 0.0}, {0.0f, -1.0f, 0.0f}, 20.0);
@@ -820,9 +834,13 @@ GIANT_TEST("breakage: hulls made behind: a new kit's body waits for them, never 
     const BodyId was = follow.body_of(large);
     sync();
     GIANT_CHECK(follow.body_of(large) == was);
+    scene.modify(large)->transform.position.x = 120.0; // (moved meanwhile: it goes along)
+    sync();
+    const auto along = physics.raycast({122.0, 10.0, 4.0}, {0.0f, -1.0f, 0.0f}, 20.0);
+    GIANT_CHECK(along && follow.entity_of(along->body) == large);
     follow.flush(scene, {}, false); // (and a flush has them all at once)
     GIANT_CHECK(!follow.grounds_waiting() && follow.body_of(large) != k_no_body);
-    const auto taller = physics.raycast({102.0, 10.0, 4.0}, {0.0f, -1.0f, 0.0f}, 20.0);
+    const auto taller = physics.raycast({122.0, 10.0, 4.0}, {0.0f, -1.0f, 0.0f}, 20.0);
     GIANT_CHECK(taller && std::fabs(taller->point.y - 2.25) < 0.02);
     // Taken away while it waits: nothing left behind.
     scene.kits[0].pieces.pop_back();
@@ -834,6 +852,96 @@ GIANT_TEST("breakage: hulls made behind: a new kit's body waits for them, never 
     GIANT_CHECK(wait_for(second));
     follow.flush(scene, {}, false);
     GIANT_CHECK(follow.body_of(gone) == k_no_body && !follow.grounds_waiting());
+}
+
+GIANT_TEST("breakage: hulls made behind: every cut of a kit made anew gets its new hulls") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    ScenePhysicsSettings behind;
+    behind.hulls_behind = true;
+    ScenePhysics follow(physics, behind);
+    Scene scene;
+    ground(scene);
+    const auto cut = [](float tall) {
+        world::Kit k = precut();
+        k.pieces[2].transform.scale.y = tall;
+        k.pieces[2].transform.position.y = 1.0 + 0.5 * static_cast<double>(tall);
+        k.other_cuts.set({k, k, k});
+        world::match_cuts(k);
+        return k;
+    };
+    scene.kits = {cut(1.0f)};
+    std::vector<EntityId> all;
+    for (int i = 0; i < 12; ++i) all.push_back(place(scene, "precut", {4.0 * i, 0.0, 0.0}));
+    const auto settle = [&] {
+        const auto start = std::chrono::steady_clock::now();
+        do {
+            const world::SceneChanges c = scene.take_changes();
+            follow.sync(scene, c.ids, c.all);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        } while (follow.grounds_waiting() && std::chrono::steady_clock::now() - start < std::chrono::seconds(60));
+    };
+    for (const float tall : {1.0f, 3.0f, 0.5f}) {
+        scene.kits = {cut(tall)};
+        settle();
+        for (int i = 0; i < 12; ++i) {
+            const auto hit = physics.raycast({4.0 * i, 10.0, 0.0}, {0.0f, -1.0f, 0.0f}, 20.0);
+            GIANT_CHECK(hit && std::fabs(hit->point.y - 1.0 - static_cast<double>(tall)) < 0.02);
+        }
+    }
+    // Made in more sizes than are kept, then another kit comes: there is room for new sizes again, none wrong.
+    for (int k = 0; k < 20; ++k) {
+        scene.modify(all[0])->transform.scale = {1.0f, 1.0f + 0.1f * static_cast<float>(k), 1.0f};
+        if (k == 15) {
+            scene.kits.push_back(precut());
+            scene.kits.back().name = "other";
+        }
+        settle();
+        const auto hit = physics.raycast({0.0, 10.0, 0.0}, {0.0f, -1.0f, 0.0f}, 20.0);
+        GIANT_CHECK(hit && std::fabs(hit->point.y - 1.5 * (1.0 + 0.1 * k)) < 0.02);
+    }
+}
+
+GIANT_TEST("breakage stress: hulls made behind: a thousand waiting for theirs hold up nothing else") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    ScenePhysicsSettings behind;
+    behind.hulls_behind = true;
+    ScenePhysics follow(physics, behind);
+    Scene scene;
+    world::Kit big = precut();
+    big.name = "big";
+    const world::KitPiece top = big.pieces[2];
+    for (int i = 0; i < 3000; ++i) big.pieces.push_back(top);
+    // (One kit takes the worker a while; a thousand placements of the next one wait behind it.)
+    scene.kits = {big, precut()};
+    place(scene, "big", {0.0, 0.0, 500.0});
+    std::vector<EntityId> all;
+    for (int i = 0; i < 1500; ++i) all.push_back(place(scene, "precut", {3.0 * (i % 50), 0.0, 3.0 * (i / 50)}));
+    Entity box;
+    box.shape = world::Shape::cube;
+    box.transform.position = {-50.0, 0.5, 0.0};
+    const EntityId last = scene.add(box);
+    for (int i = 0; i < 3; ++i) {
+        const world::SceneChanges c = scene.take_changes();
+        follow.sync(scene, c.ids, c.all);
+    }
+    GIANT_CHECK(follow.body_of(last) != k_no_body);
+    // Some go and some change while they wait.
+    for (usize i = 0; i < all.size(); i += 3) scene.remove(all[i]);
+    for (usize i = 1; i < all.size(); i += 3) scene.modify(all[i])->transform.scale = {1.0f, 1.5f, 1.0f};
+    const auto start = std::chrono::steady_clock::now();
+    do {
+        const world::SceneChanges c = scene.take_changes();
+        follow.sync(scene, c.ids, c.all);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    } while (follow.grounds_waiting() && std::chrono::steady_clock::now() - start < std::chrono::seconds(60));
+    GIANT_CHECK(!follow.grounds_waiting());
+    for (usize i = 0; i < all.size(); ++i) GIANT_CHECK((follow.body_of(all[i]) != k_no_body) == (i % 3 != 0));
+    for (const usize i : {usize{1}, usize{2}, usize{1498}, usize{1499}}) {
+        const auto hit = physics.raycast({3.0 * static_cast<double>(i % 50), 10.0, 3.0 * static_cast<double>(i / 50)}, {0.0f, -1.0f, 0.0f}, 20.0);
+        GIANT_CHECK(hit && std::fabs(hit->point.y - (i % 3 == 1 ? 3.0 : 2.0)) < 0.02);
+    }
 }
 
 GIANT_TEST("breakage: a piece of several hulls (a wall round its doorway) stands open in the middle and falls as one") {
