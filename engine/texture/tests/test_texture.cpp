@@ -174,6 +174,40 @@ GIANT_TEST("texture: mips run to 1x1 from a top that is a multiple of 4 within m
     GIANT_CHECK(make_mips(Image{}, {}, error).empty());
 }
 
+GIANT_TEST("texture: with a tail side, a top is sized so that its levels halve into multiples of 4 down to it") {
+    // (Without, a 4092 map could not start at a finer level than its whole self: it went up
+    // whole, 21 MiB in one frame, and was never trimmed; texture stress, 2027-01-01.)
+    GIANT_CHECK(streamable_sides(4092, 4092, 256) == std::pair(4096u, 4096u));
+    GIANT_CHECK(streamable_sides(2000, 3000, 256) == std::pair(2048u, 3008u));
+    GIANT_CHECK(streamable_sides(4096, 4096, 256) == std::pair(4096u, 4096u)); // already so
+    GIANT_CHECK(streamable_sides(4096, 64, 256) == std::pair(4096u, 64u));
+    GIANT_CHECK(streamable_sides(200, 120, 256) == std::pair(200u, 120u));     // within the tail already
+    GIANT_CHECK(streamable_sides(4, 4096, 256) == std::pair(4u, 4096u));       // a thin strip: left as it is
+    GIANT_CHECK(streamable_sides(4092, 4092, 0) == std::pair(4092u, 4092u));   // no tail: as before
+    GIANT_CHECK(streamable_sides(4092, 4092, 256, 4092) == std::pair(4032u, 4032u)); // down, not past the cap
+    GIANT_CHECK(streamable_sides(2052, 2052, 256) == std::pair(2112u, 2112u)); // (2080's 260 is over the tail)
+    // Every size given back is so: each level down to the tail a multiple of 4, and given
+    // back as it is (else a cached cook would be cooked again on every load).
+    for (const u32 tail : {32u, 64u, 256u}) {
+        for (u32 w = 4; w <= 16384; w += w < 4200 ? 4 : 124) {
+            for (const u32 h : {w, 4u, 264u, 3000u}) {
+                const auto [a, b] = streamable_sides(w, h, tail, 16384);
+                GIANT_CHECK(streamable_sides(a, b, tail, 16384) == std::pair(a, b));
+                GIANT_CHECK(streamable_sides(a, b, tail, 4096) == std::pair(a, b) || std::max(a, b) > 4096);
+                if (a == w && b == h) continue;
+                for (u32 k = 0; std::max(a, b) >> k > tail; ++k) {
+                    GIANT_CHECK((a >> k) % 4 == 0 && (b >> k) % 4 == 0 && (a >> k) >= 4 && (b >> k) >= 4);
+                }
+            }
+        }
+    }
+    CookOptions streamed;
+    streamed.tail_side = 64;
+    std::string error;
+    const auto mips = make_mips(colour_image(508, 250), streamed, error);
+    GIANT_CHECK(!mips.empty() && mips[0].width == 512 && mips[0].height == 256);
+}
+
 GIANT_TEST("texture: colour mips average light, not sRGB numbers") {
     // Black and white texels: half the light is sRGB 188, not 128.
     const Image checker = filled(8, 8, [](u32 x, u32 y, u8* t) {

@@ -412,8 +412,14 @@ an offline cooker can use it without a device.
   version is on its way (its cook may replace the file). Levels sharper
   than wanted are trimmed after `trim_after_updates` (120, about 2 s, so a
   glance away does not reload them), or at once, most bytes first, while
-  all textures hold more than `gpu_budget_bytes` (1 GiB); still over, the
-  biggest lose their finest level even if wanted. The budget counts each
+  all textures hold more than `gpu_budget_bytes` (`budget_for` the card's
+  own memory: 1 GiB on 8 GB, 1.5 GiB on 12 GB, 384 MiB under 4 GB; 1 GiB
+  when not known); still over, the biggest lose their finest level even if
+  wanted. When more is wanted than the budget holds, each texture's goal is
+  capped at one size, the largest power of two at which all fit, and the
+  rest of the budget goes to the next size up, those wanted sharpest first
+  (before, the first reads took it all); what is over its goal is trimmed
+  at once only as far as those under theirs need the room. The budget counts each
   texture at the level it is heading for (reads and renderer uploads under
   way included, trims under way at their target), and a finer read is cut
   back to what fits, so levels on their way are neither trimmed again nor
@@ -427,10 +433,13 @@ an offline cooker can use it without a device.
   Feedback comes from the `lit` and `lighting` views only, so in other
   debug views textures fall back to their tails after a while, and a
   screenshot straight after a camera move shows what had streamed so far
-  (`get_textures` `wait` first for full detail). Textures whose sides stop
-  halving into multiples of 4 (e.g. 4092: 2046 is not) cannot start at a
-  finer level, so their tails are larger (up to the whole texture);
-  power-of-two maps stream fully. `get_textures` reports `first_mip`,
+  (`get_textures` `wait` first for full detail). A block-compressed
+  texture can only start at a level whose sides are multiples of 4, so a
+  cook sizes its top (`texture::streamable_sides`, `CookOptions::tail_side`)
+  to halve so down to its tail: a 4092 map becomes 4096, a 2000 x 3000 one
+  2048 x 3008 (a cache file of the old size cooks again). A thin strip
+  (4 x 4096), which would grow many times over, keeps its size and goes
+  up whole. `get_textures` reports `first_mip`,
   `tail_mip`, `wanted_mip`, `reading`, `bytes` (on the GPU now) and
   `full_bytes`. Tests set `wanted_override`, as the null device gives no
   feedback.
@@ -876,8 +885,9 @@ an offline cooker can use it without a device.
   textures on built-in shapes and on meshes whose file has uvs (once per
   material a call), fills in renderer ids as they become ready without
   rebuilding cells, and tells the library which textures drawn materials
-  use; one unused for 600 updates (about 10 s) leaves the GPU and comes
-  back from the cache when used again. Until ready a material draws its
+  use; one unused for 600 updates (about 10 s) leaves the GPU, at most
+  `unloads_per_update` (16) a call, and comes back from the cache when
+  used again. Until ready a material draws its
   plain values, a cut-out (hair, leaves) nothing: a clear texel stands in
   (`clear_until_ready`), and one whose image fails is drawn whole. A
   cut-out's colour image is asked for while its plants are still seen from

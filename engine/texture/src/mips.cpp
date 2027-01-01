@@ -164,6 +164,31 @@ bool image_problem(const Image& image, const char* what, std::string& error) {
 
 } // namespace
 
+std::pair<u32, u32> streamable_sides(u32 width, u32 height, u32 tail_side, u32 limit) {
+    if (tail_side == 0 || width == 0 || height == 0) return {width, height};
+    u32 k = 0;
+    while (k < 14 && std::max(width, height) >> k > tail_side) ++k;
+    u32 w = width;
+    u32 h = height;
+    for (;; ++k) {
+        const u32 step = 4u << k;
+        const auto round = [&](u32 v) -> u32 {
+            u32 r = (v + step - 1) / step * step;
+            if (r > limit) r = v / step * step; // (down rather than past the cap)
+            return r;
+        };
+        w = round(width);
+        h = round(height);
+        // (Rounded up past the tail, 2052 to 2080 whose 260 is still over 256: one halving
+        // more, else the sides given back would be rounded again on every cook.)
+        if (k >= 14 || std::max(w, h) >> k <= tail_side) break;
+    }
+    // (A thin strip would grow many times over: left as it is, small anyway.)
+    const auto near = [](u32 to, u32 from) { return to != 0 && to <= from + from / 8 && to + from / 8 >= from; };
+    if (!near(w, width) || !near(h, height)) return {width, height};
+    return {w, h};
+}
+
 std::vector<Image> make_mips(const Image& image, const CookOptions& options, std::string& error) {
     if (image_problem(image, "the image", error)) return {};
     if (options.kind == Kind::roughness_metal && options.normal != nullptr &&
@@ -188,8 +213,7 @@ std::vector<Image> make_mips(const Image& image, const CookOptions& options, std
         const u32 scaled = static_cast<u32>(std::max(1l, std::lround(s * fit)));
         return std::min(limit, round_up4(scaled));
     };
-    const u32 top_w = side(image.width);
-    const u32 top_h = side(image.height);
+    const auto [top_w, top_h] = streamable_sides(side(image.width), side(image.height), options.tail_side, limit);
 
     // Linear-space data to filter, per kind.
     Plane source;

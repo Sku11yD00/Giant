@@ -741,6 +741,7 @@ int run(const Options& options) {
     // Cooked material textures are kept beside the working folder's assets
     // between sessions (cooking a 4K map takes seconds; reading it back, not).
     editor::TextureLibrary textures(renderer.get(), "giant_cache/textures"); // after the renderer: released first
+    textures.gpu_budget_bytes = editor::TextureLibrary::budget_for(device->adapter().dedicated_video_memory);
     // The asset browser's tile pictures, kept beside the textures' cache (after the device: released first).
     editor::Thumbnails thumbnails(device.get(), "giant_cache/thumbnails");
     state.thumbnails = &thumbnails;
