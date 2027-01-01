@@ -1,4 +1,4 @@
-// The Details card "Living building" (ui/living_tool.cpp): a picked living building's look, changed in place.
+// The Details card "Living building" (ui/living_card.cpp): a picked living building's look, changed in place.
 #pragma once
 
 #include "../editor_commands.h"

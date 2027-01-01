@@ -1,17 +1,33 @@
 // Living buildings (living_building.cpp): made again from their shape and look after any change, as a new one with the
 // same shape and look would be; what was changed by hand kept; each change one undo step.
+#include "../src/audio_state.h"
+#include "../src/break_effects.h"
 #include "../src/building_commands.h"
 #include "../src/editor_commands.h"
+#include "../src/effects_state.h"
+#include "../src/explosives.h"
 #include "../src/living_building.h"
 #include "../src/mesh_library.h"
+#include "../src/nav_state.h"
+#include "../src/physics_state.h"
+#include "../src/play_state.h"
+#include "../src/scene_render.h"
+#include "../src/world_streaming.h"
 
+#include "giant/core/text.h"
+#include "giant/render/renderer.h"
+#include "giant/rhi/rhi.h"
 #include "giant/world/scene.h"
 #include "giant_test.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
 #include <map>
+#include <memory>
+#include <optional>
 #include <random>
 #include <set>
 #include <string>
@@ -20,6 +36,7 @@
 using namespace giant;
 using namespace giant::editor;
 using ai::Json;
+namespace fs = std::filesystem;
 
 namespace {
 
@@ -76,11 +93,27 @@ std::multiset<std::string> standing(const std::vector<const world::Entity*>& pie
     return out;
 }
 
+// The scene as saved, but for the number its next thing gets (undo does not give numbers back).
+std::string kept(const world::Scene& scene) {
+    Json j = Json::parse(world::save_scene(scene));
+    j.erase("next_id");
+    return j.dump();
+}
+// The same text, or where they first differ.
+bool alike(const std::string& a, const std::string& b) {
+    if (a == b) return true;
+    usize i = 0;
+    while (i < a.size() && i < b.size() && a[i] == b[i]) ++i;
+    const usize from = i > 160 ? i - 160 : 0;
+    std::printf("differ at %zu of %zu and %zu:\n  %s\n  %s\n", i, a.size(), b.size(), a.substr(from, 260).c_str(), b.substr(from, 260).c_str());
+    return false;
+}
+
 } // namespace
 
 GIANT_TEST("living buildings: one is made as build_building makes it, kept in the scene, undone and redone whole") {
     Fixture f;
-    const std::string empty = world::save_scene(f.state.scene);
+    const std::string empty = kept(f.state.scene);
     const Json shape{{"set", "grey box"}, {"points", rectangle(3, -7, 12, 8)}, {"storeys", 2}, {"roof", "gable"}};
     const ai::CommandResult r = f.run("add_building", shape);
     GIANT_CHECK(r.ok);
@@ -89,11 +122,13 @@ GIANT_TEST("living buildings: one is made as build_building makes it, kept in th
     std::set<u64> keys;
     for (const world::Entity* e : f.pieces("Building 1")) keys.insert(e->building.key);
     GIANT_CHECK(keys.size() == f.state.scene.entities().size());
-    const std::string made = world::save_scene(f.state.scene);
+    const std::string made = kept(f.state.scene);
     world::Scene again;
-    GIANT_CHECK(!world::load_scene(made, again) && again.buildings == f.state.scene.buildings && world::save_scene(again) == made);
-    GIANT_CHECK(f.run("undo").ok && world::save_scene(f.state.scene) == empty && f.state.selected == 0);
-    GIANT_CHECK(f.run("redo").ok && world::save_scene(f.state.scene) == made && picked_building(f.state) != nullptr);
+    const std::optional<world::LoadError> bad = world::load_scene(world::save_scene(f.state.scene), again);
+    if (bad) std::printf("does not load: %s\n", bad->message.c_str());
+    GIANT_CHECK(!bad && again.buildings == f.state.scene.buildings && alike(kept(again), made));
+    GIANT_CHECK(f.run("undo").ok && alike(kept(f.state.scene), empty) && f.state.selected == 0);
+    GIANT_CHECK(f.run("redo").ok && alike(kept(f.state.scene), made) && picked_building(f.state) != nullptr);
 
     // The grey box has one variant a role: the plain command builds the very same.
     Fixture plain;
@@ -105,7 +140,7 @@ GIANT_TEST("living buildings: one is made as build_building makes it, kept in th
     GIANT_CHECK(!f.run("add_building", {{"set", "grey box"}, {"name", "Building 1"}, {"points", rectangle(40, 0, 8, 8)}}).ok);
     GIANT_CHECK(!f.run("add_building", {{"set", "grey box"}, {"points", {{0, 0, 0}, {8, 0, 8}, {8, 0, 0}, {0, 0, 8}}}}).ok);
     GIANT_CHECK(!f.run("add_building", {{"set", "no such set"}, {"points", rectangle(40, 0, 8, 8)}}).ok);
-    GIANT_CHECK(world::save_scene(f.state.scene) == made);
+    GIANT_CHECK(alike(kept(f.state.scene), made));
 }
 
 GIANT_TEST("living buildings: pushed, raised, restyled and turned at random, one stands as a new one of its shape and look would") {
@@ -113,15 +148,15 @@ GIANT_TEST("living buildings: pushed, raised, restyled and turned at random, one
     const auto pick = [&](int n) { return static_cast<int>(random() % static_cast<unsigned>(n)); };
     for (int round = 0; round < 6; ++round) {
         Fixture f;
-        const std::string empty = world::save_scene(f.state.scene);
+        const std::string empty = kept(f.state.scene);
         const bool other_way = round % 2 == 1; // (the outline wound the other way round)
         Json points = rectangle(0, 0, 16, 12);
         if (other_way) std::reverse(points.begin(), points.end());
         GIANT_CHECK(f.run("add_building", {{"set", "grey box"}, {"points", points}, {"storeys", 2}}).ok);
-        std::vector<std::string> states{world::save_scene(f.state.scene)};
+        std::vector<std::string> states{kept(f.state.scene)};
         for (int step = 0; step < 14; ++step) {
             const world::Building before = f.building("Building 1");
-            const std::string was = world::save_scene(f.state.scene);
+            const std::string was = kept(f.state.scene);
             Json args{{"building", "Building 1"}};
             switch (pick(8)) {
             case 0:
@@ -135,12 +170,12 @@ GIANT_TEST("living buildings: pushed, raised, restyled and turned at random, one
             }
             const ai::CommandResult r = f.run("set_building", args);
             if (!r.ok) {
-                GIANT_CHECK(world::save_scene(f.state.scene) == was);
+                GIANT_CHECK(alike(kept(f.state.scene), was));
                 continue;
             }
             const world::Building& b = f.building("Building 1");
             GIANT_CHECK(b.pieces == f.pieces("Building 1").size() && outline_problem(b.points).empty());
-            if (world::save_scene(f.state.scene) != was) states.push_back(world::save_scene(f.state.scene));
+            if (kept(f.state.scene) != was) states.push_back(kept(f.state.scene));
             // A new one in a scene of its own, where its plan is straight to the world, then put in the same place.
             Fixture fresh;
             Json own = Json::array();
@@ -164,11 +199,11 @@ GIANT_TEST("living buildings: pushed, raised, restyled and turned at random, one
         }
         // Back through every step, and forth again.
         for (usize i = states.size(); i-- > 0;) {
-            GIANT_CHECK(world::save_scene(f.state.scene) == states[i]);
+            GIANT_CHECK(alike(kept(f.state.scene), states[i]));
             GIANT_CHECK(f.run("undo").ok);
         }
-        GIANT_CHECK(world::save_scene(f.state.scene) == empty);
-        for (const std::string& s : states) GIANT_CHECK(f.run("redo").ok && world::save_scene(f.state.scene) == s);
+        GIANT_CHECK(alike(kept(f.state.scene), empty));
+        for (const std::string& s : states) GIANT_CHECK(f.run("redo").ok && alike(kept(f.state.scene), s));
     }
 }
 
@@ -192,8 +227,8 @@ GIANT_TEST("living buildings: a side pushed changes only what it must; the other
     const ai::CommandResult again = f.run("set_building", {{"building", "Building 1"}, {"again", true}});
     GIANT_CHECK(again.ok && again.value["added"] == 0 && again.value["changed"] == 0 && again.value["removed"] == 0);
     // Too far: refused, nothing changed.
-    const std::string was = world::save_scene(f.state.scene);
-    GIANT_CHECK(!f.run("set_building", {{"building", "Building 1"}, {"push", {{"side", 2}, {"by", -60}}}}).ok && world::save_scene(f.state.scene) == was);
+    const std::string was = kept(f.state.scene);
+    GIANT_CHECK(!f.run("set_building", {{"building", "Building 1"}, {"push", {{"side", 2}, {"by", -60}}}}).ok && alike(kept(f.state.scene), was));
     GIANT_CHECK(!f.run("set_building", {{"building", "nobody"}, {"storeys", 2}}).ok);
 }
 
@@ -262,8 +297,8 @@ GIANT_TEST("living buildings: copied, dressed alike, taken away and let go of") 
     GIANT_CHECK(!f.run("copy_building_look", {{"from", "one"}, {"to", {"two", "nobody"}}}).ok);
 
     // The set's module changed: made again only when asked, and the height follows.
-    const std::string was = world::save_scene(f.state.scene);
-    GIANT_CHECK(f.run("rebuild_buildings").ok && world::save_scene(f.state.scene) == was);
+    const std::string was = kept(f.state.scene);
+    GIANT_CHECK(f.run("rebuild_buildings").ok && alike(kept(f.state.scene), was));
 
     // A piece copied by itself is a plain piece; a whole one taken away comes back with undo.
     const usize pieces = f.pieces("one").size();
@@ -271,15 +306,15 @@ GIANT_TEST("living buildings: copied, dressed alike, taken away and let go of") 
     GIANT_CHECK(f.run("undo").ok);
     GIANT_CHECK(f.run("delete_building", {{"building", "one"}}).ok && f.state.scene.buildings.size() == 2);
     for (const world::Entity& e : f.state.scene.entities()) GIANT_CHECK(building_of(f.state.scene, e) != nullptr);
-    GIANT_CHECK(f.run("undo").ok && world::save_scene(f.state.scene) == was);
+    GIANT_CHECK(f.run("undo").ok && alike(kept(f.state.scene), was));
     // All its pieces deleted one by one: it goes too.
     Json ids = Json::array();
     for (const world::Entity* e : f.pieces("two")) ids.push_back(e->id);
     GIANT_CHECK(f.run("delete_entities", {{"ids", ids}}).ok && f.state.scene.buildings.size() == 2);
-    GIANT_CHECK(f.run("undo").ok && world::save_scene(f.state.scene) == was);
+    GIANT_CHECK(f.run("undo").ok && alike(kept(f.state.scene), was));
     const usize all = f.state.scene.entities().size();
     GIANT_CHECK(f.run("release_building", {{"building", "one"}}).ok && f.state.scene.entities().size() == all && f.state.scene.buildings.size() == 2);
-    GIANT_CHECK(f.run("undo").ok && world::save_scene(f.state.scene) == was);
+    GIANT_CHECK(f.run("undo").ok && alike(kept(f.state.scene), was));
 
     // Picked: a piece stands for the whole until it is picked alone.
     f.state.selected = f.pieces("one").front()->id;
@@ -291,7 +326,7 @@ GIANT_TEST("living buildings: copied, dressed alike, taken away and let go of") 
 GIANT_TEST("living buildings: a drag's many steps are one undo step") {
     Fixture f;
     GIANT_CHECK(f.run("add_building", {{"set", "grey box"}, {"points", rectangle(0, 0, 16, 12)}, {"storeys", 2}}).ok);
-    const std::string was = world::save_scene(f.state.scene);
+    const std::string was = kept(f.state.scene);
     const world::Building from = f.building("Building 1");
     for (const double by : {4.0, 8.0, 12.0, 8.0, -4.0, 0.0, 4.0}) {
         world::Building b = from;
@@ -302,9 +337,9 @@ GIANT_TEST("living buildings: a drag's many steps are one undo step") {
         GIANT_CHECK(f.commands.execute("set_building", {{"building", "Building 1"}, {"points", points}, {"side_numbers", sides}}, {77, true}).ok);
         if (by == 0.0) GIANT_CHECK(standing(f.pieces("Building 1")).size() == f.building("Building 1").pieces);
     }
-    const std::string now = world::save_scene(f.state.scene);
-    GIANT_CHECK(now != was && f.run("undo").ok && world::save_scene(f.state.scene) == was);
-    GIANT_CHECK(f.run("redo").ok && world::save_scene(f.state.scene) == now);
+    const std::string now = kept(f.state.scene);
+    GIANT_CHECK(now != was && f.run("undo").ok && alike(kept(f.state.scene), was));
+    GIANT_CHECK(f.run("redo").ok && alike(kept(f.state.scene), now));
 }
 
 GIANT_TEST("living buildings: outlines that cross, fold or vanish are refused; an L's side in line with its neighbour steps out") {
@@ -339,10 +374,266 @@ GIANT_TEST("living buildings: a big one, pushed and restyled, stays whole") {
     Fixture f;
     GIANT_CHECK(f.run("add_building", {{"set", "grey box"}, {"points", rectangle(0, 0, 100, 80)}, {"storeys", 12}, {"roof", "flat"}}).ok);
     GIANT_CHECK(f.pieces("Building 1").size() > 5000);
-    const std::string was = world::save_scene(f.state.scene);
+    const std::string was = kept(f.state.scene);
     for (const int storeys : {13, 11}) GIANT_CHECK(f.run("set_building", {{"building", "Building 1"}, {"storeys", storeys}}).ok);
     GIANT_CHECK(f.run("set_building", {{"building", "Building 1"}, {"push", {{"side", 0}, {"by", 8}, {"wing", true}}}}).ok);
     GIANT_CHECK(f.building("Building 1").points.size() == 8 && f.building("Building 1").pieces == f.pieces("Building 1").size());
     for (int i = 0; i < 3; ++i) GIANT_CHECK(f.run("undo").ok);
-    GIANT_CHECK(world::save_scene(f.state.scene) == was);
+    GIANT_CHECK(alike(kept(f.state.scene), was));
+}
+
+GIANT_TEST("living buildings: a street of 20,000 pieces dressed anew, dragged, saved and loaded, every setting at both ends") {
+    Fixture f;
+    const auto since = [](std::chrono::steady_clock::time_point began) { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count(); };
+    using Clock = std::chrono::steady_clock;
+    Json all = Json::array();
+    auto began = Clock::now();
+    while (f.state.scene.entities().size() < 20000) {
+        const int i = static_cast<int>(f.state.scene.buildings.size());
+        const double w = 12.0 + 4.0 * (i % 4);
+        const ai::CommandResult r = f.run("add_building", {{"set", "grey box"}, {"points", rectangle((i % 20) * 30.0, (i / 20) * 30.0, w, 12)}, {"storeys", 2 + i % 3}});
+        GIANT_CHECK(r.ok);
+        if (i > 0) all.push_back(r.value["name"]);
+    }
+    std::printf("a street of %zu living buildings, %zu pieces: %.0f ms\n", f.state.scene.buildings.size(), f.state.scene.entities().size(), since(began));
+    const std::string was = kept(f.state.scene);
+    began = Clock::now();
+    world::Scene again;
+    const std::string text = world::save_scene(f.state.scene);
+    const double saved = since(began);
+    began = Clock::now();
+    GIANT_CHECK(!world::load_scene(text, again) && again.buildings == f.state.scene.buildings);
+    std::printf("saved in %.0f ms, loaded in %.0f ms (%zu kB)\n", saved, since(began), text.size() / 1000);
+    GIANT_CHECK(alike(kept(again), was));
+
+    // One dragged in the street: each step costs its own size, not the street's.
+    double worst = 0.0;
+    for (int i = 0; i < 24; ++i) {
+        began = Clock::now();
+        GIANT_CHECK(f.commands.execute("set_building", {{"building", "Building 1"}, {"storeys", 1 + i % 6}}, {5, true}).ok);
+        worst = std::max(worst, since(began));
+    }
+    std::printf("a storey dragged up and down 24 steps: worst %.1f ms\n", worst);
+    GIANT_CHECK(f.run("undo").ok && alike(kept(f.state.scene), was));
+
+    // All dressed as one, and back.
+    GIANT_CHECK(f.run("set_building", {{"building", "Building 1"}, {"roof", "hip"}, {"windows", 1}, {"overhang", 0.8}}).ok);
+    began = Clock::now();
+    GIANT_CHECK(f.run("copy_building_look", {{"from", "Building 1"}, {"to", all}}).ok);
+    std::printf("all dressed as the first: %.0f ms\n", since(began));
+    for (const world::Building& b : f.state.scene.buildings) GIANT_CHECK(b.look == f.building("Building 1").look);
+    GIANT_CHECK(f.run("undo").ok && f.run("undo").ok && alike(kept(f.state.scene), was));
+
+    // Every setting at both ends, alone: each makes it again whole or says why not.
+    const Json ends{{"storeys", {1, 50}}, {"pitch", {5, 75}}, {"overhang", {0, 2}}, {"roof_edges", {false, true}}, {"floors", {false, true}}, {"windows", {0, 16}},
+                    {"door", {false, true}}, {"stairs", {false, true}}, {"seed", {0, 1000000000}}, {"yaw", {-360, 360}}, {"roof", {"none", "hip"}}};
+    for (const auto& [what, values] : ends.items()) {
+        for (const Json& v : values) {
+            const ai::CommandResult r = f.run("set_building", {{"building", "Building 2"}, {what, v}});
+            GIANT_CHECK(r.ok && f.building("Building 2").pieces == f.pieces("Building 2").size());
+            GIANT_CHECK(f.run("set_building", {{"building", "Building 2"}, {"again", true}}).value["changed"] == 0);
+        }
+    }
+}
+
+// With physics, breaking and the ways people walk, on the device that draws nothing.
+namespace {
+struct Solid {
+    std::unique_ptr<rhi::Device> device;
+    std::unique_ptr<render::Renderer> renderer;
+    std::unique_ptr<MeshLibrary> meshes;
+    PhysicsState physics;
+    PlayState play{physics};
+    EffectsState effects;
+    AudioState audio;
+    BreakEffects breaking;
+    Explosives explosives;
+    EditorState state;
+    std::unique_ptr<NavState> nav;
+    ai::CommandRegistry commands;
+    Solid() {
+        rhi::DeviceDesc desc;
+        desc.backend = rhi::Backend::null;
+        device = rhi::create_device(desc);
+        renderer = render::Renderer::create(*device);
+        meshes = std::make_unique<MeshLibrary>(renderer.get());
+        nav = std::make_unique<NavState>(renderer.get(), meshes.get(), nullptr);
+        state.meshes = meshes.get();
+        state.physics = &physics;
+        state.play = &play;
+        state.effects = &effects;
+        state.audio = &audio;
+        state.break_effects = &breaking;
+        state.explosives = &explosives;
+        state.nav = nav.get();
+        register_scene_commands(commands, state);
+        register_physics_commands(commands, state);
+        register_nav_commands(commands, state);
+        register_building_commands(commands, state);
+        register_living_building_commands(commands, state);
+        GIANT_CHECK(run("create_entity", {{"shape", "plane"}, {"scale", {400, 1, 400}}}).ok);
+        GIANT_CHECK(run("make_grey_box_set").ok);
+    }
+    ai::CommandResult run(const char* name, const Json& args = Json::object()) { return commands.execute(name, args, {}); }
+    void frames(int n) {
+        for (int i = 0; i < n; ++i) {
+            (void)run("step_physics", {{"seconds", 1.0 / 60.0}});
+            effects.update(state.scene, state.camera.position, 1.0 / 60.0, [](double, double) { return std::optional<double>(0.0); });
+            breaking.update(state, 1.0 / 60.0);
+            (void)effects.take();
+        }
+    }
+    // Pieces broken, by role; and how many lie loose in all.
+    std::map<std::string, usize> broken(usize& loose) {
+        std::map<std::string, usize> out;
+        loose = 0;
+        for (const auto& [id, poses] : physics.piece_poses()) {
+            const world::Entity* e = state.scene.find(id);
+            if (e == nullptr || poses.empty()) continue;
+            ++out[e->name];
+            loose += poses.size();
+        }
+        return out;
+    }
+    double way(const DVec3& from, const DVec3& to) {
+        physics.flush(state.scene);
+        nav->follow(state.scene, state.scene.take_changes());
+        const ai::CommandResult r = run("find_path", {{"from", {from.x, from.y, from.z}}, {"to", {to.x, to.y, to.z}}});
+        return r.ok && r.value["state"] == "found" ? r.value["length"].get<double>() : -1.0;
+    }
+};
+} // namespace
+
+GIANT_TEST("living buildings break as plain ones do: a blast, Reset, a broken one reshaped, damage kept and saved") {
+    const Json shape{{"set", "grey box"}, {"points", rectangle(0, 0, 16, 12)}, {"storeys", 2}, {"roof", "gable"}};
+    const auto blast = [](Solid& f) {
+        GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
+        f.frames(10);
+        GIANT_CHECK(f.run("explode", {{"position", {8.0, 1.5, 1.0}}, {"kilograms", 60}}).ok);
+        f.frames(300);
+    };
+    Solid plain, f;
+    GIANT_CHECK(plain.run("build_building", shape).ok && f.run("add_building", shape).ok);
+    const std::string was = kept(f.state.scene);
+    blast(plain);
+    blast(f);
+    usize loose_plain = 0, loose = 0;
+    const auto of_plain = plain.broken(loose_plain), of = f.broken(loose);
+    std::printf("a 60 kg blast: %zu pieces loose of a plain house, %zu of a living one (slabs: %zu and %zu)\n", loose_plain, loose,
+                of_plain.contains("floor") ? of_plain.at("floor") : 0, of.contains("floor") ? of.at("floor") : 0);
+    GIANT_CHECK(loose > 50 && of.contains("wall") && of.contains("floor") && of.at("floor") > 30); // (the grey box roofs with its slabs: they come down)
+    GIANT_CHECK(std::abs(static_cast<double>(loose) - static_cast<double>(loose_plain)) <= 0.1 * static_cast<double>(loose_plain));
+    // Nothing puts it right by itself: a while later as much is down.
+    f.frames(60);
+    usize later = 0;
+    (void)f.broken(later);
+    GIANT_CHECK(later >= loose);
+    // Reset puts it back whole, the scene untouched.
+    GIANT_CHECK(f.run("simulate", {{"on", false}}).ok && kept(f.state.scene) == was);
+    (void)f.broken(loose);
+    GIANT_CHECK(loose == 0);
+
+    // Reshaped while broken: what is made or changed stands, the rest stays as it broke, nothing is lost of the plan.
+    blast(f);
+    (void)f.broken(loose);
+    const ai::CommandResult raised = f.run("set_building", {{"building", "Building 1"}, {"storeys", 4}});
+    GIANT_CHECK(raised.ok);
+    f.frames(30);
+    usize after = 0;
+    (void)f.broken(after);
+    std::printf("raised while broken: %zu pieces loose, %zu before\n", after, loose);
+    GIANT_CHECK(after > 0);
+    GIANT_CHECK(f.run("set_building", {{"building", "Building 1"}, {"push", {{"side", 1}, {"by", 4}}}}).ok);
+    f.frames(30);
+    GIANT_CHECK(f.run("undo").ok && f.run("undo").ok);
+    f.frames(30);
+    GIANT_CHECK(f.run("simulate", {{"on", false}}).ok && kept(f.state.scene) == was);
+
+    // Damage kept is saved with it, and loads; made again in place it stays down, moved it stands whole.
+    blast(f);
+    GIANT_CHECK(f.run("keep_damage").ok && f.run("simulate", {{"on", false}}).ok && !f.state.scene.damage().empty());
+    world::Scene again;
+    GIANT_CHECK(!world::load_scene(world::save_scene(f.state.scene), again) && again.damage().size() == f.state.scene.damage().size() && again.buildings == f.state.scene.buildings);
+    const auto down = [&] {
+        usize n = 0;
+        for (const world::Entity& e : f.state.scene.entities()) n += f.state.scene.kept_kit(e.id, &e.transform) != nullptr ? usize{1} : usize{0};
+        return n;
+    };
+    const usize lying = down();
+    GIANT_CHECK(lying > 0);
+    GIANT_CHECK(f.run("set_building", {{"building", "Building 1"}, {"again", true}}).ok && down() == lying);
+    GIANT_CHECK(f.run("set_building", {{"building", "Building 1"}, {"position", {40.0, 0.0, 0.0}}}).ok && down() == 0);
+    GIANT_CHECK(f.run("undo").ok && down() == lying);
+}
+
+GIANT_TEST("living buildings: ways go round one and follow its sides; it stands on what its walls are, hit by rays where they are") {
+    Solid f;
+    const DVec3 a{-10, 0, 6}, b{26, 0, 6};
+    const double open = f.way(a, b);
+    GIANT_CHECK(open > 0.0 && open < 37.0);
+    GIANT_CHECK(f.run("add_building", {{"set", "grey box"}, {"points", rectangle(0, 0, 16, 12)}, {"storeys", 2}, {"door", false}, {"stairs", false}}).ok);
+    const double round = f.way(a, b);
+    GIANT_CHECK(round > open + 2.0);
+    // The far side pulled out 12 m: a longer way; back: the same as before.
+    usize side = 0;
+    const world::Building first = f.state.scene.buildings.front();
+    for (usize i = 0; i < 4; ++i) side = building_side_out(first, i).z > 0.9 ? i : side;
+    GIANT_CHECK(f.run("set_building", {{"building", "Building 1"}, {"push", {{"side", side}, {"by", 12}}}}).ok);
+    const double longer = f.way({8, 0, -4}, {8, 0, 30}), straight = 34.0;
+    GIANT_CHECK(longer > straight + 2.0);
+    const ai::CommandResult ray = f.run("raycast", {{"origin", {8, 0.3, 40}}, {"direction", {0, 0, -1}}, {"max_distance", 60}});
+    GIANT_CHECK(ray.ok && ray.value.value("hit", false));
+    if (ray.ok && ray.value.contains("point")) GIANT_CHECK(std::abs(ray.value["point"][2].get<double>() - 24.0) < 0.3);
+    GIANT_CHECK(f.run("undo").ok && std::abs(f.way(a, b) - round) < 0.3);
+    GIANT_CHECK(f.run("delete_building", {{"building", "Building 1"}}).ok && std::abs(f.way(a, b) - open) < 0.3);
+}
+
+GIANT_TEST("living buildings in a world streamed by cells: kept while far, whole again when near, refused while half there") {
+    Solid f;
+    WorldStreaming world;
+    SceneFrame frame;
+    f.state.world = &world;
+    f.physics.take_frame_changes = [&frame] { return frame.take_for_followers(); };
+    world.settings.load_radius = 200;
+    world.settings.unload_margin = 64;
+    world.settings.unload_every = 1;
+    const fs::path folder = fs::temp_directory_path() / ("giant_living_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    GIANT_CHECK(f.run("add_building", {{"set", "grey box"}, {"name", "near"}, {"points", rectangle(0, 0, 12, 8)}}).ok);
+    GIANT_CHECK(f.run("add_building", {{"set", "grey box"}, {"name", "far"}, {"points", rectangle(3000, 0, 12, 8)}}).ok);
+    const auto there = [&](u64 id) {
+        usize n = 0;
+        for (const world::Entity& e : f.state.scene.entities()) n += e.building.building == id ? usize{1} : usize{0};
+        return n;
+    };
+    const auto go = [&](double x) {
+        for (int k = 0; k < 60; ++k) {
+            world.finish_reads();
+            scene_frame(f.state.scene, *f.renderer, *f.meshes, frame);
+            world.update(f.state.scene, f.state.scene_generation, {x, 10.0, 0.0}, frame);
+        }
+    };
+    GIANT_CHECK(f.run("save_world", {{"folder", path_to_utf8(folder)}}).ok);
+    const world::Building far_one = f.state.scene.buildings[1];
+    go(0.0);
+    GIANT_CHECK(there(far_one.id) == 0 && f.state.scene.buildings.size() == 2);
+    // Far: refused, unchanged. Near ones are changed as ever.
+    GIANT_CHECK(!f.run("set_building", {{"building", "far"}, {"storeys", 3}}).ok && !f.run("delete_building", {{"building", "far"}}).ok);
+    GIANT_CHECK(!f.run("release_building", {{"building", "far"}}).ok && f.state.scene.buildings[1] == far_one);
+    GIANT_CHECK(f.run("set_building", {{"building", "near"}, {"storeys", 3}}).ok);
+    GIANT_CHECK(f.run("save_world").ok);
+    go(3000.0);
+    GIANT_CHECK(there(far_one.id) == far_one.pieces && there(f.state.scene.buildings[0].id) == 0);
+    GIANT_CHECK(f.run("set_building", {{"building", "far"}, {"storeys", 1}}).ok && there(far_one.id) == f.state.scene.buildings[1].pieces);
+    GIANT_CHECK(f.run("save_world").ok);
+    // Opened anew: both as they were left.
+    const std::vector<world::Building> left = f.state.scene.buildings;
+    GIANT_CHECK(f.run("new_scene").ok && f.state.scene.buildings.empty());
+    GIANT_CHECK(f.run("open_world", {{"folder", path_to_utf8(folder)}, {"discard_unsaved", true}}).ok);
+    GIANT_CHECK(f.state.scene.buildings == left);
+    go(0.0);
+    GIANT_CHECK(there(left[0].id) == left[0].pieces && there(left[1].id) == 0);
+    f.physics.take_frame_changes = nullptr;
+    f.state.world = nullptr;
+    std::error_code e;
+    fs::remove_all(folder, e);
 }

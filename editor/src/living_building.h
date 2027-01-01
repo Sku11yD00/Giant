@@ -34,6 +34,9 @@ std::optional<std::vector<world::BuildingPoint>> push_building_side(const world:
 // What is wrong with an outline (empty: nothing): a side under 10 cm, sides that cross.
 std::string outline_problem(const std::vector<world::BuildingPoint>& points);
 
+// The seed New variation takes after `seed`.
+inline u32 other_building_seed(u32 seed) { return static_cast<u32>((static_cast<u64>(seed) * 1103515245u + 12345u) % 1000000000u); }
+
 // Called by delete_entities before pieces go: their buildings remember the places left empty, and one with no piece
 // left goes too. Returns the scene's buildings as they were when any changed.
 std::optional<std::vector<world::Building>> forget_building_pieces(world::Scene& scene, const std::vector<world::EntityId>& going);
