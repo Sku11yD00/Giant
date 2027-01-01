@@ -1,0 +1,36 @@
+name: refl-quick
+on:
+  push:
+    branches: ['claude/refl-quick-*']
+jobs:
+  package:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/cache/restore@v4
+        with:
+          path: .downloads
+          key: downloads-${{ runner.os }}-${{ hashFiles('third_party/CMakeLists.txt') }}
+          restore-keys: downloads-${{ runner.os }}-
+      - run: cmake --preset msvc-release -DGIANT_REQUIRE_DOTNET=ON
+      - run: cmake --build --preset msvc-release
+      - shell: bash
+        run: |
+          out=giant-quick; mkdir -p $out; b=build/msvc-release/editor
+          cp -r $b/D3D12 $out/; cp $b/d3d10warp.dll $out/; cp -r build/msvc-release/managed $out/; rm -rf $out/managed/tests
+          cp tools/*.py $out/
+          cp $b/giant_editor.exe $out/giant_editor.exe
+          sha256sum $out/*.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: giant-quick
+          path: giant-quick
+      - if: always()
+        shell: bash
+        run: |
+          t=$(find build/msvc-release -name giant_render_tests.exe | head -1); echo "$t"
+          for f in "mirrored in a rough floor" "reflects a block in a mirror floor" "screen reflection is blurred"; do "$t" "$f"; done
