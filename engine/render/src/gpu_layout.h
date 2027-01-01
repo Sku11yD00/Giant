@@ -861,14 +861,14 @@ struct ResolveExtras {
     float grass_strength;
     u32 grass_side;
     float grass_reach; // metres from the camera past which it shades nothing
-    // Edge pixels' other surfaces shaded in a pass of their own (RenderSettings::edge_pass):
+    // Edge pixels' other surfaces shaded in a pass of their own (RenderStats::edge_pass):
     // resolve.slang's cs_sun lists them (list_edges), cs_edges shades them with every lane busy, and
     // shading mixes in what they came to. One buffer (k_edge_*): its header, each pixel's first
-    // in the list (k_edge_none: none listed, shaded in shading itself), the list, their light.
+    // in the list (k_edge_none: no room for it, its own surface alone), the list, their light.
     u32 edges;       // read descriptor
     u32 edges_write; // write descriptor (cs_sun's list_edges, cs_edges)
     u32 edge_on;     // 1: listed and shaded this frame
-    u32 edge_room;   // the list's room (more are shaded in shading itself)
+    u32 edge_room;   // the list's room
     u32 edge_width;  // the frame's pixels across and down, as the list keeps them
     u32 edge_height;
     // The shore map (render::WaterShoreInput): the water's level near each place, r32_float, a
@@ -924,10 +924,11 @@ static_assert(offsetof(ResolveExtras, roads) == 696); // (shading_extras.slang's
 static_assert(offsetof(ResolveExtras, glow) == 680); // (shading_extras.slang's load)
 static_assert(offsetof(ResolveExtras, grime_ground) == 632); // (resolve.slang's k_grime_ground_at)
 static_assert(offsetof(ResolveExtras, shore_on) == 568);
-// The edge pass's buffer (ResolveExtras::edges): a header (the count asked for, the count listed),
+// The edge pass's buffer (ResolveExtras::edges): a header (the count asked for, the count listed,
+// how many a pixel may list this frame and how many all asked for where that is not 3, the same as shading reads it),
 // then a word a pixel, then the list (a word a surface: pixel x, y and which other), then each
 // surface's light (two words: rgb as halves, then radiance's a as 0 or 1).
-inline constexpr u32 k_edge_header = 16;
+inline constexpr u32 k_edge_header = 32;
 inline constexpr u32 k_edge_none = 0xFFFFFFFFu;
 inline constexpr u64 edge_buffer_bytes(u32 width, u32 height, u32 room) {
     return k_edge_header + u64{width} * height * 4 + u64{room} * 4 + u64{room} * 8; // (a light: 4 halves)
