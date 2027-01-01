@@ -44,6 +44,7 @@
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -84,6 +85,7 @@ private:
     // Of meshes measured, once each: a small one by its vertices, a large one by its clusters' bounds.
     std::unordered_map<render::MeshId, Measured> m_extents;
     std::unordered_map<std::string, Vec3> m_averages; // base colour maps' average colours, once read
+    std::unordered_set<std::string> m_asked;           // items whose cut-outs' images were asked for
     bool m_waiting = false;
 };
 

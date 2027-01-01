@@ -467,11 +467,14 @@ GIANT_TEST("glass: a plain box of glass, a mirror and a kit's own pane shatter w
         GIANT_CHECK(world::kit_cut(way) != 0 && world::kit_cut(way) != world::kit_cut(cut));
     }
     // Walls placed one after another: never more than two in a row alike, and each way about as often, in two to eight ways.
+    // (A kit that is cut from one whole look too where it says so: Kit::in_turn.)
     for (usize ways = 2; ways <= 8; ++ways) {
         world::Kit k;
+        k.in_turn = ways % 2 == 0;
         k.name = "row";
         k.breakable = true;
         k.pieces.resize(2);
+        k.pieces[0].whole = k.in_turn;
         k.other_cuts.set(std::vector<world::Kit>(ways - 1, k));
         world::match_cuts(k);
         std::vector<usize> of;

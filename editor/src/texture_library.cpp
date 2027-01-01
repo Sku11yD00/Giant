@@ -782,6 +782,7 @@ TextureLibrary::~TextureLibrary() {
     m_jobs->wait(m_group);
     if (m_renderer != nullptr) {
         for (const Entry& e : m_entries) m_renderer->remove_texture(e.id);
+        m_renderer->remove_texture(m_clear);
     }
 }
 
@@ -1032,6 +1033,25 @@ render::TextureId TextureLibrary::id(Ref ref) const {
 
 const TextureLibrary::Entry* TextureLibrary::entry(Ref ref) const {
     return ref < m_entries.size() ? &m_entries[ref] : nullptr;
+}
+
+render::TextureId TextureLibrary::clear_until_ready(Ref ref) {
+    if (m_renderer == nullptr || ref >= m_entries.size()) return render::k_no_texture;
+    const Entry& e = m_entries[ref];
+    if (e.id != render::k_no_texture || (e.status != Status::cooking && e.status != Status::unloaded)) return render::k_no_texture;
+    if (m_clear == render::k_no_texture) {
+        rhi::TextureDesc desc;
+        desc.width = desc.height = 1;
+        desc.format = rhi::Format::rgba8_srgb;
+        desc.usage = rhi::TextureUsage::sampled;
+        const std::array<u8, 4> texel{255, 255, 255, 0};
+        m_clear = m_renderer->add_texture(desc, texel);
+    }
+    return m_clear;
+}
+
+void TextureLibrary::keep(Ref ref) {
+    if (ref < m_entries.size()) m_entries[ref].kept = true;
 }
 
 usize TextureLibrary::pending() const {
@@ -1511,6 +1531,7 @@ void TextureLibrary::stream() {
             wanted.push_back({ref, e.first_mip + 1, r->bytes > kept ? r->bytes - kept : 0});
         }
     }
+    m_over_budget = resident > gpu_budget_bytes; // (before what is drawn is trimmed: what is only kept goes first)
     // Detail no longer wanted goes after a while, or at once (most bytes
     // first) while over the budget.
     std::sort(coarser.begin(), coarser.end(), [](const Coarser& a, const Coarser& b) { return a.freed > b.freed; });
@@ -1620,7 +1641,7 @@ void TextureLibrary::update() {
     stream();
     // Textures no drawn material has used for a while leave the GPU.
     for (Entry& e : m_entries) {
-        if (!e.used && e.status == Status::ready && !e.queued && e.cooking == 0 && e.uploading == 0 &&
+        if (!e.used && (!e.kept || m_over_budget || e.bytes > k_most_kept_bytes) && e.status == Status::ready && !e.queued && e.cooking == 0 && e.uploading == 0 &&
             m_updates - e.unused_since >= unload_after_updates) {
             if (m_renderer != nullptr) m_renderer->remove_texture(e.id);
             e.id = render::k_no_texture;
@@ -1636,7 +1657,7 @@ void TextureLibrary::update() {
 void TextureLibrary::reload() {
     for (Ref ref = 0; ref < m_entries.size(); ++ref) {
         Entry& e = m_entries[ref];
-        if (e.status == Status::unloaded || (e.status == Status::ready && !e.used)) {
+        if (e.status == Status::unloaded || (e.status == Status::ready && !e.used && !e.kept)) {
             continue; // loads from its file when used again (an unused one is on its way out)
         }
         if (e.status == Status::failed) e.status = Status::cooking;

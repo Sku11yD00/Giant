@@ -468,7 +468,7 @@ struct Material {
     // and, for a cut-out, the share of its surface alpha_cutoff leaves (0
     // to 1), which thins its voxels to match (voxel::BrickBuilder). Both
     // count only with base_color_texture. The caller keeps them in step
-    // with the texture: 1 while it has none (or it is not ready). A change
+    // with the texture: 1 while it has none (0 for a clear one standing in). A change
     // builds the voxels of its instances again.
     Vec3 base_color_average{1.0f, 1.0f, 1.0f};
     float coverage = 1.0f;
