@@ -4974,9 +4974,9 @@ GIANT_TEST("render: d3d12 a block mirrored in a rough floor is a soft glow, not 
             GIANT_CHECK(new_step(whole, quick) <= 6);
         }
     }
-    // No line across a floor whose roughness changes, where the cones start to end early (0.316) and
-    // where they start to take four voxels (0.424) and take four alone (0.490).
-    for (const float roughness : {0.3162f, 0.4243f, 0.4899f}) {
+    // No line across a floor whose roughness changes, where the cones start to end early and where
+    // they do so in full.
+    for (const float roughness : {0.3162f, 0.5f}) {
         materials[0].roughness = roughness - 0.0005f;
         const auto under = settled(true);
         materials[0].roughness = roughness + 0.0005f;
