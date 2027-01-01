@@ -73,10 +73,12 @@ public:
         u64 hits = 0;     // shots' hits
         u64 splashes = 0; // things going into water
         u64 dust = 0;     // collapses, felled trees, craters
+        u64 breaths = 0;  // the player's, under water (seen: the camera under it too)
         u64 steps = 0;    // the player's running feet
         u64 refused = 0;  // left out: the spawned cap
     };
     EventCounts events;
+    double breath = 0.0; // seconds the player's head has been under water since it last breathed out
     double walked = 0.0; // metres the player ran since its last step kicked dust
     bool events_connected = false; // connect_event_effects done (once only)
 

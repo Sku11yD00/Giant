@@ -70,6 +70,14 @@ void EditorPanels::draw_water() {
     toggle("Ripples and wakes of what moves", r.water_wakes, "water_wakes", "Rings round what falls in, and wakes behind whoever wades or swims and whatever floats by.");
     toggle("Foam from pictures of real foam", r.water_foam_pictures, "water_foam_pictures", "Foam is drawn through pictures of a sea's lace and a river's white water. Off: through a pattern worked out.");
     hint("Swell and wind come from the weather.");
+    ImGui::SeparatorText("Under water");
+    const auto slide = [this](const char* label, float now, const char* field, const char* about) {
+        if (ImGui::SliderFloat(label, &now, 0.0f, 3.0f, "%.2f")) run("set_render_settings", {{field, std::clamp(now, 0.0f, 3.0f)}}, 0);
+        item_help(label, about);
+    };
+    slide("Sun shafts", r.water_shafts, "water_shafts", "Beams of sunlight coming down through the water. 1 is as real; 0 is none.");
+    slide("Drifting specks", r.water_specks, "water_specks", "Silt and life hanging in the water, more in murky water. 0 is none.");
+    slide("Waterline on the lens", r.water_line, "water_line", "With the view half under, the band of water that clings to the lens. 1 is as real; 0 is a hard edge.");
     if (m_state.water_falls != nullptr) {
         ImGui::SeparatorText("Waterfalls");
         const WaterFalls::Stats& f = m_state.water_falls->stats();

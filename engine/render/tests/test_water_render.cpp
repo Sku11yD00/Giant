@@ -626,10 +626,23 @@ GIANT_TEST("water render: rapids packed in range; running water's clock cycles")
     GIANT_CHECK(std::fabs(water_whitecap_z(0.1f) - 1.2816f) < 1e-3f && std::fabs(water_whitecap_z(0.01f) - 2.3263f) < 1e-3f);
 }
 
+GIANT_TEST("water render: the little waves of the sun's shafts are the wind's cut to a breath of it") {
+    const Vec3 calm{0.4f, 0.0f, -0.3f};
+    GIANT_CHECK(still_water_wind(calm).x == calm.x && still_water_wind(calm).z == calm.z);
+    const Vec3 gale = still_water_wind({-30.0f, 2.0f, 40.0f});
+    GIANT_CHECK(std::fabs(std::hypot(gale.x, gale.z) - 1.5f) < 1e-4f && gale.x < 0.0f && std::fabs(gale.x / gale.z + 0.75f) < 1e-4f);
+    const float nan = std::numeric_limits<float>::quiet_NaN(), inf = std::numeric_limits<float>::infinity();
+    for (const Vec3 bad : {Vec3{nan, 0.0f, 1.0f}, Vec3{inf, 0.0f, 1.0f}}) GIANT_CHECK(still_water_wind(bad).x == 0.0f && still_water_wind(bad).z == 0.0f);
+    for (const gpu::WaterWave& w : water_waves(gale, 5.0, {100.0, 0.0, 7.0})) GIANT_CHECK(6.2831853f / w.k < 2.01f && 6.2831853f / w.k > 0.1f);
+}
+
 GIANT_TEST("water render: under water where the near plane dips under the camera's water; looks packed in range") {
     // Level: the lower half of the near plane is under a surface at the camera.
     const Quat level{};
     GIANT_CHECK(near_plane_under(level, 0.577f, 1.0f, 0.1f, 0.0));
+    GIANT_CHECK(near_plane_over(level, 0.577f, 1.0f, 0.1f, 0.05) && !near_plane_over(level, 0.577f, 1.0f, 0.1f, 0.06));
+    GIANT_CHECK(near_plane_over(level, 0.577f, 1.0f, 0.1f, -5.0) &&
+                !near_plane_over(level, 0.577f, 1.0f, 0.1f, std::numeric_limits<double>::quiet_NaN()));
     GIANT_CHECK(!near_plane_under(level, 0.577f, 1.0f, 0.1f, -0.06)); // its lowest corner is 0.0577 m down
     GIANT_CHECK(near_plane_under(level, 0.577f, 1.0f, 0.1f, -0.05));
     // Looking straight down: all of it 0.1 m down; straight up: 0.1 m up.
@@ -680,6 +693,18 @@ GIANT_TEST("water render: the camera's water dims the view with no surfaces draw
     frame.underwater.level = 10.0;
     RenderStats s = draw();
     GIANT_CHECK(s.underwater && s.post_draws == without + 1 && s.water_triangles == 0);
+    GIANT_CHECK(!s.water_line);
+    // Half under: the line across the lens too, unless off (or bad); not where all of the view is under.
+    const double eye = frame.view.position.y;
+    frame.underwater.level = eye;
+    s = draw();
+    GIANT_CHECK(s.underwater && s.water_line && s.post_draws == without + 2);
+    for (const float off : {0.0f, -1.0f, std::numeric_limits<float>::quiet_NaN()}) {
+        frame.settings.water_line = off;
+        s = draw();
+        GIANT_CHECK(s.underwater && !s.water_line && s.post_draws == without + 1);
+    }
+    frame.settings.water_line = 1.0f;
     // The surface well under the near plane: nothing.
     frame.underwater.level = 4.0;
     s = draw();
@@ -756,6 +781,8 @@ GIANT_TEST("water render: d3d12 under water: far things hidden, near seen, split
     frame.wind.velocity = {6.0f, 0.0f, 2.0f};
     frame.water_seconds = 7.0;
     frame.underwater.level = 10.0;
+    frame.settings.water_shafts = 0.0f; // (looked at by themselves, at the end)
+    frame.settings.water_specks = 0.0f;
     frame.underwater.look.waves = 0.0f;
     const auto draw = [&] {
         for (int i = 0; i < 6; ++i) {
@@ -806,6 +833,26 @@ GIANT_TEST("water render: d3d12 under water: far things hidden, near seen, split
     std::printf("    at the surface: top changed by %d, bottom red %d -> %d\n", top_change, pixel(split_dry, 32, 60, 0),
                 pixel(split, 32, 60, 0));
     GIANT_CHECK(top_change <= 2 && pixel(split, 32, 60, 0) < pixel(split_dry, 32, 60, 0) / 2);
+    // Its line across the lens: a band of water at the middle of the picture, nothing of it off the line.
+    frame.underwater.on = true;
+    frame.underwater.look.waves = 1.0f; // (it laps)
+    frame.settings.water_line = 3.0f;
+    const auto lined = draw();
+    GIANT_CHECK(renderer->last_stats().water_line);
+    frame.settings.water_line = 0.0f;
+    const auto bare = draw();
+    frame.settings.water_line = 1.0f;
+    frame.underwater.look.waves = 0.0f;
+    int at_line = 0, off_line = 0;
+    for (u32 y = 0; y < k_h; ++y) {
+        for (u32 x = 0; x < k_w; ++x) {
+            int differs = 0;
+            for (u32 c = 0; c < 3; ++c) differs = std::max(differs, std::abs(pixel(lined, x, y, c) - pixel(bare, x, y, c)));
+            (y + 6 >= k_h / 2 && y < k_h / 2 + 6 ? at_line : off_line) += differs > 8 ? 1 : 0;
+        }
+    }
+    std::printf("    the line across the lens: %d pixels changed at it, %d off it\n", at_line, off_line);
+    GIANT_CHECK(at_line > static_cast<int>(k_w) && off_line == 0);
     // Looking up at the surface from 5 m under, a wide view: the sky through
     // the window overhead, the water mirrored past it (outside 48.75 degrees).
     std::vector<WaterVertex> v;
@@ -846,6 +893,52 @@ GIANT_TEST("water render: d3d12 under water: far things hidden, near seen, split
     }
     std::printf("    caustics: still %d to %d, waves %d to %d\n", even_low, even_high, low, high);
     GIANT_CHECK(high - low > even_high - even_low + 30);
+    // The sun's shafts, level and toward the sun from 5 m under: light and dark across the picture where there was
+    // an even haze, more at 2 than at 1; still water (no waves) gathers none; nor is there any with the sun down.
+    frame.underwater.level = 10.0;
+    frame.underwater.look.waves = 1.0f;
+    frame.view.position = {3.0, 5.0, -7.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, 0.3f);
+    frame.lighting.sun_direction = {0.0f, 0.8f, -0.6f};
+    const auto uneven = [&](const std::vector<u8>& with, const std::vector<u8>& without) {
+        // (Along each row: how far neighbours eight pixels apart differ in what was added.)
+        double sum = 0.0;
+        for (u32 y = 0; y < k_h; ++y) {
+            for (u32 x = 0; x + 8 < k_w; ++x) {
+                sum += std::abs((pixel(with, x, y, 1) - pixel(without, x, y, 1)) - (pixel(with, x + 8, y, 1) - pixel(without, x + 8, y, 1)));
+            }
+        }
+        return sum / (k_h * (k_w - 8));
+    };
+    const auto haze = draw();
+    frame.settings.water_shafts = 1.0f;
+    const auto shafts = draw();
+    frame.settings.water_shafts = 2.0f;
+    const auto strong = draw();
+    frame.underwater.look.waves = 0.0f;
+    const auto still = draw();
+    frame.settings.water_shafts = 0.0f;
+    const auto still_haze = draw();
+    frame.underwater.look.waves = 1.0f;
+    const Vec3 day = frame.lighting.sun_direction;
+    frame.lighting.sun_direction = {0.0f, -0.3f, -0.95f};
+    const auto night_haze = draw();
+    frame.settings.water_shafts = 2.0f;
+    GIANT_CHECK(uneven(draw(), night_haze) == 0.0);
+    frame.settings.water_shafts = 0.0f;
+    frame.lighting.sun_direction = day;
+    // Specks: a few pixels brighter, most as they were.
+    frame.underwater.look.waves = 1.0f;
+    frame.settings.water_specks = 3.0f;
+    const auto specks = draw();
+    usize specked = 0;
+    for (u32 y = 0; y < k_h; ++y) {
+        for (u32 x = 0; x < k_w; ++x) specked += pixel(specks, x, y, 1) > pixel(haze, x, y, 1) + 1 ? usize{1} : usize{0};
+    }
+    std::printf("    shafts: uneven by %.2f, twice as strong %.2f, still water %.2f; %zu pixels with a speck\n", uneven(shafts, haze),
+                uneven(strong, haze), uneven(still, still_haze), specked);
+    GIANT_CHECK(uneven(shafts, haze) > 1.0 && uneven(strong, haze) > 1.2 * uneven(shafts, haze) && uneven(still, still_haze) < 0.1);
+    GIANT_CHECK(specked > 3 && specked < k_w * k_h / 4);
     GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
     device->destroy(target);
 }

@@ -127,6 +127,8 @@ gpu::WaterLook pack_water_look(const WaterLook& look);
 // of view, `aspect` its width over its height, `near_plane` metres out.
 // (Its lowest corner: the plane is flat.)
 bool near_plane_under(const Quat& orientation, float tan_y, float aspect, float near_plane, double level_relative);
+// Whether any of it lies over that surface (its highest corner). Both: the waterline crosses the picture.
+bool near_plane_over(const Quat& orientation, float tan_y, float aspect, float near_plane, double level_relative);
 
 // The waves at `seconds` under wind `velocity` (m/s; the sea's waves grow
 // with it, longest about where a sea under that wind peaks, with a little
@@ -135,6 +137,8 @@ bool near_plane_under(const Quat& orientation, float tan_y, float aspect, float 
 // pattern keeps its millimetres and does not jump as the camera moves.
 // Deep water's waves: a wave k radians a metre long moves at sqrt(g k) / k.
 std::array<gpu::WaterWave, k_water_waves> water_waves(const Vec3& velocity, double seconds, const DVec3& camera);
+// The wind `velocity` cut to a breath of it, which raises waves of 2 m at most (a bad number: a calm).
+Vec3 still_water_wind(const Vec3& velocity);
 
 // The sea's swell (FrameInput::swell) at `seconds` as the GPU takes it,
 // camera-relative to `camera`: each wave's phase there worked out in double,

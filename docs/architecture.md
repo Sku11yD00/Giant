@@ -9353,6 +9353,24 @@ a square each, only while something stirs or waves are left, and is
 copied to the GPU as half floats with its smaller levels. The waves are
 in the water's slope alone (the surface's own height stays), pass
 through banks, and do not rock what floats: known gaps.
+Under water the sun comes down in shafts (`RenderSettings::water_shafts`,
+`sun_shafts` in `water.slang`). The beams all run along the bent sun's
+way, so each is looked up on eight round walls about the line from the
+eye along it, where it is one straight streak: no march, no steps to
+show, no noise. How bright it is comes from how the little waves bend
+where it came through the surface (a breath of wind's waves, whatever
+blows: `still_water_wind`), as the caustics on the bed do, dimmed by the
+water on the way and stopped by what shades it. Specks drift in the
+water (`water_specks`): one to a cell of the world about six shells
+round the eye, drawn by the pixels they cross, with nothing to update.
+With the view half under, a band of water clings to the lens where the
+near plane meets the surface, lapping in low waves (`water_line`,
+`ps_line`): the picture upside down in it, dark above, bright below,
+drawn only while the line is in view.
+What goes into the water carries air down with it, and a diver breathes
+out: the built-in effect `bubbles`, set off only while the camera is
+under water (it is drawn over the water, so from above it would show
+through it).
 The foam the chop lays and the breakers' froth are drawn through one
 pattern, a square of a froth's cells (`renderer.cpp`'s `foam_pattern`:
 the distances to the nearest two of points scattered one to a grid cell,
@@ -9627,7 +9645,7 @@ editor turns one into the other). An `Effect` is a named list of up to 16
 cone round a direction, at a speed, stopping on the ground or not. A spawned
 effect runs its rates for its `duration` after its bursts; an entity's
 `EntityEffect` (on, effect name, rate scale) runs it while on, turned with
-the entity. A built-in library (smoke, fire, sparks, dust_kick, spray, surf_spray, mist, splash,
+the entity. A built-in library (smoke, fire, sparks, dust_kick, spray, bubbles, surf_spray, mist, splash,
 embers, debris_chips, splinters, brick_chips, plaster_chips, glass_shards, break_dust, brick_dust,
 plaster_dust, explosion, blast_smoke, leaves, rain_splash, grit: a look and an effect of each name, made once per
 process) is always there; the scene's own of a name stands in for the

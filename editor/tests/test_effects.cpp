@@ -613,6 +613,24 @@ GIANT_TEST("effects from events: shots' hits, splashes and dust thrown up spawn 
     physics.on_splashes(big);
     tick(fx, state.scene, {}, 1.0 / 60.0, k_flat);
     GIANT_CHECK(born(fx) == 240); // four times, at most
+    // Seen from under the water, bubbles too.
+    world::Water pond;
+    pond.kind = world::WaterKind::lake;
+    pond.level = 0.0f;
+    pond.outline = {{-20.0, -20.0}, {20.0, -20.0}, {20.0, 20.0}, {-20.0, 20.0}};
+    const std::vector<world::Water> ponds{pond};
+    physics.world().set_water(ponds);
+    const DVec3 eyes = state.camera.position;
+    state.camera.position = {4.0, 1.0, 0.0};
+    physics.on_splashes(in);
+    tick(fx, state.scene, {}, 1.0 / 60.0, k_flat);
+    GIANT_CHECK(born(fx) == 60);
+    state.camera.position.y = -1.0;
+    physics.on_splashes(in);
+    tick(fx, state.scene, {}, 1.0 / 60.0, k_flat);
+    GIANT_CHECK(born(fx) == 60 + 80);
+    state.camera.position = eyes;
+    physics.world().set_water({});
 
     // A crater throws up earth: dust and chips, once (the events taken).
     world::Terrain& t = state.scene.terrain;
@@ -645,6 +663,17 @@ GIANT_TEST("effects from events: shots' hits, splashes and dust thrown up spawn 
     physics.on_splashes(in);
     event_effects_frame(state, 1.0 / 60.0);
     GIANT_CHECK(heard == 3);
+}
+
+GIANT_TEST("effects from events: a diver breathes out every few seconds, not at the surface") {
+    double breath = 0.0;
+    int out = 0;
+    for (int i = 0; i < 60 * 11; ++i) out += breath_out(breath, 2.0, 1.0 / 60.0) ? 1 : 0; // eleven seconds
+    GIANT_CHECK(out == 3);
+    // Up for air: from the start again.
+    GIANT_CHECK(breath > 0.0 && !breath_out(breath, 0.2, 1.0 / 60.0) && breath == 0.0);
+    GIANT_CHECK(!breath_out(breath, std::nan(""), 10.0) && !breath_out(breath, 2.0, std::nan("")) && breath == 0.0);
+    GIANT_CHECK(breath_out(breath, 2.0, 100.0) && breath == 0.0); // one, however long the frame
 }
 
 GIANT_TEST("effects from events: running on dry bare ground kicks dust each stride; walking, wet, snow or off it none") {

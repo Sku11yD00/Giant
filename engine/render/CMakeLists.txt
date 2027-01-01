@@ -98,6 +98,7 @@ giant_shaders(render
     shaders/water.slang:vs_main:vertex:water_vs
     shaders/water.slang:ps_main:pixel:water_ps
     shaders/water.slang:ps_over:pixel:water_over_ps
+    shaders/water.slang:ps_line:pixel:water_line_ps
     shaders/water_sim.slang:cs_carry:compute:water_sim_carry_cs
     shaders/water_sim.slang:cs_accelerate:compute:water_sim_accelerate_cs
     shaders/water_sim.slang:cs_flux:compute:water_sim_flux_cs

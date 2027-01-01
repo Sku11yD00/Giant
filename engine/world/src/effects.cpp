@@ -137,6 +137,24 @@ std::vector<ParticleLook> make_looks() {
         out.push_back(l);
     }
     {
+        ParticleLook l = look("bubbles"); // air carried down with what goes into water: it slows, then rises (seen under water only)
+        l.life_min = 0.8f;
+        l.life_max = 1.3f;
+        l.size_start = 0.012f;
+        l.size_end = 0.03f;
+        l.color_start = {0.85f, 0.95f, 1.0f};
+        l.color_end = {0.9f, 0.97f, 1.0f};
+        l.opacity_start = 0.75f;
+        l.opacity_end = 0.0f;
+        l.gravity = 0.0f;
+        l.buoyancy = 1.4f; // (against the drag: rising at 0.35 m/s)
+        l.drag = 4.0f;
+        l.wind = 0.0f;
+        l.wobble = 0.04f;
+        l.soft = 0.02f;
+        out.push_back(l);
+    }
+    {
         ParticleLook l = look("mist"); // fine water hanging in the air (a waterfall's foot)
         l.life_min = 4.0f;
         l.life_max = 8.0f;
@@ -552,6 +570,14 @@ std::vector<Effect> make_effects() {
         out.push_back({"dust_kick", {e}, 0.0f, {}});
     }
     out.push_back({"spray", {emitter("spray", 0.0f, 60, 25.0f, 3.0f, 6.0f, true)}, 0.0f, {}});
+    {
+        Emitter e = emitter("bubbles", 0.0f, 80, 50.0f, 1.0f, 4.0f, false);
+        e.shape = EmitterShape::sphere;
+        e.size = {0.15f, 0.0f, 0.0f};
+        e.offset = {0.0f, -0.4f, 0.0f}; // (gone before they are back at the surface)
+        e.direction = {0.0f, -1.0f, 0.0f};
+        out.push_back({"bubbles", {e}, 0.0f, {}});
+    }
     {
         Emitter e = emitter("surf_spray", 0.0f, 8, 45.0f, 1.5f, 4.0f, true);
         e.shape = EmitterShape::sphere;
