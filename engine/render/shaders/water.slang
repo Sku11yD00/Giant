@@ -1290,10 +1290,8 @@ ObstacleField obstacle_one(float4 o0, float4 o1, float2 xz, bool foamed) {
     const float side = k_obstacle_reach * r;
     const float2 d = xz - o0.xy;
     if (u0 <= 1e-6) {
-        // Still water: no parting; a ring of froth where waves lap at it.
-        if (foamed && stands) {
-            out.foam = 0.35 * exp(-max(length(d) - r, 0.0) / 0.08);
-        }
+        // Still water: no parting, and no froth of its own. (A ring of it round the circle each thing is taken as
+        // was a pale sliver against a crate's flat side, PC water_place15; the shore's foam is a rock's.)
         return out;
     }
     const float2 e = current / u0;
