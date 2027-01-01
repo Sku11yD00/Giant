@@ -5,6 +5,7 @@
 // square on each face it turns toward the camera: dragging one pushes or pulls that face on the grid while the
 // face across stays put (set_block push); with Shift held a new box is pulled out of the face instead. While
 // anything is drawn its size is written beside it, in metres, and a person's height stands beside it.
+#include "viewport_pen.h"
 #include "viewport_tools.h"
 
 #include "look.h"
@@ -32,28 +33,6 @@ namespace giant::editor {
 
 namespace {
 
-// A slider or drag whose value is made only when it is let go: every size is a mesh of its own, so making one each
-// frame of a drag would build and upload a mesh a frame. The value dragged to is shown meanwhile (kept in ImGui's
-// storage, so it needs no state of its own).
-template <typename T, typename Draw>
-bool held_edit(const char* label, T& value, const Draw& draw) {
-    ImGuiStorage* storage = ImGui::GetStateStorage();
-    const ImGuiID held = ImGui::GetID(label);
-    const ImGuiID kept = held ^ 0x9e3779b9u;
-    if (storage->GetBool(held)) {
-        if constexpr (std::is_same_v<T, float>) value = storage->GetFloat(kept, value);
-        else value = storage->GetInt(kept, value);
-    }
-    draw(value);
-    const bool active = ImGui::IsItemActive();
-    storage->SetBool(held, active);
-    if (active) {
-        if constexpr (std::is_same_v<T, float>) storage->SetFloat(kept, value);
-        else storage->SetInt(kept, value);
-    }
-    return ImGui::IsItemDeactivatedAfterEdit();
-}
-
 constexpr u64 k_face_groups = 0x6b00000000000000ull; // (undo groups, one a drag)
 constexpr float k_press_slop = 4.0f;                  // points the pointer moves before a press is a drag
 constexpr float k_wall_thickness = 0.2f;              // a wall drawn as a line (its footprint one grid step across)
@@ -70,8 +49,6 @@ constexpr std::array<const char*, k_block_shape_count> k_shape_about = {
 };
 
 BlockShape shape_of(const ViewportTool& tool) { return block_shape_from_string(tool.blockout_shape).value_or(BlockShape::box); }
-
-double snap(double v, double step, bool free) { return free || !(step > 0.0) ? v : std::round(v / step) * step; }
 
 bool walls(BlockShape s) { return s == BlockShape::doorway || s == BlockShape::window || s == BlockShape::arch; }
 
@@ -115,12 +92,6 @@ std::array<DVec3, 8> corners(const Block& b, const DVec3& at, const Quat& turn) 
     return out;
 }
 
-std::string metres_text(double m) {
-    char text[32];
-    std::snprintf(text, sizeof text, std::abs(m - std::round(m * 10.0) / 10.0) < 1e-4 ? "%.1f" : "%.2f", m);
-    return text;
-}
-
 std::string size_text(const Block& b) {
     const Block r = resolved(b);
     std::string text = std::string(k_shape_titles[static_cast<usize>(b.shape)]) + "  " + metres_text(b.size.x) + " x " + metres_text(b.size.y) + " x " +
@@ -129,71 +100,10 @@ std::string size_text(const Block& b) {
     return text;
 }
 
-// Draws into the viewport (under the panels).
-struct Pen {
-    const EditorCamera& camera;
-    float width, height, ui;
-    ImDrawList* draw;
-    std::optional<ImVec2> at(const DVec3& p) const {
-        const std::optional<WindowPoint> w = project_to_window(camera, p, width, height);
-        return w ? std::optional<ImVec2>(ImVec2(w->x, w->y)) : std::nullopt;
-    }
-    void line(const DVec3& a, const DVec3& b, ImU32 colour, float thick) const {
-        const auto pa = at(a), pb = at(b);
-        if (pa && pb) draw->AddLine(*pa, *pb, colour, thick * ui);
-    }
-    void box(const Block& b, const DVec3& where, const Quat& turn, ImU32 colour, float thick) const {
-        const std::array<DVec3, 8> c = corners(b, where, turn);
-        constexpr int edges[12][2] = {{0, 1}, {2, 3}, {4, 5}, {6, 7}, {0, 2}, {1, 3}, {4, 6}, {5, 7}, {0, 4}, {1, 5}, {2, 6}, {3, 7}};
-        for (const auto& e : edges) line(c[static_cast<usize>(e[0])], c[static_cast<usize>(e[1])], colour, thick);
-    }
-    void label(const ImVec2& p, const std::string& text, ImU32 colour) const {
-        const ImVec2 size = ImGui::CalcTextSize(text.c_str());
-        const float pad = ImGui::GetStyle().FramePadding.x;
-        draw->AddRectFilled(ImVec2(p.x - pad, p.y - pad * 0.5f), ImVec2(p.x + size.x + pad, p.y + size.y + pad * 0.5f), IM_COL32(20, 20, 24, 210),
-                            ImGui::GetStyle().FrameRounding);
-        draw->AddText(p, colour, text.c_str());
-    }
-    void label_at(const DVec3& p, const std::string& text, ImU32 colour) const {
-        if (const auto w = at(p)) label(ImVec2(w->x - ImGui::CalcTextSize(text.c_str()).x * 0.5f, w->y - ImGui::GetFontSize() * 0.5f), text, colour);
-    }
-    // A person's height standing at `feet`: a line up to the head, shoulders, the head, and its height.
-    void figure(const DVec3& feet) const {
-        const ImU32 c = IM_COL32(120, 210, 235, 220);
-        const Vec3 right = rotate(quat_from_euler({0.0f, camera.yaw_degrees, 0.0f}), Vec3{1.0f, 0.0f, 0.0f});
-        const DVec3 r{right.x, right.y, right.z};
-        const DVec3 up{0.0, 1.0, 0.0};
-        const double h = k_player_height;
-        line(feet + r * 0.12, feet + r * 0.12 + up * (h * 0.5), c, 2.0f);
-        line(feet - r * 0.12, feet - r * 0.12 + up * (h * 0.5), c, 2.0f);
-        line(feet + up * (h * 0.5) + r * 0.2, feet + up * (h * 0.82) + r * 0.2, c, 2.0f);
-        line(feet + up * (h * 0.5) - r * 0.2, feet + up * (h * 0.82) - r * 0.2, c, 2.0f);
-        line(feet + up * (h * 0.82) - r * 0.2, feet + up * (h * 0.82) + r * 0.2, c, 2.0f);
-        line(feet + up * (h * 0.5) - r * 0.2, feet + up * (h * 0.5) + r * 0.2, c, 2.0f);
-        const auto head = at(feet + up * (h - 0.11)), top = at(feet + up * h);
-        if (head && top) draw->AddCircle(*head, std::max(std::abs(top->y - head->y), 2.0f), c, 0, 2.0f * ui);
-        if (top) draw->AddText(ImVec2(top->x + 6.0f * ui, top->y), c, "1.8 m");
-    }
+// A pen that draws blocks.
+struct BlockPen : Pen {
+    void box(const Block& b, const DVec3& where, const Quat& turn, ImU32 colour, float thick) const { edges(corners(b, where, turn), colour, thick); }
 };
-
-// Where the pointer's ray meets the level y (none: it goes away from it).
-std::optional<DVec3> on_level(const EditorCamera& camera, const Vec3& dir, double y) {
-    if (std::abs(dir.y) < 1e-6f) return std::nullopt;
-    const double t = (y - camera.position.y) / static_cast<double>(dir.y);
-    if (t <= 0.0 || t > 1e6) return std::nullopt;
-    return camera.position + DVec3{dir.x, dir.y, dir.z} * t;
-}
-
-// How far along the line through `o` along unit `d` the point nearest the ray (from `r`, along unit `rd`) lies.
-std::optional<double> along_line(const DVec3& o, const Vec3& d, const DVec3& r, const Vec3& rd) {
-    const DVec3 w = o - r;
-    const double b = static_cast<double>(dot(d, rd));
-    const double denom = 1.0 - b * b;
-    if (denom < 1e-6) return std::nullopt; // (looking straight along it)
-    const double dw = static_cast<double>(d.x) * w.x + static_cast<double>(d.y) * w.y + static_cast<double>(d.z) * w.z;
-    const double ew = static_cast<double>(rd.x) * w.x + static_cast<double>(rd.y) * w.y + static_cast<double>(rd.z) * w.z;
-    return (b * ew - dw) / denom;
-}
 
 // The middle of a face of a block where it stands, and the way it faces.
 struct FaceAt {
@@ -249,7 +159,7 @@ bool ViewportTools::blockout_face_press(const ImVec2& mouse) {
     const ImGuiIO& io = ImGui::GetIO();
     const Pen pen{m_state.camera, io.DisplaySize.x, io.DisplaySize.y, ImGui::GetFontSize() / 13.0f, nullptr};
     const auto& [block, e] = *picked;
-    float best = 10.0f * pen.ui;
+    float best = k_square_reach * pen.ui;
     std::optional<BlockFace> hit;
     for (usize i = 0; i < k_block_faces; ++i) {
         const auto f = static_cast<BlockFace>(i);
@@ -284,13 +194,11 @@ void ViewportTools::draw_blockout(bool in_view) {
     const EditorCamera& camera = m_state.camera;
     const float width = io.DisplaySize.x, height = io.DisplaySize.y;
     if (width <= 0.0f || height <= 0.0f) return;
-    const Pen pen{camera, width, height, ImGui::GetFontSize() / 13.0f, ImGui::GetBackgroundDrawList()};
+    const BlockPen pen{{camera, width, height, ImGui::GetFontSize() / 13.0f, ImGui::GetBackgroundDrawList()}};
     const double step = grid_step(tool.snap_position);
     const bool free = io.KeyCtrl; // (Ctrl: off the grid)
     const BlockShape shape = shape_of(tool);
-    const ImU32 drawing = IM_COL32(110, 220, 140, 235);
-    const ImU32 pushing = IM_COL32(250, 200, 90, 240);
-    const ImU32 quiet = IM_COL32(210, 215, 225, 200);
+    constexpr ImU32 drawing = k_drawing, pushing = k_pushing, quiet = k_quiet;
     const bool flying = ImGui::IsMouseDown(ImGuiMouseButton_Right);
     const bool typing = io.WantTextInput || ImGui::IsAnyItemActive();
     if (m_state.mouse_tool_active()) {
@@ -334,10 +242,7 @@ void ViewportTools::draw_blockout(bool in_view) {
             const DVec3 to = face.middle - camera.position;
             if (face.out.x * to.x + face.out.y * to.y + face.out.z * to.z >= 0.0) continue;
             if (const auto p = pen.at(face.middle)) {
-                const float r = 5.0f * pen.ui;
-                const bool over = in_view && std::hypot(p->x - mouse.x, p->y - mouse.y) < 10.0f * pen.ui;
-                pen.draw->AddRectFilled(ImVec2(p->x - r, p->y - r), ImVec2(p->x + r, p->y + r), over ? pushing : IM_COL32(240, 240, 245, 230), 2.0f * pen.ui);
-                pen.draw->AddRect(ImVec2(p->x - r, p->y - r), ImVec2(p->x + r, p->y + r), IM_COL32(20, 20, 24, 230), 2.0f * pen.ui, 0, 1.5f * pen.ui);
+                pen.square(*p, in_view && std::hypot(p->x - mouse.x, p->y - mouse.y) < k_square_reach * pen.ui);
             }
         }
     }

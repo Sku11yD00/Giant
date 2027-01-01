@@ -2067,8 +2067,10 @@ struct KitMaker {
 };
 
 // Puts down `places` from the set named `set_name` as one undo step (place_building_pieces).
-CommandResult place_pieces(EditorState& state, CommandContext& context, const std::string& set_name,
-                           std::span<const PiecePlace> places, Fetch& fetch) {
+// The pieces' entities and the kits made for them, not in the scene yet (ok with nothing to say; or why not, or what
+// they wait for).
+CommandResult make_pieces(EditorState& state, const std::string& set_name, std::span<const PiecePlace> places, Fetch& fetch,
+                          std::vector<world::Entity>& placed, std::vector<world::Kit>& kits) {
          const auto found = std::find_if(state.scene.building_sets.begin(), state.scene.building_sets.end(),
                                          [&](const BuildingSet& s) { return s.name == set_name; });
          if (found == state.scene.building_sets.end()) return CommandResult::failure("no building set named \"" + set_name + "\"");
@@ -2077,12 +2079,11 @@ CommandResult place_pieces(EditorState& state, CommandContext& context, const st
          for (usize r = 0; r < of.size(); ++r) of[r] = world::pieces_of(set, static_cast<BuildingRole>(r));
          KitMaker maker{state, set, {}, {}, {}};
          maker.fetch = &fetch;
-         std::vector<world::Kit>& made = maker.made;
          const auto kit_for = [&](const BuildingPiece& piece, std::string& why) { return maker.kit_for(piece, why); };
          const auto stretched_kit_for = [&](const std::string& name, Vec3 by, std::string& why, bool far_end) {
              return maker.stretched_kit_for(name, by, why, far_end);
          };
-         std::vector<world::Entity> placed;
+         placed.clear();
          placed.reserve(places.size());
          for (usize index = 0; index < places.size(); ++index) {
              const PiecePlace& place = places[index];
@@ -2125,6 +2126,15 @@ CommandResult place_pieces(EditorState& state, CommandContext& context, const st
              placed.push_back(std::move(e));
          }
          if (CommandResult waits; fetch.holds(waits)) return waits;
+         kits = std::move(maker.made);
+         return CommandResult::success(Json::object());
+}
+
+CommandResult place_pieces(EditorState& state, CommandContext& context, const std::string& set_name,
+                           std::span<const PiecePlace> places, Fetch& fetch) {
+         std::vector<world::Entity> placed;
+         std::vector<world::Kit> made;
+         if (CommandResult r = make_pieces(state, set_name, places, fetch, placed, made); !r.ok || r.value.contains("loading")) return r;
          Json kits_made = Json::array();
          for (const world::Kit& k : made) {
              kits_made.push_back(k.name);
@@ -2683,6 +2693,163 @@ void put_sets_and_kits(EditorState& state, CommandContext& context, std::vector<
 
 } // namespace
 
+namespace {
+
+std::vector<DVec3> outline_points(const Json& list) {
+    std::vector<DVec3> points;
+    points.reserve(list.size());
+    for (const Json& p : list) points.push_back({p[0].get<double>(), p[1].get<double>(), p[2].get<double>()});
+    return points;
+}
+
+// (Too many walls said before planning them: a 100 km line would be 25 million. Floors are held by
+// plan_floor's own count, row by row, so a long thin outline costs its rows, not its box.)
+bool too_long(const BuildingSet& set, const std::vector<DVec3>& points, bool closed) {
+    double length = 0.0;
+    const usize sides = closed ? points.size() : points.size() - 1;
+    for (usize i = 0; i < sides; ++i) {
+        const DVec3 d = points[(i + 1) % points.size()] - points[i];
+        length += std::sqrt(d.x * d.x + d.z * d.z);
+    }
+    return length / static_cast<double>(set.width) + static_cast<double>(points.size()) * 2.0 > static_cast<double>(k_max_placed);
+}
+
+// What build_building's arguments make: its plan, and what there is to say of it. Ok with nothing to say, a failure,
+// or what it waits for.
+CommandResult plan_from(EditorState& state, const Json& args, Fetch& fetch, BuildingPlan& plan, Json& notes) {
+    const BuildingSet* set = find_set(state.scene.building_sets, args["set"].get<std::string>());
+    if (set == nullptr) return CommandResult::failure("no building set named \"" + args["set"].get<std::string>() + "\"");
+    const std::vector<DVec3> points = outline_points(args["points"]);
+    if (args.contains("storeys") && args.contains("height")) return CommandResult::failure("give storeys or height, not both");
+    // As many storeys as fit in `height` (at least one).
+    const usize storeys = args.contains("height")
+                              ? std::clamp<usize>(static_cast<usize>(std::floor(args["height"].get<double>() / static_cast<double>(set->height) + 1e-6)), 1, 50)
+                              : args.value("storeys", usize{1});
+    if (too_long(*set, points, true)) {
+        return CommandResult::failure("more than 20,000 pieces: build it in parts");
+    }
+    const std::string roof_name = args.value("roof", std::string("auto"));
+    const RoofKind roof = roof_name == "none" ? RoofKind::none : roof_name == "flat" ? RoofKind::flat
+                          : roof_name == "gable"                       ? RoofKind::gable
+                          : roof_name == "hip"                         ? RoofKind::hip
+                                                                       : RoofKind::automatic;
+    fetch.load_all(*set, true);
+    if (CommandResult waits; fetch.holds(waits)) return waits;
+    // A gable piece's own height (the first one's, when it is a mesh file), to raise it to the roof.
+    double gable_height = 0.0;
+    for (const BuildingPiece& p : set->pieces) {
+        if (p.role != BuildingRole::gable) continue;
+        // (A grey box's gable is a storey high as made.)
+        if (p.mesh.empty() && made_gable(*set)) gable_height = static_cast<double>(set->height);
+        if (p.mesh.empty() || state.meshes == nullptr) continue;
+        if (const MeshLibrary::Loaded m = fetch.load(p.mesh); m.mesh != nullptr && m.mesh->box_max.y > m.mesh->box_min.y) {
+            gable_height = static_cast<double>(m.mesh->box_max.y - m.mesh->box_min.y);
+        }
+        break;
+    }
+    // Stairs switch back in a well of one tile, so a set's stairs must climb along x within a module and
+    // take at most half of it across: a mesh flight that does not is left out (said).
+    bool stairs = args.value("stairs", true);
+    std::string no_stairs;
+    for (const BuildingPiece& p : set->pieces) {
+        if (!stairs || p.role != BuildingRole::stairs || p.mesh.empty() || state.meshes == nullptr) continue;
+        const MeshLibrary::Loaded m = fetch.load(p.mesh);
+        if (m.mesh == nullptr) continue; // (placing says why)
+        const float along = m.mesh->box_max.x - m.mesh->box_min.x;
+        const float across = m.mesh->box_max.z - m.mesh->box_min.z;
+        if (along > set->width * 1.05f || across > set->width * 0.55f) {
+            stairs = false;
+            no_stairs = stem_of(p.mesh) + " is not a flight half a module wide climbing along x within one module";
+        }
+    }
+    // A roof file's own thickness (the thinnest's: a made gable's top must lie inside every slab over it).
+    double roof_thickness = 0.0;
+    for (const BuildingPiece& p : set->pieces) {
+        if (p.role != BuildingRole::roof || p.mesh.empty() || state.meshes == nullptr) continue;
+        const MeshLibrary::Loaded m = fetch.load(p.mesh);
+        if (m.mesh == nullptr || m.mesh->box_max.y <= m.mesh->box_min.y) continue;
+        const double thick = static_cast<double>(m.mesh->box_max.y - m.mesh->box_min.y);
+        roof_thickness = roof_thickness > 0.0 ? std::min(roof_thickness, thick) : thick;
+    }
+    const bool landings = stairs_have_landings(state.scene, *set);
+    // (Stairs with a landing fill their tile and stand every storey alike: not among flights that switch back.)
+    if (stairs && !landings) {
+        const world::Kit* own = state.scene.find_kit(kit_name(set->name, world::to_string(BuildingRole::stairs)));
+        const bool in_set = std::any_of(set->pieces.begin(), set->pieces.end(), [&](const BuildingPiece& p) {
+            return p.role == BuildingRole::stairs && own != nullptr && p.kit == own->name;
+        });
+        if (in_set && std::any_of(own->pieces.begin(), own->pieces.end(), [](const world::KitPiece& p) { return p.name == k_landing; })) {
+            stairs = false;
+            no_stairs = "the set has stairs with a landing and other stairs beside them: they cannot share a stairwell";
+        }
+    }
+    // What runs along the roof's edges, when the set has it.
+    std::string no_edges, no_slopes;
+    bool level_only = false; // (its gutters run, nothing else)
+    std::vector<RoofEdgePiece> edges, slopes;
+    // (No file read for a house without a roof, nor for a flat one wall to wall, nor while playing.)
+    const double overhang = args.value("overhang", static_cast<double>(k_default_roof_overhang));
+    const bool eaves = roof == RoofKind::gable || roof == RoofKind::hip || (roof == RoofKind::automatic && rectangle(points)) ||
+                       (roof != RoofKind::none && overhang > 0.0);
+    const bool reads = !fetch.later && (state.play == nullptr || !state.play->playing());
+    if (eaves && args.value("roof_edges", true)) {
+        edges = roof_edge_pieces(state, *set, reads, &no_edges);
+        if (overhang > 0.0 && roof != RoofKind::hip) slopes = roof_edge_pieces(state, *set, reads, &no_slopes, RoofEdgeOn::slopes);
+        if (no_edges.empty() && !no_slopes.empty()) {
+            no_edges = no_slopes;
+            level_only = true;
+        }
+    }
+    if (fetch.later && !no_edges.empty()) {
+        // (Read in the background: what was wrong with the first that could not be.)
+        for (const BuildingPiece& p : set->pieces) {
+            if (p.role != BuildingRole::roof_edge || p.mesh.empty() || !may_be_laid(*set, p)) continue;
+            if (const std::string error = fetch.load(p.mesh).error; !error.empty()) {
+                no_edges = stem_of(p.mesh) + ": " + error;
+                break;
+            }
+        }
+    }
+    plan = plan_building(*set, points, storeys, args.value("floors", true), roof,
+                                            args.value("pitch", k_default_roof_pitch), k_max_placed, gable_height,
+                                            args.value("windows", usize{2}), args.value("door", true), stairs, landings, roof_thickness,
+                                            overhang, edges, slopes);
+    if (!plan.problem.empty()) return CommandResult::failure(plan.problem);
+    if (plan.places.empty()) return CommandResult::failure("the outline makes nothing (too small, or all in one place)");
+    notes = {{"walls_cut", plan.cut}};
+    {
+        notes["roof"] = plan.roof == RoofKind::gable ? "gable" : plan.roof == RoofKind::hip ? "hip" : plan.roof == RoofKind::flat ? "flat" : "none";
+        notes["storeys"] = storeys;
+        if (plan.no_stair_side) no_stairs = "no floor beside a stairwell to step onto the stairs from (one tile of floor)";
+        if (!no_stairs.empty()) notes["no_stairs"] = no_stairs;
+        if (level_only) no_edges = "only its gutter: " + no_edges;
+        if (plan.no_room_for_edges) no_edges = "with them it would be more than " + std::to_string(k_max_placed) + " pieces";
+        if (plan.roof != RoofKind::none && !no_edges.empty()) notes["no_roof_edges"] = no_edges;
+    }
+    return CommandResult::success(Json::object());
+}
+
+} // namespace
+
+CommandResult prepare_building(EditorState& state, const Json& args, const std::function<void(const BuildingSet&, std::vector<PiecePlace>&)>& arrange,
+                               PreparedBuilding& out) {
+    Fetch fetch(state, args);
+    BuildingPlan plan;
+    Json notes;
+    if (CommandResult r = plan_from(state, args, fetch, plan, notes); !r.ok || r.value.contains("loading")) return r;
+    const std::string name = args["set"].get<std::string>();
+    arrange(*find_set(state.scene.building_sets, name), plan.places);
+    if (CommandResult r = make_pieces(state, name, plan.places, fetch, out.pieces, out.kits); !r.ok || r.value.contains("loading")) return r;
+    return CommandResult::success(std::move(notes));
+}
+
+usize seeded_variant(const BuildingSet& set, BuildingRole role, u64 key, u32 seed) {
+    const std::vector<const BuildingPiece*> of = world::pieces_of(set, role);
+    if (of.size() < 2) return 0;
+    const BuildingPiece* picked = pick_variant(of, {static_cast<double>(key & 0xffffffu), static_cast<double>(key >> 24), static_cast<double>(seed)}, static_cast<u64>(role));
+    return static_cast<usize>(std::find(of.begin(), of.end(), picked) - of.begin());
+}
+
 void register_building_commands(ai::CommandRegistry& registry, EditorState& state) {
     add(registry,
         {"make_building_set",
@@ -3194,23 +3361,6 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
                              {"minItems", 2},
                              {"maxItems", 1024},
                              {"items", {{"type", "array"}, {"minItems", 3}, {"maxItems", 3}, {"items", number_schema(-1e8, 1e8)}}}};
-    const auto points_of = [](const Json& list) {
-        std::vector<DVec3> points;
-        points.reserve(list.size());
-        for (const Json& p : list) points.push_back({p[0].get<double>(), p[1].get<double>(), p[2].get<double>()});
-        return points;
-    };
-    // (Too many walls said before planning them: a 100 km line would be 25 million. Floors are held by
-    // plan_floor's own count, row by row, so a long thin outline costs its rows, not its box.)
-    const auto too_many = [](const BuildingSet& set, const std::vector<DVec3>& points, bool closed) {
-        double length = 0.0;
-        const usize sides = closed ? points.size() : points.size() - 1;
-        for (usize i = 0; i < sides; ++i) {
-            const DVec3 d = points[(i + 1) % points.size()] - points[i];
-            length += std::sqrt(d.x * d.x + d.z * d.z);
-        }
-        return length / static_cast<double>(set.width) + static_cast<double>(points.size()) * 2.0 > static_cast<double>(k_max_placed);
-    };
     const auto result = [](CommandResult r, usize cut) {
         if (r.ok && !r.value.contains("loading")) r.value["walls_cut"] = cut;
         return r;
@@ -3231,12 +3381,12 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
               {"properties",
                {{"set", name_schema()}, {"points", point_list}, {"closed", {{"type", "boolean"}}}, {"corners", {{"type", "boolean"}}}, {"background", {{"type", "boolean"}}}}}},
          false,
-         [&state, points_of, result, too_many](const Json& args, CommandContext& context) {
+         [&state, result](const Json& args, CommandContext& context) {
              const BuildingSet* set = find_set(state.scene.building_sets, args["set"].get<std::string>());
              if (set == nullptr) return CommandResult::failure("no building set named \"" + args["set"].get<std::string>() + "\"");
-             const std::vector<DVec3> points = points_of(args["points"]);
+             const std::vector<DVec3> points = outline_points(args["points"]);
              const bool closed = args.value("closed", false);
-             if (too_many(*set, points, closed)) return CommandResult::failure("more than 20,000 pieces: build it in parts");
+             if (too_long(*set, points, closed)) return CommandResult::failure("more than 20,000 pieces: build it in parts");
              usize cut = 0;
              const std::vector<PiecePlace> places =
                  plan_walls(*set, points, closed, args.value("corners", true), &cut);
@@ -3269,11 +3419,11 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
                 {"ceiling", {{"type", "boolean"}}},
                 {"background", {{"type", "boolean"}}}}}},
          false,
-         [&state, points_of, result, too_many](const Json& args, CommandContext& context) {
+         [&state, result](const Json& args, CommandContext& context) {
              const BuildingSet* set = find_set(state.scene.building_sets, args["set"].get<std::string>());
              if (set == nullptr) return CommandResult::failure("no building set named \"" + args["set"].get<std::string>() + "\"");
-             const std::vector<DVec3> points = points_of(args["points"]);
-             if (too_many(*set, points, true)) {
+             const std::vector<DVec3> points = outline_points(args["points"]);
+             if (too_long(*set, points, true)) {
                  return CommandResult::failure("more than 20,000 pieces: build it in parts");
              }
              usize cut = 0;
@@ -3304,118 +3454,13 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
 
     Json building_points = point_list;
     building_points["minItems"] = 3;
-    const std::function<CommandResult(const Json&, CommandContext&)> build_building_run =
-[&state, points_of, result, too_many](const Json& args, CommandContext& context) {
-        const BuildingSet* set = find_set(state.scene.building_sets, args["set"].get<std::string>());
-        if (set == nullptr) return CommandResult::failure("no building set named \"" + args["set"].get<std::string>() + "\"");
-        const std::vector<DVec3> points = points_of(args["points"]);
-        if (args.contains("storeys") && args.contains("height")) return CommandResult::failure("give storeys or height, not both");
-        // As many storeys as fit in `height` (at least one).
-        const usize storeys = args.contains("height")
-                                  ? std::clamp<usize>(static_cast<usize>(std::floor(args["height"].get<double>() / static_cast<double>(set->height) + 1e-6)), 1, 50)
-                                  : args.value("storeys", usize{1});
-        if (too_many(*set, points, true)) {
-            return CommandResult::failure("more than 20,000 pieces: build it in parts");
-        }
-        const std::string roof_name = args.value("roof", std::string("auto"));
-        const RoofKind roof = roof_name == "none" ? RoofKind::none : roof_name == "flat" ? RoofKind::flat
-                              : roof_name == "gable"                       ? RoofKind::gable
-                              : roof_name == "hip"                         ? RoofKind::hip
-                                                                           : RoofKind::automatic;
+    const auto build_building_run = [&state](const Json& args, CommandContext& context) {
         Fetch fetch(state, args);
-        fetch.load_all(*set, true);
-        if (CommandResult waits; fetch.holds(waits)) return waits;
-        // A gable piece's own height (the first one's, when it is a mesh file), to raise it to the roof.
-        double gable_height = 0.0;
-        for (const BuildingPiece& p : set->pieces) {
-            if (p.role != BuildingRole::gable) continue;
-            // (A grey box's gable is a storey high as made.)
-            if (p.mesh.empty() && made_gable(*set)) gable_height = static_cast<double>(set->height);
-            if (p.mesh.empty() || state.meshes == nullptr) continue;
-            if (const MeshLibrary::Loaded m = fetch.load(p.mesh); m.mesh != nullptr && m.mesh->box_max.y > m.mesh->box_min.y) {
-                gable_height = static_cast<double>(m.mesh->box_max.y - m.mesh->box_min.y);
-            }
-            break;
-        }
-        // Stairs switch back in a well of one tile, so a set's stairs must climb along x within a module and
-        // take at most half of it across: a mesh flight that does not is left out (said).
-        bool stairs = args.value("stairs", true);
-        std::string no_stairs;
-        for (const BuildingPiece& p : set->pieces) {
-            if (!stairs || p.role != BuildingRole::stairs || p.mesh.empty() || state.meshes == nullptr) continue;
-            const MeshLibrary::Loaded m = fetch.load(p.mesh);
-            if (m.mesh == nullptr) continue; // (placing says why)
-            const float along = m.mesh->box_max.x - m.mesh->box_min.x;
-            const float across = m.mesh->box_max.z - m.mesh->box_min.z;
-            if (along > set->width * 1.05f || across > set->width * 0.55f) {
-                stairs = false;
-                no_stairs = stem_of(p.mesh) + " is not a flight half a module wide climbing along x within one module";
-            }
-        }
-        // A roof file's own thickness (the thinnest's: a made gable's top must lie inside every slab over it).
-        double roof_thickness = 0.0;
-        for (const BuildingPiece& p : set->pieces) {
-            if (p.role != BuildingRole::roof || p.mesh.empty() || state.meshes == nullptr) continue;
-            const MeshLibrary::Loaded m = fetch.load(p.mesh);
-            if (m.mesh == nullptr || m.mesh->box_max.y <= m.mesh->box_min.y) continue;
-            const double thick = static_cast<double>(m.mesh->box_max.y - m.mesh->box_min.y);
-            roof_thickness = roof_thickness > 0.0 ? std::min(roof_thickness, thick) : thick;
-        }
-        const bool landings = stairs_have_landings(state.scene, *set);
-        // (Stairs with a landing fill their tile and stand every storey alike: not among flights that switch back.)
-        if (stairs && !landings) {
-            const world::Kit* own = state.scene.find_kit(kit_name(set->name, world::to_string(BuildingRole::stairs)));
-            const bool in_set = std::any_of(set->pieces.begin(), set->pieces.end(), [&](const BuildingPiece& p) {
-                return p.role == BuildingRole::stairs && own != nullptr && p.kit == own->name;
-            });
-            if (in_set && std::any_of(own->pieces.begin(), own->pieces.end(), [](const world::KitPiece& p) { return p.name == k_landing; })) {
-                stairs = false;
-                no_stairs = "the set has stairs with a landing and other stairs beside them: they cannot share a stairwell";
-            }
-        }
-        // What runs along the roof's edges, when the set has it.
-        std::string no_edges, no_slopes;
-        bool level_only = false; // (its gutters run, nothing else)
-        std::vector<RoofEdgePiece> edges, slopes;
-        // (No file read for a house without a roof, nor for a flat one wall to wall, nor while playing.)
-        const double overhang = args.value("overhang", static_cast<double>(k_default_roof_overhang));
-        const bool eaves = roof == RoofKind::gable || roof == RoofKind::hip || (roof == RoofKind::automatic && rectangle(points)) ||
-                           (roof != RoofKind::none && overhang > 0.0);
-        const bool reads = !fetch.later && (state.play == nullptr || !state.play->playing());
-        if (eaves && args.value("roof_edges", true)) {
-            edges = roof_edge_pieces(state, *set, reads, &no_edges);
-            if (overhang > 0.0 && roof != RoofKind::hip) slopes = roof_edge_pieces(state, *set, reads, &no_slopes, RoofEdgeOn::slopes);
-            if (no_edges.empty() && !no_slopes.empty()) {
-                no_edges = no_slopes;
-                level_only = true;
-            }
-        }
-        if (fetch.later && !no_edges.empty()) {
-            // (Read in the background: what was wrong with the first that could not be.)
-            for (const BuildingPiece& p : set->pieces) {
-                if (p.role != BuildingRole::roof_edge || p.mesh.empty() || !may_be_laid(*set, p)) continue;
-                if (const std::string error = fetch.load(p.mesh).error; !error.empty()) {
-                    no_edges = stem_of(p.mesh) + ": " + error;
-                    break;
-                }
-            }
-        }
-        const BuildingPlan plan = plan_building(*set, points, storeys, args.value("floors", true), roof,
-                                                args.value("pitch", k_default_roof_pitch), k_max_placed, gable_height,
-                                                args.value("windows", usize{2}), args.value("door", true), stairs, landings, roof_thickness,
-                                                overhang, edges, slopes);
-        if (!plan.problem.empty()) return CommandResult::failure(plan.problem);
-        if (plan.places.empty()) return CommandResult::failure("the outline makes nothing (too small, or all in one place)");
-        CommandResult r = result(place_pieces(state, context, set->name, plan.places, fetch), plan.cut);
-        if (r.ok && !r.value.contains("loading")) {
-            r.value["roof"] = plan.roof == RoofKind::gable ? "gable" : plan.roof == RoofKind::hip ? "hip" : plan.roof == RoofKind::flat ? "flat" : "none";
-            r.value["storeys"] = storeys;
-            if (plan.no_stair_side) no_stairs = "no floor beside a stairwell to step onto the stairs from (one tile of floor)";
-            if (!no_stairs.empty()) r.value["no_stairs"] = no_stairs;
-            if (level_only) no_edges = "only its gutter: " + no_edges;
-            if (plan.no_room_for_edges) no_edges = "with them it would be more than " + std::to_string(k_max_placed) + " pieces";
-            if (plan.roof != RoofKind::none && !no_edges.empty()) r.value["no_roof_edges"] = no_edges;
-        }
+        BuildingPlan plan;
+        Json notes;
+        if (CommandResult r = plan_from(state, args, fetch, plan, notes); !r.ok || r.value.contains("loading")) return r;
+        CommandResult r = place_pieces(state, context, args["set"].get<std::string>(), plan.places, fetch);
+        if (r.ok && !r.value.contains("loading")) r.value.update(notes);
         return r;
     };
     add(registry,
@@ -3882,18 +3927,18 @@ void let_go_of(EditorState& state, const BuildingLoads::Ask& ask) {
 } // namespace
 
 CommandResult build_when_ready(ai::CommandRegistry& registry, EditorState& state, const std::string& command, Json args,
-                               std::function<void(const CommandResult&)> then) {
+                               std::function<void(const CommandResult&)> then, u64 merge_group) {
     if (state.play != nullptr && state.play->playing()) {
         // (No file is read then, and nothing waits for one.)
-        const CommandResult result = registry.execute(command, args, {});
+        const CommandResult result = registry.execute(command, args, {.merge_group = merge_group});
         if (then) then(result);
         return result;
     }
     args["background"] = true;
     BuildingLoads& loads = loads_of(state);
-    BuildingLoads::Ask ask{command, std::move(args), state.scene_generation, std::chrono::steady_clock::now(), registry.undo_step(), {}, 0, 0, std::move(then)};
+    BuildingLoads::Ask ask{command, std::move(args), state.scene_generation, std::chrono::steady_clock::now(), registry.undo_step(), {}, 0, 0, std::move(then), merge_group};
     if (loads.asks.empty()) {
-        const CommandResult result = registry.execute(ask.command, ask.args, {});
+        const CommandResult result = registry.execute(ask.command, ask.args, {.merge_group = ask.merge_group});
         if (!waits(result, ask)) {
             tell(ask, result);
             return result;
@@ -3907,7 +3952,7 @@ CommandResult build_when_ready(ai::CommandRegistry& registry, EditorState& state
 
 void build_next_frame(ai::CommandRegistry& registry, EditorState& state, const std::string& command, Json args) {
     args["background"] = true;
-    loads_of(state).asks.push_back({command, std::move(args), state.scene_generation, std::chrono::steady_clock::now(), registry.undo_step(), {}, 0, 0, {}});
+    loads_of(state).asks.push_back({command, std::move(args), state.scene_generation, std::chrono::steady_clock::now(), registry.undo_step(), {}, 0, 0, {}, 0});
 }
 
 bool undo_can_drop(const EditorState& state) { return state.building_loads != nullptr && !state.building_loads->asks.empty(); }
@@ -3961,7 +4006,7 @@ void building_frame(ai::CommandRegistry& registry, EditorState& state) {
     loads.asks.erase(loads.asks.begin());
     if (++ask.rounds > k_most_rounds) ask.args.erase("background");
     const u64 step = registry.undo_step();
-    const CommandResult result = registry.execute(ask.command, ask.args, {});
+    const CommandResult result = registry.execute(ask.command, ask.args, {.merge_group = ask.merge_group});
     // (Those asked after it are still the last thing done, if they were.)
     for (BuildingLoads::Ask& later : loads.asks) {
         if (later.undo_step >= step) later.undo_step = registry.undo_step();

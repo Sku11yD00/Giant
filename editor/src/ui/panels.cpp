@@ -1,6 +1,7 @@
 #include "panels.h"
 
 #include "../building_commands.h"
+#include "../living_building.h"
 #include "../mesh_library.h"
 #include "../path_draw_tool.h"
 #include "../road_edit.h"
@@ -2280,6 +2281,8 @@ void EditorPanels::draw_outliner() {
     if (ImGui::SmallButton("Delete")) {
         if (placed_picked) {
             m_viewport.placed().delete_picked();
+        } else if (const world::Building* whole = picked_building(m_state)) {
+            run("delete_building", {{"building", whole->name}});
         } else {
             run("delete_entities", {{"ids", {m_state.selected}}});
         }

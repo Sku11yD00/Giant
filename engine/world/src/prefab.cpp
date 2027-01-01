@@ -168,6 +168,7 @@ Entity prefab_part(const Entity& entity, const Transform& origin, u64 key) {
     out.id = key;
     out.person = 0;
     out.prefab = {};
+    out.building = {}; // (a part is not the living building's)
     out.transform = relative_to(origin, entity.transform);
     return out;
 }

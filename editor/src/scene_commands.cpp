@@ -2,6 +2,7 @@
 // the AI (over MCP) build and light a scene. Every scene change is undoable;
 // the camera is view state and is not.
 #include "building_commands.h"
+#include "living_building.h"
 #include "editor_commands.h"
 #include "grime_card.h"
 #include "material_maps.h"
@@ -3977,6 +3978,8 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                  }
                  ids->push_back(id);
              }
+             // (A living building remembers the places left empty.)
+             const std::optional<std::vector<world::Building>> buildings_before = forget_building_pieces(state.scene, *ids);
              auto removed = std::make_shared<std::vector<world::Scene::Removed>>(
                  state.scene.remove_many(*ids)); // one pass, even for a whole forest
              if (state.scene.find(state.selected) == nullptr) {
@@ -3995,6 +3998,11 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                      state.scene.remove_many(*ids);
                      if (state.scene.find(state.selected) == nullptr) state.selected = 0;
                  }));
+             if (buildings_before) {
+                 context.record(scene_change(
+                     state, [&state, before = *buildings_before] { state.scene.buildings = before; },
+                     [&state, after = state.scene.buildings] { state.scene.buildings = after; }));
+             }
              return CommandResult::success({{"deleted", removed->size()}});
          }});
 

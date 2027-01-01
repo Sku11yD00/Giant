@@ -10,6 +10,7 @@
 
 #include "cards.h"
 #include "icons.h"
+#include "living_card.h"
 #include "look.h"
 
 #include <imgui.h>
@@ -49,6 +50,7 @@ const world::BuildingSet* find_set(const world::Scene& scene, const std::string&
 BuildingPanel::BuildingPanel(ai::CommandRegistry& commands, EditorState& state) : m_commands(commands), m_state(state) {
     // The picked piece's set, role and variant (its role and variant changed where it stands).
     EditorState* s = &state;
+    add_living_building_card(commands, state);
     const bool added = state.details_cards.add(
         {.title = "Building piece",
          .icon = icons::house,
@@ -373,6 +375,10 @@ void BuildingPanel::draw_new_buildings() {
         run("set_viewport_tool", {{"build_windows", windows}});
     }
     item_help("Windows every", "From each side's middle out, every this many walls a window (the ends kept solid). 0: no windows.");
+    bool living = tool.build_living;
+    if (ImGui::Checkbox("Living buildings", &living)) run("set_viewport_tool", {{"build_living", living}});
+    item_help("Living buildings", "A new building keeps its shape and look: pick it to drag its sides and storeys or change its look, and its pieces follow. "
+                                  "Off: plain pieces, each on its own.");
     bool door = tool.build_door;
     if (ImGui::Checkbox("Front door", &door)) run("set_viewport_tool", {{"build_door", door}});
     item_help("Front door", "A door in the middle of the longest side, on the ground storey.");

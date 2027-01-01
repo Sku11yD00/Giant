@@ -3,6 +3,7 @@
 #include "asset_browser.h"
 
 #include "../building_commands.h"
+#include "../living_building.h"
 #include "../play_state.h"
 #include "../viewport_pick.h"
 
@@ -68,9 +69,13 @@ void ViewportTools::draw(float view_min_x, float view_min_y, float view_max_x, f
         m_build_points.clear();
         m_build_refused.clear();
     }
+    const ImVec2 at = ImGui::GetIO().MousePos;
+    // (A living building's squares with the Build tool too, until a point is down: a new one is shaped at once.)
+    const bool living = !blocking && m_build_points.empty() &&
+                        draw_living(at.x >= view_min_x && at.y >= view_min_y && at.x < view_max_x && at.y < view_max_y && over_viewport());
     if (!building && !blocking) {
-        draw_handles();
-        const ImVec2 at = ImGui::GetIO().MousePos;
+        if (picked_building(m_state) == nullptr) draw_handles();
+        else m_dragging = false;
         m_placed.draw_viewport(ImVec2(view_min_x, view_min_y), ImVec2(view_max_x, view_max_y),
                                at.x >= view_min_x && at.y >= view_min_y && at.x < view_max_x && at.y < view_max_y && over_viewport() &&
                                    !m_dragging && !m_state.mouse_tool_active() && !ImGui::IsMouseDown(ImGuiMouseButton_Right));
@@ -86,7 +91,9 @@ void ViewportTools::draw(float view_min_x, float view_min_y, float view_max_x, f
         m_press_x = mouse.x;
         m_press_y = mouse.y;
     }
-    if (building) {
+    if (living) {
+        m_pressed_in_view = false; // (the press was a square's)
+    } else if (building) {
         draw_build(in_view);
     } else if (blocking && m_model_mode) {
         draw_model(in_view);
@@ -99,7 +106,13 @@ void ViewportTools::draw(float view_min_x, float view_min_y, float view_max_x, f
             const ai::CommandResult hit = m_commands.execute("pick_entity", {{"x", mouse.x}, {"y", mouse.y}, {"select", false}}, {});
             const double entity = hit.ok && hit.value.value("hit", false) ? hit.value.value("distance", 0.0) : 1e12;
             if (!m_placed.pick_marker(entity + 0.75) && !m_placed.pick_surface(mouse, entity)) {
-                run("pick_entity", {{"x", mouse.x}, {"y", mouse.y}});
+                // (A double click on a living building picks the one piece; a click, the whole.)
+                if (io.MouseClickedLastCount[0] == 2) {
+                    (void)living_double_click(mouse);
+                } else {
+                    run("pick_entity", {{"x", mouse.x}, {"y", mouse.y}});
+                    if (m_state.building_part != 0 && m_state.building_part == m_state.selected) run("pick_building_part", {{"alone", false}});
+                }
             }
         }
         m_pressed_in_view = false;
@@ -387,7 +400,7 @@ void ViewportTools::draw_build(bool in_view) {
     if (!finish || m_build_points.size() < needed) return;
     ai::Json points = ai::Json::array();
     for (const DVec3& p : m_build_points) points.push_back({p.x, p.y, p.z});
-    const char* command = building_mode ? "build_building" : "build_walls";
+    const char* command = !building_mode ? "build_walls" : tool.build_living ? "add_building" : "build_building";
     ai::Json args{{"set", set->name}, {"points", std::move(points)}};
     if (!building_mode) args["closed"] = closed;
     if (building_mode) {
@@ -447,7 +460,7 @@ void ViewportTools::keys() {
     const ImGuiIO& io = ImGui::GetIO();
     if (io.WantTextInput || ImGui::IsMouseDown(ImGuiMouseButton_Right) || any_popup()) return;
     // (Not mid-drag: the handles must see the drag end, or they keep the mouse.)
-    if (m_dragging || ImGuizmo::IsUsing()) return;
+    if (m_dragging || ImGuizmo::IsUsing() || m_living_do != LivingDo::nothing) return;
     if (m_model_mode && m_state.tool.kind == ViewportTool::Kind::blockout) {
         // (Modeling has keys of its own: W, E, R, 1 to 3 and the edits.)
         model_keys();
@@ -466,6 +479,7 @@ void ViewportTools::keys() {
     } else if (viewport_key(ImGuiMod_Ctrl | ImGuiKey_D)) {
         do_to_picked(Do::copy);
     } else if (viewport_key(ImGuiKey_V)) {
+        if (!picked_placed(m_state) && living_do(LivingKey::vary)) return;
         // A building set's piece: the set's next piece of its role in its place (the command says why not).
         const world::Entity* e = movable_selection(m_state);
         if (e != nullptr && e->shape == world::Shape::kit && !m_state.scene.building_sets.empty()) {
@@ -476,7 +490,7 @@ void ViewportTools::keys() {
 }
 
 bool ViewportTools::can_do() const {
-    if (m_dragging || m_placed.dragging()) return false;
+    if (m_dragging || m_placed.dragging() || m_living_do != LivingDo::nothing) return false;
     return picked_placed(m_state).has_value() || movable_selection(m_state) != nullptr;
 }
 
@@ -490,6 +504,7 @@ void ViewportTools::do_to_picked(Do what) {
         }
         return;
     }
+    if (what != Do::look_at && living_do(what == Do::copy ? LivingKey::copy : LivingKey::remove)) return;
     const world::EntityId id = movable_selection(m_state)->id;
     switch (what) {
     case Do::look_at: run("focus_entity", {{"id", id}}); break;

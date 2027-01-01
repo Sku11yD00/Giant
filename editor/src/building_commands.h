@@ -47,6 +47,7 @@ struct BuildingLoads {
         usize next = 0;                   // the first of them not known to be there
         u32 rounds = 0;
         std::function<void(const ai::CommandResult&)> then; // told how it went
+        u64 merge_group = 0;              // joins the undo step of the drag it is from (ExecuteOptions)
     };
     std::vector<Ask> asks;
     bool dropping = false; // while a `then` is told that its ask was given up (undone, another scene), not refused
@@ -73,7 +74,7 @@ struct BuildingLoads {
 // waits, else once they are, on a later frame (building_frame), in the order asked. Its result, or one with
 // `loading` true; `then` is told the last word either way.
 ai::CommandResult build_when_ready(ai::CommandRegistry& registry, EditorState& state, const std::string& command, ai::Json args,
-                                   std::function<void(const ai::CommandResult&)> then = {});
+                                   std::function<void(const ai::CommandResult&)> then = {}, u64 merge_group = 0);
 // The same, never before the next frame: for a card drawn from what it would change.
 void build_next_frame(ai::CommandRegistry& registry, EditorState& state, const std::string& command, ai::Json args);
 // The last wall, room or building asked for that waits for its files is not built after all; false when none waits.
@@ -251,5 +252,18 @@ bool stairs_have_landings(const world::Scene& scene, const world::BuildingSet& s
 // `closable`, the first point itself when within half a module of it (`closing` set).
 DVec3 build_point(const DVec3& ground, double step, bool free, std::span<const DVec3> points, bool closable, bool* closing,
                   bool angled = false);
+
+// A building planned and its pieces made, nothing of it in the scene yet (add_building, set_building): `args` as
+// build_building's. `arrange` may change, drop and set the variants of its places before their kits are made. What it
+// answers: a failure, one that waits for files (`loading`, with `background`), or the roof it got and the notes
+// build_building gives.
+struct PreparedBuilding {
+    std::vector<world::Entity> pieces; // one for each place, in order
+    std::vector<world::Kit> kits;      // made for them, to go into the scene with them
+};
+ai::CommandResult prepare_building(EditorState& state, const ai::Json& args,
+                                   const std::function<void(const world::BuildingSet&, std::vector<PiecePlace>&)>& arrange, PreparedBuilding& out);
+// The variant (its number among the set's pieces of `role`) a place numbered `key` gets with `seed`, by weight.
+usize seeded_variant(const world::BuildingSet& set, world::BuildingRole role, u64 key, u32 seed);
 
 } // namespace giant::editor

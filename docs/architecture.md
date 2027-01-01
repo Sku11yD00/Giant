@@ -15288,6 +15288,38 @@ pieces, builds in about 1 s (the slowest house 64 ms), makes 47 kits, draws
 as 37,328 whole-box instances with 3 materials (0.9 ms a frame after the
 first), and undoes in 0.8 s.
 
+*Living buildings* (`world/building.h`, `editor/src/living_building.cpp`,
+`ui/living_tool.cpp`). What procedural building tools do from a rough shape,
+with a building set's modular pieces: `add_building` (what the Build tool runs
+while `build_living`) builds as build_building does and keeps the building in
+the scene (`Scene::buildings`): its place, its outline in its own frame, each
+side with a number that stays its own, storeys, look (set, roof, windows,
+door, stairs...) and seed. `set_building` changes any of it and makes it
+again. The plan is the same plan_building, in the building's own frame, and
+each place in it has a number: a whole wall's from its storey, its side and
+its place along it, anything else's from its role and where it is. A
+piece carries its building's id, that number, the kit it was given and its
+place (`Entity::building`), so a rebuild matches places to pieces: one still
+there keeps its entity (changed only if it differs), missing ones are added,
+the rest go. Moving or turning it plans nothing. Which variant stands in a
+place comes from the seed and the place's number, so a side pulled out leaves
+the others' looks alone, and two buildings of one look differ.
+What is changed by hand stays while its place is there: a piece whose kit is not
+the one it was given keeps its role and variant, one off its place stays
+off it, and the numbers of deleted ones are kept (`gone`), until `forget`.
+`copy_building_look` dresses others alike, `duplicate_building` gives the
+copy a seed of its own, `release_building` leaves plain pieces,
+`rebuild_buildings` follows a changed set. In a streamed world a building is
+only changed while all its pieces are loaded.
+In the viewport a piece of one stands for the whole until it is picked alone
+(a double click): the squares on its sides push them by modules (Ctrl: any
+length, made when let go; Shift: the middle pulled out as a wing), the one on
+top drags storeys, the ring at its foot moves it, one undo step a drag
+(ui/viewport_pen.h, shared with the Blockout tool). Every step is made again
+while dragged, unless the last took over 60 ms: then when let go. Delete,
+Ctrl+D and V (another seed) are the whole building's, and the Details card
+"Living building" has its look.
+
 *Frame budget.* `make_building_set` (measuring the walls) and the first
 placement of each mesh file import the file: in the background with
 `background`, as the editor itself asks (above), else on the main thread.
