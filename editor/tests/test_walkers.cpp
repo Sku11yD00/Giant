@@ -503,6 +503,47 @@ GIANT_TEST("walkers: sent down off a roof no way leads from, one or a crowd says
     }
 }
 
+GIANT_TEST("walkers: landed on a terrace with stairs, its way looked for in the air over the ground beside it, one finds the stairs") {
+    int came = 0, landed = 0;
+    for (const double x : {38.3, 38.6, 39.0, 39.5}) {
+        for (const float speed : {4.0f, 6.0f, 9.0f}) {
+            for (const double high : {2.0, 6.0, 8.0, 12.0}) {
+                Fixture f;
+                const auto box = [&](const DVec3& at, const DVec3& size) { return f.create({{"shape", "cube"}, {"position", {at.x, at.y, at.z}}, {"scale", {size.x, size.y, size.z}}}); };
+                box({32.0, -0.5, 32.0}, {80.0, 1.0, 80.0});
+                box({32.0, 1.5, 32.0}, {12.0, 3.0, 8.0}); // (3 m high, stairs down its far side)
+                for (int k = 0; k < 11; ++k) box({26.0 - 0.35 * (k + 0.5), 0.5 * (2.75 - 0.25 * k), 32.0}, {0.35, 2.75 - 0.25 * k, 3.0});
+                const world::EntityId p = f.person(50.0, 50.0);
+                GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
+                const auto step = [&] {
+                    f.nav.update(f.state.scene);
+                    GIANT_CHECK(f.run("step_physics", {{"seconds", 0.05}}).ok);
+                };
+                f.nav.follow(f.state.scene, f.state.scene.untaken_changes());
+                for (int k = 0; k < 20; ++k) step();
+                WalkerState::Resume flying;
+                flying.feet = {x, 3.0 + high, 32.0};
+                flying.velocity = {-speed, 2.0f, 0.0f};
+                flying.target = {45.0, 0.0, 32.0};
+                flying.phase = WalkerState::Phase::walking;
+                GIANT_CHECK(f.walkers.resume(f.state.scene, p, flying).empty());
+                bool on_it = false;
+                WalkerState::Phase now = WalkerState::Phase::walking;
+                for (int k = 0; k < 1600 && now != WalkerState::Phase::arrived && now != WalkerState::Phase::failed; ++k) {
+                    step();
+                    const WalkerState::Walker& w = f.walkers.walkers().at(p);
+                    now = w.phase;
+                    on_it = on_it || (k > 40 && w.feet.y > 2.9 && w.feet.y < 3.1);
+                }
+                landed += on_it ? 1 : 0;
+                came += on_it && now == WalkerState::Phase::arrived ? 1 : 0;
+            }
+        }
+    }
+    std::printf("    %d of %d who landed on it came down by the stairs\n", came, landed);
+    GIANT_CHECK(landed >= 30 && came == landed);
+}
+
 // GIANT_ROOF_SEED: other roofs.
 GIANT_TEST("walkers stress: crowds of 60 and 200 sent down off a roof no way leads from stop behind those at its edge: hardly any is pushed over it, all say so soon") {
     const std::string seed_text = giant::environment_path("GIANT_ROOF_SEED").string();

@@ -77,6 +77,8 @@ public:
         bool cut_off = false;  // it stands on what the map has no way from (a roof without stairs): its way begins on the ground below,
         double cut_from = 0.0; // at this height
         bool cut_unsure = false; // whether it is, is looked at again at its first step on the ground (its way was found in the air)
+        double sought_y = 0.0; // how high its feet were as its way was looked for (from far over where it lands, that says nothing),
+        double next_sought_y = 0.0; // and the one to `next_target`
         double edge_for = 0.0; // simulated seconds it has stood at that roof's edge, kept from going on
         double told_for = 0.0; // ... and by those who have said that no way leads down, since it last got on,
         double told_left = 0.0; // with so many metres of its way left
@@ -103,6 +105,7 @@ public:
             rounded_for = crowded_for = 0.0;
             turned = false;
             sought = jams = squeeze = 0;
+            cut_unsure = false;
             short_of = 0.0;
             given = asked = false;
             jammed = false;
@@ -415,6 +418,7 @@ private:
     bool floor_at_target(const Walker& w) const;
     void come_to_rest(Walker& w);
     bool stands_apart(const Walker& w, double from, const DVec3& to) const;
+    static bool sought_elsewhere(const Walker& w);
     world::EntityId held_by(world::EntityId id, const Walker& w) const; // who comes the other way, right up against it (0: nobody)
     bool room_beyond(world::EntityId id, const Walker& w, bool met = false) const;
     bool stood_on(world::EntityId id, const Walker& w, const DVec3& at, bool* lets = nullptr) const; // (lets: by one who lets others by)

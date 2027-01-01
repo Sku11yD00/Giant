@@ -528,6 +528,7 @@ void WalkerState::seek(Walker& w) {
     }
     w.phase = Phase::searching;
     w.search = m_nav.find_path(from_where(w), w.target);
+    w.sought_y = w.feet.y;
 }
 
 float WalkerState::radius_of(const world::Entity& e) const {
@@ -620,6 +621,7 @@ std::string WalkerState::head_for(const world::Scene& scene, world::EntityId id,
     }
     w.next_target = to;
     w.asked = false;
+    w.next_sought_y = w.feet.y;
     w.next_search = m_nav.find_path(from_where(w), to);
     return {};
 }
@@ -638,7 +640,7 @@ bool WalkerState::halt(world::EntityId id) {
     w.phase = Phase::arrived;
     w.reason.clear();
     w.short_of = 0.0;
-    w.cut_off = false;
+    w.cut_off = w.cut_unsure = false;
     w.velocity = {};
     w.landed.reset();
     w.aside.reset(); // (it stays right here)
@@ -1041,12 +1043,19 @@ void WalkerState::before_step(const world::Scene& scene, double seconds) {
                 w.phase = Phase::failed;
                 w.reason = "its search went";
             } else if (s->state() == nav::SearchState::found) {
+                const double begins = s->path().empty() ? w.feet.y : s->path().front().y;
+                if (stands_apart(w, begins, w.target) && sought_elsewhere(w)) {
+                    m_nav.cancel(w.search);
+                    seek(w); // (it has landed meanwhile: from here)
+                    continue;
+                }
                 // (Every other time it was stuck: by the middle of the ground it stands on, off the door's jamb it
                 // was caught on.)
                 w.follow.set_path(s->path(), w.searches % 2 == 0 && !w.striding);
-                w.cut_from = s->path().empty() ? w.feet.y : s->path().front().y;
+                w.cut_from = begins;
                 w.cut_off = stands_apart(w, w.cut_from, w.target);
                 w.cut_unsure = !w.cut_off;
+                w.edge_for = w.told_for = 0.0;
                 w.given = w.asked = false;
                 take_links(scene, s->path_links(), w);
                 w.phase = Phase::walking;
@@ -1089,8 +1098,8 @@ void WalkerState::before_step(const world::Scene& scene, double seconds) {
                 const double walked = walking ? w.left_from - w.follow.remaining(w.feet) : 0.0;
                 std::vector<DVec3> path = s->path();
                 w.cut_from = path.empty() ? w.feet.y : path.front().y;
-                w.cut_off = stands_apart(w, w.cut_from, w.next_target);
-                w.cut_unsure = !w.cut_off;
+                w.sought_y = w.next_sought_y;
+                w.cut_off = stands_apart(w, w.cut_from, w.next_target) && !sought_elsewhere(w);
                 if (!path.empty()) path.front() = w.feet;
                 w.follow.set_path(std::move(path));
                 w.given = false;
@@ -1098,6 +1107,7 @@ void WalkerState::before_step(const world::Scene& scene, double seconds) {
                 w.target = w.next_target;
                 w.near_end_for = 0.0;
                 w.crowd_anew();
+                w.cut_unsure = !w.cut_off;
                 w.left_from = w.follow.remaining(w.feet) + walked;
                 if (!walking) {
                     w.phase = Phase::walking;
@@ -1117,9 +1127,21 @@ void WalkerState::before_step(const world::Scene& scene, double seconds) {
             if (w.cut_unsure) {
                 const std::optional<sim::CharacterState> c = world.character_state(w.character);
                 if (w.striding || (c && c->on_ground)) {
-                    w.cut_off = stands_apart(w, w.cut_from, w.target);
                     w.cut_unsure = false;
+                    w.cut_off = stands_apart(w, w.cut_from, w.target);
+                    if (w.cut_off && sought_elsewhere(w)) {
+                        // (Landed on a roof there may well be stairs from: its way is looked for from here.)
+                        w.cut_off = false;
+                        drop_way(w);
+                        w.follow.clear();
+                        seek(w);
+                        w.velocity = {};
+                        world.set_character_input(w.character, standing(w));
+                        continue;
+                    }
                 }
+            } else if (w.cut_off && std::fabs(w.cut_from - w.feet.y) <= k_storey * static_cast<double>(std::max(w.size, 1.0f))) {
+                w.cut_off = false; // (down there after all, pushed over the edge)
             }
             // Others near: its own square first, then those around (the
             // follower keeps the nearest few), and the player.
@@ -1498,6 +1520,7 @@ void WalkerState::before_step(const world::Scene& scene, double seconds) {
                         // stuck that often. (Never the same ground twice: it ends.)
                         if (w.least_left >= 0.0 && left < w.least_left - 2.0 * static_cast<double>(w.radius())) w.searches = std::min(w.searches, 1u);
                         if (w.least_left < 0.0 || left < w.least_left) w.least_left = left;
+                        w.cut_off = w.cut_off && stands_apart(w, w.cut_from, w.target); // (a lift begins to move)
                         // (People can wedge each other for good: three round a gap, each pushing on. One held
                         // up for a while slips by; if that gets it nowhere, a wall or a shut door holds it.)
                         if (w.slips) {
@@ -1516,7 +1539,6 @@ void WalkerState::before_step(const world::Scene& scene, double seconds) {
                         }
                         // (Sent down off a roof no way leads from, it gets no farther than its edge, or behind those who
                         // stand there.)
-                        w.cut_off = w.cut_off && stands_apart(w, w.cut_from, w.target); // (a lift begins to move)
                         if (w.cut_off && w.squeeze >= (w.jammed ? k_edge_looks : 1)) {
                             come_to_rest(w);
                             if (w.phase == Phase::arrived) {
@@ -1713,6 +1735,9 @@ bool WalkerState::stands_apart(const Walker& w, double from, const DVec3& to) co
     const std::optional<sim::CharacterState> c = m_physics.world().character_state(w.character);
     return c && c->on_ground && !c->ground_moving && !c->swimming;
 }
+
+// Whether its way was looked for from another height than it stands at now (in the air, say, on its way down to a roof).
+bool WalkerState::sought_elsewhere(const Walker& w) { return std::fabs(w.sought_y - w.feet.y) > 0.5 * static_cast<double>(std::max(w.size, 1.0f)); }
 
 // A way ends on the ground nearest to where one was sent, and no way up there (no stairs, or none left) that is the floor
 // below: it has failed, not arrived. (A way it was given may only not know the stairs: the map is asked first, once.)
