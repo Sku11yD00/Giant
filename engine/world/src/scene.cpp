@@ -122,7 +122,7 @@ const Kit& cut_for(const Kit& kit, u64 id) {
     if (kit.other_cuts.empty()) return kit;
     const u64 ways = kit.other_cuts.size() + 1;
     u64 n = 0;
-    if (kit.pieces.empty() || kit.pieces.front().whole) {
+    if (!kit.in_turn && (kit.pieces.empty() || kit.pieces.front().whole)) {
         n = scattered(id) % ways; // (any of them: what games have saved of such kits goes by it)
     } else {
         // Walls placed one after another stand side by side: each run of `ways` ids goes through all of them, from
@@ -151,6 +151,7 @@ void match_cuts(Kit& kit) {
         cut.burns = kit.burns;
         cut.joins = kit.joins;
         cut.own_look = kit.own_look;
+        cut.in_turn = kit.in_turn;
         cut.cuts = 1;
     }
     kit.other_cuts.set(std::move(cuts));
@@ -739,7 +740,7 @@ Scene::Scene(const Scene& other)
       person_looks(other.person_looks), people(other.people), next_person_id(other.next_person_id),
       routines(other.routines), behaviours(other.behaviours), routes(other.routes),
       particle_looks(other.particle_looks), effects(other.effects), cutscenes(other.cutscenes),
-      sound_emitters(other.sound_emitters), reverb_zones(other.reverb_zones), look_zones(other.look_zones), building_sets(other.building_sets), weather_zones(other.weather_zones), weather_everywhere(other.weather_everywhere),
+      sound_emitters(other.sound_emitters), reverb_zones(other.reverb_zones), look_zones(other.look_zones), building_sets(other.building_sets), weather_zones(other.weather_zones), weather_everywhere(other.weather_everywhere), weather_on_lens(other.weather_on_lens), icicles(other.icicles),
       m_character_animations(other.m_character_animations),
       m_character_animations_stamp(other.m_character_animations_stamp), m_entities(other.m_entities),
       m_index(other.m_index),
@@ -755,7 +756,7 @@ Scene::Scene(Scene&& other) noexcept
       routines(std::move(other.routines)), behaviours(std::move(other.behaviours)), routes(std::move(other.routes)),
       particle_looks(std::move(other.particle_looks)),
       effects(std::move(other.effects)), cutscenes(std::move(other.cutscenes)),
-      sound_emitters(std::move(other.sound_emitters)), reverb_zones(std::move(other.reverb_zones)), look_zones(std::move(other.look_zones)), building_sets(std::move(other.building_sets)), weather_zones(std::move(other.weather_zones)), weather_everywhere(other.weather_everywhere), m_character_animations(std::move(other.m_character_animations)),
+      sound_emitters(std::move(other.sound_emitters)), reverb_zones(std::move(other.reverb_zones)), look_zones(std::move(other.look_zones)), building_sets(std::move(other.building_sets)), weather_zones(std::move(other.weather_zones)), weather_everywhere(other.weather_everywhere), weather_on_lens(other.weather_on_lens), icicles(other.icicles), m_character_animations(std::move(other.m_character_animations)),
       m_character_animations_stamp(other.m_character_animations_stamp), m_entities(std::move(other.m_entities)),
       m_index(std::move(other.m_index)), m_next_id(other.m_next_id), m_damage(std::move(other.m_damage)),
       m_kept_kits(std::move(other.m_kept_kits)), m_game(std::move(other.m_game)),
@@ -829,6 +830,8 @@ Scene& Scene::operator=(Scene&& other) noexcept {
         building_sets = std::move(other.building_sets);
         weather_zones = std::move(other.weather_zones);
         weather_everywhere = other.weather_everywhere;
+        weather_on_lens = other.weather_on_lens;
+        icicles = other.icicles;
         m_entities = std::move(other.m_entities);
         m_index = std::move(other.m_index);
         m_next_id = other.m_next_id;
@@ -2017,6 +2020,7 @@ Json lighting_json(const Lighting& l) {
         {"ground_color", vec3_json(l.ground_color)},
         {"ambient_intensity", l.ambient_intensity},
         {"exposure", l.exposure},
+        {"eclipse", l.eclipse},
     };
 }
 
@@ -2056,6 +2060,7 @@ Json kits_json(std::span<const Kit> kits) {
         if (!k.joins) kit["joins"] = false;
         if (k.own_look) kit["own_look"] = true;
         if (k.cuts != 0) kit["cuts"] = k.cuts;
+        if (k.in_turn) kit["in_turn"] = true;
         if (!k.other_cuts.empty()) {
             Json cuts = Json::array();
             for (const Kit& cut : k.other_cuts) cuts.push_back(kit_pieces_json(cut.pieces));
@@ -3107,6 +3112,8 @@ std::string save_scene(const Scene& scene) {
     if (!scene.building_sets.empty()) out["building_sets"] = building_sets_json(scene.building_sets);
     if (!scene.weather_zones.empty()) out["weather_zones"] = weather_zones_json(scene.weather_zones);
     if (scene.weather_everywhere) out["weather_everywhere"] = true;
+    if (scene.weather_on_lens != 0.0f) out["weather_on_lens"] = scene.weather_on_lens;
+    if (scene.icicles != 1.0f) out["icicles"] = scene.icicles;
     if (const Terrain& t = scene.terrain;
         !t.empty() || t.samples() != k_default_terrain_samples || !(t.material == TerrainMaterial{})) {
         out["terrain"] = terrain_json(t);
@@ -3373,6 +3380,7 @@ void read_lighting(const Json& json, Lighting& l, std::string& error) {
     r.vec3("ground_color", l.ground_color, 0, 1);
     r.number("ambient_intensity", l.ambient_intensity, 0, 100);
     r.number("exposure", l.exposure, 0.01, 100);
+    r.number("eclipse", l.eclipse, -1, 1);
     r.finish();
 }
 
@@ -5612,6 +5620,7 @@ void read_kit(const Json& json, const std::string& path, Kit& k, std::string& er
     r.number("burns", k.burns, 0, k_max_kit_burns);
     r.boolean("joins", k.joins);
     r.boolean("own_look", k.own_look);
+    r.boolean("in_turn", k.in_turn);
     if (const Json* cuts = r.get("cuts", false); cuts != nullptr) {
         if (!cuts->is_number_unsigned() || cuts->get<u64>() == 0 || cuts->get<u64>() > k_most_kit_cuts) {
             r.fail("cuts", "must be a whole number from 1 to " + std::to_string(k_most_kit_cuts));
@@ -7015,6 +7024,8 @@ std::optional<LoadError> load_scene(std::string_view text, Scene& out) {
     read_building_sets(root, scene.building_sets, error);
     read_weather_zones(root, scene.weather_zones, error);
     root.boolean("weather_everywhere", scene.weather_everywhere);
+    root.number("weather_on_lens", scene.weather_on_lens, 0, 1);
+    root.number("icicles", scene.icicles, 0, 1);
     if (const Json* terrain = root.get("terrain", false); terrain != nullptr && root.ok()) {
         read_terrain(*terrain, scene.terrain, error);
     }
@@ -7184,6 +7195,8 @@ std::string save_world_index(const WorldIndex& world) {
     if (!world.building_sets.empty()) out["building_sets"] = building_sets_json(world.building_sets);
     if (!world.weather_zones.empty()) out["weather_zones"] = weather_zones_json(world.weather_zones);
     if (world.weather_everywhere) out["weather_everywhere"] = true;
+    if (world.weather_on_lens != 0.0f) out["weather_on_lens"] = world.weather_on_lens;
+    if (world.icicles != 1.0f) out["icicles"] = world.icicles;
     std::vector<std::string> meshes = world.meshes;
     std::sort(meshes.begin(), meshes.end());
     meshes.erase(std::unique(meshes.begin(), meshes.end()), meshes.end());
@@ -7282,6 +7295,8 @@ std::optional<LoadError> load_world_index(std::string_view text, WorldIndex& out
     read_building_sets(root, world.building_sets, error);
     read_weather_zones(root, world.weather_zones, error);
     root.boolean("weather_everywhere", world.weather_everywhere);
+    root.number("weather_on_lens", world.weather_on_lens, 0, 1);
+    root.number("icicles", world.icicles, 0, 1);
     if (const Json* meshes = root.get("meshes", false); meshes != nullptr && root.ok()) {
         if (!meshes->is_array()) {
             root.fail("meshes", "must be an array of paths");

@@ -231,17 +231,23 @@ bool OrderState::approach(const Around& around, Order& o, const DVec3& player) {
         return true;
     };
     if (o.apart <= 1.15 * o.within && o.apart >= near_enough) return there();
-    if (o.sent && w != nullptr && w->phase == WalkerState::Phase::failed) {
+    // (As near as it gets to a player on a floor no way leads to: near enough to reach up, perhaps.)
+    const bool under = w != nullptr && w->short_of != 0.0;
+    if (o.sent && w != nullptr && w->phase == WalkerState::Phase::failed && !under) {
         fail(o, w->reason.empty() ? "it found no way to the player" : w->reason);
         return false;
     }
     const double moved = std::hypot(player.x - o.sent_for.x, player.z - o.sent_for.z);
-    const bool stopped = o.sent && (w == nullptr || w->phase == WalkerState::Phase::arrived);
+    const bool stopped = o.sent && (w == nullptr || w->phase == WalkerState::Phase::arrived || under);
     if (!o.sent || (o.age >= o.next && (moved > most / 6.0 || stopped))) {
         if (stopped && moved <= most / 6.0 && ++o.stalls >= 3) {
             // It stopped short of where it was sent, three times over, the player where they were: as
             // near as it gets. Near enough to reach is there; else it cannot be done.
             if (o.apart <= furthest && o.apart >= near_enough) return there();
+            if (under && o.apart >= near_enough) {
+                fail(o, w->reason);
+                return false;
+            }
             fail(o, "it gets no " + std::string(o.apart < near_enough ? "further from" : "nearer") + " the player than " +
                         std::to_string(static_cast<int>(o.apart + 0.5)) + " m");
             return false;

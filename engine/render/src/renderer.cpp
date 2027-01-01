@@ -31,6 +31,7 @@
 #include "water_sim.h"
 #include "foliage.h"
 #include "gpu_layout.h"
+#include "eclipse.h"
 #include "season_color.h"
 #include "render_shaders.h"
 #include "shadow_pages.h"
@@ -173,8 +174,8 @@ gpu::Material to_gpu(const Material& m, Descriptor&& descriptor, usize skin_look
         // The layers map their own textures by world position.
         for (u32& t : out.textures) t = rhi::k_no_descriptor;
     }
-    // Cut out only with a base colour texture to cut by (one still loading
-    // draws solid until it comes).
+    // Cut out only with a base colour texture to cut by (solid without; the
+    // editor gives one still loading a clear texel).
     const float cutoff = std::isfinite(m.alpha_cutoff) ? std::clamp(m.alpha_cutoff, 0.0f, 1.0f) : 0.0f;
     if (cutoff > 0.0f && out.textures[0] != rhi::k_no_descriptor) {
         out.flags |= gpu::k_material_cut_out;
@@ -182,6 +183,7 @@ gpu::Material to_gpu(const Material& m, Descriptor&& descriptor, usize skin_look
     }
     out.canopy = std::isfinite(m.canopy) ? std::clamp(m.canopy, 0.0f, 1.0f) : 0.0f;
     if (!m.casts_shadow && !m.terrain) out.flags |= gpu::k_material_no_shadow;
+    if (m.soft_reflections) out.flags |= gpu::k_material_soft_reflections;
     // (Glass's metallic is its coating, ps_glass's: drawn solid, glass off or a debug view, it is no metal.)
     if (m.glass && !glass_on && !m.terrain) out.emissive_metallic[3] = 0.0f;
     if (m.glass && glass_on && !m.terrain) {
@@ -299,6 +301,9 @@ bool is_srgb(rhi::Format f) {
 void set_bounds(float* out, const Vec3& center, float radius) { set4(out, center, radius); }
 
 float wind_value(float v) { return std::isfinite(v) ? std::clamp(v, 0.0f, 4.0f) : 0.0f; }
+
+// Leaves fallen, by steps of a 64th: shadow pages kept are drawn again at each (a season of them, not every frame).
+float fallen_of(const FrameInput& f) { return std::round(finite_in(f.season_fallen, 0.0f, 1.0f, 0.0f) * 64.0f) / 64.0f; }
 
 // RenderSettings::grow_pixels as used: 0 to 2, 0 if it is no number.
 float grow_of(const RenderSettings& s) { return std::isfinite(s.grow_pixels) ? std::clamp(s.grow_pixels, 0.0f, 2.0f) : 0.0f; }
@@ -4873,6 +4878,7 @@ void Renderer::plan_shadows(const FrameInput& frame, bool on) {
     for (usize i = 0; i < frame.materials.size(); ++i) {
         const Material& m = frame.materials[i];
         if (!(m.alpha_cutoff > 0.0f) || texture_slot(m.base_color_texture) == nullptr) continue;
+        if (m.coverage == 0.0f) continue; // casts nothing (its image on its way): counted once it does
         u32 cutoff_bits = 0;
         std::memcpy(&cutoff_bits, &m.alpha_cutoff, 4);
         mix(i);
@@ -4895,6 +4901,16 @@ void Renderer::plan_shadows(const FrameInput& frame, bool on) {
         m_shadow_detail = detail;
         m_shadows->invalidate_all();
         m_local_shadows->invalidate_all(); // lamps' faces are drawn at it too
+    }
+    // Leaves come down by steps (fallen_of): pages kept have the shadows of those gone since.
+    // (None where no material's leaves fall: a town without a tree keeps its pages.)
+    const float fallen_now = fallen_of(frame);
+    const bool some_fall = fallen_now > 0.0f && std::any_of(frame.materials.begin(), frame.materials.end(),
+                                                            [](const Material& m) { return turns_as(m) == SeasonTurn::leaves; });
+    if (const float fallen = some_fall ? fallen_now : 0.0f; fallen != m_shadow_fallen) {
+        m_shadow_fallen = fallen;
+        m_shadows->invalidate_all();
+        m_local_shadows->invalidate_all();
     }
     // Only what is drawn as a mesh casts (not the instances left to the
     // voxel world, nor those whose mesh is not ready).
@@ -6277,12 +6293,14 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         }
         m_gi_allowed = m_gi_budget->vary(m_gi_allowed); // (now and then, for the budget's fit)
         const float turned = finite_in(frame.season_turned, 0.0f, 1.0f, 0.0f), withered = finite_in(frame.season_withered, 0.0f, 1.0f, 0.0f);
+        const float fallen = fallen_of(frame);
         // (Leaves another colour at once, a date set by hand: the light they give back too.)
-        const bool recolored = std::fabs(turned - m_gi_turned_before) + std::fabs(withered - m_gi_withered_before) > 0.1f;
+        const bool recolored = std::fabs(turned - m_gi_turned_before) + std::fabs(withered - m_gi_withered_before) + std::fabs(fallen - m_gi_fallen_before) > 0.1f;
         if (m_gi_light_known && (recolored || light_jumped(m_gi_light_before, frame.lighting))) m_light_plan->jumped(frame.view.position);
         m_gi_light_before = frame.lighting;
         m_gi_turned_before = turned;
         m_gi_withered_before = withered;
+        m_gi_fallen_before = fallen;
         m_gi_light_known = true;
         m_light_plan->plan(*m_voxels, m_gi_allowed, m_voxel_body_lists->changes());
         m_voxel_ground->fill(m_light_plan->jobs(), m_voxels->clipmap(), frame.ground);
@@ -6753,6 +6771,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     };
     k.season[2] = season_place(frame.view.position.x);
     k.season[3] = season_place(frame.view.position.z);
+    k.bare[0] = fallen_of(frame);
     k.exposure = update_exposure(frame, lit_view);
     k.ground_light[3] = flash_seen(light.flash, k.exposure); // (common.slang ambient_light2)
     k.debug_view = static_cast<u32>(settings.debug_view);
@@ -8282,20 +8301,24 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     if (!far_pass) extras.far_on = 0u;
     extras.far_light = far_pass ? m_device.read_descriptor(m_far_light) : data.frame.descriptor;
     // Edge pixels' other surfaces in a pass of their own (resolve.slang's cs_edges): with the
-    // own surface's sun and bounce light from their passes, which it lends them.
+    // own surface's sun and bounce light from their passes, where they ran, which it lends them.
+    // Whatever is on: shading holds no shading of them (its shader's size, cmake/embed_file.cmake).
     if (!m_multisampled && m_edge_surfaces.valid()) {
         m_device.destroy(m_edge_surfaces); // (its memory back while multisampling is off)
         m_edge_surfaces = {};
     }
     // (Its list keeps a pixel's x and y in 14 bits each.)
-    bool edge_pass = frame.settings.edge_pass && sun_pass && !shadow_view && m_multisampled && (half_bounce || !gi) &&
+    bool edge_pass = m_multisampled &&
                      m_width <= 16384 && m_height <= 16384 &&
                      m_edge_reset.valid() && m_edge_args.valid() && m_edge_shade.valid();
     if (edge_pass && !m_edge_surfaces.valid() && !m_edges_failed) {
-        // Room for a surface in two pixels (a wood at 4K lists about one in three, ...), the rest
-        // shaded by shading itself.
-        // (At most 65,535 groups of 64 to shade them with: a dispatch's most.)
-        m_edge_room = std::clamp(m_width * m_height / 2u, 1024u, 65535u * 64u);
+        // Room for a surface a pixel up to 4.2 million (50 MB), for half the pixels from about 4K up
+        // (a wood at 4K lists about one in three, more the fewer the pixels); near its end each
+        // pixel's largest alone (cs_edge_args).
+        const u32 pixels = m_width * m_height;
+        m_edge_room = m_desc.edge_surfaces != 0
+                          ? std::min(m_desc.edge_surfaces, pixels * 3)
+                          : std::max({std::min(pixels, 1u << 22), pixels / 2, 1024u});
         rhi::BufferDesc desc;
         desc.size = gpu::edge_buffer_bytes(m_width, m_height, m_edge_room);
         desc.usage = rhi::BufferUsage::shader_read | rhi::BufferUsage::shader_write;
@@ -8311,7 +8334,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         m_edges_failed = !m_edge_surfaces.valid() || !m_edge_dispatch.valid();
         m_edges_new = true;
         if (m_edges_failed) {
-            log_warning("render", "edge surfaces: no memory for their list; shading shades them itself");
+            log_warning("render", "edge surfaces: no memory for their list; edges are not smoothed");
         }
     }
     edge_pass = edge_pass && !m_edges_failed && m_edge_surfaces.valid();
@@ -8365,17 +8388,17 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
             m_edges_new = false;
         }
     }
-    if (sun_pass) {
+    if (sun_pass || edge_pass) {
         // (resolve.slang's cs_sun, or cs_sun_view in the shadow views, the same way; with the edge pass on, it lists the edge
-        // pixels' other surfaces too.)
-        cmd.begin_timing("sun shadows");
-        cmd.barrier(m_sun_shadow, rhi::ResourceState::shader_write);
+        // pixels' other surfaces too, and does that alone where there are no shadows: extras.sun_on.)
+        cmd.begin_timing(sun_pass ? "sun shadows" : "edge list");
+        if (sun_pass) cmd.barrier(m_sun_shadow, rhi::ResourceState::shader_write);
         gpu::ResolvePush sun = push;
-        sun.behind = m_device.write_descriptor(m_sun_shadow);
+        sun.behind = sun_pass ? m_device.write_descriptor(m_sun_shadow) : 0u;
         cmd.set_pipeline(shadow_view ? m_sun_view_pass : open_pass ? m_sun_open_pass : m_sun_pass);
         cmd.push(sun);
         cmd.dispatch((m_width + 7) / 8, (m_height + 7) / 8);
-        cmd.barrier(m_sun_shadow, rhi::ResourceState::shader_read);
+        if (sun_pass) cmd.barrier(m_sun_shadow, rhi::ResourceState::shader_read);
         if (edge_pass) cmd.barrier(m_edge_surfaces, rhi::ResourceState::shader_write); // (its list done)
         cmd.end_timing();
     }
@@ -9884,7 +9907,7 @@ float Renderer::update_exposure(const FrameInput& frame, bool lit_view) {
             float stops = 0.0f;
             // By day, what is 9 stops and more under the bright part of the view (the 85th of a hundred
             // pixels) is not metered: the black of space from high up. By night the dark is the view.
-            const bool day = !frame.sky.moon && frame.lighting.sun_direction.y > 0.05f;
+            const bool day = !frame.sky.moon && frame.lighting.sun_direction.y > 0.05f && !(frame.sky.eclipse_dark > 0.5f);
             if (histogram_stops(bins, 0.1f, 0.9f, stops, day ? 9.0f : 0.0f)) {
                 m_scene_stops = stops;
                 m_scene_measured = true;
@@ -10180,6 +10203,17 @@ void Renderer::post(rhi::CommandList& cmd, const FrameData& data, const FrameInp
         push.grain_seed = static_cast<u32>(m_device.frames_completed() & 0xffffffu);
         push.grain_cell = std::max(m_shown_scale, 1.0f);
         push.aspect = static_cast<float>(m_width) / static_cast<float>(std::max(m_height, 1u));
+    }
+    // What the weather has left on the lens: the same pass, a bit and four numbers.
+    const float lens_wet = finite_in(frame.lens_wet, 0.0f, 1.0f, 0.0f), lens_frost = finite_in(frame.lens_frost, 0.0f, 1.0f, 0.0f);
+    m_stats.lens = lit_view && (lens_wet > 0.0f || lens_frost > 0.0f);
+    if (m_stats.lens) {
+        push.flags |= 0x10000u;
+        push.lens_wet = lens_wet;
+        push.lens_frost = lens_frost;
+        const auto round = [](double s) { return std::isfinite(s) ? static_cast<float>(std::fmod(std::max(s, 0.0), 3600.0)) : 0.0f; };
+        push.lens_clock = round(frame.lens_seconds);
+        push.lens_run = round(frame.lens_run_seconds);
     }
     if (lit_view) push.flags |= colour_filter_bits(settings); // (a colour-blind filter: bits alone)
     cmd.push(push);
@@ -11186,6 +11220,14 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
         p.moon_lit = std::clamp(finite(sky.moon_lit, 1.0f), 0.0f, 1.0f);
         const Vec3 ms = normalize_or_zero(sky.moon_sun);
         row(std::isfinite(ms.x) && std::isfinite(ms.y) && std::isfinite(ms.z) ? ms : Vec3{0.0f, -1.0f, 0.0f}, p.moon_sun);
+        const float eclipse = std::clamp(finite(sky.eclipse, 0.0f), -1.0f, 1.0f);
+        if (!sky.moon && eclipse != 0.0f) {
+            // (sky_common.slang eclipsed_sun: 1 and up below 0, by how dark it is; the sun's fields of the moon hold its own then.)
+            const Vec3 to_sun = normalize_or_zero(light.sun_direction);
+            p.moon = -1.0f - std::clamp(finite(sky.eclipse_dark, 0.0f), 0.0f, 1.0f);
+            p.moon_lit = std::clamp(finite(sky.eclipse_light, 1.0f), 0.001f, 1.0f);
+            row(eclipse_moon(to_sun, eclipse), p.moon_sun);
+        }
     }
     // Rain and snow, and the ground under them.
     const auto unit = [&finite](float v) { return std::clamp(finite(v, 0.0f), 0.0f, 1.0f); };
@@ -11272,7 +11314,8 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
     } else {
         m_cover_square[0].drawn = m_cover_square[1].drawn = false; // (what it holds goes stale unseen)
     }
-    p.weather_flags = (falling ? 1u : 0u) | (surfaces ? 2u : 0u) | (cover ? 4u : 0u) | (sand ? 8u : 0u);
+    p.weather_flags = (falling ? 1u : 0u) | (surfaces ? 2u : 0u) | (cover ? 4u : 0u) | (sand ? 8u : 0u) |
+                      (static_cast<u32>(fallen_of(frame) * 255.0f + 0.5f) << 24u);
     p.cover = m_device.read_descriptor(m_cover);
     p.cover_falling = m_device.read_descriptor(p.cover_bodies != 0 ? m_cover_falling : m_cover);
     p.voxel_pool = data.frame.descriptor; // read, never used, without the voxel world

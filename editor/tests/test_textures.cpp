@@ -439,6 +439,19 @@ GIANT_TEST("textures: unused ones leave the GPU after a while and come back when
     GIANT_CHECK(textures.entry(a)->status == TextureLibrary::Status::cooking);
     textures.finish();
     GIANT_CHECK(textures.id(a) != render::k_no_texture && textures.entry(a)->from_cache);
+    // Kept (a cut-out's): it stays though unused, but for textures over their budget.
+    textures.keep(a);
+    const render::TextureId stays = textures.id(a);
+    textures.set_used({});
+    for (int i = 0; i < 8; ++i) textures.update();
+    GIANT_CHECK(textures.id(a) == stays);
+    textures.reload(); // (read again with the rest: it is not on its way out)
+    textures.finish();
+    GIANT_CHECK(textures.id(a) != render::k_no_texture && textures.id(a) != stays);
+    const u64 budget = std::exchange(textures.gpu_budget_bytes, 1);
+    for (int i = 0; i < 4; ++i) textures.update();
+    GIANT_CHECK(textures.id(a) == render::k_no_texture);
+    textures.gpu_budget_bytes = budget;
     // Another spelling of the path finds the same texture.
     const std::string spelled = (dir / "." / "a.png").string();
     GIANT_CHECK(textures.request({spelled, TextureLibrary::Slot::base_color, false, {}}) == a);
@@ -2669,9 +2682,13 @@ GIANT_TEST("textures: a cut-out material tells the voxel world how much of it it
     card.material.alpha_cutoff = 0.5f;
     const world::EntityId id = scene.add(card);
     scene_frame(scene, *renderer, meshes, frame);
-    GIANT_CHECK(frame.materials.size() == 1 && frame.materials[0].coverage == 1.0f); // cooking: solid
+    // Cooking: nothing of it, in the image (a clear texel under its cutoff) or the voxels.
+    GIANT_CHECK(frame.materials.size() == 1 && frame.materials[0].coverage == 0.0f && frame.materials[0].alpha_cutoff == 0.5f);
+    const render::TextureId clear = frame.materials[0].base_color_texture;
+    GIANT_CHECK(clear != render::k_no_texture);
     textures.finish();
     scene_frame(scene, *renderer, meshes, frame);
+    GIANT_CHECK(frame.materials[0].base_color_texture != clear);
     GIANT_CHECK(frame.materials[0].base_color_texture != render::k_no_texture);
     GIANT_CHECK(std::abs(frame.materials[0].coverage - 0.25f) < 0.03f);
     GIANT_CHECK(frame.materials[0].base_color_average.y > 0.3f);
@@ -2700,6 +2717,54 @@ GIANT_TEST("textures: a cut-out material tells the voxel world how much of it it
         }
     }
     GIANT_CHECK(found);
+}
+
+GIANT_TEST("textures: a cut-out draws nothing while its image is on its way; whole if it fails, or it is solid or glass") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::null;
+    auto device = rhi::create_device(desc);
+    auto renderer = render::Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    const std::filesystem::path dir = fresh_dir("giant_texture_clear");
+    { std::ofstream(dir / "bad.png", std::ios::binary) << "no image"; }
+    MeshLibrary meshes(renderer.get());
+    TextureLibrary textures(renderer.get(), {});
+    SceneFrame frame;
+    frame.textures = &textures;
+    // The material drawn by a card of this cutoff, before and after its (broken) image is read.
+    const auto drawn = [&](float cutoff, bool glass, bool wait) {
+        world::Scene scene;
+        world::Entity card;
+        card.shape = world::Shape::plane;
+        card.material.maps.base_color = (dir / "bad.png").generic_string();
+        card.material.alpha_cutoff = cutoff;
+        card.material.glass = glass;
+        scene.add(card);
+        SceneFrame one;
+        one.textures = &textures;
+        scene_frame(scene, *renderer, meshes, one);
+        if (wait) {
+            textures.finish();
+            scene_frame(scene, *renderer, meshes, one);
+        }
+        GIANT_CHECK(one.materials.size() == 1);
+        return one.materials.empty() ? render::Material{} : one.materials[0];
+    };
+    GIANT_CHECK(drawn(0.5f, false, false).coverage == 0.0f);
+    GIANT_CHECK(drawn(0.0f, false, false).base_color_texture == render::k_no_texture);
+    GIANT_CHECK(drawn(0.5f, true, false).base_color_texture == render::k_no_texture);
+    const render::Material failed = drawn(0.5f, false, true);
+    GIANT_CHECK(failed.base_color_texture == render::k_no_texture && failed.coverage == 1.0f);
+    // No image at all: whole, as it was.
+    world::Scene scene;
+    world::Entity plain;
+    plain.shape = world::Shape::plane;
+    plain.material.alpha_cutoff = 0.5f;
+    scene.add(plain);
+    scene_frame(scene, *renderer, meshes, frame);
+    GIANT_CHECK(frame.materials.size() == 1 && frame.materials[0].base_color_texture == render::k_no_texture &&
+                frame.materials[0].coverage == 1.0f);
 }
 
 GIANT_TEST("textures: skin's shine cooks into its roughness: areas glossier or duller, pores and masked parts mirroring less") {

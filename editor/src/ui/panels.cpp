@@ -3155,6 +3155,16 @@ void EditorPanels::draw_lighting() {
                            ImGuiSliderFlags_Logarithmic)) {
         set("exposure", std::clamp(exposure, 0.01f, 100.0f));
     }
+    float eclipse = l.eclipse;
+    if (ImGui::SliderFloat("Solar eclipse", &eclipse, -1.0f, 1.0f, "%.3f")) {
+        set("eclipse", std::clamp(eclipse, -1.0f, 1.0f));
+    }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("The moon before the sun, by day: 0 clear of it, 1 or -1 total.\n"
+                          "From 0 to 1, then from -1 back to 0, it crosses the sun.\n"
+                          "The land darkens only near the full; then the corona, stars\n"
+                          "and a dusk all round the horizon show.");
+    }
 }
 
 void EditorPanels::draw_look() {
