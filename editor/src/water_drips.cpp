@@ -3,11 +3,13 @@
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <utility>
 
 namespace giant::editor {
 
 namespace {
 
+constexpr double k_foot = 0.26; // metres: a person's foot
 constexpr double k_person = 1.8;     // metres tall: a person (size 1)
 constexpr double k_run_off = 12.0;   // seconds the drips fall to a third in
 constexpr double k_still = 0.25;     // m/s: slower stands still
@@ -42,10 +44,15 @@ float WaterDrips::next() {
 void WaterDrips::clear() {
     m_runs.clear();
     m_marks.clear();
+    m_steps.clear();
+}
+
+void WaterDrips::step(const DVec3& at, const Vec3& way, double length, bool left) {
+    if (on && m_steps.size() < k_most_steps && std::hypot(way.x, way.z) > 1e-4f && length > 0.01) m_steps.push_back({at, way, length, left});
 }
 
 u64 WaterDrips::lay(const sim::PhysicsWorld& physics, const DVec3& at, double down, double yaw, float across, float along, float wet,
-                    double size) {
+                    double size, i8 foot) {
     if (!(wet > k_least_mark)) return 0;
     sim::PhysicsWorld::RayFilter filter;
     filter.fixed_only = true;
@@ -63,8 +70,9 @@ u64 WaterDrips::lay(const sim::PhysicsWorld& physics, const DVec3& at, double do
     m.decal.position = hit->point;
     m.decal.rotation = normalize(lean_to(hit->normal) * yaw_turn(yaw));
     m.decal.size = {across, k_mark_tall * static_cast<float>(size), along};
-    m.decal.softness = 0.35f;
+    m.decal.softness = foot != 0 ? 0.12f : 0.35f;
     m.decal.patch = true;
+    m.decal.foot = foot;
     m.decal.seed = m_random;
     next();
     m.decal.reach = static_cast<float>(k_reach * size);
@@ -80,6 +88,7 @@ void WaterDrips::update(const sim::PhysicsWorld& physics, const WetThings& wet, 
     }
     if (!(seconds > 0.0) || !std::isfinite(seconds)) return;
     ++m_calls;
+    const std::vector<Step> steps = std::exchange(m_steps, {});
     // The marks dry.
     for (Mark& m : m_marks) m.wet -= static_cast<float>(seconds / k_mark_seconds);
     std::erase_if(m_marks, [](const Mark& m) { return !(m.wet > 0.0f); });
@@ -212,6 +221,21 @@ void WaterDrips::update(const sim::PhysicsWorld& physics, const WetThings& wet, 
             continue;
         }
         const float soaked = 0.95f * std::min(1.0f, 1.6f * fresh);
+        // (By foot: a little longer and wider than the shoe's, as its water spreads.)
+        const auto print = [&](const DVec3& at, double deep, double fx, double fz, double foot_long, bool left) {
+            lay(physics, at, deep, std::atan2(fx, fz), static_cast<float>(0.48 * foot_long), static_cast<float>(1.19 * foot_long), soaked,
+                std::max(foot_long / k_foot, 1.0), left ? i8{1} : i8{-1});
+        };
+        if (person && w.character == m_stepper) {
+            for (const Step& s : steps) {
+                // (Ahead up a slope or a stair its ground is higher than under the middle of them, behind lower.)
+                const double off = std::hypot(s.at.x - foot.x, s.at.z - foot.z);
+                if (!(off < k_stride * std::max(s.length / k_foot, scale))) continue;
+                print({s.at.x, over.y + off, s.at.z}, down + 2.0 * off, static_cast<double>(s.way.x), static_cast<double>(s.way.z), s.length,
+                      s.left);
+            }
+            if (moves) continue;
+        }
         if (moves) {
             if (!person || !(far > 0.0)) continue; // (sliding: its patch once it rests)
             run.walked += far;
@@ -220,8 +244,7 @@ void WaterDrips::update(const sim::PhysicsWorld& physics, const WetThings& wet, 
                 run.left = !run.left;
                 const double fx = moved.x / far, fz = moved.z / far;
                 const double aside = (run.left ? -0.09 : 0.09) * size;
-                lay(physics, over + DVec3{-fz * aside, 0.0, fx * aside}, down, std::atan2(fx, fz), static_cast<float>(0.15 * size),
-                    static_cast<float>(0.34 * size), soaked, scale);
+                print(over + DVec3{-fz * aside, 0.0, fx * aside}, down, fx, fz, k_foot * size, run.left);
             }
             continue;
         }

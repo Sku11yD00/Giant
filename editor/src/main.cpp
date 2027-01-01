@@ -878,6 +878,9 @@ int run(const Options& options) {
     state.footprints = &footprints;
     footprints.make_texture = [&renderer](const rhi::TextureDesc& desc, std::span<const u8> bytes) { return renderer->add_texture(desc, bytes); };
     footprints.drop_texture = [&renderer](render::TextureId texture) { renderer->remove_texture(texture); };
+    footprints.on_player_step = [&physics](const DVec3& at, const Vec3& way, double length, bool left) { // (wet, its print is wet)
+        physics.drips().step(at, way, length, left);
+    };
     editor::WaterWake water_wake; // water stirred up where the ground is struck
     editor::WaterWake::Worn worn_ground; // (ground that slid, on its way to the terrain: its room kept)
     std::vector<render::WaterLook> looks_now; // the frame's looks with the moving water's own
@@ -2578,12 +2581,16 @@ int run(const Options& options) {
         footfalls.update(state.scene, physics, growth, &walkers, &animation, game_delta); // what its steps do to the world
         {
             std::optional<editor::FootprintTrail::Player> walking;
-            if (playing) walking = editor::FootprintTrail::Player{play.figure(), play.feet()};
+            if (playing) { // (a figure out of sight is far under the ground: its feet are not theirs then)
+                const std::optional<editor::PlayState::FigurePose> figure = play.figure_pose();
+                walking = editor::FootprintTrail::Player{figure && figure->shown ? figure->entity : 0, play.feet()};
+            }
             footprints.set_level(cutscene_export.taking_frames() ? render::GraphicsQuality::high
                                                                 : menus.graphics_in_force(play.playing()).value_or(render::GraphicsQuality::high));
             footprints.drawn = {&growth.poses(), &cutscenes.poses(), &physics.poses(), &ragdolls.poses(), &walkers.poses(), &swing.poses()};
             footprints.update(state.scene, &animation, &growth, &footfalls, walking, state.camera.position, footfalls.weather,
                               physics.simulating(), physics.runs(), game_delta); // a person's prints, near the camera
+            physics.drips().steps_of(playing && footprints.follows_player() ? play.player_id() : sim::k_no_character);
         }
         {
             const std::vector<editor::PhysicsState::DentMark> dents = physics.take_dents();
