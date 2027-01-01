@@ -62,10 +62,11 @@ def main() -> int:
             write_person(whole)
             fresh(tool, 10.0)
             feet = GROUND + 0.1
-            # Floors side by side: pale and matt, dark and matt, polished; then the room.
+            # Floors side by side: brushed metal, pale and matt, dark and matt, polished; then the room.
             floors = []
             for i, (color, rough) in enumerate((([0.6, 0.58, 0.55], 0.5), ([0.05, 0.05, 0.05], 0.5), ([0.3, 0.28, 0.26], 0.2))):
                 floors.append(cube("floor", (20.0 * i, GROUND + 0.05, 0.0), (12.0, 0.1, 12.0), color, rough, "stone"))
+            floors.append(cube("floor", (-20.0, GROUND + 0.05, 0.0), (12.0, 0.1, 12.0), [0.9, 0.9, 0.9], 0.5, "stone", metallic=1.0))
             x = 60.0
             pale = [0.75, 0.73, 0.7]
             floors += [cube("floor", (x, GROUND + 0.05, 0.0), (8.0, 0.1, 10.0), [0.5, 0.42, 0.33], 0.45, "wood"),
@@ -76,7 +77,7 @@ def main() -> int:
                        cube("front left", (x - 2.4, GROUND + 1.6, 5.1), (3.6, 3.2, 0.3), pale, 0.9, "concrete"),
                        cube("front right", (x + 2.4, GROUND + 1.6, 5.1), (3.6, 3.2, 0.3), pale, 0.9, "concrete")]
             tool("create_entities", {"entities": floors})
-            for i in range(4):
+            for i in range(-1, 4):
                 stand(tool, whole, 20.0 * i, feet, (0.17, 0.09, 0.06) if i == 1 else (0.78, 0.57, 0.46))
             lamps = [tool("create_entity", {"name": "lamp", "shape": "sphere", "body": "none", "scale": [0.1, 0.1, 0.1],
                                             "position": [lamp_x, feet + 2.6, 2.0], "base_color": [1, 1, 1]})["id"] for lamp_x in (0.0, 60.0)]
@@ -86,7 +87,7 @@ def main() -> int:
                     return [at_x + 1.7, feet + 1.68, 0.75], [at_x + 1.7, feet + 1.64, 0.2]
                 return [at_x, feet + 1.5, 2.9], [at_x + 0.2, feet + 0.6, -0.3]
 
-            views = [("day_pale", eye(0.0), None), ("day_dark", eye(20.0), None), ("day_polished", eye(40.0), None),
+            views = [("day_pale", eye(0.0), None), ("day_dark", eye(20.0), None), ("day_polished", eye(40.0), None), ("day_metal", eye(-20.0), None),
                      ("day_face", eye(0.0, True), None), ("day_dark_face", eye(20.0, True), None), ("room", eye(60.0), None), ("room_face", eye(60.0, True), None),
                      ("rain_pale", eye(0.0), "rain"), ("rain_face", eye(0.0, True), "rain"),
                      ("night_pale", eye(0.0), "night"), ("night_face", eye(0.0, True), "night"), ("night_room", eye(60.0), "night"), ("night_room_face", eye(60.0, True), "night"),
