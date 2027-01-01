@@ -1,5 +1,7 @@
 #include "mesh_library.h"
 
+#include "blockout.h"
+
 #include "broken_images.h"
 #include "giant/geometry/roughen.h"
 
@@ -1405,6 +1407,7 @@ void stretch_keeping_picture(geometry::TriangleMesh& mesh, Vec3 by, Vec3 about) 
 std::optional<geometry::ImportResult> MeshLibrary::made_import(std::string_view path) {
     if (const std::optional<Vec3> box = box_size(path)) return box_import(*box);
     if (const std::optional<Wedge> wedge = wedge_size(path)) return wedge_import(*wedge);
+    if (const std::optional<Block> block = block_from_path(path); block && block_problem(*block).empty()) return block_import(*block);
     if (const std::optional<Stretched> stretched = stretched_name(path)) {
         const std::filesystem::path file = from_utf8(stretched->mesh);
         geometry::ImportResult read = geometry::is_fbx_path(file) ? geometry::import_fbx_file(file) : geometry::import_gltf_file(file);
@@ -2302,15 +2305,21 @@ std::unique_ptr<MeshLibrary::Prepared> MeshLibrary::prepare(const std::string& a
         } else {
             const std::optional<Vec3> box = box_size(path);
             if (!box && path.starts_with(k_box_prefix)) return fail(path + ": not a box's name (\"@box/<width>x<height>x<depth>\", whole millimetres)");
+            const std::optional<Block> block = block_from_path(path);
+            if (!block && is_block_path(path)) return fail(path + ": not a block's name (\"@block/<shape>/<width>x<height>x<depth>\", whole millimetres; add_block makes them)");
+            if (block) {
+                if (std::string why = block_problem(*block); !why.empty()) return fail(path + ": " + why);
+            }
             const std::optional<Wedge> wedge = wedge_size(path);
             if (!wedge && path.starts_with(k_wedge_prefix)) {
                 return fail(path + ": not a wedge's name (\"@wedge/<width>x<height>x<height>x<depth>\", whole millimetres, and its mapping if any)");
             }
             // (A file read to be stretched is read once for all its stretches: the cuts' kept copy.)
             std::string kept_why;
-            const CutSource kept = stretched && !box && !wedge && !is_assembly_file(path) ? cut_source(path, false, kept_why) : CutSource{};
+            const CutSource kept = stretched && !box && !wedge && !block && !is_assembly_file(path) ? cut_source(path, false, kept_why) : CutSource{};
             if (kept.read != nullptr) imported = *kept.read;
-            else imported = box     ? box_import(*box)
+            else imported = block   ? block_import(*block)
+                       : box     ? box_import(*box)
                        : wedge ? wedge_import(*wedge)
                        : geometry::is_fbx_path(file) ? geometry::import_fbx_file(file) : geometry::import_gltf_file(file);
             if (imported.ok()) stamp = stamp_of(imported.mesh, imported.triangle_materials);

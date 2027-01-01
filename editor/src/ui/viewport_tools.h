@@ -25,11 +25,28 @@
 #include <cmath>
 #include "placed_view.h"
 
+#include <imgui.h>
+
 #include <optional>
 #include <string>
 #include <vector>
 
 namespace giant::editor {
+
+// Whether the pointer is over the viewport itself, not a panel or the strip.
+// (Not io.WantCaptureMouse: the handles set that for the next frame while the
+// pointer is over them. The dock space's central node lets the pointer
+// through, so no window is hovered there.)
+// Never while a menu or popup is open: the click that closes it is not a pick.
+inline bool any_popup() { return ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel); }
+inline bool over_viewport() { return !ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow) && !ImGui::IsAnyItemActive() && !any_popup(); }
+// A key for the viewport: wherever the keyboard focus is, unless a focused
+// item (a text field) takes that key itself.
+inline bool viewport_key(ImGuiKeyChord key) { return ImGui::Shortcut(key, ImGuiInputFlags_RouteGlobal); }
+
+// The blockout tool's options (the arrow beside it on the toolbar) and the Block card in Details (blockout_tool.cpp).
+void draw_blockout_options(ai::CommandRegistry& commands, EditorState& state);
+void add_block_card(EditorState& state);
 
 class ViewportTools {
 public:
@@ -54,6 +71,10 @@ private:
     void keys();
     void draw_drop(float view_min_x, float view_min_y, float view_max_x, float view_max_y);
     void draw_build(bool in_view);
+    // The blockout tool (ui/blockout_tool.cpp): drawing blocks and pushing the picked one's faces.
+    void draw_blockout(bool in_view);
+    bool blockout_face_press(const ImVec2& mouse); // a press on a face square of the picked block: its drag begins
+    void blockout_keys();
     // The grid round `centre` on the level of its height (show_grid), faded with distance.
     void draw_grid(const DVec3& centre, double step) const;
 
@@ -151,6 +172,20 @@ private:
         bool roof_edges = false;
     };
     BuildPlan m_build_plan;
+    // The blockout tool: what the mouse is doing (drawing a footprint, pulling its height, pushing a face), the
+    // surface it began on, the footprint's corners (on the plane of `m_block_from`'s height), where the height
+    // pull began (the height then and the pointer's height on the pull's plane), and the face push under way.
+    enum class BlockDo : u8 { nothing, pressed, footprint, height, face };
+    BlockDo m_block_do = BlockDo::nothing;
+    DVec3 m_block_from{}, m_block_to{};
+    float m_block_height = 3.0f;
+    double m_block_pull_from = 0.0;
+    float m_block_height_from = 3.0f;
+    world::EntityId m_face_block = 0;
+    u8 m_face = 0;            // BlockFace
+    bool m_face_extrude = false;
+    double m_face_along_from = 0.0;
+    float m_face_by = 0.0f;
 };
 
 } // namespace giant::editor

@@ -142,6 +142,7 @@ EditorPanels::EditorPanels(ai::CommandRegistry& commands, EditorState& state, co
     // Every panel, in one list (editor_layout.h): a new one is one more line here (or an add_panel from
     // its own file), and it is in the Window menu, the layouts and list_panels/show_panel by itself.
     add_foliage_card(m_state);
+    add_block_card(m_state);
     if (m_state.unreal != nullptr) {
         m_file_menu.add({"Import from Unreal project...", "Brings meshes, trees, materials and textures out of an Unreal project on this computer, ready to place.",
                          [this] { m_unreal.open(); }, {}});
@@ -204,6 +205,21 @@ EditorPanels::EditorPanels(ai::CommandRegistry& commands, EditorState& state, co
         [this] { m_profiler.draw(); }, false);
     add(LeakPanel::k_name, "Debug", DockSlot::bottom, "Memory made and never let go: snapshots of what is held, and what grew between them.",
         [this] { m_leaks.draw(); }, false);
+    m_file_menu.add({"Blockout for Blender", "Sends the blockout to Blender at true scale, and brings back the pieces modelled there, each in its place.", {}, [this] {
+        if (ImGui::MenuItem("Export the blockout to Blender")) {
+            const ai::CommandResult r = m_commands.execute("export_blockout", ai::Json::object(), {});
+            if (r.ok) log_info("editor", "Blockout exported to " + r.value["file"].get<std::string>());
+            else log_warning("editor", "export_blockout: " + r.error);
+        }
+        item_help("Export the blockout to Blender", "Writes exports/blockout.glb (and blockout.giant.json beside it): every block, cube and grey-box "
+                  "piece in metres, +Y up, each its own object. Open it in Blender with the Giant Blockout add-on.");
+        if (ImGui::MenuItem("Bring back pieces made in Blender")) {
+            const ai::CommandResult r = m_commands.execute("import_blockout_pieces", {{"file", "exports/blockout_pieces/giant_pieces.json"}}, {});
+            if (!r.ok) log_warning("editor", "import_blockout_pieces: " + r.error);
+        }
+        item_help("Bring back pieces made in Blender", "Reads exports/blockout_pieces/giant_pieces.json (the add-on's Export Pieces to Giant) "
+                  "and puts each piece where it was modelled, hiding the blocks it replaces. One undo step.");
+    }});
     m_file_menu.add({"Snapshots", "What the editor holds in memory, noted down and compared: finds what is never let go.", {}, [this] {
         // (Each shows its answer in the Leak finder panel.)
         const auto show = [this] { run("show_panel", {{"name", LeakPanel::k_name}, {"open", true}}); };
@@ -1241,6 +1257,24 @@ void EditorPanels::draw_toolbar() {
             ImGui::Separator();
             if (ImGui::Selectable("More...")) run("show_panel", {{"name", BuildingPanel::k_name}});
             item_help("More", "The Building panel: the sets' pieces and module, roof shape and pitch, windows, door and stairs.");
+            ImGui::EndPopup();
+        }
+        // Blockout: blocks drawn on the grid, faces pushed and pulled; its options (shape, colour, grid, Blender) on its arrow.
+        ImGui::SameLine(0.0f, tight);
+        if (bar_button(icons::box, nullptr, "Blockout", tool.kind == ViewportTool::Kind::blockout, "Blockout",
+                       "Drag on any surface to draw a block on the grid, let go and pull its height, click to place. Drag the "
+                       "squares on a picked block's faces to push and pull them (Shift: pull a new box out). 1 to 8 pick the "
+                       "shape, [ and ] the grid, T turns the picked block. The arrow beside it for shapes, colours and Blender.",
+                       "G")) {
+            run("set_viewport_tool", {{"tool", "blockout"}});
+        }
+        if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) ImGui::OpenPopup("blockout settings");
+        ImGui::SameLine(0.0f, 0.0f);
+        if (bar_arrow("blockout_arrow", "Blockout options", "The shape and colour of new blocks, the grid, a person for scale, and the trip to Blender and back.")) {
+            ImGui::OpenPopup("blockout settings");
+        }
+        if (ImGui::BeginPopup("blockout settings")) {
+            draw_blockout_options(m_commands, m_state);
             ImGui::EndPopup();
         }
         bar_divider();
