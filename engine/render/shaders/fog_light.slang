@@ -165,6 +165,7 @@ void cs_fog_light(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
     land.on = push.land_on != 0u;
     float out_over = 0.0; // (under the ground: whether the last slice was over the land)
     float from = 0.0;
+    float3 glow = float3(0.0, 0.0, 0.0); // (what glows gives the air, a metre of it: over two slices at a time)
     [loop] for (uint k = 0; k < k_fog_light_slices; ++k) {
         const float end = (float(k) + 1.0) / n;
         const float to = far_end * end * end;
@@ -200,9 +201,20 @@ void cs_fog_light(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
             share = lit / weight;
             float3 in_light = float3(0.0, 0.0, 0.0);
             // (The lamps, then what glows: the same code for both, once in the shader.)
-            [loop] for (uint which = lamps_on ? 0u : 1u; which < (glows.count != 0u ? 2u : 1u); ++which) {
-                in_light += lamps_in_air(which == 0u ? e.local : glows, which == 1u && shelter ? open : -1.0, f, position, eye, dir, from, to, t * forward) * (fog_here + dust);
+            const bool pair = (k & 1u) == 0u && glows.count != 0u;
+            const float past = (float(k) + 2.0) / n;
+            const float pair_to = far_end * past * past;
+            [loop] for (uint which = lamps_on ? 0u : 1u; which < (pair ? 2u : 1u); ++which) {
+                const bool glowing = which == 1u;
+                const float3 given = lamps_in_air(glowing ? glows : e.local, glowing && shelter ? open : -1.0, f, position, eye, dir, from, glowing ? pair_to : to,
+                                                  (glowing ? 0.5 * (from + pair_to) : t) * forward);
+                if (glowing) {
+                    glow = given / (pair_to - from);
+                } else {
+                    in_light += given;
+                }
             }
+            in_light = (in_light + glow * ds) * (fog_here + dust);
             if (sun_on && dust > 0.0) {
                 in_light += s.sun_light * (sun * cloud_shadow(s, p) * sun_phase * dust * ds);
             }

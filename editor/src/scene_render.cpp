@@ -1597,8 +1597,8 @@ const KitMade& kit_made(const world::Kit& kit, std::unordered_map<const world::K
         m.first_decal = static_cast<u32>(scratch.decals.size());
         m.drawn = world::piece_drawn(p, whole_kit, false, false, false);
         if (!m.drawn) continue;
-        out.carries_night_lamp = p.lamp.on && p.lamp.at_night;
         out.glow_phase = static_cast<u32>((i) % 8u);
+        out.carries_night_lamp = p.lamp.on && p.lamp.at_night;
         emit(p.shape, p.mesh, p.transform, p.material, p.decal, renderer, meshes, out, scratch);
         out.carries_night_lamp = false;
         out.glow_phase = 0;
@@ -1732,8 +1732,8 @@ void emit_road_props(const world::Scene& scene, const render::Renderer& renderer
                 if (middle < thin) continue;
             }
             const world::Transform t = place(at, piece.transform);
-            out.carries_night_lamp = piece.lamp.on && piece.lamp.at_night;
             out.glow_phase = static_cast<u32>((p->id + i + 1) % 8u);
+            out.carries_night_lamp = piece.lamp.on && piece.lamp.at_night;
             emit(piece.shape, piece.mesh, t, piece.material, piece.decal, renderer, meshes, out, cell, render::k_no_mesh,
                  slight(piece), nullptr, nullptr, 0, copy_seed(p->id, i + 1));
             out.carries_night_lamp = false;
@@ -1845,8 +1845,8 @@ bool rebuild(const world::Scene& scene, const render::Renderer& renderer, const 
                 const auto c = out.ropes->find(id);
                 if (c != out.ropes->end()) own = c->second;
             }
-            out.carries_night_lamp = e->lamp.on && e->lamp.at_night;
             out.glow_phase = static_cast<u32>((id) % 8u);
+            out.carries_night_lamp = e->lamp.on && e->lamp.at_night;
             emit(e->shape, e->mesh, at, e->material, e->decal, renderer, meshes, out, cell, own, moves, own_parts,
                  e->parts.empty() ? nullptr : &e->parts, id, copy_seed(id), blotches);
             out.carries_night_lamp = false;
@@ -1881,8 +1881,8 @@ bool rebuild(const world::Scene& scene, const render::Renderer& renderer, const 
                 const world::Transform t = place(at, p.transform);
                 if (p.material.glow_motion == world::GlowMotion::flicker) {
                     // (What flickers does so its own way at each placement: not the copy all of them share.)
-                    out.carries_night_lamp = p.lamp.on && p.lamp.at_night;
                     out.glow_phase = static_cast<u32>((id + i + 1) % 8u);
+                    out.carries_night_lamp = p.lamp.on && p.lamp.at_night;
                     emit(p.shape, p.mesh, t, p.material, p.decal, renderer, meshes, out, cell, render::k_no_mesh, moves, nullptr, nullptr, 0,
                          copy_seed(id, i + 1), blotches);
                     out.carries_night_lamp = false;
@@ -1927,8 +1927,8 @@ bool rebuild(const world::Scene& scene, const render::Renderer& renderer, const 
             // (A pre-cut file's pieces: the whole look until it breaks, cut pieces once their parent split.)
             if (!world::piece_drawn(p, whole_kit, broken, fell, fell && (*loose)[next].split)) continue;
             const world::Transform t = fell ? (*loose)[next].at : place(at, p.transform);
-            out.carries_night_lamp = p.lamp.on && p.lamp.at_night;
             out.glow_phase = static_cast<u32>((i) % 8u);
+            out.carries_night_lamp = p.lamp.on && p.lamp.at_night;
             emit(p.shape, p.mesh, t, p.material, p.decal, renderer, meshes, out, cell, render::k_no_mesh,
                  moves || (guest && slight(p)) || (fell && (*loose)[next].moving()), nullptr, nullptr, 0, copy_seed(id, i + 1),
                  fell ? render::Blotches::own : blotches);

@@ -17082,7 +17082,8 @@ the bounce light's cones bring that to the pixels.
 - In fog the air takes them from a list of clusters of their own
   (`FogLightPush::glows`). They throw no shadows there: one in a closed room
   lights the air of rooms and one outside the air outside (`air_open`,
-  looked up once a light for each group of rays).
+  looked up once a light for each group of rays), and two steps of a ray
+  take them together.
 - A glow that changes by more than an eighth, moves, comes or goes has the
   bricks round it lit again soon (`GlowLights::changes`, within 12 m), in
   up to 4 boxes of their own, so flickering signs never hold up the light

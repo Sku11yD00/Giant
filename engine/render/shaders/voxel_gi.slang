@@ -88,7 +88,11 @@ uint voxel_lamp_word(VoxelWorld w, uint slot) {
 }
 float3 lamp_light(uint word) { return (word & k_lamp_glows) == 0u ? unpack_light(word) : float3(0.0, 0.0, 0.0); }
 float3 lamp_glow(uint word) { return (word & k_lamp_glows) != 0u ? unpack_light(word) : float3(0.0, 0.0, 0.0); }
-float3 voxel_lamp(VoxelWorld w, uint slot) { return lamp_light(voxel_lamp_word(w, slot)); }
+static uint g_lamp_word = 0u; // what voxel_lamp read last: its glow is lamp_glow(g_lamp_word)
+float3 voxel_lamp(VoxelWorld w, uint slot) {
+    g_lamp_word = voxel_lamp_word(w, slot);
+    return lamp_light(g_lamp_word);
+}
 
 // What a filled voxel sends back (diffuse, the same every way), as shading
 // lights a Lambert surface: its colour times the sun over pi (if it
@@ -1003,8 +1007,9 @@ bool voxels_around_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, 
         const uint packed = pool.Load(index * k_brick_bytes + 64 + at * 4);
         const uint slot = face_slot(index, at, packed, -dir);
         const uint lw = light.Load(slot * 4);
-        const uint lamp = voxel_lamp_word(w, slot);
-        met += wt * voxel_opacity_now(w.stand_ins, packed) * float4(voxel_seen(f, packed, lw, lamp_light(lamp), dir) + lamp_glow(lamp), 1.0);
+        const float3 lamp = voxel_lamp(w, slot);
+        met += wt * voxel_opacity_now(w.stand_ins, packed) * float4(voxel_seen(f, packed, lw, lamp, dir), 1.0);
+        met.rgb += wt * voxel_opacity_now(w.stand_ins, packed) * lamp_glow(g_lamp_word);
     }
     return true;
 }
@@ -1136,9 +1141,10 @@ float4 trace_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3
                 if ((w.stand_ins & k_no_water) == 0u || !water_voxel(packed)) {
                     const uint slot = face_slot(index, voxel, packed, -dir);
                     const uint lw = light.Load(slot * 4);
-                    const uint lamp = voxel_lamp_word(w, slot);
+                    const float3 lamp = voxel_lamp(w, slot);
                     const float alpha = k_reflection_alpha * voxel_opacity_now(w.stand_ins, packed) * fade;
-                    color += (1.0 - a) * alpha * (voxel_seen(f, packed, lw, lamp_light(lamp), dir) + lamp_glow(lamp));
+                    color += (1.0 - a) * alpha * voxel_seen(f, packed, lw, lamp, dir);
+                    color += (1.0 - a) * alpha * lamp_glow(g_lamp_word);
                     a += (1.0 - a) * alpha;
                 }
             }
