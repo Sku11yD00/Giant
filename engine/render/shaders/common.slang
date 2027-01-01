@@ -565,10 +565,13 @@ float terrain_soil(float both, out float rough) {
 }
 // A laid mesh's own numbers at a vertex (geometry's pack_laid, in the word others grow by): metres
 // from a road's middle to its edge, 1 where it lies on another road, and 1 where its left edge
-// (its uv's u under 0) and its right one do.
-float4 cluster_laid(ByteAddressBuffer pool, uint base, Cluster c, uint local_vertex) {
+// (its uv's u under 0) and its right one do. `near`: how near those two are to one, 1 on it.
+float4 cluster_laid(ByteAddressBuffer pool, uint base, Cluster c, uint local_vertex, out float2 near) {
     const uint u = pool.Load(cluster_vertex_at(base, c, local_vertex) + 28);
-    return float4(float((u >> 8) & 0xffffu) * 0.01, float((u >> 3) & 1u), float((u >> 4) & 1u), float((u >> 5) & 1u));
+    const uint2 steps = uint2(u >> 3, u >> 7) & 15u;
+    near = float2(steps) / 15.0;
+    const float2 on = float2(steps.x == 15u ? 1.0 : 0.0, steps.y == 15u ? 1.0 : 0.0);
+    return float4(float((u >> 11) & 0x1fffu) * 0.01, max(on.x, on.y), on);
 }
 // The colour painted on a vertex of a mesh with bones (geometry's pack_paint, in the word others grow by).
 float3 unpack_paint(uint word) {

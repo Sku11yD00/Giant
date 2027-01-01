@@ -221,7 +221,7 @@ std::vector<double> costs(const RenderSettings& s) {
             s.contact_shadows, s.shadow_softness);
 }
 // Where more is cheaper (bigger error allowed, smaller shadow tiles sooner).
-std::vector<double> cheaper_when_more(const RenderSettings& s) { return numbers(s.lod_error_pixels, s.local_shadow_small_texels); }
+std::vector<double> cheaper_when_more(const RenderSettings& s) { return numbers(s.lod_error_pixels, s.local_shadow_small_texels, s.shadow_edge_pixels); }
 
 // What sets the look, never touched.
 std::vector<double> look(const RenderSettings& s) {
