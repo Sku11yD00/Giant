@@ -159,6 +159,14 @@ GIANT_TEST("assembly meshes: a wood assembly brings the meshes that draw it notc
     GIANT_CHECK(chop->stump_splinters != nullptr && chop->top_splinters != nullptr);
     if (!(chop->stump_splinters != nullptr && chop->top_splinters != nullptr)) return;
     GIANT_CHECK(chop->stump_splinters->box_max.y > chop->height + 0.3f * chop->radius && chop->top_splinters->box_min.y < chop->height - 0.3f * chop->radius);
+    // Where its trunk breaks once down: the crown and the lower trunk meet there.
+    GIANT_CHECK(chop->break_at > chop->height + 0.5f && chop->break_at < 0.5f * wood.mesh->box_max.y);
+    GIANT_CHECK(chop->crown != nullptr && chop->butt != nullptr && chop->crown_splinters != nullptr && chop->butt_splinters != nullptr);
+    if (!(chop->crown != nullptr && chop->butt != nullptr && chop->crown_splinters != nullptr && chop->butt_splinters != nullptr)) return;
+    GIANT_CHECK(chop->butt->box_min.y > chop->height - 1e-3f && chop->crown->box_max.y == chop->top->box_max.y);
+    GIANT_CHECK(chop->butt_splinters->box_max.y > chop->break_at && chop->crown_splinters->box_min.y < chop->break_at);
+    GIANT_CHECK(chop->crown->assembly_placements + chop->butt->assembly_placements == chop->top->assembly_placements + 1); // (the trunk twice)
+    GIANT_CHECK(chop->butt->assembly_parts.size() <= chop->crown->assembly_parts.size());
     GIANT_CHECK(chop->turns >= 1 && chop->bark.size() == 11 * chop->turns && chop->wood.size() == chop->bark.size());
     // Open and top are assemblies still (their branches placed); the rest plain meshes with their looks.
     GIANT_CHECK(chop->open->assembly_placements == wood.mesh->assembly_placements);

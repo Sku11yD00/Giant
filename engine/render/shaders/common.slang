@@ -1043,3 +1043,76 @@ float3 on_triangle(float3 plane) {
     const float3 w = max(plane, float3(0.0, 0.0, 0.0));
     return w / max(w.x + w.y + w.z, 1e-12);
 }
+
+// A sharp shadow edge without its map's stairs (the sun's: shadow_pages.slang; lamps': lights.slang).
+// Where a texel covers more than a pixel a slanted edge is a row of steps up to dozens of texels
+// long, saw teeth under a filter of 2 or 3 texels (the owner's PC, 2026-12-31: a cube under a slab, a
+// banner under its lamp), and a round filter wide enough for them runs a railing's bars together.
+// So the edge's direction is measured and the filter laid along it: 12 x 12 texels, `rows` (bit i of
+// rows[j]: the texel at (i - 5, j - 5) lets light by), the point at `f` (0 to 1) from the one at
+// (0, 0). Returned: how much is lit.
+static const int k_edge_texels = 12;
+static const float k_edge_along = 6.0;  // the filter's half length along the edge, texels
+static const float k_edge_across = 1.25; // and across it
+static const float k_edge_seen = 5.5;    // how far off a change tells the direction
+
+float shadow_edge_lit(uint rows[12], float2 f) {
+    // The direction across it: over every 2 x 2 texels the change along each axis, summed, near ones
+    // the most, those of a bar's other side turned round (by the sign along the axis with more of it:
+    // both ways are summed; no change along it says nothing). A straight edge's sum has its slope
+    // exactly over whole steps. (Weights 0 at the outermost pair, so none comes in with a step.)
+    float2 by_x = float2(0.0, 0.0);
+    float2 by_y = float2(0.0, 0.0);
+    float total = 0.0;
+    [loop] for (int j = 0; j < k_edge_texels - 1; ++j) {
+        const uint upper = rows[j];
+        const uint lower = rows[j + 1];
+        if (upper == lower && (upper == 0u || upper == 0xFFFu)) {
+            continue;
+        }
+        const float wy = max(k_edge_seen - abs(float(j) - 4.5 - f.y), 0.0);
+        [loop] for (int i = 0; i < 12; i += 4) {
+            const uint4 at = uint4(i, i + 1, i + 2, i + 3);
+            const float4 a = float4((upper >> at) & 1u);
+            const float4 b = float4((upper >> (at + 1u)) & 1u);
+            const float4 c = float4((lower >> at) & 1u);
+            const float4 d = float4((lower >> (at + 1u)) & 1u);
+            // (Twelve columns make eleven pairs.)
+            float4 w = max(k_edge_seen - abs(float4(at) - 4.5 - f.x), 0.0) * wy;
+            w.w = i == 8 ? 0.0 : w.w;
+            const float4 gx = (b + d - a - c) * w;
+            const float4 gy = (c + d - a - b) * w;
+            by_x += float2(dot(abs(gx), float4(1.0, 1.0, 1.0, 1.0)), dot(gy, sign(gx)));
+            by_y += float2(dot(gx, sign(gy)), dot(abs(gy), float4(1.0, 1.0, 1.0, 1.0)));
+            total += dot(sqrt(gx * gx + gy * gy), float4(1.0, 1.0, 1.0, 1.0));
+        }
+    }
+    const float2 sum = by_x.x >= by_y.y ? by_x : by_y;
+    const float size = length(sum);
+    const float2 across = size > 1e-5 ? sum / size : float2(1.0, 0.0);
+    // Long only where the changes agree: at a corner's tip, or where shadows cross, about as round as wide.
+    const float along = lerp(1.5, k_edge_along, smoothstep(0.75, 0.92, size / max(total, 1e-5)));
+    float lit = 0.0;
+    float weight = 0.0;
+    [loop] for (int v = 0; v < k_edge_texels; ++v) {
+        const float y = float(v) - 5.0 - f.y;
+        [loop] for (int u = 0; u < 12; u += 4) {
+            const uint4 at = uint4(u, u + 1, u + 2, u + 3);
+            const float4 x = float4(at) - 5.0 - f.x;
+            const float4 w = max(1.0 - abs(x * across.x + y * across.y) / k_edge_across, 0.0) *
+                             max(1.0 - abs(y * across.x - x * across.y) / along, 0.0);
+            lit += dot(w, float4((rows[v] >> at) & 1u));
+            weight += dot(w, float4(1.0, 1.0, 1.0, 1.0));
+        }
+    }
+    return lit / max(weight, 1e-5);
+}
+
+// `hard`: a 3 x 3 filter's answer, `edge`: shadow_edge_lit's, which sees a tip or a wire's end from
+// further off: it comes in within a fiftieth of all lit or all dark, not with a line round the tip.
+float shadow_edge_mix(float hard, float edge) { return lerp(hard, edge, saturate(50.0 * min(hard, 1.0 - hard))); }
+
+// Four texels' bits for shadow_edge_lit's rows.
+uint shadow_edge_bits(bool4 lit) {
+    return dot(select(lit, uint4(1u, 2u, 4u, 8u), uint4(0u, 0u, 0u, 0u)), uint4(1u, 1u, 1u, 1u));
+}

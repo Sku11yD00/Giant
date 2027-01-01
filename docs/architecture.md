@@ -1107,8 +1107,8 @@ an offline cooker can use it without a device.
   inside. Each lamp shadow face drawn is measured on the GPU (one group
   a face): the box of all points its taps could call lit (each texel's
   ray out to what it holds there, `* 1.0005`, or the range where it holds
-  nothing, over the texel and its neighbours, as `light_shadow` reads
-  them bilinearly), read back through a ring like L6's. Once all of a
+  nothing, over the texel and a half each way within which `light_shadow`
+  lets it light a point), read back through a ring like L6's. Once all of a
   lamp's faces are read, drawn from where it is now, it has a lit box
   (the faces' boxes, each a texel and a half wider at its far end, 5 cm
   more, and round the lamp to its shadow's near distance; within its
@@ -1252,7 +1252,17 @@ an offline cooker can use it without a device.
   for 600 frames give their tiles back, and when tiles run out the oldest
   not wanted this frame give theirs. Shading picks the face (a point
   light's by its major axis), moves the point off the surface by a texel
-  and a half along the surface normal and filters four taps bilinearly.
+  and a half along the surface normal and filters 3 x 3 taps (the air's, drops' and hair's: four taps
+  bilinearly). An edge found is read again from 12 x 12 texels with a
+  filter laid along it (`shadow_edge_lit`, shared with the sun's; how is
+  under the sun's soft edges): with four taps alone, shadows on a wall with its lamp right by it had
+  saw teeth a hand high. Each tap is held against the surface's own depth
+  at its texel where that is nearer the lamp (`LightTexel::slope`), and a point is lit
+  only where a texel within one and a half is as far as the point itself
+  (a floor carried on under a wall would let the light through). Known
+  limit: within half a texel of a wall's foot the floor may be a fifth
+  darker. 4 loads of four texels a lamp, 40 at an
+  edge; where a texel covers less than a pixel the four taps alone.
   They go with sun shadows (lit views, GPU culling). No contact shadows
   for local lights yet, and foliage swaying in the wind casts the pose
   it had when the face was last drawn (faces are not redrawn for swaying
@@ -5431,8 +5441,37 @@ player's shake come from `break_effects`. A wood snapped at once has its
 stumps put in cell by cell and their bodies made together: 2048 trees laid
 down far off take 3.4 ms snapped, 2.7 ms whole (release build, a cloud machine).
 
-Known limits: a snapped trunk always breaks at the one height, a fallen one
-does not break further where it lands, trees do not burn, and the foot can slide a little as it
+A tree that is down breaks once more (`ScatterTree::breaks`, 1 by default;
+0 never) when it lands hard or is struck hard where it lies: into its lower
+trunk (from its foot, or from where it was cut) and its crown, which fall,
+roll and rest as bodies of their own (`FallenTree::broken`, and the lower
+trunk as a `FallenLog` with `butt`). What it stands is counted against what
+a tree its size gets landing flat (`Forest::landing`: three tenths of its
+mass at the speed its top comes down), each tree 0.7 to 1.5 of that by where it
+stands, so a third to a half break on level ground, big ones as small, and more
+thrown over a rock, a wall or each other. How hard it was struck is read
+from how much its two ends' speed changed in one fixed step
+(`PhysicsWorld::after_fixed_step`, so the same at any frame rate), whatever did it (the
+ground, a foot, a kick), not from contacts: a tree tipped off its foot
+touches the ground all the way down, and nothing new touches as its crown
+lands (its thud and shake come from this too). `impact` breaks what lies
+within its reach the same way, and far trees with no bodies break as they
+are laid, their crown turned a little. Where a trunk breaks is its mesh's
+(`geometry::break_section`): as near 0.42 of its height as it stands alone,
+under a fork and with at most a tenth of its branches below, asked for only
+when one is about to break (`PhysicsState::break_height`). The crown, lower
+trunk and their splintered ends are made with the other cut meshes at import;
+leaves go with the crown. Broken trees are kept with the scene
+(`KeptTree::broken`), stay so when their cell is placed again, and are cut
+into logs from both parts. At most 32 with bodies break a step, the hardest
+struck first. 6400 trees of 16 m under ten blows 40 m wide: steps of 1.7 ms
+on average with a third broken, 1.35 ms with none (release build, a cloud
+machine).
+
+Known limits: a snapped trunk always breaks at the one height, and so does
+a fallen one, once; a tree kept with the scene does not break again;
+branches a torn up tree has under the axe's cut go as its trunk breaks; trees
+do not burn, and the foot can slide a little as it
 tips since nothing pins it; trunks stand only near the camera, so a tree
 farther than about 450 m never falls; the player's and a giant's kinematic
 bodies make no contacts with fixed trunks (as with buildings: `impact` is
@@ -16064,7 +16103,27 @@ the view, so every mesh casts at the detail its shadow texels need.
   as the search's, on what faces away from the sun, for hair strands and
   particles, for the other surfaces of a multisampled edge pixel (its own
   surface alone takes the soft edge; they hold a share of the pixel each),
-  or with softness 0. One filter body in a loop (the shader
+  or with softness 0. Where a texel of the
+  point's own level covers more than two pixels (all of it from three
+  and a half) a sharp edge is read once more (`shadow_edge`, with softness 0
+  too): the 3 x 3 filter is narrower than the steps a slanting edge is
+  drawn in, and showed them as saw teeth (the owner's PC, 2026-12-31, a
+  cube under a slab). `shadow_edge_lit` (common.slang) reads 12 x 12
+  texels, sums how light changes over each 2 x 2 of them (a bar's far
+  side turned round) for the edge's direction, and filters 12 texels
+  along it and one and a quarter each way across: steps up to nine texels
+  long run straight (a tenth to a quarter of the stairs left; of longer
+  ones, under 5 degrees off the texels' rows, a third to two thirds),
+  the edge stays as sharp, and wires and a railing's bars keep apart. At
+  a corner's tip or where shadows cross, the changes disagree and it is
+  about as round as wide. (Tried first: a round 12 x 12 tent cut steep
+  about its middle, the 3 x 3's answer kept where the two differ much:
+  a railing's shadow by a lamp ran together and wires kept their steps.)
+  Not where one of
+  the pages under it is not drawn. 40 loads (76 across a page's side), in
+  such an edge only. (Giving the 3 x 3 filter the face's slope too, for less slack,
+  was tried: a wall's foot went speckled, its lower texels holding the
+  ground before it.) One filter body in a loop (the shader
   is inlined wherever the sun is looked up). Known limits: the ground
   and skinned meshes are not grown, so their soft edges sit half a
   coarse texel in; in a far caster's soft edge, ground at the foot of a
@@ -16580,7 +16639,7 @@ reflections are as sharp moving as standing still.
   missed, the voxel cone's blocky copy stayed beside the sharp one.
   Not found: panes that lie askew in their file, a part whose panes lie
   in several planes, and a posed character's glass.
-- Glass's far walls (`glass_back_walls`, off by default for now): after glass is drawn into its own visibility buffer (the
+- Glass's far walls (`glass_back_walls`, on by default, off at Medium and Low graphics): after glass is drawn into its own visibility buffer (the
   nearest in each pixel), it is drawn once more with
   `rhi::DepthMode::test_write_far` into a second one over a depth
   cleared to 1, small things alone (`gpu::k_kinds_small`: no facade is
@@ -16589,12 +16648,30 @@ reflections are as sharp moving as standing still.
   radius under 0.6 m: a cup, a bottle, a shard): where it is another
   face of the same instance with nothing solid before it, what shows
   through is multiplied by that face's colour and by what bare glass's
-  mirror leaves, and the view is bent by its lean as well, which on a
-  hollow cup undoes most of the near wall's bend (a solid glass ball
-  loses its lens with it). The far wall's own
+  mirror leaves, and the near wall's bend is cut to a fifth
+  (`k_glass_hollow_bend`: a hollow thing's two walls lean against each
+  other; a solid glass ball loses its lens with it). Taking the bend off
+  by how far the two faces leaned against each other drew the base's
+  outline through a tumbler, where the far surface changed from the
+  wall to the base. The far wall's own
   highlights and wear are not drawn, and walls between the first and
   the last (a bottle inside a vase) are skipped.
   `RenderStats::glass_back_walls`.
+- Frost on glass (`glass_wear` in `resolve.slang`, weather's frost on
+  the pane): its ferns are a picture of window frost
+  (`engine/render/data/frost_ferns.r8`, 1024 by 1024, one byte a
+  texel, made to tile; `frost_feathers` in `frost_map.cpp` adds its
+  mips, `ResolveExtras::frost_map`), laid 0.3 m wide. Frost grows along
+  it: thin frost shows the stems alone, more of it lowers the threshold
+  the picture is cut at, and from 60% a second copy, turned and scaled,
+  closes the gaps to a white film. Under frost or snow glass's reflection
+  cone fades out, gone at a quarter covered (`g_glass_matte`: half
+  frosted, the film's roughness lies in the cone's widest, blended
+  reach), and the film takes the bounce light of the nearest lit voxels
+  without a solid surface's search along its edges, looked up once for
+  2 x 2 pixels (`cs_bounce_glass`, as `cs_bounce` for walls, over its
+  texture once shading has read it). A frosted pane filling a 4K screen
+  takes 7.8 ms of glass pass, 12.7 at first (a clean one 5.4; RTX 5090).
 - Blurry reflections (`glossy_reflections`, on by default): a rough
   surface reflects a cone, not a ray. Before the pass above, this frame's
   radiance is halved six times (bloom's 13-tap pass into bloom's own

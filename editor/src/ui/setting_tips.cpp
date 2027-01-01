@@ -318,7 +318,7 @@ constexpr Tip k_tips[] = {
     {"Reflections", "Shiny surfaces show what is round them."},
     {"Screen-space reflections", "Sharp reflections of what is in the picture already."},
     {"Blurry reflections on rougher surfaces", "Satin and worn surfaces reflect softly in place of not at all."},
-    {"Back walls of glass cups", "A cup, bottle or vase shows its far wall through its near one. Off by default for now."},
+    {"Back walls of glass cups", "A cup, bottle or vase shows its far wall through its near one. Off at Medium and Low graphics."},
     {"Windows mirror the street", "Large flat panes of glass show a true, sharp image of what is in front of them. Medium and Low graphics turn it off."},
     {"Glass mirrors by itself", "This pane shows a true image of what is in front of it. Off: soft reflections only."},
     {"Ambient occlusion", "Corners and creases are a little darker, as in life."},
