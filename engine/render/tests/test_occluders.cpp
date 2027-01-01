@@ -356,3 +356,83 @@ GIANT_TEST("render: d3d12 a character's capsules darken the floor round it and t
     GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
     device->destroy(target);
 }
+
+GIANT_TEST("culling: a list grows before it is full, and at once to what is asked") {
+    const u32 most = 1u << 22, start = 1u << 21;
+    GIANT_CHECK(culling_list_room(start, 0, most) == start);
+    GIANT_CHECK(culling_list_room(start, start / 4 * 3, most) == start); // (three quarters still fit)
+    GIANT_CHECK(culling_list_room(start, start / 4 * 3 + 1, most) == most);
+    // A wood that asks for eight times the room gets it in one step, not three overflowing ones.
+    GIANT_CHECK(culling_list_room(1u << 18, 1u << 21, most) == most);
+    GIANT_CHECK(culling_list_room(1u << 18, 1u << 20, most) == start);
+    // Never past the most, never less than it has, and a power of two for any number of instances.
+    GIANT_CHECK(culling_list_room(most, ~0u, most) == most);
+    GIANT_CHECK(culling_list_room(most, 5, most) == most);
+    GIANT_CHECK(culling_list_room((1u << 20) + 7, 0, most) == start);
+}
+
+GIANT_TEST("render: d3d12 culling lists far too small for a mesh grow until all of it is drawn") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) return; // not on Windows
+    constexpr u32 k_w = 96, k_h = 64;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    const geometry::ClusterMesh ball = geometry::build_clusters(geometry::make_sphere(200, 100));
+    RenderStats stats;
+    bool overflowed = false;
+    const auto draw = [&](const RendererDesc& lists) -> std::vector<u8> {
+        auto renderer = Renderer::create(*device, lists);
+        GIANT_CHECK(renderer != nullptr);
+        if (renderer == nullptr) return {};
+        std::vector<Instance> instances(1);
+        instances[0].mesh = renderer->add_mesh(ball);
+        instances[0].position = DVec3{0.0, 0.0, -3.0};
+        instances[0].scale = {2.0f, 2.0f, 2.0f};
+        std::vector<Material> materials(1);
+        FrameInput frame = measured_frame();
+        frame.instances = instances;
+        frame.materials = materials;
+        frame.settings.auto_exposure = false;
+        frame.settings.bloom = false;
+        frame.settings.gi = false;
+        frame.settings.shadows = false;
+        frame.settings.gpu_culling = true;
+        frame.settings.lod_error_pixels = 0.1f; // (fine clusters, some tens in view)
+        overflowed = false;
+        for (int i = 0; i < 24; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd == nullptr) break;
+            renderer->render(*cmd, target, frame);
+            device->end_frame();
+            overflowed = overflowed || renderer->last_stats().overflow;
+        }
+        device->wait_idle();
+        renderer->read_gpu_stats();
+        stats = renderer->last_stats();
+        return device->read_texture(target);
+    };
+    const std::vector<u8> whole = draw({});
+    const RenderStats roomy = stats;
+    GIANT_CHECK(roomy.from_gpu && !overflowed && roomy.clusters > 32); // (eight times the small lists' room)
+    RendererDesc tight;
+    tight.cull_queue_items = 4;
+    tight.cull_visible_clusters = 4;
+    const std::vector<u8> grown = draw(tight);
+    std::printf("    %u clusters with room for all, %u from lists of 4\n", roomy.clusters, stats.clusters);
+    GIANT_CHECK(overflowed && !stats.overflow); // (too small at first, then not)
+    GIANT_CHECK(stats.clusters == roomy.clusters && stats.triangles == roomy.triangles);
+    usize differ = 0;
+    for (usize i = 0; i < whole.size() && i < grown.size(); ++i) differ += std::abs(int{whole[i]} - int{grown[i]}) > 2 ? 1u : 0u;
+    GIANT_CHECK(whole.size() == grown.size() && !whole.empty() && differ <= whole.size() / 200);
+    GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
+    device->destroy(target);
+}

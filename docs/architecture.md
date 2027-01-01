@@ -270,9 +270,11 @@ an offline cooker can use it without a device.
   the GPU (indirect arguments). Chosen clusters are tested against the view
   and the depth too, and appended to the visible list. The queues hold four
   items an instance at least (2^19 to 2^23 items, 8 bytes each) and the
-  visible list 2^20 clusters; when the counters read back say either
-  overflowed (geometry not drawn that frame) it is made twice as large for
-  the next (up to 2^23 and 2^22).
+  visible list starts at 2^21 clusters (to 2^22). Each grows once three
+  quarters of it are used, and at once to what was asked
+  (`culling_list_room`). The count comes back some frames late: a bare
+  view turned to more than a list holds misses what is over for those
+  frames, and past the most always (`RenderStats::overflow`).
 - **Two-pass occlusion.** Pass 0 tests against a depth pyramid (HZB, the
   farthest depth per texel, `shaders/hzb.slang`) built from the last frame,
   reprojected with the camera's movement. What it hides is kept aside and
@@ -1576,8 +1578,13 @@ and some 225,000 to 235,000. The same kind and seed give the same tree on every 
   bald. `build_piece_clusters(mesh, piece_triangles)` instead merges
   the leaves two by two, nearest together, each pair into one leaf at
   their middle with the area of both, so a crown keeps its cover in
-  half the triangles a level. The wood goes through `build_clusters`
-  as any mesh does.
+  half the triangles a level. A level's groups are four whole nearby
+  clusters of it, and what a group merges into is packed into about
+  as few clusters as hold it (`pack`), equal corners joined first: a far crown's
+  clusters hold some 40 to 80 triangles. (Leaves grouped anew at every
+  level left each cluster with leaves of many groups, cut up by them: a
+  wood from above was three million clusters of twelve triangles.) The
+  wood goes through `build_clusters` as any mesh does.
 - **Names.** The editor's `MeshLibrary` loads a tree by name, as it
   does a file: `@tree/<broadleaf|conifer>/<seed>/<wood|leaves>`
   (`MeshLibrary::k_tree_prefix`). The wood comes with a bark look, the
@@ -9338,6 +9345,10 @@ stands over all of its tile's ground stops at the table. Glass
 reads none of it, and the cover map is made in dry weather only for
 streaks or where there is ground, also in a scene with no weather and so
 no sky (`Renderer::draw_cover_alone`; `grime_on`'s bit 1 in resolve.slang).
+`Material::grime_abandoned` lets them in, and lays dust on what faces up
+under a roof (one at least `k_cover_low` over it), with earth near the ground
+within two metres of the open: the map holds tops alone, so a wall between is
+not known.
 
 Breakers (`RenderSettings::water_breakers`, on by default; `breaking` in
 water.slang). Where the bed shelves the surf's waves (one every
@@ -15322,7 +15333,11 @@ one: what a thing's surface lays over its look, each value changeable on it.
 It shows only what the thing takes: nothing on skin, eyes, hair and decals,
 glass's own wear on glass (smudges, fingerprints, dust, water spots), only the brightness on cloth, ropes and anything with bones, and
 nothing from the ground on what can move (a dynamic body, a swing). On a kit
-it says where its pieces' grime comes from. The Scatter panel has the same
+it has how abandoned the placement is (`Grime::abandoned`: grime indoors, for
+all its pieces but those with their own; `SceneFrame::abandoned` while they are
+emitted, a kit made once for each value) with a button for the whole building
+(set_building_abandoned: the set's pieces that touch), and says where the rest
+of its pieces' grime comes from. The Scatter panel has the same
 rows (`grime_rows`) for each thing a layer spreads, in a folded list
 (ui/scatter_items.h) whose changes are set_scatter_item_grime, and the Picture
 panel has a switch for the whole view (set_render_settings' `grime`). Such a change
@@ -16917,7 +16932,7 @@ reflections are as sharp moving as standing still.
   visibility buffer of its own (one sample a pixel,
   `planar_reflection_scale` of the frame's size times the supersampling,
   20 bytes a pixel: 41 MB at 1080p, 74 MB at 1440p and 166 MB at 4K at the
-  default 1, and about 18 MB of culling lists; made at the first lit frame
+  default 1, and about 27 MB of culling lists or more; made at the first lit frame
   with the setting on, not when the first mirror comes into view: rule 9)
   and shaded by `ps_mirror` with the frame's own extras less what goes by
   the frame's pixels; both passes are scissored to the reflector's box on
@@ -16952,7 +16967,7 @@ foliage too, as grown for the frame's own frustum), the sun and
   `RenderStats::planar_reflection` (`last_frame.planar_reflection`) says
   one was drawn, `planar_reflector` which. Known limits: one reflector a frame (a second mirror in
   view falls back on the two above); its culling lists do not grow when
-  they overflow, as the frame's do (1M clusters: what overflows is not
+  they overflow, as the frame's do (2M clusters: what overflows is not
   in the image); nothing hides the reflector or
   anything in its view from the culling (a mirror behind a wall is still
   drawn; the far limit alone bounds it); the image's depth is as fine as
@@ -17382,7 +17397,12 @@ under that hill is no floor (nor one on the map: wide, under the terrain,
 more than 4 m from anything with an underside between, which a cave has). Followers and orders take `short_of` as being as
 near as it gets. One at the end of a way it was given, a storey off, looks on
 the map once for the rest of it: a trip's road may not know the stairs. A person's trip fails likewise (`PeopleTravel::give_up`). One on a
-deck without a way down fails as stuck: it does not step off.
+deck or roof without a way down does not step off: the map has no floor there,
+so its way begins on the ground below (`Walker::cut_off`), and held up once at
+the edge (three times among others) it fails with "no way down there". On
+what moves, as a lift, it waits as before, and what begins to move under it
+later (a lift nothing drove until then) sends it on its way again,
+also after a saved game is loaded, but not one told to stay (`stay`).
 
 A walker wedged among people standing slips through them only past one who
 has arrived and stands in its way, with a free spot beyond and the way

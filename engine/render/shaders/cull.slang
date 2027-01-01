@@ -161,7 +161,8 @@ void cs_prepare(uint3 id : SV_DispatchThreadID) {
         return;
     }
     // Raster: pass 0 draws everything found so far; pass 1 what came after.
-    const uint total = min(counter(k_slot_visible), push.visible_capacity);
+    // (64 rows of groups at most: a 65th would pass the 2^22 groups a dispatch may have.)
+    const uint total = min(min(counter(k_slot_visible), push.visible_capacity), 64u * 65535u);
     if (push.pass == 0) {
         counters().Store(k_slot_visible_pass0 * 4, total);
     }
