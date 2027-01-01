@@ -49,6 +49,19 @@ def main():
             editor.hover(2)
         say(f"{tag}: gpu frame {frame:.2f} ms, water {water:.2f} ms")
 
+    def passes(tag, count=24):
+        """The passes drops, prints and patches are drawn in: the middle and the worst of some frames."""
+        seen, frames = {}, []
+        for _ in range(count):
+            gpu = tool("get_engine_info").get("gpu", {})
+            frames.append(gpu.get("frame_ms", 0.0))
+            for q in gpu.get("passes", []):
+                if any(w in q.get("name", "").lower() for w in ("water", "particle", "shading")):
+                    seen.setdefault(q["name"], []).append(q.get("ms", 0.0))
+            editor.hover(1)
+        say(f"{tag}: gpu frame middle {sorted(frames)[count // 2]:.2f}, worst {max(frames):.2f} ms; " +
+            ", ".join(f"{n} {sorted(v)[len(v) // 2]:.3f} (worst {max(v):.3f})" for n, v in seen.items()))
+
     def frame_ms(count):
         took = []
         for _ in range(count):
@@ -127,11 +140,15 @@ def main():
         for tag, size, mass, back in (("small", 0.3, 20.0, 3.0), ("crate", 0.8, 300.0, 5.0), ("great", 5.0, 60000.0, 24.0)):
             look([0.0, lv + 0.3 * back, back], [0.0, lv + 0.1 * back, 0.0])
             wait(0.5)
+            passes(f"splash {tag} before")
             crate(tag, [0.0, lv + 3.0 * size ** 0.5 + 0.5 * size, 0.0], [size, size, size], mass)
             for k in range(14):
                 editor.hover(3)
                 shot(f"splash_{tag}_{k}")
-            cost(f"splash {tag}")
+            wait(2.0)
+            # Once more with no pictures taken: what the splash itself costs while it is in the air.
+            crate(tag, [0.0, lv + 3.0 * size ** 0.5 + 0.5 * size, 1.2 * size], [size, size, size], mass)
+            passes(f"splash {tag}", 90)
             wait(2.0)
             tool("delete_entities", {"ids": [e["id"] for e in tool("list_entities").get("entities", []) if e.get("name") == tag]})
 
@@ -144,6 +161,7 @@ def main():
         tool("set_player_view", {"view": "third", "distance": 4.0})
         tool("play", {"on": True})
         wait(1.0)
+        passes("wet, in the water")
         tool("set_player_input", {"forward": 1.0, "yaw": 180.0, "pitch": -35.0})
         for k in range(8):
             wait(0.6)
@@ -151,7 +169,7 @@ def main():
         tool("set_player_input", {"forward": 0.0, "yaw": 0.0, "pitch": -50.0})
         wait(1.5)
         shot("wet_prints")
-        cost("wet prints")
+        passes("wet prints")
         tool("play", {"on": False})
 
     def floats():
