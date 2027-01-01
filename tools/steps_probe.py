@@ -14,7 +14,7 @@ VARIANTS = (("base", {}), ("none", {"steps_trial": 64}), ("nolamp", {"steps_tria
             ("w125", {"steps_trial": 128}), ("w150", {"steps_trial": 1}), ("w200", {"steps_trial": 2}), ("step160", {"steps_trial": 4}),
             ("half", {"steps_trial": 8}), ("stop80", {"steps_trial": 16}), ("w150step", {"steps_trial": 5}), ("w150stepstop", {"steps_trial": 21}),
             ("off", {"reflections": False}), ("noscreen", {"screen_space_reflections": False}))
-BASE = {"steps_trial": 0, "smooth_reflections": True, "reflections": True, "screen_space_reflections": True}
+BASE = {"faint_reflections": True, "steps_trial": 0, "smooth_reflections": True, "reflections": True, "screen_space_reflections": True}
 
 
 def main():
