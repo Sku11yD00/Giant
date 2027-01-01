@@ -22,9 +22,33 @@ jobs:
         run: |
           d=$(ls -d build/*/ | head -1)
           if ! ninja -C $d giant_editor_tests > out.txt 2>&1; then grep -E "error|FAILED" out.txt | head -20; exit 1; fi
-          cd $d/editor; bad=0
-          for k in $(seq 1 30); do
-            code=0; ./giant_editor_tests.exe "crowds go in and out over a high doorstep" > run.txt 2>&1 || code=$?; echo "RESULT $k exit $code"
-            if [ $code != 0 ]; then bad=$((bad+1)); [ $bad -gt 4 ] || tail -60 run.txt; fi
-          done
-          echo "BAD $bad of 30"; [ $bad = 0 ]
+          mkdir -p keep; cp $d/editor/giant_editor_tests.* $d/editor/*.dll keep/ 2>/dev/null || true; ls -la keep | head -40
+      - uses: actions/upload-artifact@v4
+        with:
+          name: doorstep-tests
+          path: keep
+          retention-days: 2
+      - name: Where it ends
+        shell: pwsh
+        run: |
+          $cdb = "C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe"
+          if (-not (Test-Path $cdb)) { Get-ChildItem "C:\Program Files (x86)\Windows Kits\10" -Recurse -Filter cdb.exe | Select-Object -ExpandProperty FullName; exit 1 }
+          $exe = (Get-ChildItem build -Recurse -Filter giant_editor_tests.exe | Select-Object -First 1).FullName
+          $stacks = ".echo ===HERE; .lastevent; kn 60; !address -summary; ~*kn 25; q"
+          Set-Content look.txt @"
+          .lines -e
+          sxd *
+          sxe -c "$stacks" eh
+          bu ucrtbased!abort "$stacks"
+          bu ucrtbased!_exit "$stacks"
+          bu ucrtbased!_Exit "$stacks"
+          bu ucrtbased!raise "$stacks"
+          bu ucrtbased!_CrtDbgReport "$stacks"
+          bu ntdll!RtlExitUserProcess "$stacks"
+          bu ntdll!NtTerminateProcess "$stacks"
+          g
+          "@
+          $p = Start-Process -FilePath $cdb -ArgumentList @("-G", "-cf", "look.txt", $exe, '"crowds go in and out over a high doorstep"') -NoNewWindow -PassThru -RedirectStandardOutput dbg.txt
+          for ($k = 0; $k -lt 100 -and -not $p.HasExited; $k++) { Start-Sleep 5; $t = Get-Process giant_editor_tests -ErrorAction SilentlyContinue; if ($t) { "{0} s: {1:N0} MB" -f (5 * $k), ($t.PrivateMemorySize64 / 1MB) } }
+          if (-not $p.HasExited) { $p.Kill() }
+          Get-Content dbg.txt | Select-String -NotMatch "^ModLoad" | Select-Object -First 400
