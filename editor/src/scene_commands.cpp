@@ -1515,6 +1515,7 @@ Json render_settings_json(const EditorState& state) {
             {"water_breakers", state.render_settings.water_breakers},
             {"water_chop", state.render_settings.water_chop},
             {"water_ripples", state.render_settings.water_ripples},
+            {"water_wakes", state.render_settings.water_wakes},
             {"water_foam_pictures", state.render_settings.water_foam_pictures},
             {"water_parts_off", state.render_settings.water_parts_off},
             {"last_frame",
@@ -1621,7 +1622,7 @@ Json render_settings_json(const EditorState& state) {
                 {"lightning", s.lightning},
                 {"falling", s.falling},
                 {"wet_surfaces", s.wet_surfaces},
-                {"weather_cover", s.weather_cover}, {"air_shelter", s.air_shelter}, {"wet_shores", s.water_shore}, {"water_bed", s.water_bed}, {"water_lips", s.water_lips}, {"water_chop", s.water_chop}, {"water_ripples", s.water_ripples}, {"water_sea_ice", s.water_sea_ice},
+                {"weather_cover", s.weather_cover}, {"air_shelter", s.air_shelter}, {"wet_shores", s.water_shore}, {"water_bed", s.water_bed}, {"water_lips", s.water_lips}, {"water_chop", s.water_chop}, {"water_ripples", s.water_ripples}, {"water_wakes", s.water_wakes}, {"water_sea_ice", s.water_sea_ice},
                  {"cover_bodies", s.weather_cover_bodies}}}}}};
 }
 
@@ -4788,6 +4789,8 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "water_ripples: lakes, ponds and rivers take their fine waves from a real sea's slopes, sliding over still "
          "water and carried down running water (default on; off: a few made-up waves alone; "
          "last_frame.sky.water_ripples says whether water was drawn with them). "
+         "water_wakes: rings round what falls or bobs in the water and wakes behind who wades or swims and what "
+         "floats by, with foam behind what is fast (default on; last_frame.sky.water_wakes says whether any were drawn). "
          "water_foam_pictures: foam is drawn through built-in pictures of real foam, a sea's lace and a river's white "
          "water (default on; off: through a pattern of cells worked out, which read as a honeycomb where foam lay thin). "
          "water_parts_off: for measuring what the water's shading costs, the parts of it left out, bits added: 1 what "
@@ -4921,6 +4924,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"water_breakers", {{"type", "boolean"}}},
                 {"water_chop", {{"type", "boolean"}}},
                 {"water_ripples", {{"type", "boolean"}}},
+                {"water_wakes", {{"type", "boolean"}}},
                 {"water_foam_pictures", {{"type", "boolean"}}},
                 {"water_parts_off", number(0, render::k_water_parts, "Bits. Default 0.")},
                 {"wind_distance", number(0, 100000, "Metres from the camera that swaying materials move in the "
@@ -5109,6 +5113,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.water_breakers = args.value("water_breakers", r.water_breakers);
              r.water_chop = args.value("water_chop", r.water_chop);
              r.water_ripples = args.value("water_ripples", r.water_ripples);
+             r.water_wakes = args.value("water_wakes", r.water_wakes);
              r.water_foam_pictures = args.value("water_foam_pictures", r.water_foam_pictures);
              r.water_parts_off = static_cast<u32>(std::clamp(args.value("water_parts_off", static_cast<double>(r.water_parts_off)), 0.0, static_cast<double>(render::k_water_parts)));
              r.wind_distance = args.value("wind_distance", r.wind_distance);
