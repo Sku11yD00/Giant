@@ -6109,7 +6109,7 @@ GIANT_TEST("render: d3d12 a picture of a road lies on it as a tile of the same r
     geometry::generate_tangents(slab);
     const auto road_mesh = [&](bool left, bool right) {
         geometry::ClusterMesh road = geometry::build_clusters(slab);
-        road.grow.assign(road.vertices.size(), geometry::pack_laid(k_side, left || right, left, right));
+        road.grow.assign(road.vertices.size(), geometry::pack_laid(k_side, left ? 1.0f : 0.0f, right ? 1.0f : 0.0f));
         const MeshId id = renderer->add_mesh(road);
         GIANT_CHECK(id != k_no_mesh);
         return id;
@@ -6356,6 +6356,16 @@ GIANT_TEST("render: d3d12 a picture of a road lies on it as a tile of the same r
         GIANT_CHECK(is[1] - is[0] < 0.25 * (was[1] - was[0]) && std::abs(is[2] - was[2]) < 0.1 * was[2]);
         GIANT_CHECK(beside[1] - beside[0] < 0.35 * (was[1] - was[0]));
         GIANT_CHECK(apart(draw(streaky, true, open), own) < 0.001);
+        // Near one, not on it: as far evened as it is near, its lines as they are.
+        const auto nearly = [&](float near) {
+            geometry::ClusterMesh road = geometry::build_clusters(slab);
+            road.grow.assign(road.vertices.size(), geometry::pack_laid(k_side, near, near));
+            return rows(draw(streaky, true, renderer->add_mesh(road)));
+        };
+        const auto some = nearly(4.0f / 15.0f), most = nearly(0.9f);
+        std::printf("  near another: a quarter %.1f to %.1f, most of the way %.1f to %.1f\n", some[0], some[1], most[0], most[1]);
+        GIANT_CHECK(most[1] - most[0] < 0.4 * (was[1] - was[0]));
+        GIANT_CHECK(some[1] - some[0] < 0.75 * (was[1] - was[0]) && some[1] - some[0] > most[1] - most[0] + 2.0);
     }
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);
