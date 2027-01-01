@@ -635,8 +635,10 @@ std::vector<PiecePlace> plan_flat_roof(const BuildingSet& set, std::span<const D
         if (n < 1e-3) continue;
         d = d * (1.0 / n);
         if (xs.x == 0.0 && xs.z == 0.0) xs = d;
-        // (By how far its end lies off the line, not by the angle alone: a long side may not drift.)
-        square = square && std::min(std::abs(d.x * xs.x + d.z * xs.z), std::abs(d.x * xs.z - d.z * xs.x)) * n < 2e-3;
+        // (By how far its end lies off the line too, not by the angle alone: a long side may not drift. Points rounded to
+        // centimetres are still square.)
+        const double off = std::min(std::abs(d.x * xs.x + d.z * xs.z), std::abs(d.x * xs.z - d.z * xs.x));
+        square = square && (off * n < 2e-3 || (off < 5e-3 && off * n < 0.03));
     }
     const DVec3 zs{-xs.z, 0.0, xs.x};
     std::vector<At> line; // the outline in that frame, no point twice
@@ -647,6 +649,31 @@ std::vector<PiecePlace> plan_flat_roof(const BuildingSet& set, std::span<const D
     }
     while (line.size() > 1 && std::hypot(line.front().u - line.back().u, line.front().v - line.back().v) <= 1e-3) line.pop_back();
     if (line.size() < 3 || (!square && !has_role(set, BuildingRole::roof_hip))) return plan_floor(set, points, role, 0.0, most, over);
+    if (square) {
+        // Nearly square is laid as square: the ends of sides along one axis, one after another, at one line between them.
+        const auto level_by = [&](double At::* across, double At::* along) {
+            const usize n = line.size();
+            const auto runs = [&](usize i) { // the side from point i lies along `along`
+                const At &a = line[i % n], &b = line[(i + 1) % n];
+                return std::abs(b.*across - a.*across) < std::abs(b.*along - a.*along);
+            };
+            usize first = 0;
+            while (first < n && runs(first)) ++first; // (a side across, where a run may begin after)
+            for (usize i = 1; i <= n; ++i) {
+                if (!runs(first + i)) continue;
+                usize last = i;
+                double low = line[(first + i) % n].*across, high = low;
+                for (; last <= n && runs(first + last); ++last) {
+                    low = std::min(low, line[(first + last + 1) % n].*across);
+                    high = std::max(high, line[(first + last + 1) % n].*across);
+                }
+                for (usize k = i; k <= last; ++k) line[(first + k) % n].*across = (low + high) * 0.5;
+                i = last;
+            }
+        };
+        level_by(&At::v, &At::u);
+        level_by(&At::u, &At::v);
+    }
     std::vector<At> poly = line;
     double area = 0.0; // (twice it, by its way round)
     for (usize i = 0, k = line.size() - 1; i < line.size(); k = i++) area += line[k].u * line[i].v - line[i].u * line[k].v;
@@ -655,14 +682,25 @@ std::vector<PiecePlace> plan_flat_roof(const BuildingSet& set, std::span<const D
     const usize enough = square ? most : std::min(most, 64 + 12 * line.size() + static_cast<usize>(std::min(1e6, std::abs(area) / (w * w))));
     if (out_by > 0.0) {
         const double by = area > 0.0 ? out_by : -out_by;
+        poly.clear();
         for (usize i = 0; i < line.size(); ++i) {
-            // (Out to where its two sides, each moved out, meet; at a sharp corner no further than four times as far.)
+            // (Out to where its two sides, each moved out, meet; a sharp corner's point is cut off four times as far out, both
+            // its sides staying where they are.)
             const At& before = line[(i + line.size() - 1) % line.size()];
             const At& after = line[(i + 1) % line.size()];
             const double la = std::hypot(line[i].u - before.u, line[i].v - before.v), lb = std::hypot(after.u - line[i].u, after.v - line[i].v);
-            const At na{(line[i].v - before.v) / la, -(line[i].u - before.u) / la}, nb{(after.v - line[i].v) / lb, -(after.u - line[i].u) / lb};
-            const double k = by / std::max(0.125, 1.0 + na.u * nb.u + na.v * nb.v);
-            poly[i] = {line[i].u + (na.u + nb.u) * k, line[i].v + (na.v + nb.v) * k};
+            const At ta{(line[i].u - before.u) / la, (line[i].v - before.v) / la}, tb{(after.u - line[i].u) / lb, (after.v - line[i].v) / lb};
+            const At na{ta.v, -ta.u}, nb{tb.v, -tb.u};
+            const double meet = 1.0 + na.u * nb.u + na.v * nb.v;
+            const bool outward = (ta.u * tb.v - ta.v * tb.u) * area > 0.0;
+            if (meet < 0.125 && outward) {
+                const double on = 4.0 * out_by;
+                poly.push_back({line[i].u + na.u * by + ta.u * on, line[i].v + na.v * by + ta.v * on});
+                poly.push_back({line[i].u + nb.u * by - tb.u * on, line[i].v + nb.v * by - tb.v * on});
+                continue;
+            }
+            const double k = by / std::max(0.01, meet);
+            poly.push_back({line[i].u + (na.u + nb.u) * k, line[i].v + (na.v + nb.v) * k});
         }
     }
     std::vector<PiecePlace> out;
@@ -690,7 +728,7 @@ std::vector<PiecePlace> plan_flat_roof(const BuildingSet& set, std::span<const D
         const DVec3 x = (place(a) - place(c)) * (1.0 / la);
         PiecePlace p{BuildingRole::roof_hip, place(c), yaw_along(x.x, x.z), static_cast<float>(la / w), {}};
         p.stretch_z = static_cast<float>(lb / w);
-        p.far_end = (a.v - c.v) / la < -0.7; // (the one whose picture lies as the slabs' there, as at a hip's far end)
+        p.far_end = std::abs(a.v - c.v) / la > 0.7; // (the one whose picture lies as the slabs' there, as at a hip's far end)
         add(p);
     };
     // Any triangle: two right ones, parted at the height on its longest side.
@@ -711,6 +749,7 @@ std::vector<PiecePlace> plan_flat_roof(const BuildingSet& set, std::span<const D
     };
     struct Side {
         double mid = 0.0, low = 0.0, high = 0.0; // where it crosses the row: its middle, its two edges
+        int way = 0;                             // up or down
     };
     std::vector<Side> sides;
     const auto row = [&](double v0, double v1, auto&& self, int deeper) -> bool {
@@ -720,16 +759,18 @@ std::vector<PiecePlace> plan_flat_roof(const BuildingSet& set, std::span<const D
             const At &a = poly[i], &b = poly[k];
             if ((a.v > v) == (b.v > v)) continue;
             const auto at = [&](double y) { return a.u + (b.u - a.u) * std::clamp((y - a.v) / (b.v - a.v), 0.0, 1.0); };
-            sides.push_back({at(v), at(v0), at(v1)});
+            sides.push_back({at(v), at(v0), at(v1), a.v > b.v ? 1 : -1});
         }
         // (A long flat slant in several rows: no triangle much longer than the module.)
         if (deeper < 3 && v1 - v0 > w * 0.125 && std::any_of(sides.begin(), sides.end(), [&](const Side& s) { return std::abs(s.high - s.low) > w * 1.5; })) {
             return self(v0, v, self, deeper + 1) && self(v, v1, self, deeper + 1);
         }
         std::sort(sides.begin(), sides.end(), [](const Side& a, const Side& b) { return a.mid < b.mid; });
-        for (usize c = 0; c + 1 < sides.size(); c += 2) {
+        for (usize c = 0; c + 1 < sides.size(); ++c) {
+            // (On to where as many have gone up as down: sides moved out may pass each other, and what lies between is roof.)
             const Side l = sides[c];
-            Side r = sides[c + 1];
+            for (int round = l.way; c + 1 < sides.size() && round != 0;) round += sides[++c].way;
+            Side r = sides[c];
             r.low = std::max(r.low, l.low);
             r.high = std::max(r.high, l.high);
             const double from = std::max(l.low, l.high), to = std::min(r.low, r.high);
@@ -3302,7 +3343,7 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
          "from the corners to a ridge the span shorter than the house, a square's a pyramid; rows of roof pieces "
          "with the set's roof_hip triangle at each end, which the grey box has; a mesh one is a flat triangle, its right "
          "angle at its low corner, a module along x and z, laid a quarter turn round at each row's far end; the pitch "
-         "to half a degree and rows' ends cut exactly, so hip roofs share cut pieces by footprint and pitch), flat (the set's roof pieces, else its floors, on top, cut to end on any outline; along slanting sides with the roof_hip piece, whole tiles without one) or none. A roof's last row and column are "
+         "to half a degree and rows' ends cut exactly, so hip roofs share cut pieces by footprint and pitch), flat (the set's roof pieces, else its floors, on top, cut to end on any outline; along slanting sides with the roof_hip piece, whole tiles without one; its cuts exact) or none. A gable roof's last row and column are "
          "cut up to whole sixteenths of the module, so buildings share their cut "
          "pieces; walls cut to fit are counted in walls_cut. `overhang`: how far a gable or hip roof reaches past the walls' faces, "
          "at the eaves and a gable's ends (metres, 0 to 2, default 0.4, and up to a sixteenth of the module more; at most half a module, and less at a steep roof's eaves, "

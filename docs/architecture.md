@@ -15152,8 +15152,9 @@ half a degree and rows' end cuts are exact (the last slab reaching up to a
 sixteenth further rather than leaving a sliver), so hip roofs share cut
 kits by footprint and pitch (300 houses of 12 footprints at 7 pitches: 94
 kits), not by sixteenths as gables do: a town of many odd footprints makes
-about a dozen a footprint and pitch. Cutting in sixteenths bounds the cut kits a whole town
-makes (a few hundred at most a set, whatever its buildings) where exact
+about a dozen a footprint and pitch. A flat roof's cuts are exact too, to end at the
+walls' faces: two or three kits a rectangle off the module's grid. Cutting in sixteenths bounds the cut kits the
+rest of a whole town makes (a few hundred at most a set, whatever its buildings) where exact
 cuts made one or more a building; only walls off the module's grid are cut
 exactly, to close. Cutting a kit to a size (`stretched_kit_for`, inside
 `place_pieces`) scales each piece's place and its own axis lying along each
