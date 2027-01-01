@@ -532,7 +532,8 @@ an offline cooker can use it without a device.
   where the depth there is nearer than the ray by more than a bias
   (growing with distance) and by less than a thickness (0.1 m plus 1% of
   the distance, so things far in front do not shade what is behind
-  them). The shadow fades over the march's last quarter and by the
+  them, and no more than the thing is wide on screen, `drawn_narrow`:
+  a thin post's foot had a dark block beside it). The shadow fades over the march's last quarter and by the
   screen's edges; off screen and sky samples do not shade. The result
   (r32_float, the sun let through) is read by shading where the sun
   still lights the pixel after its shadow pages and cloud shadow. Kept
@@ -555,6 +556,13 @@ an offline cooker can use it without a device.
   its name and size. The way out is a pass of its own for a part that needs
   little from the rest: the sun's shadows (`cs_sun`), bounce light
   (`cs_bounce`), the terrain's layers, the far field (`cs_far`).
+  First see whether a long piece is there more than once: a function is
+  written out again at every place that calls it. The clouds, fog and
+  falling drops (`under_sky_lit`) were asked for by a surface and by the
+  bare sky, 82 KB each time; `shade_surface` now asks once for both, over
+  what `shade_bare` gives it. Compiled from Slang's HLSL by dxc with `-Zi`,
+  the listing's `inlinedAt` chains tell how much each function takes and
+  in how many copies.
 - **How open to the sky (rain and snow under roofs).** Looked for beside
   the sun's shadows (`cs_sun_open`, where rain, snow or blown sand lies and the cover
   map is on, shadows or none), so shading holds only its reading: the
@@ -1152,10 +1160,10 @@ an offline cooker can use it without a device.
   inside. Each lamp shadow face drawn is measured on the GPU (one group
   a face): the box of all points its taps could call lit (each texel's
   ray out to what it holds there, `* 1.0005`, or the range where it holds
-  nothing, over the texel and its neighbours, as `light_shadow` reads
-  them bilinearly), read back through a ring like L6's. Once all of a
+  nothing, over the two texels each way within which `light_shadow`
+  lets it light a point), read back through a ring like L6's. Once all of a
   lamp's faces are read, drawn from where it is now, it has a lit box
-  (the faces' boxes, each a texel and a half wider at its far end, 5 cm
+  (the faces' boxes, each a texel and a half wider at its far end, 1 cm
   more, and round the lamp to its shadow's near distance; within its
   sphere): no point outside it is lit. Binning then places it by that
   box, tests it for view and hides it by it (`light_hidden_box`, the box
@@ -1297,7 +1305,17 @@ an offline cooker can use it without a device.
   for 600 frames give their tiles back, and when tiles run out the oldest
   not wanted this frame give theirs. Shading picks the face (a point
   light's by its major axis), moves the point off the surface by a texel
-  and a half along the surface normal and filters four taps bilinearly.
+  and a half along the surface normal and filters 3 x 3 taps (the air's, drops' and hair's: four taps
+  bilinearly). An edge found is read again from 12 x 12 texels with a
+  filter laid along it (`shadow_edge_lit`, shared with the sun's; how is
+  under the sun's soft edges): with four taps alone, shadows on a wall with its lamp right by it had
+  saw teeth a hand high. Each tap is held against the surface's own depth
+  at its texel where that is nearer the lamp (`LightTexel::slope`), and a point is lit
+  only where a texel within two is as far as the point itself
+  (a floor carried on under a wall would let the light through). Known
+  limit: within half a texel of a wall's foot the floor may be a fifth
+  darker. 4 loads of four texels a lamp, 40 at an
+  edge; where a texel covers less than a pixel the four taps alone.
   They go with sun shadows (lit views, GPU culling). No contact shadows
   for local lights yet, and foliage swaying in the wind casts the pose
   it had when the face was last drawn (faces are not redrawn for swaying
@@ -1688,7 +1706,8 @@ triangles but draws ~245,000; a conifer ~500,000.
   choppable tree's cut meshes (two whole trees and some hundreds of small
   pieces) are prepared on four threads beside the tree itself, so a first
   import takes about one trunk's time, not three. `load_later` does the
-  first half in the background, one file at a time on threads below the
+  first half in the background, up to three light files at once (a tree, or
+  a file over 32 MB, alone) on threads below the
   frame's; `poll` uploads up to 40 meshes or 2 ms a frame, never in play,
   then puts all of them into the library in one frame (the scene is made
   anew once); a slow import's log line says its seconds step by
@@ -2719,9 +2738,12 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   mask tiles end a tile past it); one kept out of water alone counts on to
   the horizon where no tile is (so far riverbeds take its colour). Only
   on terrain ground and while GPU foliage grows; ground with no layers is
-  shaded in the terrain pass as one layer of its plain look whenever a
-  visible dense layer has items (the editor's `ground_layered`), so far
-  grass shows there too.
+  shaded in the terrain pass as one layer of its plain look while dense
+  grass grows on it (the editor's `ground_layered`), so far grass shows
+  there too. Plain ground without grass goes through no such pass (0.35 to
+  0.46 ms at 4K on a 5090): what creeps up the foot of things takes its one
+  colour and roughness from `FrameInput::plain_ground` (`terrain_on` 2 in
+  resolve.slang), its slope from the ground's heights.
   **Grass shade (`RenderSettings::grass_shade`).** Grown foliage casts no
   shadow of its own (the shadow cache plans from CPU instances, and a page
   a blade would cost what a field cannot pay), so the light a field of
@@ -3519,8 +3541,9 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   reddens it by the dust above; dry ground in a wind has streaks of it (as blown snow does: two layers of noise stretched along the wind,
   bent aside by slower noise so they snake, thicker in gusts, their mean where a pixel is too wide for them). In the sky passes a cover map (256^2, a metre a
   texel round the camera, and the near square below it, r32) marches the voxel world straight down per
-  column (from 800 m above, or the coarsest window's top, to the finest
-  window holding it, then down that window) and stores the height of what
+  column (from 800 m above, or the coarsest window's top, window by window
+  to the finest holding it, so a tower's top is met in the finest voxels
+  there: one march from up there stays 8 m wide) and stores the height of what
   is on top, less the size of the voxel it hit (the march reports it,
   whichever level or stand-in brick it was found on). Big bodies stop
   what falls too (a giant is not in the voxel world): occluders a metre
@@ -3941,6 +3964,26 @@ moved, turned off or given other numbers, and the ground follows.
   image as it is, a number names the mean. It is done before `weather_surface`, so rain,
   puddles and ice shine as on any road, and a slab a stomp throws off the road takes it too.
   The pictures road wear lays (`wear_pictures`) keep their own roughness.
+  Most road packs ship pictures of a road, not tiles: a whole road wide, or half of one
+  mirrored, its verges and painted lines in them, running along the image's height or its
+  width. `world::fit_road_image` (road_image.h) tells how one lies from its colour's and
+  alpha's means over 64 slices each way (`texture::ColorSummary::across`, `down`, measured
+  with the voxel world's colour): automatic only for an image whose alpha fades out along
+  one side or two opposite ones, `road.image`, `image_way` and `image_length` say otherwise.
+  It finds where the road lies in the image and which part of that is bare surface, with no
+  line or verge, and without the ends of it that darken or that its normal map leans at
+  (`texture::summarize_normal`: mirrored, they would show as a band). The mesh stays as it is (its uv is metres, which wear and weather go by);
+  `road_image` in resolve.slang turns the uv, its steps and the tangent to the picture's
+  where its textures are read (`render::Material::RoadImage`), so a road that widens
+  widens its picture. Where a side of the road lies on another (`geometry::pack_laid`'s
+  left and right) only the bare part is read, folded back and forth from where it ends: lines
+  stop at a crossing as paint does, with one texture read, no blend.
+  Over the last metres to another road and on it (`RoadStrip::near`) a picture's lighter and
+  darker stretches even out to its bare surface's mean (`road_even`: one more read, only there),
+  or they would meet the other road's in a step along the crossing. (The rows where a side
+  comes to lie on another road are locked at every level of detail, so the line ends in one
+  place from any distance.) What is tinted by the road (its wear, scars, thrown slabs, its
+  bounce light) takes the bare part's colour (`road_picture`), and a slab wears no picture.
   A road's side frays into the ground (`road.soft_edge`, 0 to 1): the
   mesh's edge vertices, and its wall's, carry a mark in their u, a whole
   4096 texture repeats out for each of up to 7 levels (`k_road_soft_shift`;
@@ -3959,8 +4002,8 @@ moved, turned off or given other numbers, and the ground follows.
   the ground showing is left to the ground among its other samples, as
   any mesh's edge is. No vertex is added and no
   pass: the cost is the ground's shading on the roads' outermost strip.
-  (A ground with no layers has no such pass and nothing to fray into:
-  the edge stays hard there.)
+  (A ground with no layers has no such pass and nothing to fray into,
+  unless dense grass grows on it: the edge stays hard there.)
   An edge point lying on another road's surface (or on a far part of its
   own road, a loop) is left hard, so roads join without a verge between
   them (past a road's very end is not on it; each road lies 12 mm over
@@ -4913,7 +4956,12 @@ before a blow, so a town at rest costs what it did.
   shards it breaks into after the kit's pieces, each with the pane as its
   `KitPiece::parent`: the pane stands and is drawn as the one box it is
   till it is struck, then its shards fall in its place (64 at most, what
-  may be cut from one piece). Left as they are: kits that are cut already
+  may be cut from one piece); the kit gets other ways to break as a cut
+  kit does (`Kit::other_cuts`, two to four, each pane cut anew), so walls
+  of one kit side by side do not break alike (such a kit's placements go
+  through all its ways in each run of ids, so no more than two placed one
+  after another are alike; a cut kit's pick is any of its ways, as games
+  saved with them have it). Left as they are: kits that are cut already
   (a whole look, other cuts), what moves (dynamic, swinging, moved by a
   cutscene), what is hidden, a prefab's part, glass under 10 cm or over
   60 m, a slab over 20 m each way (a sheet of ice). In the editor it is one
@@ -4998,8 +5046,7 @@ before a blow, so a town at rest costs what it did.
   over 10 cm thick, of fewer than three shards, or whose shards are cut
   again lose all; the frame of a neighbour that is no part of the building,
   once gone, is noticed by `look_at_lying` alone (within two seconds, and
-  only where nothing at all touches what is left); every wall of one kit has
-  its window cut the same way, only the blows differ.
+  only where nothing at all touches what is left).
 
 ### Limbs that strike, and the marks blows leave (destruction PR 2)
 
@@ -5425,8 +5472,17 @@ strikes far softer than its whole mass, and the default strength keeps a
 tree of the same size from felling its neighbour: no chain through a whole
 forest. `impact` reaches trees as well (the distance is to the trunk's
 segment, foot to top). At most 64 trees start falling a step, the hardest
-struck first, 512 move at once and 16384 lie fallen; blows past that are
-shrugged off (counted). A fallen tree at rest sleeps (costing the steps
+struck first, and 512 move at once as bodies. The rest a blow is enough for
+wait their turn (`ForestStats::queued`): more bodies the next steps, and
+once 512 move, trees tipped over with none (`Forest::Tip`: a rod about its
+foot, 3/2 g sin(angle) / height, to where a tree laid far off would lie, one
+small spring back; 256 a step). So a wood stamped flat goes down in one
+sweep from the blow outward, 6000 trees started within half a second and
+down in two to four (the tall ones last), where waiting for bodies to
+come to rest would take minutes. They strike nothing on their way and lie
+with no body. A cell placed again meanwhile (the stomp dents its ground)
+carries both along; kept or saved meanwhile, each is kept as it will lie.
+16384 lie fallen; blows past that are shrugged off (counted). A fallen tree at rest sleeps (costing the steps
 nothing) and wakes, falling on, when what it rests on goes (a tree it leant
 on felled, a building's piece come loose).
 
@@ -5436,9 +5492,9 @@ body's pose with the point's scale). `emit_scatter` draws a cell's fallen
 trees after all its other points, so while the same trees are falling only
 their instances are made again, in place (`rebuild_fallen`, telling the
 renderer only that range changed, as a ground-only change does); a tree
-starting to fall or standing up again rebuilds the cell once, at most 8
+starting to fall or standing up again rebuilds the cell, at most 8
 cells a frame (`SceneFrame::fallen_rebuilds_per_frame`; the rest wait for
-the next frames, drawn as they were). A stale list
+the next frames, drawn as they were, those that waited longest first). A stale list
 (another serial) is never drawn. Stopping simulating stands every tree up
 again; a cell placed again does so for its trees; a new scene forgets the
 forest's ids as the scene's bodies clear the world whole
@@ -5459,8 +5515,37 @@ player's shake come from `break_effects`. A wood snapped at once has its
 stumps put in cell by cell and their bodies made together: 2048 trees laid
 down far off take 3.4 ms snapped, 2.7 ms whole (release build, a cloud machine).
 
-Known limits: a snapped trunk always breaks at the one height, a fallen one
-does not break further where it lands, trees do not burn, and the foot can slide a little as it
+A tree that is down breaks once more (`ScatterTree::breaks`, 1 by default;
+0 never) when it lands hard or is struck hard where it lies: into its lower
+trunk (from its foot, or from where it was cut) and its crown, which fall,
+roll and rest as bodies of their own (`FallenTree::broken`, and the lower
+trunk as a `FallenLog` with `butt`). What it stands is counted against what
+a tree its size gets landing flat (`Forest::landing`: three tenths of its
+mass at the speed its top comes down), each tree 0.7 to 1.5 of that by where it
+stands, so a third to a half break on level ground, big ones as small, and more
+thrown over a rock, a wall or each other. How hard it was struck is read
+from how much its two ends' speed changed in one fixed step
+(`PhysicsWorld::after_fixed_step`, so the same at any frame rate), whatever did it (the
+ground, a foot, a kick), not from contacts: a tree tipped off its foot
+touches the ground all the way down, and nothing new touches as its crown
+lands (its thud and shake come from this too). `impact` breaks what lies
+within its reach the same way, and far trees with no bodies break as they
+are laid, their crown turned a little. Where a trunk breaks is its mesh's
+(`geometry::break_section`): as near 0.42 of its height as it stands alone,
+under a fork and with at most a tenth of its branches below, asked for only
+when one is about to break (`PhysicsState::break_height`). The crown, lower
+trunk and their splintered ends are made with the other cut meshes at import;
+leaves go with the crown. Broken trees are kept with the scene
+(`KeptTree::broken`), stay so when their cell is placed again, and are cut
+into logs from both parts. At most 32 with bodies break a step, the hardest
+struck first. 6400 trees of 16 m under ten blows 40 m wide: steps of 1.7 ms
+on average with a third broken, 1.35 ms with none (release build, a cloud
+machine).
+
+Known limits: a snapped trunk always breaks at the one height, and so does
+a fallen one, once; a tree kept with the scene does not break again;
+branches a torn up tree has under the axe's cut go as its trunk breaks; trees
+do not burn, and the foot can slide a little as it
 tips since nothing pins it; trunks stand only near the camera, so a tree
 farther than about 450 m never falls; the player's and a giant's kinematic
 bodies make no contacts with fixed trunks (as with buildings: `impact` is
@@ -5528,7 +5613,8 @@ What breaks costs by distance from the camera, in rings:
   by `impact` is laid down at once (`Forest::lay`): tipped about its foot
   away from the blow until its top meets the first fixed body a ray down
   finds there that is not a standing trunk (45 to 108 degrees over), at most `lays_per_impact`
-  (2048) a blow, hardest first. The editor gives the forest the scatter
+  (2048) a blow at once, hardest first (the rest tip over in the next steps,
+  and so does one near the camera whose trunk is not made yet). The editor gives the forest the scatter
   cells the blow reaches first (`PhysicsState::impact`, nearest first, at
   most 65536 points), and keeps a far cell only while trees in it lie.
 - Far: the voxel world follows the instances, so rubble and fallen trees
@@ -5971,8 +6057,10 @@ parts):
 - hair (`RLHair`), and lashes, brows and a hairstyle's scalp and base
   layers by their names or the JSON's "Node Type" (Hair, Eyelash, Brow,
   Beard): hair on cards, cut out by the opacity image at a low cutoff
-  (0.3, the plain layers 0.2: they are painted to be blended, and
-  nothing is), from both sides. `RLHair` also brings its own look
+  (0.3; the plain layers, painted to be blended, where they cover as
+  much as they would blended, 0.2 to 0.5, `cc_fair_cutoff`; the body's
+  own lashes are not drawn while worn sets reach over all of them, as in
+  Character Creator 5, until given a look), from both sides. `RLHair` also brings its own look
   ("Custom Shader": "Image" and "Variable"): "Hair Flow Map", "Hair Root
   Map" and "Hair ID Map" as the look's maps (TangentMapFlipGreen:
   `flow_green_down`); "Specular Strength" as `shine`, "Secondary
@@ -9225,8 +9313,18 @@ creeping up the foot of what stands on it, `gpu::TerrainSeam` and
 `seam_share` in terrain.slang, laid as dirt lies at a real wall's foot
 by `seam_cover`: a crumbled crust of soil, specks of earth splashed
 higher and a film under them, lit as the wall they are on, each grain
-size given as its mean once a pixel is as large (`seam_reach` is the
-part without noise, for terrain.slang's "any here"); the crush only with foliage). The sea's vertex
+size given as its mean once a pixel is as large; where snow lies there
+under an open sky (`ground_here`, `open_sky`) a drift banked against
+the foot instead, a couple of centimetres under a dusting to half a
+metre in deep snow (three times the soil's reach, at most 0.75 m), in long
+swells, laid over the surface after `weather_surface` (`seam_reach` is the
+part without noise, for terrain.slang's "any here"), and clumps of snow
+clinging to the side over it, higher where the wind drove it (noise along
+the wall, its upper edge torn, with powder round them from a blurred read of
+the same picture, so they grow out of the drift); none of the dirt or soil under a roof
+(`stands_outdoors` in resolve.slang, by the weather's cover map, which is
+made in dry weather too for streaks, or where there is ground for dirt to
+come from); the crush only with foliage). The sea's vertex
 shader reads the ground under each corner (`shoaling` in water.slang):
 the swell's height fades to nothing over the last `k_shoal_depth` (2.5 m,
 times the sea's `waves`) of water and on dry ground, rising a little
@@ -9235,6 +9333,24 @@ reach's edge and where no tile is held; the pixel's lean takes the same
 factor. `RenderStats::water_bed` says the bed was read. Physics does not
 shoal yet: a body afloat in the last metres off a beach bobs against a
 sea drawn flat.
+
+What weather leaves on outside walls (`Material::grime_streaks`,
+`grime_algae`; `grime_over` in resolve.slang): dark runs of rainwater,
+strongest under the wall's own top, and algae at its damp foot. They and
+the clinging snow are three pictures built in (`assets/wear_*.bc4`, made
+by tools/make_wear_textures.py), laid by the world's place along the way
+the side faces, with the pixel's own footprint for the sampler's
+gradients. Only where the cover map shows the side stands outdoors: a
+metre out from it, four texels vote, so a room's walls take none, though
+within a hand's width of an outside corner the vote can go either way.
+A pixel reads its material's row first (16 bytes) and nothing more unless
+that asks: the ground's heights for splashes, soil, algae or streaks, the
+cover map only within their reach of the ground or for streaks. Each tile
+of heights has its highest in the table (`GroundTileStore`), so a wall that
+stands over all of its tile's ground stops at the table. Glass
+reads none of it, and the cover map is made in dry weather only for
+streaks or where there is ground, also in a scene with no weather and so
+no sky (`Renderer::draw_cover_alone`; `grime_on`'s bit 1 in resolve.slang).
 
 Breakers (`RenderSettings::water_breakers`, on by default; `breaking` in
 water.slang). Where the bed shelves the surf's waves (one every
@@ -9360,6 +9476,25 @@ in two textures written once, and `water.slang`'s `ripple_slope` slides
 them over still water (a tile every turn of the surf's clock, each field
 twice, crossing) and carries them down running water from two starts
 cross-faded, scaled by the water's own waves and speed.
+What moves in the water makes waves (`RenderSettings::water_wakes`).
+After each physics step the editor's `WaterMovers` turns every dynamic body and
+character with some of it under water into an oval at the surface and a
+depth; `world::WakeField` presses them into two squares of 256 samples
+round the view (25.6 m and 102.4 m a side), and each step turns a square into
+its waves by a Fourier transform, turns each on by exactly the distance
+it runs at its own speed (deep water, `sqrt(g / k)`), carries them with
+the current and turns them back. What falls in opens a hole too, by its
+speed as it goes in (`WakeSource::fall`), whose closing a quarter of a second
+on sends out the big rings. So rings spread into trains, a boat's
+wake is Kelvin's V, and what stands in a current has its wake standing
+below it, with no step limit and nothing to blow up. The coarser square is
+given each dent smoothed over a metre, the finer what that leaves out;
+faces too steep break, waves die over a square's rim, and what is driven
+fast leaves foam lying in its own water. It runs on two worker threads,
+a square each, only while something stirs or waves are left, and is
+copied to the GPU as half floats with its smaller levels. The waves are
+in the water's slope alone (the surface's own height stays), pass
+through banks, and do not rock what floats: known gaps.
 The foam the chop lays and the breakers' froth are drawn through one
 pattern, a square of a froth's cells (`renderer.cpp`'s `foam_pattern`:
 the distances to the nearest two of points scattered one to a grid cell,
@@ -10441,7 +10576,7 @@ lake or a river its level from the ground (`lay_river`, `lay_lake`: never
 rising downstream) and a `Water::bed_depth`: from then on every command
 that changes it goes through `WaterShaping`, which puts the ground its bed
 lay in back, digs the bed and banks where it lies now (`dig_water_bed`,
-sides 0.6 and banks 0.7 metres a metre, a rim of 0.25 m), and digs again
+sides 0.6 metres a metre (a lake's 0.36 where that is deep enough) and banks 0.7, a rim of 0.25 m), and digs again
 the beds of others that lay in the same tiles. The ground without beds and
 the ground as digging left it are kept a tile each while the scene is open
 (not saved): a height that differs from what digging left was changed
@@ -13552,7 +13687,7 @@ entity is not in the scene yet, has no body yet, or whose ground (the
 tile, or a game's still waiting) is not in yet waits, one moved in the world since (its transform not
 `of`) or not dynamic any more is skipped, and all of them go if that
 simulation stops. Autosave: while playing, every `autosave_seconds` of
-play (300; set_autosave, 0 off), a save to slot `autosave`, not while a
+play (300; `world::RunSettings`, set_run_settings, 0 off; set_autosave for a session), a save to slot `autosave`, not while a
 save or load is under way or the player is being put down;
 bodies still waiting are saved as they were; it has its own base (a save to
 the user's slot after it is still of changes), it shows in get_save's
@@ -14834,6 +14969,25 @@ one-off), kept in 8 m cells so each frame tries only those near it
 found again only when it or the scene changes.
 
 
+**Building sets in the background** (`BuildingLoads`, `build_when_ready`, `building_frame` in
+editor/src/building_commands.h). Three things used to hold the frame when a set was first built with:
+each file's import, its cut to break (`MeshLibrary::cut_later`: the file cut and every piece's mesh made
+on a thread) and its stretched copies. The building commands take `background`: they ask for all they
+need, and while any of it is on its way they answer `{loading: true, meshes}` and change nothing; asked
+again when it is there they do it as ever, so what stands is the same either way. (`set_building_set`
+does not: a new module makes a set's gable anew on the spot, from files that are as a rule in memory.)
+The editor's own asks (the Build tool, V, the Building panel, the piece's card, the Assets panel's
+folder menu) go through `build_when_ready`: in the order asked, one after another, each its own undo
+step. An outline stands in for a house on its way; undo or Esc drops the last one asked for, another
+scene drops all, and one refused after all gets its points back with why. In play nothing is read, so
+what waits goes on waiting until it stops.
+
+With the Build tool in hand its set is read `ahead`: every file that may be laid, then the first 64
+cut, each role's first file before any second. What is read ahead comes after all that somebody waits
+for, goes into the library every two seconds at most (each time the scene's draw lists are made anew),
+and what has not started is let go when the tool is put away or another set taken. A file exported again
+after it was loaded is loaded again before it is cut from.
+
 **Building sets** (`world/building_set.h`, `editor/src/building_commands.cpp`).
 A set names a modular kit's pieces by role (wall, window, door, corner,
 inner_corner, half_wall, floor, ceiling, roof, roof_edge, roof_ridge,
@@ -15060,9 +15214,8 @@ as 37,328 whole-box instances with 3 materials (0.9 ms a frame after the
 first), and undoes in 0.8 s.
 
 *Frame budget.* `make_building_set` (measuring the walls) and the first
-placement of each mesh file import the file on the main thread, as placing
-a model does (a known gap: big art pieces stall the editor for their import
-once; a background import, as `create_kit`'s `background`, is to follow).
+placement of each mesh file import the file: in the background with
+`background`, as the editor itself asks (above), else on the main thread.
 Placing 20,000 grey-box pieces in one command takes ~3 s under the debug
 and sanitizer build, most of it checking the command's arguments.
 
@@ -16071,7 +16224,27 @@ the view, so every mesh casts at the detail its shadow texels need.
   as the search's, on what faces away from the sun, for hair strands and
   particles, for the other surfaces of a multisampled edge pixel (its own
   surface alone takes the soft edge; they hold a share of the pixel each),
-  or with softness 0. One filter body in a loop (the shader
+  or with softness 0. Where a texel of the
+  point's own level covers more than `shadow_edge_pixels` (2.5; all of
+  it from one more; Medium 3.5, Low 5: close up alone) a sharp edge is read once more (`shadow_edge`, with softness 0
+  too): the 3 x 3 filter is narrower than the steps a slanting edge is
+  drawn in, and showed them as saw teeth (the owner's PC, 2026-12-31, a
+  cube under a slab). `shadow_edge_lit` (common.slang) reads 12 x 12
+  texels, sums how light changes over each 2 x 2 of them (a bar's far
+  side turned round) for the edge's direction, and filters 12 texels
+  along it and one and a quarter each way across: steps up to nine texels
+  long run straight (a tenth to a quarter of the stairs left; of longer
+  ones, under 5 degrees off the texels' rows, a third to two thirds),
+  the edge stays as sharp, and wires and a railing's bars keep apart. At
+  a corner's tip or where shadows cross, the changes disagree and it is
+  about as round as wide. (Tried first: a round 12 x 12 tent cut steep
+  about its middle, the 3 x 3's answer kept where the two differ much:
+  a railing's shadow by a lamp ran together and wires kept their steps.)
+  Not where one of
+  the pages under it is not drawn. 40 loads (76 across a page's side), in
+  such an edge only. (Giving the 3 x 3 filter the face's slope too, for less slack,
+  was tried: a wall's foot went speckled, its lower texels holding the
+  ground before it.) One filter body in a loop (the shader
   is inlined wherever the sun is looked up). Known limits: the ground
   and skinned meshes are not grown, so their soft edges sit half a
   coarse texel in; in a far caster's soft edge, ground at the foot of a
@@ -16587,7 +16760,7 @@ reflections are as sharp moving as standing still.
   missed, the voxel cone's blocky copy stayed beside the sharp one.
   Not found: panes that lie askew in their file, a part whose panes lie
   in several planes, and a posed character's glass.
-- Glass's far walls (`glass_back_walls`, off by default for now): after glass is drawn into its own visibility buffer (the
+- Glass's far walls (`glass_back_walls`, on by default, off at Medium and Low graphics): after glass is drawn into its own visibility buffer (the
   nearest in each pixel), it is drawn once more with
   `rhi::DepthMode::test_write_far` into a second one over a depth
   cleared to 1, small things alone (`gpu::k_kinds_small`: no facade is
@@ -16596,12 +16769,30 @@ reflections are as sharp moving as standing still.
   radius under 0.6 m: a cup, a bottle, a shard): where it is another
   face of the same instance with nothing solid before it, what shows
   through is multiplied by that face's colour and by what bare glass's
-  mirror leaves, and the view is bent by its lean as well, which on a
-  hollow cup undoes most of the near wall's bend (a solid glass ball
-  loses its lens with it). The far wall's own
+  mirror leaves, and the near wall's bend is cut to a fifth
+  (`k_glass_hollow_bend`: a hollow thing's two walls lean against each
+  other; a solid glass ball loses its lens with it). Taking the bend off
+  by how far the two faces leaned against each other drew the base's
+  outline through a tumbler, where the far surface changed from the
+  wall to the base. The far wall's own
   highlights and wear are not drawn, and walls between the first and
   the last (a bottle inside a vase) are skipped.
   `RenderStats::glass_back_walls`.
+- Frost on glass (`glass_wear` in `resolve.slang`, weather's frost on
+  the pane): its ferns are a picture of window frost
+  (`engine/render/data/frost_ferns.r8`, 1024 by 1024, one byte a
+  texel, made to tile; `frost_feathers` in `frost_map.cpp` adds its
+  mips, `ResolveExtras::frost_map`), laid 0.3 m wide. Frost grows along
+  it: thin frost shows the stems alone, more of it lowers the threshold
+  the picture is cut at, and from 60% a second copy, turned and scaled,
+  closes the gaps to a white film. Under frost or snow glass's reflection
+  cone fades out, gone at a quarter covered (`g_glass_matte`: half
+  frosted, the film's roughness lies in the cone's widest, blended
+  reach), and the film takes the bounce light of the nearest lit voxels
+  without a solid surface's search along its edges, looked up once for
+  2 x 2 pixels (`cs_bounce_glass`, as `cs_bounce` for walls, over its
+  texture once shading has read it). A frosted pane filling a 4K screen
+  takes 7.8 ms of glass pass, 12.7 at first (a clean one 5.4; RTX 5090).
 - Blurry reflections (`glossy_reflections`, on by default): a rough
   surface reflects a cone, not a ray. Before the pass above, this frame's
   radiance is halved six times (bloom's 13-tap pass into bloom's own

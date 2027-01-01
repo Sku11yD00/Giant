@@ -1,6 +1,7 @@
 #include "giant/sim/forest.h"
 
 #include <algorithm>
+#include <utility>
 #include <iterator>
 #include <cmath>
 #include <limits>
@@ -18,6 +19,13 @@ constexpr float k_log_spin_damping = 0.6f;
 // Of a falling tree's spin about its own length, what a step takes off (above a slow turn, left be).
 constexpr float k_trunk_spin_drag = 0.5f;
 constexpr float k_trunk_spin_left = 0.2f; // radians a second
+constexpr float k_gravity = 9.81f;
+constexpr float k_break_swing = 0.5f;   // radians a second: a broken trunk's two parts, each its way
+constexpr u64 k_dust_wait = 180;       // fixed steps (3 s) between two puffs of one falling tree
+constexpr float k_tip_bounce = 0.12f;  // of its speed: a tree tipped over with no body springs back as it lands
+constexpr u64 k_most_turns = 8;         // fixed steps made up for at once, letting struck trees fall
+constexpr float k_down = 0.35f;        // of upright: a falling trunk past this is all but down
+constexpr float k_told_landing = 0.35f; // of a flat landing: heard (a tree tipped off its foot, landing)
 
 // The trunk's axis: the foot's up.
 Vec3 axis_of(const world::Transform& at) {
@@ -41,19 +49,55 @@ Span span_of(const TreeSpot& s) {
 
 // How fast a felled tree starts tipping (radians a second): a harder blow
 // throws it over faster.
-float tip_rate(float taken, float strength) {
-    return std::clamp(0.4f * taken / std::max(strength, 1.0f), 0.4f, 1.5f);
+// A taller one tips slower, by the root of its height as it falls: at a small tree's rate the middle of one of
+// 28 m would leave at 20 m/s, and the tree come down that many metres from its stump.
+float tip_rate(float taken, float strength, float height) {
+    constexpr float full = 12.0f; // metres: up to here at the whole rate
+    return std::clamp(0.4f * taken / std::max(strength, 1.0f), 0.4f, 1.5f) * std::sqrt(full / std::max(height, full));
 }
+
+// A tree's own way of breaking, 0.7 to 1.5, by where it stands (so the same on every machine).
+float own_way(const TreeSpot& s, u64 salt) {
+    u64 h = static_cast<u64>(std::llround(s.at.position.x * 100.0)) * 0x9E3779B97F4A7C15ull ^
+            static_cast<u64>(std::llround(s.at.position.z * 100.0)) * 0xC2B2AE3D27D4EB4Full ^ salt;
+    h ^= h >> 29;
+    h *= 0xBF58476D1CE4E5B9ull;
+    h ^= h >> 32;
+    return 0.7f + 0.8f * static_cast<float>(h & 0xffffu) / 65535.0f;
+}
+
+// How fast its top comes down, tipping about its foot.
+float landing_speed(const TreeSpot& s) { return std::sqrt(3.0f * k_gravity * std::max(s.height, 0.0f)); }
 
 bool finite(const DVec3& v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); }
 
 bool before(world::CellCoord a, world::CellCoord b) { return std::tie(a.x, a.z) < std::tie(b.x, b.z); }
 
+void tell_landed(BreakEvents& breaks, const TreeSpot& spot, const DVec3& point, float impulse) {
+    BreakEvent e;
+    e.kind = BreakKind::landed;
+    e.surface = world::Surface::wood;
+    e.at = point;
+    e.spread = std::clamp(0.1f * spot.height, 0.3f, 4.0f);
+    e.size = 0.15f * spot.height;
+    e.impulse = impulse;
+    breaks.add(e);
+}
+
 } // namespace
 
-Forest::Forest(PhysicsWorld& physics, const ForestSettings& settings) : m_physics(physics), m_settings(settings) {}
+Forest::Forest(PhysicsWorld& physics, const ForestSettings& settings) : m_physics(physics), m_settings(settings) {
+    m_physics.after_fixed_step = [this] {
+        ++m_fixed_steps;
+        for (auto& [body, f] : m_falling) feel(body, f);
+        for (Tip& t : m_tips) advance(t);
+    };
+}
 
-Forest::~Forest() { clear(); }
+Forest::~Forest() {
+    m_physics.after_fixed_step = nullptr;
+    clear();
+}
 
 double Forest::distance(world::CellCoord cell, const DVec3& camera) const {
     const double x = (cell.x + 0.5) * world::k_cell_size - camera.x;
@@ -72,7 +116,7 @@ u64 Forest::serial(world::CellCoord cell) const {
 
 u32 Forest::fallen_in(world::CellCoord cell) const {
     const auto it = m_cells.find(cell);
-    return it == m_cells.end() ? 0 : it->second.fallen;
+    return it == m_cells.end() ? 0 : it->second.fallen + it->second.due;
 }
 
 std::vector<world::CellCoord> Forest::cells() const {
@@ -96,11 +140,11 @@ void Forest::redraw(world::CellCoord cell) {
     if (m_redraw_set.insert(cell).second) m_redraw.push_back(cell);
 }
 
-BodyDesc Forest::trunk(const TreeSpot& s, Motion motion, float cut) const {
+BodyDesc Forest::trunk(const TreeSpot& s, Motion motion, float cut, float top) const {
     Span sp = span_of(s);
-    if (cut > sp.from) { // chopped: the trunk above the cut
-        sp.length = std::max(s.height - cut, 2.0f * s.trunk_radius + 0.01f);
-        sp.from = cut;
+    if (cut > sp.from || top > 0.0f) { // chopped or broken: the trunk above the cut (up to the break)
+        sp.from = std::max(sp.from, cut);
+        sp.length = std::max((top > 0.0f ? top : s.height) - sp.from, 2.0f * s.trunk_radius + 0.01f);
     }
     const float r = s.trunk_radius;
     BodyDesc d;
@@ -145,7 +189,9 @@ void Forest::drop_bodies(world::CellCoord coord, Cell& cell) {
             if (t.kept) --m_kept;
             t.fallen = false;
             t.laid = false;
+            t.tipping = false;
             t.kept = false;
+            t.broken = 0.0f;
         }
         m_fallen.erase(coord);
         redraw(coord);
@@ -175,6 +221,10 @@ void Forest::set_cell(world::CellCoord coord, u64 serial, std::vector<TreeSpot> 
         bool laid = false;
         world::Transform at;
         bool record = false; // as the scene's kept damage says
+        float broken = 0.0f; // Tree::broken
+        world::Transform butt{}; // a record's lower trunk, where it lies
+        u32 old = ~0u;       // its index among the old cell's trees
+        double sunk = 0.0;   // with no body: how far the ground under it moved
     };
     std::vector<Kept> kept;
     // The new spots by where they stand (to the centimetre): point
@@ -209,8 +259,17 @@ void Forest::set_cell(world::CellCoord coord, u64 serial, std::vector<TreeSpot> 
     std::vector<OldChop> old_chops;
     std::vector<Log> old_logs;                 // theirs: kept with a chop kept
     std::vector<std::pair<u32, u32>> chop_now; // a kept chop's tree index: old, new
+    // Trees struck and still to fall (the stomp that struck them dents the ground: this very call).
+    std::vector<std::pair<Topple, TreeSpot>> old_due;
+    std::vector<std::pair<Tip, TreeSpot>> old_tips; // and those tipping over
     if (const auto it = m_cells.find(coord); it != m_cells.end()) {
         Cell& old = it->second;
+        for (const Topple& t : take_due(coord, old)) old_due.push_back({t, old.trees[t.index].spot});
+        std::erase_if(m_tips, [&](const Tip& t) {
+            if (!(t.cell == coord)) return false;
+            if (old.trees[t.index].tipping) old_tips.push_back({t, old.trees[t.index].spot});
+            return true;
+        });
         for (const Chop& c : old.chops) old_chops.push_back({c, old.trees[c.index].spot});
         old_logs = std::move(old.logs);
         old.logs.clear();
@@ -229,8 +288,9 @@ void Forest::set_cell(world::CellCoord coord, u64 serial, std::vector<TreeSpot> 
                 if (same == nullptr) continue;
                 world::Transform lies = at->at;
                 // With no body (laid, or refused one), it moves with the ground under its foot.
-                if (t.body == k_no_body) lies.position.y += same->at.position.y - t.spot.at.position.y;
-                kept.push_back({same->point, t.body, t.laid, lies});
+                const double sunk = same->at.position.y - t.spot.at.position.y;
+                if (t.body == k_no_body) lies.position.y += sunk;
+                kept.push_back({same->point, t.body, t.laid, lies, false, t.broken, {}, static_cast<u32>(&t - old.trees.data()), sunk});
                 // Out of the old cell, so dropping it leaves this one be.
                 if (t.body != k_no_body) m_by_body.erase(t.body);
                 t.body = k_no_body;
@@ -249,6 +309,9 @@ void Forest::set_cell(world::CellCoord coord, u64 serial, std::vector<TreeSpot> 
             lies.position = r.position;
             lies.rotation = r.rotation;
             lies.scale = r.scale;
+            world::Transform butt = lies;
+            butt.position = r.butt_position;
+            butt.rotation = r.butt_rotation;
             const auto carried = std::find_if(kept.begin(), kept.end(), [&](const Kept& k) { return k.point == same->point; });
             if (carried != kept.end()) {
                 if (carried->record) continue; // two records on one spot: the first
@@ -256,9 +319,9 @@ void Forest::set_cell(world::CellCoord coord, u64 serial, std::vector<TreeSpot> 
                     m_falling.erase(carried->body);
                     m_doomed.push_back(carried->body);
                 }
-                *carried = {same->point, k_no_body, true, lies, true};
+                *carried = {same->point, k_no_body, true, lies, true, r.broken, butt};
             } else {
-                kept.push_back({same->point, k_no_body, true, lies, true});
+                kept.push_back({same->point, k_no_body, true, lies, true, r.broken, butt});
             }
         }
     }
@@ -271,6 +334,15 @@ void Forest::set_cell(world::CellCoord coord, u64 serial, std::vector<TreeSpot> 
         Tree& t = cell.trees.emplace_back();
         t.spot = s;
         cell.reach = std::max(cell.reach, s.height + s.trunk_radius);
+    }
+    if (!old_due.empty()) {
+        index();
+        for (auto& [t, spot] : old_due) {
+            const TreeSpot* same = spot_at(spot.at.position.x, spot.at.position.z, spot.height, spot.trunk_radius, &spot.at.scale);
+            if (same == nullptr) continue;
+            t.index = static_cast<u32>(same - trees.data());
+            hold(t, 0);
+        }
     }
     if (!old_chops.empty()) {
         index();
@@ -317,6 +389,7 @@ void Forest::set_cell(world::CellCoord coord, u64 serial, std::vector<TreeSpot> 
         c.felled_at = m_steps;
     }
     std::sort(cell.chops.begin(), cell.chops.end(), [](const Chop& x, const Chop& y) { return x.index < y.index; });
+    std::unordered_map<u32, std::pair<u32, double>> broken_now; // a kept broken tree's index: old, new (and Kept::sunk)
     const auto finish_chops = [&] {
         std::erase_if(cell.chops, [&](Chop& c) {
             const bool gone = c.felled && !cell.trees[c.index].fallen;
@@ -327,12 +400,20 @@ void Forest::set_cell(world::CellCoord coord, u64 serial, std::vector<TreeSpot> 
         // Logs stay with a tree kept chopped down; the rest go.
         std::vector<BodyId> now;
         for (Log& l : old_logs) {
+            if (l.butt) { // (stays with its tree, whatever felled that)
+                if (const auto to = broken_now.find(l.tree); to != broken_now.end()) {
+                    l.tree = to->second.first;
+                    if (l.body == k_no_body) l.at.position.y += to->second.second;
+                    cell.logs.push_back(l);
+                    continue;
+                }
+            }
             const auto moved = std::find_if(chop_now.begin(), chop_now.end(), [&](const auto& m) { return m.first == l.tree; });
             const auto chop = moved == chop_now.end()
                                   ? cell.chops.end()
                                   : std::find_if(cell.chops.begin(), cell.chops.end(),
                                                  [&](const Chop& c) { return c.index == moved->second && c.logged; });
-            if (chop != cell.chops.end()) {
+            if (chop != cell.chops.end() && !l.butt) {
                 l.tree = moved->second;
                 cell.logs.push_back(l);
                 continue;
@@ -348,6 +429,14 @@ void Forest::set_cell(world::CellCoord coord, u64 serial, std::vector<TreeSpot> 
                   [](const Log& x, const Log& y) { return std::tie(x.tree, x.index) < std::tie(y.tree, y.index); });
         show_logs(coord, cell);
     };
+    for (auto& [t, spot] : old_tips) { // (their trees are among the kept)
+        index();
+        const TreeSpot* same = spot_at(spot.at.position.x, spot.at.position.z, spot.height, spot.trunk_radius, &spot.at.scale);
+        if (same == nullptr) continue;
+        t.index = static_cast<u32>(same - trees.data());
+        cell.trees[t.index].tipping = true;
+        m_tips.push_back(t);
+    }
     if (kept.empty()) {
         finish_chops();
         return;
@@ -367,9 +456,15 @@ void Forest::set_cell(world::CellCoord coord, u64 serial, std::vector<TreeSpot> 
             continue;
         }
         Tree& t = cell.trees[k];
+        not_due(cell, t); // (a record's: down now)
         t.fallen = true;
         t.laid = kp.laid;
         t.kept = kp.record;
+        if (t.kept) {
+            t.tipping = false; // (down now)
+            // (A notch it had is gone with it, unless it is down at one.)
+            std::erase_if(cell.chops, [&](const Chop& c) { return c.index == k && !c.felled; });
+        }
         if (kp.record) ++m_kept;
         t.body = kp.body;
         if (kp.body != k_no_body) m_by_body[kp.body] = {coord, static_cast<u32>(k)};
@@ -385,7 +480,19 @@ void Forest::set_cell(world::CellCoord coord, u64 serial, std::vector<TreeSpot> 
             logged = c->logged;
             snapped = c->snapped;
         }
-        f.trees.push_back({kp.point, kp.at, cut, logged, snapped});
+        FallenTree& entry = f.trees.emplace_back(FallenTree{kp.point, kp.at, cut, logged, snapped});
+        if (kp.broken > 0.0f && !logged) {
+            t.broken = kp.broken;
+            entry.broken = kp.broken;
+            if (kp.record) {
+                Log& l = cell.logs.emplace_back();
+                l.tree = static_cast<u32>(k);
+                l.butt = true;
+                l.at = kp.butt;
+            } else {
+                broken_now[kp.old] = {static_cast<u32>(k), kp.sunk};
+            }
+        }
     }
     finish_chops();
     redraw(coord);
@@ -394,6 +501,8 @@ void Forest::set_cell(world::CellCoord coord, u64 serial, std::vector<TreeSpot> 
 void Forest::remove_cell(world::CellCoord coord) {
     const auto it = m_cells.find(coord);
     if (it == m_cells.end()) return;
+    take_due(coord, it->second);
+    std::erase_if(m_tips, [&](const Tip& t) { return t.cell == coord; });
     drop_bodies(coord, it->second);
     for (Chop& c : it->second.chops) drop_stump(c);
     std::vector<BodyId> now;
@@ -425,7 +534,7 @@ void Forest::sync(const DVec3& camera, u32 budget) {
         if (d > reach + world::k_cell_size) {
             // Far: its standing trunks go (fallen ones stay where they lie).
             drop_trunks(cell);
-            if (cell.trunks == 0 && cell.fallen == 0 && cell.chops.empty()) forget.push_back(coord);
+            if (cell.trunks == 0 && cell.fallen == 0 && cell.due == 0 && cell.chops.empty()) forget.push_back(coord);
             continue;
         }
         if (cell.trunks > 0) holding.push_back({d, coord});
@@ -440,7 +549,10 @@ void Forest::sync(const DVec3& camera, u32 budget) {
             }
         }
     }
-    for (const world::CellCoord c : forget) m_cells.erase(c);
+    for (const world::CellCoord c : forget) {
+        take_due(c, m_cells.at(c));
+        m_cells.erase(c);
+    }
     const auto by_distance = [](const auto& a, const auto& b) {
         return a.first != b.first ? a.first < b.first : before(a.second, b.second);
     };
@@ -491,7 +603,147 @@ Vec3 Forest::across_of(const world::Transform& at, const Vec3& away) {
     return across;
 }
 
-usize Forest::topple(std::vector<Topple>& topples) {
+void Forest::hold(const Topple& t, usize starting) {
+    Cell& cell = m_cells.at(t.cell);
+    Tree& tree = cell.trees[t.index];
+    if (tree.fallen || !(t.taken > tree.due)) return; // (waiting already, struck as hard)
+    if (!(tree.due > 0.0f)) {
+        if (m_fallen_count - m_kept + starting + m_waiting >= m_settings.max_fallen) {
+            ++m_shrugged; // (its turn would never come)
+            return;
+        }
+        ++cell.due;
+        ++m_waiting;
+    }
+    tree.due = t.taken;
+    // (Struck harder while it waits: the weaker entry is passed over when its turn comes.)
+    m_due.push_back(t);
+}
+
+void Forest::not_due(Cell& cell, Tree& tree) {
+    if (tree.due > 0.0f) {
+        --cell.due;
+        --m_waiting;
+    }
+    tree.due = 0.0f;
+}
+
+std::vector<Forest::Topple> Forest::take_due(world::CellCoord coord, Cell& cell) {
+    std::vector<Topple> out;
+    if (m_due.empty()) return out;
+    // (Also with none waiting: stale entries of the cell may not outlive its trees.)
+    usize at = 0, sorted = m_due_sorted;
+    std::erase_if(m_due, [&](const Topple& t) {
+        const bool in_order = at++ < m_due_sorted;
+        if (!(t.cell == coord)) return false;
+        if (in_order) --sorted;
+        Tree& tree = cell.trees[t.index];
+        if (!tree.fallen && t.taken == tree.due) {
+            out.push_back(t);
+            tree.due = 0.0f;
+        }
+        return true;
+    });
+    m_waiting -= std::exchange(cell.due, 0u);
+    m_due_sorted = sorted;
+    return out;
+}
+
+void Forest::next_due(std::vector<Topple>& topples, std::vector<Topple>& tips) {
+    // As many turns as fixed steps ran (none between two: a wood goes down as fast at any frame rate).
+    const usize turns = static_cast<usize>(std::min<u64>(m_fixed_steps - m_due_step, k_most_turns));
+    m_due_step = m_fixed_steps;
+    if (m_due.empty() || turns == 0) return;
+    if (m_due_sorted < m_due.size()) { // the hardest last: taken off the end
+        const auto weaker = [](const Topple& a, const Topple& b) {
+            return std::tie(a.taken, b.cell.x, b.cell.z, b.index) < std::tie(b.taken, a.cell.x, a.cell.z, a.index);
+        };
+        const auto added = m_due.begin() + static_cast<std::ptrdiff_t>(m_due_sorted);
+        std::sort(added, m_due.end(), weaker);
+        std::inplace_merge(m_due.begin(), added, m_due.end(), weaker);
+        m_due_sorted = m_due.size();
+    }
+    const usize had = topples.size();
+    for (; !m_due.empty(); m_due.pop_back()) {
+        Topple t = m_due.back();
+        Cell& cell = m_cells.at(t.cell);
+        Tree& tree = cell.trees[t.index];
+        if (tree.fallen || t.taken != tree.due) continue;
+        // As a body while there is room for one; past that, or with no trunk body to start from, tipped over.
+        const bool body = tree.body != k_no_body && m_falling.size() + topples.size() < m_settings.max_falling;
+        if (body ? topples.size() - had >= turns * m_settings.topples_per_step : tips.size() >= turns * m_settings.tips_per_step) break;
+        t.snap = snaps(cell, t.index, t.taken);
+        t.cut = t.snap ? tree.spot.chop_at : 0.0f;
+        (body ? topples : tips).push_back(t);
+        not_due(cell, tree);
+    }
+    m_due_sorted = m_due.size();
+}
+
+world::Transform Forest::tipped(const world::Transform& foot, const Vec3& turn, float angle) {
+    world::Transform at = foot;
+    at.rotation = normalize(quat_from_axis_angle(turn, angle) * foot.rotation);
+    return at;
+}
+
+void Forest::advance(Tip& t) {
+    // A rod about its foot: 3/2 g sin(angle) / height.
+    constexpr float k_step = static_cast<float>(PhysicsWorld::k_step_seconds);
+    t.was = t.angle;
+    if (t.landed && t.rate == 0.0f) return;
+    t.rate += 1.5f * k_gravity * std::sin(t.angle) / t.height * k_step;
+    t.angle += t.rate * k_step;
+    if (t.angle < t.end) return;
+    t.angle = t.end;
+    t.rate = t.landed ? 0.0f : -k_tip_bounce * t.rate; // springs back a little, once
+    t.landed = true;
+}
+
+void Forest::show_tips() {
+    if (m_tips.empty()) return;
+    std::vector<Break> landing_hard;
+    const float between = m_settings.smooth ? static_cast<float>(m_physics.step_fraction()) : 1.0f;
+    std::erase_if(m_tips, [&](Tip& t) {
+        const auto found = m_cells.find(t.cell);
+        if (found == m_cells.end() || t.index >= found->second.trees.size()) return true;
+        Tree& tree = found->second.trees[t.index];
+        FallenTree* const entry = tree.tipping ? lying(t.cell, tree) : nullptr;
+        if (entry == nullptr) { // (stood up again, or gone)
+            tree.tipping = false;
+            return true;
+        }
+        const bool still = t.landed && t.rate == 0.0f && t.was == t.angle;
+        entry->at = tipped(tree.spot.at, t.turn, still ? t.end : t.was + (t.angle - t.was) * between);
+        entry->moving = !still;
+        redraw(t.cell);
+        if (t.landed && !t.told) {
+            t.told = true;
+            const TreeSpot& s = tree.spot;
+            const Vec3 along = axis_of(entry->at);
+            const Vec3 mid = along * (0.5f * s.height);
+            if (m_breaks != nullptr) tell_landed(*m_breaks, s, s.at.position + DVec3{mid.x, mid.y, mid.z}, landing(s));
+            if (m_dust != nullptr) {
+                const float r = std::clamp(0.25f * s.height, 2.0f, 8.0f);
+                m_dust->emit(s.at.position + DVec3{mid.x, mid.y + 0.3 * r, mid.z}, r, 0.5f / r, k_dust_earth, DustSource::tree, 0.3f * r);
+            }
+        }
+        if (!still) return false;
+        tree.tipping = false;
+        if (const float stands = withstands(tree.spot); landing(tree.spot) >= stands) {
+            landing_hard.push_back({t.cell, t.index, landing(tree.spot) / stands});
+        }
+        return true;
+    });
+    if (!landing_hard.empty()) break_up(landing_hard);
+}
+
+void Forest::torn_up(const TreeSpot& spot) {
+    // At its foot.
+    const float r = std::clamp(0.2f * spot.height, 1.5f, 6.0f);
+    m_dust->emit(spot.at.position + DVec3{0.0, 0.5 * r, 0.0}, r, 0.6f / r, k_dust_earth, DustSource::ground, 0.5f * r);
+}
+
+usize Forest::topple(std::vector<Topple>& topples, usize most, bool rest_later) {
     // A tree struck twice: by the hardest blow. Then the hardest blows first.
     std::sort(topples.begin(), topples.end(), [](const Topple& a, const Topple& b) {
         return std::tie(a.cell.x, a.cell.z, a.index, b.taken) < std::tie(b.cell.x, b.cell.z, b.index, a.taken);
@@ -507,14 +759,19 @@ usize Forest::topple(std::vector<Topple>& topples) {
         Cell& cell = m_cells.at(t.cell);
         Tree& tree = cell.trees[t.index];
         if (tree.fallen || tree.body == k_no_body) continue;
-        if (descs.size() >= m_settings.topples_per_step || m_falling.size() + descs.size() >= m_settings.max_falling ||
-            m_fallen_count - m_kept + descs.size() >= m_settings.max_fallen) {
-            ++m_shrugged;
+        const bool full = m_fallen_count - m_kept + descs.size() >= m_settings.max_fallen;
+        if (full || descs.size() >= most || m_falling.size() + descs.size() >= m_settings.max_falling) {
+            if (rest_later && !full) {
+                hold(t, descs.size());
+            } else {
+                ++m_shrugged;
+            }
             continue;
         }
+        not_due(cell, tree);
         const Vec3 axis = axis_of(tree.spot.at);
         const Vec3 across = across_of(tree.spot.at, t.away);
-        const float rate = tip_rate(t.taken, tree.spot.strength);
+        const float rate = tip_rate(t.taken, tree.spot.strength, tree.spot.height);
         const Span sp = span_of(tree.spot);
         BodyDesc d = trunk(tree.spot, Motion::dynamic, t.cut);
         // Turning about its foot (chopped: about the cut): the axis tips
@@ -560,55 +817,85 @@ usize Forest::topple(std::vector<Topple>& topples) {
         redraw(t.cell);
         if (m_dust != nullptr) {
             if (t.cut > 0.0f) continue; // (chopped: no earth torn up; dust where it lands)
-            // Torn up at the foot.
-            const float r = std::clamp(0.2f * tree.spot.height, 1.5f, 6.0f);
-            m_dust->emit(tree.spot.at.position + DVec3{0.0, 0.5 * r, 0.0}, r, 0.6f / r, k_dust_earth, DustSource::ground, 0.5f * r);
+            torn_up(tree.spot);
         }
     }
     if (!snapped.empty()) leave_stumps(snapped, true);
     return felled.size();
 }
 
-usize Forest::lay(std::vector<Topple>& lays) {
+Forest::Lie Forest::lies(const TreeSpot& spot, const Vec3& away) const {
+    const world::Transform& foot = spot.at;
+    const Vec3 axis = axis_of(foot);
+    const Vec3 across = across_of(foot, away);
+    const float h = std::max(spot.height, 0.1f);
+    // Tipped about its foot until its top is on what is under it there
+    // (past standing trunks: they would be struck too), lying no
+    // flatter than a little past level and no steeper than half up.
+    float tip = 0.5f * k_pi;
+    const Vec3 over = across * (0.95f * h) + Vec3{0.0f, h, 0.0f};
+    const DVec3 from = foot.position + DVec3{over.x, over.y, over.z};
+    // Fixed bodies only (what falls would leave it in the air), past standing trunks.
+    PhysicsWorld::RayFilter filter;
+    filter.fixed_only = true;
+    filter.accept = [this](BodyId body, u64) { return !m_by_body.contains(body); };
+    if (const std::optional<RayHit> hit = m_physics.raycast(from, {0.0f, -1.0f, 0.0f}, 2.0 * h + 50.0, filter)) {
+        const DVec3 d = hit->point - foot.position;
+        const Vec3 v = Vec3{static_cast<float>(d.x), static_cast<float>(d.y), static_cast<float>(d.z)} +
+                       Vec3{0.0f, spot.trunk_radius, 0.0f};
+        const float a = dot(v, axis);
+        const float c = dot(v, across);
+        if (std::isfinite(a) && std::isfinite(c) && (a != 0.0f || c != 0.0f)) {
+            tip = std::clamp(std::atan2(c, a), 0.25f * k_pi, 0.6f * k_pi);
+        }
+    }
+    Vec3 turn = normalize_or_zero(cross(axis, across));
+    if (turn == Vec3{}) turn = Vec3{0.0f, 0.0f, 1.0f};
+    return {turn, tip};
+}
+
+usize Forest::lay(std::vector<Topple>& lays, usize most, bool rest_later, bool tip) {
     std::sort(lays.begin(), lays.end(), [](const Topple& a, const Topple& b) {
         return a.taken != b.taken ? a.taken > b.taken : std::tie(a.cell.x, a.cell.z, a.index) < std::tie(b.cell.x, b.cell.z, b.index);
     });
     usize laid = 0;
+    std::vector<BodyId> gone; // tipped: their standing trunks
     std::vector<Topple> snapped;
+    std::vector<Break> landing_hard;
     for (const Topple& t : lays) {
         Cell& cell = m_cells.at(t.cell);
         Tree& tree = cell.trees[t.index];
-        if (tree.fallen || tree.body != k_no_body) continue;
-        if (laid >= m_settings.lays_per_impact || m_fallen_count - m_kept >= m_settings.max_fallen) {
-            ++m_shrugged;
+        if (tree.fallen || (!tip && tree.body != k_no_body)) continue;
+        const bool full = m_fallen_count - m_kept >= m_settings.max_fallen;
+        if (full || laid >= most) {
+            if (rest_later && !full) {
+                hold(t, 0);
+            } else {
+                ++m_shrugged;
+            }
             continue;
         }
+        not_due(cell, tree);
         const world::Transform& foot = tree.spot.at;
-        const Vec3 axis = axis_of(foot);
-        const Vec3 across = across_of(foot, t.away);
         const float h = std::max(tree.spot.height, 0.1f);
-        // Tipped about its foot until its top is on what is under it there
-        // (past standing trunks: they would be struck too), lying no
-        // flatter than a little past level and no steeper than half up.
-        float tip = 0.5f * k_pi;
-        const Vec3 over = across * (0.95f * h) + Vec3{0.0f, h, 0.0f};
-        const DVec3 from = foot.position + DVec3{over.x, over.y, over.z};
-        // Fixed bodies only (what falls would leave it in the air), past standing trunks.
-        PhysicsWorld::RayFilter filter;
-        filter.fixed_only = true;
-        filter.accept = [this](BodyId body, u64) { return !m_by_body.contains(body); };
-        if (const std::optional<RayHit> hit = m_physics.raycast(from, {0.0f, -1.0f, 0.0f}, 2.0 * h + 50.0, filter)) {
-            const DVec3 d = hit->point - foot.position;
-            const Vec3 v = Vec3{static_cast<float>(d.x), static_cast<float>(d.y), static_cast<float>(d.z)} +
-                           Vec3{0.0f, tree.spot.trunk_radius, 0.0f};
-            const float a = dot(v, axis);
-            const float c = dot(v, across);
-            if (std::isfinite(a) && std::isfinite(c) && (a != 0.0f || c != 0.0f)) {
-                tip = std::clamp(std::atan2(c, a), 0.25f * k_pi, 0.6f * k_pi);
-            }
+        const Lie lie = lies(tree.spot, t.away);
+        const world::Transform lying = tip ? foot : tipped(foot, lie.turn, lie.angle);
+        if (tree.body != k_no_body) {
+            gone.push_back(tree.body); // (still known: the next ones' rays pass it)
+            tree.body = k_no_body;
+            --cell.trunks;
+            --m_trunks;
         }
-        Vec3 turn = normalize_or_zero(cross(axis, across));
-        if (turn == Vec3{}) turn = Vec3{0.0f, 0.0f, 1.0f};
+        if (tip) {
+            tree.tipping = true;
+            Tip& down = m_tips.emplace_back();
+            down.cell = t.cell;
+            down.index = t.index;
+            down.turn = lie.turn;
+            down.end = lie.angle;
+            down.height = h;
+            down.rate = tip_rate(t.taken, tree.spot.strength, tree.spot.height);
+        }
         tree.fallen = true;
         tree.laid = true;
         ++cell.fallen;
@@ -618,16 +905,20 @@ usize Forest::lay(std::vector<Topple>& lays) {
         if (!(t.cut > 0.0f)) forget_notch(t.cell, cell, t.index);
         FallenCell& f = m_fallen[t.cell];
         f.serial = cell.serial;
-        world::Transform lying = foot;
-        lying.rotation = normalize(quat_from_axis_angle(turn, tip) * foot.rotation);
-        const FallenTree entry{tree.spot.point, lying, t.cut, false, t.snap};
+        const FallenTree entry{tree.spot.point, lying, t.cut, false, t.snap, tip};
         if (t.snap) snapped.push_back(t);
+        // (It lands as one near does: some break. Tipped: once it is down.)
+        if (const float stands = withstands(tree.spot); !tip && landing(tree.spot) >= stands) {
+            landing_hard.push_back({t.cell, t.index, landing(tree.spot) / stands});
+        }
         if (t.snap || !(t.cut > 0.0f)) tell_felled(tree.spot, t.cut, t.snap);
         const auto at = std::lower_bound(f.trees.begin(), f.trees.end(), entry.point,
                                          [](const FallenTree& x, u32 p) { return x.point < p; });
         f.trees.insert(at, entry);
         redraw(t.cell);
-        if (m_dust != nullptr) {
+        if (m_dust != nullptr && tip) {
+            if (!(t.cut > 0.0f)) torn_up(tree.spot);
+        } else if (m_dust != nullptr) {
             // Where it came down: along its middle.
             const Vec3 mid = rotate(lying.rotation, Vec3{0.0f, 0.5f * h, 0.0f});
             const float r = std::clamp(0.3f * h, 2.0f, 10.0f);
@@ -635,7 +926,10 @@ usize Forest::lay(std::vector<Topple>& lays) {
                          0.3f * r); // (from the trunk's middle where it lies)
         }
     }
-    if (!snapped.empty()) leave_stumps(snapped, false);
+    for (const BodyId body : gone) m_by_body.erase(body);
+    m_physics.remove_many(gone);
+    if (!snapped.empty()) leave_stumps(snapped, false); // (their bodies: by the next syncs)
+    if (!landing_hard.empty()) break_up(landing_hard);
     return laid;
 }
 
@@ -646,14 +940,7 @@ bool Forest::snaps(const Cell& cell, u32 index, float taken) const {
     // An axe's notch in it: it goes there, under any blow that fells it (but one that never snaps).
     const auto notch = std::lower_bound(cell.chops.begin(), cell.chops.end(), index, [](const Chop& c, u32 i) { return c.index < i; });
     if (notch != cell.chops.end() && notch->index == index) return true;
-    // Each its own way (by where it stands, so the same on every machine): 0.7 to 1.5 of it.
-    u64 h = static_cast<u64>(std::llround(s.at.position.x * 100.0)) * 0x9E3779B97F4A7C15ull ^
-            static_cast<u64>(std::llround(s.at.position.z * 100.0)) * 0xC2B2AE3D27D4EB4Full;
-    h ^= h >> 29;
-    h *= 0xBF58476D1CE4E5B9ull;
-    h ^= h >> 32;
-    const float own = 0.7f + 0.8f * static_cast<float>(h & 0xffffu) / 65535.0f;
-    return taken >= s.strength * std::max(s.snap * own, 1.0f);
+    return taken >= s.strength * std::max(s.snap * own_way(s, 0), 1.0f);
 }
 
 void Forest::tell_felled(const TreeSpot& spot, float cut, bool snapped) {
@@ -737,8 +1024,9 @@ void Forest::settle() {
     // Falling trees come to rest: asleep, they cost the steps nothing (and
     // wake, falling again, when what they rest on goes).
     std::vector<BodyId> still;
+    std::vector<Break> breaks;
     m_spin = 0.0f;
-    for (const auto& [body, f] : m_falling) {
+    for (auto& [body, f] : m_falling) {
         const std::optional<BodyState> s = m_physics.state(body);
         if (!s || !s->active) {
             still.push_back(body);
@@ -754,9 +1042,214 @@ void Forest::settle() {
         if (std::abs(spin) > k_trunk_spin_left) {
             m_physics.set_velocity(body, s->linear_velocity, s->angular_velocity - along * (spin * k_trunk_spin_drag));
         }
+        // (Woken since the last fixed step, or none ran: what it took meanwhile.)
+        feel(body, f);
+        if (!(f.blow > 0.0f)) continue;
+        const float blow = std::exchange(f.blow, 0.0f);
+        const auto owner = m_by_body.find(body);
+        if (owner == m_by_body.end()) continue;
+        const Cell& cell = m_cells.at(owner->second.cell);
+        const Tree& t = cell.trees[owner->second.index];
+        if (blow >= k_told_landing * landing(t.spot) && m_breaks != nullptr && !std::binary_search(m_told.begin(), m_told.end(), body)) {
+            const Vec3 end = along * (f.by_top ? t.spot.height : cut_of(cell, owner->second.index));
+            tell_landed(*m_breaks, t.spot, s->position + DVec3{end.x, end.y, end.z}, blow);
+        }
+        // Dust where its crown came down (or its foot), as much as it came down hard, and one puff at a time: a
+        // crown hung up in a standing tree knocks at it for minutes, and its puffs piled up into a solid ball.
+        // (No earth from a crown caught high in another, its trunk still steep.)
+        if (m_dust != nullptr && blow >= k_told_landing * landing(t.spot) && (!f.by_top || along.y < 0.5f) &&
+            (f.dusted == 0 || m_fixed_steps - f.dusted >= k_dust_wait)) {
+            f.dusted = std::max<u64>(m_fixed_steps, 1);
+            const float r = std::clamp(0.25f * t.spot.height, 2.0f, 8.0f);
+            const Vec3 at = along * (f.by_top ? 0.7f * t.spot.height : cut_of(cell, owner->second.index));
+            m_dust->emit(s->position + DVec3{at.x, at.y + 0.3 * r, at.z}, r, 0.5f * std::min(1.0f, blow / landing(t.spot)) / r,
+                         k_dust_earth, DustSource::tree, 0.3f * r);
+        }
+        const float stands = withstands(t.spot);
+        if (blow >= stands) breaks.push_back({owner->second.cell, owner->second.index, blow / stands});
     }
     m_spin_peak = std::max(m_spin_peak, m_spin);
     for (const BodyId body : still) m_falling.erase(body);
+    if (!breaks.empty()) break_up(breaks);
+}
+
+void Forest::feel(BodyId body, Falling& f) const {
+    // How hard it was struck, whatever by (the ground as it lands, a rock, a foot, a kick): how much
+    // its ends' speed changed in one fixed step, as a blow on its end. (Not from the contacts: a tree
+    // tipped off its foot touches the ground all the way down, and no new touch tells of its crown
+    // landing. And every fixed step, not every frame: the same tree broke at 60 frames a second
+    // and not at 20, when a landing and what it bounced off were one change.)
+    const auto owner = m_by_body.find(body);
+    if (owner == m_by_body.end()) return;
+    const Cell& cell = m_cells.at(owner->second.cell);
+    const Tree& t = cell.trees[owner->second.index];
+    if (t.broken > 0.0f) return;
+    const std::optional<BodyState> s = m_physics.state(body);
+    if (!s) return;
+    const Vec3 along = rotate(s->rotation, Vec3{0.0f, 1.0f, 0.0f});
+    const float cut = std::max(cut_of(cell, owner->second.index), span_of(t.spot).from);
+    const Vec3 reach = along * (0.5f * (t.spot.height - cut)); // from its middle to its top
+    const Vec3 foot = s->linear_velocity - cross(s->angular_velocity, reach);
+    const Vec3 top = s->linear_velocity + cross(s->angular_velocity, reach);
+    const float by_foot = length(foot - f.foot), by_top = length(top - f.top);
+    const bool seen = std::exchange(f.seen, true);
+    f.foot = foot;
+    f.top = top;
+    if (!seen) return;
+    const float blow = landing(t.spot) * std::max(by_foot, by_top) / std::max(landing_speed(t.spot), 0.01f);
+    if (!(blow > f.blow) || !std::isfinite(blow)) return;
+    f.blow = blow;
+    f.by_top = by_top >= by_foot;
+}
+
+float Forest::landing(const TreeSpot& s) const {
+    // A pole tipping about its foot, where three tenths of its mass count at its top (a quarter, and what the
+    // blow that felled it adds: so a third of them, not half, break landing flat).
+    const float mass = m_settings.density * k_pi * s.trunk_radius * s.trunk_radius * s.height;
+    return 0.3f * mass * landing_speed(s);
+}
+
+float Forest::withstands(const TreeSpot& s) const {
+    if (!(s.breaks > 0.0f) || s.break_at == 0.0f) return std::numeric_limits<float>::infinity();
+    return std::max(s.breaks * own_way(s, 0xB5297A4D3F84D5B5ull) * landing(s), 1e-3f);
+}
+
+float Forest::cut_of(const Cell& cell, u32 index) {
+    const auto c = std::lower_bound(cell.chops.begin(), cell.chops.end(), index, [](const Chop& a, u32 i) { return a.index < i; });
+    return c != cell.chops.end() && c->index == index && c->felled ? c->cut : 0.0f;
+}
+
+FallenTree* Forest::lying(world::CellCoord coord, const Tree& tree) {
+    const auto f = m_fallen.find(coord);
+    if (f == m_fallen.end()) return nullptr;
+    const auto at = std::lower_bound(f->second.trees.begin(), f->second.trees.end(), tree.spot.point,
+                                     [](const FallenTree& a, u32 p) { return a.point < p; });
+    return at == f->second.trees.end() || at->point != tree.spot.point ? nullptr : &*at;
+}
+
+usize Forest::break_up(std::vector<Break>& breaks) {
+    std::sort(breaks.begin(), breaks.end(), [](const Break& a, const Break& b) {
+        return a.over != b.over ? a.over > b.over : std::tie(a.cell.x, a.cell.z, a.index) < std::tie(b.cell.x, b.cell.z, b.index);
+    });
+    std::vector<BodyDesc> descs; // two each: the lower trunk, the crown
+    std::vector<BodyId> gone;
+    std::vector<std::pair<const Break*, usize>> made; // and where its Log is in the cell's
+    std::vector<world::CellCoord> touched;
+    usize broke = 0, bodiless = 0;
+    for (const Break& b : breaks) {
+        Cell& cell = m_cells.at(b.cell);
+        Tree& tree = cell.trees[b.index];
+        const TreeSpot& s = tree.spot;
+        FallenTree* const entry = lying(b.cell, tree);
+        if (!tree.fallen || tree.kept || tree.broken > 0.0f || entry == nullptr || entry->logged) continue;
+        const bool near = tree.body != k_no_body;
+        const float at = s.break_at < 0.0f ? (break_height ? break_height(b.cell, s.point).value_or(0.0f) : 0.0f) : s.break_at;
+        const float low = std::max(entry->cut, span_of(s).from);
+        // (Each part longer than it is thick.)
+        if (!(at >= low + 3.0f * s.trunk_radius) || !(at <= s.height - 3.0f * s.trunk_radius)) continue;
+        if (near ? gone.size() >= m_settings.breaks_per_step : bodiless >= m_settings.lays_per_impact) {
+            ++m_unbroken;
+            continue;
+        }
+        bodiless += near ? 0u : 1u;
+        world::Transform lies = entry->at;
+        std::optional<BodyState> was = near ? m_physics.state(tree.body) : std::nullopt;
+        if (was) {
+            lies.position = was->position;
+            lies.rotation = was->rotation;
+        }
+        const Vec3 along = rotate(lies.rotation, Vec3{0.0f, 1.0f, 0.0f});
+        const Vec3 up{0.0f, 1.0f, 0.0f};
+        const Vec3 to_break = along * at;
+        const DVec3 broke_at = lies.position + DVec3{to_break.x, to_break.y, to_break.z};
+        const float way = own_way(s, 0x68E31DA4C2B9A1F7ull) - 1.1f; // -0.4 to 0.4
+        const float side = way < 0.0f ? -1.0f : 1.0f;
+        Log& butt = cell.logs.emplace_back();
+        butt.tree = b.index;
+        butt.butt = true;
+        butt.at = lies;
+        if (near) {
+            BodyDesc parts[2] = {trunk(s, Motion::dynamic, entry->cut, at), trunk(s, Motion::dynamic, at)};
+            parts[0].extra_inertia = {}; // (no crown on it)
+            parts[0].angular_damping = k_log_spin_damping;
+            const float middle = 0.5f * (low + s.height);
+            const float middles[2] = {0.5f * (low + at), 0.5f * (at + s.height)};
+            for (u32 k = 0; k < 2; ++k) {
+                parts[k].position = lies.position;
+                parts[k].rotation = lies.rotation;
+                if (was) {
+                    // As it moved, each about its own middle, and swinging apart a little at the break.
+                    parts[k].linear_velocity = was->linear_velocity + cross(was->angular_velocity, along * (middles[k] - middle));
+                    parts[k].angular_velocity = was->angular_velocity;
+                }
+                parts[k].angular_velocity = parts[k].angular_velocity + up * (k == 0 ? -k_break_swing * side : k_break_swing * side);
+                descs.push_back(parts[k]);
+            }
+            made.push_back({&b, cell.logs.size() - 1});
+            gone.push_back(tree.body);
+            m_by_body.erase(tree.body);
+            m_falling.erase(tree.body);
+            tree.body = k_no_body;
+            entry->at = lies;
+        } else {
+            // Nothing moves it: its crown lies turned a little about the break.
+            const Quat turn = quat_from_axis_angle(up, 0.6f * way + 0.05f * side);
+            const Vec3 back = rotate(turn, to_break * -1.0f);
+            entry->at.rotation = normalize(turn * lies.rotation);
+            entry->at.position = broke_at + DVec3{back.x, back.y, back.z};
+        }
+        tree.broken = at;
+        entry->broken = at;
+        ++broke;
+        if (std::find(touched.begin(), touched.end(), b.cell) == touched.end()) touched.push_back(b.cell);
+        if (m_breaks != nullptr) {
+            const float r = std::max(s.trunk_radius, 0.01f);
+            BreakEvent e;
+            e.kind = BreakKind::torn;
+            e.surface = world::Surface::wood;
+            e.at = broke_at;
+            e.out = up;
+            e.spread = r;
+            e.area = k_pi * r * r;
+            e.size = 2.0f * r;
+            m_breaks->add(e);
+        }
+    }
+    if (!descs.empty()) {
+        // The whole trunks first: a body made inside another is thrown out of it.
+        m_physics.remove_many(gone);
+        const std::vector<BodyId> ids = m_physics.add_many(descs);
+        for (usize k = 0; k < made.size(); ++k) {
+            const Break& b = *made[k].first;
+            Cell& cell = m_cells.at(b.cell);
+            Tree& tree = cell.trees[b.index];
+            Log& butt = cell.logs[made[k].second];
+            butt.body = ids[2 * k];
+            tree.body = ids[2 * k + 1];
+            // (Shown as moving until a step leaves them still: after_step looks at m_shown_moving.)
+            for (const BodyId id : {butt.body, tree.body}) {
+                if (id == k_no_body) {
+                    ++m_refused; // it stays, drawn where it broke
+                } else {
+                    m_shown_moving.insert(std::upper_bound(m_shown_moving.begin(), m_shown_moving.end(), id), id);
+                }
+            }
+            butt.moving = butt.body != k_no_body;
+            if (butt.moving) m_by_log[butt.body] = {b.cell, 0}; // (its place: show_logs, below)
+            if (FallenTree* const entry = lying(b.cell, tree)) entry->moving = tree.body != k_no_body;
+            if (tree.body != k_no_body) {
+                m_by_body[tree.body] = {b.cell, b.index};
+                m_falling[tree.body] = {};
+            }
+        }
+    }
+    for (const world::CellCoord c : touched) {
+        Cell& cell = m_cells.at(c);
+        std::sort(cell.logs.begin(), cell.logs.end(), [](const Log& x, const Log& y) { return std::tie(x.tree, x.index) < std::tie(y.tree, y.index); });
+        show_logs(c, cell);
+        redraw(c);
+    }
+    return broke;
 }
 
 usize Forest::after_step() {
@@ -770,34 +1263,31 @@ usize Forest::after_step() {
         const bool snap = snaps(m_cells.at(owner->second.cell), owner->second.index, impulse);
         topples.push_back({owner->second.cell, owner->second.index, away, impulse, snap ? t.spot.chop_at : 0.0f, snap});
     };
-    // A falling tree landing hard throws up dust where it strikes.
+    // A falling tree striking hard is heard where it strikes.
     const auto landed = [&](BodyId body, float impulse, const DVec3& point) {
-        if ((m_dust == nullptr && m_breaks == nullptr) || !m_falling.contains(body)) return;
+        if (m_breaks == nullptr || !m_falling.contains(body)) return;
         const auto owner = m_by_body.find(body);
         if (owner == m_by_body.end()) return;
         const Tree& t = m_cells.at(owner->second.cell).trees[owner->second.index];
-        if (!(impulse >= 0.1f * t.spot.strength)) return;
-        if (m_breaks != nullptr) {
-            BreakEvent e;
-            e.kind = BreakKind::landed;
-            e.surface = world::Surface::wood;
-            e.at = point;
-            e.spread = std::clamp(0.1f * t.spot.height, 0.3f, 4.0f);
-            e.size = 0.15f * t.spot.height;
-            e.impulse = impulse;
-            m_breaks->add(e);
-        }
-        if (m_dust == nullptr || !(impulse >= 0.25f * t.spot.strength)) return;
-        const float r = std::clamp(0.25f * t.spot.height, 2.0f, 8.0f);
-        m_dust->emit(point + DVec3{0.0, 0.3 * r, 0.0}, r, 0.5f / r, k_dust_earth, DustSource::tree, 0.3f * r);
+        // (Against its own fall too: a big one's every scrape is more than a small one's landing.)
+        if (!(impulse >= 0.1f * std::max(t.spot.strength, landing(t.spot)))) return;
+        tell_landed(*m_breaks, t.spot, point, impulse);
+        m_told.push_back(body);
     };
+    m_told.clear();
     for (const ContactHit& h : m_physics.hits()) {
         struck(h.b, h.impulse, h.normal);         // pushed along the normal (a to b)
         struck(h.a, h.impulse, h.normal * -1.0f); // and a the other way
         landed(h.a, h.impulse, h.point);
         landed(h.b, h.impulse, h.point);
     }
-    const usize felled = topples.empty() ? 0 : topple(topples);
+    std::sort(m_told.begin(), m_told.end());
+    std::vector<Topple> tips;
+    const usize struck_now = topples.size();
+    next_due(topples, tips);
+    usize felled = topples.empty() ? 0 : topple(topples, std::max<usize>(topples.size() - struck_now, m_settings.topples_per_step), true);
+    felled += tips.empty() ? 0 : lay(tips, tips.size(), true, true);
+    show_tips();
     // Where the moving ones are now (resting ones woken too: falling again), as drawn this
     // frame: those the last step moved and those still on their way between two steps.
     std::vector<world::CellCoord> logs_moved;
@@ -841,7 +1331,10 @@ usize Forest::after_step() {
         if (owner == m_by_body.end()) continue;
         const Tree& t = m_cells.at(owner->second.cell).trees[owner->second.index];
         if (!t.fallen) continue;
-        if (std::binary_search(stepped.begin(), stepped.end(), body)) m_falling.try_emplace(body);
+        if (std::binary_search(stepped.begin(), stepped.end(), body)) {
+            // (Woken where it lay: it was still.)
+            m_falling.try_emplace(body, Falling{{}, {}, true});
+        }
         DVec3 position;
         Quat rotation;
         if (m_settings.smooth) {
@@ -913,8 +1406,9 @@ usize Forest::impact(const DVec3& point, float radius, float impulse) {
     }
     std::vector<Topple> topples;
     std::vector<Topple> lays;
+    std::vector<Topple> tips; // near, their trunks not made yet: seen going down
+    std::vector<Break> breaks;
     for (auto& [coord, cell] : m_cells) {
-        if (cell.fallen >= cell.trees.size()) continue;
         // The cell's square on the ground, widened by its tallest tree.
         const double x0 = coord.x * world::k_cell_size, z0 = coord.z * world::k_cell_size;
         const double dx = std::max({x0 - point.x, 0.0, point.x - (x0 + world::k_cell_size)});
@@ -922,23 +1416,36 @@ usize Forest::impact(const DVec3& point, float radius, float impulse) {
         if (std::sqrt(dx * dx + dz * dz) > static_cast<double>(radius) + cell.reach) continue;
         for (u32 i = 0; i < cell.trees.size(); ++i) {
             const Tree& t = cell.trees[i];
-            if (t.fallen) continue;
+            // Down: where it lies, if its trunk could still break.
+            const FallenTree* down = nullptr;
+            if (t.fallen) {
+                if (t.kept || t.tipping || t.broken > 0.0f || !std::isfinite(withstands(t.spot))) continue;
+                down = lying(coord, t);
+                if (down == nullptr || down->logged) continue;
+            }
+            const world::Transform& as = down != nullptr ? down->at : t.spot.at;
             // The nearest point of its trunk (foot to top) to the blow.
-            const DVec3 rel_d = point - t.spot.at.position;
+            const DVec3 rel_d = point - as.position;
             const Vec3 rel{static_cast<float>(rel_d.x), static_cast<float>(rel_d.y), static_cast<float>(rel_d.z)};
-            const Vec3 axis = axis_of(t.spot.at);
-            const float along = std::clamp(dot(rel, axis), 0.0f, t.spot.height);
+            const Vec3 axis = axis_of(as);
+            const float along = std::clamp(dot(rel, axis), down != nullptr ? down->cut : 0.0f, t.spot.height);
             const Vec3 to_trunk = axis * along - rel; // from the blow to the trunk
             const float gap = std::max(0.0f, length(to_trunk) - t.spot.trunk_radius);
             if (gap > radius) continue;
             const float taken = impulse * (1.0f - gap / radius);
+            if (down != nullptr) {
+                if (const float stands = withstands(t.spot); taken >= stands) breaks.push_back({coord, i, taken / stands});
+                continue;
+            }
             if (taken < t.spot.strength) continue;
             const bool snap = snaps(cell, i, taken);
-            (t.body == k_no_body ? lays : topples).push_back({coord, i, to_trunk, taken, snap ? t.spot.chop_at : 0.0f, snap});
+            (t.body != k_no_body ? topples : wants(coord, m_camera) ? tips : lays).push_back({coord, i, to_trunk, taken, snap ? t.spot.chop_at : 0.0f, snap});
         }
     }
-    usize felled = topples.empty() ? 0 : topple(topples);
-    felled += lays.empty() ? 0 : lay(lays);
+    usize felled = topples.empty() ? 0 : topple(topples, m_settings.topples_per_step, true);
+    felled += lays.empty() ? 0 : lay(lays, m_settings.lays_per_impact, true, false);
+    felled += tips.empty() ? 0 : lay(tips, m_settings.lays_per_impact, true, true);
+    if (!breaks.empty()) break_up(breaks);
     return felled;
 }
 
@@ -952,16 +1459,20 @@ bool Forest::strike(BodyId trunk, const DVec3& point, const Vec3& way, float imp
         if (t.body != trunk) continue;
         if (impulse < t.spot.strength) return false;
         std::vector<Topple> one{{ref->cell, i, way, impulse}};
-        return topple(one) != 0;
+        return topple(one, 1, false) != 0;
     }
     return false;
 }
 
 void Forest::reset() {
+    m_due.clear();
+    m_due_sorted = 0;
+    m_waiting = 0;
+    m_tips.clear();
     std::vector<BodyId> moving;
     for (auto& [coord, cell] : m_cells) {
-        if (!cell.chops.empty()) { // notches heal and stumps grow back with the trees (kept ones stay)
-            drop_logs(cell, k_all_trees, moving);
+        if (!cell.chops.empty() || !cell.logs.empty()) { // notches heal and stumps grow back with the trees (kept ones stay)
+            drop_logs(cell, k_all_trees, moving, true);
             std::erase_if(cell.chops, [&](Chop& c) {
                 if (cell.trees[c.index].kept) return false;
                 drop_stump(c);
@@ -970,6 +1481,9 @@ void Forest::reset() {
             show_chops(coord, cell);
             show_logs(coord, cell);
             redraw(coord);
+        }
+        if (std::exchange(cell.due, 0u) > 0) {
+            for (Tree& t : cell.trees) t.due = 0.0f;
         }
         if (cell.fallen == 0) continue;
         u32 left = 0; // kept damage: stays down
@@ -990,6 +1504,8 @@ void Forest::reset() {
             if (t.laid) --m_laid;
             t.fallen = false;
             t.laid = false;
+            t.tipping = false;
+            t.broken = 0.0f;
         }
         m_fallen_count -= cell.fallen - left;
         cell.fallen = left;
@@ -1028,6 +1544,10 @@ usize Forest::forget() {
     m_blending.clear();
     m_shown_moving.clear();
     m_doomed.clear();
+    m_due.clear();
+    m_due_sorted = 0;
+    m_waiting = 0;
+    m_tips.clear();
     m_by_log.clear();
     m_stumps = 0;
     m_trunks = 0;
@@ -1062,7 +1582,15 @@ std::vector<world::CellCoord> Forest::take_redraw() {
 
 std::optional<Forest::TreeRef> Forest::tree_of(BodyId body) const {
     const auto owner = m_by_body.find(body);
-    if (owner == m_by_body.end()) return std::nullopt;
+    if (owner == m_by_body.end()) {
+        // The lower trunk of a broken one is the tree's still; a log is no tree's.
+        const auto log = m_by_log.find(body);
+        const auto cell = log == m_by_log.end() ? m_cells.end() : m_cells.find(log->second.cell);
+        if (cell == m_cells.end() || log->second.index >= cell->second.logs.size()) return std::nullopt;
+        const Log& l = cell->second.logs[log->second.index];
+        if (l.body != body || !l.butt) return std::nullopt;
+        return TreeRef{log->second.cell, cell->second.trees[l.tree].spot.point, true};
+    }
     const Tree& t = m_cells.at(owner->second.cell).trees[owner->second.index];
     return TreeRef{owner->second.cell, t.spot.point, t.fallen};
 }
@@ -1083,24 +1611,63 @@ const std::vector<world::KeptTree>* Forest::records(world::CellCoord cell) const
 
 std::vector<std::pair<world::CellCoord, std::vector<world::KeptTree>>> Forest::damage() const {
     std::vector<std::pair<world::CellCoord, std::vector<world::KeptTree>>> out;
+    const auto keep = [](std::vector<world::KeptTree>& trees, const TreeSpot& spot, const world::Transform& at) -> world::KeptTree& {
+        world::KeptTree& k = trees.emplace_back();
+        k.x = spot.at.position.x;
+        k.z = spot.at.position.z;
+        k.height = spot.height;
+        k.trunk_radius = spot.trunk_radius;
+        k.position = at.position;
+        k.rotation = at.rotation;
+        k.scale = at.scale;
+        return k;
+    };
+    std::unordered_map<world::CellCoord, std::vector<const Topple*>, world::CellCoordHash> due;
+    for (const Topple& t : m_due) due[t.cell].push_back(&t);
+    std::unordered_map<world::CellCoord, std::unordered_map<u32, const Tip*>, world::CellCoordHash> tips;
+    for (const Tip& t : m_tips) tips[t.cell].emplace(t.index, &t);
     for (const auto& [coord, cell] : m_cells) {
         std::vector<world::KeptTree> trees;
+        // Struck and about to fall: down, as it will lie.
+        if (const auto d = due.find(coord); d != due.end()) {
+            for (const Topple* t : d->second) {
+                const Tree& tree = cell.trees[t->index];
+                if (tree.fallen || t->taken != tree.due) continue;
+                const Lie lie = lies(tree.spot, t->away);
+                world::KeptTree& k = keep(trees, tree.spot, tipped(tree.spot.at, lie.turn, lie.angle));
+                k.snapped = snaps(cell, t->index, t->taken);
+                k.cut = k.snapped ? tree.spot.chop_at : 0.0f;
+            }
+        }
+        std::unordered_map<u32, const Log*> butts;
+        for (const Log& l : cell.logs) {
+            if (l.butt) butts.emplace(l.tree, &l);
+        }
         if (const auto f = m_fallen.find(coord); f != m_fallen.end()) {
             for (const FallenTree& ft : f->second.trees) {
                 const auto t = std::lower_bound(cell.trees.begin(), cell.trees.end(), ft.point,
                                                 [](const Tree& x, u32 p) { return x.spot.point < p; });
                 if (t == cell.trees.end() || t->spot.point != ft.point) continue;
-                world::KeptTree& k = trees.emplace_back();
-                k.x = t->spot.at.position.x;
-                k.z = t->spot.at.position.z;
-                k.height = t->spot.height;
-                k.trunk_radius = t->spot.trunk_radius;
-                k.position = ft.at.position;
-                k.rotation = ft.at.rotation;
-                k.scale = ft.at.scale;
+                // Still on its way down (it would hang in the air, kept with no body): as it will lie.
+                world::Transform down = ft.at;
+                const Vec3 up = axis_of(ft.at);
+                if (t->tipping) {
+                    const auto in = tips.find(coord);
+                    const auto tip = in == tips.end() ? decltype(in->second.end()){} : in->second.find(static_cast<u32>(t - cell.trees.begin()));
+                    if (in != tips.end() && tip != in->second.end()) down = tipped(t->spot.at, tip->second->turn, tip->second->end);
+                } else if (!(ft.broken > 0.0f) && !ft.logged && up.y > k_down && m_falling.contains(t->body)) {
+                    const Lie lie = lies(t->spot, up);
+                    down = tipped(t->spot.at, lie.turn, lie.angle);
+                }
+                world::KeptTree& k = keep(trees, t->spot, down);
                 k.cut = ft.cut;
                 k.logged = ft.logged;
                 k.snapped = ft.snapped;
+                if (const auto b = butts.find(static_cast<u32>(t - cell.trees.begin())); b != butts.end() && ft.broken > 0.0f) {
+                    k.broken = ft.broken;
+                    k.butt_position = b->second->at.position;
+                    k.butt_rotation = b->second->at.rotation;
+                }
             }
         }
         // Records that found no tree now (a placement cut short by its
@@ -1173,9 +1740,10 @@ void Forest::drop_stump(Chop& chop) {
     --m_stumps;
 }
 
-void Forest::drop_logs(Cell& cell, u32 tree, std::vector<BodyId>& now) {
+void Forest::drop_logs(Cell& cell, u32 tree, std::vector<BodyId>& now, bool keep) {
     std::erase_if(cell.logs, [&](const Log& l) {
         if (tree != k_all_trees && l.tree != tree) return false;
+        if (keep && l.butt && cell.trees[l.tree].kept) return false;
         if (l.body != k_no_body) {
             m_by_log.erase(l.body);
             const std::optional<BodyState> st = m_physics.state(l.body);
@@ -1197,7 +1765,15 @@ void Forest::show_logs(world::CellCoord coord, const Cell& cell) {
     fc.logs.reserve(cell.logs.size());
     for (u32 k = 0; k < cell.logs.size(); ++k) {
         const Log& l = cell.logs[k];
-        fc.logs.push_back({cell.trees[l.tree].spot.point, l.index, l.at, l.moving});
+        FallenLog& shown = fc.logs.emplace_back(FallenLog{cell.trees[l.tree].spot.point, l.index, l.at, l.moving});
+        if (l.butt) {
+            shown.butt = true;
+            // (As its tree was felled: its chop is told so only once it is down.)
+            if (const FallenTree* const tree = lying(coord, cell.trees[l.tree])) {
+                shown.cut = tree->cut;
+                shown.snapped = tree->snapped;
+            }
+        }
         if (l.body == k_no_body) continue;
         if (const auto at = m_by_log.find(l.body); at != m_by_log.end()) at->second = {coord, k};
     }
@@ -1219,23 +1795,39 @@ void Forest::make_logs(world::CellCoord coord, Cell& cell, Chop& chop) {
             lies.rotation = st->rotation;
         }
     }
+    // Broken: its lower trunk lies elsewhere, and is cut up as well.
+    const auto lower = tree.broken > 0.0f ? std::find_if(cell.logs.begin(), cell.logs.end(),
+                                                         [&](const Log& l) { return l.butt && l.tree == chop.index; })
+                                          : cell.logs.end();
+    const BodyId butt = lower != cell.logs.end() ? lower->body : k_no_body;
+    world::Transform butt_lies = lower != cell.logs.end() ? lower->at : lies;
+    if (butt != k_no_body) {
+        if (const std::optional<BodyState> st = m_physics.state(butt)) {
+            butt_lies.position = st->position;
+            butt_lies.rotation = st->rotation;
+        }
+    }
     // From the cut up while the trunk (thinning to nothing at the top) is thick enough.
     const float length = s.log_length;
     std::vector<BodyDesc> descs;
     std::vector<Log> logs;
+    float next = chop.cut;
     for (u32 k = 0; k < std::min<u32>(m_settings.chop_logs, 255u); ++k) {
-        const float from = chop.cut + static_cast<float>(k) * length;
+        if (next < tree.broken && next + length > tree.broken) next = tree.broken; // (none across the break)
+        const float from = next;
+        next += length;
+        const world::Transform& part = from < tree.broken ? butt_lies : lies;
         const float mid = from + 0.5f * length;
         const float r = s.trunk_radius * (1.0f - mid / std::max(s.height, 0.01f));
         // (No thicker than half its length: a capsule that long.)
         if (!(from + length <= s.height) || !(r >= m_settings.chop_log_min_radius) || !(length > 0.01f)) break;
         if (!(r < 0.5f * length)) continue;
-        const Vec3 up = rotate(lies.rotation, Vec3{0.0f, mid, 0.0f});
+        const Vec3 up = rotate(part.rotation, Vec3{0.0f, mid, 0.0f});
         Log& l = logs.emplace_back();
         l.tree = chop.index;
         l.index = static_cast<u8>(k);
-        l.at.position = lies.position + DVec3{up.x, up.y, up.z};
-        l.at.rotation = lies.rotation;
+        l.at.position = part.position + DVec3{up.x, up.y, up.z};
+        l.at.rotation = part.rotation;
         l.at.scale = {r, length, r};
         BodyDesc d;
         const float half = std::max(0.5f * length - r, 0.005f);
@@ -1250,13 +1842,22 @@ void Forest::make_logs(world::CellCoord coord, Cell& cell, Chop& chop) {
         descs.push_back(d);
     }
     if (logs.empty()) return;
-    if (tree.body != k_no_body) {
+    if (lower != cell.logs.end()) {
+        m_by_log.erase(butt);
+        cell.logs.erase(lower);
+    }
+    tree.broken = 0.0f;
+    entry->broken = 0.0f;
+    if (tree.body != k_no_body || butt != k_no_body) {
         // The top's body gives way to its logs' (first: one made inside another is thrown out).
-        const BodyId top = tree.body;
-        m_by_body.erase(top);
-        m_falling.erase(top);
+        std::vector<BodyId> whole;
+        for (const BodyId b : {tree.body, butt}) {
+            if (b != k_no_body) whole.push_back(b);
+        }
+        m_by_body.erase(tree.body);
+        m_falling.erase(tree.body);
         tree.body = k_no_body;
-        m_physics.remove_many(std::span<const BodyId>(&top, 1));
+        m_physics.remove_many(whole);
         const std::vector<BodyId> ids = m_physics.add_many(descs);
         for (usize k = 0; k < logs.size(); ++k) {
             logs[k].body = ids[k];
@@ -1291,6 +1892,8 @@ void Forest::stand(world::CellCoord coord, Cell& cell, u32 index, std::vector<Bo
         if (t.laid) --m_laid;
         t.fallen = false;
         t.laid = false;
+        t.tipping = false;
+        t.broken = 0.0f;
         --cell.fallen;
         --m_fallen_count;
         cell.next = 0; // its trunk made again where it stood
@@ -1365,7 +1968,7 @@ Forest::ChopResult Forest::chop(world::CellCoord coord, u32 point, const DVec3& 
         // Chopped down: blows on its top where it lies go toward cutting it into logs.
         const auto lying = std::lower_bound(cell.chops.begin(), cell.chops.end(), index,
                                             [](const Chop& c, u32 i) { return c.index < i; });
-        if (lying == cell.chops.end() || lying->index != index || !lying->felled || lying->logged || tree.kept ||
+        if (lying == cell.chops.end() || lying->index != index || !lying->felled || lying->logged || tree.kept || tree.tipping ||
             !(tree.spot.log_length > 0.0f)) {
             return result;
         }
@@ -1414,12 +2017,12 @@ Forest::ChopResult Forest::chop(world::CellCoord coord, u32 point, const DVec3& 
             // Not cut: it falls as any felled tree does, its notch gone with it (topple, lay).
             one[0].cut = 0.0f;
             result.stage = stage_of(*chop, tree.spot);
-            result.felled = (near ? topple(one) : lay(one)) > 0;
+            result.felled = (near ? topple(one, 1, false) : lay(one, 1, false, false)) > 0;
             if (!result.felled) show_chops(coord, cell);
             redraw(coord);
             return result;
         }
-        const usize fell = near ? topple(one) : lay(one);
+        const usize fell = near ? topple(one, 1, false) : lay(one, 1, false, false);
         // (topple and lay touch no chop of a tree cut: the iterator holds.)
         chop->felled = fell > 0;
         chop->felled_at = m_steps;
@@ -1447,7 +2050,12 @@ ForestStats Forest::stats() const {
             }
         }
     }
-    for (const auto& [coord, cell] : m_cells) s.logs += static_cast<u32>(cell.logs.size());
+    for (const auto& [coord, cell] : m_cells) {
+        for (const Log& l : cell.logs) ++(l.butt ? s.broken : s.logs);
+    }
+    s.queued = m_waiting;
+    s.tipping = static_cast<u32>(m_tips.size());
+    s.unbroken = m_unbroken;
     s.regrown = m_regrown;
     s.trunks = m_trunks;
     s.falling = static_cast<u32>(m_falling.size());

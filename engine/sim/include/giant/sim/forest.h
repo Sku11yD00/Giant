@@ -10,7 +10,10 @@
 // when what it rests on goes. Fallen trees are drawn where they lie
 // (fallen()), until reset() stands them up again. Far off, where trunks
 // have no bodies, a blow lays its trees down at once where they would fall
-// (impact()); a felled tree throws up dust where it lands (set_dust).
+// (impact()); a felled tree throws up dust where it lands (set_dust). A tree
+// that lands hard, or is struck hard where it lies, breaks once more, at
+// TreeSpot::break_at: its lower trunk and its crown lie and roll as bodies of
+// their own (FallenTree::broken, FallenLog::butt).
 //
 //   Forest forest(physics);
 //   forest.set_cell(cell, serial, trees); // a scatter cell's trees, each time it is placed
@@ -26,7 +29,11 @@
 // of the camera get trunks; past a cell more their standing trunks go
 // (fallen ones stay), and a cell with none fallen is forgotten (set_cell
 // brings it back). At most topples_per_step trees start falling a step
-// (the hardest struck first), max_falling are falling at once and
+// (the hardest struck first) and max_falling are falling at once; the rest
+// a blow is enough for wait their turn, the hardest struck first: they start
+// falling over the next steps, and once max_falling do they tip over as a
+// rod about its foot instead, with no body (tips_per_step a step), and lie
+// as a tree far off does. A wood stamped flat goes down in one sweep.
 // max_fallen lie fallen; blows past that are shrugged off. A fallen tree
 // belongs to its cell's placement: a cell placed again (another serial)
 // stands its trees up afresh, but for those standing where they stood (the
@@ -41,6 +48,7 @@
 #include "giant/world/damage.h"
 #include "giant/world/scene.h"
 
+#include <functional>
 #include <optional>
 #include <unordered_map>
 #include <unordered_set>
@@ -65,6 +73,11 @@ struct TreeSpot {
     float chop_at = 0.0f;
     // Chopped down, its top can be cut into logs this long (metres; 0: it cannot).
     float log_length = 0.0f;
+    // Down, its trunk breaks at break_at (metres over the foot; 0: it cannot; under 0: asked for
+    // when it is about to, Forest::break_height) under a blow `breaks` times what a tree its size
+    // gets landing flat, each tree 0.7 to 1.5 of that (0: never).
+    float breaks = 0.0f;
+    float break_at = 0.0f;
 };
 
 // A fallen tree: where it is (its foot's transform, moved as its trunk fell).
@@ -82,6 +95,9 @@ struct FallenTree {
     // frame, so whoever draws it keeps it out of what is costly to change (the voxel world)
     // until it lies still.
     bool moving = false;
+    // Its trunk broke again, this high (metres over its foot, as it stood): `at` is the crown's,
+    // all of it above that; the lower trunk is the cell's log with `butt` set. 0: in one piece.
+    float broken = 0.0f;
 };
 
 // A log cut from a chopped-down tree's top (Forest::chop on it where it lies): a cylinder
@@ -91,6 +107,12 @@ struct FallenLog {
     u8 index = 0;  // which of its logs, from the cut up
     world::Transform at;
     bool moving = false; // as FallenTree::moving
+    // Not a log: the lower trunk of a tree broken where it lies (FallenTree::broken), from its foot
+    // (`cut` over 0: from there, splintered if `snapped`) up to the break. `at` is then the tree's
+    // transform as that part of it lies, the tree's own scale in it.
+    bool butt = false;
+    float cut = 0.0f;
+    bool snapped = false;
 };
 
 // A tree with an axe's notch in it (Forest::chop), or the stump of one chopped down. The notch
@@ -124,7 +146,9 @@ struct ForestSettings {
     u32 topples_per_step = 64;   // trees that may start falling in one after_step or impact
     u32 max_falling = 512;       // moving (awake) at once
     u32 max_fallen = 1u << 14;   // fallen at once (resting ones asleep)
-    u32 lays_per_impact = 2048;  // trees with no trunk body an impact lays down at most
+    u32 lays_per_impact = 2048;  // trees with no trunk body an impact lays down at once (or breaks where they lie)
+    u32 tips_per_step = 256;     // struck trees past what may fall as bodies, tipped over with none, a step
+    u32 breaks_per_step = 32;    // lying trunks (with bodies) that may break in one after_step or impact
     float density = 700.0f;      // kilograms a cubic metre (wood)
     // Falling trees drawn between the last two fixed steps (PhysicsWorld::drawn),
     // smooth at any frame rate; off: where the last step left them.
@@ -161,12 +185,16 @@ struct ForestStats {
     float spin_peak = 0.0f;
     u32 fallen = 0;   // falling or fallen
     u32 refused = 0;  // trunks the physics world refused (bad numbers, or full), in all
-    u32 shrugged = 0; // blows enough to fell a tree left out (the caps), in all
+    u32 shrugged = 0; // blows enough to fell a tree left out (max_fallen; an axe's: any cap), in all
+    u32 queued = 0;   // trees struck hard enough, waiting their turn to fall
+    u32 tipping = 0;  // tipping over with no body
     u32 laid = 0;     // fallen with no body (laid down where they fell: far off), now
     u32 kept = 0;     // of those, lying as the scene's kept damage says (they stay down)
     u32 chopped = 0;  // trees with a notch in them, or chopped down, or snapped
     u32 snapped = 0;  // of those, snapped by a blow
     u32 logs = 0;     // logs lying
+    u32 broken = 0;   // fallen trees whose trunk broke again
+    u32 unbroken = 0; // trunks that would have but for breaks_per_step (or lays_per_impact), in all
     u32 regrown = 0;  // chopped-down trees stood up again by chop_regrow, in all
 };
 
@@ -192,13 +220,14 @@ public:
     // Every known cell's fallen trees as kept damage (keep_damage), by cell
     // (x then z; a cell with none fallen listed with none), with the records
     // it was given that found no tree (kept for when the tree is placed
-    // again). Kept trees never count against max_fallen.
+    // again). Kept trees never count against max_fallen. A tree on its way down, or about to
+    // fall, is given as it will lie.
     std::vector<std::pair<world::CellCoord, std::vector<world::KeptTree>>> damage() const;
     // A cell gone (its placements left): its trunks, fallen or not, go.
     void remove_cell(world::CellCoord cell);
     // The placement a cell's trees are of (0: not known).
     u64 serial(world::CellCoord cell) const;
-    // Its trees fallen now (0: none, or not known).
+    // Its trees fallen now, or struck and about to (0: none, or not known).
     u32 fallen_in(world::CellCoord cell) const;
     // Whether set_cell should be given the cell's trees (it is in reach of `camera`).
     bool wants(world::CellCoord cell, const DVec3& camera) const;
@@ -220,7 +249,8 @@ public:
     // topple away from it. Returns how many. A tree whose trunk has no body
     // (far from the camera, or still waiting) is laid down at once where it
     // would fall, its top on what is there, with no body (at most
-    // lays_per_impact, the hardest struck first).
+    // lays_per_impact now, the hardest struck first; near the camera it is seen tipping over). Those past what may
+    // start now are not counted: they fall over the next steps.
     usize impact(const DVec3& point, float radius, float impulse);
     // A blow (N s) on the standing tree whose trunk this is, at `point` along `way`: whether it
     // topples (false: too weak for it, not a standing tree, or as many fall as may).
@@ -250,6 +280,9 @@ public:
     void set_dust(Dust* dust) { m_dust = dust; }
     // Where trunks snapping, roots giving way and trees landing are told (none: nowhere). Not owned.
     void set_breaks(BreakEvents* breaks) { m_breaks = breaks; }
+    // How high the trunk of the tree at a cell's point breaks (metres over its foot; 0: it cannot;
+    // none: not known yet, it stays whole this time), for spots whose break_at is under 0.
+    std::function<std::optional<float>(world::CellCoord, u32 point)> break_height;
     // Every fallen tree stands again (their bodies go; trunks made again by
     // the next syncs). A simulation stopping.
     void reset();
@@ -283,6 +316,9 @@ private:
         bool fallen = false;
         bool laid = false; // fallen with no body: laid down (lay())
         bool kept = false; // laid as the scene's kept damage says: stays down
+        bool tipping = false; // laid, on its way down (m_tips)
+        float due = 0.0f;  // struck this hard (N s) and waiting its turn to fall (0: not)
+        float broken = 0.0f; // fallen, its trunk broken there: `body` is the crown's, the rest a Log (butt)
     };
     struct Chop {
         u32 index = 0; // in the cell's trees
@@ -303,6 +339,7 @@ private:
         BodyId body = k_no_body; // none: lying where it was cut (far from the camera, or refused)
         world::Transform at;     // scale: radius, length, radius
         bool moving = false;     // FallenLog::moving
+        bool butt = false;       // FallenLog::butt (`at`: the tree's transform)
     };
     struct Cell {
         u64 serial = 0;
@@ -310,6 +347,7 @@ private:
         usize next = 0;   // trees before it have their body (or fell)
         u32 trunks = 0;   // standing trunks with bodies
         u32 fallen = 0;
+        u32 due = 0;        // waiting their turn to fall
         float reach = 0.0f; // its tallest tree's height and radius (metres)
         std::vector<Chop> chops; // its notched and chopped-down trees, by index
         std::vector<Log> logs;   // by tree, then index
@@ -327,15 +365,39 @@ private:
         float cut = 0.0f;   // chopped or snapped: what falls is the tree above this (0: whole)
         bool snap = false;  // snapped by the blow (topple and lay leave its stump)
     };
-    struct Falling {};
+    // How fast its two ends went after the last fixed step (`seen`: known), and the hardest blow it
+    // took in one since the last after_step (N s on its end; `by_top`: its top's speed changed most).
+    struct Falling {
+        Vec3 foot{};
+        Vec3 top{};
+        bool seen = false;
+        bool by_top = false;
+        float blow = 0.0f;
+        u64 dusted = 0; // m_fixed_steps when it last threw up dust (0: not yet)
+    };
+    void feel(BodyId body, Falling& f) const;
+    // A lying (or landing) trunk to break.
+    struct Break {
+        world::CellCoord cell;
+        u32 index = 0;
+        float over = 0.0f; // the blow, against what it stands
+    };
 
     void sync(const DVec3& camera, u32 budget);
     // Every body of the cell's trees to go (m_doomed), fallen ones standing again.
     void drop_bodies(world::CellCoord coord, Cell& cell);
     // A cell's standing trunks to go (m_doomed: they leave within the syncs' budget).
     void drop_trunks(Cell& cell);
-    // (`cut`: only the trunk above that height.)
-    BodyDesc trunk(const TreeSpot& spot, Motion motion, float cut = 0.0f) const;
+    // (`cut`: only the trunk above that height; `top`: and under that one.)
+    BodyDesc trunk(const TreeSpot& spot, Motion motion, float cut = 0.0f, float top = 0.0f) const;
+    // How hard a tree lands falling flat (N s), and the blow that breaks its trunk once it is down.
+    float landing(const TreeSpot& spot) const;
+    float withstands(const TreeSpot& spot) const;
+    // Where a felled tree was cut or snapped (0: it fell whole).
+    static float cut_of(const Cell& cell, u32 index);
+    FallenTree* lying(world::CellCoord coord, const Tree& tree);
+    // Trunks that broke where they lie, or landing: each becomes its lower trunk and its crown.
+    usize break_up(std::vector<Break>& breaks);
     // The cell's chops as chopped() shows them.
     void show_chops(world::CellCoord coord, const Cell& cell);
     // Whether a blow of `taken` snaps the tree in two rather than tearing it up.
@@ -356,15 +418,50 @@ private:
     // The logs of one tree (index; all: k_all_trees) to go: moving bodies into `now` (to be
     // removed at once), resting ones within the syncs' budget.
     static constexpr u32 k_all_trees = 0xFFFFFFFFu;
-    void drop_logs(Cell& cell, u32 tree, std::vector<BodyId>& now);
+    // (`keep`: but the lower trunks of trees that stay down as the scene's kept damage says.)
+    void drop_logs(Cell& cell, u32 tree, std::vector<BodyId>& now, bool keep = false);
     // The cell's logs as fallen() shows them.
     void show_logs(world::CellCoord coord, const Cell& cell);
     // A chopped-down tree stands again whole (chop_regrow).
     void stand(world::CellCoord coord, Cell& cell, u32 index, std::vector<BodyId>& now);
     void regrow();
-    usize topple(std::vector<Topple>& topples);
-    // Trees with no trunk body laid down where they fall (no body).
-    usize lay(std::vector<Topple>& lays);
+    // A tree tipping over about its foot with no body, a step at a time (the angle from how it stood).
+    struct Tip {
+        world::CellCoord cell;
+        u32 index = 0; // in the cell's trees
+        Vec3 turn{};   // about this axis
+        float angle = 0.0f;
+        float was = 0.0f; // a step ago
+        float rate = 0.0f;
+        float end = 0.0f; // lying
+        float height = 1.0f;
+        bool landed = false;
+        bool told = false; // heard, its dust thrown up
+    };
+    static void advance(Tip& t);
+    // Where the tipping trees are now; those down lie.
+    void show_tips();
+    // How a tree falling `away` comes to lie: turned so far about an axis through its foot.
+    struct Lie {
+        Vec3 turn{};
+        float angle = 0.0f;
+    };
+    Lie lies(const TreeSpot& spot, const Vec3& away) const;
+    static world::Transform tipped(const world::Transform& foot, const Vec3& turn, float angle);
+    // Earth thrown up at a tree's foot (m_dust set).
+    void torn_up(const TreeSpot& spot);
+    // (`starting`: trees starting to fall now, not counted as fallen yet.)
+    void hold(const Topple& t, usize starting);
+    void not_due(Cell& cell, Tree& tree);
+    // The cell's waiting trees, out of the queues.
+    std::vector<Topple> take_due(world::CellCoord coord, Cell& cell);
+    // Those whose turn it is this step.
+    void next_due(std::vector<Topple>& topples, std::vector<Topple>& tips);
+    // (At most `most`; `rest_later`: those past the caps wait their turn; else they are shrugged off.)
+    usize topple(std::vector<Topple>& topples, usize most, bool rest_later);
+    // Trees with no trunk body laid down where they fall (no body), at most `most`; `tip`: any
+    // trees, tipping over to there from where they stand.
+    usize lay(std::vector<Topple>& lays, usize most, bool rest_later, bool tip);
     // Which way a tree struck `away` falls: across its trunk.
     static Vec3 across_of(const world::Transform& at, const Vec3& away);
     void settle();
@@ -395,6 +492,14 @@ private:
     std::unordered_map<BodyId, LogAt> m_by_log;
     Log* log_of(BodyId body, const LogAt& at);
     u64 m_steps = 0;              // after_step calls
+    u64 m_fixed_steps = 0;        // of the physics
+    // Struck trees waiting their turn, the first m_due_sorted in order (the hardest last). An entry whose blow is not
+    // its tree's `due` is stale (struck harder since, or fallen): passed over.
+    std::vector<Topple> m_due;
+    usize m_due_sorted = 0;
+    u32 m_waiting = 0;            // trees with a `due`, in all
+    std::vector<Tip> m_tips;
+    u64 m_due_step = 0;           // the fixed step they were last let fall at
     u32 m_regrown = 0;
     FallenTrees m_fallen;
     ChoppedTrees m_chopped;
@@ -405,6 +510,8 @@ private:
     u32 m_fallen_count = 0;
     u32 m_refused = 0;
     u32 m_shrugged = 0;
+    u32 m_unbroken = 0;
+    std::vector<BodyId> m_told; // trunks whose landing a contact told of, this step
     float m_spin = 0.0f;
     float m_spin_peak = 0.0f;
     u32 m_laid = 0;

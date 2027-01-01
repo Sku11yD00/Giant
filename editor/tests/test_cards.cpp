@@ -255,7 +255,7 @@ GIANT_TEST("editor cards: the Grime card shows a surface's own values, a drag ch
     for (int i = 0; i < 3; ++i) imgui_frame(ImVec2(-100, -100), false, draw);
     GIANT_CHECK(sets == 0 && state.scene.find(id)->material.grime == world::Grime{}); // (looked at only: all automatic)
     const auto rows = [&] { return static_cast<int>(std::lround(drawn / next)); };
-    GIANT_CHECK(rows() == 6);
+    GIANT_CHECK(rows() == 8);
     // Each row dragged a little: it starts from brick's own value and is the only one chosen; its dot
     // puts it back to automatic.
     const world::GrimeValues own = world::grime_of(state.scene.find(id)->material);
@@ -269,8 +269,10 @@ GIANT_TEST("editor cards: the Grime card shows a surface's own values, a drag ch
                           {&world::Grime::ground, own.ground, 1.0f},
                           {&world::Grime::ground_height, own.ground_height,
                            world::k_grime_ground_height_max - world::k_grime_ground_height_min},
-                          {&world::Grime::seam, own.seam, world::k_grime_seam_max}};
-    for (int k = 0; k < 6; ++k) {
+                          {&world::Grime::seam, own.seam, world::k_grime_seam_max},
+                          {&world::Grime::streaks, own.streaks, 1.0f},
+                          {&world::Grime::algae, own.algae, 1.0f}};
+    for (int k = 0; k < 8; ++k) {
         const Row& row = fields[k];
         const ImVec2 at(left + 20.0f, top + next * static_cast<float>(k));
         imgui_frame(at, false, draw);
@@ -300,7 +302,7 @@ GIANT_TEST("editor cards: the Grime card shows a surface's own values, a drag ch
     set({{"body", "dynamic"}});
     GIANT_CHECK(rows() == 3);
     set({{"body", "fixed"}});
-    GIANT_CHECK(rows() == 6);
+    GIANT_CHECK(rows() == 8);
     world::Entity cloth = *state.scene.find(id);
     cloth.shape = world::Shape::cloth;
     const auto draw_cloth = [&] {
@@ -446,12 +448,12 @@ GIANT_TEST("editor cards: each thing a scatter layer spreads has the grime rows 
     GIANT_CHECK(touched == (std::set<usize>{0, 1, 2}));
     for (usize k = 0; k < 2; ++k) {
         const world::Grime& g = state.scene.scatter[0].items[k].material.grime;
-        GIANT_CHECK(g.copy_tone && g.noise && g.noise_size && g.ground && g.ground_height && g.seam);
+        GIANT_CHECK(g.copy_tone && g.noise && g.noise_size && g.ground && g.ground_height && g.seam && g.streaks && g.algae);
     }
     {
         const world::Grime& g = state.scene.scatter[0].items[2].material.grime;
         GIANT_CHECK(g.smudges && g.prints && g.dust && g.spots);
-        GIANT_CHECK(!g.copy_tone && !g.noise && !g.noise_size && !g.ground && !g.ground_height && !g.seam);
+        GIANT_CHECK(!g.copy_tone && !g.noise && !g.noise_size && !g.ground && !g.ground_height && !g.seam && !g.streaks && !g.algae);
     }
     // Grown by the GPU: its brightness alone.
     state.scene.scatter[0].dense = true;

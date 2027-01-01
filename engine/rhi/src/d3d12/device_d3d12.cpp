@@ -83,11 +83,12 @@ constexpr u64 k_staging_alignment = D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT; // 5
 // is left), so a large buffer never needs a chunk of its own.
 constexpr u64 k_staging_min_piece = 64u << 10;
 // Timestamp queries per frame slot: the frame list's start and end, the
-// upload list's start, then a start and end per timing scope.
+// upload list's start and end, then a start and end per timing scope.
 constexpr u32 k_query_frame_begin = 0;
 constexpr u32 k_query_frame_end = 1;
 constexpr u32 k_query_upload_begin = 2;
-constexpr u32 k_query_first_scope = 3;
+constexpr u32 k_query_upload_end = 3;
+constexpr u32 k_query_first_scope = 4;
 constexpr u32 k_query_count = k_query_first_scope + 2 * k_max_gpu_timings;
 constexpr u32 k_untimed = ~0u; // an open scope past the cap
 // Flip-model swap chains cannot be created as sRGB, but their views can:
@@ -340,7 +341,7 @@ struct Frame {
     const u64* ticks = nullptr;             // timing_readback, mapped
     std::vector<GpuTiming> timings;         // this slot's scopes (names; ms once read)
     u64 timed_frame = 0;                    // frames begun when it was recorded; 0: nothing pending
-    bool upload_timed = false;              // the upload list wrote k_query_upload_begin
+    bool upload_timed = false;              // the upload list wrote k_query_upload_begin and _end
 };
 
 class D3D12Device;
@@ -510,6 +511,7 @@ public:
     }
     std::span<const GpuTiming> gpu_timings() const override { return m_gpu_timings; }
     float gpu_frame_ms() const override { return m_gpu_frame_ms; }
+    float gpu_upload_ms() const override { return m_gpu_upload_ms; }
     bool read_texture_into(TextureHandle texture, std::vector<u8>& pixels) override;
     std::vector<u8> read_buffer(BufferHandle buffer) override;
     void wait_idle() override;
@@ -719,6 +721,7 @@ private:
     u64 m_timestamp_frequency = 0; // ticks per second; 0: no GPU timing
     std::vector<GpuTiming> m_gpu_timings; // of the newest finished frame
     float m_gpu_frame_ms = 0.0f;
+    float m_gpu_upload_ms = 0.0f;
     u64 m_timings_frame = 0; // the frame (frames begun) they came from
 
     PipelineHandle m_ui_pipeline;
@@ -1408,11 +1411,10 @@ void D3D12Device::collect_timings() {
     const auto span_ms = [ms_per_tick](u64 begin, u64 end) {
         return end > begin ? static_cast<float>(static_cast<double>(end - begin) * ms_per_tick) : 0.0f;
     };
-    u64 start = ticks[k_query_frame_begin];
-    if (newest->upload_timed) {
-        start = std::min(start, ticks[k_query_upload_begin]); // the uploads ran first
-    }
-    m_gpu_frame_ms = span_ms(start, ticks[k_query_frame_end]);
+    // (The uploads ran first, a submission of their own. Not from their start to the frame's end: between the two
+    // the GPU may stand idle, waiting to be handed the frame.)
+    m_gpu_upload_ms = newest->upload_timed ? span_ms(ticks[k_query_upload_begin], ticks[k_query_upload_end]) : 0.0f;
+    m_gpu_frame_ms = m_gpu_upload_ms + span_ms(ticks[k_query_frame_begin], ticks[k_query_frame_end]);
     m_gpu_timings.resize(newest->timings.size());
     for (usize i = 0; i < newest->timings.size(); ++i) {
         const usize query = k_query_first_scope + 2 * i;
@@ -2619,6 +2621,19 @@ void D3D12Device::end_frame() {
         }
     }
     m_recording = false;
+    // Both lists are closed before the wait below and before either is sent: closing the frame's can take the
+    // driver long, and the GPU, done with the frame before or with the uploads, would stand idle for it.
+    bool upload_closed = false;
+    if (m_upload_open) {
+        if (frame.upload_timed) {
+            m_upload_list->EndQuery(frame.queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, k_query_upload_end);
+            m_upload_list->ResolveQueryData(frame.queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP,
+                                            k_query_upload_begin, 2, frame.timing_readback.Get(),
+                                            u64{k_query_upload_begin} * sizeof(u64));
+        }
+        upload_closed = check_gpu(m_upload_list->Close(), "Close(upload)");
+    }
+    const bool frame_closed = check_gpu(m_list->Close(), "Close");
     // A frame goes to the GPU only once the frame before it is done there:
     // at most one frame's work queued at a time; the CPU still records the
     // next frame while the GPU draws this one. Sent while the frame before
@@ -2645,18 +2660,13 @@ void D3D12Device::end_frame() {
     // list runs, as the tracked states say. Same queue, so in order; no wait.
     if (m_upload_open) {
         m_upload_open = false;
-        if (frame.upload_timed) {
-            m_upload_list->ResolveQueryData(frame.queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP,
-                                            k_query_upload_begin, 1, frame.timing_readback.Get(),
-                                            u64{k_query_upload_begin} * sizeof(u64));
-        }
         // (Not sent once the device is lost, a hang found by the wait above too.)
-        if (check_gpu(m_upload_list->Close(), "Close(upload)") && !m_lost) {
+        if (upload_closed && !m_lost) {
             ID3D12CommandList* uploads[] = {m_upload_list.Get()};
             m_queue->ExecuteCommandLists(1, uploads);
         } else {
             // The frame's list would read resources never filled, and the
-            // upload's start time was never written: stop using the device.
+            // upload's times were never written: stop using the device.
             frame.upload_timed = false;
             if (!m_lost) {
                 log_error("rhi", "d3d12: the frame's upload list failed; treating the device as lost");
@@ -2664,7 +2674,7 @@ void D3D12Device::end_frame() {
             }
         }
     }
-    if (check_gpu(m_list->Close(), "Close") && !m_lost) {
+    if (frame_closed && !m_lost) {
         ID3D12CommandList* lists[] = {m_list.Get()};
         m_queue->ExecuteCommandLists(1, lists);
     } else if (!m_lost) {

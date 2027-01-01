@@ -11,6 +11,7 @@ giant_module(render
     src/streaming.cpp
     src/skin_lod.cpp
     src/smaa.cpp
+    src/frost_map.cpp
     src/voxel_scene.cpp
     src/instance_store.cpp
     src/terrain_paint.cpp
@@ -33,9 +34,10 @@ giant_module(render
     src/graphics_quality.cpp
   DEPENDS core rhi geometry voxel
 )
-# The foam's pictures, built in (giant::render::embedded::water_foam_sea(), water_foam_river()): 512 x 512
-# samples each of one byte, rows from the top (data/README.md says where they are from).
-foreach(picture water_foam_sea water_foam_river)
+# Pictures built in (giant::render::embedded::water_foam_sea(), water_foam_river(), frost_ferns()): the
+# foam's 512 x 512 samples each, the frost on glass's 1024 x 1024 (src/frost_map.h), of one byte, rows
+# from the top (data/README.md says where they are from).
+foreach(picture water_foam_sea water_foam_river frost_ferns)
   set(picture_cpp ${CMAKE_CURRENT_BINARY_DIR}/${picture}.cpp)
   add_custom_command(
     OUTPUT ${picture_cpp}
@@ -81,6 +83,7 @@ giant_shaders(render
     shaders/resolve.slang:ps_direct:pixel:resolve_direct_ps
     shaders/resolve.slang:ps_glass:pixel:resolve_glass_ps
     shaders/resolve.slang:cs_bounce:compute:resolve_bounce_cs
+    shaders/resolve.slang:cs_bounce_glass:compute:resolve_bounce_glass_cs
     shaders/resolve.slang:cs_sun:compute:resolve_sun_cs
     shaders/resolve.slang:cs_sun_open:compute:resolve_sun_open_cs
     shaders/resolve.slang:cs_sun_view:compute:resolve_sun_view_cs
@@ -190,6 +193,18 @@ foreach(kind wispy streaky round)
   target_sources(giant_render PRIVATE ${cirrus_cpp})
 endforeach()
 
+# What grime lays on walls (tools/make_wear_textures.py makes them from pictures): assets::wear_snow() and so on.
+foreach(kind snow streaks algae)
+  set(wear_cpp ${CMAKE_CURRENT_BINARY_DIR}/wear_${kind}.cpp)
+  add_custom_command(
+    OUTPUT ${wear_cpp}
+    COMMAND ${CMAKE_COMMAND} -DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/assets/wear_${kind}.bc4 -DOUTPUT=${wear_cpp}
+            -DNAME=wear_${kind} -DNAMESPACE=render::assets -P ${PROJECT_SOURCE_DIR}/cmake/embed_file.cmake
+    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/assets/wear_${kind}.bc4 ${PROJECT_SOURCE_DIR}/cmake/embed_file.cmake
+    VERBATIM)
+  target_sources(giant_render PRIVATE ${wear_cpp})
+endforeach()
+
 giant_module_tests(render
   SHARDS 4
   SOURCES
@@ -202,6 +217,7 @@ giant_module_tests(render
     tests/test_light_occlusion.cpp
     tests/test_lights.cpp
     tests/test_mirror.cpp
+    tests/test_frost_map.cpp
     tests/test_local_shadows.cpp
     tests/test_streaming.cpp
     tests/test_voxel_scene.cpp

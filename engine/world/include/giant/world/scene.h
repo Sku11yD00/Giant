@@ -582,12 +582,21 @@ struct Grime {
     // The ground reaches up the foot of what stands on it, metres (0 to 0.5: where its specks end, not its
     // soil), so nothing meets the terrain in a hard line. Where `ground` shows,
     // and on a rock's shoulders; not on flat tops, on a small thing at most a tenth of its size, on what
-    // stands on a road none. Inside walls whose floor lies flush with the terrain take it too: 0 on those.
+    // stands on a road none. None under a roof (as the ground's dirt).
     // From the terrain's own heights: relief under 0.1 m or so. Automatic by surface: dirt 0.25, brick, concrete,
     // stone and plaster 0.22, wood and standard 0.18, metal 0.12, foliage and flesh 0. Not a band: the terrain's own
     // look as soil against it (a crust centimetres high), specks of earth splashed higher and a film under them, none
     // from this height up (seam_cover).
     std::optional<float> seam;
+    // Rain streaks (0 to 1): dark runs of dirt that rainwater leaves down outside walls, strongest under the wall's
+    // top, fainter all the way down. Only on sides that stand outdoors (never inside a building or under a roof), on what
+    // stays put, within 120 m of the camera. Automatic by surface: concrete and plaster 0.5, brick and stone 0.35,
+    // metal 0.3, wood 0.2, the rest 0 (standard too: what it is made of is not known, a car as likely as a wall).
+    std::optional<float> streaks;
+    // Algae (0 to 1): a green film in patches at an outside wall's damp foot, up to 0.7 m, more on the sides turned
+    // north (-z). Where streaks show. Automatic by surface: stone 0.5, brick and concrete 0.35, plaster and wood 0.3, the
+    // rest 0.
+    std::optional<float> algae;
     // Glass's own wear (0 to 1 each; only on glass, Material::glass: the values above leave it clean),
     // laid in its own space so it rides with it, each copy of one thing its own:
     // `smudges`: greasy wipes and smears, hazing its reflections and a little of what shows through;
@@ -623,6 +632,8 @@ struct GrimeValues {
     float ground = 0.0f;
     float ground_height = 0.6f;
     float seam = 0.0f;
+    float streaks = 0.0f;
+    float algae = 0.0f;
     float smudges = 0.0f; // glass's (Grime::smudges and on)
     float prints = 0.0f;
     float dust = 0.0f;
@@ -1017,7 +1028,8 @@ bool piece_drawn(const KitPiece& piece, bool kit_has_whole, bool broken, bool lo
 // a whole forest); one much bigger, a building's wall, a giant's foot do.
 constexpr float k_default_tree_strength = 8000.0f;
 constexpr float k_default_tree_snap = 2.5f;
-constexpr float k_max_tree_snap = 1000.0f;
+constexpr float k_default_tree_breaks = 1.0f;
+constexpr float k_max_tree_snap = 1000.0f; // (and of `breaks`)
 struct ScatterTree {
     float trunk_radius = 0.25f; // metres, at scale 1
     float height = 10.0f;       // metres, at scale 1: the trunk, foot to top (what falls)
@@ -1029,6 +1041,10 @@ struct ScatterTree {
     // a lesser one that fells it tears it up whole, roots and all (each tree a little its own
     // way). 0: it never snaps. Only a tree whose wood can be drawn cut does (an assembly's).
     float snap = k_default_tree_snap;
+    // Once down, a blow this many times what a tree its size gets landing flat breaks its trunk
+    // again, into lower trunk and crown (each tree a little its own way: at 1 a third to a half break
+    // as they land, more thrown over something). 0: never. Only a tree that can snap does.
+    float breaks = k_default_tree_breaks;
     bool operator==(const ScatterTree&) const = default;
 };
 
@@ -1322,6 +1338,20 @@ struct Destruction {
     bool glass_shatters = true;
     bool operator==(const Destruction&) const = default;
 };
+
+// How this world runs, in the editor and in the finished game: how often the game saves itself, and how much
+// of the world is loaded round the camera (set_run_settings). Metres, and seconds of play.
+struct RunSettings {
+    double autosave_seconds = 300.0; // between two (0: never)
+    double load_radius = 1536.0;     // the things and the detailed ground
+    double plant_radius = 2048.0;    // plants and stones placed one by one; simpler ones past it
+    double far_radius = 32768.0;     // the roughly drawn land (the far ground's level 2)
+    bool operator==(const RunSettings&) const = default;
+};
+constexpr double k_max_autosave_seconds = 86400.0;
+constexpr double k_min_load_distance = 64.0, k_max_load_distance = 8192.0;
+constexpr double k_min_plant_distance = 128.0, k_max_plant_distance = 16384.0;
+constexpr double k_max_far_distance = 131072.0;
 
 // A camera rig (Cinemachine's virtual cameras, s&box's camera components):
 // how the view is set while the world is played, once use_camera_rig turns
@@ -1948,6 +1978,7 @@ public:
     // How far down the player may fall while playing (none: no end; not tracked: compare).
     std::optional<FallLimit> fall_limit;
     Destruction destruction; // (not tracked: compare)
+    RunSettings run;         // (not tracked: compare)
     // Camera rigs, by name in the order made (not tracked: compare).
     std::vector<CameraRig> camera_rigs;
     // Keys that run commands while playing, by key (sorted), one a key, at
@@ -2150,6 +2181,7 @@ struct WorldIndex {
     std::optional<PlayerStart> player_start;
     std::optional<FallLimit> fall_limit;
     Destruction destruction; // (not tracked: compare)
+    RunSettings run;         // (not tracked: compare)
     std::vector<CameraRig> camera_rigs;
     std::vector<KeyBind> key_binds;
     std::vector<Language> languages;

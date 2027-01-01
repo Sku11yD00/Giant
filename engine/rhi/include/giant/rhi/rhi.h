@@ -719,11 +719,13 @@ public:
 
     // GPU times of the newest frame the GPU has finished (usually two
     // frames back; never waited for): each begin_timing scope in the order
-    // begun, and the whole frame's GPU time (its uploads included). Empty and
+    // begun, and the whole frame's GPU time (its uploads, gpu_upload_ms,
+    // included; not the GPU's idle time between the two). Empty and
     // 0 until a timed frame finished. The null backend reports the scopes of
     // the last frame ended, at 0 ms.
     virtual std::span<const GpuTiming> gpu_timings() const = 0;
     virtual float gpu_frame_ms() const = 0;
+    virtual float gpu_upload_ms() const = 0;
 
     // Waits for the GPU, then returns the pixels of the first layer's largest
     // level (width * height * bytes_per_pixel, rows top to bottom), or empty

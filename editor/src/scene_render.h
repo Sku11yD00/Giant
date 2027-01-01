@@ -150,7 +150,8 @@ struct SceneFrame {
     }
     // Cells rebuilt whole a frame for fallen trees coming or going (the rest
     // wait for the next frames; moving ones are made again in place).
-    u32 fallen_rebuilds_per_frame = 8;
+    u32 fallen_rebuilds_per_frame = 8; // (those that waited the longest first)
+    u32 fallen_turns = 0;              // cells with Cell::fallen_turn
     // Changed cells rebuilt a frame: once this many instances are rebuilt, the rest wait for the
     // next frames (a hundred towers placed at once come in over a few frames, not in one long
     // one), a cell waiting more than k_cell_most_waits frames rebuilt whatever comes. Starting
@@ -245,6 +246,8 @@ struct SceneFrame {
         // A road's RoadLook::dry_roughness (k_not_a_road: no road's): what materials[i].road_dry_shift is
         // found from, with its roughness texture's mean, each time the textures change.
         float road_dry = k_not_a_road;
+        RoadImageLook road_image; // (and what its road_image is found from, with its colour texture's slices)
+        Vec3 base_color{};        // (its own, for a slab of a road wearing a picture: set_textures)
     };
     static constexpr float k_not_a_road = -2.0f;
     std::vector<MaterialKind> material_kind;
@@ -287,7 +290,7 @@ struct SceneFrame {
         // then skin's transmission map's ref (k_skin_through_word); then its grime's
         // (world::Grime, k_grime_word on); then its glow and light-through maps' refs, whether it
         // has a through_color, and that colour (k_glow_word on); then a road's section (k_road_word on).
-        u32 bits[102 + k_hair_key_more_words];
+        u32 bits[107 + k_hair_key_more_words];
         bool operator==(const MaterialKey&) const = default;
     };
     struct MaterialHash {
@@ -327,6 +330,8 @@ struct SceneFrame {
         // Only its fallen trees moved (the same ones): the instances drawing
         // them, from fallen_first (after every other), are made again in place.
         bool fallen_dirty = false;
+        u32 fallen_waits = 0;     // frames it waited for its turn among fallen_rebuilds_per_frame
+        bool fallen_turn = false; // has it the next frame: waited the longest
         u32 fallen_first = 0;
         u32 fallen_decals = 0;          // its decals before the fallen trees'
         u32 fallen_end = 0;             // past its last fallen tree's instance: broken roadside props come after
@@ -399,11 +404,12 @@ struct SceneFrame {
     u64 scene_identity = 0;
     u64 meshes_version = ~u64{0};
     world::TerrainMaterial terrain_material; // as last built
-    bool ground_layered = false;             // as last built: shaded in the terrain pass (layers, or dense grass)
+    bool ground_layered = false;             // as last built: shaded in the terrain pass
     // The ground's layers (render::FrameInput::terrain_layers), made again
     // each scene_frame call, with their TextureLibrary refs (base colour,
     // normal, roughness-metal, none).
     std::vector<render::TerrainLayer> terrain_layers;
+    std::optional<render::TerrainLayer> plain_ground; // (render::FrameInput::plain_ground)
     std::vector<std::array<u32, 4>> terrain_layer_textures;
 };
 

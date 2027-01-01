@@ -37,6 +37,7 @@
 #include "skin_lod.h"
 #include "sky_zones.h"
 #include "smaa.h"
+#include "frost_map.h"
 #include "streaming.h"
 #include "relief.h"
 #include "subsurface.h"
@@ -58,6 +59,9 @@ namespace giant::render::assets {
 std::span<const std::uint8_t> cirrus_wispy();
 std::span<const std::uint8_t> cirrus_streaky();
 std::span<const std::uint8_t> cirrus_round();
+std::span<const std::uint8_t> wear_snow();
+std::span<const std::uint8_t> wear_streaks();
+std::span<const std::uint8_t> wear_algae();
 } // namespace giant::render::assets
 
 namespace giant::render {
@@ -353,6 +357,18 @@ gpu::MaterialRoad road_of(const Material& m) {
     }
     r.puddles = within(m.road_puddles, 0.0f, 2.0f, 1.0f);
     r.tracks = within(m.road_tracks, 0.0f, 1.0f, 1.0f);
+    if (const Material::RoadImage& i = m.road_image; i.strip) {
+        r.image = gpu::k_road_strip | (i.half ? gpu::k_road_half : 0u) | (i.turned ? gpu::k_road_turned : 0u);
+        r.length = within(i.length, 0.1f, 1000.0f, 4.0f);
+        const auto two = [&](float lo, float hi) {
+            const auto part = [&](float v) { return static_cast<u32>(within(v, 0.0f, 1.0f, 0.0f) * 65535.0f + 0.5f); };
+            return part(lo) | part(hi) << 16u;
+        };
+        r.span = two(i.from, i.to);
+        r.plain = two(i.plain_from, i.plain_to);
+        const float c[3] = {i.plain_color.x, i.plain_color.y, i.plain_color.z};
+        for (usize k = 0; k < 3; ++k) r.plain_color[k] = within(c[k], 0.0f, 1.0f, 0.0f);
+    }
     return r;
 }
 
@@ -374,6 +390,8 @@ gpu::MaterialGrime grime_of(const Material& m, u32 flags) {
     g.noise_frequency = static_cast<float>(g.noise_period / gpu::k_grime_wrap);
     g.ground = std::isfinite(m.grime_ground) ? std::clamp(m.grime_ground, 0.0f, 1.0f) : 0.0f;
     g.ground_height = std::isfinite(m.grime_ground_height) ? std::clamp(m.grime_ground_height, 0.05f, 10.0f) : 0.6f;
+    const auto byte = [](float v) { return static_cast<u32>(std::lround((std::isfinite(v) ? std::clamp(v, 0.0f, 1.0f) : 0.0f) * 255.0f)); };
+    g.wear = byte(m.grime_streaks) | byte(m.grime_algae) << 8u;
     return g;
 }
 
@@ -498,6 +516,8 @@ struct Renderer::FrameData {
     rhi::TransientMemory roads; // a gpu::MaterialRoad per material (none: no road)
     bool grime_ground = false; // some material has dirt splashed up from the ground, or a seam (the heights are wanted)
     bool grime_seam = false;   // the ground creeps up some material
+    bool grime_wear = false;   // some material has rain streaks or algae
+    bool grime_streaks = false; // rain streaks (the rest of what stands outdoors take needs ground under it)
     rhi::TransientMemory grime; // a gpu::MaterialGrime per material, the default last (none: no grime anywhere)
     rhi::TransientMemory glow;  // a gpu::MaterialGlow per material, the default last (none: no glow map or tint anywhere)
     rhi::TransientMemory relief_reach; // with relief: a float per material, the default last (gpu::CullPush::relief_reach)
@@ -631,7 +651,7 @@ Renderer::~Renderer() {
           m_shadow_clear_pages, m_shadow_clear_words, m_lamp_bounds_faces, m_light_clear, m_light_voxels, m_sky_view_pass,
           m_cloud_map_pass, m_high_cloud_map_pass, m_cloud_shadow_pass, m_cloud_stir_pass, m_clouds_pass, m_cloud_filter_pass, m_cover_pass, m_cover_guide_pass, m_shelter_pass, m_sky_multi_pass, m_sky_aerial_pass,
           m_air_light_pass, m_zone_fog_pass, m_sky_ambient_pass, m_aurora_pass, m_skin, m_histogram_clear, m_histogram, m_bloom_down, m_dof_pass, m_bloom_up, m_post,
-          m_ao_gtao, m_ao_denoise, m_near_gather, m_near_denoise, m_near_add, m_bounce_pass, m_sun_view_pass, m_far_pass, m_sun_pass, m_sun_open_pass, m_edge_reset, m_edge_args, m_edge_shade, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy, m_water, m_water_sea, m_water_lip, m_water_over, m_particle_prepare, m_particle_draw, m_particle_composite,
+          m_ao_gtao, m_ao_denoise, m_near_gather, m_near_denoise, m_near_add, m_bounce_pass, m_bounce_glass_pass, m_sun_view_pass, m_far_pass, m_sun_pass, m_sun_open_pass, m_edge_reset, m_edge_args, m_edge_shade, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy, m_water, m_water_sea, m_water_lip, m_water_over, m_particle_prepare, m_particle_draw, m_particle_composite,
           m_resolve_spread, m_resolve_direct_spread, m_mirror_pass, m_subsurface_pass, m_hair_pose, m_hair_shadow_front,
           m_hair_shadow_sums, m_hair_light_pass, m_hair_front, m_hair_draw, m_hair_composite, m_hair_depth_pass,
           m_relief_step, m_relief_pick, m_relief_need, m_relief_emit, m_raster_relief[0], m_raster_relief[1],
@@ -688,13 +708,14 @@ Renderer::~Renderer() {
                                       m_histogram_readback[2]}) {
         m_device.destroy(b);
     }
-    for (const rhi::TextureHandle t : {m_sky_view, m_cloud_map, m_high_cloud_map, m_high_cloud_kinds[0], m_high_cloud_kinds[1], m_high_cloud_kinds[2], m_cloud_noise, m_cloud_stir[0], m_cloud_stir[1], m_cloud_shadow, m_clouds_a, m_clouds_raw, m_clouds_raw_b, m_clouds_b, m_shelter[0], m_shelter[1], m_cover, m_cover_falling, m_shore[0], m_shore[1], m_chop_move[0][0], m_chop_move[0][1], m_chop_move[0][2], m_chop_move[1][0], m_chop_move[1][1], m_chop_move[1][2], m_chop_move[2][0], m_chop_move[2][1], m_chop_move[2][2], m_chop_lean[0][0], m_chop_lean[0][1], m_chop_lean[0][2], m_chop_lean[1][0], m_chop_lean[1][1], m_chop_lean[1][2], m_chop_lean[2][0], m_chop_lean[2][1], m_chop_lean[2][2], m_ripples[0], m_ripples[1], m_foam_pattern, m_foam_pictures, m_sea_ice[0], m_sea_ice[1], m_sky_multi,
+    for (const rhi::TextureHandle t : {m_wear[0], m_wear[1], m_wear[2], m_sky_view, m_cloud_map, m_high_cloud_map, m_high_cloud_kinds[0], m_high_cloud_kinds[1], m_high_cloud_kinds[2], m_cloud_noise, m_cloud_stir[0], m_cloud_stir[1], m_cloud_shadow, m_clouds_a, m_clouds_raw, m_clouds_raw_b, m_clouds_b, m_shelter[0], m_shelter[1], m_cover, m_cover_falling, m_shore[0], m_shore[1], m_chop_move[0][0], m_chop_move[0][1], m_chop_move[0][2], m_chop_move[1][0], m_chop_move[1][1], m_chop_move[1][2], m_chop_move[2][0], m_chop_move[2][1], m_chop_move[2][2], m_chop_lean[0][0], m_chop_lean[0][1], m_chop_lean[0][2], m_chop_lean[1][0], m_chop_lean[1][1], m_chop_lean[1][2], m_chop_lean[2][0], m_chop_lean[2][1], m_chop_lean[2][2], m_ripples[0], m_ripples[1], m_wakes[0][0], m_wakes[0][1], m_wakes[1][0], m_wakes[1][1], m_wakes[2][0], m_wakes[2][1], m_foam_pattern, m_foam_pictures, m_sea_ice[0], m_sea_ice[1], m_sky_multi,
                                        m_sky_aerial, m_sky_aerial_through, m_sky_ambient, m_air_light, m_zone_fog[0], m_zone_fog[1], m_aurora_map}) {
         m_device.destroy(t);
     }
     m_device.destroy(m_voxel_light);
     m_device.destroy(m_voxel_lamps);
     m_device.destroy(m_smaa_area);
+    m_device.destroy(m_frost_map);
     m_device.destroy(m_smaa_search);
     for (Mesh& mesh : m_meshes) {
         destroy(mesh);
@@ -812,7 +833,7 @@ bool Renderer::init() {
     m_voxels = std::make_unique<VoxelScene>(m_device, m_desc.voxel_clipmap, bricks);
     m_store = std::make_unique<InstanceStore>(m_device, &pipelines);
     m_paint = std::make_unique<GroundTileStore>(m_device);
-    m_foliage_heights = std::make_unique<GroundTileStore>(m_device, u64{1} << 28, 4, "foliage heights");
+    m_foliage_heights = std::make_unique<GroundTileStore>(m_device, u64{1} << 28, 4, "foliage heights", true);
     m_foliage_crush = std::make_unique<GroundTileStore>(m_device, u64{1} << 28, 4, "foliage crush");
     m_foliage_mask = std::make_unique<GroundTileStore>(m_device, u64{1} << 26, 2, "foliage mask");
     {
@@ -889,6 +910,7 @@ bool Renderer::init() {
     pipelines.compute(m_dof_pass, shaders::dof_cs(), "depth of field");
     pipelines.compute(m_ao_gtao, shaders::ao_gtao_cs(), "ambient occlusion");
     pipelines.compute(m_bounce_pass, shaders::resolve_bounce_cs(), "bounce light at half size");
+    pipelines.compute(m_bounce_glass_pass, shaders::resolve_bounce_glass_cs(), "bounce light on frosted glass");
     pipelines.compute(m_sun_pass, shaders::resolve_sun_cs(), "sun shadows in a pass of their own");
     pipelines.compute(m_sun_open_pass, shaders::resolve_sun_open_cs(), "sun shadows, and how open to the sky");
     pipelines.compute(m_sun_view_pass, shaders::resolve_sun_view_cs(), "sun shadows: how they were found");
@@ -1307,7 +1329,7 @@ bool Renderer::init() {
           m_reflect, m_resolve_direct, m_shadow_vertex, m_shadow_clear_pages, m_shadow_clear_words, m_lamp_bounds_faces, m_light_clear,
           m_light_voxels, m_sky_view_pass, m_cloud_map_pass, m_high_cloud_map_pass, m_cloud_shadow_pass, m_cloud_stir_pass, m_clouds_pass, m_cloud_filter_pass, m_cover_pass, m_cover_guide_pass, m_shelter_pass,
           m_sky_multi_pass, m_sky_aerial_pass, m_air_light_pass, m_zone_fog_pass, m_sky_ambient_pass, m_aurora_pass, m_skin, m_histogram_clear, m_histogram,
-          m_bloom_down, m_dof_pass, m_bloom_up, m_post, m_ao_gtao, m_ao_denoise, m_near_gather, m_near_denoise, m_near_add, m_bounce_pass, m_sun_pass, m_sun_open_pass, m_sun_view_pass, m_far_pass, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy,
+          m_bloom_down, m_dof_pass, m_bloom_up, m_post, m_ao_gtao, m_ao_denoise, m_near_gather, m_near_denoise, m_near_add, m_bounce_pass, m_bounce_glass_pass, m_sun_pass, m_sun_open_pass, m_sun_view_pass, m_far_pass, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy,
           m_water, m_water_sea, m_water_lip, m_water_over, m_particle_prepare, m_particle_draw, m_particle_composite, m_resolve_spread,
           m_resolve_direct_spread, m_mirror_pass, m_subsurface_pass, m_hair_pose, m_hair_shadow_front, m_hair_shadow_sums,
           m_hair_light_pass, m_hair_front, m_hair_draw, m_hair_composite, m_hair_depth_pass, m_glass}) {
@@ -1323,6 +1345,21 @@ bool Renderer::init() {
     }
     m_smaa_area = tables.area;
     m_smaa_search = tables.search;
+    {
+        // Frost's feathers on glass: a picture built in, its smaller levels made here, read by ps_glass where a pane is frosted.
+        rhi::TextureDesc feathers;
+        feathers.width = k_frost_map_size;
+        feathers.height = k_frost_map_size;
+        feathers.format = rhi::Format::r8_unorm;
+        feathers.usage = rhi::TextureUsage::sampled;
+        feathers.name = "frost feathers";
+        const std::vector<u8> grown = frost_feathers(feathers.mips);
+        if (!grown.empty()) m_frost_map = m_device.create_texture(feathers, grown);
+        if (!m_frost_map.valid()) {
+            log_error("render", "could not create frost's feather texture");
+            return false;
+        }
+    }
     // Auto exposure's histogram and its read-back copies (small: made once).
     {
         rhi::BufferDesc bins;
@@ -3903,6 +3940,28 @@ void Renderer::cull_walk(rhi::CommandList& cmd, const CullBuffers& c, const gpu:
         cmd.push(p);
         cmd.dispatch_indirect(c.args, gpu::k_args_traverse);
     }
+}
+
+// What grime lays on walls (assets/wear_*.bc4). False: one could not be made (none is drawn).
+bool Renderer::wear_pictures() {
+    const std::span<const std::uint8_t> pictures[3] = {assets::wear_snow(), assets::wear_streaks(), assets::wear_algae()};
+    for (u32 k = 0; k < 3; ++k) {
+        if (m_wear[k].valid()) continue;
+        rhi::TextureDesc desc;
+        desc.width = 2048;
+        desc.height = 2048;
+        desc.format = rhi::Format::bc4_unorm;
+        desc.usage = rhi::TextureUsage::sampled;
+        desc.mips = 10; // (2048 to 4)
+        desc.name = "grime: a picture laid on walls";
+        if (pictures[k].size() != rhi::texture_bytes(desc)) {
+            log_error("render", "a built-in grime picture is not the size its description has (assets/wear_*.bc4)");
+            return false;
+        }
+        m_wear[k] = m_device.create_texture(desc, pictures[k]);
+        if (!m_wear[k].valid()) return false;
+    }
+    return true;
 }
 
 // The ground's heights moved on (uploads within the budget) and their table made, in a frame the foliage
@@ -6896,6 +6955,8 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     bool any_grime = false;
     data.grime_ground = false;
     data.grime_seam = false;
+    data.grime_wear = false;
+    data.grime_streaks = false;
     for (usize i = 0; i < material_limit; ++i) {
         // (The ground creeping up it: in its flags, terrain.slang's pass reads no table for it.)
         if (const u32 seam = frame.settings.grime ? seam_bits(frame.materials[i], m_gpu_materials[i].flags) : 0u; seam != 0u) {
@@ -6905,8 +6966,10 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         }
         m_gpu_grime.push_back(grime_of(frame.materials[i], m_gpu_materials[i].flags));
         any_grime = any_grime || m_gpu_grime.back().copy_tone > 0.0f || m_gpu_grime.back().noise > 0.0f ||
-                    m_gpu_grime.back().ground > 0.0f || m_gpu_grime.back().glass_wear != 0u;
-        data.grime_ground = data.grime_ground || m_gpu_grime.back().ground > 0.0f;
+                    m_gpu_grime.back().ground > 0.0f || m_gpu_grime.back().glass_wear != 0u || m_gpu_grime.back().wear != 0u;
+        data.grime_ground = data.grime_ground || m_gpu_grime.back().ground > 0.0f || (m_gpu_grime.back().wear >> 8u) != 0u;
+        data.grime_wear = data.grime_wear || m_gpu_grime.back().wear != 0u;
+        data.grime_streaks = data.grime_streaks || (m_gpu_grime.back().wear & 255u) != 0u;
     }
     m_gpu_grime.push_back(gpu::MaterialGrime{});
     data.grime = any_grime ? cmd.upload(bytes_of(m_gpu_grime)) : rhi::TransientMemory{};
@@ -7428,8 +7491,9 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     data.meshes = cmd.upload(bytes_of(table));
     mark(CpuSection::tables);
     // The weather's cover map reads the voxel world too.
-    const bool weather_cover = frame.sky.on && settings.weather_cover && settings.voxel_world &&
-                               (frame.sky.rain > 0.0f || frame.sky.snow > 0.0f || frame.sky.wetness > 0.0f ||
+    const bool worn = settings.grime && (data.grime_streaks || (data.grime_ground && m_foliage_heights->tiles() > 0)); // (sky or none)
+    const bool weather_cover = (frame.sky.on || worn) && settings.weather_cover && settings.voxel_world &&
+                               (worn || frame.sky.rain > 0.0f || frame.sky.snow > 0.0f || frame.sky.wetness > 0.0f ||
                                 frame.sky.snow_cover > 0.0f || frame.sky.dust_blown > 0.0f || frame.sky.zone_count > 0u || haze_sheltered(frame) ||
                                 (settings.grime && settings.wet_surfaces &&
                                  (frame.sky.rinsed > 0.0f || frame.sky.spotted > 0.0f || frame.sky.frost > 0.0f)));
@@ -7614,6 +7678,8 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         m_sky_ambient_made = false; // (not kept up: the flat colours until it is filled again)
         m_air_light_on = false;
     }
+    // (No sky, a scene with no weather: grime still asks what stands under a roof.)
+    const bool cover_alone = !sky && !frame.sky.on && lit_view && draw_cover_alone(cmd, data, frame, sky_params);
     mark(CpuSection::sky);
     // Ambient occlusion (lit views) from this frame's depth, at half size.
     const bool ambient_occlusion = settings.ambient_occlusion && lit_view && m_ao_ready;
@@ -7904,6 +7970,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     push.tile_rows = data.tile_rows;
     push.specular_aa = settings.specular_antialiasing ? 1u : 0u;
     gpu::ResolveExtras extras{};
+    extras.frost_map = m_device.read_descriptor(m_frost_map); // (frost on glass: glass_wear)
     if (data.glow.data != nullptr) {
         extras.glow = data.glow.descriptor;
         extras.glow_offset = static_cast<u32>(data.glow.offset);
@@ -7934,6 +8001,12 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         extras.grime_place[2] = wrap(frame.view.position.z);
     }
     if (settings.grime) {
+        if ((data.grime_streaks || ((data.grime_wear || data.grime_seam) && m_foliage_heights->tiles() > 0)) && wear_pictures()) {
+            extras.wear_snow = m_device.read_descriptor(m_wear[0]);
+            extras.wear_streaks = m_device.read_descriptor(m_wear[1]);
+            extras.wear_algae = m_device.read_descriptor(m_wear[2]);
+            extras.wear_on = 1u;
+        }
         // What the weather did to what stands in the open, one value for the view (glass's wear reads it).
         if (frame.sky.on && settings.wet_surfaces) { // (renderer.cpp's cover map counts them on the same terms)
             const auto byte = [](float v) {
@@ -7989,8 +8062,9 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     }
     extras.reflect_on = (voxel_reflections ? 1u : 0u) | (screen_reflections ? 2u : 0u) | (glossy_reflections ? 4u : 0u) |
                         (settings.smooth_reflections ? 8u : 0u) | (settings.planar_water_cone ? 16u : 0u); // (16: water.slang's alone)
-    extras.sky_params = sky ? sky_params.descriptor : data.frame.descriptor;
-    extras.sky_params_offset = sky ? sky_params.offset : 0u;
+    extras.sky_params = sky || cover_alone ? sky_params.descriptor : data.frame.descriptor;
+    extras.sky_params_offset = sky || cover_alone ? sky_params.offset : 0u;
+    if (cover_alone) extras.grime_on |= 2u; // (sky_on 0, but its params hold the cover map)
     extras.sky_on = sky ? 1u : 0u;
     m_soft_reach = 0.0f;
     if (shadows) {
@@ -8013,7 +8087,11 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         // (y.w: the sun's width as seen from the ground, the tangent of its
         // angle (0.533 degrees), times the softness asked for; 0: hard edges.)
         const float softness = frame.settings.shadow_softness;
-        axis(extras.shadow_y, b.y, k_sun_width * (std::isfinite(softness) ? std::clamp(softness, 0.0f, 4.0f) : 1.0f));
+        // Plus, in quarters, shadow_edge_pixels: the width is well under one.
+        const float edge = frame.settings.shadow_edge_pixels;
+        const double edge_quarters = std::round((std::isfinite(edge) ? std::clamp(edge, 1.0f, 60.0f) : 2.5f) * 4.0f);
+        static_assert(k_sun_width * 4.0 < 0.25);
+        axis(extras.shadow_y, b.y, edge_quarters * 0.25 + k_sun_width * (std::isfinite(softness) ? std::clamp(softness, 0.0f, 4.0f) : 1.0f));
         axis(extras.shadow_z, b.z, m_shadows->depth_offset(frame.view.position));
         if (m_shadows->has_previous()) {
             const ShadowPages::Basis& p = m_shadows->previous_basis();
@@ -8095,6 +8173,14 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     extras.terrain_surface = terrain ? m_device.read_descriptor(m_terrain_surface) : data.frame.descriptor;
     extras.terrain_normal = terrain ? m_device.read_descriptor(m_terrain_normal) : data.frame.descriptor;
     extras.terrain_on = terrain ? 1u : 0u;
+    if (!terrain && lit_view && frame.plain_ground && settings.grime && data.grime_seam) {
+        // Plain ground: its look for what of it lies at the foot of things (no pass over the whole view for that).
+        const auto word = [](float v) { return static_cast<u32>(std::lround((std::isfinite(v) ? std::clamp(v, 0.0f, 1.0f) : 0.0f) * 65535.0f)); };
+        const TerrainLayer& g = *frame.plain_ground;
+        extras.terrain_surface = word(g.base_color.x) | word(g.base_color.y) << 16u;
+        extras.terrain_normal = word(g.base_color.z) | word(g.roughness) << 16u;
+        extras.terrain_on = 2u;
+    }
     extras.sample_groups = m_multisampled ? m_device.read_descriptor(m_sample_groups) : rhi::k_no_descriptor;
     extras.sample_vis = m_multisampled ? m_device.read_descriptor(m_vis_samples) : data.frame.descriptor;
     extras.lights = data.light_count != 0 ? data.lights.descriptor : data.frame.descriptor;
@@ -8208,7 +8294,10 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     // which works its own out).
     const bool half_bounce = frame.settings.half_size_bounce && gi && lit_view && m_bounce_ready;
     extras.bounce = half_bounce ? m_device.read_descriptor(m_bounce_light) : data.frame.descriptor;
-    extras.bounce_on = half_bounce ? 1u : 0u;
+    // (And glass's under frost or snow, over it once shading is done: draw_glass.)
+    m_glass_film_pass = half_bounce && m_glass_drawn && m_bounce_glass_pass.valid() && frame.settings.debug_view == DebugView::lit &&
+                        frame.sky.on && (frame.sky.frost > 0.0f || frame.sky.snow_cover > 0.0f);
+    extras.bounce_on = (half_bounce ? 1u : 0u) | (m_glass_film_pass ? 2u : 0u);
     m_stats.half_size_bounce = half_bounce;
     // The sun's shadows likewise (in the shadow views it hands on how its lookup went).
     // (No memory for its texture: the sun with no shadows on it, until the next size.)
@@ -8537,6 +8626,20 @@ rhi::TextureHandle Renderer::draw_glass(rhi::CommandList& cmd, const FrameData& 
     // One draw over the screen: the light as it is, and where glass is nearest, the glass over it.
     gpu::ResolvePush push = *m_glass_push;
     push.vis = m_device.read_descriptor(m_glass_vis);
+    m_stats.glass_film_pass = m_glass_film_pass;
+    if (m_glass_film_pass) {
+        // (resolve.slang's cs_bounce_glass, into the frame's own bounce light: every reader of that is done.)
+        cmd.barrier(m_bounce_light, rhi::ResourceState::shader_write);
+        gpu::ResolvePush film = push;
+        film.behind = m_device.write_descriptor(m_bounce_light);
+        film.background[0] = film.background[1] = film.background[2] = film.background[3] = 0.0f; // (no land: `land.on`)
+        film.depth = 0u;
+        film.specular_aa = 0u;
+        cmd.set_pipeline(m_bounce_glass_pass);
+        cmd.push(film);
+        cmd.dispatch((m_width + 7) / 8, (m_height + 7) / 8);
+        cmd.barrier(m_bounce_light, rhi::ResourceState::shader_read);
+    }
     push.far_vis = rhi::k_no_descriptor;
     if (m_glass_far_drawn) {
         cmd.barrier(m_glass_far_vis, rhi::ResourceState::shader_read);
@@ -8593,6 +8696,57 @@ bool Renderer::write_chop_levels(rhi::TextureHandle t, std::span<const float> fr
         side = half;
     }
     return written;
+}
+
+// The waves of what moves in the water (FrameInput::water_wakes) into `out`. Their textures are made with the
+// first water drawn, not when something first goes in it.
+void Renderer::water_wakes(const FrameInput& frame, gpu::WaterChop& out) {
+    if (!(frame.settings.water && frame.settings.water_wakes)) return;
+    for (auto& set : m_wakes) {
+        for (rhi::TextureHandle& t : set) {
+            if (t.valid()) continue;
+            rhi::TextureDesc desc;
+            desc.width = k_water_wake_size;
+            desc.height = k_water_wake_size;
+            desc.format = rhi::Format::rgba16_float;
+            desc.usage = rhi::TextureUsage::sampled;
+            desc.mips = rhi::full_mip_count(k_water_wake_size, k_water_wake_size);
+            desc.name = "water: wakes";
+            t = m_device.create_texture(desc);
+            if (!t.valid()) return;
+        }
+    }
+    const WaterWakesInput& in = frame.water_wakes;
+    bool sound = in.version != 0 && std::isfinite(in.centre_x) && std::isfinite(in.centre_z);
+    for (u32 f = 0; sound && f < k_water_wake_fields; ++f) {
+        sound = in.field[f].size() == usize{k_water_wake_samples} * 4 && std::isfinite(in.sides[f]) && in.sides[f] > 0.001f && in.sides[f] < 1e5f;
+    }
+    if (!sound) return;
+    if (in.version != m_wakes_version) {
+        const u32 next = m_wakes_version == 0 ? 0u : (m_wakes_live + 1u) % 3u;
+        for (u32 f = 0; f < k_water_wake_fields; ++f) {
+            const std::span<const u8> bytes(reinterpret_cast<const u8*>(in.field[f].data()), in.field[f].size_bytes());
+            usize from = 0;
+            for (u32 side = k_water_wake_size, mip = 0; side > 0; side /= 2, ++mip) {
+                const usize count = static_cast<usize>(side) * side * 4 * sizeof(u16);
+                // (Not taken: none drawn this frame, for the squares stand elsewhere than those last written.)
+                if (!m_device.write_texture(m_wakes[next][f], mip, 0, bytes.subspan(from, count))) return;
+                from += count;
+            }
+        }
+        m_wakes_live = next;
+        m_wakes_version = in.version;
+    }
+    for (u32 f = 0; f < k_water_wake_fields; ++f) {
+        const double side = in.sides[f];
+        out.wake[f] = m_device.read_descriptor(m_wakes[m_wakes_live][f]);
+        out.wake_side[f] = in.sides[f];
+        out.wake_at_x[f] = static_cast<float>(frame.view.position.x - std::floor(frame.view.position.x / side) * side);
+        out.wake_at_z[f] = static_cast<float>(frame.view.position.z - std::floor(frame.view.position.z / side) * side);
+    }
+    out.wake_centre[0] = static_cast<float>(in.centre_x - frame.view.position.x);
+    out.wake_centre[1] = static_cast<float>(in.centre_z - frame.view.position.z);
+    out.on |= 32u;
 }
 
 // The ripples' fields (FrameInput::water_ripples) into `out`: written once, read from then on.
@@ -9119,12 +9273,14 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
         gpu::WaterChop chop{};
         water_chop(frame, chop);
         water_ripples(frame, chop);
+        water_wakes(frame, chop);
         water_foam_pattern(frame, chop);
         water_sea_ice(frame, chop);
         if (chop.on != 0u) {
             std::memcpy(bytes + chop_at, &chop, sizeof chop);
             m_stats.water_chop = (chop.on & 1u) != 0u;
             m_stats.water_ripples = (chop.on & 2u) != 0u;
+            m_stats.water_wakes = (chop.on & 32u) != 0u;
             m_stats.water_sea_ice = (chop.on & 8u) != 0u && sea_ice > 0.0f;
         }
     }
@@ -10739,6 +10895,103 @@ bool Renderer::ensure_sky_targets() {
     return true;
 }
 
+// The cover map's two squares round the camera, each snapped to its own texels, and which of them this frame draws.
+void Renderer::place_cover(const DVec3& cam, CoverSquare (&now)[2], bool (&draw)[2]) const {
+    // One of the two is drawn a frame, in turns, so both cost what the wide one alone did; both when there is
+    // none yet, or when the camera has gone past where the one held serves (a jump, a fast flight).
+    const double texels[2] = {k_cover_metres / k_cover_size, k_cover_near};
+    const auto corner = [](double at, double metres) {
+        return std::floor((at - 0.5 * metres * k_cover_size) / metres) * metres;
+    };
+    for (int i = 0; i < 2; ++i) {
+        now[i] = {corner(cam.x, texels[i]), cam.y, corner(cam.z, texels[i]), true};
+        draw[i] = (i == 1) == m_cover_next;
+        const CoverSquare& held = m_cover_square[i];
+        const double slack = i == 0 ? 4.0 : 1.0; // metres
+        if (!held.drawn || !(std::abs(held.x - now[i].x) <= slack) || !(std::abs(held.z - now[i].z) <= slack)) draw[i] = true;
+    }
+}
+
+// Those drawn are held from now on, and `p` told where both lie.
+void Renderer::hold_cover(gpu::SkyParams& p, const DVec3& cam, const CoverSquare (&now)[2], const bool (&draw)[2]) {
+    for (int i = 0; i < 2; ++i) {
+        if (draw[i]) m_cover_square[i] = now[i];
+    }
+    p.cover_origin[0] = static_cast<float>(m_cover_square[0].x - cam.x);
+    p.cover_origin[1] = static_cast<float>(m_cover_square[0].z - cam.z);
+    p.cover_near[0] = static_cast<float>(m_cover_square[1].x - cam.x);
+    p.cover_near[1] = static_cast<float>(m_cover_square[1].z - cam.z);
+    p.cover_near[2] = static_cast<float>(m_cover_square[1].y - cam.y);
+    p.cover_near[3] = static_cast<float>(m_cover_square[0].y - cam.y);
+    m_cover_next = !m_cover_next;
+}
+
+// Draws them, and their guides. `to`: the params (and the big bodies, with `bodies`).
+void Renderer::draw_cover(rhi::CommandList& cmd, const gpu::SkyPush& to, const bool (&draw)[2], bool bodies) {
+    gpu::SkyPush push = to;
+    const u32 groups = (k_cover_size + 7) / 8;
+    cmd.barrier(m_cover, rhi::ResourceState::shader_write);
+    if (bodies) cmd.barrier(m_cover_falling, rhi::ResourceState::shader_write);
+    push.target = m_device.write_descriptor(m_cover);
+    push.target_b = m_device.write_descriptor(m_cover_falling); // (written only with bodies)
+    for (const rhi::PipelineHandle pass : {m_cover_pass, m_cover_guide_pass}) {
+        cmd.set_pipeline(pass);
+        for (u32 i = 0; i < 2; ++i) {
+            if (!draw[i]) continue;
+            push.frame_offset = i * k_cover_size; // (these passes read no frame: the square's first row)
+            cmd.push(push);
+            cmd.dispatch(groups, groups);
+        }
+        if (pass == m_cover_pass) cmd.barrier(m_cover, rhi::ResourceState::shader_write); // (the guides read what was just drawn)
+    }
+    cmd.barrier(m_cover, rhi::ResourceState::shader_read);
+    if (bodies) cmd.barrier(m_cover_falling, rhi::ResourceState::shader_read);
+}
+
+// The cover map with no sky (a scene with no weather), for grime alone: `params` hold it and nothing else.
+bool Renderer::draw_cover_alone(rhi::CommandList& cmd, const FrameData& data, const FrameInput& frame,
+                                rhi::TransientMemory& params) {
+    const RenderSettings& settings = frame.settings;
+    const bool voxels = m_voxels != nullptr && data.voxel_levels.data != nullptr && m_voxels->levels() > 0;
+    const bool worn = settings.grime && (data.grime_streaks || (data.grime_ground && m_foliage_heights->tiles() > 0));
+    if (!settings.weather_cover || !worn || !voxels || !ensure_sky_targets()) {
+        m_cover_square[0].drawn = m_cover_square[1].drawn = false; // (what it holds goes stale unseen)
+        return false;
+    }
+    gpu::SkyParams p{};
+    CoverSquare now[2];
+    bool draw[2];
+    place_cover(frame.view.position, now, draw);
+    if (m_cover_bodied) draw[0] = draw[1] = true;
+    m_cover_bodied = false;
+    p.cover_size = static_cast<float>(k_cover_metres);
+    hold_cover(p, frame.view.position, now, draw);
+    p.weather_flags = 4u;
+    p.cover = m_device.read_descriptor(m_cover);
+    p.cover_falling = p.cover;
+    p.voxel_pool = m_device.read_descriptor(m_voxels->pool());
+    p.voxel_table = m_device.read_descriptor(m_voxels->table());
+    p.voxel_levels = data.voxel_levels.descriptor;
+    p.voxel_levels_offset = data.voxel_levels.offset;
+    p.voxel_level_count = m_voxels->levels();
+    p.voxel_bricks_per_axis = static_cast<u32>(m_voxels->clipmap().desc().bricks_per_axis);
+    params = cmd.upload(bytes_of_one(p));
+    if (params.data == nullptr) {
+        m_cover_square[0].drawn = m_cover_square[1].drawn = false; // (not drawn after all)
+        return false;
+    }
+    gpu::SkyPush push{};
+    push.params = params.descriptor;
+    push.params_offset = params.offset;
+    push.frame = data.frame.descriptor;
+    push.bodies = data.frame.descriptor;
+    cmd.begin_timing("sky");
+    draw_cover(cmd, push, draw, false);
+    cmd.end_timing();
+    m_stats.weather_cover = true;
+    return true;
+}
+
 bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const FrameInput& frame,
                         rhi::TransientMemory& params) {
     if (!ensure_sky_targets()) {
@@ -11099,22 +11352,9 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
     const bool voxels = m_voxels != nullptr && data.voxel_levels.data != nullptr && m_voxels->levels() > 0;
     // The cover map: a square on the camera snapped to its metre texels. Made from the voxel
     // world, and from big bodies over it (a giant: not in the voxel world), which shelter too.
-    const double cover_texel = k_cover_metres / k_cover_size;
-    // And a near square of quarter metres in the same texture. One of the two is drawn a frame, in
-    // turns, so both cost what the wide one alone did; both when there is none yet, or when the
-    // camera has gone past where the one held serves (a jump, a fast flight).
-    const auto cover_corner = [&](double at, double metres) {
-        return std::floor((at - 0.5 * metres * k_cover_size) / metres) * metres;
-    };
-    const double cover_texels[2] = {cover_texel, k_cover_near};
     CoverSquare cover_now[2];
-    bool cover_draw[2] = {!m_cover_next, m_cover_next};
-    for (int i = 0; i < 2; ++i) {
-        cover_now[i] = {cover_corner(cam.x, cover_texels[i]), cam.y, cover_corner(cam.z, cover_texels[i]), true};
-        const CoverSquare& held = m_cover_square[i];
-        const double slack = i == 0 ? 4.0 : 1.0; // metres
-        if (!held.drawn || !(std::abs(held.x - cover_now[i].x) <= slack) || !(std::abs(held.z - cover_now[i].z) <= slack)) cover_draw[i] = true;
-    }
+    bool cover_draw[2];
+    place_cover(cam, cover_now, cover_draw);
     p.cover_origin[0] = static_cast<float>(cover_now[0].x - cam.x); // (for the bodies' pick: set below by the square held)
     p.cover_origin[1] = static_cast<float>(cover_now[0].z - cam.z);
     p.cover_size = static_cast<float>(k_cover_metres);
@@ -11130,20 +11370,13 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
     }
     // (and for what the weather did to what stands in the open: glass's wear asks how open it stands)
     const bool weathered = settings.grime && settings.wet_surfaces && (sky.rinsed > 0.0f || sky.spotted > 0.0f || sky.frost > 0.0f);
-    const bool cover = settings.weather_cover && (falling || surfaces || weathered || sand) && (voxels || p.cover_bodies != 0);
+    // (and for grime: rain streaks, algae and dirt from the ground are for what stands outdoors)
+    const bool worn = settings.grime && (data.grime_streaks || (data.grime_ground && m_foliage_heights->tiles() > 0));
+    const bool cover = settings.weather_cover && (falling || surfaces || weathered || worn || sand) && (voxels || p.cover_bodies != 0);
     if (cover) {
         if ((p.cover_bodies != 0) != m_cover_bodied) cover_draw[0] = cover_draw[1] = true; // (their map: not kept without them)
         m_cover_bodied = p.cover_bodies != 0;
-        for (int i = 0; i < 2; ++i) {
-            if (cover_draw[i]) m_cover_square[i] = cover_now[i];
-        }
-        p.cover_origin[0] = static_cast<float>(m_cover_square[0].x - cam.x);
-        p.cover_origin[1] = static_cast<float>(m_cover_square[0].z - cam.z);
-        p.cover_near[0] = static_cast<float>(m_cover_square[1].x - cam.x);
-        p.cover_near[1] = static_cast<float>(m_cover_square[1].z - cam.z);
-        p.cover_near[2] = static_cast<float>(m_cover_square[1].y - cam.y);
-        p.cover_near[3] = static_cast<float>(m_cover_square[0].y - cam.y);
-        m_cover_next = !m_cover_next;
+        hold_cover(p, cam, cover_now, cover_draw);
     } else {
         m_cover_square[0].drawn = m_cover_square[1].drawn = false; // (what it holds goes stale unseen)
     }
@@ -11339,31 +11572,7 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
         cmd.dispatch(groups(k_cloud_shadow_size), groups(k_cloud_shadow_size));
         cmd.barrier(m_cloud_shadow, rhi::ResourceState::shader_read);
     }
-    if (cover) {
-        cmd.barrier(m_cover, rhi::ResourceState::shader_write);
-        if (p.cover_bodies != 0) cmd.barrier(m_cover_falling, rhi::ResourceState::shader_write);
-        cmd.set_pipeline(m_cover_pass);
-        push.target = m_device.write_descriptor(m_cover);
-        push.target_b = m_device.write_descriptor(m_cover_falling); // (written only with bodies)
-        for (u32 i = 0; i < 2; ++i) {
-            if (!cover_draw[i]) continue;
-            gpu::SkyPush square = push;
-            square.frame_offset = i * k_cover_size; // (this pass reads no frame: the square's first row)
-            cmd.push(square);
-            cmd.dispatch(groups(k_cover_size), groups(k_cover_size));
-        }
-        cmd.barrier(m_cover, rhi::ResourceState::shader_write); // (the guides read what was just drawn)
-        cmd.set_pipeline(m_cover_guide_pass);
-        for (u32 i = 0; i < 2; ++i) {
-            if (!cover_draw[i]) continue;
-            gpu::SkyPush square = push;
-            square.frame_offset = i * k_cover_size;
-            cmd.push(square);
-            cmd.dispatch(groups(k_cover_size), groups(k_cover_size));
-        }
-        cmd.barrier(m_cover, rhi::ResourceState::shader_read);
-        if (p.cover_bodies != 0) cmd.barrier(m_cover_falling, rhi::ResourceState::shader_read);
-    }
+    if (cover) draw_cover(cmd, push, cover_draw, p.cover_bodies != 0);
     cmd.end_timing();
     if (m_shelter_on) {
         cmd.begin_timing("air shelter");

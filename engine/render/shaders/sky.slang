@@ -1812,11 +1812,11 @@ void cs_cloud_stir(uint3 id : SV_DispatchThreadID) {
 // nothing), less the voxel it met (the surface is
 // somewhere in that voxel: so what is on top is never judged under
 // itself). Rain and snow reach only what is at that height; what is under
-// a roof, a bridge or a tree stays dry. Marched in two parts: from the top
-// of the coarsest window (at most 800 m up) down to the top of the finest
-// window holding the column, then down that window (a march only goes to
-// coarser levels, so the second part finds the ground near the camera on
-// its finest voxels).
+// a roof, a bridge or a tree stays dry. Marched window by window, from the
+// top of the coarsest (at most 800 m up) down to the finest holding the
+// column: a march only goes to coarser levels, so one march from up there
+// would stay on voxels 8 m wide, and what stands taller than the finest
+// window reaches (32 m over the camera) would keep 8 m round it dry.
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void cs_weather_cover(uint3 id : SV_DispatchThreadID) {
@@ -1846,37 +1846,36 @@ void cs_weather_cover(uint3 id : SV_DispatchThreadID) {
         const float n = float(w.bricks_per_axis);
         const Level coarsest = load_level(levels, w.levels_offset, w.level_count - 1u);
         const float top = min(coarsest.origin.y + n * coarsest.brick_size - 0.001, 800.0);
-        // The finest window holding this column.
-        uint fine = w.level_count;
-        float fine_top = top;
-        for (uint i = 0; i < w.level_count; ++i) {
-            const Level c = load_level(levels, w.levels_offset, i);
-            const float size = n * c.brick_size;
-            if (xz.x >= c.origin.x && xz.x < c.origin.x + size && xz.y >= c.origin.z && xz.y < c.origin.z + size) {
-                fine = i;
-                fine_top = min(c.origin.y + size - 0.001, top);
-                break;
-            }
-        }
         const float3 down = float3(0.0, -1.0, 0.0);
         const float4 no_skip = float4(0.0, 0.0, 0.0, -1.0);
         const float4 no_ground = float4(0.0, 0.0, 0.0, 0.0);
         float hit_t;
-        uint packed;
+        uint packed = 0u;
         uint hit_at;
-        float hit_voxel;
+        float hit_voxel = 0.0;
         float4 woods;
         float3 hit = float3(0.0, 0.0, 0.0);
         bool found = false;
-        if (fine < w.level_count) {
-            // (Far woods' slabs flat: what is met is their top, the slab under it.)
-            if (fine_top < top && march_voxels_carved(w, float3(xz.x, top, xz.y), down, 0u, 0.0, top - fine_top, no_skip,
-                                                      no_ground, false, false, hit_t, packed, hit_at, hit_voxel, woods)) {
-                hit = float3(xz.x, top - hit_t, xz.y);
-                found = true;
-            } else if (march_voxels_carved(w, float3(xz.x, fine_top, xz.y), down, fine, 0.0, 4000.0, no_skip, no_ground,
-                                           false, false, hit_t, packed, hit_at, hit_voxel, woods)) {
-                hit = float3(xz.x, fine_top - hit_t, xz.y);
+        // Down through each window that holds this column, the coarsest first, to the top of the next finer one.
+        // (Far woods' slabs flat: what is met is their top, the slab under it.)
+        [loop] for (int i = int(w.level_count) - 1; i >= 0 && !found; --i) {
+            const Level c = load_level(levels, w.levels_offset, uint(i));
+            const float size = n * c.brick_size;
+            if (xz.x < c.origin.x || xz.x >= c.origin.x + size || xz.y < c.origin.z || xz.y >= c.origin.z + size) {
+                break; // (the finer ones lie inside it)
+            }
+            const float from = min(c.origin.y + size - 0.001, top);
+            float limit = 4000.0;
+            if (i > 0) {
+                const Level finer = load_level(levels, w.levels_offset, uint(i - 1));
+                const float finer_size = n * finer.brick_size;
+                if (xz.x >= finer.origin.x && xz.x < finer.origin.x + finer_size && xz.y >= finer.origin.z && xz.y < finer.origin.z + finer_size) {
+                    limit = from - min(finer.origin.y + finer_size - 0.001, top);
+                }
+            }
+            if (limit > 0.0 && march_voxels_carved(w, float3(xz.x, from, xz.y), down, uint(i), 0.0, limit, no_skip, no_ground,
+                                                   false, false, hit_t, packed, hit_at, hit_voxel, woods)) {
+                hit = float3(xz.x, from - hit_t, xz.y);
                 found = true;
             }
         }

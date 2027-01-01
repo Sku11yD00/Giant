@@ -36,6 +36,7 @@
 // work): the toolbar's speaker button, Ctrl+M or mute_sounds lets them be heard again. Not kept.
 #include "chat_bridge.h"
 #include "unseen_frames.h"
+#include "building_commands.h"
 #include "break_effects.h"
 #include "explosives.h"
 #include "fire_state.h"
@@ -753,10 +754,11 @@ int run(const Options& options) {
     std::vector<u8> road_tints_known; // beside it: read (or none to read)
     struct RoadTintSeen {
         editor::TextureLibrary::Ref ref = editor::TextureLibrary::k_no_ref;
+        editor::TextureLibrary::Ref normal = editor::TextureLibrary::k_no_ref; // (its lean says which part is bare)
         Vec3 tint{1.0f, 1.0f, 1.0f};
         bool known = false;
     };
-    std::unordered_map<std::string, RoadTintSeen> road_tints_seen; // by colour image, as asked for
+    std::unordered_map<std::string, RoadTintSeen> road_tints_seen; // by colour image (and how it is worn), as asked for
     road_scars.chunk_mesh = renderer->builtin(render::BuiltinMesh::cube);
     state.road_meshes = &road_meshes;
     state.road_scars = &road_scars;
@@ -1110,6 +1112,11 @@ int run(const Options& options) {
         const giant::editor::MeshLibrary::Mesh* const mesh = meshes.find(path);
         return mesh != nullptr ? std::optional<bool>(mesh->chop != nullptr) : std::nullopt;
     };
+    physics.break_height = [&meshes](std::string_view path) -> std::optional<float> {
+        const giant::editor::MeshLibrary::Mesh* const mesh = meshes.find(path);
+        if (mesh == nullptr) return std::nullopt;
+        return mesh->chop != nullptr ? mesh->chop->break_at : 0.0f;
+    };
     physics.take_frame_changes = [&scene_frame] { return scene_frame.take_for_followers(); };
     editor::register_animation_cards(commands, state);
     editor::EditorPanels panels(commands, state, log_history);
@@ -1183,8 +1190,11 @@ int run(const Options& options) {
     double water_seconds = 0.0;          // the waves' clock (the game's time)
     world::SwellTrack swell_track;       // the sea's swell following the wind
     world::Chop sea_chop;                // the wind's shorter waves over it (made only while a sea with waves shows)
+    world::WakeField wakes;              // the waves of what moves in the water (made on chop_jobs too, only while there are any)
     JobSystem chop_jobs{2};              // (made beside the frame's own work: begun when the waves' clock moves, waited for when the frame is recorded)
     bool chop_begun = false;
+    u64 wake_starts = 0;                 // WaterMovers::starts() they were made in
+    static_assert(render::k_water_wake_fields == world::k_wake_fields && render::k_water_wake_size == world::k_wake_size);
     // Ripples for water that is no wind sea: made once (the renderer copies them the first frame it draws water).
     const std::array<world::ChopField, world::k_ripple_fields> water_ripples = world::chop_ripples();
     static_assert(render::k_water_ripple_fields == world::k_ripple_fields);
@@ -1473,6 +1483,7 @@ int run(const Options& options) {
         // (Where a layer's patches meet, its height image is read between the relief's own low and high.)
         ground_relief.height_ranges(state.scene.terrain.material.layers, scene_frame.terrain_layers);
         input.terrain_layers = scene_frame.terrain_layers;
+        input.plain_ground = scene_frame.plain_ground;
         {
             // GPU foliage (dense scatter layers): its ground about the camera, and what stomps did there.
             double reach = 0.0;
@@ -1526,6 +1537,17 @@ int run(const Options& options) {
         for (u32 r = 0; r < world::k_ripple_fields; ++r) {
             input.water_ripples.lean[r] = water_ripples[r].lean;
             input.water_ripples.tiles[r] = water_ripples[r].tile;
+        }
+        // What moves in the water.
+        wakes.finish(chop_jobs);
+        if (input.settings.water && input.settings.water_wakes && wakes.awake()) {
+            for (u32 f = 0; f < world::k_wake_fields; ++f) {
+                input.water_wakes.field[f] = wakes.field(f);
+                input.water_wakes.sides[f] = world::WakeField::side(f);
+            }
+            input.water_wakes.centre_x = wakes.centre_x();
+            input.water_wakes.centre_z = wakes.centre_z();
+            input.water_wakes.version = wakes.version();
         }
         // The wind's chop over the seas, at the waves' clock: made while a sea with waves shows.
         if (chop_begun && !(input.settings.water && input.settings.water_chop)) {
@@ -2023,6 +2045,7 @@ int run(const Options& options) {
         editor::take_imports(state); // files copied in from Explorer
         editor::take_unreal_import(state);
         if (!play.playing()) editor::place_loaded(commands, state); // what was dropped before its file was read
+        editor::building_frame(commands, state);                    // and what was built before its set's files were
         thumbnails.new_frame();
         ui->set_theme(state.layout.theme());
         ui->set_ui_scale(state.layout.settled_ui_scale(static_cast<float>(window->point_height()), std::chrono::duration<double>(clock::now().time_since_epoch()).count(),
@@ -2308,6 +2331,25 @@ int run(const Options& options) {
         // (What hangs from ropes tied to it, held back in this frame's steps: their other ends as last drawn.)
         physics.world().set_tethers(ropes.tethers(state.scene, physics.bodies()));
         physics.update(state.scene, scene_frame.take_for_followers(), game_delta);
+        // The waves of what moves in the water, begun for the frame about to be recorded.
+        {
+            editor::WaterMovers& movers = physics.water_movers();
+            const u32 steps = movers.take_steps();
+            wakes.finish(chop_jobs); // (a frame that was not recorded)
+            if (wake_starts != movers.starts()) {
+                wakes.clear();
+                wake_starts = movers.starts();
+            }
+            if (state.render_settings.water && state.render_settings.water_wakes) {
+                // (Round the eyes, not ahead of them: looking away and back would lose the finer waves.)
+                const double wake_x = state.camera.position.x, wake_z = state.camera.position.z;
+                float flow_x = 0.0f, flow_z = 0.0f;
+                movers.current(physics.world(), wake_x, wake_z, flow_x, flow_z);
+                wakes.begin(wake_x, wake_z, flow_x, flow_z, movers.sources(), steps, chop_jobs);
+            } else {
+                wakes.clear();
+            }
+        }
         explosives.update(state, game_delta); // fuses, and what goes off
         walkers.after_step(); // drawn where they walked
         ragdolls.after_step(); // posed by their bones (handed to the animation below)
@@ -2464,16 +2506,24 @@ int run(const Options& options) {
                 Vec3 tint{1.0f, 1.0f, 1.0f};
                 bool known = true;
                 if (!s.road_maps.base_color.empty()) {
-                    auto seen = road_tints_seen.find(s.road_maps.base_color);
+                    // (A picture of a road by how it is worn too: its bare surface's colour is what counts.)
+                    const editor::RoadImageLook wears = editor::road_image_look(s);
+                    const std::string image = s.road_maps.base_color + '\n' + s.road_maps.normal + '\n' + world::road_image_kind_name(wears.kind) + ' ' +
+                                              world::road_image_way_name(wears.way) + (wears.flipped ? " flipped" : "");
+                    auto seen = road_tints_seen.find(image);
                     if (seen == road_tints_seen.end()) {
                         if (road_tints_seen.size() >= 4096) road_tints_seen.clear(); // (a session's worth of looks tried)
-                        seen = road_tints_seen.emplace(s.road_maps.base_color, RoadTintSeen{textures.request(s.road_maps)[0]}).first;
+                        const editor::TextureLibrary::MaterialRefs maps = textures.request(s.road_maps);
+                        seen = road_tints_seen.emplace(image, RoadTintSeen{maps[0], maps[1]}).first;
                     }
                     RoadTintSeen& t = seen->second;
                     const editor::TextureLibrary::Entry* e = textures.entry(t.ref);
+                    const editor::TextureLibrary::Entry* n = textures.entry(t.normal);
+                    const bool leans = n != nullptr && n->status == editor::TextureLibrary::Status::ready;
+                    const bool settled = n == nullptr || n->status == editor::TextureLibrary::Status::failed || (leans && !n->previewed);
                     if (e != nullptr && e->status == editor::TextureLibrary::Status::ready && !e->previewed) {
-                        t.tint = e->summary.average[0];
-                        t.known = true;
+                        t.tint = s.surface == world::PathSurface::road ? editor::road_picture(e->summary, leans ? &n->summary : nullptr, wears).color : e->summary.average[0];
+                        t.known = settled;
                     } else if (e != nullptr && e->status == editor::TextureLibrary::Status::failed) {
                         t.known = true; // (no image: its colour alone)
                     }
@@ -2587,6 +2637,7 @@ int run(const Options& options) {
                 [&pw](const DVec3& p) { return editor::WeatherEffects::sheltered_in(pw, p); });
         }
         editor::follow_destruction(state); // (the scene's amounts of it: a world opened, an undo)
+        editor::follow_run_settings(state);
         fire.update(state, game_delta, weather.wind().velocity, weather.shown() ? editor::WeatherEffects::rain(*weather.shown()) : 0.0f);
         smoke.update(state, game_delta, weather.wind().velocity); // (before what broke is taken)
         break_effects.update(state, game_delta); // dust, chips and sound out of the seams that opened

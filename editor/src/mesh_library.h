@@ -42,6 +42,7 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <filesystem>
 #include <map>
 #include <memory>
@@ -274,6 +275,14 @@ public:
             const Mesh* top_face = nullptr;   // the fallen trunk's flat foot (cut wood)
             const Mesh* stump_splinters = nullptr; // the same two ends where a blow snapped it
             const Mesh* top_splinters = nullptr;
+            // Down, its trunk broken again (sim::FallenTree::broken) at `break_at`, metres over its
+            // foot: the assembly above that, the assembly between the cut and that (with the stump:
+            // all of the lower trunk), and their splintered ends. 0 and null: it has no fit height.
+            float break_at = 0.0f;
+            const Mesh* crown = nullptr;
+            const Mesh* butt = nullptr;
+            const Mesh* crown_splinters = nullptr;
+            const Mesh* butt_splinters = nullptr;
             const Mesh* log = nullptr;        // a log's side, 1 in radius and length (scaled to each log)
             const Mesh* log_face = nullptr;   // its two flat ends (cut wood)
             // The notch's band by stage (the first stage first) and the wood its wedge shows. `turns`
@@ -350,7 +359,7 @@ public:
     // kept: k_stretch_marker): its corners, normals and uvs. None for any other path.
     static std::optional<geometry::ImportResult> made_import(std::string_view path);
     // What draws a choppable assembly cut ("<assembly path>#chop/<open, top, stump, stump_face,
-    // top_face, stump_splinters, top_splinters, log, log_face, bark<stage> or wood<stage>>"): made with the assembly, never asked for by hand.
+    // top_face, stump_splinters, top_splinters, crown, butt, crown_splinters, butt_splinters, log, log_face, bark<stage> or wood<stage>>"): made with the assembly, never asked for by hand.
     static constexpr std::string_view k_chop_marker = "#chop/";
     // One piece of a mesh file cut to break (geometry/fracture.h): "<file>#cut/<style>/<pieces>/
     // <under>/<seed>/<stamp>/<piece>", the piece's mesh about its own middle (CutMade::Piece::
@@ -435,10 +444,31 @@ public:
         u32 meshes_made = 0;      // a choppable tree's cut meshes and itself, made so far
         u32 meshes = 0;           // of so many (0: not known yet)
     };
-    Loading load_later(std::string_view path, bool again = false);
+    // `ahead`: nobody waits for it yet: it comes after all that is waited for, and joins it once asked for without.
+    Loading load_later(std::string_view path, bool again = false, bool ahead = false);
     void forget_loading(std::string_view path);
+    // Cuts a file in the background as `cut` does and makes every piece's mesh, on other threads, then
+    // hands them over (poll) as one: asked again until it is done. Then `made` is the cut without its
+    // triangles (each piece's place, hull, parent), its pieces loaded; null with why in `error`. Kept, and
+    // given at once when asked again, while the file on the disk and as loaded is the one it was cut from.
+    struct Cutting {
+        bool done = false;
+        std::string path; // what loading() and is_loading call it while it is on its way
+        std::shared_ptr<const CutMade> made;
+        std::string error;
+    };
+    // (While the whole is loaded again because the file changed, `path` is the file's.)
+    Cutting cut_later(const CutAsk& ask, bool ahead = false);
+    // What was asked for ahead and has not started is not made.
+    void forget_ahead();
+    // Files read and made by whoever asked, not in the background (made shapes, "@...", not counted).
+    u64 read_here() const { return m_read_here; }
+    // That kept cut, if there is one (cut_later has made it and it still is the file's).
+    std::shared_ptr<const CutMade> ready_cut(const CutAsk& ask);
     // Once a frame, on the main thread: hands over what is made, for about `ms` at most, and
-    // starts the next that waits (one file at a time, on up to five threads below the frame's).
+    // starts the next that waits, in the order asked for: small files up to k_poll_files at once, a tree or
+    // a big file (k_big_file) alone, on up to six threads below the frame's. Several done close together go
+    // into the library together (k_hand_over_seconds): each time, the scene's draw lists are made anew.
     void poll(double ms = k_poll_ms);
     // What is on its way, in the order asked for: path and how far.
     std::vector<std::pair<std::string, Loading>> loading() const;
@@ -449,6 +479,10 @@ public:
     // No more than so many meshes handed over a frame: each is four small copies on the GPU, and
     // the device keeps 256 between two frames before it waits for one.
     static constexpr u32 k_poll_meshes = 40;
+    static constexpr usize k_poll_files = 3;
+    static constexpr u64 k_big_file = 32ull << 20;
+    static constexpr float k_hand_over_seconds = 0.2f;
+    static constexpr float k_hand_over_ahead_seconds = 2.0f; // with none there that is waited for
     // Done and not asked about for so long: let go (the mesh stays), so the same asked again much
     // later (a file exported anew) is read again.
     static constexpr float k_forget_seconds = 120.0f;
@@ -526,6 +560,10 @@ private:
     static Loading how_far(const Job& job);
     // The job's meshes made (waited for) and handed over now, whole; its result.
     Loaded finish(Job& job);
+    // In poll: starts the job's thread; false when none is to be had.
+    bool start(Job& job);
+    // The cut's pieces' meshes made (on a thread), as a Prepared of nothing but them (`chops`).
+    std::unique_ptr<Prepared> prepare_cut(Job& job);
     // The jobs of a path given up.
     void let_go(const std::string& path);
     // The file as read for its clips: kept, or tried, or read now (and kept aside as tried); null with why.
@@ -542,6 +580,17 @@ private:
     u64 m_loading_serial = 0;
     std::vector<std::unique_ptr<Job>> m_jobs;   // after m_clusters: their threads end before it does
     std::vector<std::unique_ptr<Job>> m_ending; // given up, their threads not ended yet
+    // Cuts made in the background, without their triangles, and what their files were then.
+    struct ReadyCut {
+        CutAsk ask; // as asked (its stamp 0)
+        std::shared_ptr<const CutMade> made;
+        std::filesystem::file_time_type written{};
+        std::uintmax_t bytes = 0;
+    };
+    std::vector<ReadyCut> m_ready_cuts;
+    std::vector<std::string> m_read_again; // files read again in the background, their stretches not yet
+    u64 m_read_here = 0;
+    std::chrono::steady_clock::time_point m_handed_over{}; // when the last background loads went into the library
     std::vector<std::unique_ptr<Mesh>> m_meshes; // stable addresses
     std::unordered_map<std::string, Mesh*> m_by_path;
     std::unordered_map<std::string, geometry::ImportResult> m_read_objects; // read_file_objects': "file|object"

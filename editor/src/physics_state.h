@@ -27,6 +27,7 @@
 #include "scatter_placer.h"
 #include "damage_marks.h"
 #include "destruction_quality.h"
+#include "water_movers.h"
 #include "wet_things.h"
 
 #include <deque>
@@ -77,6 +78,9 @@ public:
     // Whether a tree's wood has the meshes that draw it cut (MeshLibrary::Mesh::chop); none: not
     // read yet. Not set: by its name alone.
     std::function<std::optional<bool>(std::string_view mesh)> has_cut_meshes;
+    // Where a tree's trunk breaks once it is down (MeshLibrary::Mesh::Chop::break_at: metres over its
+    // foot at scale 1; 0: it does not; none: not read yet). Not set: no trunk breaks again.
+    std::function<std::optional<float>(std::string_view mesh)> break_height;
     // Whether a scatter tree of this item can be chopped to a stump, or snap.
     bool can_be_drawn_cut(const world::ScatterItem& item, const world::Scene* scene) const;
     // As flush, within the budgets of a frame (starting play): what the
@@ -437,6 +441,8 @@ public:
     std::function<void(std::span<const sim::WaterEntry>)> on_splashes;
     // What went in the water, wet a while after (drawn with wet decals).
     const WetThings& wet() const { return m_wet; }
+    WaterMovers& water_movers() { return m_movers; } // what makes waves in the water
+    const WaterMovers& water_movers() const { return m_movers; }
     // The cracks, dents and gouges of what has hit what since the simulation began.
     // How much destruction there is at once (destruction_quality.h).
     const DestructionQuality& destruction() const { return m_destruction; }
@@ -501,6 +507,8 @@ private:
     void take_splashes();
     void after_step(u32 steps); // the splashes, what is wet
     u64 m_water_entries = 0;
+    // Where the trunk of the tree at a cell's point breaks once down (sim::Forest::break_height).
+    std::optional<float> tree_breaks_at(world::CellCoord cell, u32 point) const;
     std::vector<sim::TreeSpot> trees_of(const ScatterPlacer::Cell& placed, const world::Scene* scene) const;
     // The cell's placement given to the forest, with the scene's kept trees there.
     void give(world::CellCoord cell, const ScatterPlacer::Cell& placed);
@@ -546,6 +554,7 @@ private:
     sim::Forest m_forest; // after the world: its trunks go first
     sim::Ballistics m_ballistics;
     WetThings m_wet;
+    WaterMovers m_movers;
     DamageMarks m_marks;
     void mark_blast(const DVec3& point, float radius, float impulse);
     std::deque<ShotHit> m_recent;

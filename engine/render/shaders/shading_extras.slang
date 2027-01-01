@@ -43,7 +43,7 @@ struct Extras {
     uint contact_on;
     uint terrain_surface;    // terrain.slang's colour and roughness, full size (terrain_on 0: off)
     uint terrain_normal;     // and its shading normal
-    uint terrain_on;
+    uint terrain_on;         // 2: plain ground without that pass: its colour and roughness, 16 bits each, are in the two above
     uint sample_groups;      // multisampling (samples.slang): each pixel's other surfaces, r32_uint (0xFFFFFFFF: off)
     uint sample_vis;         // and the visibility buffer with its samples (four or eight a pixel)
     LocalLights local;       // lamps (lights.slang; count 0: none)
@@ -113,7 +113,8 @@ struct Extras {
     float shore_lift;
     float shore_sea;   // the sea's still level, as the map's levels are; with
     float shore_swash; // how far over it the map's sea stands for its swash (0: none; under 0: for its swell, no swash)
-    // Grime by material (gpu::MaterialGrime, grime_count then the default; grime_on 0: none anywhere).
+    // Grime by material (gpu::MaterialGrime, grime_count then the default; grime_on bit 0: there are some; bit 1: there
+    // is no sky, but sky_params hold the cover map).
     uint grime;
     uint grime_offset;
     uint grime_count;
@@ -131,6 +132,8 @@ struct Extras {
     uint roads_offset;
     uint road_count;
     uint far_light; // resolve.slang's cs_far: rgb the far field's light, a how far (far_on 0: not made)
+    uint4 wear; // the pictures grime lays on walls: clinging snow, rain streaks, algae; w 0: none is read
+    uint frost_map; // frost's feathers on glass (r8_unorm, wrapped, with its levels): ps_glass
     uint near_albedo; // write descriptor: each pixel's diffuse colour left for ambient light (near_light.slang)
     uint near_on;     // 1: shading writes near_albedo
 };
@@ -165,7 +168,8 @@ Extras load_extras(uint descriptor, uint offset) {
     o.shadows.x = x.xyz;
     o.shadows.depth_scale = x.w;
     o.shadows.y = y.xyz;
-    o.shadows.soft = y.w;
+    o.shadows.edge_pixels = floor(y.w * 4.0) * 0.25;
+    o.shadows.soft = y.w - o.shadows.edge_pixels;
     o.shadows.z = z.xyz;
     o.shadows.depth_offset = z.w;
     const uint4 g = b.Load4(at + 112);
@@ -309,7 +313,9 @@ Extras load_extras(uint descriptor, uint offset) {
     o.roads_offset = rd.y;
     o.road_count = rd.z;
     o.far_light = rd.w;
-    const uint2 nr = b.Load2(at + 712);
+    o.wear = b.Load4(offset + 712u);
+    o.frost_map = b.Load(offset + 728u);
+    const uint2 nr = b.Load2(offset + 732u);
     o.near_albedo = nr.x;
     o.near_on = nr.y;
     return o;

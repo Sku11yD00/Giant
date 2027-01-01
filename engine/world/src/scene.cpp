@@ -108,13 +108,29 @@ constexpr char k_cut_name = '\x1f'; // between a kit's name and which of its oth
 
 u32 default_kit_cuts(usize pieces) { return static_cast<u32>(std::clamp<usize>(1000 / std::max<usize>(pieces, 1), 2, 4)); }
 
-const Kit& cut_for(const Kit& kit, u64 id) {
-    if (kit.other_cuts.empty()) return kit;
-    u64 h = id * 0x9E3779B97F4A7C15ull; // (ids side by side, any of them)
+namespace {
+u64 scattered(u64 id) {
+    u64 h = id * 0x9E3779B97F4A7C15ull;
     h ^= h >> 32;
     h *= 0xD6E8FEB86659FD93ull;
     h ^= h >> 32;
-    const usize n = static_cast<usize>(h % (kit.other_cuts.size() + 1));
+    return h;
+}
+} // namespace
+
+const Kit& cut_for(const Kit& kit, u64 id) {
+    if (kit.other_cuts.empty()) return kit;
+    const u64 ways = kit.other_cuts.size() + 1;
+    u64 n = 0;
+    if (kit.pieces.empty() || kit.pieces.front().whole) {
+        n = scattered(id) % ways; // (any of them: what games have saved of such kits goes by it)
+    } else {
+        // Walls placed one after another stand side by side: each run of `ways` ids goes through all of them, from
+        // any one, up or down, so no more than two in a row are alike.
+        const u64 h = scattered(id / ways);
+        const u64 along = id % ways;
+        n = (h % ways + ((h >> 32) % 2 == 0 ? along : ways - along)) % ways;
+    }
     return n == 0 ? kit : kit.other_cuts[n - 1];
 }
 
@@ -354,18 +370,20 @@ GrimeValues grime_of(const Material& m) {
     float ground = 0.0f;
     float up = 0.6f;
     float seam = 0.0f;
+    float streaks = 0.0f;
+    float algae = 0.0f;
     switch (m.surface) {
     case Surface::standard: tone = 0.1f; noise = 0.2f; size = 3.0f; ground = 0.3f; up = 0.6f; seam = 0.18f; break;
     case Surface::flesh: tone = 0.0f; noise = 0.0f; break;
-    case Surface::wood: tone = 0.14f; noise = 0.15f; size = 1.5f; ground = 0.4f; up = 0.6f; seam = 0.18f; break;
+    case Surface::wood: tone = 0.14f; noise = 0.15f; size = 1.5f; ground = 0.4f; up = 0.6f; seam = 0.18f; streaks = 0.2f; algae = 0.3f; break;
     case Surface::glass: tone = 0.0f; noise = 0.0f; break;
     case Surface::dirt: tone = 0.22f; noise = 0.3f; size = 4.0f; seam = 0.25f; break;
     case Surface::foliage: tone = 0.16f; noise = 0.1f; size = 2.0f; break;
-    case Surface::brick: tone = 0.03f; noise = 0.25f; size = 3.0f; ground = 0.5f; up = 0.8f; seam = 0.22f; break;
-    case Surface::concrete: tone = 0.03f; noise = 0.25f; size = 4.0f; ground = 0.5f; up = 0.8f; seam = 0.22f; break;
-    case Surface::metal: tone = 0.08f; noise = 0.2f; size = 2.0f; ground = 0.25f; up = 0.4f; seam = 0.12f; break;
-    case Surface::stone: tone = 0.1f; noise = 0.3f; size = 4.0f; ground = 0.5f; up = 0.8f; seam = 0.22f; break;
-    case Surface::plaster: tone = 0.02f; noise = 0.2f; size = 4.0f; ground = 0.4f; up = 0.8f; seam = 0.22f; break;
+    case Surface::brick: tone = 0.03f; noise = 0.25f; size = 3.0f; ground = 0.5f; up = 0.8f; seam = 0.22f; streaks = 0.35f; algae = 0.35f; break;
+    case Surface::concrete: tone = 0.03f; noise = 0.25f; size = 4.0f; ground = 0.5f; up = 0.8f; seam = 0.22f; streaks = 0.5f; algae = 0.35f; break;
+    case Surface::metal: tone = 0.08f; noise = 0.2f; size = 2.0f; ground = 0.25f; up = 0.4f; seam = 0.12f; streaks = 0.3f; break;
+    case Surface::stone: tone = 0.1f; noise = 0.3f; size = 4.0f; ground = 0.5f; up = 0.8f; seam = 0.22f; streaks = 0.35f; algae = 0.5f; break;
+    case Surface::plaster: tone = 0.02f; noise = 0.2f; size = 4.0f; ground = 0.4f; up = 0.8f; seam = 0.22f; streaks = 0.5f; algae = 0.3f; break;
     case Surface::drywall: tone = 0.02f; noise = 0.08f; size = 3.0f; break;
     }
     g.copy_tone = given(m.grime.copy_tone, tone, 0.0f, 1.0f);
@@ -373,6 +391,8 @@ GrimeValues grime_of(const Material& m) {
     g.ground = given(m.grime.ground, ground, 0.0f, 1.0f);
     g.ground_height = given(m.grime.ground_height, up, k_grime_ground_height_min, k_grime_ground_height_max);
     g.seam = given(m.grime.seam, seam, 0.0f, k_grime_seam_max);
+    g.streaks = given(m.grime.streaks, streaks, 0.0f, 1.0f);
+    g.algae = given(m.grime.algae, algae, 0.0f, 1.0f);
     g.noise_size = given(m.grime.noise_size, size, k_grime_noise_size_min, k_grime_noise_size_max);
     return g;
 }
@@ -713,7 +733,7 @@ Scene::Identity& Scene::Identity::operator=(const Identity&) {
 Scene::Scene(const Scene& other)
     : lighting(other.lighting), kits(other.kits), prefabs(other.prefabs), terrain(other.terrain), scatter(other.scatter), scatter_graphs(other.scatter_graphs),
       recipe(other.recipe),
-      weather(other.weather), clock(other.clock), player_start(other.player_start), fall_limit(other.fall_limit), destruction(other.destruction), camera_rigs(other.camera_rigs), key_binds(other.key_binds),
+      weather(other.weather), clock(other.clock), player_start(other.player_start), fall_limit(other.fall_limit), destruction(other.destruction), run(other.run), camera_rigs(other.camera_rigs), key_binds(other.key_binds),
       languages(other.languages), languages_revision(other.languages_revision), ui_fonts(other.ui_fonts), ui_fonts_revision(other.ui_fonts_revision), triggers(other.triggers), uses(other.uses), nav_links(other.nav_links),
       water(other.water), places(other.places),
       person_looks(other.person_looks), people(other.people), next_person_id(other.next_person_id),
@@ -728,7 +748,7 @@ Scene::Scene(const Scene& other)
 
 Scene::Scene(Scene&& other) noexcept
     : lighting(other.lighting), kits(std::move(other.kits)), prefabs(std::move(other.prefabs)), terrain(std::move(other.terrain)),
-      scatter(std::move(other.scatter)), scatter_graphs(std::move(other.scatter_graphs)), recipe(std::move(other.recipe)), weather(other.weather), clock(other.clock), player_start(other.player_start), fall_limit(other.fall_limit), destruction(other.destruction),
+      scatter(std::move(other.scatter)), scatter_graphs(std::move(other.scatter_graphs)), recipe(std::move(other.recipe)), weather(other.weather), clock(other.clock), player_start(other.player_start), fall_limit(other.fall_limit), destruction(other.destruction), run(other.run),
       camera_rigs(std::move(other.camera_rigs)), key_binds(std::move(other.key_binds)), languages(std::move(other.languages)), languages_revision(other.languages_revision), ui_fonts(std::move(other.ui_fonts)), ui_fonts_revision(other.ui_fonts_revision), triggers(std::move(other.triggers)), uses(std::move(other.uses)), nav_links(std::move(other.nav_links)),
       water(std::move(other.water)), places(std::move(other.places)), person_looks(std::move(other.person_looks)),
       people(std::move(other.people)), next_person_id(other.next_person_id),
@@ -778,6 +798,7 @@ Scene& Scene::operator=(Scene&& other) noexcept {
         player_start = other.player_start;
         fall_limit = other.fall_limit;
         destruction = other.destruction;
+        run = other.run;
         camera_rigs = std::move(other.camera_rigs);
         key_binds = std::move(other.key_binds);
         languages = std::move(other.languages);
@@ -1115,8 +1136,8 @@ void Scene::set_layer(Damage& layer, std::unordered_multimap<EntityId, CellCoord
 }
 
 u32 kit_cut(const Kit& kit) {
-    // (The file uncut first, then the pieces, all of one cut.)
-    for (usize i = 0; i < kit.pieces.size() && i < 2; ++i) {
+    // (The file uncut first, then the pieces, all of one cut; or a wall's own pieces first, then its windows' shards.)
+    for (usize i = 0; i < kit.pieces.size(); ++i) {
         const std::string& mesh = kit.pieces[i].mesh;
         const usize from = mesh.rfind(k_cut_mesh_marker);
         const usize to = mesh.rfind('/');
@@ -1129,9 +1150,11 @@ u32 kit_cut(const Kit& kit) {
 }
 
 bool Scene::cut_as(const KeptKit& kept) const {
-    if (kept.cut == 0) return true;
     const Kit* kit = find_kit(kept.kit);
-    return kit == nullptr || kit_cut(cut_for(*kit, kept.entity)) == kept.cut;
+    if (kit == nullptr) return true;
+    const Kit& way = cut_for(*kit, kept.entity);
+    // (Not said: a kit of plain pieces has no number to say; else from before kits had other ways to break, so the first.)
+    return kit_cut(way) == kept.cut || (kept.cut == 0 && &way == kit);
 }
 
 const KeptKit* Scene::kept_kit(EntityId id, const Transform* placed) const {
@@ -1229,6 +1252,8 @@ void write_wind(Json& material, const Material& m) {
         if (m.grime.ground) grime["ground"] = *m.grime.ground;
         if (m.grime.ground_height) grime["ground_height"] = *m.grime.ground_height;
         if (m.grime.seam) grime["seam"] = *m.grime.seam;
+        if (m.grime.streaks) grime["streaks"] = *m.grime.streaks;
+        if (m.grime.algae) grime["algae"] = *m.grime.algae;
         if (m.grime.smudges) grime["smudges"] = *m.grime.smudges;
         if (m.grime.prints) grime["prints"] = *m.grime.prints;
         if (m.grime.dust) grime["dust"] = *m.grime.dust;
@@ -1795,6 +1820,17 @@ Json fall_limit_json(const FallLimit& f) {
     return {{"height", f.height}, {"fade", f.fade_seconds}};
 }
 
+Json run_json(const RunSettings& r) {
+    // (Every field not at its default.)
+    const RunSettings plain;
+    Json out = Json::object();
+    if (r.autosave_seconds != plain.autosave_seconds) out["autosave_seconds"] = r.autosave_seconds;
+    if (r.load_radius != plain.load_radius) out["load_radius"] = r.load_radius;
+    if (r.plant_radius != plain.plant_radius) out["plant_radius"] = r.plant_radius;
+    if (r.far_radius != plain.far_radius) out["far_radius"] = r.far_radius;
+    return out;
+}
+
 Json destruction_json(const Destruction& d) {
     // (Every field not at its default.)
     const Destruction plain;
@@ -2113,12 +2149,19 @@ Json recipe_json(const GroundRecipe& recipe, bool with_baked = true) {
                 if (!(s.road_color == none.road_color) || s.road_roughness != none.road_roughness ||
                     !(s.road_maps == none.road_maps) || s.road_tiling != none.road_tiling ||
                     s.road_soft_edge != none.road_soft_edge || s.road_puddles != none.road_puddles ||
-                    s.road_snow_tracks != none.road_snow_tracks || s.road_dry_roughness != none.road_dry_roughness) {
+                    s.road_snow_tracks != none.road_snow_tracks || s.road_dry_roughness != none.road_dry_roughness ||
+                    s.road_image != none.road_image || s.road_image_way != none.road_image_way || s.road_image_flipped ||
+                    s.road_image_length != none.road_image_length || s.road_clear_crossings != none.road_clear_crossings) {
                     Json road = {{"color", vec3_json(s.road_color)}, {"roughness", s.road_roughness}, {"tiling", s.road_tiling}};
                     if (s.road_soft_edge != none.road_soft_edge) road["soft_edge"] = s.road_soft_edge;
                     if (s.road_puddles != none.road_puddles) road["puddles"] = s.road_puddles;
                     if (s.road_snow_tracks != none.road_snow_tracks) road["snow_tracks"] = s.road_snow_tracks;
                     if (s.road_dry_roughness >= 0.0f) road["dry_roughness"] = s.road_dry_roughness; // (left out: automatic)
+                    if (s.road_image != none.road_image) road["image"] = road_image_kind_name(s.road_image);
+                    if (s.road_image_way != none.road_image_way) road["image_way"] = road_image_way_name(s.road_image_way);
+                    if (s.road_image_flipped) road["image_flipped"] = true;
+                    if (s.road_image_length != none.road_image_length) road["image_length"] = s.road_image_length;
+                    if (!s.road_clear_crossings) road["clear_crossings"] = false;
                     write_maps(road, s.road_maps);
                     step["road"] = std::move(road);
                 }
@@ -2381,6 +2424,7 @@ Json scatter_json(std::span<const ScatterLayer> layers) {
                                 {"height", i.tree->height},
                                 {"strength", i.tree->strength}};
                 if (i.tree->snap != k_default_tree_snap) item["tree"]["snap"] = i.tree->snap;
+                if (i.tree->breaks != k_default_tree_breaks) item["tree"]["breaks"] = i.tree->breaks;
             }
             items.push_back(std::move(item));
         }
@@ -2723,6 +2767,10 @@ Json damage_json(CellDamage damage) {
             if (t.cut > 0.0f) tree["cut"] = t.cut;
             if (t.logged) tree["logged"] = true;
             if (t.snapped) tree["snapped"] = true;
+            if (t.broken > 0.0f) {
+                Json butt = {{"broken", t.broken}};
+                tree["butt"] = transform_json(butt, t.butt_position, t.butt_rotation, t.scale);
+            }
             trees.push_back(transform_json(tree, t.position, t.rotation, t.scale));
         }
         out["trees"] = std::move(trees);
@@ -3027,6 +3075,7 @@ std::string save_scene(const Scene& scene) {
     }
     if (scene.fall_limit) out["fall_limit"] = fall_limit_json(*scene.fall_limit);
     if (!(scene.destruction == Destruction{})) out["destruction"] = destruction_json(scene.destruction);
+    if (!(scene.run == RunSettings{})) out["run"] = run_json(scene.run);
     if (!scene.languages.empty()) out["languages"] = languages_json(scene.languages);
     if (!scene.ui_fonts.empty()) out["ui_fonts"] = ui_fonts_json(scene.ui_fonts);
     if (!scene.camera_rigs.empty()) out["camera_rigs"] = camera_rigs_json(scene.camera_rigs);
@@ -3345,6 +3394,19 @@ void read_fall_limit(const Json& json, std::optional<FallLimit>& out, std::strin
     r.number("fade", f.fade_seconds, 0, 10);
     r.finish();
     if (r.ok()) out = f;
+}
+
+void read_run(Reader& root, RunSettings& out, std::string& error) {
+    const Json* json = root.get("run", false);
+    if (json == nullptr || !root.ok()) return;
+    Reader r(*json, "run", error);
+    RunSettings s;
+    r.number("autosave_seconds", s.autosave_seconds, 0, k_max_autosave_seconds);
+    r.number("load_radius", s.load_radius, k_min_load_distance, k_max_load_distance);
+    r.number("plant_radius", s.plant_radius, k_min_plant_distance, k_max_plant_distance);
+    r.number("far_radius", s.far_radius, 0, k_max_far_distance);
+    r.finish();
+    if (r.ok()) out = s;
 }
 
 void read_destruction(Reader& root, Destruction& out, std::string& error) {
@@ -4423,6 +4485,8 @@ void read_grime(Reader& r, const std::string& path, Grime& out, std::string& err
         optional("noise_size", out.noise_size, k_grime_noise_size_min, k_grime_noise_size_max);
         optional("ground", out.ground, 0, 1);
         optional("seam", out.seam, 0, k_grime_seam_max);
+        optional("streaks", out.streaks, 0, 1);
+        optional("algae", out.algae, 0, 1);
         optional("ground_height", out.ground_height, k_grime_ground_height_min, k_grime_ground_height_max);
         optional("smudges", out.smudges, 0, 1);
         optional("prints", out.prints, 0, 1);
@@ -5669,6 +5733,13 @@ void read_damage(Reader& r, const std::string& path, CellCoord cell, CellDamage&
             if (tr.get("cut", false) != nullptr) tr.number("cut", t.cut, 0, 1e8);
             if (tr.get("logged", false) != nullptr) tr.boolean("logged", t.logged);
             if (tr.get("snapped", false) != nullptr) tr.boolean("snapped", t.snapped);
+            if (const Json* butt = tr.get("butt", false); butt != nullptr && tr.ok()) {
+                Reader br(*butt, path + "trees[" + std::to_string(i) + "].butt", error);
+                Vec3 scale{1.0f, 1.0f, 1.0f}; // (the tree's own)
+                if (br.get("broken", true) != nullptr) br.number("broken", t.broken, 0, 1e8);
+                read_transform(br, t.butt_position, t.butt_rotation, scale);
+                br.finish();
+            }
             read_transform(tr, t.position, t.rotation, t.scale);
             if (tr.ok() && !(cell_of({t.x, 0.0, t.z}) == cell)) tr.fail("x", where);
             tr.finish();
@@ -6362,6 +6433,7 @@ void read_scatter_layer(const Json& json, const std::string& path, ScatterLayer&
                 tree_reader.number("height", tree.height, 0.1, 1000);
                 tree_reader.number("strength", tree.strength, 0, 1e9);
                 if (tree_reader.get("snap", false) != nullptr) tree_reader.number("snap", tree.snap, 0, k_max_tree_snap);
+                if (tree_reader.get("breaks", false) != nullptr) tree_reader.number("breaks", tree.breaks, 0, k_max_tree_snap);
                 tree_reader.finish();
                 item.tree = tree;
             }
@@ -6707,6 +6779,19 @@ void read_recipe(Reader& root, GroundRecipe& out, std::string& error) {
                     rr.number("puddles", s.road_puddles, 0.0, k_max_road_puddles);
                     rr.number("snow_tracks", s.road_snow_tracks, 0.0, 1.0);
                     rr.number("dry_roughness", s.road_dry_roughness, 0.0, 1.0);
+                    std::string image = road_image_kind_name(s.road_image), way = road_image_way_name(s.road_image_way);
+                    rr.string("image", image, false, 16);
+                    rr.string("image_way", way, false, 16);
+                    rr.boolean("image_flipped", s.road_image_flipped);
+                    rr.number("image_length", s.road_image_length, 0.0, k_max_road_image_length);
+                    rr.boolean("clear_crossings", s.road_clear_crossings);
+                    if (error.empty()) {
+                        const std::optional<RoadImageKind> shows = road_image_kind_of(image);
+                        const std::optional<RoadImageWay> runs = road_image_way_of(way);
+                        if (!shows) rr.fail("image", "must be auto, tile, whole or half");
+                        else if (!runs) rr.fail("image_way", "must be auto, up or right");
+                        else s.road_image = *shows, s.road_image_way = *runs;
+                    }
                     read_maps(rr, path + ".road", s.road_maps, error);
                     rr.finish();
                     if (!error.empty()) return;
@@ -6901,6 +6986,7 @@ std::optional<LoadError> load_scene(std::string_view text, Scene& out) {
         read_fall_limit(*fall, scene.fall_limit, error);
     }
     read_destruction(root, scene.destruction, error);
+    read_run(root, scene.run, error);
     read_key_binds(root, scene.key_binds, error);
     read_languages(root, scene.languages, error);
     read_ui_fonts(root, scene.ui_fonts, error);
@@ -7066,6 +7152,7 @@ std::string save_world_index(const WorldIndex& world) {
     }
     if (world.fall_limit) out["fall_limit"] = fall_limit_json(*world.fall_limit);
     if (!(world.destruction == Destruction{})) out["destruction"] = destruction_json(world.destruction);
+    if (!(world.run == RunSettings{})) out["run"] = run_json(world.run);
     if (!world.languages.empty()) out["languages"] = languages_json(world.languages);
     if (!world.ui_fonts.empty()) out["ui_fonts"] = ui_fonts_json(world.ui_fonts);
     if (!world.camera_rigs.empty()) out["camera_rigs"] = camera_rigs_json(world.camera_rigs);
@@ -7168,6 +7255,7 @@ std::optional<LoadError> load_world_index(std::string_view text, WorldIndex& out
         read_fall_limit(*fall, world.fall_limit, error);
     }
     read_destruction(root, world.destruction, error);
+    read_run(root, world.run, error);
     read_key_binds(root, world.key_binds, error);
     read_languages(root, world.languages, error);
     read_ui_fonts(root, world.ui_fonts, error);

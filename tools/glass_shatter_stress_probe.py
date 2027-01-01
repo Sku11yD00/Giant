@@ -254,7 +254,11 @@ def main() -> int:
         after = [filled(i) for i in range(24)]
         kept = [sum(a) for a in after]
         rims = [[sum(a[:12]), sum(a[108:]), sum(a[0::12]), sum(a[11::12])] for a in after]
-        report({"step": "F", "glass_of_120": kept, "blow_ms": round(worst * 1000), "loose": tool("get_physics")["loose_pieces"], "rubble": tool("get_physics")["rubble"]})
+        alike = [i for i in range(2, 12) if after[i] == after[i - 1] == after[i - 2]]
+        check(not alike, f"F: three walls in a row broke alike, up to {alike}")
+        report({"step": "F", "glass_of_120": kept, "ways": len({tuple(a) for a in after[:12]}), "blow_ms": round(worst * 1000), "loose": tool("get_physics")["loose_pieces"], "rubble": tool("get_physics")["rubble"]})
+        ways = len({tuple(a) for a in after[:12]})
+        check(ways >= 2, "F: twelve walls of one kit struck alike all broke the same way")
         for i in range(24):
             check(24 <= kept[i] < 116, f"F {i}: {kept[i]} of 120 places keep glass")
             check(min(rims[i]) >= 4, f"F {i}: a side of the frame keeps little: {rims[i]}")

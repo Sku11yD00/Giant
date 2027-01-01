@@ -1,6 +1,7 @@
 // Scene, lighting and camera commands: how people (through the panels) and
 // the AI (over MCP) build and light a scene. Every scene change is undoable;
 // the camera is view state and is not.
+#include "building_commands.h"
 #include "editor_commands.h"
 #include "grime_card.h"
 #include "material_maps.h"
@@ -1438,6 +1439,7 @@ Json render_settings_json(const EditorState& state) {
             {"contact_shadows", state.render_settings.contact_shadows},
             {"contact_shadow_length", state.render_settings.contact_shadow_length},
             {"shadow_softness", state.render_settings.shadow_softness},
+            {"shadow_edge_pixels", state.render_settings.shadow_edge_pixels},
             {"foliage", state.render_settings.foliage},
             {"foliage_distance", state.render_settings.foliage_distance},
             {"assemblies", state.render_settings.assemblies},
@@ -1517,6 +1519,7 @@ Json render_settings_json(const EditorState& state) {
             {"water_breakers", state.render_settings.water_breakers},
             {"water_chop", state.render_settings.water_chop},
             {"water_ripples", state.render_settings.water_ripples},
+            {"water_wakes", state.render_settings.water_wakes},
             {"water_foam_pictures", state.render_settings.water_foam_pictures},
             {"water_parts_off", state.render_settings.water_parts_off},
             {"last_frame",
@@ -1624,7 +1627,7 @@ Json render_settings_json(const EditorState& state) {
                 {"lightning", s.lightning},
                 {"falling", s.falling},
                 {"wet_surfaces", s.wet_surfaces},
-                {"weather_cover", s.weather_cover}, {"air_shelter", s.air_shelter}, {"wet_shores", s.water_shore}, {"water_bed", s.water_bed}, {"water_lips", s.water_lips}, {"water_chop", s.water_chop}, {"water_ripples", s.water_ripples}, {"water_sea_ice", s.water_sea_ice},
+                {"weather_cover", s.weather_cover}, {"air_shelter", s.air_shelter}, {"wet_shores", s.water_shore}, {"water_bed", s.water_bed}, {"water_lips", s.water_lips}, {"water_chop", s.water_chop}, {"water_ripples", s.water_ripples}, {"water_wakes", s.water_wakes}, {"water_sea_ice", s.water_sea_ice},
                  {"cover_bodies", s.weather_cover_bodies}}}}}};
 }
 
@@ -1673,6 +1676,7 @@ void swap_scene(EditorState& state, world::Scene next, CommandContext& context,
             world->restore(*side.memo, state.scene);
         }
         follow_destruction(state);
+        follow_run_settings(state);
     };
     auto before = std::make_shared<Side>();
     before->generation = state.scene_generation;
@@ -1800,11 +1804,13 @@ std::string file_stem(const std::string& path) {
     return stem.empty() ? std::string("asset") : stem;
 }
 
+} // namespace
 Json loading_json(const std::string& path, const MeshLibrary::Loading& l) {
     Json out{{"path", path}, {"seconds", l.seconds}, {"meshes_made", l.meshes_made}};
     if (l.meshes > 0) out["meshes"] = l.meshes;
     return out;
 }
+namespace {
 
 // Imports each file not imported yet; returns the ones that failed (at most 100).
 Json import_meshes(EditorState& state, const std::vector<std::string>& paths) {
@@ -1956,7 +1962,9 @@ std::optional<std::vector<world::KitPiece>> cut_kit_pieces(MeshLibrary& meshes, 
     }
     // (What a person said it is made of is what its inside shows.)
     if (surface && *surface != world::Surface::standard && !stretched_cube) ask.made_of = surface;
-    const std::shared_ptr<const MeshLibrary::CutMade> made = meshes.cut(ask, fresh, why);
+    // (Made in the background already, its pieces loaded: MeshLibrary::cut_later.)
+    std::shared_ptr<const MeshLibrary::CutMade> made = fresh || looks_anew ? nullptr : meshes.ready_cut(ask);
+    if (made == nullptr) made = meshes.cut(ask, fresh, why);
     if (made == nullptr) return std::nullopt;
     if (made->pieces.size() + 1 > world::k_max_kit_pieces) {
         why = "cut into " + std::to_string(made->pieces.size()) + " pieces, " + most;
@@ -2560,46 +2568,63 @@ usize shatter_glass_by_default(EditorState& state, CommandContext* context) {
         if (to_cut.empty()) continue;
         if (kits.empty()) kits = state.scene.kits;
         world::Kit& kit = kits[at];
-        for (const u32 i : to_cut) {
-            const world::KitPiece p = kit.pieces[i]; // (a copy: the kit grows)
-            const Vec3 size{std::abs(p.transform.scale.x), std::abs(p.transform.scale.y), std::abs(p.transform.scale.z)};
-            MeshLibrary::CutAsk ask;
-            ask.file = MeshLibrary::box_path(size);
-            ask.style = break_style_for(world::Surface::glass);
-            // (No more than may be cut from one piece: a scene with more does not load.)
-            ask.pieces = std::min(glass_shards(size), static_cast<u32>(world::k_max_piece_children));
-            ask.seed = 1;
-            Json notes = Json::array();
-            std::string why;
-            std::optional<std::vector<world::KitPiece>> shards = cut_kit_pieces(*state.meshes, ask, std::nullopt, false, notes, why);
-            if (!shards || shards->size() < 3 || shards->size() - 1 > world::k_max_piece_children) {
-                if (!shards) log_warning("editor", "kit \"" + kit.name + "\": its glass \"" + p.name + "\" is left whole: " + why);
-                continue;
+        // Its pieces with those panes' shards, cut one way.
+        usize cut = 0;
+        const auto with_shards = [&](u32 seed, std::vector<world::KitPiece> pieces) {
+            cut = 0;
+            for (const u32 i : to_cut) {
+                const world::KitPiece p = pieces[i]; // (a copy: the kit grows)
+                const Vec3 size{std::abs(p.transform.scale.x), std::abs(p.transform.scale.y), std::abs(p.transform.scale.z)};
+                MeshLibrary::CutAsk ask;
+                ask.file = MeshLibrary::box_path(size);
+                ask.style = break_style_for(world::Surface::glass);
+                // (No more than may be cut from one piece: a scene with more does not load.)
+                ask.pieces = std::min(glass_shards(size), static_cast<u32>(world::k_max_piece_children));
+                ask.seed = seed;
+                Json notes = Json::array();
+                std::string why;
+                std::optional<std::vector<world::KitPiece>> shards = cut_kit_pieces(*state.meshes, ask, std::nullopt, false, notes, why);
+                if (!shards || shards->size() < 3 || shards->size() - 1 > world::k_max_piece_children) {
+                    if (!shards && seed == 1) log_warning("editor", "kit \"" + kit.name + "\": its glass \"" + p.name + "\" is left whole: " + why);
+                    continue;
+                }
+                if (pieces.size() + shards->size() - 1 > world::k_max_kit_pieces) {
+                    log_warning("editor", "kit \"" + kit.name + "\": its glass \"" + p.name + "\" is left whole: the kit would hold more than " +
+                                              std::to_string(world::k_max_kit_pieces) + " pieces");
+                    continue;
+                }
+                const world::Material plain = shards->front().material;
+                (void)give_look(*shards, plain, p.material);
+                // (Cut at the size it is: put where it stands and turned as it is, mirrored where it is.)
+                world::Transform fit = p.transform;
+                fit.scale = {std::copysign(1.0f, fit.scale.x), std::copysign(1.0f, fit.scale.y), std::copysign(1.0f, fit.scale.z)};
+                place_cut_pieces(*shards, fit);
+                for (usize k = 1; k < shards->size(); ++k) {
+                    world::KitPiece& shard = (*shards)[k];
+                    shard.material.surface = world::Surface::glass;
+                    shard.name = (p.name.empty() ? std::string("glass") : p.name) + " " + std::to_string(k);
+                    if (shard.name.size() > world::k_max_name_bytes) shard.name = "shard " + std::to_string(k);
+                    shard.parent = i;
+                    shard.level = p.level != 0 && p.level < world::k_max_piece_level ? p.level + 1 : 0;
+                    shard.strength = p.strength;
+                    pieces.push_back(std::move(shard));
+                }
+                ++cut;
             }
-            if (kit.pieces.size() + shards->size() - 1 > world::k_max_kit_pieces) {
-                log_warning("editor", "kit \"" + kit.name + "\": its glass \"" + p.name + "\" is left whole: the kit would hold more than " +
-                                          std::to_string(world::k_max_kit_pieces) + " pieces");
-                continue;
-            }
-            const world::Material plain = shards->front().material;
-            (void)give_look(*shards, plain, p.material);
-            // (Cut at the size it is: put where it stands and turned as it is, mirrored where it is.)
-            world::Transform fit = p.transform;
-            fit.scale = {std::copysign(1.0f, fit.scale.x), std::copysign(1.0f, fit.scale.y), std::copysign(1.0f, fit.scale.z)};
-            place_cut_pieces(*shards, fit);
-            for (usize k = 1; k < shards->size(); ++k) {
-                world::KitPiece& shard = (*shards)[k];
-                shard.material.surface = world::Surface::glass;
-                shard.name = (p.name.empty() ? std::string("glass") : p.name) + " " + std::to_string(k);
-                if (shard.name.size() > world::k_max_name_bytes) shard.name = "shard " + std::to_string(k);
-                shard.parent = i;
-                shard.level = p.level != 0 && p.level < world::k_max_piece_level ? p.level + 1 : 0;
-                shard.strength = p.strength;
-                kit.pieces.push_back(std::move(shard));
-            }
-            changed = true;
-            ++made;
-        }
+            return pieces;
+        };
+        const std::vector<world::KitPiece> as_made = kit.pieces;
+        kit.pieces = with_shards(1, as_made);
+        const usize here = cut;
+        if (here == 0) continue;
+        changed = true;
+        made += here;
+        // (And in other ways, so two walls of it side by side do not break alike.)
+        cut_other_ways(kit, [&](u32 n) -> std::optional<std::vector<world::KitPiece>> {
+            std::vector<world::KitPiece> other = with_shards(1 + n * 7919u, as_made);
+            if (cut != here) return std::nullopt;
+            return other;
+        });
     }
     if (made > 0) log_info("editor", "glass shatters by itself: " + std::to_string(made) + " boxes of glass cut into their shards");
     if (changed) {
@@ -3373,6 +3398,19 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
 
 } // namespace
 
+MeshLibrary::CutAsk building_piece_cut(const MeshLibrary::Mesh& whole) {
+    MeshLibrary::CutAsk ask;
+    ask.file = whole.path;
+    ask.style = break_style_for(whole.material ? whole.material->surface : world::Surface::standard);
+    geometry::default_cut_counts(ask.style, whole.box_max - whole.box_min, ask.pieces, ask.under);
+    // (A dozen at most and one level, as a grey box's wall of blocks: a building is hundreds of pieces, and
+    // what joins as one building is weighed by its pieces.)
+    ask.pieces = std::min<u32>(ask.pieces, 12);
+    ask.under = 0;
+    ask.seed = 1;
+    return ask;
+}
+
 std::optional<std::vector<world::KitPiece>> cut_building_piece(MeshLibrary& meshes, const std::string& file, const world::Transform& fit,
                                                                std::string& why) {
     const MeshLibrary::Loaded whole = meshes.load(file);
@@ -3380,15 +3418,7 @@ std::optional<std::vector<world::KitPiece>> cut_building_piece(MeshLibrary& mesh
         why = whole.error;
         return std::nullopt;
     }
-    MeshLibrary::CutAsk ask;
-    ask.file = MeshLibrary::normalize(file);
-    ask.style = break_style_for(whole.mesh->material ? whole.mesh->material->surface : world::Surface::standard);
-    geometry::default_cut_counts(ask.style, whole.mesh->box_max - whole.mesh->box_min, ask.pieces, ask.under);
-    // (A dozen at most and one level, as a grey box's wall of blocks: a building is hundreds of pieces, and
-    // what joins as one building is weighed by its pieces.)
-    ask.pieces = std::min<u32>(ask.pieces, 12);
-    ask.under = 0;
-    ask.seed = 1;
+    const MeshLibrary::CutAsk ask = building_piece_cut(*whole.mesh);
     Json problems = Json::array();
     std::optional<std::vector<world::KitPiece>> pieces = cut_kit_pieces(meshes, ask, std::nullopt, false, problems, why);
     if (!pieces) return std::nullopt;
@@ -4141,7 +4171,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                      }
                      if (w.unsaved_settings(state.scene)) {
                          return CommandResult::failure(
-                             "the open world's lighting, how much breaking makes, kits, scatter, weather, clock, player start, key binds, characters' animation files, water, people, routes, sound emitters or reverb zones have unsaved changes: "
+                             "the open world's lighting, how much breaking makes, how it runs (autosave, loading distances), kits, scatter, weather, clock, player start, key binds, characters' animation files, water, people, routes, sound emitters or reverb zones have unsaved changes: "
                              "save_world first, or pass discard_unsaved: true");
                      }
                  } else if (w.is_open()) {
@@ -4343,7 +4373,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "(4096 m) chunks load (far_radius_1, far_radius_2; level 1 should reach past load_radius by "
          "about 5800 m), and how far the scatter layers' plants are placed as instances (scatter_radius, "
          "metres, 2048 as it comes; past it their far tiles stand for them: less for trees of many "
-         "triangles, a few hundred metres). Not undoable: a view setting.",
+         "triangles, a few hundred metres). For this session only, each till the world's own is changed or a world with another is opened: set_run_settings keeps the distances with the world. Not undoable: a view setting.",
          Json::parse(R"({"type": "object", "additionalProperties": false, "properties": {
              "load_radius": {"type": "number", "minimum": 64, "maximum": 8192},
              "unload_margin": {"type": "number", "minimum": 0, "maximum": 10000},
@@ -4641,7 +4671,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "and Low graphics turn it off; needs planar_reflections): large flat panes of glass mirror by "
          "themselves, the panes of one plane sharing the frame's mirrored view (set_entity's mirror.glass "
          "false opts a pane out), a soft copy elsewhere; "
-         "glass_back_walls (default off for now): a small glass thing's far wall (a cup, a "
+         "glass_back_walls (default on, Medium and Low graphics turn it off): a small glass thing's far wall (a cup, a "
          "bottle: under 0.6 m in radius) shows through its near one, glass drawn a second time for its last "
          "surface in each pixel (last_frame.reflections.glass_back_walls: it was); "
          "last_frame.reflections says which are on. "
@@ -4666,6 +4696,8 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "shadow_softness: the sun's shadows have edges that widen with the distance to what casts them "
          "(sharp at a post's foot, soft at its top's; 1: the real sun; 0.5: the default; 0: hard edges "
          "everywhere, the cheapest; up to 4: a hazier sun; nothing is blended over frames). "
+         "shadow_edge_pixels: a sun shadow's slanted edge is drawn as a straight line where its texels cover "
+         "more pixels than this (default 2.5; more is cheaper). "
          "subsurface_scattering: skin (set_entity's skin) spreads its light under the surface in a pass of "
          "its own after shading, red furthest (default on; lit views; last_frame.subsurface_scattering: it "
          "ran); off, skin takes its light where it lands (its two-lobe highlight and light through thin "
@@ -4777,6 +4809,8 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "water_ripples: lakes, ponds and rivers take their fine waves from a real sea's slopes, sliding over still "
          "water and carried down running water (default on; off: a few made-up waves alone; "
          "last_frame.sky.water_ripples says whether water was drawn with them). "
+         "water_wakes: rings round what falls or bobs in the water and wakes behind who wades or swims and what "
+         "floats by, with foam behind what is fast (default on; last_frame.sky.water_wakes says whether any were drawn). "
          "water_foam_pictures: foam is drawn through built-in pictures of real foam, a sea's lace and a river's white "
          "water (default on; off: through a pattern of cells worked out, which read as a honeycomb where foam lay thin). "
          "water_parts_off: for measuring what the water's shading costs, the parts of it left out, bits added: 1 what "
@@ -4837,6 +4871,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"contact_shadows", {{"type", "boolean"}}},
                 {"contact_shadow_length", number(0.05, 2, "Metres contact shadows are looked for towards the sun. Default 0.3.")},
                 {"shadow_softness", number(0, 4, "How soft the sun's shadows get with distance from what casts them. 1: the real sun; 0.5: the default; 0: hard.")},
+                {"shadow_edge_pixels", number(1, 60, "A sun shadow's slanted edge is drawn straight where its texels cover more pixels than this. More is cheaper. Default 2.5.")},
                 {"foliage", {{"type", "boolean"}, {"description", "Dense scatter layers (grass, twigs, pebbles) grown by the GPU about the camera. Default on."}}},
                 {"foliage_distance", number(0.25, 2, "Times each dense layer's reach it grows out to. Default 1.")},
                 {"assemblies", {{"type", "boolean"}, {"description", "Plants made as assemblies (a trunk and parts placed many times) drawn near as their parts, far as one merged mesh. Default on; off: always the merged mesh."}}},
@@ -4871,7 +4906,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"exposure_speed_down", number(0, 100, "Stops a second darkening. Default 1.5.")},
                 {"bloom", {{"type", "boolean"}}},
                 {"bloom_strength", number(0, 1, "Share of each pixel's light spread round. Default 0.04.")},
-                {"grime", {{"type", "boolean"}, {"description", "Materials' grime (copies' brightness, blotches, dirt from the ground, the ground's creep) as each asks. Default true; false to compare or measure."}}},
+                {"grime", {{"type", "boolean"}, {"description", "Materials' grime (copies' brightness, blotches, dirt from the ground, the ground's creep, rain streaks, algae) as each asks. Default true; false to compare or measure."}}},
                 {"night_vision", number(0, 1, "How much light too dim for colour (moon, stars) goes a cool grey, as eyes see in the dark. Default 1; 0 off.")},
                 {"tone_mapper", {{"enum", std::vector<std::string>(std::begin(render::k_tone_mapper_names),
                                                                   std::end(render::k_tone_mapper_names))}}},
@@ -4912,6 +4947,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"water_breakers", {{"type", "boolean"}}},
                 {"water_chop", {{"type", "boolean"}}},
                 {"water_ripples", {{"type", "boolean"}}},
+                {"water_wakes", {{"type", "boolean"}}},
                 {"water_foam_pictures", {{"type", "boolean"}}},
                 {"water_parts_off", number(0, render::k_water_parts, "Bits. Default 0.")},
                 {"wind_distance", number(0, 100000, "Metres from the camera that swaying materials move in the "
@@ -5024,6 +5060,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.contact_shadows = args.value("contact_shadows", r.contact_shadows);
              r.contact_shadow_length = args.value("contact_shadow_length", r.contact_shadow_length);
              r.shadow_softness = args.value("shadow_softness", r.shadow_softness);
+             r.shadow_edge_pixels = args.value("shadow_edge_pixels", r.shadow_edge_pixels);
              r.foliage = args.value("foliage", r.foliage);
              r.foliage_distance = args.value("foliage_distance", r.foliage_distance);
              r.assemblies = args.value("assemblies", r.assemblies);
@@ -5102,6 +5139,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.water_breakers = args.value("water_breakers", r.water_breakers);
              r.water_chop = args.value("water_chop", r.water_chop);
              r.water_ripples = args.value("water_ripples", r.water_ripples);
+             r.water_wakes = args.value("water_wakes", r.water_wakes);
              r.water_foam_pictures = args.value("water_foam_pictures", r.water_foam_pictures);
              r.water_parts_off = static_cast<u32>(std::clamp(args.value("water_parts_off", static_cast<double>(r.water_parts_off)), 0.0, static_cast<double>(render::k_water_parts)));
              r.wind_distance = args.value("wind_distance", r.wind_distance);

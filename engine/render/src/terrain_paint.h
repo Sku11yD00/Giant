@@ -27,8 +27,10 @@ class GroundTileStore {
 public:
     // At most `max_pool_bytes` of tiles (32-bit offsets in the shader: under 4 GiB).
     explicit GroundTileStore(rhi::Device& device, u64 max_pool_bytes = u64{1} << 30,
-                             u32 sample_bytes = k_terrain_paint_channels, const char* name = "terrain paint")
-        : m_device(device), m_max_pool_bytes(max_pool_bytes), m_sample_bytes(sample_bytes), m_name(name) {}
+                             u32 sample_bytes = k_terrain_paint_channels, const char* name = "terrain paint",
+                             bool heights = false)
+        : m_device(device), m_max_pool_bytes(max_pool_bytes), m_sample_bytes(sample_bytes), m_name(name),
+          m_heights(heights && sample_bytes == sizeof(float)) {}
     ~GroundTileStore();
     GroundTileStore(const GroundTileStore&) = delete;
     GroundTileStore& operator=(const GroundTileStore&) = delete;
@@ -53,7 +55,8 @@ public:
     // from (no paint, no table asked for, or out of memory).
     struct Frame {
         // A 16-byte header (the painted tiles' min x, min z, max x, max z),
-        // then entries of 16 bytes: x, z, block byte offset (~0: empty), 0.
+        // then entries of 16 bytes: x, z, block byte offset (~0: empty),
+        // 0 (of `heights`, floats: the tile's highest, so what stands over it all reads no more).
         rhi::TransientMemory table;
         u32 table_mask = 0; // entries - 1 (a power of two)
         rhi::BufferHandle pool;
@@ -72,6 +75,7 @@ private:
     };
     struct Tile {
         std::vector<u8> weights;
+        float top = 0.0f;     // its block's highest sample (`heights`)
         u32 block = ~0u;      // its block in the pool (~0: none yet)
         bool shown = false;   // its block holds weights it had (it is in the table)
         bool waiting = false; // `weights` not uploaded yet (in m_waiting)
@@ -84,6 +88,7 @@ private:
     u64 m_max_pool_bytes;
     u32 m_sample_bytes;
     const char* m_name;
+    bool m_heights; // its samples are heights: the table has each tile's highest
     double m_tile_size = 0.0;
     u32 m_samples = 0;
     std::unordered_map<Key, Tile, KeyHash> m_tiles;
