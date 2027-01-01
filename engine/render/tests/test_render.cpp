@@ -1417,16 +1417,16 @@ GIANT_TEST("render: d3d12 lights a scene on the software adapter") {
         GIANT_CHECK(differing(culled) <= pixels.size() / 200); // nothing visible lost
         // The GPU timed each pass of the newest frame (read after the wait).
         const auto timings = device->gpu_timings();
-        GIANT_CHECK(timings.size() == 16); // streaming, voxels, 2 x (culling, raster, HZB), multisampling, AO, contact shadows, far field, shading, screen reflections, post, AA
+        GIANT_CHECK(timings.size() == 17); // streaming, voxels, 2 x (culling, raster, HZB), multisampling, AO, contact shadows, far field, shading, near light, screen reflections, post, AA
         bool timed = true;
         for (const rhi::GpuTiming& t : timings) {
             timed = timed && t.ms >= 0.0f && t.ms <= device->gpu_frame_ms() + 1e-4f;
         }
         GIANT_CHECK(timed && device->gpu_frame_ms() > 0.0f);
-        GIANT_CHECK(timings.size() == 16 && timings[2].name == "culling" && timings[8].name == "multisampling" &&
+        GIANT_CHECK(timings.size() == 17 && timings[2].name == "culling" && timings[8].name == "multisampling" &&
                     timings[9].name == "ambient occlusion" && timings[10].name == "contact shadows" &&
-                    timings[11].name == "far field" && timings[12].name == "shading" && timings[13].name == "screen reflections" &&
-                    timings[14].name == "post");
+                    timings[11].name == "far field" && timings[12].name == "shading" && timings[13].name == "near light" &&
+                    timings[14].name == "screen reflections" && timings[15].name == "post");
     }
     // A glowing red decal stamped on the sphere's front, facing the camera
     // (its +Y turned to +Z), on the CPU and GPU paths alike.
@@ -1572,10 +1572,10 @@ GIANT_TEST("render: d3d12 lights a scene on the software adapter") {
     frame.decals = {};
     frame.settings.antialiasing = false;
     const auto aliased = draw(false, false, false);
-    GIANT_CHECK(renderer->last_stats().post_draws == 2); // the screen reflections pass, then tone mapping
+    GIANT_CHECK(renderer->last_stats().post_draws == 3); // the near light, the screen reflections pass, then tone mapping
     frame.settings.antialiasing = true;
     const auto smoothed = draw(false, false, false);
-    GIANT_CHECK(renderer->last_stats().post_draws == 5);
+    GIANT_CHECK(renderer->last_stats().post_draws == 6);
     if (aliased.size() == k_w * k_h * 4 && smoothed.size() == aliased.size()) {
         // How far apart two pixels are: their largest channel difference
         // (luma alone misses a dark grey against the blue background).
@@ -3265,6 +3265,7 @@ GIANT_TEST("render: d3d12 global illumination bounces colour and shuts out the s
     frame.lighting.sky_light = {0.4f, 0.4f, 0.4f};
     frame.lighting.ground_light = {0.4f, 0.4f, 0.4f};
     frame.settings.antialiasing = false;
+    frame.settings.near_light = false; // (the voxels' bounce alone: the near light has its own test)
     frame.settings.voxel_ms_per_frame = 1000.0f;
     frame.settings.gi_bricks_per_frame = 4096;
     const auto draw = [&](bool gi) {
@@ -13718,6 +13719,7 @@ GIANT_TEST("render: d3d12 ambient occlusion darkens the crease where a wall meet
     frame.settings.bloom = false;
     frame.settings.shadows = false;
     frame.settings.gi = false;
+    frame.settings.near_light = false; // (its own test: near light's)
     frame.settings.physical_sky = false;
     frame.settings.reflections = false;
     frame.settings.screen_space_reflections = false;
