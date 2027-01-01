@@ -4919,45 +4919,61 @@ GIANT_TEST("render: d3d12 a block mirrored in a rough floor is a soft glow, not 
         }
         return most;
     };
-    const auto steepest = [&](const std::vector<u8>& p) { // (the floor's rows, along and across)
+    // The largest step from a pixel to the next of the floor in `b` that is not in `a` (a line).
+    const auto new_step = [&](const std::vector<u8>& a, const std::vector<u8>& b) {
         int most = 0;
         for (u32 y = 40; y + 1 < k_h; ++y) {
             for (u32 x = 4; x + 5 < k_w; ++x) {
                 const usize at = (static_cast<usize>(y) * k_w + x) * 4;
                 for (usize c = 0; c < 3; ++c) {
-                    most = std::max({most, std::abs(int{p[at + 4 + c]} - int{p[at + c]}),
-                                     std::abs(int{p[at + usize{k_w} * 4 + c]} - int{p[at + c]})});
+                    for (const usize next : {at + 4, at + usize{k_w} * 4}) {
+                        most = std::max(most, std::abs((int{b[next + c]} - int{b[at + c]}) - (int{a[next + c]} - int{a[at + c]})));
+                    }
                 }
             }
         }
         return most;
     };
+    frame.settings.gi_ms_per_frame = 0.0f; // (every brick lit each frame: a software GPU is slow)
+    long long sum = 0;
+    const auto settled = [&](bool quick) {
+        frame.settings.quick_reflections = quick;
+        auto last = draw(true);
+        int off = 255;
+        for (int turn = 0; off > 1 && turn < 12; ++turn) {
+            auto next = draw(true);
+            off = apart(last, next, sum);
+            last = std::move(next);
+        }
+        GIANT_CHECK(off <= 1 && last.size() == size);
+        return last;
+    };
     for (const float roughness : {0.5f, 0.4f, 0.25f}) {
         materials[0].roughness = roughness;
-        frame.settings.quick_reflections = false;
-        auto whole = draw(true);
-        int unsettled = 255, turns = 0;
-        long long sum = 0;
-        for (; unsettled > 1 && turns < 12; ++turns) {
-            auto next = draw(true);
-            unsettled = apart(whole, next, sum);
-            whole = std::move(next);
-        }
-        GIANT_CHECK(unsettled <= 1);
-        frame.settings.quick_reflections = true;
-        const auto quick = draw(true);
-        GIANT_CHECK(whole.size() == size && quick.size() == size);
+        const auto whole = settled(false);
+        const auto quick = settled(true);
         if (whole.size() != size || quick.size() != size) break;
         const int most = apart(whole, quick, sum);
-        std::printf("quick reflections, a floor %.2f rough: %d levels off at most, %.3f on average; steepest %d, traced to the end %d\n",
-                    static_cast<double>(roughness), most, static_cast<double>(sum) / static_cast<double>(size), steepest(quick), steepest(whole));
+        std::printf("quick reflections, a floor %.2f rough: %d levels off at most, %.3f on average, new steps of %d\n",
+                    static_cast<double>(roughness), most, static_cast<double>(sum) / static_cast<double>(size), new_step(whole, quick));
         if (roughness < 0.3f) {
             GIANT_CHECK(most <= 1);
         } else {
             GIANT_CHECK(most > 0 && most <= 24);
             GIANT_CHECK(sum < static_cast<long long>(size) * 2);
-            GIANT_CHECK(steepest(quick) <= steepest(whole) + 3);
+            GIANT_CHECK(new_step(whole, quick) <= 6);
         }
+    }
+    // No line across a floor whose roughness changes, where the cones start to end early (0.316) and
+    // where they start to take four voxels (0.424) and take four alone (0.490).
+    for (const float roughness : {0.3162f, 0.4243f, 0.4899f}) {
+        materials[0].roughness = roughness - 0.0005f;
+        const auto under = settled(true);
+        materials[0].roughness = roughness + 0.0005f;
+        const auto over = settled(true);
+        const int most = apart(under, over, sum);
+        std::printf("quick reflections, a floor about %.3f rough: %d levels apart either side\n", static_cast<double>(roughness), most);
+        GIANT_CHECK(most <= 3);
     }
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);

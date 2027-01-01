@@ -803,8 +803,8 @@ LOD error in pixels, debug view (`lit`, `clusters`, `lod_levels`, `triangles`, `
   and a rough surface's cone ends where it is tens of metres wide, 48 m at roughness 0.5; false:
   the nearest voxel alone, with voxel-sized squares of light in rough reflections)
 - `quick_reflections` (default true: a rough surface's voxel reflection ends once its cone is mostly
-  filled, the rest taken as more of the same, and takes four voxels a sample for eight; false:
-  traced to the end, slower, to compare with)
+  filled, the rest taken as more of the same, and takes four voxels a sample for eight, with
+  `smooth_reflections`; false: traced to the end, slower, to compare with)
 - `reflections` (glossy surfaces reflect the lit voxel world, default on: lit views, needs `gi`)
 - `screen_space_reflections` (sharp reflections from the image itself where what they meet is on
   screen, default on)
