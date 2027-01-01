@@ -517,13 +517,24 @@ def test_copies(folder):
     check(sent["Zed"]["file"] == was and sent["Arch"]["file"] != was, "a renamed piece and its copy do not swap")
     # A linked copy at another size, sent alone.
     big = bpy.data.objects.new("Big", twin.data)
-    for k in ("giant_files", "giant_sent_as", "giant_session"):
+    for k in ("giant_files", "giant_thing"):
         big[k] = twin[k]
     big.scale = (2, 2, 2)
     bpy.context.scene.collection.objects.link(big)
     bpy.context.view_layer.update()
     pick(big)
     check(send(out, only_selected=True)["Big"]["file"] != sent["Arch.001"]["file"], "nor a linked copy of another size")
+    # Two linked copies hidden, a third one sent.
+    pair = [bpy.data.objects.new(f"Pair {i}", twin.data) for i in range(3)]
+    for o in pair:
+        bpy.context.scene.collection.objects.link(o)
+    bpy.context.view_layer.update()
+    twins = send(out)["Pair 0"]["file"]
+    for o in (*pair[:2], twin):
+        o.hide_set(True)
+    del pair[2]["giant_files"]
+    check(send(out)["Pair 2"]["file"] == twins, "an equal one joins the file of those hidden")
+    twin.hide_set(False)
     # Deleted: said so, until its name is used again.
     bpy.data.objects.remove(other)
     send(out)
@@ -703,9 +714,151 @@ def test_scene_habits(folder):
     blend = os.path.join(folder, "level.blend")
     bpy.ops.wm.save_as_mainfile(filepath=blend)
     bpy.ops.wm.open_mainfile(filepath=blend)
-    gb.SESSION = "another"
     again = send(out)
     check({n: p["file"] for n, p in again.items()} == {n: p["file"] for n, p in sent.items()}, "the same after saving and opening")
+
+
+def test_over_time(folder):
+    """Sent again and again: renamed, copied, saved, opened, undone, put back."""
+    path, (wall, floor, tilted) = start(folder)
+    scene = bpy.context.scene
+    out = os.path.join(folder, "out")
+    gate = new_mesh("Gate", 1.0)
+    first = send(out)["Gate"]["file"]
+    # Renamed, its copy given its name, a block's copy; then saved and opened.
+    gate.name = "Zed"
+    copy_of(gate, "Gate")
+    tilted.name = "Zlab"
+    beam = copy_of(tilted, "Beam")
+    beam.location.z += 4
+    blend = os.path.join(folder, "level.blend")
+    bpy.ops.wm.save_as_mainfile(filepath=blend)
+    bpy.ops.wm.open_mainfile(filepath=blend)
+    scene = bpy.context.scene
+    sent = send(out)
+    check(sent["Zed"]["file"] == first and sent["Gate"]["file"] != first, "the renamed one is still itself after opening the file again")
+    check("replaces" not in sent["Beam"] and "Zlab" not in sent, "a block's copy is not the block")
+    # Put back as it was: the engine hears of it.
+    wall = scene.objects["Wall"]
+    place = wall.location.copy()
+    wall.location.x += 3
+    moved = send(out)["Wall"]
+    wall.location = place
+    bpy.context.view_layer.update()
+    check(gb.untouched(wall), "as it was")
+    back = send(out).get("Wall")
+    check(back is not None and near(back["position"], THINGS[0][3]) and back["file"] == moved["file"], "sent again where it was")
+    # Another .blend of the same blockout, with a piece of the same name.
+    start(folder)
+    new_mesh("Zed", 3.0)
+    new_mesh("Gate", 3.0)
+    other = send(out)
+    check(not {p["file"] for p in other.values()} & {p["file"] for p in sent.values()}, "another .blend's pieces have files of their own")
+    check(read_pieces(out)["gone"] == [], "and it does not call the first one's gone")
+    # The last piece deleted.
+    for n in ("Zed", "Gate"):
+        bpy.data.objects.remove(bpy.context.scene.objects[n])
+    send(out)
+    check(read_pieces(out)["pieces"] == [] and len(read_pieces(out)["gone"]) == 2, "the last piece can go too")
+    # As if the send had been undone: the same file again.
+    gate = new_mesh("Hatch", 1.0)
+    was = send(out)["Hatch"]["file"]
+    del gate["giant_files"]
+    check(send(out)["Hatch"]["file"] == was, "after undoing past the send it is the same thing")
+
+
+def test_between_files(folder):
+    path, (wall, floor, tilted) = start(folder)
+    out = os.path.join(folder, "out")
+    blend = os.path.join(folder, "one.blend")
+    # Saved after opening the blockout, sent, closed without saving: the same things the next time.
+    arch = new_mesh("Arch", 1.0)
+    bpy.ops.wm.save_as_mainfile(filepath=blend)
+    first = send(out)["Arch"]["file"]
+    bpy.ops.wm.open_mainfile(filepath=blend)
+    check(send(out)["Arch"]["file"] == first, "sent, not saved, opened again: the same thing")
+    wall = bpy.context.scene.objects["Wall"]
+    wall.location.x += 1
+    wall.name = "Moved"
+    bpy.context.view_layer.update()
+    theirs = send(out)
+    bpy.ops.wm.save_mainfile()
+    # Its pieces appended to another .blend of the same blockout.
+    start(folder)
+    with bpy.data.libraries.load(blend) as (there, here):
+        here.objects = ["Arch", "Moved"]
+    for o in here.objects:
+        bpy.context.scene.collection.objects.link(o)
+    bpy.context.view_layer.update()
+    sent = send(out)
+    check(not {p["file"] for p in sent.values()} & {p["file"] for p in theirs.values()}, "pieces brought from another .blend are new ones")
+    check("replaces" not in sent["Moved"], "and take no block's place by themselves")
+    # Two scenes: the one shown stays shown; a full copy's pieces are its own.
+    main_scene = bpy.context.scene
+    bpy.ops.scene.new(type="FULL_COPY")
+    copy = bpy.context.scene
+    check(copy != main_scene, "in the copy")
+    check(len([o for o in copy.objects if "giant_id" in o and gb.untouched(o)]) == 3, "its blocks are blocks")
+    other = send(out)
+    check(bpy.context.scene == copy, "still in the copy after sending")
+    check(len(other) == len(sent) and not {p["file"] for p in sent.values()} & {p["file"] for p in other.values()}, f"a copied scene's pieces are its own: {set(other)}")
+
+
+def test_sets_and_curves(folder):
+    _, (wall, floor, tilted) = start(folder)
+    scene = bpy.context.scene
+    out = os.path.join(folder, "out")
+    for o in (wall, floor, tilted):
+        o.hide_set(True)
+    for kind in (None, "ARRAY", "SOLIDIFY"):
+        curve = bpy.data.curves.new("Pipe", "CURVE")
+        curve.dimensions = "3D"
+        curve.bevel_depth = 0.1
+        curve.splines.new("POLY").points.add(1)
+        curve.splines[0].points[1].co = (2, 0, 0, 1)
+        pipe = bpy.data.objects.new(f"Pipe {kind}", curve)
+        pipe.location = (1, 2, 3)
+        scene.collection.objects.link(pipe)
+        if kind:
+            pipe.modifiers.new("Mod", kind)
+        bpy.context.view_layer.update()
+        pick(pipe)
+        sent = send(out, only_selected=True)
+        check(set(sent) == {pipe.name}, f"a curve is one piece ({kind}): {set(sent)}")
+        check_lands(out, sent[pipe.name], pipe, pipe.name)
+    text = bpy.data.objects.new("Sign", bpy.data.curves.new("Sign", "FONT"))
+    text.data.body = "EXIT"
+    text.data.extrude = 0.05
+    scene.collection.objects.link(text)
+    bpy.context.view_layer.update()
+    pick(text)
+    sent = send(out, only_selected=True)
+    check(set(sent) == {"Sign"}, f"so is text: {set(sent)}")
+    check_lands(out, sent["Sign"], text, "Sign")
+    # A piece deleted, its block shown again and copied: the block stands.
+    tilted.hide_set(False)
+    pick(tilted)
+    bpy.ops.giant.make_pieces()
+    bpy.data.objects.remove(bpy.context.active_object)
+    tilted.hide_set(False)
+    pick(copy_of(tilted, "Second"))
+    check("replaces" not in send(out, only_selected=True)["Second"], "its copy does not take its place")
+    # Told to replace a block, a block worked on still replaces itself.
+    wall.hide_set(False)
+    tilted.hide_set(False)
+    wall.data.vertices[0].co *= 1.1
+    pick(tilted, wall)
+    bpy.ops.giant.set_replaces()
+    pick(wall)
+    check(sorted(send(out, only_selected=True)["Wall"]["replaces"]) == [13, 9007199254740000], "itself and the other")
+    # The pieces' collection hidden by its eye.
+    pick(tilted)
+    bpy.ops.giant.make_pieces()
+    next(c for c in bpy.context.view_layer.layer_collection.children if c.collection.name == gb.PIECES).hide_viewport = True
+    floor.hide_set(False)
+    pick(floor)
+    bpy.ops.giant.make_pieces()
+    check(bpy.context.active_object.visible_get(), "a new piece shows")
 
 
 def test_outline_touching_itself(folder):
@@ -823,7 +976,8 @@ def test_file(path, folder):
 
 
 def main():
-    for test in (test_opens, test_there_and_back, test_every_kind, test_copies, test_replaces, test_noticed, test_scene_habits,
+    for test in (test_opens, test_there_and_back, test_every_kind, test_copies, test_replaces, test_noticed, test_scene_habits, test_over_time,
+                 test_between_files, test_sets_and_curves,
                  test_outline_touching_itself, test_grid, test_refuses):
         with tempfile.TemporaryDirectory() as folder:
             test(folder)

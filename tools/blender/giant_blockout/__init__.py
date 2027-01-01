@@ -13,13 +13,17 @@
 #            giant_source   the .glb opened last: pieces go to the folder blockout_pieces beside it (or giant_folder)
 #            giant_blocks   the ids of every block opened, which the face attribute giant_block counts from 1: a
 #                           mesh knows the blocks it was made of, also after they were joined (Ctrl+J)
-#            giant_sent     the files sent so far
-#   block    giant_id       the engine's thing it is;  giant_name, giant_opened: its name when opened, in which run
+#            giant_things   which object is which thing: a copy has all its original's properties, but this table
+#                           still points at the original, whatever either is called, and after saving too
+#            giant_uid      this scene, in giant_files.json beside the pieces: whose each file there is
+#                           (objects and meshes have their scene's too: brought from another .blend, they are new)
+#   object   giant_thing    its key in giant_things (another object there: this one is a copy)
+#   block    giant_id       the engine's thing it is
 #            giant_was, giant_at   its looks and place when opened (unchanged: not worked on, no piece)
 #            giant_from     what the file said of it (the same again: nothing to do)
-#   piece    giant_replaces the blocks it stands for, "12 15" (giant_just: these and no others)
-#            giant_files    the files it was sent as, so that it stays the same thing in the engine when renamed;
-#                           giant_sent_as: its name then, and giant_session: in which run of Blender
+#            giant_copied   a piece was made of it
+#   piece    giant_replaces the blocks it stands for, "12 15" (giant_just: these, not what its faces came from)
+#            giant_files    the files it was sent as, so that it stays the same thing in the engine when renamed
 
 import hashlib
 import json
@@ -40,7 +44,8 @@ PIECES = "Giant Pieces"
 COLOUR = "Face Colour"  # the colour attribute
 MANIFEST = "giant_pieces.json"
 MADE_OF = "giant_block"  # the face attribute
-SESSION = uuid.uuid4().hex
+FILES = "giant_files.json"
+OF_ONE_THING = ("giant_thing", "giant_id", "giant_was", "giant_at", "giant_from", "giant_copied", "giant_files")
 WELD = 1e-4  # metres: corners closer than this are one
 MOST_MATERIALS = 32  # of one mesh in the engine
 
@@ -467,7 +472,7 @@ def collection(context, name):
 def switch_on(layer, wanted):
     """A collection whose checkbox is off in the Outliner has no objects to work on: on again."""
     if layer.collection == wanted:
-        layer.exclude = False
+        layer.exclude = layer.hide_viewport = wanted.hide_viewport = False
         return True
     return any([switch_on(c, wanted) for c in layer.children])
 
@@ -502,6 +507,8 @@ def where_it_is(obj):
     while obj.parent is not None:
         if obj.parent_type != "OBJECT":
             return obj.matrix_world.copy()
+        if obj.parent.constraints:
+            return obj.matrix_world.copy()
         at = obj.matrix_parent_inverse @ at
         obj = obj.parent
         at = obj.matrix_basis @ at
@@ -522,27 +529,60 @@ def untouched(obj):
     return obj["giant_was"] == what_it_is(obj)
 
 
-def original(objects, name_kept, stamp=None):
-    """Of an object and its copies, which all have its properties, the one that was first: in the Blender it was
-    marked in the oldest, in another the one named as it was."""
-    def order(o):
-        renamed = o.get(name_kept) != o.name
-        age = getattr(o, "session_uid", 0)
-        return (age, renamed) if stamp and o.get(stamp) == SESSION else (renamed, age)
-    return min(objects, key=order)
+def scene_uid(scene):
+    """This scene's own mark. A full copy of a scene gets another one: the files sent are the first one's."""
+    me = scene.get("giant_uid")
+    if me is not None:
+        alike = [s for s in bpy.data.scenes if s.get("giant_uid") == me]
+        if len(alike) == 1 or min(alike, key=lambda s: s.session_uid) == scene:
+            return me
+    new = scene["giant_uid"] = uuid.uuid4().hex
+    for o in scene.objects:
+        if me is not None and o.library is None and len(o.users_scene) == 1 and o.get("giant_uid") == me:
+            o["giant_uid"] = new
+            if "giant_files" in o:
+                del o["giant_files"]
+            if o.type == "MESH" and o.data.library is None and o.data.get("giant_uid") == me:
+                o.data["giant_uid"] = new
+    return new
+
+
+def settle_copies(scene):
+    """Every object that is a block or was sent is in the scene's table; a copy (Shift+D) of one is a thing of
+    its own, with nothing of the original's but its shape and the blocks it was told to replace."""
+    me = scene_uid(scene)
+    if "giant_things" not in scene:
+        scene["giant_things"] = {}
+    things = scene["giant_things"]
+    here = set(scene.objects)
+    for key in [k for k in things.keys() if things[k] not in here]:
+        del things[key]  # (deleted: a copy may take over)
+    for o in scene.objects:
+        if o.library is not None or ("giant_id" not in o and "giant_files" not in o):
+            continue
+        key = o.get("giant_thing")
+        foreign = o.get("giant_uid", me) != me and len(o.users_scene) == 1
+        o["giant_uid"] = me
+        if foreign or (key is not None and key in things and things[key] != o):
+            for name in OF_ONE_THING:
+                if name in o:
+                    del o[name]
+            continue
+        if key is None:
+            key = o["giant_thing"] = uuid.uuid4().hex
+        if key not in things:
+            things[key] = o
 
 
 def block_owners(scene):
-    """For each block's id the object that is it (not a copy of it)."""
-    by_id = {}
-    for o in scene.objects:
-        if "giant_id" in o and o.type == "MESH":
-            by_id.setdefault(o["giant_id"], []).append(o)
-    return {key: original(o, "giant_name", "giant_opened") for key, o in by_id.items()}
+    """For each block's id the object that is it (after settle_copies)."""
+    return {o["giant_id"]: o for o in scene.objects if "giant_id" in o and o.type == "MESH"}
 
 
-def made_of(mesh, table):
-    """The ids of the blocks a mesh's faces came from."""
+def made_of(mesh, scene, table):
+    """The ids of the blocks a mesh's faces came from (the numbers on them are its own scene's)."""
+    if mesh.get("giant_uid") != scene.get("giant_uid"):
+        return []
     layer = mesh.attributes.get(MADE_OF)
     if layer is None or layer.domain != "FACE" or layer.data_type != "INT" or not len(layer.data):
         return []
@@ -579,6 +619,7 @@ def open_blockout(path, context):
     # A second blockout in this scene stands where it stands in the engine, seen from the first one's zero.
     shift = [float(a) - b for a, b in zip(origin, scene["giant_origin"])]
     unit = 1.0 / metres(scene)
+    settle_copies(scene)
     home = collection(context, BLOCKS)
     had = block_owners(scene)
     table = kept_list(scene, "giant_blocks")
@@ -586,9 +627,9 @@ def open_blockout(path, context):
     joined = set()  # blocks that are part of another mesh now
     for o in scene.objects:
         if o.type == "MESH" and "giant_from" not in o:
-            joined.update(made_of(o.data, table))
+            joined.update(made_of(o.data, scene, table))
         elif o.type == "MESH" and o.data.attributes.get(MADE_OF) is not None:
-            others = [key for key in made_of(o.data, table) if key != o["giant_id"]]
+            others = [key for key in made_of(o.data, scene, table) if key != o["giant_id"]]
             joined.update(others)
     done = {"made": 0, "updated": 0, "kept": 0, "gone": 0, "same": 0}
     seen = set()
@@ -615,6 +656,7 @@ def open_blockout(path, context):
             table.append(key)
             numbers[key] = len(table)
         mesh = mesh_of(glb, node["mesh"], unit, numbers[key])
+        mesh["giant_uid"] = scene["giant_uid"]
         if obj is None:
             obj = bpy.data.objects.new(name, mesh)
             home.objects.link(obj)
@@ -632,8 +674,6 @@ def open_blockout(path, context):
         else:
             obj.matrix_world = place
         obj["giant_id"] = key
-        obj["giant_name"] = obj.name
-        obj["giant_opened"] = SESSION
         obj["giant_from"] = said
         for k in ("giant_block", "giant_model"):
             if k in extras:
@@ -646,6 +686,7 @@ def open_blockout(path, context):
         obj["giant_was"] = what_it_is(obj)
         obj["giant_at"] = flat_matrix(where_it_is(obj))
     scene["giant_blocks"] = json.dumps(table)
+    settle_copies(scene)
     done["gone"] = sum(1 for key in had if key not in seen)
     show(context, fresh, first_time)
     return done
@@ -762,7 +803,7 @@ def find_pieces(context, only_selected, made):
     Returns [(source, holder, part, name, key, place)], notes. The same key is the same mesh; a `part` is what
     a holder of several is to call each. `made` gets the meshes that only instances have."""
     out, notes = [], []
-    breakables, helpers, touched = set(), set(), {}
+    breakables, helpers, touched, parts = set(), set(), {}, {}
     graph = context.evaluated_depsgraph_get()
     for it in graph.object_instances:
         source = it.object.original
@@ -771,7 +812,8 @@ def find_pieces(context, only_selected, made):
             continue
         if not holder.visible_get() or (only_selected and not holder.select_get()):
             continue
-        if any(o.hide_render or o.display_type in {"WIRE", "BOUNDS"} for o in (source, holder) if o.type != "EMPTY"):
+        # (What geometry nodes set down comes from sources that are often not rendered themselves.)
+        if any(o.hide_render or o.display_type in {"WIRE", "BOUNDS"} for o in ((source,) if holder.type == "EMPTY" else (holder,))):
             helpers.add(holder.name)
             continue
         root = breakable_root(holder)
@@ -780,13 +822,14 @@ def find_pieces(context, only_selected, made):
             continue
         if not it.is_instance:
             if source.name_full not in touched:
-                touched[source.name_full] = not untouched(source)
+                # (Sent before and now as it was again: the engine is to hear of that.)
+                touched[source.name_full] = "giant_files" in source or not untouched(source)
             if not touched[source.name_full]:
                 continue
         name, part = (source.name, "") if holder is source else (f"{holder.name} {source.name}", source.name)
-        plain = source.type != "MESH" and not source.modifiers and holder is source
-        if plain and any(p[1] == source for p in out[-4:]):
-            continue  # (a curve's tube comes as an instance of itself)
+        # (A curve's or text's solid comes as an instance of itself; with modifiers it comes as both.)
+        own = source.type != "MESH" and holder is source
+        plain = own and not source.modifiers
         if not plain and it.is_instance and it.object.type == "MESH" and it.object.data is not None \
                 and it.object.data.as_pointer() != pointer_of(source.evaluated_get(graph).data):
             # (Geometry nodes made it: no object has this mesh.)
@@ -794,13 +837,18 @@ def find_pieces(context, only_selected, made):
             if at not in made:
                 made[at] = it.object.data.copy()
             key = ("made", at)
-            part = f"made {list(made).index(at)}"
-            name = f"{holder.name} part"
+            number = parts.setdefault(holder.name_full, {}).setdefault(at, len(parts[holder.name_full]))
+            part, name = (f"made {number}", f"{holder.name} part") if number or not own else ("", source.name)
         elif source.type == "MESH" and not source.modifiers and all(s.link == "DATA" for s in source.material_slots):
             key = ("mesh", source.data.name_full)
         else:
             key = ("object", source.name_full)
         out.append((source, holder, part, name, key, it.matrix_world.copy()))
+    solid, seen = {p[0].name_full for p in out if p[4][0] == "made"}, set()
+    for p in [p for p in out if p[0].type != "MESH" and p[1] == p[0] and p[4][0] == "object"]:
+        if p[0].name_full in solid or p[0].name_full in seen:
+            out.remove(p)
+        seen.add(p[0].name_full)
     if breakables:
         notes.append(f"{len(breakables)} breakable left out, such as {min(breakables)}: send those with Export Breakable .glb")
     if helpers:
@@ -824,25 +872,29 @@ def files_of(holder):
     return json.loads(holder.get("giant_files", "{}"))
 
 
-def name_files(by_file):
+def name_files(by_file, scene, others):
     """A file name for each group of equal pieces: the one it had before, else its object's name; never one that
-    belongs to something else, sent this time or not."""
+    belongs to something else: a piece not sent this time, or (`others`) another .blend's."""
     holders = {}  # file -> [(object, part)]
-    for o in bpy.data.objects:
-        if o.library is None and "giant_files" in o and o.users_scene:
+    for o in scene.objects:
+        if o.library is None:
             for part, word in files_of(o).items():
                 holders.setdefault(word, []).append((o, part))
-    words, taken = {}, {w.lower() for w in holders}
+    words, taken = {}, {w.lower() for w in (*holders, *others)}
     group_of = {(p[1].name_full, p[2]): e for e, group in by_file.items() for p in group}
     for word, all_of in sorted(holders.items()):
-        first = original([o for o, _ in all_of], "giant_sent_as", "giant_session")
-        part = next(p for o, p in all_of if o == first)
-        entry = group_of.get((first.name_full, part))
-        if entry is None and part == "" and first.type == "MESH" and not first.modifiers:
-            # (Not sent now, but equal to one that is: a linked copy.)
-            entry = (("mesh", first.data.name_full), shape_of(first.matrix_world)[2])
-        if entry in by_file and entry not in words:
-            words[entry] = word
+        for o, part in all_of:
+            entry = group_of.get((o.name_full, part))
+            if entry is None and part == "" and o.type == "MESH" and not o.modifiers:
+                # (Not sent now, but equal to one that is: a linked copy.)
+                entry = (("mesh", o.data.name_full), shape_of(o.matrix_world)[2])
+            if entry in by_file and entry not in words:
+                # (Equal pieces share a file; one of them changed since leaves it to those that did not.)
+                rest = [group_of.get((a.name_full, b)) for a, b in all_of]
+                if entry in rest and rest.count(entry) < max(rest.count(e) for e in rest if e is not None):
+                    continue
+                words[entry] = word
+                break
     for e in sorted(by_file, key=lambda e: by_file[e][0][3]):
         if e in words:
             continue
@@ -856,17 +908,17 @@ def name_files(by_file):
     return words
 
 
-def blocks_replaced(source, holder, owners, table):
+def blocks_replaced(source, holder, scene, owners, table):
     """The ids of the blocks a piece takes the place of: those it was told (Make Pieces, Set Blocks It Replaces),
     the one it is itself, and those joined into it. A copy of a block takes nobody's place."""
     ids = str(holder.get("giant_replaces", "")).split()
+    if "giant_id" in holder:
+        ids.append(holder["giant_id"])
     if not holder.get("giant_just"):
-        if owners.get(holder.get("giant_id")) == holder:
-            ids.append(holder["giant_id"])
         if source.type == "MESH" and holder is source:
-            for key in made_of(source.data, table):
+            for key in made_of(source.data, scene, table):
                 owner = owners.get(key)
-                if owner is None or owner.get("giant_copied"):
+                if owner is None or (owner.get("giant_copied") and not owner.visible_get()):
                     ids.append(key)
     return [int(i) for i in dict.fromkeys(ids) if i.isdigit()]
 
@@ -891,9 +943,10 @@ def send_pieces(folder, context, only_selected=False):
         os.makedirs(folder, exist_ok=True)
     except OSError as e:
         raise Refused(f"Cannot make {folder}: {e.strerror}") from e
+    settle_copies(scene)
     settle_colours(bpy.data.materials)
     made = {}
-    window = context.window_manager
+    window, shown = context.window_manager, [(w, w.scene, w.view_layer) for w in context.window_manager.windows]
     # (Blender's exporter walks the whole scene for every file: each piece is alone in a scene of its own.)
     bench = bpy.data.scenes.new("Giant export")
     window.progress_begin(0, 100)
@@ -901,6 +954,8 @@ def send_pieces(folder, context, only_selected=False):
         return send_found(folder, context, only_selected, made, bench)
     finally:
         window.progress_end()
+        for w, was, layer in shown:  # (the exporter leaves its window in the scene it was given)
+            w.scene, w.view_layer = was, layer
         bpy.data.scenes.remove(bench)
         for mesh in made.values():
             bpy.data.meshes.remove(mesh)
@@ -923,10 +978,14 @@ def send_found(folder, context, only_selected, made, bench):
         notes.append(f"{len(flat)} scaled to nothing left out, such as {flat[0]}")
     for group in by_file.values():
         group.sort(key=lambda p: p[3])
-    words = name_files(by_file)
+    me = scene["giant_uid"]
+    whose = read_files(folder)
+    words = name_files(by_file, scene, [w for w, who in whose.items() if who != me])
     options = exporter_options()
     graph = context.evaluated_depsgraph_get()
     pieces, files, no_block, many, remember = [], [], 0, [], {}
+    # (All worked out before the first file: the exporter shows its own scene meanwhile, where nothing is visible.)
+    stands_for = {p[1].name_full + "\n" + p[0].name_full: blocks_replaced(p[0], p[1], scene, owners, table) for g in by_file.values() for p in g}
     for count, e in enumerate(sorted(by_file, key=lambda e: by_file[e][0][3])):
         context.window_manager.progress_update(100 * count // len(by_file))
         source, bare = by_file[e][0][0], by_file[e][0][6]
@@ -940,37 +999,52 @@ def send_found(folder, context, only_selected, made, bench):
         for source, holder, part, name, turn, at, _ in by_file[e]:
             piece = {"name": name, "file": words[e] + ".glb", "position": [round(v, 6) for v in from_blender(at)],
                      "rotation": [round(v, 8) for v in turn_from_blender(turn)], "scale": [1.0, 1.0, 1.0]}
-            ids = blocks_replaced(source, holder, owners, table)
+            ids = stands_for[holder.name_full + "\n" + source.name_full]
             if ids:
                 piece["replaces"] = ids[0] if len(ids) == 1 else ids
             else:
                 no_block += 1
             pieces.append(piece)
             remember.setdefault(holder.name_full, (holder, {}))[1][part] = words[e]
-    if not pieces:
-        raise Refused("; ".join(["No pieces to send: model over a block, or add a mesh (blocks not worked on stay in the engine as they are)", *notes]))
     for holder, parts in remember.values():
         if holder.library is None:
-            holder["giant_files"] = json.dumps(parts)
-            holder["giant_sent_as"] = holder.name
-            holder["giant_session"] = SESSION
+            # (A part hidden now is still that part; one geometry nodes no longer make is not.)
+            kept = {part: word for part, word in files_of(holder).items() if part in bpy.data.objects}
+            holder["giant_files"] = json.dumps({**kept, **parts})
+    settle_copies(scene)
     # What was sent once and is no more in this file (hidden is not gone).
-    sent = sorted({*kept_list(scene, "giant_sent"), *files})
-    there = {w for o in bpy.data.objects if "giant_files" in o and o.users_scene for w in files_of(o).values()}
-    gone = [w + ".glb" for w in sent if w not in there]
-    scene["giant_sent"] = json.dumps(sent)
+    there = {w for o in scene.objects for w in files_of(o).values()}
+    mine = {w for w, who in whose.items() if who == me}
+    gone = [w + ".glb" for w in sorted(mine - there)]
+    if not pieces and not gone:
+        raise Refused("; ".join(["No pieces to send: model over a block, or add a mesh (blocks not worked on stay in the engine as they are)", *notes]))
     if many:
         notes.append(f"{many[0]} has more than {MOST_MATERIALS} materials, the most Giant draws on one mesh")
     if no_block:
         notes.append(f"{no_block} take no block's place (Set Blocks It Replaces)")
-    path = os.path.join(folder, MANIFEST)
+    write_json(os.path.join(folder, FILES), {**whose, **{w: me for w in files}})
+    write_json(os.path.join(folder, MANIFEST), {"giant_pieces": 1, "units": "metres", "up": "y", "origin": list(scene["giant_origin"]), "pieces": pieces, "gone": gone})
+    return len(pieces), len(files), notes
+
+
+def write_json(path, what):
+    """Whole or not at all: the engine never reads half of it."""
     try:
         with open(path + ".new", "w", encoding="utf-8") as f:
-            json.dump({"giant_pieces": 1, "units": "metres", "up": "y", "origin": list(scene["giant_origin"]), "pieces": pieces, "gone": gone}, f, indent=1)
-        os.replace(path + ".new", path)  # (last, and whole: the engine never reads half of it)
+            json.dump(what, f, indent=1)
+        os.replace(path + ".new", path)
     except OSError as e:
         raise Refused(f"Cannot write {path}: {e.strerror}") from e
-    return len(pieces), len(files), notes
+
+
+def read_files(folder):
+    """Whose each file in the folder is: {name: a scene's giant_uid}."""
+    try:
+        with open(os.path.join(folder, FILES), encoding="utf-8") as f:
+            read = json.load(f)
+        return {str(w): str(who) for w, who in read.items()} if isinstance(read, dict) else {}
+    except (OSError, ValueError):
+        return {}
 
 
 def mesh_for(source, graph):
@@ -1005,7 +1079,7 @@ def write_piece(mesh, bare, unit, path, word, options, bench, context):
                 bench.view_layers[0].objects.active = obj
                 bpy.ops.export_scene.gltf(filepath=path, **options)
         except RuntimeError as e:
-            why = [line for line in str(e).splitlines() if line.strip()]
+            why = [line for line in str(e).splitlines() if line.strip() and not line.startswith("Location:")]
             raise Refused(f"Cannot write {path}: {why[-1] if why else 'no reason given'}") from e
         return len({p.material_index for p in mesh.polygons})
     finally:
@@ -1075,6 +1149,7 @@ class GIANT_OT_make_pieces(bpy.types.Operator):
         return context.mode == "OBJECT" and any("giant_id" in o for o in context.selected_objects)
 
     def execute(self, context):
+        settle_copies(context.scene)
         home = collection(context, PIECES)
         blocks = [o for o in context.selected_objects if "giant_id" in o and o.type == "MESH"]
         for block in blocks:
@@ -1085,16 +1160,16 @@ class GIANT_OT_make_pieces(bpy.types.Operator):
             if "giant_files" in block:
                 del block["giant_files"]
             block["giant_copied"] = True
-            for k in ("giant_id", "giant_name", "giant_opened", "giant_was", "giant_at", "giant_from", "giant_block", "giant_model", "giant_copied"):
+            for k in ("giant_thing", "giant_id", "giant_was", "giant_at", "giant_from", "giant_block", "giant_model", "giant_copied"):
                 if k in piece:
                     del piece[k]
             home.objects.link(piece)
             piece.name = block.name + " piece"
-            piece["giant_sent_as"] = piece.name
             piece.select_set(True)
             context.view_layer.objects.active = piece
             block.select_set(False)
             block.hide_set(True)
+        settle_copies(context.scene)
         self.report({"INFO"}, f"{len(blocks)} pieces to model on")
         return {"FINISHED"}
 
