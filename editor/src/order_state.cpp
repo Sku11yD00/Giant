@@ -151,10 +151,7 @@ std::string OrderState::give(const Around& around, world::EntityId id, const Giv
     o.speed = std::clamp(std::isfinite(what.speed) ? what.speed : 1.4f, 0.1f, 20.0f);
     o.state = what.kind == Kind::stay ? State::staying : State::walking;
     if (what.kind == Kind::stay) {
-        const WalkerState::Walker* w = walkers->current(a.scene) ? walkers->find(id) : nullptr;
-        if (w != nullptr && (w->phase == WalkerState::Phase::walking || w->phase == WalkerState::Phase::searching)) {
-            static_cast<void>(walkers->halt(id));
-        }
+        if (walkers->current(a.scene)) walkers->stay(id);
     }
     m_orders.push_back(std::move(o));
     work(around, m_orders.back()); // (what can be told at once is: an order that cannot begin fails here)
@@ -284,10 +281,7 @@ void OrderState::unwind(const Around& around, const Order& o) {
     const HandState::Around& a = around.rides_around.hands_around;
     WalkerState* walkers = around.rides_around.walkers;
     if (walkers != nullptr && walkers->current(a.scene) && (o.sent || (o.kind == Kind::go && o.step > 0))) {
-        const WalkerState::Walker* w = walkers->find(o.entity);
-        if (w != nullptr && (w->phase == WalkerState::Phase::walking || w->phase == WalkerState::Phase::searching)) {
-            static_cast<void>(walkers->halt(o.entity));
-        }
+        walkers->stay(o.entity);
     }
     if ((o.kind == Kind::pick_up || o.kind == Kind::ride) && o.step < 3) {
         const HandState::Hand* hand = around.rides_around.hands.find(o.entity);
