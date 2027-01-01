@@ -76,6 +76,10 @@ public:
         std::string reason; // why it failed
         bool cut_off = false;  // it stands on what the map has no way from (a roof without stairs): its way begins on the ground below,
         double cut_from = 0.0; // at this height
+        bool cut_unsure = false; // whether it is, is looked at again at its first step on the ground (its way was found in the air)
+        double edge_for = 0.0; // simulated seconds it has stood at that roof's edge, kept from going on
+        double told_for = 0.0; // ... and by those who have said that no way leads down, since it last got on,
+        double told_left = 0.0; // with so many metres of its way left
         bool given = false;    // its way was given (a trip's), not found on the map: that it leads there is not known
         bool asked = false;    // ... and at its end, a storey off, it looks on the map for the rest of it
         double short_of = 0.0; // failed, as near as it gets but on another storey: metres up (over 0) or down to where it was sent
@@ -104,7 +108,7 @@ public:
             jammed = false;
             least_left = -1.0;
             slipped = backed = slip_known = false;
-            slip_out = 0.0;
+            slip_out = edge_for = told_for = 0.0;
             past = 0;
             follow.forget_side();
         }

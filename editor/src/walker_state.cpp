@@ -30,6 +30,11 @@ constexpr double k_rest_moved = 0.02;    // metres one at rest is shoved before 
 constexpr double k_level_metres = 0.75;  // walked, and
 constexpr u64 k_level_looks = 60;       // steps gone by, until one looks again for a drop near it
 constexpr double k_squeezed_metres = 3.0; // from where it was held up it keeps its usual room again
+constexpr double k_edge_seconds = 0.5;   // at the edge of a roof no way leads from, before it says so
+constexpr double k_behind_told = 0.25;   // metres from one who has said so, behind whom it says so too
+constexpr double k_by_told = 1.0;        // metres from one who has, by whom it looks for a way through for
+constexpr double k_told_seconds = 3.0;   // so long without getting
+constexpr double k_told_metres = 0.5;    // so much nearer
 constexpr u32 k_edge_looks = 3; // looks at being stuck among others at the edge of a roof no way leads from
 constexpr u32 k_max_jams = 30; // looks (k_stuck_seconds apart) at being stuck among others who are walking too
 constexpr double k_slip_out_seconds = 2.0;   // going straight out of those it slipped into, before it goes back the way it came
@@ -1041,6 +1046,7 @@ void WalkerState::before_step(const world::Scene& scene, double seconds) {
                 w.follow.set_path(s->path(), w.searches % 2 == 0 && !w.striding);
                 w.cut_from = s->path().empty() ? w.feet.y : s->path().front().y;
                 w.cut_off = stands_apart(w, w.cut_from, w.target);
+                w.cut_unsure = !w.cut_off;
                 w.given = w.asked = false;
                 take_links(scene, s->path_links(), w);
                 w.phase = Phase::walking;
@@ -1084,6 +1090,7 @@ void WalkerState::before_step(const world::Scene& scene, double seconds) {
                 std::vector<DVec3> path = s->path();
                 w.cut_from = path.empty() ? w.feet.y : path.front().y;
                 w.cut_off = stands_apart(w, w.cut_from, w.next_target);
+                w.cut_unsure = !w.cut_off;
                 if (!path.empty()) path.front() = w.feet;
                 w.follow.set_path(std::move(path));
                 w.given = false;
@@ -1107,6 +1114,13 @@ void WalkerState::before_step(const world::Scene& scene, double seconds) {
             w.next_search = 0;
         }
         if (w.phase == Phase::walking) {
+            if (w.cut_unsure) {
+                const std::optional<sim::CharacterState> c = world.character_state(w.character);
+                if (w.striding || (c && c->on_ground)) {
+                    w.cut_off = stands_apart(w, w.cut_from, w.target);
+                    w.cut_unsure = false;
+                }
+            }
             // Others near: its own square first, then those around (the
             // follower keeps the nearest few), and the player.
             m_near.clear();
@@ -1178,7 +1192,16 @@ void WalkerState::before_step(const world::Scene& scene, double seconds) {
             bool behind = false;
             // Against another who is on its way too.
             bool jam = false;
+            // Right behind one who has said that no way leads down (Walker::cut_off): nor can it.
+            bool behind_told = false, by_told = false; // (by_told: beside one, or a little behind)
             const auto lines = [&](const Walker& o) {
+                if (w.cut_off && o.cut_off && o.phase == Phase::failed && !behind_told && !w.follow.empty()) {
+                    const DVec3& end = w.follow.path().back();
+                    const double ex = end.x - w.feet.x, ez = end.z - w.feet.z, x = o.feet.x - w.feet.x, z = o.feet.z - w.feet.z;
+                    const double off = std::hypot(x, z), size = static_cast<double>(std::max(w.size, 1.0f)), gap = off - static_cast<double>(o.radius() + w.radius());
+                    behind_told = gap < k_behind_told * size && x * ex + z * ez > 0.5 * off * std::hypot(ex, ez);
+                    by_told = by_told || gap < k_by_told * size;
+                }
                 if (!o.crossing && (o.phase == Phase::walking || o.phase == Phase::searching)) {
                     const double touching = static_cast<double>(o.radius() + 1.5f * w.radius());
                     jam = jam || std::hypot(o.feet.x - w.feet.x, o.feet.z - w.feet.z) < touching;
@@ -1227,6 +1250,38 @@ void WalkerState::before_step(const world::Scene& scene, double seconds) {
             }
             const Underfoot ground = underfoot(w);
             const nav::Steering st = w.follow.steer(w.feet, m_near, as, w.striding ? nullptr : &ground);
+            // Sent down off a roof no way leads from, it goes no farther than the edge, or than those who stand there and
+            // have said so: a crowd pressing on behind them would push them over it.
+            if (w.cut_off && !to_link && !w.follow.empty()) {
+                const DVec3& end = w.follow.path().back();
+                const double ex = end.x - w.feet.x, ez = end.z - w.feet.z, way = std::hypot(ex, ez), by = static_cast<double>(w.radius()) + Underfoot::k_wary;
+                const bool kept = way > 1e-6 && length(st.velocity) < 0.3f * as.speed && ground.falls_away(w.feet, {w.feet.x + ex / way * by, w.feet.y, w.feet.z + ez / way * by}, 0.0);
+                w.edge_for = kept ? w.edge_for + simulated : 0.0;
+                // (Nor does it look for a way through them for long, to and fro in a gap between them.)
+                const double left = w.follow.remaining(w.feet);
+                if (w.told_for == 0.0 || left < w.told_left - k_told_metres * static_cast<double>(std::max(w.size, 1.0f))) {
+                    w.told_for = by_told ? simulated : 0.0;
+                    w.told_left = left;
+                } else if (by_told) {
+                    w.told_for += simulated;
+                }
+                if (behind_told || w.edge_for > k_edge_seconds || w.told_for > k_told_seconds) {
+                    w.cut_off = stands_apart(w, w.cut_from, w.target); // (a lift begins to move)
+                    w.edge_for = w.told_for = 0.0;
+                    if (w.cut_off) {
+                        come_to_rest(w);
+                        if (w.phase == Phase::arrived) {
+                            w.phase = Phase::failed;
+                            w.reason = "stuck";
+                        }
+                        if (w.phase == Phase::failed) {
+                            w.velocity = {};
+                            world.set_character_input(w.character, standing(w));
+                            continue;
+                        }
+                    }
+                }
+            }
             // At the start of the link its way takes next: it crosses (from where it stands, within a
             // corner's reach of the link's start).
             if (to_link) {
@@ -1447,7 +1502,7 @@ void WalkerState::before_step(const world::Scene& scene, double seconds) {
                         // up for a while slips by; if that gets it nowhere, a wall or a shut door holds it.)
                         if (w.slips) {
                             w.slipped = true;
-                        } else if (w.squeeze >= k_slip_after && !w.slipped && !w.striding && room_beyond(id, w)) {
+                        } else if (w.squeeze >= k_slip_after && !w.slipped && !w.striding && !w.cut_off && room_beyond(id, w)) { // (at a roof's edge it would come out over it)
                             w.slips = true;
                             w.slip_from = w.feet;
                             w.slip_known = true;

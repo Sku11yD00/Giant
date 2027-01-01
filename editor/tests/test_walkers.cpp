@@ -503,6 +503,57 @@ GIANT_TEST("walkers: sent down off a roof no way leads from, one or a crowd says
     }
 }
 
+// GIANT_ROOF_SEED: other roofs.
+GIANT_TEST("walkers stress: crowds of 60 and 200 sent down off a roof no way leads from stop behind those at its edge: hardly any is pushed over it, all say so soon") {
+    const std::string seed_text = giant::environment_path("GIANT_ROOF_SEED").string();
+    std::mt19937 rng(seed_text.empty() ? 7u : static_cast<u32>(std::strtoul(seed_text.c_str(), nullptr, 10)));
+    const auto any = [&](double lo, double hi) { return lo + (hi - lo) * static_cast<double>(rng() % 10001) / 10000.0; };
+#ifdef NDEBUG
+    const std::vector<int> crowds = {60, 60, 60, 60, 200, 200};
+#else
+    const std::vector<int> crowds = {60};
+#endif
+    int fell = 0, told = 0, all = 0;
+    double slowest = 0.0;
+    for (const int many : crowds) {
+        Fixture f;
+        f.create({{"shape", "plane"}, {"position", {32.0, 0.0, 32.0}}, {"scale", {120.0, 1.0, 120.0}}});
+        const int side = static_cast<int>(std::ceil(std::sqrt(static_cast<double>(many))));
+        const double wide = 1.35 * side + 3.0, yaw = any(0.0, 90.0);
+        f.create({{"shape", "cube"}, {"position", {32.0, 3.9, 32.0}}, {"scale", {wide, 0.2, wide}}, {"rotation", {{"yaw", yaw}}}});
+        std::vector<world::EntityId> who;
+        for (int k = 0; k < many; ++k) {
+            const double x = 32.0 + 0.9 * (k % side - 0.5 * side) + any(-0.1, 0.1);
+            const double z = 32.0 + 0.9 * (k / side - 0.5 * side) + any(-0.1, 0.1);
+            who.push_back(f.create({{"shape", "cube"}, {"position", {x, 4.92, z}}, {"scale", {0.5, 1.8, 0.5}}, {"body", "none"}}));
+        }
+        GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
+        for (const world::EntityId id : who) GIANT_CHECK(f.run("walk_to", {{"id", id}, {"to", {32.0 + 0.5 * wide + 3.0, 0.0, 32.0}}}).ok);
+        const auto step = [&] {
+            f.nav.update(f.state.scene);
+            GIANT_CHECK(f.run("step_physics", {{"seconds", 0.05}}).ok);
+        };
+        double t = 0.0;
+        for (bool walking = true; walking && t < 120.0; t += 0.05) {
+            step();
+            walking = std::any_of(who.begin(), who.end(), [&](world::EntityId id) {
+                const WalkerState::Phase now = f.walkers.walkers().at(id).phase;
+                return now != WalkerState::Phase::arrived && now != WalkerState::Phase::failed;
+            });
+        }
+        slowest = std::max(slowest, t);
+        for (int k = 0; k < 100; ++k) step(); // (and at rest none is shoved over it either)
+        for (const world::EntityId id : who) {
+            const WalkerState::Walker& w = f.walkers.walkers().at(id);
+            ++all;
+            fell += w.feet.y < 3.5 ? 1 : 0;
+            told += w.phase == WalkerState::Phase::failed && std::fabs(w.short_of + 4.0) < 0.1 && w.feet.y > 3.5 ? 1 : 0;
+        }
+    }
+    std::printf("    %d of %d say there is no way down, %d went over the edge, the slowest crowd after %.0f s\n", told, all, fell, slowest);
+    GIANT_CHECK(fell + told == all && 100 * fell <= all && slowest < 90.0);
+}
+
 // GIANT_DOOR_SEED: other starts.
 GIANT_TEST("walkers stress: two streams meet in a doorway just as wide as two of them: all come through, none is left in another or slipping") {
     const std::string seed_text = giant::environment_path("GIANT_DOOR_SEED").string();
