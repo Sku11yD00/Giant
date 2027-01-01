@@ -25,12 +25,13 @@ jobs:
           d=$(ls -d build/*/ | head -1)
           if ! ninja -C $d giant_render_tests > out.txt 2>&1; then grep -E "error|FAILED" out.txt | head -20; exit 1; fi
           exe=$(find $d -name giant_render_tests.exe | head -1); bad=0
-          for t in "d3d12 an eye" "d3d12 skin" "skin: d3d12" "d3d12 hair cards" "hairstyle's layers" "d3d12 glass"; do
+          for t in "d3d12 lights a scene" "d3d12 an eye" "d3d12 skin" "skin: d3d12" "d3d12 hair cards" "hairstyle's layers" "d3d12 glass"; do
             code=0; "$exe" "$t" > run.txt 2>&1 || code=$?; echo "RESULT $t exit $code"
             tail -70 run.txt; [ $code = 0 ] || bad=1
           done
           exit $bad
   package:
+    if: false
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
