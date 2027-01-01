@@ -349,17 +349,20 @@ const char* to_string(BodyKind body) {
     return "fixed";
 }
 
-GrimeValues grime_of(const Material& m) {
+GrimeValues grime_of(const Material& m, std::optional<float> placement) {
     GrimeValues g;
     const auto given = [](const std::optional<float>& v, float automatic, float lo, float hi) {
         return v && std::isfinite(*v) ? std::clamp(*v, lo, hi) : automatic;
     };
     if (m.skin || m.eye || m.hair_cards) return g; // (shaded by their own looks)
+    g.abandoned = given(m.grime.abandoned, given(placement, 0.0f, 0.0f, 1.0f), 0.0f, 1.0f);
     if (m.glass) { // (its own wear alone)
-        g.smudges = given(m.grime.smudges, k_glass_smudges, 0.0f, 1.0f);
+        // (Years of nobody wiping it.)
+        const auto left = [&](float automatic, float most) { return automatic + (most - automatic) * g.abandoned; };
+        g.smudges = given(m.grime.smudges, left(k_glass_smudges, 0.5f), 0.0f, 1.0f);
         g.prints = given(m.grime.prints, k_glass_prints, 0.0f, 1.0f);
-        g.dust = given(m.grime.dust, k_glass_dust, 0.0f, 1.0f);
-        g.spots = given(m.grime.spots, k_glass_spots, 0.0f, 1.0f);
+        g.dust = given(m.grime.dust, left(k_glass_dust, 0.85f), 0.0f, 1.0f);
+        g.spots = given(m.grime.spots, left(k_glass_spots, 0.6f), 0.0f, 1.0f);
         return g;
     }
     // Each surface's: loose things (wood, dirt) vary most from copy to copy; what is laid edge to edge
@@ -1258,6 +1261,7 @@ void write_wind(Json& material, const Material& m) {
         if (m.grime.seam) grime["seam"] = *m.grime.seam;
         if (m.grime.streaks) grime["streaks"] = *m.grime.streaks;
         if (m.grime.algae) grime["algae"] = *m.grime.algae;
+        if (m.grime.abandoned) grime["abandoned"] = *m.grime.abandoned;
         if (m.grime.smudges) grime["smudges"] = *m.grime.smudges;
         if (m.grime.prints) grime["prints"] = *m.grime.prints;
         if (m.grime.dust) grime["dust"] = *m.grime.dust;
@@ -4595,6 +4599,7 @@ void read_grime(Reader& r, const std::string& path, Grime& out, std::string& err
         optional("seam", out.seam, 0, k_grime_seam_max);
         optional("streaks", out.streaks, 0, 1);
         optional("algae", out.algae, 0, 1);
+        optional("abandoned", out.abandoned, 0, 1);
         optional("ground_height", out.ground_height, k_grime_ground_height_min, k_grime_ground_height_max);
         optional("smudges", out.smudges, 0, 1);
         optional("prints", out.prints, 0, 1);

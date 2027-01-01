@@ -546,7 +546,7 @@ Changes any fields of one entity.
 - `season` (how what is green in it turns with the clock's date: `automatic`, `evergreen`,
   `leaves`, `grass`);
 - `grime` {`copy_tone`, `noise`, `noise_size`, `ground`, `ground_height`,
-  `seam`, `streaks`, `algae`} (grime laid over the material where drawn, under decals,
+  `seam`, `streaks`, `algae`, `abandoned`} (grime laid over the material where drawn, under decals,
   AUTOMATIC by its `surface` until a value is given, also on scatter items: `copy_tone` 0 to 1,
   each placed copy, an entity, a kit piece or a scattered item, keeps a brightness of its own,
   its colour times 1 - v/2 to 1 + v/2, so repeated walls and rocks do not look cloned;
@@ -597,8 +597,12 @@ Changes any fields of one entity.
   `algae` 0 to 1: green patches at an outside wall's damp foot, up to 0.7 m,
   more on sides turned north (-z), automatic stone 0.5, brick and concrete 0.35,
   plaster and wood 0.3, the rest 0; both only where the weather's cover map shows the side
-  stands outdoors, none indoors, under a roof, on what can move or past 120 m),
-  also on scatter items
+  stands outdoors, none indoors, under a roof, on what can move or past 120 m;
+  `abandoned` 0 to 1, 0 by itself: how long it has stood empty, grime indoors:
+  dust on what faces up under a roof, earth on the ground floor within two metres of the open,
+  stains, dirt and algae on inside walls, more of all of it outside, glass dustier;
+  on a kit entity for all its pieces but those with a value of their own;
+  a whole building at once: set_building_abandoned), also on scatter items
 - `skin` (characters: `scatter` metres the light spreads under it at its widest, 0.0005 to 0.1,
   default 0.012, red furthest; `strength` 0 to 1 of the diffuse light spread;
   `lobe_roughness` [two numbers 0.1 to 4, default 0.75 and 1.3 times the roughness] and `lobe_mix`

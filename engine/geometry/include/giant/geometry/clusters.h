@@ -108,7 +108,7 @@ struct ClusterMesh {
 // Moves on with any change that gives the same triangles another hierarchy (build_clusters,
 // build_piece_clusters, the simplifier, the grow directions): hierarchies kept on disk are named
 // by it, and one built by an older way is built again.
-inline constexpr u32 k_cluster_build_version = 1;
+inline constexpr u32 k_cluster_build_version = 2;
 // Puts the colours painted on `vertices` (rgba, one each) on `mesh`, built from them without bones (a
 // character's hair as it stands with nothing to play): each vertex's in its grow word, so it no longer
 // grows where it is thin, as the same hair posed does not. Vertices that were not among them are white.
@@ -152,6 +152,10 @@ inline constexpr float k_piece_error_per_radius = 0.12f;
 inline constexpr usize k_piece_fewest = 4;
 // The fewest triangles a merged piece is thinned to (pieces of fewer keep theirs).
 inline constexpr usize k_piece_fewest_triangles = 2;
+// How many times the usual distance (the median) between a pair of pieces is too far to merge it.
+// (Two: at three a far mesh of a pack's leaves drew half the triangles again from 60 to 130 m, one
+// pair holding each group back; at one and a half so few merge that most crowns draw more.)
+inline constexpr float k_piece_too_far = 2.0f;
 // And how much of the way its originals' middles moved counts: a leaf may stand twelve pixels from
 // where the two it stands for were, about its own size there. (At a quarter, a Fab maple's far
 // crown of 15,000 leaves stayed at its second level out to 100 m, 69,000 triangles for a crown
