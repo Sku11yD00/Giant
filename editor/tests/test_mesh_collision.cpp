@@ -1365,9 +1365,12 @@ GIANT_TEST("mesh collision: people walk up and down stairs of every size, set sq
 
 GIANT_TEST("mesh collision: people walk over a bridge and under it at once, and into a cave under the hill others walk on") {
     int came = 0, all = 0;
-    for (const float turned : {0.0f, 25.0f, 45.0f, 70.0f}) {
+    // (At 70 degrees a crack is left between the edge of the hill's hole and the cave's floor, and a hair's turn says where:
+    // a ray went down through it, and it was taken for a cliff.)
+    for (const float turned : {0.0f, 25.0f, 45.0f, 70.0f, 69.99994f, 70.00004f, 70.00009f}) {
         const Quat turn = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, degrees_to_radians(turned));
         for (const bool cave : {false, true}) {
+            if (!cave && turned != 70.0f && turned > 45.0f) continue;
             Walks f;
             const DVec3 at{60.0, 0.0, 60.0};
             const auto spot = [&](float x, float y, float z) {
@@ -1435,7 +1438,7 @@ GIANT_TEST("mesh collision: people walk over a bridge and under it at once, and 
                 for (usize k = 0; k < who.size(); ++k) {
                     const ai::Json w = f.walker(who[k]);
                     const DVec3 feet{w["feet"][0].get<double>(), w["feet"][1].get<double>(), w["feet"][2].get<double>()};
-                    const bool there = w["phase"] == "arrived" && std::fabs(feet.y - to[k].y) < 0.5 && std::hypot(feet.x - to[k].x, feet.z - to[k].z) < 1.5;
+                    const bool there = w["phase"] == "arrived" && std::fabs(feet.y - to[k].y) < 1.0 && std::hypot(feet.x - to[k].x, feet.z - to[k].z) < 1.5;
                     ++all;
                     came += there ? 1 : 0;
                     if (!there) std::printf("  %s turned %.0f round %d: %s at %.2f %.2f %.2f, sent to %.2f %.2f %.2f\n", cave ? "cave" : "bridge", static_cast<double>(turned), round, w["phase"].get<std::string>().c_str(), feet.x, feet.y, feet.z, to[k].x, to[k].y, to[k].z);

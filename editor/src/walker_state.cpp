@@ -122,6 +122,17 @@ struct WalkerState::Underfoot final : nav::Ground {
         if (steep != nullptr) *steep = hit->distance > 1e-4 && std::fabs(hit->normal.y) < k_steep; // (a wall's underside flush with the floor is as level)
         return hit->distance > 1e-4 ? hit->point.y : height; // (inside something: a wall, no drop)
     }
+    // The same `t` metres from `from` along (x, z), a length of 1; over a crack too narrow to fall into (where a hole in
+    // the terrain and the floor set in it do not quite meet), the ground across it.
+    std::optional<double> under_on(const DVec3& from, double x, double z, double t, double height, double least, bool* steep = nullptr) const {
+        const std::optional<double> g = under(from.x + x * t, from.z + z * t, height, steep);
+        if (g && *g >= least) return g;
+        bool other = false;
+        const std::optional<double> across = under(from.x + x * (t + k_crack), from.z + z * (t + k_crack), height, &other);
+        if (!across || *across < least) return g;
+        if (steep != nullptr) *steep = other;
+        return across;
+    }
     bool in_the_way(const DVec3& from, const DVec3& to) const override { return on_map && (nav::walled(map, from, to) || wall_between(from, to) || (level == nullptr && steps_wrong(from, to))); }
     // Whether a wall stands between (up against one the map has no ground under it to say so): as far off at its knees as
     // at its chest, which a flight of stairs is not.
@@ -210,7 +221,7 @@ struct WalkerState::Underfoot final : nav::Ground {
         const int parts = static_cast<int>(std::clamp(std::ceil(way / k_stretch), 1.0, 64.0));
         double height = from.y;
         for (int k = 1; k <= parts; ++k) {
-            const std::optional<double> g = under(from.x + dx * k / parts, from.z + dz * k / parts, height);
+            const std::optional<double> g = way > 1e-6 ? under_on(from, dx / way, dz / way, way * k / parts, height, -std::numeric_limits<double>::infinity()) : under(from.x, from.z, height);
             if (!g) return true;
             height = *g;
         }
@@ -254,9 +265,8 @@ struct WalkerState::Underfoot final : nav::Ground {
         double before = height;
         bool was_steep = false; // (a bank too steep to stand on is one as well: twice running, not a stair's rounded nose)
         for (int k = 1; k <= parts; ++k) {
-            const double t = open / far_way * k / parts;
             bool steep = false;
-            const std::optional<double> g = under(from.x + dx * t, from.z + dz * t, height, &steep);
+            const std::optional<double> g = under_on(from, dx / far_way, dz / far_way, open * k / parts, height, before - step, &steep);
             if (!g || *g < before - step || (steep && was_steep && *g < height)) return true;
             was_steep = steep;
             before = height;
@@ -265,6 +275,7 @@ struct WalkerState::Underfoot final : nav::Ground {
         return false;
     }
     static constexpr double k_close = 0.125;
+    static constexpr double k_crack = 0.15;     // metres: half a foot's width, and nobody falls into that
     static constexpr double k_side_step = 0.26; // metres: a stair's own step is lower
     static constexpr double k_hair = 0.01;      // metres more than a step's height is a step still
     static constexpr double k_wary = 0.5;
