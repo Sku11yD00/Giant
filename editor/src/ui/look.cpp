@@ -33,15 +33,17 @@ const Look& look() { return g_look; }
 void set_look(const Look& l) { g_look = l; }
 
 bool begin_inner_tabs(const char* id, ImGuiTabBarFlags flags) {
-    ImGui::PushStyleColor(ImGuiCol_TabSelected, ImGui::GetStyleColorVec4(ImGuiCol_Header));
+    const ImVec4 fill = ImGui::GetStyleColorVec4(ImGuiCol_Header);
+    ImGui::PushStyleColor(ImGuiCol_TabSelected, fill);
+    ImGui::PushStyleColor(ImGuiCol_TabHovered, ImVec4(fill.x, fill.y, fill.z, fill.w * 0.6f)); // (the picked one's too: it keeps a fill under the pointer)
     const bool shown = ImGui::BeginTabBar(id, flags | ImGuiTabBarFlags_DrawSelectedOverline);
-    if (!shown) ImGui::PopStyleColor();
+    if (!shown) ImGui::PopStyleColor(2);
     return shown;
 }
 
 void end_inner_tabs() {
     ImGui::EndTabBar();
-    ImGui::PopStyleColor();
+    ImGui::PopStyleColor(2);
 }
 
 ImVec4 to_imvec(Rgb rgb, float alpha) {

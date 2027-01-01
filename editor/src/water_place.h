@@ -122,6 +122,9 @@ const WaterPreset* water_preset(std::string_view name);
 // A river's path with its bends rounded, as edit_water_points' `round` leaves it: the same number of points where
 // no corner is left to cut (water_place.cpp `rounded`).
 std::vector<world::RiverPoint> rounded_river(const std::vector<world::RiverPoint>& path);
+// The same for a lake's shore (its corners), and whether any is left that shows.
+bool shore_rounds(const std::vector<world::WaterPoint>& shore);
+std::vector<world::WaterPoint> rounded_shore(const std::vector<world::WaterPoint>& shore);
 // The preset whose look this is (its colour, clearness and waves), or null.
 const WaterPreset* water_preset_of(const world::Water& water);
 // Its look as set_water takes it (color, absorption, turbidity, waves; a river's flow).

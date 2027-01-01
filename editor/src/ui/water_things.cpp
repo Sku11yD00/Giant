@@ -264,15 +264,16 @@ void draw_shape(const EditorState& state, const PlacedItem& item, DetailsEdit& e
     }
     item_help("Fit to the ground", river ? "Lays its levels down the ground again, never uphill, and digs its bed."
                                          : "Sets its level by the lowest ground on its shore, and digs its bed.");
-    if (river) {
+    {
+        const char* round = river ? "Round the bends" : "Round the shore";
         ImGui::SameLine();
-        ImGui::BeginDisabled(rounded_river(water.path).size() == water.path.size());
-        if (ImGui::Button("Round the bends")) {
+        ImGui::BeginDisabled(river ? rounded_river(water.path).size() == water.path.size() : !shore_rounds(water.outline));
+        if (ImGui::Button(round)) {
             PlacedCommand c = edit_points(water, "round", Json::object());
             edit.run(c.command, std::move(c.args));
         }
         ImGui::EndDisabled();
-        item_help("Round the bends", "Cuts each corner into two bends of half the turn; the water keeps its levels. Press again for rounder ones, until more would not show. Waterfalls stay as they are.");
+        item_help(round, !river ? "Cuts each corner of the shore into two of half the turn; the water keeps its level. Press again for a rounder one, until more would not show." : "Cuts each corner into two bends of half the turn; the water keeps its levels. Press again for rounder ones, until more would not show. Waterfalls stay as they are.");
     }
     bool dug = water.bed_depth > 0.0f;
     if (ImGui::Checkbox("Digs its own bed", &dug)) edit.set("bed_depth", dug ? usual_bed_depth(water) : 0.0f);
@@ -457,7 +458,7 @@ void add_water_things(EditorState& state) {
         PlacedCard shape{.title = kind == WaterKind::sea ? "Level" : "Shape and bed", .icon = icons::waves, .about = "Its level, its points and the bed it lies in.",
                          .settings = {}, .covers = {"level", "bed_depth"}, .order = 110};
         if (kind == WaterKind::river) shape.settings = {"Width", "Water level", "Fit to the ground", "Round the bends", "Digs its own bed", "Depth"};
-        if (kind == WaterKind::lake) shape.settings = {"Water level", "Fit to the ground", "Digs its own bed", "Depth"};
+        if (kind == WaterKind::lake) shape.settings = {"Water level", "Fit to the ground", "Round the shore", "Digs its own bed", "Depth"};
         if (kind == WaterKind::sea) shape.settings = {"Water level"};
         shape.draw = [&state](const PlacedItem& item, DetailsEdit& edit) { draw_shape(state, item, edit); };
         (void)state.placed.add_card(name, std::move(look));

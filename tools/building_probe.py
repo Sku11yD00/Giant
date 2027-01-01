@@ -143,6 +143,7 @@ def write_pictured_folder(folder):
     files = {
         "SM_Wall_Brick.glb": pictured_glb((0, 0, -0.1), (3.0, 3.0, 0.1), "SM_Wall_Brick", "brick", png(192, 128, brick_pixel), 1.5, 1.0),
         "SM_Roof_Tile.glb": pictured_glb((0, -0.15, 0), (3.0, 0, 3.0), "SM_Roof_Tile", "roof tiles", png(128, 128, tile_pixel), 1.5, 1.5),
+        "SM_Gutter.glb": pictured_glb((0, -0.14, 0), (3.0, 0, 0.12), "SM_Gutter", "zinc", png(192, 128, brick_pixel), 1.5, 1.0),
         "SM_Floor_Wood.glb": boxes_glb([((0, -0.2, 0), (3.0, 0, 3.0))], "SM_Floor_Wood", "wood"),
     }
     for name, data in files.items():
@@ -371,11 +372,17 @@ def main() -> int:
             run("build_building", {"set": "pictured kit", "points": [[-30, 0, 60], [-18, 0, 60], [-18, 0, 66], [-30, 0, 66]], "roof": "hip"})
             probe.look("pictured_hip", [-39.0, 8.0, 54.0], [-27.0, 4.0, 62.0])
             probe.look("pictured_hip_above", [-28.0, 16.0, 62.9], [-28.0, 3.0, 63.0])
+            # (A corner of its eaves close by: the gutters meet with no hole, their tops level with the tiles.)
+            probe.look("pictured_hip_gutter", [-32.6, 3.6, 57.4], [-30.4, 2.8, 59.6])
             # (From inside: no strip along the hips, the made triangles as thick as the tiles beside them.)
             probe.look("pictured_hip_inside", [-25.0, 1.7, 64.5], [-21.0, 3.1, 60.0])
             # A side a module does not fill: its last wall is cut to 1.2 m, its bricks as large as the others'
             # and in line with them; and the roof's eaves and gable end past the walls, from under them.
             cut = run("build_building", {"set": "pictured kit", "points": [[-90, 0, 60], [-79.8, 0, 60], [-79.8, 0, 66], [-90, 0, 66]], "roof": "gable"})
+            gutters = [i for i in (cut or {}).get("ids", []) if tool("get_entity", {"id": i}).get("name") == "roof_edge"]
+            say(f"  its eaves have {len(gutters)} gutters")
+            if cut and len(gutters) != 8:
+                probe.bad("the pictured house's eaves are not all lined with its gutter")
             if cut and not cut.get("walls_cut"):
                 probe.bad("the pictured house of 10.2 m has no wall cut to fit")
             probe.look("pictured_cut_wall", [-81.5, 1.8, 54.5], [-81.5, 1.6, 60.0])

@@ -610,6 +610,9 @@ public:
     // Moves time on by `seconds` (see the top of this file); returns the
     // fixed steps run.
     u32 step(double seconds);
+    // Called after each fixed step of step(), before the next: what must be measured step by step (a
+    // frame may run several). It may read bodies, not add, remove or move any.
+    std::function<void()> after_fixed_step;
     // Bodies that moved in the last step() call (dynamic and kinematic ones
     // awake in any of its fixed steps, characters' bodies too), in id order.
     const std::vector<BodyId>& moved() const { return m_moved; }

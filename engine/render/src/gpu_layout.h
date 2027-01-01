@@ -195,8 +195,16 @@ struct MaterialRoad {
     float puddles; // how much water gathers on it, times
     float tracks;  // 0 to 1: how packed the snow is where wheels run
     float dry;     // what its roughness texture's values are shifted by (road_dry_rough; kept though repeat is 0)
+    // Its textures are pictures of a road (Material::RoadImage; resolve.slang's road_image).
+    u32 image;     // 0: tiles; else k_road_strip and the others
+    float length;  // metres of road an image covers along it
+    u32 span;      // from (low 16 bits) and to (high), of 65535
+    u32 plain;     // plain_from and plain_to, the same
 };
-static_assert(sizeof(MaterialRoad) == 16);
+inline constexpr u32 k_road_strip = 1;
+inline constexpr u32 k_road_half = 2;
+inline constexpr u32 k_road_turned = 4;
+static_assert(sizeof(MaterialRoad) == 32);
 inline constexpr double k_grime_wrap = 4096.0; // metres: ResolveExtras::grime_place wraps at it
 static_assert(sizeof(MaterialGrime) == 32);
 
@@ -837,7 +845,7 @@ struct ResolveExtras {
     u32 bounce;
     u32 sun; // the sun's shadows in a pass of their own (rg32_uint), its descriptor
     u32 bounce_on;
-    u32 sun_on; // 1: shading takes the own surface's sun from `sun`
+    u32 sun_on; // 1: shading takes the own surface's sun from `sun`; 2: and how open to the sky it stands
     // The grass's shade (foliage.slang's cs_shade, foliage.h): float4 a texel (leaf a square metre,
     // its top over the ground, the ground's height from the eye, 1: known), grass_side a side of
     // grass_texel metres, texel (0, 0)'s corner at camera-relative (grass_base_x, grass_base_z);
@@ -898,8 +906,11 @@ struct ResolveExtras {
     u32 road_count;
     // The far field's light from its own pass (resolve.slang's cs_far), the frame's size (far_on 0: none).
     u32 far_light;
+    // Frost's feathers on glass (frost_map.h): r8_unorm, wrapped, with its levels.
+    u32 frost_map;
 };
-static_assert(sizeof(ResolveExtras) == 712);
+static_assert(sizeof(ResolveExtras) == 716);
+static_assert(offsetof(ResolveExtras, frost_map) == 712); // (shading_extras.slang's load)
 static_assert(offsetof(ResolveExtras, roads) == 696); // (shading_extras.slang's load; far_light its fourth)
 static_assert(offsetof(ResolveExtras, glow) == 680); // (shading_extras.slang's load)
 static_assert(offsetof(ResolveExtras, grime_ground) == 632); // (resolve.slang's k_grime_ground_at)
@@ -1600,7 +1611,8 @@ struct WaterLook {
     float absorption[3];
     float waves;
     float surf; // 0 to 1
-    float pad[3];
+    float caps; // 0 to 1
+    float pad[2];
 };
 static_assert(sizeof(WaterLook) == 48);
 // One travelling wave: height steepness / k * sin(k * dot(dir, xz) + phase),

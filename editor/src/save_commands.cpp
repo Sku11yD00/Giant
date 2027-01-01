@@ -228,7 +228,7 @@ void register_save_commands(ai::CommandRegistry& registry, EditorState& state) {
     add(registry,
         {"set_autosave",
          "Sets how often the game is saved to the slot \"autosave\" while playing: every `seconds` of play "
-         "(0: never; default 300). Its errors are `autosave_error`, apart from `error`; a save to another slot "
+         "(0: never; default 300), for this session only, till the world's own is changed or a world with another is opened: set_run_settings keeps it with the world. Its errors are `autosave_error`, apart from `error`; a save to another slot "
          "still writes only changes. Returns get_save.",
          Json{{"type", "object"},
               {"additionalProperties", false},

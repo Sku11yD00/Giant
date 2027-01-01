@@ -1581,6 +1581,7 @@ Json render_settings_json(const EditorState& state) {
               {"ambient_occlusion", s.ambient_occlusion},
               {"half_size_bounce", s.half_size_bounce},
               {"sun_pass", s.sun_pass},
+              {"open_pass", s.open_pass},
               {"edge_pass", s.edge_pass},
               {"edge_room", s.edge_room},
               {"contact_shadows", s.contact_shadows},
@@ -1669,6 +1670,7 @@ void swap_scene(EditorState& state, world::Scene next, CommandContext& context,
             world->restore(*side.memo, state.scene);
         }
         follow_destruction(state);
+        follow_run_settings(state);
     };
     auto before = std::make_shared<Side>();
     before->generation = state.scene_generation;
@@ -2556,46 +2558,63 @@ usize shatter_glass_by_default(EditorState& state, CommandContext* context) {
         if (to_cut.empty()) continue;
         if (kits.empty()) kits = state.scene.kits;
         world::Kit& kit = kits[at];
-        for (const u32 i : to_cut) {
-            const world::KitPiece p = kit.pieces[i]; // (a copy: the kit grows)
-            const Vec3 size{std::abs(p.transform.scale.x), std::abs(p.transform.scale.y), std::abs(p.transform.scale.z)};
-            MeshLibrary::CutAsk ask;
-            ask.file = MeshLibrary::box_path(size);
-            ask.style = break_style_for(world::Surface::glass);
-            // (No more than may be cut from one piece: a scene with more does not load.)
-            ask.pieces = std::min(glass_shards(size), static_cast<u32>(world::k_max_piece_children));
-            ask.seed = 1;
-            Json notes = Json::array();
-            std::string why;
-            std::optional<std::vector<world::KitPiece>> shards = cut_kit_pieces(*state.meshes, ask, std::nullopt, false, notes, why);
-            if (!shards || shards->size() < 3 || shards->size() - 1 > world::k_max_piece_children) {
-                if (!shards) log_warning("editor", "kit \"" + kit.name + "\": its glass \"" + p.name + "\" is left whole: " + why);
-                continue;
+        // Its pieces with those panes' shards, cut one way.
+        usize cut = 0;
+        const auto with_shards = [&](u32 seed, std::vector<world::KitPiece> pieces) {
+            cut = 0;
+            for (const u32 i : to_cut) {
+                const world::KitPiece p = pieces[i]; // (a copy: the kit grows)
+                const Vec3 size{std::abs(p.transform.scale.x), std::abs(p.transform.scale.y), std::abs(p.transform.scale.z)};
+                MeshLibrary::CutAsk ask;
+                ask.file = MeshLibrary::box_path(size);
+                ask.style = break_style_for(world::Surface::glass);
+                // (No more than may be cut from one piece: a scene with more does not load.)
+                ask.pieces = std::min(glass_shards(size), static_cast<u32>(world::k_max_piece_children));
+                ask.seed = seed;
+                Json notes = Json::array();
+                std::string why;
+                std::optional<std::vector<world::KitPiece>> shards = cut_kit_pieces(*state.meshes, ask, std::nullopt, false, notes, why);
+                if (!shards || shards->size() < 3 || shards->size() - 1 > world::k_max_piece_children) {
+                    if (!shards && seed == 1) log_warning("editor", "kit \"" + kit.name + "\": its glass \"" + p.name + "\" is left whole: " + why);
+                    continue;
+                }
+                if (pieces.size() + shards->size() - 1 > world::k_max_kit_pieces) {
+                    log_warning("editor", "kit \"" + kit.name + "\": its glass \"" + p.name + "\" is left whole: the kit would hold more than " +
+                                              std::to_string(world::k_max_kit_pieces) + " pieces");
+                    continue;
+                }
+                const world::Material plain = shards->front().material;
+                (void)give_look(*shards, plain, p.material);
+                // (Cut at the size it is: put where it stands and turned as it is, mirrored where it is.)
+                world::Transform fit = p.transform;
+                fit.scale = {std::copysign(1.0f, fit.scale.x), std::copysign(1.0f, fit.scale.y), std::copysign(1.0f, fit.scale.z)};
+                place_cut_pieces(*shards, fit);
+                for (usize k = 1; k < shards->size(); ++k) {
+                    world::KitPiece& shard = (*shards)[k];
+                    shard.material.surface = world::Surface::glass;
+                    shard.name = (p.name.empty() ? std::string("glass") : p.name) + " " + std::to_string(k);
+                    if (shard.name.size() > world::k_max_name_bytes) shard.name = "shard " + std::to_string(k);
+                    shard.parent = i;
+                    shard.level = p.level != 0 && p.level < world::k_max_piece_level ? p.level + 1 : 0;
+                    shard.strength = p.strength;
+                    pieces.push_back(std::move(shard));
+                }
+                ++cut;
             }
-            if (kit.pieces.size() + shards->size() - 1 > world::k_max_kit_pieces) {
-                log_warning("editor", "kit \"" + kit.name + "\": its glass \"" + p.name + "\" is left whole: the kit would hold more than " +
-                                          std::to_string(world::k_max_kit_pieces) + " pieces");
-                continue;
-            }
-            const world::Material plain = shards->front().material;
-            (void)give_look(*shards, plain, p.material);
-            // (Cut at the size it is: put where it stands and turned as it is, mirrored where it is.)
-            world::Transform fit = p.transform;
-            fit.scale = {std::copysign(1.0f, fit.scale.x), std::copysign(1.0f, fit.scale.y), std::copysign(1.0f, fit.scale.z)};
-            place_cut_pieces(*shards, fit);
-            for (usize k = 1; k < shards->size(); ++k) {
-                world::KitPiece& shard = (*shards)[k];
-                shard.material.surface = world::Surface::glass;
-                shard.name = (p.name.empty() ? std::string("glass") : p.name) + " " + std::to_string(k);
-                if (shard.name.size() > world::k_max_name_bytes) shard.name = "shard " + std::to_string(k);
-                shard.parent = i;
-                shard.level = p.level != 0 && p.level < world::k_max_piece_level ? p.level + 1 : 0;
-                shard.strength = p.strength;
-                kit.pieces.push_back(std::move(shard));
-            }
-            changed = true;
-            ++made;
-        }
+            return pieces;
+        };
+        const std::vector<world::KitPiece> as_made = kit.pieces;
+        kit.pieces = with_shards(1, as_made);
+        const usize here = cut;
+        if (here == 0) continue;
+        changed = true;
+        made += here;
+        // (And in other ways, so two walls of it side by side do not break alike.)
+        cut_other_ways(kit, [&](u32 n) -> std::optional<std::vector<world::KitPiece>> {
+            std::vector<world::KitPiece> other = with_shards(1 + n * 7919u, as_made);
+            if (cut != here) return std::nullopt;
+            return other;
+        });
     }
     if (made > 0) log_info("editor", "glass shatters by itself: " + std::to_string(made) + " boxes of glass cut into their shards");
     if (changed) {
@@ -4137,7 +4156,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                      }
                      if (w.unsaved_settings(state.scene)) {
                          return CommandResult::failure(
-                             "the open world's lighting, how much breaking makes, kits, scatter, weather, clock, player start, key binds, characters' animation files, water, people, routes, sound emitters or reverb zones have unsaved changes: "
+                             "the open world's lighting, how much breaking makes, how it runs (autosave, loading distances), kits, scatter, weather, clock, player start, key binds, characters' animation files, water, people, routes, sound emitters or reverb zones have unsaved changes: "
                              "save_world first, or pass discard_unsaved: true");
                      }
                  } else if (w.is_open()) {
@@ -4339,7 +4358,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "(4096 m) chunks load (far_radius_1, far_radius_2; level 1 should reach past load_radius by "
          "about 5800 m), and how far the scatter layers' plants are placed as instances (scatter_radius, "
          "metres, 2048 as it comes; past it their far tiles stand for them: less for trees of many "
-         "triangles, a few hundred metres). Not undoable: a view setting.",
+         "triangles, a few hundred metres). For this session only, each till the world's own is changed or a world with another is opened: set_run_settings keeps the distances with the world. Not undoable: a view setting.",
          Json::parse(R"({"type": "object", "additionalProperties": false, "properties": {
              "load_radius": {"type": "number", "minimum": 64, "maximum": 8192},
              "unload_margin": {"type": "number", "minimum": 0, "maximum": 10000},
@@ -4637,7 +4656,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "and Low graphics turn it off; needs planar_reflections): large flat panes of glass mirror by "
          "themselves, the panes of one plane sharing the frame's mirrored view (set_entity's mirror.glass "
          "false opts a pane out), a soft copy elsewhere; "
-         "glass_back_walls (default off for now): a small glass thing's far wall (a cup, a "
+         "glass_back_walls (default on, Medium and Low graphics turn it off): a small glass thing's far wall (a cup, a "
          "bottle: under 0.6 m in radius) shows through its near one, glass drawn a second time for its last "
          "surface in each pixel (last_frame.reflections.glass_back_walls: it was); "
          "last_frame.reflections says which are on. "
@@ -4649,7 +4668,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "lit views with gi; last_frame.half_size_bounce). "
          "edge_pass: with multisampling, an edge pixel's other surfaces listed and shaded in a pass of their own, "
          "every GPU lane busy, then mixed in by shading: the same picture, cheaper where edges crowd, under trees "
-         "(default on; with shadows, and bounce light at half size when gi is on; GPU timing \"edge surfaces\"; "
+         "(default on; with shadows or wet or snowy ground, and bounce light at half size when gi is on; GPU timing \"edge surfaces\"; "
          "last_frame.edge_pass, edge_room: the surfaces it has room for, the rest shaded by shading itself). "
          "contact_shadows: the small shadows the sun's shadow maps are too coarse for (a cup on a table, "
          "the crease under a rock), from this frame's depth marched towards the sun for "

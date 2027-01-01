@@ -285,6 +285,45 @@ std::vector<RiverPoint> rounded(const std::vector<RiverPoint>& path) {
     return out;
 }
 
+// A lake's shore with its corners rounded, the same way: a pond drawn with a few clicks had straight sides that met
+// in corners (PC water_place9). A corner is cut while that moves the shore by k_round_shows or more, whatever the
+// length of its sides (of a pond's many short ones a point dragged out left a spike), and where nothing of the shore
+// reaches into what is cut off (a shore that did not cross itself does not after). Points given twice count once.
+constexpr double k_round_shows = 0.1; // metres
+class ShoreCorners {
+public:
+    explicit ShoreCorners(const std::vector<WaterPoint>& shore) {
+        for (const WaterPoint& p : shore) {
+            if (m_points.empty() || !(p == m_points.back())) m_points.push_back(p);
+        }
+        while (m_points.size() > 1 && m_points.back() == m_points.front()) m_points.pop_back();
+    }
+    usize count() const { return m_points.size() < 3 || 2 * m_points.size() > world::k_max_water_points ? 0 : m_points.size(); }
+    const WaterPoint& at(usize j) const { return m_points[j]; }
+    // The cut's two ends: a quarter along each side from the corner.
+    WaterPoint before(usize j) const { return toward(j, (j + m_points.size() - 1) % m_points.size()); }
+    WaterPoint after(usize j) const { return toward(j, (j + 1) % m_points.size()); }
+    bool cut(usize j) const {
+        const WaterPoint a = before(j), b = after(j), c = m_points[j];
+        const double across = std::hypot(b.x - a.x, b.z - a.z), twice = side(a, b, c);
+        if (!(across > 0.0) || !(std::abs(twice) >= k_round_shows * across)) return false;
+        for (usize k = 0; k < m_points.size(); ++k) {
+            if (k == j) continue;
+            const WaterPoint& p = m_points[k];
+            const double u = side(a, b, p), v = side(b, c, p), w = side(c, a, p);
+            if (twice > 0.0 ? u >= 0.0 && v >= 0.0 && w >= 0.0 : u <= 0.0 && v <= 0.0 && w <= 0.0) return false;
+        }
+        return true;
+    }
+
+private:
+    static double side(const WaterPoint& a, const WaterPoint& b, const WaterPoint& p) { return (b.x - a.x) * (p.z - a.z) - (b.z - a.z) * (p.x - a.x); }
+    WaterPoint toward(usize a, usize b) const {
+        return {m_points[a].x + 0.25 * (m_points[b].x - m_points[a].x), m_points[a].z + 0.25 * (m_points[b].z - m_points[a].z)};
+    }
+    std::vector<WaterPoint> m_points;
+};
+
 // A new river's widths, about the one it has from end to end: broader and narrower along its course (no two the
 // same: by where it begins), and growing from a narrow source. As wide all the way, its banks two parallel lines
 // and its end square across, it was a canal however it wound (PC water_place6). Never by more a metre than its
@@ -319,11 +358,15 @@ double kept_fall(const Water& w) {
 
 // A new lake about `size` metres across round (x, z): round, with a few easy bays (no two the same: by where it is).
 std::vector<WaterPoint> new_shore(double x, double z, double size) {
-    constexpr int k_points = 12;
+    // (So many that a side strays k_stray or so from the curve, twice that in its bays, up to 256: of 12, a
+    // pond's were straight lines to the eye.)
+    constexpr double k_stray = 0.1; // metres
+    const double half = std::max(0.5 * size, 0.5);
+    const int points = std::clamp(static_cast<int>(std::ceil(3.141592653589793 / std::acos(std::max(1.0 - k_stray / half, 0.0)))), 12, 256);
     const double turn = std::fmod(std::abs(x * 0.37 + z * 0.73), 6.283185307179586);
     std::vector<WaterPoint> shore;
-    for (int k = 0; k < k_points; ++k) {
-        const double a = k * 6.283185307179586 / k_points;
+    for (int k = 0; k < points; ++k) {
+        const double a = k * 6.283185307179586 / points;
         const double r = 0.5 * size * (1.0 + 0.14 * std::sin(2.0 * a + turn) + 0.08 * std::sin(3.0 * a + 2.0 * turn));
         shore.push_back({x + r * std::cos(a), z + r * std::sin(a)});
     }
@@ -347,6 +390,28 @@ void add(ai::CommandRegistry& registry, EditorState& state, ai::CommandDesc desc
 } // namespace
 
 std::vector<world::RiverPoint> rounded_river(const std::vector<world::RiverPoint>& path) { return rounded(path); }
+bool shore_rounds(const std::vector<world::WaterPoint>& shore) {
+    const ShoreCorners corners(shore);
+    for (usize j = 0; j < corners.count(); ++j) {
+        if (corners.cut(j)) return true;
+    }
+    return false;
+}
+std::vector<world::WaterPoint> rounded_shore(const std::vector<world::WaterPoint>& shore) {
+    if (!shore_rounds(shore)) return shore;
+    const ShoreCorners corners(shore);
+    std::vector<WaterPoint> out;
+    out.reserve(2 * corners.count());
+    for (usize j = 0; j < corners.count(); ++j) {
+        if (corners.cut(j)) {
+            out.push_back(corners.before(j));
+            out.push_back(corners.after(j));
+        } else {
+            out.push_back(corners.at(j));
+        }
+    }
+    return out;
+}
 
 float river_width(const Water& w) {
     double sum = 0.0, length = 0.0;
@@ -777,7 +842,7 @@ void register_water_place_commands(ai::CommandRegistry& registry, EditorState& s
         {"edit_water_points",
          "Moves, adds or takes out a point of a river's path or a lake's shore, or shifts all of it: `op` move (`point` to "
          "x, z, a river's also to a `width` or a `level`), insert (a new one after `point`, at x, z), remove (`point`) or shift (everything by x, z metres); "
-         "or rounds a river's bends: `op` round (each corner cut into two of half the turn, its levels as they are along its stretches; the ends stay, and so do a waterfall's lip and foot and corners beside stretches shorter than a third of its width or so; refused when none is left to cut), or makes all of it broader or narrower: `op` widen to a mean `width`, every point by the same share. The water "
+         "or rounds a river's bends: `op` round (each corner cut into two of half the turn, its levels as they are along its stretches; the ends stay, and so do a waterfall's lip and foot and corners beside stretches shorter than a third of its width or so; refused when none is left to cut) or a lake's corners (its level kept), or makes all of it broader or narrower: `op` widen to a mean `width`, every point by the same share. The water "
          "takes its level from the ground there (a river's point between its neighbours', so it never runs uphill; a lake's "
          "stays, but shifted, by 0 too, it is laid anew) and its bed is dug again, the ground it lay in put back (`dig` false: the ground and the levels stay as they are, its old bed too, and it keeps none from then on). Calls "
          "in one merge group are one undo step. Not for the ground "
@@ -809,8 +874,10 @@ void register_water_place_commands(ai::CommandRegistry& registry, EditorState& s
              const usize point = args.value("point", usize{0});
              const bool whole = op == "shift" || op == "round" || op == "widen";
              if (op == "widen" && (!river || !args.contains("width") || args.contains("level"))) return CommandResult::failure("widen makes a river `width` metres wide");
-             if (op == "round" && !river) return CommandResult::failure("only a river's bends are rounded");
-             if (op == "round" && rounded(now->path).size() == count) {
+             if (op == "round" && !river && !shore_rounds(now->outline)) {
+                 return CommandResult::failure("\"" + now->name + "\" has no corner left to round: cut again it would look the same");
+             }
+             if (op == "round" && river && rounded(now->path).size() == count) {
                  return CommandResult::failure(count < 3 ? "a river of 2 points has no bend to round"
                                                          : "\"" + now->name + "\" has no bend left to round: its stretches are too short for its width to show it, or waterfalls");
              }
@@ -828,7 +895,8 @@ void register_water_place_commands(ai::CommandRegistry& registry, EditorState& s
              const double x = args.value("x", 0.0), z = args.value("z", 0.0);
              Water w = *now;
              if (op == "round") {
-                 w.path = rounded(w.path);
+                 if (river) w.path = rounded(w.path);
+                 else w.outline = rounded_shore(w.outline);
                  if (args.value("dig", true) && !shaping->can_dig(w) && shaping->can_dig(*now)) {
                      return CommandResult::failure("\"" + w.name + "\" is as round as its bed can be dug: rounder is too many points for so much ground");
                  }

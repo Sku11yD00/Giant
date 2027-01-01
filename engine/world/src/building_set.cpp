@@ -70,13 +70,17 @@ std::optional<BuildingRole> role_from_file_name(std::string_view file_name) {
     if (any({"ridge"})) return BuildingRole::roof_ridge;
     // (A "Roof_Hip" file is a roof piece by its name: packs' hips are corner pieces of their own pitch, not
     // the flat triangle the roof_hip role lays. That role is set by hand.)
+    const bool guttered = any({"gutter", "gutters", "guttering", "fascia", "fascias", "facia", "facias"});
     if (any({"roof", "roofing", "rooftop"})) {
-        return any({"edge", "eave", "eaves", "trim", "end", "side", "corner"}) ? BuildingRole::roof_edge : BuildingRole::roof;
+        return any({"edge", "eave", "eaves", "trim", "end", "side", "corner"}) || guttered ? BuildingRole::roof_edge : BuildingRole::roof;
     }
     // (An opening wins over what it is in: a skylight's ceiling is a window, a hatch's floor a door.)
     if (any({"door", "doors", "doorway", "doorframe", "entrance", "entry", "gate", "gateway", "archway"})) return BuildingRole::door;
     if (any({"window", "windows", "win", "wnd", "glass", "glazed"})) return BuildingRole::window;
     const bool walled = any({"wall", "walls", "facade"});
+    // (Along a roof's eaves: "Gutter_A", "Fascia_Board", "Eaves_Corner"; not a wall's, nor a street's gutter.)
+    if ((guttered || any({"eave", "eaves"})) && !walled &&
+        !any({"street", "road", "sidewalk", "pavement", "curb", "kerb", "floor"})) return BuildingRole::roof_edge;
     // (A floor's or ceiling's corner piece is a floor or ceiling, not a post; a foundation wall a wall.)
     if (!walled && any({"ceiling", "ceil"})) return BuildingRole::ceiling;
     if (!walled && any({"floor", "flooring", "foundation", "slab", "deck"})) return BuildingRole::floor;

@@ -346,6 +346,9 @@ void BuildingPanel::draw_new_buildings() {
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 7.0f);
     if (ImGui::SliderFloat("Roof overhang", &overhang, 0.0f, 2.0f, "%.2f m", ImGuiSliderFlags_AlwaysClamp)) run("set_viewport_tool", {{"build_overhang", overhang}});
     item_help("Roof overhang", "How far a gable or hip roof reaches past the walls. At most half a module, and less at a steep roof's eaves. 0 for houses built wall to wall.");
+    bool edges = tool.build_roof_edges;
+    if (ImGui::Checkbox("Roof edges", &edges)) run("set_viewport_tool", {{"build_roof_edges", edges}});
+    item_help("Roof edges", "The set's trim, fascia or gutter along a gable or hip roof's eaves, when it has one (role roof_edge).");
     ImGui::EndDisabled();
     ImGui::EndDisabled();
     int windows = static_cast<int>(tool.build_windows);
