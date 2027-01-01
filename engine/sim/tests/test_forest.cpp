@@ -7,6 +7,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <unordered_map>
+#include <vector>
 
 using namespace giant;
 using namespace giant::sim;
@@ -14,11 +17,13 @@ using world::CellCoord;
 
 namespace {
 
-// A ground slab 400 m across, top at y = 0.
-void ground(PhysicsWorld& physics) {
+// A ground slab 400 m across, its top through the origin, falling `slope` degrees towards +x.
+void ground(PhysicsWorld& physics, double slope = 0.0) {
     BodyDesc g;
     g.parts.push_back({BoxShape{{200.0f, 0.5f, 200.0f}}});
-    g.position = {0.0, -0.5, 0.0};
+    const double turn = slope * 3.14159265358979 / 180.0;
+    g.position = {-0.5 * std::sin(turn), -0.5 * std::cos(turn), 0.0};
+    g.rotation = Quat{0.0f, 0.0f, static_cast<float>(-std::sin(0.5 * turn)), static_cast<float>(std::cos(0.5 * turn))};
     physics.add(g);
 }
 
@@ -1526,6 +1531,117 @@ GIANT_TEST("forest: a felled tree throws up dust where it lands, and one hung up
             GIANT_CHECK(gap < 1.0 || (thrown >= 1 && thickest > 0.15f));
             GIANT_CHECK(thrown <= 4);
             GIANT_CHECK(thickest < 0.55f);
+        }
+    }
+}
+
+GIANT_TEST("forest: on a hillside the heap a felled wood makes comes to rest, whole trunks or broken ones, at any frame rate") {
+    for (const float breaks : {0.0f, 1.0f}) {
+        for (const int frames : {60, 20}) {
+            JobSystem jobs(2);
+            PhysicsWorld physics(jobs);
+            ground(physics, 15.0);
+            Forest forest(physics);
+            std::vector<TreeSpot> wood;
+            for (u32 i = 0; i < 500; ++i) {
+                const double x = 2.0 + 2.5 * (i % 24);
+                wood.push_back(tree(i, {x, -x * std::tan(15.0 * 3.14159265358979 / 180.0), 2.0 + 2.5 * (i / 24)}));
+                wood.back().breaks = breaks;
+                wood.back().break_at = breaks > 0.0f ? 4.0f : 0.0f;
+            }
+            forest.set_cell({0, 0}, 1, wood);
+            forest.flush({32.0, -8.0, 28.0});
+            forest.impact({32.0, -8.0, 28.0}, 80.0f, 1e7f);
+            u32 stirred = 0;
+            std::unordered_map<u32, bool> was;
+            for (int s = 0; s < 15 * frames; ++s) {
+                physics.step(1.0 / frames);
+                forest.after_step();
+                forest.sync({32.0, -8.0, 28.0});
+                // None is shown moving again once its body sleeps.
+                for (const FallenTree& t : forest.fallen().at({0, 0}).trees) {
+                    const auto b = physics.state(forest.body_of({0, 0}, t.point));
+                    bool& moved = was.try_emplace(t.point, true).first->second;
+                    if (t.moving && !moved && b && !b->active) ++stirred;
+                    moved = t.moving;
+                }
+            }
+            GIANT_CHECK(forest.stats().fallen == 500 && forest.stats().laid == 0);
+            GIANT_CHECK(stirred <= 5);
+            // (At most about 50; some 300 whole ones and 450 broken while they rolled on like poles.)
+            GIANT_CHECK(physics.stats().active < 150);
+            if (physics.stats().active >= 150 || stirred > 5) std::printf("breaks %.0f, %d frames: %u awake, %u stirred\n", static_cast<double>(breaks), frames, physics.stats().active, stirred);
+        }
+    }
+}
+
+GIANT_TEST("forest: a felled tree and its log that only tremble are shown lying still, and moving once they move") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    ground(physics);
+    Forest forest(physics);
+    forest.set_cell({0, 0}, 1, {breaker(0, {10.0, 0.0, 10.0}, 0.3f)});
+    forest.flush({0.0, 0.0, 0.0});
+    forest.impact({9.0, 2.0, 10.0}, 2.0f, 2.4f * world::k_default_tree_strength);
+    std::vector<BodyId> bodies; // all that ever moved and are there still: its crown and its lower trunk
+    for (int k = 0; k < 900; ++k) {
+        run(physics, forest, 1);
+        bodies.insert(bodies.end(), physics.moved().begin(), physics.moved().end());
+    }
+    std::sort(bodies.begin(), bodies.end());
+    bodies.erase(std::unique(bodies.begin(), bodies.end()), bodies.end());
+    std::erase_if(bodies, [&](BodyId b) { return !physics.state(b); });
+    const auto crown = [&] { return fallen(forest, {0, 0}, 0); };
+    const auto lower = [&] { return butt(forest, {0, 0}, 0); };
+    GIANT_CHECK(crown() != nullptr && lower() != nullptr);
+    if (crown() == nullptr || lower() == nullptr) return;
+    GIANT_CHECK(bodies.size() == 2);
+    // Rocked to and fro by 2 mm (awake nearly all the time).
+    usize redrawn = 0;
+    u32 awake = 0;
+    for (int k = 0; k < 120; ++k) {
+        for (const BodyId b : bodies) physics.set_velocity(b, {0.0f, 0.0f, k % 2 == 0 ? 0.12f : -0.12f}, {});
+        run(physics, forest, 1);
+        if (k == 60) forest.take_redraw();
+        if (k > 60) redrawn += forest.take_redraw().size();
+        for (const BodyId b : bodies) awake += physics.state(b)->active ? 1u : 0u;
+    }
+    GIANT_CHECK(awake > 200);
+    if (redrawn != 0 || awake <= 200) std::printf("redrawn %zu, awake %u\n", redrawn, awake);
+    GIANT_CHECK(redrawn == 0 && !crown()->moving && !lower()->moving);
+    // Pushed along: seen at once, where they are.
+    for (const BodyId b : bodies) physics.set_velocity(b, {0.0f, 1.5f, 0.0f}, {});
+    run(physics, forest, 6);
+    GIANT_CHECK(crown()->moving && lower()->moving && !forest.take_redraw().empty());
+    const auto there = physics.state(forest.body_of({0, 0}, 0));
+    GIANT_CHECK(there && std::abs(there->position.y - crown()->at.position.y) < 0.03);
+}
+
+GIANT_TEST("forest: a log lies still on a gentle slope at any frame rate, and rolls down a steep one") {
+    for (const double slope : {2.0, 15.0}) {
+        for (const int frames : {20, 60, 144}) {
+            JobSystem jobs(2);
+            PhysicsWorld physics(jobs);
+            ground(physics, slope);
+            Forest forest(physics);
+            forest.set_cell({0, 0}, 1, {breaker(0, {10.0, -10.0 * std::tan(slope * 3.14159265358979 / 180.0), 20.0}, 0.3f)});
+            forest.flush({0.0, 0.0, 0.0});
+            forest.impact({10.0, 2.0 - 10.0 * std::tan(slope * 3.14159265358979 / 180.0), 19.0}, 2.5f, 2.4f * world::k_default_tree_strength); // (falls along the slope's contour)
+            const auto later = [&](int seconds) {
+                for (int s = 0; s < seconds * frames; ++s) {
+                    physics.step(1.0 / frames);
+                    forest.after_step();
+                }
+            };
+            later(6);
+            const FallenLog* const first = butt(forest, {0, 0}, 0);
+            GIANT_CHECK(first != nullptr);
+            if (first == nullptr) return;
+            const double x = first->at.position.x;
+            later(6);
+            const double went = butt(forest, {0, 0}, 0)->at.position.x - x;
+            if (slope < 10.0) GIANT_CHECK(std::abs(went) < 0.05);
+            if (slope > 10.0) GIANT_CHECK(went > 1.0);
         }
     }
 }

@@ -333,6 +333,12 @@ private:
         bool snapped = false;     // a blow broke it here, not an axe (it does not grow back: no felled tree does)
         u64 felled_at = 0;        // the step it fell at (chop_regrow)
     };
+    // Where a tree or log was when it last moved to be seen, and the fixed step then.
+    struct Shown {
+        DVec3 position{};
+        Quat rotation{};
+        u64 since = 0;
+    };
     struct Log {
         u32 tree = 0; // index in the cell's trees
         u8 index = 0;
@@ -340,6 +346,7 @@ private:
         world::Transform at;     // scale: radius, length, radius
         bool moving = false;     // FallenLog::moving
         bool butt = false;       // FallenLog::butt (`at`: the tree's transform)
+        Shown shown;
     };
     struct Cell {
         u64 serial = 0;
@@ -373,9 +380,16 @@ private:
         bool seen = false;
         bool by_top = false;
         float blow = 0.0f;
+        Shown shown;
         u64 dusted = 0; // m_fixed_steps when it last threw up dust (0: not yet)
     };
     void feel(BodyId body, Falling& f) const;
+    // Takes the spin about their own length off falling trees, and slows rolling logs.
+    void hold_rolls();
+    // Whether a tree or log drawn at `drawn` is to be drawn at `now` instead; `moving` (as it is shown) changes as
+    // it starts to move to be seen, or has not for a while. `round_by`: metres its widest part is off its middle line.
+    bool shown_anew(Shown& shown, const world::Transform& drawn, const world::Transform& now, float height, float round_by,
+                    bool& moving) const;
     // A lying (or landing) trunk to break.
     struct Break {
         world::CellCoord cell;
