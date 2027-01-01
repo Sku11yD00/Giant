@@ -4876,19 +4876,39 @@ GIANT_TEST("render: d3d12 a block mirrored in a rough floor is a soft glow, not 
         frame.view.position = origin + DVec3{0.0, 1.5, -2.5};
         frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -floor.down);
         frame.settings.faint_reflections = true;
-        const auto traced = draw(true);
+        // (The bounce light settles first: another floor or a roof changes it for many frames.)
+        auto traced = draw(true);
+        int unsettled = 255, turns = 0;
+        for (; unsettled > 1 && turns < 12; ++turns) {
+            auto next = draw(true);
+            unsettled = 0;
+            for (usize i = 0; i < std::min(traced.size(), next.size()); ++i) {
+                unsettled = std::max(unsettled, std::abs(int{traced[i]} - int{next[i]}));
+            }
+            traced = std::move(next);
+        }
+        GIANT_CHECK(unsettled <= 1);
         frame.settings.faint_reflections = false;
         const auto left = draw(true);
         GIANT_CHECK(traced.size() == size && left.size() == size);
+        if (traced.size() != size || left.size() != size) {
+            break;
+        }
         int most = 0;
+        usize worst = 0;
         long long sum = 0;
         for (usize i = 0; i < std::min(traced.size(), left.size()); ++i) {
             const int by = std::abs(int{traced[i]} - int{left[i]});
-            most = std::max(most, by);
+            if (by > most) {
+                most = by;
+                worst = i / 4 * 4;
+            }
             sum += by;
         }
-        std::printf("faint reflections, a floor %s: left out, %d levels off at most, %.3f on average\n", floor.name, most,
-                    static_cast<double>(sum) / static_cast<double>(size));
+        std::printf("faint reflections, a floor %s: left out, %d levels off at most, %.3f on average (settled to %d in %d turns; worst %d %d %d for %d %d %d)\n",
+                    floor.name, most,
+                    static_cast<double>(sum) / static_cast<double>(size), unsettled, turns, int{left[worst]}, int{left[worst + 1]}, int{left[worst + 2]},
+                    int{traced[worst]}, int{traced[worst + 1]}, int{traced[worst + 2]});
         GIANT_CHECK(floor.faint ? most > 0 && most <= 5 : most == 0);
     }
     frame.settings.faint_reflections = false;
