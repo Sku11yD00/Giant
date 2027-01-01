@@ -1,0 +1,36 @@
+name: shading-variants
+on:
+  push:
+    branches: ['claude/shading-variants-*']
+jobs:
+  one:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/cache/restore@v4
+        with:
+          path: .downloads
+          key: downloads-${{ runner.os }}-${{ hashFiles('third_party/CMakeLists.txt') }}
+          restore-keys: downloads-${{ runner.os }}-
+      - run: cmake --preset msvc-release -DGIANT_REQUIRE_DOTNET=ON
+      - run: cmake --build --preset msvc-release
+      - shell: bash
+        run: |
+          out=giant-shading-variants; mkdir -p $out; b=build/msvc-release/editor
+          cp -r $b/D3D12 $out/; cp $b/d3d10warp.dll $out/; cp -r build/msvc-release/managed $out/; rm -rf $out/managed/tests
+          cp tools/*.py $out/
+          cp $b/giant_editor.exe $out/giant_editor_plain.exe
+          for v in film edge people day; do
+            python tools/trial/shading_variant.py $v
+            cmake --build --preset msvc-release --target giant_editor
+            cp $b/giant_editor.exe $out/giant_editor_$v.exe
+          done
+          sha256sum $out/*.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: giant-shading-variants
+          path: giant-shading-variants
