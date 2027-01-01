@@ -74,8 +74,8 @@ def main() -> int:
                 print(f"people_probe: {name}: settled {settled}; " + ", ".join(f"{n} {v:.3f}" for n, v in parts.items()) +
                       f"; total {total:.2f}; people pass {frame.get('people_pass')}, {frame.get('people_pixels')} pixels", flush=True)
                 tool("capture_screenshot", {"max_width": 3840, "file_name": f"people_{name}"})
-            for entry in [e for e in tool("get_log").get("entries", []) if e.get("level") in ("warning", "error")][-12:]:
-                print(f"people_probe: log {entry.get('level')}: {entry.get('text')}")
+            for line in tool("get_log", {"min_level": "warning", "count": 500}).get("lines", [])[-20:]:
+                print(f"people_probe: log {line}")
         print("people_probe: done", flush=True)
     finally:
         editor.close()
