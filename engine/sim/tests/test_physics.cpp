@@ -414,6 +414,33 @@ GIANT_TEST("physics: a hull too thin to be one collides as its box, and the part
     }
 }
 
+GIANT_TEST("physics: a ray past what falls or is pushed; its filter may ask whose a body is (Jolt's locks looked after in a debug build)") {
+    JobSystem jobs(1);
+    PhysicsWorld physics(jobs);
+    const auto box = [&](double y, Motion motion, u64 user) {
+        BodyDesc b;
+        b.position = {0.0, y, 0.0};
+        b.motion = motion;
+        b.user = user;
+        b.parts.push_back({BoxShape{{0.5f, 0.5f, 0.5f}}});
+        const BodyId id = physics.add(b);
+        GIANT_CHECK(id != k_no_body);
+        return id;
+    };
+    const BodyId fixed = box(0.0, Motion::fixed, 1), lift = box(2.0, Motion::kinematic, 2), crate = box(4.0, Motion::dynamic, 3);
+    PhysicsWorld::RayFilter f;
+    f.accept = [&](BodyId id, u64 user) { return physics.user(id) == user; };
+    const auto met = [&] {
+        const std::optional<RayHit> h = physics.raycast({0.0, 10.0, 0.0}, {0.0f, -1.0f, 0.0f}, 20.0, f);
+        return h ? h->body : k_no_body;
+    };
+    GIANT_CHECK(met() == crate);
+    f.no_dynamic = true;
+    GIANT_CHECK(met() == lift);
+    f.fixed_only = true;
+    GIANT_CHECK(met() == fixed);
+}
+
 GIANT_TEST("physics stress: short surface-only casts over rolling ground among boxes, as particles' chords") {
     // What a particle's chord costs: 2,048 short segments over a 256 x 256 height grid at 0.5 m
     // with 400 boxes standing on it (printed; the particles' cast budget is set from it).
