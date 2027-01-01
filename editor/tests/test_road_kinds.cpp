@@ -281,7 +281,7 @@ GIANT_TEST("road kinds: every card of a road, a trail and a prop draws, and asks
     ImGui::DestroyContext(ctx);
 }
 
-GIANT_TEST("road kinds stress: 500 roads listed, found by name and the picked one drawn cost a frame next to nothing") {
+GIANT_TEST("road kinds stress: 500 roads listed, found by name and the picked one drawn: the list made once a change, not each frame") {
     Fixture f;
     Json steps = Json::array();
     for (int k = 0; k < 500; ++k) {
@@ -300,14 +300,19 @@ GIANT_TEST("road kinds stress: 500 roads listed, found by name and the picked on
         for (usize i = 200; i < 240; ++i) seen += road.row(i).name.size();
         return seen;
     };
-    const auto start = std::chrono::steady_clock::now();
+    // The list and its names are made once, on the first ask after a change: a row's name lies where it lay the
+    // frame before (made anew it is in a new place, the old list still there as the new one is made).
+    const auto lies = [&] { return static_cast<const void*>(road.row(436).name.data()); };
     const usize once = frame();
-    const auto then = std::chrono::steady_clock::now();
-    for (int i = 0; i < 100; ++i) GIANT_CHECK(frame() == once);
-    const double first = std::chrono::duration<double, std::milli>(then - start).count();
-    const double still = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - then).count() / 100.0;
-    log_info("test", "500 roads: the first frame after a change " + std::to_string(first) + " ms, each after it " + std::to_string(still) + " ms");
-    GIANT_CHECK(still < first);
+    const void* at = lies();
+    usize made = 0;
+    for (int i = 0; i < 100; ++i) {
+        GIANT_CHECK(frame() == once);
+        made += lies() != at ? usize{1} : usize{0};
+        at = lies();
+    }
+    GIANT_CHECK(made == 0);
+    GIANT_CHECK(f.run("set_path", {{"name", "Road 1"}, {"wear", 0.5}}).ok && lies() != at);
     // Fewer of them changed at random, taken out and put back: the list is the recipe's paths by their names at every step.
     steps.erase(steps.begin() + 40, steps.end());
     GIANT_CHECK(f.run("set_ground_recipe", {{"steps", steps}}).ok && road.count() == 40);
