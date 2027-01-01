@@ -330,7 +330,11 @@ GIANT_TEST("nav floors: a cave under a hill is walked in under the ground one wa
     std::mt19937 rng(4);
     const auto any = [&](double lo, double hi) { return lo + (hi - lo) * static_cast<double>(rng()) / 4294967296.0; };
     int lost = 0, badly = 0, ways = 0;
-    for (int n = 0; n < 12; ++n) {
+    // (Of closed boxes; a hall of 1,000 m2 of a single shell, solid from both sides; and with its ceiling begun only well in, under the
+    // terrain; and standing on a plane that goes on under the whole of it.)
+    for (int n = 0; n < 48; ++n) {
+        const int make = n / 12;
+        const float half = make == 1 ? 34.0f : 14.0f, deep = make == 1 ? 38.0f : 24.0f, side_z = make == 1 ? 20.0f : 6.0f;
         const float yaw = n % 4 == 0 ? static_cast<float>(90 * (n / 4)) : static_cast<float>(any(0.0, 360.0));
         const DVec3 mouth{any(10.0, 54.0), 0.0, any(10.0, 54.0)};
         const Quat turn = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, degrees_to_radians(yaw)), back = conjugate(turn);
@@ -344,7 +348,7 @@ GIANT_TEST("nav floors: a cave under a hill is walked in under the ground one wa
                     for (usize i = 0; i < side; ++i) {
                         const double x = world::k_cell_size * (cx + static_cast<double>(i) / static_cast<double>(side)), z = world::k_cell_size * (cz + static_cast<double>(j) / static_cast<double>(side));
                         const Vec3 l = rotate(back, Vec3{static_cast<float>(x - mouth.x), 0.0f, static_cast<float>(z - mouth.z)});
-                        const float up = std::clamp(0.6f * std::min(l.x, 14.0f - std::fabs(l.z)), 0.0f, 9.0f);
+                        const float up = std::clamp(0.6f * std::min(l.x, half - std::fabs(l.z)), 0.0f, 9.0f);
                         h[j * side + i] = l.x > -1.5f && l.x < 6.5f && std::fabs(l.z) < 2.0f ? std::numeric_limits<float>::quiet_NaN() : up;
                     }
                 }
@@ -355,11 +359,21 @@ GIANT_TEST("nav floors: a cave under a hill is walked in under the ground one wa
         Built b;
         b.box({-3.0f, -0.5f, -3.0f}, {12.0f, 0.0f, 3.0f});
         b.box({12.0f, -0.5f, -6.0f}, {24.0f, 0.0f, 6.0f});
-        b.box({5.0f, 2.6f, -3.0f}, {12.0f, 2.9f, 3.0f});
+        if (make == 3) b.box({-90.0f, -0.5f, -90.0f}, {90.0f, 0.0f, 90.0f});
+        b.box({make == 2 ? 8.5f : 5.0f, 2.6f, -3.0f}, {12.0f, 2.9f, 3.0f});
         b.box({12.0f, 2.6f, -6.0f}, {24.0f, 2.9f, 6.0f});
         b.place({mouth.x, 0.0, mouth.z}, yaw);
+        if (make == 1) {
+            const auto shell = std::make_shared<Mesh>();
+            shell->sheet = true;
+            for (const u32 faces : {4u, 8u}) { // (floors, then ceilings)
+                shell->box({faces == 4u ? -3.0f : 5.0f, 0.0f, -3.0f}, {12.0f, 2.6f, 3.0f}, faces | 48u * (faces / 8u));
+                shell->box({12.0f, 0.0f, -side_z}, {deep, 2.6f, side_z}, faces | 50u * (faces / 8u));
+            }
+            b.o = placed(shell, {mouth.x, 0.0, mouth.z}, yaw);
+        }
         NavMap map;
-        build(map, t, n % 2 != 0 ? b.pieces() : std::vector<Obstacle>{b.o});
+        build(map, t, n % 2 != 0 && make != 1 ? b.pieces() : std::vector<Obstacle>{b.o});
         const auto go = [&](const Vec3& from, const Vec3& to, double least) {
             PathSearch s(map, at(b.o, from), at(b.o, to));
             ++ways;
@@ -373,16 +387,97 @@ GIANT_TEST("nav floors: a cave under a hill is walked in under the ground one wa
                 if (badly++ < 6) std::printf("  cave %d: %.1f m from %.1f %.1f %.1f, ends at %.2f, not %.2f\n", n, longest, static_cast<double>(from.x), static_cast<double>(from.y), static_cast<double>(from.z), s.path().back().y, static_cast<double>(to.y));
             }
         };
-        const auto room = [&] { return Vec3{static_cast<float>(any(14.0, 22.0)), 0.0f, static_cast<float>(any(-4.0, 4.0))}; };
+        const auto room = [&] { return Vec3{static_cast<float>(any(14.0, static_cast<double>(deep) - 2.0)), 0.0f, static_cast<float>(any(2.0 - static_cast<double>(side_z), static_cast<double>(side_z) - 2.0))}; };
         const Vec3 in = room();
         go({-8.0f, 0.0f, 3.0f}, room(), 20.0);
         go(room(), {-8.0f, 0.0f, 0.0f}, 20.0);
-        go({in.x, 0.6f * std::min(in.x, 14.0f - std::fabs(in.z)), in.z}, in, 24.0); // from right over it: out over the hill and in
-        go(in, {in.x, 0.6f * std::min(in.x, 14.0f - std::fabs(in.z)), in.z}, 24.0);
+        go({in.x, std::min(0.6f * std::min(in.x, half - std::fabs(in.z)), 9.0f), in.z}, in, 24.0); // from right over it: out over the hill and in
+        go(in, {in.x, std::min(0.6f * std::min(in.x, half - std::fabs(in.z)), 9.0f), in.z}, 24.0);
         go(room(), room(), 0.0);
     }
     std::printf("  %d of %d ways lost, %d elsewhere\n", lost, ways, badly);
     GIANT_CHECK(lost == 0 && badly == 0);
+}
+
+GIANT_TEST("nav floors: a wide cellar is walked down to, the floor of the house over it on the ground or raised on a plinth") {
+    std::mt19937 rng(12);
+    const auto any = [&](double lo, double hi) { return lo + (hi - lo) * static_cast<double>(rng()) / 4294967296.0; };
+    int lost = 0;
+    for (int n = 0; n < 24; ++n) {
+        const float half = n % 4 == 0 ? 4.5f : n % 4 == 1 ? 6.0f : n % 4 == 2 ? 8.5f : 12.0f, up = n % 8 < 4 ? 0.1f : 0.5f;
+        const DVec3 mid{any(14.0, 50.0), 0.0, any(14.0, 50.0)};
+        // The stairs down along x at one side, through a hole in the terrain and in the floor over it.
+        const float x0 = -half + 0.6f, x1 = x0 + 4.5f, z0 = -half + 0.4f, z1 = z0 + 1.6f;
+        world::Terrain t;
+        for (int cz = -1; cz <= 1; ++cz) {
+            for (int cx = -1; cx <= 1; ++cx) {
+                const usize side = t.samples();
+                world::Terrain::Heights h(side * side, 0.0f);
+                for (usize k = 0; k < h.size(); ++k) {
+                    const double x = world::k_cell_size * (cx + static_cast<double>(k % side) / static_cast<double>(side)) - mid.x, z = world::k_cell_size * (cz + static_cast<double>(k / side) / static_cast<double>(side)) - mid.z;
+                    if (x > static_cast<double>(x0) - 1.0 && x < static_cast<double>(x1) + 1.0 && z > static_cast<double>(z0) - 1.0 && z < static_cast<double>(z1) + 1.0) h[k] = std::numeric_limits<float>::quiet_NaN();
+                }
+                t.set({cx, cz}, h);
+            }
+        }
+        Built b;
+        b.box({-half, -2.9f, -half}, {half, -2.7f, half});
+        b.box({-half, up - 0.2f, z1}, {half, up, half});
+        b.box({-half, up - 0.2f, -half}, {half, up, z0});
+        b.box({-half, up - 0.2f, z0}, {x0, up, z1});
+        b.box({x1, up - 0.2f, z0}, {half, up, z1});
+        const int steps = static_cast<int>(std::lround((up + 2.7f) / 0.18f));
+        for (int k = 1; k < steps; ++k) b.box({x1 - 4.5f * static_cast<float>(k) / static_cast<float>(steps), -2.7f, z0}, {x1 - 4.5f * static_cast<float>(k - 1) / static_cast<float>(steps), up - (up + 2.7f) * static_cast<float>(k) / static_cast<float>(steps), z1});
+        b.place(mid, 0.0f);
+        NavMap map;
+        build(map, t, n % 2 != 0 ? b.pieces() : std::vector<Obstacle>{b.o});
+        for (int w = 0; w < 4; ++w) {
+            const DVec3 from = at(b.o, {static_cast<float>(any(-3.0, 3.0)), up, 2.0f}), to = at(b.o, {static_cast<float>(any(-3.0, 3.0)), -2.7f, static_cast<float>(any(0.0, static_cast<double>(half) - 1.0))});
+            PathSearch s(map, from, to);
+            if (run(s) == SearchState::found && std::fabs(s.path().back().y - to.y) < 0.4) continue;
+            if (lost++ < 6) std::printf("  cellar %d of %.0f m, its ceiling up to %.1f: %s\n", n, 2.0 * static_cast<double>(half), static_cast<double>(up), s.path().empty() ? s.reason() : "ends over it");
+        }
+    }
+    std::printf("  %d of 96 ways lost\n", lost);
+    GIANT_CHECK(lost == 0);
+}
+
+GIANT_TEST("nav floors: a plane buried under a hill is no storey: one sent to its height goes to the ground over it, and at once") {
+    std::mt19937 rng(9);
+    const auto any = [&](double lo, double hi) { return lo + (hi - lo) * static_cast<double>(rng()) / 4294967296.0; };
+    int wrong = 0;
+    u32 most = 0;
+    for (int n = 0; n < 8; ++n) {
+        // A hill falling to under the plane on one side: there the plane is the ground.
+        const double slope = any(0.1, 0.5);
+        const auto hill = [slope](double x) { return std::clamp(slope * (x - 20.0), -3.0, 9.0); };
+        world::Terrain t;
+        for (int cz = -2; cz <= 2; ++cz) {
+            for (int cx = -2; cx <= 2; ++cx) {
+                const usize side = t.samples();
+                world::Terrain::Heights h(side * side);
+                for (usize k = 0; k < h.size(); ++k) h[k] = static_cast<float>(hill(world::k_cell_size * (cx + static_cast<double>(k % side) / static_cast<double>(side))));
+                t.set({cx, cz}, h);
+            }
+        }
+        Built b;
+        b.box({-90.0f, -0.5f, -90.0f}, {90.0f, 0.0f, 90.0f});
+        if (n % 4 < 2) b.box({8.0f, 12.0f, -30.0f}, {58.0f, 12.3f, 30.0f}); // (a wide roof over it: no ceiling of a cave)
+        b.place({32.0, 0.0, 32.0}, 0.0f);
+        NavMap map;
+        build(map, t, n % 2 != 0 ? b.pieces() : std::vector<Obstacle>{b.o});
+        for (int w = 0; w < 6; ++w) {
+            // (From the hill, or from the plane where it shows.)
+            const double x = w % 2 != 0 ? any(4.0, 12.0) : any(44.0, 58.0), z = any(10.0, 50.0), to = any(46.0, 60.0), to_z = any(10.0, 50.0);
+            PathSearch s(map, {x, std::max(hill(x), 0.0), z}, {to, 0.0, to_z});
+            const bool found = run(s) == SearchState::found;
+            most = std::max(most, s.nodes());
+            if (found && std::fabs(s.path().back().y - hill(to)) < 0.6 && std::fabs(s.path().back().x - to) < 1.0) continue;
+            if (wrong++ < 6) std::printf("  hill %d way %d: %s\n", n, w, found ? "ends elsewhere" : s.reason());
+        }
+    }
+    std::printf("  %d of 48 wrong; %u samples looked at, at most\n", wrong, most);
+    GIANT_CHECK(wrong == 0 && most < 30000);
 }
 
 GIANT_TEST("nav floors: a tower higher than the map keeps floors for is walked as far up as it does") {

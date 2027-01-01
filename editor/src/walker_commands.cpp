@@ -51,6 +51,7 @@ Json walker_json(const EditorState& state, world::EntityId id, const WalkerState
                 {"remaining", w.follow.remaining(w.feet)},
                 {"searches", w.searches}};
     if (w.phase == WalkerState::Phase::failed) out["reason"] = w.reason;
+    if (w.short_of != 0.0) out["short_of"] = w.short_of;
     if (w.crossing) {
         out["crossing"] = Json{{"link", w.crossing->link},
                                {"kind", world::to_string(w.crossing->kind)},
@@ -186,7 +187,7 @@ void register_walker_commands(ai::CommandRegistry& registry, EditorState& state)
          "`id`, that one: `phase`, `feet` (where it stands), `target`, `speed`, `velocity`, its `path` "
          "(corners), the `corner` it walks to, metres `remaining`, `searches` (1, more when it got stuck "
          "and looked again), `fell` (times it fell out of the world, under get_physics' `fall_floor`, and was "
-         "put back where it last stood; `lost` while no ground is left there: it is put back once there is) and, failed, the `reason`; one grown also its `size`, its `pace` (m/s at that "
+         "put back where it last stood; `lost` while no ground is left there: it is put back once there is) and, failed, the `reason` (it also fails, standing as near as it gets, where no way leads to the floor it was sent to: `short_of`, metres up, or down below 0); one grown also its `size`, its `pace` (m/s at that "
          "size), its `radius` and whether it is `striding`.",
          Json{{"type", "object"}, {"additionalProperties", false}, {"properties", {{"id", id_schema()}}}},
          true,

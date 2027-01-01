@@ -74,6 +74,9 @@ public:
         DVec3 target{};
         Phase phase = Phase::searching;
         std::string reason; // why it failed
+        bool given = false;    // its way was given (a trip's), not found on the map: that it leads there is not known
+        bool asked = false;    // ... and at its end, a storey off, it looks on the map for the rest of it
+        double short_of = 0.0; // failed, as near as it gets but on another storey: metres up (over 0) or down to where it was sent
         double lift = 0.0;  // its origin above its feet
         Quat rotation{};    // as the scene has it, its turn about y taken out (`yaw` puts one back)
         Vec3 scale{1.0f, 1.0f, 1.0f};
@@ -94,6 +97,8 @@ public:
             rounded_for = crowded_for = 0.0;
             turned = false;
             sought = jams = squeeze = 0;
+            short_of = 0.0;
+            given = asked = false;
             jammed = false;
             least_left = -1.0;
             slipped = backed = slip_known = false;
@@ -265,6 +270,7 @@ public:
         float speed = 1.4f;
         Phase phase = Phase::searching; // searching or walking: the way looked for again from its feet
         std::string reason;             // failed: why
+        double short_of = 0.0;          // failed: see Walker::short_of
     };
     // Puts `id` back as `r` has it (made again there if it is walking now).
     // Empty: done; else why not (as walk_to).
@@ -397,6 +403,9 @@ private:
     std::vector<Held> m_held_up; // scratch
     static sim::CharacterInput standing(const Walker& w); // told to stand
     static bool lets_by(const Walker& w);
+    // As near as it gets: there, or on another storey than where it was sent.
+    bool floor_at_target(const Walker& w) const;
+    void come_to_rest(Walker& w);
     world::EntityId held_by(world::EntityId id, const Walker& w) const; // who comes the other way, right up against it (0: nobody)
     bool room_beyond(world::EntityId id, const Walker& w, bool met = false) const;
     bool stood_on(world::EntityId id, const Walker& w, const DVec3& at, bool* lets = nullptr) const; // (lets: by one who lets others by)

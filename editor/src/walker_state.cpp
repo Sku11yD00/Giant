@@ -11,6 +11,10 @@ namespace {
 constexpr double k_grid = 2.0;          // metres a side of the squares others are looked for in
 constexpr double k_stuck_seconds = 2.0; // looked at this often while walking
 constexpr double k_by_end = 1.0;            // metres from its end it is as good as there, whatever holds it
+constexpr double k_storey = 1.5;            // metres up or down that are another storey
+constexpr double k_room = 6.0;               // metres high a cellar is at most
+constexpr double k_sky = 1000.0;             // metres over a floor looked at for what lies on it
+constexpr double k_floor_within = 0.5;      // metres over or under where one was sent there is a floor
 constexpr double k_near_end_seconds = 10.0; // within 3 m of the end this long: as near as it comes
 constexpr double k_link_reach = 1.2;    // metres from a link's start (at the scene's size) one crosses from
 constexpr double k_queue_metres = 8.0;  // within this of a link's start one is queueing for it
@@ -430,6 +434,7 @@ void WalkerState::mind_fall(const world::Scene& scene, Walker& w) {
     // (Sent somewhere as it fell, or stuck in the air, there was no way: there may be from here.)
     if (w.phase == Phase::failed) w.phase = Phase::searching;
     w.reason.clear();
+    w.short_of = 0.0;
     w.searches = 1;
     w.least_left = -1.0;
     w.slipped = false;
@@ -579,6 +584,7 @@ std::string WalkerState::head_for(const world::Scene& scene, world::EntityId id,
         return {};
     }
     w.next_target = to;
+    w.asked = false;
     w.next_search = m_nav.find_path(from_where(w), to);
     return {};
 }
@@ -596,6 +602,7 @@ bool WalkerState::halt(world::EntityId id) {
     w.target = w.feet;
     w.phase = Phase::arrived;
     w.reason.clear();
+    w.short_of = 0.0;
     w.velocity = {};
     w.landed.reset();
     w.aside.reset(); // (it stays right here)
@@ -712,12 +719,14 @@ std::string WalkerState::start(const world::Scene& scene, world::EntityId id, co
         if (from->phase == Phase::arrived || from->phase == Phase::failed) {
             w.phase = from->phase; // (standing where it got to)
             w.reason = from->reason;
+            w.short_of = from->phase == Phase::failed ? from->short_of : 0.0;
             return {};
         }
     }
     if (path != nullptr && !path->empty()) {
         drop_way(w);
         w.follow.set_path(*path);
+        w.given = true;
         w.left_from = w.follow.remaining(w.feet);
         w.phase = Phase::walking;
     } else {
@@ -977,6 +986,7 @@ void WalkerState::before_step(const world::Scene& scene, double seconds) {
                 // (Every other time it was stuck: by the middle of the ground it stands on, off the door's jamb it
                 // was caught on.)
                 w.follow.set_path(s->path(), w.searches % 2 == 0 && !w.striding);
+                w.given = w.asked = false;
                 take_links(scene, s->path_links(), w);
                 w.phase = Phase::walking;
                 w.stuck_for = 0.0;
@@ -988,6 +998,10 @@ void WalkerState::before_step(const world::Scene& scene, double seconds) {
             } else if (s->state() == nav::SearchState::failed) {
                 if (w.falls > 0 && w.back_for < k_back_seconds) {
                     w.seek_in = 1.0;
+                } else if (w.asked || (w.given && !w.striding && std::fabs(w.target.y - w.feet.y) > k_storey * static_cast<double>(std::max(w.size, 1.0f)) && floor_at_target(w))) {
+                    // (Or held up on the way it was given, and no way up there on the map either.)
+                    w.asked = w.given = false;
+                    come_to_rest(w);
                 } else {
                     w.phase = Phase::failed;
                     w.reason = s->reason();
@@ -1015,6 +1029,7 @@ void WalkerState::before_step(const world::Scene& scene, double seconds) {
                 std::vector<DVec3> path = s->path();
                 if (!path.empty()) path.front() = w.feet;
                 w.follow.set_path(std::move(path));
+                w.given = false;
                 take_links(scene, s->path_links(), w);
                 w.target = w.next_target;
                 w.near_end_for = 0.0;
@@ -1303,13 +1318,14 @@ void WalkerState::before_step(const world::Scene& scene, double seconds) {
                 }
                 return (stands && !ground.wall_between(w.feet, {w.target.x, w.feet.y, w.target.z})) || ground.loose_at(w.target, w.feet, static_cast<double>(as.radius));
             };
+            const double end_y = w.follow.empty() ? w.target.y : w.follow.path().back().y;
             const bool near_end = !w.shoving && w.follow.remaining(w.feet) < 3.0 * static_cast<double>(std::max(w.size, 1.0f)) &&
-                                  !(as.storey > 0.0f && std::fabs(w.feet.y - w.target.y) > static_cast<double>(as.storey)) && // (nor a floor over it)
+                                  !(as.storey > 0.0f && std::fabs(w.feet.y - end_y) > static_cast<double>(as.storey)) && // (nor a floor over it)
                                   kept_off();
             w.near_end_for = near_end && !crowded ? w.near_end_for + simulated : 0.0;
             // (The bigger, the longer it takes over as many of its strides: its pace grows as the root of its size.)
             if (st.arrived || held_off || w.near_end_for > k_near_end_seconds * std::sqrt(static_cast<double>(std::max(w.size, 1.0f)))) {
-                w.phase = Phase::arrived;
+                come_to_rest(w);
             } else if (again) {
                 w.crowded_for = 0.0;
                 drop_way(w);
@@ -1529,7 +1545,65 @@ sim::CharacterInput WalkerState::standing(const Walker& w) {
 // anywhere). Not through one on its way, who is held up by what holds it up, and not through one who gave up:
 // where that one could not get on, neither can it, and it would end up standing in it (a crowd at a door that
 // is shut).
-bool WalkerState::lets_by(const Walker& w) { return w.phase == Phase::arrived; }
+bool WalkerState::lets_by(const Walker& w) { return w.phase == Phase::arrived || w.short_of != 0.0; }
+
+// Whether a floor lies where `w` was sent to, apart from the ground it stands on. A height is given loosely too (0, on
+// a hill), and what lies buried under that hill (its foundation, a plane) is no floor.
+bool WalkerState::floor_at_target(const Walker& w) const {
+    const sim::PhysicsWorld& world = m_physics.world();
+    sim::PhysicsWorld::RayFilter solid;
+    solid.no_dynamic = true;
+    solid.accept = [&world](sim::BodyId id, u64) { return !world.is_character_body(id); };
+    const double size = static_cast<double>(std::max(w.size, 1.0f)), by = k_floor_within * size;
+    const bool down = w.target.y < w.feet.y;
+    // (Afloat over where it was sent: the bed is not where it stands.)
+    if (const std::optional<sim::CharacterState> c = world.character_state(w.character); down && c && c->swimming) return false;
+    const auto floor_near = [&](double x, double z) {
+        const std::optional<sim::RayHit> floor = world.raycast({x, w.target.y + by, z}, {0.0f, -1.0f, 0.0f}, 2.0 * by, solid);
+        if (!floor || !(floor->distance > 1e-4) || !(floor->normal.y > Underfoot::k_steep)) return false;
+        if (!down) return true;
+        // Open over it, up to the next underside or the sky: met by nothing on the way back down, it is a floor; met
+        // by ground (which shows nothing from below), it lies in the hill, but for a cellar: no higher than a room, its
+        // ceiling the floor of the house on that ground.
+        const double foot = floor->point.y + 0.05;
+        sim::PhysicsWorld::RayFilter faces = solid;
+        faces.surfaces_only = true;
+        const std::optional<sim::RayHit> above = world.raycast({x, foot, z}, {0.0f, 1.0f, 0.0f}, k_sky, faces);
+        const double from = above ? above->point.y - 0.01 : foot + k_sky;
+        const std::optional<sim::RayHit> ground = from > foot + 0.1 ? world.raycast({x, from, z}, {0.0f, -1.0f, 0.0f}, from - foot, faces) : std::nullopt;
+        return !ground || (above && above->distance < k_room && ground->distance < k_storey);
+    };
+    if (floor_near(w.target.x, w.target.z)) return true;
+    // (Just past its edge: the map takes that for the floor too.)
+    for (const DVec3& to : {DVec3{by, 0.0, 0.0}, DVec3{-by, 0.0, 0.0}, DVec3{0.0, 0.0, by}, DVec3{0.0, 0.0, -by}}) {
+        if (floor_near(w.target.x + to.x, w.target.z + to.z)) return true;
+    }
+    return false;
+}
+
+// A way ends on the ground nearest to where one was sent, and no way up there (no stairs, or none left) that is the floor
+// below: it has failed, not arrived. (A way it was given may only not know the stairs: the map is asked first, once.)
+void WalkerState::come_to_rest(Walker& w) {
+    w.phase = Phase::arrived;
+    w.short_of = 0.0;
+    const double storey = k_storey * static_cast<double>(std::max(w.size, 1.0f)), off = w.target.y - w.feet.y;
+    if (w.striding || !(std::fabs(off) > storey) || !floor_at_target(w)) return;
+    if (w.given) {
+        w.given = false;
+        w.asked = true;
+        drop_way(w);
+        w.follow.clear();
+        seek(w);
+        return;
+    }
+    // (Its way did lead there: those before it fill the place, and it stands behind them on the stairs.)
+    const bool full = !w.follow.empty() && std::fabs(w.target.y - w.follow.path().back().y) <= storey;
+    w.phase = Phase::failed;
+    w.short_of = off;
+    char text[96];
+    std::snprintf(text, sizeof(text), "no %s %s there: it stands as near as it gets, %.1f m %s", full ? "room" : "way", off > 0.0 ? "up" : "down", std::fabs(off), off > 0.0 ? "below" : "above");
+    w.reason = text;
+}
 
 // Of those right up against it, on their way as it is, the one most in its way: whose way goes against its own, or,
 // held up longer, who goes in beside it, or whoever it is.

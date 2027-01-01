@@ -17184,6 +17184,19 @@ standing by the door a reason to stop there. People who find no room in a
 small room push at its door for about 90 s and fail ("stuck") instead of
 arriving outside.
 
+A way ends on the walkable ground nearest to where one was sent, which where
+no way leads up is the floor below. `WalkerState::come_to_rest` tells the two
+apart: more than 1.5 m (times its size) above or below where it was sent, and
+something fixed to stand on within 0.5 m of that height there, it has
+`failed` ("no way up there", `Walker::short_of`), standing as near as it gets;
+with nothing there the height was given loosely (0 on a hill) and it has
+`arrived`. So has one afloat over the bed it was sent to, and what lies buried
+under that hill is no floor (nor one on the map: wide, under the terrain,
+more than 4 m from anything with an underside between, which a cave has). Followers and orders take `short_of` as being as
+near as it gets. One at the end of a way it was given, a storey off, looks on
+the map once for the rest of it: a trip's road may not know the stairs. A person's trip fails likewise (`PeopleTravel::give_up`). One on a
+deck without a way down fails as stuck: it does not step off.
+
 A walker wedged among people standing slips through them only past one who
 has arrived and stands in its way, with a free spot beyond and the way
 going on behind it (`room_beyond`, `stood_on`): crowds in a corridor walk

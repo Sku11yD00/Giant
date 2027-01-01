@@ -4624,7 +4624,9 @@ std::optional<LocalBounds> PhysicsWorld::local_bounds(BodyId id) const {
 }
 
 u64 PhysicsWorld::user(BodyId id) const {
-    return contains(id) ? m_impl->bodies_interface().GetUserData(from_id(id)) : 0;
+    // (Without a lock: a ray's filter asks it with a body locked. Between steps.)
+    const JPH::Body* b = m_impl->system.GetBodyLockInterfaceNoLock().TryGetBody(from_id(id));
+    return b != nullptr ? b->GetUserData() : 0;
 }
 
 void PhysicsWorld::set_transform(BodyId id, const DVec3& position, const Quat& rotation) {
@@ -5705,7 +5707,7 @@ std::optional<RayHit> PhysicsWorld::raycast(const DVec3& origin, const Vec3& dir
     struct Filter final : JPH::BodyFilter {
         const RayFilter* f = nullptr;
         bool ShouldCollideLocked(const JPH::Body& body) const override {
-            if (f->fixed_only && !body.IsStatic()) return false;
+            if ((f->fixed_only && !body.IsStatic()) || (f->no_dynamic && body.IsDynamic())) return false;
             if (f->body != k_no_body && to_id(body.GetID()) != f->body) return false;
             return !f->accept || f->accept(to_id(body.GetID()), body.GetUserData());
         }

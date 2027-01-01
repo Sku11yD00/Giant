@@ -565,6 +565,85 @@ void add_floors(NavTile& t, const world::Terrain& terrain, const std::vector<Nea
         std::erase_if(places, [&](const Place& p) { return p.wet && t.walkable[p.k] == 2; });
         index();
     }
+    // What lies in the hill is no floor (a plane under the whole of a terrain): wide, the terrain over it, and nothing near
+    // with an underside between the two, which a cave has, or a cellar. Else whoever is sent to height 0 on a hill is
+    // sent there, and all of the hill is searched for the way down. (A small one is known to be closed round at once.)
+    {
+        constexpr usize k_wide = 1024, k_wide_at_edge = 256; // samples (256 and 64 m2; at the tile's edge it goes on in the next)
+        constexpr float k_plinth = 1.5f;                     // metres over the ground a house's floor may be that is its cellar's ceiling
+        constexpr u32 k_by_ceiling = 8;                      // samples past a ceiling (4 m: just behind a cave's mouth)
+        std::vector<u8> in(places.size(), 0);                // in the ground; 2: looked at
+        usize under = 0;
+        for (usize a = 0; a < places.size(); ++a) {
+            const Place& p = places[a];
+            if (!(p.y < t.height[p.k])) continue;
+            const DVec3 at = NavTile::sample_point(t.cell, p.k % n, p.k / n);
+            const std::optional<double> ground = terrain.height_at(at.x, at.z);
+            in[a] = ground && *ground > static_cast<double>(p.y + s.step_height) ? u8{1} : u8{0};
+            under += in[a];
+        }
+        if (under > k_wide_at_edge) {
+            std::vector<float> ceilings(usize{n} * n, -std::numeric_limits<float>::infinity()); // per sample the highest underside in the ground or just over it
+            for (const Near& o : near) {
+                for (u32 j = o.j0; j <= o.j1; ++j) {
+                    for (u32 i = o.i0; i <= o.i1; ++i) {
+                        float& highest = ceilings[j * n + i];
+                        if (o.bottom <= highest || !(o.bottom < t.height[j * n + i] + k_plinth)) continue;
+                        const DVec3 at = NavTile::sample_point(t.cell, i, j);
+                        if (over(*o.o, o.back, at.x, at.z, 0.0f)) highest = o.bottom;
+                    }
+                }
+            }
+            for (u32 q = 0; q < n * n && !solids.empty(); ++q) {
+                for (const TileSolids::Hit& hit : solids.over(q)) {
+                    if ((!hit.up || hit.both) && hit.y < t.height[q] + k_plinth) ceilings[q] = std::max(ceilings[q], hit.y);
+                }
+            }
+            std::vector<u32> part, by, next;
+            std::vector<u8> away(places.size(), 0);
+            for (u32 a = 0; a < static_cast<u32>(places.size()); ++a) {
+                if (in[a] != 1) continue;
+                part.assign(1, a);
+                by.clear(); // (those under a ceiling)
+                in[a] = 2;
+                bool edge = false;
+                for (usize at = 0; at < part.size(); ++at) {
+                    const Place p = places[part[at]];
+                    edge = edge || at_edge(p.k);
+                    if (ceilings[p.k] > p.y + 0.1f) by.push_back(part[at]);
+                    each_beside(p.k, [&](u32 q, u32) {
+                        const u32 b = beside(p.k, q, p.y);
+                        if (b == k_none || in[b] != 1) return;
+                        in[b] = 2;
+                        part.push_back(b);
+                    });
+                }
+                if (part.size() - by.size() <= (edge ? k_wide_at_edge : k_wide)) continue;
+                for (const u32 b : part) away[b] = 1;
+                for (const u32 b : by) away[b] = 0;
+                for (u32 off = 0; off < k_by_ceiling && !by.empty(); ++off, by.swap(next)) {
+                    next.clear();
+                    for (const u32 c : by) {
+                        const Place p = places[c];
+                        each_beside(p.k, [&](u32 q, u32) {
+                            const u32 b = beside(p.k, q, p.y);
+                            if (b == k_none || away[b] == 0) return;
+                            away[b] = 0;
+                            next.push_back(b);
+                        });
+                    }
+                }
+            }
+            usize kept = 0;
+            for (usize a = 0; a < places.size(); ++a) {
+                if (away[a] == 0) places[kept++] = places[a];
+            }
+            if (kept != places.size()) {
+                places.resize(kept);
+                index();
+            }
+        }
+    }
     // Those at the tile's edge that go on in the next one: something to stand on a sample out, no more than a step off.
     std::vector<u8> goes_on(places.size(), 0);
     {

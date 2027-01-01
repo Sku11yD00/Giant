@@ -917,6 +917,8 @@ public:
     struct RayFilter {
         bool fixed_only = false;
         bool surfaces_only = false;
+        bool no_dynamic = false; // nothing that falls or is pushed
+        // (Asked with the body locked: it may not ask the world anything that locks one, as is_dynamic does.)
         std::function<bool(BodyId, u64)> accept;
         BodyId body = k_no_body;
         std::optional<u32> part;
